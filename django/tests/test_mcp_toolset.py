@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -18,10 +19,13 @@ from django.test import Client
 from pydantic import BaseModel, Field
 
 from sandcorp_kit.auth.testing import install_test_keys
+from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.scoped import get_scoped
+from sandcorp_kit.mcp import confirm
+from sandcorp_kit.mcp.models import UsedConfirmToken
 from sandcorp_kit.mcp.registry import registered
 from sandcorp_kit.mcp.toolset import ModelAction, ModelToolset
 from sandcorp_kit.perm.check import require
@@ -149,3 +153,47 @@ def test_create_with_confirm_and_action_over_mcp() -> None:
             "error": "not_found",
             "message": "없다",
         }
+
+
+def _who(user_id: str | None, client_id: str | None = "claude") -> Principal:
+    return Principal(
+        iss="kit",
+        sub=user_id or "c",
+        kind="user",
+        via="mcp",
+        user_id=user_id,
+        client_id=client_id,
+        tenant_id="t1",
+    )
+
+
+@pytest.mark.django_db
+def test_confirm_token_rejection_reasons_and_purge() -> None:
+    clock = FixedClock(datetime(2026, 3, 1, tzinfo=UTC))
+    alice, digest = _who("1"), confirm.args_digest({"id": 1, "memo": "a"})
+    with use_clock(clock):
+        token, _ = confirm.issue("update_slot", alice, digest)
+        head, _, mac = token.partition(".")
+        cases = {
+            "malformed": ("!!!.???", "update_slot", alice, digest),
+            "signature": (f"{head}.{mac[:-2]}AA", "update_slot", alice, digest),
+            "tool": (token, "create_slot", alice, digest),
+            "holder": (token, "update_slot", _who("2"), digest),
+            "args": (token, "update_slot", alice, confirm.args_digest({"memo": "a", "id": 2})),
+        }
+        for reason, (text, tool, who, args) in cases.items():
+            with pytest.raises(confirm.ConfirmRejected) as caught:
+                confirm.redeem(text, tool, who, args)
+            assert caught.value.reason == reason
+        # 클라이언트 자격 토큰은 클라이언트에 묶인다
+        robot = _who(None, "robot")
+        machine, _ = confirm.issue("update_slot", robot, digest)
+        with pytest.raises(confirm.ConfirmRejected, match="확인 토큰"):
+            confirm.redeem(machine, "update_slot", _who(None, "other"), digest)
+        # 키 순서는 해시와 무관
+        assert confirm.args_digest({"memo": "a", "id": 1}) == digest
+        confirm.redeem(token, "update_slot", alice, digest)
+        assert UsedConfirmToken.objects.count() == 1
+        assert confirm.purge_used() == 0
+        clock.advance(301)
+        assert confirm.purge_used() == 1

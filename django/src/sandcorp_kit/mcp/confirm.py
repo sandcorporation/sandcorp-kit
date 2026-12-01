@@ -14,6 +14,7 @@ import base64
 import binascii
 import hashlib
 import json
+import re
 import secrets
 from collections.abc import Mapping
 from datetime import datetime, timedelta
@@ -29,6 +30,7 @@ from sandcorp_kit.core.principal import Principal
 
 TTL = timedelta(seconds=300)
 _SALT = "sandcorp_kit.mcp.confirm"
+_SHAPE = re.compile(r"[A-Za-z0-9_-]{1,2048}\.[A-Za-z0-9_-]{1,128}")
 
 
 class ConfirmRejected(KitError):
@@ -88,6 +90,14 @@ def redeem(token: str, tool: str, principal: Principal, digest: str) -> None:
         raise ConfirmRejected(reason)
 
 
+def purge_used() -> int:
+    """만료가 지난 사용 기록을 지운다 — 그 `jti` 는 어차피 `expired` 로 거부된다. 지운 수."""
+    from sandcorp_kit.mcp.models import UsedConfirmToken
+
+    deleted, _ = UsedConfirmToken.objects.filter(expires_at__lt=now()).delete()
+    return deleted
+
+
 def record_rejection(tool: str, failure: ConfirmRejected) -> None:
     record_security("mcp.confirm", failure.reason, meta={"tool": tool})
 
@@ -95,6 +105,8 @@ def record_rejection(tool: str, failure: ConfirmRejected) -> None:
 def _check(token: str, tool: str, principal: Principal, digest: str) -> str | None:
     from sandcorp_kit.mcp.models import UsedConfirmToken
 
+    if not _SHAPE.fullmatch(token):
+        return "malformed"
     head, _, mac = token.partition(".")
     try:
         body, signature = _unb64(head), _unb64(mac)
