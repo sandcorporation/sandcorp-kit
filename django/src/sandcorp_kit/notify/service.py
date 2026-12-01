@@ -13,16 +13,17 @@ from datetime import datetime
 from typing import Any, cast
 
 from django.db import IntegrityError, models, transaction
+from django.db.models import Q
 from django.utils import timezone
 
-from sandcorp_kit.core import outbox
+from sandcorp_kit.core import outbox, phone
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.conf import kit_settings
 from sandcorp_kit.core.errors import Conflict, InvalidArgs, NotFound
 from sandcorp_kit.core.models import Outbox
 from sandcorp_kit.notify.delivery import TOPIC
 from sandcorp_kit.notify.length import text_kind
-from sandcorp_kit.notify.models import ChannelKind, Message, OptOut, Template
+from sandcorp_kit.notify.models import PHONE_CHANNELS, ChannelKind, Message, OptOut, Template
 
 _VAR = re.compile(r"#\{([^{}]+)\}")
 
@@ -60,14 +61,37 @@ def _notify_settings() -> Mapping[str, object]:
     return cast(Mapping[str, object], kit_settings().get("NOTIFY", {}))
 
 
-def _ad_policy(template: Template, to: str, body: str, due: datetime, consent: bool) -> str:
+def accept_kinds(channel: str) -> frozenset[str]:
+    """채널 정책 `NOTIFY.ACCEPT_KINDS` — 채널별 값 → `"*"` 값 → 기본 `["mobile"]`(M0.2 ⑥)."""
+    policy = cast(Mapping[str, list[str]], _notify_settings().get("ACCEPT_KINDS", {}))
+    return frozenset(policy.get(channel, policy.get("*", ["mobile"])))
+
+
+def phone_for(channel: str, to: str) -> phone.PhoneNumber:
+    """전화 채널의 받는이 — 읽고 채널 정책으로 거른다. 틀리면 `InvalidPhone`(쓰기 전)."""
+    number = phone.read(to)
+    if number.accept_kind not in accept_kinds(channel):
+        raise phone.InvalidPhone(
+            "not_mobile", f"{channel} 채널이 받지 않는 번호다", kind=number.accept_kind
+        )
+    return number
+
+
+def opted_out(*recipients: str) -> bool:
+    """수신 거부 대조 — 받은 모양 그대로(옛 거부는 원문으로 남아 있다)."""
+    return OptOut.objects.filter(recipient__in=[r for r in recipients if r]).exists()
+
+
+def _ad_policy(
+    template: Template, to: tuple[str, ...], body: str, due: datetime, consent: bool
+) -> str:
     """광고성: 수신 동의·밤 21시~8시 차단·수신 거부 목록·「(광고)」 머리말·거부 방법 문구."""
     if not consent:
         raise InvalidArgs("광고성 발송은 수신 동의가 필요하다", fields={"consent": ["required"]})
     hour = timezone.localtime(due).hour
     if hour >= 21 or hour < 8:
         raise InvalidArgs("광고성 발송은 21시~8시에 보낼 수 없다", fields={"due_at": ["ad_night"]})
-    if OptOut.objects.filter(recipient=to).exists():
+    if opted_out(*to):
         raise InvalidArgs("수신 거부한 받는이다", fields={"to": ["opted_out"]})
     opt_out = str(_notify_settings().get("AD_OPT_OUT", ""))
     if not opt_out:
@@ -91,7 +115,10 @@ def send(
     """
     values = dict(vars or {})
     template = find_template(template_key)
-    key = idempotency_key or default_key(template_key, to, related)
+    number = phone.read(to) if template.channel in PHONE_CHANNELS else None
+    recipient = to if number is None else number.canonical
+    key = idempotency_key or default_key(template_key, recipient, related)
+    alias = None if idempotency_key else key  # 정규 별칭 — 기본 키로 만든 행만(M0.2 ⑥)
     subject = render(template.subject, values)
     body = render(template.body, values)
     at = now()
@@ -104,15 +131,18 @@ def send(
             )
     else:
         if template.purpose == Template.Purpose.AD:
-            body = _ad_policy(template, to, body, due, consent)
+            body = _ad_policy(template, (to, recipient), body, due, consent)
         if channel in (ChannelKind.SMS, ChannelKind.LMS):
             channel = text_channel(body)
+    if number is not None:
+        phone_for(channel, recipient)
+    same = Q(idempotency_key=key) | Q(default_alias=key) if alias else Q(idempotency_key=key)
     with transaction.atomic():
-        existing = Message.objects.filter(idempotency_key=key).first()
+        existing = Message.objects.filter(same).first()
         if existing is not None:
             return existing
         message = Message(
-            recipient=to,
+            recipient=recipient,
             channel=channel,
             template=template,
             vars={k: str(v) for k, v in values.items()},
@@ -120,6 +150,7 @@ def send(
             body=body,
             due_at=due,
             idempotency_key=key,
+            default_alias=alias,
             related_type="" if related is None else related._meta.label_lower,
             related_id="" if related is None else str(related.pk),
         )
@@ -127,11 +158,17 @@ def send(
             with transaction.atomic():
                 return queue_message(message, at)
         except IntegrityError:
-            return Message.objects.filter(idempotency_key=key).get()
+            return Message.objects.filter(same).get()
 
 
 def queue_message(message: Message, at: datetime) -> Message:
-    """`Message` 와 Outbox 행을 같은 트랜잭션에 쓴다."""
+    """`Message` 와 Outbox 행을 같은 트랜잭션에 쓴다.
+
+    전화 채널은 받는이를 읽어 `canonical` 로 바꾸고 채널 정책을 다시 대조한다(대체 발송 포함).
+    거부면 `InvalidPhone` 이고 아무것도 쓰지 않는다.
+    """
+    if message.channel in PHONE_CHANNELS:
+        message.recipient = phone_for(message.channel, message.recipient).canonical
     message.created_at = at
     if message.due_at is None:
         message.due_at = at

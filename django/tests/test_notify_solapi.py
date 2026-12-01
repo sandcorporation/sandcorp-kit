@@ -159,10 +159,10 @@ def test_solapi_status(code: str, result: str, clock: FixedClock) -> None:
 
 
 def test_sms_or_lms_by_euckr_bytes(tenant: Tenant, fake: FakeChannel) -> None:
-    assert service.send("text", to="010", vars={"body": "가" * 45}).channel == "sms"
-    assert service.send("text", to="011", vars={"body": "가" * 46}).channel == "lms"
+    assert service.send("text", to="010-0000-0010", vars={"body": "가" * 45}).channel == "sms"
+    assert service.send("text", to="010-0000-0011", vars={"body": "가" * 46}).channel == "lms"
     with pytest.raises(InvalidArgs) as error:
-        service.send("text", to="012", vars={"body": "안녕 😀"})
+        service.send("text", to="010-0000-0012", vars={"body": "안녕 😀"})
     assert (error.value.code, error.value.extra["position"]) == ("unencodable_char", "3")
 
 

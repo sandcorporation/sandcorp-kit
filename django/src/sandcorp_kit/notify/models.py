@@ -17,6 +17,10 @@ class ChannelKind(models.TextChoices):
     EMAIL = "email"
 
 
+# 받는이가 전화번호인 채널(M0.2 ⑥ — `core.phone` 으로 읽고 채널 정책으로 거른다).
+PHONE_CHANNELS = frozenset({ChannelKind.SMS, ChannelKind.LMS, ChannelKind.ALIMTALK})
+
+
 class Template(TenantScoped):
     class Purpose(models.TextChoices):
         INFO = "info"
@@ -81,6 +85,8 @@ class Message(TenantScoped):
     attempts = models.PositiveIntegerField(default=0)
     provider_id = models.CharField(max_length=200, blank=True, default="")
     idempotency_key = models.CharField(max_length=200)
+    # 정규 별칭(M0.2 ⑥) — 기본 멱등 키를 canonical 받는이로 계산한 값. 멱등 키를 직접 준 행은 NULL.
+    default_alias = models.CharField(max_length=200, null=True, blank=True)  # noqa: DJ001 — NULL 끼리는 유일 제약에 안 걸린다
     error = models.TextField(blank=True, default="")
     related_type = models.CharField(max_length=100, blank=True, default="")
     related_id = models.CharField(max_length=64, blank=True, default="")
@@ -96,7 +102,10 @@ class Message(TenantScoped):
         constraints = [  # noqa: RUF012 — Django Meta
             models.UniqueConstraint(
                 fields=["tenant", "idempotency_key"], name="kit_notify_message_idempotency"
-            )
+            ),
+            models.UniqueConstraint(
+                fields=["tenant", "default_alias"], name="kit_notify_message_alias"
+            ),
         ]
 
     def __str__(self) -> str:

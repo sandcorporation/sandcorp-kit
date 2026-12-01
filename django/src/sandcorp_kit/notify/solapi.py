@@ -29,6 +29,7 @@ from sandcorp_kit.core.errors import NeedsHuman, Rejected, Transient
 from sandcorp_kit.notify.channels import (
     Delivery,
     SendResult,
+    address,
 )
 
 if TYPE_CHECKING:
@@ -86,7 +87,7 @@ def auth_header(api_key: str, api_secret: str, date: str, salt: str) -> str:
 
 def message_body(message: Message, pf_id: str) -> JSONObject:
     """`POST /messages/v4/send-many/detail` 의 메시지 하나."""
-    item: JSONObject = {"to": message.recipient, "from": sender(), "text": message.body}
+    item: JSONObject = {"to": address(message), "from": sender(), "text": message.body}
     if message.channel == "alimtalk":
         item["type"] = "ATA"
         item["kakaoOptions"] = {

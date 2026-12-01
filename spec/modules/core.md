@@ -406,11 +406,14 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 | 엑셀 가져오기 `phone` 칸 | `compat/phone/sheets.json#import`·`phone.json#excel`, 데모 `test_student_import.py::test_phone_column_takes_one_number_and_rejects_the_rest` | 줄 오류 `invalid_phone` — 같은 벡터·`compat/errors/sheets-row.json#invalid_phone`·`sheets/import-files.json#row_errors_coordinates` |
 | 엑셀 내보내기 `phone` 칸 | `compat/phone/sheets.json#export`, 데모 `test_booking_export.py::test_phone_column_is_formatted_and_old_values_stay_as_typed` | 거부하지 않는다 — 옛 값은 원문(`#old_text`·`#old_two_numbers`) |
 | 모델·관리 입력(`PhoneNumberField`) | `test_core_phone_field.py::test_model_input_*`·`test_form_success_saves_canonical` | `test_model_validation_rejects_with_invalid_phone`·`test_form_rejects_with_invalid_phone`, 옛 값 `test_old_value_reads_as_raw_phone` |
-| 알림 `notify.send`·`queue_message`·대체 발송, `recipient_for(user)` | 해당 없음 — Y10 | 해당 없음 — Y10 |
-| 알림 email 채널 | 해당 없음 — Y10 | 해당 없음 — Y10 |
+| 알림 `notify.send` | `compat/notify-phone/send.json`#hyphen·#e164_then_hyphen·#legacy_mobile_opened, `test_notify_phone.py::test_reshaped_retry_finds_same_row`, 데모 `test_booking_class_reminder.py::test_reminder_retry_with_other_shape_keeps_one_row` | `compat/notify-phone/send.json`#two_numbers·#letters·#legacy_mobile·#representative, `test_channel_policy_rejects_before_write` |
+| 알림 `queue_message` | `test_notify_phone.py::test_queue_message_entrance_parses_and_checks_policy` | 같은 시험(`010-000-0001`·`011-000-0001`) |
+| 알림 발송·대체 발송 | `test_provider_gets_national`·`test_fallback_keeps_canonical` | `test_old_waiting_row_fails_invalid_phone_without_fallback`·`test_fallback_rechecks_new_channel_policy` |
+| `recipient_for(user)` | 해당 없음 — 아직 없는 확장 지점 | 해당 없음 — 아직 없는 확장 지점 |
+| 알림 email 채널 | `compat/notify-phone/send.json`#email·#email_twice(전화로 읽지 않는다) | 거부하지 않는다 |
 | `OptOut` 쓰기·대조 | 해당 없음 — Y11 | 해당 없음 — Y11 |
-| 목록 필터 `filter[<전화>]`·`__in` | 해당 없음 — Y10 | 해당 없음 — Y10 |
-| 마스킹 `pii="phone"`(K30) | 해당 없음 — Y10(규칙)·K30(적용) | 해당 없음 — Y10·K30 |
+| 목록 필터 `filter[<전화>]`·`__in` | `test_notify_phone.py::test_list_filter_compares_canonical` | `test_list_filter_rejects_any_bad_value`(하나라도 못 읽으면 `invalid_filter`) |
+| 마스킹 `pii="phone"`(K30) | 규칙 `phone.mask` — `test_notify_phone.py::test_mask_rule`, 적용은 해당 없음 — K30 | 거부하지 않는다 — 못 읽는 값은 끝 4자리만 |
 | 전자서명 연락처(M10)·데모 실번호 검사(K33) | 해당 없음 — M10·K33 | 해당 없음 — M10·K33 |
 
 ## 오류 형식

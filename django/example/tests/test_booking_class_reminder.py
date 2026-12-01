@@ -124,7 +124,21 @@ def test_reminder_goes_out_the_day_before(world: World) -> None:
     _run_at(world, CLASS - timedelta(days=1))
     assert _alimtalk(world) == ["가상 학생 김 님, 내일 18:00 수학 1반 수업이 있습니다."]
     (reminder,) = _reminders(world)
-    assert reminder.recipient == "01000001234"
+    assert reminder.recipient == "+821000001234"  # canonical(M0.2 ⑥)
+
+
+def test_reminder_retry_with_other_shape_keeps_one_row(world: World) -> None:
+    """학생 번호를 하이픈 모양으로 고친 뒤 같은 알림을 다시 불러도 행은 하나(M0.2 ⑥)."""
+    assert _patch(world, "confirmed") == 200
+    _run_at(world, CLASS - timedelta(days=1))
+    _run_at(world, CLASS - timedelta(days=1))
+    with with_tenant(world.hanbit):
+        Student.objects.filter(pk=world.booking.student_id).update(phone="010-0000-1234")
+        services.send_class_reminder(world.booking.pk, CLASS.isoformat())
+    _run_at(world, CLASS - timedelta(days=1))
+    (reminder,) = _reminders(world)
+    assert reminder.recipient == "+821000001234"
+    assert len(_alimtalk(world)) == 1
 
 
 def test_moving_the_class_moves_the_reminder(world: World) -> None:

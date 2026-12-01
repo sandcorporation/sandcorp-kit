@@ -20,7 +20,19 @@
       "info|010-0000-0001|"
      ]
     ]
-   }
+   },
+   "after": {
+    "results": [
+     "row1"
+    ],
+    "rows": [
+     [
+      "+821000000001",
+      "info|+821000000001|"
+     ]
+    ]
+   },
+   "change": "⑥ 입구 표 「알림」 — recipient=canonical, 기본 멱등 키는 canonical 로(모양만 다른 재요청은 같은 행)"
   },
   {
    "name": "digits",
@@ -39,7 +51,19 @@
       "info|01000000001|"
      ]
     ]
-   }
+   },
+   "after": {
+    "results": [
+     "row1"
+    ],
+    "rows": [
+     [
+      "+821000000001",
+      "info|+821000000001|"
+     ]
+    ]
+   },
+   "change": "⑥ 입구 표 「알림」 — recipient=canonical, 기본 멱등 키는 canonical 로(모양만 다른 재요청은 같은 행)"
   },
   {
    "name": "hyphen_then_digits",
@@ -66,7 +90,20 @@
       "info|01000000001|"
      ]
     ]
-   }
+   },
+   "after": {
+    "results": [
+     "row1",
+     "row1"
+    ],
+    "rows": [
+     [
+      "+821000000001",
+      "info|+821000000001|"
+     ]
+    ]
+   },
+   "change": "⑥ 입구 표 「알림」 — recipient=canonical, 기본 멱등 키는 canonical 로(모양만 다른 재요청은 같은 행)"
   },
   {
    "name": "e164_then_hyphen",
@@ -93,7 +130,20 @@
       "info|010-0000-0001|"
      ]
     ]
-   }
+   },
+   "after": {
+    "results": [
+     "row1",
+     "row1"
+    ],
+    "rows": [
+     [
+      "+821000000001",
+      "info|+821000000001|"
+     ]
+    ]
+   },
+   "change": "⑥ 입구 표 「알림」 — recipient=canonical, 기본 멱등 키는 canonical 로(모양만 다른 재요청은 같은 행)"
   },
   {
    "name": "digits_then_spaced",
@@ -120,7 +170,20 @@
       "info|010 0000 0001|"
      ]
     ]
-   }
+   },
+   "after": {
+    "results": [
+     "row1",
+     "row1"
+    ],
+    "rows": [
+     [
+      "+821000000001",
+      "info|+821000000001|"
+     ]
+    ]
+   },
+   "change": "⑥ 입구 표 「알림」 — recipient=canonical, 기본 멱등 키는 canonical 로(모양만 다른 재요청은 같은 행)"
   },
   {
    "name": "same_twice",
@@ -143,7 +206,20 @@
       "info|010-0000-0001|"
      ]
     ]
-   }
+   },
+   "after": {
+    "results": [
+     "row1",
+     "row1"
+    ],
+    "rows": [
+     [
+      "+821000000001",
+      "info|+821000000001|"
+     ]
+    ]
+   },
+   "change": "⑥ 입구 표 「알림」 — recipient=canonical, 기본 멱등 키는 canonical 로(모양만 다른 재요청은 같은 행)"
   },
   {
    "name": "mobile_10_digits",
@@ -162,7 +238,14 @@
       "info|010-000-0001|"
      ]
     ]
-   }
+   },
+   "after": {
+    "results": [
+     "invalid_phone"
+    ],
+    "rows": []
+   },
+   "change": "⑥ 입구 표 「알림」 — parse 거부는 쓰기 전 invalid_phone(C7 과 같은 문법)"
   },
   {
    "name": "two_numbers",
@@ -181,7 +264,14 @@
       "info|010-0000-0001, 010-0000-0002|"
      ]
     ]
-   }
+   },
+   "after": {
+    "results": [
+     "invalid_phone"
+    ],
+    "rows": []
+   },
+   "change": "⑥ 입구 표 「알림」 — parse 거부는 쓰기 전 invalid_phone(C7 과 같은 문법)"
   },
   {
    "name": "two_numbers_space",
@@ -200,7 +290,14 @@
       "info|010-0000-0001 010-0000-0002|"
      ]
     ]
-   }
+   },
+   "after": {
+    "results": [
+     "invalid_phone"
+    ],
+    "rows": []
+   },
+   "change": "⑥ 입구 표 「알림」 — parse 거부는 쓰기 전 invalid_phone(C7 과 같은 문법)"
   },
   {
    "name": "letters",
@@ -219,7 +316,14 @@
       "info|abc|"
      ]
     ]
-   }
+   },
+   "after": {
+    "results": [
+     "invalid_phone"
+    ],
+    "rows": []
+   },
+   "change": "⑥ 입구 표 「알림」 — parse 거부는 쓰기 전 invalid_phone(C7 과 같은 문법)"
   },
   {
    "name": "legacy_mobile",
@@ -238,7 +342,14 @@
       "info|011-000-0001|"
      ]
     ]
-   }
+   },
+   "after": {
+    "results": [
+     "invalid_phone"
+    ],
+    "rows": []
+   },
+   "change": "⑥ 채널 정책 — ACCEPT_KINDS(채널별 → * → [mobile]), 옛 휴대·대표·유선·국제는 명시해야 받는다(not_mobile)"
   },
   {
    "name": "legacy_mobile_opened",
@@ -265,7 +376,19 @@
       "info|011-000-0001|"
      ]
     ]
-   }
+   },
+   "after": {
+    "results": [
+     "row1"
+    ],
+    "rows": [
+     [
+      "+82110000001",
+      "info|+82110000001|"
+     ]
+    ]
+   },
+   "change": "⑥ 입구 표 「알림」 — recipient=canonical, 기본 멱등 키는 canonical 로(모양만 다른 재요청은 같은 행)"
   },
   {
    "name": "representative",
@@ -284,7 +407,14 @@
       "info|1588-1234|"
      ]
     ]
-   }
+   },
+   "after": {
+    "results": [
+     "invalid_phone"
+    ],
+    "rows": []
+   },
+   "change": "⑥ 채널 정책 — ACCEPT_KINDS(채널별 → * → [mobile]), 옛 휴대·대표·유선·국제는 명시해야 받는다(not_mobile)"
   },
   {
    "name": "representative_opened_star",
@@ -311,7 +441,19 @@
       "info|1588-1234|"
      ]
     ]
-   }
+   },
+   "after": {
+    "results": [
+     "row1"
+    ],
+    "rows": [
+     [
+      "tel:15881234;phone-context=+82",
+      "info|tel:15881234;phone-context=+82|"
+     ]
+    ]
+   },
+   "change": "⑥ 입구 표 「알림」 — recipient=canonical, 기본 멱등 키는 canonical 로(모양만 다른 재요청은 같은 행)"
   },
   {
    "name": "channel_value_wins_over_star",
@@ -341,7 +483,14 @@
       "info|1588-1234|"
      ]
     ]
-   }
+   },
+   "after": {
+    "results": [
+     "invalid_phone"
+    ],
+    "rows": []
+   },
+   "change": "⑥ 채널 정책 — ACCEPT_KINDS(채널별 → * → [mobile]), 옛 휴대·대표·유선·국제는 명시해야 받는다(not_mobile)"
   },
   {
    "name": "landline",
@@ -360,7 +509,14 @@
       "info|02-123-4567|"
      ]
     ]
-   }
+   },
+   "after": {
+    "results": [
+     "invalid_phone"
+    ],
+    "rows": []
+   },
+   "change": "⑥ 채널 정책 — ACCEPT_KINDS(채널별 → * → [mobile]), 옛 휴대·대표·유선·국제는 명시해야 받는다(not_mobile)"
   },
   {
    "name": "international",
@@ -379,7 +535,14 @@
       "info|+1 202 555 0123|"
      ]
     ]
-   }
+   },
+   "after": {
+    "results": [
+     "invalid_phone"
+    ],
+    "rows": []
+   },
+   "change": "⑥ 채널 정책 — ACCEPT_KINDS(채널별 → * → [mobile]), 옛 휴대·대표·유선·국제는 명시해야 받는다(not_mobile)"
   },
   {
    "name": "alimtalk_hyphen",
@@ -399,7 +562,19 @@
       "talk|010-0000-0001|"
      ]
     ]
-   }
+   },
+   "after": {
+    "results": [
+     "row1"
+    ],
+    "rows": [
+     [
+      "+821000000001",
+      "talk|+821000000001|"
+     ]
+    ]
+   },
+   "change": "⑥ 입구 표 「알림」 — recipient=canonical, 기본 멱등 키는 canonical 로(모양만 다른 재요청은 같은 행)"
   },
   {
    "name": "alimtalk_rejects_legacy",
@@ -427,7 +602,14 @@
       "talk|011-000-0001|"
      ]
     ]
-   }
+   },
+   "after": {
+    "results": [
+     "invalid_phone"
+    ],
+    "rows": []
+   },
+   "change": "⑥ 채널 정책 — ACCEPT_KINDS(채널별 → * → [mobile]), 옛 휴대·대표·유선·국제는 명시해야 받는다(not_mobile)"
   },
   {
    "name": "email",
@@ -497,7 +679,20 @@
       "k1"
      ]
     ]
-   }
+   },
+   "after": {
+    "results": [
+     "row1",
+     "row1"
+    ],
+    "rows": [
+     [
+      "+821000000001",
+      "k1"
+     ]
+    ]
+   },
+   "change": "⑥ 입구 표 「알림」 — recipient=canonical, 기본 멱등 키는 canonical 로(모양만 다른 재요청은 같은 행)"
   },
   {
    "name": "explicit_key_then_default",
@@ -525,7 +720,24 @@
       "info|010-0000-0001|"
      ]
     ]
-   }
+   },
+   "after": {
+    "results": [
+     "row1",
+     "row2"
+    ],
+    "rows": [
+     [
+      "+821000000001",
+      "k1"
+     ],
+     [
+      "+821000000001",
+      "info|+821000000001|"
+     ]
+    ]
+   },
+   "change": "⑥ 입구 표 「알림」 — recipient=canonical, 기본 멱등 키는 canonical 로(모양만 다른 재요청은 같은 행)"
   },
   {
    "name": "ad_opted_out_same_form",
@@ -566,7 +778,19 @@
       "ad|010-0000-0002|"
      ]
     ]
-   }
+   },
+   "after": {
+    "results": [
+     "row1"
+    ],
+    "rows": [
+     [
+      "+821000000002",
+      "ad|+821000000002|"
+     ]
+    ]
+   },
+   "change": "⑥ 입구 표 「알림」 — recipient=canonical, 기본 멱등 키는 canonical 로(모양만 다른 재요청은 같은 행)"
   }
  ]
 }

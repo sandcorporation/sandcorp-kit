@@ -8,7 +8,7 @@ from datetime import timedelta
 from django.core.exceptions import ImproperlyConfigured
 from django.db import IntegrityError, transaction
 
-from sandcorp_kit.core import outbox
+from sandcorp_kit.core import outbox, phone
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.errors import Rejected, Transient
 from sandcorp_kit.core.models import Outbox
@@ -19,7 +19,7 @@ from sandcorp_kit.notify.channels import (
     SendResult,
     channel_for,
 )
-from sandcorp_kit.notify.models import ChannelKind, Message, OptOut, Template
+from sandcorp_kit.notify.models import PHONE_CHANNELS, ChannelKind, Message, Template
 
 TOPIC = "notify.send"
 STATUS_TOPIC = "notify.status"
@@ -76,13 +76,16 @@ def fall_back(message: Message) -> Message | None:
     """알림톡 최종 실패 → 키트가 대체 문구로 SMS/LMS 를 한 번 만든다(`fallback_of` 유일)."""
     if message.channel != ChannelKind.ALIMTALK or not message.template.fallback_template:
         return None
-    from sandcorp_kit.notify.service import queue_message, render, text_channel
+    from sandcorp_kit.notify.service import opted_out, queue_message, render, text_channel
 
-    # 대체 발송도 발송 입구와 같은 수신 거부 검사(광고는 모든 채널에서 거른다, §4 M6)
-    if (
-        message.template.purpose == Template.Purpose.AD
-        and OptOut.objects.filter(recipient=message.recipient).exists()
-    ):
+    # 대체 발송도 발송 입구와 같은 수신 거부 검사(광고는 모든 채널에서 거른다, §4 M6). 옛 거부는
+    # 원문 모양으로 남아 있으므로 canonical 과 흔한 두 모양(하이픈·숫자만)으로 대조한다.
+    try:
+        number = phone.read(message.recipient)
+        shapes = (message.recipient, number.formatted(), number.national())
+    except phone.InvalidPhone:
+        return None  # 같은 번호로 대체할 수 없다(M0.2 ⑥)
+    if message.template.purpose == Template.Purpose.AD and opted_out(*shapes):
         log.info("알림 %s: 수신 거부 받는이 — 대체 발송 안 함", message.pk)
         return None
 
@@ -103,6 +106,9 @@ def fall_back(message: Message) -> Message | None:
             return queue_message(fallback, now())
     except IntegrityError:
         return None  # 이미 대체했다
+    except phone.InvalidPhone as error:  # 새 채널의 정책이 거부 — 원 메시지 failed 그대로
+        ops.warning("알림 %s: 대체 채널 %s 정책 거부(%s)", message.pk, fallback.channel, error)
+        return None
 
 
 class SendHandler:
@@ -113,6 +119,12 @@ class SendHandler:
         message.status = Message.Status.SENDING
         message.attempts += 1
         message.save(update_fields=["status", "attempts"])
+        if message.channel in PHONE_CHANNELS:
+            try:
+                phone.read(message.recipient)
+            except phone.InvalidPhone as error:  # 옛 대기 행 — 같은 번호로 대체할 수 없다
+                _fail(message, Message.Status.FAILED, error.code, fall=False)
+                raise
         try:
             result = channel_for(message.channel).send(message)
         except Transient as error:

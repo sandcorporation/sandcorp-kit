@@ -15,6 +15,8 @@ SANDCORP_KIT = {
         "SENDER": "<등록 발신번호>",
         "SOLAPI": {"API_KEY": "…", "API_SECRET": "…", "PF_ID": "<카카오 채널 id>"},
         "AD_OPT_OUT": "무료수신거부 080…",   # 광고 본문 끝에 붙는 수신거부 안내
+        # 전화 채널이 받는 번호 종류(core.phone kind·accept_kind). 채널 값 → "*" → 기본 ["mobile"]
+        "ACCEPT_KINDS": {"*": ["mobile"], "alimtalk": ["mobile", "mobile_legacy"]},
     },
 }
 ```
@@ -42,7 +44,7 @@ SANDCORP_KIT = {
 
 | 필드 | 뜻 |
 |---|---|
-| `recipient` | 전화 또는 메일 |
+| `recipient` | 전화(`sms`·`lms`·`alimtalk` — E.164 canonical) 또는 메일(원문) |
 | `channel`, `template`, `vars` | 템플릿의 채널, 템플릿, 변수(문자열 값) |
 | `subject`, `body` | 쌓을 때 그린 결과 |
 | `due_at` | 이 시각 전에는 보내지 않는다 |
@@ -50,6 +52,7 @@ SANDCORP_KIT = {
 | `attempts` | 채널 `send` 를 부른 횟수 |
 | `provider_id` | 대행사 접수 id(메일은 `Message-ID`) |
 | `idempotency_key` | 테넌트 안에서 유일 |
+| `default_alias` | 기본 멱등 키의 정규 모양(받는이 canonical). 키를 직접 준 행은 비어 있다. 테넌트 안에서 유일(`kit_notify_message_alias`) |
 | `error` | 마지막 오류 |
 | `related_type`, `related_id` | 대상 객체(`<앱>.<모델>`, pk) |
 | `created_at`, `accepted_at`, `delivered_at` | 접수와 최종 전달을 따로 적는다 |
@@ -68,8 +71,13 @@ SANDCORP_KIT = {
 `notify.send(template_key, to=…, vars=…, due_at=None, related=None, idempotency_key=None, consent=False) -> Message`
 
 1. 지금 테넌트의 템플릿을 찾는다(없으면 404 `not_found`). 알림톡은 `kakao_status=approved` 여야 한다(아니면 400 `fields={"template":["not_approved"]}`).
+2. 전화 채널이면 받는이를 `core.phone` 으로 읽는다. 못 읽거나 채널 `ACCEPT_KINDS` 밖이면 **행을 쓰기 전** 400 `invalid_phone`(`reason`, `not_mobile` 이면 `kind`). 받는이는 canonical 로 저장하고, 대행사에는 `national()`(`010…`)로 보낸다. 메일은 그대로.
 2. 제목·본문을 그린다. 빠진 변수가 있으면 **발송 전** 400 `invalid_args`, `fields = {"vars.<이름>": ["required"]}` — 행을 쓰지 않는다. 광고는 아래 「광고」를 먼저 검사한다. 템플릿 채널이 `sms`·`lms` 면 그린 본문 길이로 둘 중 하나를 고른다(「길이」).
-3. 멱등 키: 주지 않으면 `<템플릿 키>|<수신자>|<대상 앱.모델>:<pk>`(200자를 넘으면 `sha256:<hex>`). 같은 키의 `Message` 가 있으면 그것을 돌려주고 아무것도 더 쓰지 않는다 — 같은 (템플릿·수신자·대상)은 한 번만.
+3. 멱등 키: 주지 않으면 `<템플릿 키>|<수신자 canonical>|<대상 앱.모델>:<pk>`(200자를 넘으면 `sha256:<hex>`). 같은 키의 `Message` 가 있으면 그것을 돌려주고 아무것도 더 쓰지 않는다 — 같은 (템플릿·수신자·대상)은 한 번만. 찾을 때 `default_alias` 도 본다: 같은 번호를 다른 모양(`010-…`·`+82…`·숫자만)으로 다시 불러도, 이전 전 원문 키로 쓴 행도 그 행이다.
+
+`queue_message(message, due_at)` 도 같은 읽기·정책 검사를 한다.
+
+이전 `0003_message_default_alias`: 기본 키 모양의 옛 행에 별칭을 채운다(같은 별칭이 겹치면 먼저 만든 행만, 나머지는 비우고 경고). 아직 보내지 않은 전화 행(`queued`·`sending`·`accepted`·`unknown`)의 받는이는 canonical 로 바꾸고, 못 읽는 행은 그대로 둔다 — 발송 때 `failed`·`error=invalid_phone`, 대체 발송 없음.
 4. `Message(queued)` 와 Outbox 행(`notify.send`, 키 `message:<id>`, 같은 `due_at`)을 **호출한 쪽 트랜잭션 안에서** 쓴다. 롤백되면 둘 다 없다.
 
 ### 길이
@@ -118,7 +126,7 @@ SMS·LMS 길이는 EUC-KR 바이트로 센다(한글 2, ASCII 1). 90바이트 �
 
 ### 대체 발송
 
-알림톡이 `failed` 로 끝나고 템플릿에 `fallback_template` 이 있으면, 키트가 그 문구로 SMS/LMS 를 **한 번** 쌓는다(멱등 키 `fallback:<원래 id>`, `fallback_of` 유일). 대행사 자체 대체(`disableSms`)는 끈다 — 두 번 가지 않게.
+알림톡이 `failed` 로 끝나고 템플릿에 `fallback_template` 이 있으면, 키트가 그 문구로 SMS/LMS 를 **한 번** 쌓는다(멱등 키 `fallback:<원래 id>`, `fallback_of` 유일). 대행사 자체 대체(`disableSms`)는 끈다 — 두 번 가지 않게. 대체 채널의 `ACCEPT_KINDS` 로 다시 검사해 밖이면 쌓지 않고 운영 경고(「정책 거부」)를 남긴다.
 
 ## 결과 웹훅
 

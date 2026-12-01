@@ -271,18 +271,33 @@ def _national(d: str) -> PhoneNumber:
 Stored = PhoneNumber | RawPhone
 
 
+def read(value: str) -> PhoneNumber:
+    """바깥 문법 또는 저장 표현(`+82…`·`tel:`) 하나. 틀리면 바깥 문법의 `InvalidPhone`."""
+    try:
+        return parse(value)
+    except InvalidPhone as error:
+        try:
+            return PhoneNumber.from_canonical(value)
+        except InvalidPhone:
+            raise error from None
+
+
+def mask(value: str) -> str:
+    """마스킹 규칙(K30 이 쓴다) — 읽히는 번호는 `masked()`, 옛 값은 뒤 4자리만."""
+    try:
+        return read(value).masked()
+    except InvalidPhone:
+        return RawPhone(value).masked()
+
+
 def validate(value: object) -> PhoneNumber:
     """폼·모델 검증 — 바깥 문법 또는 저장 표현. 틀리면 `ValidationError(code="invalid_phone")`."""
     if isinstance(value, PhoneNumber):
         return value
-    text = str(value)
     try:
-        return parse(text)
+        return read(str(value))
     except InvalidPhone as error:
-        try:
-            return PhoneNumber.from_canonical(text)
-        except InvalidPhone:
-            raise ValidationError(str(error), code="invalid_phone") from error
+        raise ValidationError(str(error), code="invalid_phone") from error
 
 
 class PhoneNumberFormField(forms.CharField):

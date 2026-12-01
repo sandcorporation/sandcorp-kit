@@ -33,13 +33,10 @@ def _phone(stored: object) -> str:
     """전화 칸(M0.2 ⑥) — 읽히는 번호는 `formatted()`, 옛 값(파싱 안 됨)은 원문 그대로."""
     if isinstance(stored, phone.PhoneNumber):
         return stored.formatted()
-    text = str(stored)
-    for read in (phone.parse, phone.PhoneNumber.from_canonical):
-        try:
-            return read(text).formatted()
-        except phone.InvalidPhone:
-            continue
-    return text
+    try:
+        return phone.read(str(stored)).formatted()
+    except phone.InvalidPhone:
+        return str(stored)
 
 
 def value(column: Column, stored: object) -> Cell:

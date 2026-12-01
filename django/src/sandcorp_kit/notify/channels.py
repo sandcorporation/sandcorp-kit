@@ -18,6 +18,7 @@ from django.conf import settings
 from django.core.mail import EmailMessage
 from django.utils.module_loading import import_string
 
+from sandcorp_kit.core import phone
 from sandcorp_kit.core.conf import kit_settings
 from sandcorp_kit.core.errors import Rejected, Transient
 
@@ -79,6 +80,13 @@ def channel_for(kind: str) -> Channel:
     return cast(Channel, import_string(paths[kind])())
 
 
+def address(message: Message) -> str:
+    """대행사에 넘기는 받는이 — 전화 채널은 `national()`(M0.2 ⑥), 그 밖은 저장 값 그대로."""
+    if message.channel not in ("sms", "lms", "alimtalk"):
+        return message.recipient
+    return phone.read(message.recipient).national()
+
+
 @contextmanager
 def use_channels(channels: Mapping[str, Channel]) -> Iterator[Mapping[str, Channel]]:
     _overrides.append(channels)
@@ -126,7 +134,7 @@ class FakeChannel:
         self.sent.append(
             Sent(
                 message.channel,
-                message.recipient,
+                address(message),
                 message.subject,
                 message.body,
                 message.idempotency_key,
