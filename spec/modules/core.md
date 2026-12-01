@@ -410,7 +410,7 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 | `where` | 상태 밖 적격 조건(지금 코드의 식 그대로). 시각은 `NOW`(전이 때 시계 값) |
 | `manual` | 관리 명령만 쓰는 간선. 끝 상태(`done`·`failed`·`needs_human`)에서 나가는 간선은 이것뿐 |
 
-- `transition(qs, pk, edge, *, guard=None, **fields)` → 바뀐 행 수. `UPDATE … SET <field>=to, **fields WHERE pk [AND <field> IN from_] AND where AND guard`. 테넌트 모델은 `scoped_update`. `RETURNING` 을 쓰지 않는다.
+- `transition(qs, pk, edge, *, guard=None, **fields)` → 바뀐 행 수. `UPDATE … SET <field>=to, **fields WHERE pk [AND <field> IN from_] AND where AND guard`. 테넌트 모델은 `scoped_update`. `RETURNING` 을 쓰지 않는다. `fields` 에 상태 칸이 오면 `KitConfigError`(도착 상태는 간선이 정한다 — `mirror` 도 같다).
 - `transition_or_raise` — 0행이면 다시 읽어 `NotFound`(행 없음) 또는 `IllegalTransition`(409 `illegal_transition`, extra `current`·`edge`). 모델별 `error=` 로 바꿀 수 있다.
 - `can`·`check` — DB 없는 판단. 없는 간선 이름은 `KitConfigError`.
 - 임대(열·주인 표지·길이·회수 식)는 부르는 헬퍼가 소유하고 `guard`·`fields` 로 넘긴다. 이벤트·신호·감사는 부른 서비스 함수가 낸다.

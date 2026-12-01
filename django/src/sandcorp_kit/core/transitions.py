@@ -146,6 +146,16 @@ class StateMachine:
         if obj is not None:
             setattr(obj, self.field, state)
 
+    def _no_state_field(self, fields: Mapping[str, object]) -> None:
+        """`**fields` 에 상태 칸(이름·attname)이 오면 도착 상태를 덮는다 — 설정 오류."""
+        column = self.model._meta.get_field(self.field)
+        names = {self.field, getattr(column, "attname", self.field)}
+        if names & fields.keys():
+            raise KitConfigError(
+                f"{self.model.__name__}: fields 에 상태 칸 {self.field} 을 줄 수 없다"
+                " — 도착 상태는 간선이 정한다"
+            )
+
     def _illegal(self, current: str, edge: str) -> Conflict:
         return self.error(
             f"{self.model.__name__}: {current} 에서 {edge} 할 수 없다",
@@ -166,6 +176,7 @@ class StateMachine:
         """조건부 UPDATE — `<field>=to, **fields WHERE pk [AND <field> IN from_] AND where AND
         guard`. 바뀐 행 수만 돌려준다. 테넌트 행은 `scoped_update`."""
         found = self.edge(edge)
+        self._no_state_field(fields)
         condition = Q(pk=pk)
         if not isinstance(found.from_, _Any):
             condition &= Q(**{f"{self.field}__in": sorted(found.from_)})
@@ -201,6 +212,7 @@ class StateMachine:
 
     def mirror(self, obj: models.Model, edge: str, **fields: object) -> None:
         """이미 쓴 전이를 메모리의 행에 옮긴다(DB 쓰기 없음) — 같은 행을 이어 쓰는 헬퍼용."""
+        self._no_state_field(fields)
         setattr(obj, self.field, self.edge(edge).to)
         for name, value in fields.items():
             setattr(obj, name, value)

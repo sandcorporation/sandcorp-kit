@@ -141,6 +141,20 @@ def test_transition_writes_target_and_fields(clock: FixedClock) -> None:
 
 
 @pytest.mark.django_db
+def test_state_field_in_fields_is_config_error(clock: FixedClock) -> None:
+    """`**fields` 로 상태 칸을 주면 도착 상태를 덮는다 — 설정 오류로 막고 아무것도 쓰지 않는다."""
+    row = Ticket.objects.create()
+    for call in (
+        lambda: TICKET.transition(Ticket.objects, row.pk, "claim", status="done"),
+        lambda: TICKET.transition_or_raise(Ticket.objects, row.pk, "claim", status="done"),
+        lambda: TICKET.mirror(row, "claim", status="done"),
+    ):
+        with pytest.raises(KitConfigError, match="상태 칸"):
+            call()
+    assert (_status(row.pk), row.status) == ("pending", "pending")
+
+
+@pytest.mark.django_db
 def test_transition_wrong_source_changes_nothing(clock: FixedClock) -> None:
     pk = Ticket.objects.create(status="done").pk
     assert TICKET.transition(Ticket.objects, pk, "finish") == 0
