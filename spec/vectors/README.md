@@ -45,6 +45,7 @@
 | `core/compat/errors/worker.json` | 옮기기 전 Outbox·JobRun 이 예외를 받았을 때의 상태·재시도, 만료 회수·재시도 대기 행의 `lookup` 구별(E1 #80 회귀) | `django/tests/test_vectors_core_compat_errors.py` |
 | `core/compat/errors/direct.json` | 옮기기 전 웹훅·readyz 직접 오류 응답 | `django/tests/test_vectors_core_compat_errors.py` |
 | `core/compat/notify-message/message.json` | Message 보존 계약 — notify.send 처리기의 send·lookup·failed 가 Message·Outbox 에 남기는 결과(전이표 밖) | `django/tests/test_vectors_core_compat_notify_message.py` |
+| `core/transitions/kit-testapp-ticket.json` | 전이표 `as_table()` 모양 — 시험 모델 Ticket(임대 만료 회수·ANY·manual) | `django/tests/test_core_transitions.py` |
 | `notify/sms-length.json` | SMS·LMS 길이(EUC-KR 바이트)·인코딩 불가 글자 위치 | `django/tests/test_vectors_notify_length.py` |
 | `notify/solapi-webhook.json` | 솔라피 결과 웹훅 서명·시각 창·테넌트·중복 → 상태 조회·대체 발송 | `django/tests/test_notify_solapi.py` |
 | `jobs/cron.json` | cron 식의 직전·다음 회차·틀린 식 거부 | `django/tests/test_vectors_jobs_cron.py` |

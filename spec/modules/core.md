@@ -299,6 +299,26 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 
 워커 박동 감시는 워커 밖에서 한다(납품 운영 템플릿).
 
+## 상태 전이표
+
+`core.transitions.StateMachine` — 한 모델의 상태 열 하나에 대한 전이 선언. 대상은 ImportJob·JobRun·AiRun·Outbox 넷뿐이다(`Message` 등은 보존 계약 벡터로만 고정).
+
+| 선언 | 뜻 |
+|---|---|
+| `kinds` | 상태마다 분류 하나 — `open`·`leased`·`done`·`failed`·`needs_human`. 열거형(choices)과 같은 집합 |
+| `initial` | 새 행이 가질 수 있는 상태(`check_initial`) |
+| `edges` | 이름 → `Edge(from_, to, where=, manual=)`. 도착 상태는 하나. `from_=ANY` 는 상태 조건 없음 |
+| `where` | 상태 밖 적격 조건(지금 코드의 식 그대로). 시각은 `NOW`(전이 때 시계 값) |
+| `manual` | 관리 명령만 쓰는 간선. 끝 상태(`done`·`failed`·`needs_human`)에서 나가는 간선은 이것뿐 |
+
+- `transition(qs, pk, edge, *, guard=None, **fields)` → 바뀐 행 수. `UPDATE … SET <field>=to, **fields WHERE pk [AND <field> IN from_] AND where AND guard`. 테넌트 모델은 `scoped_update`. `RETURNING` 을 쓰지 않는다.
+- `transition_or_raise` — 0행이면 다시 읽어 `NotFound`(행 없음) 또는 `IllegalTransition`(409 `illegal_transition`, extra `current`·`edge`). 모델별 `error=` 로 바꿀 수 있다.
+- `can`·`check` — DB 없는 판단. 없는 간선 이름은 `KitConfigError`.
+- 임대(열·주인 표지·길이·회수 식)는 부르는 헬퍼가 소유하고 `guard`·`fields` 로 넘긴다. 이벤트·신호·감사는 부른 서비스 함수가 낸다.
+- `as_table()` — 내보내기 모양. 벡터 `core/transitions/kit-testapp-ticket.json`.
+- 같은 (모델, 필드)를 두 번 선언하면 `KitConfigError`. 시작 검사 `kit_core.E111` — 분류 ≠ 열거형, 모르는 분류·상태, 끝 상태에서 나가는 수동 아닌 간선.
+- 경합 결과(같은 행을 두 워커가 집으면 하나만 1행)는 PostgreSQL·MySQL 에서만 약속한다.
+
 ## 시각
 
 키트 코드는 `sandcorp_kit.core.clock.now()` 로 시각을 읽는다. `SANDCORP_KIT["CLOCK"]` 은 인자 없이 만드는 `Clock`
@@ -343,7 +363,7 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 |---|---|---|
 | `Rejected` | `rejected` 400 | `InvalidArgs`(notify `Unencodable`·`TooLong` 포함)·`InvalidFilter`·`InvalidCursor`·`NoTenantContext`(auth `TenantRequired` 포함)·`CrossTenantReference`·`FeatureUnavailable`·`InvalidResetToken`·`AmbiguousCredentials`·`SocialLoginFailed`·`PromptVariableMissing`·`AiRefused`·`AiBudgetExceeded`·`FileTooLarge`·`TooManyRows`·`InvalidFile`·`ImportInvalid`·sheets `CellError` |
 | `NotFound` | `not_found` 404 | `UnknownProvider` |
-| `Conflict` | `conflict` 409 | `ProposalConflict`·`CallNotQueued`·`MessageNotQueued`·`ImportState`·`AlreadyImported`·`RevalidationFailed`·`IdentityInUse`·`LastIdentity` |
+| `Conflict` | `conflict` 409 | `IllegalTransition`(전이표)·`ProposalConflict`·`CallNotQueued`·`MessageNotQueued`·`ImportState`·`AlreadyImported`·`RevalidationFailed`·`IdentityInUse`·`LastIdentity` |
 | `NotPermitted` | `forbidden` 403 | `Unauthenticated`·`InvalidToken`·`InvalidCredentials`·`ReauthRequired`·`IdentityNotLinked`·`LoginLocked`·`InsufficientScope`·`TenantMismatch`(400)·`TenantForbidden`·`RoleProtected`·`SelfApproval`·`SessionRequired`·`RuleScopeExceedsOwner` |
 | `NeedsHuman` | `needs_human` 500 | `AiNotConfigured`·`PromptMissing` |
 | `Transient` | `unavailable` 503 | `AiUnavailable` |
@@ -375,6 +395,7 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `ai_not_configured` | 500 | 용도 경로나 모델 단가가 설정에 없다(ai) |
 | `prompt_missing` | 500 | 프롬프트 키의 활성 판도 기본 판도 없다(ai) |
 | `prompt_variable_missing` | 400 | 프롬프트 변수 값이 없다. `fields` 에 변수 이름(ai) |
+| `illegal_transition` | 409 | 전이표에 없는 전이 — 지금 상태에서 그 간선을 쓸 수 없다. `current`·`edge`(core) |
 | `proposal_conflict` | 409 | 승인 큐 제안이 이미 결정됐거나 판이 바뀌었거나 만료됐다(ai) |
 | `self_approval` | 403 | 자기 요청(요청자·규칙 owner 와 같은 user_id)은 결정할 수 없다(ai, 보안 기록) |
 | `rule_scope_exceeds_owner` | 403 | 자동화 규칙 스코프가 owner(또는 권한을 넓히는 바꾸기에서 바꾸는 사람) 스코프보다 넓어 저장·바꾸기를 하지 않았다(ai, 보안 기록) |
@@ -428,6 +449,7 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 |---|---|---|---|---|---|---|---|
 | http | `rejected` | 400 | `core.errors.Rejected` |  |  |  | `core/errors.json#rejected` |
 | http | `conflict` | 409 | `core.errors.Conflict` |  |  |  | `core/errors.json#conflict` |
+| http | `illegal_transition` | 409 | `core.transitions.IllegalTransition` |  |  | `current`·`edge` | `core/errors.json#illegaltransition` |
 | http | `forbidden` | 403 | `core.errors.NotPermitted` |  | 감사 `denied` |  | `core/errors.json#notpermitted` |
 | http | `needs_human` | 500 | `core.errors.NeedsHuman` |  |  |  | `core/errors.json#needshuman` |
 | http | `unavailable` | 503 | `core.errors.Transient` | `Retry-After`(값이 있을 때) |  |  | `core/errors.json#transient` |

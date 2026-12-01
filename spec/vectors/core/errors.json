@@ -73,6 +73,32 @@
       }
     },
     {
+      "name": "illegaltransition",
+      "class": "sandcorp_kit.core.transitions.IllegalTransition",
+      "args": [
+        "Ticket: done 에서 claim 할 수 없다"
+      ],
+      "kwargs": {
+        "extra": {
+          "current": "done",
+          "edge": "claim"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "illegal_transition",
+          "message": "Ticket: done 에서 claim 할 수 없다",
+          "fields": {},
+          "current": "done",
+          "edge": "claim"
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
       "name": "notpermitted",
       "class": "sandcorp_kit.core.errors.NotPermitted",
       "args": [

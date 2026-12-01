@@ -1,0 +1,49 @@
+{
+  "vector": "core/transitions/kit-testapp-ticket",
+  "spec": "spec/modules/core.md#상태-전이표",
+  "description": "as_table() 모양 — 시험 모델 Ticket 의 전이표(임대 만료 회수 claim·ANY·manual requeue). 실제 넷(ImportJob·JobRun·AiRun·Outbox)은 모듈마다 transitions.json",
+  "table": {
+    "model": "kit_testapp.Ticket",
+    "field": "status",
+    "kinds": {
+      "dead": "failed",
+      "done": "done",
+      "failed": "failed",
+      "pending": "open",
+      "running": "leased"
+    },
+    "initial": [
+      "pending"
+    ],
+    "edges": {
+      "claim": {
+        "from": [
+          "pending",
+          "running"
+        ],
+        "to": "running",
+        "manual": false
+      },
+      "fail": {
+        "from": "*",
+        "to": "failed",
+        "manual": false
+      },
+      "finish": {
+        "from": [
+          "running"
+        ],
+        "to": "done",
+        "manual": false
+      },
+      "requeue": {
+        "from": [
+          "dead",
+          "failed"
+        ],
+        "to": "pending",
+        "manual": true
+      }
+    }
+  }
+}

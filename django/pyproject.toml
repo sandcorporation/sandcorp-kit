@@ -41,7 +41,7 @@ conflicts = [[{ group = "django52" }, { group = "django60" }, { group = "django6
 
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "config.settings"
-pythonpath = ["example"]
+pythonpath = ["example", "."]
 testpaths = ["tests", "example/tests"]
 addopts = "--strict-markers --strict-config"
 # 멈춤 방지용 벽시계 한도. 본문 CPU 한도는 conftest.py.

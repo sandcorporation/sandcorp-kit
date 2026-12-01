@@ -89,6 +89,24 @@ def check_error_codes(
     ]
 
 
+@register()
+def check_state_machines(
+    app_configs: Sequence[AppConfig] | None = None, **kwargs: object
+) -> list[CheckMessage]:
+    """전이표 선언(`core.transitions.MACHINES`) — 분류 = 열거형, 끝 상태 간선은 manual 만."""
+    from sandcorp_kit.core.transitions import MACHINES
+
+    return [
+        Error(
+            f"전이표 {label}.{field}: {problem}",
+            hint="spec/modules/core.md 「상태 전이표」 규약을 따른다.",
+            id="kit_core.E111",
+        )
+        for (label, field), machine in sorted(MACHINES.items())
+        for problem in machine.problems()
+    ]
+
+
 def _import_kit_modules() -> None:
     """설치된 키트 앱의 모듈을 모두 불러 오류 클래스를 빠짐없이 본다.
 

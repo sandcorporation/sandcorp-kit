@@ -1,0 +1,52 @@
+"""시험 전용 모델. 마이그레이션 없이 시험 DB 에 만들어진다(run_syncdb)."""
+
+from __future__ import annotations
+
+from django.db import models
+from django.db.models import Q
+
+from sandcorp_kit.core.transitions import (
+    ANY,
+    DONE,
+    FAILED,
+    LEASED,
+    NOW,
+    OPEN,
+    Edge,
+    StateMachine,
+)
+
+
+class Ticket(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "pending"
+        RUNNING = "running"
+        DONE = "done"
+        FAILED = "failed"
+        DEAD = "dead"
+
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
+    attempts = models.IntegerField(default=0)
+    locked_until = models.DateTimeField(null=True, blank=True)
+    note = models.CharField(max_length=50, blank=True, default="")
+
+    def __str__(self) -> str:
+        return f"Ticket {self.pk} {self.status}"
+
+
+TICKET = StateMachine(
+    Ticket,
+    kinds={"pending": OPEN, "running": LEASED, "done": DONE, "failed": FAILED, "dead": FAILED},
+    initial={"pending"},
+    edges={
+        # 임대 만료일 때만 running 을 다시 집는다(Outbox·ImportJob 의 회수 식 꼴).
+        "claim": Edge(
+            {"pending", "running"},
+            "running",
+            where=~Q(status="running") | Q(locked_until__isnull=True) | Q(locked_until__lte=NOW),
+        ),
+        "finish": Edge({"running"}, "done"),
+        "fail": Edge(ANY, "failed"),
+        "requeue": Edge({"failed", "dead"}, "pending", manual=True),
+    },
+)
