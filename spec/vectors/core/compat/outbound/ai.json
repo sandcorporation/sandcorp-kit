@@ -75,12 +75,13 @@
         "https://api.anthropic.com/v1/messages": {"fail": "body"}
       },
       "expect": {
-        "runs": [
-          {"provider": "anthropic", "status": "error", "charged": "ceiling"},
-          {"provider": "openai", "status": "ok", "charged": "usage"}
-        ],
-        "http": 200,
-        "calls": 2
+        "runs": [{"provider": "anthropic", "status": "error", "charged": "ceiling", "error_code": "provider_uncertain"}],
+        "http": 503,
+        "calls": 1
+      },
+      "was": {
+        "expect": {"runs": [{"provider": "anthropic", "status": "error", "charged": "ceiling"}, {"provider": "openai", "status": "ok", "charged": "usage"}], "http": 200, "calls": 2},
+        "why": "Y14 — C10: 요청을 보낸 뒤 응답을 잃으면(effect=possible) 과금됐을 수 있어 대체하지 않는다. 예약액으로 정산하고 error_code provider_uncertain, 503."
       }
     },
     {
@@ -92,10 +93,14 @@
       "expect": {
         "runs": [
           {"provider": "anthropic", "status": "error", "charged": "usage"},
-          {"provider": "openai", "status": "error", "charged": "ceiling"}
+          {"provider": "openai", "status": "error", "charged": "ceiling", "error_code": "provider_uncertain"}
         ],
         "http": 503,
         "calls": 2
+      },
+      "was": {
+        "expect": {"runs": [{"provider": "anthropic", "status": "error", "charged": "usage"}, {"provider": "openai", "status": "error", "charged": "ceiling"}], "http": 503, "calls": 2},
+        "why": "Y14 — C10: 결과는 같고 응답을 잃은 실행에 error_code provider_uncertain 이 붙는다."
       }
     },
     {
@@ -107,18 +112,29 @@
         }
       },
       "expect": {
-        "runs": [{"provider": "anthropic", "status": "ok", "charged": "usage"}],
-        "http": 200,
+        "runs": [{"provider": "anthropic", "status": "error", "charged": "ceiling", "error_code": "provider_uncertain"}],
+        "http": 503,
         "calls": 1
+      },
+      "was": {
+        "expect": {"runs": [{"provider": "anthropic", "status": "ok", "charged": "usage"}], "http": 200, "calls": 1},
+        "why": "Y14 — 관문은 Content-Encoding 을 풀지 않고 받은 뒤 해석 실패(body 단계, effect=possible)로 본다 → C10 불확실, 대체 없음."
       }
     },
     {
       "name": "anthropic_private_address",
       "dns": {"api.anthropic.com": ["10.0.0.5"]},
       "expect": {
-        "runs": [{"provider": "anthropic", "status": "ok", "charged": "usage"}],
+        "runs": [
+          {"provider": "anthropic", "status": "error", "charged": "ceiling"},
+          {"provider": "openai", "status": "ok", "charged": "usage"}
+        ],
         "http": 200,
         "calls": 1
+      },
+      "was": {
+        "expect": {"runs": [{"provider": "anthropic", "status": "ok", "charged": "usage"}], "http": 200, "calls": 1},
+        "why": "Y14 — C5: 이름이 사설 주소로 풀리면 연결 전에 거부(effect=none). 예약액으로 정산하고 다음 경로로 한 번 넘어간다."
       }
     },
     {
@@ -130,10 +146,14 @@
       "expect": {
         "runs": [
           {"provider": "anthropic", "status": "error", "charged": "usage"},
-          {"provider": "openai", "status": "ok", "charged": "usage"}
+          {"provider": "openai", "status": "error", "charged": "ceiling"}
         ],
-        "http": 200,
-        "calls": 2
+        "http": 503,
+        "calls": 1
+      },
+      "was": {
+        "expect": {"runs": [{"provider": "anthropic", "status": "error", "charged": "usage"}, {"provider": "openai", "status": "ok", "charged": "usage"}], "http": 200, "calls": 2},
+        "why": "Y14 — C5: NAT64(64:ff9b::/96) 안의 IPv4 가 사설이면 거부 — 연결 0."
       }
     },
     {
@@ -144,9 +164,16 @@
       },
       "dns": {"llm.example.test": ["93.184.215.14"]},
       "expect": {
-        "runs": [{"provider": "anthropic", "status": "ok", "charged": "usage"}],
+        "runs": [
+          {"provider": "anthropic", "status": "error", "charged": "ceiling"},
+          {"provider": "openai", "status": "ok", "charged": "usage"}
+        ],
         "http": 200,
         "calls": 1
+      },
+      "was": {
+        "expect": {"runs": [{"provider": "anthropic", "status": "ok", "charged": "usage"}], "http": 200, "calls": 1},
+        "why": "Y14 — C5: 허용 목록(OUTBOUND.ALLOW)에 없는 http 출처는 연결 전에 거부(scheme) → 다음 경로."
       }
     },
     {

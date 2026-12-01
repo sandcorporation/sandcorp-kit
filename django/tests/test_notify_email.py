@@ -23,8 +23,10 @@ from sandcorp_kit.notify.channels import (
     message_id,
     use_channels,
 )
+from sandcorp_kit.notify.checks import check_smtp_timeout
 from sandcorp_kit.notify.models import Message, Template
 from tests.mail import failing_mail
+from tests.smtp import scripted_smtp
 
 START = datetime(2026, 3, 2, 9, 0, tzinfo=UTC)
 
@@ -215,3 +217,16 @@ def test_smtp_crash_after_send_is_unknown(tenant: Tenant, clock: FixedClock) -> 
     message.refresh_from_db()
     assert message.status == "unknown"
     assert mail.outbox == []
+
+
+@pytest.mark.parametrize(("timeout", "warned"), [(None, ["kit_notify.W001"]), (10, [])])
+def test_smtp_without_timeout_is_warned(
+    monkeypatch: pytest.MonkeyPatch, timeout: int | None, warned: list[str]
+) -> None:
+    """멈춘 SMTP 서버에 워커가 끝없이 묶이지 않게 — 시간 한도가 없으면 경고."""
+    with scripted_smtp(monkeypatch, timeout=timeout):
+        assert [m.id for m in check_smtp_timeout(None)] == warned
+
+
+def test_smtp_check_ignores_other_backends() -> None:
+    assert check_smtp_timeout(None) == []  # 시험 기본은 locmem

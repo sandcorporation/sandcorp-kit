@@ -19,6 +19,8 @@ from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.errors import Rejected, Transient
 from sandcorp_kit.core.principal import Principal
 
+PROVIDER_UNCERTAIN = "provider_uncertain"
+
 
 class AiBudgetExceeded(Rejected):
     code = "ai_budget_exceeded"
@@ -100,8 +102,17 @@ def run(
         except ProviderError as error:
             # 응답이 왔으면 과금된 usage 만큼, 응답 없이 끊겼으면 최대 비용(예약액)으로.
             charged = budget.cost(unit, error.usage, fx) if error.answered else ceiling
-            budget.settle(record, charged, AiRun.Status.ERROR, usage=error.usage, error=str(error))
+            budget.settle(
+                record,
+                charged,
+                AiRun.Status.ERROR,
+                usage=error.usage,
+                error=str(error),
+                error_code=PROVIDER_UNCERTAIN if error.uncertain else "",
+            )
             record.refresh_from_db()
+            if error.uncertain:  # 보낸 뒤 응답을 잃음 — 과금됐을 수 있어 대체하지 않는다(C10)
+                return record
             previous = record
             continue
         status = AiRun.Status.REFUSED if answer.refused else AiRun.Status.OK

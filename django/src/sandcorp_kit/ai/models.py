@@ -89,6 +89,8 @@ class AiRun(TenantScoped):
     latency_ms = models.PositiveIntegerField(default=0)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
     error = models.TextField(blank=True, default="")
+    # 기계가 읽는 오류 갈래 — `provider_uncertain`(보낸 뒤 응답을 잃음, C10). 그 밖은 빈 값.
+    error_code = models.CharField(max_length=40, blank=True, default="")
     # 부른 주체 — 내부 사용자 id, 없으면 `iss sub`. `principal_kind` 는 user·client·ai·system·job.
     principal = models.CharField(max_length=300)
     principal_kind = models.CharField(max_length=16)

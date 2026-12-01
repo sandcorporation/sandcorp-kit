@@ -32,7 +32,8 @@ SANDCORP_KIT["AI"] = {
 - `usage.in` 은 캐시에서 읽지 않은 입력, `cached` 는 캐시에서 읽은 입력. openai 는 `prompt_tokens − cached_tokens` 를 `in` 으로.
 - JSON 출력: 어댑터가 스키마를 시스템 지시 끝에 붙이고 답을 JSON 으로 읽는다(코드 울타리는 걷는다). 못 읽으면 응답이 온 오류.
 - 거절: anthropic `stop_reason=refusal`, openai `message.refusal` → `refused=true`(오류 아님, 상태 `refused`).
-- 오류: HTTP 4xx·5xx 나 본문을 못 읽음 → 「응답 온 오류」(usage 가 있으면 그만큼 과금). 연결 실패·시간 초과 → 「응답 없는 오류」(최대 비용으로 과금).
+- 오류: HTTP 4xx·5xx 나 본문을 못 읽음 → 「응답 온 오류」(usage 가 있으면 그만큼 과금). 요청 전 실패(관문 거부·연결 실패 — `effect=none`) → 「응답 없는 오류」(최대 비용으로 과금). 요청을 보낸 뒤 응답을 잃음(`OutboundFailed` `effect=possible` — 끊김·시간 초과·압축 응답) → 「불확실」(최대 비용으로 과금, 대체하지 않음).
+- 바깥 호출은 관문(core.md 「안전한 외부 HTTP」) — 제공자마다 `configured("ai.provider/<이름>", origins=[BASE_URL 출처], limits=Limits.LLM)`, 키는 `Header` 로 끝점에만. 어댑터는 `Provider(options=None, *, transport=None)`(옵션 기본은 `PROVIDERS.<이름>`), 시험은 `transport=Provider.transmitter(options, network=FakeNetwork(…).network)`.
 
 | 어댑터 | 요청 |
 |---|---|
@@ -57,7 +58,7 @@ SANDCORP_KIT["AI"] = {
 
 ## AiRun
 
-`id`(ULID), `tenant`, `purpose`, `prompt_version`, `provider`, `model`, `input_ref`(대상), `input_digest`(sha256(system + 빈 줄 두 개 + 렌더한 입력)), `input_text`(STORE_INPUT 일 때만), `output{text, model, json?, tool_calls?}`, `usage{in, out, cached}`, `cost_krw`, `reserved_krw`, `month`, `latency_ms`, `status`, `error`, `principal`(내부 사용자 id, 없으면 `iss sub`), `principal_kind`, `fallback_from`, `created_at`, `settled_at`.
+`id`(ULID), `tenant`, `purpose`, `prompt_version`, `provider`, `model`, `input_ref`(대상), `input_digest`(sha256(system + 빈 줄 두 개 + 렌더한 입력)), `input_text`(STORE_INPUT 일 때만), `output{text, model, json?, tool_calls?}`, `usage{in, out, cached}`, `cost_krw`, `reserved_krw`, `month`, `latency_ms`, `status`, `error`, `error_code`(`provider_uncertain` 또는 빈 값), `principal`(내부 사용자 id, 없으면 `iss sub`), `principal_kind`, `fallback_from`, `created_at`, `settled_at`.
 
 | 상태 | 뜻 |
 |---|---|
@@ -84,7 +85,7 @@ SANDCORP_KIT["AI"] = {
 
 1. 프롬프트 키(기본은 용도)의 활성 판을 고르고 변수를 넣는다.
 2. 용도 경로의 앞 모델부터: 예약 → 호출 → 정산. 한도에 걸리면 거기서 끝(`budget_exceeded`, 대체로 넘어가지 않음).
-3. 제공자 오류면 다음 모델로 넘어가 **새로 예약**한다(`fallback_from` 이 앞 실행). 모델마다 한 번.
+3. 제공자 오류면 다음 모델로 넘어가 **새로 예약**한다(`fallback_from` 이 앞 실행). 모델마다 한 번. 단 「불확실」(보낸 뒤 응답 잃음)은 과금됐을 수 있어 넘어가지 않는다 — 예약액으로 정산하고 `error_code=provider_uncertain`, `raise_for` 는 503.
 4. 끝난 실행마다 `ai.run.completed`.
 
 `raise_for(run)`: ok 가 아니면 `ai_budget_exceeded`(429)·`ai_refused`(422)·`ai_unavailable`(503).

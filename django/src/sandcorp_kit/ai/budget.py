@@ -200,6 +200,7 @@ def settle(
     output: JSON = None,
     latency_ms: int = 0,
     error: str = "",
+    error_code: str = "",
 ) -> bool:
     """예약을 풀고 실제 비용을 예약한 달에 더한다. 이미 정산됐으면 아무것도 안 하고 거짓."""
     _ensure_budget(run.month)
@@ -211,6 +212,7 @@ def settle(
             "settled_at": now(),
             "latency_ms": latency_ms,
             "error": error[:2000],
+            "error_code": error_code,
         }
         if usage is not None:
             values["usage"] = usage.as_json()

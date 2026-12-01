@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
-from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -14,6 +13,7 @@ import pytest
 from django.conf import settings
 from django.core.checks import run_checks
 from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
 from django.test import override_settings
 
 from sandcorp_kit.ai import budget, prompts, service
@@ -22,7 +22,6 @@ from sandcorp_kit.ai.providers import (
     JSON,
     AnthropicProvider,
     FakeProvider,
-    HttpResponse,
     LlmRequest,
     LlmResponse,
     Message,
@@ -37,6 +36,7 @@ from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.jobs.registry import get as registered
+from tests.fake_http import Answer, FakeHttp, Step
 
 RECORDED = Path(__file__).resolve().parents[2] / "spec" / "vectors" / "ai" / "recorded"
 START = datetime(2026, 3, 10, 1, 0, tzinfo=UTC)
@@ -346,34 +346,44 @@ def test_concurrent_reservations_never_exceed_limit() -> None:
 # ── 제공자 고정본(문서 예시 모양) 재생 ──────────────────────────────
 
 
-@dataclass
-class FakeHttp:
-    answers: list[HttpResponse | Exception]
-    requests: list[tuple[str, str, dict[str, str], dict[str, object]]] = field(default_factory=list)
-
-    def __call__(
-        self, method: str, url: str, headers: Mapping[str, str], body: bytes | None
-    ) -> HttpResponse:
-        self.requests.append((method, url, dict(headers), json.loads(body or b"{}")))
-        answer = self.answers.pop(0)
-        if isinstance(answer, Exception):
-            raise answer
-        return answer
+ANTHROPIC = "https://api.anthropic.com/v1/messages"
+OPENAI = "https://api.openai.com/v1/chat/completions"
 
 
-def recorded(name: str) -> HttpResponse:
+def serving[P: (AnthropicProvider, OpenAIProvider)](cls: type[P], http: FakeHttp) -> P:
+    """설정의 계정 옵션으로 만든 제공자 — 전송기만 `http` 의 가짜 네트워크로."""
+    provider = cls()
+    provider.transport = cls.transmitter(provider.options, network=http.network)
+    return provider
+
+
+def fake_anthropic(answers: list[Step]) -> FakeHttp:
+    return FakeHttp(answers).serve(ANTHROPIC)
+
+
+def fake_openai(answers: list[Step]) -> FakeHttp:
+    return FakeHttp(answers).serve(OPENAI)
+
+
+def sent(http: FakeHttp, index: int = 0) -> tuple[str, str, dict[str, str], dict[str, object]]:
+    seen = http.requests[index]
+    body: dict[str, object] = json.loads(seen.body or b"{}")
+    return seen.method, seen.url, seen.headers, body
+
+
+def recorded(name: str) -> Answer:
     data = json.loads((RECORDED / name).read_text())
-    return HttpResponse(int(data["status"]), json.dumps(data["body"]).encode())
+    return Answer(int(data["status"]), json.dumps(data["body"]).encode())
 
 
 REQUEST = LlmRequest("m", "sys", [Message("user", "hi")], 50, temperature=0.2)
 
 
 def test_anthropic_recorded_ok() -> None:
-    http = FakeHttp([recorded("anthropic/messages.json")])
+    http = fake_anthropic([recorded("anthropic/messages.json")])
     with override_settings(SANDCORP_KIT=ai(PROVIDERS={"anthropic": {"API_KEY": "k-test"}})):
-        answer = AnthropicProvider(http).complete(REQUEST)
-    method, url, headers, body = http.requests[0]
+        answer = serving(AnthropicProvider, http).complete(REQUEST)
+    method, url, headers, body = sent(http)
     assert (method, url) == ("POST", "https://api.anthropic.com/v1/messages")
     assert headers["x-api-key"] == "k-test" and headers["anthropic-version"] == "2023-06-01"
     assert body == {
@@ -389,10 +399,10 @@ def test_anthropic_recorded_ok() -> None:
 
 
 def test_anthropic_recorded_refusal_and_overloaded() -> None:
-    http = FakeHttp(
+    http = fake_anthropic(
         [recorded("anthropic/messages-refusal.json"), recorded("anthropic/overloaded.json")]
     )
-    provider = AnthropicProvider(http)
+    provider = serving(AnthropicProvider, http)
     assert provider.complete(REQUEST).refused
     with pytest.raises(ProviderError) as caught:
         provider.complete(REQUEST)
@@ -401,12 +411,14 @@ def test_anthropic_recorded_refusal_and_overloaded() -> None:
 
 
 def test_openai_recorded_ok_and_rate_limit() -> None:
-    http = FakeHttp([recorded("openai/chat-completions.json"), recorded("openai/rate-limit.json")])
+    http = fake_openai(
+        [recorded("openai/chat-completions.json"), recorded("openai/rate-limit.json")]
+    )
     with override_settings(SANDCORP_KIT=ai(PROVIDERS={"openai": {"API_KEY": "k-test"}})):
-        answer = OpenAIProvider(http).complete(REQUEST)
+        answer = serving(OpenAIProvider, http).complete(REQUEST)
         with pytest.raises(ProviderError) as caught:
-            OpenAIProvider(http).complete(REQUEST)
-    _, url, headers, body = http.requests[0]
+            serving(OpenAIProvider, http).complete(REQUEST)
+    _, url, headers, body = sent(http)
     assert url == "https://api.openai.com/v1/chat/completions"
     assert headers["Authorization"] == "Bearer k-test"
     assert body["messages"] == [
@@ -422,28 +434,121 @@ def test_openai_recorded_ok_and_rate_limit() -> None:
 def test_json_output_parsed() -> None:
     body = json.loads((RECORDED / "anthropic/messages.json").read_text())
     body["body"]["content"] = [{"type": "text", "text": '```json\n{"summary": "ok"}\n```'}]
-    http = FakeHttp([HttpResponse(200, json.dumps(body["body"]).encode())])
+    http = fake_anthropic([Answer(200, json.dumps(body["body"]).encode())])
     schema: dict[str, JSON] = {"type": "object", "properties": {"summary": {"type": "string"}}}
-    answer = AnthropicProvider(http).complete(
+    answer = serving(AnthropicProvider, http).complete(
         LlmRequest("m", "sys", [Message("user", "hi")], 50, response_schema=schema)
     )
     assert answer.json == {"summary": "ok"}
-    assert "JSON 스키마" in str(http.requests[0][3]["system"])
+    assert "JSON 스키마" in str(sent(http)[3]["system"])
 
 
 def test_connection_failure_is_unanswered() -> None:
-    http = FakeHttp([TimeoutError("read timed out")])
+    http = fake_openai(["connect"])
     with pytest.raises(ProviderError) as caught:
-        OpenAIProvider(http).complete(REQUEST)
+        serving(OpenAIProvider, http).complete(REQUEST)
     assert not caught.value.answered
 
 
 def test_remote_route_falls_back_to_openai(tenant: Tenant, clock: FixedClock) -> None:
     prompts.default_prompt("remote.summary", template="{{ x }}", params={"max_tokens": 50})
-    anthropic = AnthropicProvider(FakeHttp([recorded("anthropic/overloaded.json")]))
-    openai = OpenAIProvider(FakeHttp([recorded("openai/chat-completions.json")]))
+    anthropic = serving(AnthropicProvider, fake_anthropic([recorded("anthropic/overloaded.json")]))
+    openai = serving(OpenAIProvider, fake_openai([recorded("openai/chat-completions.json")]))
     with use_provider("anthropic", anthropic), use_provider("openai", openai):
         run = service.run(WHO, "remote.summary", variables={"x": "hi"})
     assert (run.status, run.provider, run.model) == ("ok", "openai", "gpt-example")
     assert run.usage == {"in": 15, "out": 10, "cached": 4}
     assert AiRun.objects.get(pk=run.fallback_from_id).provider == "anthropic"
+
+
+def test_reply_lost_is_uncertain_and_not_retried_elsewhere(
+    tenant: Tenant, clock: FixedClock
+) -> None:
+    """C10 — 요청을 보낸 뒤 응답을 잃으면(effect=possible) 대체 없이 예약액 정산·503."""
+    prompts.default_prompt("remote.summary", template="{{ x }}", params={"max_tokens": 50})
+    lost = fake_anthropic(["body"])
+    openai = fake_openai([recorded("openai/chat-completions.json")])
+    with (
+        use_provider("anthropic", serving(AnthropicProvider, lost)),
+        use_provider("openai", serving(OpenAIProvider, openai)),
+    ):
+        run = service.run(WHO, "remote.summary", variables={"x": "hi"})
+    with pytest.raises(service.AiUnavailable):
+        service.raise_for(run)
+    assert AiRun.objects.get().pk == run.pk
+    assert (run.provider, run.status, run.error_code) == (
+        "anthropic",
+        "error",
+        "provider_uncertain",
+    )
+    assert run.cost_krw == run.reserved_krw > 0
+    assert (len(lost.requests), openai.requests) == (1, [])
+
+
+def test_connect_failure_falls_back_once(tenant: Tenant, clock: FixedClock) -> None:
+    """effect=none(요청 바이트 0) — 다음 경로로 한 번 넘어간다."""
+    prompts.default_prompt("remote.summary", template="{{ x }}", params={"max_tokens": 50})
+    down = fake_anthropic(["connect"])
+    openai = fake_openai([recorded("openai/chat-completions.json")])
+    with (
+        use_provider("anthropic", serving(AnthropicProvider, down)),
+        use_provider("openai", serving(OpenAIProvider, openai)),
+    ):
+        run = service.run(WHO, "remote.summary", variables={"x": "hi"})
+    assert (run.status, run.provider) == ("ok", "openai")
+    assert AiRun.objects.get(pk=run.fallback_from_id).error_code == ""
+    assert (down.requests, len(openai.requests)) == ([], 1)
+
+
+@pytest.mark.parametrize("cls", [AnthropicProvider, OpenAIProvider])
+def test_private_address_makes_no_connection(cls: type[AnthropicProvider | OpenAIProvider]) -> None:
+    url = ANTHROPIC if cls is AnthropicProvider else OPENAI
+    host = url.split("/")[2]
+    http = FakeHttp([recorded("anthropic/messages.json")], dns={host: ["10.0.0.5"]})
+    http.net.route(url, http._answer)
+    provider = cls()
+    provider.transport = cls.transmitter(provider.options, network=http.network)
+    with pytest.raises(ProviderError) as caught:
+        provider.complete(REQUEST)
+    assert (caught.value.answered, caught.value.uncertain) == (False, False)
+    assert (http.requests, http.net.calls) == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("cls", "url", "name", "value"),
+    [
+        (AnthropicProvider, ANTHROPIC, "x-api-key", "k-test"),
+        (OpenAIProvider, OPENAI, "authorization", "Bearer k-test"),
+    ],
+)
+def test_api_key_goes_only_to_its_endpoint(
+    cls: type[AnthropicProvider | OpenAIProvider], url: str, name: str, value: str
+) -> None:
+    """키는 정한 출처·POST·경로에만 붙는다 — 다른 경로로 보내면 붙지 않는다."""
+    other = url.rsplit("/", 1)[0] + "/other"
+    http = FakeHttp([Answer(200, b"{}"), Answer(200, b"{}")]).serve(url, other)
+    provider = cls({"API_KEY": "k-test"})
+    transmitter = cls.transmitter(provider.options, network=http.network)
+    transmitter.fetch(url, method="POST", body=b"{}")
+    transmitter.fetch(other, method="POST", body=b"{}")
+    first, second = ({k.lower(): v for k, v in seen.headers.items()} for seen in http.requests)
+    assert first[name] == value
+    assert name not in second
+
+
+@pytest.mark.django_db(transaction=True)
+def test_error_code_migration_rolls_back() -> None:
+    executor = MigrationExecutor(connection)
+    executor.migrate([("kit_ai", "0004_rulerun_depth")])
+    with connection.cursor() as cursor:
+        columns = [
+            c.name for c in connection.introspection.get_table_description(cursor, "kit_ai_airun")
+        ]
+    assert "error_code" not in columns
+    executor.loader.build_graph()
+    executor.migrate([("kit_ai", "0005_airun_error_code")])
+    with connection.cursor() as cursor:
+        columns = [
+            c.name for c in connection.introspection.get_table_description(cursor, "kit_ai_airun")
+        ]
+    assert "error_code" in columns

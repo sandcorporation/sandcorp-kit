@@ -11,7 +11,6 @@ from sandcorp_kit.ai import budget, prompts, service
 from sandcorp_kit.ai.models import AiRun
 from sandcorp_kit.ai.providers import (
     AnthropicProvider,
-    HttpResponse,
     OpenAIProvider,
     Usage,
     use_provider,
@@ -19,7 +18,9 @@ from sandcorp_kit.ai.providers import (
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import KitError
 from sandcorp_kit.core.models import Tenant
+from sandcorp_kit.core.outbound.testing import FakeNetwork
 from sandcorp_kit.core.principal import Principal
+from tests.fake_http import PUBLIC_IP
 from tests.vectors import VECTORS, Case, cases, load
 
 pytestmark = pytest.mark.django_db
@@ -77,44 +78,48 @@ def tenant() -> Iterator[Tenant]:
         yield tenant
 
 
-class Calls:
-    def __init__(self, replies: Mapping[str, Mapping[str, object]]) -> None:
-        self.replies = replies
-        self.count = 0
+DEFAULTS: dict[str, Mapping[str, object]] = {
+    ANTHROPIC: {"recorded": "anthropic/messages.json"},
+    OPENAI: {"recorded": "openai/chat-completions.json"},
+}
 
-    def __call__(
-        self, method: str, url: str, headers: Mapping[str, str], body: bytes | None
-    ) -> HttpResponse:
-        default = {
-            ANTHROPIC: {"recorded": "anthropic/messages.json"},
-            OPENAI: {"recorded": "openai/chat-completions.json"},
-        }
-        spec = self.replies.get(url) or default.get(url) or {"recorded": "anthropic/messages.json"}
-        if spec.get("fail") == "connect":
-            raise ConnectionError("연결 거부")
-        self.count += 1
-        if spec.get("fail") == "body":
-            raise TimeoutError("응답 머리 뒤 끊김")
-        status, data = answer(spec)
-        return HttpResponse(status, data)
+
+def network_for(case: Case) -> FakeNetwork:
+    """`replies` 를 주소별 고정본으로. 이름은 `dns` 가 없으면 공인 주소로 푼다."""
+    net = FakeNetwork({"api.anthropic.com": [PUBLIC_IP], "api.openai.com": [PUBLIC_IP]})
+    for host, addresses in case.get("dns", {}).items():
+        net.answers(host, addresses)
+    for url, spec in {**DEFAULTS, **case.get("replies", {})}.items():
+        status, body = answer(spec)
+        headers = spec.get("headers", {})
+        assert isinstance(headers, dict)
+        fail = spec.get("fail")
+        net.reply(url, status=status, headers=headers, body=body, fail=fail)
+    return net
+
+
+def serving[P: (AnthropicProvider, OpenAIProvider)](cls: type[P], net: FakeNetwork) -> P:
+    provider = cls()
+    provider.transport = cls.transmitter(provider.options, network=net.network)
+    return provider
 
 
 @pytest.mark.parametrize("case", cases(VECTOR, KEYS))
 def test_ai_compat(case: Case, tenant: Tenant) -> None:
     prompts.default_prompt("remote.summary", template="{{ x }}", params={"max_tokens": 50})
-    calls = Calls(case.get("replies", {}))
-    with (
-        override_settings(SANDCORP_KIT=settings_for(case)),
-        use_provider("anthropic", AnthropicProvider(calls)),
-        use_provider("openai", OpenAIProvider(calls)),
-    ):
-        run = service.run(WHO, "remote.summary", variables={"x": "hi"})
+    net = network_for(case)
+    with override_settings(SANDCORP_KIT=settings_for(case)):
+        with (
+            use_provider("anthropic", serving(AnthropicProvider, net)),
+            use_provider("openai", serving(OpenAIProvider, net)),
+        ):
+            run = service.run(WHO, "remote.summary", variables={"x": "hi"})
         try:
             service.raise_for(run)
             status = 200
         except KitError as error:
             status = error.status
-        check(case["expect"], status, calls.count)
+        check(case["expect"], status, len(net.calls))
 
 
 def check(expect: Mapping[str, object], status: int, calls: int) -> None:
@@ -130,5 +135,5 @@ def check(expect: Mapping[str, object], status: int, calls: int) -> None:
             price = budget.price(budget.Target(row.provider, row.model))
             assert row.cost_krw == budget.cost(price, used, budget.krw_per_usd())
         if "error_code" in wanted:
-            assert getattr(row, "error_code", None) == wanted["error_code"]
+            assert row.error_code == wanted["error_code"]
     assert (status, calls) == (expect["http"], expect["calls"])

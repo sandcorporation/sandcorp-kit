@@ -8,19 +8,22 @@ from __future__ import annotations
 
 import hashlib
 import smtplib
-from collections.abc import Iterator, Mapping
+from collections.abc import Buffer, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, ClassVar, Protocol, cast
 
 from django.conf import settings
+from django.core import mail
 from django.core.mail import EmailMessage
+from django.core.mail.backends.base import BaseEmailBackend
+from django.core.mail.backends.smtp import EmailBackend as SmtpBackend
 from django.utils.module_loading import import_string
 
 from sandcorp_kit.core import phone
 from sandcorp_kit.core.conf import kit_settings
-from sandcorp_kit.core.errors import Rejected, Transient
+from sandcorp_kit.core.errors import NeedsHuman, Rejected, Transient
 
 if TYPE_CHECKING:
     from sandcorp_kit.notify.models import Message
@@ -163,11 +166,40 @@ def message_id(idempotency_key: str) -> str:
     return f"<{digest}@{domain}>"
 
 
+class DataLost(smtplib.SMTPServerDisconnected):
+    """`DATA` 명령을 보낸 뒤 서버 응답 없이 끊김·시간 초과 — 받았는지 모른다(`effect=possible`)."""
+
+
+def mailer() -> BaseEmailBackend:
+    """기본 메일러(6.1 `mail.mailers.default`, 그 전 `get_connection()`)."""
+    mailers = getattr(mail, "mailers", None)
+    if mailers is not None:
+        backend: BaseEmailBackend = mailers.default
+        return backend
+    return mail.get_connection(fail_silently=False)
+
+
+def _watch_data(connection: smtplib.SMTP) -> None:
+    """이 연결의 `data()` 가 응답 없이 끊기면 `DataLost` 로 바꾼다(서버가 답한 거절은 그대로)."""
+    send_data = connection.data
+
+    def data(msg: Buffer | str) -> tuple[int, bytes]:
+        try:
+            return send_data(msg)
+        except smtplib.SMTPResponseException:
+            raise
+        except OSError as error:  # 끊김(SMTPServerDisconnected)·시간 초과·소켓 오류
+            raise DataLost(f"DATA 뒤 {type(error).__name__}: {error}") from error
+
+    connection.data = data  # type: ignore[method-assign]  # 이 연결 하나만 감싼다
+
+
 class SmtpChannel:
     """Django 메일 설정(5.2–6.0 `EMAIL_BACKEND`, 6.1 `MAILERS`)으로 보낸다.
 
     SMTP 는 보낸 메일을 다시 조회할 수 없다(`can_lookup=False`). 같은 멱등 키는 같은
-    `Message-ID` 로 나간다.
+    `Message-ID` 로 나간다. SMTP 백엔드면 `DATA` 뒤 끊김(응답 없음)을 `NeedsHuman` → Outbox
+    `unknown` 으로 가른다(core.md 「관문 밖」 SMTP ①) — 그 앞 끊김은 `Transient`(재시도).
     """
 
     can_lookup: ClassVar[bool] = False
@@ -182,7 +214,9 @@ class SmtpChannel:
             headers={"Message-ID": mid},
         )
         try:
-            email.send(fail_silently=False)
+            _deliver(mailer(), email)
+        except DataLost as error:
+            raise NeedsHuman(str(error)) from error
         except smtplib.SMTPResponseException as error:
             raise _by_code(error.smtp_code, str(error)) from error
         except smtplib.SMTPRecipientsRefused as error:
@@ -190,7 +224,7 @@ class SmtpChannel:
             temporary = bool(codes) and all(400 <= c < 500 for c in codes)
             raise (Transient if temporary else Rejected)(str(error)) from error
         except (smtplib.SMTPException, OSError) as error:
-            # 연결 끊김·시간 초과 등 — 서버가 받았다는 응답이 없었다.
+            # 연결 끊김·시간 초과 등 — DATA 앞이라 서버가 메일을 받지 않았다.
             raise Transient(f"{type(error).__name__}: {error}") from error
         return SendResult(mid)
 
@@ -199,6 +233,20 @@ class SmtpChannel:
 
     def status(self, provider_id: str) -> Delivery:
         raise NotImplementedError("SMTP 는 전달 결과를 알 수 없다")
+
+
+def _deliver(backend: BaseEmailBackend, email: EmailMessage) -> None:
+    if not isinstance(backend, SmtpBackend):
+        backend.send_messages([email])
+        return
+    opened = backend.open()
+    try:
+        if backend.connection is not None:
+            _watch_data(backend.connection)
+        backend.send_messages([email])
+    finally:
+        if opened:
+            backend.close()
 
 
 def _by_code(code: int, text: str) -> Exception:

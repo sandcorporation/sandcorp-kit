@@ -66,9 +66,6 @@ ignore = ["RUF001", "RUF002", "RUF003"]
 "src/sandcorp_kit/core/ids.py" = ["TID251"]
 # 바깥 HTTP·소켓은 관문 전송 층만(design.md §4 M0.2 ③).
 "src/sandcorp_kit/core/outbound/wire.py" = ["TID251"]
-# 관문으로 옮기기 전 자리 — Y14(ai/providers.py·notify/solapi.py)가 지운다.
-"src/sandcorp_kit/ai/providers.py" = ["TID251"]
-"src/sandcorp_kit/notify/solapi.py" = ["TID251"]
 
 # 키트 코드의 시각은 `core.clock.now()`, 식별자·난수는 `core.ids`(#65).
 [tool.ruff.lint.flake8-tidy-imports.banned-api]

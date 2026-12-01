@@ -51,12 +51,28 @@
     {
       "name": "disconnected_after_data",
       "fail": {"at": "data", "error": "disconnected"},
-      "expect": {"tally": "retried", "message": "queued", "mails": 0}
+      "expect": {
+        "tally": "unknown",
+        "message": "unknown",
+        "mails": 0
+      },
+      "was": {
+        "expect": {"tally": "retried", "message": "queued", "mails": 0},
+        "why": "Y14 — DATA 를 보낸 뒤 연결이 끊기면 서버가 메일을 받았는지 모른다 — 다시 보내지 않고 unknown(중복 발송 방지)."
+      }
     },
     {
       "name": "timeout_after_data",
       "fail": {"at": "data", "error": "timeout"},
-      "expect": {"tally": "retried", "message": "queued", "mails": 0}
+      "expect": {
+        "tally": "unknown",
+        "message": "unknown",
+        "mails": 0
+      },
+      "was": {
+        "expect": {"tally": "retried", "message": "queued", "mails": 0},
+        "why": "Y14 — DATA 뒤 시간 초과도 받았는지 모른다 — unknown."
+      }
     }
   ]
 }

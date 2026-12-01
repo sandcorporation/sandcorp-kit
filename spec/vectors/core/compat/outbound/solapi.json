@@ -48,19 +48,43 @@
           "headers": {"Content-Encoding": "gzip"}
         }
       },
-      "expect": {"tally": "done", "message": "accepted", "calls": 1}
+      "expect": {
+        "tally": "unknown",
+        "message": "unknown",
+        "calls": 1
+      },
+      "was": {
+        "expect": {"tally": "done", "message": "accepted", "calls": 1},
+        "why": "Y14 — 관문은 Content-Encoding 을 풀지 않고 받은 뒤 실패(body 단계, effect=possible)로 본다. 보낸 뒤라 접수됐을 수 있어 다시 묻지 않고 unknown."
+      }
     },
     {
       "name": "send_private_address",
       "op": "send",
       "dns": {"api.solapi.com": ["10.0.0.9"]},
-      "expect": {"tally": "done", "message": "accepted", "calls": 1}
+      "expect": {
+        "tally": "dead",
+        "message": "failed",
+        "calls": 0
+      },
+      "was": {
+        "expect": {"tally": "done", "message": "accepted", "calls": 1},
+        "why": "Y14 — C5: 이름이 사설 주소로 풀리면 연결 전에 거부. 설정 잘못(KitConfigError)이라 재시도·대체 없이 failed."
+      }
     },
     {
       "name": "send_6to4_address",
       "op": "send",
       "dns": {"api.solapi.com": ["2002:a00:9::1"]},
-      "expect": {"tally": "done", "message": "accepted", "calls": 1}
+      "expect": {
+        "tally": "dead",
+        "message": "failed",
+        "calls": 0
+      },
+      "was": {
+        "expect": {"tally": "done", "message": "accepted", "calls": 1},
+        "why": "Y14 — C5: 6to4(2002::/16) 안의 IPv4 가 사설이면 거부 — 연결 0, 설정 잘못으로 failed."
+      }
     },
     {
       "name": "status_delivered",
@@ -89,7 +113,14 @@
       "name": "status_private_address",
       "op": "status",
       "dns": {"api.solapi.com": ["169.254.169.254"]},
-      "expect": {"result": "delivered", "calls": 1}
+      "expect": {
+        "result": "config",
+        "calls": 0
+      },
+      "was": {
+        "expect": {"result": "delivered", "calls": 1},
+        "why": "Y14 — C5: 상태 조회도 사설 주소면 연결 0, 설정 잘못(KitConfigError)."
+      }
     }
   ]
 }

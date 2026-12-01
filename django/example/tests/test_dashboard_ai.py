@@ -17,10 +17,11 @@ from django.conf import settings
 from django.test import Client, override_settings
 
 from sandcorp_kit.ai.models import AiRun
-from sandcorp_kit.ai.providers import FakeProvider, use_provider
+from sandcorp_kit.ai.providers import AnthropicProvider, FakeProvider, use_provider
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
+from tests.fake_http import FakeHttp
 from tests.people import login, member
 
 HANBIT = {"X-Tenant": "hanbit"}
@@ -110,3 +111,38 @@ def test_anonymous_cannot_press(world: World, fake: FakeProvider) -> None:
     anonymous = Client()
     assert anonymous.post("/dashboard/summary", headers=HANBIT).status_code in (401, 403)
     assert fake.requests == []
+
+
+def test_reply_lost_is_not_retried_elsewhere(world: World) -> None:
+    """C10 — 실 제공자에 요청이 나간 뒤 응답을 잃으면 과금됐을 수 있다. 다음 경로로 다시 묻지
+    않고(1 호출) 예약액으로 한 번 정산, `provider_uncertain` 으로 남기고 503."""
+    ai = cast(dict[str, dict[str, object]], settings.SANDCORP_KIT["AI"])
+    kit = {
+        **settings.SANDCORP_KIT,
+        "AI": {
+            **ai,
+            "ROUTES": {
+                **ai["ROUTES"],
+                "summary.daily": ["anthropic:demo-remote", "fake:demo-backup"],
+            },
+            "PRICES": {**ai["PRICES"], "anthropic:demo-remote": {"input": 3, "output": 15}},
+            "PROVIDERS": {"anthropic": {"API_KEY": "k-demo"}},
+        },
+    }
+    http = FakeHttp(["body"]).serve("https://api.anthropic.com/v1/messages")
+    backup = FakeProvider()
+    with override_settings(SANDCORP_KIT=kit), use_clock(FixedClock(NOON)):
+        remote = AnthropicProvider()
+        remote.transport = AnthropicProvider.transmitter(remote.options, network=http.network)
+        with use_provider("anthropic", remote), use_provider("fake", backup):
+            response = world.teacher.post("/api/dashboard/summary", headers=HANBIT)
+    assert (response.status_code, response.json()["error"]) == (503, "ai_unavailable")
+    assert (len(http.requests), backup.requests) == (1, [])
+    with with_tenant(world.hanbit):
+        run = AiRun.objects.get()
+    assert (run.provider, run.status, run.error_code) == (
+        "anthropic",
+        "error",
+        "provider_uncertain",
+    )
+    assert run.cost_krw == run.reserved_krw > 0

@@ -156,7 +156,7 @@ SMS·LMS 길이는 EUC-KR 바이트로 센다(한글 2, ASCII 1). 90바이트 �
 
 | 어댑터 | 내용 |
 |---|---|
-| `SmtpChannel` | Django 메일로 보낸다. `Message-ID` = `<sha256(멱등 키) 앞 32자@보낸이 도메인>` — 같은 키면 같은 값이라 받는 쪽이 중복을 알아본다. 오류: 연결 끊김·시간 초과·응답 4xx·수신자 전원 4xx → 일시, 응답 5xx·수신자 거절(5xx 포함) → 영구. `can_lookup=False` |
+| `SmtpChannel` | Django 메일로 보낸다. `Message-ID` = `<sha256(멱등 키) 앞 32자@보낸이 도메인>` — 같은 키면 같은 값이라 받는 쪽이 중복을 알아본다. 오류: DATA 앞 연결 끊김·시간 초과·응답 4xx·수신자 전원 4xx → 일시, 응답 5xx·수신자 거절(5xx 포함) → 영구, DATA 를 보낸 뒤 끊김·시간 초과 → 모름(`unknown`, 다시 보내지 않음). 메일 백엔드에 시간 한도가 없으면 점검 경고 `kit_notify.W001`. `can_lookup=False` |
 | `SolapiChannel` | SMS·LMS·알림톡(「솔라피」). `can_lookup=False`, `tracks_delivery=True` |
 | `FakeChannel` | 시험·데모. 보낸 것을 쌓고 멱등 키로 재조회한다. 정한 오류를 차례로 던지고, n 번째 발송 뒤 프로세스가 죽는 흉내(`crash_after_send`)를 낸다 |
 
@@ -166,10 +166,11 @@ SMS·LMS 길이는 EUC-KR 바이트로 센다(한글 2, ASCII 1). 90바이트 �
 
 - 보내기 `POST /messages/v4/send-many/detail`, 본문 `{"messages":[…]}` 하나. 인증 `Authorization: HMAC-SHA256 apiKey=…, date=<ISO 8601 UTC>, salt=<무작위>, signature=hex(HMAC-SHA256(API_SECRET, date+salt))`.
 - 메시지: SMS `type=SMS`, LMS `type=LMS`(+`subject`), 알림톡 `type=ATA` + `kakaoOptions={pfId, templateId, variables{"#{이름}":값}, disableSms:true}`. 예약 발송은 대행사에 맡기지 않는다(Outbox `due_at`).
-- 결과: 연결 실패·5xx·429 → 일시, 4xx·`failedMessageList` 가 비지 않음 → 영구, 응답 대기 중 끊김 → 모름. 접수 id = `messageList[0].messageId`.
-- 상태 `GET /messages/v4/list?messageId=…` — `messageList` 는 messageId 를 키로 하는 객체. `statusCode` 4000 → delivered, 2000·3000 → pending, 그 밖 → failed.
+- 바깥 호출은 관문 `configured("notify.solapi", limits=Limits.API)` — 서명은 `Signer` 로 보내기·상태 끝점에만, 요청마다 새로. 관문 거부(사설 주소 등) → 설정 잘못(`KitConfigError`, 영구·대체 없음).
+- 결과: 연결 실패·5xx·429 → 일시, 4xx·`failedMessageList` 가 비지 않음 → 영구, 요청을 보낸 뒤 응답을 못 읽음(끊김·시간 초과·압축 응답) → 모름(다시 묻지 않음). 접수 id = `messageList[0].messageId`.
+- 상태 `GET /messages/v4/list?messageId=…` — `messageList` 는 messageId 를 키로 하는 객체. `statusCode` 4000 → delivered, 2000·3000 → pending, 그 밖 → failed. 조회가 실패하면 일시 — 메시지 상태는 그대로 두고 다음 조회에서 다시 본다.
 - 사용자 정의 값으로 목록을 거를 수 없어 멱등 키 재조회가 안 된다(`can_lookup=False`).
-- 시험은 `SolapiChannel(transport=…)` 에 가짜 HTTP 를 넣고 `vectors/notify/recorded/solapi/` 고정본(문서 예시)을 돌려준다. 실계정 녹화는 L02.
+- 시험은 `SolapiChannel(options, transport=SolapiChannel.transmitter(options, network=…))` 에 가짜 네트워크(`core.outbound.testing.FakeNetwork`)를 넣고 `vectors/notify/recorded/solapi/` 고정본(문서 예시)을 돌려준다. 실계정 녹화는 L02.
 
 ## 데모(booking-settlement)
 
