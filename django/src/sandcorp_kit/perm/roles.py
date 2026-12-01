@@ -27,7 +27,7 @@ from django.db.models import Q
 from sandcorp_kit.audit.record import JSONValue, record_change
 from sandcorp_kit.audit.security import refuse
 from sandcorp_kit.core.context import current_tenant
-from sandcorp_kit.core.errors import InvalidArgs, KitError, NotFound
+from sandcorp_kit.core.errors import InvalidArgs, NotFound, NotPermitted
 from sandcorp_kit.core.models import Membership, Tenant
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.scopes import covers_all, invalid_patterns, normalize
@@ -47,7 +47,7 @@ _MESSAGES: dict[Rule, str] = {
 }
 
 
-class RoleProtected(KitError):
+class RoleProtected(NotPermitted):
     """역할 보호 규칙 위반. 보안 기록에 남는다."""
 
     code = "role_protected"

@@ -16,21 +16,21 @@ from sandcorp_kit.ai import budget, prompts
 from sandcorp_kit.ai.models import AiRun
 from sandcorp_kit.ai.providers import JSON, LlmRequest, Message, ProviderError, provider
 from sandcorp_kit.core.clock import now
-from sandcorp_kit.core.errors import KitError
+from sandcorp_kit.core.errors import Rejected, Transient
 from sandcorp_kit.core.principal import Principal
 
 
-class AiBudgetExceeded(KitError):
+class AiBudgetExceeded(Rejected):
     code = "ai_budget_exceeded"
     status = 429
 
 
-class AiUnavailable(KitError):
+class AiUnavailable(Transient):
     code = "ai_unavailable"
     status = 503
 
 
-class AiRefused(KitError):
+class AiRefused(Rejected):
     code = "ai_refused"
     status = 422
 

@@ -18,7 +18,7 @@ from django.utils import timezone
 from sandcorp_kit.core import outbox
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.conf import kit_settings
-from sandcorp_kit.core.errors import InvalidArgs, KitError, NotFound
+from sandcorp_kit.core.errors import Conflict, InvalidArgs, NotFound
 from sandcorp_kit.core.models import Outbox
 from sandcorp_kit.notify.delivery import TOPIC
 from sandcorp_kit.notify.length import text_kind
@@ -145,7 +145,7 @@ def queue_message(message: Message, at: datetime) -> Message:
     return message
 
 
-class MessageNotQueued(KitError):
+class MessageNotQueued(Conflict):
     """이미 보내기 시작한 메시지는 취소·변경할 수 없다."""
 
     code = "message_not_queued"

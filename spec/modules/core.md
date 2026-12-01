@@ -327,6 +327,23 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 형식으로 답하고 신호
 `kit_error_answered(request, error)` 를 보낸다. `security = True` 인 오류는 감사 모듈이 보안 기록에 남긴다. 뷰가 직접 답할 때는 `error_response(code, message, status, fields=…)`.
 
+### 갈래
+
+키트 오류는 갈래 여섯 중 정확히 하나의 하위다. code·상태는 클래스가 정하고, 갈래는 워커·MCP 의 기본 처리만 정한다.
+
+| 갈래 | 기본 code·상태 | 키트 클래스 |
+|---|---|---|
+| `Rejected` | `rejected` 400 | `InvalidArgs`(notify `Unencodable`·`TooLong` 포함)·`InvalidFilter`·`InvalidCursor`·`NoTenantContext`(auth `TenantRequired` 포함)·`CrossTenantReference`·`FeatureUnavailable`·`InvalidResetToken`·`AmbiguousCredentials`·`SocialLoginFailed`·`PromptVariableMissing`·`AiRefused`·`AiBudgetExceeded`·`FileTooLarge`·`TooManyRows`·`InvalidFile`·`ImportInvalid`·sheets `CellError` |
+| `NotFound` | `not_found` 404 | `UnknownProvider` |
+| `Conflict` | `conflict` 409 | `ProposalConflict`·`CallNotQueued`·`MessageNotQueued`·`ImportState`·`AlreadyImported`·`RevalidationFailed`·`IdentityInUse`·`LastIdentity` |
+| `NotPermitted` | `forbidden` 403 | `Unauthenticated`·`InvalidToken`·`InvalidCredentials`·`ReauthRequired`·`IdentityNotLinked`·`LoginLocked`·`InsufficientScope`·`TenantMismatch`(400)·`TenantForbidden`·`RoleProtected`·`SelfApproval`·`SessionRequired`·`RuleScopeExceedsOwner` |
+| `NeedsHuman` | `needs_human` 500 | `AiNotConfigured`·`PromptMissing` |
+| `Transient` | `unavailable` 503 | `AiUnavailable` |
+
+`TenantError` 는 갈래가 아니라 테넌트 문맥 오류의 표지다(`NoTenantContext`·`CrossTenantReference`·`TenantMismatch`·`TenantForbidden` 이 함께 상속). `TenantMiddleware` 는 표지가 붙은 오류만 자체 거부로 답하고, 보안 기록 action 은 `tenant.resolve` 다.
+
+설정 오류(`KitConfigError`·Django `ImproperlyConfigured`)는 갈래 밖이다. 키트 HTTP 응답 처리기는 500 `internal_error`(클래스 이름·메시지 없음)로 답하고, 원래 클래스·메시지는 운영 로그(`sandcorp_kit.ops`)와 운영 알림 신호 `kit_ops_alert(boundary, error)` 에만 남긴다. 키트 관리 명령(`KitCommand`)은 키트 오류를 `<code>: <메시지>`, 설정 오류를 `설정 오류(<클래스>): <메시지>` 로 종료 코드 1 에 싣는다.
+
 ## 오류 코드
 
 | 코드 | HTTP | 뜻 |
@@ -436,7 +453,6 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | http | `invalid_filter` | 400 | `core.errors.InvalidFilter` |  |  |  | `core/compat/errors/http.json#core_errors_InvalidFilter` |
 | http | `tenant_required` | 400 | `core.errors.NoTenantContext` |  |  |  | `core/compat/errors/http.json#core_errors_NoTenantContext` |
 | http | `not_found` | 404 | `core.errors.NotFound` |  |  |  | `core/compat/errors/http.json#core_errors_NotFound` |
-| http | `tenant_error` | 400 | `core.errors.TenantError` |  |  |  | `core/compat/errors/http.json#core_errors_TenantError` |
 | http | `tenant_forbidden` | 403 | `core.errors.TenantForbidden` |  | `security` |  | `core/compat/errors/http.json#core_errors_TenantForbidden` |
 | http | `tenant_mismatch` | 400 | `core.errors.TenantMismatch` |  | `security` |  | `core/compat/errors/http.json#core_errors_TenantMismatch` |
 | http | `unauthenticated` | 401 | `core.errors.Unauthenticated` |  |  |  | `core/compat/errors/http.json#core_errors_Unauthenticated` |
@@ -453,6 +469,7 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | http | `file_too_large` | 413 | `sheets.reader.FileTooLarge` |  |  |  | `core/compat/errors/http.json#sheets_reader_FileTooLarge` |
 | http | `invalid_file` | 400 | `sheets.reader.InvalidFile` |  |  |  | `core/compat/errors/http.json#sheets_reader_InvalidFile` |
 | http | `too_many_rows` | 413 | `sheets.reader.TooManyRows` |  |  |  | `core/compat/errors/http.json#sheets_reader_TooManyRows` |
+| http | `internal_error` | 500 | `직접: core/errors.py` |  | 운영 로그·알림 `kit_ops_alert` |  | `core/config-errors.json#http_config_error` |
 | webhook | `invalid_signature` | 401 | `직접: notify/webhooks.py` |  | 보안 기록 `notify.webhook` |  | `core/compat/errors/direct.json#webhook_bad_signature` |
 | webhook | `not_found` | 404 | `직접: notify/webhooks.py` |  |  |  | `core/compat/errors/direct.json#webhook_unknown_endpoint` |
 | webhook | `invalid_args` | 400 | `직접: notify/webhooks.py` |  |  |  | `core/compat/errors/direct.json#webhook_body_not_array` |
@@ -469,9 +486,32 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | oauth | `invalid_client` | 400 | `authlib` |  |  |  | `auth/authorization.json#authorize_unknown_client` |
 | oauth | `invalid_grant` | 400 | `authlib` |  |  |  | `auth/authorization.json#token_wrong_verifier` |
 | oauth | `invalid_target` | 400 | `authlib` |  |  |  | `auth/authorization.json#token_without_resource` |
+| oauth-redirect | `invalid_request` | 400 | `authlib` |  |  |  | `auth/authorization.json#authorize_unknown_redirect_uri` |
 | oauth-redirect | `invalid_request` | 302 | `authlib` | `Location`(`error`·`state`) |  |  | `auth/authorization.json#authorize_without_pkce` |
 | oauth-redirect | `invalid_target` | 302 | `authlib` | `Location`(`error`·`state`) |  |  | `auth/authorization.json#authorize_without_resource` |
 | oauth-redirect | `invalid_scope` | 302 | `authlib` | `Location`(`error`·`state`) |  |  | `auth/authorization.json#authorize_scope_outside_client` |
+| sheets-row | `*` | 400 | `sheets.spec.CellError` |  |  |  | `core/compat/errors/sheets-row.json#required_empty` |
+| cli | `*` | 1 | `core.errors.cli_exit` |  |  |  | `core/config-errors.json#cli_kit_error` |
+| cli | `-` | 1 | `core.errors.cli_exit` |  | 운영 로그·알림 `kit_ops_alert` |  | `core/config-errors.json#cli_config_error` |
+
+### 입구
+
+키트가 오류를 바깥으로 내보내는 길마다 성공·거부 시험이 있다. 그 티켓에 없는 입구는 「해당 없음 — <티켓>」.
+
+| 입구 | 경계 | 성공 | 거부 |
+|---|---|---|---|
+| 키트 뷰의 예외(`TenantMiddleware.process_exception` → `http_answer`) | `http` | `test_core_error_entrances.py::test_kit_view_success_passes_through` | `core/compat/errors/http.json`(클래스마다)·`core/errors.json`(갈래마다), 고객 뷰 `Http404` 는 Django 처리 `test_customer_django_404_is_left_to_django` |
+| 키트 뷰의 설정 오류 | `http` | 위와 같음 | `core/config-errors.json#http_*` — 500 `internal_error`, 클래스 이름·메시지 없음, 운영 로그·알림 1 |
+| `TenantMiddleware` 자체 거부 | `http` | `core/tenant-resolution.json`(200 사례) | `core/compat/errors/direct.json#middleware_*` — 보안 기록 `tenant.resolve` |
+| 자원 서버 Bearer 거부 | `http` | `test_auth_resource.py::test_delegated_scopes_are_token_and_role` | `core/compat/errors/direct.json#bearer_malformed` — `WWW-Authenticate`·보안 기록 `auth.token.rejected` |
+| OAuth 엔드포인트 | `oauth` | `auth/authorization.json`(토큰 발급 사례) | `auth/authorization.json#token_*` |
+| OAuth authorize 리다이렉트 | `oauth-redirect` | `auth/authorization.json`(동의 뒤 코드 발급) | `auth/authorization.json#authorize_without_*`(302 `Location`)·`#authorize_unknown_redirect_uri`(본문 400) |
+| 결과 웹훅 받기 | `webhook` | `core/compat/errors/direct.json#webhook_ok` | `core/compat/errors/direct.json#webhook_*` |
+| 준비 검사 `readyz` | `probe` | `core/compat/errors/direct.json#readyz_ready` | `core/compat/errors/direct.json#readyz_worker_stale` |
+| 엑셀 가져오기 줄 오류 | `sheets-row` | `sheets/import-files.json` | `core/compat/errors/sheets-row.json`·`sheets/import-cells.json` |
+| 키트 관리 명령 | `cli` | `test_core_error_entrances.py::test_cli_success_passes_through` | `core/config-errors.json#cli_*` |
+| MCP 전송·인자 파싱·도구 실행 | `mcp-transport`·`mcp-tool` | 해당 없음 — Y03 | 해당 없음 — Y03 |
+| Outbox·`kit_jobs`·구독 배달 | `worker` | 해당 없음 — Y04 | 해당 없음 — Y04 |
 
 ### 공유 허용
 

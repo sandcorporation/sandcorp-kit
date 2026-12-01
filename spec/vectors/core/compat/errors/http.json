@@ -860,35 +860,6 @@
       }
     },
     {
-      "name": "core_errors_TenantError",
-      "class": "sandcorp_kit.core.errors.TenantError",
-      "args": [
-        "시험 메시지"
-      ],
-      "kwargs": {
-        "fields": {
-          "title": [
-            "required"
-          ]
-        }
-      },
-      "expect": {
-        "status": 400,
-        "body": {
-          "error": "tenant_error",
-          "message": "시험 메시지",
-          "fields": {
-            "title": [
-              "required"
-            ]
-          }
-        },
-        "headers": {},
-        "security": false,
-        "signal": 1
-      }
-    },
-    {
       "name": "core_errors_TenantForbidden",
       "class": "sandcorp_kit.core.errors.TenantForbidden",
       "args": [

@@ -4,13 +4,12 @@ import time
 from argparse import ArgumentParser
 from datetime import datetime
 
-from django.core.management.base import BaseCommand
-
 from sandcorp_kit.core import worker
 from sandcorp_kit.core.clock import now
+from sandcorp_kit.core.commands import KitCommand
 
 
-class Command(BaseCommand):
+class Command(KitCommand):
     help = "Outbox 워커. --once 는 한 바퀴만 돈다."
 
     def add_arguments(self, parser: ArgumentParser) -> None:

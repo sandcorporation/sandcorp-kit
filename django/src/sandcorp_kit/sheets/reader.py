@@ -22,7 +22,7 @@ from django.utils import timezone
 from openpyxl import load_workbook
 from openpyxl.utils.datetime import from_excel
 
-from sandcorp_kit.core.errors import KitError
+from sandcorp_kit.core.errors import Rejected
 from sandcorp_kit.sheets import cells
 from sandcorp_kit.sheets.spec import CellError, Column
 
@@ -36,21 +36,21 @@ _PHONE_CHARS = re.compile(r"[\d\s()+-]+")
 _DATETIME_FORMATS = ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M")
 
 
-class FileTooLarge(KitError):
+class FileTooLarge(Rejected):
     """올린 파일·압축 해제 합계·항목 수가 한도를 넘었다(파싱 전 거부)."""
 
     code = "file_too_large"
     status = 413
 
 
-class TooManyRows(KitError):
+class TooManyRows(Rejected):
     """행(제목 줄 빼고)·열 수가 시트 한도를 넘었다(값을 읽기 전 거부)."""
 
     code = "too_many_rows"
     status = 413
 
 
-class InvalidFile(KitError):
+class InvalidFile(Rejected):
     """xlsx 가 아니거나 시트가 하나가 아니거나 필수 제목이 없다."""
 
     code = "invalid_file"

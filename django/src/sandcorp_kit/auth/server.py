@@ -52,7 +52,7 @@ from sandcorp_kit.auth.tokens import TokenRejected, validate_access_token
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.conf import tenancy
 from sandcorp_kit.core.context import current_tenant_or_none
-from sandcorp_kit.core.errors import KitError, NotFound, Unauthenticated
+from sandcorp_kit.core.errors import NoTenantContext, NotFound, Unauthenticated
 from sandcorp_kit.core.models import Membership, Tenant
 from sandcorp_kit.core.scopes import normalize
 
@@ -70,9 +70,8 @@ class InvalidTargetError(OAuth2Error):
     error = "invalid_target"
 
 
-class TenantRequired(KitError):
-    code = "tenant_required"
-    status = 400
+class TenantRequired(NoTenantContext):
+    """authorize 에서 테넌트를 고를 수 없다 — `NoTenantContext` 의 code·상태 그대로(C9)."""
 
 
 # ── 클라이언트 ────────────────────────────────────────────────────────────

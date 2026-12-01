@@ -27,7 +27,7 @@ from sandcorp_kit.audit.context import audit_context, current_audit_context
 from sandcorp_kit.audit.security import deny
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.conf import kit_settings
-from sandcorp_kit.core.errors import InsufficientScope, KitError, NotFound
+from sandcorp_kit.core.errors import Conflict, InsufficientScope, NotFound, Rejected
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.scopes import has_scope
 from sandcorp_kit.perm.check import check, require
@@ -46,28 +46,28 @@ COMMIT_MODES: tuple[CommitMode, ...] = ("all_or_nothing", "valid_only")
 Status = ImportJob.Status
 
 
-class ImportState(KitError):
+class ImportState(Conflict):
     """확정할 수 없는 상태(다른 확정이 진행 중·이미 확정·만료)."""
 
     code = "import_state"
     status = 409
 
 
-class AlreadyImported(KitError):
+class AlreadyImported(Conflict):
     """같은 테넌트에서 같은 파일(해시)이 이미 확정됐다."""
 
     code = "already_imported"
     status = 409
 
 
-class RevalidationFailed(KitError):
+class RevalidationFailed(Conflict):
     """확정 때 다시 검증한 결과가 미리보기와 다르고 all_or_nothing 이라 거부했다."""
 
     code = "revalidation_failed"
     status = 409
 
 
-class ImportInvalid(KitError):
+class ImportInvalid(Rejected):
     """미리보기 그대로 오류 줄이 있어 all_or_nothing 확정을 거부했다."""
 
     code = "import_invalid"

@@ -34,7 +34,7 @@ from sandcorp_kit.ai.signals import rule_toggled
 from sandcorp_kit.audit.record import JSONValue, record_change
 from sandcorp_kit.audit.security import refuse
 from sandcorp_kit.core.clock import now
-from sandcorp_kit.core.errors import InvalidArgs, KitError, NotFound
+from sandcorp_kit.core.errors import InvalidArgs, KitError, NotFound, NotPermitted
 from sandcorp_kit.core.ids import new_ulid
 from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
 from sandcorp_kit.core.scoped import get_scoped, scoped_update
@@ -49,7 +49,7 @@ MAX_ATTEMPTS = 3
 WINDOW = timedelta(days=7)
 
 
-class RuleScopeExceedsOwner(KitError):
+class RuleScopeExceedsOwner(NotPermitted):
     code = "rule_scope_exceeds_owner"
     status = 403
     security = True

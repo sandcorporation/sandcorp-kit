@@ -11,15 +11,16 @@ from collections.abc import Sequence
 from typing import cast
 
 from django.contrib.auth.hashers import make_password
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import CommandError
 
 from sandcorp_kit.auth.crypto import new_secret
 from sandcorp_kit.auth.models import OAuthClient
 from sandcorp_kit.core.clock import now
+from sandcorp_kit.core.commands import KitCommand
 from sandcorp_kit.core.scopes import normalize
 
 
-class Command(BaseCommand):
+class Command(KitCommand):
     help = "인가 서버 클라이언트 목록·등록·스코프 허용·끄기"
 
     def add_arguments(self, parser: ArgumentParser) -> None:

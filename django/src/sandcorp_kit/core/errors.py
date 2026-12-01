@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar, Literal
@@ -20,12 +21,13 @@ from django.core.exceptions import PermissionDenied as _DjangoPermissionDenied  
 from django.core.management import CommandError
 from django.http import Http404, JsonResponse  # noqa: TID251 — 변환 자리
 
-from sandcorp_kit.core.signals import kit_error_answered
+from sandcorp_kit.core.signals import kit_error_answered, kit_ops_alert
 
 if TYPE_CHECKING:
     from django.http import HttpRequest
 
 FieldErrors = Mapping[str, Sequence[str]]
+ops_log = logging.getLogger("sandcorp_kit.ops")
 
 
 class KitError(Exception):
@@ -99,94 +101,7 @@ def error_response(
     )
 
 
-class Unauthenticated(KitError):
-    code = "unauthenticated"
-    status = 401
-
-
-class InsufficientScope(KitError):
-    """주체에게 그 동작의 스코프가 없다. 보안 기록에 남는다."""
-
-    code = "insufficient_scope"
-    status = 403
-    security = True
-
-
-class NotFound(KitError):
-    """갈래 — 없는 대상. 다른 테넌트의 행도 이것이다(존재를 드러내지 않는다)."""
-
-    code = "not_found"
-    status = 404
-
-
-class InvalidArgs(KitError):
-    code = "invalid_args"
-    status = 400
-
-
-class InvalidFilter(KitError):
-    """목록 쿼리가 허용 목록 밖이거나 읽을 수 없는 필드를 썼거나 값이 틀렸다."""
-
-    code = "invalid_filter"
-    status = 400
-
-
-class InvalidCursor(KitError):
-    """keyset `cursor` 가 위조됐거나 다른 목록 쿼리의 것이다."""
-
-    code = "invalid_cursor"
-    status = 400
-
-
-class FeatureUnavailable(KitError):
-    """선택 모듈이 없어 못 하는 기능. 본문에 `module` 을 더한다."""
-
-    code = "feature_unavailable"
-    status = 501
-
-    def __init__(self, module: str, message: str = "") -> None:
-        super().__init__(message or f"{module} 모듈이 설치되지 않았다", extra={"module": module})
-
-
-class TenantError(KitError):
-    code = "tenant_error"
-    status = 400
-
-
-class NoTenantContext(TenantError):
-    """다중 테넌트에서 문맥 없이 테넌트 행을 읽거나 쓰려 했다."""
-
-    code = "tenant_required"
-    status = 400
-
-
-class CrossTenantReference(TenantError):
-    """다른 테넌트의 행을 가리키는 FK·테넌트 값을 쓰려 했다."""
-
-    code = "cross_tenant_reference"
-    status = 400
-
-
-class TenantMismatch(TenantError):
-    """테넌트 후보(토큰·헤더·서브도메인)가 서로 다르다."""
-
-    code = "tenant_mismatch"
-    status = 400
-    security = True
-
-
-class TenantForbidden(TenantError):
-    """없는·정지된 테넌트이거나 세션 사용자의 활성 멤버십이 없다."""
-
-    code = "tenant_forbidden"
-    status = 403
-    security = True
-
-
 # --- 갈래(spec/modules/core.md 「오류 계약표」) ---
-# `NotFound` 는 위에 있다(지금 코드의 404 가 곧 갈래다).
-
-
 class Rejected(KitError):
     """갈래 — 입력·업무 규칙 위반. 같은 입력으로 다시 해도 같다. 하위: 400·413·422·429·501."""
 
@@ -197,6 +112,13 @@ class Rejected(KitError):
     def at(cls, field: str, code: str, message: str) -> Rejected:
         """칸 하나의 거부 — `fields={field: [code]}`, `code` 도 같은 값."""
         return cls(message, code=code, fields={field: [code]})
+
+
+class NotFound(KitError):
+    """갈래 — 없는 대상. 다른 테넌트의 행도 이것이다(존재를 드러내지 않는다)."""
+
+    code = "not_found"
+    status = 404
 
 
 class Conflict(KitError):
@@ -246,6 +168,89 @@ class Transient(KitError):
         return {} if self.retry_after is None else {"Retry-After": str(self.retry_after)}
 
 
+# --- 지금 오류(spec/modules/core.md 「오류 계약표」 — 갈래에 놓는 표) ---
+
+
+class Unauthenticated(NotPermitted):
+    code = "unauthenticated"
+    status = 401
+
+
+class InsufficientScope(NotPermitted):
+    """주체에게 그 동작의 스코프가 없다. 보안 기록에 남는다."""
+
+    code = "insufficient_scope"
+    status = 403
+    security = True
+
+
+class InvalidArgs(Rejected):
+    code = "invalid_args"
+    status = 400
+
+
+class InvalidFilter(Rejected):
+    """목록 쿼리가 허용 목록 밖이거나 읽을 수 없는 필드를 썼거나 값이 틀렸다."""
+
+    code = "invalid_filter"
+    status = 400
+
+
+class InvalidCursor(Rejected):
+    """keyset `cursor` 가 위조됐거나 다른 목록 쿼리의 것이다."""
+
+    code = "invalid_cursor"
+    status = 400
+
+
+class FeatureUnavailable(Rejected):
+    """선택 모듈이 없어 못 하는 기능. 본문에 `module` 을 더한다."""
+
+    code = "feature_unavailable"
+    status = 501
+
+    def __init__(self, module: str, message: str = "") -> None:
+        super().__init__(message or f"{module} 모듈이 설치되지 않았다", extra={"module": module})
+
+
+class TenantError(Exception):
+    """테넌트 문맥 오류의 표지(갈래 아님). 하위는 갈래 하나와 이 표지를 함께 상속한다 —
+    `TenantMiddleware` 가 자체 거부로 답하고, 감사가 보안 기록 action 을 `tenant.resolve` 로
+    고른다."""
+
+    code: str  # 하위의 갈래가 정한다 — 표지로 잡아도 code 를 읽을 수 있다
+
+
+class NoTenantContext(Rejected, TenantError):
+    """다중 테넌트에서 문맥 없이 테넌트 행을 읽거나 쓰려 했다."""
+
+    code = "tenant_required"
+    status = 400
+
+
+class CrossTenantReference(Rejected, TenantError):
+    """다른 테넌트의 행을 가리키는 FK·테넌트 값을 쓰려 했다."""
+
+    code = "cross_tenant_reference"
+    status = 400
+
+
+class TenantMismatch(NotPermitted, TenantError):
+    """테넌트 후보(토큰·헤더·서브도메인)가 서로 다르다."""
+
+    code = "tenant_mismatch"
+    status = 400
+    security = True
+
+
+class TenantForbidden(NotPermitted, TenantError):
+    """없는·정지된 테넌트이거나 세션 사용자의 활성 멤버십이 없다."""
+
+    code = "tenant_forbidden"
+    status = 403
+    security = True
+
+
 BRANCHES: tuple[type[KitError], ...] = (
     Rejected,
     NotFound,
@@ -273,6 +278,15 @@ class KitConfigError(ImproperlyConfigured):
 def is_config_error(exc: BaseException) -> bool:
     """설정 오류인가 — `KitConfigError` 와 Django `ImproperlyConfigured`."""
     return isinstance(exc, ImproperlyConfigured)
+
+
+def config_failure(boundary: str, exc: ImproperlyConfigured) -> None:
+    """설정 오류를 운영 로그(원래 클래스·메시지)에 남기고 운영 알림(`kit_ops_alert`)을 낸다.
+
+    응답에는 내용을 싣지 않는다 — 공개 경계는 이것을 부르고 `internal_error` 만 답한다.
+    """
+    ops_log.error("설정 오류(%s) %s: %s", boundary, type(exc).__name__, exc, exc_info=exc)
+    kit_ops_alert.send(sender=type(exc), boundary=boundary, error=exc)
 
 
 # --- 변환(갈래를 읽는 곳은 여기뿐) ---
@@ -310,6 +324,12 @@ def http_answer(request: HttpRequest, error: KitError) -> JsonResponse:
     `kit_error_answered` 를 보낸다."""
     kit_error_answered.send(sender=type(error), request=request, error=error)
     return error.response()
+
+
+def http_config_answer(request: HttpRequest, exc: ImproperlyConfigured) -> JsonResponse:
+    """HTTP 경계의 설정 오류 — 500 `internal_error`(클래스 이름·메시지 없음) + 운영 로그·알림."""
+    config_failure("http", exc)
+    return error_response("internal_error", "내부 오류가 났다", 500)
 
 
 @dataclass(frozen=True, slots=True)
@@ -374,9 +394,11 @@ def worker_outcome(exc: BaseException, *, phase: Phase) -> Outcome:
 
 
 def cli_exit(exc: KitError | ImproperlyConfigured) -> CommandError:
-    """관리 명령의 종료 — 종료 코드 1. 키트 오류는 code 와 메시지, 설정 오류는 원인(비밀 없음)."""
+    """관리 명령의 종료 — 종료 코드 1. 키트 오류는 code 와 메시지, 설정 오류는 원인(비밀 없음)
+    + 운영 로그·알림."""
     if isinstance(exc, KitError):
         return CommandError(f"{exc.code}: {exc}", returncode=1)
+    config_failure("cli", exc)
     return CommandError(f"설정 오류({type(exc).__name__}): {exc}", returncode=1)
 
 
@@ -386,13 +408,6 @@ def cli_exit(exc: KitError | ImproperlyConfigured) -> CommandError:
 SHARED_CODES: Mapping[str, frozenset[str]] = {
     "invalid_token": frozenset(
         {"sandcorp_kit.auth.errors.InvalidResetToken", "sandcorp_kit.auth.resource.InvalidToken"}
-    ),
-}
-# 아직 옮기지 않은 겹침 — Y02 가 auth `TenantRequired` 를 `NoTenantContext` 하위로
-# 옮기며 지운다(C9).
-PENDING_SHARED: Mapping[str, frozenset[str]] = {
-    "tenant_required": frozenset(
-        {"sandcorp_kit.auth.server.TenantRequired", "sandcorp_kit.core.errors.NoTenantContext"}
     ),
 }
 
@@ -422,7 +437,7 @@ def shared_codes(classes: Sequence[type[KitError]]) -> dict[str, list[str]]:
     for cls in classes:
         if "code" in vars(cls):
             declared.setdefault(cls.code, []).append(qualified_name(cls))
-    allowed = {**SHARED_CODES, **PENDING_SHARED}
+    allowed = SHARED_CODES
     return {
         code: names
         for code, names in declared.items()

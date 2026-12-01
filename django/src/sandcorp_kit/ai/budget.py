@@ -30,7 +30,7 @@ from sandcorp_kit.ai.providers import JSON, LlmRequest, Usage
 from sandcorp_kit.ai.signals import run_completed
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import current_tenant
-from sandcorp_kit.core.errors import KitError
+from sandcorp_kit.core.errors import NeedsHuman
 from sandcorp_kit.core.scoped import scoped_update
 
 # 15분 넘게 정산 안 된 예약은 워커가 최대 비용으로 확정한다.
@@ -39,7 +39,7 @@ _PER = Decimal(1_000_000)
 _STEP = Decimal("0.0001")
 
 
-class AiNotConfigured(KitError):
+class AiNotConfigured(NeedsHuman):
     code = "ai_not_configured"
     status = 500
 

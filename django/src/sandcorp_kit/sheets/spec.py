@@ -10,6 +10,7 @@ from typing import Literal
 from django.core.exceptions import ImproperlyConfigured
 from django.db import models
 
+from sandcorp_kit.core.errors import Rejected
 from sandcorp_kit.core.listing import ListSpec
 from sandcorp_kit.core.principal import Principal
 
@@ -27,14 +28,16 @@ ROW_CODES = frozenset(
 )
 
 
-class CellError(Exception):
-    """칸 하나의 가져오기 오류. `parse` 훅·`save_row` 가 올리면 그 줄의 오류가 된다."""
+class CellError(Rejected):
+    """칸 하나의 가져오기 오류. `parse` 훅·`save_row` 가 올리면 그 줄의 오류가 된다.
+
+    갈래 `Rejected`(경계 `sheets-row`) — code 는 `ROW_CODES` 중 하나다(계약표 「동적 code」).
+    """
 
     def __init__(self, code: str, message: str = "") -> None:
         if code not in ROW_CODES:
             raise ValueError(f"모르는 줄 오류 코드: {code!r}")
-        super().__init__(message or code)
-        self.code = code
+        super().__init__(message or code, code=code)
         self.message = message or code
 
 

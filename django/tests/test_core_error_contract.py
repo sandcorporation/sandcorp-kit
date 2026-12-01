@@ -25,7 +25,6 @@ import sandcorp_kit
 from sandcorp_kit.core import checks
 from sandcorp_kit.core.errors import (
     BRANCHES,
-    PENDING_SHARED,
     Conflict,
     InvalidArgs,
     KitConfigError,
@@ -53,55 +52,8 @@ CORE_MD = ROOT / "spec/modules/core.md"
 NONSTANDARD = {"oauth", "oauth-redirect", "mcp-transport", "probe"}
 # 직접 응답을 만드는 이름. `error_response(code, message, status)` 는 위치 인자, 나머지는 `status=`.
 DIRECT = {"error_response", "JsonResponse", "HttpResponse"}
-# 아직 갈래에 놓지 않은 클래스 — Y02 가 비운다(① 「지금 오류를 갈래에 놓는 표」).
-NOT_YET_BRANCHED = {
-    "ai.budget.AiNotConfigured",
-    "ai.prompts.PromptMissing",
-    "ai.prompts.PromptVariableMissing",
-    "ai.queue.ProposalConflict",
-    "ai.queue.SelfApproval",
-    "ai.queue.SessionRequired",
-    "ai.rules.RuleScopeExceedsOwner",
-    "ai.service.AiBudgetExceeded",
-    "ai.service.AiRefused",
-    "ai.service.AiUnavailable",
-    "auth.errors.AmbiguousCredentials",
-    "auth.errors.IdentityInUse",
-    "auth.errors.IdentityNotLinked",
-    "auth.errors.InvalidCredentials",
-    "auth.errors.InvalidResetToken",
-    "auth.errors.LastIdentity",
-    "auth.errors.LoginLocked",
-    "auth.errors.ReauthRequired",
-    "auth.errors.SocialLoginFailed",
-    "auth.errors.UnknownProvider",
-    "auth.resource.InvalidToken",
-    "auth.server.TenantRequired",
-    "core.errors.CrossTenantReference",
-    "core.errors.FeatureUnavailable",
-    "core.errors.InsufficientScope",
-    "core.errors.InvalidArgs",
-    "core.errors.InvalidCursor",
-    "core.errors.InvalidFilter",
-    "core.errors.NoTenantContext",
-    "core.errors.TenantError",
-    "core.errors.TenantForbidden",
-    "core.errors.TenantMismatch",
-    "core.errors.Unauthenticated",
-    "jobs.calls.CallNotQueued",
-    "mcp.confirm.ConfirmRejected",
-    "notify.length.TooLong",
-    "notify.length.Unencodable",
-    "notify.service.MessageNotQueued",
-    "perm.roles.RoleProtected",
-    "sheets.importing.AlreadyImported",
-    "sheets.importing.ImportInvalid",
-    "sheets.importing.ImportState",
-    "sheets.importing.RevalidationFailed",
-    "sheets.reader.FileTooLarge",
-    "sheets.reader.InvalidFile",
-    "sheets.reader.TooManyRows",
-}
+# 아직 갈래에 놓지 않은 클래스 — Y03 이 비운다(MCP 확인 토큰, 감사 `denied` 와 함께).
+NOT_YET_BRANCHED = {"mcp.confirm.ConfirmRejected"}
 
 
 # --- 계약표 읽기 ---
@@ -341,7 +293,7 @@ def test_every_kit_error_class_has_its_http_row() -> None:
     missing = []
     for cls in _kit_classes():
         rows = [r for r in CONTRACT.rows if r.source == _short(cls)]
-        if not any(r.code == cls.code and r.status == str(cls.status) for r in rows):
+        if not any(r.code in (cls.code, "*") and r.status == str(cls.status) for r in rows):
             missing.append(f"{_short(cls)} ({cls.code}, {cls.status})")
     assert missing == []
 
@@ -367,6 +319,13 @@ def test_kit_errors_sit_under_exactly_one_branch() -> None:
     assert wrong == []
 
 
+def _related(first: str, second: str) -> bool:
+    """한 클래스가 다른 클래스의 하위인가 — 「한 클래스(와 그 하위)」."""
+    classes = {_short(cls): cls for cls in _kit_classes()}
+    a, b = classes.get(first), classes.get(second)
+    return a is not None and b is not None and (issubclass(a, b) or issubclass(b, a))
+
+
 def test_code_status_pair_belongs_to_one_class_per_boundary() -> None:
     seen: dict[tuple[str, str, str], str] = {}
     clash = []
@@ -374,8 +333,7 @@ def test_code_status_pair_belongs_to_one_class_per_boundary() -> None:
         if row.code in ("-", "*"):
             continue
         key = (row.boundary, row.code, row.status)
-        pending = {k.removeprefix("sandcorp_kit.") for v in PENDING_SHARED.values() for k in v}
-        if key in seen and seen[key] != row.source and {seen[key], row.source} - pending:
+        if key in seen and seen[key] != row.source and not _related(seen[key], row.source):
             clash.append(f"{key}: {seen[key]} / {row.source}")
         seen.setdefault(key, row.source)
     assert clash == []
@@ -586,7 +544,7 @@ def test_tool_result_shape_and_audit() -> None:
         (NeedsHuman("x"), "run", "fail", True, False),
         (KitConfigError("x"), "send", "fail", True, False),
         (ImproperlyConfigured("x"), "run", "fail", True, False),
-        (InvalidArgs("x"), "send", "retry", False, False),  # 아직 갈래 밖 — 지금처럼(Y02 뒤 fail)
+        (InvalidArgs("x"), "send", "fail", False, False),  # Rejected 하위(C1)
     ],
 )
 def test_worker_outcome_table(

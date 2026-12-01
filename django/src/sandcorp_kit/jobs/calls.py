@@ -17,7 +17,7 @@ from django.db import transaction
 from sandcorp_kit.core import outbox
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import current_tenant_or_none
-from sandcorp_kit.core.errors import KitError
+from sandcorp_kit.core.errors import Conflict
 from sandcorp_kit.core.ids import new_ulid
 from sandcorp_kit.core.models import Outbox
 
@@ -42,7 +42,7 @@ def task[F: Task](func: F) -> F:
     return func
 
 
-class CallNotQueued(KitError):
+class CallNotQueued(Conflict):
     """워커가 이미 집었거나 끝난 호출은 취소·변경할 수 없다."""
 
     code = "call_not_queued"

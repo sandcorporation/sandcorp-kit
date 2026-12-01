@@ -36,7 +36,7 @@ from sandcorp_kit.audit.record import JSONValue, record_change
 from sandcorp_kit.audit.security import record_security, refuse
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import current_tenant
-from sandcorp_kit.core.errors import InvalidArgs, KitError, NotFound
+from sandcorp_kit.core.errors import Conflict, InvalidArgs, KitError, NotFound, NotPermitted
 from sandcorp_kit.core.models import Membership
 from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
 from sandcorp_kit.core.scoped import get_scoped, scoped_update
@@ -52,18 +52,18 @@ DECIDE_ACTION = "ai.proposal.decide"
 EXECUTOR_ISSUER = "kit:ai"
 
 
-class ProposalConflict(KitError):
+class ProposalConflict(Conflict):
     code = "proposal_conflict"
     status = 409
 
 
-class SelfApproval(KitError):
+class SelfApproval(NotPermitted):
     code = "self_approval"
     status = 403
     security = True
 
 
-class SessionRequired(KitError):
+class SessionRequired(NotPermitted):
     code = "session_required"
     status = 403
     security = True

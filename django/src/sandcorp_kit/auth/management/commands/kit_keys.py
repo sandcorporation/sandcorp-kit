@@ -8,13 +8,14 @@
 from argparse import ArgumentParser
 from typing import cast
 
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import CommandError
 
 from sandcorp_kit.auth import keys
 from sandcorp_kit.auth.models import SigningKey
+from sandcorp_kit.core.commands import KitCommand
 
 
-class Command(BaseCommand):
+class Command(KitCommand):
     help = "인가 서버 서명 키 목록·회전·회수"
 
     def add_arguments(self, parser: ArgumentParser) -> None:

@@ -2,15 +2,16 @@
 
 from argparse import ArgumentParser
 
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import CommandError
 
 from sandcorp_kit.core import worker
 from sandcorp_kit.core.clock import now
+from sandcorp_kit.core.commands import KitCommand
 from sandcorp_kit.jobs import registry, runner
 from sandcorp_kit.jobs.models import JobRun
 
 
-class Command(BaseCommand):
+class Command(KitCommand):
     help = "예약 작업: list(등록·다음 회차) / run <key>(지금 한 회차) / history [key]"
 
     def add_arguments(self, parser: ArgumentParser) -> None:

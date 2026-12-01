@@ -7,11 +7,17 @@
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 
+from django.core.exceptions import ImproperlyConfigured
 from django.http import HttpRequest, HttpResponse
 
 from sandcorp_kit.core.conf import tenancy
 from sandcorp_kit.core.context import with_default_tenant, with_tenant
-from sandcorp_kit.core.errors import KitError, TenantError, http_answer
+from sandcorp_kit.core.errors import (
+    KitError,
+    TenantError,
+    http_answer,
+    http_config_answer,
+)
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.tenancy import resolve_tenant, session_principal, set_request_principal
 
@@ -31,12 +37,21 @@ class TenantMiddleware:
             with scope:
                 set_request_principal(request, session_principal(request))
                 return self.get_response(request)
-        except TenantError as error:
+        except KitError as error:
+            if not isinstance(error, TenantError):
+                raise
             return answer(request, error)
 
     def process_exception(self, request: HttpRequest, exception: Exception) -> HttpResponse | None:
-        """뷰에서 난 키트 오류(문맥 없음·교차 참조·목록 쿼리 등)를 오류 형식으로 바꾼다."""
-        return answer(request, exception) if isinstance(exception, KitError) else None
+        """뷰에서 난 키트 오류(문맥 없음·교차 참조·목록 쿼리 등)를 오류 형식으로 바꾼다.
+
+        설정 오류는 내용을 지운 500 `internal_error` + 운영 로그·알림. 고객 뷰의 `Http404`·
+        `PermissionDenied` 는 Django 기본 처리에 남긴다."""
+        if isinstance(exception, KitError):
+            return answer(request, exception)
+        if isinstance(exception, ImproperlyConfigured):  # 설정 오류(`is_config_error`)
+            return http_config_answer(request, exception)
+        return None
 
 
 def answer(request: HttpRequest, error: KitError) -> HttpResponse:
