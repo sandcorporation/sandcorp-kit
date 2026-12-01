@@ -41,6 +41,7 @@
 | `core/outbox-retry.json` | Outbox 재시도 간격과 dead 시점 | `django/tests/test_core_outbox.py` |
 | `notify/sms-length.json` | SMS·LMS 길이(EUC-KR 바이트)·인코딩 불가 글자 위치 | `django/tests/test_vectors_notify_length.py` |
 | `notify/solapi-webhook.json` | 솔라피 결과 웹훅 서명·시각 창·테넌트·중복 → 상태 조회·대체 발송 | `django/tests/test_notify_solapi.py` |
+| `jobs/cron.json` | cron 식의 직전·다음 회차·틀린 식 거부 | `django/tests/test_vectors_jobs_cron.py` |
 | `audit/hash-chain.json` | 감사 해시 사슬의 해시 입력(정규 JSON)과 `row_hash` | `django/tests/test_audit_chain.py` |
 | `perm/scopes.json` | 스코프 문법·보유·덮음·교집합 | `django/tests/test_vectors_perm_scopes.py` |
 | `perm/roles.json` | 역할 배정·복제·고치기·보호 규칙과 보안 기록 | `django/tests/test_vectors_perm_roles.py` |

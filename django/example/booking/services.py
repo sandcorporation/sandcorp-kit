@@ -1,7 +1,7 @@
 """데모 서비스 함수. 첫 인자는 `Principal`, 테넌트 행은 `get_scoped` 로만 찾는다."""
 
 from collections.abc import Mapping
-from datetime import timedelta
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from django.db import transaction
@@ -10,10 +10,11 @@ from booking.models import CONFIRM_BOOKING, READ_BOOKING, UPDATE_BOOKING, Bookin
 from booking.notify import BOOKING_CONFIRMED, CLASS_REMINDER
 from sandcorp_kit.core.context import current_tenant
 from sandcorp_kit.core.errors import InvalidArgs
+from sandcorp_kit.core.ids import new_ulid
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.scoped import get_scoped
+from sandcorp_kit.jobs import calls as jobs
 from sandcorp_kit.notify import service as notify
-from sandcorp_kit.notify.models import Message
 from sandcorp_kit.perm.check import require
 
 
@@ -81,27 +82,42 @@ SEOUL = ZoneInfo("Asia/Seoul")
 
 
 def sync_reminder(booking: Booking) -> None:
-    """수업 전날 알림톡을 예약 상태·시간에 맞춘다(호출한 쪽 트랜잭션 안에서).
+    """수업 전날 알림톡 예약을 예약 상태·시간에 맞춘다(호출한 쪽 트랜잭션 안에서).
 
-    확정 + 시간 있음 → 시작 24시간 전에 1통 예약. 시간이 바뀌면 예약을 옮기고, 취소·시간
-    지우기면 예약을 취소한다. 이미 나간 알림은 건드리지 않는다(바뀐 시간이면 새로 1통).
+    확정 + 시간 있음 → 시작 24시간 전에 `send_class_reminder` 1회를 `schedule_at` 으로 쌓는다.
+    시간이 바뀌면 쌓인 호출을 취소하고 새로 쌓고, 취소·만료·시간 지우기면 취소한다. 이미 부른
+    호출은 건드리지 않는다(부를 때 상태·시간을 다시 본다).
     """
-    pending = Message.objects.filter(
-        template__key=CLASS_REMINDER,
-        related_type=booking._meta.label_lower,
-        related_id=str(booking.pk),
-        status=Message.Status.QUEUED,
-    ).first()
+    prefix = f"{CLASS_REMINDER}|{booking.pk}|"
     wanted = booking.status == Booking.Status.CONFIRMED and booking.starts_at is not None
-    if not wanted:
-        if pending is not None:
-            notify.cancel(pending)
+    stamp = booking.starts_at.isoformat() if booking.starts_at is not None else ""
+    keep = False
+    for row in jobs.pending(prefix):
+        if wanted and not keep and row.payload.get("args", {}).get("starts_at") == stamp:
+            keep = True
+            continue
+        jobs.cancel(row)
+    if not wanted or keep:
         return
     assert booking.starts_at is not None
-    due = booking.starts_at - timedelta(days=1)
-    if pending is not None:
-        if pending.due_at != due:
-            notify.reschedule(pending, due)
+    jobs.schedule_at(
+        send_class_reminder,
+        booking.starts_at - timedelta(days=1),
+        {"booking_id": booking.pk, "starts_at": stamp},
+        key=f"{prefix}{new_ulid()}",
+    )
+
+
+@jobs.task
+def send_class_reminder(booking_id: int, starts_at: str) -> None:
+    """예약된 시각에 워커가 부른다(학원 문맥). 그새 확정이 풀렸거나 시간이 바뀌었으면 보내지 않는다.
+
+    다시 불려도 1통 — 알림 멱등 키가 예약·시간으로 정해진다.
+    """
+    booking = Booking.objects.select_related("student", "course").filter(pk=booking_id).first()
+    if booking is None or booking.status != Booking.Status.CONFIRMED:
+        return
+    if booking.starts_at is None or booking.starts_at.isoformat() != starts_at:
         return
     notify.send(
         CLASS_REMINDER,
@@ -111,10 +127,36 @@ def sync_reminder(booking: Booking) -> None:
             "course": booking.course.name,
             "time": booking.starts_at.astimezone(SEOUL).strftime("%H:%M"),
         },
-        due_at=due,
         related=booking,
-        idempotency_key=f"{CLASS_REMINDER}|{booking.pk}|{booking.starts_at.isoformat()}",
+        idempotency_key=f"{CLASS_REMINDER}|{booking.pk}|{starts_at}",
     )
+
+
+# 신청(`requested`)을 결제(확정) 없이 이만큼 두면 만료한다.
+EXPIRE_AFTER = timedelta(days=2)
+
+
+def expire_unpaid(cutoff: datetime) -> int:
+    """지금 학원의 `created_at <= cutoff` 인 신청을 만료한다. 만료한 수(다시 돌면 0).
+
+    행마다 잠그고 다시 확인한다 — 그새 확정된 예약은 건드리지 않는다. 감사 기록이 남는다.
+    """
+    expired = 0
+    candidates = Booking.objects.filter(status=Booking.Status.REQUESTED, created_at__lte=cutoff)
+    for pk in list(candidates.values_list("pk", flat=True)):
+        with transaction.atomic():
+            booking = (
+                Booking.objects.select_for_update()
+                .filter(pk=pk, status=Booking.Status.REQUESTED)
+                .first()
+            )
+            if booking is None:
+                continue
+            booking.status = Booking.Status.EXPIRED
+            booking.save(update_fields=["status"])
+            sync_reminder(booking)
+            expired += 1
+    return expired
 
 
 UPDATABLE = frozenset({"memo", "starts_at"})

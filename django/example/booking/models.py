@@ -4,6 +4,7 @@ from typing import ClassVar
 
 from django.db import models
 
+from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.fields import FieldRule, FieldRules
 from sandcorp_kit.core.models import Membership, TenantScoped
 
@@ -51,12 +52,15 @@ class Booking(TenantScoped):
         REQUESTED = "requested"
         CONFIRMED = "confirmed"
         CANCELLED = "cancelled"
+        # 결제(확정) 없이 오래 둔 신청 — 매일 02:00 작업 `booking.expire_unpaid` 가 바꾼다.
+        EXPIRED = "expired"
 
     course = models.ForeignKey(Course, on_delete=models.PROTECT, related_name="bookings")
     student = models.ForeignKey(Student, on_delete=models.PROTECT, related_name="bookings")
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.REQUESTED)
     memo = models.CharField(max_length=200, blank=True, default="")
     starts_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(default=now)
 
     def __str__(self) -> str:
         return f"{self.student_id} — {self.course_id}"

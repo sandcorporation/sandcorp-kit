@@ -1,0 +1,267 @@
+"""예약 작업 실행 — 코어 워커 한 바퀴의 일거리(spec/modules/jobs.md 「실행」).
+
+한 바퀴(`step`):
+1. 계획 — 작업마다 지금까지 온 가장 늦은 회차의 부모·global 행을 `INSERT` 한다(유일 위반이면
+   다른 워커가 이미 만든 것). 놓친 회차는 `missed` 정책으로 하나로 모으거나 `skipped` 로 남긴다.
+2. 집기 — `pending`(재시도 대기가 끝난 것)과 임대가 끝난 `running` 을 `SKIP LOCKED` 로 집어
+   임대를 걸고 커밋한다.
+3. 실행 — 테넌트 작업의 부모 행은 `active` 테넌트마다 하위 행을 만들고(유일 위반은 넘김), 하위·
+   global 행은 본문을 돈다(하위는 `with_tenant`). 결과 기록은 조건부 — 임대를 잃은 뒤의
+   기록은 버린다.
+4. 집계 — 하위가 모두 끝난 부모를 ok(모두 ok·skipped) 또는 failed 로 닫는다.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterable
+from contextlib import AbstractContextManager, nullcontext
+from datetime import datetime, timedelta
+
+from django.db import IntegrityError, transaction
+from django.db.models import Max, Q, QuerySet
+
+from sandcorp_kit.core.clock import now
+from sandcorp_kit.core.conf import tenancy
+from sandcorp_kit.core.context import default_tenant, with_tenant
+from sandcorp_kit.core.models import Tenant
+from sandcorp_kit.jobs import registry
+from sandcorp_kit.jobs.models import WHOLE, JobRun, tenant_slot
+from sandcorp_kit.jobs.signals import run_failed
+
+log = logging.getLogger("sandcorp_kit.jobs")
+ops = logging.getLogger("sandcorp_kit.ops")
+
+# `missed="skip"` 작업이 이만큼 늦게 알아챈 회차까지는 돈다(워커 재시작 같은 짧은 틈).
+MISSED_GRACE = timedelta(minutes=5)
+# 임대 = 작업 timeout + 이 여유. 부모 행(하위 만들기)은 여유만.
+LEASE_MARGIN = timedelta(seconds=60)
+# 본문이 예외로 끝난 뒤 다시 돌기까지의 간격.
+RETRY_DELAY = timedelta(minutes=1)
+BATCH = 20
+
+Status = JobRun.Status
+
+
+def step(worker_id: str) -> int:
+    """워커 한 바퀴의 jobs 몫. 계획·실행·집계한 행 수."""
+    count = plan()
+    for run, reclaimed in claim(worker_id):
+        process(run, reclaimed)
+        count += 1
+    return count + settle()
+
+
+# --- 계획 ---
+
+
+def plan(at: datetime | None = None) -> int:
+    at = at or now()
+    made = 0
+    for job in registry.all_jobs():
+        latest = job.cron.previous(at)
+        if latest is None:
+            continue
+        last = JobRun.objects.filter(key=job.key, run_slot=WHOLE).aggregate(m=Max("scheduled_for"))
+        if last["m"] is not None and last["m"] >= latest:
+            continue
+        late = at - latest
+        if job.missed == "skip" and late > MISSED_GRACE:
+            run = create_run(job.key, WHOLE, latest, status=Status.SKIPPED, output="missed")
+        else:
+            run = create_run(job.key, WHOLE, latest)
+        made += run is not None
+    return made
+
+
+def create_run(
+    key: str,
+    run_slot: str,
+    scheduled_for: datetime,
+    *,
+    tenant: Tenant | None = None,
+    parent: JobRun | None = None,
+    status: str = Status.PENDING,
+    output: str = "",
+) -> JobRun | None:
+    """회차 행 하나를 `INSERT` 한다. 같은 `(key, run_slot, scheduled_for)` 가 있으면 None."""
+    run = JobRun(
+        key=key,
+        run_slot=run_slot,
+        scheduled_for=scheduled_for,
+        tenant=tenant,
+        parent=parent,
+        status=status,
+        output=output,
+        finished_at=now() if status == Status.SKIPPED else None,
+    )
+    try:
+        with transaction.atomic():
+            run.save(force_insert=True)
+    except IntegrityError:
+        return None
+    return run
+
+
+# --- 집기 ---
+
+
+def claim(
+    worker_id: str, *, only: Q | None = None, limit: int = BATCH
+) -> list[tuple[JobRun, bool]]:
+    """돌 행을 집는다. (행, 다시 집힘 여부) — 다시 집힌 행은 앞 워커가 죽었거나 멈췄다."""
+    at = now()
+    ready = Q(status=Status.PENDING) & (Q(locked_until__isnull=True) | Q(locked_until__lte=at))
+    ready |= Q(status=Status.RUNNING, locked_until__lt=at)
+    claimed = []
+    with transaction.atomic():
+        query = JobRun.objects.select_for_update(skip_locked=True).filter(ready)
+        if only is not None:
+            query = query.filter(only)
+        for run in query.order_by("scheduled_for", "id")[:limit]:
+            reclaimed = run.status == Status.RUNNING
+            job = registry.get(run.key)
+            body = job is not None and not (job.scope == "tenant" and run.run_slot == WHOLE)
+            run.status = Status.RUNNING
+            run.locked_until = at + LEASE_MARGIN + (job.timeout if body and job else timedelta())
+            run.attempts += 1
+            run.started_at = run.started_at or at
+            run.save(update_fields=["status", "locked_until", "attempts", "started_at"])
+            claimed.append((run, reclaimed))
+    log.debug("%s: jobs %d건 집음", worker_id, len(claimed))
+    return claimed
+
+
+# --- 실행 ---
+
+
+def process(run: JobRun, reclaimed: bool) -> None:
+    job = registry.get(run.key)
+    if job is None:
+        _finish(run, Status.FAILED, error=f"등록되지 않은 작업: {run.key}")
+        return
+    if job.scope == "tenant" and run.run_slot == WHOLE:
+        _fan_out(run)
+        return
+    if reclaimed and run.attempts > job.max_attempts:
+        _finish(run, Status.TIMEOUT, error="임대 만료 — 본문이 끝나지 않았다")
+        return
+    started = now()
+    context = registry.JobContext(run.key, run.tenant, run.scheduled_for, run.attempts)
+    try:
+        with _scope(run):
+            result = job.func(context)
+    except Exception as error:  # 본문 오류는 무엇이든 기록한다(워커는 계속 돈다)
+        text = f"{type(error).__name__}: {error}"
+        log.warning("작업 %s 실패(%d/%d): %s", run, run.attempts, job.max_attempts, text)
+        if run.attempts < job.max_attempts:
+            _again(run, text)
+        else:
+            _finish(run, Status.FAILED, error=text)
+        return
+    elapsed = now() - started
+    output = "" if result is None else str(result)
+    if elapsed > job.timeout:
+        _finish(run, Status.TIMEOUT, error=f"{elapsed} > {job.timeout}", output=output)
+    else:
+        _finish(run, Status.OK, output=output)
+
+
+def _scope(run: JobRun) -> AbstractContextManager[object]:
+    return nullcontext() if run.tenant is None else with_tenant(run.tenant)
+
+
+def _tenants() -> Iterable[Tenant]:
+    if tenancy() == "single":
+        return [default_tenant()]
+    return Tenant.objects.filter(status=Tenant.Status.ACTIVE).order_by("pk")
+
+
+def _fan_out(parent: JobRun) -> None:
+    """부모 행: 테넌트마다 하위 행을 만든다(다시 집혀도 같은 결과). 임대를 풀고 집계를 기다린다."""
+    for tenant in _tenants():
+        create_run(
+            parent.key,
+            tenant_slot(tenant.pk),
+            parent.scheduled_for,
+            tenant=tenant,
+            parent=parent,
+        )
+    _mine(parent).update(locked_until=None)
+
+
+def _mine(run: JobRun) -> QuerySet[JobRun]:
+    """내가 집은 그대로인 행(임대를 다른 워커에게 잃지 않았다)."""
+    return JobRun.objects.filter(pk=run.pk, status=Status.RUNNING, attempts=run.attempts)
+
+
+def _again(run: JobRun, error: str) -> None:
+    _mine(run).update(status=Status.PENDING, locked_until=now() + RETRY_DELAY, error=error[:2000])
+
+
+def _finish(run: JobRun, status: str, *, error: str = "", output: str = "") -> bool:
+    with transaction.atomic():
+        changed = _mine(run).update(
+            status=status,
+            locked_until=None,
+            finished_at=now(),
+            error=error[:2000],
+            output=output[:2000],
+        )
+        if changed and status in (Status.FAILED, Status.TIMEOUT):
+            run.refresh_from_db()
+            ops.error("작업 %s %s: %s", run, status, error)
+            run_failed.send(sender=JobRun, run=run)
+    return bool(changed)
+
+
+# --- 집계 ---
+
+
+def settle() -> int:
+    """하위가 모두 끝난 부모를 닫는다. 닫은 수."""
+    closed = 0
+    parents = JobRun.objects.filter(
+        run_slot=WHOLE, status=Status.RUNNING, locked_until__isnull=True
+    )
+    for parent in parents:
+        counts: dict[str, int] = {}
+        for status in parent.children.values_list("status", flat=True):
+            counts[status] = counts.get(status, 0) + 1
+        if counts.get(Status.PENDING) or counts.get(Status.RUNNING):
+            continue
+        bad = counts.get(Status.FAILED, 0) + counts.get(Status.TIMEOUT, 0)
+        summary = " ".join(f"{k}={counts[k]}" for k in sorted(counts)) or "tenants=0"
+        changed = JobRun.objects.filter(
+            pk=parent.pk, status=Status.RUNNING, locked_until__isnull=True
+        ).update(
+            status=Status.FAILED if bad else Status.OK,
+            finished_at=now(),
+            output=summary,
+            error=f"하위 실패 {bad}건" if bad else "",
+        )
+        closed += changed
+    return closed
+
+
+# --- 운영 ---
+
+
+def run_now(key: str, worker_id: str, at: datetime | None = None) -> JobRun:
+    """`kit_jobs run <key>` — 지금 시각의 회차를 만들고 끝날 때까지 이 프로세스에서 돈다."""
+    if registry.get(key) is None:
+        raise LookupError(f"등록되지 않은 작업: {key}")
+    scheduled_for = (at or now()).replace(microsecond=0)
+    root = create_run(key, WHOLE, scheduled_for)
+    if root is None:
+        root = JobRun.objects.get(key=key, run_slot=WHOLE, scheduled_for=scheduled_for)
+    only = Q(pk=root.pk) | Q(parent=root)
+    for _ in range(1000):
+        claimed = claim(worker_id, only=only)
+        for run, reclaimed in claimed:
+            process(run, reclaimed)
+        settle()
+        root.refresh_from_db()
+        if root.done or not claimed:
+            break
+    return root

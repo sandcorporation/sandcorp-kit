@@ -252,7 +252,7 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 - 한 바퀴: `status=pending AND due_at <= now` 또는 `status=sending AND locked_until < now` 인 행을 `due_at, id` 순으로 최대 20개 `SELECT … FOR UPDATE SKIP LOCKED` 로 집어 `sending`·임대·`attempts+1` 로 커밋한 뒤 하나씩 처리한다. 워커 둘이 같은 행을 집지 않는다.
 - 박동: `WorkerHeartbeat(worker_id, at)` 를 30초마다 쓴다. `worker_id` 기본은 `<호스트>:<pid>`.
 - `--once` 는 한 바퀴만(시험·크론). 빈 바퀴 뒤 `--interval` 초(기본 2) 쉰다.
-- 다른 모듈의 일거리(예: jobs)는 `worker.add_step(step)` 으로 같은 바퀴에 붙는다.
+- 다른 모듈의 일거리는 `worker.add_step(step)` 으로 같은 바퀴에 붙는다(Outbox 뒤). `kit_jobs` 가 깔리면 예약 작업 실행이 붙는다(spec/modules/jobs.md).
 
 ### `/healthz`·`/readyz`
 

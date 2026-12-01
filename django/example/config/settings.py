@@ -20,6 +20,7 @@ INSTALLED_APPS = [
     "sandcorp_kit.auth",
     "sandcorp_kit.mcp",
     "sandcorp_kit.notify",
+    "sandcorp_kit.jobs",
     "booking",
 ]
 MIDDLEWARE = [

@@ -134,7 +134,7 @@ def list_bookings(ctx: ToolContext, args: ListArgs) -> dict[str, object]:
 | 모양 | base64url(JSON 본문, 2048자까지) `.` base64url(HMAC-SHA256, `SECRET_KEY`·솔트 `sandcorp_kit.mcp.confirm`) |
 | 본문 | `tool`, `tenant`, `holder`(`user_id`, 클라이언트 자격이면 `client:<id>`), `args`(검사를 지난 인자의 정규 JSON SHA-256, 키 순서 무관), `exp`(초), `jti` |
 | 수명 | 300초. `exp` 를 넘으면(초 단위, 300초째는 받는다) 거부 |
-| 한 번 | `jti` 를 `kit_mcp.UsedConfirmToken` 에 넣는다. 이미 있으면 거부. **실행 전에** 넣는다 — 실행이 실패해도 그 토큰은 다시 못 쓴다. 만료가 지난 기록은 `confirm.purge_used()` 로 지운다(주기 작업이 생기면 거기서) |
+| 한 번 | `jti` 를 `kit_mcp.UsedConfirmToken` 에 넣는다. 이미 있으면 거부. **실행 전에** 넣는다 — 실행이 실패해도 그 토큰은 다시 못 쓴다. 만료가 지난 기록은 `confirm.purge_used()` 로 지운다— `kit_jobs` 가 깔려 있으면 global 주기 작업 `mcp.purge_confirm_tokens`(매일 03:30 서울)가 부른다 |
 
 거부 사유(보안 기록 `mcp.confirm` 의 사유, 답에는 내보내지 않는다): `malformed`·`signature`·`tool`·`holder`·`args`·`expired`·`reused`.
 `confirm_token` 인자 이름은 예약어다 — 인자 모델에 같은 이름의 필드가 있으면 등록 오류. 확인 도구의 `inputSchema` 에는 선택 문자열 `confirm_token` 이 더해진다.
