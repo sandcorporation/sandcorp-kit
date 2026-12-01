@@ -396,7 +396,7 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 | 직접 효과 | `test_core_effects.py::test_same_helper_outside_delivery_passes`(배달 밖 같은 도우미 통과)·`test_follow_up_is_allowed_in_subscriber` | `test_core_effects.py::test_effect_through_helper_in_subscriber_is_refused`(`send_mail`·`EmailMessage.send`·전송기·`channel_for`·`provider`)·`test_held_channel_and_provider_are_refused_too`, 감싸지 않은 메일 → `test_unwrapped_mail_backend_is_e141`, `subscribers.py` import → `test_effect_path_is_reported` |
 | 다른 무결성 오류 | 해당 없음(거부만) | `test_core_events.py::test_other_integrity_error_in_subscriber_is_not_swallowed` |
 | 마이그레이션 `0004_processed_events` | `test_core_events.py::test_processed_events_migration_rollback_then_forward` | 위와 같음(되돌림) |
-| 데모 | `example/tests/test_subscribers_demo.py::test_import_committed_queues_summary_mail_outside_delivery` | `example/tests/test_subscribers_demo.py::test_subscriber_sending_mail_directly_is_dead_without_mail` |
+| 데모(종단) | 명단 확정(HTTP) → 봉투 → 구독 배달 → 후속 처리기 메일 한 통: `example/tests/test_student_import.py::test_committed_import_reaches_summary_mail_through_subscriber`. 구독자 단위: `example/tests/test_subscribers_demo.py::test_import_committed_queues_summary_mail_outside_delivery` | `example/tests/test_subscribers_demo.py::test_subscriber_sending_mail_directly_is_dead_without_mail` |
 
 ## 상태 전이표
 
@@ -421,6 +421,25 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 - 선언: Outbox `core.outbox.OUTBOX`(위 「Outbox·워커」), JobRun `jobs.runner.RUNS`(spec/modules/jobs.md), ImportJob `sheets.importing.IMPORT`(spec/modules/sheets.md), AiRun `ai.budget.AI_RUNS`(spec/modules/ai.md).
 - `check_initial(state, obj=None)` — `obj` 를 주면 저장 전 행의 상태 칸을 그 상태로 채운다(받은 새 인스턴스를 `save(force_insert=True)` 하는 `ai.budget.reserve`).
 - 아직 옮기지 않은 대상 `core.transitions.UNMOVED` 는 비었다(넷 모두 옮김).
+
+### 입구
+
+| 입구 | 성공 | 거부 |
+|---|---|---|
+| 선언·내보내기 `as_table` | `test_core_transitions.py::test_registered_and_table_matches_vector`, 대상마다 `test_core_transitions_outbox_jobrun.py::test_table_matches_vector`·`test_core_transitions_import_ai.py::test_table_matches_vector` | `test_duplicate_registration_refused`(같은 (모델, 필드) 두 번 → `KitConfigError`) |
+| 시작 검사 `kit_core.E111` | `test_e111_clean_with_registered_machines` | `test_problems_and_e111` |
+| `can`·`check` | `test_can_and_check` | `test_unknown_edge_is_config_error` |
+| `check_initial(state, obj=None)` | `test_check_initial`, `test_outbox_enqueue_only_initial_state`·`test_jobrun_create_only_initial_states`·`test_import_created_only_validated`·`test_airun_created_only_pending_or_budget_exceeded` | `test_check_initial` 과 위 넷 — initial 밖 상태 → `IllegalTransition`(`edge=create`) |
+| `transition` | `test_transition_writes_target_and_fields`·`test_claim_reclaims_only_expired_lease`·`test_now_follows_clock`·`test_any_edge_from_terminal` | `test_transition_wrong_source_changes_nothing`·`test_transition_guard_mismatch_changes_nothing`(0행), `test_state_field_in_fields_is_config_error`(`fields` 에 상태 칸) |
+| `transition_or_raise` | `test_transition_or_raise` | 같은 시험(`NotFound`·`IllegalTransition` 409) |
+| `mirror` | `test_outbox_worker_results`(워커가 이어 쓰는 행) | `test_state_field_in_fields_is_config_error`(`mirror` 도 상태 칸 거부) |
+| 경합(두 연결 같은 행) | `test_concurrent_claim_only_one_wins`·`test_airun_two_connections_settle_once`(PostgreSQL·MySQL) | 같은 시험(하나만 1행) |
+| 대상별 전이(Outbox·JobRun·ImportJob·AiRun) | `test_core_transitions_outbox_jobrun.py`·`test_core_transitions_import_ai.py`, 보존 계약 `test_vectors_core_compat_transitions.py` | `test_outbox_result_edges_refuse_other_states`·`test_jobrun_edges_refuse_finished_row`·`test_airun_double_settle_second_is_zero_rows`·`test_airun_settle_to_unknown_state_is_config_error` |
+| ImportJob 쓰기 입구 — HTTP 올리기·확정(`sheets/http.py`) | `test_import_commit_edge`, 데모 `example/tests/test_student_import.py::test_preview_then_valid_only_commit`·`test_revalidation_failure_returns_to_validated_and_commits_again` | `test_import_created_only_validated`, `test_vectors_core_compat_import_ai.py::test_import_e3_late_first_commit` |
+| ImportJob 관리 명령 | 해당 없음 — `kit_sheets` 에 올리기·확정 관리 명령이 없다(입구는 HTTP 뿐) | 해당 없음 — 같은 까닭 |
+| 관리 화면 `kit_core.E121` | `test_admin_with_readonly_state_passes` | `test_admin_with_editable_state_is_e121` |
+| 상태 쓰기 검사(아래) | `test_check_transitions.py::test_allowed_write_is_not_reported`·`test_review_allowed_writes`·`test_repo_state_writes_match_moves_list` | `test_state_write_is_reported`·`test_review_bypasses_are_reported`·`test_scope_includes_module_import_and_get_model` |
+| 데모 | `example/tests/test_state_writes_demo.py::test_demo_has_no_editable_state_admin` | 해당 없음 — 데모는 상태를 쓰는 화면이 없다 |
 
 ### 상태 쓰기 검사 `tools/check_transitions.py`
 
@@ -454,7 +473,7 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 | 규약 | 내용 |
 |---|---|
 | 이름 | `<모듈>.<…>` 소문자(`[a-z][a-z0-9_]*` 토막 둘 이상). 겹침·틀린 이름·기본값 범위 밖은 설정 오류(`KitConfigError`) |
-| 비밀 | 선언할 수 없다 — 이름 토막에 `secret`·`password`·`passwd`·`token`·`api_key`·`private_key`·`credential` 이 있으면 설정 오류 |
+| 비밀 | 선언할 수 없다 — 이름 토막(`.`·`_` 로 가른 낱말) 하나가 `secret`·`password`·`passwd`·`pwd`·`token`·`key`·`apikey`·`privatekey`·`credential`(뒤에 `s` 붙어도)이면 설정 오류 — `x.solapi_key`·`x.api_token`(`test_bad_declaration_is_config_error`) |
 | 형식(저장 모양) | `Int(min, max)`(정수, bool 아님)·`Decimal(min, max, places)`(글 `"1.50"` — 자릿수 넘침은 `out_of_range`)·`Bool()`·`Choice(values)`·`Text(max_len)`·`Duration(min, max)`(정수 초 — `timedelta` 도 받음) |
 | `scope` | `global`(전역 행만) · `tenant`(테넌트 행 → 전역 행 → 선언 기본값) |
 
@@ -567,6 +586,7 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 | 이름 | 내용 |
 |---|---|
 | `parse(text)` | 바깥 입력 하나 → `PhoneNumber`. 틀리면 `InvalidPhone(Rejected)` `code=invalid_phone`, `reason` ∈ empty·chars·length·prefix·multiple·not_mobile(`extra.reason`) |
+| `read(text)` | `parse` 또는 저장 표현(`from_canonical` — `+82…`·대표 번호 `tel:<숫자>;phone-context=+82`) 하나. 둘 다 아니면 `parse` 의 `InvalidPhone`(그 밖의 `tel:` URI 는 `chars`). 수신 거부 쓰기·대조가 쓴다(`test_read_takes_outside_syntax_or_stored_form`) |
 | `PhoneNumber` | `canonical`(E.164, 국내 전용 대표 번호는 `tel:<숫자>;phone-context=+82`)·`kind`·`legacy`·`accept_kind`·`national()`·`formatted()`·`masked()`. `from_canonical(s)` 은 저장 표현만 |
 | `RawPhone` | 파싱되지 않는 옛 저장 값. 원문과 `masked()`(뒤 4자리만) |
 | `PhoneNumberField` | `CharField(max_length=40)` 에 `canonical`. 읽으면 `PhoneNumber`(옛 값 `RawPhone`), 검증·폼은 `parse`(저장 표현도 받음) → `ValidationError(code="invalid_phone")`, 조회는 `canonical` 비교(옛 값은 원문). 기본 `pii="phone"`(필드 속성) |
@@ -799,6 +819,7 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | webhook | `not_found` | 404 | `직접: notify/webhooks.py` |  |  |  | `core/compat/errors/direct.json#webhook_unknown_endpoint` |
 | webhook | `invalid_args` | 400 | `직접: notify/webhooks.py` |  |  |  | `core/compat/errors/direct.json#webhook_body_not_array` |
 | mcp-transport | `unauthenticated` | 401 | `직접: mcp/http.py` | `WWW-Authenticate`(`resource_metadata`) |  |  | `mcp/2025-11-25/transport.json#no_token_401` |
+| mcp-transport | `invalid_token` | 401 | `직접: mcp/http.py` | `WWW-Authenticate`(`invalid_token`) | 보안 기록 `auth.token.rejected` |  | `mcp/2025-11-25/transport.json#token_for_other_resource_401` |
 | mcp-transport | `origin_forbidden` | 403 | `직접: mcp/http.py` |  |  |  | `mcp/2025-11-25/transport.json#origin_not_allowed_403` |
 | mcp-transport | `-` | 405 | `직접: mcp/http.py` | `Allow` |  |  | `mcp/2025-11-25/transport.json#get_405` |
 | mcp-transport | `-` | 413 | `직접: mcp/http.py` |  |  |  | `mcp/2025-11-25/transport.json#body_over_1mb_413` |
@@ -836,10 +857,13 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | 엑셀 가져오기 줄 오류 | `sheets-row` | `sheets/import-files.json` | `core/compat/errors/sheets-row.json`·`sheets/import-cells.json` |
 | 키트 관리 명령 | `cli` | `test_core_error_entrances.py::test_cli_success_passes_through` | `core/config-errors.json#cli_*` |
 | MCP 도구 실행(`tools/call` handler) | `mcp-tool` | `test_mcp_tool_success_passes_through` | `compat/errors/mcp-tool.json`(갈래·설정 오류·그 밖 예외), `test_mcp_tool_conflict_is_tool_result`·`test_mcp_tool_config_error_alerts_and_hides` |
-| MCP 전송·인자 파싱 | `mcp-transport` | `mcp/2025-11-25/transport.json` | `compat/errors/direct.json#mcp_bearer_malformed`·`#mcp_origin_forbidden` |
+| MCP 전송·인자 파싱 | `mcp-transport` | `mcp/2025-11-25/transport.json` | `compat/errors/direct.json#mcp_bearer_malformed`·`#mcp_origin_forbidden`, 다른 자원용 토큰 `mcp/2025-11-25/transport.json#token_for_other_resource_401`(`invalid_token` 401) |
 | Outbox 처리기 `send` | `worker` | `test_core_worker_entrances.py::test_outbox_success_done_without_side_effects`·`compat/errors/worker.json#outbox_send_ok` | `compat/errors/worker.json#outbox_send_*`(갈래·설정 오류·버그), `test_core_worker_entrances.py::test_outbox_*`(재시도 0·보안 기록·알림·콜백 예외), Message 는 `compat/notify-message/message.json` |
 | `kit_jobs` 작업 본문 | `worker` | `test_core_worker_entrances.py::test_jobrun_success_ok`·`compat/errors/worker.json#jobrun_ok` | `compat/errors/worker.json#jobrun_*`, `test_core_worker_entrances.py::test_jobrun_*` |
 | 구독 배달 | `worker` | `test_core_events.py::test_first_delivery_calls_subscriber_once_and_records` | 수신 기한 밖 `EventTooOld` → `dead`(`test_core_events.py::test_kit_event_deadline_uses_occurred_at_with_400_day_boundary`), `SubscriberSideEffect` → `dead` + 알림(`test_core_effects.py::test_effect_through_helper_in_subscriber_is_refused`) |
+| 키트 ninja 라우터의 예외(`as_kit_error`·`http_answer`) | `http` | 해당 없음 — 키트에 ninja 어댑터가 아직 없다(설계 T1, 티켓 없음) | 해당 없음 — 같은 까닭 |
+| 기록 재조회 `slot.resolve_recorded`(`BindingNotAllowed` → 워커 `unknown` + 알림) | `worker` | 해당 없음 — X04 | 해당 없음 — X04 |
+| 바인딩 저장 `bind()`(`invalid_binding`·`AccountNotAllowed` 403) | `http`·`cli` | 해당 없음 — X04 | 해당 없음 — X04 |
 
 ### 공유 허용
 

@@ -2,7 +2,7 @@
   "vector": "core/compat/outbound/social",
   "spec": "core.md 「안전한 외부 HTTP」 「관문의 입구」 소셜 로그인",
   "description": "소셜 로그인의 바깥 호출(토큰 교환·사용자 정보·구글 JWKS)을 관문(core.outbound)으로 옮기기 전 지금 동작. 이미 연결된 외부 신원으로 콜백까지 돌리고 응답·보안 기록 사유를 본다. 바뀐 사례는 `expect` 에 새 결과, `was` 에 옮기기 전 결과와 까닭을 둔다.",
-  "runner": "가짜 제공자(auth.testing.FakeProviders, 녹화 고정본)로 provider 의 외부 신원(sub)을 미리 이어 두고 start → authorize → callback. `replies` 는 그 주소의 응답을 통째로 바꾼다 — status(기본 200)·json·text·size(그 바이트 수의 'x')·headers·fail(연결 실패). `dns` 는 이름 → 주소(관문만 본다). 실패면 보안 기록 `auth.login.failed` 의 사유 `social_<reason>` 을 본다.",
+  "runner": "가짜 제공자(auth.testing.FakeProviders, 녹화 고정본)로 provider 의 외부 신원(sub)을 미리 이어 두고 start → authorize → callback. `replies` 는 그 주소의 응답을 통째로 바꾼다 — status(기본 200)·json·text·size(그 바이트 수의 'x')·pad_to(json 본문 뒤에 공백을 붙여 맞출 전체 바이트 수)·headers·fail(연결 실패). `dns` 는 이름 → 주소(관문만 본다). 실패면 보안 기록 `auth.login.failed` 의 사유 `social_<reason>` 을 본다.",
   "fixtures": {
     "subs": {
       "google": "g-compat",
@@ -111,6 +111,39 @@
         "status": 400,
         "error": "social_login_failed",
         "reason": "exchange"
+      }
+    },
+    {
+      "name": "userinfo_at_1mb_limit",
+      "provider": "kakao",
+      "replies": {
+        "https://kapi.kakao.com/v2/user/me": {
+          "json": {
+            "id": 1001
+          },
+          "pad_to": 1048576
+        }
+      },
+      "expect": {
+        "status": 200,
+        "result": "ok"
+      }
+    },
+    {
+      "name": "userinfo_over_1mb_limit",
+      "provider": "kakao",
+      "replies": {
+        "https://kapi.kakao.com/v2/user/me": {
+          "json": {
+            "id": 1001
+          },
+          "pad_to": 1048577
+        }
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "profile"
       }
     },
     {

@@ -401,3 +401,29 @@ def test_resolver_pool_saturates_then_recovers() -> None:
         public(Limits(1, 1, 1024), network=Network(resolver=resolver, pool=pool)).fetch(f"{API}/")
     assert again.value.reason == "private_address"
     assert pool.workers <= 2
+
+
+def test_request_and_prepared_repr_hide_header_values_and_body() -> None:
+    """`Request`·`_Prepared` 의 repr(로그·예외 문맥)에 비밀 머리 값·폼 본문이 나가지 않는다."""
+    from sandcorp_kit.core.outbound.transport import _Prepared
+    from sandcorp_kit.core.outbound.wire import Request
+
+    headers = (("x-api-key", "k-secret-1"), ("Authorization", "Bearer t-secret-2"))
+    body = b"client_secret=c-secret-3"
+    request = Request(
+        ip="203.0.113.7",
+        scheme="https",
+        host="api.vendor.test",
+        port=443,
+        method="POST",
+        target="/token",
+        headers=headers,
+        body=body,
+        connect_timeout=1.0,
+        deadline=2.0,
+        max_bytes=10,
+    )
+    prepared = _Prepared(parse("https://api.vendor.test/token"), True, headers, body, ())
+    for text in (repr(request), repr(prepared), str(request)):
+        assert "secret" not in text
+        assert "x-api-key" in text and "Authorization" in text and "24 bytes" in text

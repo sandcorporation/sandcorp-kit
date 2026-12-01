@@ -86,3 +86,17 @@ def test_not_mobile_reason_carries_kind() -> None:
         "invalid_phone",
         {"reason": "not_mobile", "kind": "mobile_legacy"},
     )
+
+
+def test_read_takes_outside_syntax_or_stored_form() -> None:
+    """`read` = `parse` 또는 저장 표현 — 대표 번호의 `tel:<숫자>;phone-context=+82` 도 받는다.
+    그 밖의 `tel:` URI 는 바깥 문법 오류(`chars`) 그대로."""
+    stored = "tel:15881234;phone-context=+82"
+    assert phone.read(stored).canonical == stored
+    assert phone.read("+821012345678").canonical == "+821012345678"
+    with pytest.raises(phone.InvalidPhone) as caught:
+        phone.read("tel:+821012345678")
+    assert caught.value.reason == "chars"
+    with pytest.raises(phone.InvalidPhone) as caught:
+        phone.read("tel:15881234;phone-context=example.com")
+    assert caught.value.reason == "multiple"

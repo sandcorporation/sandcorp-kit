@@ -75,8 +75,9 @@ GUARDED: Final[dict[str, str]] = {
 
 _NAME = re.compile(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+")
 # 비밀은 운영 설정으로 선언하지 않는다 — 이름으로 거른다(배포 설정 `SANDCORP_KIT` 에 둔다).
+# 이름 조각(`.`·`_` 로 가른 것) 하나라도 비밀 낱말이면 거른다 — `x.solapi_key`·`x.api_token`.
 _SECRET = re.compile(
-    r"(?:^|[._])(?:secret|password|passwd|token|api_key|private_key|credential)s?(?:$|[._])"
+    r"(?:^|[._])(?:secret|password|passwd|pwd|token|key|apikey|privatekey|credential)s?(?:$|[._])"
 )
 _HUMAN_VIA: Final = frozenset({"web", "api"})
 

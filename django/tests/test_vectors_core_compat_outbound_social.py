@@ -35,6 +35,8 @@ def install(net: FakeNetwork, url: str, spec: dict[str, object]) -> None:
         body = str(spec["text"]).encode()
     else:
         body = json.dumps(spec.get("json")).encode()
+    if "pad_to" in spec:  # JSON 뒤 공백 — 한도 경계(Limits.API 1MB)
+        body = body.ljust(int(str(spec["pad_to"])))
     net.reply(
         url,
         status=int(str(spec.get("status", 200))),

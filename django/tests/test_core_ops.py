@@ -91,6 +91,11 @@ def test_declarations_are_collected_at_app_load() -> None:
         ("nomodule", ops.Int(0, 1), 0),
         ("testapp.limit", ops.Int(0, 1), 0),  # 겹침
         ("testapp.api_token", ops.Text(10), ""),  # 비밀
+        ("x.solapi_key", ops.Text(10), ""),  # 비밀 — `_key` 꼬리
+        ("x.apikey", ops.Text(10), ""),
+        ("x.client_secret_value", ops.Text(10), ""),
+        ("x.smtp_pwd", ops.Text(10), ""),
+        ("x.signing_keys", ops.Text(10), ""),
         ("testapp.other", ops.Int(0, 1), 5),  # 기본값 범위 밖
     ],
 )
@@ -490,6 +495,36 @@ def test_migrate_values_uses_fixed_declaration() -> None:
         ops.migrate_values(state.apps, {"x.y": 1}, reason="", declared={})
 
 
+@pytest.mark.django_db
+def test_migrate_values_tenant_slug_and_global_only() -> None:
+    """`tenant_slug` 는 그 테넌트 행(없으면 만든다)에 쓰고, 전역 전용 이름은 테넌트에 못 쓴다."""
+    state = MigrationExecutor(connection).loader.project_state(("kit_core", "0003_ops_settings"))
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
+    declared = {
+        "testapp.limit": ops.Declared(ops.Int(0, 1000)),
+        "testapp.mode": ops.Declared(ops.Text(10), scope="global"),
+    }
+    ops.migrate_values(
+        state.apps, {"testapp.limit": 7}, tenant_slug="hanbit", reason="", declared=declared
+    )
+    ops.migrate_values(
+        state.apps, {"testapp.limit": 8}, tenant_slug="hanbit", reason="", declared=declared
+    )
+    key = str(hanbit.pk)
+    row = OpsSettings.objects.get(scope_key=key)
+    assert (row.tenant_id, row.values, row.version) == (hanbit.pk, {"testapp.limit": 8}, 2)
+    assert _values("*") == {}
+    assert _history() == [
+        (key, "testapp.limit", None, 7, "migration"),
+        (key, "testapp.limit", 7, 8, "migration"),
+    ]
+    with pytest.raises(KitConfigError, match="전역 전용"):
+        ops.migrate_values(
+            state.apps, {"testapp.mode": "a"}, tenant_slug="hanbit", reason="", declared=declared
+        )
+    assert len(_history()) == 2 and OpsSettings.objects.get(scope_key=key).version == 2
+
+
 # --- 마이그레이션 되돌림·준비 상태·W131·W132 ---
 
 
@@ -533,7 +568,7 @@ def test_lost_global_row_does_not_block_migrate_and_kit_ops_restores_it() -> Non
     assert warning.hint is not None and "kit_ops restore-global" in warning.hint
     call_command("migrate", verbosity=0, skip_checks=False)  # 막히지 않는다
     assert Client().get("/readyz").status_code == 503
-    with pytest.raises(CommandError, match="ops_not_migrated: .*kit_ops restore-global"):
+    with pytest.raises(CommandError, match=r"ops_not_migrated: .*kit_ops restore-global"):
         call_command("kit_ops", "set", "testapp.maintenance=true", "--global", "--reason", "r")
     out = StringIO()
     call_command("kit_ops", "restore-global", stdout=out)

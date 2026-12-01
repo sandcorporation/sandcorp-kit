@@ -134,7 +134,13 @@ def shared_pool() -> ResolverPool:
         return _shared
 
 
-@dataclass(frozen=True, slots=True)
+def masked(headers: tuple[tuple[str, str], ...], body: bytes) -> str:
+    """repr 용 — 머리는 이름만, 본문은 길이만(비밀 머리·폼 비밀 칸이 로그에 나가지 않게)."""
+    names = ", ".join(f"{name}=***" for name, _ in headers)
+    return f"headers=({names}), body=<{len(body)} bytes>"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class Request:
     """연결기에 넘기는 요청 하나 — `ip` 로 연결하고 SNI·`Host`·인증서는 `host`."""
 
@@ -149,6 +155,12 @@ class Request:
     connect_timeout: float
     deadline: float  # 단조 시계
     max_bytes: int
+
+    def __repr__(self) -> str:
+        return (
+            f"Request({self.method} {self.scheme}://{self.host}:{self.port}{self.target} "
+            f"via {self.ip}, {masked(self.headers, self.body)})"
+        )
 
 
 @dataclass(frozen=True, slots=True)

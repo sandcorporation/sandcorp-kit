@@ -17,7 +17,7 @@ from sandcorp_kit.core.effects import guard_effect
 from sandcorp_kit.core.errors import KitConfigError
 from sandcorp_kit.core.outbound.address import Ip, Url, allow_list, check, parse
 from sandcorp_kit.core.outbound.errors import OutboundFailed, OutboundRefused
-from sandcorp_kit.core.outbound.wire import Limits, Network, RawReply, Request
+from sandcorp_kit.core.outbound.wire import Limits, Network, RawReply, Request, masked
 
 REDIRECTS = frozenset({301, 302, 303, 307, 308})
 _ALWAYS_SECRET = frozenset({"authorization", "cookie", "proxy-authorization"})
@@ -112,13 +112,19 @@ class Reply:
         return value
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class _Prepared:
     url: Url
     trusted: bool
     headers: tuple[tuple[str, str], ...]
     body: bytes
     signers: tuple[Signer, ...]
+
+    def __repr__(self) -> str:
+        return (
+            f"_Prepared({self.url!r}, trusted={self.trusted}, "
+            f"{masked(self.headers, self.body)}, signers={self.signers!r})"
+        )
 
 
 _MISSING = object()

@@ -457,3 +457,6 @@ def test_committed_import_reaches_summary_mail_through_subscriber(world: World) 
     worker.run_once("w1")
     assert [m.to for m in mail.outbox] == [[SUMMARY_TO]]
     assert job_id in mail.outbox[0].body
+    worker.run_once("w1")  # 다시 돌려도 그대로 한 통
+    assert len(mail.outbox) == 1
+    assert set(Outbox.objects.values_list("status", flat=True)) == {"done"}

@@ -218,6 +218,116 @@
       }
     },
     {
+      "name": "ipv6_unspecified",
+      "answer": [
+        "::"
+      ],
+      "expect": {
+        "allowed": false,
+        "reason": "private_address"
+      }
+    },
+    {
+      "name": "mapped_unspecified",
+      "answer": [
+        "::ffff:0.0.0.0"
+      ],
+      "expect": {
+        "allowed": false,
+        "reason": "private_address"
+      }
+    },
+    {
+      "name": "mapped_cgnat",
+      "answer": [
+        "::ffff:100.64.0.1"
+      ],
+      "expect": {
+        "allowed": false,
+        "reason": "private_address"
+      }
+    },
+    {
+      "name": "mapped_link_local",
+      "answer": [
+        "::ffff:169.254.1.1"
+      ],
+      "expect": {
+        "allowed": false,
+        "reason": "private_address"
+      }
+    },
+    {
+      "name": "ipv6_ula_metadata",
+      "answer": [
+        "fd00:ec2::254"
+      ],
+      "expect": {
+        "allowed": false,
+        "reason": "private_address"
+      }
+    },
+    {
+      "name": "this_network_0_8",
+      "answer": [
+        "0.1.2.3"
+      ],
+      "expect": {
+        "allowed": false,
+        "reason": "private_address"
+      }
+    },
+    {
+      "name": "benchmark_198_18",
+      "answer": [
+        "198.18.0.1"
+      ],
+      "expect": {
+        "allowed": false,
+        "reason": "private_address"
+      }
+    },
+    {
+      "name": "benchmark_198_19",
+      "answer": [
+        "198.19.255.254"
+      ],
+      "expect": {
+        "allowed": false,
+        "reason": "private_address"
+      }
+    },
+    {
+      "name": "reserved_240",
+      "answer": [
+        "240.0.0.1"
+      ],
+      "expect": {
+        "allowed": false,
+        "reason": "private_address"
+      }
+    },
+    {
+      "name": "decimal_answer",
+      "answer": [
+        "2130706433"
+      ],
+      "expect": {
+        "allowed": false,
+        "reason": "private_address"
+      }
+    },
+    {
+      "name": "octal_answer",
+      "answer": [
+        "0177.0.0.1"
+      ],
+      "expect": {
+        "allowed": false,
+        "reason": "private_address"
+      }
+    },
+    {
       "name": "mapped_public_unwrapped",
       "answer": [
         "::ffff:8.8.8.8"
@@ -287,6 +397,27 @@
     {
       "name": "octal_literal",
       "url": "https://0177.0.0.1/",
+      "expect": {
+        "reason": "host"
+      }
+    },
+    {
+      "name": "decimal_private_literal",
+      "url": "https://3232235521/",
+      "expect": {
+        "reason": "host"
+      }
+    },
+    {
+      "name": "octal_full_literal",
+      "url": "https://017700000001/",
+      "expect": {
+        "reason": "host"
+      }
+    },
+    {
+      "name": "octal_private_literal",
+      "url": "https://0300.0250.0.1/",
       "expect": {
         "reason": "host"
       }

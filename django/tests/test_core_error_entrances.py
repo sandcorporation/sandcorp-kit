@@ -145,13 +145,21 @@ def test_cli_command_error_passes_unchanged(alerts: list[str]) -> None:
     assert (raised.value.returncode, str(raised.value), alerts) == (3, "명령이 직접 올린 오류", [])
 
 
-@pytest.mark.parametrize(
-    "command",
-    ["kit_audit_verify", "kit_clients", "kit_keys", "kit_worker", "kit_jobs", "kit_mcp_tools"],
-)
-def test_every_kit_command_is_on_the_cli_boundary(command: str) -> None:
-    found = load_command_class(get_commands()[command], command)
-    assert isinstance(found, KitCommand)
+def _kit_commands() -> list[tuple[str, str]]:
+    """설치된 앱 중 키트 패키지(`sandcorp_kit.*`)가 내는 관리 명령 전부 — 손 목록이 아니다."""
+    return sorted(
+        (name, app) for name, app in get_commands().items() if app.startswith("sandcorp_kit")
+    )
+
+
+def test_kit_command_scan_finds_commands() -> None:
+    names = {name for name, _ in _kit_commands()}
+    assert {"kit_ops", "kit_worker", "kit_jobs", "kit_outbox", "kit_events"} <= names
+
+
+@pytest.mark.parametrize(("command", "app"), _kit_commands())
+def test_every_kit_command_is_on_the_cli_boundary(command: str, app: str) -> None:
+    assert isinstance(load_command_class(app, command), KitCommand)
 
 
 def test_config_error_in_kit_command_is_exit_1(alerts: list[str]) -> None:

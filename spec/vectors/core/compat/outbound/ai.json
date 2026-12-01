@@ -153,7 +153,7 @@
       },
       "was": {
         "expect": {"runs": [{"provider": "anthropic", "status": "error", "charged": "usage"}, {"provider": "openai", "status": "ok", "charged": "usage"}], "http": 200, "calls": 2},
-        "why": "Y14 — C5: NAT64(64:ff9b::/96) 안의 IPv4 가 사설이면 거부 — 연결 0."
+        "why": "Y14 — C5: NAT64(64:ff9b::/96·64:ff9b:1::/48) 주소는 안의 IPv4 가 공인이든 사설이든 풀지 않고 거부한다(`outbound-addresses.json#nat64`) — 연결 0, openai 예약액 정산. 여기 안의 IPv4(10.0.0.5)는 사설이지만 거부 까닭은 그것이 아니다."
       }
     },
     {

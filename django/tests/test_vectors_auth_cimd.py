@@ -42,7 +42,7 @@ def _network(case: Case, url: str) -> tuple[FakeNetwork, dict[str, Any]]:  # Any
     return net, document
 
 
-@pytest.mark.parametrize("case", cases(VECTOR, KEYS))
+@pytest.mark.parametrize("case", cases(VECTOR, KEYS | {"was"}))
 def test_cimd_fetch(case: Case) -> None:
     run_case(case)
 
