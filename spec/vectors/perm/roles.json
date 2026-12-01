@@ -1,0 +1,728 @@
+{
+  "vector": "perm/roles",
+  "spec": "spec/modules/perm.md#보호-규칙",
+  "description": "역할 배정·해제·편집·복제·멤버십 비활성의 보호 규칙(위임 상한·자기 역할·전역 역할·owner 만·마지막 owner)과 보안 기록",
+  "fixtures": {
+    "global_roles": {
+      "owner": [
+        "*"
+      ],
+      "admin": [
+        "audit.read",
+        "booking.*",
+        "member.manage",
+        "role.*"
+      ],
+      "staff": [
+        "booking.read",
+        "booking.update"
+      ],
+      "viewer": [
+        "booking.read"
+      ]
+    },
+    "tenants": {
+      "hanbit": {
+        "slug": "hanbit"
+      },
+      "byeol": {
+        "slug": "byeol"
+      }
+    },
+    "tenant_roles": {
+      "deputy": {
+        "tenant": "hanbit",
+        "scopes": [
+          "booking.*",
+          "member.manage",
+          "role.read"
+        ]
+      },
+      "wide": {
+        "tenant": "hanbit",
+        "scopes": [
+          "*"
+        ]
+      },
+      "clerk": {
+        "tenant": "hanbit",
+        "scopes": [
+          "booking.read"
+        ]
+      },
+      "byeol_only": {
+        "tenant": "byeol",
+        "scopes": [
+          "booking.read"
+        ]
+      }
+    },
+    "members": {
+      "own": {
+        "tenant": "hanbit",
+        "status": "active",
+        "roles": [
+          "owner"
+        ]
+      },
+      "own2": {
+        "tenant": "hanbit",
+        "status": "active",
+        "roles": [
+          "owner"
+        ]
+      },
+      "adm": {
+        "tenant": "hanbit",
+        "status": "active",
+        "roles": [
+          "admin"
+        ]
+      },
+      "adm2": {
+        "tenant": "hanbit",
+        "status": "active",
+        "roles": [
+          "admin",
+          "deputy"
+        ]
+      },
+      "stf": {
+        "tenant": "hanbit",
+        "status": "active",
+        "roles": [
+          "staff"
+        ]
+      },
+      "view": {
+        "tenant": "hanbit",
+        "status": "active",
+        "roles": [
+          "viewer"
+        ]
+      },
+      "bown": {
+        "tenant": "byeol",
+        "status": "active",
+        "roles": [
+          "owner"
+        ]
+      },
+      "bret": {
+        "tenant": "byeol",
+        "status": "disabled",
+        "roles": [
+          "owner"
+        ]
+      },
+      "bstf": {
+        "tenant": "byeol",
+        "status": "active",
+        "roles": [
+          "staff"
+        ]
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "admin_lists_roles",
+      "context": "hanbit",
+      "actor": "adm",
+      "op": "list",
+      "expect": {
+        "status": 200,
+        "keys": [
+          "admin",
+          "owner",
+          "staff",
+          "viewer",
+          "clerk",
+          "deputy",
+          "wide"
+        ],
+        "security": null
+      }
+    },
+    {
+      "name": "viewer_cannot_list_roles",
+      "context": "hanbit",
+      "actor": "view",
+      "op": "list",
+      "expect": {
+        "status": 403,
+        "error": "insufficient_scope",
+        "security": {
+          "action": "role.read",
+          "reason": "scope"
+        }
+      }
+    },
+    {
+      "name": "admin_assigns_viewer",
+      "context": "hanbit",
+      "actor": "adm",
+      "op": "assign",
+      "member": "stf",
+      "role": "viewer",
+      "expect": {
+        "status": 200,
+        "roles": [
+          "staff",
+          "viewer"
+        ],
+        "security": null
+      }
+    },
+    {
+      "name": "admin_assigns_tenant_role",
+      "context": "hanbit",
+      "actor": "adm",
+      "op": "assign",
+      "member": "view",
+      "role": "clerk",
+      "expect": {
+        "status": 200,
+        "roles": [
+          "clerk",
+          "viewer"
+        ],
+        "security": null
+      }
+    },
+    {
+      "name": "assign_twice_is_noop",
+      "context": "hanbit",
+      "actor": "adm",
+      "op": "assign",
+      "member": "stf",
+      "role": "staff",
+      "expect": {
+        "status": 200,
+        "roles": [
+          "staff"
+        ],
+        "security": null
+      }
+    },
+    {
+      "name": "owner_assigns_owner",
+      "context": "hanbit",
+      "actor": "own",
+      "op": "assign",
+      "member": "adm",
+      "role": "owner",
+      "expect": {
+        "status": 200,
+        "roles": [
+          "admin",
+          "owner"
+        ],
+        "security": null
+      }
+    },
+    {
+      "name": "staff_cannot_assign",
+      "context": "hanbit",
+      "actor": "stf",
+      "op": "assign",
+      "member": "view",
+      "role": "viewer",
+      "expect": {
+        "status": 403,
+        "error": "insufficient_scope",
+        "security": {
+          "action": "member.manage",
+          "reason": "scope"
+        }
+      }
+    },
+    {
+      "name": "admin_assigns_self",
+      "context": "hanbit",
+      "actor": "adm",
+      "op": "assign",
+      "member": "adm",
+      "role": "viewer",
+      "expect": {
+        "status": 403,
+        "error": "role_protected",
+        "security": {
+          "action": "member.manage",
+          "reason": "self_role"
+        }
+      }
+    },
+    {
+      "name": "admin_assigns_owner_to_self",
+      "context": "hanbit",
+      "actor": "adm",
+      "op": "assign",
+      "member": "adm",
+      "role": "owner",
+      "expect": {
+        "status": 403,
+        "error": "role_protected",
+        "security": {
+          "action": "member.manage",
+          "reason": "self_role"
+        }
+      }
+    },
+    {
+      "name": "admin_assigns_owner",
+      "context": "hanbit",
+      "actor": "adm",
+      "op": "assign",
+      "member": "stf",
+      "role": "owner",
+      "expect": {
+        "status": 403,
+        "error": "role_protected",
+        "security": {
+          "action": "member.manage",
+          "reason": "owner_only"
+        }
+      }
+    },
+    {
+      "name": "admin_assigns_wider_role",
+      "context": "hanbit",
+      "actor": "adm",
+      "op": "assign",
+      "member": "stf",
+      "role": "wide",
+      "expect": {
+        "status": 403,
+        "error": "role_protected",
+        "security": {
+          "action": "member.manage",
+          "reason": "delegation_ceiling"
+        }
+      }
+    },
+    {
+      "name": "other_tenant_role_is_missing",
+      "context": "hanbit",
+      "actor": "adm",
+      "op": "assign",
+      "member": "stf",
+      "role": "byeol_only",
+      "expect": {
+        "status": 404,
+        "error": "not_found",
+        "security": null
+      }
+    },
+    {
+      "name": "other_tenant_member_is_missing",
+      "context": "hanbit",
+      "actor": "adm",
+      "op": "assign",
+      "member": "bstf",
+      "role": "viewer",
+      "expect": {
+        "status": 404,
+        "error": "not_found",
+        "security": null
+      }
+    },
+    {
+      "name": "owner_demotes_other_owner",
+      "context": "hanbit",
+      "actor": "own",
+      "op": "unassign",
+      "member": "own2",
+      "role": "owner",
+      "expect": {
+        "status": 200,
+        "roles": [],
+        "security": null
+      }
+    },
+    {
+      "name": "admin_unassigns_staff",
+      "context": "hanbit",
+      "actor": "adm",
+      "op": "unassign",
+      "member": "stf",
+      "role": "staff",
+      "expect": {
+        "status": 200,
+        "roles": [],
+        "security": null
+      }
+    },
+    {
+      "name": "unassign_missing_is_noop",
+      "context": "hanbit",
+      "actor": "adm",
+      "op": "unassign",
+      "member": "view",
+      "role": "staff",
+      "expect": {
+        "status": 200,
+        "roles": [
+          "viewer"
+        ],
+        "security": null
+      }
+    },
+    {
+      "name": "owner_demotes_self",
+      "context": "hanbit",
+      "actor": "own",
+      "op": "unassign",
+      "member": "own",
+      "role": "owner",
+      "expect": {
+        "status": 403,
+        "error": "role_protected",
+        "security": {
+          "action": "member.manage",
+          "reason": "self_role"
+        }
+      }
+    },
+    {
+      "name": "admin_unassigns_own_role",
+      "context": "hanbit",
+      "actor": "adm",
+      "op": "unassign",
+      "member": "adm",
+      "role": "admin",
+      "expect": {
+        "status": 403,
+        "error": "role_protected",
+        "security": {
+          "action": "member.manage",
+          "reason": "self_role"
+        }
+      }
+    },
+    {
+      "name": "admin_demotes_owner",
+      "context": "hanbit",
+      "actor": "adm",
+      "op": "unassign",
+      "member": "own",
+      "role": "owner",
+      "expect": {
+        "status": 403,
+        "error": "role_protected",
+        "security": {
+          "action": "member.manage",
+          "reason": "owner_only"
+        }
+      }
+    },
+    {
+      "name": "system_demotes_one_of_two_owners",
+      "context": "hanbit",
+      "actor": "system",
+      "op": "unassign",
+      "member": "own",
+      "role": "owner",
+      "expect": {
+        "status": 200,
+        "roles": [],
+        "security": null
+      }
+    },
+    {
+      "name": "system_demotes_last_active_owner",
+      "context": "byeol",
+      "actor": "system",
+      "op": "unassign",
+      "member": "bown",
+      "role": "owner",
+      "expect": {
+        "status": 403,
+        "error": "role_protected",
+        "security": {
+          "action": "member.manage",
+          "reason": "last_owner"
+        }
+      }
+    },
+    {
+      "name": "owner_disables_admin",
+      "context": "hanbit",
+      "actor": "own",
+      "op": "disable",
+      "member": "adm",
+      "expect": {
+        "status": 200,
+        "membership_status": "disabled",
+        "security": null
+      }
+    },
+    {
+      "name": "admin_disables_owner",
+      "context": "hanbit",
+      "actor": "adm",
+      "op": "disable",
+      "member": "own",
+      "expect": {
+        "status": 403,
+        "error": "role_protected",
+        "security": {
+          "action": "member.manage",
+          "reason": "owner_only"
+        }
+      }
+    },
+    {
+      "name": "admin_disables_self",
+      "context": "hanbit",
+      "actor": "adm",
+      "op": "disable",
+      "member": "adm",
+      "expect": {
+        "status": 403,
+        "error": "role_protected",
+        "security": {
+          "action": "member.manage",
+          "reason": "self_role"
+        }
+      }
+    },
+    {
+      "name": "owner_disables_other_owner",
+      "context": "hanbit",
+      "actor": "own",
+      "op": "disable",
+      "member": "own2",
+      "expect": {
+        "status": 200,
+        "membership_status": "disabled",
+        "security": null
+      }
+    },
+    {
+      "name": "system_disables_last_active_owner",
+      "context": "byeol",
+      "actor": "system",
+      "op": "disable",
+      "member": "bown",
+      "expect": {
+        "status": 403,
+        "error": "role_protected",
+        "security": {
+          "action": "member.manage",
+          "reason": "last_owner"
+        }
+      }
+    },
+    {
+      "name": "admin_widens_global_role",
+      "context": "hanbit",
+      "actor": "adm",
+      "op": "update",
+      "role": "admin",
+      "scopes": [
+        "*"
+      ],
+      "expect": {
+        "status": 403,
+        "error": "role_protected",
+        "security": {
+          "action": "role.manage",
+          "reason": "global_role"
+        }
+      }
+    },
+    {
+      "name": "owner_edits_system_role",
+      "context": "hanbit",
+      "actor": "own",
+      "op": "update",
+      "role": "viewer",
+      "scopes": [
+        "booking.read",
+        "student.read"
+      ],
+      "expect": {
+        "status": 403,
+        "error": "role_protected",
+        "security": {
+          "action": "role.manage",
+          "reason": "global_role"
+        }
+      }
+    },
+    {
+      "name": "admin_widens_own_tenant_role",
+      "context": "hanbit",
+      "actor": "adm2",
+      "op": "update",
+      "role": "deputy",
+      "scopes": [
+        "*"
+      ],
+      "expect": {
+        "status": 403,
+        "error": "role_protected",
+        "security": {
+          "action": "role.manage",
+          "reason": "self_role"
+        }
+      }
+    },
+    {
+      "name": "admin_widens_role_beyond_self",
+      "context": "hanbit",
+      "actor": "adm",
+      "op": "update",
+      "role": "clerk",
+      "scopes": [
+        "*"
+      ],
+      "expect": {
+        "status": 403,
+        "error": "role_protected",
+        "security": {
+          "action": "role.manage",
+          "reason": "delegation_ceiling"
+        }
+      }
+    },
+    {
+      "name": "admin_narrows_role",
+      "context": "hanbit",
+      "actor": "adm",
+      "op": "update",
+      "role": "deputy",
+      "scopes": [
+        "booking.read"
+      ],
+      "expect": {
+        "status": 200,
+        "role": {
+          "key": "deputy",
+          "scopes": [
+            "booking.read"
+          ]
+        },
+        "security": null
+      }
+    },
+    {
+      "name": "admin_extends_role_within_self",
+      "context": "hanbit",
+      "actor": "adm",
+      "op": "update",
+      "role": "clerk",
+      "scopes": [
+        "booking.read",
+        "booking.*",
+        "role.read"
+      ],
+      "expect": {
+        "status": 200,
+        "role": {
+          "key": "clerk",
+          "scopes": [
+            "booking.*",
+            "role.read"
+          ]
+        },
+        "security": null
+      }
+    },
+    {
+      "name": "invalid_scope_is_rejected",
+      "context": "hanbit",
+      "actor": "adm",
+      "op": "update",
+      "role": "clerk",
+      "scopes": [
+        "Booking.Read"
+      ],
+      "expect": {
+        "status": 400,
+        "error": "invalid_args",
+        "security": null
+      }
+    },
+    {
+      "name": "staff_cannot_edit_roles",
+      "context": "hanbit",
+      "actor": "stf",
+      "op": "update",
+      "role": "clerk",
+      "scopes": [],
+      "expect": {
+        "status": 403,
+        "error": "insufficient_scope",
+        "security": {
+          "action": "role.manage",
+          "reason": "scope"
+        }
+      }
+    },
+    {
+      "name": "admin_clones_admin",
+      "context": "hanbit",
+      "actor": "adm",
+      "op": "clone",
+      "from": "admin",
+      "key": "vice",
+      "expect": {
+        "status": 201,
+        "role": {
+          "key": "vice",
+          "scopes": [
+            "audit.read",
+            "booking.*",
+            "member.manage",
+            "role.*"
+          ]
+        },
+        "security": null
+      }
+    },
+    {
+      "name": "admin_clones_owner",
+      "context": "hanbit",
+      "actor": "adm",
+      "op": "clone",
+      "from": "owner",
+      "key": "boss",
+      "expect": {
+        "status": 403,
+        "error": "role_protected",
+        "security": {
+          "action": "role.manage",
+          "reason": "delegation_ceiling"
+        }
+      }
+    },
+    {
+      "name": "clone_key_taken",
+      "context": "hanbit",
+      "actor": "adm",
+      "op": "clone",
+      "from": "staff",
+      "key": "clerk",
+      "expect": {
+        "status": 400,
+        "error": "invalid_args",
+        "security": null
+      }
+    },
+    {
+      "name": "clone_key_of_global_role",
+      "context": "hanbit",
+      "actor": "adm",
+      "op": "clone",
+      "from": "staff",
+      "key": "viewer",
+      "expect": {
+        "status": 400,
+        "error": "invalid_args",
+        "security": null
+      }
+    }
+  ]
+}

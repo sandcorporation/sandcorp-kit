@@ -16,7 +16,8 @@ reason=규칙 이름)을 남긴다. 규칙을 보는 순서(여럿 걸리면 앞
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from typing import Literal, cast
 
 from django.contrib.auth import get_user_model
@@ -63,6 +64,30 @@ def _protect(
     if membership is not None:
         meta["membership"] = membership.pk
     return refuse(RoleProtected(_MESSAGES[rule]), action, rule, target=role, meta=meta)
+
+
+class _Violation(Exception):
+    """트랜잭션 안에서 판정한 위반. `_recorded` 가 롤백 뒤에 기록한다."""
+
+    def __init__(
+        self,
+        rule: Rule,
+        action: str,
+        *,
+        role: Role | None = None,
+        membership: Membership | None = None,
+    ) -> None:
+        super().__init__(rule)
+        self.rule, self.action, self.role, self.membership = rule, action, role, membership
+
+
+@contextmanager
+def _recorded() -> Iterator[None]:
+    """위반을 업무 트랜잭션이 롤백된 **뒤** 보안 기록으로 남긴다(같은 연결에 쓰는 SQLite 에서도)."""
+    try:
+        yield
+    except _Violation as v:
+        raise _protect(v.rule, v.action, role=v.role, membership=v.membership) from None
 
 
 # 조회 ------------------------------------------------------------------------
@@ -159,7 +184,7 @@ def _guard_last_owner(action: str, membership: Membership, role: Role) -> None:
     locked = Membership.objects.select_for_update().filter(pk__in=others).order_by("pk")
     statuses = list(locked.values_list("status", flat=True))
     if Membership.Status.ACTIVE not in statuses:
-        raise _protect("last_owner", action, role=role, membership=membership)
+        raise _Violation("last_owner", action, role=role, membership=membership)
 
 
 def _user_pk(principal: Principal) -> int | str | None:
@@ -188,14 +213,14 @@ def _changed(tenant: Tenant, change: str, role: Role, membership: Membership | N
 def assign_role(principal: Principal, membership_id: int, key: str) -> list[str]:
     """멤버십에 역할을 더한다. 이미 있으면 그대로. 결과 역할 키 목록."""
     require(principal, MEMBER_MANAGE)
-    with transaction.atomic():
+    with _recorded(), transaction.atomic():
         membership, role = find_membership(membership_id), find_role(key)
         if _is_self(principal, membership):
-            raise _protect("self_role", MEMBER_MANAGE, role=role, membership=membership)
+            raise _Violation("self_role", MEMBER_MANAGE, role=role, membership=membership)
         if _is_owner_role(role) and not _is_owner(principal):
-            raise _protect("owner_only", MEMBER_MANAGE, role=role, membership=membership)
+            raise _Violation("owner_only", MEMBER_MANAGE, role=role, membership=membership)
         if not covers_all(principal.scopes, role.scopes):
-            raise _protect("delegation_ceiling", MEMBER_MANAGE, role=role, membership=membership)
+            raise _Violation("delegation_ceiling", MEMBER_MANAGE, role=role, membership=membership)
         before = role_keys(membership)
         _, created = RoleAssignment.objects.get_or_create(
             membership=membership, role=role, defaults={"granted_by_id": _user_pk(principal)}
@@ -216,13 +241,13 @@ def assign_role(principal: Principal, membership_id: int, key: str) -> list[str]
 def unassign_role(principal: Principal, membership_id: int, key: str) -> list[str]:
     """멤버십에서 역할을 뺀다. 없으면 그대로. 결과 역할 키 목록."""
     require(principal, MEMBER_MANAGE)
-    with transaction.atomic():
+    with _recorded(), transaction.atomic():
         membership, role = find_membership(membership_id), find_role(key)
         if _is_self(principal, membership):
-            raise _protect("self_role", MEMBER_MANAGE, role=role, membership=membership)
+            raise _Violation("self_role", MEMBER_MANAGE, role=role, membership=membership)
         owner_role = _is_owner_role(role)
         if owner_role and not _is_owner(principal):
-            raise _protect("owner_only", MEMBER_MANAGE, role=role, membership=membership)
+            raise _Violation("owner_only", MEMBER_MANAGE, role=role, membership=membership)
         if owner_role:
             _guard_last_owner(MEMBER_MANAGE, membership, role)
         before = role_keys(membership)
@@ -243,14 +268,14 @@ def unassign_role(principal: Principal, membership_id: int, key: str) -> list[st
 def disable_membership(principal: Principal, membership_id: int) -> Membership:
     """멤버십을 `disabled` 로. owner 멤버십이면 ④·⑤ 가 걸린다."""
     require(principal, MEMBER_MANAGE)
-    with transaction.atomic():
+    with _recorded(), transaction.atomic():
         membership = find_membership(membership_id)
         owner = Role.objects.filter(tenant__isnull=True, key=OWNER).first()
         if _is_self(principal, membership):
-            raise _protect("self_role", MEMBER_MANAGE, role=owner, membership=membership)
+            raise _Violation("self_role", MEMBER_MANAGE, role=owner, membership=membership)
         if owner is not None and _holds_owner(membership.pk):
             if not _is_owner(principal):
-                raise _protect("owner_only", MEMBER_MANAGE, role=owner, membership=membership)
+                raise _Violation("owner_only", MEMBER_MANAGE, role=owner, membership=membership)
             _guard_last_owner(MEMBER_MANAGE, membership, owner)
         if membership.status != Membership.Status.DISABLED:
             before = membership.status
@@ -289,13 +314,13 @@ def clone_role(principal: Principal, source_key: str, key: str, name: object) ->
     if not KEY.fullmatch(key):
         raise InvalidArgs("역할 키가 틀렸다", fields={"key": ["invalid"]})
     clean_name = _clean_name(name)
-    with transaction.atomic():
+    with _recorded(), transaction.atomic():
         tenant = current_tenant()
         source = find_role(source_key)
         if visible_roles_by_key(tenant, key):
             raise InvalidArgs("이미 있는 역할 키다", fields={"key": ["taken"]})
         if not covers_all(principal.scopes, source.scopes):
-            raise _protect("delegation_ceiling", ROLE_MANAGE, role=source)
+            raise _Violation("delegation_ceiling", ROLE_MANAGE, role=source)
         role = Role.objects.create(
             tenant=tenant, key=key, name=clean_name, scopes=sorted(source.scopes), system=False
         )
@@ -317,14 +342,14 @@ def update_role(
     require(principal, ROLE_MANAGE)
     wanted = None if scopes is None else _clean_scopes(scopes)
     clean_name = None if name is None else _clean_name(name)
-    with transaction.atomic():
+    with _recorded(), transaction.atomic():
         role = find_role(key)
         if role.is_global or role.system:
-            raise _protect("global_role", ROLE_MANAGE, role=role)
+            raise _Violation("global_role", ROLE_MANAGE, role=role)
         if _holds(principal, role):
-            raise _protect("self_role", ROLE_MANAGE, role=role)
+            raise _Violation("self_role", ROLE_MANAGE, role=role)
         if wanted is not None and not covers_all(principal.scopes, wanted):
-            raise _protect("delegation_ceiling", ROLE_MANAGE, role=role)
+            raise _Violation("delegation_ceiling", ROLE_MANAGE, role=role)
         changes: dict[str, tuple[JSONValue, JSONValue]] = {}
         if wanted is not None and sorted(wanted) != list(role.scopes):
             changes["scopes"] = (_jv(role.scopes), _jv(sorted(wanted)))
