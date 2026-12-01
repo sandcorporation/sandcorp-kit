@@ -1,0 +1,187 @@
+{
+ "description": "시트 전화 칸 — core.phone 으로 옮기기 전 지금 동작(reader._phone·cells.format_phone). `after`·`change` 는 옮긴 뒤 의도한 변경(C7·⑥ 입구 표).",
+ "import": [
+  {
+   "name": "digits",
+   "raw": "01000001234",
+   "expect": {
+    "value": "010-0000-1234"
+   }
+  },
+  {
+   "name": "lost_zero_int",
+   "raw": 1000001234,
+   "expect": {
+    "value": "010-0000-1234"
+   }
+  },
+  {
+   "name": "lost_zero_float",
+   "raw": 1012345678.0,
+   "expect": {
+    "value": "010-1234-5678"
+   }
+  },
+  {
+   "name": "seoul_digits",
+   "raw": "0212345678",
+   "expect": {
+    "value": "02-1234-5678"
+   }
+  },
+  {
+   "name": "seoul_lost_zero",
+   "raw": 212345678,
+   "expect": {
+    "value": "02-1234-5678"
+   }
+  },
+  {
+   "name": "short_number",
+   "raw": 12345,
+   "expect": {
+    "error": "invalid_type"
+   }
+  },
+  {
+   "name": "hyphen",
+   "raw": "010-1234-5678",
+   "expect": {
+    "value": "010-1234-5678"
+   }
+  },
+  {
+   "name": "paren_seoul",
+   "raw": "(02) 123-4567",
+   "expect": {
+    "value": "02-123-4567"
+   }
+  },
+  {
+   "name": "region",
+   "raw": "031-123-4567",
+   "expect": {
+    "value": "031-123-4567"
+   }
+  },
+  {
+   "name": "unknown_length",
+   "raw": "12345",
+   "expect": {
+    "error": "invalid_type"
+   }
+  },
+  {
+   "name": "letters",
+   "raw": "010-abcd-1234",
+   "expect": {
+    "error": "invalid_type"
+   }
+  },
+  {
+   "name": "mobile_10_digits",
+   "raw": "0101234567",
+   "expect": {
+    "value": "010-123-4567"
+   }
+  },
+  {
+   "name": "two_numbers_space",
+   "raw": "010-1111-2222 010-3333-4444",
+   "expect": {
+    "value": "010-1111-2222 010-3333-4444"
+   }
+  },
+  {
+   "name": "two_numbers_comma",
+   "raw": "010-1111-2222, 010-3333-4444",
+   "expect": {
+    "error": "invalid_type"
+   }
+  },
+  {
+   "name": "nbsp",
+   "raw": "010 1234 5678",
+   "expect": {
+    "value": "010-1234-5678"
+   }
+  },
+  {
+   "name": "fullwidth",
+   "raw": "０１０-1234-5678",
+   "expect": {
+    "value": "０１０-1234-5678"
+   }
+  },
+  {
+   "name": "plus82",
+   "raw": "+82 10-1234-5678",
+   "expect": {
+    "value": "+82 10-1234-5678"
+   }
+  },
+  {
+   "name": "international",
+   "raw": "+1 202 555 0123",
+   "expect": {
+    "error": "invalid_type"
+   }
+  },
+  {
+   "name": "representative",
+   "raw": "1588-1234",
+   "expect": {
+    "value": "1588-1234"
+   }
+  },
+  {
+   "name": "safe_0505",
+   "raw": "0505-123-4567",
+   "expect": {
+    "value": "050-5123-4567"
+   }
+  }
+ ],
+ "export": [
+  {
+   "name": "digits",
+   "stored": "01000001234",
+   "expect": "010-0000-1234"
+  },
+  {
+   "name": "seoul",
+   "stored": "0212345678",
+   "expect": "02-1234-5678"
+  },
+  {
+   "name": "hyphen",
+   "stored": "010-1234-5678",
+   "expect": "010-1234-5678"
+  },
+  {
+   "name": "e164",
+   "stored": "+821012345678",
+   "expect": "+821012345678"
+  },
+  {
+   "name": "safe_0505",
+   "stored": "0505-123-4567",
+   "expect": "050-5123-4567"
+  },
+  {
+   "name": "old_text",
+   "stored": "옛 값 abc",
+   "expect": "옛 값 abc"
+  },
+  {
+   "name": "old_two_numbers",
+   "stored": "010-1111-2222 010-3333-4444",
+   "expect": "010-1111-2222 010-3333-4444"
+  },
+  {
+   "name": "representative",
+   "stored": "15881234",
+   "expect": "15881234"
+  }
+ ]
+}
