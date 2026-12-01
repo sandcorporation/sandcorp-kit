@@ -93,7 +93,7 @@ def _resolve(model: type[models.Model], path: str) -> list[Segment]:
     return segments
 
 
-def _end_field(model: type[models.Model], path: str) -> models.Field[object, object]:
+def _end_field(model: type[models.Model], path: str) -> "models.Field[object, object]":
     last_model, name = _resolve(model, path)[-1]
     found = last_model._meta.get_field(name)
     assert isinstance(found, models.Field)
