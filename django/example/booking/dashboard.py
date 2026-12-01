@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import render
@@ -20,8 +20,9 @@ from sandcorp_kit.perm.check import current_principal, require_scope
 PURPOSE = "summary.daily"
 
 
-def today_counts() -> dict[str, object]:
-    day = timezone.localtime(now()).date()
+def today_counts(day: date | None = None) -> dict[str, str | int]:
+    """그날(기본 오늘) 수업 예약 현황 — 요약 프롬프트 변수, 규칙 「일일 요약」 이벤트 필드."""
+    day = day or timezone.localtime(now()).date()
     start = timezone.make_aware(datetime.combine(day, time.min))
     today = Booking.objects.filter(starts_at__gte=start, starts_at__lt=start + timedelta(days=1))
     by = {status: today.filter(status=status).count() for status in Booking.Status.values}

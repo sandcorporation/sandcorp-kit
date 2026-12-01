@@ -119,6 +119,9 @@ SANDCORP_KIT = {
         "ROUTES": {
             "summary.daily": ["fake:demo-small", "fake:demo-backup"],
             "reply.inquiry": ["fake:demo-small", "fake:demo-backup"],
+            "classify.booking": ["fake:demo-small"],
+            "remind.unpaid": ["fake:demo-small", "fake:demo-backup"],
+            "contact.absent": ["fake:demo-small", "fake:demo-backup"],
         },
         "PRICES": {
             "fake:demo-small": {"input": 3, "output": 15, "cached": 0.3},
@@ -143,6 +146,7 @@ SANDCORP_KIT = {
                     "sheets.import",
                     "ai.read",
                     "ai.approve",
+                    "ai.manage",
                     "inquiry.*",
                 ],
             },

@@ -9,8 +9,11 @@
 - 결정은 웹 세션 주체만(`session_required`), 요청자·규칙 owner 와 같은 `user_id` 는 거부
   (`self_approval`). 결정자도 그때 그 동작을 할 수 있어야 하고 스코프 `ai.approve` 가 있어야 한다.
 - 상태는 조건부 갱신만 — 영향 0 이면 409 `proposal_conflict`(동시 승인·승인/반려 경합).
-- 실행 직전 다시 검사(첫 시도만): 근원(요청자: 요청 당시 상한 ∩ 지금 역할)·승인자의 지금 권한·
-  대상 판. 재시도(임대 만료 뒤 같은 키)는 검사 없이 같은 `execution_key` 로 다시 부른다.
+- 실행 직전 다시 검사(첫 시도만): 근원(요청자: 요청 당시 상한 ∩ 지금 역할, 규칙: 규칙 스코프 ∩
+  owner 지금 역할)·승인자의 지금 권한(auto 는 「자동 자격 재확인」)·대상 판. 재시도(임대 만료 뒤
+  같은 키)는 검사 없이 같은 `execution_key` 로 다시 부른다.
+- 규칙발 제안(`propose_rule`)은 규칙 mode=auto 이고 동작이 `approval="human"` 이 아닐 때만
+  approved·decision_kind=auto 로 태어난다. 그 밖은 언제나 pending.
 """
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ from django.db.models import F
 from sandcorp_kit.ai import actions
 from sandcorp_kit.ai.actions import ActionContext, Payload
 from sandcorp_kit.ai.budget import ai_settings
-from sandcorp_kit.ai.models import AiRun, Proposal
+from sandcorp_kit.ai.models import AiRun, Proposal, Rule
 from sandcorp_kit.ai.signals import proposal_created, proposal_decided, proposal_executed
 from sandcorp_kit.audit.context import audit_context
 from sandcorp_kit.audit.record import JSONValue, record_change
@@ -116,7 +119,7 @@ def propose(
 ) -> Proposal:
     """사람(또는 그 위임 토큰)이 요청한 제안. 언제나 `pending`(사람 승인 없이 실행하지 않는다)."""
     if origin not in (Proposal.Origin.MANUAL, Proposal.Origin.MCP):
-        raise ValueError(f"propose: origin {origin!r} 은 규칙 경로(K20)의 몫이다")
+        raise ValueError(f"propose: origin {origin!r} 은 규칙 경로(`propose_rule`)의 몫이다")
     try:
         act = actions.find(action_key)
     except actions.UnknownAction as error:
@@ -153,6 +156,77 @@ def propose(
         proposal.save()
         _changed(proposal, "proposal.created", "", Proposal.Status.PENDING, origin=origin)
         proposal_created.send(sender=Proposal, proposal=proposal)
+    return proposal
+
+
+def auto_eligible(rule: Rule, act: actions.Action) -> bool:
+    """자동 실행 자격 — 규칙이 켜져 있고 mode=auto 이고 동작이 사람 승인 강제가 아니다."""
+    return rule.enabled and rule.mode == Rule.Mode.AUTO and act.approval != "human"
+
+
+def auto_by(proposal: Proposal) -> str:
+    return f"auto(rule={proposal.rule_id})"
+
+
+def propose_rule(
+    rule: Rule,
+    origin: Principal,
+    *,
+    payload: Payload,
+    draft_text: str | None = None,
+    reason: str = "",
+    ai_run: AiRun | None = None,
+) -> Proposal:
+    """규칙이 만든 제안. `origin` 은 규칙 owner 의 실효 주체(규칙 스코프 ∩ owner 역할).
+
+    auto 자격이면 approved·decision_kind=auto 로 만든다 — 실행은 부른 쪽이 `execute` 로(커밋 뒤).
+    """
+    try:
+        act = actions.find(rule.action_key)
+    except actions.UnknownAction as error:
+        raise InvalidArgs("모르는 동작", fields={"action": ["unknown"]}) from error
+    target = act.target_of(payload)
+    require(origin, act.scope, target)
+    if draft_text is None and act.draft_field is not None:
+        raw = payload.get(act.draft_field)
+        draft_text = raw if isinstance(raw, str) else ""
+    auto = auto_eligible(rule, act)
+    at = now()
+    with transaction.atomic():
+        proposal = Proposal(
+            action_key=act.key,
+            target_type="" if target is None else _label(type(target)),
+            target_id="" if target is None else str(target.pk),
+            target_version=actions.version_of(target),
+            payload=payload,
+            draft_text=draft_text or "",
+            reason="\n".join(reason.splitlines()[:3]),
+            ai_run=ai_run,
+            rule=rule,
+            origin=Proposal.Origin.RULE,
+            requested_scopes=sorted(origin.scopes),
+            rule_owner_user=rule.owner,
+            expires_at=at + ttl(),
+            created_at=at,
+        )
+        if auto:
+            proposal.status = Proposal.Status.APPROVED
+            proposal.decision_kind = Proposal.DecisionKind.AUTO
+            proposal.decided_at = at
+        proposal.execution_key = proposal.pk
+        proposal.executor_principal = f"ai:proposal:{proposal.pk}"
+        proposal.save()
+        _changed(proposal, "proposal.created", "", Proposal.Status.PENDING, origin=proposal.origin)
+        proposal_created.send(sender=Proposal, proposal=proposal)
+        if auto:
+            _changed(
+                proposal,
+                "proposal.approved",
+                Proposal.Status.PENDING,
+                Proposal.Status.APPROVED,
+                decided_by=auto_by(proposal),
+            )
+            proposal_decided.send(sender=Proposal, proposal=proposal)
     return proposal
 
 
@@ -307,10 +381,18 @@ def _member(user_id: str, scopes_cap: list[str] | None = None) -> Principal | No
 
 
 def _origin(proposal: Proposal) -> Principal | None:
-    """권한의 근원 — mcp·manual 은 요청자(요청 당시 상한 ∩ 지금 역할)."""
+    """권한의 근원 — mcp·manual 은 요청자(요청 당시 상한 ∩ 지금 역할), rule 은 규칙 owner
+    (규칙 스코프 ∩ owner 지금 역할)."""
     if proposal.origin in (Proposal.Origin.MANUAL, Proposal.Origin.MCP):
         return _member(proposal.requested_by_user, list(proposal.requested_scopes))
-    return None  # rule 근원은 K20
+    if proposal.origin == Proposal.Origin.RULE and proposal.rule is not None:
+        return rule_origin(proposal.rule)
+    return None
+
+
+def rule_origin(rule: Rule) -> Principal | None:
+    """규칙 owner 의 실효 주체(비활성·멤버십 정지면 None)."""
+    return _member(rule.owner, list(rule.scopes))
 
 
 def _finish(proposal: Proposal, status: str, **values: object) -> Proposal:
@@ -376,6 +458,10 @@ def execute(proposal_id: str) -> Proposal:
     if origin is None:
         return _fail(proposal, "origin_inactive")
     if proposal.attempts == 1:  # 실행 직전 검사 — 재시도는 같은 키로 다시 부르기만 한다
+        if proposal.decision_kind == Proposal.DecisionKind.AUTO and (
+            proposal.rule is None or not auto_eligible(proposal.rule, act)
+        ):  # 자동 자격 재확인 — 승인으로 넘기지 않는다(규칙이 다시 걸리면 새로 제안)
+            return _fail(proposal, "auto_revoked")
         if not check(origin, act.scope, target):
             return _fail(proposal, "forbidden", act.scope, target)
         if proposal.decision_kind == Proposal.DecisionKind.HUMAN:
@@ -396,7 +482,10 @@ def execute(proposal_id: str) -> Proposal:
     )
     meta: dict[str, object] = {
         "proposal": proposal.pk,
-        "approved_by": proposal.decided_by_user,
+        "approved_by": auto_by(proposal)
+        if proposal.decision_kind == Proposal.DecisionKind.AUTO
+        else proposal.decided_by_user,
+        "rule": proposal.rule_id,
         "requested_by": proposal.requested_by_user,
         "ai_draft": proposal.ai_run_id is not None,
     }

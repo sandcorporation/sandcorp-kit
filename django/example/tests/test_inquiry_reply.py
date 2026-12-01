@@ -17,6 +17,7 @@ from booking.models import Inquiry, Student
 from booking.notify import install_templates
 from django.test import Client
 
+from sandcorp_kit.ai import authored
 from sandcorp_kit.ai.models import Proposal
 from sandcorp_kit.ai.providers import FakeProvider, use_provider
 from sandcorp_kit.audit.models import AuditEvent
@@ -108,7 +109,10 @@ def test_draft_then_other_staff_approves_and_mail_goes(world: World) -> None:
         sent = Message.objects.get()
         assert sent.recipient == "kim@x.test"
         assert "보강은 다음 주 화요일 7시입니다." in sent.body
-        assert Inquiry.objects.get().status == "answered"
+        answered = Inquiry.objects.get()
+        assert answered.status == "answered"
+        # 답장 필드는 AI 초안 배지 — 승인 때 고쳤으니 edited
+        assert authored.badges(answered)["reply"]["edited"] is True
         assert AuditEvent.objects.filter(kind="security", meta__reason="self_approval").count() == 1
 
 

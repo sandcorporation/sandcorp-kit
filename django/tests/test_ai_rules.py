@@ -1,0 +1,515 @@
+"""자동화 규칙 시험(spec/modules/ai.md 「자동화 규칙」) — 저장·조건·걸림·처리·auto 경로·집계·HTTP.
+
+시험 전용 동작 `test.rule_memo`(예약 메모, 객체 규칙 `OwnCourseOnly` 가 걸리는 `booking.update`)와
+사람 승인 강제 동작 `test.rule_human` 을 쓴다. 제공자는 fake.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import cast
+
+import pytest
+from booking.models import Booking, Course, Student
+from django.conf import settings
+from django.db import transaction
+from django.test import Client, override_settings
+
+from sandcorp_kit.ai import actions, authored, queue, rules
+from sandcorp_kit.ai.actions import ActionContext, Payload
+from sandcorp_kit.ai.models import AiAuthored, Proposal, Rule, RuleRun
+from sandcorp_kit.ai.prompts import default_prompt
+from sandcorp_kit.ai.providers import (
+    JSON,
+    FakeProvider,
+    LlmRequest,
+    LlmResponse,
+    Usage,
+    use_provider,
+)
+from sandcorp_kit.ai.signals import rule_toggled
+from sandcorp_kit.audit.models import AuditEvent
+from sandcorp_kit.auth.session import AUTH_AT
+from sandcorp_kit.core.clock import FixedClock, use_clock
+from sandcorp_kit.core.context import with_tenant
+from sandcorp_kit.core.errors import InsufficientScope, InvalidArgs, KitError
+from sandcorp_kit.core.models import Membership, Tenant
+from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
+from sandcorp_kit.perm.effective import membership_scopes
+from sandcorp_kit.perm.models import Role, RoleAssignment
+from tests.people import login, member
+
+NOON = datetime(2026, 3, 10, 3, 0, tzinfo=UTC)
+HANBIT = {"X-Tenant": "hanbit"}
+EVENT = "test.booking_event"
+
+default_prompt("test.rule", template="예약 {{ booking }} 메모를 쓴다", params={"max_tokens": 50})
+
+effects: list[str] = []
+
+
+def _booking(payload: Payload) -> Booking:
+    pk = payload["booking"]
+    assert isinstance(pk, int)
+    return Booking.objects.get(pk=pk)  # check_tenancy: allow — 시험 동작
+
+
+@pytest.fixture(autouse=True)
+def test_actions() -> Iterator[None]:
+    def memo(ctx: ActionContext, payload: Payload) -> JSON:
+        booking = _booking(payload)
+        effects.append(ctx.execution_key)
+        booking.memo = str(payload.get("memo", ""))
+        booking.save(update_fields=["memo"])
+        authored.mark(booking, "memo", ai_run=ctx.proposal.ai_run, proposal=ctx.proposal)
+        return {"memo": booking.memo}
+
+    actions.register(
+        actions.Action(
+            "test.rule_memo", "booking.update", memo, target=_booking, draft_field="memo"
+        )
+    )
+    actions.register(
+        actions.Action(
+            "test.rule_human",
+            "booking.update",
+            memo,
+            target=_booking,
+            approval="human",
+            draft_field="memo",
+        )
+    )
+    effects.clear()
+    yield
+    actions.unregister("test.rule_memo")
+    actions.unregister("test.rule_human")
+
+
+@dataclass
+class World:
+    tenant: Tenant
+    director: Membership
+    deputy: Membership  # 다른 원장 — 승인자
+    teacher: Membership
+    booking: Booking
+    clock: FixedClock
+    fake: FakeProvider
+
+
+@pytest.fixture
+def world(db: None) -> Iterator[World]:
+    clock = FixedClock(NOON)
+    fake = FakeProvider()
+    with use_clock(clock), use_provider("fake", fake):
+        tenant = Tenant.objects.create(slug="hanbit", name="한빛")
+        director = member(tenant, "director", "admin")
+        deputy = member(tenant, "deputy", "admin")
+        teacher = member(tenant, "teacher", "staff")
+        with with_tenant(tenant):
+            course = Course.objects.create(name="수학")
+            kim = Student.objects.create(name="김하나", phone="01000000001")
+            booking = Booking.objects.create(course=course, student=kim)
+            yield World(tenant, director, deputy, teacher, booking, clock, fake)
+
+
+def web(m: Membership) -> Principal:
+    return Principal(
+        iss=SESSION_ISSUER,
+        sub=str(m.user_id),
+        kind="user",
+        via="web",
+        user_id=str(m.user_id),
+        tenant_id=m.tenant_id,
+        membership_id=m.pk,
+        scopes=membership_scopes(m.pk),
+    )
+
+
+def token(m: Membership) -> Principal:
+    return Principal(
+        iss="https://auth.test",
+        sub=f"u{m.user_id}",
+        kind="user",
+        via="api",
+        user_id=str(m.user_id),
+        client_id="cli",
+        tenant_id=m.tenant_id,
+        membership_id=m.pk,
+        scopes=membership_scopes(m.pk),
+    )
+
+
+def make_rule(
+    w: World, *, mode: str = "auto", action: str = "test.rule_memo", **more: object
+) -> Rule:
+    return rules.save_rule(
+        web(w.director),
+        name=f"규칙 {action} {mode}",
+        trigger=EVENT,
+        purpose="classify.booking",
+        prompt_key="test.rule",
+        action_key=action,
+        mode=mode,
+        scopes=more.pop("scopes", ["booking.update", "booking.update_any"]),  # type: ignore[arg-type]
+        condition=more.pop("condition", []),
+    )
+
+
+def fire(w: World, **fields: JSON) -> list[RuleRun]:
+    return rules.fire(EVENT, fields={"booking": w.booking.pk, **fields})
+
+
+def answer(memo: str) -> LlmResponse:
+    return LlmResponse(memo, Usage(input=10, output=5), "demo-small", json={"memo": memo})
+
+
+def security(reason: str) -> int:
+    return AuditEvent.objects.filter(kind="security", meta__reason=reason).count()
+
+
+# ── 저장 ──────────────────────────────────────────────────────────────
+
+
+def test_rule_scope_wider_than_owner_is_refused(world: World) -> None:
+    with pytest.raises(KitError) as caught:
+        rules.save_rule(
+            web(world.teacher),
+            name="넓은 규칙",
+            trigger=EVENT,
+            purpose="classify.booking",
+            action_key="test.rule_memo",
+            scopes=["booking.update"],
+        )
+    assert caught.value.code == "insufficient_scope"  # ai.manage 없음
+    with pytest.raises(KitError) as wide:
+        rules.save_rule(
+            _narrow(world.director, "ai.manage", "booking.update"),
+            name="넓은 규칙",
+            trigger=EVENT,
+            purpose="classify.booking",
+            action_key="test.rule_memo",
+            scopes=["booking.*"],
+        )
+    assert wide.value.code == "rule_scope_exceeds_owner"
+    assert security("rule_scope_exceeds_owner") == 1
+    assert Rule.objects.count() == 0
+
+
+def _narrow(m: Membership, *scopes: str) -> Principal:
+    p = web(m)
+    return Principal(
+        iss=p.iss,
+        sub=p.sub,
+        kind=p.kind,
+        via=p.via,
+        user_id=p.user_id,
+        tenant_id=p.tenant_id,
+        membership_id=p.membership_id,
+        scopes=frozenset(scopes),
+    )
+
+
+def test_rule_scopes_must_cover_action_and_condition_must_be_valid(world: World) -> None:
+    with pytest.raises(InvalidArgs) as uncovered:
+        make_rule(world, scopes=["booking.read"])
+    assert uncovered.value.fields == {"scopes": ["action"]}
+    with pytest.raises(InvalidArgs):
+        make_rule(world, condition=[{"field": "x", "op": "regex", "value": "."}])
+    with pytest.raises(InvalidArgs):
+        make_rule(world, condition={"field": "x"})
+
+
+def test_auto_rule_needs_web_session(world: World) -> None:
+    with pytest.raises(KitError) as caught:
+        rules.save_rule(
+            token(world.director),
+            name="토큰 auto",
+            trigger=EVENT,
+            purpose="classify.booking",
+            action_key="test.rule_memo",
+            mode="auto",
+            scopes=["booking.update"],
+        )
+    assert caught.value.code == "session_required"
+    rule = make_rule(world, mode="approve")
+    with pytest.raises(KitError) as toggled:
+        rules.set_rule(token(world.director), rule.pk, mode="auto")
+    assert toggled.value.code == "session_required"
+    assert rules.set_rule(token(world.director), rule.pk, enabled=False).enabled is False
+
+
+# ── 조건·걸림 ──────────────────────────────────────────────────────────
+
+
+def test_condition_operators() -> None:
+    fields: dict[str, JSON] = {"status": "requested", "count": 3, "tags": ["a"], "name": "김하나"}
+    ok: list[dict[str, JSON]] = [
+        {"field": "status", "op": "eq", "value": "requested"},
+        {"field": "count", "op": "gte", "value": 3},
+        {"field": "count", "op": "lt", "value": 4.5},
+        {"field": "status", "op": "in", "value": ["requested", "confirmed"]},
+        {"field": "tags", "op": "contains", "value": "a"},
+        {"field": "name", "op": "contains", "value": "하나"},
+        {"field": "missing", "op": "exists", "value": False},
+    ]
+    assert rules.matches(ok, fields)
+    assert not rules.matches([{"field": "count", "op": "gt", "value": "3"}], fields)  # 섞인 종류
+    assert not rules.matches([{"field": "status", "op": "ne", "value": "requested"}], fields)
+
+    @rules.operator("test.startswith")
+    def startswith(left: JSON, right: JSON) -> bool:
+        return isinstance(left, str) and isinstance(right, str) and left.startswith(right)
+
+    assert rules.matches([{"field": "name", "op": "test.startswith", "value": "김"}], fields)
+    with pytest.raises(ValueError):
+        rules.operator("test.startswith")(lambda left, right: True)
+
+
+def test_fire_matches_condition_dedupes_and_rolls_back_with_business(world: World) -> None:
+    make_rule(world, condition=[{"field": "status", "op": "eq", "value": "requested"}])
+    assert fire(world, status="confirmed") == []
+    assert len(rules.fire(EVENT, fields={"booking": 1, "status": "requested"}, dedupe="d1")) == 1
+    assert rules.fire(EVENT, fields={"booking": 1, "status": "requested"}, dedupe="d1") == []
+    with pytest.raises(RuntimeError), transaction.atomic():
+        fire(world, status="requested")
+        raise RuntimeError("업무 롤백")
+    assert RuleRun.objects.count() == 1
+
+
+def test_disabled_rule_does_not_fire_and_pending_run_is_skipped(world: World) -> None:
+    rule = make_rule(world)
+    [run] = fire(world)
+    rules.set_rule(web(world.director), rule.pk, enabled=False)
+    assert fire(world) == []
+    assert rules.process(run.pk).status == "skipped"  # type: ignore[union-attr]
+    assert Proposal.objects.count() == 0 and effects == []
+
+
+# ── auto 경로 ──────────────────────────────────────────────────────────
+
+
+def test_auto_rule_executes_once_without_human_and_audits_auto(world: World) -> None:
+    rule = make_rule(world)
+    world.fake.script(answer("체험 수업"))
+    [run] = fire(world)
+    assert rules.process_due() == {"processed": 1}
+    run.refresh_from_db()
+    proposal = Proposal.objects.get()
+    assert (run.status, run.proposal_id, run.ai_run_id) == ("done", proposal.pk, proposal.ai_run_id)
+    assert (proposal.status, proposal.decision_kind, proposal.decided_by_user) == (
+        "executed",
+        "auto",
+        "",
+    )
+    assert (proposal.origin, proposal.rule_id, proposal.rule_owner_user) == (
+        "rule",
+        rule.pk,
+        str(world.director.user_id),
+    )
+    world.booking.refresh_from_db()
+    assert world.booking.memo == "체험 수업" and effects == [proposal.pk]
+    approved = AuditEvent.objects.get(action="proposal.approved", target_id=proposal.pk)
+    assert approved.meta["decided_by"] == f"auto(rule={rule.pk})"
+    changed = AuditEvent.objects.get(action="booking.updated", target_id=str(world.booking.pk))
+    assert changed.meta["approved_by"] == f"auto(rule={rule.pk})" and changed.meta["ai_draft"]
+    assert changed.actor_kind == "ai"
+    assert authored.badges(world.booking) == {
+        "memo": {"ai_run": proposal.ai_run_id, "proposal": proposal.pk, "edited": False}
+    }
+    # 다시 돌아도 걸림·실행은 그대로
+    assert rules.process_due() == {"processed": 0} and queue.sweep()["executed"] == 0
+
+
+@pytest.mark.parametrize("change", [{"enabled": False}, {"mode": "approve"}])
+def test_auto_revoked_when_rule_changes_before_execution(
+    world: World, change: dict[str, object]
+) -> None:
+    rule = make_rule(world)
+    origin = queue.rule_origin(rule)
+    assert origin is not None
+    proposal = queue.propose_rule(rule, origin, payload={"booking": world.booking.pk, "memo": "x"})
+    assert (proposal.status, proposal.decision_kind) == ("approved", "auto")
+    rules.set_rule(web(world.director), rule.pk, **change)  # type: ignore[arg-type]
+    done = queue.execute(proposal.pk)
+    assert (done.status, done.failure) == ("failed", "auto_revoked")
+    assert effects == []
+
+
+def test_human_approval_action_stays_pending_under_auto_rule(world: World) -> None:
+    make_rule(world, action="test.rule_human")
+    fire(world)
+    rules.process_due()
+    proposal = Proposal.objects.get()
+    assert (proposal.status, proposal.decision_kind) == ("pending", "")
+    assert queue.sweep()["executed"] == 0 and effects == []
+    with pytest.raises(KitError) as own:
+        queue.approve(web(world.director), proposal.pk)
+    assert own.value.code == "self_approval"
+    done = queue.approve(web(world.deputy), proposal.pk, draft_text="고친 메모")
+    assert (done.status, done.decision_kind, done.edited) == ("executed", "human", True)
+    world.booking.refresh_from_db()
+    assert world.booking.memo == "고친 메모" and len(effects) == 1
+
+
+def test_approve_rule_waits_and_manual_proposals_are_never_auto(world: World) -> None:
+    make_rule(world, mode="approve")
+    fire(world)
+    rules.process_due()
+    assert Proposal.objects.get().status == "pending" and effects == []
+    manual = queue.propose(
+        web(world.director), "test.rule_memo", payload={"booking": world.booking.pk, "memo": "m"}
+    )
+    assert (manual.status, manual.decision_kind) == ("pending", "")
+
+
+# ── 근원 권한 ──────────────────────────────────────────────────────────
+
+
+def test_owner_losing_scope_fails_execution_as_forbidden(world: World) -> None:
+    rule = make_rule(world)
+    origin = queue.rule_origin(rule)
+    assert origin is not None
+    proposal = queue.propose_rule(rule, origin, payload={"booking": world.booking.pk, "memo": "x"})
+    RoleAssignment.objects.filter(membership=world.director).delete()
+    RoleAssignment.objects.create(
+        membership=world.director, role=Role.objects.get(key="viewer", tenant=None)
+    )
+    done = queue.execute(proposal.pk)
+    assert (done.status, done.failure) == ("failed", "forbidden") and effects == []
+
+
+def test_rule_scopes_cap_owner_object_rule(world: World) -> None:
+    """규칙 스코프에 `booking.update_any` 가 없으면 원장도 담당 강사 규칙에 걸린다."""
+    make_rule(world, scopes=["booking.update"])
+    fire(world)
+    rules.process_due()
+    run = RuleRun.objects.get()
+    assert (run.status, run.failure) == ("failed", "insufficient_scope")
+    assert Proposal.objects.count() == 0
+
+
+def test_inactive_owner_and_budget_and_prompt_failures(world: World) -> None:
+    make_rule(world)
+    [budget_run] = fire(world)
+    kit = settings.SANDCORP_KIT
+    limited = {**cast(dict[str, object], kit["AI"]), "MONTHLY_LIMIT_KRW": 0}
+    with override_settings(SANDCORP_KIT={**kit, "AI": limited}):
+        assert rules.process(budget_run.pk).failure == "ai_budget_exceeded"  # type: ignore[union-attr]
+    [missing] = rules.fire(EVENT, fields={"status": "x"})
+    assert rules.process(missing.pk).failure == "prompt_variable_missing"  # type: ignore[union-attr]
+    Membership.objects.filter(pk=world.director.pk).update(status=Membership.Status.DISABLED)
+    [inactive] = fire(world)
+    assert rules.process(inactive.pk).failure == "origin_inactive"  # type: ignore[union-attr]
+    assert Proposal.objects.count() == 0
+
+
+# ── 임대·재처리 ────────────────────────────────────────────────────────
+
+
+def test_run_left_running_is_retaken_after_lease(world: World) -> None:
+    make_rule(world, mode="approve")
+    [run] = fire(world)
+    assert rules._claim(run.pk) is not None  # 이 워커가 죽었다
+    assert rules.process_due() == {"processed": 0}
+    world.clock.advance(rules.LEASE.total_seconds() + 1)
+    assert rules.process_due() == {"processed": 1}
+    assert Proposal.objects.count() == 1
+
+
+def test_slow_worker_losing_lease_does_not_duplicate_proposal(world: World) -> None:
+    """A 가 AI 를 기다리는 사이 임대가 끝나 B 가 같은 걸림을 끝내면 A 의 제안은 되돌린다."""
+    make_rule(world, mode="approve")
+    [run] = fire(world)
+
+    def slow(request: LlmRequest) -> LlmResponse:
+        world.clock.advance(rules.LEASE.total_seconds() + 1)
+        assert rules.process(run.pk) is not None  # B
+        return answer("A 의 메모")
+
+    world.fake.script(slow, answer("B 의 메모"))
+    assert rules.process(run.pk) is None  # A
+    run.refresh_from_db()
+    proposal = Proposal.objects.get()
+    assert (run.status, run.proposal_id, proposal.draft_text) == ("done", proposal.pk, "B 의 메모")
+
+
+# ── 집계·신호·HTTP ────────────────────────────────────────────────────
+
+
+def fresh(m: Membership) -> Client:
+    client = login(m)
+    session = client.session
+    session[AUTH_AT] = NOON.timestamp()
+    session.save()
+    return client
+
+
+def test_rules_http_stats_toggle_runs_and_connections(world: World) -> None:
+    auto = make_rule(world)
+    make_rule(world, mode="approve", action="test.rule_human")
+    fire(world)
+    rules.process_due()
+    seen: list[tuple[int, str]] = []
+    rule_toggled.connect(lambda sender, rule, by, **_: seen.append((rule.pk, by)), weak=False)
+    director = fresh(world.director)
+    try:
+        listed = director.get("/kit/ai/rules", headers=HANBIT).json()["data"]
+        stats = {
+            r["id"]: (r["runs_7d"], r["auto_7d"], r["pending"], r["failed_7d"]) for r in listed
+        }
+        assert stats[auto.pk] == (1, 1, 0, 0)
+        assert sorted(stats.values()) == [(1, 0, 1, 0), (1, 1, 0, 0)]
+        patched = director.patch(
+            f"/kit/ai/rules/{auto.pk}",
+            {"enabled": False, "version": auto.version},
+            content_type="application/json",
+            headers=HANBIT,
+        )
+        assert patched.status_code == 200 and patched.json()["enabled"] is False
+        stale = director.patch(
+            f"/kit/ai/rules/{auto.pk}",
+            {"enabled": True, "version": auto.version},
+            content_type="application/json",
+            headers=HANBIT,
+        )
+        assert (stale.status_code, stale.json()["error"]) == (409, "proposal_conflict")
+    finally:
+        rule_toggled.receivers.clear()
+    assert seen == [(auto.pk, str(world.director.user_id))]
+    runs = director.get(f"/kit/ai/rules/{auto.pk}/runs", headers=HANBIT).json()["data"]
+    assert [r["status"] for r in runs] == ["done"]
+    teacher = fresh(world.teacher)
+    denied = teacher.patch(
+        f"/kit/ai/rules/{auto.pk}",
+        {"enabled": True},
+        content_type="application/json",
+        headers=HANBIT,
+    )
+    assert denied.status_code == 403
+    connections = director.get("/kit/ai/connections", headers=HANBIT).json()["data"]
+    kinds = {(c["kind"], c["name"]) for c in connections}
+    assert ("notify", "email") in kinds and ("ai", "fake") in kinds
+    assert "secret" not in str(connections).lower()
+
+
+def test_ai_authored_touched_marks_edited(world: World) -> None:
+    authored.mark(world.booking, "memo", ai_run=None)
+    authored.touched(world.booking, "memo")
+    assert authored.badges(world.booking)["memo"]["edited"] is True
+    with pytest.raises(ValueError):
+        authored.mark(world.booking, "nope", ai_run=None)
+    assert AiAuthored.objects.count() == 1
+
+
+def test_bearer_cannot_decide_rule_proposal(world: World) -> None:
+    make_rule(world, mode="approve")
+    fire(world)
+    rules.process_due()
+    proposal = Proposal.objects.get()
+    with pytest.raises(KitError) as caught:
+        queue.approve(token(world.deputy), proposal.pk)
+    assert caught.value.code == "session_required"
+    with pytest.raises(InsufficientScope):
+        queue.approve(web(world.teacher), proposal.pk)

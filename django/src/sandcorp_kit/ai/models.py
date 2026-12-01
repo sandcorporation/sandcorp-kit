@@ -1,4 +1,4 @@
-"""`PromptVersion`·`AiRun`·`AiBudget`(spec/modules/ai.md)."""
+"""`PromptVersion`·`AiRun`·`AiBudget`·`Proposal`·`Rule`·`RuleRun`·`AiAuthored`(spec/modules/ai.md)."""
 
 from __future__ import annotations
 
@@ -112,7 +112,7 @@ class Proposal(TenantScoped):
     """승인 큐의 제안 한 건(spec/modules/ai.md 「승인 큐」). 상태는 조건부 갱신으로만 바꾼다.
 
     pending → approved → executing → executed | failed. pending → rejected·expired.
-    `rule` FK 는 `Rule` 과 함께 K20 이 더한다(origin=rule 은 그때부터).
+    규칙발(origin=rule)은 `rule` 이 있고, auto 자격이면 approved·decision_kind=auto 로 태어난다.
     """
 
     class Status(models.TextChoices):
@@ -150,6 +150,9 @@ class Proposal(TenantScoped):
     reason = models.TextField(blank=True, default="")
     ai_run = models.ForeignKey(
         AiRun, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    rule = models.ForeignKey(
+        "kit_ai.Rule", on_delete=models.PROTECT, null=True, blank=True, related_name="proposals"
     )
     origin = models.CharField(max_length=8, choices=Origin.choices)
     # 사람 요청자 user_id(규칙발이면 빈 값). 자기 승인 판정은 이것으로.
@@ -189,3 +192,115 @@ class Proposal(TenantScoped):
 
     def __str__(self) -> str:
         return f"{self.action_key}:{self.pk}:{self.status}"
+
+
+class Rule(TenantScoped):
+    """자동화 규칙(spec/modules/ai.md 「자동화 규칙」). 트리거(이벤트 이름) → 조건 → AI 실행 → 제안.
+
+    주기 트리거는 `kit_jobs` 작업이 이벤트를 쏜다(`rules.fire`). 스코프는 owner 의 스코프를 넘지
+    못한다(저장 때 거부, 실행 때 owner 의 그때 스코프와 다시 교집합).
+    """
+
+    class Mode(models.TextChoices):
+        AUTO = "auto"
+        APPROVE = "approve"
+
+    name = models.CharField(max_length=200)
+    trigger = models.CharField(max_length=100)
+    # [{"field": "status", "op": "eq", "value": "requested"}, ...] — 모두 참이어야 한다.
+    condition = models.JSONField(default=list, blank=True)
+    purpose = models.CharField(max_length=100)
+    # 프롬프트 키(빈 값이면 용도 이름).
+    prompt_key = models.CharField(max_length=100, blank=True, default="")
+    action_key = models.CharField(max_length=100)
+    mode = models.CharField(max_length=8, choices=Mode.choices, default=Mode.APPROVE)
+    scopes = models.JSONField(default=list)
+    enabled = models.BooleanField(default=True)
+    owner = models.CharField(max_length=64)
+    version = models.PositiveIntegerField(default=1)
+    created_at = models.DateTimeField(default=now)
+    updated_at = models.DateTimeField(default=now)
+
+    class Meta:
+        indexes = [  # noqa: RUF012 — Django Meta
+            models.Index(fields=["tenant", "trigger", "enabled"], name="kit_ai_rule_trigger"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.name}:{self.trigger}"
+
+
+class RuleRun(TenantScoped):
+    """규칙이 한 번 걸린 기록 — 이벤트를 쏜 트랜잭션에서 쌓이고 워커(`ai.rules`)가 처리한다.
+
+    pending → running → done | failed | skipped. `(rule, dedupe_key)` 유일 — 같은 주기 회차·같은
+    대상이 두 번 쌓이지 않는다.
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "pending"
+        RUNNING = "running"
+        DONE = "done"
+        FAILED = "failed"
+        SKIPPED = "skipped"
+
+    id = models.CharField(primary_key=True, max_length=26, default=new_ulid, editable=False)
+    rule = models.ForeignKey(Rule, on_delete=models.CASCADE, related_name="runs")
+    event = models.CharField(max_length=100)
+    dedupe_key = models.CharField(max_length=200)
+    fields = models.JSONField(default=dict)
+    status = models.CharField(max_length=8, choices=Status.choices, default=Status.PENDING)
+    lease_until = models.DateTimeField(null=True, blank=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    ai_run = models.ForeignKey(
+        AiRun, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    proposal = models.ForeignKey(
+        Proposal, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    # failed·skipped 의 까닭(코드).
+    failure = models.CharField(max_length=64, blank=True, default="")
+    created_at = models.DateTimeField(default=now)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(fields=["rule", "dedupe_key"], name="kit_ai_rulerun_dedupe")
+        ]
+        indexes = [  # noqa: RUF012 — Django Meta
+            models.Index(fields=["status", "lease_until"], name="kit_ai_rulerun_due"),
+            models.Index(fields=["rule", "created_at"], name="kit_ai_rulerun_created"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.rule_id}:{self.event}:{self.status}"
+
+
+class AiAuthored(TenantScoped):
+    """AI 가 쓴 텍스트가 들어간 필드의 표시(spec/modules/ai.md 「AI 초안 표시」) → UI 배지.
+
+    `(target_type, target_id, field)` 마다 한 줄 — 마지막으로 쓴 run·제안과 사람이 고쳤나.
+    """
+
+    target_type = models.CharField(max_length=100)
+    target_id = models.CharField(max_length=64)
+    field = models.CharField(max_length=100)
+    ai_run = models.ForeignKey(
+        AiRun, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    proposal = models.ForeignKey(
+        Proposal, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    edited = models.BooleanField(default=False)
+    updated_at = models.DateTimeField(default=now)
+
+    class Meta:
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(
+                fields=["tenant", "target_type", "target_id", "field"],
+                name="kit_ai_authored_unique",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.target_type}:{self.target_id}.{self.field}"

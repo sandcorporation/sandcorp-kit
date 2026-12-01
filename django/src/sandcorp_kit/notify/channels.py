@@ -74,12 +74,17 @@ class Channel(Protocol):
 _overrides: list[Mapping[str, Channel]] = []
 
 
+def channel_paths() -> dict[str, str]:
+    """채널 종류 → 어댑터 클래스 경로(기본 + `SANDCORP_KIT["NOTIFY"]["CHANNELS"]`)."""
+    notify = cast(Mapping[str, object], kit_settings().get("NOTIFY", {}))
+    return {**DEFAULT_CHANNELS, **cast(Mapping[str, str], notify.get("CHANNELS", {}))}
+
+
 def channel_for(kind: str) -> Channel:
     for override in reversed(_overrides):
         if kind in override:
             return override[kind]
-    notify = cast(Mapping[str, object], kit_settings().get("NOTIFY", {}))
-    paths = {**DEFAULT_CHANNELS, **cast(Mapping[str, str], notify.get("CHANNELS", {}))}
+    paths = channel_paths()
     if kind not in paths:
         raise LookupError(f"알림 채널이 설정되지 않았다: {kind}")
     return cast(Channel, import_string(paths[kind])())

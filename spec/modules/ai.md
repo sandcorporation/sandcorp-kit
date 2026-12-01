@@ -192,6 +192,59 @@ membership_id=근원 멤버십)` 로 `execute(ctx, payload)`. 감사 문맥 `met
 `propose(origin="mcp")` 를 해 `{"status": "pending_approval", "proposal_id"}` 를 돌려준다(감사
 `mcp.tool.called` outcome `pending_approval`). 스코프 없는 토큰은 목록에 없고 부르면 입구 거부(제안 0).
 
+## 자동화 규칙
+
+`Rule`(테넌트): `name`, `trigger`(이벤트 이름), `condition`, `purpose`(용도 경로), `prompt_key`(빈 값이면
+용도 이름), `action_key`, `mode`(auto·approve), `scopes`, `enabled`, `owner`(user_id), `version`.
+
+**저장** `rules.save_rule(owner, …)` — 스코프 `ai.manage`, owner = 부른 사람(사람 사용자만).
+- 규칙 스코프가 owner 스코프보다 넓으면 403 `rule_scope_exceeds_owner`(보안 기록, 저장 0).
+- 규칙 스코프가 동작 스코프를 덮지 않으면 400 `invalid_args`(`scopes: ["action"]`).
+- `mode=auto` 로 만들기·바꾸기는 키트 웹 세션만(사람 승인을 걷어낸다) — 아니면 403 `session_required`.
+- 켜기/끄기·mode 바꾸기 `rules.set_rule` 은 `version` 조건부 갱신(어긋나면 409 `proposal_conflict`),
+  감사 `rule.toggled`, 신호 `ai.rule.toggled`.
+
+**조건**: `[{"field", "op", "value"}, …]` 모두 참(빈 목록은 참). 연산자 `eq`·`ne`·`gt`·`gte`·`lt`·`lte`
+(수끼리·글자끼리만, 섞이면 거짓)·`in`(값 목록)·`contains`(글자 포함·목록 원소)·`exists`(값이 참이면
+있음). 확장 `@rules.operator("이름")`. 저장 때 모르는 연산자·모양은 400.
+
+**걸림** `rules.fire(event, fields={…}, dedupe=None)` — 업무 트랜잭션 안에서 부른다. 문맥 테넌트의 켜진
+규칙 중 `trigger == event` 이고 조건이 맞는 규칙마다 `RuleRun`(pending)을 쌓는다. `(rule, dedupe_key)`
+유일 — 같은 키는 한 번만(주기 회차는 `JobContext.idempotency_key`, 대상은 `booking:<id>` 따위). 업무가
+롤백되면 걸림도 없다. 주기 트리거는 `kit_jobs` 작업이 이벤트를 쏜다.
+
+**처리** 워커 `ai.rules`(매분) → `rules.process_due()`: pending 과 임대(5분)가 끝난 running 을 잡는다
+(조건부 갱신, `attempts` 1 증가, 3번 넘으면 `failed: attempts_exhausted`).
+1. 규칙이 꺼졌으면 `skipped: rule_disabled`. owner 비활성이면 `failed: origin_inactive`.
+2. AI 실행 — 실행 주체 `iss=kit:ai`, `sub=rule:<id>`, 스코프 = 규칙 스코프 ∩ owner 지금 역할. 변수 =
+   이벤트 필드. ok 가 아니면 `failed: ai_<상태>`(예: `ai_budget_exceeded`, 제안 0). 프롬프트 오류는
+   `failed: <오류 코드>`.
+3. 제안 payload = 이벤트 필드 + AI JSON 출력(객체면 덮어씀) + 동작 `draft_field` ← AI 글(JSON 에 없으면).
+4. `queue.propose_rule` 과 걸림 `done`(제안 id)을 한 트랜잭션에. 끝 상태는 잡은 회차(`attempts`)일
+   때만 쓴다 — 임대가 끝나 다른 워커가 끝냈으면 이쪽 제안을 되돌린다(제안 중복 0). 근원이 그 동작을
+   그 대상에 못 하면 `failed: insufficient_scope`(보안 기록, 제안 0).
+5. 제안이 auto(approved)면 커밋 뒤 바로 `execute`. 실패해도 `ai.proposals` 워커가 이어 실행한다.
+
+**auto 경로**: 자격 = `origin=rule` + 규칙 `enabled`·`mode=auto` + 동작 `approval` 이 `"human"` 아님.
+자격이면 제안을 `approved`·`decision_kind=auto`·`decided_by_user=""` 로 만들고(감사 `proposal.created`
+뒤 `proposal.approved` meta `decided_by: auto(rule=<id>)`, 신호 created·decided) 사람 승인과 같은
+`approved → executing` 조건부 전이를 탄다. 실행 직전(첫 시도) 「자동 자격 재확인」 — 규칙이 꺼졌거나
+approve 가 됐거나 동작이 사람 승인 강제면 `failed: auto_revoked`(외부 효과 0, 승인 대기로 넘기지 않는다
+— 규칙이 다시 걸리면 새로 제안). 근원 = 규칙 owner(규칙 스코프 ∩ owner 지금 역할), 객체 규칙·대상 판
+검사는 사람 경로와 같다. 실행 감사 meta `approved_by: auto(rule=<id>)`, `rule: <id>`. 그 밖(approve
+규칙, 사람 승인 강제 동작, mcp·manual)은 언제나 pending — owner 는 자기 규칙의 제안을 결정하지 못한다
+(`self_approval`).
+
+**집계**(HTTP `GET rules`): `runs_7d`(7일 걸림 수), `auto_7d`(7일 auto 제안 수), `pending`(지금 대기 제안),
+`failed_7d`(7일 실패 걸림 + 실패 제안).
+
+### AI 초안 표시
+
+`AiAuthored(target_type, target_id, field, ai_run, proposal, edited)` — AI 글을 필드에 저장하는 동작은 같은
+트랜잭션에서 `authored.mark(obj, field, ai_run=…, proposal=…)`, 사람이 그 필드를 고치는 서비스는
+`authored.touched(obj, field)`(→ `edited=true`). UI 배지는 `authored.badges(obj)` → `{필드: {ai_run, proposal,
+edited}}`. 실행 감사 meta `ai_draft: true`(제안에 `ai_run` 이 있을 때).
+
 ## HTTP
 
 `path("kit/ai/", include(ai_urls(<요청 → 주체>)))`.
@@ -203,6 +256,10 @@ membership_id=근원 멤버십)` 로 `execute(ctx, payload)`. 감사 문맥 `met
 | `GET proposals?filter[status]=` | `ai.approve` | `{"data": [제안…]}` 새것부터 50건. 제안에 `preview`(동작의 표시용)·`ai_draft` |
 | `POST proposals/{id}/approve {draft_text?, version?, note?}` | `ai.approve` + 동작 | 실행 뒤 제안 |
 | `POST proposals/{id}/reject {note, version?}` | `ai.approve` | 반려된 제안. `note` 필수 |
+| `GET rules` | `ai.read` | `{"data": [규칙 + 집계…]}` 이름순 |
+| `PATCH rules/{id} {enabled?, mode?, version?}` | `ai.manage` | 바뀐 규칙. `mode: "auto"` 는 웹 세션(+최근 인증) |
+| `GET rules/{id}/runs` | `ai.read` | `{"data": [걸림…]}` 새것부터 50건(`status`·`failure`·`ai_run`·`proposal`) |
+| `GET connections` | `ai.read` | `{"data": [{kind, name, status, scopes, detail}…]}` — `mcp`(이 테넌트에 동의가 살아 있는 클라이언트, 스코프 = 동의 합, 사용자 수), `notify`(채널 어댑터, `fake`·`configured`), `ai`(제공자별 용도·모델). 비밀은 싣지 않는다 |
 
 ## 데모
 
@@ -213,3 +270,15 @@ membership_id=근원 멤버십)` 로 `execute(ctx, payload)`. 감사 문맥 `met
 A 는 자기 제안을 승인하지 못하고(`self_approval`), 다른 상담 직원 B 가 웹 세션에서 초안을 고쳐 승인하면
 AI 주체가 메일(템플릿 `inquiry.reply`, 멱등 키 `proposal:<id>`)을 쌓고 문의를 `answered` 로. MCP 도구
 `reply_inquiry`(사람 승인)는 제안만 만든다. 시나리오 시험 `example/tests/test_inquiry_reply.py`.
+
+자동화 규칙 넷(`booking/automation.py`, 원장이 `install_rules` 로 깐다 — owner = 원장):
+
+| 규칙 | 트리거 | 동작(스코프) | mode |
+|---|---|---|---|
+| 신규 예약 분류 | `booking.created` — 예약 `post_save`(어느 입구로 만들어도, `bulk_create` 제외), 조건 `status = requested` | `booking.classify`(`booking.classify`) → `tag`(trial·regular·makeup·other, 모르면 other) + `AiAuthored` | auto |
+| 미납 독촉 초안 | `booking.unpaid` — 작업 `booking.unpaid_rule`(매일 10:00, 신청 1일 넘은 미확정, 예약마다 1회) | `booking.remind_unpaid`(`booking.remind`) 메일 `booking.unpaid` | approve |
+| 결석 연락 초안 | `booking.absent` — `automation.mark_absent`(처음 표시 때만) | `booking.contact_absent`(`booking.remind`) 메일 `booking.absent` | approve |
+| 일일 요약 | `booking.daily` — 작업 `booking.daily_rule`(매일 08:00, 회차마다 1회) | `booking.daily_summary`(`booking.summarize`) → `DailySummary` + `AiAuthored` | auto |
+
+approve 규칙의 초안은 원장 본인이 승인하지 못하고 다른 원장이 승인해야 메일이 나간다. 시나리오 시험
+`example/tests/test_automation_rules.py`.

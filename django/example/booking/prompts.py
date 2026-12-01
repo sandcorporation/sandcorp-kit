@@ -22,3 +22,38 @@ REPLY_INQUIRY = default_prompt(
     template="수강생: {{ student }}\n제목: {{ subject }}\n문의:\n{{ body }}",
     params={"max_tokens": 400, "temperature": 0.3},
 )
+
+CLASSIFY_BOOKING = default_prompt(
+    "classify.booking",
+    system=(
+        "너는 학원 예약 분류기다. 예약을 trial(체험)·regular(정규)·makeup(보강)·other 중 "
+        "하나로 고른다."
+    ),
+    template="수업: {{ course }}\n수강생: {{ student }}\n메모: {{ memo }}",
+    params={"max_tokens": 50, "temperature": 0},
+    output_schema={
+        "type": "object",
+        "properties": {"label": {"enum": ["trial", "regular", "makeup", "other"]}},
+        "required": ["label"],
+    },
+)
+
+REMIND_UNPAID = default_prompt(
+    "remind.unpaid",
+    system=(
+        "너는 학원 행정 직원이다. 수강 신청 뒤 결제가 안 된 수강생에게 정중한 안내 메일 초안을 "
+        "세 줄 이내로 쓴다. 금액·기한은 지어내지 않는다."
+    ),
+    template="수강생: {{ student }}\n수업: {{ course }}",
+    params={"max_tokens": 300, "temperature": 0.3},
+)
+
+CONTACT_ABSENT = default_prompt(
+    "contact.absent",
+    system=(
+        "너는 학원 담임이다. 수업에 결석한 수강생에게 안부와 보강 안내를 세 줄 이내로 쓴다. "
+        "보강 일정은 지어내지 말고 확인 뒤 알려 준다고 쓴다."
+    ),
+    template="수강생: {{ student }}\n수업: {{ course }}",
+    params={"max_tokens": 300, "temperature": 0.3},
+)

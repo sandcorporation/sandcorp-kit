@@ -13,3 +13,5 @@ run_completed = Signal()
 proposal_created = Signal()
 proposal_decided = Signal()
 proposal_executed = Signal()
+# `ai.rule.toggled`: 규칙의 enabled·mode 가 바뀌었다. 인자 `rule`, `by`(user_id). 바꾼 트랜잭션 안.
+rule_toggled = Signal()

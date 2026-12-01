@@ -5,6 +5,8 @@ from sandcorp_kit.notify.models import ChannelKind, Template
 BOOKING_CONFIRMED = "booking.confirmed"
 CLASS_REMINDER = "booking.reminder"
 INQUIRY_REPLY = "inquiry.reply"
+UNPAID_REMINDER = "booking.unpaid"
+ABSENT_CONTACT = "booking.absent"
 
 TEMPLATES = [
     {
@@ -27,6 +29,20 @@ TEMPLATES = [
         "key": INQUIRY_REPLY,
         "channel": ChannelKind.EMAIL,
         "subject": "문의하신 「#{subject}」 답변입니다",
+        "body": "#{student} 님,\n\n#{body}",
+    },
+    {
+        # 미납 독촉 — 규칙 초안을 사람이 승인한 뒤 보낸다.
+        "key": UNPAID_REMINDER,
+        "channel": ChannelKind.EMAIL,
+        "subject": "[#{academy}] #{course} 수강료 안내",
+        "body": "#{student} 님,\n\n#{body}",
+    },
+    {
+        # 결석 연락 — 규칙 초안을 사람이 승인한 뒤 보낸다.
+        "key": ABSENT_CONTACT,
+        "channel": ChannelKind.EMAIL,
+        "subject": "[#{academy}] #{course} 결석 안내",
         "body": "#{student} 님,\n\n#{body}",
     },
 ]

@@ -11,7 +11,7 @@ from django.db import transaction
 
 from booking.models import REPLY_INQUIRY, Inquiry
 from booking.notify import INQUIRY_REPLY
-from sandcorp_kit.ai import queue, service
+from sandcorp_kit.ai import authored, queue, service
 from sandcorp_kit.ai.actions import ActionContext, Payload, action
 from sandcorp_kit.ai.models import Proposal
 from sandcorp_kit.ai.providers import JSON
@@ -105,5 +105,14 @@ def reply(ctx: ActionContext, payload: Payload) -> JSON:
     body = payload.get("body")
     if not isinstance(body, str) or not body.strip():
         raise InvalidArgs("답장 본문이 비었다", fields={"body": ["required"]})
-    inquiry = answer(ctx.principal, _target(payload), body, ctx.execution_key)
+    with transaction.atomic():
+        inquiry = answer(ctx.principal, _target(payload), body, ctx.execution_key)
+        if ctx.proposal.ai_run_id is not None:  # AI 초안이 답장 필드에 들어갔다 → 배지
+            authored.mark(
+                inquiry,
+                "reply",
+                ai_run=ctx.proposal.ai_run,
+                proposal=ctx.proposal,
+                edited=ctx.proposal.edited,
+            )
     return {"inquiry": inquiry.pk, "status": inquiry.status}

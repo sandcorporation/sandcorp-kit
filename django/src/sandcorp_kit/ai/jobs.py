@@ -16,3 +16,11 @@ def sweep_proposals(run: JobContext) -> dict[str, int]:
     from sandcorp_kit.ai import queue
 
     return queue.sweep()
+
+
+@periodic("ai.rules", cron="* * * * *", scope="tenant", missed="skip")
+def process_rules(run: JobContext) -> dict[str, int]:
+    """규칙 걸림(`RuleRun`)을 처리한다 — AI 실행 → 제안 → auto 면 실행."""
+    from sandcorp_kit.ai import rules
+
+    return rules.process_due()

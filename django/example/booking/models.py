@@ -22,6 +22,10 @@ READ_INQUIRY = "inquiry.read"
 REPLY_INQUIRY = "inquiry.reply"
 # 예약을 확정하는 스코프. 없으면 거부가 보안 기록에 남는다(spec/modules/audit.md).
 CONFIRM_BOOKING = "booking.confirm"
+# 자동화 규칙 동작의 스코프(spec/modules/ai.md 「데모」) — 원장 `booking.*` 가 덮는다.
+CLASSIFY_BOOKING = "booking.classify"
+REMIND_BOOKING = "booking.remind"
+SUMMARIZE_BOOKING = "booking.summarize"
 
 
 class Student(TenantScoped):
@@ -76,6 +80,10 @@ class Booking(TenantScoped):
     memo = models.CharField(max_length=200, blank=True, default="")
     starts_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(default=now)
+    # AI 분류(규칙 「신규 예약 분류」, `AiAuthored` 배지). trial·regular·makeup·other.
+    tag = models.CharField(max_length=20, blank=True, default="")
+    # 결석 표시 시각(`automation.mark_absent`) — 규칙 「결석 연락 초안」이 걸린다.
+    absent_at = models.DateTimeField(null=True, blank=True)
 
     def __str__(self) -> str:
         return f"{self.student_id} — {self.course_id}"
@@ -98,3 +106,19 @@ class Inquiry(TenantScoped):
 
     def __str__(self) -> str:
         return self.subject
+
+
+class DailySummary(TenantScoped):
+    """일일 요약(규칙 「일일 요약」, auto). 날짜마다 한 줄, 글은 AI 가 쓴다(`AiAuthored`)."""
+
+    date = models.DateField()
+    text = models.TextField()
+    created_at = models.DateTimeField(default=now)
+
+    class Meta:
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(fields=["tenant", "date"], name="booking_daily_summary_date")
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.date}"
