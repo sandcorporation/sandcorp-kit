@@ -198,3 +198,8 @@ def test_track_without_fields_is_a_startup_error(track_course: Callable[..., Non
 def test_exclude_outside_declared_fields_is_an_error(track_course: Callable[..., None]) -> None:
     with pytest.raises(ImproperlyConfigured, match="instructor"):
         track_course(fields=["name"], exclude=["instructor"], label="course_t")
+
+
+def test_exclude_covering_all_fields_is_an_error(track_course: Callable[..., None]) -> None:
+    with pytest.raises(ImproperlyConfigured, match="남는 열이 없다"):
+        track_course(fields=["name"], exclude=["name"], label="course_t")

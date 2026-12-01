@@ -68,6 +68,10 @@ def track(
         if not getattr(field, "concrete", False) or getattr(field, "many_to_many", False):
             raise ImproperlyConfigured(f"track({model.__name__}): {name!r} 는 열이 아니다")
         chosen.append(field)
+    if not chosen:
+        raise ImproperlyConfigured(
+            f"track({model.__name__}): exclude 가 fields 를 모두 덮어 남는 열이 없다"
+        )
     tracked = Tracked(model, label, tuple(chosen))  # type: ignore[arg-type]
     _by_model[model] = _by_label[label] = tracked
     uid = f"kit_audit.track.{label}"
