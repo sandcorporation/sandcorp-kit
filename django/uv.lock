@@ -350,6 +350,15 @@ wheels = [
 ]
 
 [[package]]
+name = "et-xmlfile"
+version = "2.0.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/d3/38/af70d7ab1ae9d4da450eeec1fa3918940a5fafb9055e934af8d6eb0c2313/et_xmlfile-2.0.0.tar.gz", hash = "sha256:dab3f4764309081ce75662649be815c4c9081e88f0837825f90fd28317d4da54", size = 17234, upload-time = "2024-10-25T17:25:40.039Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c1/8b/5fe2cc11fee489817272089c4203e679c63b570a5aaeb18d852ae3cbba6a/et_xmlfile-2.0.0-py3-none-any.whl", hash = "sha256:7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa", size = 18059, upload-time = "2024-10-25T17:25:39.051Z" },
+]
+
+[[package]]
 name = "iniconfig"
 version = "2.3.1"
 source = { registry = "https://pypi.org/simple" }
@@ -555,6 +564,18 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/9f/21/f91fdd35c5b49124db04dc12d784ce87fa53d3740e776000bf0e105d20a5/mysqlclient-2.3.2-cp315-cp315-win_arm64.whl", hash = "sha256:775b7bee14c8b6cf4c4104350e22a080befd6a9d4dd4eb9613936825fe6e2bd5", size = 217841, upload-time = "2026-11-18T10:15:58.597Z" },
     { url = "https://files.pythonhosted.org/packages/6d/96/ca275e90a0e1b83fd8273018f150f47e1531959cf4d276f23e9cdb108064/mysqlclient-2.3.2-cp315-cp315t-win_amd64.whl", hash = "sha256:ce31fc70eac35f4ecd13a4abc986cff78e0fce9e1fd2f0148427560512a82460", size = 223498, upload-time = "2026-11-18T10:15:59.82Z" },
     { url = "https://files.pythonhosted.org/packages/4c/23/3e49159a3d41ab346c20f01514d409bb62be43928f847daed6b615468d38/mysqlclient-2.3.2-cp315-cp315t-win_arm64.whl", hash = "sha256:e33b40ba4a994d1964a3a9a9c3cbec1c6518b5d2365cbf3b90ef9503811866be", size = 218570, upload-time = "2026-11-18T10:16:01.02Z" },
+]
+
+[[package]]
+name = "openpyxl"
+version = "3.1.5"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "et-xmlfile" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/3d/f9/88d94a75de065ea32619465d2f77b29a0469500e99012523b91cc4141cd1/openpyxl-3.1.5.tar.gz", hash = "sha256:cf0e3cf56142039133628b5acffe8ef0c12bc902d2aadd3e0fe5878dc08d1050", size = 186464, upload-time = "2024-06-28T14:03:44.161Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c0/da/977ded879c29cbd04de313843e76868e6e13408a94ed6b987245dc7c8506/openpyxl-3.1.5-py2.py3-none-any.whl", hash = "sha256:5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2", size = 250910, upload-time = "2024-06-28T14:03:41.161Z" },
 ]
 
 [[package]]
@@ -892,6 +913,9 @@ auth = [
 mcp = [
     { name = "pydantic" },
 ]
+sheets = [
+    { name = "openpyxl" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -901,7 +925,8 @@ dev = [
     { name = "pytest-django" },
     { name = "pytest-timeout" },
     { name = "ruff" },
-    { name = "sandcorp-kit", extra = ["auth", "mcp"] },
+    { name = "sandcorp-kit", extra = ["auth", "mcp", "sheets"] },
+    { name = "types-openpyxl" },
 ]
 django52 = [
     { name = "django", version = "5.2.19", source = { registry = "https://pypi.org/simple" } },
@@ -923,10 +948,11 @@ postgres = [
 requires-dist = [
     { name = "authlib", marker = "extra == 'auth'", specifier = ">=1.6" },
     { name = "django", specifier = ">=5.2,<6.2" },
+    { name = "openpyxl", marker = "extra == 'sheets'", specifier = ">=3.1" },
     { name = "pydantic", marker = "extra == 'mcp'", specifier = ">=2.10" },
     { name = "pyjwt", extras = ["crypto"], marker = "extra == 'auth'", specifier = ">=2.10" },
 ]
-provides-extras = ["auth", "mcp"]
+provides-extras = ["auth", "mcp", "sheets"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -936,7 +962,8 @@ dev = [
     { name = "pytest-django", specifier = ">=4.14" },
     { name = "pytest-timeout", specifier = ">=2.4" },
     { name = "ruff", specifier = ">=0.17" },
-    { name = "sandcorp-kit", extras = ["auth", "mcp"] },
+    { name = "sandcorp-kit", extras = ["auth", "mcp", "sheets"] },
+    { name = "types-openpyxl", specifier = ">=3.1" },
 ]
 django52 = [{ name = "django", specifier = ">=5.2,<5.3" }]
 django60 = [{ name = "django", specifier = ">=6.0,<6.1" }]
@@ -951,6 +978,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/7e/e0/361c764ea58cc1a75f7b4b424a74b08449db8bfa5e9199c7275999fdd1b9/sqlparse-0.6.1.tar.gz", hash = "sha256:ca722573f848ff2d30e40ea30f53a104b7dea7635ea9285891263eb2c58fb6e7", size = 182236, upload-time = "2026-11-01T18:06:45.951Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/df/ff/2fee788e82e75be8f210c65c5d103bf44c880e3769c884652a4cd911b8ba/sqlparse-0.6.1-py3-none-any.whl", hash = "sha256:3be5a72d04c873d690d7c6dedd33d6fae2ef82759881ceec02fc2efd0cba564f", size = 51200, upload-time = "2026-11-01T18:06:47.434Z" },
+]
+
+[[package]]
+name = "types-openpyxl"
+version = "3.1.5.20261122"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/e9/5a/30192a8e53334e9457073589a843408198cfab2d9f2c76698819d70bb87d/types_openpyxl-3.1.5.20261122.tar.gz", hash = "sha256:10b4b572021af793fabd87446594e621fc9a222e6e664b6b1f40fd51f638dee3", size = 102103, upload-time = "2026-11-22T08:59:53.69Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/81/12/bf353e0a7c780b4cbc22bf8a32ee9c521e7a87055e1ecf5c99bd35762039/types_openpyxl-3.1.5.20261122-py3-none-any.whl", hash = "sha256:cc6d93aab042fa27f69e9b89f3b7b671d5630e632199326ee3d18c2e22977839", size = 165892, upload-time = "2026-11-22T08:59:52.262Z" },
 ]
 
 [[package]]

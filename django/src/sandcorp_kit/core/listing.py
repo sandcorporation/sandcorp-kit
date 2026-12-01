@@ -235,6 +235,21 @@ class ListSpec:
             "next_cursor": next_cursor,
         }
 
+    def export_query(
+        self,
+        principal: Principal,
+        params: Mapping[str, str],
+        queryset: QuerySet[models.Model] | None = None,
+    ) -> QuerySet[models.Model]:
+        """내보내기(spec/modules/sheets.md): 쪽·집계 없이 `q`·`filter[…]`·`sort` 만 — 목록과 같은
+        검사·필드 권한. 정렬은 `sort` 또는 읽을 수 있는 `default_sort`, 끝에 `id`."""
+        query = self._parse(principal, params, paging=False)
+        sorts = query.sort_keys or [
+            s for s in self.default_sort if self.readable(s.removeprefix("-"), principal.scopes)
+        ]
+        order = [_order(path, desc) for path, desc, _ in self._keyset_keys(sorts)]
+        return self._filtered(principal, query, queryset).order_by(*order)
+
     def _parse(self, principal: Principal, params: Mapping[str, str], *, paging: bool) -> "_Query":
         scopes = principal.scopes
         errors: dict[str, list[str]] = {}

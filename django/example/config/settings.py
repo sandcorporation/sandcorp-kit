@@ -21,6 +21,7 @@ INSTALLED_APPS = [
     "sandcorp_kit.mcp",
     "sandcorp_kit.notify",
     "sandcorp_kit.jobs",
+    "sandcorp_kit.sheets",
     "booking",
 ]
 MIDDLEWARE = [

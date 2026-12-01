@@ -1,25 +1,40 @@
-"""데모 HTTP — 예약 목록·한 건 보기·고치기·수업 바꾸기.
+"""데모 HTTP — 예약 목록·내보내기·한 건 보기·고치기·수업 바꾸기.
 
 오류는 `KitError` 를 올려 미들웨어가 오류 형식으로 답한다.
 """
 
 import json
 
-from django.http import HttpRequest, JsonResponse
+from django.http import FileResponse, HttpRequest, JsonResponse, StreamingHttpResponse
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from booking import services
 from booking.lists import BOOKINGS
 from booking.models import READ_BOOKING, Booking, Course
+from booking.sheets import BOOKING_SHEET
 from sandcorp_kit.core.errors import InvalidArgs, NotFound
 from sandcorp_kit.core.listing import list_response
 from sandcorp_kit.perm.check import current_principal, require_scope
+from sandcorp_kit.sheets.export import export_response, template_response
 
 
 @require_GET
 @require_scope(READ_BOOKING)
 def booking_list(request: HttpRequest) -> JsonResponse:
     return list_response(BOOKINGS, request, current_principal(request))
+
+
+@require_GET
+@require_scope(READ_BOOKING)
+def booking_export(request: HttpRequest) -> FileResponse | StreamingHttpResponse:
+    """목록과 같은 쿼리(`q`·`filter[…]`·`sort`) + `format=xlsx|csv`·`encoding=utf-8|cp949`."""
+    return export_response(BOOKING_SHEET, request, current_principal(request))
+
+
+@require_GET
+@require_scope(READ_BOOKING)
+def booking_template(request: HttpRequest) -> FileResponse:
+    return template_response(BOOKING_SHEET)
 
 
 def _booking_json(booking: Booking, scopes: frozenset[str]) -> JsonResponse:

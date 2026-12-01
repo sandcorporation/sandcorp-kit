@@ -176,6 +176,7 @@ FK 로 끝나는 경로(`course`)의 값은 대상 행의 `id` 다.
 위에 없는 인자, 같은 인자를 두 번 준 것, 형식이 틀린 `filter[` 키는 모두 `invalid_filter` 다.
 틀린 인자는 **모두 모아** 한 번에 답한다: `fields` 의 키는 인자 이름(`filter[student__phone]`·`sort`·`page`), 값은 `["invalid_filter"]`.
 필터·검색은 집계와 목록 모두에 먼저 적용한다.
+`ListSpec.export_query(principal, params)` 는 같은 규칙으로 쿼리셋만 낸다(페이지 없음 — `page`·`page_size`·`group_by` 는 `invalid_filter`, 정렬 끝에 `pk`). 엑셀 내보내기(sheets)가 쓴다.
 
 ### 응답
 
