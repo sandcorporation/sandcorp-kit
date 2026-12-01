@@ -57,3 +57,22 @@ CONTACT_ABSENT = default_prompt(
     template="수강생: {{ student }}\n수업: {{ course }}",
     params={"max_tokens": 300, "temperature": 0.3},
 )
+
+SEARCH_BOOKING = default_prompt(
+    "search.booking",
+    system=(
+        "너는 학원 예약 검색 도우미다. 사람이 쓴 검색 문장을 목록 인자로 바꾼다. "
+        "status 는 requested·confirmed·cancelled·expired 중 하나, 날짜는 YYYY-MM-DD. 모르면 비운다."
+    ),
+    template="{{ text }}",
+    params={"max_tokens": 100, "temperature": 0},
+    output_schema={
+        "type": "object",
+        "properties": {
+            "status": {"enum": ["requested", "confirmed", "cancelled", "expired"]},
+            "course__name": {"type": "string"},
+            "starts_at__gte": {"type": "string"},
+            "starts_at__lte": {"type": "string"},
+        },
+    },
+)

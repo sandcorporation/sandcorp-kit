@@ -1,4 +1,18 @@
 export {
+  type AiConnection,
+  type AiProposal,
+  type AiRule,
+  ConnectionList,
+  formatShort,
+  type ProposalStatus,
+  RuleCard,
+  type RuleCardStrings,
+  RunLog,
+  type RunLogStrings,
+  type RunTab,
+  runTabOf,
+} from "./automation/Automation.js";
+export {
   createKitClient,
   type Download,
   KitApiError,
@@ -12,6 +26,17 @@ export {
   type Row,
   type TimelineItem,
 } from "./client/client.js";
+export {
+  type AiSummary,
+  AiSummaryCard,
+  type AiSummaryStrings,
+  type Stat,
+  StatTile,
+  type Task,
+  TaskList,
+  TrendChart,
+  type TrendPoint,
+} from "./dashboard/Dashboard.js";
 export {
   BulkBar,
   type Column,
@@ -27,8 +52,10 @@ export {
   FilterBar,
   type FilterBarStrings,
   type FilterValue,
+  periodFilter,
 } from "./data/FilterBar.js";
 export { AiBadge, StatusBadge, type Tone } from "./data/StatusBadge.js";
+export { type NextAction, NextActionBox } from "./detail/NextActionBox.js";
 export {
   DEFAULT_TIMELINE_STRINGS,
   formatAt,
@@ -45,6 +72,12 @@ export {
   type FormValues,
 } from "./form/Form.js";
 export { hasScope, isScope, isScopePattern } from "./scope/scope.js";
+export {
+  type ImportError,
+  type ImportJob,
+  ImportWizard,
+  type ImportWizardStrings,
+} from "./sheets/ImportWizard.js";
 export {
   AppShell,
   type AppShellProps,

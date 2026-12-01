@@ -23,6 +23,7 @@ import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Literal, TypedDict, final
 
 from django.core import signing
@@ -32,13 +33,14 @@ from django.db import models
 from django.db.models import Count, F, Q, QuerySet
 from django.db.models.expressions import OrderBy
 from django.http import HttpRequest, JsonResponse
+from django.utils import timezone
 
 from sandcorp_kit.core.errors import InvalidCursor, InvalidFilter
 from sandcorp_kit.core.fields import can_read, is_secret
 from sandcorp_kit.core.principal import Principal
 
-Lookup = Literal["exact", "in"]
-LOOKUPS: frozenset[str] = frozenset({"exact", "in"})
+Lookup = Literal["exact", "in", "gte", "lte"]
+LOOKUPS: frozenset[str] = frozenset({"exact", "in", "gte", "lte"})
 DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 200
 # 오류 메시지는 하나다. 없는 필드와 읽을 수 없는 필드를 말로도 구분하지 않는다.
@@ -350,8 +352,10 @@ class ListSpec:
     def _filter(self, key: str, raw: str, scopes: frozenset[str]) -> Q | None:
         """`filter[<key>]` 하나의 조건. 허용 밖·읽을 수 없음·값 오류는 모두 `None`."""
         path, lookup = key, "exact"
-        if key.endswith("__in"):
-            path, lookup = key.removesuffix("__in"), "in"
+        for suffix in ("in", "gte", "lte"):
+            if key.endswith(f"__{suffix}"):
+                path, lookup = key.removesuffix(f"__{suffix}"), suffix
+                break
         if lookup not in self.filters.get(path, ()) or not self.readable(path, scopes):
             return None
         target = _end_field(self.model, path)
@@ -359,6 +363,11 @@ class ListSpec:
             if lookup == "in":
                 values = [target.to_python(v) for v in raw.split(",")]
                 return Q(**{f"{path}__in": values})
+            if lookup in ("gte", "lte"):
+                bound = target.to_python(raw)
+                if isinstance(bound, datetime) and timezone.is_naive(bound):
+                    bound = timezone.make_aware(bound)
+                return Q(**{f"{path}__{lookup}": bound})
             return Q(**{path: target.to_python(raw)})
         except ValidationError:
             return None

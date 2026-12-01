@@ -16,9 +16,15 @@ from django.contrib.auth.models import User
 from django.core.management.base import BaseCommand, CommandParser
 from django.db import transaction
 
+from booking import automation
 from booking.models import Booking, Course, Student
+from booking.notify import install_templates
+from sandcorp_kit.ai import rules
+from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Membership, Tenant
+from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
+from sandcorp_kit.perm.effective import membership_scopes
 from sandcorp_kit.perm.models import Role, RoleAssignment
 
 TENANT_SLUG = "hanbit"
@@ -62,8 +68,17 @@ class Command(BaseCommand):
                 role = Role.objects.get(key=role_key, tenant__isnull=True)
                 RoleAssignment.objects.get_or_create(membership=membership, role=role)
             with with_tenant(tenant):
-                if not Course.objects.exists():
+                fresh = not Course.objects.exists()
+                if fresh:
+                    # 규칙을 먼저 깔아 예약 저장 때 「신규 예약 분류」가 걸리게 한다.
+                    install_templates()
+                    automation.install_rules(_web(tenant, "director"))
                     _seed_bookings(tenant)
+        if fresh:
+            with with_tenant(tenant):
+                rules.process_due()
+                automation.fire_unpaid(now())
+                rules.process_due()
         self.stdout.write(f"demo_seed: {TENANT_SLUG} 직원 {len(STAFF)}명, 예약 {len(BOOKINGS)}건")
 
 
@@ -76,7 +91,12 @@ def _seed_bookings(tenant: Tenant) -> None:
         )
         courses[name] = Course.objects.create(name=name, instructor=teacher)
     for student_name, phone, course, status, starts in BOOKINGS:
-        student = Student.objects.create(name=student_name, phone=phone, course=courses[course])
+        student = Student.objects.create(
+            name=student_name,
+            phone=phone,
+            email=f"student{phone[-4:]}@example.com",
+            course=courses[course],
+        )
         Booking.objects.create(
             course=courses[course],
             student=student,
@@ -84,3 +104,18 @@ def _seed_bookings(tenant: Tenant) -> None:
             starts_at=datetime.fromisoformat(starts).replace(tzinfo=kst),
             created_at=datetime(2026, 11, 1, 9, 0, tzinfo=kst),
         )
+
+
+def _web(tenant: Tenant, username: str) -> Principal:
+    """규칙 owner — 원장의 웹 세션 주체(spec/modules/ai.md 「데모」)."""
+    m = Membership.objects.get(tenant=tenant, user__username=username)
+    return Principal(
+        iss=SESSION_ISSUER,
+        sub=str(m.user_id),
+        kind="user",
+        via="web",
+        user_id=str(m.user_id),
+        tenant_id=m.tenant_id,
+        membership_id=m.pk,
+        scopes=membership_scopes(m.pk),
+    )

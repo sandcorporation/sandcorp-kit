@@ -1,0 +1,154 @@
+"""데모 시나리오 — 관리자 UI 대시보드·자동화·가져오기(K23)가 부르는 길을 브라우저처럼 따라간다.
+
+`demo_seed`(규칙 넷 설치 → 예약 → 분류 자동 실행 → 미납 초안 승인 대기) → 로그인 → 대시보드 JSON →
+요약 만들기 → 자연어 검색 → 기간 필터 → 다음 행동 → 자동화(규칙·연결·실행 기록) → 승인.
+화면은 서버가 준 칸만 그리므로 역할 규칙은 입구마다 서버에서 확인한다.
+"""
+
+from datetime import datetime
+from typing import TYPE_CHECKING
+
+import pytest
+from django.core.management import call_command
+from django.test import Client
+from tests.test_ui_list_detail import HANBIT, browser, write
+
+from sandcorp_kit.ai.providers import FakeProvider, LlmResponse, Usage, use_provider
+from sandcorp_kit.core.clock import FixedClock, use_clock
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+pytestmark = pytest.mark.django_db
+
+NOW = datetime.fromisoformat("2026-11-28T18:00:00+09:00")
+
+
+@pytest.fixture
+def seeded() -> "Iterator[None]":
+    with use_clock(FixedClock(NOW)):
+        call_command("demo_seed", password="pw-for-test")
+        yield
+
+
+def test_seed_installs_rules_with_auto_runs_and_pending_drafts(seeded: None) -> None:
+    owner = browser("owner")
+    rules = owner.get("/kit/ai/rules", headers=HANBIT).json()["data"]
+    assert [r["name"] for r in rules] == sorted(r["name"] for r in rules)
+    names = {"신규 예약 분류", "미납 독촉 초안", "결석 연락 초안", "일일 요약"}
+    assert {r["name"] for r in rules} == names
+    by = {r["name"]: r for r in rules}
+    assert by["신규 예약 분류"]["auto_7d"] >= 1
+    assert by["미납 독촉 초안"]["pending"] == 3  # 신청 상태 예약 셋
+    pending = owner.get("/kit/ai/proposals", {"filter[status]": "pending"}, headers=HANBIT).json()[
+        "data"
+    ]
+    assert len(pending) == 3 and all(p["ai_draft"] for p in pending)
+
+
+def test_dashboard_fields_follow_scopes(seeded: None) -> None:
+    director = browser("director").get("/api/dashboard", headers=HANBIT).json()
+    assert [s["key"] for s in director["stats"]] == ["month", "requested", "cancelled", "students"]
+    assert director["date"] == "2026-11-28"
+    assert len(director["trend"]) == 28
+    assert sum(p["value"] for p in director["trend"]) == 5  # 11월 신청 3·확정 2(취소·만료 제외)
+    assert {t["key"] for t in director["tasks"]} == {"bookings.requested", "ai.pending"}
+    # 열람자: 승인 대기·자동화 실패 칸은 싣지 않는다(화면이 가리는 게 아니라 서버가 뺀다).
+    viewer = browser("viewer").get("/api/dashboard", headers=HANBIT).json()
+    assert {t["key"] for t in viewer["tasks"]} == {"bookings.requested"}
+    assert viewer["summary"] is None
+
+
+def test_dashboard_summary_round_trip(seeded: None) -> None:
+    teacher = browser("teacher")
+    made = write(teacher, "post", "/api/dashboard/summary", {})
+    assert made.status_code == 201
+    assert made.json()["text"].startswith("[fake]")
+    again = teacher.get("/api/dashboard", headers=HANBIT).json()
+    assert again["summary"]["ai_run"] == made.json()["ai_run"]
+
+
+def test_period_filter_on_list(seeded: None) -> None:
+    director = browser("director")
+    page = director.get(
+        "/api/bookings",
+        {"filter[starts_at__gte]": "2026-11-04", "filter[starts_at__lte]": "2026-11-05T23:59:59"},
+        headers=HANBIT,
+    ).json()
+    assert {i["starts_at"][:10] for i in page["items"]} == {"2026-11-04", "2026-11-05"}
+    bad = director.get("/api/bookings", {"filter[starts_at__gte]": "어제"}, headers=HANBIT)
+    assert bad.status_code == 400 and bad.json()["error"] == "invalid_filter"
+    # 허용하지 않은 조회(`memo__gte`)는 허용 목록 밖과 같은 오류
+    memo = director.get("/api/bookings", {"filter[memo__gte]": "a"}, headers=HANBIT)
+    assert memo.status_code == 400
+
+
+def test_natural_language_search_keeps_only_allowed_filters(seeded: None) -> None:
+    director = browser("director")
+    fallback = write(director, "post", "/api/bookings/search", {"text": "가상 학생 김"})
+    assert fallback.status_code == 200
+    assert fallback.json()["query"] == {"q": "가상 학생 김"}
+
+    scripted = FakeProvider().script(
+        LlmResponse(
+            text='{"status": "requested", "memo": "x", "student__phone": "010"}',
+            usage=Usage(input=1, output=1),
+            model="demo-small",
+            json={"status": "requested", "memo": "x", "student__phone": "010"},
+        )
+    )
+    with use_provider("fake", scripted):
+        found = write(director, "post", "/api/bookings/search", {"text": "확정 안 된 예약"})
+    assert found.json()["query"] == {"filter": {"status": "requested"}}
+    assert write(director, "post", "/api/bookings/search", {"text": " "}).status_code == 400
+    anon = Client()
+    assert anon.post("/api/bookings/search", {}, headers=HANBIT).status_code in (401, 403)
+
+
+def test_next_action_only_for_remind_scope_and_makes_pending_draft(seeded: None) -> None:
+    owner = browser("owner")
+    requested = owner.get(
+        "/api/bookings", {"filter[status]": "requested", "sort": "student__name"}, headers=HANBIT
+    ).json()["items"]
+    # 시드가 이미 미납 초안을 올렸다 — 열린 초안이 있으면 후보가 없다.
+    first = requested[0]["id"]
+    assert owner.get(f"/api/bookings/{first}/next", headers=HANBIT).json()["data"] == []
+    pending = owner.get("/kit/ai/proposals", {"filter[status]": "pending"}, headers=HANBIT).json()
+    target = next(p for p in pending["data"] if p["target"]["id"] == str(first))
+    done = write(owner, "post", f"/kit/ai/proposals/{target['id']}/reject", {"note": "직접 연락"})
+    assert done.status_code == 200
+    actions = owner.get(f"/api/bookings/{first}/next", headers=HANBIT).json()["data"]
+    assert [a["key"] for a in actions] == ["remind_unpaid"]
+
+    # 강사(booking.remind 없음): 후보도 없고, 직접 불러도 403.
+    teacher = browser("teacher")
+    assert teacher.get(f"/api/bookings/{first}/next", headers=HANBIT).json()["data"] == []
+    denied = write(teacher, "post", f"/api/bookings/{first}/next/remind_unpaid", {})
+    assert denied.status_code == 403
+
+    made = write(owner, "post", f"/api/bookings/{first}/next/remind_unpaid", {})
+    assert made.status_code == 201
+    assert made.json()["status"] == "pending" and made.json()["ai_draft"] is True
+    assert owner.get(f"/api/bookings/{first}/next", headers=HANBIT).json()["data"] == []
+    unknown = write(owner, "post", f"/api/bookings/{first}/next/delete_all", {})
+    assert unknown.status_code == 404
+
+
+def test_automation_entrances_follow_ai_scopes(seeded: None) -> None:
+    viewer = browser("viewer")
+    for path in ("/kit/ai/rules", "/kit/ai/connections", "/kit/ai/proposals"):
+        assert viewer.get(path, headers=HANBIT).status_code == 403, path
+    director = browser("director")
+    rule = director.get("/kit/ai/rules", headers=HANBIT).json()["data"][0]
+    teacher = browser("teacher")
+    off = write(teacher, "patch", f"/kit/ai/rules/{rule['id']}", {"enabled": False})
+    assert off.status_code == 403
+    connections = director.get("/kit/ai/connections", headers=HANBIT).json()["data"]
+    assert {c["kind"] for c in connections} >= {"notify", "ai"}
+    # 규칙 owner(원장 director)는 자기 규칙 초안을 승인하지 못하고, owner 계정은 승인한다.
+    pid = director.get("/kit/ai/proposals", {"filter[status]": "pending"}, headers=HANBIT).json()[
+        "data"
+    ][0]["id"]
+    assert write(director, "post", f"/kit/ai/proposals/{pid}/approve", {}).status_code == 403
+    approved = write(browser("owner"), "post", f"/kit/ai/proposals/{pid}/approve", {})
+    assert approved.status_code == 200 and approved.json()["status"] == "executed"

@@ -78,6 +78,8 @@ export interface KitClient {
   readonly get: <T>(path: string) => Promise<T>;
   readonly patch: <T>(path: string, body: unknown) => Promise<T>;
   readonly post: <T>(path: string, body?: unknown) => Promise<T>;
+  /** 파일 하나를 `multipart/form-data` 의 `field`(기본 `file`)로 올린다. */
+  readonly upload: <T>(path: string, file: Blob, filename?: string, field?: string) => Promise<T>;
   readonly timeline: (type: string, id: string | number) => Promise<readonly TimelineItem[]>;
   /** 목록과 같은 쿼리로 내려받기(쪽 인자는 뺀다). */
   readonly download: (
@@ -162,12 +164,13 @@ export function createKitClient(
         await fetcher(`${base}/kit/auth/csrf/`, { credentials: "same-origin" });
       headers["X-CSRFToken"] = cookie("csrftoken");
     }
-    if (body !== undefined) headers["Content-Type"] = "application/json";
+    const form = body instanceof FormData;
+    if (body !== undefined && !form) headers["Content-Type"] = "application/json";
     const response = await fetcher(`${base}${path}`, {
       method,
       headers,
       credentials: auth.kind === "session" ? "same-origin" : "omit",
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...(body === undefined ? {} : { body: form ? body : JSON.stringify(body) }),
     });
     if (!response.ok) {
       const data: unknown = await response.json().catch(() => null);
@@ -194,6 +197,11 @@ export function createKitClient(
     get: <T>(path: string) => json<T>("GET", path),
     patch: <T>(path: string, body: unknown) => json<T>("PATCH", path, body),
     post: <T>(path: string, body?: unknown) => json<T>("POST", path, body),
+    upload: <T>(path: string, file: Blob, filename = "upload", field = "file") => {
+      const form = new FormData();
+      form.append(field, file, filename);
+      return json<T>("POST", path, form);
+    },
     timeline: async (type, id) =>
       (
         await json<{ items: TimelineItem[] }>(

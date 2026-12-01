@@ -11,6 +11,17 @@ export interface ChipGroup {
 export interface FilterValue {
   readonly q?: string;
   readonly chips?: Readonly<Record<string, readonly string[]>>;
+  /** 기간(YYYY-MM-DD, 둘 다 포함). */
+  readonly from?: string;
+  readonly to?: string;
+}
+
+/** 기간 → core.yaml `filter[<경로>__gte]`·`filter[<경로>__lte]`(끝 날은 그날 끝까지). */
+export function periodFilter(value: FilterValue, path: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (value.from) out[`${path}__gte`] = value.from;
+  if (value.to) out[`${path}__lte`] = `${value.to}T23:59:59`;
+  return out;
 }
 
 /** 칩 선택 → core.yaml `filter`. 하나면 `<경로>`, 여럿이면 `<경로>__in`. */
@@ -28,22 +39,47 @@ export function chipFilter(
 export interface FilterBarStrings {
   readonly search: string;
   readonly submit: string;
+  readonly from: string;
+  readonly to: string;
+  readonly ai: string;
+  readonly aiSubmit: string;
 }
 
 export function FilterBar({
   value,
   chips = [],
   onChange,
+  period = false,
+  onAiSearch,
+  aiBusy = false,
   strings,
 }: {
   value: FilterValue;
   chips?: readonly ChipGroup[];
   onChange: (next: FilterValue) => void;
+  /** 기간 칸(시작·끝 날짜)을 보인다. */
+  period?: boolean;
+  /** 자연어 검색 칸 — AI `search` 용도에 잇는다. 주지 않으면 칸이 없다. */
+  onAiSearch?: (text: string) => void;
+  aiBusy?: boolean;
   strings?: Partial<FilterBarStrings>;
 }) {
-  const s = { search: "검색", submit: "검색", ...strings };
+  const s = {
+    search: "검색",
+    submit: "검색",
+    from: "시작일",
+    to: "종료일",
+    ai: "AI 검색",
+    aiSubmit: "AI 검색",
+    ...strings,
+  };
   const [draft, setDraft] = useState(value.q ?? "");
+  const [ask, setAsk] = useState("");
   useEffect(() => setDraft(value.q ?? ""), [value.q]);
+  const askAi = (event: FormEvent) => {
+    event.preventDefault();
+    if (ask.trim()) onAiSearch?.(ask.trim());
+  };
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -70,6 +106,44 @@ export function FilterBar({
           {s.submit}
         </button>
       </form>
+      {onAiSearch ? (
+        <form onSubmit={askAi} className="flex min-w-0 flex-1 gap-2">
+          <input
+            type="text"
+            aria-label={s.ai}
+            placeholder={s.ai}
+            value={ask}
+            onChange={(e) => setAsk(e.target.value)}
+            className="min-h-kit-row min-w-0 flex-1 rounded-kit border border-kit-line bg-kit-accent-soft px-3"
+          />
+          <button
+            type="submit"
+            disabled={aiBusy}
+            className="rounded-kit border border-kit-line bg-kit-surface px-3 disabled:opacity-50"
+          >
+            {s.aiSubmit}
+          </button>
+        </form>
+      ) : null}
+      {period ? (
+        <span className="flex items-center gap-1">
+          <input
+            type="date"
+            aria-label={s.from}
+            value={value.from ?? ""}
+            onChange={(e) => onChange({ ...value, from: e.target.value })}
+            className="min-h-kit-row rounded-kit border border-kit-line bg-kit-surface px-2"
+          />
+          <span aria-hidden="true">~</span>
+          <input
+            type="date"
+            aria-label={s.to}
+            value={value.to ?? ""}
+            onChange={(e) => onChange({ ...value, to: e.target.value })}
+            className="min-h-kit-row rounded-kit border border-kit-line bg-kit-surface px-2"
+          />
+        </span>
+      ) : null}
       {chips.map((group) => (
         <fieldset key={group.key} className="flex flex-wrap items-center gap-1">
           <legend className="sr-only">{group.label}</legend>

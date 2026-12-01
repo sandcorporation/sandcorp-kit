@@ -126,6 +126,7 @@ SANDCORP_KIT = {
             "classify.booking": ["fake:demo-small"],
             "remind.unpaid": ["fake:demo-small", "fake:demo-backup"],
             "contact.absent": ["fake:demo-small", "fake:demo-backup"],
+            "search.booking": ["fake:demo-small"],
         },
         "PRICES": {
             "fake:demo-small": {"input": 3, "output": 15, "cached": 0.3},
@@ -167,6 +168,10 @@ SANDCORP_KIT = {
         }
     },
 }
+
+# 화면 캡처용 멈춘 시각(e2e `serve-django.sh`). 없으면 시스템 시각.
+if os.environ.get("DEMO_NOW"):
+    SANDCORP_KIT["CLOCK"] = "booking.clock.DemoClock"
 
 # 세션 쿠키 경계(spec/modules/auth.md 「세션 경계」).
 SESSION_COOKIE_SECURE = True
