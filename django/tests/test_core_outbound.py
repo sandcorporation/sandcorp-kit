@@ -12,7 +12,7 @@ import urllib.parse
 import pytest
 from django.test import override_settings
 
-from sandcorp_kit.core.errors import KitConfigError
+from sandcorp_kit.core.errors import KitConfigError, Transient
 from sandcorp_kit.core.outbound import (
     FormField,
     Header,
@@ -43,7 +43,11 @@ def test_address_vector(case: Case) -> None:
             check(case["answer"])
         except OutboundRefused as refused:
             assert not expect["allowed"]
-            assert refused.reason == expect["reason"]
+            assert refused.reason == expect["reason"] != "dns"
+        except OutboundFailed as failed:  # 빈 답 — 거부가 아니라 해석 실패
+            assert not expect["allowed"]
+            assert (failed.stage, failed.effect, failed.reason) == ("resolve", "none", "dns")
+            assert expect["reason"] == "dns"
         else:
             assert expect["allowed"]
         return
@@ -84,10 +88,16 @@ def test_rebinding_connects_once_to_first_answer() -> None:
     assert net.connections == [PUBLIC_IP]
 
 
-def test_dns_failure_is_refused_dns() -> None:
-    with pytest.raises(OutboundRefused) as refused:
+def test_dns_failure_is_transient_not_refused() -> None:
+    """해석 실패(EAI_AGAIN 등)는 거부가 아니라 요청 바이트 0 의 실패 — 다시 해도 된다."""
+    with pytest.raises(OutboundFailed) as failed:
         _net(gone_example=None).public().fetch("https://gone.example/")
-    assert refused.value.reason == "dns"
+    assert (failed.value.stage, failed.value.effect, failed.value.reason) == (
+        "resolve",
+        "none",
+        "dns",
+    )
+    assert isinstance(failed.value, Transient)
 
 
 def test_public_requires_https_and_443() -> None:

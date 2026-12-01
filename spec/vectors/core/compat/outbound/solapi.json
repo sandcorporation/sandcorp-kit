@@ -2,7 +2,7 @@
   "vector": "core/compat/outbound/solapi",
   "spec": "core.md 「안전한 외부 HTTP」 「관문의 입구」 알림 대행사(솔라피)",
   "description": "솔라피 발송·전달 상태 조회를 관문(core.outbound)으로 옮기기 전 지금 동작. 바뀐 사례는 `expect` 에 새 결과, `was` 에 옮기기 전 결과와 까닭을 둔다.",
-  "runner": "설정 NOTIFY.SOLAPI = {API_KEY, API_SECRET, PF_ID}, 발신번호 있음. `op` 가 send 면 SMS 메시지 하나를 큐에 넣고 Outbox 워커를 한 번 돌린다 — `tally` 는 워커 결과(done·retried·dead·unknown 중 1 인 것), `message` 는 Message 상태. `op` 가 status 면 접수된 provider_id 하나를 전달 상태 조회한다 — `result` 는 delivered·pending·failed 또는 오류 갈래(transient·config). 기본 응답은 녹화 고정본(send-many-detail.json·list.json, 상태 코드 4000). `replies` 는 그 경로의 응답을 통째로 바꾼다 — status(기본 200)·recorded·text·headers·fail(`connect` 요청 전 끊김, `body` 응답 머리 뒤 끊김). `dns` 는 이름 → 주소(관문만 본다). `calls` 는 대행사가 요청 바이트를 받은 횟수.",
+  "runner": "설정 NOTIFY.SOLAPI = {API_KEY, API_SECRET, PF_ID}, 발신번호 있음. `op` 가 send 면 SMS 메시지 하나를 큐에 넣고 Outbox 워커를 한 번 돌린다 — `tally` 는 워커 결과(done·retried·dead·unknown 중 1 인 것), `message` 는 Message 상태. `op` 가 status 면 접수된 provider_id 하나를 전달 상태 조회한다 — `result` 는 delivered·pending·failed 또는 오류 갈래(transient·config). 기본 응답은 녹화 고정본(send-many-detail.json·list.json, 상태 코드 4000). `replies` 는 그 경로의 응답을 통째로 바꾼다 — status(기본 200)·recorded·text·headers·fail(`connect` 요청 전 끊김, `body` 응답 머리 뒤 끊김). `dns` 는 이름 → 주소(관문만 본다), `null` 은 해석 실패(EAI_AGAIN 같은 일시 실패 — 거부가 아니라 재시도). `calls` 는 대행사가 요청 바이트를 받은 횟수.",
   "cases": [
     {
       "name": "send_ok",
@@ -87,6 +87,12 @@
       }
     },
     {
+      "name": "send_dns_temporary_failure",
+      "op": "send",
+      "dns": {"api.solapi.com": null},
+      "expect": {"tally": "retried", "message": "queued", "calls": 0}
+    },
+    {
       "name": "status_delivered",
       "op": "status",
       "expect": {"result": "delivered", "calls": 1}
@@ -121,6 +127,12 @@
         "expect": {"result": "delivered", "calls": 1},
         "why": "Y14 — C5: 상태 조회도 사설 주소면 연결 0, 설정 잘못(KitConfigError)."
       }
+    },
+    {
+      "name": "status_dns_temporary_failure",
+      "op": "status",
+      "dns": {"api.solapi.com": null},
+      "expect": {"result": "transient", "calls": 0}
     }
   ]
 }

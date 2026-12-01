@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import cast
 
 from sandcorp_kit.core.conf import kit_settings
-from sandcorp_kit.core.outbound.errors import OutboundRefused
+from sandcorp_kit.core.outbound.errors import OutboundFailed, OutboundRefused
 
 type Ip = ipaddress.IPv4Address | ipaddress.IPv6Address
 
@@ -122,10 +122,11 @@ def allowed(ip: Ip) -> bool:
 def check(answer: Sequence[str], *, trusted: bool = False) -> list[Ip]:
     """해석 결과 전부를 판정한다 — 하나라도 허용 계열 밖이면 전부 거부(혼합 DNS).
 
-    빈 답은 `dns`, 허용 계열 밖은 `private_address`. `trusted`(허용 목록 출처)면 계열을 보지 않는다.
+    빈 답은 해석 실패(`OutboundFailed(resolve, none, dns)` — 재시도), 허용 계열 밖은 거부
+    `private_address`. `trusted`(허용 목록 출처)면 계열을 보지 않는다.
     """
     if not answer:
-        raise OutboundRefused("dns")
+        raise OutboundFailed("resolve", "none", "dns")
     found: list[Ip] = []
     for text in answer:
         try:

@@ -11,7 +11,6 @@ Reason = Literal[
     "host",
     "userinfo",
     "port",
-    "dns",
     "private_address",
     "origin",
     "credentials",

@@ -602,8 +602,8 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 | `fetch(url, method=, headers=, json=, form=, body=, bearer=)` | `bearer` 는 `bearer_to` 의 대상에만. 부른 쪽이 `Authorization`·`Cookie`·선언된 머리·폼 칸 이름을 직접 넣으면 `credentials`. 모든 요청에 `Accept-Encoding: identity` |
 | `Reply` | `status`·`headers`(소문자)·`body`·`url`(마지막 홉)·`json()`(형식 오류는 `OutboundFailed(decode, possible)`) |
 | `Limits` | `connect`·`total`(단조 마감 하나 — 해석·연결·TLS·쓰기·머리·본문)·`max_bytes`·`redirects`. `METADATA`(3·5·64KB·3)·`API`(3·30·1MB·0)·`LLM`(5·120·8MB·0)·`HEALTH`(3·3·64KB·0) |
-| `OutboundRefused(Rejected)` | `code=outbound_refused`, `reason` ∈ scheme·host·userinfo·port·dns·private_address·origin·credentials·redirect. 호출 전체에서 요청 바이트가 0 일 때만 |
-| `OutboundFailed(Transient)` | `code=outbound_failed`(503), `stage` ∈ resolve·connect·tls·send·headers·body·decode·redirect, `effect` ∈ none(resolve·connect·tls)·possible(그 뒤 전부), `reason`(timeout·too_large·encoding·saturated·peer·…). 앞 홉이 바이트를 쓴 뒤 뒤 홉이 거부·실패하면 `stage=redirect, effect=possible` |
+| `OutboundRefused(Rejected)` | `code=outbound_refused`, `reason` ∈ scheme·host·userinfo·port·private_address·origin·credentials·redirect. 호출 전체에서 요청 바이트가 0 일 때만. 이름 해석 실패(EAI_AGAIN 등·빈 답)는 거부가 아니라 `OutboundFailed(resolve, none, dns)` — 거부는 해석 결과가 금지 대역일 때만 |
+| `OutboundFailed(Transient)` | `code=outbound_failed`(503), `stage` ∈ resolve·connect·tls·send·headers·body·decode·redirect, `effect` ∈ none(resolve·connect·tls)·possible(그 뒤 전부), `reason`(timeout·dns·too_large·encoding·saturated·peer·…). 앞 홉이 바이트를 쓴 뒤 뒤 홉이 거부·실패하면 `stage=redirect, effect=possible` |
 | `Network(resolver, connector, monotonic, pool)` | 이음매. 기본은 `system_resolver`·`SocketConnector`(검사한 IP 로 연결·`getpeername` 확인·SNI 는 원래 이름·연결마다 새로·환경 변수 프록시 안 따름) |
 | `testing.FakeNetwork` | 이름별 주소(`answers()` 로 재결속, `add_host()` 는 없을 때만), (IP, 이름, 경로)별 응답 고정본(`fail` 단계·`seconds` 흘림·큰 본문·압축) 또는 요청을 받아 답하는 `route(url, handler)`, `calls`·`connections`·`resolved`·`headers_of(i)`, `network`·`public()`·`configured()` |
 

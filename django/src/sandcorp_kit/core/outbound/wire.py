@@ -19,7 +19,7 @@ from queue import SimpleQueue
 from typing import TYPE_CHECKING, ClassVar, cast
 
 from sandcorp_kit.core.conf import kit_settings
-from sandcorp_kit.core.outbound.errors import OutboundFailed, OutboundRefused, Stage, effect_of
+from sandcorp_kit.core.outbound.errors import OutboundFailed, Stage, effect_of
 
 if TYPE_CHECKING:
     from _typeshed import ReadableBuffer, WriteableBuffer
@@ -315,7 +315,8 @@ class Network:
     pool: ResolverPool | None = None
 
     def resolve(self, host: str, port: int, deadline: float) -> list[str]:
-        """마감 안에서 한 번 해석한다. 이름 없음 → `OutboundRefused(dns)`."""
+        """마감 안에서 한 번 해석한다. 해석 실패(EAI_AGAIN 등 OSError) → `OutboundFailed(resolve,
+        none, dns)` — 요청 바이트 0 의 실패라 다시 해도 된다. 거부는 해석 결과가 금지 대역일 때만."""
         remaining = deadline - self.monotonic()
         if remaining <= 0:
             raise OutboundFailed("resolve", "none", "timeout")
@@ -325,4 +326,4 @@ class Network:
         except TimeoutError as error:  # concurrent.futures 의 시간 초과도 이것이다
             raise OutboundFailed("resolve", "none", "timeout") from error
         except OSError as error:
-            raise OutboundRefused("dns") from error
+            raise OutboundFailed("resolve", "none", "dns") from error

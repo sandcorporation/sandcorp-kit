@@ -3,7 +3,7 @@
   "spec": "spec/modules/core.md#안전한-외부-http",
   "description": "관문 주소 판정 — 해석 결과의 허용 계열(혼합 DNS 는 전부 거부)과 URL 호스트 정규화",
   "runner": {
-    "answer": "해석 결과 IP 문자열들 → core.outbound.check. expect.allowed·reason(private_address|dns)",
+    "answer": "해석 결과 IP 문자열들 → core.outbound.check. expect.allowed·reason — private_address 는 거부(OutboundRefused), dns 는 해석 실패(OutboundFailed(resolve, none, dns) — 재시도)",
     "url": "core.outbound.parse. expect.reason 은 OutboundRefused.reason(null 이면 통과, origin 은 정규 출처)"
   },
   "cases": [
