@@ -324,3 +324,10 @@ def test_moves_list(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert "목록에서 지운다" in capsys.readouterr().out
     assert check_transitions.main([]) == 2
 
+
+def test_repo_state_writes_match_moves_list(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """키트·데모의 상태 쓰기 = 「옮길 자리」 목록(납품 묶음엔 `tools/` 가 없어 여기서)."""
+    monkeypatch.chdir(ROOT / "django")
+    assert check_transitions.main(["src", "example"]) == 0, capsys.readouterr().out
