@@ -23,6 +23,27 @@ describe("테마 다섯", () => {
     }
   });
 
+  it("어두운 타입은 기본 위젯도 어둡게(color-scheme), 포인트 위 글자는 AA 이상", () => {
+    const lum = (hex: string) => {
+      const [r, g, b] = [1, 3, 5].map((i) => {
+        const c = Number.parseInt(hex.slice(i, i + 2), 16) / 255;
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      }) as [number, number, number];
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const ratio = (a: string, b: string) => {
+      const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p) as [number, number];
+      return (x + 0.05) / (y + 0.05);
+    };
+    for (const name of THEME_NAMES) {
+      const theme = THEMES[name];
+      const css = themeCss(theme);
+      expect(css).toContain(`color-scheme: ${name === "t3-dark" ? "dark" : "light"};`);
+      expect(css).toContain(`--kit-on-accent: ${theme.onAccent};`);
+      expect(ratio(theme.vars["--kit-accent"], theme.onAccent)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   it("포인트·바탕·둥글기는 시안 BRIEF(색 절제) 값이다", () => {
     const brief: Record<string, [string, string, string]> = {
       "t1-classic": ["#f5f7fa", "#2f5d9e", "6px"],

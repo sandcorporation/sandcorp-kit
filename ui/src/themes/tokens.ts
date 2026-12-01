@@ -36,6 +36,10 @@ export type TokenName = (typeof TOKEN_NAMES)[number];
 export interface Theme {
   readonly name: ThemeName;
   readonly shell: ShellVariant;
+  /** 브라우저 기본 위젯(체크박스·날짜 칸·스크롤바)의 밝기. */
+  readonly scheme: "light" | "dark";
+  /** 포인트 색 바탕 위 글자(`--kit-on-accent`). 밝은 타입은 표면색, 어두운 타입은 더 짙은 색. */
+  readonly onAccent: string;
   readonly vars: Readonly<Record<TokenName, string>>;
 }
 
@@ -46,6 +50,8 @@ export interface Theme {
 export const THEMES: Readonly<Record<ThemeName, Theme>> = {
   "t1-classic": {
     name: "t1-classic",
+    scheme: "light",
+    onAccent: "#ffffff",
     shell: "sidebar",
     vars: {
       "--kit-bg": "#f5f7fa",
@@ -67,6 +73,8 @@ export const THEMES: Readonly<Record<ThemeName, Theme>> = {
   },
   "t2-minimal": {
     name: "t2-minimal",
+    scheme: "light",
+    onAccent: "#ffffff",
     shell: "topnav",
     vars: {
       "--kit-bg": "#ffffff",
@@ -88,6 +96,8 @@ export const THEMES: Readonly<Record<ThemeName, Theme>> = {
   },
   "t3-dark": {
     name: "t3-dark",
+    scheme: "dark",
+    onAccent: "#0b0d10",
     shell: "iconbar",
     vars: {
       "--kit-bg": "#111418",
@@ -109,6 +119,8 @@ export const THEMES: Readonly<Record<ThemeName, Theme>> = {
   },
   "t4-dense": {
     name: "t4-dense",
+    scheme: "light",
+    onAccent: "#ffffff",
     shell: "tree-tabs",
     vars: {
       "--kit-bg": "#eef1f4",
@@ -130,6 +142,8 @@ export const THEMES: Readonly<Record<ThemeName, Theme>> = {
   },
   "t5-mobile": {
     name: "t5-mobile",
+    scheme: "light",
+    onAccent: "#ffffff",
     shell: "bottom-tabs",
     vars: {
       "--kit-bg": "#f8fafc",
@@ -158,5 +172,5 @@ export function isThemeName(value: unknown): value is ThemeName {
 /** 테마 변수 블록. `[data-kit-theme="<이름>"]` 아래에 둔다. */
 export function themeCss(theme: Theme): string {
   const body = TOKEN_NAMES.map((name) => `  ${name}: ${theme.vars[name]};`).join("\n");
-  return `[data-kit-theme="${theme.name}"] {\n${body}\n}\n`;
+  return `[data-kit-theme="${theme.name}"] {\n  color-scheme: ${theme.scheme};\n  --kit-on-accent: ${theme.onAccent};\n${body}\n}\n`;
 }

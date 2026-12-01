@@ -16,6 +16,7 @@ import {
   Form,
   KitApiError,
   type ListPage,
+  StatusBadge,
   Timeline,
   type TimelineItem,
 } from "../src/index.js";
@@ -113,6 +114,38 @@ describe("DataTable", () => {
     );
     expect(container.querySelector("img")).toBeNull();
     expect(screen.getAllByText(XSS)).toHaveLength(2);
+  });
+});
+
+describe("FilterBar 칸(V3)", () => {
+  it("날짜 칸은 로캘과 무관하게 YYYY-MM-DD 글자 칸, 꼴이 맞을 때만 알린다", () => {
+    const onChange = vi.fn();
+    render(<FilterBar value={{ from: "2026-11-01" }} period onChange={onChange} />);
+    const from = screen.getByLabelText("시작일") as HTMLInputElement;
+    expect(from.type).toBe("text");
+    expect(from.value).toBe("2026-11-01");
+    expect(from.placeholder).toBe("YYYY-MM-DD");
+    fireEvent.change(from, { target: { value: "2026-11" } });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(from.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.change(from, { target: { value: "2026-11-15" } });
+    expect(onChange).toHaveBeenLastCalledWith({ from: "2026-11-15" });
+  });
+
+  it("검색 칸 자리표시, AI 칸은 흰 바탕 + AI 머리표", () => {
+    render(<FilterBar value={{}} onChange={() => {}} onAiSearch={() => {}} />);
+    expect((screen.getByLabelText("검색") as HTMLInputElement).placeholder).not.toBe("");
+    const ai = screen.getByLabelText("AI 검색", { selector: "input" }) as HTMLInputElement;
+    expect(ai.placeholder).not.toBe("");
+    const box = ai.parentElement as HTMLElement;
+    expect(box.className).toContain("bg-kit-surface");
+    expect(box.className).not.toContain("bg-kit-accent-soft");
+    expect(box.textContent).toContain("AI");
+  });
+
+  it("상태 배지는 모든 타입에서 회색 바탕(kit-chip) + 점", () => {
+    render(<StatusBadge label="확정" tone="ok" />);
+    expect(screen.getByText("확정").className).toContain("bg-kit-chip");
   });
 });
 

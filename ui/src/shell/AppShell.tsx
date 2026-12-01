@@ -1,6 +1,7 @@
 import { type ComponentType, type ReactNode, useEffect } from "react";
 import { sameOriginPath } from "../nav/redirect.js";
 import { type ShellVariant, THEMES, type ThemeName } from "../themes/tokens.js";
+import { MenuIcon } from "./icons.js";
 import { isActive, leaves, type MenuItem, visibleMenu } from "./menu.js";
 
 export interface LinkProps {
@@ -48,8 +49,8 @@ function Anchor({ href, className, children, title, ...aria }: LinkProps) {
   );
 }
 
-function glyph(item: MenuItem): string {
-  return item.icon ?? Array.from(item.label)[0] ?? "";
+function glyph(item: MenuItem, className?: string) {
+  return <MenuIcon name={item.icon} className={className} />;
 }
 
 interface NavProps {
@@ -60,7 +61,7 @@ interface NavProps {
 }
 
 const itemBase = "flex items-center gap-2 rounded-kit px-3 min-h-kit-row text-kit";
-const activeCls = "bg-kit-accent text-kit-surface";
+const activeCls = "bg-kit-accent text-kit-on-accent";
 const idleCls = "text-kit-nav-fg hover:bg-kit-line";
 
 function cls(active: boolean, extra = ""): string {
@@ -92,15 +93,15 @@ function SidebarNav({ items, currentPath, Link, label }: NavProps) {
 
 function TopNav({ items, currentPath, Link, label }: NavProps) {
   return (
-    <nav aria-label={label} className="flex min-w-0 flex-1 overflow-x-auto">
-      <ul className="flex gap-1">
+    <nav aria-label={label} className="flex min-w-0 flex-1 items-center overflow-x-auto py-2">
+      <ul className="flex items-center gap-1">
         {leaves(items).map((item) => {
           const active = isActive(item, currentPath);
           return (
             <li key={item.key}>
               <Link
                 href={item.href}
-                className={cls(active, "whitespace-nowrap")}
+                className={`flex h-9 items-center whitespace-nowrap rounded-kit px-3 text-kit ${active ? activeCls : idleCls}`}
                 {...current(active)}
               >
                 {item.label}
@@ -128,7 +129,7 @@ function IconBar({ items, currentPath, Link, label }: NavProps) {
                 className={cls(active, "h-11 w-11 justify-center px-0 font-semibold")}
                 {...current(active)}
               >
-                <span aria-hidden="true">{glyph(item)}</span>
+                {glyph(item)}
               </Link>
             </li>
           );
@@ -221,9 +222,7 @@ function BottomTabs({ items, currentPath, Link, label }: NavProps) {
                   className={`flex min-h-touch min-w-touch flex-col items-center justify-center gap-0.5 px-1 py-1 text-xs ${active ? "text-kit-accent" : "text-kit-muted"}`}
                   {...current(active)}
                 >
-                  <span aria-hidden="true" className="text-base font-semibold">
-                    {glyph(item)}
-                  </span>
+                  {glyph(item, "h-6 w-6")}
                   <span className="max-w-full truncate">{item.label}</span>
                 </Link>
               </li>

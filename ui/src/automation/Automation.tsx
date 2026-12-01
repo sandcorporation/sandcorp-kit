@@ -314,7 +314,7 @@ function RunRow({
               onClick={() =>
                 onApprove(item, editing && draft !== item.draft_text ? draft : undefined)
               }
-              className="rounded-kit bg-kit-accent px-3 py-1 text-sm text-kit-surface"
+              className="rounded-kit bg-kit-accent px-3 py-1 text-sm text-kit-on-accent"
             >
               {s.approve}
             </button>

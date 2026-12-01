@@ -22,6 +22,41 @@ function shell(theme: ThemeName, extra: Partial<Parameters<typeof AppShell>[0]> 
   );
 }
 
+describe("AppShell 아이콘·머리줄(V5·V7)", () => {
+  it.each(["t3-dark", "t5-mobile"] as const)(
+    "%s 메뉴 아이콘은 선 SVG — 글자 한 자가 아니다",
+    (theme) => {
+      const { container } = shell(theme);
+      const nav = container.querySelector("nav") as HTMLElement;
+      const icons = nav.querySelectorAll("svg[data-icon]");
+      expect(icons.length).toBeGreaterThan(0);
+      for (const link of nav.querySelectorAll("a")) {
+        expect(link.querySelector("svg")).not.toBeNull();
+        for (const span of link.querySelectorAll("span[aria-hidden]")) {
+          expect([...(span.textContent ?? "")].length).not.toBe(1);
+        }
+      }
+    },
+  );
+
+  it("t2 위 메뉴 알약은 머리줄보다 낮고(h-9) 위아래 여백을 둔다", () => {
+    shell("t2-minimal");
+    const active = screen.getByRole("link", { current: "page" });
+    expect(active.className).toContain("h-9");
+    expect(active.className).not.toContain("min-h-kit-row");
+    expect(active.closest("nav")?.className).toContain("py-2");
+  });
+
+  it.each(THEME_NAMES.filter((t) => t !== "t5-mobile"))(
+    "%s 선택 메뉴 글자는 포인트 위 글자색",
+    (theme) => {
+      shell(theme);
+      const active = screen.getAllByRole("link", { current: "page" })[0] as HTMLElement;
+      expect(active.className).toContain("text-kit-on-accent");
+    },
+  );
+});
+
 describe("AppShell", () => {
   it.each(THEME_NAMES)("%s: 테마 뼈대·주 메뉴·본문", (theme) => {
     const { container } = shell(theme);

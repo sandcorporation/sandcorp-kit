@@ -24,6 +24,42 @@ export function periodFilter(value: FilterValue, path: string): Record<string, s
   return out;
 }
 
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** 날짜 칸 — 브라우저 로캘과 무관하게 `YYYY-MM-DD`. 꼴이 맞거나 비었을 때만 알린다. */
+export function DateField({
+  label,
+  value,
+  onChange,
+  placeholder = "YYYY-MM-DD",
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+}) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  const valid = draft === "" || ISO_DATE.test(draft);
+  return (
+    <input
+      type="text"
+      inputMode="numeric"
+      aria-label={label}
+      aria-invalid={valid ? undefined : true}
+      placeholder={placeholder}
+      maxLength={10}
+      value={draft}
+      onChange={(e) => {
+        const next = e.target.value;
+        setDraft(next);
+        if (next === "" || ISO_DATE.test(next)) onChange(next);
+      }}
+      className={`min-h-kit-row w-[8.5rem] rounded-kit border bg-kit-surface px-2 tabular-nums ${valid ? "border-kit-line" : "border-kit-bad"}`}
+    />
+  );
+}
+
 /** 칩 선택 → core.yaml `filter`. 하나면 `<경로>`, 여럿이면 `<경로>__in`. */
 export function chipFilter(
   chips: FilterValue["chips"] = {},
@@ -38,10 +74,13 @@ export function chipFilter(
 
 export interface FilterBarStrings {
   readonly search: string;
+  readonly searchPlaceholder: string;
   readonly submit: string;
   readonly from: string;
   readonly to: string;
+  readonly datePlaceholder: string;
   readonly ai: string;
+  readonly aiPlaceholder: string;
   readonly aiSubmit: string;
 }
 
@@ -66,10 +105,13 @@ export function FilterBar({
 }) {
   const s = {
     search: "검색",
+    searchPlaceholder: "이름·메모로 찾기",
     submit: "검색",
     from: "시작일",
     to: "종료일",
+    datePlaceholder: "YYYY-MM-DD",
     ai: "AI 검색",
+    aiPlaceholder: "예: 이번 주 미납 예약",
     aiSubmit: "AI 검색",
     ...strings,
   };
@@ -98,6 +140,7 @@ export function FilterBar({
         <input
           type="search"
           aria-label={s.search}
+          placeholder={s.searchPlaceholder}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           className="min-h-kit-row min-w-0 flex-1 rounded-kit border border-kit-line bg-kit-surface px-3"
@@ -108,14 +151,22 @@ export function FilterBar({
       </form>
       {onAiSearch ? (
         <form onSubmit={askAi} className="flex min-w-0 flex-[1_1_15rem] gap-2">
-          <input
-            type="text"
-            aria-label={s.ai}
-            placeholder={s.ai}
-            value={ask}
-            onChange={(e) => setAsk(e.target.value)}
-            className="min-h-kit-row min-w-0 flex-1 rounded-kit border border-kit-line bg-kit-accent-soft px-3"
-          />
+          <span className="flex min-h-kit-row min-w-0 flex-1 items-center gap-2 rounded-kit border border-kit-line bg-kit-surface px-2 focus-within:border-kit-accent">
+            <span
+              aria-hidden="true"
+              className="rounded-kit border border-kit-accent px-1 text-xs font-semibold text-kit-accent"
+            >
+              AI
+            </span>
+            <input
+              type="text"
+              aria-label={s.ai}
+              placeholder={s.aiPlaceholder}
+              value={ask}
+              onChange={(e) => setAsk(e.target.value)}
+              className="min-w-0 flex-1 bg-transparent outline-none"
+            />
+          </span>
           <button
             type="submit"
             disabled={aiBusy}
@@ -127,20 +178,18 @@ export function FilterBar({
       ) : null}
       {period ? (
         <span className="flex items-center gap-1">
-          <input
-            type="date"
-            aria-label={s.from}
+          <DateField
+            label={s.from}
+            placeholder={s.datePlaceholder}
             value={value.from ?? ""}
-            onChange={(e) => onChange({ ...value, from: e.target.value })}
-            className="min-h-kit-row rounded-kit border border-kit-line bg-kit-surface px-2"
+            onChange={(from) => onChange({ ...value, from })}
           />
           <span aria-hidden="true">~</span>
-          <input
-            type="date"
-            aria-label={s.to}
+          <DateField
+            label={s.to}
+            placeholder={s.datePlaceholder}
             value={value.to ?? ""}
-            onChange={(e) => onChange({ ...value, to: e.target.value })}
-            className="min-h-kit-row rounded-kit border border-kit-line bg-kit-surface px-2"
+            onChange={(to) => onChange({ ...value, to })}
           />
         </span>
       ) : null}

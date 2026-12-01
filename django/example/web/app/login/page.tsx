@@ -64,7 +64,7 @@ function LoginForm() {
       <button
         type="submit"
         disabled={busy}
-        className="min-h-kit-row rounded-kit bg-kit-accent font-semibold text-kit-surface"
+        className="min-h-kit-row rounded-kit bg-kit-accent font-semibold text-kit-on-accent"
       >
         로그인
       </button>

@@ -169,7 +169,7 @@ export function ImportWizard({
           <button
             type="submit"
             disabled={!file || busy}
-            className="rounded-kit bg-kit-accent px-3 py-1.5 text-kit-surface disabled:opacity-50"
+            className="rounded-kit bg-kit-accent px-3 py-1.5 text-kit-on-accent disabled:opacity-50"
           >
             {s.upload}
           </button>
@@ -240,7 +240,7 @@ export function ImportWizard({
               type="button"
               disabled={busy}
               onClick={commit}
-              className="rounded-kit bg-kit-accent px-3 py-1.5 text-kit-surface disabled:opacity-50"
+              className="rounded-kit bg-kit-accent px-3 py-1.5 text-kit-on-accent disabled:opacity-50"
             >
               {s.commit}
             </button>

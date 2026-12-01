@@ -205,7 +205,7 @@ export function Form({ fields, initial, schema, onSubmit, readOnly = false, stri
           <button
             type="submit"
             disabled={busy}
-            className="min-h-kit-row rounded-kit bg-kit-accent px-4 text-kit-surface disabled:opacity-50"
+            className="min-h-kit-row rounded-kit bg-kit-accent px-4 text-kit-on-accent disabled:opacity-50"
           >
             {s.submit}
           </button>
