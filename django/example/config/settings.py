@@ -16,6 +16,7 @@ INSTALLED_APPS = [
     "sandcorp_kit.audit",
     "sandcorp_kit.perm",
     "sandcorp_kit.auth",
+    "sandcorp_kit.mcp",
     "booking",
 ]
 MIDDLEWARE = [
@@ -83,7 +84,7 @@ SANDCORP_KIT = {
         },
         # 인가 서버(spec/modules/auth.md 「인가 서버」): 학원 앱·MCP 커넥터가 토큰을 받는다.
         "ISSUER": "https://api.academy.test",
-        "RESOURCES": ["https://api.academy.test/api"],
+        "RESOURCES": ["https://api.academy.test/api", "https://api.academy.test/mcp"],
         "SCOPES": ["booking.read", "booking.update"],
         "LOGIN_URL": "/kit/auth/login/",
         # claude.ai 처럼 메타데이터 문서 주소를 client_id 로 쓰는 공개 클라이언트.
@@ -98,6 +99,13 @@ SANDCORP_KIT = {
                 "tenant_claim": "academy",
             }
         ],
+    },
+    # MCP 서버(spec/modules/mcp.md). claude.ai 커넥터가 K10 토큰으로 부른다.
+    "MCP": {
+        "RESOURCE": "https://api.academy.test/mcp",
+        "ALLOWED_ORIGINS": ["https://claude.ai"],
+        "SERVER_NAME": "booking-settlement",
+        "SERVER_VERSION": "0.1.0",
     },
     # 학원 역할(spec/modules/perm.md 「데모」). owner 는 `*`.
     "PERM": {

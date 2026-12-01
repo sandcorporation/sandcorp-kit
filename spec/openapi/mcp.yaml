@@ -1,0 +1,144 @@
+openapi: 3.1.0
+info:
+  title: sandcorp-kit mcp — Streamable HTTP 엔드포인트
+  version: 0.1.0
+  description: >-
+    규약 본문은 spec/modules/mcp.md 「전송」「프로토콜」. 메시지는 JSON-RPC 2.0(MCP 2025-11-25·2025-06-18·2025-03-26).
+    적합성 벡터는 spec/vectors/mcp/2025-11-25/transport.json. core 오류 형식은 core.yaml 과 같다.
+tags:
+  - name: mcp
+paths:
+  /mcp:
+    post:
+      tags: [mcp]
+      operationId: mcpMessage
+      summary: JSON-RPC 메시지 하나(2025-03-26 은 배치도)
+      security: [{bearer: []}]
+      parameters:
+        - name: MCP-Protocol-Version
+          in: header
+          required: false
+          description: "없으면 2025-03-26"
+          schema: {type: string, enum: ["2025-11-25", "2025-06-18", "2025-03-26"]}
+        - name: Origin
+          in: header
+          required: false
+          description: "있으면 MCP ALLOWED_ORIGINS 안이어야 한다"
+          schema: {type: string}
+        - name: X-Tenant
+          in: header
+          required: false
+          schema: {type: string}
+      requestBody:
+        required: true
+        description: 1MB 까지
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: "#/components/schemas/Message"
+                - type: array
+                  minItems: 1
+                  items: {$ref: "#/components/schemas/Message"}
+            example:
+              jsonrpc: "2.0"
+              id: 1
+              method: tools/call
+              params: {name: list_bookings, arguments: {q: "학생 2"}}
+      responses:
+        "200":
+          description: JSON-RPC 답(배치면 배열). JSON-RPC 오류도 200.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/Response"
+                  - type: array
+                    items: {$ref: "#/components/schemas/Response"}
+              example:
+                jsonrpc: "2.0"
+                id: 1
+                result:
+                  content: [{type: text, text: '{"items": []}'}]
+                  structuredContent: {items: []}
+                  isError: false
+        "202":
+          description: 알림·응답만 담긴 POST. 본문 없음.
+        "400":
+          description: "JSON 아님(-32700), 지원 밖 판 헤더·받지 않는 배치·빈 배치·배치 안 initialize·모양이 틀린 메시지(-32600)"
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Response"}
+        "401":
+          description: "토큰 없음(unauthenticated) 또는 거부·다른 aud(invalid_token)"
+          headers:
+            WWW-Authenticate:
+              schema: {type: string}
+              example: 'Bearer error="invalid_token", resource_metadata="https://api.example/.well-known/oauth-protected-resource/mcp"'
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/KitError"}
+        "403":
+          description: "허용 밖 Origin(origin_forbidden, KitError) 또는 단일 요청의 스코프 밖 도구(JSON-RPC -32003)"
+          headers:
+            WWW-Authenticate:
+              schema: {type: string}
+              example: 'Bearer error="insufficient_scope", scope="booking.update", resource_metadata="https://api.example/.well-known/oauth-protected-resource/mcp"'
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/KitError"
+                  - $ref: "#/components/schemas/Response"
+        "413":
+          description: 본문 1MB 초과. 본문 없음.
+    get:
+      tags: [mcp]
+      operationId: mcpGet
+      summary: 서버발 SSE 없음
+      responses:
+        "405":
+          description: "본문 없음, Allow: POST"
+    delete:
+      tags: [mcp]
+      operationId: mcpDelete
+      summary: 세션 없음
+      responses:
+        "405":
+          description: "본문 없음, Allow: POST"
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: "at+jwt, aud = MCP RESOURCE"
+  schemas:
+    Message:
+      type: object
+      required: [jsonrpc]
+      properties:
+        jsonrpc: {const: "2.0"}
+        id: {type: [string, integer]}
+        method: {type: string, enum: [initialize, ping, tools/list, tools/call, notifications/initialized]}
+        params: {type: object}
+    Response:
+      type: object
+      required: [jsonrpc, id]
+      properties:
+        jsonrpc: {const: "2.0"}
+        id: {type: [string, integer, "null"]}
+        result: {type: object}
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: {type: integer}
+            message: {type: string}
+            data: {type: object}
+    KitError:
+      type: object
+      required: [error, message, fields]
+      properties:
+        error: {type: string}
+        message: {type: string}
+        fields: {type: object}

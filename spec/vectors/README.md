@@ -46,6 +46,7 @@
 | `auth/resource-token.json` | 자원 서버 액세스 토큰 검증 — 받음과 거부 사유 | `django/tests/test_vectors_auth_resource.py` |
 | `auth/authorization.json` | 인가 서버 authorize·token·refresh — PKCE·`resource` 결속·코드/리프레시 재사용 | `django/tests/test_vectors_auth_authorization.py` |
 | `auth/cimd-fetch.json` | CIMD 문서 받기 — SSRF 방어와 문서 검사 사유 | `django/tests/test_vectors_auth_cimd.py` |
+| `mcp/2025-11-25/transport.json` | MCP 전송 — 판 협상·202·405·배치·판 헤더·Origin·`aud`·413, 도구 목록 거르기·호출 | `django/tests/test_vectors_mcp.py` |
 
 ### `core/tenant-isolation.json`
 
@@ -160,3 +161,14 @@
 실행기는 가짜 해석기·연결기·시계를 꽂은 `SafeFetcher` 로 `fetch_metadata(url)` 을 부른다. 막힌 주소로는 연결하지 않아야 한다.
 
 `expect`: `accepted`, `reason`(auth.md 「CIMD」 표의 사유 또는 `null`).
+
+### `mcp/2025-11-25/transport.json`
+
+MCP 벡터는 규격 판 폴더(`mcp/<판>/`) 아래에 둔다 — `vector` 값도 `mcp/2025-11-25/transport`.
+`fixtures`: `server`(`resource`·`allowed_origins`·`name`·`version`), `other_resource`, `tokens`(이름 → `aud`·`scope`, 키트 인가 서버가 서명),
+`role_scopes`(호출 사용자 역할의 스코프), `tools`(`read_thing`·`write_thing` — 인자 `n` 정수 기본 1, 반환 `{"n": n}`, `read_thing` 은 `n > 10` 이면 도구 오류 `too_big`).
+사례 입력은 파일의 `runner` 가 정한다: `method`, `headers`, `token`(이름 또는 `null`), `body`, `raw`, `pad_bytes`.
+
+`expect`: `status`, `empty`(본문이 비어야 함), `kit_error`(core 오류 형식의 `error`), `www_authenticate`(헤더에 들어 있어야 할 조각),
+`jsonrpc`(답 하나 또는 배열). 답 하나는 `id` 와 다음 중 하나: `result`(그대로 같음), `error_code`, `tool_names`(`tools/list` 이름 순서),
+`structured`·`is_error`(`tools/call` 의 `structuredContent`·`isError`). `null` 인 키는 보지 않는다.

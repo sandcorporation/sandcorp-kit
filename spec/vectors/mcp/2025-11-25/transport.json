@@ -1,0 +1,1089 @@
+{
+  "vector": "mcp/2025-11-25/transport",
+  "spec": "spec/modules/mcp.md#전송",
+  "description": "MCP Streamable HTTP 전송 — 판 협상·202·405·배치·판 헤더·Origin·aud·본문 상한, 도구 목록 거르기와 호출",
+  "runner": {
+    "method": "HTTP 메서드(기본 POST)",
+    "headers": "요청 헤더(Content-Type: application/json 은 늘 붙는다)",
+    "token": "fixtures.tokens 의 이름 또는 null(Authorization 없음)",
+    "body": "JSON 본문(null 이면 본문 없음)",
+    "raw": "JSON 이 아닌 본문 문자열(body 대신)",
+    "pad_bytes": "본문 뒤에 붙일 공백 수"
+  },
+  "fixtures": {
+    "server": {
+      "resource": "https://api.example/mcp",
+      "allowed_origins": [
+        "https://claude.ai"
+      ],
+      "name": "kit-vectors",
+      "version": "1.0.0"
+    },
+    "other_resource": "https://api.example/api",
+    "tokens": {
+      "mcp": {
+        "aud": "https://api.example/mcp",
+        "scope": "thing.read"
+      },
+      "mcp_write": {
+        "aud": "https://api.example/mcp",
+        "scope": "thing.read thing.write"
+      },
+      "api": {
+        "aud": "https://api.example/api",
+        "scope": "thing.read"
+      }
+    },
+    "role_scopes": [
+      "*"
+    ],
+    "tools": [
+      {
+        "name": "read_thing",
+        "scope": "thing.read",
+        "read_only": true,
+        "args": {
+          "n": {
+            "type": "integer",
+            "default": 1
+          }
+        },
+        "returns": "{\"n\": n}, n > 10 이면 도구 오류 too_big(\"too big\")"
+      },
+      {
+        "name": "write_thing",
+        "scope": "thing.write",
+        "read_only": false,
+        "args": {
+          "n": {
+            "type": "integer",
+            "default": 1
+          }
+        },
+        "returns": "{\"n\": n}"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "initialize_echoes_supported_version",
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+          "protocolVersion": "2025-06-18",
+          "capabilities": {},
+          "clientInfo": {
+            "name": "vector",
+            "version": "0"
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "empty": false,
+        "jsonrpc": {
+          "id": 1,
+          "result": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {
+              "tools": {
+                "listChanged": false
+              }
+            },
+            "serverInfo": {
+              "name": "kit-vectors",
+              "version": "1.0.0"
+            }
+          }
+        },
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "headers": {},
+      "token": "mcp"
+    },
+    {
+      "name": "initialize_current_version",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+          "protocolVersion": "2025-11-25",
+          "capabilities": {},
+          "clientInfo": {
+            "name": "vector",
+            "version": "0"
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "empty": false,
+        "jsonrpc": {
+          "id": 1,
+          "result": {
+            "protocolVersion": "2025-11-25",
+            "capabilities": {
+              "tools": {
+                "listChanged": false
+              }
+            },
+            "serverInfo": {
+              "name": "kit-vectors",
+              "version": "1.0.0"
+            }
+          }
+        },
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "token": "mcp"
+    },
+    {
+      "name": "initialize_unsupported_answers_latest",
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+          "protocolVersion": "1999-01-01",
+          "capabilities": {},
+          "clientInfo": {
+            "name": "vector",
+            "version": "0"
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "empty": false,
+        "jsonrpc": {
+          "id": 1,
+          "result": {
+            "protocolVersion": "2025-11-25",
+            "capabilities": {
+              "tools": {
+                "listChanged": false
+              }
+            },
+            "serverInfo": {
+              "name": "kit-vectors",
+              "version": "1.0.0"
+            }
+          }
+        },
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "headers": {},
+      "token": "mcp"
+    },
+    {
+      "name": "ping",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "ping"
+      },
+      "expect": {
+        "status": 200,
+        "empty": false,
+        "jsonrpc": {
+          "id": 7,
+          "result": {}
+        },
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "token": "mcp"
+    },
+    {
+      "name": "string_id_kept",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": "a-1",
+        "method": "ping"
+      },
+      "expect": {
+        "status": 200,
+        "empty": false,
+        "jsonrpc": {
+          "id": "a-1",
+          "result": {}
+        },
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "token": "mcp"
+    },
+    {
+      "name": "initialized_notification_202",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "method": "notifications/initialized"
+      },
+      "expect": {
+        "status": 202,
+        "empty": true,
+        "jsonrpc": null,
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "token": "mcp"
+    },
+    {
+      "name": "response_only_202",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {}
+      },
+      "expect": {
+        "status": 202,
+        "empty": true,
+        "jsonrpc": null,
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "token": "mcp"
+    },
+    {
+      "name": "get_405",
+      "method": "GET",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "expect": {
+        "status": 405,
+        "empty": true,
+        "jsonrpc": null,
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "token": "mcp",
+      "body": null
+    },
+    {
+      "name": "delete_405",
+      "method": "DELETE",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "expect": {
+        "status": 405,
+        "empty": true,
+        "jsonrpc": null,
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "token": "mcp",
+      "body": null
+    },
+    {
+      "name": "batch_rejected_2025_11_25",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "body": [
+        {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "ping"
+        },
+        {
+          "jsonrpc": "2.0",
+          "id": 2,
+          "method": "ping"
+        }
+      ],
+      "expect": {
+        "status": 400,
+        "empty": false,
+        "jsonrpc": {
+          "id": null,
+          "error_code": -32600
+        },
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "token": "mcp"
+    },
+    {
+      "name": "batch_rejected_2025_06_18",
+      "headers": {
+        "MCP-Protocol-Version": "2025-06-18"
+      },
+      "body": [
+        {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "ping"
+        },
+        {
+          "jsonrpc": "2.0",
+          "id": 2,
+          "method": "ping"
+        }
+      ],
+      "expect": {
+        "status": 400,
+        "empty": false,
+        "jsonrpc": {
+          "id": null,
+          "error_code": -32600
+        },
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "token": "mcp"
+    },
+    {
+      "name": "batch_2025_03_26_two_requests",
+      "headers": {
+        "MCP-Protocol-Version": "2025-03-26"
+      },
+      "body": [
+        {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "ping"
+        },
+        {
+          "jsonrpc": "2.0",
+          "id": 2,
+          "method": "ping"
+        }
+      ],
+      "expect": {
+        "status": 200,
+        "empty": false,
+        "jsonrpc": [
+          {
+            "id": 1,
+            "result": {}
+          },
+          {
+            "id": 2,
+            "result": {}
+          }
+        ],
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "token": "mcp"
+    },
+    {
+      "name": "batch_without_header_is_2025_03_26",
+      "body": [
+        {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "ping"
+        },
+        {
+          "jsonrpc": "2.0",
+          "id": 2,
+          "method": "ping"
+        }
+      ],
+      "expect": {
+        "status": 200,
+        "empty": false,
+        "jsonrpc": [
+          {
+            "id": 1,
+            "result": {}
+          },
+          {
+            "id": 2,
+            "result": {}
+          }
+        ],
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "headers": {},
+      "token": "mcp"
+    },
+    {
+      "name": "batch_mixed_request_and_notification",
+      "body": [
+        {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "ping"
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "notifications/initialized"
+        }
+      ],
+      "expect": {
+        "status": 200,
+        "empty": false,
+        "jsonrpc": [
+          {
+            "id": 1,
+            "result": {}
+          }
+        ],
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "headers": {},
+      "token": "mcp"
+    },
+    {
+      "name": "batch_notifications_only_202",
+      "body": [
+        {
+          "jsonrpc": "2.0",
+          "method": "notifications/initialized"
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "notifications/cancelled"
+        }
+      ],
+      "expect": {
+        "status": 202,
+        "empty": true,
+        "jsonrpc": null,
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "headers": {},
+      "token": "mcp"
+    },
+    {
+      "name": "batch_with_initialize_400",
+      "body": [
+        {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "initialize",
+          "params": {
+            "protocolVersion": "2025-03-26",
+            "capabilities": {},
+            "clientInfo": {
+              "name": "vector",
+              "version": "0"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "id": 2,
+          "method": "ping"
+        }
+      ],
+      "expect": {
+        "status": 400,
+        "empty": false,
+        "jsonrpc": {
+          "id": null,
+          "error_code": -32600
+        },
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "headers": {},
+      "token": "mcp"
+    },
+    {
+      "name": "batch_empty_400",
+      "body": [],
+      "expect": {
+        "status": 400,
+        "empty": false,
+        "jsonrpc": {
+          "id": null,
+          "error_code": -32600
+        },
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "headers": {},
+      "token": "mcp"
+    },
+    {
+      "name": "unsupported_version_header_400",
+      "headers": {
+        "MCP-Protocol-Version": "1999-01-01"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "ping"
+      },
+      "expect": {
+        "status": 400,
+        "empty": false,
+        "jsonrpc": {
+          "id": null,
+          "error_code": -32600
+        },
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "token": "mcp"
+    },
+    {
+      "name": "missing_version_header_ok",
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "ping"
+      },
+      "expect": {
+        "status": 200,
+        "empty": false,
+        "jsonrpc": {
+          "id": 1,
+          "result": {}
+        },
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "headers": {},
+      "token": "mcp"
+    },
+    {
+      "name": "origin_not_allowed_403",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25",
+        "Origin": "https://evil.example"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "ping"
+      },
+      "expect": {
+        "status": 403,
+        "empty": false,
+        "jsonrpc": null,
+        "kit_error": "origin_forbidden",
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "token": "mcp"
+    },
+    {
+      "name": "origin_allowed",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25",
+        "Origin": "https://claude.ai"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "ping"
+      },
+      "expect": {
+        "status": 200,
+        "empty": false,
+        "jsonrpc": {
+          "id": 1,
+          "result": {}
+        },
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "token": "mcp"
+    },
+    {
+      "name": "no_token_401",
+      "token": null,
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "ping"
+      },
+      "expect": {
+        "status": 401,
+        "empty": false,
+        "jsonrpc": null,
+        "kit_error": "unauthenticated",
+        "www_authenticate": "resource_metadata=\"https://api.example/.well-known/oauth-protected-resource/mcp\""
+      },
+      "method": "POST"
+    },
+    {
+      "name": "token_for_other_resource_401",
+      "token": "api",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "ping"
+      },
+      "expect": {
+        "status": 401,
+        "empty": false,
+        "jsonrpc": null,
+        "kit_error": "invalid_token",
+        "www_authenticate": "error=\"invalid_token\""
+      },
+      "method": "POST"
+    },
+    {
+      "name": "body_over_1mb_413",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "ping"
+      },
+      "pad_bytes": 1048576,
+      "expect": {
+        "status": 413,
+        "empty": true,
+        "jsonrpc": null,
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "token": "mcp"
+    },
+    {
+      "name": "parse_error_400",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "raw": "{",
+      "expect": {
+        "status": 400,
+        "empty": false,
+        "jsonrpc": {
+          "id": null,
+          "error_code": -32700
+        },
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "token": "mcp"
+    },
+    {
+      "name": "not_jsonrpc_400",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "body": {
+        "id": 1,
+        "method": "ping"
+      },
+      "expect": {
+        "status": 400,
+        "empty": false,
+        "jsonrpc": {
+          "id": null,
+          "error_code": -32600
+        },
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "token": "mcp"
+    },
+    {
+      "name": "unknown_method",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "resources/list"
+      },
+      "expect": {
+        "status": 200,
+        "empty": false,
+        "jsonrpc": {
+          "id": 1,
+          "error_code": -32601
+        },
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "token": "mcp"
+    },
+    {
+      "name": "tools_list_filtered_by_scope",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/list"
+      },
+      "expect": {
+        "status": 200,
+        "empty": false,
+        "jsonrpc": {
+          "id": 1,
+          "tool_names": [
+            "read_thing"
+          ]
+        },
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "token": "mcp"
+    },
+    {
+      "name": "tools_list_with_wider_token",
+      "token": "mcp_write",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/list"
+      },
+      "expect": {
+        "status": 200,
+        "empty": false,
+        "jsonrpc": {
+          "id": 1,
+          "tool_names": [
+            "read_thing",
+            "write_thing"
+          ]
+        },
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST"
+    },
+    {
+      "name": "call_ok",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+          "name": "read_thing",
+          "arguments": {
+            "n": 2
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "empty": false,
+        "jsonrpc": {
+          "id": 1,
+          "structured": {
+            "n": 2
+          },
+          "is_error": false
+        },
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "token": "mcp"
+    },
+    {
+      "name": "call_default_args",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+          "name": "read_thing",
+          "arguments": {}
+        }
+      },
+      "expect": {
+        "status": 200,
+        "empty": false,
+        "jsonrpc": {
+          "id": 1,
+          "structured": {
+            "n": 1
+          },
+          "is_error": false
+        },
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "token": "mcp"
+    },
+    {
+      "name": "call_tool_error",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+          "name": "read_thing",
+          "arguments": {
+            "n": 100
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "empty": false,
+        "jsonrpc": {
+          "id": 1,
+          "structured": {
+            "error": "too_big",
+            "message": "too big"
+          },
+          "is_error": true
+        },
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "token": "mcp"
+    },
+    {
+      "name": "call_out_of_scope_403",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+          "name": "write_thing",
+          "arguments": {
+            "n": 1
+          }
+        }
+      },
+      "expect": {
+        "status": 403,
+        "empty": false,
+        "jsonrpc": {
+          "id": 1,
+          "error_code": -32003
+        },
+        "kit_error": null,
+        "www_authenticate": "error=\"insufficient_scope\", scope=\"thing.write\""
+      },
+      "method": "POST",
+      "token": "mcp"
+    },
+    {
+      "name": "call_out_of_scope_in_batch",
+      "headers": {
+        "MCP-Protocol-Version": "2025-03-26"
+      },
+      "body": [
+        {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "write_thing",
+            "arguments": {
+              "n": 1
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "id": 2,
+          "method": "ping"
+        }
+      ],
+      "expect": {
+        "status": 200,
+        "empty": false,
+        "jsonrpc": [
+          {
+            "id": 1,
+            "error_code": -32003
+          },
+          {
+            "id": 2,
+            "result": {}
+          }
+        ],
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "token": "mcp"
+    },
+    {
+      "name": "call_unknown_tool",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+          "name": "nope",
+          "arguments": {}
+        }
+      },
+      "expect": {
+        "status": 200,
+        "empty": false,
+        "jsonrpc": {
+          "id": 1,
+          "error_code": -32602
+        },
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "token": "mcp"
+    },
+    {
+      "name": "call_extra_argument_rejected",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+          "name": "read_thing",
+          "arguments": {
+            "n": 1,
+            "status": "paid"
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "empty": false,
+        "jsonrpc": {
+          "id": 1,
+          "error_code": -32602
+        },
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "token": "mcp"
+    },
+    {
+      "name": "call_bad_argument_type",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+          "name": "read_thing",
+          "arguments": {
+            "n": "many"
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "empty": false,
+        "jsonrpc": {
+          "id": 1,
+          "error_code": -32602
+        },
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "token": "mcp"
+    },
+    {
+      "name": "call_arguments_not_object",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+          "name": "read_thing",
+          "arguments": [
+            1
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "empty": false,
+        "jsonrpc": {
+          "id": 1,
+          "error_code": -32602
+        },
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "token": "mcp"
+    }
+  ]
+}
