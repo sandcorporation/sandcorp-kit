@@ -16,6 +16,7 @@ from django.db import connection
 
 from sandcorp_kit.core import outbox, worker
 from sandcorp_kit.core.clock import FixedClock, use_clock
+from sandcorp_kit.core.ext.testing import for_this_test
 from sandcorp_kit.core.models import Outbox
 from sandcorp_kit.jobs import registry, runner
 from sandcorp_kit.jobs.models import WHOLE, JobRun
@@ -107,10 +108,8 @@ def test_outbox_late_worker_skips_tail_row_reclaimed_by_other(clock: FixedClock)
     assert set(Outbox.objects.values_list("status", flat=True)) == {"done"}
 
 
-def test_jobrun_late_worker_skips_tail_run_reclaimed_by_other(
-    clock: FixedClock, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(registry, "_jobs", {})
+def test_jobrun_late_worker_skips_tail_run_reclaimed_by_other(clock: FixedClock) -> None:
+    for_this_test(registry.JOBS.override({}, clear=True))
     gate = _Gate()
 
     def body(run: JobContext) -> None:
