@@ -1,4 +1,5 @@
-"""`TenantMiddleware` — 요청마다 테넌트 문맥을 열고 세션 주체를 붙인다.
+"""`TenantMiddleware` — 요청마다 테넌트 문맥·운영 설정 스냅숏(`ops_scope`)을 열고
+세션 주체를 붙인다.
 
 `AuthenticationMiddleware` 뒤에 둔다. 거부와 뷰에서 난 `KitError` 는
 오류 형식(`errors.error_response`)으로 답한다.
@@ -19,6 +20,7 @@ from sandcorp_kit.core.errors import (
     http_config_answer,
 )
 from sandcorp_kit.core.models import Tenant
+from sandcorp_kit.core.ops import ops_scope
 from sandcorp_kit.core.tenancy import resolve_tenant, session_principal, set_request_principal
 
 
@@ -34,7 +36,7 @@ class TenantMiddleware:
             else:
                 tenant: Tenant | None = resolve_tenant(request)
                 scope = nullcontext() if tenant is None else with_tenant(tenant)
-            with scope:
+            with scope, ops_scope():
                 set_request_principal(request, session_principal(request))
                 return self.get_response(request)
         except KitError as error:

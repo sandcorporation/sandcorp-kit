@@ -9,8 +9,8 @@ from __future__ import annotations
 import logging
 import os
 import socket
-from collections.abc import Callable
-from contextlib import AbstractContextManager, nullcontext
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import timedelta
 
@@ -22,6 +22,7 @@ from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import worker_gave_up, worker_outcome, worker_report
 from sandcorp_kit.core.models import Outbox, WorkerHeartbeat
+from sandcorp_kit.core.ops import ops_scope
 from sandcorp_kit.core.outbox import OUTBOX
 
 log = logging.getLogger("sandcorp_kit.worker")
@@ -100,8 +101,11 @@ def run_once(worker_id: str | None = None) -> Tally:
     return tally
 
 
-def _scope(row: Outbox) -> AbstractContextManager[object]:
-    return nullcontext() if row.tenant is None else with_tenant(row.tenant)
+@contextmanager
+def _scope(row: Outbox) -> Iterator[None]:
+    """테넌트 문맥 + 운영 설정 스냅숏(`ops_scope`) — 행 하나마다 새로."""
+    with ops_scope(), nullcontext() if row.tenant is None else with_tenant(row.tenant):
+        yield
 
 
 def _process(row: Outbox, reclaimed: bool, tally: Tally) -> None:

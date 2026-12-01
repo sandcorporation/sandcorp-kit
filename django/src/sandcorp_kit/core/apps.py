@@ -7,4 +7,12 @@ class CoreConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"
 
     def ready(self) -> None:
-        from sandcorp_kit.core import checks  # noqa: F401 — 시스템 점검 등록
+        from django.utils.module_loading import autodiscover_modules
+
+        from sandcorp_kit.core import (
+            checks,  # noqa: F401 — 시스템 점검 등록
+            events,  # noqa: F401 — `core.event` 처리기·재큐 훅 등록
+        )
+
+        autodiscover_modules("ops")  # 앱의 `ops.py` 운영 설정 선언을 모은다
+        autodiscover_modules("subscribers")  # 앱의 `subscribers.py` 구독자를 모은다

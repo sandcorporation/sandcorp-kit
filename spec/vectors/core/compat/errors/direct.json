@@ -70,7 +70,8 @@
           "checks": {
             "db": "ok",
             "outbox": "ok",
-            "worker": "ok"
+            "worker": "ok",
+            "ops": "ok"
           }
         },
         "audit_actions": []
@@ -86,7 +87,8 @@
           "checks": {
             "db": "ok",
             "outbox": "ok",
-            "worker": "stale"
+            "worker": "stale",
+            "ops": "ok"
           }
         },
         "audit_actions": []

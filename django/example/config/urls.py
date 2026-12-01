@@ -5,6 +5,7 @@ from sandcorp_kit.audit.history import audit_urls
 from sandcorp_kit.auth.http import auth_urls
 from sandcorp_kit.auth.resource import resource_urls
 from sandcorp_kit.auth.server import oauth_urls
+from sandcorp_kit.core.ops_http import ops_urls
 from sandcorp_kit.mcp.http import mcp_urls
 from sandcorp_kit.notify.webhooks import webhook_urls
 from sandcorp_kit.perm.check import current_principal
@@ -21,6 +22,7 @@ urlpatterns = [
     path("", include(oauth_urls())),
     path("", include(mcp_urls())),
     path("kit/notify/webhooks/", include(webhook_urls())),
+    path("kit/ops/", include(ops_urls(current_principal))),
     path("kit/perm/", include(perm_urls(current_principal))),
     path("kit/sheets/", include(import_urls(current_principal))),
 ]

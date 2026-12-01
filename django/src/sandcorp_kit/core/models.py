@@ -228,3 +228,86 @@ class WorkerHeartbeat(models.Model):
 
     def __str__(self) -> str:
         return self.worker_id
+
+
+GLOBAL_SCOPE = "*"
+
+
+class OpsSettings(models.Model):
+    """운영 설정 값 — 범위(전역 `"*"`·테넌트 id)마다 행 하나(spec/modules/core.md 「운영 설정」).
+
+    쓰기는 `core.ops.update_ops_settings`·`migrate_values` 만 한다(상태 쓰기 검사기가 막는다).
+    유일 키는 기본 키와 `scope_key` 둘뿐이어야 한다 — MySQL `ON DUPLICATE KEY` 가 모든 유일 키에
+    걸리므로 셋째가 생기면 다른 키 충돌을 빈 갱신으로 삼킨다.
+    """
+
+    scope_key = models.CharField(max_length=26)
+    tenant = models.ForeignKey(
+        Tenant, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    values = models.JSONField(default=dict, blank=True)
+    version = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        verbose_name = "운영 설정"
+        verbose_name_plural = "운영 설정"
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(fields=["scope_key"], name="kit_core_opssettings_scope_key")
+        ]
+
+    def __str__(self) -> str:
+        return f"ops:{self.scope_key}"
+
+
+class OpsSettingChange(models.Model):
+    """운영 설정 이력 — 바꾼 이름 하나에 행 하나."""
+
+    scope_key = models.CharField(max_length=26)
+    tenant = models.ForeignKey(
+        Tenant, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    name = models.CharField(max_length=100)
+    before = models.JSONField(null=True, blank=True)
+    after = models.JSONField(null=True, blank=True)
+    actor_user_id = models.CharField(max_length=64, blank=True, default="")
+    actor_sub = models.CharField(max_length=200, blank=True, default="")
+    via = models.CharField(max_length=16)
+    reason = models.TextField(blank=True, default="")
+    at = models.DateTimeField()
+
+    class Meta:
+        verbose_name = "운영 설정 이력"
+        verbose_name_plural = "운영 설정 이력"
+        indexes = [  # noqa: RUF012 — Django Meta
+            models.Index(fields=["scope_key", "name"], name="kit_core_opschange_name"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.scope_key}:{self.name}"
+
+
+class ProcessedEvent(models.Model):
+    """구독 배달 처리 기록 — 영속 tombstone(지우지 않는다, spec/modules/core.md 「구독」).
+
+    `event_key` 는 `(tenant, source, name, group, event_id)` 정규 직렬화의 SHA-256 —
+    `core.events.event_key`. 다섯 칸은 조회·운영용이다.
+    """
+
+    id = models.CharField(primary_key=True, max_length=26, default=new_ulid, editable=False)
+    event_key = models.CharField(max_length=64)
+    tenant = models.ForeignKey(
+        Tenant, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    source = models.CharField(max_length=200)
+    name = models.CharField(max_length=100)
+    group = models.CharField(max_length=100, db_column="subscriber_group")
+    event_id = models.CharField(max_length=200)
+    processed_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(fields=["event_key"], name="kit_core_processedevent_key")
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.name}:{self.group}:{self.event_id}"

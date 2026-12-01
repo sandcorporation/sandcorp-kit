@@ -3,7 +3,7 @@
 import importlib
 import pkgutil
 from collections.abc import Iterable, Mapping, Sequence
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from django.apps import AppConfig, apps
 from django.core.checks import CheckMessage, Error, Tags, Warning, register
@@ -128,6 +128,8 @@ def state_admin_problems(
     registry: "Mapping[type[Model], BaseModelAdmin[Any]]",
 ) -> list[CheckMessage]:
     """관리 화면 등록표에서 상태 열을 고칠 수 있는 대상 모델 — `kit_core.E121`."""
+    from sandcorp_kit.core.admin import ReadOnlyAdmin
+    from sandcorp_kit.core.ops import GUARDED
     from sandcorp_kit.core.transitions import MACHINES, UNMOVED
 
     protected: dict[str, set[str]] = {}
@@ -135,6 +137,17 @@ def state_admin_problems(
         protected.setdefault(label, set()).add(field)
     errors: list[CheckMessage] = []
     for model, model_admin in sorted(registry.items(), key=lambda item: item[0]._meta.label):
+        if model._meta.label in GUARDED and not isinstance(model_admin, ReadOnlyAdmin):
+            # 열 전부가 보호 열인 모델(운영 설정) — 쓰기 폼 없는 `ReadOnlyAdmin` 만 된다.
+            errors.append(
+                Error(
+                    f"관리 화면 {model._meta.label}: 쓰기 폼이 있다",
+                    hint="core.admin.ReadOnlyAdmin 으로 등록한다(값은 update_ops_settings 로만).",
+                    obj=model_admin,
+                    id="kit_core.E121",
+                )
+            )
+            continue
         editable = sorted(
             protected.get(model._meta.label, set()) - set(model_admin.readonly_fields)
         )
@@ -192,3 +205,57 @@ def phone_field_warnings(models: Iterable[type[Model]]) -> list[CheckMessage]:
         for field in model._meta.get_fields()
         if getattr(field, "pii", None) == "phone" and not isinstance(field, PhoneNumberField)
     ]
+
+
+@register(Tags.database)
+def check_ops_settings_migrated(
+    app_configs: Sequence[AppConfig] | None = None, **kwargs: object
+) -> list[CheckMessage]:
+    """운영 설정 표·전역 행(`kit_core.E131`) — `manage.py check --database default` 로 배포 뒤 돈다.
+
+    `migrate` 도 적용 전에 이 점검을 DB 와 함께 돌린다. 그래서 `kit_core` 마이그레이션이 남아
+    있으면 막지 않고 경고(`kit_core.W131`)만 낸다 — 마이그레이션을 다 적용했는데 전역 행이
+    없을 때만 오류다.
+    """
+    from django.db import connections
+    from django.db.migrations.recorder import MigrationRecorder
+
+    from sandcorp_kit.core.models import GLOBAL_SCOPE, OpsSettings
+    from sandcorp_kit.core.views import _kit_core_leaves
+
+    errors: list[CheckMessage] = []
+    for alias in sorted(cast(Iterable[str], kwargs.get("databases") or [])):
+        connection = connections[alias]
+        try:
+            applied = {
+                name
+                for app, name in MigrationRecorder(connection).applied_migrations()
+                if app == "kit_core"
+            }
+            pending = sorted(_kit_core_leaves() - applied)
+            ok = bool(pending) or (
+                OpsSettings._meta.db_table in connection.introspection.table_names()
+                and OpsSettings.objects.using(alias).filter(scope_key=GLOBAL_SCOPE).exists()
+            )
+        except Exception as error:  # DB 에 닿지 못함 — 점검 실패로 알린다
+            errors.append(
+                Error(f"{alias}: 운영 설정 표를 읽지 못했다({error})", id="kit_core.E131")
+            )
+            continue
+        if pending:
+            errors.append(
+                Warning(
+                    f"{alias}: kit_core 마이그레이션이 남았다({', '.join(pending)})",
+                    hint="migrate 를 적용한다 — 그 전까지 운영 설정은 기본값이고 쓰기는 409 다.",
+                    id="kit_core.W131",
+                )
+            )
+        elif not ok:
+            errors.append(
+                Error(
+                    f"{alias}: 운영 설정 전역 행이 없다",
+                    hint="migrate kit_core 를 적용한다(0003_ops_settings 가 전역 행을 만든다).",
+                    id="kit_core.E131",
+                )
+            )
+    return errors

@@ -54,7 +54,7 @@ SANDCORP_KIT = {
 | `user_id` | 문자열 또는 null | 내부 사용자. **사람 동일성 판단은 `sub` 가 아니라 이것으로 한다** |
 | `client_id` | 문자열 또는 null | OAuth 클라이언트 |
 | `kind` | `user` · `client` · `ai` · `system` · `job` | |
-| `via` | `web` · `api` · `mcp` · `ai` · `job` · `import` | |
+| `via` | `web` · `api` · `mcp` · `ai` · `job` · `import` · `cli` · `migration` | `cli`·`migration` 은 관리 명령·데이터 마이그레이션의 `system` 주체(`core.ops.system_principal`) |
 | `tenant_id` | 문자열 또는 null | 문맥 테넌트 |
 | `membership_id` | 정수 또는 null | 문맥 테넌트의 멤버십 |
 | `scopes` | 문자열 집합 | 실효 스코프(와일드카드 그대로). perm 이 채운다 — 비교는 「스코프 문법」대로만 |
@@ -322,7 +322,7 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 | 경로 | 200 | 503 |
 |---|---|---|
 | `GET /healthz` | 프로세스가 요청을 받는다(바깥 상태를 보지 않음) | — |
-| `GET /readyz` | `{"status": "ok", "checks": {"db": "ok", "outbox": "ok", "worker": "ok"}}` | DB 실패(`db: down`), `OUTBOX_MAX_LAG` 보다 오래 밀린 `pending` 행(`outbox: backlog:<건수>`), 90초 안 박동 없음(`worker: stale`) 중 하나라도 |
+| `GET /readyz` | `{"status": "ok", "checks": {"db": "ok", "outbox": "ok", "worker": "ok", "ops": "ok"}}` | DB 실패(`db: down`), `OUTBOX_MAX_LAG` 보다 오래 밀린 `pending` 행(`outbox: backlog:<건수>`), 90초 안 박동 없음(`worker: stale`), 적용 안 된 `kit_core` 마이그레이션·운영 설정 전역 행 없음(`ops: not_migrated`) 중 하나라도. 본문 `status` 는 `unavailable` |
 
 워커 박동 감시는 워커 밖에서 한다(납품 운영 템플릿).
 
@@ -352,7 +352,7 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 
 ### 상태 쓰기 검사 `tools/check_transitions.py`
 
-대상(`StateMachine` 선언 + `UNMOVED`)의 **보호 열**(상태 열. 임대 열 `locked_until`·`attempts` 와 그 밖의 칸은 막지 않는다)에 닿을 수 있는 쓰기를 기본 거부한다. 보는 모듈은 대상 모델을 import 하는 모듈과 그 모델의 앱 모듈 전부다.
+대상(`StateMachine` 선언 + `UNMOVED` + 운영 설정 `core/ops.py` `GUARDED`)의 **보호 열**(상태 열. 임대 열 `locked_until`·`attempts` 와 그 밖의 칸은 막지 않는다)에 닿을 수 있는 쓰기를 기본 거부한다. 보는 모듈은 대상 모델을 import 하는 모듈과 그 모델의 앱 모듈 전부다.
 
 | 규칙 | 막는 꼴 |
 |---|---|
@@ -361,7 +361,8 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 | S002 | `obj.<보호 열> = …`·`setattr(obj, <이름>, …)`(이름이 변수면 동적) |
 | S003 | `save()` — 보호 열을 뺀 `update_fields` 리터럴만 통과. 없거나 변수면 거부. `save(force_insert=True)` 는 같은 함수가 `check_initial` 을 부르면 통과(새 행) |
 | S004 | `raw()`·`extra()`·`cursor()`·`RawSQL` |
-| S005 | 대상 모델을 등록한 `ModelAdmin` 이 보호 열을 `readonly_fields` 에 두지 않음(런타임 점검 `kit_core.E121` 과 같은 규칙) |
+| S005 | 대상 모델을 등록한 `ModelAdmin` 이 보호 열을 `readonly_fields` 에 두지 않음. 열 전부가 보호 열(`*` — 운영 설정)인 모델은 `core.admin.ReadOnlyAdmin` 바탕이 아님(런타임 점검 `kit_core.E121` 과 같은 규칙) |
+| S006 | 신뢰된 쓰기 진입점 — `trusted_entry()` 를 `management/commands/`·`migrations/` 밖에서, `migrate_values()` 를 `migrations/` 밖에서 부름(검사하는 파일 전부. `core/ops.py` 와 시험은 뺀다) |
 
 - **receiver 판정**: `<Model>.objects`·`_default_manager` 사슬, 지역 별칭(`qs = Outbox.objects.filter(…)` — 다시 대입되면 마지막 대입, 분기마다 다르면 해석 불가), 반환 주석이 `QuerySet[<Model>]`·`<Model>` 인 함수(같은 모듈 → import 한 이름), `<Model>(…)`·`get/first/last/create/get_or_create`·`get_scoped`·`apps.get_model(…)`, `for x in <QuerySet>`, 인자·지역 타입 주석, 모델 메서드의 `self`·`super()`.
 - **통과**: 다른 모델로 해석된 쓰기(같은 앱 `Message`·`AiBudget` 포함), 모델이 아닌 타입 주석의 객체(`record: LogRecord`), 해석 못 해도 보호 열이 리터럴로 안 보이는 쓰기(`.update(reserved=…)`, 보호 열 없는 `update_fields`), 위치 인자가 있는 `save(…)`(모델 `save` 는 위치 인자를 받지 않는다).
@@ -369,6 +370,99 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 - **허용 자리**: `core/transitions.py`·`core/ops.py`·`core/scoped.py`(범용 쓰기 도구 — 호출자를 `scoped_*` 규칙으로 본다), 시험. 데이터 마이그레이션은 파일에 `# transitions: migration — <까닭>` 이 있을 때만.
 - **옮길 자리**: 지금 코드에 남은 자리는 `tools/check_transitions_moves.txt`(줄 꼴 `<파일> <함수> <규칙> <모델|?>`)에 둔다. 목록 밖 위반도, 옮겨서 사라진 목록 줄도 실패다(`--list` 로 지금 자리를 찍는다). 넷을 모두 옮겨 비었다.
 - CI(`pr-check`)가 `check_tenancy.py` 옆에서 돌린다. 시작 검사 `kit_core.E121` — 관리 화면에 등록된 대상 모델의 상태 열이 `readonly_fields` 밖이면 오류(`django.contrib.admin` 을 깔았을 때만).
+
+## 운영 설정 `core.ops`
+
+업무 정책값(예약 취소 마감, 수수료 bp)을 재배포 없이 바꾸고 이력을 남긴다. 배포 설정(`SANDCORP_KIT` — 환경마다 다른 것·비밀·바깥 주소)과 겹치지 않는다.
+
+### 선언
+
+`ops_setting(name, kind, *, default, scope, label, read_scope=None)` 을 앱의 `ops.py` 에 둔다. `kit_core` 앱 적재 때 `autodiscover_modules("ops")` 로 모아 `OPS` 사전에 넣는다.
+
+| 규약 | 내용 |
+|---|---|
+| 이름 | `<모듈>.<…>` 소문자(`[a-z][a-z0-9_]*` 토막 둘 이상). 겹침·틀린 이름·기본값 범위 밖은 설정 오류(`KitConfigError`) |
+| 비밀 | 선언할 수 없다 — 이름 토막에 `secret`·`password`·`passwd`·`token`·`api_key`·`private_key`·`credential` 이 있으면 설정 오류 |
+| 형식(저장 모양) | `Int(min, max)`(정수, bool 아님)·`Decimal(min, max, places)`(글 `"1.50"` — 자릿수 넘침은 `out_of_range`)·`Bool()`·`Choice(values)`·`Text(max_len)`·`Duration(min, max)`(정수 초 — `timedelta` 도 받음) |
+| `scope` | `global`(전역 행만) · `tenant`(테넌트 행 → 전역 행 → 선언 기본값) |
+
+### 저장
+
+| 표 | 칸 |
+|---|---|
+| `OpsSettings` | `scope_key`(`"*"` 전역, 아니면 테넌트 id — 유일 제약 `kit_core_opssettings_scope_key`)·`tenant`(null)·`values`(JSON)·`version` |
+| `OpsSettingChange` | `scope_key`·`tenant`·`name`·`before`·`after`·`actor_user_id`·`actor_sub`·`via`(`web`·`api`·`cli`·`migration`)·`reason`·`at` — 바꾼 이름 하나에 행 하나 |
+
+- 전역 행은 마이그레이션 `kit_core.0003_ops_settings` 가 만든다(되돌리면 표와 함께 없다).
+- 유일 키는 기본 키와 `scope_key` 둘뿐이다(MySQL 시험이 `information_schema.STATISTICS` 로 확인).
+- 직접 ORM 쓰기는 상태 쓰기 검사기가 막는다(열 전부가 보호 열, `GUARDED`). 관리 화면은 `ReadOnlyAdmin`(추가·변경·삭제 권한 없음) — 아니면 `kit_core.E121`.
+- 존재 검사: 시스템 점검 `kit_core.E131`(`Tags.database` — `manage.py check --database default` 로 배포 뒤 돈다. `migrate` 도 적용 전에 DB 와 함께 이 점검을 돌리므로, `kit_core` 마이그레이션이 남았으면 막지 않고 경고 `kit_core.W131` 만 낸다. 다 적용했는데 전역 행이 없을 때만 E131), `/readyz` `checks.ops`. 표·전역 행이 없을 때 쓰기는 409 `ops_not_migrated`.
+
+### 쓰기 `update_ops_settings(principal, {name: value}, *, tenant, reason, entry=None)`
+
+한 `transaction.atomic()`: 표·전역 행 확인 → (테넌트면) 행 upsert(`bulk_create(update_conflicts=True, update_fields=["scope_key"])`, `unique_fields=["scope_key"]` 는 `supports_update_conflicts_with_target` 일 때만) → 범위 행 `SELECT … FOR UPDATE` → 바뀐 이름만 `version+1`·이력 → 감사 → 신호. 값이 하나도 안 바뀌면 아무것도 쓰지 않는다.
+
+| 입력 | 결과 |
+|---|---|
+| 빈 값 | 400 `invalid_args`(`fields.values=["required"]`) |
+| 등록부 밖 이름 | 400 `unknown_setting`(`fields={이름: ["unknown_setting"]}`) |
+| 형식·범위 밖 | 400 `invalid_args`(`fields={이름: ["out_of_range"|"invalid_type"]}`) |
+| 전역 전용 이름 + 테넌트 | 400 `invalid_args`(`fields={이름: ["global_only"]}`) |
+
+하나라도 틀리면 아무것도 바꾸지 않는다.
+
+**쓰기 행렬** — 함수 안에서 판정한다(뷰·명령·관리 화면이 따로 판정하지 않는다).
+
+| 주체 | 테넌트 값 | 전역 값(`tenant=None`) |
+|---|---|---|
+| 사람(`kind=user`, `via` ∈ web·api) | 주체 테넌트 = 대상(아니면 404 `not_found`) + `kit_settings.update`(+ 값의 `read_scope`) — 없으면 403 `insufficient_scope` | 403 `forbidden` |
+| `system` + 진입점 표지(`trusted_entry("cli"|"migration")`) | 됨(이력 `via` = 표지) | 됨 |
+| AI·MCP·작업·OAuth 클라이언트·표지 없는 `system` | 403 `forbidden` | 403 `forbidden` |
+| perm 미설치 | 사람은 501 `feature_unavailable`(`module: perm`) | 관리 명령만 |
+
+- `TrustedEntry` 는 `trusted_entry()` 로만 만든다(직접 만들면 `TypeError`). 검사기 S006 이 부르는 자리를 관리 명령·마이그레이션으로 묶는다.
+- **무결성 오류**: `core.integrity.is_violation(error, OpsSettings, "kit_core_opssettings_scope_key")` 만 처리한다 — 이름은 PostgreSQL `diag.constraint_name`, MySQL 1062 글의 키, SQLite 열 묶음 → 모델 제약. 다른 제약의 `IntegrityError` 는 그대로 올린다. MySQL 교착(1213)은 `Transient`(503, 재시도 없음).
+- **감사**: `kit_audit` 이 있으면 같은 트랜잭션에서 `record_change("core.ops_setting.update", target_type="kit_core.OpsSettings", target_id=<scope_key>, changes={이름: [before, after]}, meta={reason, via, version})` 한 행. 실패하면 설정·이력도 롤백된다. 없으면 이력만.
+- **신호** `kit_ops_setting_changed(tenant_id, changes, via)` — 트랜잭션 안에서 한 번.
+
+### 읽기 `SETTING.get()`
+
+| 규약 | 내용 |
+|---|---|
+| 값 | `tenant` 키: 테넌트 행 → 전역 행 → 선언 기본값. `global` 키: 전역 행 → 기본값. 테넌트는 지금 문맥(`current_tenant_or_none` — 단일 모드는 기본 테넌트). 파이썬 값으로 돌려준다(`Decimal`·`timedelta`) |
+| 다시 검사 | 저장 값을 지금 선언으로 다시 검사한다(`Kind.load`). 범위 밖·형식 틀림이면 다음 단계로 넘어가고 운영 로그 `sandcorp_kit.ops` 경고 |
+| 마이그레이션 전 | 표가 없으면 선언 기본값 + 운영 로그. 읽기는 savepoint 안에서 해 바깥 트랜잭션을 깨지 않는다. 표가 있는데 난 DB 오류는 그대로 올린다 |
+| `resolve(tenant_key)` | 값·저장 모양·출처(`tenant`·`global`·`default`) — `GET`·`kit_ops list` 가 쓴다 |
+
+**스냅숏 `ops_scope()`** — ContextVar 범위. 들어갈 때 새 스냅숏, 나올 때 이전 범위를 토큰으로 복원(중첩 가능).
+
+| 규약 | 내용 |
+|---|---|
+| 키 | `{테넌트 id 또는 None: (전역 행 값, 테넌트 행 값)}`. 범위 안 첫 `get()` 이 그 테넌트의 `WHERE scope_key IN ('*', <id>)` 한 번. `with_tenant` 로 테넌트를 바꾸면 그 테넌트가 따로 한 번 — 다른 테넌트 값을 쓰지 않는다 |
+| 범위 밖 | `get()` 마다 DB |
+| 여는 곳 | `TenantMiddleware`(요청마다), 워커(Outbox 행마다 — 구독 배달 `core.event` 도 Outbox 행이다), `kit_jobs`(`JobRun` 마다 — 테넌트 하위 실행 포함), `KitCommand`(명령 하나) |
+| 비동기 | 스냅숏은 변경 불가 사전을 통째로 갈아 끼운다. 자식 task 는 ContextVar 복사로 같은 범위 객체를 보고, 자식이 연 범위는 부모에 새지 않는다 |
+| 쓰기 뒤 | `update_ops_settings` 가 값을 바꾸면(행 저장 뒤) 지금 범위와 **바깥 범위 전부**의 스냅숏을 버리고 그 범위가 끝날 때까지 `get()` 마다 DB 에서 읽는다(전역 값 변경이 모든 테넌트 fallback 에 닿는다). 같은 범위 객체를 보는 자식 task 의 쓰기도 같다. 커밋 뒤에도 다시 만들지 않는다 — 바깥 롤백 뒤 옛 값이 보인다 |
+| 캐시 | 프로세스 간 캐시 없음 |
+
+**보기** — `GET /kit/ops/settings` → `{"tenant": slug|null, "settings": [{name, label, scope, kind, value, source, hidden}]}`(이름 순). 테넌트는 요청 문맥이고, 주체의 테넌트가 다르면 404. `read_scope` 가 있는 값은 주체가 그 스코프가 없으면(perm 미설치면 늘) `value`·`source` 가 `null`, `hidden: true` — 이름·형식은 보인다. `value` 는 저장 모양(Decimal 글·Duration 초). `kit_ops list [--tenant <slug> | --global]` 은 `<범위> <이름>=<JSON 값> (<출처>)` 줄이고(빼면 단일 모드는 기본 테넌트, 다중 모드는 전역), 운영자 셸이라 숨기지 않는다.
+
+### 입구
+
+| 입구 | 성공 시험 | 거부 시험 |
+|---|---|---|
+| `PATCH /kit/ops/settings` `{"values", "reason"?, "tenant"?}`(`tenant` 빼면 요청 문맥, slug, `null` 은 전역) | `test_core_ops.py::test_owner_patch_writes_tenant_value_history_audit_signal`, 데모 `test_ops_settings_demo.py` | `test_viewer_without_scope_is_403`·`test_read_scope_value_needs_that_scope_too`·`test_other_tenant_is_404`·`test_human_global_write_is_403`·`test_global_only_key_with_tenant_is_rejected`·`test_unknown_or_out_of_range_changes_nothing`·`test_perm_not_installed_is_501`·`test_system_principal_in_http_view_is_refused` |
+| `manage.py kit_ops set <이름>=<값>… (--tenant <slug> \| --global) --reason <까닭>`(값은 JSON 리터럴, 아니면 글) | `test_kit_ops_set_tenant_and_global`(이력 `via=cli`, `actor_sub=cli:kit_ops`) | `test_kit_ops_set_refusals`(없는 테넌트·`global_only`·범위 밖 → 종료 코드 1) |
+| 관리 화면 | 읽기 전용 등록(`OpsSettingsAdmin`·`OpsSettingChangeAdmin`) | `test_admin_post_is_refused`(POST → `PermissionDenied`)·`test_writable_admin_is_e121` |
+| 데이터 마이그레이션 `migrate_values(apps, {name: value}, *, tenant_slug=None, reason, declared={name: Declared(kind, scope)})` — 역사적 모델, 고정 선언으로 검사, 이력 `via=migration`, 감사 없음 | `test_migrate_values_uses_fixed_declaration`(지금 선언이 좁아도 돎, 이력 1행) | 고정 선언 밖 이름 → `KitConfigError` |
+| 직접 ORM 쓰기 | — | 검사기 `test_check_transitions_ops.py`(S001–S006) |
+| 읽기 `get()` | `test_core_ops_read.py::test_get_falls_back_tenant_then_global_then_default`·`test_ten_gets_in_scope_are_one_select`·`test_tenant_loop_reads_once_per_tenant_and_never_reuses`, 데모 `test_teacher_reads_academy_deadline_and_booking_code_sees_it` | `test_stored_value_outside_declaration_falls_to_next_step`·`test_get_before_migration_is_default_and_logs` |
+| 읽기 `GET /kit/ops/settings` | `test_get_lists_values_sources_and_kinds`, 데모 | `test_get_hides_read_scope_value_without_that_scope`·`test_get_refusals`(익명 401·다른 테넌트 회원 403·다른 테넌트 주체 404) |
+| 읽기 `kit_ops list` | `test_kit_ops_list_tenant_and_global` | `test_kit_ops_list_refusals`(없는 테넌트·이름=값 받음·`set` 범위 없음 → 종료 코드 1) |
+
+주체 줄 거부: `test_non_human_without_trusted_entry_is_refused`(ai·mcp·job·client·표지 없는 system)·`test_job_body_with_system_principal_is_refused`·`test_trusted_entry_cannot_be_forged`. 원자성: `test_audit_failure_rolls_back_everything`·`test_without_audit_module_history_only`·`test_outer_rollback_leaves_nothing`·`test_other_integrity_error_is_not_swallowed`·`test_concurrent_first_tenant_writes_both_land`(PostgreSQL·MySQL). 스냅숏 쓰기 뒤: `test_write_in_scope_drops_whole_snapshot_and_commit_shows_new`·`test_outer_rollback_shows_old_value`·`test_nested_inner_write_makes_outer_read_db`·`test_child_task_shares_scope_and_its_write_reaches_parent`·`test_asyncio_child_task_sees_parent_scope_and_its_own_scope_does_not_leak`·`test_next_scope_takes_new_snapshot`. 범위 연결: `test_tenant_middleware_opens_scope_per_request`·`test_worker_opens_scope_per_outbox_row`·`test_kit_jobs_tenant_sub_runs_each_open_scope`·`test_kit_command_opens_scope_per_command`. 마이그레이션 되돌림: `test_migration_rollback_then_forward`(0002 로 → readyz `not_migrated`·`W131`·쓰기 409 → 점검을 켠 `migrate` 로 0003 → 전역 행 하나, 그 행을 지우면 `E131`).
+
+호환 벡터: 해당 없음 — 새 도구(옮기는 지금 동작이 없다).
 
 ## 시각
 
@@ -481,9 +575,9 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 
 | 갈래 | 기본 code·상태 | 키트 클래스 |
 |---|---|---|
-| `Rejected` | `rejected` 400 | `InvalidArgs`(notify `Unencodable`·`TooLong` 포함)·`InvalidFilter`·`InvalidCursor`·`NoTenantContext`(auth `TenantRequired` 포함)·`CrossTenantReference`·`FeatureUnavailable`·`InvalidResetToken`·`AmbiguousCredentials`·`SocialLoginFailed`·`PromptVariableMissing`·`AiRefused`·`AiBudgetExceeded`·`FileTooLarge`·`TooManyRows`·`InvalidFile`·`ImportInvalid`·sheets `CellError` |
+| `Rejected` | `rejected` 400 | `UnknownSetting`·`InvalidArgs`(notify `Unencodable`·`TooLong` 포함)·`InvalidFilter`·`InvalidCursor`·`NoTenantContext`(auth `TenantRequired` 포함)·`CrossTenantReference`·`FeatureUnavailable`·`InvalidResetToken`·`AmbiguousCredentials`·`SocialLoginFailed`·`PromptVariableMissing`·`AiRefused`·`AiBudgetExceeded`·`FileTooLarge`·`TooManyRows`·`InvalidFile`·`ImportInvalid`·sheets `CellError` |
 | `NotFound` | `not_found` 404 | `UnknownProvider` |
-| `Conflict` | `conflict` 409 | `IllegalTransition`(전이표)·`ProposalConflict`·`CallNotQueued`·`MessageNotQueued`·`ImportState`·`AlreadyImported`·`RevalidationFailed`·`IdentityInUse`·`LastIdentity` |
+| `Conflict` | `conflict` 409 | `OpsNotMigrated`·`IllegalTransition`(전이표)·`ProposalConflict`·`CallNotQueued`·`MessageNotQueued`·`ImportState`·`AlreadyImported`·`RevalidationFailed`·`IdentityInUse`·`LastIdentity` |
 | `NotPermitted` | `forbidden` 403 | `Unauthenticated`·`InvalidToken`·`InvalidCredentials`·`ReauthRequired`·`IdentityNotLinked`·`LoginLocked`·`InsufficientScope`·`TenantMismatch`(400)·`TenantForbidden`·`RoleProtected`·`SelfApproval`·`SessionRequired`·`RuleScopeExceedsOwner` |
 | `NeedsHuman` | `needs_human` 500 | `AiNotConfigured`·`PromptMissing` |
 | `Transient` | `unavailable` 503 | `AiUnavailable` |
@@ -570,6 +664,9 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | http | `rejected` | 400 | `core.errors.Rejected` |  |  |  | `core/errors.json#rejected` |
 | http | `conflict` | 409 | `core.errors.Conflict` |  |  |  | `core/errors.json#conflict` |
 | http | `illegal_transition` | 409 | `core.transitions.IllegalTransition` |  |  | `current`·`edge` | `core/errors.json#illegaltransition` |
+| http | `unknown_setting` | 400 | `core.ops.UnknownSetting` |  |  |  | `core/errors.json#unknownsetting` |
+| http | `ops_not_migrated` | 409 | `core.ops.OpsNotMigrated` |  |  |  | `core/errors.json#opsnotmigrated` |
+| http | `event_too_old` | 400 | `core.events.EventTooOld` |  |  |  | `core/errors.json#eventtooold` |
 | http | `forbidden` | 403 | `core.errors.NotPermitted` |  | 감사 `denied` |  | `core/errors.json#notpermitted` |
 | http | `needs_human` | 500 | `core.errors.NeedsHuman` |  |  |  | `core/errors.json#needshuman` |
 | http | `unavailable` | 503 | `core.errors.Transient` | `Retry-After`(값이 있을 때) |  |  | `core/errors.json#transient` |
