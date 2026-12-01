@@ -166,6 +166,11 @@ class ListSpec:
         granted = frozenset(scopes)
         return [f for f in self.fields if self.readable(f, granted)]
 
+    def _default_sorts(self, scopes: Iterable[str]) -> list[str]:
+        """`default_sort` 중 읽을 수 있는 것만 — 순서로 비공개 값의 대소가 새지 않게."""
+        granted = frozenset(scopes)
+        return [s for s in self.default_sort if self.readable(s.removeprefix("-"), granted)]
+
     # 실행 -------------------------------------------------------------------
 
     def run(
@@ -181,7 +186,7 @@ class ListSpec:
             return self._groups(qs, query.group_keys)
         return self._page(
             qs,
-            query.sort_keys or list(self.default_sort),
+            query.sort_keys or self._default_sorts(principal.scopes),
             query.page,
             query.page_size,
             principal.scopes,
@@ -206,9 +211,7 @@ class ListSpec:
             raise InvalidFilter(INVALID_QUERY_MESSAGE, fields={"limit": ["invalid_filter"]})
         query = self._parse(principal, params, paging=False)
         scopes = principal.scopes
-        sorts = query.sort_keys or [
-            s for s in self.default_sort if self.readable(s.removeprefix("-"), scopes)
-        ]
+        sorts = query.sort_keys or self._default_sorts(scopes)
         keys = self._keyset_keys(sorts)
         fingerprint = _fingerprint(params)
         qs = self._filtered(principal, query, queryset)
