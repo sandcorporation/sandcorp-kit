@@ -25,19 +25,24 @@ import urllib.parse
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import timedelta
-from typing import cast
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, cast
 
 from sandcorp_kit.audit.security import record_security
 from sandcorp_kit.auth.conf import auth_section
 from sandcorp_kit.auth.models import OAuthClient
 from sandcorp_kit.core.clock import now
 
+if TYPE_CHECKING:
+    from _typeshed import ReadableBuffer, WriteableBuffer
+
 MAX_REDIRECTS = 3
 CONNECT_TIMEOUT = 3.0
 TOTAL_TIMEOUT = 5.0
 MAX_BYTES = 64 * 1024
 MAX_CACHE_SECONDS = 24 * 3600
+# CIMD 클라이언트 행 상한 기본값(`AUTH.CIMD_MAX_CLIENTS`).
+MAX_CLIENTS = 1000
 _REDIRECTS = {301, 302, 303, 307, 308}
 
 
@@ -93,6 +98,34 @@ def system_resolver(host: str, port: int) -> Sequence[str]:
     return [str(info[4][0]) for info in infos]
 
 
+class _DeadlineSocket(ssl.SSLSocket):
+    """받기·보내기마다 소켓 시간 한도를 남은 시간으로 줄인다.
+
+    1바이트씩 흘려도 전체 마감을 넘지 않는다.
+    """
+
+    deadline: float = 0.0
+
+    def _shrink(self) -> None:
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("전체 시간 초과")
+        self.settimeout(remaining)
+
+    def recv_into(self, buffer: WriteableBuffer, nbytes: int | None = None, flags: int = 0) -> int:
+        self._shrink()
+        return super().recv_into(buffer, nbytes, flags)
+
+    def sendall(self, data: ReadableBuffer, flags: int = 0) -> None:
+        self._shrink()
+        super().sendall(data, flags)
+
+
+def tls_context() -> ssl.SSLContext:
+    """CIMD 받기의 TLS 문맥. 시험은 자체 서명 인증서를 믿는 문맥으로 바꾼다."""
+    return ssl.create_default_context()
+
+
 class _PinnedHTTPS(http.client.HTTPSConnection):
     """이름 대신 정해 둔 IP 로 연결하고, 인증서·SNI 는 원래 호스트 이름으로 본다."""
 
@@ -101,26 +134,35 @@ class _PinnedHTTPS(http.client.HTTPSConnection):
         self._call = call
 
     def connect(self) -> None:
-        sock = socket.create_connection((self._call.ip, self._call.port), self._call.timeout)
-        context = ssl.create_default_context()
-        self.sock = context.wrap_socket(sock, server_hostname=self._call.host)
+        call = self._call
+        sock = socket.create_connection((call.ip, call.port), call.timeout)
+        sock.settimeout(max(call.deadline - time.monotonic(), 0.001))  # TLS 악수까지 마감 안에
+        context = tls_context()
+        context.sslsocket_class = _DeadlineSocket
+        wrapped = context.wrap_socket(sock, server_hostname=call.host)
+        assert isinstance(wrapped, _DeadlineSocket)
+        wrapped.deadline = call.deadline
+        self.sock = wrapped
 
 
-def https_connector(call: Connect) -> RawReply:  # pragma: no cover — 실네트워크(시험은 가짜)
+def https_connector(call: Connect) -> RawReply:
+    """연결·헤더·본문 전체가 `call.deadline` 안에 끝난다(넘으면 `TimeoutError`)."""
     connection = _PinnedHTTPS(call)
     try:
         connection.request("GET", call.target, headers={"Accept": "application/json"})
         response = connection.getresponse()
         body = b""
         while len(body) <= call.max_bytes:
-            if time.monotonic() > call.deadline:
-                raise TimeoutError("전체 시간 초과")
-            chunk = response.read(8192)
+            chunk = response.read1(8192)
             if not chunk:
                 break
             body += chunk
         headers = {name.lower(): value for name, value in response.getheaders()}
         return RawReply(response.status, headers, body)
+    except ssl.SSLError as error:
+        if time.monotonic() >= call.deadline:
+            raise TimeoutError("전체 시간 초과") from error
+        raise
     finally:
         connection.close()
 
@@ -267,6 +309,25 @@ def fetch_metadata(url: str) -> Metadata:
     return Metadata((name if isinstance(name, str) else url)[:255], redirect_uris, fetched.max_age)
 
 
+def _room_for_new_client(at: datetime) -> bool:
+    """CIMD 행이 상한에 닿았으면 지운 뒤 다시 센다.
+
+    지우는 행: 문서 캐시가 지났고 아무도 쓰지 않은 행(동의·리프레시 패밀리·인가 코드 없음).
+    """
+    limit = int(cast(int, auth_section().get("CIMD_MAX_CLIENTS", MAX_CLIENTS)))
+    cimd_rows = OAuthClient.objects.exclude(metadata_url="")
+    if cimd_rows.count() < limit:
+        return True
+    from sandcorp_kit.auth.models import AuthorizationCode, Consent, RefreshTokenFamily
+
+    cimd_rows.filter(metadata_expires_at__lte=at).exclude(
+        pk__in=Consent.objects.values("client_id")
+    ).exclude(pk__in=RefreshTokenFamily.objects.values("client_id")).exclude(
+        pk__in=AuthorizationCode.objects.values("client_id")
+    ).delete()
+    return cimd_rows.count() < limit
+
+
 def client_from_metadata(url: str) -> OAuthClient | None:
     """주소의 메타데이터 문서로 정한 공개 클라이언트. CIMD 가 꺼졌거나 문서를 못 받으면 None."""
     if not enabled() or len(url) > 512:
@@ -292,6 +353,9 @@ def client_from_metadata(url: str) -> OAuthClient | None:
         "allowed_scopes": list(cast(Sequence[str], auth_section().get("CIMD_SCOPES", []))),
     }
     if row is None:
+        if not _room_for_new_client(at):
+            record_security("auth.cimd.rejected", "capacity", meta={"client_id": url})
+            return None
         return OAuthClient.objects.create(client_id=url, created_at=at, **fields)
     for name_, value in fields.items():
         setattr(row, name_, value)

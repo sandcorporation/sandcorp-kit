@@ -33,6 +33,7 @@ SANDCORP_KIT["AUTH"] = {
     "EXTRA_CLAIMS": "app.auth.extra_claims",      # (선택) (user, client) -> dict, ID 토큰에 더함
     "CIMD": True,                         # client_id 가 https 주소인 공개 클라이언트 허용
     "CIMD_SCOPES": ["booking.read"],      # CIMD 클라이언트가 청할 수 있는 스코프
+    "CIMD_MAX_CLIENTS": 1000,             # CIMD 클라이언트 행 상한
 }
 ```
 
@@ -246,7 +247,7 @@ OAuth Client ID Metadata Document. `CIMD: True` 면 `client_id` 가 `https://` �
 | `https`, 사용자 정보 없음 | `url` |
 | 이름 해석(한 번, 그 IP 로 연결 — DNS 재결속 방지) | `dns` |
 | 해석한 주소가 모두 공개 주소(사설·루프백·링크 로컬·CGNAT·ULA·미지정·멀티캐스트·IPv4 매핑 IPv6 거부) | `address` |
-| 연결 3초·전체 5초 | `timeout`(연결 실패는 `connect`) |
+| 연결 3초·전체 5초(연결·TLS·헤더·본문 전체, 받기마다 소켓 한도를 남은 시간으로 줄인다) | `timeout`(연결 실패는 `connect`) |
 | 리다이렉트는 단계마다 위 검사를 다시, 최대 3단계 | `redirects` |
 | 200 | `status` |
 | `Content-Type: application/json` | `content_type` |
@@ -257,6 +258,10 @@ OAuth Client ID Metadata Document. `CIMD: True` 면 `client_id` 가 `https://` �
 | `token_endpoint_auth_method` 가 없거나 `none` | `auth_method` |
 
 거부는 보안 기록 `auth.cimd.rejected`(`meta.reason`, `meta.client_id`)를 남기고 authorize 는 400 `invalid_client`.
+
+행: 문서를 받지 못한 주소로는 `OAuthClient` 행을 만들지 않는다. 받은 CIMD 행은 `CIMD_MAX_CLIENTS`(기본 1000)까지. 상한에 닿으면
+문서 캐시가 지났고 동의·리프레시 패밀리·인가 코드가 없는 CIMD 행을 지운 뒤 다시 세고, 그래도 차 있으면 새 주소를 사유 `capacity` 로 거부한다
+(이미 있는 행의 문서 갱신은 상한과 무관).
 
 ### 시험 도구(인가 서버)
 
