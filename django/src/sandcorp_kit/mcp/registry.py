@@ -10,7 +10,8 @@ def list_bookings(ctx: ToolContext, args: ListArgs) -> dict[str, object]: ...
 
 - 인자는 pydantic 모델. 모델에 없는 키는 `invalid_args`(허용 목록 밖 필드를 조용히 버리지 않는다).
 - 쓰기 도구(`read_only=False`)의 handler 는 업무 서비스 함수를 불러야 한다 — 본문에 모델
-  `.save(`·`.objects.create(`·`.delete(` 가 있으면 등록 오류.
+  `.save(`·`.objects.create(`·`.delete(`·`.update(` 가 있으면 등록 오류.
+- `confirm=True` 면 인자 `confirm_token` 이 더해지고 2단계 확인을 거친다(confirm.py).
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import re
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 from django.core.exceptions import ImproperlyConfigured
 from pydantic import BaseModel
@@ -53,6 +54,8 @@ class ToolError(Exception):
 
 type Handler = Callable[[ToolContext, Any], object]  # Any: 도구마다 다른 인자 모델
 
+CONFIRM_ARG = "confirm_token"
+
 
 @dataclass(frozen=True, slots=True)
 class Tool:
@@ -66,11 +69,20 @@ class Tool:
     idempotent: bool = False
     title: str = ""
     extra: Mapping[str, object] = field(default_factory=dict)
+    # 2단계 확인(confirm.py). `preview` 가 없으면 미리보기는 검사를 지난 인자 그대로.
+    confirm: bool = False
+    preview: Handler | None = None
 
     def input_schema(self) -> dict[str, object]:
         schema = self.args.model_json_schema()
         schema["additionalProperties"] = False
         schema.pop("title", None)
+        if self.confirm:
+            properties = cast(dict[str, object], schema.setdefault("properties", {}))
+            properties[CONFIRM_ARG] = {
+                "type": "string",
+                "description": "첫 호출이 돌려준 확인 토큰. 없으면 미리보기만 받는다",
+            }
         return schema
 
     def annotations(self) -> dict[str, object]:
@@ -99,6 +111,8 @@ _tools: dict[str, Tool] = {}
 def register(entry: Tool) -> Tool:
     if not _NAME.fullmatch(entry.name):
         raise ImproperlyConfigured(f"MCP 도구 이름 형식: {entry.name!r}")
+    if CONFIRM_ARG in entry.args.model_fields:
+        raise ImproperlyConfigured(f"MCP 도구 {entry.name}: 인자 이름 {CONFIRM_ARG} 는 예약어")
     if not is_scope(entry.scope):
         raise ImproperlyConfigured(f"MCP 도구 {entry.name}: 구체 스코프가 아니다 {entry.scope!r}")
     if not entry.read_only:
@@ -127,6 +141,8 @@ def tool[F: Handler](
     destructive: bool = False,
     idempotent: bool = False,
     title: str = "",
+    confirm: bool = False,
+    preview: Handler | None = None,
 ) -> Callable[[F], F]:
     def wrap(handler: F) -> F:
         register(
@@ -140,6 +156,8 @@ def tool[F: Handler](
                 destructive=destructive,
                 idempotent=idempotent,
                 title=title,
+                confirm=confirm,
+                preview=preview,
             )
         )
         return handler

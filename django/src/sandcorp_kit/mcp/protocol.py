@@ -5,6 +5,7 @@
 
 - 메서드 오류(모르는 메서드·인자)는 JSON-RPC `error`, 도구 실패는 `result.isError`.
 - 스코프 밖 도구 호출은 `ScopeChallenge` — 단일 요청이면 전송이 HTTP 403 + `insufficient_scope`.
+- `confirm=True` 도구: 토큰 없이 부르면 미리보기 + `confirm_token`, 토큰을 실으면 검사 뒤 실행.
 - 도구 호출마다 감사 1건(출처 `mcp`). 인자의 `secret` 이름 값은 `***`, 검사에 떨어진 인자는 키만.
   거부는 보안 기록.
 """
@@ -18,8 +19,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal, cast
 
-from django.db import DEFAULT_DB_ALIAS, transaction
-from pydantic import BaseModel, ValidationError
+from django.core.serializers.json import DjangoJSONEncoder
+from django.db import DEFAULT_DB_ALIAS
+from pydantic import BaseModel, SecretStr, ValidationError
 
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.audit.record import build, current_tenant_id, save
@@ -27,8 +29,8 @@ from sandcorp_kit.audit.security import record_security
 from sandcorp_kit.core.errors import InsufficientScope, KitError
 from sandcorp_kit.core.logs import MASK, redact
 from sandcorp_kit.core.scopes import has_scope
-from sandcorp_kit.mcp import conf
-from sandcorp_kit.mcp.registry import Tool, ToolContext, ToolError, find, visible
+from sandcorp_kit.mcp import conf, confirm
+from sandcorp_kit.mcp.registry import CONFIRM_ARG, Tool, ToolContext, ToolError, find, visible
 
 log = logging.getLogger(__name__)
 
@@ -175,20 +177,36 @@ def _call(message_id: object, params: Mapping[str, object], session: Session) ->
         )
         raise ScopeChallenge(entry.scope, response)
     started = time.monotonic()
-    parsed = _parse_args(entry, cast(Mapping[str, object], arguments))
+    arguments = dict(cast(Mapping[str, object], arguments))
+    token = arguments.pop(CONFIRM_ARG, None) if entry.confirm else None
+    parsed = _parse_args(entry, arguments)
+    if token is not None and not isinstance(token, str):
+        parsed = {CONFIRM_ARG: ["invalid_args"]}
     if not isinstance(parsed, BaseModel):
-        hidden = dict.fromkeys(
-            cast(Mapping[str, object], arguments), MASK
-        )  # 검사 전 값은 남기지 않는다
+        hidden = dict.fromkeys(arguments, MASK)  # 검사 전 값은 남기지 않는다
         _audit(entry, hidden, "invalid_args", started, "invalid_args")
         return _invalid_args(message_id, parsed)
     shown = parsed.model_dump(mode="json")  # SecretStr 등은 가려진 값으로
+    context = session.context
+    value: object
+    # 도구를 트랜잭션으로 감싸지 않는다 — 쓰기의 원자성은 업무 서비스 함수가 정한다.
+    # 감싸면 같은 연결에 쓰는 DB(SQLite)에서 서비스 안의 거부 보안 기록이 롤백에 쓸려 간다.
     try:
-        with transaction.atomic():
-            value = entry.handler(session.context, parsed)
+        if entry.confirm and token is None:
+            value = _ask_confirm(entry, context, parsed, shown)
+            outcome = "confirm_issued"
+        else:
+            if entry.confirm:  # 토큰은 실행 전에 쓴다 — 실행이 실패해도 다시 쓰지 못한다
+                confirm.redeem(cast(str, token), entry.name, principal, _digest(parsed))
+            value = entry.handler(context, parsed)
+            outcome = "ok"
     except ToolError as failure:
         _audit(entry, shown, "tool_error", started, failure.code)
         return _result(message_id, _tool_error(failure.code, failure.message))
+    except confirm.ConfirmRejected as failure:
+        confirm.record_rejection(entry.name, failure)
+        _audit(entry, shown, "denied", started, failure.code)
+        return _result(message_id, _tool_error(failure.code, str(failure)))
     except InsufficientScope as failure:  # 서비스 함수 안의 객체 규칙 거부(보안 기록은 이미 남았다)
         _audit(entry, shown, "denied", started, failure.code)
         return _result(message_id, _tool_error(failure.code, str(failure)))
@@ -199,15 +217,38 @@ def _call(message_id: object, params: Mapping[str, object], session: Session) ->
         log.exception("MCP 도구 %s 실패", name)
         _audit(entry, shown, "tool_error", started, "internal_error")
         return _result(message_id, _tool_error("internal_error", "도구 실행 중 오류가 났다"))
-    _audit(entry, shown, "ok", started, None)
+    _audit(entry, shown, outcome, started, None)
     return _result(message_id, _tool_result(value))
+
+
+def _digest(parsed: BaseModel) -> str:
+    """확인 토큰을 묶을 인자 해시 — 비밀 값도 원래 값으로(가린 값끼리는 같아 보인다)."""
+    raw = {
+        key: value.get_secret_value() if isinstance(value, SecretStr) else value
+        for key, value in parsed.model_dump(mode="python").items()
+    }
+    return confirm.args_digest(raw)
+
+
+def _ask_confirm(
+    entry: Tool, context: ToolContext, parsed: BaseModel, shown: Mapping[str, object]
+) -> dict[str, object]:
+    preview = dict(shown) if entry.preview is None else entry.preview(context, parsed)
+    token, expires = confirm.issue(entry.name, context.principal, _digest(parsed))
+    return {
+        "status": "confirm_required",
+        "preview": preview,
+        CONFIRM_ARG: token,
+        "expires_at": expires.isoformat(),
+        "next": f"같은 인자에 {CONFIRM_ARG} 를 실어 다시 부르면 실행한다",
+    }
 
 
 def _tool_result(value: object) -> dict[str, object]:
     serialize = conf.result_serializer()
     if serialize is not None:
         value = serialize(value)
-    text = json.dumps(value, ensure_ascii=False, default=str)
+    text = json.dumps(value, ensure_ascii=False, cls=DjangoJSONEncoder)
     result: dict[str, object] = {"content": [{"type": "text", "text": text}], "isError": False}
     if isinstance(value, dict):
         result["structuredContent"] = json.loads(text)

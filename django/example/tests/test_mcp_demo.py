@@ -4,7 +4,9 @@ claude.ai(CIMD 녹화 문서) → 원장 동의 → `resource=…/mcp` 토큰 �
 `list_bookings`. `/api` 용 토큰은 MCP 에서 401, MCP 토큰은 `/api` 에서 401(토큰 전달 금지).
 """
 
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from booking.models import Booking, Course, Student
@@ -13,6 +15,7 @@ from django.test import Client
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.auth import cimd
 from sandcorp_kit.auth.testing import install_test_keys, pkce_pair, recorded_cimd
+from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
 from tests.mcp import post, rpc
@@ -28,14 +31,14 @@ MCP = "https://api.academy.test/mcp"
 API = "https://api.academy.test/api"
 
 
-def _connect(browser: Client, resource: str, verifier: str) -> str:
+def _connect(browser: Client, resource: str, verifier: str, scope: str = "booking.read") -> str:
     """claude.ai 가 authorize(동의) → token 으로 액세스 토큰을 받는다."""
     _, challenge = pkce_pair(verifier)
     params = {
         "response_type": "code",
         "client_id": CLAUDE_ID,
         "redirect_uri": CALLBACK,
-        "scope": "booking.read",
+        "scope": scope,
         "state": "st-1",
         "resource": resource,
         "code_challenge": challenge,
@@ -81,8 +84,8 @@ def test_claude_connector_lists_bookings_over_mcp() -> None:
     assert hello.json()["result"]["serverInfo"]["name"] == "booking-settlement"
     assert post(claude, {"jsonrpc": "2.0", "method": "notifications/initialized"}, token=token)
     listed = post(claude, rpc("tools/list"), token=token).json()["result"]["tools"]
-    assert [t["name"] for t in listed] == ["list_bookings"]
-    assert listed[0]["annotations"]["readOnlyHint"] is True
+    assert [t["name"] for t in listed] == ["get_booking", "list_bookings"]  # 쓰기 스코프 없음
+    assert all(t["annotations"]["readOnlyHint"] for t in listed)
 
     call = rpc("tools/call", {"name": "list_bookings", "arguments": {"q": "학생 2"}})
     result = post(claude, call, token=token, Origin="https://claude.ai").json()["result"]
@@ -93,7 +96,7 @@ def test_claude_connector_lists_bookings_over_mcp() -> None:
     assert (event.via, event.meta["tool"], event.meta["outcome"]) == ("mcp", "list_bookings", "ok")
     assert event.actor_sub == str(director.user_id)
 
-    # 상태 값 밖의 인자는 버리지 않고 거부
+    # 허용 목록 밖 인자는 버리지 않고 거부
     bad = rpc("tools/call", {"name": "list_bookings", "arguments": {"status": "paid"}})
     assert post(claude, bad, token=token).json()["error"]["data"]["error"] == "invalid_args"
 
@@ -105,3 +108,100 @@ def test_claude_connector_lists_bookings_over_mcp() -> None:
         api.get("/api/bookings", headers={"Authorization": f"Bearer {api_token}"}).status_code
         == 200
     )
+
+
+def _call(claude: Client, token: str, name: str, **arguments: object) -> dict[str, Any]:
+    call = rpc("tools/call", {"name": name, "arguments": arguments})
+    body: dict[str, Any] = post(claude, call, token=token).json()
+    return body
+
+
+def test_claude_pages_bookings_and_updates_memo_with_confirm() -> None:
+    install_test_keys()
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
+    other = Tenant.objects.create(slug="dasom", name="다솜 영어학원")
+    director = member(hanbit, "director", "owner")
+    with with_tenant(hanbit):
+        # 토큰에 booking.update_any 가 없으니 담당 강사 규칙이 걸린다 — 원장이 담당
+        course = Course.objects.create(name="수학 1반", instructor=director)
+        ids = [
+            Booking.objects.create(
+                course=course,
+                student=Student.objects.create(name=f"가상 학생 {n}", phone=f"010-0000-000{n}"),
+            ).pk
+            for n in (1, 2, 3)
+        ]
+    with with_tenant(other):
+        foreign = Booking.objects.create(
+            course=Course.objects.create(name="영어 1반"),
+            student=Student.objects.create(name="가상 학생 9", phone="010-0000-0009"),
+        ).pk
+    browser = https(**{"X-Tenant": "hanbit"})
+    browser.force_login(director.user)
+    with cimd.use_fetcher(recorded_cimd(CLAUDE)):
+        token = _connect(browser, MCP, "e" * 43, scope="booking.read booking.update")
+    claude = Client(headers={"X-Tenant": "hanbit"})
+    clock = FixedClock(datetime.now(UTC))
+
+    with use_clock(clock):
+        # keyset cursor 로 두 쪽
+        first = _call(claude, token, "list_bookings", page_size=2)["result"]["structuredContent"]
+        assert [row["id"] for row in first["items"]] == ids[:2]
+        assert first["total"] == 3
+        second = _call(claude, token, "list_bookings", page_size=2, cursor=first["next_cursor"])
+        rest = second["result"]["structuredContent"]
+        assert ([row["id"] for row in rest["items"]], rest["next_cursor"]) == (ids[2:], None)
+        forged = _call(claude, token, "list_bookings", cursor=first["next_cursor"][:-2] + "xx")
+        assert forged["result"]["structuredContent"]["error"] == "invalid_cursor"
+
+        # 다른 학원 예약은 없는 것과 같다
+        missing = _call(claude, token, "get_booking", id=foreign)["result"]
+        assert missing["structuredContent"]["error"] == "not_found"
+
+        # 상태·수업·금액은 허용 목록 밖
+        for field, value in (("status", "confirmed"), ("course_id", 1), ("amount", 10000)):
+            refused = _call(claude, token, "update_booking", id=ids[0], **{field: value})
+            assert refused["error"]["data"]["fields"] == {field: ["invalid_args"]}
+
+        # 메모·시간: 미리보기 → 확인 토큰 → 실행
+        change = {"id": ids[0], "memo": "보강 요청", "starts_at": "2026-03-02T10:00:00+09:00"}
+        asked = _call(claude, token, "update_booking", **change)["result"]["structuredContent"]
+        assert asked["status"] == "confirm_required"
+        assert asked["preview"]["changes"]["memo"] == {"from": "", "to": "보강 요청"}
+        with with_tenant(hanbit):
+            assert Booking.objects.get(pk=ids[0]).memo == ""  # 미리보기는 쓰지 않는다
+        confirm = asked["confirm_token"]
+        swapped = _call(
+            claude, token, "update_booking", confirm_token=confirm, **change | {"memo": "x"}
+        )
+        assert swapped["result"]["structuredContent"]["error"] == "invalid_confirm_token"
+        done = _call(claude, token, "update_booking", confirm_token=confirm, **change)["result"]
+        assert done["isError"] is False, done
+        assert done["structuredContent"]["memo"] == "보강 요청"
+        again = _call(claude, token, "update_booking", confirm_token=confirm, **change)["result"]
+        assert again["structuredContent"]["error"] == "invalid_confirm_token"
+
+        late = _call(claude, token, "update_booking", **change | {"memo": "늦음"})
+        clock.advance(301)
+        expired = _call(
+            claude,
+            token,
+            "update_booking",
+            confirm_token=late["result"]["structuredContent"]["confirm_token"],
+            **change | {"memo": "늦음"},
+        )
+        assert expired["result"]["structuredContent"]["error"] == "invalid_confirm_token"
+
+    with with_tenant(hanbit):
+        assert Booking.objects.get(pk=ids[0]).memo == "보강 요청"
+    outcomes = list(
+        AuditEvent.objects.filter(action="mcp.tool.called", target_id="update_booking")
+        .order_by("at", "id")
+        .values_list("meta__outcome", flat=True)
+    )
+    assert outcomes.count("confirm_issued") == 2
+    assert outcomes.count("ok") == 1
+    reasons = set(
+        AuditEvent.objects.filter(action="mcp.confirm").values_list("meta__reason", flat=True)
+    )
+    assert reasons == {"args", "reused", "expired"}

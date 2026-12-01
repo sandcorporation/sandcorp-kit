@@ -54,6 +54,7 @@ class Booking(TenantScoped):
     student = models.ForeignKey(Student, on_delete=models.PROTECT, related_name="bookings")
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.REQUESTED)
     memo = models.CharField(max_length=200, blank=True, default="")
+    starts_at = models.DateTimeField(null=True, blank=True)
 
     def __str__(self) -> str:
         return f"{self.student_id} — {self.course_id}"

@@ -73,14 +73,17 @@ Streamable HTTP 한 엔드포인트. POST 한 번에 JSON 한 답 — SSE·세�
 | `name`·`arguments` 모양이 틀림 | `-32602` | 없음 |
 | 모르는 도구 | `-32602`, `data.error = "unknown_tool"` | 없음 |
 | 도구 스코프가 실효 스코프에 없음 | 「스코프」 | 보안 기록만 |
-| 인자 모델 밖 키, 타입·범위 위반 | `-32602` `invalid_args`, `data = {"error": "invalid_args", "fields": {<필드>: ["invalid_args"]}}` | `invalid_args` |
+| 인자 모델 밖 키, 타입·범위 위반(`confirm_token` 이 문자열이 아님 포함) | `-32602` `invalid_args`, `data = {"error": "invalid_args", "fields": {<필드>: ["invalid_args"]}}` | `invalid_args` |
+| 확인 도구인데 `confirm_token` 없음 | 「재확인」의 미리보기 답(`isError: false`), handler 는 돌지 않는다 | `confirm_issued` |
+| `confirm_token` 을 받지 않음 | 도구 오류 `invalid_confirm_token`, 보안 기록 `mcp.confirm` | `denied` |
 | handler 가 `ToolError(code, message)` | `result.isError = true`, `structuredContent = {"error": code, "message": message}` | `tool_error` |
 | handler 안 객체 규칙 거부(`InsufficientScope`) | 같은 모양, `error = "insufficient_scope"` | `denied` |
 | handler 안 다른 `KitError` | 같은 모양, `error = <코드>` | `tool_error` |
 | handler 안 그 밖 예외 | 같은 모양, `error = "internal_error"`(예외 문장은 내보내지 않는다) | `tool_error` |
 | 성공 | `content: [{"type": "text", "text": <JSON 문자열>}]`, 반환값이 객체면 `structuredContent` 도, `isError: false` | `ok` |
 
-인자 모델 밖의 키는 조용히 버리지 않고 거부한다. handler 는 DB 트랜잭션 하나 안에서 돈다 — 실패하면 그 안의 쓰기는 되돌린다.
+인자 모델 밖의 키는 조용히 버리지 않고 거부한다. 프로토콜은 handler 를 트랜잭션으로 감싸지 않는다 — 원자성은 업무 서비스 함수가 맡는다
+(SQLite 처럼 보안 기록이 같은 연결을 쓰는 DB 에서 바깥 롤백이 거부 기록까지 지우지 않게).
 `RESULT_SERIALIZER` 가 있으면 반환값을 그 함수에 거친 뒤 직렬화한다.
 
 ### 스코프
@@ -117,6 +120,56 @@ def list_bookings(ctx: ToolContext, args: ListArgs) -> dict[str, object]:
 `manage.py kit_mcp_tools [--check]`: 줄마다 `<이름> <스코프> <read|write> <ok|unregistered>`.
 `unregistered` 는 스코프가 `AUTH["SCOPES"]`(인가 서버가 내주는 스코프)에 없다는 뜻. `--check` 면 그런 도구가 있을 때 실패.
 
+## 재확인
+
+`@tool(confirm=True, preview=<함수>)`(또는 `ModelToolset(confirm=[…])`) 도구는 두 번 부른다.
+
+1. `confirm_token` 없이 → 실행하지 않고
+   `{"status": "confirm_required", "preview": …, "confirm_token": "<토큰>", "expires_at": "<ISO 8601>", "next": "<안내>"}`.
+   `preview` 는 `preview(ctx, args)` 의 반환값, 없으면 감사용으로 가린 인자.
+2. 같은 인자 + `confirm_token` → 토큰을 쓴 것으로 남기고 handler 를 돈다.
+
+| 토큰 | 규칙 |
+|---|---|
+| 모양 | base64url(JSON 본문) `.` base64url(HMAC-SHA256, `SECRET_KEY`·솔트 `sandcorp_kit.mcp.confirm`) |
+| 본문 | `tool`, `tenant`, `holder`(`user_id`, 클라이언트 자격이면 `client:<id>`), `args`(검사를 지난 인자의 정규 JSON SHA-256, 키 순서 무관), `exp`(초), `jti` |
+| 수명 | 300초. `exp` 를 넘으면(초 단위, 300초째는 받는다) 거부 |
+| 한 번 | `jti` 를 `kit_mcp.UsedConfirmToken` 에 넣는다. 이미 있으면 거부. **실행 전에** 넣는다 — 실행이 실패해도 그 토큰은 다시 못 쓴다 |
+
+거부 사유(보안 기록 `mcp.confirm` 의 사유, 답에는 내보내지 않는다): `malformed`·`signature`·`tool`·`holder`·`args`·`expired`·`reused`.
+`confirm_token` 인자 이름은 예약어다 — 인자 모델에 같은 이름의 필드가 있으면 등록 오류. 확인 도구의 `inputSchema` 에는 선택 문자열 `confirm_token` 이 더해진다.
+
+이것은 같은 클라이언트가 곧바로 다시 부를 수 있는 **재확인**이다. 사람 승인 증거는 K19 `approval="human"`.
+
+## 모델 도구
+
+```python
+ModelToolset(
+    Booking,
+    BOOKINGS,                                    # core.listing.ListSpec — 모델이 같아야 한다
+    scopes={"read": "booking.read", "write": "booking.update"},
+    write_fields=["memo", "starts_at"],          # 기본 () → 쓰기 도구 없음
+    service=services,                            # update(principal, pk, changes)·create(principal, values)
+    confirm=["update"],                          # "update"·"create"
+    actions=[ModelAction("cancel", "booking.cancel", services.cancel, args=CancelArgs, destructive=True)],
+    singular="", plural="",                      # 기본 model_name, model_name + "s"
+).register()
+```
+
+| 도구 | 인자 | 답 |
+|---|---|---|
+| `list_<복수>` | `q`(100자까지), `filter`(경로 → 값 객체), `sort`, `page_size`(1–50, 기본 20), `cursor` | core.md 「keyset cursor」의 `{items, total, next_cursor}`. 허용 목록·필드 공개는 목록 정의 그대로 |
+| `get_<단수>` | `id` | 목록과 같은 필드 공개의 한 행. 없거나 다른 테넌트면 `not_found` |
+| `update_<단수>` | `id` + `write_fields` 중 보낸 것만 | `service.update(principal, id, changes)` 뒤 한 행. 보낸 값이 없으면 `invalid_args`. 미리보기 `{"id", "changes": {<필드>: {"from", "to"}}}` |
+| `create_<단수>` | `write_fields` | `service.create(principal, values)` 뒤 한 행. 서비스에 `create` 가 없으면 도구가 없다 |
+| `<동작>_<단수>` | `id` + 동작 인자 모델 | `run(principal, id, args)` 뒤 한 행 |
+
+- 쓰기 필드: 구체 컬럼만. FK·기본 키·편집 불가·없는 필드는 등록 오류(`ImproperlyConfigured`). 상태·금액 같은 값은 `actions` 로.
+- 필드 타입은 모델에서: 문자열(`max_length`), 정수, 실수, 소수(Decimal), 참거짓, 날짜·시각·시간(ISO 8601), UUID. 그 밖의 형은 등록 오류, `choices` 는 그 값들. `null=True` 면 `null` 도 받는다.
+- 인자 모델은 모두 `extra="forbid"` — 허용 목록 밖 키(`status` 등)는 `invalid_args`.
+- 서비스·동작이 `ObjectDoesNotExist` 를 내면 `not_found`.
+- 읽기 도구는 `readOnlyHint`·`idempotentHint`, `update_` 는 `idempotentHint`, 동작은 `destructive` 를 `destructiveHint` 로.
+
 ## 감사
 
 도구 호출마다(스코프 거부 제외) 감사 1건, 업무 트랜잭션 밖에 쓴다 — 도구가 실패해도 남는다.
@@ -128,7 +181,7 @@ def list_bookings(ctx: ToolContext, args: ListArgs) -> dict[str, object]:
 | `result` | `ok` 면 `ok`, 아니면 `error` |
 | `target_type`·`target_id` | `kit_mcp.tool`, 도구 이름 |
 | `via` | `mcp` |
-| `meta` | `tool`, `args`, `outcome`(`ok`·`invalid_args`·`tool_error`·`denied`), `ms`(정수), `error`(실패 코드) |
+| `meta` | `tool`, `args`, `outcome`(`ok`·`invalid_args`·`tool_error`·`denied`·`confirm_issued`), `ms`(정수), `error`(실패 코드) |
 
 `args` 는 검사를 지난 인자(pydantic `SecretStr` 은 가린 값)에서 `secret` 필드 이름·`password` 의 값을 `***` 로 바꾼 것(core.md 「필드 공개」).
 검사에 떨어진 호출은 키만 남기고 값은 모두 `***`.
@@ -137,15 +190,21 @@ def list_bookings(ctx: ToolContext, args: ListArgs) -> dict[str, object]:
 |---|---|---|
 | `<도구 스코프>` | `scope` | `tool`, `via`, `outcome` |
 | `mcp.origin` | `origin` | `origin`(200자까지) |
+| `mcp.confirm` | 「재확인」의 거부 사유 | `tool` |
 | `auth.token.rejected` | auth.md 「토큰 검증」, `aud` 가 다르면 `audience` | |
 
 ## 데모
 
-`django/example/booking/mcp_tools.py` — `list_bookings`(스코프 `booking.read`, 읽기 전용). 인자 `q`(100자까지)·`status`(`""`·`requested`·`confirmed`·`cancelled`)·`page`(1 이상)·`page_size`(1–50).
-HTTP 목록과 같은 목록 정의(`booking.lists.BOOKINGS`)를 써서 필드 공개·검색 규칙이 같다.
+`django/example/booking/mcp_tools.py` — 예약 `ModelToolset`: `list_bookings`·`get_booking`(스코프 `booking.read`),
+`update_booking`(스코프 `booking.update`, 쓰기 필드 `memo`·`starts_at`, 재확인). 서비스는 `booking.services.update`(담당 강사 객체 규칙).
+상태·수업·금액은 MCP 로 바꾸지 않는다 — `invalid_args`. HTTP 목록과 같은 목록 정의(`booking.lists.BOOKINGS`)라 필드 공개·검색 규칙이 같다.
 
 시나리오 시험(`example/tests/test_mcp_demo.py`): claude.ai CIMD 고정본 클라이언트가 원장 동의로 `resource=…/mcp` 토큰을 받아 initialize → tools/list → `list_bookings`.
 `/api` 용 토큰은 `/mcp` 에서 401, `/mcp` 용 토큰은 `/api` 에서 401.
+이어서 cursor 로 두 쪽 넘기기·위조 cursor·다른 학원 예약 `not_found`·허용 목록 밖 필드 거부, 메모·시간 고치기를 미리보기 → 확인 토큰 → 실행,
+인자 바꿔치기·재사용·301초 뒤 만료 거부.
+
+벡터: `spec/vectors/mcp/2025-11-25/transport.json`(전송), `model-tools.json`(모델 도구·cursor·재확인).
 
 ## 시험 도구
 
@@ -154,4 +213,4 @@ HTTP 목록과 같은 목록 정의(`booking.lists.BOOKINGS`)를 써서 필드 �
 
 ## 범위 밖(이 판)
 
-resources·prompts·sampling, stdio, SSE, 세션 ID. `ModelToolset`·`confirm_token` 은 K12, `approval="human"` 은 K19.
+resources·prompts·sampling, stdio, SSE, 세션 ID. `approval="human"`(사람 승인)은 K19.

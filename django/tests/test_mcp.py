@@ -18,6 +18,7 @@ from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.auth.testing import install_test_keys
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.mcp.registry import Tool, ToolContext, registered
+from sandcorp_kit.perm.check import require
 from sandcorp_kit.perm.models import Role, RoleAssignment
 from tests.mcp import kit_token, post, rpc
 from tests.oauth import oauth_client
@@ -133,14 +134,15 @@ def test_invalid_args_audited_by_key_only(token: str) -> None:
     assert event.meta["args"] == {"title": "***", "password": "***"}
 
 
-def test_handler_crash_is_tool_error_and_rolls_back(token: str) -> None:
+def test_handler_crash_is_tool_error_without_detail(token: str) -> None:
     with registered(BOOM):
         body = _post(token, rpc("tools/call", {"name": "t_boom", "arguments": {}})).json()
     result = body["result"]
     assert result["isError"] is True
     assert result["structuredContent"]["error"] == "internal_error"
     assert "secret detail" not in str(result)
-    assert not Tenant.objects.filter(slug="half-written").exists()
+    # 도구를 트랜잭션으로 감싸지 않는다 — 원자성은 서비스 함수 몫
+    assert Tenant.objects.filter(slug="half-written").exists()
     event = AuditEvent.objects.get(action="mcp.tool.called")
     assert (event.meta["outcome"], event.meta["error"]) == ("tool_error", "internal_error")
 
@@ -190,3 +192,20 @@ def test_kit_mcp_tools_table_and_check() -> None:
         with pytest.raises(CommandError, match="t_odd"):
             call_command("kit_mcp_tools", "--check", stdout=io.StringIO())
     call_command("kit_mcp_tools", "--check", stdout=io.StringIO())
+
+
+def _guarded(ctx: ToolContext, args: _Args) -> dict[str, object]:
+    require(ctx.principal, "thing.other")  # 서비스 함수 안의 권한 검사 자리
+    return {}
+
+
+def test_denial_inside_service_keeps_security_record(token: str) -> None:
+    guarded = Tool(
+        name="t_guarded", description="g", scope="thing.read", args=_Args, handler=_guarded
+    )
+    with registered(guarded):
+        body = _post(token, rpc("tools/call", {"name": "t_guarded", "arguments": {}})).json()
+    assert body["result"]["structuredContent"]["error"] == "insufficient_scope"
+    assert AuditEvent.objects.filter(kind=AuditEvent.Kind.SECURITY, action="thing.other").exists()
+    event = AuditEvent.objects.get(action="mcp.tool.called")
+    assert event.meta["outcome"] == "denied"

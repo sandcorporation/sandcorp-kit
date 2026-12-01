@@ -103,6 +103,13 @@ class InvalidFilter(KitError):
     status = 400
 
 
+class InvalidCursor(KitError):
+    """keyset `cursor` 가 위조됐거나 다른 목록 쿼리의 것이다."""
+
+    code = "invalid_cursor"
+    status = 400
+
+
 class FeatureUnavailable(KitError):
     """선택 모듈이 없어 못 하는 기능. 본문에 `module` 을 더한다."""
 

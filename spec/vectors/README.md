@@ -47,6 +47,7 @@
 | `auth/authorization.json` | 인가 서버 authorize·token·refresh — PKCE·`resource` 결속·코드/리프레시 재사용 | `django/tests/test_vectors_auth_authorization.py` |
 | `auth/cimd-fetch.json` | CIMD 문서 받기 — SSRF 방어와 문서 검사 사유 | `django/tests/test_vectors_auth_cimd.py` |
 | `mcp/2025-11-25/transport.json` | MCP 전송 — 판 협상·202·405·배치·판 헤더·Origin·`aud`·413, 도구 목록 거르기·호출 | `django/tests/test_vectors_mcp.py` |
+| `mcp/2025-11-25/model-tools.json` | 모델 도구 — keyset cursor(NULL 끝·위조·다른 쿼리)·쓰기 허용 목록·테넌트 격리·`confirm_token`(인자·사용자 결속, 300초, 1회) | `django/tests/test_vectors_mcp_model_tools.py` |
 
 ### `core/tenant-isolation.json`
 
@@ -172,3 +173,12 @@ MCP 벡터는 규격 판 폴더(`mcp/<판>/`) 아래에 둔다 — `vector` 값�
 `expect`: `status`, `empty`(본문이 비어야 함), `kit_error`(core 오류 형식의 `error`), `www_authenticate`(헤더에 들어 있어야 할 조각),
 `jsonrpc`(답 하나 또는 배열). 답 하나는 `id` 와 다음 중 하나: `result`(그대로 같음), `error_code`, `tool_names`(`tools/list` 이름 순서),
 `structured`·`is_error`(`tools/call` 의 `structuredContent`·`isError`). `null` 인 키는 보지 않는다.
+
+### `mcp/2025-11-25/model-tools.json`
+
+`fixtures`: `tenants`, `members`(테넌트·역할·…), `courses`(`instructor` 는 멤버 이름), `bookings`(`course`·`student`·`starts_at` 또는 `null`, 만든 순서 = id 순서),
+`tokens`(이름 → `member`·`scope`, `aud` 는 데모 MCP 자원), `tools`(데모 예약 `ModelToolset`).
+사례는 `steps`(차례로 부르는 `tools/call`) — 걸음 키는 파일의 `runner` 가 정한다. 한 사례 안에서 DB·시계(초 단위 고정 시계)는 이어진다.
+
+걸음의 `expect`: `error_code`·`fields`(JSON-RPC 오류와 `data.fields`), `tool_error`(`isError: true` 의 `error`),
+`ids`·`next`(목록 항목의 예약 이름 순서, `next_cursor` 가 있는지), `structured`(`structuredContent` 에 들어 있어야 할 부분). `null` 인 키는 보지 않는다.

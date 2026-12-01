@@ -1,0 +1,921 @@
+{
+  "vector": "mcp/2025-11-25/model-tools",
+  "spec": "spec/modules/mcp.md#모델-도구",
+  "description": "모델 도구 묶음 — keyset cursor·필드 허용 목록·테넌트 격리·confirm_token(인자·사용자 결속, 300초, 1회)",
+  "runner": {
+    "steps": "차례로 부르는 tools/call. 한 사례 안에서 DB·시계는 이어진다",
+    "steps[].tool": "도구 이름",
+    "steps[].arguments": "인자. 문자열 `$id:<예약>` 은 그 예약의 id, `$cursor:<n>` 은 n번째 걸음 답의 next_cursor, `$tamper:<n>` 은 그 cursor 의 끝 글자를 바꾼 것, `$confirm:<n>` 은 n번째 걸음 답의 confirm_token",
+    "steps[].token": "fixtures.tokens 의 이름(기본 owner)",
+    "steps[].advance": "부르기 전에 시계를 이만큼(초) 앞으로"
+  },
+  "fixtures": {
+    "tenants": {
+      "hanbit": "한빛 수학학원",
+      "dasom": "다솜 영어학원"
+    },
+    "members": {
+      "owner": {
+        "tenant": "hanbit",
+        "role": "owner",
+        "instructor_of": "math"
+      },
+      "deputy": {
+        "tenant": "hanbit",
+        "role": "owner"
+      }
+    },
+    "courses": {
+      "math": {
+        "tenant": "hanbit",
+        "name": "수학 1반",
+        "instructor": "owner"
+      },
+      "eng": {
+        "tenant": "dasom",
+        "name": "영어 1반"
+      }
+    },
+    "bookings": {
+      "b1": {
+        "course": "math",
+        "student": "가상 학생 1",
+        "starts_at": "2026-03-02T10:00:00+09:00"
+      },
+      "b2": {
+        "course": "math",
+        "student": "가상 학생 2",
+        "starts_at": null
+      },
+      "b3": {
+        "course": "math",
+        "student": "가상 학생 3",
+        "starts_at": "2026-03-01T10:00:00+09:00"
+      },
+      "b9": {
+        "course": "eng",
+        "student": "가상 학생 9",
+        "starts_at": null
+      }
+    },
+    "tokens": {
+      "owner": {
+        "member": "owner",
+        "scope": "booking.read booking.update"
+      },
+      "deputy": {
+        "member": "deputy",
+        "scope": "booking.read booking.update booking.update_any"
+      }
+    },
+    "tools": "데모 ModelToolset(Booking, BOOKINGS, write_fields=[memo, starts_at], confirm=[update])"
+  },
+  "cases": [
+    {
+      "name": "list_pages_with_cursor",
+      "steps": [
+        {
+          "tool": "list_bookings",
+          "arguments": {
+            "page_size": 2
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": null,
+            "ids": [
+              "b1",
+              "b2"
+            ],
+            "next": true,
+            "structured": null
+          }
+        },
+        {
+          "tool": "list_bookings",
+          "arguments": {
+            "page_size": 2,
+            "cursor": "$cursor:0"
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": null,
+            "ids": [
+              "b3"
+            ],
+            "next": false,
+            "structured": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_sort_nulls_last",
+      "steps": [
+        {
+          "tool": "list_bookings",
+          "arguments": {
+            "sort": "starts_at",
+            "page_size": 2
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": null,
+            "ids": [
+              "b3",
+              "b1"
+            ],
+            "next": true,
+            "structured": null
+          }
+        },
+        {
+          "tool": "list_bookings",
+          "arguments": {
+            "sort": "starts_at",
+            "page_size": 2,
+            "cursor": "$cursor:0"
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": null,
+            "ids": [
+              "b2"
+            ],
+            "next": false,
+            "structured": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_sort_desc_nulls_last",
+      "steps": [
+        {
+          "tool": "list_bookings",
+          "arguments": {
+            "sort": "-starts_at",
+            "page_size": 1
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": null,
+            "ids": [
+              "b1"
+            ],
+            "next": true,
+            "structured": null
+          }
+        },
+        {
+          "tool": "list_bookings",
+          "arguments": {
+            "sort": "-starts_at",
+            "page_size": 1,
+            "cursor": "$cursor:0"
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": null,
+            "ids": [
+              "b3"
+            ],
+            "next": true,
+            "structured": null
+          }
+        },
+        {
+          "tool": "list_bookings",
+          "arguments": {
+            "sort": "-starts_at",
+            "page_size": 1,
+            "cursor": "$cursor:1"
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": null,
+            "ids": [
+              "b2"
+            ],
+            "next": false,
+            "structured": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_filter_and_search",
+      "steps": [
+        {
+          "tool": "list_bookings",
+          "arguments": {
+            "q": "학생 2",
+            "filter": {
+              "status": "requested"
+            }
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": null,
+            "ids": [
+              "b2"
+            ],
+            "next": false,
+            "structured": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "forged_cursor",
+      "steps": [
+        {
+          "tool": "list_bookings",
+          "arguments": {
+            "cursor": "eyJxIjoiMCIsInYiOlsxXX0:forged:sig"
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": "invalid_cursor",
+            "ids": null,
+            "next": null,
+            "structured": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "tampered_cursor",
+      "steps": [
+        {
+          "tool": "list_bookings",
+          "arguments": {
+            "page_size": 1
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": null,
+            "ids": [
+              "b1"
+            ],
+            "next": true,
+            "structured": null
+          }
+        },
+        {
+          "tool": "list_bookings",
+          "arguments": {
+            "page_size": 1,
+            "cursor": "$tamper:0"
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": "invalid_cursor",
+            "ids": null,
+            "next": null,
+            "structured": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "cursor_from_other_query",
+      "steps": [
+        {
+          "tool": "list_bookings",
+          "arguments": {
+            "page_size": 1
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": null,
+            "ids": [
+              "b1"
+            ],
+            "next": true,
+            "structured": null
+          }
+        },
+        {
+          "tool": "list_bookings",
+          "arguments": {
+            "page_size": 1,
+            "q": "가상",
+            "cursor": "$cursor:0"
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": "invalid_cursor",
+            "ids": null,
+            "next": null,
+            "structured": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_filter_outside_allowlist",
+      "steps": [
+        {
+          "tool": "list_bookings",
+          "arguments": {
+            "filter": {
+              "memo": "x"
+            }
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": "invalid_filter",
+            "ids": null,
+            "next": null,
+            "structured": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_unknown_argument",
+      "steps": [
+        {
+          "tool": "list_bookings",
+          "arguments": {
+            "page": 2
+          },
+          "expect": {
+            "error_code": -32602,
+            "fields": {
+              "page": [
+                "invalid_args"
+              ]
+            },
+            "tool_error": null,
+            "ids": null,
+            "next": null,
+            "structured": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_page_size_over_50",
+      "steps": [
+        {
+          "tool": "list_bookings",
+          "arguments": {
+            "page_size": 51
+          },
+          "expect": {
+            "error_code": -32602,
+            "fields": {
+              "page_size": [
+                "invalid_args"
+              ]
+            },
+            "tool_error": null,
+            "ids": null,
+            "next": null,
+            "structured": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_own_tenant",
+      "steps": [
+        {
+          "tool": "get_booking",
+          "arguments": {
+            "id": "$id:b1"
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": null,
+            "ids": null,
+            "next": null,
+            "structured": {
+              "id": "$id:b1",
+              "memo": "",
+              "status": "requested"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_other_tenant_not_found",
+      "steps": [
+        {
+          "tool": "get_booking",
+          "arguments": {
+            "id": "$id:b9"
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": "not_found",
+            "ids": null,
+            "next": null,
+            "structured": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_status_rejected",
+      "steps": [
+        {
+          "tool": "update_booking",
+          "arguments": {
+            "id": "$id:b1",
+            "status": "confirmed"
+          },
+          "expect": {
+            "error_code": -32602,
+            "fields": {
+              "status": [
+                "invalid_args"
+              ]
+            },
+            "tool_error": null,
+            "ids": null,
+            "next": null,
+            "structured": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_amount_rejected",
+      "steps": [
+        {
+          "tool": "update_booking",
+          "arguments": {
+            "id": "$id:b1",
+            "amount": 10000
+          },
+          "expect": {
+            "error_code": -32602,
+            "fields": {
+              "amount": [
+                "invalid_args"
+              ]
+            },
+            "tool_error": null,
+            "ids": null,
+            "next": null,
+            "structured": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_course_rejected",
+      "steps": [
+        {
+          "tool": "update_booking",
+          "arguments": {
+            "id": "$id:b1",
+            "course_id": "$id:b2"
+          },
+          "expect": {
+            "error_code": -32602,
+            "fields": {
+              "course_id": [
+                "invalid_args"
+              ]
+            },
+            "tool_error": null,
+            "ids": null,
+            "next": null,
+            "structured": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_memo_null_rejected",
+      "steps": [
+        {
+          "tool": "update_booking",
+          "arguments": {
+            "id": "$id:b1",
+            "memo": null
+          },
+          "expect": {
+            "error_code": -32602,
+            "fields": {
+              "memo": [
+                "invalid_args"
+              ]
+            },
+            "tool_error": null,
+            "ids": null,
+            "next": null,
+            "structured": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_nothing",
+      "steps": [
+        {
+          "tool": "update_booking",
+          "arguments": {
+            "id": "$id:b1"
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": "invalid_args",
+            "ids": null,
+            "next": null,
+            "structured": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_other_tenant_not_found",
+      "steps": [
+        {
+          "tool": "update_booking",
+          "arguments": {
+            "id": "$id:b9",
+            "memo": "x"
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": "not_found",
+            "ids": null,
+            "next": null,
+            "structured": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "confirm_then_run_once",
+      "steps": [
+        {
+          "tool": "update_booking",
+          "arguments": {
+            "id": "$id:b1",
+            "memo": "보강"
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": null,
+            "ids": null,
+            "next": null,
+            "structured": {
+              "status": "confirm_required",
+              "preview": {
+                "id": "$id:b1",
+                "changes": {
+                  "memo": {
+                    "from": "",
+                    "to": "보강"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "tool": "update_booking",
+          "arguments": {
+            "id": "$id:b1",
+            "memo": "보강",
+            "confirm_token": "$confirm:0"
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": null,
+            "ids": null,
+            "next": null,
+            "structured": {
+              "id": "$id:b1",
+              "memo": "보강"
+            }
+          }
+        },
+        {
+          "tool": "update_booking",
+          "arguments": {
+            "id": "$id:b1",
+            "memo": "보강",
+            "confirm_token": "$confirm:0"
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": "invalid_confirm_token",
+            "ids": null,
+            "next": null,
+            "structured": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "confirm_clears_time",
+      "steps": [
+        {
+          "tool": "update_booking",
+          "arguments": {
+            "id": "$id:b1",
+            "starts_at": null
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": null,
+            "ids": null,
+            "next": null,
+            "structured": {
+              "status": "confirm_required"
+            }
+          }
+        },
+        {
+          "tool": "update_booking",
+          "arguments": {
+            "id": "$id:b1",
+            "starts_at": null,
+            "confirm_token": "$confirm:0"
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": null,
+            "ids": null,
+            "next": null,
+            "structured": {
+              "id": "$id:b1",
+              "starts_at": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "confirm_args_changed",
+      "steps": [
+        {
+          "tool": "update_booking",
+          "arguments": {
+            "id": "$id:b1",
+            "memo": "a"
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": null,
+            "ids": null,
+            "next": null,
+            "structured": {
+              "status": "confirm_required"
+            }
+          }
+        },
+        {
+          "tool": "update_booking",
+          "arguments": {
+            "id": "$id:b1",
+            "memo": "b",
+            "confirm_token": "$confirm:0"
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": "invalid_confirm_token",
+            "ids": null,
+            "next": null,
+            "structured": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "confirm_other_booking",
+      "steps": [
+        {
+          "tool": "update_booking",
+          "arguments": {
+            "id": "$id:b1",
+            "memo": "a"
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": null,
+            "ids": null,
+            "next": null,
+            "structured": {
+              "status": "confirm_required"
+            }
+          }
+        },
+        {
+          "tool": "update_booking",
+          "arguments": {
+            "id": "$id:b2",
+            "memo": "a",
+            "confirm_token": "$confirm:0"
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": "invalid_confirm_token",
+            "ids": null,
+            "next": null,
+            "structured": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "confirm_at_300_seconds",
+      "steps": [
+        {
+          "tool": "update_booking",
+          "arguments": {
+            "id": "$id:b1",
+            "memo": "a"
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": null,
+            "ids": null,
+            "next": null,
+            "structured": {
+              "status": "confirm_required"
+            }
+          }
+        },
+        {
+          "tool": "update_booking",
+          "arguments": {
+            "id": "$id:b1",
+            "memo": "a",
+            "confirm_token": "$confirm:0"
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": null,
+            "ids": null,
+            "next": null,
+            "structured": {
+              "memo": "a"
+            }
+          },
+          "advance": 300
+        }
+      ]
+    },
+    {
+      "name": "confirm_after_301_seconds",
+      "steps": [
+        {
+          "tool": "update_booking",
+          "arguments": {
+            "id": "$id:b1",
+            "memo": "a"
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": null,
+            "ids": null,
+            "next": null,
+            "structured": {
+              "status": "confirm_required"
+            }
+          }
+        },
+        {
+          "tool": "update_booking",
+          "arguments": {
+            "id": "$id:b1",
+            "memo": "a",
+            "confirm_token": "$confirm:0"
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": "invalid_confirm_token",
+            "ids": null,
+            "next": null,
+            "structured": null
+          },
+          "advance": 301
+        }
+      ]
+    },
+    {
+      "name": "confirm_other_user",
+      "steps": [
+        {
+          "tool": "update_booking",
+          "arguments": {
+            "id": "$id:b1",
+            "memo": "a"
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": null,
+            "ids": null,
+            "next": null,
+            "structured": {
+              "status": "confirm_required"
+            }
+          }
+        },
+        {
+          "tool": "update_booking",
+          "arguments": {
+            "id": "$id:b1",
+            "memo": "a",
+            "confirm_token": "$confirm:0"
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": "invalid_confirm_token",
+            "ids": null,
+            "next": null,
+            "structured": null
+          },
+          "token": "deputy"
+        }
+      ]
+    },
+    {
+      "name": "confirm_forged",
+      "steps": [
+        {
+          "tool": "update_booking",
+          "arguments": {
+            "id": "$id:b1",
+            "memo": "a",
+            "confirm_token": "eyJ0b29sIjoidXBkYXRlX2Jvb2tpbmcifQ.AAAA"
+          },
+          "expect": {
+            "error_code": null,
+            "fields": null,
+            "tool_error": "invalid_confirm_token",
+            "ids": null,
+            "next": null,
+            "structured": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "confirm_token_not_string",
+      "steps": [
+        {
+          "tool": "update_booking",
+          "arguments": {
+            "id": "$id:b1",
+            "memo": "a",
+            "confirm_token": 5
+          },
+          "expect": {
+            "error_code": -32602,
+            "fields": {
+              "confirm_token": [
+                "invalid_args"
+              ]
+            },
+            "tool_error": null,
+            "ids": null,
+            "next": null,
+            "structured": null
+          }
+        }
+      ]
+    }
+  ]
+}
