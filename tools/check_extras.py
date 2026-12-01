@@ -20,7 +20,6 @@ BASE_APPS = (
     "sandcorp_kit.core",
     "sandcorp_kit.audit",
     "sandcorp_kit.perm",
-    "sandcorp_kit.storage",  # boto3 없이 실린다(s3 어댑터만 boto3)
 )
 BASE_MODULES = (
     "sandcorp_kit.core.listing",
@@ -29,8 +28,6 @@ BASE_MODULES = (
     "sandcorp_kit.audit.record",
     "sandcorp_kit.perm.check",
     "sandcorp_kit.perm.effective",
-    "sandcorp_kit.storage.service",
-    "sandcorp_kit.storage.http",
 )
 AUTH_MODULES = (
     "sandcorp_kit.auth.http",

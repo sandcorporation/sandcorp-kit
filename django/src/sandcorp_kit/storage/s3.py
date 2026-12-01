@@ -17,12 +17,17 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator, Mapping
 from typing import TYPE_CHECKING, ClassVar
 
-import boto3
-from botocore.config import Config
-from botocore.exceptions import ClientError
+try:
+    import boto3
+    from botocore.config import Config
+    from botocore.exceptions import ClientError
+except ImportError:  # `[s3]` extras 없음 — 모듈은 실리고 어댑터를 만들 때 501
+    _HAS_BOTO = False
+else:
+    _HAS_BOTO = True
 
 from sandcorp_kit.core.effects import guard_effect
-from sandcorp_kit.core.errors import Transient
+from sandcorp_kit.core.errors import FeatureUnavailable, Transient
 from sandcorp_kit.core.ext import AccountRef, Adapter
 from sandcorp_kit.storage.backends import (
     CHUNK,
@@ -90,6 +95,8 @@ class S3Storage(Adapter):
         account: AccountRef,
         client: S3Client | None = None,
     ) -> None:
+        if not _HAS_BOTO:
+            raise FeatureUnavailable("s3", "s3 저장소는 `sandcorp-kit[s3]`(boto3)가 필요하다")
         super().__init__(options, account=account)
         self._client = client
 
