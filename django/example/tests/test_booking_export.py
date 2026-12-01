@@ -84,6 +84,16 @@ def test_director_exports_filtered_list_as_xlsx(world: World) -> None:
     ]
 
 
+def test_phone_column_is_formatted_and_old_values_stay_as_typed(world: World) -> None:
+    """연락처 칸 내보내기(M0.2 ⑥) — 읽히는 번호는 `formatted()`, 옛 값은 원문 그대로."""
+    hanbit = Tenant.objects.get(slug="hanbit")
+    with with_tenant(hanbit):
+        Student.objects.filter(name="가상 학생 김").update(phone="+821000001234")
+        Student.objects.filter(name="가상 학생 이").update(phone="옛 값 0000")
+    rows = _sheet(world.director, "filter[status__in]=confirmed,requested&sort=student__name")
+    assert [r[5] for r in rows[1:]] == ["010-0000-1234", "옛 값 0000"]
+
+
 def test_instructor_gets_no_contact_column(world: World) -> None:
     rows = _sheet(world.instructor, "q=김")
     assert rows[0] == ["번호", "상태", "수업 시작", "수업", "학생", "메모"]

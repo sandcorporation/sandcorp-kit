@@ -387,6 +387,32 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 `getattr(x, "now")` 처럼 문자열로 꺼내기 — 는 `tools/check_clock.py`(AST, 시험 `test_check_clock.py` 가 키트 코드를 훑는다)가 막는다.
 허용 자리는 `core/clock.py`·`core/ids.py` 뿐이다. 마이그레이션도 예외가 아니다 — 꼭 필요한 줄은 줄 단위 `noqa` 에 까닭을 단다.
 
+## 전화번호
+
+`sandcorp_kit.core.phone` — 번호를 다루는 함수는 이 파일 하나다. 규칙의 정본은 design.md M0.2 ⑥, 벡터 `vectors/core/phone.json`(값·거부 reason·엑셀 숫자 보정·`from_canonical`·`RawPhone.masked`), 호환 `vectors/core/compat/phone/sheets.json`.
+
+| 이름 | 내용 |
+|---|---|
+| `parse(text)` | 바깥 입력 하나 → `PhoneNumber`. 틀리면 `InvalidPhone(Rejected)` `code=invalid_phone`, `reason` ∈ empty·chars·length·prefix·multiple·not_mobile(`extra.reason`) |
+| `PhoneNumber` | `canonical`(E.164, 국내 전용 대표 번호는 `tel:<숫자>;phone-context=+82`)·`kind`·`legacy`·`accept_kind`·`national()`·`formatted()`·`masked()`. `from_canonical(s)` 은 저장 표현만 |
+| `RawPhone` | 파싱되지 않는 옛 저장 값. 원문과 `masked()`(뒤 4자리만) |
+| `PhoneNumberField` | `CharField(max_length=40)` 에 `canonical`. 읽으면 `PhoneNumber`(옛 값 `RawPhone`), 검증·폼은 `parse`(저장 표현도 받음) → `ValidationError(code="invalid_phone")`, 조회는 `canonical` 비교(옛 값은 원문). 기본 `pii="phone"`(필드 속성) |
+| `kit_core.W201` | 시스템 점검 경고 — `pii="phone"` 인데 `PhoneNumberField` 가 아닌 필드 |
+
+### 입구
+
+| 입구 | 성공 | 거부 |
+|---|---|---|
+| 엑셀 가져오기 `phone` 칸 | `compat/phone/sheets.json#import`·`phone.json#excel`, 데모 `test_student_import.py::test_phone_column_takes_one_number_and_rejects_the_rest` | 줄 오류 `invalid_phone` — 같은 벡터·`compat/errors/sheets-row.json#invalid_phone`·`sheets/import-files.json#row_errors_coordinates` |
+| 엑셀 내보내기 `phone` 칸 | `compat/phone/sheets.json#export`, 데모 `test_booking_export.py::test_phone_column_is_formatted_and_old_values_stay_as_typed` | 거부하지 않는다 — 옛 값은 원문(`#old_text`·`#old_two_numbers`) |
+| 모델·관리 입력(`PhoneNumberField`) | `test_core_phone_field.py::test_model_input_*`·`test_form_success_saves_canonical` | `test_model_validation_rejects_with_invalid_phone`·`test_form_rejects_with_invalid_phone`, 옛 값 `test_old_value_reads_as_raw_phone` |
+| 알림 `notify.send`·`queue_message`·대체 발송, `recipient_for(user)` | 해당 없음 — Y10 | 해당 없음 — Y10 |
+| 알림 email 채널 | 해당 없음 — Y10 | 해당 없음 — Y10 |
+| `OptOut` 쓰기·대조 | 해당 없음 — Y11 | 해당 없음 — Y11 |
+| 목록 필터 `filter[<전화>]`·`__in` | 해당 없음 — Y10 | 해당 없음 — Y10 |
+| 마스킹 `pii="phone"`(K30) | 해당 없음 — Y10(규칙)·K30(적용) | 해당 없음 — Y10·K30 |
+| 전자서명 연락처(M10)·데모 실번호 검사(K33) | 해당 없음 — M10·K33 | 해당 없음 — M10·K33 |
+
 ## 오류 형식
 
 ```json

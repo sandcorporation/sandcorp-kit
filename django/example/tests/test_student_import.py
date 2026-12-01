@@ -170,6 +170,29 @@ def test_preview_then_valid_only_commit(world: World) -> None:
     assert (twice.status_code, twice.json()["error"]) == (409, "already_imported")
 
 
+def test_phone_column_takes_one_number_and_rejects_the_rest(world: World) -> None:
+    """연락처 칸(M0.2 ⑥·C7) — 앞 0 빠진 수 칸·`+82` 는 받고, 여러 번호·010 10자리·NBSP 는 거부."""
+    rows: list[Row] = [
+        ["가상 학생 21", 1000000021],
+        ["가상 학생 22", "+82 10-0000-0022"],
+        ["가상 학생 23", "010-0000-0023, 010-0000-0024"],
+        ["가상 학생 25", "010-0000-0025 010-0000-0026"],
+        ["가상 학생 27", "010-000-0027"],
+        ["가상 학생 28", "010\u00a00000\u00a00028"],
+    ]
+    preview = _upload(world.director, _xlsx(rows))
+    assert preview.status_code == 201, preview.content
+    body = preview.json()
+    assert (body["valid"], body["invalid"]) == (2, 4)
+    assert _coords(body) == {(r, "연락처", "invalid_phone") for r in (4, 5, 6, 7)}
+
+    done = _commit(world.director, body["id"], "valid_only")
+    assert done.status_code == 200, done.content
+    phones = set(_students(world))
+    assert {"010-0000-0021", "010-0000-0022"} <= phones
+    assert not any("0023" in p or "0027" in p for p in phones)
+
+
 def test_all_or_nothing_saves_everything(world: World) -> None:
     rows: list[Row] = [
         ["가상 학생 5", "010-0000-0005", None, None],
