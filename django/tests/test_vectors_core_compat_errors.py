@@ -23,6 +23,7 @@ from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.auth.testing import install_test_keys
 from sandcorp_kit.core import outbox, worker
 from sandcorp_kit.core.clock import FixedClock, use_clock
+from sandcorp_kit.core.clock import clock as current_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import KitError
 from sandcorp_kit.core.middleware import TenantMiddleware, answer
@@ -219,6 +220,11 @@ def _outbox(case: Case) -> dict[str, object]:
         else:
             assert start == "new", start
         worker.run_once("w1")
+        if "rerun_after_minutes" in case:  # 다음 집기(E1 #80 — 재시도 대기 행은 lookup 없이 send)
+            current = current_clock()
+            assert isinstance(current, FixedClock)
+            current.advance(case["rerun_after_minutes"] * 60)
+            worker.run_once("w1")
     finally:
         outbox._handlers.pop(TOPIC, None)
     row.refresh_from_db()
@@ -257,7 +263,18 @@ def observe_worker(case: Case) -> dict[str, object]:
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     "case",
-    cases(WORKER, {"target", "start", "send_raises", "lookup", "retries", "body_raises"}),
+    cases(
+        WORKER,
+        {
+            "target",
+            "start",
+            "send_raises",
+            "lookup",
+            "retries",
+            "body_raises",
+            "rerun_after_minutes",
+        },
+    ),
 )
 def test_worker(case: Case, clock: FixedClock, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(registry, "_jobs", {})

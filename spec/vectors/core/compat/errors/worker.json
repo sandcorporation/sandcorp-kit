@@ -289,6 +289,27 @@
       "lookup": "done"
     },
     {
+      "name": "outbox_e1_reclaimed_lookup_raises_next_pick_sends_without_lookup",
+      "target": "outbox",
+      "start": "reclaimed",
+      "lookup": {
+        "class": "builtins.RuntimeError",
+        "args": [
+          "조회 실패"
+        ]
+      },
+      "rerun_after_minutes": 5,
+      "expect": {
+        "status": "done",
+        "attempts": 3,
+        "last_error": "RuntimeError: 조회 실패",
+        "due_in_minutes": 5,
+        "failed": [],
+        "send_calls": 1,
+        "lookup_calls": 1
+      }
+    },
+    {
       "name": "jobrun_bug_with_retry_left",
       "target": "jobrun",
       "retries": 1,
