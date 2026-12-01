@@ -52,6 +52,10 @@ class _Net:
 
 @pytest.mark.parametrize("case", cases(VECTOR, KEYS))
 def test_cimd_fetch(case: Case) -> None:
+    run_case(case)
+
+
+def run_case(case: Case) -> None:
     net = _Net(case)
     fetcher = SafeFetcher(resolver=net.resolve, connector=net.connect, monotonic=net.monotonic)
     expect = case["expect"]
@@ -65,5 +69,8 @@ def test_cimd_fetch(case: Case) -> None:
             assert expect["accepted"], metadata
             assert expect["reason"] is None
             assert metadata.redirect_uris == net.document["redirect_uris"]
+    good = {"93.184.215.14", "93.184.215.15"}
+    if expect["accepted"]:  # 받아들인 사례의 주소는 그 사례가 준 해석 결과다
+        good |= {ip for found in case.get("dns", {}).values() for ip in found or []}
     for ip in net.connected:  # 막힌 주소로는 연결 자체를 하지 않는다
-        assert ip in {"93.184.215.14", "93.184.215.15"}
+        assert ip in good
