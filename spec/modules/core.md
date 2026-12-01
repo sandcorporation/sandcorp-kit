@@ -276,3 +276,6 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `identity_not_linked` | 401 | 연결된 사용자가 없는 외부 신원(보안 기록) |
 | `identity_in_use` | 409 | 다른 사용자에 연결된 외부 신원 |
 | `last_identity` | 409 | 비밀번호 없는 사용자의 마지막 외부 신원은 끊지 못한다 |
+| `invalid_cursor` | 400 | keyset `cursor` 가 위조·변조됐거나 다른 목록 쿼리의 것이다(「keyset cursor」) |
+| `origin_forbidden` | 403 | MCP 끝점에 허용 목록 밖 `Origin` 이 왔다(보안 기록, spec/modules/mcp.md) |
+| `invalid_confirm_token` | 400 | MCP 쓰기 확인 토큰이 틀렸거나 지났거나 다른 호출의 것이다(까닭은 보안 기록에만) |
