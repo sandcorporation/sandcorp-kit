@@ -20,6 +20,7 @@ from django.utils.module_loading import import_string
 
 from sandcorp_kit.core import phone
 from sandcorp_kit.core.conf import kit_settings
+from sandcorp_kit.core.effects import guard_effect
 from sandcorp_kit.core.errors import Rejected, Transient
 
 if TYPE_CHECKING:
@@ -71,6 +72,7 @@ def channel_paths() -> dict[str, str]:
 
 
 def channel_for(kind: str) -> Channel:
+    guard_effect("channel_for")
     for override in reversed(_overrides):
         if kind in override:
             return override[kind]
@@ -128,6 +130,7 @@ class FakeChannel:
     status_calls: list[str] = field(default_factory=list)
 
     def send(self, message: Message) -> SendResult:
+        guard_effect("채널 send")
         if self.fail:
             raise self.fail.pop(0)
         provider_id = f"fake-{len(self.sent) + 1}"
@@ -174,6 +177,7 @@ class SmtpChannel:
     tracks_delivery: ClassVar[bool] = False
 
     def send(self, message: Message) -> SendResult:
+        guard_effect("채널 send")
         mid = message_id(message.idempotency_key)
         email = EmailMessage(
             subject=message.subject,

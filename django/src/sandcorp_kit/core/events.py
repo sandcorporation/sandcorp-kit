@@ -16,9 +16,7 @@ import hashlib
 import json
 import logging
 import re
-from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
-from contextvars import ContextVar
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Final, Literal, TypedDict, cast
@@ -31,6 +29,11 @@ from sandcorp_kit.core import outbox
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.conf import kit_settings
 from sandcorp_kit.core.context import current_tenant_or_none
+from sandcorp_kit.core.effects import (  # 표지·가드는 effects 에 — 여기서도 쓸 수 있게 다시 낸다
+    SubscriberSideEffect as SubscriberSideEffect,
+)
+from sandcorp_kit.core.effects import current_delivery, delivering
+from sandcorp_kit.core.effects import guard_effect as guard_effect
 from sandcorp_kit.core.errors import KitConfigError, Rejected
 from sandcorp_kit.core.ids import new_ulid
 from sandcorp_kit.core.integrity import is_violation
@@ -56,10 +59,6 @@ class EventTooOld(Rejected):
 
     code = "event_too_old"
     status = 400
-
-
-class SubscriberSideEffect(KitConfigError):
-    """구독자 배달 중의 직접 효과(전송기·채널·제공자·메일). 구독자는 DB 쓰기와 `enqueue` 만 한다."""
 
 
 # --- 저장: event_key ---
@@ -308,36 +307,9 @@ def emit(
 
 
 # --- 배달 ---
-@dataclass(frozen=True)
-class _Delivery:
-    group: str
-    key: str
-
-
-_delivering: ContextVar[_Delivery | None] = ContextVar("sandcorp_kit_delivering", default=None)
-
-
-@contextmanager
-def _delivery(group: str, key: str) -> Iterator[None]:
-    token = _delivering.set(_Delivery(group, key))
-    try:
-        yield
-    finally:
-        _delivering.reset(token)
-
-
-def guard_effect(what: str) -> None:
-    """효과 입구가 부른다 — 구독자 배달 중이면 `SubscriberSideEffect`(→ `dead` + 알림)."""
-    delivery = _delivering.get()
-    if delivery is not None:
-        raise SubscriberSideEffect(
-            f"구독자 {delivery.group} 의 직접 효과({what}) — 구독자는 DB 쓰기와 follow_up 만 한다"
-        )
-
-
 def follow_up(topic: str, payload: Mapping[str, JSON], *, name: str) -> Outbox:
     """구독자가 내는 Outbox 행 — `idempotency_key` 는 `<group>:<event_key>:<name>` 로 고정."""
-    delivery = _delivering.get()
+    delivery = current_delivery()
     if delivery is None:
         raise KitConfigError("follow_up 은 구독자 배달 안에서만 부른다")
     key = f"{delivery.group}:{delivery.key}:{name}"
@@ -381,7 +353,7 @@ class EventHandler:
                     raise
                 log.info("구독 배달 %s: 이미 처리됨(%s)", row.pk, key)
                 return
-            with _delivery(group, key):
+            with delivering(group, key):
                 found.func(envelope)
 
     def lookup(self, row: Outbox) -> outbox.Seen:

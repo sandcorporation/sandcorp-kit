@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, ClassVar, Protocol, cast
 from sandcorp_kit.core import ids
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.conf import kit_settings
+from sandcorp_kit.core.effects import guard_effect
 from sandcorp_kit.core.errors import NeedsHuman, Rejected, Transient
 from sandcorp_kit.notify.channels import (
     Delivery,
@@ -126,6 +127,7 @@ class SolapiChannel:
         return self.transport(method, url, headers, data)
 
     def send(self, message: Message) -> SendResult:
+        guard_effect("채널 send")
         payload: JSONObject = {
             "messages": [message_body(message, solapi_settings().get("PF_ID", ""))]
         }
@@ -153,6 +155,7 @@ class SolapiChannel:
         raise NotImplementedError("솔라피는 멱등 키로 조회할 수 없다")
 
     def status(self, provider_id: str) -> Delivery:
+        guard_effect("채널 status")
         query = urllib.parse.urlencode({"messageId": provider_id})
         try:
             response = self._call("GET", f"/messages/v4/list?{query}")

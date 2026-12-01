@@ -414,3 +414,28 @@ def test_concurrent_delivery_of_same_key_records_one(calls: Calls) -> None:
     assert errors == []
     assert len(calls.seen) == 1
     assert ProcessedEvent.objects.count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_processed_events_migration_rollback_then_forward() -> None:
+    """`0004_processed_events` 되돌림 — 표가 없어졌다 돌아온다. 앞으로 가는 실제 `migrate` 의
+    사전 점검(E141 포함)이 막지 않는다."""
+    from django.db.migrations.executor import MigrationExecutor
+
+    table = ProcessedEvent._meta.db_table
+    MigrationExecutor(connection).migrate([("kit_core", "0003_ops_settings")])
+    try:
+        assert table not in connection.introspection.table_names()
+    finally:
+        call_command("migrate", "kit_core", verbosity=0, skip_checks=False)
+    assert table in connection.introspection.table_names()
+    values = {
+        "source": "kit",
+        "name": NAME,
+        "group": "g.a",
+        "event_id": "e1",
+        "processed_at": START,
+    }
+    ProcessedEvent.objects.create(event_key="r" * 64, **values)
+    with pytest.raises(IntegrityError), transaction.atomic():
+        ProcessedEvent.objects.create(event_key="r" * 64, **values)

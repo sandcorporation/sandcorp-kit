@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import Literal, Protocol, cast
 
 from sandcorp_kit.core.conf import kit_settings
+from sandcorp_kit.core.effects import guard_effect
 
 type JSON = bool | int | float | str | list[JSON] | dict[str, JSON] | None
 Role = Literal["user", "assistant"]
@@ -189,6 +190,7 @@ class AnthropicProvider:
         self.transport = transport or urllib_transport
 
     def complete(self, request: LlmRequest) -> LlmResponse:
+        guard_effect("제공자 complete")
         conf = _conf("anthropic")
         payload: dict[str, JSON] = {
             "model": request.model,
@@ -250,6 +252,7 @@ class OpenAIProvider:
         self.transport = transport or urllib_transport
 
     def complete(self, request: LlmRequest) -> LlmResponse:
+        guard_effect("제공자 complete")
         conf = _conf("openai")
         messages: list[JSON] = [
             {
@@ -364,6 +367,7 @@ class FakeProvider:
         return self
 
     def complete(self, request: LlmRequest) -> LlmResponse:
+        guard_effect("제공자 complete")
         self.requests.append(request)
         if self.steps:
             step = self.steps.pop(0)
@@ -395,6 +399,7 @@ _default: dict[str, LlmProvider] = {}
 
 def provider(name: str) -> LlmProvider:
     """이름(`anthropic`·`openai`·`fake`)으로 제공자를 얻는다. 시험은 `use_provider` 로 바꾼다."""
+    guard_effect("provider")
     if name in _override:
         return _override[name]
     if name not in _default:

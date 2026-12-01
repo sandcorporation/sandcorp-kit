@@ -92,6 +92,7 @@ SANDCORP_KIT = {
     "TENANT_DOMAIN": "academy.test",
     # 감사 행마다 앞 행 해시를 잇는다(spec/modules/audit.md 「해시 사슬」).
     "AUDIT": {"HASH_CHAIN": True},
+    "EMAIL_BACKEND": "django.core.mail.backends.console.EmailBackend",
     # 관리자 로그인(spec/modules/auth.md). 재설정 메일은 콘솔로 나간다.
     "AUTH": {
         "MODES": ["session", "authorization_server", "resource_server"],
@@ -214,10 +215,11 @@ SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
 CSRF_COOKIE_SECURE = True
 # Django 6.1 부터 메일 설정은 MAILERS(EMAIL_BACKEND 는 사용 중단 경고 → 시험에서 오류).
+# 기본 연결은 구독자 메일 가드(kit_core.E141), 원래 백엔드는 SANDCORP_KIT["EMAIL_BACKEND"].
 if django.VERSION >= (6, 1):
-    MAILERS = {"default": {"BACKEND": "django.core.mail.backends.console.EmailBackend"}}
+    MAILERS = {"default": {"BACKEND": "sandcorp_kit.core.mail.GuardedBackend"}}
 else:
-    EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+    EMAIL_BACKEND = "sandcorp_kit.core.mail.GuardedBackend"
 DEFAULT_FROM_EMAIL = "no-reply@academy.test"
 
 # `secret` 필드(학생 `access_code_hash` 등)는 로그에서 지운다.

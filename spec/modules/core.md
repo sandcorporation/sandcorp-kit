@@ -18,6 +18,8 @@ SANDCORP_KIT = {
         "RESOLVER_THREADS": 8,    # 공유 해석 풀 동시 실행 상한(= 끊긴 해석 스레드 누수 상한)
         "RESOLVER_QUEUE": 32,     # 대기 상한. 넘치면 OutboundFailed(resolve, none, saturated)
     },
+    "EVENTS": {"REPLAY_DAYS": 400},  # 「구독」 수신 기한(일)
+    "EMAIL_BACKEND": "django.core.mail.backends.smtp.EmailBackend",  # 「구독」 GuardedBackend 안의 원래 백엔드
 }
 ```
 
@@ -134,6 +136,7 @@ T001–T003 의 금지 이름(`RawSQL`·`raw`·`extra`·`cursor`·`add_extra`·`
 | `kit_core.E002` | base 매니저가 거른다(`Meta.base_manager_name`) |
 | `kit_core.E004` | `TenantManager` 가 아닌 매니저가 하나라도 있다(두 번째 `models.Manager()` 포함) |
 | `kit_core.E003` | `TENANCY` 값이 `single`·`multi` 가 아니다 |
+| `kit_core.E141` | 기본 메일 연결(5.2–6.0 `EMAIL_BACKEND`, 6.1 `MAILERS` 의 모든 별칭)이 `sandcorp_kit.core.mail.GuardedBackend` 가 아니다, 또는 `SANDCORP_KIT["EMAIL_BACKEND"]` 가 `GuardedBackend` 자신이다(「구독」). 설정만 읽는다 — 빈 DB 의 `migrate` 를 막지 않는다 |
 
 벡터: `vectors/core/tenant-isolation.json`.
 
@@ -325,6 +328,74 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 | `GET /readyz` | `{"status": "ok", "checks": {"db": "ok", "outbox": "ok", "worker": "ok", "ops": "ok"}}` | DB 실패(`db: down`), `OUTBOX_MAX_LAG` 보다 오래 밀린 `pending` 행(`outbox: backlog:<건수>`), 90초 안 박동 없음(`worker: stale`), 적용 안 된 `kit_core` 마이그레이션·운영 설정 전역 행 없음(`ops: not_migrated`) 중 하나라도. 본문 `status` 는 `unavailable` |
 
 워커 박동 감시는 워커 밖에서 한다(납품 운영 템플릿).
+
+## 구독 `core.events`
+
+사건 하나를 구독 그룹마다 정확히 한 번 처리한다. 발행은 업무 트랜잭션 안의 Outbox 행(topic `core.event`), 배달은 워커다.
+
+### 발행 `emit(name, *, payload, aggregate=None, tenant=<문맥>, actor=None, source="kit", event_id=None, occurred_at=None, stable_occurred_at=False, signal=None, sender=None)`
+
+- 이름은 `spec/events.md` 의 카탈로그(`KIT_EVENTS` 11개) 또는 `declare_event(name)` 로 더한 것. 없는 이름·형식 틀린 이름은 설정 오류.
+- 동기 신호(`signal`)를 먼저 보내고(인자 그대로), 구독 그룹마다 Outbox `core.event` 행 하나. 행의 `tenant` 는 사건의 테넌트, `idempotency_key` 는 `event_key`.
+- 봉투 `EventEnvelope`: `event_id`·`source`·`name`·`tenant_id`·`aggregate`·`occurred_at`·`received_at`·`deadline_basis`·`schema_version`·`payload`·`actor`.
+
+### 구독자 `@subscriber(name, *, group)`
+
+- 앱의 `subscribers.py` 에 둔다(`kit_core` 가 앱 적재 때 모은다). `(name, group)` 겹침·없는 이름·틀린 그룹 형식은 설정 오류.
+- 구독자 효과는 **DB 쓰기와 `follow_up(topic, payload, *, name)` 뿐**이다. `follow_up` 행의 `idempotency_key` 는 `<group>:<event_key>:<name>` 로 고정 — 재배달해도 같은 행이다.
+
+### 처리 표 `ProcessedEvent`
+
+| 열 | 내용 |
+|---|---|
+| `event_key` | 유일. `sha256(tenant|source|name|group|event_id)` — 칸에 `%`·`|` 가 있을 때만 퍼센트 인코딩, 전역은 `-`. 벡터 `vectors/core/event-key.json` |
+| `tenant`·`source`·`name`·`group`(열 `subscriber_group`)·`event_id`·`processed_at` | 기록 |
+
+배달: 세이브포인트 안에서 처리 표 행을 넣고, 그 유일 제약 위반만 「이미 처리됨」(구독자 0번)으로 본다. 다른 무결성 오류는 그대로 올린다. 구독자 예외 → 처리 표 행도 롤백(재시도에서 1번). 임대가 끝난 행의 `lookup` 은 처리 표를 본다.
+
+### 수신 기한
+
+`EVENTS.REPLAY_DAYS`(기본 400일). 기준은 키트 사건·`stable_occurred_at=True` 출처는 `occurred_at`, 그 밖은 봉투의 `received_at`(재시도·재큐가 바꾸지 않는다). 밖이면 배달은 `EventTooOld`(400 `event_too_old`, 행 `dead`), `kit_outbox requeue` 는 `requeue_check("core.event")` 훅이 거부하고 상태를 바꾸지 않는다.
+
+### 효과 입구 가드
+
+배달 중에는 문맥 표지(`core.effects.delivering`)가 서고, 효과 입구가 `guard_effect` 로 표지를 보면 설정 오류 `SubscriberSideEffect`(→ 행 `dead` + 운영 알림, 처리 표 행 롤백). 표지 밖에서는 아무것도 하지 않는다.
+
+| 효과 입구 | 막는 자리 |
+|---|---|
+| 바깥 HTTP | 전송기 `Transmitter.fetch`(관문 `core.outbound`) |
+| 알림 채널 | `notify.channels.channel_for()`, 키트 채널의 `send`(`FakeChannel`·`SmtpChannel`·`SolapiChannel`)·`status`(솔라피) |
+| AI 제공자 | `ai.providers.provider()`, 키트 제공자의 `complete` |
+| 메일 | `core.mail.GuardedBackend.send_messages` — Django `send_mail`·`EmailMessage.send` 가 모두 지난다 |
+
+메일: 기본 메일 연결을 `sandcorp_kit.core.mail.GuardedBackend` 로 두고(5.2–6.0 `EMAIL_BACKEND`, 6.1 `MAILERS["default"]["BACKEND"]`), 원래 백엔드는 `SANDCORP_KIT["EMAIL_BACKEND"]`(기본 SMTP). 생성 인자는 원래 백엔드로 그대로 간다. 점검 `kit_core.E141`. 허용 메일 연결은 이 기본 연결 하나다.
+
+정적 검사(보조):
+
+| 검사 | 잡는 것 |
+|---|---|
+| ruff banned-api | `smtplib.SMTP`·`SMTP_SSL`·`LMTP`(예외 클래스는 허용) |
+| `tools/check_effects.py` F001 | `get_connection(backend=…)`·`get_connection("…")` |
+| `tools/check_effects.py` F002 | `subscribers.py` 의 효과 모듈 import — `core.outbound`·`core.mail`·`notify.channels`·`notify.solapi`·`ai.providers`·`django.core.mail`·`smtplib`·바깥 HTTP·소켓 |
+
+예외 줄은 끝에 `# check_effects: allow — <까닭>`.
+
+### 입구
+
+| 입구 | 성공 | 거부 |
+|---|---|---|
+| 첫 배달 | `test_core_events.py::test_first_delivery_calls_subscriber_once_and_records` | `test_core_events.py::test_subscriber_exception_rolls_back_record_and_retry_calls_once` |
+| 임대 만료 재배달 | `test_core_events.py::test_lease_expired_redelivery_does_not_call_again`(처리 표 → 0번) | 위와 같음 |
+| 같은 바깥 사건 다시 | `test_core_events.py::test_same_external_event_again_is_zero_and_other_tenant_or_source_is_each_once` | `test_core_events.py::test_same_external_event_in_a_new_outbox_row_is_zero` |
+| 키 직렬화·NULL·동시 INSERT | `vectors/core/event-key.json`, `test_core_events.py::test_event_key_fields_do_not_collide` | `test_core_events.py::test_concurrent_delivery_of_same_key_records_one`(PostgreSQL·MySQL, SQLite 는 한 연결 순차) |
+| 수신 기한 | `test_core_events.py::test_kit_event_deadline_uses_occurred_at_with_400_day_boundary` | `test_core_events.py::test_external_without_stable_occurred_at_uses_received_at` |
+| `kit_outbox requeue` | `test_core_events.py::test_requeued_processed_event_calls_zero` | `test_core_events.py::test_kit_outbox_requeue_of_too_old_event_is_refused_and_unchanged` |
+| `kit_events requeue` | 해당 없음 — Y18 | 해당 없음 — Y18 |
+| 구독자 예외·롤백 | `test_core_events.py::test_subscriber_exception_rolls_back_record_and_retry_calls_once`(재시도에서 1번) | 위와 같음(처리 표 행 없음) |
+| 직접 효과 | `test_core_effects.py::test_same_helper_outside_delivery_passes`(배달 밖 같은 도우미 통과)·`test_follow_up_is_allowed_in_subscriber` | `test_core_effects.py::test_effect_through_helper_in_subscriber_is_refused`(`send_mail`·`EmailMessage.send`·전송기·`channel_for`·`provider`)·`test_held_channel_and_provider_are_refused_too`, 감싸지 않은 메일 → `test_unwrapped_mail_backend_is_e141`, `subscribers.py` import → `test_effect_path_is_reported` |
+| 다른 무결성 오류 | 해당 없음(거부만) | `test_core_events.py::test_other_integrity_error_in_subscriber_is_not_swallowed` |
+| 마이그레이션 `0004_processed_events` | `test_core_events.py::test_processed_events_migration_rollback_then_forward` | 위와 같음(되돌림) |
+| 데모 | `example/tests/test_subscribers_demo.py::test_import_committed_queues_summary_mail_outside_delivery` | `example/tests/test_subscribers_demo.py::test_subscriber_sending_mail_directly_is_dead_without_mail` |
 
 ## 상태 전이표
 
@@ -764,7 +835,7 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | MCP 전송·인자 파싱 | `mcp-transport` | `mcp/2025-11-25/transport.json` | `compat/errors/direct.json#mcp_bearer_malformed`·`#mcp_origin_forbidden` |
 | Outbox 처리기 `send` | `worker` | `test_core_worker_entrances.py::test_outbox_success_done_without_side_effects`·`compat/errors/worker.json#outbox_send_ok` | `compat/errors/worker.json#outbox_send_*`(갈래·설정 오류·버그), `test_core_worker_entrances.py::test_outbox_*`(재시도 0·보안 기록·알림·콜백 예외), Message 는 `compat/notify-message/message.json` |
 | `kit_jobs` 작업 본문 | `worker` | `test_core_worker_entrances.py::test_jobrun_success_ok`·`compat/errors/worker.json#jobrun_ok` | `compat/errors/worker.json#jobrun_*`, `test_core_worker_entrances.py::test_jobrun_*` |
-| 구독 배달 | `worker` | 해당 없음 — Y17 | 해당 없음 — Y17 |
+| 구독 배달 | `worker` | `test_core_events.py::test_first_delivery_calls_subscriber_once_and_records` | 수신 기한 밖 `EventTooOld` → `dead`(`test_core_events.py::test_kit_event_deadline_uses_occurred_at_with_400_day_boundary`), `SubscriberSideEffect` → `dead` + 알림(`test_core_effects.py::test_effect_through_helper_in_subscriber_is_refused`) |
 
 ### 공유 허용
 
