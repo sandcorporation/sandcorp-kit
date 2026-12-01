@@ -828,6 +828,9 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `already_imported` | 409 | 같은 테넌트에서 같은 파일을 이미 확정했다(sheets) |
 | `revalidation_failed` | 409 | 확정 때 다시 검증한 결과가 미리보기와 달라 all_or_nothing 확정을 거부했다(sheets) |
 | `import_invalid` | 400 | 오류 줄이 있어 all_or_nothing 확정을 거부했다(sheets) |
+| `upload_rejected` | 400 | 올리기 시작 인자가 purpose 정책 밖이다(`fields` 에 size·content_type·sha256·name·purpose·file)(storage) |
+| `upload_mismatch` | 409 | 올린 바이트가 선언과 다르다 — `reason` ∈ missing·size·sha256·content_type·changed(storage) |
+| `bad_signature` | 403 | 서명 주소가 맞지 않거나 만료됐다(보안 기록)(storage) |
 | `ai_budget_exceeded` | 429 | 이번 달 AI 한도를 넘어 호출하지 않았다. `run` 은 실행 id(ai) |
 | `ai_refused` | 422 | 모델이 답을 거절했다(ai) |
 | `ai_unavailable` | 503 | 용도 경로의 모든 모델이 실패했다(ai) |
@@ -943,6 +946,9 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | http | `role_protected` | 403 | `perm.roles.RoleProtected` |  | `security` |  | `core/compat/errors/http.json#perm_roles_RoleProtected` |
 | http | `already_imported` | 409 | `sheets.importing.AlreadyImported` |  |  |  | `core/compat/errors/http.json#sheets_importing_AlreadyImported` |
 | http | `import_invalid` | 400 | `sheets.importing.ImportInvalid` |  |  |  | `core/compat/errors/http.json#sheets_importing_ImportInvalid` |
+| http | `upload_rejected` | 400 | `storage.errors.UploadRejected` |  |  |  | `core/compat/errors/http.json#storage_errors_UploadRejected` |
+| http | `upload_mismatch` | 409 | `storage.errors.UploadMismatch` |  |  | `reason` | `core/compat/errors/http.json#storage_errors_UploadMismatch` |
+| http | `bad_signature` | 403 | `storage.signing.BadSignature` |  | `security` |  | `core/compat/errors/http.json#storage_signing_BadSignature` |
 | http | `import_state` | 409 | `sheets.importing.ImportState` |  |  |  | `core/compat/errors/http.json#sheets_importing_ImportState` |
 | http | `revalidation_failed` | 409 | `sheets.importing.RevalidationFailed` |  |  |  | `core/compat/errors/http.json#sheets_importing_RevalidationFailed` |
 | http | `file_too_large` | 413 | `sheets.reader.FileTooLarge` |  |  |  | `core/compat/errors/http.json#sheets_reader_FileTooLarge` |

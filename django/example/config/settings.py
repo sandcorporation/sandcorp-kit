@@ -26,6 +26,7 @@ INSTALLED_APPS = [
     "sandcorp_kit.jobs",
     "sandcorp_kit.sheets",
     "sandcorp_kit.ai",
+    "sandcorp_kit.storage",
     "booking",
 ]
 
@@ -88,6 +89,7 @@ LANGUAGE_CODE = "ko-kr"
 
 # 공개 데모 모드 — 환경 변수를 옮기는 것은 프로젝트 settings 다(키트는 환경 변수를 읽지 않는다).
 DEMO_MODE = os.environ.get("DEMO_MODE") == "1"
+STORAGE_ROOT = os.environ.get("KIT_STORAGE_ROOT", "")
 
 # 데모는 학원 여럿을 한 서버에 둔다. `TENANT_DOMAIN` 은 예약 도메인(.test)만 쓴다.
 SANDCORP_KIT = {
@@ -184,7 +186,18 @@ SANDCORP_KIT = {
             if DEMO_MODE
             else {"email": "smtp"}
         ),
+        # 파일 저장소(M11): `KIT_STORAGE_ROOT` 가 있으면 그 폴더(local), 없으면 암묵 fake.
+        **({"storage.backend": "local"} if STORAGE_ROOT and not DEMO_MODE else {}),
     },
+    "ADAPTERS": (
+        {
+            "storage.backend": {
+                "local": {"default": {"ID": "local-demo", "OPTIONS": {"ROOT": STORAGE_ROOT}}}
+            }
+        }
+        if STORAGE_ROOT
+        else {}
+    ),
     # 학원 역할(spec/modules/perm.md 「데모」). owner 는 `*`.
     "PERM": {
         "ROLES": {

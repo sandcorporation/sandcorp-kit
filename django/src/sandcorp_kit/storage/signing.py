@@ -1,0 +1,118 @@
+"""Django 뷰가 받는 서명 주소(local·fake 어댑터) — HMAC-SHA256.
+
+주소: `<prefix>o/<key>?m=<GET|PUT>&e=<만료 epoch>&ct=<형식>&n=<길이>&fn=<내려받을 이름>&s=<서명>`.
+서명은 (어댑터 계정 ID, 메서드, 키, 만료, 형식, 길이, 이름)을 덮는다 — 어느 하나라도
+바꾸면 `verify` 가 거부한다. 비밀은 계정 옵션 `SIGNING_KEY`, 없으면 `SECRET_KEY` 에서 소금을 쳐
+뽑는다(`salted_hmac`). 비밀·서명은 로그·오류 본문에 넣지 않는다.
+"""
+
+from __future__ import annotations
+
+import hmac
+from dataclasses import dataclass
+from urllib.parse import quote, urlencode
+
+from django.conf import settings
+from django.urls import reverse
+from django.utils.crypto import salted_hmac
+
+from sandcorp_kit.core.clock import now
+from sandcorp_kit.core.errors import NotPermitted
+from sandcorp_kit.storage.backends import Method, PutLimits
+
+SALT = "sandcorp_kit.storage.signing"
+
+
+class BadSignature(NotPermitted):
+    """서명이 틀렸거나 만료됐다(403). 어느 쪽인지 말하지 않는다."""
+
+    code = "bad_signature"
+    status = 403
+    security = True
+
+
+def _bad() -> BadSignature:
+    return BadSignature("서명 주소가 맞지 않거나 만료됐다")
+
+
+@dataclass(frozen=True, slots=True)
+class Signed:
+    account: str
+    method: Method
+    key: str
+    expires_at: int
+    content_type: str = ""
+    length: int = 0
+    filename: str = ""
+
+
+def _secret(signing_key: str) -> str:
+    return signing_key or str(settings.SECRET_KEY)
+
+
+def _mac(signing_key: str, signed: Signed) -> str:
+    text = "\n".join(
+        (
+            signed.account,
+            signed.method,
+            signed.key,
+            str(signed.expires_at),
+            signed.content_type,
+            str(signed.length),
+            signed.filename,
+        )
+    )
+    return salted_hmac(SALT, text, secret=_secret(signing_key), algorithm="sha256").hexdigest()
+
+
+def sign(
+    signing_key: str,
+    account: str,
+    key: str,
+    method: Method,
+    expires: int,
+    filename: str | None,
+    limits: PutLimits | None,
+) -> str:
+    signed = Signed(
+        account,
+        method,
+        key,
+        int(now().timestamp()) + expires,
+        "" if limits is None else limits.content_type,
+        0 if limits is None else limits.length,
+        filename or "",
+    )
+    query = {"m": method, "e": str(signed.expires_at), "s": _mac(signing_key, signed)}
+    if limits is not None:
+        query |= {"ct": limits.content_type, "n": str(limits.length)}
+    if filename:
+        query["fn"] = filename
+    base = reverse("kit-storage-object", kwargs={"key": key})
+    return f"{quote(base, safe='/')}?{urlencode(query)}"
+
+
+def verify(signing_key: str, account: str, key: str, query: dict[str, str]) -> Signed:
+    """주소의 쿼리를 검사해 서명 내용을 돌려준다. 틀리거나 만료면 `BadSignature`."""
+    try:
+        method = query["m"]
+        expires_at = int(query["e"])
+        length = int(query.get("n", "0"))
+    except (KeyError, ValueError):
+        raise _bad() from None
+    if method not in ("GET", "PUT"):
+        raise _bad()
+    signed = Signed(
+        account,
+        "GET" if method == "GET" else "PUT",
+        key,
+        expires_at,
+        query.get("ct", ""),
+        length,
+        query.get("fn", ""),
+    )
+    if not hmac.compare_digest(_mac(signing_key, signed), query.get("s", "")):
+        raise _bad()
+    if now().timestamp() >= expires_at:
+        raise _bad()
+    return signed

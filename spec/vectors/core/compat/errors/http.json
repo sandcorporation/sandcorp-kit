@@ -1437,6 +1437,97 @@
         "security": false,
         "signal": 1
       }
+    },
+    {
+      "name": "storage_signing_BadSignature",
+      "class": "sandcorp_kit.storage.signing.BadSignature",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 403,
+        "body": {
+          "error": "bad_signature",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": true,
+        "signal": 1
+      }
+    },
+    {
+      "name": "storage_errors_UploadRejected",
+      "class": "sandcorp_kit.storage.errors.UploadRejected",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "upload_rejected",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "storage_errors_UploadMismatch",
+      "class": "sandcorp_kit.storage.errors.UploadMismatch",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        },
+        "extra": {
+          "reason": "sha256"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "upload_mismatch",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          },
+          "reason": "sha256"
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
     }
   ]
 }

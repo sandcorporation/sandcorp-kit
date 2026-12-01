@@ -1,0 +1,439 @@
+"""파일 저장소(M11) — 서비스·서명 주소 끝점·관리 명령·fake/local 어댑터.
+
+design.md M11 「시험 기준」: 서명 PUT·GET / 만료 주소 거부 / 다른 테넌트 키 서명 거부 / 크기·해시
+불일치 시 ready 안 됨 / `complete` 뒤 살아 있는 PUT 주소로 다시 올려도 ready 파일 그대로 / 읽기
+도중 임시 객체를 바꿔도 불변 키 해시 = 기록된 sha256 / SERVER_COPY 에서 검증 뒤 덮어쓰기 →
+ready 안 됨 / 불변 키로 PUT 서명 요청 거부. S3 실연동(MinIO)은 `test_storage_s3.py`(Stubber).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import timedelta
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from django.core.management import call_command
+from django.test import Client, override_settings
+
+from sandcorp_kit.core.clock import FixedClock, use_clock
+from sandcorp_kit.core.context import with_tenant
+from sandcorp_kit.core.errors import InsufficientScope, NotFound, NotPermitted
+from sandcorp_kit.core.ext.adapter import AccountRef, make
+from sandcorp_kit.core.ext.testing import for_this_test
+from sandcorp_kit.core.models import Membership, Tenant
+from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
+from sandcorp_kit.perm.effective import membership_scopes
+from sandcorp_kit.storage import service, slots
+from sandcorp_kit.storage.backends import ObjectMissing
+from sandcorp_kit.storage.errors import UploadMismatch, UploadRejected
+from sandcorp_kit.storage.fake import FakeStorage
+from sandcorp_kit.storage.local import LocalStorage
+from sandcorp_kit.storage.models import StoredFile
+from sandcorp_kit.storage.policy import PURPOSES, Purpose
+from tests.people import login, member
+
+if TYPE_CHECKING:
+    from django.test.client import _MonkeyPatchedWSGIResponse as Response
+
+pytestmark = pytest.mark.django_db
+
+DOCS = Purpose(
+    "docs",
+    max_size=1024,
+    content_types=frozenset({"text/plain", "image/png", "application/pdf"}),
+    write_scope="booking.update",
+    read_scope="booking.read",
+    retain=timedelta(days=30),
+)
+BYTES = b"hello storage " * 10
+SHA = hashlib.sha256(BYTES).hexdigest()
+HANBIT = {"X-Tenant": "hanbit"}
+JSON: dict[str, Any] = {"content_type": "application/json", "headers": HANBIT}
+
+
+@dataclass
+class World:
+    hanbit: Tenant
+    dasom: Tenant
+    director: Membership
+    viewer: Membership
+    fake: FakeStorage
+
+
+@pytest.fixture
+def world() -> Iterator[World]:
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
+    dasom = Tenant.objects.create(slug="dasom", name="다솜")
+    director = member(hanbit, "director", "admin")
+    viewer = member(hanbit, "viewer", "viewer")
+    fake = FakeStorage()
+    for_this_test(PURPOSES.override({"docs": DOCS}))
+    for_this_test(slots.backend.override(fake))
+    yield World(hanbit, dasom, director, viewer, fake)
+
+
+def web(m: Membership) -> Principal:
+    return Principal(
+        iss=SESSION_ISSUER,
+        sub=str(m.user_id),
+        kind="user",
+        via="web",
+        user_id=str(m.user_id),
+        tenant_id=m.tenant_id,
+        membership_id=m.pk,
+        scopes=membership_scopes(m.pk),
+    )
+
+
+def _begin(w: World, data: bytes = BYTES, **kwargs: object) -> service.Upload:
+    values: dict[str, object] = {
+        "name": "a.txt",
+        "size": len(data),
+        "content_type": "text/plain",
+        "sha256": hashlib.sha256(data).hexdigest(),
+    } | kwargs
+    with with_tenant(w.hanbit):
+        return service.begin_upload(web(w.director), "docs", **values)  # type: ignore[arg-type]
+
+
+def _put(url: str, data: bytes, content_type: str = "text/plain") -> Response:
+    return Client().put(url, data=data, content_type=content_type)
+
+
+def _complete(w: World, file_id: str) -> StoredFile:
+    with with_tenant(w.hanbit):
+        return service.complete(web(w.director), file_id)
+
+
+# --- 서비스: 올리기 → ready → 내려받기 ---
+
+
+def test_signed_put_complete_and_signed_get(world: World) -> None:
+    upload = _begin(world)
+    assert upload.file.status == "pending"
+    assert upload.file.incoming_key.startswith(f"{world.hanbit.pk}/_incoming/")
+    assert _put(upload.url, BYTES).status_code == 200
+    stored = _complete(world, upload.file.pk)
+    assert stored.status == "ready"
+    assert stored.retain_until is not None
+    assert world.fake.read(stored.key) == BYTES
+    assert world.fake.read(stored.incoming_key) is None  # 임시 객체는 지운다
+    with with_tenant(world.hanbit):
+        url = service.download_url(web(world.viewer), stored.pk)
+    got = Client().get(url)
+    assert got.status_code == 200
+    assert b"".join(got.streaming_content) == BYTES  # type: ignore[attr-defined]
+    assert got["Content-Disposition"].startswith("attachment")
+    assert got["X-Content-Type-Options"] == "nosniff"
+
+
+def test_complete_is_idempotent(world: World) -> None:
+    upload = _begin(world)
+    _put(upload.url, BYTES)
+    first = _complete(world, upload.file.pk)
+    assert _complete(world, upload.file.pk).ready_at == first.ready_at
+
+
+def test_ready_and_deleted_events(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[tuple[str, object]] = []
+    original = service.emit  # type: ignore[attr-defined]
+
+    def spy(name: str, **kwargs: object) -> object:
+        seen.append((name, kwargs["payload"]))
+        return original(name, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(service, "emit", spy)  # 사건 이름·페이로드 기록
+    upload = _begin(world)
+    _put(upload.url, BYTES)
+    stored = _complete(world, upload.file.pk)
+    with with_tenant(world.hanbit):
+        service.delete_file(web(world.director), stored.pk)
+    payload = {"file": stored.pk, "purpose": "docs"}
+    assert seen == [("storage.file.ready", payload), ("storage.file.deleted", payload)]
+    assert world.fake.read(stored.key) is None
+    with with_tenant(world.hanbit), pytest.raises(NotFound):
+        service.get_file(web(world.director), stored.pk)
+
+
+# --- 서명 주소 거부 ---
+
+
+def test_expired_and_tampered_urls_rejected(world: World) -> None:
+    clock = FixedClock()
+    with use_clock(clock):
+        upload = _begin(world)
+        clock.advance(301)
+        late = _put(upload.url, BYTES)
+    assert (late.status_code, late.json()["error"]) == (403, "bad_signature")
+    fresh = _begin(world)
+    tampered = fresh.url.replace("&s=", "&s=0")
+    assert _put(tampered, BYTES).status_code == 403
+    other_key = fresh.url.replace(fresh.file.incoming_key, fresh.file.key)
+    assert _put(other_key, BYTES).status_code == 403
+    assert Client().get(fresh.url).status_code == 403  # PUT 서명으로 GET 못 함
+    wrong_type = _put(fresh.url, BYTES, content_type="text/html")
+    assert wrong_type.status_code == 403
+    assert _put(fresh.url, BYTES + b"x").status_code == 403  # 길이가 서명과 다름
+    assert world.fake.read(fresh.file.incoming_key) is None
+    body = late.content.decode()
+    assert "s=" not in body and fresh.url not in body  # 서명·주소를 오류 본문에 싣지 않음
+
+
+def test_other_tenant_key_and_put_to_immutable_key_refused(world: World) -> None:
+    upload = _begin(world)
+    with with_tenant(world.hanbit):
+        with pytest.raises(NotPermitted):
+            service.sign(world.fake, f"{world.dasom.pk}/_incoming/X", "PUT")
+        with pytest.raises(NotPermitted):
+            service.sign(world.fake, f"{world.dasom.pk}/docs/X", "GET")
+        with pytest.raises(NotPermitted):
+            service.sign(world.fake, upload.file.key, "PUT")
+
+
+def test_other_tenant_cannot_see_file(world: World) -> None:
+    upload = _begin(world)
+    _put(upload.url, BYTES)
+    stored = _complete(world, upload.file.pk)
+    outsider = member(world.dasom, "outsider", "admin")
+    with with_tenant(world.dasom):
+        with pytest.raises(NotFound):
+            service.get_file(web(outsider), stored.pk)
+        with pytest.raises(NotFound):
+            service.download_url(web(outsider), stored.pk)
+
+
+# --- 검증 ---
+
+
+@pytest.mark.parametrize(
+    ("sent", "reason"),
+    [
+        (BYTES[:-1], "size"),
+        (BYTES[:-1] + b"X", "sha256"),
+    ],
+)
+def test_mismatch_never_ready(world: World, sent: bytes, reason: str) -> None:
+    upload = _begin(world)
+    world.fake.write(upload.file.incoming_key, sent)
+    with pytest.raises(UploadMismatch) as caught:
+        _complete(world, upload.file.pk)
+    assert caught.value.extra["reason"] == reason
+    upload.file.refresh_from_db()
+    assert upload.file.status == "pending"
+    assert world.fake.read(upload.file.key) is None
+
+
+def test_missing_upload_and_content_sniff(world: World) -> None:
+    upload = _begin(world)
+    with pytest.raises(UploadMismatch) as caught:
+        _complete(world, upload.file.pk)
+    assert caught.value.extra["reason"] == "missing"
+    png = _begin(world, content_type="image/png")  # 텍스트를 PNG 로 선언
+    world.fake.write(png.file.incoming_key, BYTES)
+    with pytest.raises(UploadMismatch) as caught:
+        _complete(world, png.file.pk)
+    assert caught.value.extra["reason"] == "content_type"
+
+
+def test_live_put_url_after_complete_cannot_change_ready_file(world: World) -> None:
+    upload = _begin(world)
+    _put(upload.url, BYTES)
+    stored = _complete(world, upload.file.pk)
+    evil = b"E" * len(BYTES)
+    assert _put(upload.url, evil).status_code == 200  # 아직 살아 있는 주소 — 임시 키에만 쓴다
+    assert world.fake.read(stored.key) == BYTES
+    assert _complete(world, stored.pk).sha256 == SHA
+
+
+def test_overwrite_during_read_keeps_verified_bytes(world: World) -> None:
+    """경합 — 첫 청크를 읽은 뒤 임시 객체를 다른 바이트로 바꿔도 불변 키 바이트의 해시 = sha256."""
+    racing = FakeStorage(chunk=8)
+    upload = _begin(world)
+    racing.write(upload.file.incoming_key, BYTES, "text/plain")
+
+    def swap(key: str, n: int) -> None:
+        if n == 1:
+            racing.write(key, b"Z" * len(BYTES))
+
+    racing.on_chunk = swap
+    with slots.backend.override(racing):
+        stored = _complete(world, upload.file.pk)
+    data = racing.read(stored.key)
+    assert data is not None
+    assert hashlib.sha256(data).hexdigest() == stored.sha256 == SHA
+
+
+def test_server_copy_refuses_overwrite_after_verify(world: World) -> None:
+    upload = _begin(world)
+    world.fake.write(upload.file.incoming_key, BYTES)
+
+    def overwrite(src: str, dst: str) -> None:
+        world.fake.write(src, b"Z" * len(BYTES))
+
+    world.fake.on_copy = overwrite
+    with (
+        override_settings(SANDCORP_KIT={**_kit(), "STORAGE": {"SERVER_COPY": True}}),
+        slots.backend.override(world.fake),  # 설정이 바뀌면 슬롯이 다시 묶인다
+        pytest.raises(UploadMismatch) as caught,
+    ):
+        _complete(world, upload.file.pk)
+    assert caught.value.extra["reason"] == "changed"
+    upload.file.refresh_from_db()
+    assert upload.file.status == "pending"
+    assert world.fake.read(upload.file.key) is None
+
+
+def test_server_copy_happy_path(world: World) -> None:
+    upload = _begin(world)
+    world.fake.write(upload.file.incoming_key, BYTES)
+    with (
+        override_settings(SANDCORP_KIT={**_kit(), "STORAGE": {"SERVER_COPY": True}}),
+        slots.backend.override(world.fake),
+    ):
+        stored = _complete(world, upload.file.pk)
+    assert stored.status == "ready"
+    assert world.fake.read(stored.key) == BYTES
+
+
+def _kit() -> dict[str, object]:
+    from django.conf import settings
+
+    return dict(settings.SANDCORP_KIT)
+
+
+# --- 정책·권한 ---
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "field"),
+    [
+        ({"size": 2048}, "size"),
+        ({"size": 0}, "size"),
+        ({"content_type": "text/html"}, "content_type"),
+        ({"sha256": "zz"}, "sha256"),
+        ({"name": "../a"}, "name"),
+    ],
+)
+def test_policy_rejects(world: World, kwargs: dict[str, object], field: str) -> None:
+    with pytest.raises(UploadRejected) as caught:
+        _begin(world, BYTES, **kwargs)
+    assert field in caught.value.fields
+    with with_tenant(world.hanbit):
+        assert not StoredFile.objects.exists()
+
+
+def test_scope_required(world: World) -> None:
+    with with_tenant(world.hanbit):
+        with pytest.raises(UploadRejected):
+            service.begin_upload(
+                web(world.director), "nope", name="a", size=1, content_type="text/plain", sha256=SHA
+            )
+        with pytest.raises(InsufficientScope):
+            service.begin_upload(
+                web(world.viewer), "docs", name="a", size=1, content_type="text/plain", sha256=SHA
+            )
+    upload = _begin(world)
+    with with_tenant(world.hanbit), pytest.raises(InsufficientScope):
+        service.complete(web(world.viewer), upload.file.pk)
+
+
+# --- HTTP ---
+
+
+def test_http_flow_and_refusals(world: World) -> None:
+    director = login(world.director)
+    viewer = login(world.viewer)
+    body = {"purpose": "docs", "name": "a.txt", "size": len(BYTES)}
+    body |= {"content_type": "text/plain", "sha256": SHA}
+    begun = director.post("/kit/storage/uploads", body, **JSON)
+    assert begun.status_code == 201, begun.content
+    file_id = begun.json()["file"]["id"]
+    assert "key" not in begun.json()["file"]
+    up = begun.json()["upload"]
+    assert _put(up["url"], BYTES, up["headers"]["Content-Type"]).status_code == 200
+    done = director.post(f"/kit/storage/files/{file_id}/complete", headers=HANBIT)
+    assert (done.status_code, done.json()["status"]) == (200, "ready")
+    link = viewer.get(f"/kit/storage/files/{file_id}/download", headers=HANBIT)
+    assert link.status_code == 200
+    assert Client().get(link.json()["url"]).status_code == 200
+    denied = viewer.post("/kit/storage/uploads", body, **JSON)
+    assert (denied.status_code, denied.json()["error"]) == (403, "insufficient_scope")
+    bad = director.post(
+        "/kit/storage/uploads",
+        body | {"size": 4096},
+        content_type="application/json",
+        headers=HANBIT,
+    )
+    assert (bad.status_code, bad.json()["error"]) == (400, "upload_rejected")
+    assert viewer.delete(f"/kit/storage/files/{file_id}", headers=HANBIT).status_code == 403
+    assert director.delete(f"/kit/storage/files/{file_id}", headers=HANBIT).status_code == 204
+    assert viewer.get(f"/kit/storage/files/{file_id}", headers=HANBIT).status_code == 404
+    outsider = login(member(world.dasom, "outsider", "admin"))
+    assert (
+        outsider.get(f"/kit/storage/files/{file_id}", headers={"X-Tenant": "dasom"}).status_code
+        == 404
+    )
+    anonymous = Client().post("/kit/storage/uploads", body, **JSON)
+    assert anonymous.status_code == 401
+
+
+def test_http_mismatch_is_409(world: World) -> None:
+    upload = _begin(world)
+    world.fake.write(upload.file.incoming_key, b"x" * len(BYTES))
+    got = login(world.director).post(
+        f"/kit/storage/files/{upload.file.pk}/complete", headers=HANBIT
+    )
+    assert (got.status_code, got.json()["error"]) == (409, "upload_mismatch")
+    assert got.json()["reason"] == "sha256"
+
+
+# --- 관리 명령 ---
+
+
+def test_sweep_command_removes_stale_pending_only(world: World) -> None:
+    clock = FixedClock()
+    with use_clock(clock):
+        stale = _begin(world)
+        world.fake.write(stale.file.incoming_key, BYTES)
+        kept = _begin(world)
+        _put(kept.url, BYTES)
+        ready = _complete(world, kept.file.pk)
+        clock.advance(25 * 3600)
+        fresh = _begin(world)
+        out = io.StringIO()
+        call_command("kit_storage_sweep", stdout=out)
+    assert "지운 올리기 1" in out.getvalue()
+    with with_tenant(world.hanbit):
+        statuses = dict(StoredFile.objects.values_list("pk", "status"))
+    assert statuses == {stale.file.pk: "deleted", ready.pk: "ready", fresh.file.pk: "pending"}
+    assert world.fake.read(stale.file.incoming_key) is None
+
+
+# --- local 어댑터 ---
+
+
+def test_local_adapter_roundtrip(tmp_path: Path) -> None:
+    local = make(
+        LocalStorage,
+        {"ROOT": str(tmp_path), "SIGNING_KEY": "s3cr3t-signing"},
+        account=AccountRef("storage.backend", "local", "default", "local-test"),
+    )
+    stat = local.put("t1/docs/A1", iter([b"ab", b"cd"]), "text/plain")
+    assert stat.size == 4
+    assert b"".join(local.open("t1/docs/A1")) == b"abcd"
+    assert local.stat("t1/docs/A1").etag != local.put("t1/docs/A1", [b"abce"], "text/plain").etag
+    local.delete("t1/docs/A1")
+    local.delete("t1/docs/A1")  # 멱등
+    with pytest.raises(ObjectMissing):
+        local.open("t1/docs/A1")
+    for bad in ("../x", "t1/../../etc", "/abs", "t1//x", "t1/a.b"):
+        with pytest.raises(ObjectMissing):
+            local.put(bad, [b"x"], "text/plain")
+    assert not any(p.name.startswith(".put-") for p in tmp_path.rglob("*"))
+    assert "s3cr3t" not in repr(local)
+    assert "s3cr3t" not in local.signed_url("t1/docs/A1")

@@ -11,6 +11,7 @@ from sandcorp_kit.notify.webhooks import webhook_urls
 from sandcorp_kit.perm.check import current_principal
 from sandcorp_kit.perm.http import perm_urls
 from sandcorp_kit.sheets.http import import_urls
+from sandcorp_kit.storage.http import storage_urls
 
 urlpatterns = [
     path("", include("sandcorp_kit.core.urls")),
@@ -25,4 +26,5 @@ urlpatterns = [
     path("kit/ops/", include(ops_urls(current_principal))),
     path("kit/perm/", include(perm_urls(current_principal))),
     path("kit/sheets/", include(import_urls(current_principal))),
+    path("kit/storage/", include(storage_urls(current_principal))),
 ]
