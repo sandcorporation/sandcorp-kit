@@ -91,8 +91,9 @@ FK 대상 검사는 대상 행의 테넌트를 DB 에서 다시 읽어 비교한
 
 | 규칙 | 막는 것 |
 |---|---|
-| T001 | `raw()`·`extra()`·`RawSQL` |
-| T002 | `_base_manager` 직접 사용 |
+| T000 | 까닭 없는 `# check_tenancy: allow`(`—`/`-` 뒤 글자가 없음) |
+| T001 | `raw()`·`extra()`·`RawSQL`(`import RawSQL as <별칭>` 포함)·`.cursor()` |
+| T002 | `_base_manager`·`_meta.base_manager` 직접 사용 |
 | T003 | `update(<FK>=…)`·`update(<FK>_id=…)`·`update(tenant=…)`·`update(**값)`·`bulk_update()`·`bulk_create()` |
 | T004 | `.objects.get(pk=|id=)`·`get_object_or_404()` |
 
@@ -104,6 +105,7 @@ FK 대상 검사는 대상 행의 테넌트를 DB 에서 다시 읽어 비교한
 |---|---|
 | `kit_core.E001` | `TenantScoped` 모델의 기본 매니저가 `TenantManager` 가 아니다 |
 | `kit_core.E002` | base 매니저가 거른다(`Meta.base_manager_name`) |
+| `kit_core.E004` | `TenantManager` 가 아닌 매니저가 하나라도 있다(두 번째 `models.Manager()` 포함) |
 | `kit_core.E003` | `TENANCY` 값이 `single`·`multi` 가 아니다 |
 
 벡터: `vectors/core/tenant-isolation.json`.

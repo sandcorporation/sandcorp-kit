@@ -3,8 +3,9 @@
     python tools/check_tenancy.py <경로>...
 
 막는 것:
-  T001  `raw()`·`extra()`·`RawSQL` — 문맥 테넌트 거름을 건너뛴다.
-  T002  `_base_manager` — 거르지 않는 매니저를 직접 쓴다.
+  T000  까닭 없는 `# check_tenancy: allow`.
+  T001  `raw()`·`extra()`·`RawSQL`(별칭 import 포함)·`.cursor()` — 문맥 테넌트 거름을 건너뛴다.
+  T002  `_base_manager`·`_meta.base_manager` — 거르지 않는 매니저를 직접 쓴다.
   T003  FK 대량 변경 — `QuerySet.update(<FK>=…)`·`bulk_update()`·`bulk_create()`.
         `sandcorp_kit.core.scoped` 의 `scoped_update`·`scoped_bulk_*` 를 쓴다.
   T004  직접 ID 조회 — `.objects.get(pk=|id=)`·`get_object_or_404()`. `get_scoped` 를 쓴다.
@@ -12,18 +13,22 @@
 FK 이름은 검사하는 파일들의 `ForeignKey`/`OneToOneField` 선언에서 모은다. `<이름>_id=`,
 `tenant=`, `**값` 도 FK 변경으로 본다(정적으로 확인할 수 없다).
 `tests` 폴더와 `test_*.py` 는 건너뛴다 — 시험은 우회 길을 일부러 부른다.
-그 줄이 정말 필요하면 줄 끝에 `# check_tenancy: allow — <까닭>` 을 단다.
+우회는 `TenantScoped.unscoped(reason=…)` 로 한다(감사에 남는다). 키트 안에서 그 줄이 정말 필요하면
+줄 끝에 `# check_tenancy: allow — <까닭>` 을 단다(까닭이 없으면 T000).
 """
 
 from __future__ import annotations
 
 import ast
+import re
 import sys
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 ALLOW_MARK = "check_tenancy: allow"
+# 까닭: 표시 뒤 「—」 또는 「-」 와 글자.
+_ALLOW_REASON = re.compile(r"check_tenancy: allow\s*[—-]\s*\S")
 _FK_CALLS = frozenset({"ForeignKey", "OneToOneField"})
 _ID_KWARGS = frozenset({"pk", "id"})
 _LOOKUP_MANAGERS = frozenset({"objects", "_default_manager"})
@@ -103,18 +108,26 @@ def check_tree(tree: ast.Module, path: str, fk_names: set[str]) -> list[Violatio
         found.append(Violation(path, getattr(node, "lineno", 0), rule, message))
 
     for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name == "RawSQL" and alias.asname not in (None, "RawSQL"):
+                    add(node, "T001", f"RawSQL 별칭({alias.asname}) 금지")
         if isinstance(node, ast.Name) and node.id == "RawSQL":
             add(node, "T001", "RawSQL 금지")
         elif isinstance(node, ast.Attribute):
             if node.attr == "RawSQL":
                 add(node, "T001", "RawSQL 금지")
-            elif node.attr == "_base_manager":
-                add(node, "T002", "_base_manager 는 테넌트로 거르지 않는다")
+            elif node.attr == "_base_manager" or (
+                node.attr == "base_manager"
+                and isinstance(node.value, ast.Attribute)
+                and node.value.attr == "_meta"
+            ):
+                add(node, "T002", f"{node.attr} 는 테넌트로 거르지 않는다")
         if not isinstance(node, ast.Call):
             continue
         name = _call_name(node.func)
         is_method = isinstance(node.func, ast.Attribute)
-        if is_method and name in ("raw", "extra"):
+        if is_method and name in ("raw", "extra", "cursor"):
             add(node, "T001", f"{name}() 금지")
         elif is_method and name in ("bulk_update", "bulk_create"):
             add(node, "T003", f"{name}() 대신 scoped_{name}() 를 쓴다")
@@ -136,7 +149,15 @@ def check_tree(tree: ast.Module, path: str, fk_names: set[str]) -> list[Violatio
 
 def _allowed(lines: Sequence[str], violation: Violation) -> bool:
     line = lines[violation.line - 1] if 0 < violation.line <= len(lines) else ""
-    return ALLOW_MARK in line
+    return _ALLOW_REASON.search(line) is not None
+
+
+def _bare_allows(lines: Sequence[str], path: str) -> list[Violation]:
+    return [
+        Violation(path, n, "T000", "allow 에 까닭(— <까닭>)이 없다")
+        for n, line in enumerate(lines, 1)
+        if ALLOW_MARK in line and _ALLOW_REASON.search(line) is None
+    ]
 
 
 def check_paths(paths: Iterable[Path]) -> list[Violation]:
@@ -147,6 +168,7 @@ def check_paths(paths: Iterable[Path]) -> list[Violation]:
     for path, tree in trees.items():
         lines = sources[path].splitlines()
         violations += [v for v in check_tree(tree, str(path), fk_names) if not _allowed(lines, v)]
+        violations += _bare_allows(lines, str(path))
     return sorted(violations)
 
 

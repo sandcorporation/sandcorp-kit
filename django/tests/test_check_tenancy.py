@@ -52,6 +52,10 @@ def _rules(tmp_path: Path, code: str) -> list[str]:
         ("Booking.objects.get(pk=1)", "T004"),
         ("Booking.objects.filter(status='x').get(id=1)", "T004"),
         ("get_object_or_404(Booking, pk=1)", "T004"),
+        # #62 리뷰어 재현(test_checker_misses) — 모두 놓쳤다
+        ("Booking._meta.base_manager.all()", "T002"),
+        ("connection.cursor().execute('select 1')", "T001"),
+        ("from django.db.models.expressions import RawSQL as R", "T001"),
     ],
 )
 def test_forbidden_path_is_reported(tmp_path: Path, code: str, rule: str) -> None:
@@ -70,6 +74,11 @@ def test_forbidden_path_is_reported(tmp_path: Path, code: str, rule: str) -> Non
 )
 def test_allowed_path_is_not_reported(tmp_path: Path, code: str) -> None:
     assert _rules(tmp_path, code) == []
+
+
+@pytest.mark.parametrize("mark", ["# check_tenancy: allow", "# check_tenancy: allow —"])
+def test_allow_without_reason_is_reported(tmp_path: Path, mark: str) -> None:
+    assert _rules(tmp_path, f"Booking._base_manager.all()  {mark}") == ["T000", "T002"]
 
 
 def test_tests_folder_is_skipped(tmp_path: Path) -> None:
