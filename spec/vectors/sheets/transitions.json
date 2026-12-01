@@ -23,22 +23,31 @@
       "manual": false
     },
     "expire": {
-      "from": "*",
+      "from": [
+        "uploaded",
+        "validated"
+      ],
       "to": "expired",
       "manual": false
     },
     "fail": {
-      "from": "*",
+      "from": [
+        "committing"
+      ],
       "to": "failed",
       "manual": false
     },
     "finish": {
-      "from": "*",
+      "from": [
+        "committing"
+      ],
       "to": "committed",
       "manual": false
     },
     "revert": {
-      "from": "*",
+      "from": [
+        "committing"
+      ],
       "to": "validated",
       "manual": false
     }

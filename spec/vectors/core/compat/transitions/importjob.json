@@ -1,5 +1,5 @@
 {
-  "description": "ImportJob 확정 임대·만료·확정 흐름 — 전이표로 옮기기 전 지금 동작(M0.2 ② 임대 표). 시각은 잡는 순간 기준 ms 차이. E3(#82) 회귀는 지금 동작 고정 — #82 에서 바뀐다.",
+  "description": "ImportJob 확정 임대·만료·확정 흐름(M0.2 ② 임대 표). 시각은 잡는 순간 기준 ms 차이. 확정의 끝 쓰기·되돌림·실패 쓰기와 줄 저장은 주인 조건(잡을 때 올린 `claims` AND `locked_until > now`) 아래 한 트랜잭션이다 — 주인이 아니면 줄 저장까지 롤백하고 `import_state`, 행은 쓰지 않는다(E3 #82).",
   "commit_lease_ms": 600000,
   "claim": [
     {"name": "uploaded", "status": "uploaded", "locked_ms": null,
@@ -46,8 +46,29 @@
      "expect": {"error": "already_imported", "status": "validated", "committed": false, "signals": 0, "rows": 0, "locked": false, "counts": [1, 1, 0]}}
   ],
   "e3_late_first_commit": {
-    "description": "첫 확정이 줄 저장 직전에 멈춘 사이 임대(10분)가 끝나 두 번째 확정이 잡아 끝낸다. 그 뒤 첫 확정이 이어 같은 key 를 만들다 유일 제약에 걸려 재검증 실패로 끝나고, `_release` 의 PK 저장이 두 번째 확정의 committed 를 validated 로 되돌린다(PostgreSQL). 지금 동작 고정 — #82 에서 바뀐다.",
-    "expect": {"first": "revalidation_failed", "second": "committed", "rows": {"second": 1},
-               "status": "validated", "committed": false, "signals": 1, "students": 1}
+    "description": "첫 확정이 줄 저장 직전에 멈춘 사이 임대(10분)가 끝나 두 번째 확정이 잡아 끝낸다. 그 뒤 첫 확정이 이어 같은 key 를 만들다 유일 제약에 걸린다. 첫 확정은 주인이 아니므로 되돌림을 쓰지 않고 `import_state` 로 끝나고 두 번째 확정의 committed 가 남는다(PostgreSQL, E3 #82 — 전에는 `revalidation_failed`·`validated`).",
+    "expect": {"first": "import_state", "second": "committed", "rows": {"second": 1},
+               "status": "committed", "committed": true, "signals": 1, "students": 1}
+  },
+  "e3_reclaimed_after_rows": {
+    "description": "첫 확정이 줄을 저장한 뒤 끝 쓰기 직전에 멈춘 사이 임대가 끝나 다른 확정이 다시 잡는다. 첫 확정은 끝 쓰기가 0행이라 줄 저장까지 롤백하고 `import_state`. 다시 잡은 확정이 끝까지 가서 줄을 한 번 저장한다(PostgreSQL·MySQL, E3 #82).",
+    "expect": {"first": "import_state", "students_after_first": 0, "status_after_first": "committing",
+               "second": "committed", "status": "committed", "signals": 1, "students": 1}
+  },
+  "late_commit": [
+    {"name": "lease_1ms_left", "advance_ms": 599999, "fault": "none",
+     "expect": {"error": null, "status": "committed", "students": 1, "signals": 1, "locked_ms": null}},
+    {"name": "lease_ends_now_reclaimable", "advance_ms": 600000, "fault": "none",
+     "expect": {"error": "import_state", "status": "committing", "students": 0, "signals": 0, "locked_ms": 600000}},
+    {"name": "lease_over_nobody_reclaimed", "advance_ms": 600001, "fault": "none",
+     "expect": {"error": "import_state", "status": "committing", "students": 0, "signals": 0, "locked_ms": 600000}},
+    {"name": "rejected_after_lease", "advance_ms": 600001, "fault": "conflict",
+     "expect": {"error": "import_state", "status": "committing", "students": 0, "signals": 0, "locked_ms": 600000}},
+    {"name": "save_error_after_lease", "advance_ms": 600001, "fault": "raises",
+     "expect": {"error": "import_state", "status": "committing", "students": 0, "signals": 0, "locked_ms": 600000}}
+  ],
+  "purge_race": {
+    "description": "`purge_expired` 가 validated 로 읽은 행을 그사이 확정이 잡았다(committing). 만료 쓰기는 읽은 상태 조건이 있어 0행 — 확정 중인 행을 expired 로 덮지 않는다(E3 #82 입구).",
+    "expect": {"purged": 0, "status": "committing", "content_cleared": false}
   }
 }

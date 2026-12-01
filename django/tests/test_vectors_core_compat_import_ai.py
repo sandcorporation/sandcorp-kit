@@ -1,7 +1,8 @@
 """ImportJob·AiRun 호환 벡터(`spec/vectors/core/compat/transitions/`) — M0.2 ②.
 
 전이표로 옮기기 전에 찍은 지금 동작이다. 옮긴 뒤에도 같아야 한다(임대·정산 의미는 바꾸지 않는다).
-E3(#82) 회귀 사례는 지금 동작을 고정할 뿐이다 — #82 에서 바뀐다.
+확정의 끝 쓰기·되돌림·실패 쓰기와 줄 저장은 주인 조건 아래 한 트랜잭션이다(E3 #82) — 늦은 확정은
+줄 저장까지 롤백하고 아무 상태도 쓰지 않는다.
 """
 
 from __future__ import annotations
@@ -9,7 +10,7 @@ from __future__ import annotations
 import dataclasses
 import io
 import threading
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -18,7 +19,8 @@ import pytest
 from booking.models import Student
 from booking.sheets import STUDENT_SHEET
 from django.conf import settings
-from django.db import connection
+from django.db import IntegrityError, connection
+from django.db.models.signals import post_init
 from django.test import override_settings
 from openpyxl import Workbook
 
@@ -75,23 +77,38 @@ def tenant(db: None) -> Iterator[Tenant]:
 
 
 class _Rows:
-    """줄 저장 기록 — 스레드 이름별 건수. `raises` 면 저장 대신 오류."""
+    """줄 저장 기록 — 스레드 이름별 건수. `raises` 면 저장 대신 오류, `conflict` 면 유일 제약
+    오류. `pause` 는 "first" 스레드를 저장 직전(`pause_after` 면 직후)에 멈춘다. `before` 는 저장
+    직전에 부른다."""
 
     def __init__(self) -> None:
         self.saved: dict[str, int] = {}
         self.raises = False
+        self.conflict = False
         self.pause: tuple[threading.Event, threading.Event] | None = None
+        self.pause_after = False
+        self.before: Callable[[], object] | None = None
 
     def save(self, principal: Principal, values: Mapping[str, object], existing: object) -> None:
+        if self.before is not None:
+            self.before()
         if self.raises:
             raise RuntimeError("저장 실패")
+        if self.conflict:
+            raise IntegrityError("유일 제약")
         who = threading.current_thread().name
+        if not self.pause_after:
+            self._wait(who)
+        Student.objects.create(name=str(values["name"]), phone=str(values["phone"]))
+        self.saved[who] = self.saved.get(who, 0) + 1
+        if self.pause_after:
+            self._wait(who)
+
+    def _wait(self, who: str) -> None:
         if self.pause is not None and who == "first":
             started, go = self.pause
             started.set()
             assert go.wait(5)
-        Student.objects.create(name=str(values["name"]), phone=str(values["phone"]))
-        self.saved[who] = self.saved.get(who, 0) + 1
 
 
 @pytest.fixture
@@ -217,6 +234,60 @@ def test_import_revalidation_failure_can_commit_again(
     assert (job.status, len(signals), sum(rows.saved.values())) == ("committed", 1, 1)
 
 
+@pytest.mark.parametrize("case", _params(IMPORT["late_commit"]))
+def test_import_late_commit(
+    case: dict[str, Any], tenant: Tenant, clock: FixedClock, rows: _Rows, signals: list[str]
+) -> None:
+    """확정이 줄 저장 중에 임대를 넘기면 끝 쓰기·되돌림·실패 쓰기가 0행 → 줄 저장까지
+    롤백(E3 #82)."""
+    job = importing.upload(WHO, _spec(rows), "s.xlsx", _xlsx())
+    rows.before = lambda: clock.advance(case["advance_ms"] / 1000)
+    rows.raises = case["fault"] == "raises"
+    rows.conflict = case["fault"] == "conflict"
+    error = _commit(job.pk, rows)
+    job.refresh_from_db()
+    got = {
+        "error": error,
+        "status": job.status,
+        "students": Student.objects.filter(phone=PHONE).count(),
+        "signals": len(signals),
+        "locked_ms": _ms(job.locked_until),
+    }
+    assert got == case["expect"]
+    if error is not None:  # 늦은 확정은 수·오류도 쓰지 않는다 — 다음 주인이 다시 잰다
+        assert (job.total, job.valid, job.invalid, job.error, job.committed_hash) == (
+            1,
+            1,
+            0,
+            "",
+            None,
+        )
+
+
+def test_import_purge_does_not_expire_job_claimed_meanwhile(
+    tenant: Tenant, clock: FixedClock
+) -> None:
+    """`purge_expired` 가 읽은 뒤 확정이 잡은 행은 만료로 덮지 않는다(E3 #82 입구 — `expire`
+    조건)."""
+    old = START - importing.retention() - timedelta(seconds=1)
+    job = _job("validated", created_at=old)
+
+    def claimed_meanwhile(sender: type, instance: ImportJob, **kwargs: object) -> None:
+        if instance.pk == job.pk and instance.status == "validated":
+            ImportJob.objects.filter(pk=job.pk).update(  # check_tenancy: allow — 시험 준비
+                status="committing", locked_until=START + importing.COMMIT_LEASE
+            )
+
+    post_init.connect(claimed_meanwhile, sender=ImportJob, dispatch_uid="purge-race")
+    try:
+        purged = importing.purge_expired()
+    finally:
+        post_init.disconnect(dispatch_uid="purge-race")
+    job.refresh_from_db()
+    got = {"purged": purged, "status": job.status, "content_cleared": bytes(job.content) == b""}
+    assert got == IMPORT["purge_race"]["expect"]
+
+
 @pytest.fixture
 def live_tenant(transactional_db: None) -> Iterator[Tenant]:
     # 명세 Y08: PostgreSQL. MySQL 은 첫 확정의 FOR UPDATE 갭 잠금이 두 번째 확정의 줄 저장을 막는다.
@@ -230,7 +301,7 @@ def live_tenant(transactional_db: None) -> Iterator[Tenant]:
 def test_import_e3_late_first_commit(
     live_tenant: Tenant, clock: FixedClock, rows: _Rows, signals: list[str]
 ) -> None:
-    """E3(#82) — 지금 동작 고정. 늦은 첫 확정이 두 번째 확정의 결과를 validated 로 되돌린다."""
+    """E3(#82) — 늦은 첫 확정은 두 번째 확정의 committed 를 되돌리지 않는다."""
     job = importing.upload(WHO, _spec(rows), "s.xlsx", _xlsx())
     started, go = threading.Event(), threading.Event()
     rows.pause = (started, go)
@@ -266,6 +337,71 @@ def test_import_e3_late_first_commit(
         "rows": rows.saved,
         "status": job.status,
         "committed": job.committed_hash is not None,
+        "signals": len(signals),
+        "students": Student.objects.filter(phone=PHONE).count(),
+    }
+    assert got == expect
+    assert signals == ["second"]
+
+
+@pytest.fixture
+def race_tenant(transactional_db: None) -> Iterator[Tenant]:
+    if connection.vendor == "sqlite":
+        pytest.skip("SQLite 는 행 잠금이 없다 — PostgreSQL·MySQL 칸에서 돈다")
+    tenant = Tenant.objects.create(slug="hanbit", name="한빛")
+    with with_tenant(tenant):
+        yield tenant
+
+
+def test_import_e3_reclaimed_after_rows(
+    race_tenant: Tenant, clock: FixedClock, rows: _Rows, signals: list[str]
+) -> None:
+    """E3(#82) — 줄을 저장한 늦은 확정과 다시 잡은 확정이 겹쳐도 줄은 한 번만 저장된다."""
+    job = importing.upload(WHO, _spec(rows), "s.xlsx", _xlsx())
+    started, go = threading.Event(), threading.Event()
+    rows.pause = (started, go)
+    rows.pause_after = True
+    results: dict[str, str | None] = {}
+    errors: list[BaseException] = []
+
+    def first() -> None:
+        try:
+            with with_tenant(race_tenant):
+                results["first"] = _commit(job.pk, rows)
+        except BaseException as error:  # 스레드 오류를 본 스레드로 넘긴다
+            errors.append(error)
+        finally:
+            connection.close()
+
+    thread = threading.Thread(target=first, name="first")
+    thread.start()
+    try:
+        assert started.wait(5)
+        clock.advance((importing.COMMIT_LEASE + timedelta(seconds=1)).total_seconds())
+        importing._claim(job.pk)  # 다른 확정이 다시 잡는다
+    finally:
+        go.set()
+        thread.join(10)
+    assert not errors, errors
+    job.refresh_from_db()
+    expect = IMPORT["e3_reclaimed_after_rows"]["expect"]
+    after_first = {
+        "first": "committed" if results["first"] is None else results["first"],
+        "students_after_first": Student.objects.filter(phone=PHONE).count(),
+        "status_after_first": job.status,
+    }
+    # 다시 잡은 확정이 멈췄다가(임대 만료) 다음 확정이 끝까지 간다.
+    clock.advance((importing.COMMIT_LEASE + timedelta(seconds=1)).total_seconds())
+    rows.pause = None
+    threading.current_thread().name = "second"
+    try:
+        second = _commit(job.pk, rows)
+    finally:
+        threading.current_thread().name = "MainThread"
+    job.refresh_from_db()
+    got = after_first | {
+        "second": "committed" if second is None else second,
+        "status": job.status,
         "signals": len(signals),
         "students": Student.objects.filter(phone=PHONE).count(),
     }

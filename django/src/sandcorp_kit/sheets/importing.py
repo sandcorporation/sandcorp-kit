@@ -32,7 +32,7 @@ from sandcorp_kit.core.errors import Conflict, InsufficientScope, NotFound, Reje
 from sandcorp_kit.core.events import emit
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.scopes import has_scope
-from sandcorp_kit.core.transitions import ANY, DONE, FAILED, LEASED, NOW, OPEN, Edge, StateMachine
+from sandcorp_kit.core.transitions import DONE, FAILED, LEASED, NOW, OPEN, Edge, StateMachine
 from sandcorp_kit.perm.check import check, require
 from sandcorp_kit.sheets import reader
 from sandcorp_kit.sheets.models import ImportJob
@@ -77,8 +77,9 @@ class ImportInvalid(Rejected):
     status = 400
 
 
-# 상태 전이표(M0.2 ②). 임대(`locked_until`·`COMMIT_LEASE`·회수 식)는 `_claim` 이 소유한다.
-# `finish`·`revert`·`fail`·`expire` 는 지금 PK 저장 그대로 출발 상태 조건이 없다(E3 #82).
+# 상태 전이표(M0.2 ②). 임대(`locked_until`·`COMMIT_LEASE`·회수 식·주인 표지 `claims`)는
+# `_claim`·`_mine` 이 소유한다. `finish`·`revert`·`fail` 은 committing 에서만, 주인 조건
+# guard 와 함께(E3 #82).
 IMPORT = StateMachine(
     ImportJob,
     error=ImportState,
@@ -100,11 +101,11 @@ IMPORT = StateMachine(
             | Q(locked_until__isnull=True)
             | Q(locked_until__lte=NOW),
         ),
-        "finish": Edge(ANY, Status.COMMITTED),
-        "revert": Edge(ANY, Status.VALIDATED),
-        "fail": Edge(ANY, Status.FAILED),
-        # `purge_expired` — 읽은 값이 uploaded·validated 일 때만 부른다.
-        "expire": Edge(ANY, Status.EXPIRED),
+        "finish": Edge({Status.COMMITTING}, Status.COMMITTED),
+        "revert": Edge({Status.COMMITTING}, Status.VALIDATED),
+        "fail": Edge({Status.COMMITTING}, Status.FAILED),
+        # `purge_expired` — guard 는 읽은 상태(그사이 확정이 잡았으면 0행).
+        "expire": Edge({Status.UPLOADED, Status.VALIDATED}, Status.EXPIRED),
     },
 )
 _RELEASE: dict[str, str] = {Status.VALIDATED: "revert", Status.FAILED: "fail"}
@@ -223,13 +224,33 @@ def _claim(job_id: str) -> ImportJob:
             .exists()
         ):
             raise AlreadyImported("같은 파일을 이미 확정했다")
-        # 행 잠금 아래라 guard(읽은 상태)는 늘 참이다.
+        # 행 잠금 아래라 guard(읽은 상태)는 늘 참이다. 잡을 때마다 주인 표지를 올린다.
         lease = at + COMMIT_LEASE
+        claims = job.claims + 1
         IMPORT.transition(
-            ImportJob.objects, job.pk, "commit", guard=Q(status=job.status), locked_until=lease
+            ImportJob.objects,
+            job.pk,
+            "commit",
+            guard=Q(status=job.status),
+            locked_until=lease,
+            claims=claims,
         )
-        IMPORT.mirror(job, "commit", locked_until=lease)
+        IMPORT.mirror(job, "commit", locked_until=lease, claims=claims)
         return job
+
+
+def _mine(job: ImportJob) -> Q:
+    """확정 주인 조건 — 잡을 때의 표지 AND 임대가 살아 있음. 다시 잡기가 `locked_until <= now` 라
+    그 여집합 `> now` 다(정각에는 다른 확정이 잡을 수 있다). `now` 는 쓰는 순간에 얻는다."""
+    return Q(claims=job.claims, locked_until__gt=now())
+
+
+class _Lost(Exception):
+    """끝 쓰기가 0행 — 임대가 끝났거나 다른 확정이 다시 잡았다. 줄 저장까지 롤백한다."""
+
+
+def _lost() -> ImportState:
+    return ImportState("확정 임대가 끝났다 — 다른 확정이 이어받는다")
 
 
 class _Rejected(Exception):
@@ -300,9 +321,13 @@ def commit(
             job.locked_until = None
             try:
                 with transaction.atomic():
-                    IMPORT.transition(ImportJob.objects, job.pk, "finish", **_saved(job))
+                    done = IMPORT.transition(
+                        ImportJob.objects, job.pk, "finish", guard=_mine(job), **_saved(job)
+                    )
             except IntegrityError as error:
                 raise AlreadyImported("같은 파일을 이미 확정했다") from error
+            if not done:
+                raise _Lost
             IMPORT.mirror(job, "finish")
             emit(
                 "sheets.import.committed",
@@ -313,6 +338,8 @@ def commit(
                 sender=ImportJob,
                 signal_kwargs={"job": job, "spec": spec, "principal": importer},
             )
+    except _Lost:
+        raise _lost() from None
     except _Rejected as rejected:
         _count(job, rejected.checked)
         _release(job, Status.VALIDATED)
@@ -343,14 +370,14 @@ def _saved(job: ImportJob) -> dict[str, Any]:  # Any: transition(**fields) 의 g
 
 
 def _release(job: ImportJob, status: str) -> None:
-    """확정을 놓는다 — 지금 PK 저장(`update_fields`) 그대로, 출발 상태 조건 없음(E3 #82)."""
-    job.locked_until = None
-    job.committed_hash = None
+    """확정을 놓는다 — 주인일 때만. 아니면(임대 만료·다시 잡힘) 아무것도 쓰지 않고 `import_state`
+    — 만료된 행은 다음 확정이 다시 잡는다(E3 #82)."""
     edge = _RELEASE[status]
-    IMPORT.transition(
+    changed = IMPORT.transition(
         ImportJob.objects,
         job.pk,
         edge,
+        guard=_mine(job),
         locked_until=None,
         total=job.total,
         valid=job.valid,
@@ -359,7 +386,9 @@ def _release(job: ImportJob, status: str) -> None:
         error=job.error,
         committed_hash=None,
     )
-    IMPORT.mirror(job, edge)
+    if not changed:
+        raise _lost()
+    IMPORT.mirror(job, edge, locked_until=None, committed_hash=None)
 
 
 # --- 출구(작업 JSON·미리보기·오류 파일)의 필드 공개 ---
@@ -443,7 +472,16 @@ def purge_expired() -> int:
     count = 0
     for job in old.exclude(status=Status.COMMITTING):
         if job.status in (Status.UPLOADED, Status.VALIDATED):
-            IMPORT.transition(ImportJob.objects, job.pk, "expire", content=b"", purged_at=at)
+            # guard 는 읽은 상태 — 그사이 확정이 잡았으면(committing) 0행, 건너뛴다(E3 #82).
+            if not IMPORT.transition(
+                ImportJob.objects,
+                job.pk,
+                "expire",
+                guard=Q(status=job.status),
+                content=b"",
+                purged_at=at,
+            ):
+                continue
         else:  # 끝 상태는 상태를 바꾸지 않고 내용만 지운다
             job.content = b""
             job.purged_at = at
