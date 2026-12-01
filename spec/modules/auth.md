@@ -1,6 +1,6 @@
 # auth — 로그인·소셜·토큰
 
-의존: core, audit, perm. 명세 원본은 `docs/design.md` §4 M2. extras `[auth]`(pyjwt[crypto]).
+의존: core, audit, perm. 명세 원본은 `docs/design.md` §4 M2. extras `[auth]`(pyjwt[crypto], authlib — 인가 서버).
 
 ## 설정
 
@@ -24,6 +24,15 @@ SANDCORP_KIT["AUTH"] = {
          "algorithms": ["EdDSA", "RS256"], "typ": "at+jwt"},   # 뒤 둘은 기본값
     ],
     "ON_FIRST_FEDERATED_LOGIN": "app.auth.first_federated",  # (선택) access -> user | None
+    # 인가 서버(MODES 에 authorization_server)
+    "ISSUER": "https://<고객 도메인>",       # iss·메타데이터 주소의 바탕
+    "RESOURCES": ["https://<고객 도메인>/api", "https://<고객 도메인>/mcp"],  # RFC 8707 자원 = aud
+    "SCOPES": ["booking.read", ...],      # 메타데이터 scopes_supported(openid 는 늘 들어간다)
+    "LOGIN_URL": "/kit/auth/login/",      # authorize 가 로그인 안 한 사람을 보내는 곳
+    "CONSENT_TEMPLATE": "kit_auth/consent.html",  # (선택) 동의 화면
+    "EXTRA_CLAIMS": "app.auth.extra_claims",      # (선택) (user, client) -> dict, ID 토큰에 더함
+    "CIMD": True,                         # client_id 가 https 주소인 공개 클라이언트 허용
+    "CIMD_SCOPES": ["booking.read"],      # CIMD 클라이언트가 청할 수 있는 스코프
 }
 ```
 
@@ -144,12 +153,117 @@ authkit `login` 이식. 제공자마다 기능을 선언한다(`ProviderCaps(oid
 
 ### 보호 자원 메타데이터
 
-RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected-resource[/<경로>]` 를 연다. 자원은 `TRUSTED_ISSUERS[*].audience`, 경로는 그 주소의 경로 부분이다.
-응답: `resource`, `authorization_servers`(그 자원을 audience 로 둔 issuer 들), `bearer_methods_supported: ["header"]`. 없는 자원은 404.
+RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected-resource[/<경로>]` 를 연다. 자원은 `TRUSTED_ISSUERS[*].audience` 와 인가 서버의 `RESOURCES`, 경로는 그 주소의 경로 부분이다.
+응답: `resource`, `authorization_servers`(그 자원을 audience 로 둔 issuer 들 — 키트 자신의 `ISSUER` 가 먼저), `bearer_methods_supported: ["header"]`. 없는 자원은 404.
+
+`BearerMiddleware` 는 요청 경로가 속한 `RESOURCES` 항목(경로 접두가 가장 긴 것)을 audience 로 검증한다 — `/api` 용 토큰은 `/mcp` 에서 `audience` 로 거부. `/oauth/`·`/.well-known/` 은 건너뛴다.
 
 ### 시험 도구(자원 서버)
 
 `sandcorp_kit.auth.testing.FakeIssuer(iss, jwks_uri, audience=, tenant_claim=)` — Ed25519 키로 `token(sub, scope=, client_id=, tenant=, typ=, lifetime=, **덮어쓰기)` 을 서명하고 `jwks_uri` 를 내주는 전송 함수. `rotate()` 는 키를 바꾸고, `serving = False` 면 JWKS 가 내려간다.
+
+## 인가 서버
+
+`MODES` 에 `authorization_server`. OAuth 2.1 인가 코드 + PKCE(S256 만) + RFC 8707 `resource` + OIDC. authlib 위에 짓는다. `path("", include(oauth_urls()))` 로 사이트 뿌리에 둔다.
+모든 엔드포인트는 https 로만 받는다(http 는 400 `insecure_transport`). OAuth 오류 응답은 RFC 6749 모양(`{"error", "error_description"}`), 설명은 ASCII.
+
+| 엔드포인트 | 하는 일 |
+|---|---|
+| `GET·POST oauth/authorize` | 로그인 안 했으면 `LOGIN_URL?next=`. 테넌트는 문맥 테넌트, 없으면 활성 멤버십이 하나뿐일 때 그것, 아니면 400 `tenant_required`. 제3자 클라이언트는 동의 화면(`POST decision=allow|deny`, CSRF), 퍼스트파티(`first_party`)와 이미 동의한 스코프는 바로 코드 |
+| `POST oauth/token` | `authorization_code`·`refresh_token`. 응답 `Cache-Control: no-store` |
+| `POST oauth/revoke` | RFC 7009. 리프레시 토큰을 내면 그 패밀리 폐기. 모르는 토큰도 200 |
+| `GET·POST oauth/userinfo` | 키트가 발급한 `openid` 토큰만. `{"sub"}` |
+| `GET oauth/jwks.json` | 공개키(`revoked` 제외) |
+| `GET oauth/consents`·`POST oauth/consents/<id>/revoke` | 로그인한 사람의 동의 목록·철회(204) |
+| `GET .well-known/oauth-authorization-server`·`openid-configuration` | RFC 8414 메타데이터. `code_challenge_methods_supported: ["S256"]`, `client_id_metadata_document_supported` |
+
+### 요청 검사
+
+| 단계 | 거부 |
+|---|---|
+| authorize: 클라이언트·`redirect_uri`(등록값과 정확히 같음) | 400 `invalid_client`·`invalid_request`(리다이렉트하지 않음) |
+| authorize: `code_challenge_method=S256` 와 `code_challenge` | 리다이렉트 `invalid_request` |
+| authorize: `resource` 가 정확히 하나이고 `RESOURCES` 안 | 리다이렉트 `invalid_target` |
+| authorize: 스코프가 클라이언트 `allowed_scopes`(+`openid`) 안 | 리다이렉트 `invalid_scope` |
+| authorize: 동의 거부 | 리다이렉트 `access_denied` |
+| token: 코드 1회(5분), 클라이언트·`redirect_uri` 같음, `code_verifier` | 400 `invalid_grant`. 쓴 코드를 다시 내면 그 grant 를 회수한다 |
+| token: `resource` 가 authorize 때와 같음(코드·리프레시 모두 필수) | 400 `invalid_target` |
+| token: 코드 발급 뒤 grant 가 회수됨(`gv` 가 다름) | 400 `invalid_grant` |
+| 클라이언트 인증: 공개는 `none` 만, 기밀은 `client_secret_basic`·`client_secret_post` | 401 `invalid_client` |
+
+### 발급
+
+- 액세스 토큰: `EdDSA` `at+jwt`, 10분. 클레임 `iss sub(사용자 pk) aud(resource 하나) scope client_id tenant(slug) jti iat exp gv`. 키트 안의 자원 서버는 `TrustedIssuer(key_source=keys.public_key)` 로 이것을 받는다(JWKS HTTP 없이 표에서 키를 읽는다).
+- ID 토큰(`openid` 를 청했을 때만): `RS256`(클라이언트 `id_token_signed_response_alg`), 헤더 `kid`·`typ: JWT`, 클레임 `iss sub aud(client_id) iat exp nonce at_hash auth_time` + `EXTRA_CLAIMS` 결과(예약 클레임은 덮지 못한다). ID 토큰은 `typ` 이 달라 API 에서 거부된다.
+- 리프레시 토큰: 불투명 30일, 쓸 때마다 회전. 이미 쓴 토큰을 다시 내면 패밀리 전체 폐기 + 보안 기록 `auth.token.reuse_detected`. 스코프는 처음 grant 와 같다.
+
+### 회수
+
+`GrantVersion(user, client, tenant, version)`. 발급은 그 행을 `SELECT … FOR UPDATE` 로 잠그고 판을 `gv` 에 넣는다. 회수(`issuer.revoke_grants`)는 같은 행을 잠가 `version += 1` 하고 리프레시 패밀리를 폐기한다.
+자원 서버 검사(`register_check`)는 키트가 발급한 토큰의 `gv` 가 현재 판과 다르거나 클라이언트가 꺼졌으면 `revoked` 로 거부한다 — 시각 비교가 없어 같은 초의 발급·회수에도 빈틈이 없다.
+
+| 사건 | 회수 범위 |
+|---|---|
+| 동의 철회 | (사용자, 클라이언트, 테넌트) |
+| 멤버십이 `active` 가 아니게 됨 | (사용자, 테넌트) |
+| 사용자 비활성 | 사용자 |
+| 클라이언트 끄기(`active=False`) | 클라이언트 |
+| 리프레시 재사용 | 그 패밀리만(`gv` 는 그대로) |
+| 인가 코드 재사용 | (사용자, 클라이언트, 테넌트) |
+
+### 데이터 모델(인가 서버)
+
+| 모델 | 필드 |
+|---|---|
+| `OAuthClient` | `client_id`(≤512, CIMD 는 주소), `name`, `secret_hash`, `type`(`confidential`·`public`), `redirect_uris`, `allowed_scopes`, `metadata_url`·`metadata_expires_at`(CIMD), `first_party`, `id_token_signed_response_alg`, `active`, `created_at` |
+| `AuthorizationCode` | `code_hash`, `client`, `user`, `tenant`, `redirect_uri`, `scope`, `resource`, `nonce`, `code_challenge`, `auth_time`, `grant_version`, `expires_at`, `used_at` |
+| `Consent` | `user`, `client`, `tenant`, `scopes`, `granted_at`, `revoked_at`. `(user, client, tenant)` 유일 |
+| `RefreshTokenFamily` | `client`, `user`, `tenant`, `scope`, `resource`, `auth_time`, `created_at`, `revoked_at`, `revoke_reason` |
+| `RefreshToken` | `family`, `token_hash`, `expires_at`, `used_at` |
+| `SigningKey` | `kid`, `alg`(`EdDSA`·`RS256`), `private_key_encrypted`, `public_jwk`, `status`(`active`·`retired`·`revoked`), `created_at`, `revoked_at` |
+| `GrantVersion` | `user`, `client`, `tenant`, `version`. `(user, client, tenant)` 유일 |
+
+자원(`resource`)은 모델이 아니라 설정 `RESOURCES` 다.
+
+### 서명 키
+
+알고리즘마다 활성 키 하나(처음 발급할 때 없으면 만든다). `manage.py kit_keys list|rotate <alg>|revoke <kid>`.
+`rotate` 는 옛 키를 `retired` 로 JWKS 에 남겨 옛 토큰이 만료까지 통한다. `revoke` 는 JWKS 에서 즉시 빼고 그 `kid` 로 서명한 토큰을 다음 요청부터 거부한다(키트 안 자원 서버는 유예 0, 외부 자원 서버는 JWKS 캐시만큼). 변경 기록 `auth.key.revoked`.
+
+### 클라이언트 관리
+
+`manage.py kit_clients list|add <client_id> --redirect-uri … [--scope …] [--confidential] [--first-party]|allow-scope <client_id> <scope>…|disable <client_id>`. 기밀 클라이언트 비밀은 `add` 때 한 번만 출력하고 해시로 저장한다.
+
+### CIMD
+
+OAuth Client ID Metadata Document. `CIMD: True` 면 `client_id` 가 `https://` 주소인 요청은 그 주소의 문서로 공개 클라이언트(`OAuthClient`, `allowed_scopes = CIMD_SCOPES`, 제3자)를 만든다/고친다. 문서는 `Cache-Control: max-age`(최대 24시간)만큼 다시 받지 않는다.
+
+받기(`cimd.SafeFetcher`) — 단계와 거부 사유:
+
+| 검사 | 사유 |
+|---|---|
+| `https`, 사용자 정보 없음 | `url` |
+| 이름 해석(한 번, 그 IP 로 연결 — DNS 재결속 방지) | `dns` |
+| 해석한 주소가 모두 공개 주소(사설·루프백·링크 로컬·CGNAT·ULA·미지정·멀티캐스트·IPv4 매핑 IPv6 거부) | `address` |
+| 연결 3초·전체 5초 | `timeout`(연결 실패는 `connect`) |
+| 리다이렉트는 단계마다 위 검사를 다시, 최대 3단계 | `redirects` |
+| 200 | `status` |
+| `Content-Type: application/json` | `content_type` |
+| 본문 64KB 이하 | `too_large` |
+| JSON 객체 | `json` |
+| 문서 `client_id` 가 주소와 같음 | `client_id` |
+| `redirect_uris` 가 비지 않은 https 목록 | `redirect_uris` |
+| `token_endpoint_auth_method` 가 없거나 `none` | `auth_method` |
+
+거부는 보안 기록 `auth.cimd.rejected`(`meta.reason`, `meta.client_id`)를 남기고 authorize 는 400 `invalid_client`.
+
+### 시험 도구(인가 서버)
+
+`sandcorp_kit.auth.testing`:
+
+- `install_test_keys()` — 고정 Ed25519(`kit-test-ed25519-1`)·RSA(`kit-test-rsa-1`) 키를 활성 키로 넣는다(키 생성 CPU 없음).
+- `pkce_pair(verifier=None)` — `(verifier, S256 challenge)`.
+- `recorded_cimd(path, address=)` — 녹화한 CIMD 문서(`spec/vectors/auth/cimd/*.json`)를 재생하는 `SafeFetcher`. `cimd.use_fetcher(…)` 로 꽂는다. SSRF 검사는 실제 그대로.
 
 ## 세션 경계
 
@@ -168,11 +282,15 @@ RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected
 | `auth.totp.enabled`·`auth.totp.disabled` | 변경 기록(대상 `user`) |
 | `auth.identity.linked`·`auth.identity.unlinked` | 변경 기록(대상 `user`, `meta.provider`) |
 | `auth.identity.link_refused` | 보안 기록, `meta.reason` = `in_use` |
-| `auth.token.rejected` | 보안 기록, `meta.reason` = 「토큰 검증」 표의 사유, `unmapped_subject`·`inactive_user`·`unknown_client` |
+| `auth.token.rejected` | 보안 기록, `meta.reason` = 「토큰 검증」 표의 사유, `unmapped_subject`·`inactive_user`·`unknown_client`·`revoked` |
+| `auth.token.reuse_detected` | 보안 기록, `meta.reason` = `refresh_reuse`(`meta.client_id`, `meta.family`) |
+| `auth.consent.granted`·`auth.consent.revoked` | 변경 기록(대상 `consent`, `changes.scopes`, `meta.client_id`) |
+| `auth.key.revoked` | 변경 기록(대상 `signingkey` kid, `meta.alg`) |
+| `auth.cimd.rejected` | 보안 기록, `meta.reason` = 「CIMD」 표의 사유(`meta.client_id`) |
 
 ## HTTP
 
-`spec/openapi/auth.yaml`. 데모는 `/kit/auth/` 아래.
+`spec/openapi/auth.yaml`. 데모는 `/kit/auth/` 아래, 인가 서버는 사이트 뿌리(`/oauth/…`, `/.well-known/…`).
 
 ## 데모
 
@@ -180,3 +298,4 @@ RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected
 - 원장이 네이버 계정을 잇고(최근 인증) 다른 기기에서 네이버로 로그인해 예약 목록을 본다. 연결 전 네이버 로그인은 `identity_not_linked`, 끊기는 CSRF 가 있어야 한다.
 - 본사 IdP(가상, `https://idp.academy.test`, 테넌트 클레임 `academy`) 토큰으로 강사 앱이 예약 목록을 본다. 토큰에 없는 `booking.update` 는 역할에 있어도 403, 다른 학원을 고르면 400. 정산 봇(클라이언트 토큰)은 `viewer` 를 배정받은 뒤에야 목록을 본다. 지난 토큰은 401 과 `WWW-Authenticate`.
 - 비밀번호를 잊으면 `POST password/reset/` → 메일(데모 설정은 콘솔 백엔드)의 링크 토큰으로 재설정 → 옛 세션 끊김.
+- 학원 앱(`partner-app`, `kit_clients add` 로 등록한 제3자 공개 클라이언트)이 원장 로그인 → 동의 → 코드 → 토큰(`resource=https://api.academy.test/api`)으로 예약 목록을 본다. 토큰에 없는 쓰기는 403, 리프레시는 회전, 원장이 동의를 철회하면 옛 토큰·새 토큰 모두 바로 401.

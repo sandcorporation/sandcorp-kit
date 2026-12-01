@@ -44,6 +44,8 @@
 | `auth/totp.json` | TOTP 코드(RFC 6238 값)와 칸 받기·재생 거부 | `django/tests/test_vectors_auth_totp.py` |
 | `auth/social.json` | 소셜 로그인 콜백 — 제공자 셋 성공과 단계별 거부 | `django/tests/test_vectors_auth_social.py` |
 | `auth/resource-token.json` | 자원 서버 액세스 토큰 검증 — 받음과 거부 사유 | `django/tests/test_vectors_auth_resource.py` |
+| `auth/authorization.json` | 인가 서버 authorize·token·refresh — PKCE·`resource` 결속·코드/리프레시 재사용 | `django/tests/test_vectors_auth_authorization.py` |
+| `auth/cimd-fetch.json` | CIMD 문서 받기 — SSRF 방어와 문서 검사 사유 | `django/tests/test_vectors_auth_cimd.py` |
 
 ### `core/tenant-isolation.json`
 
@@ -144,3 +146,17 @@
 
 `fixtures`: `issuer`(`TRUSTED_ISSUERS` 한 항목), `token`(기본 클레임과 `lifetime`). `expect`: `accepted`, `reason`(거부 사유 또는 `null`).
 사례 입력과 실행 순서는 파일의 `runner` 가 정한다: `claims`(덮어쓰기, `null` 은 지움), `typ`(`null` 이면 헤더 없음), `sign`, `audience`, `advance`, `rotate_after_warmup`, `jwks_down_after_warmup`.
+
+### `auth/authorization.json`
+
+`fixtures`: `resources`(→ `RESOURCES`), `clients`(`OAuthClient` 행), `verifier`(PKCE), `authorize`·`token`(기본 요청 인자). 사례마다 테넌트 `hanbit` 의 원장이 로그인한 브라우저로 돈다.
+사례 입력: `authorize`·`token`·`refresh`(기본 인자 덮어쓰기, `null` 은 뺌), `repeat_token`(같은 코드로 두 번 교환), `reuse_refresh`(먼저 한 번 쓴 리프레시 토큰을 다시 냄).
+
+`expect`: `stage`(`authorize`·`token`·`refresh` — 어느 단계의 응답을 보나), `status`(HTTP), `error`(OAuth `error` 또는 `null`), `redirect`(오류가 `redirect_uri` 로 돌아가나).
+
+### `auth/cimd-fetch.json`
+
+`fixtures`: `url`, `dns`(호스트 → IP 목록), `headers`, `document`. 사례 입력은 파일의 `runner` 가 정한다: `url`, `dns`(덮어쓰기, `null` 은 해석 실패), `replies`(주소 → `status`·`headers`·`seconds`·`timeout`·`pad_bytes`), `document`(덮어쓰기).
+실행기는 가짜 해석기·연결기·시계를 꽂은 `SafeFetcher` 로 `fetch_metadata(url)` 을 부른다. 막힌 주소로는 연결하지 않아야 한다.
+
+`expect`: `accepted`, `reason`(auth.md 「CIMD」 표의 사유 또는 `null`).

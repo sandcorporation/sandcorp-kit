@@ -26,6 +26,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 
+from sandcorp_kit.auth.cimd import Connect, RawReply, SafeFetcher
 from sandcorp_kit.auth.outbound import Outbound, Reply, Transport
 from sandcorp_kit.auth.social import PRESETS, Provider
 from sandcorp_kit.core.clock import now
@@ -345,3 +346,59 @@ class FakeIssuer:
         if self.fallback is not None:
             return self.fallback(call)
         raise OSError(f"시험에 실네트워크 없음: {call.url}")
+
+
+# ── 인가 서버 시험 도구(spec/modules/auth.md 「시험 도구(인가 서버)」) ─────────────
+
+TEST_ED25519_KID = "kit-test-ed25519-1"
+# 고정 시드(0..31)의 Ed25519 키. 운영에서 쓰지 않는다.
+_TEST_ED25519_SEED = bytes(range(32))
+
+
+def fixed_ed25519_pem(seed: bytes = _TEST_ED25519_SEED) -> bytes:
+    return Ed25519PrivateKey.from_private_bytes(seed).private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+
+
+def install_test_keys() -> None:
+    """인가 서버에 시험 고정 키(EdDSA·RS256)를 활성 키로 넣는다 — 키 생성 CPU 를 쓰지 않는다."""
+    from sandcorp_kit.auth import keys
+
+    keys.install("EdDSA", fixed_ed25519_pem(), TEST_ED25519_KID)
+    keys.install("RS256", TEST_RSA_PEM.encode(), TEST_RSA_KID)
+
+
+def pkce_pair(verifier: str | None = None) -> tuple[str, str]:
+    """(code_verifier, S256 code_challenge)."""
+    verifier = verifier or secrets.token_urlsafe(48)
+    digest = hashlib.sha256(verifier.encode()).digest()
+    return verifier, base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+
+
+def recorded_cimd(recorded: Path, *, address: str = "160.79.104.10") -> SafeFetcher:
+    """녹화한 CIMD 문서(`spec/vectors/auth/cimd/*.json`)를 내주는 `SafeFetcher`.
+
+    해석기는 문서 주소의 호스트를 공개 주소 `address` 로, 연결기는 녹화본을 재생한다 — SSRF 검사는
+    실제 fetcher 그대로 거친다. 모르는 주소는 `OSError`.
+    """
+    recorded_doc = json.loads(recorded.read_text())
+    source = str(recorded_doc["source"])
+    parts = urllib.parse.urlsplit(source)
+
+    def resolve(host: str, port: int) -> list[str]:
+        if host != parts.hostname:
+            raise OSError(f"모르는 호스트 {host}")
+        return [address]
+
+    def connect(call: Connect) -> RawReply:
+        if (call.ip, call.host, call.target) != (address, parts.hostname, parts.path):
+            raise OSError("모르는 주소")
+        headers = {k.lower(): str(v) for k, v in recorded_doc["headers"].items()}
+        return RawReply(
+            int(recorded_doc["status"]), headers, json.dumps(recorded_doc["body"]).encode()
+        )
+
+    return SafeFetcher(resolver=resolve, connector=connect)

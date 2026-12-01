@@ -11,7 +11,7 @@ dependencies = ["django>=5.2,<6.2"]
 
 [project.optional-dependencies]
 # docs/design.md §3 — 무거운 의존성은 모듈 extras.
-auth = ["pyjwt[crypto]>=2.10"]
+auth = ["pyjwt[crypto]>=2.10", "authlib>=1.6"]
 
 [dependency-groups]
 dev = [
@@ -67,3 +67,12 @@ explicit_package_bases = true
 
 [tool.django-stubs]
 django_settings_module = "config.settings"
+
+# authlib 에는 타입 정보가 없다. 인가 서버(`auth/server.py`)만 그 클래스를 상속한다.
+[[tool.mypy.overrides]]
+module = ["authlib.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["sandcorp_kit.auth.server"]
+disallow_subclassing_any = false

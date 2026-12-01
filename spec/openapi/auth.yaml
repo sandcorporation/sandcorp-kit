@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: sandcorp-kit auth — 세션·소셜 로그인
+  title: sandcorp-kit auth — 세션·소셜 로그인·인가 서버
   version: 0.1.0
   description: >-
     규약 본문은 spec/modules/auth.md. 데모(django/example)는 `/kit/auth/` 아래에 둔다.
@@ -9,6 +9,7 @@ tags:
   - name: auth-session
   - name: auth-social
   - name: auth-resource
+  - name: auth-server
 paths:
   /kit/auth/csrf/:
     get:
@@ -281,6 +282,182 @@ paths:
                   authorization_servers: {type: array, items: {type: string, format: uri}}
                   bearer_methods_supported: {type: array, items: {const: header}}
         "404": {$ref: "#/components/responses/Error"}
+  /oauth/authorize:
+    get:
+      tags: [auth-server]
+      operationId: oauthAuthorize
+      summary: 인가 요청(로그인한 세션). 동의가 필요하면 동의 화면(HTML), 아니면 `redirect_uri` 로 302
+      parameters:
+        - {name: response_type, in: query, required: true, schema: {const: code}}
+        - {name: client_id, in: query, required: true, schema: {type: string, maxLength: 512}}
+        - {name: redirect_uri, in: query, required: true, schema: {type: string, format: uri}}
+        - {name: scope, in: query, required: true, schema: {type: string}}
+        - {name: state, in: query, schema: {type: string}}
+        - {name: resource, in: query, required: true, schema: {type: string, format: uri}}
+        - {name: code_challenge, in: query, required: true, schema: {type: string}}
+        - {name: code_challenge_method, in: query, required: true, schema: {const: S256}}
+        - {name: nonce, in: query, schema: {type: string}}
+      responses:
+        "200": {description: 동의 화면}
+        "302": {description: "`code`·`state` 또는 `error`(invalid_request·invalid_target·invalid_scope·access_denied)"}
+        "400": {$ref: "#/components/responses/OAuthError"}
+    post:
+      tags: [auth-server]
+      operationId: oauthConsent
+      summary: 동의 화면의 결정(CSRF). 쿼리는 GET 과 같다
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: {enum: [allow, deny]}
+      responses:
+        "302": {description: "`code` 또는 `error=access_denied`"}
+  /oauth/token:
+    post:
+      tags: [auth-server]
+      operationId: oauthToken
+      summary: "코드·리프레시 교환. 응답 `Cache-Control: no-store`"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type, client_id, resource]
+              properties:
+                grant_type: {enum: [authorization_code, refresh_token]}
+                client_id: {type: string}
+                client_secret: {type: string, description: 기밀 클라이언트(또는 Basic 인증)}
+                code: {type: string}
+                redirect_uri: {type: string, format: uri}
+                code_verifier: {type: string}
+                refresh_token: {type: string}
+                resource: {type: string, format: uri}
+      responses:
+        "200":
+          description: 토큰
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [access_token, token_type, expires_in, refresh_token, scope]
+                properties:
+                  access_token: {type: string}
+                  token_type: {const: Bearer}
+                  expires_in: {const: 600}
+                  refresh_token: {type: string}
+                  scope: {type: string}
+                  id_token: {type: string, description: "`openid` 를 청했을 때만"}
+        "400": {$ref: "#/components/responses/OAuthError"}
+        "401": {$ref: "#/components/responses/OAuthError"}
+  /oauth/revoke:
+    post:
+      tags: [auth-server]
+      operationId: oauthRevoke
+      summary: RFC 7009. 리프레시 토큰이면 패밀리 폐기. 모르는 토큰도 200
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [token, client_id]
+              properties:
+                token: {type: string}
+                token_type_hint: {type: string}
+                client_id: {type: string}
+      responses:
+        "200": {description: 폐기(또는 모르는 토큰)}
+        "401": {$ref: "#/components/responses/OAuthError"}
+  /oauth/userinfo:
+    get:
+      tags: [auth-server]
+      operationId: oauthUserinfo
+      summary: 키트가 발급한 `openid` 토큰(Bearer)의 주체
+      responses:
+        "200":
+          description: 주체
+          content:
+            application/json:
+              schema: {type: object, required: [sub], properties: {sub: {type: string}}}
+        "401": {$ref: "#/components/responses/Error"}
+  /oauth/jwks.json:
+    get:
+      tags: [auth-server]
+      operationId: oauthJwks
+      summary: 서명 공개키(`revoked` 제외)
+      responses:
+        "200":
+          description: JWK Set
+          content:
+            application/json:
+              schema: {type: object, required: [keys], properties: {keys: {type: array, items: {type: object}}}}
+  /oauth/consents:
+    get:
+      tags: [auth-server]
+      operationId: oauthConsents
+      summary: 로그인한 사람의 유효한 동의
+      responses:
+        "200":
+          description: 동의 목록
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, client_id, client_name, tenant, scopes, granted_at]
+                      properties:
+                        id: {type: integer}
+                        client_id: {type: string}
+                        client_name: {type: string}
+                        tenant: {type: string}
+                        scopes: {type: array, items: {type: string}}
+                        granted_at: {type: string, format: date-time}
+        "401": {$ref: "#/components/responses/Error"}
+  /oauth/consents/{id}/revoke:
+    post:
+      tags: [auth-server]
+      operationId: oauthConsentRevoke
+      summary: 동의 철회(CSRF). 그 grant 의 토큰이 다음 요청부터 거부된다
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      responses:
+        "204": {description: 철회}
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /.well-known/oauth-authorization-server:
+    get:
+      tags: [auth-server]
+      operationId: oauthServerMetadata
+      summary: RFC 8414 인가 서버 메타데이터(`/.well-known/openid-configuration` 도 같은 본문)
+      responses:
+        "200":
+          description: 메타데이터
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [issuer, authorization_endpoint, token_endpoint, jwks_uri, code_challenge_methods_supported]
+                properties:
+                  issuer: {type: string, format: uri}
+                  authorization_endpoint: {type: string, format: uri}
+                  token_endpoint: {type: string, format: uri}
+                  revocation_endpoint: {type: string, format: uri}
+                  userinfo_endpoint: {type: string, format: uri}
+                  jwks_uri: {type: string, format: uri}
+                  scopes_supported: {type: array, items: {type: string}}
+                  code_challenge_methods_supported: {type: array, items: {const: S256}}
+                  client_id_metadata_document_supported: {type: boolean}
+        "404": {$ref: "#/components/responses/Error"}
 components:
   requestBodies:
     Code:
@@ -309,6 +486,16 @@ components:
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
+    OAuthError:
+      description: RFC 6749 오류(`error_description` 은 ASCII)
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error: {type: string}
+              error_description: {type: string}
   schemas:
     Error:
       type: object

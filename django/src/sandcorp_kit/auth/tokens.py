@@ -40,6 +40,12 @@ class TrustedIssuer:
     algorithms: tuple[str, ...] = ("EdDSA", "RS256")
     # 빈 문자열이면 `typ` 헤더를 보지 않는다(RFC 9068 을 따르지 않는 IdP).
     typ: str = ACCESS_TOKEN_TYP
+    # 키트 자신의 인가 서버: JWKS 를 HTTP 로 받지 않고 키 표에서 바로 읽는다(회수 유예 0).
+    key_source: Callable[[str], jwt.PyJWK | None] | None = field(default=None, compare=False)
+
+    @property
+    def local(self) -> bool:
+        return self.key_source is not None
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,14 +95,15 @@ def trusted_issuers() -> list[TrustedIssuer]:
                 typ=str(entry.get("typ", ACCESS_TOKEN_TYP)),
             )
         )
-    return issuers + [issuer() for issuer in _extra_issuers]
+    extra = (issuer() for issuer in _extra_issuers)
+    return issuers + [issuer for issuer in extra if issuer is not None]
 
 
-_extra_issuers: list[Callable[[], TrustedIssuer]] = []
+_extra_issuers: list[Callable[[], TrustedIssuer | None]] = []
 
 
-def register_issuer(source: Callable[[], TrustedIssuer]) -> None:
-    """설정 밖의 issuer(K10 키트 자신의 인가 서버)."""
+def register_issuer(source: Callable[[], TrustedIssuer | None]) -> None:
+    """설정 밖의 issuer(키트 자신의 인가 서버). `source` 가 None 을 내면 그 issuer 는 없다."""
     if source not in _extra_issuers:
         _extra_issuers.append(source)
 
@@ -124,7 +131,10 @@ def validate_access_token(token: str, *, audience: str | None = None) -> AccessT
     kid, alg = header.get("kid"), header.get("alg")
     if alg not in issuer.algorithms or not isinstance(kid, str):
         raise TokenRejected("alg")
-    key = jwks_cache(issuer.jwks_uri).key_for(kid)
+    if issuer.key_source is not None:
+        key = issuer.key_source(kid)
+    else:
+        key = jwks_cache(issuer.jwks_uri).key_for(kid)
     if key is None or key.algorithm_name != alg:
         raise TokenRejected("unknown_kid")
     try:

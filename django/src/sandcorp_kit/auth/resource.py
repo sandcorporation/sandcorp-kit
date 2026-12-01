@@ -101,7 +101,18 @@ def _first_federated_hook() -> Callable[[AccessToken], AbstractBaseUser | None] 
 
 
 def federated_user(access: AccessToken) -> AbstractBaseUser:
-    """`(iss, sub)` 로 사용자. 없으면 가입 정책에 묻고, 그것도 없으면 `unmapped_subject`."""
+    """`(iss, sub)` 로 사용자. 없으면 가입 정책에 묻고, 그것도 없으면 `unmapped_subject`.
+
+    키트 자신이 발급한 토큰은 `sub` 가 사용자 pk 다."""
+    if access.issuer.local:
+        from django.contrib.auth import get_user_model
+
+        local = (
+            get_user_model().objects.filter(pk=access.sub).first() if access.sub.isdigit() else None
+        )
+        if local is None or not local.is_active:
+            raise reject("inactive_user", access.issuer.audience)
+        return local
     row = (
         FederatedSubject.objects.select_related("user")
         .filter(iss=access.issuer.iss, sub=access.sub)
@@ -200,18 +211,30 @@ def authenticate(request: HttpRequest, access: AccessToken) -> None:
         setattr(request, TOKEN_PRINCIPAL_ATTR, lambda: _user_principal(access, user))
 
 
+# 인가 서버 엔드포인트는 자원이 아니다 — 토큰은 그 뷰가 스스로 본다(userinfo).
+_NOT_RESOURCES = ("/oauth/", "/.well-known/")
+
+
+def audience_for(path: str) -> str | None:
+    """요청 경로의 자기 자원 URI(`AUTH["RESOURCES"]`). 없으면 issuer 설정의 `audience`."""
+    from sandcorp_kit.auth.issuer import resource_for_path
+
+    return resource_for_path(path)
+
+
 class BearerMiddleware:
     def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
         self.get_response = get_response
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
         token = bearer_token(request)
-        if token is not None:
+        if token is not None and not request.path.startswith(_NOT_RESOURCES):
+            audience = audience_for(request.path)
             try:
                 try:
-                    access = validate_access_token(token)
+                    access = validate_access_token(token, audience=audience)
                 except TokenRejected as error:
-                    raise reject(error.reason) from error
+                    raise reject(error.reason, audience or "") from error
                 authenticate(request, access)
             except KitError as error:
                 return answer(request, error)
@@ -220,19 +243,25 @@ class BearerMiddleware:
 
 @require_GET
 def protected_resource_metadata(request: HttpRequest, rest: str = "") -> JsonResponse:
-    """RFC 9728 보호 자원 메타데이터. 자원은 `TRUSTED_ISSUERS[*].audience` 들."""
-    wanted = "/" + rest if rest else ""
-    issuers = [
-        i
-        for i in trusted_issuers()
-        if (urllib.parse.urlsplit(i.audience).path.rstrip("/") or "") == wanted.rstrip("/")
+    """RFC 9728 보호 자원 메타데이터. 자원은 `TRUSTED_ISSUERS[*].audience` 와 자기 `RESOURCES`."""
+    from sandcorp_kit.auth.issuer import resources
+
+    wanted = ("/" + rest if rest else "").rstrip("/")
+    pairs = [(i.audience, i.iss) for i in trusted_issuers() if not i.local]
+    local = next((i for i in trusted_issuers() if i.local), None)
+    if local is not None:
+        pairs += [(uri, local.iss) for uri in resources()]
+    found = [
+        (uri, iss)
+        for uri, iss in pairs
+        if (urllib.parse.urlsplit(uri).path.rstrip("/") or "") == wanted
     ]
-    if not issuers:
+    if not found:
         raise NotFound("보호 자원이 없다")
     return JsonResponse(
         {
-            "resource": issuers[0].audience,
-            "authorization_servers": sorted({i.iss for i in issuers}),
+            "resource": found[0][0],
+            "authorization_servers": sorted({iss for _, iss in found}),
             "bearer_methods_supported": ["header"],
         }
     )

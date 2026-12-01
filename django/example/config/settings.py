@@ -30,6 +30,13 @@ MIDDLEWARE = [
     "sandcorp_kit.perm.effective.ScopeMiddleware",
 ]
 ROOT_URLCONF = "config.urls"
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "APP_DIRS": True,
+        "OPTIONS": {"context_processors": ["django.template.context_processors.request"]},
+    }
+]
 WSGI_APPLICATION = "config.wsgi.application"
 
 
@@ -62,7 +69,7 @@ SANDCORP_KIT = {
     "AUDIT": {"HASH_CHAIN": True},
     # 관리자 로그인(spec/modules/auth.md). 재설정 메일은 콘솔로 나간다.
     "AUTH": {
-        "MODES": ["session"],
+        "MODES": ["session", "authorization_server"],
         "RESET_URL": "https://admin.academy.test/password/reset",
         "TOTP_ISSUER": "booking-settlement",
         "KEY_ENCRYPTION_KEY": os.environ.get("KIT_KEY_ENCRYPTION_KEY") or secrets.token_urlsafe(32),
@@ -74,6 +81,14 @@ SANDCORP_KIT = {
             }
             for name in ("google", "kakao", "naver")
         },
+        # 인가 서버(spec/modules/auth.md 「인가 서버」): 학원 앱·MCP 커넥터가 토큰을 받는다.
+        "ISSUER": "https://api.academy.test",
+        "RESOURCES": ["https://api.academy.test/api"],
+        "SCOPES": ["booking.read", "booking.update"],
+        "LOGIN_URL": "/kit/auth/login/",
+        # claude.ai 처럼 메타데이터 문서 주소를 client_id 로 쓰는 공개 클라이언트.
+        "CIMD": True,
+        "CIMD_SCOPES": ["booking.read", "booking.update"],
         # 자원 서버: 학원 본사 IdP(가상)의 토큰으로 예약 API 를 부른다. 시험은 가짜 IdP.
         "TRUSTED_ISSUERS": [
             {

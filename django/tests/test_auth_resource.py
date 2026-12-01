@@ -233,7 +233,7 @@ def test_protected_resource_metadata(clock: FixedClock) -> None:
     response = Client().get("/.well-known/oauth-protected-resource/api")
     assert response.json() == {
         "resource": AUD,
-        "authorization_servers": [ISS],
+        "authorization_servers": ["https://api.academy.test", ISS],  # 키트 자신(K10)과 외부 IdP
         "bearer_methods_supported": ["header"],
     }
     assert Client().get("/.well-known/oauth-protected-resource/nope").status_code == 404

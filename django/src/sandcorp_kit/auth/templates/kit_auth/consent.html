@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>권한 허용</title></head>
+<body>
+<main>
+  <h1>{{ client.name|default:client.client_id }}</h1>
+  <p>{{ tenant.name }}</p>
+  <ul>{% for scope in scopes %}<li>{{ scope }}</li>{% endfor %}</ul>
+  <form method="post">
+    {% csrf_token %}
+    <button type="submit" name="decision" value="allow">허용</button>
+    <button type="submit" name="decision" value="deny">거부</button>
+  </form>
+</main>
+</body>
+</html>
