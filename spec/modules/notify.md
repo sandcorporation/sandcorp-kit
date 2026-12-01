@@ -156,7 +156,7 @@ SMS·LMS 길이는 EUC-KR 바이트로 센다(한글 2, ASCII 1). 90바이트 �
 
 | 어댑터 | 내용 |
 |---|---|
-| `SmtpChannel` | Django 메일로 보낸다. `Message-ID` = `<sha256(멱등 키) 앞 32자@보낸이 도메인>` — 같은 키면 같은 값이라 받는 쪽이 중복을 알아본다. 오류: DATA 앞 연결 끊김·시간 초과·응답 4xx·수신자 전원 4xx → 일시, 응답 5xx·수신자 거절(5xx 포함) → 영구, DATA 를 보낸 뒤 끊김·시간 초과 → 모름(`unknown`, 다시 보내지 않음). 메일 백엔드에 시간 한도가 없으면 점검 경고 `kit_notify.W001`. `can_lookup=False` |
+| `SmtpChannel` | Django 메일로 보낸다. `Message-ID` = `<sha256(멱등 키) 앞 32자@보낸이 도메인>` — 같은 키면 같은 값이라 받는 쪽이 중복을 알아본다. 오류: DATA 앞 연결 끊김·시간 초과·응답 4xx·수신자 전원 4xx → 일시, 응답 5xx·수신자 거절(5xx 포함) → 영구, DATA 를 보낸 뒤 끊김·시간 초과 → 모름(`unknown`, 다시 보내지 않음). 메일 백엔드에 시간 한도가 없으면 점검 경고 `kit_notify.W001`, TLS 가 꺼져 있으면 `kit_notify.W002`(TLS 를 켜면 인증서·이름 검증). `can_lookup=False` |
 | `SolapiChannel` | SMS·LMS·알림톡(「솔라피」). `can_lookup=False`, `tracks_delivery=True` |
 | `FakeChannel` | 시험·데모. 보낸 것을 쌓고 멱등 키로 재조회한다. 정한 오류를 차례로 던지고, n 번째 발송 뒤 프로세스가 죽는 흉내(`crash_after_send`)를 낸다 |
 
