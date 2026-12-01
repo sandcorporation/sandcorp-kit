@@ -2,7 +2,7 @@
   "vector": "core/compat/outbound/jwks",
   "spec": "core.md 「안전한 외부 HTTP」 「관문의 입구」 자원 서버 JWKS",
   "description": "자원 서버 JWKS 받기(TRUSTED_ISSUERS 의 jwks_uri)를 관문(core.outbound)으로 옮기기 전 지금 동작. 받기 실패는 토큰 거부 `unknown_kid`(가진 키가 없을 때) 또는 옛 키 유지다. 바뀐 사례는 `expect` 에 새 결과, `was` 에 옮기기 전 결과와 까닭을 둔다.",
-  "runner": "가짜 IdP(auth.testing.FakeIssuer, Ed25519)를 `iss`·`jwks_uri`(없으면 fixtures)로 세우고 TRUSTED_ISSUERS 에 하나만 둔다. `replies` 는 그 주소의 응답을 통째로 바꾼다 — status(기본 200)·json·text·size·headers·fail(연결 실패)·`keys: true`(그 IdP 의 JWKS). `dns` 는 이름 → 주소, `allow` 는 OUTBOUND.ALLOW(관문만 본다). `prime` 이면 먼저 바꾸지 않은 JWKS 로 한 번 검증하고 601초 뒤에 `replies` 를 건다. 그 IdP 가 서명한 토큰 하나를 validate_access_token 에 넣는다.",
+  "runner": "가짜 IdP(auth.testing.FakeIssuer, Ed25519)를 `iss`·`jwks_uri`(사례에 없으면 fixtures)로 세우고 TRUSTED_ISSUERS 에 하나만 둔다. `replies` 는 그 주소의 응답을 통째로 바꾼다 — status(기본 200)·json·text·size·headers·fail(연결 실패)·`keys: true`(그 IdP 의 JWKS). `dns` 는 이름 → 주소, `allow` 는 OUTBOUND.ALLOW(관문만 본다 — issuer 와 같은 출처의 JWKS(configured)에만 걸린다). `prime` 이면 먼저 바꾸지 않은 JWKS 로 한 번 검증하고 601초 뒤에 `replies` 를 건다. 그 IdP 가 서명한 토큰 하나를 validate_access_token 에 넣는다.",
   "fixtures": {
     "iss": "https://idp.academy.test",
     "jwks_uri": "https://idp.academy.test/.well-known/jwks.json",
@@ -158,11 +158,12 @@
           "accepted": true,
           "reason": null
         },
-        "why": "Y13 — 관문 C5(core.md 「안전한 외部 HTTP」): http JWKS 는 허용 목록 출처만(아래 http_jwks_allowed)"
+        "why": "Y13 — 관문 C5(core.md 「안전한 외부 HTTP」): http JWKS 는 허용 목록 출처만(아래 http_jwks_allowed)"
       }
     },
     {
       "name": "http_jwks_allowed",
+      "iss": "http://idp.academy.test",
       "jwks_uri": "http://idp.academy.test/jwks",
       "allow": [
         "http://idp.academy.test"
@@ -170,6 +171,24 @@
       "expect": {
         "accepted": true,
         "reason": null
+      }
+    },
+    {
+      "name": "http_jwks_cross_origin_allow_ignored",
+      "jwks_uri": "http://idp.academy.test/jwks",
+      "allow": [
+        "http://idp.academy.test"
+      ],
+      "expect": {
+        "accepted": false,
+        "reason": "unknown_kid"
+      },
+      "was": {
+        "expect": {
+          "accepted": true,
+          "reason": null
+        },
+        "why": "Y13 — 관문 C5: issuer 와 다른 출처의 JWKS 는 public 전송기라 OUTBOUND.ALLOW 를 보지 않는다(허용 목록은 configured 에만). 같은 출처면 위 http_jwks_allowed"
       }
     },
     {
@@ -188,7 +207,7 @@
           "accepted": true,
           "reason": null
         },
-        "why": "Y13 — 관문 C5(core.md 「안전한 외部 HTTP」): 사설 주소로 풀린 JWKS 는 연결 0 — 허용 목록 출처만(아래 private_address_allowed)"
+        "why": "Y13 — 관문 C5(core.md 「안전한 외부 HTTP」): 사설 주소로 풀린 JWKS 는 연결 0 — 허용 목록 출처만(아래 private_address_allowed)"
       }
     },
     {
@@ -225,7 +244,7 @@
           "accepted": true,
           "reason": null
         },
-        "why": "Y13 — 관문 C5(core.md 「안전한 외部 HTTP」): 응답 압축을 받지 않는다"
+        "why": "Y13 — 관문 C5(core.md 「안전한 외부 HTTP」): 응답 압축을 받지 않는다"
       }
     }
   ]

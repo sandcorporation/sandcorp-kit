@@ -17,7 +17,7 @@ from tests.vectors import Case, cases, load
 
 VECTOR = load("core/compat/outbound/jwks.json")
 FIXTURES = VECTOR["fixtures"]
-KEYS = {"jwks_uri", "replies", "dns", "allow", "prime", "was"}
+KEYS = {"iss", "jwks_uri", "replies", "dns", "allow", "prime", "was"}
 
 
 @pytest.mark.parametrize("case", cases(VECTOR, KEYS))
@@ -25,7 +25,7 @@ def test_jwks_compat(case: Case) -> None:
     jwks_uri = case.get("jwks_uri", FIXTURES["jwks_uri"])
     dns = case.get("dns", {})
     net = FakeNetwork(dns)
-    issuer = FakeIssuer(FIXTURES["iss"], jwks_uri, audience=FIXTURES["audience"], net=net)
+    issuer = FakeIssuer(case.get("iss", FIXTURES["iss"]), jwks_uri, audience=FIXTURES["audience"], net=net)
     trusted = {"iss": issuer.iss, "jwks_uri": jwks_uri, "audience": issuer.audience}
     settings = {
         "AUTH": {"MODES": ["resource_server"], "TRUSTED_ISSUERS": [trusted]},

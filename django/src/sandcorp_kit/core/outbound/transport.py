@@ -218,7 +218,7 @@ class Transmitter:
     ) -> _Prepared:
         parsed = parse(url)
         origin = parsed.origin
-        trusted = origin in allow
+        trusted = self.origins is not None and origin in allow  # 허용 목록은 configured 에만
         given = dict(headers or {})
         forbidden = _ALWAYS_SECRET | {
             c.name.lower() for c in self.credentials if isinstance(c, Header)
@@ -300,7 +300,8 @@ class Transmitter:
 
 
 def public(limits: Limits = Limits.METADATA, *, network: Network | None = None) -> Transmitter:
-    """바깥 입력 주소용 — https·443·공인 주소만(허용 목록 출처 예외), 자격증명 없음."""
+    """바깥 입력 주소용 — https·443·공인 주소만, 자격증명 없음. `OUTBOUND.ALLOW` 를 보지 않는다
+    (302 로 따라간 홉 포함 — 허용 목록은 배포 설정 출처 `configured` 에만)."""
     return Transmitter(name="public", origins=None, limits=limits, network=network)
 
 

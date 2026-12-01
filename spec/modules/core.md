@@ -14,7 +14,7 @@ SANDCORP_KIT = {
     "CLOCK": "sandcorp_kit.core.clock.SystemClock",  # 「시각」
     "IDS": "sandcorp_kit.core.ids.SystemIds",        # 「식별자·난수」
     "OUTBOUND": {                 # 「안전한 외부 HTTP」
-        "ALLOW": [],              # 사설 주소·http 를 허용할 정확한 출처(`scheme://host:port`)
+        "ALLOW": [],              # 사설 주소·http 를 허용할 정확한 출처(`scheme://host:port`) — configured 전송기에만
         "RESOLVER_THREADS": 8,    # 공유 해석 풀 동시 실행 상한(= 끊긴 해석 스레드 누수 상한)
         "RESOLVER_QUEUE": 32,     # 대기 상한. 넘치면 OutboundFailed(resolve, none, saturated)
     },
@@ -596,7 +596,7 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 
 | 이름 | 내용 |
 |---|---|
-| `public(limits)` | 바깥 입력 주소용 — https·443·허용 계열 주소만(허용 목록 출처 예외), 자격증명·`bearer` 를 실을 수 없다. GET·HEAD 의 3xx 만 `limits.redirects` 만큼 따르며 홉마다 다시 검사, 그 뒤 3xx 는 그대로 |
+| `public(limits)` | 바깥 입력 주소용 — https·443·허용 계열 주소만(`OUTBOUND.ALLOW` 를 보지 않는다 — 302 로 따라간 홉도), 자격증명·`bearer` 를 실을 수 없다. GET·HEAD 의 3xx 만 `limits.redirects` 만큼 따르며 홉마다 다시 검사, 그 뒤 3xx 는 그대로 |
 | `configured(name, origins=, limits=, credentials=, bearer_to=)` | 배포 설정 출처용 — `origins` 정확한 출처 밖은 `origin`(비밀이 필요한 요청이면 먼저 `credentials`). 리다이렉트를 따르지 않는다. http·사설 주소는 허용 목록 출처만. 비밀 대상이 `origins` 밖이면 `KitConfigError` |
 | `Header`·`FormField`·`Signer(fn)` | 비밀마다 `to=Target(origin, method, path)`(정확한 경로, 쿼리 제외) — 그 요청에만 머리·폼 칸·서명 머리를 넣는다. `Signer` 는 보낼 때마다 한 번 `fn(method, path, body)`. `repr` 에 값을 드러내지 않는다 |
 | `fetch(url, method=, headers=, json=, form=, body=, bearer=)` | `bearer` 는 `bearer_to` 의 대상에만. 부른 쪽이 `Authorization`·`Cookie`·선언된 머리·폼 칸 이름을 직접 넣으면 `credentials`. 모든 요청에 `Accept-Encoding: identity` |

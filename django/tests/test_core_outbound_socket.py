@@ -15,7 +15,15 @@ from pathlib import Path
 import pytest
 from django.test import override_settings
 
-from sandcorp_kit.core.outbound import Limits, Network, OutboundFailed, public
+from sandcorp_kit.core.outbound import (
+    Limits,
+    Network,
+    OutboundFailed,
+    OutboundRefused,
+    Transmitter,
+    configured,
+    public,
+)
 from sandcorp_kit.core.outbound.wire import SocketConnector
 from tests.test_auth_cimd_deadline import HOST, _certificate
 
@@ -87,10 +95,14 @@ def _transmitter(server: _Server, limits: Limits) -> tuple[Network, str]:
     return network, f"https://{HOST}:{server.port}"
 
 
+def _configured(origin: str, limits: Limits, network: Network) -> Transmitter:
+    return configured("t", origins=[origin], limits=limits, network=network)
+
+
 def test_real_socket_pins_ip_with_sni_and_total_deadline(server: _Server) -> None:
     network, origin = _transmitter(server, Limits.METADATA)
     with override_settings(SANDCORP_KIT={"OUTBOUND": {"ALLOW": [origin]}}):
-        reply = public(Limits.METADATA, network=network).fetch(f"{origin}/meta?x=1")
+        reply = _configured(origin, Limits.METADATA, network).fetch(f"{origin}/meta?x=1")
         assert reply.status == 200 and reply.json() == {"ok": True}
         assert server.sni == [HOST]  # 연결은 127.0.0.1, SNI·인증서는 원래 이름
         head = server.requests[0].decode()
@@ -101,7 +113,7 @@ def test_real_socket_pins_ip_with_sni_and_total_deadline(server: _Server) -> Non
         server.trickle = True
         started = time.monotonic()
         with pytest.raises(OutboundFailed) as failed:
-            public(Limits(1.0, 0.4, 64 * 1024), network=network).fetch(f"{origin}/meta")
+            _configured(origin, Limits(1.0, 0.4, 64 * 1024), network).fetch(f"{origin}/meta")
     assert (failed.value.stage, failed.value.effect, failed.value.reason) == (
         "body",
         "possible",
@@ -112,7 +124,13 @@ def test_real_socket_pins_ip_with_sni_and_total_deadline(server: _Server) -> Non
 
 def test_real_socket_without_allow_list_is_refused(server: _Server) -> None:
     network, origin = _transmitter(server, Limits.METADATA)
-    with pytest.raises(Exception) as refused:
+    with pytest.raises(OutboundRefused) as refused:
+        _configured(origin, Limits.METADATA, network).fetch(f"{origin}/meta")
+    assert refused.value.reason == "private_address"
+    with (
+        override_settings(SANDCORP_KIT={"OUTBOUND": {"ALLOW": [origin]}}),
+        pytest.raises(OutboundRefused) as public_refused,
+    ):  # public 은 허용 목록을 보지 않는다
         public(Limits.METADATA, network=network).fetch(f"{origin}/meta")
-    assert getattr(refused.value, "reason", None) == "port"
+    assert public_refused.value.reason == "port"
     assert server.requests == []

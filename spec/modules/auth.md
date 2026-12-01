@@ -113,7 +113,7 @@ authkit `login` 이식. 제공자마다 기능을 선언한다(`ProviderCaps(oid
 
 ### 바깥 호출
 
-바깥 HTTP 는 모두 관문 전송기(core.md 「안전한 외부 HTTP」)를 거친다 — 사설 주소·http·설정 밖 출처는 거부(`SANDCORP_KIT["OUTBOUND"]["ALLOW"]` 의 출처만 예외), 환경 변수 프록시를 따르지 않고 응답 압축을 받지 않는다.
+바깥 HTTP 는 모두 관문 전송기(core.md 「안전한 외부 HTTP」)를 거친다 — 사설 주소·http·설정 밖 출처는 거부(설정 출처 전송기 `configured` — issuer 와 같은 출처의 JWKS 등 — 에서만 `SANDCORP_KIT["OUTBOUND"]["ALLOW"]` 의 출처 예외. CIMD·issuer 와 다른 출처의 JWKS 같은 `public` 은 예외 없음), 환경 변수 프록시를 따르지 않고 응답 압축을 받지 않는다.
 
 - 소셜: 제공자마다 `configured` 전송기 하나(`social.transmitter_for(client)`, 한도 `API`). 출처는 `token_url`·`userinfo_url`. `client_secret` 은 토큰 요청(POST 그 경로)의 폼 칸에만, 액세스 토큰은 사용자 정보 요청(GET 그 경로)에만 bearer 로. 리다이렉트를 따르지 않는다. 거부·실패·비200·JSON 아님·객체 아님 → `social_login_failed`(사유 `exchange`·`profile`).
 - JWKS: `jwks.JwksCache(url, issuer=)`(authkit J1–J5: TTL 600초, 모르는 `kid` 재조회 60초에 한 번, 실패 중 옛 키 유지, RS256·EdDSA 키만). `jwks_uri` 가 issuer 와 같은 출처면 그 출처 `configured`, 다르면 `public`(구글 `www.googleapis.com` 처럼) — 둘 다 한도 `METADATA`, 자격증명 없음.

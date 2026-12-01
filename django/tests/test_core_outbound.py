@@ -123,6 +123,35 @@ def test_allow_list_admits_private_http_origin_only() -> None:
     assert other.value.reason == "private_address"
 
 
+def test_allow_list_does_not_apply_to_public() -> None:
+    """ALLOW 는 배포 설정 출처(`configured`)에만 — 바깥 입력 주소(`public`)에는 걸리지 않는다."""
+    net = FakeNetwork({"issuer.local": ["10.0.0.5"]})
+    net.reply("https://issuer.local/jwks", ip="10.0.0.5", json={"keys": []})
+    net.reply("http://issuer.local:8080/jwks", ip="10.0.0.5", json={"keys": []})
+    allow = ["https://issuer.local", "http://issuer.local:8080"]
+    with override_settings(SANDCORP_KIT={"OUTBOUND": {"ALLOW": allow}}):
+        with pytest.raises(OutboundRefused) as private:
+            net.public().fetch("https://issuer.local/jwks")
+        with pytest.raises(OutboundRefused) as http:
+            net.public().fetch("http://issuer.local:8080/jwks")
+    assert (private.value.reason, http.value.reason) == ("private_address", "scheme")
+    assert net.calls == []
+
+
+def test_public_redirect_into_allow_list_is_refused() -> None:
+    """302 로 허용 목록 출처를 가리켜도 `public` 은 허용 목록을 보지 않는다."""
+    net = _net(issuer_local=["10.0.0.5"])
+    net.reply(
+        "https://api.example/start", status=302, headers={"Location": "https://issuer.local/x"}
+    )
+    net.reply("https://issuer.local/x", ip="10.0.0.5")
+    with override_settings(SANDCORP_KIT={"OUTBOUND": {"ALLOW": ["https://issuer.local"]}}):
+        with pytest.raises(OutboundFailed) as failed:
+            net.public().fetch("https://api.example/start")
+    assert (failed.value.stage, failed.value.reason) == ("redirect", "private_address")
+    assert len(net.calls) == 1
+
+
 def test_configured_refuses_other_origin() -> None:
     net = _net(other_example=[PUBLIC_IP])
     with pytest.raises(OutboundRefused) as refused:
