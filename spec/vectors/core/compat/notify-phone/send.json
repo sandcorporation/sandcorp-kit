@@ -1,6 +1,6 @@
 {
  "vector": "core/compat/notify-phone/send",
- "spec": "docs/design.md M0.2 ⑥ 입구 표 「알림」",
+ "spec": "spec/modules/core.md#전화번호",
  "description": "notify.send 의 받는이 번호 — core.phone 으로 옮기기 전 지금 동작(받는이·기본 멱등 키가 원문). 결과는 rowN(N번째 행) 또는 오류 code, rows 는 [recipient, idempotency_key]. `after`·`change` 는 옮긴 뒤 의도한 변경(⑥).",
  "cases": [
   {
