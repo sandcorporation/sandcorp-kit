@@ -13,6 +13,11 @@ SANDCORP_KIT = {
     "OUTBOX_MAX_LAG": 600,        # 초. 이보다 오래 밀린 pending 행이 있으면 /readyz 503
     "CLOCK": "sandcorp_kit.core.clock.SystemClock",  # 「시각」
     "IDS": "sandcorp_kit.core.ids.SystemIds",        # 「식별자·난수」
+    "OUTBOUND": {                 # 「안전한 외부 HTTP」
+        "ALLOW": [],              # 사설 주소·http 를 허용할 정확한 출처(`scheme://host:port`)
+        "RESOLVER_THREADS": 8,    # 공유 해석 풀 동시 실행 상한(= 끊긴 해석 스레드 누수 상한)
+        "RESOLVER_QUEUE": 32,     # 대기 상한. 넘치면 OutboundFailed(resolve, none, saturated)
+    },
 }
 ```
 
@@ -489,6 +494,41 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 | 마스킹 `pii="phone"`(K30) | 규칙 `phone.mask` — `test_notify_phone.py::test_mask_rule`, 적용은 해당 없음 — K30 | 거부하지 않는다 — 못 읽는 값은 끝 4자리만 |
 | 전자서명 연락처(M10)·데모 실번호 검사(K33) | 해당 없음 — M10·K33 | 해당 없음 — M10·K33 |
 
+## 안전한 외부 HTTP
+
+`sandcorp_kit.core.outbound` — 키트에서 바깥으로 나가는 HTTP 는 모두 전송기를 거친다. 규칙의 정본은 design.md §4 M0.2 ③, 주소 벡터 `vectors/core/outbound-addresses.json`, CIMD 호환 `vectors/core/compat/outbound/cimd.json`.
+
+| 이름 | 내용 |
+|---|---|
+| `public(limits)` | 바깥 입력 주소용 — https·443·허용 계열 주소만(허용 목록 출처 예외), 자격증명·`bearer` 를 실을 수 없다. GET·HEAD 의 3xx 만 `limits.redirects` 만큼 따르며 홉마다 다시 검사, 그 뒤 3xx 는 그대로 |
+| `configured(name, origins=, limits=, credentials=, bearer_to=)` | 배포 설정 출처용 — `origins` 정확한 출처 밖은 `origin`(비밀이 필요한 요청이면 먼저 `credentials`). 리다이렉트를 따르지 않는다. http·사설 주소는 허용 목록 출처만. 비밀 대상이 `origins` 밖이면 `KitConfigError` |
+| `Header`·`FormField`·`Signer(fn)` | 비밀마다 `to=Target(origin, method, path)`(정확한 경로, 쿼리 제외) — 그 요청에만 머리·폼 칸·서명 머리를 넣는다. `Signer` 는 보낼 때마다 한 번 `fn(method, path, body)`. `repr` 에 값을 드러내지 않는다 |
+| `fetch(url, method=, headers=, json=, form=, body=, bearer=)` | `bearer` 는 `bearer_to` 의 대상에만. 부른 쪽이 `Authorization`·`Cookie`·선언된 머리·폼 칸 이름을 직접 넣으면 `credentials`. 모든 요청에 `Accept-Encoding: identity` |
+| `Reply` | `status`·`headers`(소문자)·`body`·`url`(마지막 홉)·`json()`(형식 오류는 `OutboundFailed(decode, possible)`) |
+| `Limits` | `connect`·`total`(단조 마감 하나 — 해석·연결·TLS·쓰기·머리·본문)·`max_bytes`·`redirects`. `METADATA`(3·5·64KB·3)·`API`(3·30·1MB·0)·`LLM`(5·120·8MB·0)·`HEALTH`(3·3·64KB·0) |
+| `OutboundRefused(Rejected)` | `code=outbound_refused`, `reason` ∈ scheme·host·userinfo·port·dns·private_address·origin·credentials·redirect. 호출 전체에서 요청 바이트가 0 일 때만 |
+| `OutboundFailed(Transient)` | `code=outbound_failed`(503), `stage` ∈ resolve·connect·tls·send·headers·body·decode·redirect, `effect` ∈ none(resolve·connect·tls)·possible(그 뒤 전부), `reason`(timeout·too_large·encoding·saturated·peer·…). 앞 홉이 바이트를 쓴 뒤 뒤 홉이 거부·실패하면 `stage=redirect, effect=possible` |
+| `Network(resolver, connector, monotonic, pool)` | 이음매. 기본은 `system_resolver`·`SocketConnector`(검사한 IP 로 연결·`getpeername` 확인·SNI 는 원래 이름·연결마다 새로·환경 변수 프록시 안 따름) |
+| `testing.FakeNetwork` | 이름별 주소(`answers()` 로 재결속), (IP, 이름, 경로)별 응답 고정본(`fail` 단계·`seconds` 흘림·큰 본문·압축), `calls`·`connections`·`headers_of(i)`, `public()`·`configured()` |
+
+주소 판정: 표준 점 십진 IPv4·괄호 IPv6·IDNA 이름만(비표준 리터럴·zone id 는 `host`), 해석은 한 번이고 **모든** 주소가 허용 계열이어야 한다(IPv4 `is_global`·멀티캐스트·예약 아님, IPv6 `2000::/3` 안 `is_global` 이고 NAT64·6to4·Teredo·IPv4 호환 아님, IPv4 매핑은 풀어 판정). 연결은 첫 주소로 한 번.
+
+정적 검사: ruff `TID251` 이 `urllib.request`·`http.client`·`httpx`·`requests`·`urllib3`·`socket.create_connection`·`socket.getaddrinfo`·`socket.socket` 을 막고 `core/outbound/wire.py` 만 예외(옮기기 전 자리 `auth/outbound.py`·`ai/providers.py`·`notify/solapi.py` 는 Y13·Y14 까지 예외). 문자열 import 는 `tools/check_clock.py` C002.
+
+### 입구
+
+| 입구 | 성공 | 거부 |
+|---|---|---|
+| CIMD 메타데이터 문서(`public` · `METADATA`) | `auth/cimd-fetch.json#accepts_public_document`·`#follows_public_redirect`, `compat/outbound/cimd.json#ipv4_mapped_public`, 데모 `test_mcp_demo.py::test_claude_connector_lists_bookings_over_mcp` | 사설 해석 → 연결 0: `auth/cimd-fetch.json#rejects_*`·`compat/outbound/cimd.json`, 데모 `test_mcp_demo.py::test_connector_whose_metadata_host_is_private_never_gets_fetched`. 응답 읽기 실패 → `invalid_client_metadata`(보안 기록 `timeout`·`too_large`·`encoding`): `#rejects_over_5_seconds`·`#rejects_body_over_64kb`·`compat/outbound/cimd.json#gzip_content_encoding` |
+| 소셜 로그인 discovery·토큰·사용자 정보 | 해당 없음 — Y13 | 해당 없음 — Y13 |
+| 자원 서버 JWKS | 해당 없음 — Y13 | 해당 없음 — Y13 |
+| AI 제공자 | 해당 없음 — Y14 | 해당 없음 — Y14 |
+| 알림 대행사(솔라피) | 해당 없음 — Y14 | 해당 없음 — Y14 |
+| health | 해당 없음 — X02 | 해당 없음 — X02 |
+| 결제 PG | 해당 없음 — K26·K27 | 해당 없음 — K26·K27 |
+| 바깥 웹훅 발송 | 해당 없음 — 생기는 티켓 | 해당 없음 — 생기는 티켓 |
+| 관문 자체(전송기) | `test_core_outbound.py`(비밀 주입 셋·대상 요청만·리다이렉트·재결속), 실소켓 `test_core_outbound_socket.py` | 거부 벡터 `outbound-addresses.json`, 교차 출처·`bearer`·부른 쪽 비밀 이름 → `credentials`, 둘째 홉 거부 → `redirect`/`possible`, 흘림·압축·크기·느린 해석·해석 풀 포화 |
+
 ## 오류 형식
 
 ```json
@@ -637,6 +677,8 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | http | `tenant_mismatch` | 400 | `core.errors.TenantMismatch` |  | `security` |  | `core/compat/errors/http.json#core_errors_TenantMismatch` |
 | http | `unauthenticated` | 401 | `core.errors.Unauthenticated` |  |  |  | `core/compat/errors/http.json#core_errors_Unauthenticated` |
 | http | `invalid_phone` | 400 | `core.phone.InvalidPhone` |  |  |  | `core/compat/errors/http.json#core_phone_InvalidPhone` |
+| http | `outbound_refused` | 400 | `core.outbound.errors.OutboundRefused` |  |  | `reason` | `core/compat/errors/http.json#core_outbound_errors_OutboundRefused` |
+| http | `outbound_failed` | 503 | `core.outbound.errors.OutboundFailed` |  |  | `stage`·`effect`·`reason` | `core/compat/errors/http.json#core_outbound_errors_OutboundFailed` |
 | http | `call_not_queued` | 409 | `jobs.calls.CallNotQueued` |  |  |  | `core/compat/errors/http.json#jobs_calls_CallNotQueued` |
 | http | `invalid_confirm_token` | 400 | `mcp.confirm.ConfirmRejected` |  |  |  | `core/compat/errors/http.json#mcp_confirm_ConfirmRejected` |
 | http | `message_too_long` | 400 | `notify.length.TooLong` |  |  | `bytes` | `core/compat/errors/http.json#notify_length_TooLong` |

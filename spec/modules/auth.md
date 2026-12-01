@@ -249,14 +249,15 @@ RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected
 
 OAuth Client ID Metadata Document. `CIMD: True` 면 `client_id` 가 `https://` 주소인 요청은 그 주소의 문서로 공개 클라이언트(`OAuthClient`, `allowed_scopes = CIMD_SCOPES`, 제3자)를 만든다/고친다. 문서는 `Cache-Control: max-age`(최대 24시간)만큼 다시 받지 않는다.
 
-받기(`cimd.SafeFetcher`) — 단계와 거부 사유:
+받기(`cimd.SafeFetcher` — 관문 `core.outbound.public(Limits.METADATA)`, core.md 「안전한 외부 HTTP」) — 단계와 거부 사유:
 
 | 검사 | 사유 |
 |---|---|
-| `https`, 사용자 정보 없음 | `url` |
+| `https`·포트 443·표준 호스트 문법, 사용자 정보 없음 | `url` |
 | 이름 해석(한 번, 그 IP 로 연결 — DNS 재결속 방지) | `dns` |
-| 해석한 주소가 모두 공개 주소(사설·루프백·링크 로컬·CGNAT·ULA·미지정·멀티캐스트·IPv4 매핑 IPv6 거부) | `address` |
-| 연결 3초·전체 5초(이름 해석·연결·TLS·헤더·본문 전체. 해석은 데몬 스레드에서 남은 시간만 기다리고, 받기마다 소켓 한도를 남은 시간으로 줄인다) | `timeout`(연결 실패는 `connect`) |
+| 해석한 주소가 모두 허용 계열(사설·루프백·링크 로컬·CGNAT·ULA·미지정·멀티캐스트·NAT64·6to4·Teredo·IPv4 호환 거부, IPv4 매핑은 풀어 판정) | `address` |
+| 연결 3초·전체 5초(이름 해석·연결·TLS·헤더·본문 전체. 해석은 공유 해석 풀에서 남은 시간만 기다리고(풀 포화도 `timeout`), 받기마다 소켓 한도를 남은 시간으로 줄인다) | `timeout`(연결 실패는 `connect`) |
+| 압축 응답 거부(`Accept-Encoding: identity` 를 보낸다) | `encoding` |
 | 리다이렉트는 단계마다 위 검사를 다시, 최대 3단계 | `redirects` |
 | 200 | `status` |
 | `Content-Type: application/json` | `content_type` |
@@ -279,7 +280,7 @@ OAuth Client ID Metadata Document. `CIMD: True` 면 `client_id` 가 `https://` �
 
 - `install_test_keys()` — 고정 Ed25519(`kit-test-ed25519-1`)·RSA(`kit-test-rsa-1`) 키를 활성 키로 넣는다(키 생성 CPU 없음).
 - `pkce_pair(verifier=None)` — `(verifier, S256 challenge)`.
-- `recorded_cimd(path, address=)` — 녹화한 CIMD 문서(`spec/vectors/auth/cimd/*.json`)를 재생하는 `SafeFetcher`. `cimd.use_fetcher(…)` 로 꽂는다. SSRF 검사는 실제 그대로.
+- `recorded_cimd(path, address=)` — 녹화한 CIMD 문서(`spec/vectors/auth/cimd/*.json`)를 재생하는 `SafeFetcher`. `cimd.use_fetcher(…)` 로 꽂는다. 관문 검사는 실제 그대로(`FakeNetwork`). 직접 만들 때는 `cimd.SafeFetcher(FakeNetwork(...).public())`.
 
 ## 세션 경계
 

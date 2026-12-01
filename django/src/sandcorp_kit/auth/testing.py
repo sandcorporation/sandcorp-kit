@@ -25,11 +25,12 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 
-from sandcorp_kit.auth.cimd import Connect, RawReply, SafeFetcher
+from sandcorp_kit.auth.cimd import SafeFetcher
 from sandcorp_kit.auth.outbound import Outbound, Reply, Transport
 from sandcorp_kit.auth.social import PRESETS, Provider
 from sandcorp_kit.core import ids
 from sandcorp_kit.core.clock import now
+from sandcorp_kit.core.outbound.testing import FakeNetwork
 
 # 시험 전용 고정 RSA 키(2048). 운영에서 쓰지 않는다 — RSA 키 생성은 시험 CPU 한도를 먹는다.
 TEST_RSA_KID = "kit-test-rsa-1"
@@ -381,24 +382,16 @@ def pkce_pair(verifier: str | None = None) -> tuple[str, str]:
 def recorded_cimd(recorded: Path, *, address: str = "160.79.104.10") -> SafeFetcher:
     """녹화한 CIMD 문서(`spec/vectors/auth/cimd/*.json`)를 내주는 `SafeFetcher`.
 
-    해석기는 문서 주소의 호스트를 공개 주소 `address` 로, 연결기는 녹화본을 재생한다 — SSRF 검사는
-    실제 fetcher 그대로 거친다. 모르는 주소는 `OSError`.
+    `FakeNetwork` 가 문서 주소의 호스트를 공개 주소 `address` 로 풀고 녹화본을 재생한다 — 관문의
+    검사는 실제 전송기 그대로 거친다. 모르는 호스트는 해석 실패(`dns`).
     """
     recorded_doc = json.loads(recorded.read_text())
     source = str(recorded_doc["source"])
-    parts = urllib.parse.urlsplit(source)
-
-    def resolve(host: str, port: int) -> list[str]:
-        if host != parts.hostname:
-            raise OSError(f"모르는 호스트 {host}")
-        return [address]
-
-    def connect(call: Connect) -> RawReply:
-        if (call.ip, call.host, call.target) != (address, parts.hostname, parts.path):
-            raise OSError("모르는 주소")
-        headers = {k.lower(): str(v) for k, v in recorded_doc["headers"].items()}
-        return RawReply(
-            int(recorded_doc["status"]), headers, json.dumps(recorded_doc["body"]).encode()
-        )
-
-    return SafeFetcher(resolver=resolve, connector=connect)
+    net = FakeNetwork({urllib.parse.urlsplit(source).hostname or "": [address]})
+    net.reply(
+        source,
+        status=int(recorded_doc["status"]),
+        headers={k: str(v) for k, v in recorded_doc["headers"].items()},
+        body=json.dumps(recorded_doc["body"]).encode(),
+    )
+    return SafeFetcher(net.public())

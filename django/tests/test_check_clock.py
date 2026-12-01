@@ -41,6 +41,10 @@ def _rules(tmp_path: Path, code: str) -> list[str]:
         ("importlib.import_module('secrets')", "C002"),
         ("import_module('random')", "C002"),
         ("__import__('secrets')", "C002"),
+        ("import_module('urllib.request')", "C002"),
+        ("import_module('http.client')", "C002"),
+        ("__import__('socket')", "C002"),
+        ("import_module('requests.adapters')", "C002"),
         ("getattr(timezone, 'now')()", "C003"),
         ("getattr(uuid, 'uuid4')()", "C003"),
         ("getattr(crypto, 'get_random_string')(8)", "C003"),
@@ -82,6 +86,12 @@ def test_kit_code_has_no_violations() -> None:
         "import time\ntime.gmtime(0)",
         "import time\ntime.localtime(0)",
         "import time\ntime.ctime()",
+        "import urllib.request",
+        "from http.client import HTTPSConnection",
+        "import httpx",
+        "import socket\nsocket.create_connection(('a', 1))",
+        "import socket\nsocket.getaddrinfo('a', 1)",
+        "import socket\nsocket.socket()",
     ],
 )
 def test_ruff_bans_name_in_kit_code(code: str) -> None:

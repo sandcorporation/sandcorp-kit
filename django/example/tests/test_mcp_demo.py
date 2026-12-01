@@ -18,6 +18,7 @@ from sandcorp_kit.auth.testing import install_test_keys, pkce_pair, recorded_cim
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
+from sandcorp_kit.core.outbound.testing import FakeNetwork
 from tests.mcp import post, rpc
 from tests.oauth import auth_settings, https, post_form, redirect_query
 from tests.people import member
@@ -246,3 +247,31 @@ def test_cimd_clients_stop_at_capacity_until_operator_raises_it() -> None:
             token = _connect(browser, MCP, "c" * 43)
     assert token
     assert OAuthClient.objects.filter(client_id=CLAUDE_ID).exists()
+
+
+def test_connector_whose_metadata_host_is_private_never_gets_fetched() -> None:
+    """관문(Y12) — 메타데이터 주소가 사설 IP 로 풀리는 커넥터는 연결 0·거부·보안 기록 `address`."""
+    install_test_keys()
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
+    director = member(hanbit, "director", "owner")
+    browser = https(**{"X-Tenant": "hanbit"})
+    browser.force_login(director.user)
+    _, challenge = pkce_pair("d" * 43)
+    evil = "https://evil-connector.example/meta"
+    net = FakeNetwork({"evil-connector.example": ["169.254.169.254"]})
+    net.reply(evil, json={"client_id": evil, "redirect_uris": [CALLBACK]})
+    params = {
+        "response_type": "code",
+        "client_id": evil,
+        "redirect_uri": CALLBACK,
+        "scope": "booking.read",
+        "state": "st-1",
+        "resource": MCP,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+    }
+    with cimd.use_fetcher(cimd.SafeFetcher(net.public())):
+        assert browser.get("/oauth/authorize", params).status_code == 400
+    assert net.connections == []
+    assert not OAuthClient.objects.filter(client_id=evil).exists()
+    assert AuditEvent.objects.get(action="auth.cimd.rejected").meta["reason"] == "address"

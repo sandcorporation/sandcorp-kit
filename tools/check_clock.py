@@ -7,7 +7,8 @@ ruff banned-api 는 이름만 본다. 인자가 있으면 정당한 변환(`loca
 
   C001  인자 없는 `localtime()`·`localdate()`(django `timezone`)·`time.localtime()`·`time.gmtime()`·
         `time.ctime()`·`time.asctime()` — 시스템 시각. `sandcorp_kit.core.clock.now()` 를 쓴다.
-  C002  `import_module("secrets"|"random"|…)`·`__import__(…)` — 금지 모듈을 문자열로 들인다.
+  C002  `import_module("secrets"|"random"|"urllib.request"|"http.client"|…)`·`__import__(…)` —
+        금지 모듈을 문자열로 들인다(바깥 HTTP·소켓은 관문 `core.outbound` 만).
   C003  `getattr(x, "now"|"uuid4"|…)` — 금지 속성을 문자열로 꺼낸다.
 
 허용 자리는 `core/clock.py`·`core/ids.py`. 꼭 필요한 줄은 끝에 `# check_clock: allow — <까닭>`.
@@ -27,6 +28,10 @@ _ALLOWED_FILES = (("core", "clock.py"), ("core", "ids.py"))
 _SYSTEM_TIME = frozenset({"localtime", "localdate", "gmtime", "ctime", "asctime"})
 _IMPORTERS = frozenset({"import_module", "__import__"})
 _BANNED_MODULES = frozenset({"secrets", "random"})
+# 바깥 HTTP·소켓 — 관문 `core.outbound` 밖에서 문자열로 들이지 않는다(design.md §4 M0.2 ③).
+_BANNED_NETWORK = frozenset(
+    {"urllib.request", "http.client", "httpx", "requests", "urllib3", "socket"}
+)
 _BANNED_ATTRS = frozenset(
     {
         "now",
@@ -91,7 +96,10 @@ def check_tree(tree: ast.Module, path: str) -> list[Violation]:
             found.append(Violation(path, line, "C001", f"인자 없는 {name}() — clock.now() 를 쓴다"))
         elif name in _IMPORTERS:
             module = _constant(node.args[0] if node.args else None)
-            if module is not None and module.split(".")[0] in _BANNED_MODULES:
+            if module is not None and (
+                module.split(".")[0] in _BANNED_MODULES
+                or any(module == m or module.startswith(f"{m}.") for m in _BANNED_NETWORK)
+            ):
                 found.append(Violation(path, line, "C002", f"{module!r} 를 문자열로 들인다"))
         elif name == "getattr":
             attr = _constant(node.args[1] if len(node.args) > 1 else None)
