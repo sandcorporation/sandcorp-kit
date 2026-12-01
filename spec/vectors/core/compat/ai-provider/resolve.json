@@ -1,0 +1,27 @@
+{
+  "vector": "core/compat/ai-provider",
+  "spec": "spec/modules/ai.md#제공자",
+  "description": "AI 제공자 해석 보존 계약 — 이름(anthropic·openai·fake)마다 어떤 구현이 고르는지, 계정 옵션이 구현에 닿는지, 모르는 이름(KeyError), 경로 점검(kit_ai.E001 모르는 제공자·E002 단가 없음), 연결 목록의 ai 항목(이름·상태·용도·모델, 정렬). X02(Slot 이전) 전 코드에서 찍었고 옮긴 뒤에도 같다. `account` 는 그 제공자의 계정 옵션(시험이 그때 코드의 설정 모양으로 바꾼다), `routes`·`prices` 는 AI 설정 그대로",
+  "fixtures": {},
+  "cases": [
+    {"name": "anthropic", "op": "resolve", "provider": "anthropic", "expect": {"adapter": "anthropic"}},
+    {"name": "openai", "op": "resolve", "provider": "openai", "expect": {"adapter": "openai"}},
+    {"name": "fake", "op": "resolve", "provider": "fake", "expect": {"adapter": "fake"}},
+    {"name": "unknown_name", "op": "resolve", "provider": "mistral", "expect": {"error": "KeyError"}},
+    {"name": "anthropic_account_options", "op": "options", "provider": "anthropic", "account": {"API_KEY": "k-a", "BASE_URL": "https://llm.example.test"}, "expect": {"API_KEY": "k-a", "BASE_URL": "https://llm.example.test"}},
+    {"name": "openai_account_options", "op": "options", "provider": "openai", "account": {"API_KEY": "k-o"}, "expect": {"API_KEY": "k-o"}},
+    {"name": "routes_ok", "op": "check", "routes": {"summary.daily": ["fake:small", "anthropic:big"]}, "prices": {"fake:small": {"input": 1, "output": 1}, "anthropic:big": {"input": 3, "output": 15}}, "expect": {"ids": []}},
+    {"name": "routes_unknown_provider", "op": "check", "routes": {"summary.daily": ["mistral:x"]}, "prices": {"mistral:x": {"input": 1, "output": 1}}, "expect": {"ids": ["kit_ai.E001"]}},
+    {"name": "routes_missing_price", "op": "check", "routes": {"summary.daily": ["fake:small"]}, "prices": {}, "expect": {"ids": ["kit_ai.E002"]}},
+    {
+      "name": "connections_ai",
+      "op": "connections",
+      "routes": {"summary.daily": ["fake:small", "anthropic:big"], "reply.inquiry": ["fake:small"]},
+      "prices": {"fake:small": {"input": 1, "output": 1}, "anthropic:big": {"input": 3, "output": 15}},
+      "expect": {"ai": [
+        {"name": "anthropic", "status": "configured", "purposes": ["summary.daily"], "models": ["big"]},
+        {"name": "fake", "status": "fake", "purposes": ["reply.inquiry", "summary.daily"], "models": ["small"]}
+      ]}
+    }
+  ]
+}
