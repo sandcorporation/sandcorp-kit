@@ -12,11 +12,17 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="message",
             constraint=models.UniqueConstraint(
-                condition=models.Q(
-                    models.Q(("provider_id", ""), _negated=True),
-                    models.Q(("account_id", ""), _negated=True),
+                models.F("tenant"),
+                models.F("adapter"),
+                models.F("account_id"),
+                models.Case(
+                    models.When(
+                        models.Q(("provider_id", ""), ("account_id", ""), _connector="OR"),
+                        then=models.Value(None),
+                    ),
+                    default=models.F("provider_id"),
+                    output_field=models.CharField(max_length=200),
                 ),
-                fields=("tenant", "adapter", "account_id", "provider_id"),
                 name="kit_notify_message_provider_id",
             ),
         ),

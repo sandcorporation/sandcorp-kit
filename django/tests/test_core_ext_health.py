@@ -308,14 +308,14 @@ class Slow(FakeProvider):
         return Health(DEGRADED, "HTTP 429")
 
 
-def test_kit_check_health_down_exits_1() -> None:
+def test_kit_check_health_down_exits_1(db: None) -> None:
     out, err = io.StringIO(), io.StringIO()
     with llm_provider.override({"fake": Down()}), pytest.raises(CommandError):
         call_command("kit_check", "--health", stdout=out, stderr=err)
     assert "ai.provider\tfake\tdefault\tdown\tHTTP 500" in out.getvalue()
 
 
-def test_kit_check_health_degraded_warns() -> None:
+def test_kit_check_health_degraded_warns(db: None) -> None:
     out, err = io.StringIO(), io.StringIO()
     with llm_provider.override({"fake": Slow()}):
         call_command("kit_check", "--health", stdout=out, stderr=err)
@@ -323,7 +323,9 @@ def test_kit_check_health_degraded_warns() -> None:
     assert "kit_check: 문제 없음" in out.getvalue()
 
 
-def test_default_kit_check_and_check_ignore_health(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_default_kit_check_and_check_ignore_health(
+    db: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """계정이 모두 down 이어도 기동 점검(기본 `kit_check`·`check`)은 health 를 부르지 않고 통과."""
     called: list[str] = []
 

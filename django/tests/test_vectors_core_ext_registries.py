@@ -180,7 +180,8 @@ def test_registries_vector(case: Case) -> None:
     if op == "late":
         with pytest.raises(Exception) as raised:
             registry.register(key, _reload(name, before))  # 봉인 뒤 다시 실행된 선언
-        assert type(raised.value).__name__ == expect["error"]
+        # 벡터의 갈래 이름 — 구현의 하위 클래스(`RegistrySealed` 등)도 그 갈래다
+        assert expect["error"] in {c.__name__ for c in type(raised.value).__mro__}
         assert not isinstance(raised.value, RegistryConflict)
         return
     with unsealed():  # 앱 적재 때처럼

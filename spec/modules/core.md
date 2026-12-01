@@ -624,7 +624,7 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 `Registry[K, V](name, *, identity=같은 값, validate=None)` — 코드로 등록하는 이름 목록.
 
 - `register(key, value, replace=False)`: `identity` 가 같으면 갱신(순서 유지, 모듈 재적재), 다르면 `RegistryConflict`(`ValueError` 도). `validate` 는 `register`·`replace`·`override` 가 모두 지난다.
-- 봉인: 모든 앱 `ready` 뒤 등록·새 Registry 는 `ImproperlyConfigured`.
+- 봉인: 모든 앱 `ready` 뒤 등록·새 Registry 는 `ImproperlyConfigured`(Django 하위 `RegistrySealed`). system check 의 오류 코드 수집(모든 키트 모듈 import)은 설치하지 않은 키트 앱의 등록부를 부르는 모듈(예: jobs 없이 `mcp.jobs`)을 이 오류로 알아보고 건너뛴다.
 - `override(entries, clear=False)`: `TESTING` 일 때만, 들어간 반대 순서로만 닫힌다.
 - 봉인 뒤라도 활성 `override` 층이 있으면(`TESTING`) 등록은 맨 위 층으로 들어가고 층이 닫히면 사라진다 — 시험 모듈이 import 때 하는 선언용.
 - 값은 읽기 전용 `Mapping`(`in`·`[]`·`get`·`items()`). 순서는 등록 순서.

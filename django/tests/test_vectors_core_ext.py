@@ -71,7 +71,8 @@ def test_registry_vector(case: Case) -> None:
                 return
             with pytest.raises(Exception) as raised:
                 _run_steps(registry, case["steps"])
-            assert type(raised.value).__name__ == expect["error"]
+            # 벡터의 갈래 이름 — 구현의 하위 클래스(Django `RegistrySealed` 등)도 그 갈래다
+            assert expect["error"] in {c.__name__ for c in type(raised.value).__mro__}
             if "also" in expect:
                 assert expect["also"] in {c.__name__ for c in type(raised.value).__mro__}
             if "after" in expect:

@@ -67,6 +67,13 @@ class Template(TenantScoped):
         super().save(*args, **kwargs)
 
 
+PROVIDER_KEY = models.Case(
+    models.When(models.Q(provider_id="") | models.Q(account_id=""), then=models.Value(None)),
+    default=models.F("provider_id"),
+    output_field=models.CharField(max_length=200),
+)
+
+
 class Message(TenantScoped):
     class Status(models.TextChoices):
         QUEUED = "queued"
@@ -115,9 +122,13 @@ class Message(TenantScoped):
                 fields=["tenant", "default_alias"], name="kit_notify_message_alias"
             ),
             # 웹훅 본문 id 의 조회 범위 — 같은 테넌트 두 계정의 겹친 바깥 id 가 섞이지 않는다.
+            # 빈 provider_id·account_id 는 NULL 로 바꿔 서로 걸리지 않게(조건부 유일은 MySQL 이
+            # 못 만든다 — models.W036).
             models.UniqueConstraint(
-                fields=["tenant", "adapter", "account_id", "provider_id"],
-                condition=~models.Q(provider_id="") & ~models.Q(account_id=""),
+                "tenant",
+                "adapter",
+                "account_id",
+                PROVIDER_KEY,
                 name="kit_notify_message_provider_id",
             ),
         ]

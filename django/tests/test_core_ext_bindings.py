@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import io
+import itertools
 from collections.abc import Iterator
 from typing import Any
 
@@ -272,8 +273,11 @@ def _hook(endpoint: WebhookEndpoint, *ids: str) -> int:
     return response.status_code
 
 
+_SEQ = itertools.count()
+
+
 def _accepted(tenant: Tenant, account_id: str, provider_id: str) -> Message:
-    message = _send(tenant, account_id)
+    message = _send(tenant, f"p{next(_SEQ)}")
     with with_tenant(tenant):
         Message.objects.filter(pk=message.pk).update(
             status="accepted", adapter="solapi", account_id=account_id, provider_id=provider_id
@@ -308,3 +312,16 @@ def test_webhook_ignores_other_tenants_message_id(hanbit: Tenant, saessak: Tenan
     assert _hook(hook, "P9") == 200
     assert _looked_up() == []
     assert AuditEvent.objects.filter(kind="security", meta__reason="unknown_message").count() == 1
+
+
+def test_provider_id_is_unique_per_account_but_blanks_do_not_collide(hanbit: Tenant) -> None:
+    """유일 (테넌트, 어댑터, 계정 ID, provider_id) — 빈 값끼리는 걸리지 않는다."""
+    from django.db import IntegrityError, transaction
+
+    _accepted(hanbit, "solapi-a", "")
+    _accepted(hanbit, "", "P5")
+    _accepted(hanbit, "", "P5")
+    _accepted(hanbit, "solapi-a", "P5")
+    _accepted(hanbit, "solapi-b", "P5")
+    with pytest.raises(IntegrityError), transaction.atomic():
+        _accepted(hanbit, "solapi-a", "P5")

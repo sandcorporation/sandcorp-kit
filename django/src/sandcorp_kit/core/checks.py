@@ -11,6 +11,7 @@ from django.db.models import Model
 
 from sandcorp_kit.core.conf import kit_settings
 from sandcorp_kit.core.errors import kit_error_classes, shared_codes
+from sandcorp_kit.core.ext.registry import RegistrySealed
 from sandcorp_kit.core.models import TenantManager, TenantScoped
 from sandcorp_kit.core.phone import PhoneNumberField
 
@@ -188,6 +189,10 @@ def _import_kit_modules() -> None:
                 # 깔지 않은 extras(예: mcp 만 깔고 auth 없음)의 모듈 — 그 오류는 날 수 없다.
                 if (error.name or "").split(".")[0] == "sandcorp_kit":
                     raise
+            except RegistrySealed:
+                # 설치하지 않은 키트 앱의 등록부를 부르는 모듈(예: jobs 없이 mcp.jobs) — 적재 때
+                # 그 앱이 등록부를 만들지 않았으니 그 모듈의 오류도 날 수 없다.
+                continue
 
 
 @register(Tags.models)

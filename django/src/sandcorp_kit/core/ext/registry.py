@@ -30,8 +30,12 @@ def sealed() -> bool:
     return apps.ready and not _unsealed[0]
 
 
-def _seal_error() -> ImproperlyConfigured:
-    return ImproperlyConfigured("등록은 앱 적재 때(각 앱 ready 에서 등록 모듈을 import 한다)")
+class RegistrySealed(ImproperlyConfigured):
+    """앱 적재가 끝난 뒤 Registry 를 만들거나 등록했다."""
+
+
+def _seal_error() -> RegistrySealed:
+    return RegistrySealed("등록은 앱 적재 때(각 앱 ready 에서 등록 모듈을 import 한다)")
 
 
 def testing() -> bool:
