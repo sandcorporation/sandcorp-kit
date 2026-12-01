@@ -16,12 +16,9 @@ from sandcorp_kit.core.events import emit
 from sandcorp_kit.core.models import Outbox
 from sandcorp_kit.core.scoped import get_scoped
 from sandcorp_kit.notify import signals
-from sandcorp_kit.notify.channels import (
-    Delivery,
-    SendResult,
-    channel_for,
-)
+from sandcorp_kit.notify.channels import LOOKUP, TRACKS_DELIVERY, Delivery, SendResult
 from sandcorp_kit.notify.models import PHONE_CHANNELS, ChannelKind, Message, Template
+from sandcorp_kit.notify.slots import channel
 
 TOPIC = "notify.send"
 STATUS_TOPIC = "notify.status"
@@ -60,7 +57,7 @@ def _accept(message: Message, result: SendResult) -> None:
         message.error = ""
         message.save(update_fields=["status", "provider_id", "accepted_at", "error"])
         _emit("notify.message.sent", signals.message_sent, message)
-        if channel_for(message.channel).tracks_delivery:
+        if channel.supports(TRACKS_DELIVERY, message.channel):
             schedule_status(message, 0)
 
 
@@ -87,8 +84,12 @@ def _fail(message: Message, status: str, error: str, *, fall: bool = True) -> No
 
 
 def fall_back(message: Message) -> Message | None:
-    """알림톡 최종 실패 → 키트가 대체 문구로 SMS/LMS 를 한 번 만든다(`fallback_of` 유일)."""
-    if message.channel != ChannelKind.ALIMTALK or not message.template.fallback_template:
+    """알림톡 최종 실패 → 키트가 대체 문구로 SMS/LMS 를 한 번 만든다(`fallback_of` 유일).
+
+    어느 키로 넘어가는지는 Slot 대체 사슬(`channel.chain`), `sms` 는 길이에 따라 `lms`.
+    """
+    chain = channel.chain(message.channel)
+    if len(chain) < 2 or not message.template.fallback_template:
         return None
     from sandcorp_kit.notify.service import opted_out, queue_message, render, text_channel
 
@@ -105,7 +106,7 @@ def fall_back(message: Message) -> Message | None:
     body = render(message.template.fallback_template, message.vars)
     fallback = Message(
         recipient=message.recipient,
-        channel=text_channel(body),
+        channel=text_channel(body) if chain[1] in (ChannelKind.SMS, ChannelKind.LMS) else chain[1],
         template=message.template,
         vars=message.vars,
         body=body,
@@ -139,7 +140,7 @@ class SendHandler:
                 _fail(message, Message.Status.FAILED, error.code, fall=False)
                 raise
         try:
-            result = channel_for(message.channel).send(message)
+            result = channel.resolve(message.channel).send(message)
         except Transient as error:
             message.status = Message.Status.QUEUED
             message.error = str(error)[:2000]
@@ -158,10 +159,9 @@ class SendHandler:
         message = _message(row)
         if message.status in _FINAL or message.status == Message.Status.CANCELLED:
             return outbox.Seen.DONE
-        channel = channel_for(message.channel)
-        if not channel.can_lookup:
+        if not channel.supports(LOOKUP, message.channel):
             return outbox.Seen.UNKNOWN
-        found = channel.lookup(message.idempotency_key)
+        found = channel.resolve(message.channel).lookup(message.idempotency_key)
         if found is None:
             return outbox.Seen.NOT_FOUND
         _accept(message, found)
@@ -186,7 +186,7 @@ class StatusHandler:
         message = _message(row)
         if message.status != Message.Status.ACCEPTED:
             return  # 이미 최종이거나 취소 — 남은 조회는 할 일 없이 끝난다
-        result = channel_for(message.channel).status(message.provider_id)  # Transient → 재시도
+        result = channel.resolve(message.channel).status(message.provider_id)  # Transient → 재시도
         if result is Delivery.DELIVERED:
             with transaction.atomic():
                 message.status = Message.Status.DELIVERED

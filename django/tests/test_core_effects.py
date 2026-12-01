@@ -35,7 +35,8 @@ from sandcorp_kit.core.mail import GUARDED_BACKEND, GuardedBackend
 from sandcorp_kit.core.models import Outbox, ProcessedEvent, Tenant
 from sandcorp_kit.core.outbound.testing import FakeNetwork
 from sandcorp_kit.core.signals import kit_ops_alert
-from sandcorp_kit.notify.channels import FakeChannel, use_channels
+from sandcorp_kit.notify import slots
+from sandcorp_kit.notify.fake import FakeChannel
 from tests import effect_helpers as helpers
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -75,7 +76,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
 
     kit_ops_alert.connect(alert, weak=False)
     try:
-        with use_channels({"sms": found.channel}), use_provider("fake", found.model):
+        with slots.channel.override({"sms": found.channel}), use_provider("fake", found.model):
             yield found
     finally:
         kit_ops_alert.disconnect(alert)
@@ -235,7 +236,7 @@ def _rules(tmp_path: Path, code: str, name: str = "subscribers.py") -> list[str]
         ("from sandcorp_kit.core.outbound import transport", "F002"),
         ("from sandcorp_kit.core import outbound", "F002"),
         ("import sandcorp_kit.core.outbound.transport", "F002"),
-        ("from sandcorp_kit.notify.channels import channel_for", "F002"),
+        ("from sandcorp_kit.notify.slots import channel", "F002"),
         ("from sandcorp_kit.notify import solapi", "F002"),
         ("from sandcorp_kit.ai.providers import provider", "F002"),
         ("from django.core.mail import send_mail", "F002"),

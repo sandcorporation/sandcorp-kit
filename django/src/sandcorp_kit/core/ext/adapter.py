@@ -1,0 +1,62 @@
+"""어댑터 기반 클래스·계정 참조·health 결과(M0.1 「Adapter」·「Health」)."""
+
+from __future__ import annotations
+
+import datetime
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import ClassVar
+
+from sandcorp_kit.core.clock import now
+
+
+@dataclass(frozen=True, slots=True)
+class AccountRef:
+    """어댑터가 받는 계정 하나 — (자리, 어댑터, 별칭)과 불변 계정 `ID`. 비밀은 담지 않는다."""
+
+    slot: str
+    adapter: str
+    alias: str
+    id: str
+
+
+class HealthStatus(StrEnum):
+    OK = "ok"
+    DEGRADED = "degraded"
+    DOWN = "down"
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True, slots=True)
+class Health:
+    status: HealthStatus
+    detail: str = ""  # 사람용 한 줄 — 비밀·응답 본문 없음
+    checked_at: datetime.datetime = field(default_factory=now)
+
+
+class Adapter:
+    """구현 기반 클래스(ABC 아님 — `ClassVar` 선언만).
+
+    하위 클래스는 `fake` 를 **반드시** 선언한다(공통 해석 경계 ④가 본다). 어댑터 모듈은 최상위에서
+    설정을 읽거나 연결·파일·네트워크를 열지 않는다. 인스턴스는 경계(`slot.resolve`)만 만든다 —
+    `tools/check_adapters.py`.
+    """
+
+    name: ClassVar[str] = ""
+    fake: ClassVar[bool]
+    capabilities: ClassVar[frozenset[str]] = frozenset()
+    required_options: ClassVar[frozenset[str]] = frozenset()
+
+    def __init__(self, options: Mapping[str, object], *, account: AccountRef) -> None:
+        self.options: Mapping[str, object] = dict(options)
+        self.account = account
+
+    def option(self, key: str, default: str = "") -> str:
+        """계정 옵션 하나를 문자열로."""
+        value = self.options.get(key, default)
+        return default if value is None else str(value)
+
+    def health(self) -> Health:
+        """근거 있는 읽기 엔드포인트가 없으면 `unknown`(M0.1 「health」). fake 는 `ok`."""
+        return Health(HealthStatus.OK if self.fake else HealthStatus.UNKNOWN)

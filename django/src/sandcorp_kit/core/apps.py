@@ -14,5 +14,6 @@ class CoreConfig(AppConfig):
             events,  # noqa: F401 — `core.event` 처리기·재큐 훅 등록
         )
 
+        autodiscover_modules("slots")  # 앱의 `slots.py` Slot 선언(어댑터 모듈은 import 하지 않는다)
         autodiscover_modules("ops")  # 앱의 `ops.py` 운영 설정 선언을 모은다
         autodiscover_modules("subscribers")  # 앱의 `subscribers.py` 구독자를 모은다

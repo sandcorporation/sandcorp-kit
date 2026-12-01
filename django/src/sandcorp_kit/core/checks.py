@@ -308,3 +308,34 @@ def mail_guard_problems() -> list[CheckMessage]:
             )
         )
     return errors
+
+
+@register()
+def check_slots(
+    app_configs: Sequence[AppConfig] | None = None, **kwargs: object
+) -> list[CheckMessage]:
+    """코어 확장 공통 해석 경계 ①–⑤를 설정 바인딩 전부에(M0.1 「검사 표」) — 생성 없이.
+
+    구조 오류는 `kit_core.E151`, 정책(`DEMO_MODE`·「fake 허용」, `check --deploy` 포함)은
+    `kit_core.E152`. WSGI 기동 검사(`sandcorp_kit.core.wsgi`)도 같은 점검을 돈다.
+    """
+    from sandcorp_kit.core.ext.boundary import problems
+
+    return [
+        Error(
+            f"{problem.slot}: {problem.message}" if problem.slot else problem.message,
+            hint=SLOT_HINTS[problem.kind],
+            id=SLOT_IDS[problem.kind],
+        )
+        for problem in problems()
+    ]
+
+
+SLOT_IDS = {"structure": "kit_core.E151", "policy": "kit_core.E152"}
+SLOT_HINTS = {
+    "structure": "SANDCORP_KIT['SLOTS']·['ADAPTERS'] 와 어댑터 선언을 "
+    "spec/modules/core.md 「확장」 "
+    "규약대로 고친다",
+    "policy": "DEMO_MODE 에서는 fake 어댑터만, fake 는 DEMO_MODE·ALLOW_FAKE(시험은 TESTING)일 "
+    "때만 — DEBUG 는 보지 않는다",
+}

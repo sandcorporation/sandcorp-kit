@@ -30,6 +30,8 @@ EFFECT_MODULES = (
     "sandcorp_kit.core.mail",
     "sandcorp_kit.notify.channels",
     "sandcorp_kit.notify.solapi",
+    "sandcorp_kit.notify.slots",
+    "sandcorp_kit.notify.smtp",
     "sandcorp_kit.ai.providers",
     "django.core.mail",
     "smtplib",

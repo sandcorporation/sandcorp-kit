@@ -13,10 +13,10 @@ from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import KitConfigError, Transient
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.outbound.testing import FakeNetwork
-from sandcorp_kit.notify import service
-from sandcorp_kit.notify.channels import use_channels
+from sandcorp_kit.notify import service, slots
 from sandcorp_kit.notify.models import Template
 from sandcorp_kit.notify.solapi import SolapiChannel
+from tests.channels import adapters, solapi_channel
 from tests.fake_http import PUBLIC_IP
 from tests.vectors import VECTORS, Case, cases, load
 
@@ -29,10 +29,7 @@ BASE = "https://api.solapi.com"
 PROVIDER_ID = "M4V20260302090000ABCDEFGHIJKLMNO"
 NOTIFY = {
     "TENANCY": "multi",
-    "NOTIFY": {
-        "SENDER": "0200000000",
-        "SOLAPI": {"API_KEY": "k", "API_SECRET": "s", "PF_ID": "PF01"},
-    },
+    "ADAPTERS": adapters(),
 }
 DEFAULTS = {
     "/messages/v4/send-many/detail": {"recorded": "send-many-detail.json"},
@@ -86,14 +83,13 @@ def status_of(channel: SolapiChannel) -> str:
 @pytest.mark.parametrize("case", cases(VECTOR, KEYS))
 def test_solapi_compat(case: Case) -> None:
     net = network_for(case)
-    channel = SolapiChannel()
-    channel.transport = SolapiChannel.transmitter(channel.options, network=net.network)
+    channel = solapi_channel(net.network)
     expect = case["expect"]
     if case["op"] == "status":
         assert (status_of(channel), len(net.calls)) == (expect["result"], expect["calls"])
         return
     message = service.send("text", to="01000000001", vars={"body": "안녕"})
-    with use_channels({"sms": channel}):
+    with slots.channel.override({"sms": channel}):
         tally = worker.run_once("w")
     message.refresh_from_db()
     assert getattr(tally, expect["tally"]) == 1

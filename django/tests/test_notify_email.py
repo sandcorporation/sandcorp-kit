@@ -16,19 +16,13 @@ from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import InvalidArgs, NotFound, Rejected, Transient
 from sandcorp_kit.core.models import Outbox, Tenant
-from sandcorp_kit.notify import service, signals
-from sandcorp_kit.notify.channels import (
-    FakeChannel,
-    SimulatedCrash,
-    SmtpChannel,
-    mailer,
-    message_id,
-    smtp_backend,
-    use_channels,
-)
+from sandcorp_kit.notify import service, signals, slots
 from sandcorp_kit.notify.checks import check_smtp_timeout, check_smtp_tls
+from sandcorp_kit.notify.fake import FakeChannel, SimulatedCrash
 from sandcorp_kit.notify.models import Message, Template
+from sandcorp_kit.notify.smtp import mailer, message_id, smtp_backend
 from tests import event_compat
+from tests.channels import smtp_channel
 from tests.mail import failing_mail
 from tests.smtp import scripted_smtp
 
@@ -55,7 +49,7 @@ def tenant(db: None) -> Iterator[Tenant]:
 @pytest.fixture
 def fake() -> Iterator[FakeChannel]:
     channel = FakeChannel()
-    with use_channels({"email": channel}):
+    with slots.channel.override({"email": channel}):
         yield channel
 
 
@@ -182,7 +176,7 @@ def test_cancelled_message_is_not_sent(
 
 def test_smtp_sends_with_stable_message_id(tenant: Tenant, clock: FixedClock) -> None:
     message = _send()
-    with use_channels({"email": SmtpChannel()}):
+    with slots.channel.override({"email": smtp_channel()}):
         worker.run_once("w")
     assert len(mail.outbox) == 1
     assert mail.outbox[0].extra_headers["Message-ID"] == message_id(message.idempotency_key)
@@ -205,7 +199,7 @@ def test_smtp_error_classes(
     tenant: Tenant, clock: FixedClock, error: Exception, outcome: str
 ) -> None:
     _send()
-    with failing_mail([error]), use_channels({"email": SmtpChannel()}):
+    with failing_mail([error]), slots.channel.override({"email": smtp_channel()}):
         tally = worker.run_once("w")
     assert getattr(tally, outcome) == 1
 
@@ -216,7 +210,7 @@ def test_smtp_crash_after_send_is_unknown(tenant: Tenant, clock: FixedClock) -> 
     with transaction.atomic():
         Outbox.objects.update(status="sending", locked_until=START)  # 앞 워커가 보내다 죽음
     clock.advance(1)
-    with use_channels({"email": SmtpChannel()}):
+    with slots.channel.override({"email": smtp_channel()}):
         assert worker.run_once("w").unknown == 1
     message.refresh_from_db()
     assert message.status == "unknown"

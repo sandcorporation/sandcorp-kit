@@ -8,30 +8,27 @@ from __future__ import annotations
 import pytest
 from django.core import checks
 from django.test import override_settings
+from django.utils.module_loading import import_string
 
-from sandcorp_kit.notify import channels
 from sandcorp_kit.notify.checks import check_sender
+from sandcorp_kit.notify.slots import channel
 from tests.vectors import Case, cases, load
 
 VECTOR = load("core/compat/notify-channel/resolve.json")
-PATHS = {
-    "smtp": "sandcorp_kit.notify.channels.SmtpChannel",
-    "solapi": "sandcorp_kit.notify.solapi.SolapiChannel",
-    "fake": "sandcorp_kit.notify.channels.FakeChannel",
-}
-NAMES = {path: name for name, path in PATHS.items()}
 
 
 def kit(case: Case) -> dict[str, object]:
-    notify: dict[str, object] = {}
-    bind = case.get("bind", {})
-    if bind:
-        notify["CHANNELS"] = {key: PATHS[name] for key, name in bind.items()}
+    """벡터의 `bind`·`solapi`·`sender` → `SLOTS`·`ADAPTERS`."""
+    config: dict[str, object] = {}
+    if bind := case.get("bind", {}):
+        config["SLOTS"] = {"notify.channel": dict(bind)}
     if case.get("solapi"):
-        notify["SOLAPI"] = {"API_KEY": "k", "API_SECRET": "s", "PF_ID": "PF01"}
-    if case.get("sender"):
-        notify["SENDER"] = case["sender"]
-    return {"NOTIFY": notify}
+        options = {"API_KEY": "k", "API_SECRET": "s", "PF_ID": "PF01"}
+        if case.get("sender"):
+            options["SENDER"] = case["sender"]
+        account = {"ID": "solapi-test", "OPTIONS": options}
+        config["ADAPTERS"] = {"notify.channel": {"solapi": {"default": account}}}
+    return config
 
 
 @pytest.mark.parametrize(
@@ -40,19 +37,15 @@ def kit(case: Case) -> dict[str, object]:
 def test_notify_channel_vector(case: Case) -> None:
     with override_settings(SANDCORP_KIT=kit(case)):
         if case["op"] == "resolve":
-            paths = channels.channel_paths()
-            if case["key"] not in paths:
+            if case["expect"] == {"error": "LookupError"}:
                 with pytest.raises(LookupError):
-                    channels.channel_for(case["key"])
-                assert case["expect"] == {"error": "LookupError"}
+                    channel.describe(case["key"])
                 return
-            assert {"adapter": NAMES[paths[case["key"]]]} == case["expect"]
+            assert {"adapter": channel.describe(case["key"]).adapter} == case["expect"]
         elif case["op"] == "capabilities":
-            from django.utils.module_loading import import_string
-
-            cls = import_string(PATHS[case["adapter"]])
-            got = {"lookup": cls.can_lookup, "tracks_delivery": cls.tracks_delivery}
+            cls = import_string(str(channel.adapters.get(case["adapter"])))
+            got = {cap: cap in cls.capabilities for cap in ("lookup", "tracks_delivery")}
             assert got == case["expect"]
         else:
-            ids = {m.id for m in check_sender() if isinstance(m, checks.CheckMessage)}
+            ids = {m.id for m in check_sender(None) if isinstance(m, checks.CheckMessage)}
             assert {"E001": "kit_notify.E001" in ids} == case["expect"]

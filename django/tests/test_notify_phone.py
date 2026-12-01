@@ -21,8 +21,8 @@ from sandcorp_kit.core.errors import InvalidFilter, Rejected
 from sandcorp_kit.core.listing import ListPage, ListSpec
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.principal import Principal
-from sandcorp_kit.notify import service
-from sandcorp_kit.notify.channels import FakeChannel, use_channels
+from sandcorp_kit.notify import service, slots
+from sandcorp_kit.notify.fake import FakeChannel
 from sandcorp_kit.notify.models import Message, Template
 from sandcorp_kit.notify.solapi import message_body
 from tests.kit_testapp.models import Contact
@@ -137,13 +137,13 @@ def test_queue_message_entrance_parses_and_checks_policy(tenant: Tenant) -> None
 
 
 def _run(channel: FakeChannel) -> None:
-    with use_channels({"alimtalk": channel, "sms": channel, "lms": channel}):
+    with slots.channel.override({"alimtalk": channel, "sms": channel, "lms": channel}):
         worker.run_once("w1")
 
 
 def test_provider_gets_national(tenant: Tenant) -> None:
     message = service.send("info", to="+82 10-0000-0001")
-    assert message_body(message, "PF01")["to"] == "01000000001"
+    assert message_body(message, sender="0200000000", pf_id="PF01")["to"] == "01000000001"
     fake = FakeChannel()
     _run(fake)
     assert [s.recipient for s in fake.sent] == ["01000000001"]

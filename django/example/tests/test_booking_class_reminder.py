@@ -25,7 +25,9 @@ from sandcorp_kit.core.errors import NeedsHuman, Rejected
 from sandcorp_kit.core.models import Membership, Outbox, Tenant
 from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
 from sandcorp_kit.jobs import calls
-from sandcorp_kit.notify.channels import Delivery, FakeChannel, use_channels
+from sandcorp_kit.notify import slots
+from sandcorp_kit.notify.channels import Delivery
+from sandcorp_kit.notify.fake import FakeChannel
 from sandcorp_kit.notify.models import Message
 from sandcorp_kit.perm.effective import membership_scopes
 from tests.people import login, member
@@ -58,7 +60,7 @@ def world(db: None) -> Iterator[World]:
     kakao = FakeChannel()
     with (
         use_clock(FixedClock(NOW)) as clock,
-        use_channels({"alimtalk": kakao, "sms": kakao, "lms": kakao}),
+        slots.channel.override({"alimtalk": kakao, "sms": kakao, "lms": kakao}),
     ):
         assert isinstance(clock, FixedClock)
         yield World(hanbit, booking, director, clock, kakao)

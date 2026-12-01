@@ -18,23 +18,18 @@ from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import NeedsHuman, Rejected, Transient
 from sandcorp_kit.core.models import Outbox, Tenant
-from sandcorp_kit.notify import service, signals
-from sandcorp_kit.notify.channels import (
-    FakeChannel,
-    Sent,
-    use_channels,
-)
+from sandcorp_kit.notify import service, signals, slots
+from sandcorp_kit.notify.channels import TRACKS_DELIVERY
+from sandcorp_kit.notify.fake import FakeChannel, Sent
 from sandcorp_kit.notify.models import Message, Template
+from tests.channels import adapters
 from tests.vectors import Case, cases, load
 
 VECTOR = load("core/compat/notify-message/message.json")
 START = datetime(2026, 3, 2, 1, 0, tzinfo=UTC)
 NOTIFY = {
     "TENANCY": "multi",
-    "NOTIFY": {
-        "SENDER": "0200000000",
-        "SOLAPI": {"API_KEY": "k", "API_SECRET": "s", "PF_ID": "PF01"},
-    },
+    "ADAPTERS": adapters(),
 }
 
 # 벡터의 채널 오류 이름 → 지금 클래스.
@@ -46,7 +41,7 @@ RAISES: dict[str, Exception] = {
 
 
 class _NoLookup(FakeChannel):
-    can_lookup: ClassVar[bool] = False
+    capabilities: ClassVar[frozenset[str]] = frozenset({TRACKS_DELIVERY})
 
 
 @pytest.fixture
@@ -66,7 +61,7 @@ def observe(case: Case) -> dict[str, object]:
     try:
         with (
             override_settings(SANDCORP_KIT=NOTIFY),
-            use_channels({"alimtalk": channel, "sms": channel, "lms": channel}),
+            slots.channel.override({"alimtalk": channel, "sms": channel, "lms": channel}),
             with_tenant(tenant),
         ):
             Template(

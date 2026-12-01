@@ -23,7 +23,8 @@ from sandcorp_kit.jobs.models import WHOLE, JobRun, tenant_slot
 from sandcorp_kit.jobs.registry import JobContext, periodic
 from sandcorp_kit.jobs.signals import run_failed
 from sandcorp_kit.notify import service as notify
-from sandcorp_kit.notify.channels import FakeChannel, SimulatedCrash, use_channels
+from sandcorp_kit.notify import slots
+from sandcorp_kit.notify.fake import FakeChannel, SimulatedCrash
 from sandcorp_kit.notify.models import Template
 
 # 서울 02:00 = UTC 전날 17:00
@@ -224,7 +225,7 @@ def test_crashed_run_is_rerun_after_lease_with_one_external_effect(
 
     periodic("t.job", retries=1)(mail)
     fake = FakeChannel()
-    with use_channels({"email": fake}):
+    with slots.channel.override({"email": fake}):
         worker.run_once("w1")  # 부모 → 하위 생성
         with pytest.raises(SimulatedCrash):
             worker.run_once("w1")

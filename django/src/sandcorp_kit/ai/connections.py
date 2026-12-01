@@ -88,18 +88,19 @@ def _mcp() -> list[Connection]:
 def _notify() -> list[Connection]:
     if not apps.is_installed("sandcorp_kit.notify"):
         return []
-    from sandcorp_kit.notify.channels import channel_paths
+    from sandcorp_kit.notify.slots import channel
 
     out: list[Connection] = []
-    for kind, path in sorted(channel_paths().items()):
-        adapter = path.rsplit(".", 1)[-1]
+    for kind in sorted(channel.keys or ()):
+        # 어댑터를 만들지 않고 유효 바인딩만 읽는다(M0.1 「연결 응답」) — fake 는 `Adapter.fake`.
+        binding = channel.describe(kind)
         out.append(
             Connection(
                 kind="notify",
                 name=kind,
-                status="fake" if adapter.lower().startswith("fake") else "configured",
+                status="fake" if binding.fake else "configured",
                 scopes=[],
-                detail={"adapter": adapter},
+                detail={"adapter": binding.adapter},
             )
         )
     return out

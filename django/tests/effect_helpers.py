@@ -6,7 +6,8 @@ from django.core.mail import EmailMessage, send_mail
 
 from sandcorp_kit.ai.providers import LlmProvider, LlmRequest, Message, provider
 from sandcorp_kit.core.outbound.transport import Transmitter
-from sandcorp_kit.notify.channels import Channel, channel_for
+from sandcorp_kit.notify import slots
+from sandcorp_kit.notify.channels import Channel
 
 URL = "https://api.vendor.example/ping"
 REQUEST = LlmRequest(
@@ -27,7 +28,7 @@ def fetch(transmitter: Transmitter) -> None:
 
 
 def resolve_channel(kind: str) -> Channel:
-    return channel_for(kind)
+    return slots.channel.resolve(kind)
 
 
 def resolve_provider(name: str) -> LlmProvider:
