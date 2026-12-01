@@ -55,17 +55,49 @@ Tailwind 프리셋은 `kit-bg`·`kit-surface`·`kit-fg`·`kit-muted`·`kit-line`
   [`vectors/perm/scopes.json`](../vectors/perm/scopes.json) 의 `grammar`·`has` 와 같다. 숨김은 표시일 뿐 — 권한은 서버가 길마다 판단한다.
 - 지금 화면 메뉴에 `aria-current="page"`. 주 메뉴 `navigation` 이름은 「주 메뉴」(문자열 주입 `strings`).
 
+## API 묶음 `createKitClient(baseUrl, auth)`
+
+화면은 이 클라이언트만 쓴다. 모양은 [`openapi/core.yaml`](../openapi/core.yaml)(목록·오류)·[`audit.yaml`](../openapi/audit.yaml)(이력)·[`perm.yaml`](../openapi/perm.yaml)(`me`).
+
+| `auth` | 싣는 것 |
+|---|---|
+| `{kind: "session", tenant?}` | 같은 출처 쿠키. 쓰기(`GET`·`HEAD`·`OPTIONS` 밖)는 `csrftoken` 쿠키를 `X-CSRFToken` 으로 — 쿠키가 없으면 `/kit/auth/csrf/` 를 먼저 부른다 |
+| `{kind: "bearer", token, tenant?}` | `Authorization: Bearer`. 쿠키·CSRF 없음 |
+
+- `tenant` 가 있으면 모든 요청에 `X-Tenant`.
+- 실패 응답은 `KitApiError{status, error, message, fields}`. 오류 형식이 아닌 응답은 `error: "http_error"`.
+- `list(path, {q, filter, sort, page, page_size})` — `filter` 값이 배열이면 쉼표로 잇는다(`filter[status__in]=a,b`).
+- `download(path, query, {format})` — 목록과 같은 쿼리에서 쪽 인자를 빼고 보낸다. 파일 이름은 `Content-Disposition`.
+- `timeline(type, id)` — `GET /kit/audit/<type>/<id>/` 의 `items`(오래된 것부터).
+
+## 목록·상세 컴포넌트
+
+| 컴포넌트 | 규칙 |
+|---|---|
+| `DataTable` | 열은 정의 가운데 **응답 줄에 키가 있는 것만** 그린다 — 읽을 수 없는 필드는 서버가 키째 빼므로 열도 없다. 정렬은 `sort` 값(`key`→`-key`)과 `aria-sort`, 선택·모두 선택, 열 숨김, 쪽 넘김(`total`·`page_size`), 빈 목록은 빈 상태 한 줄. 상태 열은 `StatusBadge`(회색 바탕 + 점). |
+| `BulkBar` | 고른 건수와 일괄 동작 단추. 고른 것이 없으면 그리지 않는다. |
+| `FilterBar` | 검색(`q`, 제출 때)·칩(`chipFilter` — 하나면 `<경로>`, 여럿이면 `<경로>__in`). |
+| `ExportButton` | 클라이언트 `download` 로 같은 쿼리를 내려받는다. 실패는 서버 `message` 를 글자로. |
+| `Form` | **`initial`(서버 객체)에 키가 있는 칸만** 그린다. 필수 표시(`*`·`aria-required`), 바뀐 칸만 zod 로 검사해 보낸다. `KitApiError.fields` 는 그 칸 아래(`aria-invalid`), 칸이 없는 오류는 폼 위 `alert`. 서버 값이 달라지면 칸을 맞추고, 같은 값을 다시 읽으면 입력 중인 칸을 덮지 않는다. 칸 종류 text·textarea·number·money·date·select·phone. |
+| `Timeline` | 최신이 위. `changes` 는 받은 것만, `ai_draft` 가 있으면 「AI 초안」 배지, 시각은 `Asia/Seoul`(주입 가능). |
+
 ## 화면 규칙
 
 - 서버 값은 모두 글자로 그린다(React 텍스트 노드). HTML 로 끼워 넣는 자리는 없다.
 - 화면은 서버가 내준 필드·권한만 그린다. 숨김 필드를 클라이언트에서 가리는 것에 기대지 않는다.
+  스코프로 단추를 숨기는 것(데모의 읽기 전용 폼·이력 칸)은 표시일 뿐이고, 같은 쓰기는 서버가 거부한다.
 - 세션 쓰기 요청은 `csrftoken` 쿠키 값을 `X-CSRFToken` 로 보낸다([`auth.md`](auth.md) 「세션」). 테넌트는 `X-Tenant`.
 - 컴포넌트에 자기 설명 문구를 넣지 않는다. 빈 상태·오류·되돌릴 수 없는 동작 경고만. 한국어 기본, 문자열 주입 가능.
 
 ## 데모
 
 `django/example/web`(Next.js) — `KIT_THEME=t1-classic…t5-mobile`. `/kit/*`·`/api/*` 는 Django 로 넘긴다(같은 출처, `DJANGO_URL` 은 빌드 때).
-`manage.py demo_seed` 가 「한빛수학학원」과 직원(owner·director·teacher·viewer)을 만든다.
+`manage.py demo_seed` 가 「한빛수학학원」과 직원(owner·director·teacher·viewer), 수업 셋(「수학 1반」 담당 teacher)·가상 학생 일곱·예약 일곱을 만든다.
+
+| 화면 | 길 | 쓰는 HTTP |
+|---|---|---|
+| 예약 목록 | `/bookings` | `GET /api/bookings`, `GET /api/bookings/export`, 일괄 취소 `PATCH /api/bookings/<id>` |
+| 예약 상세 | `/bookings/<id>` | `GET`·`PATCH /api/bookings/<id>`, `GET /kit/audit/booking/<id>/`(`audit.read` 일 때) |
 브라우저 시나리오: 로그인 없이 → 로그인 화면, 원장 로그인 → 이 타입 뼈대의 빈 대시보드, 열람자 → 스코프 밖 메뉴 없음(직접 불러도 403), 로그아웃.
 
 ## 시험

@@ -1,11 +1,11 @@
 "use client";
 
-import { AppShell, type LinkProps } from "@sandcorp-kit/ui";
+import { AppShell, KitApiError, type LinkProps, type Me } from "@sandcorp-kit/ui";
 import NextLink from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
+import { kit, MeContext } from "@/lib/kit";
 import { MENU } from "@/lib/menu";
-import { fetchMe, HttpError, logout, type Me } from "@/lib/session";
 import { useTheme } from "../theme-context";
 
 function Link({ href, children, ...rest }: LinkProps) {
@@ -24,10 +24,11 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let live = true;
-    fetchMe()
+    kit
+      .me()
       .then((value) => live && setMe(value))
       .catch((error: unknown) => {
-        if (error instanceof HttpError && error.status === 401) {
+        if (error instanceof KitApiError && error.status === 401) {
           router.replace(`/login?next=${encodeURIComponent(pathname)}`);
         }
       });
@@ -39,7 +40,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
   if (me === null) return null;
 
   const signOut = async () => {
-    await logout();
+    await kit.logout();
     router.replace("/login");
   };
 
@@ -62,7 +63,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
         </button>
       }
     >
-      {children}
+      <MeContext.Provider value={me}>{children}</MeContext.Provider>
     </AppShell>
   );
 }

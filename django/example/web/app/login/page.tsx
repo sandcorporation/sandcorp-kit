@@ -1,8 +1,9 @@
 "use client";
 
+import { KitApiError } from "@sandcorp-kit/ui";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type FormEvent, Suspense, useState } from "react";
-import { HttpError, login } from "@/lib/session";
+import { kit } from "@/lib/kit";
 
 const MESSAGES: Record<string, string> = {
   invalid_credentials: "아이디 또는 비밀번호가 맞지 않습니다",
@@ -21,11 +22,11 @@ function LoginForm() {
     setBusy(true);
     setError(null);
     try {
-      await login(String(form.get("username") ?? ""), String(form.get("password") ?? ""));
+      await kit.login(String(form.get("username") ?? ""), String(form.get("password") ?? ""));
       // 같은 출처 안의 길만 따른다.
       router.replace(next?.startsWith("/") && !next.startsWith("//") ? next : "/");
     } catch (e) {
-      const code = e instanceof HttpError ? e.code : "";
+      const code = e instanceof KitApiError ? e.error : "";
       setError(MESSAGES[code] ?? "로그인하지 못했습니다");
       setBusy(false);
     }
