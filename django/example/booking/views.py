@@ -10,8 +10,8 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 
 from booking import services
 from booking.lists import BOOKINGS
-from booking.models import READ_BOOKING, Booking, Course
-from booking.sheets import BOOKING_SHEET
+from booking.models import READ_BOOKING, UPDATE_STUDENT, Booking, Course
+from booking.sheets import BOOKING_SHEET, STUDENT_SHEET
 from sandcorp_kit.core.errors import InvalidArgs, NotFound
 from sandcorp_kit.core.listing import list_response
 from sandcorp_kit.perm.check import current_principal, require_scope
@@ -35,6 +35,19 @@ def booking_export(request: HttpRequest) -> FileResponse | StreamingHttpResponse
 @require_scope(READ_BOOKING)
 def booking_template(request: HttpRequest) -> FileResponse:
     return template_response(BOOKING_SHEET)
+
+
+@require_GET
+@require_scope(UPDATE_STUDENT)
+def student_export(request: HttpRequest) -> FileResponse | StreamingHttpResponse:
+    """수강생 목록 — 일괄 등록 양식과 같은 열(그대로 다시 올리면 변경 0)."""
+    return export_response(STUDENT_SHEET, request, current_principal(request))
+
+
+@require_GET
+@require_scope(UPDATE_STUDENT)
+def student_template(request: HttpRequest) -> FileResponse:
+    return template_response(STUDENT_SHEET)
 
 
 def _booking_json(booking: Booking, scopes: frozenset[str]) -> JsonResponse:

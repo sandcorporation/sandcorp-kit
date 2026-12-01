@@ -1,0 +1,362 @@
+"""가져오기 서비스 — 올리기·미리보기·확정·오류 파일·보관(spec/modules/sheets.md 「가져오기」).
+
+- 올리기는 `sheets.import` 스코프. 파일 한도는 파싱 전에 거부하고(`reader.read`), 미리보기는
+  줄 오류와 DB 검사(`exists`·`forbidden`, 참조 `not_found` 는 열의 `parse` 훅)를 같이 낸다.
+- 확정은 `ImportJob` 행을 `FOR UPDATE` 로 잠가 uploaded·validated(또는 임대가 끝난
+  committing) → committing 으로 바꿔 커밋한 뒤, 한 트랜잭션 안에서 **전부 다시 검증**하고
+  `save_row` 로 줄을 저장한다. 줄 저장은 주체 `via=import`, 감사 `meta.import_job`.
+- 같은 (테넌트, 파일 해시) 는 한 번만 확정된다(`committed_hash` 유일 제약).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
+from datetime import timedelta
+from typing import Literal
+
+from django.db import IntegrityError, models, transaction
+from openpyxl import Workbook
+from openpyxl.cell import WriteOnlyCell
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE, Cell
+
+from sandcorp_kit.audit.context import audit_context, current_audit_context
+from sandcorp_kit.audit.security import deny
+from sandcorp_kit.core.clock import now
+from sandcorp_kit.core.conf import kit_settings
+from sandcorp_kit.core.errors import InsufficientScope, KitError, NotFound
+from sandcorp_kit.core.principal import Principal
+from sandcorp_kit.core.scopes import has_scope
+from sandcorp_kit.perm.check import check, require
+from sandcorp_kit.sheets import reader
+from sandcorp_kit.sheets.models import ImportJob
+from sandcorp_kit.sheets.reader import ParsedRow, RowError
+from sandcorp_kit.sheets.signals import import_committed
+from sandcorp_kit.sheets.spec import CellError, Column, SheetSpec
+
+IMPORT_SCOPE = "sheets.import"
+COMMIT_LEASE = timedelta(minutes=10)
+DEFAULT_RETENTION_DAYS = 7
+ERROR_HEADER = "오류"
+CommitMode = Literal["all_or_nothing", "valid_only"]
+COMMIT_MODES: tuple[CommitMode, ...] = ("all_or_nothing", "valid_only")
+Status = ImportJob.Status
+
+
+class ImportState(KitError):
+    """확정할 수 없는 상태(다른 확정이 진행 중·이미 확정·만료)."""
+
+    code = "import_state"
+    status = 409
+
+
+class AlreadyImported(KitError):
+    """같은 테넌트에서 같은 파일(해시)이 이미 확정됐다."""
+
+    code = "already_imported"
+    status = 409
+
+
+class RevalidationFailed(KitError):
+    """확정 때 다시 검증한 결과가 미리보기와 다르고 all_or_nothing 이라 거부했다."""
+
+    code = "revalidation_failed"
+    status = 409
+
+
+class ImportInvalid(KitError):
+    """미리보기 그대로 오류 줄이 있어 all_or_nothing 확정을 거부했다."""
+
+    code = "import_invalid"
+    status = 400
+
+
+@dataclass(slots=True)
+class Checked:
+    row: ParsedRow
+    existing: models.Model | None = None
+
+
+def retention() -> timedelta:
+    sheets = kit_settings().get("SHEETS", {})
+    days = (
+        sheets.get("IMPORT_RETENTION_DAYS", DEFAULT_RETENTION_DAYS)
+        if isinstance(sheets, dict)
+        else DEFAULT_RETENTION_DAYS
+    )
+    return timedelta(days=int(days))
+
+
+def _who(principal: Principal) -> str:
+    return principal.user_id or f"{principal.iss} {principal.sub}"
+
+
+# --- 검증 ---
+
+
+def _validate(
+    spec: SheetSpec, principal: Principal, sheet: reader.Sheet, *, lock: bool
+) -> list[Checked]:
+    """줄 오류 + DB 검사. `lock` 이면 기존 행을 `FOR UPDATE` 로 잡는다(확정 트랜잭션)."""
+    checked = [Checked(row) for row in reader.parse_rows(spec.columns, spec.key_fields, sheet)]
+    manager = spec.model._default_manager
+    for item in checked:
+        row = item.row
+        if row.errors:
+            continue
+        first = spec.column(spec.key_fields[0]) if spec.key_fields else spec.columns[0]
+        if spec.key_fields:
+            found = manager.filter(**{k: row.values[k] for k in spec.key_fields})
+            if lock:
+                found = found.select_for_update()
+            item.existing = found.first()
+            if item.existing is not None and spec.mode == "create":
+                row.errors.append(_row_error(row, first, CellError("exists", "이미 있다")))
+                continue
+        if spec.write_scope and not check(principal, spec.write_scope, item.existing):
+            row.errors.append(_row_error(row, first, CellError("forbidden", "권한이 없다")))
+    return checked
+
+
+def _row_error(row: ParsedRow, column: Column, error: CellError) -> RowError:
+    return reader.row_error(row.number, column, error, row.values.get(column.field))
+
+
+def _errors(checked: Sequence[Checked]) -> list[dict[str, object]]:
+    return [e.as_dict() for c in checked for e in c.row.errors]
+
+
+def _count(job: ImportJob, checked: Sequence[Checked]) -> None:
+    job.total = len(checked)
+    job.invalid = sum(1 for c in checked if c.row.errors)
+    job.valid = job.total - job.invalid
+    job.errors = _errors(checked)
+
+
+# --- 올리기·미리보기 ---
+
+
+def upload(principal: Principal, spec: SheetSpec, file_name: str, content: bytes) -> ImportJob:
+    """파일을 받아 미리보기까지 한다(→ validated). 한도 위반은 작업을 만들지 않고 거부."""
+    require(principal, IMPORT_SCOPE)
+    sheet = reader.read(content, max_rows=spec.max_rows, max_columns=spec.max_columns)
+    job = ImportJob(
+        spec_key=spec.key,
+        file_name=file_name[:255],
+        file_hash=hashlib.sha256(content).hexdigest(),
+        content=content,
+        created_by=_who(principal),
+    )
+    checked = _validate(spec, principal, sheet, lock=False)  # 제목 오류면 작업을 만들지 않는다
+    _count(job, checked)
+    job.status = Status.VALIDATED
+    job.save(force_insert=True)
+    return job
+
+
+def get_job(principal: Principal, job_id: str) -> ImportJob:
+    """올린 사람 또는 `sheets.import` 보유자만. 다른 테넌트의 작업은 없는 것과 같다."""
+    job = ImportJob.objects.filter(pk=job_id).first()
+    if job is None:
+        raise NotFound("가져오기 작업이 없다")
+    if job.created_by != _who(principal) and not has_scope(principal.scopes, IMPORT_SCOPE):
+        raise deny(IMPORT_SCOPE, target=job)
+    return job
+
+
+# --- 확정 ---
+
+
+def _claim(job_id: str) -> ImportJob:
+    with transaction.atomic():
+        job = ImportJob.objects.select_for_update().filter(pk=job_id).first()
+        if job is None:
+            raise NotFound("가져오기 작업이 없다")
+        at = now()
+        lease_over = job.status == Status.COMMITTING and (
+            job.locked_until is None or job.locked_until <= at
+        )
+        if job.status not in (Status.UPLOADED, Status.VALIDATED) and not lease_over:
+            raise ImportState(f"확정할 수 없는 상태다: {job.status}")
+        if (
+            ImportJob.objects.filter(file_hash=job.file_hash, committed_hash__isnull=False)
+            .exclude(pk=job.pk)
+            .exists()
+        ):
+            raise AlreadyImported("같은 파일을 이미 확정했다")
+        job.status = Status.COMMITTING
+        job.locked_until = at + COMMIT_LEASE
+        job.save(update_fields=["status", "locked_until"])
+        return job
+
+
+class _Rejected(Exception):
+    def __init__(self, checked: Sequence[Checked], changed: bool) -> None:
+        self.checked = checked
+        self.changed = changed
+
+
+@contextmanager
+def _as_import(principal: Principal, job: ImportJob) -> Iterator[Principal]:
+    """줄 저장의 주체는 `via=import`, 감사 기록마다 `meta.import_job`."""
+    importer = replace(principal, via="import")
+    ctx = current_audit_context()
+    with audit_context(
+        importer,
+        request_id="" if ctx is None else ctx.request_id,
+        ip="" if ctx is None else ctx.ip,
+        meta={"import_job": job.pk},
+    ):
+        yield importer
+
+
+def _save(spec: SheetSpec, importer: Principal, item: Checked) -> None:
+    """줄 하나를 savepoint 안에서 저장. 실패는 그 줄의 오류로 바꾼다."""
+    assert spec.save_row is not None
+    row = item.row
+    first = spec.column(spec.key_fields[0]) if spec.key_fields else spec.columns[0]
+    try:
+        with transaction.atomic():
+            spec.save_row(importer, row.values, item.existing)
+    except CellError as error:
+        row.errors.append(_row_error(row, first, error))
+    except InsufficientScope:
+        row.errors.append(_row_error(row, first, CellError("forbidden", "권한이 없다")))
+    except NotFound:
+        row.errors.append(_row_error(row, first, CellError("not_found", "참조 대상이 없다")))
+    except IntegrityError:
+        # 동시 가져오기가 같은 key 를 먼저 만들었다(유일 제약).
+        row.errors.append(_row_error(row, first, CellError("exists", "이미 있다")))
+
+
+def commit(
+    principal: Principal, spec: SheetSpec, job_id: str, mode: CommitMode = "all_or_nothing"
+) -> ImportJob:
+    require(principal, IMPORT_SCOPE)
+    job = _claim(job_id)
+    preview = (job.total, job.valid, job.invalid)
+    try:
+        with transaction.atomic(), _as_import(principal, job) as importer:
+            sheet = reader.read(
+                bytes(job.content), max_rows=spec.max_rows, max_columns=spec.max_columns
+            )
+            checked = _validate(spec, principal, sheet, lock=True)
+            invalid = sum(1 for c in checked if c.row.errors)
+            changed = (len(checked), len(checked) - invalid, invalid) != preview
+            if mode == "all_or_nothing" and invalid:
+                raise _Rejected(checked, changed)
+            for item in checked:
+                if item.row.errors:
+                    continue
+                _save(spec, importer, item)
+                if item.row.errors and mode == "all_or_nothing":
+                    raise _Rejected(checked, True)
+            _count(job, checked)
+            job.status = Status.COMMITTED
+            job.commit_mode = mode
+            job.committed_at = now()
+            job.committed_hash = job.file_hash
+            job.locked_until = None
+            try:
+                with transaction.atomic():
+                    job.save()
+            except IntegrityError as error:
+                raise AlreadyImported("같은 파일을 이미 확정했다") from error
+            import_committed.send(sender=ImportJob, job=job, spec=spec, principal=importer)
+    except _Rejected as rejected:
+        _count(job, rejected.checked)
+        _release(job, Status.VALIDATED)
+        if rejected.changed:
+            raise RevalidationFailed(
+                f"다시 검증한 결과가 미리보기와 다르다(정상 {job.valid}·오류 {job.invalid})"
+            ) from None
+        raise ImportInvalid(f"오류 줄이 {job.invalid}개 있다") from None
+    except AlreadyImported:
+        job.total, job.valid, job.invalid = preview
+        _release(job, Status.VALIDATED)
+        raise
+    except Exception as error:
+        job.total, job.valid, job.invalid = preview
+        job.error = f"{type(error).__name__}: {error}"[:2000]
+        _release(job, Status.FAILED)
+        raise
+    return job
+
+
+def _release(job: ImportJob, status: str) -> None:
+    job.status = status
+    job.locked_until = None
+    job.committed_hash = None
+    job.save(
+        update_fields=[
+            "status",
+            "locked_until",
+            "total",
+            "valid",
+            "invalid",
+            "errors",
+            "error",
+            "committed_hash",
+        ]
+    )
+
+
+# --- 오류 파일·보관 ---
+
+
+def error_file(principal: Principal, spec: SheetSpec, job_id: str) -> bytes:
+    """원본 + 「오류」 열 xlsx. 올린 사람과 `sheets.import` 보유자만(그 밖 403)."""
+    job = get_job(principal, job_id)
+    if job.purged_at is not None:
+        raise NotFound("보관 기간이 지나 파일을 지웠다")
+    sheet = reader.read(bytes(job.content), max_rows=spec.max_rows, max_columns=spec.max_columns)
+    by_row: dict[int, list[str]] = {}
+    for error in job.errors:
+        if isinstance(error, dict):
+            line = f"{error.get('column')}: {error.get('message')}"
+            by_row.setdefault(int(str(error.get("row", 0))), []).append(line)
+    book = Workbook(write_only=True)
+    out = book.create_sheet((spec.title or spec.key)[:31])
+    width = len(sheet.headers)
+
+    def cell(value: object) -> Cell:
+        if value is None or isinstance(value, str):
+            text = ILLEGAL_CHARACTERS_RE.sub("", value or "")
+            made = WriteOnlyCell(out, value=text)
+            made.data_type = "s"  # 원본의 `=…`·수식도 글자 칸으로(수식 방지)
+            return made
+        return WriteOnlyCell(out, value=value)  # type: ignore[arg-type]  # 수·날짜
+
+    out.append([cell(h) for h in [*sheet.headers, ERROR_HEADER]])
+    for number, raws in sheet.rows:
+        values = [r.value for r in raws[:width]] + [None] * (width - len(raws))
+        values = [str(v) if r_formula else v for v, r_formula in _with_formula(values, raws)]
+        out.append([cell(v) for v in [*values, "; ".join(by_row.get(number, []))]])
+    buffer = io.BytesIO()
+    book.save(buffer)
+    return buffer.getvalue()
+
+
+def _with_formula(
+    values: list[object], raws: Sequence[reader.Raw]
+) -> Iterator[tuple[object, bool]]:
+    for index, value in enumerate(values):
+        yield value, index < len(raws) and raws[index].formula
+
+
+def purge_expired() -> int:
+    """문맥 테넌트에서 보관 기간이 지난 작업의 파일을 지운다. 확정 전 작업은 expired."""
+    at = now()
+    old = ImportJob.objects.filter(created_at__lt=at - retention(), purged_at__isnull=True)
+    count = 0
+    for job in old.exclude(status=Status.COMMITTING):
+        job.content = b""
+        job.purged_at = at
+        if job.status in (Status.UPLOADED, Status.VALIDATED):
+            job.status = Status.EXPIRED
+        job.save(update_fields=["content", "purged_at", "status"])
+        count += 1
+    return count

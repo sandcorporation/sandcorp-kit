@@ -15,6 +15,8 @@ READ_BOOKING = "booking.read"
 UPDATE_BOOKING = "booking.update"
 # 담당이 아닌 수업의 예약도 고치는 스코프(원장). 없으면 객체 규칙 `OwnCourseOnly` 가 막는다.
 UPDATE_ANY_BOOKING = "booking.update_any"
+# 수강생을 등록·고치는 스코프(엑셀 일괄 등록의 줄 권한).
+UPDATE_STUDENT = "student.update"
 # 예약을 확정하는 스코프. 없으면 거부가 보안 기록에 남는다(spec/modules/audit.md).
 CONFIRM_BOOKING = "booking.confirm"
 
@@ -25,12 +27,22 @@ class Student(TenantScoped):
     email = models.EmailField(blank=True, default="")
     # 출석 체크 코드의 해시. 어떤 출력에도 나가지 않는다.
     access_code_hash = models.CharField(max_length=128, default="")
+    # 등록 수업(엑셀 일괄 등록의 참조 열).
+    course = models.ForeignKey(
+        "Course", on_delete=models.SET_NULL, null=True, blank=True, related_name="students"
+    )
 
     kit_fields: ClassVar[FieldRules] = {
         "phone": FieldRule(read_scope=READ_CONTACT),
         "email": FieldRule(read_scope=READ_CONTACT),
         "access_code_hash": FieldRule(secret=True),
     }
+
+    class Meta:
+        # 엑셀 일괄 등록(upsert)의 key — 학원 안에서 연락처가 겹치지 않는다.
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(fields=["tenant", "phone"], name="booking_student_phone")
+        ]
 
     def __str__(self) -> str:
         return self.name

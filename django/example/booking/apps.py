@@ -11,4 +11,4 @@ class BookingConfig(AppConfig):
         from sandcorp_kit.audit.tracking import track
 
         track(Booking, fields=["course", "student", "status", "memo", "starts_at"])
-        track(Student, fields=["name", "phone", "access_code_hash"])
+        track(Student, fields=["name", "phone", "email", "course", "access_code_hash"])

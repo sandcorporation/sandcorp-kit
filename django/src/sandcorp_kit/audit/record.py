@@ -60,7 +60,7 @@ def build(
         target_type=target_type,
         target_id="" if target_id in (None, "") else str(target_id),
         changes={k: [jsonable(v[0]), jsonable(v[1])] for k, v in (changes or {}).items()},
-        meta=jsonable(redact(dict(meta or {}))),
+        meta=jsonable(redact({**(ctx.meta if ctx is not None else {}), **(meta or {})})),
         request_id="" if ctx is None else ctx.request_id,
         ip="" if ctx is None else ctx.ip,
         result=result,

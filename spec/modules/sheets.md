@@ -25,7 +25,19 @@ BOOKING_SHEET = SheetSpec("bookings", BOOKINGS, title="예약", columns=[
 - `type`: `text`·`int`·`decimal`·`date`·`datetime`·`bool`·`choice`·`phone`·`email`·`money`.
 - `choices`(저장값 → 표시값)는 `choice` 열에만, `choice` 열에는 반드시.
 - `format`: 저장값 → 칸 값(기본 규칙 대신).
-- `key_fields`·`mode`·`parse`·`save_row`·등록부는 가져오기(K17)에서 더한다.
+- `parse`: 가져오기에서 타입 규칙으로 읽은 값 → 저장값(참조 찾기 등). 못 찾으면 `CellError("not_found")`.
+
+가져오기 자리(`SheetSpec`):
+
+| 자리 | 뜻 |
+|---|---|
+| `save_row` | **필수**(가져오기). 업무 서비스 함수 `(주체, 값, 기존 행 또는 None)`. 값은 파일에 있는 열만(열 `field` → 저장값). 모델을 직접 저장하는 기본값은 없다 |
+| `key_fields` | 갱신·중복 기준 필드(열의 모델 필드, 경로 아님). key 칸은 필수 |
+| `mode` | `create`(기본 — 있으면 `exists`)·`upsert`(있으면 기존 행을 `save_row` 에 넘김). upsert 는 모델에 조건 없는 `UniqueConstraint(tenant, *key_fields)` 가 있어야 등록된다 |
+| `write_scope` | 미리보기에서 줄마다 `check(주체, write_scope, 기존 행)` — 거부면 `forbidden` |
+| `max_rows`·`max_columns` | 5만·100(시트별 덮어쓰기) |
+
+등록: 앱의 `sheets.py` 에서 `register(SheetSpec(...))` — `kit_sheets` 가 `ready()` 에서 읽는다.
 
 ## 내보내기
 
@@ -69,6 +81,104 @@ BOOKING_SHEET = SheetSpec("bookings", BOOKINGS, title="예약", columns=[
 
 `template_response(spec)` — 데모 `GET /api/bookings/template.xlsx`. 제목 줄 + 예시 줄(`example`) + `choice`·`bool` 열의 드롭다운(데이터 유효성, 2행~끝). 모든 열을 담는다(필드 공개와 무관 — 값이 없다).
 
-## 가져오기 (K17)
+## 가져오기
 
-`ImportJob`·올리기 제한·미리보기·확정·오류 파일·`sheets.import.committed` 는 K17 에서 쓴다(설계 M7).
+HTTP(`path("kit/sheets/", include(import_urls(<요청 → 주체>)))`, 데모 `/kit/sheets/`):
+
+| 길 | 뜻 |
+|---|---|
+| `POST specs/<key>/imports` | 올리기(multipart `file`) → 201 작업(미리보기 끝, `validated`) |
+| `GET imports/<id>` | 작업 |
+| `POST imports/<id>/commit` | 확정 `{"mode": "all_or_nothing"(기본)·"valid_only"}` → 200 작업(`committed`) |
+| `GET imports/<id>/errors.xlsx` | 오류 파일 |
+
+- 올리기·확정은 `sheets.import` 스코프. 작업·오류 파일은 **올린 사람** 또는 `sheets.import` 보유자만(그 밖 403 `insufficient_scope`, 보안 기록). 다른 테넌트의 작업은 404.
+- 작업 본문: `id`·`spec`·`file_name`·`status`·`total`·`valid`·`invalid`·`errors[]`·`commit_mode`·`created_at`·`committed_at`.
+
+### 자원 제한
+
+파싱 전에 거부하고 작업을 만들지 않는다.
+
+| 한도 | 거부 |
+|---|---|
+| 파일 10MB | 413 `file_too_large`(받은 크기로 — 읽기 전) |
+| 압축 해제 합계 100MB·항목 1만(zip 폭탄) | 413 `file_too_large`(zip 목차로 — 풀기 전) |
+| 시트 1개, xlsx 아님 | 400 `invalid_file` |
+| 행 5만(제목 줄 빼고)·열 100 | 413 `too_many_rows`(선언 크기로 먼저, 선언이 없거나 거짓이면 세다가 끊는다) |
+| 필수·key 열 제목이 없다, 제목이 겹친다 | 400 `invalid_file`(`fields` 에 `{제목: ["required"]}`) |
+
+파싱은 openpyxl `read_only=True`. 모르는 제목의 열(오류 파일의 「오류」 등)은 무시하고, 파일에 없는 선택 열은 값에 담지 않는다(그 필드는 바꾸지 않는다). 값이 하나도 없는 줄은 세지 않는다.
+
+### 칸 읽기
+
+내보내기 칸 규칙의 역 — 내보낸 파일을 그대로 가져오면 변경 0. 앞뒤 공백은 지운다. 빈 칸은 None(필수면 `required`).
+
+| 타입 | 받는 값 | 틀리면 |
+|---|---|---|
+| `text`·`email` | 글자(수 칸 `12.0` → `12`). `email` 은 메일 주소 검사 | `invalid_type` |
+| `int` | 수, `1,000` | `invalid_type`(소수 포함) |
+| `decimal`·`money` | 수, `1,234.5`, `money` 는 `1,000원`·`₩1,000` | `invalid_type` |
+| `date` | 날짜 칸, 엑셀 일련번호(`46086` → 2026-03-05), `2026-03-05`·`2026.03.05`·`2026/03/05` | `invalid_type` |
+| `datetime` | 일시 칸(벽시계 → 현재 시간대), 일련번호, `2026-03-05 18:00`(초 있어도 됨) | `invalid_type` |
+| `bool` | `예`·`아니오`(그리고 `Y`·`N`·`O`·`X`·`true`·`false`·`1`·`0`), 논리 칸 | `invalid_choice` |
+| `choice` | 표시값 또는 저장값 | `invalid_choice` |
+| `phone` | `01000001234`·`010-0000-1234`·`0212345678` → 하이픈 모양. 앞 0 이 빠진 수 칸(`1000001234`)도 | `invalid_type` |
+
+- **수식 칸은 계산하지 않고 `invalid_type`**. 문자열 칸의 `=1+1`·`@SUM(A1)` 은 그대로 글자다.
+- 다음 열의 `parse` 훅이 저장값을 만든다(참조 → `not_found`).
+
+벡터: `spec/vectors/sheets/import-cells.json`.
+
+### 줄 오류
+
+줄마다 `{row, column, code, message, value}` — `row` 는 엑셀 표시 행(제목 줄 = 1), `column` 은 제목 글자, `value` 는 칸 글자(200자까지).
+
+| 코드 | 언제 | 열 |
+|---|---|---|
+| `required` | 필수·key 칸이 비었다 | 그 칸 |
+| `invalid_type`·`invalid_choice` | 칸 읽기 실패 | 그 칸 |
+| `not_found` | 참조 대상이 없다(다른 테넌트 것 포함) — `parse` 훅 | 그 칸 |
+| `duplicate_in_file` | 같은 key 가 파일 앞 줄에 있다(뒤 줄에) | 첫 key 열 |
+| `exists` | `create` 모드에서 이미 있다, 또는 확정 중 동시 가져오기가 먼저 만들었다(유일 제약) | 첫 key 열(없으면 첫 열) |
+| `forbidden` | `write_scope` 객체 판단 거부, 또는 `save_row` 가 `insufficient_scope` | 첫 key 열(없으면 첫 열) |
+
+칸 오류가 있는 줄은 DB 검사(`exists`·`forbidden`)를 하지 않는다. 벡터: `spec/vectors/sheets/import-files.json`(+ `import/*.xlsx`, 생성기 `tools/make_sheet_vectors.py`).
+
+### ImportJob
+
+`id`(ULID), `tenant`, `spec_key`, `file_name`, `file_hash`(sha256), `content`(원본 바이트 — storage 모듈 전까지 DB), `status`, `commit_mode`, `total`·`valid`·`invalid`, `errors[]`, `created_by`(내부 사용자 id, 없으면 `iss sub`), `created_at`, `locked_until`(확정 임대), `committed_at`, `committed_hash`, `purged_at`, `error`.
+
+#### 상태 전이
+
+| 지금 | 다음 | 언제 |
+|---|---|---|
+| (없음) | `validated` | 올리기 — 미리보기까지 한 번에(`uploaded` 는 비동기 검증용 자리) |
+| `uploaded`·`validated` | `committing` | 확정 시작(행 `FOR UPDATE`, 임대 10분 커밋) |
+| `committing`(임대 끝) | `committing` | 다른 확정이 다시 집는다(앞 확정은 죽었다) |
+| `committing` | `committed` | 줄 저장 끝(같은 트랜잭션) |
+| `committing` | `validated` | 재검증 거부(`revalidation_failed`·`import_invalid`)·`already_imported` — 수와 오류를 새 결과로 |
+| `committing` | `failed` | 예기치 않은 오류(`error` 에 남김, 줄 저장은 롤백) |
+| `uploaded`·`validated` | `expired` | 보관 기간이 지났다 |
+
+`committing`(임대 유효)·`committed`·`failed`·`expired` 를 확정하면 409 `import_state`.
+
+### 확정
+
+1. `sheets.import` 확인 → 작업 행을 `FOR UPDATE` 로 잠가 `committing` 으로 바꾸고 커밋(같은 작업 동시 확정은 한쪽만 — 다른 쪽 409 `import_state`).
+2. 한 트랜잭션 안에서 원본을 **처음부터 다시 읽고 검증**한다(미리보기 뒤 바뀐 데이터·권한·참조 반영). upsert 기존 행은 `select_for_update`.
+3. `all_or_nothing`: 오류 줄이 하나라도 있으면 0줄 — 결과가 미리보기와 다르면 409 `revalidation_failed`, 같으면 400 `import_invalid`. `valid_only`: 오류 줄을 빼고 저장.
+4. 줄마다 savepoint 안에서 `save_row(주체 via=import, 값, 기존 행)`. `CellError`·`insufficient_scope`(→ `forbidden`)·`not_found`·유일 제약 위반(→ `exists`)은 그 줄의 오류(all_or_nothing 이면 전체 롤백, `revalidation_failed`).
+5. 줄 저장의 감사 기록은 `via=import`, `meta.import_job=<작업 id>`(감사 문맥 `meta`).
+6. `committed` 로 바꾸며 `committed_hash = file_hash` — `(tenant, committed_hash)` 유일 제약으로 같은 파일 재확정 금지(409 `already_imported`, 확정 전에 먼저 확인). 같은 트랜잭션에서 신호 `sheets.import.committed`.
+
+### 오류 파일
+
+`GET imports/<id>/errors.xlsx` — 원본 제목 + 「오류」 열(`<열>: <메시지>` 를 `; ` 로 이음), 원본의 모든 줄. 글자는 문자열 칸(원본의 수식 칸도 글자로 — 수식 방지). 권한은 올린 사람·`sheets.import` 보유자. 서명 주소(300초)는 storage 모듈 뒤 — 지금은 권한을 확인한 직접 내려받기.
+
+### 보관
+
+주기 작업 `sheets.purge_imports`(매일 03:40, 테넌트마다): `created_at` 이 보관 기간(`SANDCORP_KIT["SHEETS"]["IMPORT_RETENTION_DAYS"]`, 기본 7일)을 넘은 작업의 원본을 지운다(`purged_at`). 확정 전이면 `expired`. 지운 작업의 오류 파일은 404.
+
+### 데모 — 수강생 일괄 등록
+
+`booking/sheets.py` `STUDENT_SHEET`: 이름(필수)·연락처(phone, 필수, key)·이메일·수업(수업 이름 → 지금 학원의 수업, `not_found`), upsert, `write_scope=student.update`, `save_row = services.import_student`(바뀐 필드만 저장). 내보내기 `GET /api/students/export`, 양식 `GET /api/students/template.xlsx`. 원장은 등록, 강사는 올릴 수 있지만 줄마다 `forbidden`, 열람자는 올리기·남의 오류 파일 403.

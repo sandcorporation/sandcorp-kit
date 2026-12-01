@@ -1,0 +1,37 @@
+{
+  "vector": "sheets/import-files",
+  "spec": "spec/modules/sheets.md#줄-오류",
+  "description": "입력 파일마다 기대 오류 목록 [{row, column, code}] 과 정확히 같은 집합. 행은 엑셀 표시 행(제목 줄=1), 열은 제목 문자열. 값이 없는 줄은 세지 않는다. DB 검사(exists·forbidden·not_found)는 없다",
+  "fixtures": {},
+  "cases": [
+    {
+      "name": "row_errors_coordinates",
+      "file": "import/errors.xlsx",
+      "columns": [
+        {"header": "이름", "field": "name", "type": "text", "required": true},
+        {"header": "연락처", "field": "phone", "type": "phone", "required": true},
+        {"header": "상태", "field": "status", "type": "choice", "choices": {"requested": "신청", "confirmed": "확정"}},
+        {"header": "수강료", "field": "fee", "type": "money"},
+        {"header": "시작일", "field": "starts_on", "type": "date"},
+        {"header": "등록", "field": "enrolled", "type": "bool"},
+        {"header": "이메일", "field": "email", "type": "email"}
+      ],
+      "key_fields": ["phone"],
+      "expect": {
+        "total": 6,
+        "valid": 2,
+        "invalid": 4,
+        "errors": [
+          {"row": 3, "column": "이름", "code": "required"},
+          {"row": 3, "column": "연락처", "code": "invalid_type"},
+          {"row": 4, "column": "상태", "code": "invalid_choice"},
+          {"row": 4, "column": "수강료", "code": "invalid_type"},
+          {"row": 5, "column": "연락처", "code": "duplicate_in_file"},
+          {"row": 6, "column": "시작일", "code": "invalid_type"},
+          {"row": 6, "column": "등록", "code": "invalid_choice"},
+          {"row": 6, "column": "이메일", "code": "invalid_type"}
+        ]
+      }
+    }
+  ]
+}

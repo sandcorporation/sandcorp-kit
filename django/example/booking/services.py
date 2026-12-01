@@ -4,9 +4,17 @@ from collections.abc import Mapping
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from django.db import transaction
+from django.db import models, transaction
 
-from booking.models import CONFIRM_BOOKING, READ_BOOKING, UPDATE_BOOKING, Booking, Course
+from booking.models import (
+    CONFIRM_BOOKING,
+    READ_BOOKING,
+    UPDATE_BOOKING,
+    UPDATE_STUDENT,
+    Booking,
+    Course,
+    Student,
+)
 from booking.notify import BOOKING_CONFIRMED, CLASS_REMINDER
 from sandcorp_kit.core.context import current_tenant
 from sandcorp_kit.core.errors import InvalidArgs
@@ -16,6 +24,7 @@ from sandcorp_kit.core.scoped import get_scoped
 from sandcorp_kit.jobs import calls as jobs
 from sandcorp_kit.notify import service as notify
 from sandcorp_kit.perm.check import require
+from sandcorp_kit.sheets.spec import CellError
 
 
 def get_booking(principal: Principal, booking_id: int) -> Booking:
@@ -179,3 +188,37 @@ def update(principal: Principal, booking_id: int, changes: Mapping[str, object])
         if "starts_at" in changes:
             sync_reminder(booking)
         return booking
+
+
+def course_by_name(name: object) -> Course:
+    """엑셀 「수업」 칸 → 지금 학원의 수업. 없으면(다른 학원 수업 포함) `not_found`."""
+    course = Course.objects.filter(name=str(name)).order_by("pk").first()
+    if course is None:
+        raise CellError("not_found", "그런 수업이 없다")
+    return course
+
+
+STUDENT_FIELDS = {"name": "name", "phone": "phone", "email": "email", "course__name": "course"}
+
+
+def import_student(
+    principal: Principal, values: Mapping[str, object], existing: models.Model | None
+) -> Student:
+    """엑셀 일괄 등록의 줄 저장(upsert, key 연락처). 파일에 있는 열만, 바뀐 필드만 저장한다."""
+    require(principal, UPDATE_STUDENT)
+    student = existing if isinstance(existing, Student) else Student()
+    changed = []
+    for column, name in STUDENT_FIELDS.items():
+        if column not in values:
+            continue
+        value = values[column]
+        if name == "email" and value is None:
+            value = ""
+        if getattr(student, name) != value:
+            setattr(student, name, value)
+            changed.append(name)
+    if student.pk is None:
+        student.save()
+    elif changed:
+        student.save(update_fields=changed)
+    return student

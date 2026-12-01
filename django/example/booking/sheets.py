@@ -1,8 +1,9 @@
-"""데모 시트 — 예약 목록 내보내기. 목록 정의(`booking.lists.BOOKINGS`)를 그대로 쓴다."""
+"""데모 시트 — 예약 목록 내보내기, 수강생 내보내기·일괄 등록. 목록 정의를 그대로 쓴다."""
 
-from booking.lists import BOOKINGS
-from booking.models import Booking
-from sandcorp_kit.sheets.spec import Column, SheetSpec
+from booking import services
+from booking.lists import BOOKINGS, STUDENTS
+from booking.models import UPDATE_STUDENT, Booking
+from sandcorp_kit.sheets.spec import Column, SheetSpec, register
 
 STATUS_LABELS: dict[str, str] = {
     Booking.Status.REQUESTED: "신청",
@@ -24,4 +25,23 @@ BOOKING_SHEET = SheetSpec(
         Column("연락처", "student__phone", "phone", example="010-0000-0001"),
         Column("메모", "memo"),
     ],
+)
+
+# 수강생 일괄 등록 — 연락처가 key(upsert). 「수업」은 지금 학원의 수업 이름(참조).
+STUDENT_SHEET = register(
+    SheetSpec(
+        "students",
+        STUDENTS,
+        title="수강생",
+        columns=[
+            Column("이름", "name", required=True, example="가상 학생 1"),
+            Column("연락처", "phone", "phone", required=True, example="010-0000-0001"),
+            Column("이메일", "email", "email", example="student1@example.com"),
+            Column("수업", "course__name", parse=services.course_by_name, example="수학 1반"),
+        ],
+        key_fields=("phone",),
+        mode="upsert",
+        save_row=services.import_student,
+        write_scope=UPDATE_STUDENT,
+    )
 )

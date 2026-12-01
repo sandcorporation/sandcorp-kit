@@ -8,6 +8,7 @@ from sandcorp_kit.mcp.http import mcp_urls
 from sandcorp_kit.notify.webhooks import webhook_urls
 from sandcorp_kit.perm.check import current_principal
 from sandcorp_kit.perm.http import perm_urls
+from sandcorp_kit.sheets.http import import_urls
 
 urlpatterns = [
     path("", include("sandcorp_kit.core.urls")),
@@ -19,4 +20,5 @@ urlpatterns = [
     path("", include(mcp_urls())),
     path("kit/notify/webhooks/", include(webhook_urls())),
     path("kit/perm/", include(perm_urls(current_principal))),
+    path("kit/sheets/", include(import_urls(current_principal))),
 ]

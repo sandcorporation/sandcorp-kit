@@ -294,6 +294,13 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `insufficient_scope` | 403 | 주체에게 그 동작의 스코프가 없다(보안 기록) |
 | `not_found` | 404 | 없는 행. 다른 테넌트의 행도 같다 |
 | `feature_unavailable` | 501 | 선택 모듈이 없다(본문에 `module`) |
+| `file_too_large` | 413 | 올린 파일·압축 해제 합계·항목 수가 한도를 넘었다(sheets) |
+| `too_many_rows` | 413 | 시트의 행·열 수가 한도를 넘었다(sheets) |
+| `invalid_file` | 400 | xlsx 가 아니거나 시트가 하나가 아니거나 필수 제목이 없다(sheets) |
+| `import_state` | 409 | 확정할 수 없는 가져오기 상태(확정 중·확정됨·만료)(sheets) |
+| `already_imported` | 409 | 같은 테넌트에서 같은 파일을 이미 확정했다(sheets) |
+| `revalidation_failed` | 409 | 확정 때 다시 검증한 결과가 미리보기와 달라 all_or_nothing 확정을 거부했다(sheets) |
+| `import_invalid` | 400 | 오류 줄이 있어 all_or_nothing 확정을 거부했다(sheets) |
 | `tenant_mismatch` | 400 | 테넌트 후보가 서로 다르다(보안 기록) |
 | `tenant_required` | 400 | 다중 모드에서 문맥 없이 테넌트 행에 닿았다 |
 | `cross_tenant_reference` | 400 | 다른 테넌트 행을 가리키거나 덮어쓰려 했다 |

@@ -24,6 +24,8 @@ class AuditContext:
     security_seen: set[tuple[str, str]] = field(default_factory=set)
     # 요청이지만 로그인 주체가 없다(익명).
     anonymous_via: str = ""
+    # 이 문맥의 모든 기록 `meta` 에 더한다(예: 가져오기의 `import_job`).
+    meta: dict[str, object] = field(default_factory=dict)
 
 
 _current: ContextVar[AuditContext | None] = ContextVar("sandcorp_kit_audit", default=None)
@@ -44,10 +46,19 @@ def enter(ctx: AuditContext) -> Iterator[AuditContext]:
 
 @contextmanager
 def audit_context(
-    principal: Principal | None, *, request_id: str = "", ip: str = ""
+    principal: Principal | None,
+    *,
+    request_id: str = "",
+    ip: str = "",
+    meta: dict[str, object] | None = None,
 ) -> Iterator[AuditContext]:
-    """요청 밖에서 주체를 정한다. `request_id` 가 비면 새 ULID."""
-    ctx = AuditContext(request_id=request_id or new_ulid(), ip=ip, principal_of=lambda: principal)
+    """요청 밖에서(또는 요청 안에서 주체를 바꿔) 주체를 정한다. `request_id` 가 비면 새 ULID."""
+    ctx = AuditContext(
+        request_id=request_id or new_ulid(),
+        ip=ip,
+        principal_of=lambda: principal,
+        meta=dict(meta or {}),
+    )
     with enter(ctx):
         yield ctx
 
