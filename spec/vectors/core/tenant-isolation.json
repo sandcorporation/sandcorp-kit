@@ -11,6 +11,16 @@
         "slug": "b"
       }
     },
+    "memberships": {
+      "a_owner": {
+        "tenant": "a",
+        "user": "owner-a"
+      },
+      "b_owner": {
+        "tenant": "b",
+        "user": "owner-b"
+      }
+    },
     "students": {
       "a_st": {
         "tenant": "a",
@@ -585,6 +595,37 @@
       "expect": {
         "error": "invalid_args",
         "audited": 0
+      }
+    },
+    {
+      "name": "save_cross_tenant_membership_fk_rejected",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "save",
+      "model": "course",
+      "target": "a_math",
+      "values": {
+        "instructor": "b_owner"
+      },
+      "expect": {
+        "error": "cross_tenant_reference"
+      }
+    },
+    {
+      "name": "save_same_tenant_membership_fk",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "save",
+      "model": "course",
+      "target": "a_math",
+      "values": {
+        "instructor": "a_owner"
+      },
+      "expect": {
+        "rows": 1,
+        "changed": [
+          "a_math"
+        ]
       }
     }
   ]

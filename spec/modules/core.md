@@ -87,6 +87,8 @@ SANDCORP_KIT = {
 | `raw()`·`extra()`·`RawSQL` | 금지 |
 
 FK 대상 검사는 대상 행의 테넌트를 DB 에서 다시 읽어 비교한다(메모리의 객체를 믿지 않는다).
+검사 대상은 `tenant` FK(→ `Tenant`)를 가진 모든 모델로 가는 FK다 — `TenantScoped` 뿐 아니라 `Membership` 도.
+대상의 `tenant` 가 null 일 수 있으면(전역 행) 테넌트 없는 행도 받는다.
 
 ### 정적 검사 `tools/check_tenancy.py`
 

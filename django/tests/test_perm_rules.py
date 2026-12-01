@@ -73,6 +73,17 @@ def test_rule_needs_both_halves() -> None:
     assert rules_for(SCOPE, Course) == []
 
 
+def _course(tenant: Tenant, teacher: Membership | None) -> Course:
+    """수업 하나. 강사가 다른 테넌트면 저장이 거부하므로(#64) 옛 데이터처럼 base 매니저로 심는다."""
+    same = teacher is None or teacher.tenant_id == tenant.pk
+    with with_tenant(tenant):
+        course = Course.objects.create(name="반", instructor=teacher if same else None)
+    if not same:
+        Course._base_manager.filter(pk=course.pk).update(instructor=teacher)
+        course.refresh_from_db()
+    return course
+
+
 @pytest.mark.django_db
 @pytest.mark.usefixtures("own_course_rule")
 def test_rule_runs_after_scope_before_tenant() -> None:
@@ -81,8 +92,7 @@ def test_rule_runs_after_scope_before_tenant() -> None:
     kim, lee = member(hanbit, "kim"), member(hanbit, "lee")
     with with_tenant(hanbit):
         mine = Course.objects.create(name="수학", instructor=kim)
-    with with_tenant(byeol):
-        foreign = Course.objects.create(name="영어", instructor=kim)
+    foreign = _course(byeol, kim)  # 옛 데이터 — 테넌트 검사가 마지막 방어선
 
     assert check(_user(kim, SCOPE), SCOPE, mine) is ALLOWED
     assert check(_user(lee, SCOPE), SCOPE, mine) == Denied("rule")
@@ -119,8 +129,7 @@ def test_filter_matches_check_for_every_pair() -> None:
     kim, lee, park = member(hanbit, "kim"), member(hanbit, "lee"), member(byeol, "park")
     courses: list[Course] = []
     for tenant, teacher in product([hanbit, byeol], [kim, lee, park, None]):
-        with with_tenant(tenant):
-            courses.append(Course.objects.create(name="반", instructor=teacher))
+        courses.append(_course(tenant, teacher))
     principals = [_user(m, *s) for m, s in product([kim, lee, park], [(), (SCOPE,), ("course.*",)])]
 
     everything = Course._base_manager.all()  # check_tenancy: allow — 테넌트는 filter 가 거른다

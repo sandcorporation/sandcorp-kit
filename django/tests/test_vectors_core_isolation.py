@@ -5,13 +5,14 @@ from contextlib import AbstractContextManager, nullcontext
 
 import pytest
 from booking.models import Booking, Course, Student
+from django.contrib.auth.models import User
 from django.db import models
 from django.test import override_settings
 
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import InvalidArgs, TenantError
-from sandcorp_kit.core.models import Tenant, TenantScoped
+from sandcorp_kit.core.models import Membership, Tenant, TenantScoped
 from sandcorp_kit.core.scoped import (
     get_scoped,
     scoped_bulk_create,
@@ -36,6 +37,12 @@ class World:
         self.tenants = {
             n: Tenant.objects.create(slug=t["slug"], name=n) for n, t in fx["tenants"].items()
         }
+        self.members = {
+            n: Membership.objects.create(
+                tenant=self.tenants[m["tenant"]], user=User.objects.create(username=m["user"])
+            )
+            for n, m in fx["memberships"].items()
+        }
         self.rows: dict[str, TenantScoped] = {}
         self.names: dict[tuple[type[TenantScoped], object], str] = {}
         for model, key in ((Student, "students"), (Course, "courses"), (Booking, "bookings")):
@@ -52,7 +59,11 @@ class World:
         for key, value in values.items():
             field = model._meta.get_field(key)
             if isinstance(field, models.ForeignKey) and isinstance(value, str):
-                target = self.tenants[value] if field.name == "tenant" else self.rows[value]
+                target: models.Model = (
+                    self.tenants[value]
+                    if field.name == "tenant"
+                    else self.members.get(value) or self.rows[value]
+                )
                 out[key] = target.pk if key == field.attname else target
             else:
                 out[key] = value
