@@ -17,7 +17,10 @@ from typing import Any
 
 from django.db import models
 
-VECTORS = Path(__file__).resolve().parents[2] / "spec" / "vectors" / "core" / "events"
+from tests.vectors import VECTORS as KIT_VECTORS
+
+# 키트에서는 `spec/vectors/`, 납품 묶음(데모)에서는 복사본 `tests/spec_vectors/`.
+VECTORS = KIT_VECTORS / "core" / "events"
 WRITE = os.environ.get("KIT_WRITE_EVENT_VECTORS") == "1"
 
 SIGNALS = {
