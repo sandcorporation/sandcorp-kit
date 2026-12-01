@@ -260,6 +260,8 @@ class RuleRun(TenantScoped):
     )
     # failed·skipped 의 까닭(코드).
     failure = models.CharField(max_length=64, blank=True, default="")
+    # 규칙 연쇄 깊이 — 규칙 동작 실행 안에서 쏜 이벤트의 걸림은 부모 걸림 + 1.
+    depth = models.PositiveSmallIntegerField(default=0)
     created_at = models.DateTimeField(default=now)
     finished_at = models.DateTimeField(null=True, blank=True)
 

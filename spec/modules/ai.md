@@ -13,6 +13,7 @@ SANDCORP_KIT["AI"] = {
     "BUDGET_TZ": "Asia/Seoul",   # 달 경계
     "MAX_TOKENS": 1024,          # 프롬프트 판 params 에 없을 때
     "STORE_INPUT": False,        # 입력 원문 저장. 기본은 해시(input_digest)만
+    "RULE_MAX_DEPTH": 3,         # 규칙 연쇄 깊이 상한(넘는 걸림은 skipped: chain_too_deep)
     "PROVIDERS": {"anthropic": {"API_KEY": "…", "BASE_URL": "…"}, "openai": {"API_KEY": "…"}},
 }
 ```
@@ -216,6 +217,9 @@ membership_id=근원 멤버십)` 로 `execute(ctx, payload)`. 감사 문맥 `met
 규칙 중 `trigger == event` 이고 조건이 맞는 규칙마다 `RuleRun`(pending)을 쌓는다. `(rule, dedupe_key)`
 유일 — 같은 키는 한 번만(주기 회차는 `JobContext.idempotency_key`, 대상은 `booking:<id>` 따위). 업무가
 롤백되면 걸림도 없다. 주기 트리거는 `kit_jobs` 작업이 이벤트를 쏜다.
+
+**연쇄 상한** 규칙발 제안을 실행하는 동안 쏜 이벤트의 걸림은 `depth` = 부모 걸림 `depth` + 1(규칙 밖은 0).
+`depth > RULE_MAX_DEPTH`(기본 3)면 그 걸림을 `skipped: chain_too_deep` 으로 남기고 실행하지 않는다(경고 로그).
 
 **처리** 워커 `ai.rules`(매분) → `rules.process_due()`: pending 과 임대(5분)가 끝난 running 을 잡는다
 (조건부 갱신, `attempts` 1 증가, 3번 넘으면 `failed: attempts_exhausted`).

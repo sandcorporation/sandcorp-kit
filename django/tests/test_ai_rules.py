@@ -551,3 +551,27 @@ def test_set_rule_rechecks_owner_scope_when_raising(world: World) -> None:
 def test_set_rule_by_full_scoped_manager_still_works(world: World) -> None:
     rule = make_rule(world, mode="approve")
     assert rules.set_rule(web(world.deputy), rule.pk, mode="auto").mode == "auto"
+
+
+def test_rule_chain_stops_at_max_depth(world: World) -> None:
+    """규칙 동작이 같은 이벤트를 다시 쏘는 고리 — 상한(기본 3)을 넘는 걸림은 실행 없이 남긴다."""
+
+    def chain(ctx: ActionContext, payload: Payload) -> JSON:
+        effects.append(ctx.execution_key)
+        rules.fire(EVENT, fields={"booking": payload["booking"]})
+        return {}
+
+    actions.register(actions.Action("test.rule_chain", "booking.update", chain, target=_booking))
+    try:
+        make_rule(world, action="test.rule_chain")
+        world.fake.script(*[answer("x") for _ in range(5)])
+        fire(world)
+        for _ in range(8):
+            rules.process_due()
+            queue.sweep()
+    finally:
+        actions.unregister("test.rule_chain")
+    assert len(effects) == 4  # 깊이 0·1·2·3
+    stopped = RuleRun.objects.get(failure="chain_too_deep")
+    assert (stopped.status, stopped.depth) == ("skipped", 4)
+    assert sorted(RuleRun.objects.values_list("depth", flat=True)) == [0, 1, 2, 3, 4]

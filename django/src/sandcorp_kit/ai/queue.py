@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import logging
+from contextvars import ContextVar
 from datetime import timedelta
 
 from django.apps import apps
@@ -28,7 +29,7 @@ from django.db.models import F
 from sandcorp_kit.ai import actions
 from sandcorp_kit.ai.actions import ActionContext, Payload
 from sandcorp_kit.ai.budget import ai_settings
-from sandcorp_kit.ai.models import AiRun, Proposal, Rule
+from sandcorp_kit.ai.models import AiRun, Proposal, Rule, RuleRun
 from sandcorp_kit.ai.signals import proposal_created, proposal_decided, proposal_executed
 from sandcorp_kit.audit.context import audit_context
 from sandcorp_kit.audit.record import JSONValue, record_change
@@ -71,6 +72,15 @@ class SessionRequired(KitError):
 def _int_setting(name: str, default: int) -> int:
     value = ai_settings().get(name, default)
     return value if isinstance(value, int) and not isinstance(value, bool) else default
+
+
+# 지금 실행 중인 규칙 동작이 쏘는 이벤트의 연쇄 깊이(규칙 밖이면 0). `rules.fire` 가 읽는다.
+chain_depth: ContextVar[int] = ContextVar("kit_ai_rule_chain_depth", default=0)
+
+
+def max_chain_depth() -> int:
+    """규칙 연쇄 깊이 상한(`AI.RULE_MAX_DEPTH`, 기본 3). 넘는 걸림은 실행하지 않고 기록만."""
+    return _int_setting("RULE_MAX_DEPTH", 3)
 
 
 def ttl() -> timedelta:
@@ -497,6 +507,20 @@ def execute(proposal_id: str) -> Proposal:
         "requested_by": proposal.requested_by_user,
         "ai_draft": proposal.ai_run_id is not None,
     }
+    depth = 0
+    if proposal.origin == Proposal.Origin.RULE:
+        parent = RuleRun.objects.filter(proposal=proposal).values_list("depth", flat=True).first()
+        depth = (parent or 0) + 1
+    token = chain_depth.set(depth)
+    try:
+        return _run(proposal, act, executor, meta)
+    finally:
+        chain_depth.reset(token)
+
+
+def _run(
+    proposal: Proposal, act: actions.Action, executor: Principal, meta: dict[str, object]
+) -> Proposal:
     with audit_context(executor, meta=meta):
         try:
             result = act.execute(

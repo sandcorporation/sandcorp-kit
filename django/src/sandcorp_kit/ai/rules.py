@@ -314,10 +314,19 @@ def fire(event: str, *, fields: Mapping[str, JSON], dedupe: str | None = None) -
     """
     stored: dict[str, JSON] = dict(fields)
     created: list[RuleRun] = []
+    depth = queue.chain_depth.get()
+    too_deep = depth > queue.max_chain_depth()
     for rule in Rule.objects.filter(trigger=event, enabled=True).order_by("pk"):
         if not matches(rule.condition, stored):
             continue
-        run = RuleRun(rule=rule, event=event, dedupe_key=dedupe or new_ulid(), fields=stored)
+        run = RuleRun(
+            rule=rule, event=event, dedupe_key=dedupe or new_ulid(), fields=stored, depth=depth
+        )
+        if too_deep:  # 규칙 연쇄 상한 — 실행하지 않고 걸림만 skipped 로 남긴다
+            log.warning("규칙 %s: 연쇄 깊이 %s 가 상한을 넘어 실행하지 않는다", rule.pk, depth)
+            run.status = RuleRun.Status.SKIPPED
+            run.failure = "chain_too_deep"
+            run.finished_at = now()
         try:
             with transaction.atomic():
                 run.save()
