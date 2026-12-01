@@ -1,0 +1,77 @@
+{
+  "about": "core.events.event_key — \"v1|tenant|source|name|group|event_id\"(각 칸의 `%`·`|` 퍼센트 인코딩, 전역 tenant `-`)의 SHA-256 16진 64자. spec/modules/core.md 「구독」.",
+  "cases": [
+    {
+      "why": "키트 사건, 테넌트",
+      "input": {
+        "tenant": "01HZX0000000000000000000T1",
+        "source": "kit",
+        "name": "sheets.import.committed",
+        "group": "demo.welcome_students",
+        "id": "01HZX00000000000000000000E"
+      },
+      "serialized": "v1|01HZX0000000000000000000T1|kit|sheets.import.committed|demo.welcome_students|01HZX00000000000000000000E",
+      "key": "97def8ff8e6d8c223cd73db93df2074a73b4c0ec0e5d40a7cf12844c6964d2c0"
+    },
+    {
+      "why": "전역 사건 — tenant 는 `-`",
+      "input": {
+        "tenant": null,
+        "source": "kit",
+        "name": "jobs.run.failed",
+        "group": "ops.alert",
+        "id": "01HZX00000000000000000000F"
+      },
+      "serialized": "v1|-|kit|jobs.run.failed|ops.alert|01HZX00000000000000000000F",
+      "key": "dcab21dc6f3b52600357da5309ad10f39281dc81c1cdd895a6c20c984f333e10"
+    },
+    {
+      "why": "바깥 사건 — 출처·바깥 id",
+      "input": {
+        "tenant": "01HZX0000000000000000000T1",
+        "source": "pg:acct1",
+        "name": "sheets.import.committed",
+        "group": "demo.welcome_students",
+        "id": "pay_123"
+      },
+      "serialized": "v1|01HZX0000000000000000000T1|pg:acct1|sheets.import.committed|demo.welcome_students|pay_123",
+      "key": "9f49887073f37d491d0a81ffead687742075aba4e5ea35b846401c6011a99c05"
+    },
+    {
+      "why": "칸 안의 `|` 는 %7C",
+      "input": {
+        "tenant": "01HZX0000000000000000000T1",
+        "source": "a|b",
+        "name": "sheets.import.committed",
+        "group": "g.a",
+        "id": "e|1"
+      },
+      "serialized": "v1|01HZX0000000000000000000T1|a%7Cb|sheets.import.committed|g.a|e%7C1",
+      "key": "d3b5e19f3118220e52d80616f924b8aa9112802e48dfb6baa91642392f873b94"
+    },
+    {
+      "why": "칸 안의 `%` 는 %25",
+      "input": {
+        "tenant": "01HZX0000000000000000000T1",
+        "source": "a%7Cb",
+        "name": "sheets.import.committed",
+        "group": "g.a",
+        "id": "e%1"
+      },
+      "serialized": "v1|01HZX0000000000000000000T1|a%257Cb|sheets.import.committed|g.a|e%251",
+      "key": "594857ebc97dce72c0ab87e3e05400d183172eeb930ff2a79afaaf3a80731b63"
+    },
+    {
+      "why": "한글·비 ASCII 는 그대로(UTF-8)",
+      "input": {
+        "tenant": "01HZX0000000000000000000T1",
+        "source": "kit",
+        "name": "sheets.import.committed",
+        "group": "g.a",
+        "id": "가나다"
+      },
+      "serialized": "v1|01HZX0000000000000000000T1|kit|sheets.import.committed|g.a|가나다",
+      "key": "a516d0fefb02154f8a3eb5d0b02e61011ff0449f62b09c49c88d3720d405e5a5"
+    }
+  ]
+}

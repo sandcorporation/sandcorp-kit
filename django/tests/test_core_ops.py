@@ -514,7 +514,7 @@ def test_migration_rollback_then_forward() -> None:
             )
     finally:
         # 실제 `migrate` — 사전 점검(`databases` 와 함께 도는 E131/W131)이 막지 않아야 한다
-        call_command("migrate", "kit_core", "0003_ops_settings", verbosity=0, skip_checks=False)
+        call_command("migrate", "kit_core", verbosity=0, skip_checks=False)
     assert OpsSettings.objects.filter(scope_key="*").count() == 1
     assert check_ops_settings_migrated(databases=["default"]) == []
     OpsSettings.objects.filter(scope_key="*").delete()  # 다 적용했는데 전역 행이 없다

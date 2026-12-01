@@ -284,3 +284,30 @@ class OpsSettingChange(models.Model):
 
     def __str__(self) -> str:
         return f"{self.scope_key}:{self.name}"
+
+
+class ProcessedEvent(models.Model):
+    """구독 배달 처리 기록 — 영속 tombstone(지우지 않는다, spec/modules/core.md 「구독」).
+
+    `event_key` 는 `(tenant, source, name, group, event_id)` 정규 직렬화의 SHA-256 —
+    `core.events.event_key`. 다섯 칸은 조회·운영용이다.
+    """
+
+    id = models.CharField(primary_key=True, max_length=26, default=new_ulid, editable=False)
+    event_key = models.CharField(max_length=64)
+    tenant = models.ForeignKey(
+        Tenant, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    source = models.CharField(max_length=200)
+    name = models.CharField(max_length=100)
+    group = models.CharField(max_length=100, db_column="subscriber_group")
+    event_id = models.CharField(max_length=200)
+    processed_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(fields=["event_key"], name="kit_core_processedevent_key")
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.name}:{self.group}:{self.event_id}"

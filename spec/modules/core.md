@@ -664,6 +664,7 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | http | `illegal_transition` | 409 | `core.transitions.IllegalTransition` |  |  | `current`·`edge` | `core/errors.json#illegaltransition` |
 | http | `unknown_setting` | 400 | `core.ops.UnknownSetting` |  |  |  | `core/errors.json#unknownsetting` |
 | http | `ops_not_migrated` | 409 | `core.ops.OpsNotMigrated` |  |  |  | `core/errors.json#opsnotmigrated` |
+| http | `event_too_old` | 400 | `core.events.EventTooOld` |  |  |  | `core/errors.json#eventtooold` |
 | http | `forbidden` | 403 | `core.errors.NotPermitted` |  | 감사 `denied` |  | `core/errors.json#notpermitted` |
 | http | `needs_human` | 500 | `core.errors.NeedsHuman` |  |  |  | `core/errors.json#needshuman` |
 | http | `unavailable` | 503 | `core.errors.Transient` | `Retry-After`(값이 있을 때) |  |  | `core/errors.json#transient` |

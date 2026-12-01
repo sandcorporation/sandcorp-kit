@@ -15,7 +15,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
-from typing import Any, Protocol
+from typing import Any, Final, Protocol, cast
 
 from django.db import IntegrityError, transaction
 from django.db.models import Q
@@ -23,7 +23,7 @@ from django.db.models import Q
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import current_tenant_or_none
 from sandcorp_kit.core.errors import KitConfigError, NotFound
-from sandcorp_kit.core.models import Outbox
+from sandcorp_kit.core.models import Outbox, Tenant
 from sandcorp_kit.core.transitions import (
     DONE,
     FAILED,
@@ -128,6 +128,9 @@ class FunctionHandler:
         return None
 
 
+_CONTEXT: Final = object()
+
+
 def enqueue(
     topic: str,
     payload: Payload,
@@ -135,18 +138,20 @@ def enqueue(
     idempotency_key: str,
     due_at: datetime | None = None,
     max_attempts: int = MAX_ATTEMPTS,
+    tenant: Tenant | object | None = _CONTEXT,
 ) -> Outbox:
     """행 하나를 쓴다. 바깥 트랜잭션 안에서 부른다(없으면 이 호출만 커밋된다).
 
     같은 (`topic`, `idempotency_key`) 가 이미 있으면 그 행을 돌려준다(중복 0).
-    테넌트는 지금 문맥(없으면 null — 전역 작업).
+    테넌트는 지금 문맥(없으면 null — 전역 작업). `tenant` 를 주면 그것(None 이면 전역 —
+    `core.events.emit` 이 사건의 테넌트로 쓴다).
     """
     if handler_for(topic) is None:
         raise LookupError(f"Outbox 처리기가 없는 topic: {topic}")
-    tenant = current_tenant_or_none()
+    target = current_tenant_or_none() if tenant is _CONTEXT else cast("Tenant | None", tenant)
     at = now()
     row = Outbox(
-        tenant=tenant,
+        tenant=target,
         topic=topic,
         payload=dict(payload),
         idempotency_key=idempotency_key,

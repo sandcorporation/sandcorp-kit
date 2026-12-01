@@ -230,6 +230,25 @@
         "security": false,
         "signal": 1
       }
+    },
+    {
+      "name": "eventtooold",
+      "class": "sandcorp_kit.core.events.EventTooOld",
+      "args": [
+        "수신 기한 밖 사건: 400일"
+      ],
+      "kwargs": {},
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "event_too_old",
+          "message": "수신 기한 밖 사건: 400일",
+          "fields": {}
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
     }
   ]
 }
