@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json as jsonlib
 import urllib.parse
 from collections.abc import Iterable, Mapping, Sequence
@@ -78,7 +79,7 @@ class FakeNetwork:
         if json is not None:
             body = jsonlib.dumps(json).encode()
             merged.setdefault("Content-Type", "application/json")
-        self._replies[(ip, host, parts.path or "/")] = FakeReply(
+        self._replies[(_ip_key(ip), host, parts.path or "/")] = FakeReply(
             status, merged, body, seconds, fail, reason
         )
 
@@ -95,7 +96,7 @@ class FakeNetwork:
 
     def connect(self, request: Request) -> RawReply:
         path = request.target.split("?", 1)[0]
-        found = self._replies.get((request.ip, request.host, path))
+        found = self._replies.get((_ip_key(request.ip), request.host, path))
         if found is None:
             raise OutboundFailed("connect", "none", "refused")
         if found.fail in ("connect", "tls"):
@@ -155,3 +156,11 @@ class FakeNetwork:
             bearer_to=bearer_to,
             network=self.network,
         )
+
+
+def _ip_key(text: str) -> str:
+    """IP 표기를 맞춘다 — IPv4 매핑 IPv6 의 `str` 이 판마다 다르다(3.12 `::ffff:808:808`)."""
+    try:
+        return ipaddress.ip_address(text).exploded
+    except ValueError:
+        return text

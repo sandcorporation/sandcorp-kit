@@ -1,6 +1,6 @@
 {
   "vector": "core/compat/outbound/cimd",
-  "spec": "docs/design.md §4 M0.2 ③ 「관문의 입구」 CIMD",
+  "spec": "core.md 「안전한 외부 HTTP」 「관문의 입구」 CIMD",
   "description": "CIMD 받기를 관문(core.outbound)으로 옮기기 전 지금 동작 — auth/cimd-fetch.json 이 다루지 않는 가장자리(포트·전환 대역·IPv4 매핑 공인·압축·Location 없음). 실행기와 입력 모양은 auth/cimd-fetch.json 과 같다. 바뀐 사례는 `expect` 에 새 결과, `was` 에 옮기기 전 결과와 까닭을 둔다.",
   "runner": "auth/cimd-fetch.json 의 runner 와 같다(fixtures 도 그 파일 것)",
   "cases": [
@@ -19,7 +19,7 @@
           "accepted": true,
           "reason": null
         },
-        "why": "Y12 — 관문 public 규약(design.md §4 M0.2 ③). C1–C10 밖 — PR 「명세와 다름」: 443 만"
+        "why": "Y12 — 관문 public 규약(core.md 「안전한 외부 HTTP」). C1–C10 밖 — PR 「명세와 다름」: 443 만"
       }
     },
     {
@@ -38,7 +38,7 @@
           "accepted": true,
           "reason": null
         },
-        "why": "Y12 — 관문 public 규약(design.md §4 M0.2 ③). C1–C10 밖 — PR 「명세와 다름」: NAT64 전환 대역은 풀지 않고 거부"
+        "why": "Y12 — 관문 public 규약(core.md 「안전한 외부 HTTP」). C1–C10 밖 — PR 「명세와 다름」: NAT64 전환 대역은 풀지 않고 거부"
       }
     },
     {
@@ -69,7 +69,7 @@
           "accepted": false,
           "reason": "address"
         },
-        "why": "Y12 — 관문 public 규약(design.md §4 M0.2 ③). C1–C10 밖 — PR 「명세와 다름」: IPv4 매핑은 IPv4 로 풀어 판정 — 사설 매핑은 아래 사례로 거부"
+        "why": "Y12 — 관문 public 규약(core.md 「안전한 외부 HTTP」). C1–C10 밖 — PR 「명세와 다름」: IPv4 매핑은 IPv4 로 풀어 판정 — 사설 매핑은 아래 사례로 거부"
       }
     },
     {
@@ -91,7 +91,7 @@
           "accepted": true,
           "reason": null
         },
-        "why": "Y12 — 관문 public 규약(design.md §4 M0.2 ③). C1–C10 밖 — PR 「명세와 다름」: Accept-Encoding: identity 를 보내고 압축 응답은 거부(새 보안 기록 사유 encoding)"
+        "why": "Y12 — 관문 public 규약(core.md 「안전한 외부 HTTP」). C1–C10 밖 — PR 「명세와 다름」: Accept-Encoding: identity 를 보내고 압축 응답은 거부(새 보안 기록 사유 encoding)"
       }
     },
     {
@@ -132,7 +132,7 @@
           "accepted": false,
           "reason": "address"
         },
-        "why": "Y12 — 관문 public 규약(design.md §4 M0.2 ③). C1–C10 밖 — PR 「명세와 다름」: 빈 해석은 dns — getaddrinfo 는 빈 답을 내지 않아 가짜 해석기에서만 난다"
+        "why": "Y12 — 관문 public 규약(core.md 「안전한 외부 HTTP」). C1–C10 밖 — PR 「명세와 다름」: 빈 해석은 dns — getaddrinfo 는 빈 답을 내지 않아 가짜 해석기에서만 난다"
       }
     },
     {
