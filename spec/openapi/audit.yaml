@@ -1,0 +1,153 @@
+openapi: 3.1.0
+info:
+  title: sandcorp-kit audit — 객체 이력 타임라인
+  version: 0.1.0
+  description: >-
+    규약 본문은 spec/modules/audit.md 「조회」. `PATCH /api/bookings/{id}` 는 데모(django/example)이며
+    거부가 보안 기록에 남는 예다. 오류 형식은 core.yaml 과 같다.
+tags:
+  - name: audit
+  - name: demo
+paths:
+  /kit/audit/{type}/{id}/:
+    get:
+      tags: [audit]
+      operationId: objectTimeline
+      summary: 객체 이력 타임라인(오래된 것부터)
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/X-Request-ID"
+        - name: type
+          in: path
+          required: true
+          description: "`track` label(예: booking)"
+          schema: {type: string}
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        "200":
+          description: >-
+            문맥 테넌트의 업무 변경 기록. 다른 테넌트 객체는 빈 목록. 보는 주체가 읽을 수 없는 필드는
+            `changes` 에서 빠진다.
+          headers:
+            X-Request-ID: {$ref: "#/components/headers/X-Request-ID"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Timeline"}
+              example:
+                items:
+                  - at: "2026-12-01T00:00:00.000000Z"
+                    actor: {sub: "7", kind: user, display: teacher}
+                    via: web
+                    action: booking.created
+                    changes: {course: [null, 3], student: [null, 5], status: [null, requested], memo: [null, ""]}
+                    ai_draft: null
+                  - at: "2026-12-01T00:05:00.000000Z"
+                    actor: {sub: "7", kind: user, display: teacher}
+                    via: web
+                    action: booking.updated
+                    changes: {memo: ["", 창가 자리]}
+                    ai_draft: null
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/bookings/{id}:
+    patch:
+      tags: [demo]
+      operationId: updateBooking
+      summary: 예약 메모·상태 고치기(한 트랜잭션)
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/X-Request-ID"
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                memo: {type: string, maxLength: 200}
+                status: {type: string, enum: [requested, confirmed, cancelled]}
+      responses:
+        "200":
+          description: 고친 예약(한 건 보기와 같은 모양)
+        "400":
+          description: "`invalid_args` — 모르는 키·틀린 값(`fields` 에 키별 코드)"
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403":
+          description: >-
+            `insufficient_scope` — `confirmed` 로 바꾸려면 `booking.confirm` 스코프가 필요하다.
+            같이 보낸 메모도 바뀌지 않고, 거부는 보안 기록에 1건 남는다.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+              example: {error: insufficient_scope, message: booking.confirm 스코프가 없다, fields: {}}
+        "404": {$ref: "#/components/responses/Error"}
+components:
+  parameters:
+    X-Tenant:
+      name: X-Tenant
+      in: header
+      required: false
+      description: 다중 테넌트에서 테넌트 slug(spec/modules/core.md 「요청 해석」)
+      schema: {type: string}
+    X-Request-ID:
+      name: X-Request-ID
+      in: header
+      required: false
+      description: "`[A-Za-z0-9._-]{1,64}` 이면 감사 기록의 `request_id` 로 쓴다. 아니면 서버가 ULID 를 만든다"
+      schema: {type: string, pattern: "^[A-Za-z0-9._-]{1,64}$"}
+  headers:
+    X-Request-ID:
+      description: 이 요청의 감사 `request_id`
+      schema: {type: string}
+  responses:
+    Error:
+      description: 오류 형식(core.yaml)
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+  schemas:
+    Error:
+      type: object
+      required: [error, message, fields]
+      properties:
+        error: {type: string}
+        message: {type: string}
+        fields:
+          type: object
+          additionalProperties: {type: array, items: {type: string}}
+    Timeline:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/TimelineItem"}
+    TimelineItem:
+      type: object
+      required: [at, actor, via, action, changes, ai_draft]
+      properties:
+        at: {type: string, description: "UTC `YYYY-MM-DDTHH:MM:SS.ffffffZ`"}
+        actor:
+          type: object
+          required: [sub, kind, display]
+          properties:
+            sub: {type: string}
+            kind: {type: string, description: "Principal.kind, 또는 system·anonymous"}
+            display: {type: string}
+        via: {type: string, enum: [web, api, mcp, ai, job, import]}
+        action: {type: string}
+        changes:
+          type: object
+          description: "`{필드: [이전, 이후]}`. secret 필드는 [\"***\",\"***\"]"
+          additionalProperties: {type: array, minItems: 2, maxItems: 2}
+        ai_draft: {description: "AI 초안 표시(M5). 없으면 null"}
