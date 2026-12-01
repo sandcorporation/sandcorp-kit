@@ -88,6 +88,10 @@ class Message(TenantScoped):
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.QUEUED)
     attempts = models.PositiveIntegerField(default=0)
     provider_id = models.CharField(max_length=200, blank=True, default="")
+    # 첫 발송 전에 고정한 (어댑터, 계정 ID) — 재시도·조회·상태·웹훅은 이 계정으로(M0.1).
+    # 빈 값은 미배정(`kit_slots unassigned`/`assign`).
+    adapter = models.CharField(max_length=64, blank=True, default="")
+    account_id = models.CharField(max_length=200, blank=True, default="")
     idempotency_key = models.CharField(max_length=200)
     # 정규 별칭(M0.2 ⑥) — 기본 멱등 키를 canonical 받는이로 계산한 값. 멱등 키를 직접 준 행은 NULL.
     default_alias = models.CharField(max_length=200, null=True, blank=True)  # noqa: DJ001 — NULL 끼리는 유일 제약에 안 걸린다
@@ -109,6 +113,12 @@ class Message(TenantScoped):
             ),
             models.UniqueConstraint(
                 fields=["tenant", "default_alias"], name="kit_notify_message_alias"
+            ),
+            # 웹훅 본문 id 의 조회 범위 — 같은 테넌트 두 계정의 겹친 바깥 id 가 섞이지 않는다.
+            models.UniqueConstraint(
+                fields=["tenant", "adapter", "account_id", "provider_id"],
+                condition=~models.Q(provider_id="") & ~models.Q(account_id=""),
+                name="kit_notify_message_provider_id",
             ),
         ]
 
@@ -235,6 +245,9 @@ class WebhookEndpoint(models.Model):
     id = models.CharField(primary_key=True, max_length=26, default=new_ulid, editable=False)
     tenant = models.ForeignKey(Tenant, on_delete=models.PROTECT, related_name="+")
     provider = models.CharField(max_length=32)
+    # 이 주소가 묶인 `notify.channel` 어댑터·계정 ID — 본문 id 는 이 계정의 기록에서만 찾는다.
+    adapter = models.CharField(max_length=64, blank=True, default="")
+    account_id = models.CharField(max_length=200, blank=True, default="")
     # 등록 때 키트가 무작위로 만든다. 어떤 출력에도 나가지 않는다.
     secret = models.CharField(max_length=128)
 

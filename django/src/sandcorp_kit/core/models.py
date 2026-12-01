@@ -309,3 +309,27 @@ class ProcessedEvent(models.Model):
 
     def __str__(self) -> str:
         return f"{self.name}:{self.group}:{self.event_id}"
+
+
+class SlotBinding(TenantScoped):
+    """테넌트 바인딩(M0.1) — `per_tenant` 자리의 키 하나를 계정 별칭에 묶는다.
+
+    비밀은 두지 않는다(계정 옵션은 설정 `ADAPTERS`). 저장은 `core.ext.bindings.bind()` 하나로만 —
+    DB 에 직접 들어온 행도 해석 때 같은 경계(②)를 지난다.
+    """
+
+    slot = models.CharField(max_length=100)
+    key = models.CharField(max_length=64, blank=True, default="")  # 단수 자리는 ""
+    adapter = models.CharField(max_length=64)
+    account = models.CharField(max_length=64)
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(
+                fields=["tenant", "slot", "key"], name="kit_core_slotbinding_key"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.slot}[{self.key}]={self.adapter}/{self.account}"

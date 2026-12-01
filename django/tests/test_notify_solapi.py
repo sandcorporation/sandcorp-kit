@@ -413,6 +413,8 @@ def test_solapi_webhook_vector(tenant: Tenant, fake: FakeChannel, case: Case) ->
             body="x",
             status="accepted",
             provider_id=FIX["message"]["provider_id"],
+            adapter="solapi",  # 첫 발송 때 고정한 계정(M0.1 「기록 해석」)
+            account_id="solapi-test",
             idempotency_key="m1",
             due_at=START,
             created_at=START,
@@ -497,6 +499,8 @@ def test_unsigned_event_name_cannot_bypass_dedupe(tenant: Tenant, fake: FakeChan
             body="x",
             status="accepted",
             provider_id=FIX["message"]["provider_id"],
+            adapter="solapi",  # 첫 발송 때 고정한 계정(M0.1 「기록 해석」)
+            account_id="solapi-test",
             idempotency_key="m1",
             due_at=START,
             created_at=START,

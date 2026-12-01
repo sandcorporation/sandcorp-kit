@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from sandcorp_kit.core.errors import KitConfigError
+from sandcorp_kit.core.errors import KitConfigError, NotPermitted, Rejected
 
 
 class SlotMisconfigured(KitConfigError):
@@ -49,6 +49,34 @@ class DemoModeViolation(SlotMisconfigured):
 
 class FakeNotAllowed(SlotMisconfigured):
     """「fake 허용」(`DEMO_MODE`·`ALLOW_FAKE`·`TESTING`) 없이 fake 어댑터(경계 ⑤)."""
+
+
+class SlotTenantRequired(SlotMisconfigured):
+    """다중 테넌트에서 `per_tenant` 자리를 문맥 테넌트 없이 해석했다(경계 ②) — 설정 바인딩으로
+    떨어지지 않는다."""
+
+
+class BindingNotAllowed(SlotMisconfigured):
+    """해석·기록 해석의 테넌트가 계정 `TENANTS` 밖이다(경계 ② — DB 복원·직접 수정 행 등)."""
+
+
+class RecordedAccountMissing(SlotMisconfigured):
+    """기록이 고정한 (어댑터, 계정 `ID`)가 설정에 없다 — 다른 계정으로 대신하지 않는다."""
+
+
+class InvalidBinding(Rejected):
+    """`bind()` 입력이 경계 ①·③–⑤를 지나지 못한다(사람의 입력)."""
+
+    code = "invalid_binding"
+    status = 400
+
+
+class AccountNotAllowed(NotPermitted):
+    """`bind()` — 그 테넌트가 계정 `TENANTS` 밖이다. 보안 기록에 남는다."""
+
+    code = "account_not_allowed"
+    status = 403
+    security = True
 
 
 class RegistryConflict(KitConfigError, ValueError):

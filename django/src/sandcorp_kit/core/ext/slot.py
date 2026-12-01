@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from django.core.exceptions import ImproperlyConfigured
 
@@ -16,10 +16,19 @@ from sandcorp_kit.core.ext.errors import RegistryConflict, UnknownKey
 from sandcorp_kit.core.ext.registry import Registry
 
 if TYPE_CHECKING:
-    from sandcorp_kit.core.ext.adapter import Adapter
+    from sandcorp_kit.core.ext.adapter import AccountRef, Adapter
+    from sandcorp_kit.core.models import Tenant
+
+
+class Recorded(Protocol):
+    """첫 효과 전에 (어댑터, 계정 `ID`)를 고정한 기록 — `Message` 등."""
+
+    adapter: str
+    account_id: str
+
 
 Cardinality = Literal["single", "keyed"]
-Source = Literal["settings", "default", "implicit_fake", "override"]
+Source = Literal["tenant", "settings", "default", "implicit_fake", "override"]
 SAME_NAME = "same_name"
 
 _SLOTS: dict[str, Slot[Any]] = {}
@@ -121,9 +130,30 @@ class Slot[T]:
 
         return boundary.describe(self, key)
 
-    def supports(self, capability: str, key: str | None = None) -> bool:
+    def pin(self, key: str | None = None) -> AccountRef:
+        """첫 외부 효과 전에 기록에 남길 (어댑터, 계정 `ID`) — 만들지 않는다."""
         from sandcorp_kit.core.ext import boundary
 
+        return boundary.pin(self, key)
+
+    def resolve_recorded(
+        self, key: str | None, *, tenant: Tenant | None, adapter: str, account_id: str
+    ) -> T:
+        """기록이 고정한 계정으로 해석한다(지금 바인딩이 아니다)."""
+        from sandcorp_kit.core.ext import boundary
+
+        return boundary.resolve_recorded(
+            self, key, tenant=tenant, adapter=adapter, account_id=account_id
+        )
+
+    def supports(
+        self, capability: str, key: str | None = None, *, recorded: Recorded | None = None
+    ) -> bool:
+        """`recorded=` 를 주면 기록이 고정한 어댑터의 능력(빈 기록은 능력 없음)."""
+        from sandcorp_kit.core.ext import boundary
+
+        if recorded is not None:
+            return capability in boundary.recorded_capabilities(self, key, recorded.adapter)
         return capability in boundary.capabilities(self, key)
 
     def chain(self, key: str) -> list[str]:

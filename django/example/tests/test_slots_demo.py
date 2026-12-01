@@ -141,9 +141,14 @@ def test_sender_is_checked_per_account() -> None:
     accounts = {
         "main": {
             "ID": "solapi-main",
+            "TENANTS": "*",
             "OPTIONS": {"API_KEY": "k", "API_SECRET": "s", "SENDER": "0200000000"},
         },
-        "branch": {"ID": "solapi-branch", "OPTIONS": {"API_KEY": "k", "API_SECRET": "s"}},
+        "branch": {
+            "ID": "solapi-branch",
+            "TENANTS": "*",
+            "OPTIONS": {"API_KEY": "k", "API_SECRET": "s"},
+        },
     }
     bound = {
         "sms": {"adapter": "solapi", "account": "branch"},

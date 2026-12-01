@@ -3,13 +3,16 @@
 | 단계 | 함수 |
 |---|---|
 | ① 선언 | `choose`·`account` |
+| ② 테넌트 | `context_tenant`·`tenant_binding`·`admit_tenant` |
 | ③ import | `load` |
 | ④ 구조 | `structure`(클래스마다 캐시)·`account_options` |
 | ⑤ 정책 | `policy` |
 | ⑥ 생성 | `resolve` 끝 — ①–⑤를 다 지난 뒤에만 |
 
-② 테넌트는 X04 가 더한다. HTTP·워커·관리 명령·셸은 모두 `slot.resolve` → `resolve`, system check·
-WSGI 기동 검사는 `problems()` 를 쓴다 — 같은 함수라 결과가 갈리지 않는다.
+HTTP·워커·관리 명령·셸은 모두 `slot.resolve` → `resolve`, 기록 조회는 `resolve_recorded`, bind 는
+`core.ext.bindings.bind` → `admit_binding`, system check·WSGI 기동 검사는 `problems()`,
+`kit_check` 는
+그 위에 `binding_problems()` — 같은 함수라 결과가 갈리지 않는다.
 """
 
 from __future__ import annotations
@@ -18,18 +21,22 @@ import importlib
 import inspect
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
-from sandcorp_kit.core.conf import kit_settings
+from sandcorp_kit.core.conf import kit_settings, tenancy
+from sandcorp_kit.core.context import DEFAULT_TENANT_SLUG, current_tenant_or_none
 from sandcorp_kit.core.effects import guard_effect
 from sandcorp_kit.core.ext.adapter import AccountRef, Adapter
 from sandcorp_kit.core.ext.errors import (
     AdapterImportError,
     AdapterMismatch,
+    BindingNotAllowed,
     DemoModeViolation,
     FakeNotAllowed,
+    RecordedAccountMissing,
     SlotEmpty,
     SlotMisconfigured,
+    SlotTenantRequired,
     UnknownAccount,
     UnknownAdapter,
     UnknownKey,
@@ -37,7 +44,11 @@ from sandcorp_kit.core.ext.errors import (
 from sandcorp_kit.core.ext.registry import require_testing
 from sandcorp_kit.core.ext.slot import SAME_NAME, Binding, Slot, Source, all_slots
 
+if TYPE_CHECKING:
+    from sandcorp_kit.core.models import Tenant
+
 DEFAULT_ACCOUNT = "default"
+ALL_TENANTS = "*"
 
 
 # --- ⑤ 정책 설정 ---
@@ -145,11 +156,15 @@ def _default_for(slot: Slot[Any], key: str) -> str | None:
     return default.get(key)
 
 
-def choose(slot: Slot[Any], key: str | None) -> Choice:
-    """① 해석 순서 — 설정 `SLOTS`(키 단위) → Slot `default` → Slot `fake`.
+def choose(slot: Slot[Any], key: str | None, bound: tuple[str, str] | None = None) -> Choice:
+    """① 해석 순서 — 테넌트 바인딩(`bound` — `tenant_binding` 이 읽은 (어댑터, 별칭)) → 설정
+    `SLOTS`(키 단위) → Slot `default` → Slot `fake`.
 
     빈 `required` 는 `SlotEmpty`."""
     k = slot.key_of(key)
+    if bound is not None:
+        name, alias = parse_binding(slot, k, {"adapter": bound[0], "account": bound[1]})
+        return Choice(slot.name, k, name, alias, "tenant")
     configured = settings_bindings(slot)
     if k in configured:
         name, alias = parse_binding(slot, k, configured[k])
@@ -202,7 +217,122 @@ def account(slot: Slot[Any], adapter: str, alias: str) -> tuple[AccountRef, Mapp
     if not isinstance(options, Mapping):
         raise SlotMisconfigured(f"{slot.name}/{adapter}/{alias}: OPTIONS 는 사전이다")
     ident = _account_id(slot, adapter, alias, entry)
+    _tenants(slot, adapter, alias, entry)
     return AccountRef(slot.name, adapter, alias, ident), cast(Mapping[str, object], options)
+
+
+def _tenants(slot: Slot[Any], adapter: str, alias: str, entry: object) -> frozenset[str] | None:
+    """계정 `TENANTS` — 허용 slug 집합, `None` 은 명시 공용 `"*"`.
+
+    다중 테넌트에서 `per_tenant` 자리의 계정은 필수, 그 밖에는 생략하면 `"*"`."""
+    where = f"{slot.name}/{adapter}/{alias}"
+    value = cast(Mapping[str, object], entry).get("TENANTS") if isinstance(entry, Mapping) else None
+    if value is None:
+        if slot.per_tenant and tenancy() == "multi":
+            raise SlotMisconfigured(
+                f'{where}: 다중 테넌트의 per_tenant 자리 계정은 TENANTS 가 필수다(목록 또는 "*")'
+            )
+        return None
+    if value == ALL_TENANTS:
+        return None
+    if isinstance(value, list | tuple) and all(isinstance(v, str) and v for v in value):
+        return frozenset(cast(list[str], value))
+    raise SlotMisconfigured(f'{where}: TENANTS 는 slug 목록 또는 "*" — {value!r}')
+
+
+def tenants_of(slot: Slot[Any], adapter: str, alias: str) -> frozenset[str] | None:
+    """계정의 허용 테넌트(`None` = 모두). 항목 없는 `default` 별칭은 모두(바깥 계정이 없다)."""
+    entry = accounts_of(slot, adapter).get(alias)
+    if entry is None:
+        return None
+    return _tenants(slot, adapter, alias, entry)
+
+
+def alias_for_id(slot: Slot[Any], adapter: str, account_id: str) -> str:
+    """기록의 계정 `ID` → 지금 설정의 별칭. 없으면 `RecordedAccountMissing`(다른 계정으로 대신하지
+    않는다 — 별칭을 다른 바깥 계정에 다시 쓴 경우 포함)."""
+    if adapter not in slot.adapters:
+        raise RecordedAccountMissing(f"{slot.name}: 기록의 어댑터 {adapter!r} 가 이름표에 없다")
+    for alias, entry in accounts_of(slot, adapter).items():
+        if _account_id(slot, adapter, alias, entry) == account_id:
+            return alias
+    if account_id == DEFAULT_ACCOUNT and DEFAULT_ACCOUNT not in accounts_of(slot, adapter):
+        return DEFAULT_ACCOUNT  # 항목 없는 default 계정(fake 등)의 ID 는 "default"
+    raise RecordedAccountMissing(
+        f"{slot.name}/{adapter}: 기록의 계정 ID {account_id!r} 가 설정에 없다"
+    )
+
+
+# --- ② 테넌트 ---
+
+
+def context_tenant(slot: Slot[Any]) -> Tenant | None:
+    """해석할 문맥 테넌트. 다중 테넌트에서 `per_tenant` 자리를 문맥 없이 해석하면
+    `SlotTenantRequired`. 단일 테넌트는 `None`(테넌트 바인딩 없음, `TENANTS` 는 기본 slug)."""
+    if tenancy() != "multi":
+        return None
+    tenant = current_tenant_or_none()
+    if tenant is None and slot.per_tenant:
+        raise SlotTenantRequired(f"{slot.name}: 다중 테넌트에서 문맥 테넌트 없이 해석할 수 없다")
+    return tenant
+
+
+def tenant_binding(slot: Slot[Any], key: str, tenant: Tenant | None) -> tuple[str, str] | None:
+    """그 테넌트의 `SlotBinding`(어댑터, 별칭) — `per_tenant` 자리·다중 테넌트만."""
+    if tenant is None or not slot.per_tenant:
+        return None
+    from sandcorp_kit.core.models import SlotBinding
+
+    row = (
+        SlotBinding.objects.filter(slot=slot.name, key=key)
+        .values_list("adapter", "account")
+        .first()
+    )
+    return None if row is None else (row[0], row[1])
+
+
+def tenant_slug(tenant: Tenant | None) -> str:
+    return DEFAULT_TENANT_SLUG if tenant is None else tenant.slug
+
+
+def admit_tenant(slot: Slot[Any], ref: AccountRef, tenant: Tenant | None, *, entrance: str) -> None:
+    """② 해석·기록 해석 — 테넌트가 계정 `TENANTS` 밖이면 `BindingNotAllowed` + 보안 기록."""
+    allowed = tenants_of(slot, ref.adapter, ref.alias)
+    if allowed is None:
+        return
+    if tenancy() == "multi" and tenant is None:
+        _security("binding_not_allowed", ref, None, entrance)
+        raise BindingNotAllowed(
+            f"{ref.slot}/{ref.adapter}/{ref.alias}: 테넌트 목록이 있는 계정은 문맥 테넌트 필요"
+        )
+    slug = tenant_slug(tenant)
+    if slug not in allowed:
+        _security("binding_not_allowed", ref, tenant, entrance)
+        raise BindingNotAllowed(
+            f"{ref.slot}/{ref.adapter}/{ref.alias}: 테넌트 {slug!r} 는 이 계정의 TENANTS 밖이다"
+        )
+
+
+def _security(reason: str, ref: AccountRef, tenant: Tenant | None, entrance: str) -> None:
+    """보안 기록 `core.slot.denied` — 감사 모듈이 없으면 건너뛴다(비밀 없음)."""
+    from django.apps import apps
+
+    if not apps.is_installed("sandcorp_kit.audit"):
+        return
+    from sandcorp_kit.audit.security import record_security
+
+    record_security(
+        "core.slot.denied",
+        reason,
+        meta={
+            "slot": ref.slot,
+            "adapter": ref.adapter,
+            "account": ref.alias,
+            "account_id": ref.id,
+            "entrance": entrance,
+        },
+        tenant_id=None if tenant is None else str(tenant.pk),
+    )
 
 
 def _account_id(slot: Slot[Any], adapter: str, alias: str, entry: object) -> str:
@@ -318,13 +448,82 @@ def resolve[T](slot: Slot[T], key: str | None) -> T:
     if instance is not None:
         policy(s, type(instance), type(instance).__name__)  # 시작 뒤 정책이 바뀌어도
         return cast(T, instance)
-    choice = choose(s, k)
+    tenant = context_tenant(s)
+    choice = choose(s, k, tenant_binding(s, k, tenant))
     ref, options = account(s, choice.adapter, choice.alias)
+    admit_tenant(s, ref, tenant, entrance="resolve")
     cls = load(s, choice.adapter)
     structure(s, k, cls)
     account_options(cls, ref, options)
     policy(s, cls, choice.adapter)
     return cast(T, cls(options, account=ref))  # ⑥ — check_adapters: 경계만 만든다
+
+
+def pin(slot: Slot[Any], key: str | None) -> AccountRef:
+    """첫 외부 효과 전에 고정할 (어댑터, 계정 `ID`) — `resolve` 의 ①–⑤(생성 없이).
+
+    override 인스턴스는 그 클래스 이름·계정으로 고정한다(시험)."""
+    k = slot.key_of(key)
+    instance = slot.overridden(k)
+    if instance is not None:
+        policy(slot, type(instance), type(instance).__name__)
+        return instance.account
+    tenant = context_tenant(slot)
+    choice = choose(slot, k, tenant_binding(slot, k, tenant))
+    ref, options = account(slot, choice.adapter, choice.alias)
+    admit_tenant(slot, ref, tenant, entrance="resolve")
+    cls = load(slot, choice.adapter)
+    structure(slot, k, cls)
+    account_options(cls, ref, options)
+    policy(slot, cls, choice.adapter)
+    return ref
+
+
+def resolve_recorded[T](
+    slot: Slot[T], key: str | None, *, tenant: Tenant | None, adapter: str, account_id: str
+) -> T:
+    """기록 조회(재조회·상태 조회·웹훅 재조회) — 기록이 고정한 (어댑터, 계정 `ID`)로 ①–⑥.
+
+    지금 테넌트 바인딩을 보지 않는다. 계정이 설정에 없으면 `RecordedAccountMissing`, 그 테넌트가
+    `TENANTS` 밖이면 `BindingNotAllowed`. 시험 override 는 그대로 쓴다."""
+    s = cast(Slot[Any], slot)
+    guard_effect(f"{s.name} resolve_recorded")
+    k = s.key_of(key)
+    instance = s.overridden(k)
+    if instance is not None:
+        policy(s, type(instance), type(instance).__name__)
+        return cast(T, instance)
+    if not adapter or not account_id:
+        raise RecordedAccountMissing(f"{s.name}[{k}]: 기록에 고정된 계정이 없다(kit_slots assign)")
+    alias = alias_for_id(s, adapter, account_id)
+    ref, options = account(s, adapter, alias)
+    admit_tenant(s, ref, tenant if tenancy() == "multi" else None, entrance="recorded")
+    cls = load(s, adapter)
+    structure(s, k, cls)
+    account_options(cls, ref, options)
+    policy(s, cls, adapter)
+    return cast(T, cls(options, account=ref))  # ⑥ — check_adapters: 경계만 만든다
+
+
+def admit_binding(
+    slot: Slot[Any], key: str, adapter: str, alias: str, tenant: Tenant
+) -> AccountRef:
+    """bind — ①–⑤(생성 없이). ② 위반은 호출자(`bind`)가 `AccountNotAllowed` 로 바꾼다."""
+    if not slot.per_tenant:
+        raise SlotMisconfigured(f"{slot.name}: per_tenant 자리가 아니다(설정 SLOTS 로 바꾼다)")
+    k = slot.key_of(key)
+    parse_binding(slot, k, {"adapter": adapter, "account": alias})
+    ref, options = account(slot, adapter, alias)
+    allowed = tenants_of(slot, adapter, alias)
+    if allowed is not None and tenant.slug not in allowed:
+        raise BindingNotAllowed(
+            f"{slot.name}/{adapter}/{alias}: 테넌트 {tenant.slug!r} 는 TENANTS 밖이다"
+        )
+    cls = load(slot, adapter)
+    structure(slot, k, cls)
+    account_options(cls, ref, options)
+    policy(slot, cls, adapter)
+    return ref
 
 
 def build(slot: Slot[Any], adapter: str, alias: str) -> Adapter:
@@ -346,9 +545,16 @@ def describe(slot: Slot[Any], key: str | None) -> Binding:
         return Binding(
             slot.name, k, cls.name or cls.__name__, DEFAULT_ACCOUNT, "override", cls.fake
         )
-    choice = choose(slot, k)
+    choice = choose(slot, k, _tenant_binding_if_any(slot, k))
     cls = load(slot, choice.adapter)
     return Binding(slot.name, k, choice.adapter, choice.alias, choice.source, cls.fake)
+
+
+def _tenant_binding_if_any(slot: Slot[Any], key: str) -> tuple[str, str] | None:
+    """`describe`·`supports` — 문맥 테넌트가 있으면 그 바인딩, 없으면 설정만(거부하지 않는다)."""
+    if tenancy() != "multi" or not slot.per_tenant:
+        return None
+    return tenant_binding(slot, key, current_tenant_or_none())
 
 
 def capabilities(slot: Slot[Any], key: str | None) -> frozenset[str]:
@@ -356,7 +562,17 @@ def capabilities(slot: Slot[Any], key: str | None) -> frozenset[str]:
     instance = slot.overridden(k)
     if instance is not None:
         return type(instance).capabilities
-    return load(slot, choose(slot, k).adapter).capabilities
+    return load(slot, choose(slot, k, _tenant_binding_if_any(slot, k)).adapter).capabilities
+
+
+def recorded_capabilities(slot: Slot[Any], key: str | None, adapter: str) -> frozenset[str]:
+    """`supports(…, recorded=)` — 기록이 고정한 어댑터의 능력(지금 바인딩이 아니다)."""
+    instance = slot.overridden(slot.key_of(key))
+    if instance is not None:
+        return type(instance).capabilities
+    if not adapter:
+        return frozenset()
+    return load(slot, adapter).capabilities
 
 
 def admit_override(slot: Slot[Any], layer: Mapping[str, object]) -> None:

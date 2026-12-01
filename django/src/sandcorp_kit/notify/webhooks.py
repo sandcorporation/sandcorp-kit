@@ -20,19 +20,45 @@ from django.views.decorators.http import require_POST
 from sandcorp_kit.core import ids, outbox
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import current_tenant, with_tenant
-from sandcorp_kit.core.errors import error_response
+from sandcorp_kit.core.errors import Rejected, error_response
+from sandcorp_kit.core.ext import boundary
 from sandcorp_kit.notify.delivery import STATUS_TOPIC, WEBHOOK_STEP
 from sandcorp_kit.notify.models import Message, WebhookEndpoint
+from sandcorp_kit.notify.slots import channel
 from sandcorp_kit.notify.solapi import parse_signature, webhook_signature, well_formed
 
 SIGNATURE_WINDOW = 300
 ACTION = "notify.webhook"
 
 
-def register_endpoint(provider: str = "solapi") -> WebhookEndpoint:
-    """지금 테넌트의 웹훅 주소 하나. 비밀은 키트가 무작위로 만든다(대행사 등록 때 넣는다)."""
+def register_endpoint(
+    provider: str = "solapi", *, adapter: str | None = None, account_id: str | None = None
+) -> WebhookEndpoint:
+    """지금 테넌트의 웹훅 주소 하나 — (테넌트, 어댑터, 계정 ID)에 묶인다. 비밀은 키트가 무작위로
+    만든다(대행사 등록 때 넣는다). 계정을 주지 않으면 지금 바인딩에서 그 어댑터를 쓰는 첫 키의
+    계정."""
+    if account_id is None:
+        wanted = adapter or provider
+        bound = [channel.describe(k) for k in sorted(channel.keys or ())]
+        found = [b.account for b in bound if b.adapter == wanted]
+        if (
+            not found
+        ):  # 바인딩에 없으면 그 어댑터의 설정 계정이 하나일 때만(마이그레이션과 같은 규칙)
+            found = list(boundary.accounts_of(channel, wanted))
+            if len(found) != 1:
+                found = []
+        if not found:
+            raise Rejected.at(
+                "adapter", "invalid_binding", f"지금 바인딩·설정에 어댑터 {wanted!r} 계정이 없다"
+            )
+        ref, _ = boundary.account(channel, wanted, found[0])
+        adapter, account_id = wanted, ref.id
     endpoint = WebhookEndpoint(
-        tenant=current_tenant(), provider=provider, secret=ids.token_urlsafe(32)
+        tenant=current_tenant(),
+        provider=provider,
+        adapter=adapter or provider,
+        account_id=account_id,
+        secret=ids.token_urlsafe(32),
     )
     endpoint.save(force_insert=True)
     return endpoint
@@ -84,7 +110,16 @@ def solapi(request: HttpRequest, endpoint_id: str) -> JsonResponse:
     with with_tenant(endpoint.tenant):
         for item in events:
             message_id = str(item.get("messageId", "")) if isinstance(item, dict) else ""
-            message = Message.objects.filter(provider_id=message_id).first() if message_id else None
+            # 범위는 (테넌트, 어댑터, 계정 ID, provider_id) — 다른 계정 기록에 붙지 않는다
+            message = (
+                Message.objects.filter(
+                    provider_id=message_id,
+                    adapter=endpoint.adapter,
+                    account_id=endpoint.account_id,
+                ).first()
+                if message_id and endpoint.account_id
+                else None
+            )
             if message is None:
                 _security("unknown_message", endpoint, message_id=message_id[:100])
                 continue

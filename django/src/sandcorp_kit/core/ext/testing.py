@@ -64,10 +64,10 @@ type Accounts = dict[str, dict[str, dict[str, dict[str, object]]]]
 def accounts(slot: str, options: Mapping[str, Mapping[str, object]]) -> Accounts:
     """`{"ADAPTERS": accounts("ai.provider", {"anthropic": {"API_KEY": "k"}})}` 처럼 쓴다.
 
-    계정 `ID` 는 `<어댑터>-test`(비밀 아님)."""
+    계정 `ID` 는 `<어댑터>-test`(비밀 아님), `TENANTS` 는 모두(`"*"`)."""
     return {
         slot: {
-            adapter: {"default": {"ID": f"{adapter}-test", "OPTIONS": dict(found)}}
+            adapter: {"default": {"ID": f"{adapter}-test", "TENANTS": "*", "OPTIONS": dict(found)}}
             for adapter, found in options.items()
         }
     }

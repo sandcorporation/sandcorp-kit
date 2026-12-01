@@ -7,16 +7,20 @@ from datetime import timedelta
 
 from django.core.exceptions import ImproperlyConfigured
 from django.db import IntegrityError, transaction
+from django.db.models import Count
 from django.dispatch import Signal
 
 from sandcorp_kit.core import outbox, phone
 from sandcorp_kit.core.clock import now
+from sandcorp_kit.core.conf import tenancy
 from sandcorp_kit.core.errors import Rejected, Transient
 from sandcorp_kit.core.events import emit
+from sandcorp_kit.core.ext.bindings import Pending
+from sandcorp_kit.core.ext.errors import RecordedAccountMissing
 from sandcorp_kit.core.models import Outbox
 from sandcorp_kit.core.scoped import get_scoped
 from sandcorp_kit.notify import signals
-from sandcorp_kit.notify.channels import LOOKUP, TRACKS_DELIVERY, Delivery, SendResult
+from sandcorp_kit.notify.channels import LOOKUP, TRACKS_DELIVERY, Channel, Delivery, SendResult
 from sandcorp_kit.notify.models import PHONE_CHANNELS, ChannelKind, Message, Template
 from sandcorp_kit.notify.slots import channel
 
@@ -35,6 +39,22 @@ _FINAL = (Message.Status.ACCEPTED, Message.Status.DELIVERED)
 
 def _message(row: Outbox) -> Message:
     return get_scoped(Message, int(str(row.payload["message_id"])))
+
+
+def _recorded(message: Message) -> Channel:
+    """기록이 고정한 (어댑터, 계정 ID)의 채널 — 지금 테넌트 바인딩이 아니다(M0.1 「기록 해석」)."""
+    return channel.resolve_recorded(
+        message.channel,
+        tenant=message.tenant if tenancy() == "multi" else None,
+        adapter=message.adapter,
+        account_id=message.account_id,
+    )
+
+
+def _missing(message: Message, error: RecordedAccountMissing) -> None:
+    """기록의 계정이 설정에 없다 — 다른 계정으로 대신하지 않고 unknown·운영 알림."""
+    ops.error("알림 %s: 고정된 계정을 찾지 못했다 — unknown (%s)", message.pk, error)
+    _fail(message, Message.Status.UNKNOWN, f"설정 오류({type(error).__name__})", fall=False)
 
 
 def _emit(name: str, signal: Signal, message: Message, **extra: object) -> None:
@@ -57,7 +77,7 @@ def _accept(message: Message, result: SendResult) -> None:
         message.error = ""
         message.save(update_fields=["status", "provider_id", "accepted_at", "error"])
         _emit("notify.message.sent", signals.message_sent, message)
-        if channel.supports(TRACKS_DELIVERY, message.channel):
+        if channel.supports(TRACKS_DELIVERY, message.channel, recorded=message):
             schedule_status(message, 0)
 
 
@@ -125,6 +145,37 @@ def fall_back(message: Message) -> Message | None:
         return None
 
 
+# 미확정 — 계정을 옮길 때 옛 계정 항목·웹훅 엔드포인트를 둘 동안(M0.1 「계정 옮기기」).
+PENDING_STATUSES = (
+    Message.Status.QUEUED,
+    Message.Status.SENDING,
+    Message.Status.ACCEPTED,
+    Message.Status.UNKNOWN,
+)
+
+
+def pending_messages() -> list[Pending]:
+    """`core.ext.records` — (테넌트, 어댑터, 계정 ID)마다 미확정 `Message` 수(모든 테넌트)."""
+    every = Message._base_manager  # check_tenancy: allow — 점검·kit_slots accounts 는 모든 테넌트
+    rows = (
+        every.filter(status__in=PENDING_STATUSES)
+        .values("tenant_id", "adapter", "account_id")
+        .annotate(n=Count("pk"))
+        .order_by("tenant_id", "adapter", "account_id")
+    )
+    return [
+        Pending(
+            "notify.message",
+            str(r["tenant_id"]),
+            channel.name,
+            r["adapter"],
+            r["account_id"],
+            r["n"],
+        )
+        for r in rows
+    ]
+
+
 class SendHandler:
     def send(self, row: Outbox) -> None:
         message = _message(row)
@@ -132,7 +183,19 @@ class SendHandler:
             return  # 취소됐거나 이미 끝남 — 할 일 없음
         message.status = Message.Status.SENDING
         message.attempts += 1
-        message.save(update_fields=["status", "attempts"])
+        pinned: list[str] = []
+        if not message.adapter:  # 첫 발송 — 계정을 `sending` 과 같은 저장으로 고정한다
+            try:
+                ref = channel.pin(message.channel)
+            except ImproperlyConfigured as error:
+                message.save(update_fields=["status", "attempts"])
+                _fail(
+                    message, Message.Status.FAILED, f"설정 오류({type(error).__name__})", fall=False
+                )
+                raise
+            message.adapter, message.account_id = ref.adapter, ref.id
+            pinned = ["adapter", "account_id"]
+        message.save(update_fields=["status", "attempts", *pinned])
         if message.channel in PHONE_CHANNELS:
             try:
                 phone.read(message.recipient)
@@ -140,7 +203,10 @@ class SendHandler:
                 _fail(message, Message.Status.FAILED, error.code, fall=False)
                 raise
         try:
-            result = channel.resolve(message.channel).send(message)
+            result = _recorded(message).send(message)
+        except RecordedAccountMissing as error:
+            _missing(message, error)
+            raise
         except Transient as error:
             message.status = Message.Status.QUEUED
             message.error = str(error)[:2000]
@@ -159,9 +225,23 @@ class SendHandler:
         message = _message(row)
         if message.status in _FINAL or message.status == Message.Status.CANCELLED:
             return outbox.Seen.DONE
-        if not channel.supports(LOOKUP, message.channel):
+        if not message.adapter:
+            # 고정 없는 행(고정 저장 전에 죽은 앞 워커·이전 전 행) — 지금 바인딩으로 고정한 뒤
+            # 이전 전처럼 조회한다. 고정할 수 없으면(설정 오류) 재조회하지 않고 unknown.
+            try:
+                ref = channel.pin(message.channel)
+            except ImproperlyConfigured as error:
+                ops.error("알림 %s: 계정을 고정하지 못했다 — unknown (%s)", message.pk, error)
+                return outbox.Seen.UNKNOWN
+            message.adapter, message.account_id = ref.adapter, ref.id
+            message.save(update_fields=["adapter", "account_id"])
+        if not channel.supports(LOOKUP, message.channel, recorded=message):
             return outbox.Seen.UNKNOWN
-        found = channel.resolve(message.channel).lookup(message.idempotency_key)
+        try:
+            found = _recorded(message).lookup(message.idempotency_key)
+        except RecordedAccountMissing as error:
+            _missing(message, error)
+            return outbox.Seen.UNKNOWN
         if found is None:
             return outbox.Seen.NOT_FOUND
         _accept(message, found)
@@ -169,7 +249,10 @@ class SendHandler:
 
     def failed(self, row: Outbox, error: str) -> None:
         message = _message(row)
-        if message.status in _FINAL or message.status == Message.Status.FAILED:
+        if message.status in _FINAL or message.status in (
+            Message.Status.FAILED,
+            Message.Status.UNKNOWN,
+        ):
             return
         status = (
             Message.Status.UNKNOWN
@@ -186,7 +269,11 @@ class StatusHandler:
         message = _message(row)
         if message.status != Message.Status.ACCEPTED:
             return  # 이미 최종이거나 취소 — 남은 조회는 할 일 없이 끝난다
-        result = channel.resolve(message.channel).status(message.provider_id)  # Transient → 재시도
+        try:
+            result = _recorded(message).status(message.provider_id)  # Transient → 재시도
+        except RecordedAccountMissing as error:
+            _missing(message, error)
+            return
         if result is Delivery.DELIVERED:
             with transaction.atomic():
                 message.status = Message.Status.DELIVERED

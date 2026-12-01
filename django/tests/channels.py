@@ -23,7 +23,9 @@ SMTP_ACCOUNT = AccountRef("notify.channel", "smtp", "default", "default")
 def adapters(options: Mapping[str, object] = SOLAPI_OPTIONS) -> dict[str, Any]:  # Any: 설정
     """`SANDCORP_KIT["ADAPTERS"]` — 솔라피 기본 계정 하나."""
     return {
-        "notify.channel": {"solapi": {"default": {"ID": "solapi-test", "OPTIONS": dict(options)}}}
+        "notify.channel": {
+            "solapi": {"default": {"ID": "solapi-test", "TENANTS": "*", "OPTIONS": dict(options)}}
+        }
     }
 
 
