@@ -1,0 +1,47 @@
+#!/usr/bin/env sh
+# 컨테이너 안: 고객 저장소(/demo, 읽기 전용)를 복사해 데모 백엔드·프런트를 빌드하고 시험한다.
+#   online  — 공개 레지스트리(PyPI·npm)만 열림, vendor/ 의 제3자 의존성은 지우고 시작
+#   offline — 네트워크 없음(--network none), vendor/wheelhouse·npm-cache 만으로
+set -eu
+mode="$1"
+cp -a /demo /work
+cd /work
+
+probe() { python3 -c "import sys,urllib.request as u; u.urlopen(sys.argv[1], timeout=5)" "$1" >/dev/null 2>&1; }
+if [ "$mode" = online ]; then
+  probe https://pypi.org/simple/django/ || { echo "PyPI 에 닿지 않는다"; exit 1; }
+  probe https://registry.npmjs.org/zod || { echo "npm 레지스트리에 닿지 않는다"; exit 1; }
+  ! probe https://github.com/ || { echo "github.com 이 열려 있다"; exit 1; }
+  ! probe https://npm.pkg.github.com/ || { echo "GitHub Packages 가 열려 있다"; exit 1; }
+else
+  ! probe https://pypi.org/simple/ || { echo "네트워크가 열려 있다"; exit 1; }
+fi
+echo "== 네트워크 확인($mode)"
+
+(cd vendor && sha256sum --quiet -c SHA256SUMS)
+echo "== SHA256SUMS"
+
+export TEST_CPU_LIMIT=1.5 GIT_SSH_COMMAND=false
+if [ "$mode" = online ]; then
+  rm -rf vendor/wheelhouse vendor/npm-cache
+  uv sync --locked
+else
+  # uv sync 는 잠금의 PyPI 주소로만 받는다 — 잠금을 그대로(판·해시) 내보내 휠하우스에서 깐다.
+  uv export --frozen --format requirements-txt --all-groups --no-emit-project -q -o /tmp/requirements.txt
+  uv venv -q
+  uv pip sync --offline --no-index --find-links vendor/wheelhouse /tmp/requirements.txt
+fi
+uv run --no-sync pytest -q
+echo "== 백엔드 시험"
+
+cd web
+if [ "$mode" = online ]; then
+  npm ci --no-audit --no-fund
+else
+  npm ci --offline --no-audit --no-fund --cache ../vendor/npm-cache
+fi
+npm run lint
+npm run typecheck
+DJANGO_URL=http://127.0.0.1:8765 npm run build
+KIT_VISUAL=0 npx playwright test
+echo "== 프런트 빌드·브라우저 시험 통과($mode)"

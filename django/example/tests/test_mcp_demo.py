@@ -5,7 +5,6 @@ claude.ai(CIMD 녹화 문서) → 원장 동의 → `resource=…/mcp` 토큰 �
 """
 
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -22,10 +21,11 @@ from sandcorp_kit.core.models import Tenant
 from tests.mcp import post, rpc
 from tests.oauth import auth_settings, https, post_form, redirect_query
 from tests.people import member
+from tests.vectors import VECTORS
 
 pytestmark = pytest.mark.django_db
 
-CLAUDE = Path(__file__).resolve().parents[3] / "spec/vectors/auth/cimd/claude-ai.json"
+CLAUDE = VECTORS / "auth/cimd/claude-ai.json"
 CLAUDE_ID = "https://claude.ai/oauth/mcp-oauth-client-metadata"
 CALLBACK = "https://claude.ai/api/mcp/auth_callback"
 MCP = "https://api.academy.test/mcp"

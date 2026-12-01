@@ -1,4 +1,4 @@
-"""extras 경계 검사(docs/design.md §0 「무거운 의존성은 extras」, §3).
+"""extras 경계 검사(무거운 의존성은 extras).
 
 extras 조합 하나만 깔린 환경에서 그 조합이 약속한 앱을 켜고 모듈을 import 한 뒤 시스템 점검을 돈다.
 CI `extras` 잡이 조합마다 `uv sync --locked --no-default-groups [--extra …]` 뒤에 부른다.

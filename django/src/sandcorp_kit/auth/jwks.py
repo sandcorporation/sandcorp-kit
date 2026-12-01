@@ -1,4 +1,4 @@
-"""JWKS 캐시 — authkit `tokens.JwksCache`(J1–J5) 이식(출처: sandcorp-auth `clients/python`).
+"""JWKS 캐시 — authkit `tokens.JwksCache`(J1–J5) 이식.
 
 - 비었거나 `ttl` 보다 오래되면 받는다.
 - 모르는 `kid` 면 곧바로 한 번 더 받되 `min_refetch` 에 한 번까지.

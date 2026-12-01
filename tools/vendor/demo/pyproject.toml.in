@@ -1,0 +1,26 @@
+# 고객 저장소 예(booking-settlement 데모). 키트는 vendor/ 의 휠만 본다.
+[project]
+name = "booking-settlement"
+version = "0.0.0"
+requires-python = ">=3.12"
+dependencies = ["sandcorp-kit[auth,mcp,sheets]"]
+
+[dependency-groups]
+dev = ["pytest", "pytest-django", "pytest-timeout"]
+
+[tool.uv]
+package = false
+# 키트가 시험한 판 그대로.
+constraint-dependencies = [
+{constraints}]
+
+[tool.uv.sources]
+sandcorp-kit = {{ path = "{kit}" }}
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings"
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "--strict-markers --strict-config -p no:cacheprovider"
+timeout = 10
+filterwarnings = ["error"]

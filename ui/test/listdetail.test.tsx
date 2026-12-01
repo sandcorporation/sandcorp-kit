@@ -1,0 +1,349 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import {
+  BOOKING_COLUMNS,
+  BOOKING_FIELDS,
+  SAMPLE_PAGE,
+  SAMPLE_TIMELINE,
+} from "../src/data/fixtures.js";
+import {
+  chipFilter,
+  createKitClient,
+  DataTable,
+  ExportButton,
+  FilterBar,
+  Form,
+  KitApiError,
+  type ListPage,
+  Timeline,
+  type TimelineItem,
+} from "../src/index.js";
+
+afterEach(cleanup);
+
+const XSS = '<img src=x onerror="window.__xss=1">';
+
+describe("DataTable", () => {
+  it("서버가 준 키의 열만 그린다 — 연락처가 없으면 열도 없다", () => {
+    const page: ListPage = {
+      ...SAMPLE_PAGE,
+      items: SAMPLE_PAGE.items.map(({ student__phone: _p, ...rest }) => rest),
+    };
+    render(<DataTable caption="예약" columns={BOOKING_COLUMNS} page={page} />);
+    const heads = screen.getAllByRole("columnheader").map((th) => th.textContent);
+    expect(heads).not.toContain("연락처");
+    expect(heads).toContain("학생");
+    render(<DataTable caption="예약2" columns={BOOKING_COLUMNS} page={SAMPLE_PAGE} />);
+    expect(screen.getAllByRole("columnheader", { name: "연락처" })).toHaveLength(1);
+  });
+
+  it("상태는 배지, 정렬은 aria-sort 와 다음 정렬 값", () => {
+    const onSort = vi.fn();
+    render(
+      <DataTable
+        caption="예약"
+        columns={BOOKING_COLUMNS}
+        page={SAMPLE_PAGE}
+        sort="status"
+        onSort={onSort}
+      />,
+    );
+    expect(screen.getAllByText("신청")[0]?.closest("[data-tone]")?.getAttribute("data-tone")).toBe(
+      "warn",
+    );
+    const th = screen.getByRole("columnheader", { name: /상태/ });
+    expect(th.getAttribute("aria-sort")).toBe("ascending");
+    fireEvent.click(within(th).getByRole("button"));
+    expect(onSort).toHaveBeenCalledWith("-status");
+    fireEvent.click(within(screen.getByRole("columnheader", { name: /학생/ })).getByRole("button"));
+    expect(onSort).toHaveBeenLastCalledWith("student__name");
+  });
+
+  it("선택·모두 선택·쪽 넘김·열 숨김", () => {
+    const onSel = vi.fn();
+    const onPage = vi.fn();
+    const onHidden = vi.fn();
+    render(
+      <DataTable
+        caption="예약"
+        columns={BOOKING_COLUMNS}
+        page={{ ...SAMPLE_PAGE, total: 120, page_size: 50 }}
+        selected={new Set([1])}
+        onSelectedChange={onSel}
+        onPage={onPage}
+        hidden={new Set(["memo"])}
+        onHiddenChange={onHidden}
+      />,
+    );
+    fireEvent.click(screen.getByRole("checkbox", { name: "모두 선택" }));
+    expect([...(onSel.mock.calls[0]?.[0] ?? [])]).toEqual([1, 2]);
+    fireEvent.click(screen.getByRole("checkbox", { name: "1 선택" }));
+    expect([...(onSel.mock.calls[1]?.[0] ?? [])]).toEqual([]);
+    expect(screen.getByText("총 120건 · 1/3쪽")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "이전" })).toHaveProperty("disabled", true);
+    fireEvent.click(screen.getByRole("button", { name: "다음" }));
+    expect(onPage).toHaveBeenCalledWith(2);
+    expect(screen.queryByRole("columnheader", { name: "메모" })).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: "메모" }));
+    expect([...(onHidden.mock.calls[0]?.[0] ?? [])]).toEqual([]);
+  });
+
+  it("빈 목록은 빈 상태 한 줄", () => {
+    render(
+      <DataTable
+        caption="예약"
+        columns={BOOKING_COLUMNS}
+        page={{ items: [], total: 0, page: 1, page_size: 50 }}
+      />,
+    );
+    expect(screen.getByRole("status").textContent).toBe("결과가 없습니다");
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it("서버 값은 글자로만 그린다", () => {
+    const page: ListPage = {
+      items: [{ id: 9, memo: XSS, student__name: XSS }],
+      total: 1,
+      page: 1,
+      page_size: 50,
+    };
+    const { container } = render(
+      <DataTable caption="예약" columns={BOOKING_COLUMNS} page={page} />,
+    );
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getAllByText(XSS)).toHaveLength(2);
+  });
+});
+
+describe("FilterBar", () => {
+  it("검색은 제출 때, 칩은 누를 때 바꾼다", () => {
+    const onChange = vi.fn();
+    render(
+      <FilterBar
+        value={{ q: "", chips: { status: ["requested"] } }}
+        chips={[
+          {
+            key: "status",
+            label: "상태",
+            options: [
+              { value: "requested", label: "신청" },
+              { value: "confirmed", label: "확정" },
+            ],
+          },
+        ]}
+        onChange={onChange}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "신청" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.change(screen.getByRole("searchbox", { name: "검색" }), {
+      target: { value: " 김 " },
+    });
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.submit(screen.getByRole("search"));
+    expect(onChange).toHaveBeenLastCalledWith({ q: "김", chips: { status: ["requested"] } });
+    fireEvent.click(screen.getByRole("button", { name: "확정" }));
+    expect(onChange).toHaveBeenLastCalledWith({
+      q: "",
+      chips: { status: ["requested", "confirmed"] },
+    });
+  });
+
+  it("칩 → filter: 하나는 경로, 여럿은 __in", () => {
+    expect(chipFilter({ status: ["a"], course: ["1", "2"], tag: [] })).toEqual({
+      status: "a",
+      course__in: ["1", "2"],
+    });
+  });
+});
+
+describe("ExportButton", () => {
+  it("같은 쿼리로 내려받고, 오류는 서버 message 를 보인다", async () => {
+    const urls: string[] = [];
+    const fetcher = (async (url: string) => {
+      urls.push(url);
+      return new Response(
+        JSON.stringify({ error: "too_many_rows", message: "10만 줄을 넘는다", fields: {} }),
+        { status: 501 },
+      );
+    }) as unknown as typeof fetch;
+    const client = createKitClient("", { kind: "session" }, fetcher);
+    render(
+      <ExportButton client={client} path="/api/bookings/export" query={{ q: "김", page: 2 }} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "엑셀 내보내기" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("10만 줄을 넘는다"));
+    expect(urls).toEqual(["/api/bookings/export?q=%EA%B9%80&format=xlsx"]);
+  });
+});
+
+describe("Form", () => {
+  const schema = z.object({
+    memo: z.string().max(200, "200자 이하").optional(),
+    status: z.string().optional(),
+  });
+
+  it("서버가 준 키의 칸만, 필수 표시, 바뀐 칸만 보낸다", async () => {
+    const onSubmit = vi.fn(async () => {});
+    render(
+      <Form
+        fields={BOOKING_FIELDS}
+        initial={{ id: 1, memo: "a", status: "requested" }}
+        schema={schema}
+        onSubmit={onSubmit}
+      />,
+    );
+    expect(screen.queryByLabelText(/연락처/)).toBeNull();
+    expect(screen.getByLabelText(/상태/).getAttribute("aria-required")).toBe("true");
+    fireEvent.change(screen.getByLabelText(/메모/), { target: { value: "창가" } });
+    fireEvent.click(screen.getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("저장했습니다"));
+    expect(onSubmit).toHaveBeenCalledWith({ memo: "창가" });
+  });
+
+  it("zod 오류는 칸 아래, 보내지 않는다", async () => {
+    const onSubmit = vi.fn(async () => {});
+    render(
+      <Form
+        fields={BOOKING_FIELDS}
+        initial={{ id: 1, memo: "", status: "requested" }}
+        schema={schema}
+        onSubmit={onSubmit}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText(/메모/), { target: { value: "x".repeat(201) } });
+    fireEvent.click(screen.getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(screen.getByText("200자 이하")).toBeTruthy());
+    expect(screen.getByLabelText(/메모/).getAttribute("aria-invalid")).toBe("true");
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("서버 fields 오류는 그 칸에, 칸 없는 오류는 폼 위에", async () => {
+    const onSubmit = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new KitApiError(400, {
+          error: "invalid_args",
+          message: "고칠 수 없는 값이다",
+          fields: { status: ["invalid_choice"] },
+        }),
+      )
+      .mockRejectedValueOnce(
+        new KitApiError(403, {
+          error: "insufficient_scope",
+          message: "booking.confirm 스코프가 없다",
+          fields: {},
+        }),
+      );
+    render(
+      <Form
+        fields={BOOKING_FIELDS}
+        initial={{ id: 1, memo: "", status: "requested" }}
+        schema={schema}
+        onSubmit={onSubmit}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText(/상태/), { target: { value: "confirmed" } });
+    fireEvent.click(screen.getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(screen.getByText("고를 수 없는 값입니다")).toBeTruthy());
+    expect(screen.getByLabelText(/상태/).getAttribute("aria-invalid")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "저장" }));
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toBe("booking.confirm 스코프가 없다"),
+    );
+  });
+
+  it("읽기 전용이면 저장 단추가 없다", () => {
+    render(
+      <Form
+        fields={BOOKING_FIELDS}
+        initial={{ id: 1, memo: "", status: "requested" }}
+        schema={schema}
+        onSubmit={vi.fn()}
+        readOnly
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "저장" })).toBeNull();
+    expect(screen.getByLabelText(/메모/)).toHaveProperty("disabled", true);
+  });
+});
+
+describe("Timeline", () => {
+  it("최신이 위, 동작·필드 이름, AI 초안 배지, KST", () => {
+    render(
+      <Timeline
+        items={SAMPLE_TIMELINE}
+        strings={{ actions: { "booking.updated": "예약 고침" }, fields: { memo: "메모" } }}
+      />,
+    );
+    const items = within(screen.getByRole("list", { name: "처리 이력" })).getAllByRole("listitem");
+    expect(items[0]?.textContent).toContain("예약 고침");
+    expect(items[0]?.textContent).toContain("메모: — → 창가 자리");
+    expect(items[0]?.textContent).toContain("2026-12-01 09:05");
+    expect(screen.getAllByText("AI 초안")).toHaveLength(1);
+  });
+
+  it("빈 이력·글자 렌더", () => {
+    const evil: TimelineItem = {
+      ...(SAMPLE_TIMELINE[0] as TimelineItem),
+      action: XSS,
+      changes: { memo: [XSS, null] },
+    };
+    const { container } = render(<Timeline items={[evil]} />);
+    expect(container.querySelector("img")).toBeNull();
+    cleanup();
+    render(<Timeline items={[]} />);
+    expect(screen.getByRole("status").textContent).toBe("이력이 없습니다");
+  });
+});
+
+describe("Form — 다시 읽기", () => {
+  it("새 initial 을 받으면 칸을 맞추고 저장 표시는 남긴다", async () => {
+    const schema = z.object({});
+    const { rerender } = render(
+      <Form
+        fields={BOOKING_FIELDS}
+        initial={{ id: 1, memo: "a", status: "requested" }}
+        schema={schema}
+        onSubmit={async () => {}}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText(/메모/), { target: { value: "b" } });
+    fireEvent.click(screen.getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("저장했습니다"));
+    rerender(
+      <Form
+        fields={BOOKING_FIELDS}
+        initial={{ id: 1, memo: "b!", status: "requested" }}
+        schema={schema}
+        onSubmit={async () => {}}
+      />,
+    );
+    expect(screen.getByLabelText(/메모/)).toHaveProperty("value", "b!");
+    expect(screen.getByRole("status").textContent).toBe("저장했습니다");
+  });
+});
+
+describe("Form — 같은 값 다시 읽기", () => {
+  it("값이 같은 새 객체는 입력 중인 칸을 덮지 않는다", () => {
+    const schema = z.object({});
+    const { rerender } = render(
+      <Form
+        fields={BOOKING_FIELDS}
+        initial={{ id: 1, memo: "a", status: "requested" }}
+        schema={schema}
+        onSubmit={async () => {}}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText(/메모/), { target: { value: "입력 중" } });
+    rerender(
+      <Form
+        fields={BOOKING_FIELDS}
+        initial={{ id: 1, memo: "a", status: "requested" }}
+        schema={schema}
+        onSubmit={async () => {}}
+      />,
+    );
+    expect(screen.getByLabelText(/메모/)).toHaveProperty("value", "입력 중");
+  });
+});

@@ -515,7 +515,7 @@ def test_bearer_cannot_decide_rule_proposal(world: World) -> None:
         queue.approve(web(world.teacher), proposal.pk)
 
 
-# ── 리뷰 재현(PR #71) ─────────────────────────────────────────────────
+# ── 리뷰 재현 ─────────────────────────────────────────────────────────
 
 
 def test_review_manage_only_flips_owner_rule_to_auto(world: World) -> None:

@@ -1,0 +1,16 @@
+# 변경 기록 — @sandcorp-kit/ui
+
+## 0.1.0 (미출시)
+
+- 타입 다섯 토큰(`themes/t1-classic…t5-mobile`), Tailwind 프리셋, `styles.css`.
+- `AppShell` 뼈대 다섯(sidebar·topnav·iconbar·tree-tabs·bottom-tabs), 스코프로 메뉴 거르기.
+- 목록·상세(K22): `createKitClient`(세션·CSRF), `DataTable`·`FilterBar`·`ExportButton`·`Form`·`Timeline`·`StatusBadge`.
+- 대시보드·자동화·가져오기(K23): `StatTile`·`TrendChart`·`TaskList`·`AiSummaryCard`·`NextActionBox`·
+  `ConnectionList`·`RuleCard`·`RunLog`·`AiBadge`·`ImportWizard`, `FilterBar` 의 기간 칸·AI 검색 칸,
+  `periodFilter`, `client.upload`.
+- 접근성(K23, axe 심각 0): `muted` 색을 `--kit-fg` 70% 로(바탕 위 4.5:1), t2 `--kit-nav-fg` `#6b7079`,
+  `AiBadge` 바탕을 `--kit-surface` 로, `RunLog` 탭 패널 안에 목록을 둔다.
+- 시각 기준선 `ui/visual/baseline/<타입>-<화면>.png`(데모 화면 넷 × 타입 다섯, 차이 ≤ 0.5%).
+- 이동·응답 순서: `sameOriginPath`(바깥 이동 대상은 같은 출처의 길만 — `AppShell` 기본 이동·`TaskList` 링크),
+  `latestGate`·`useLatestGate`(늦게 온 옛 응답 버리기).
+- 패키지: `publishConfig` 를 조직 비공개 레지스트리(GitHub Packages, restricted)로, tgz 에서 stories·fixtures 를 뺀다.

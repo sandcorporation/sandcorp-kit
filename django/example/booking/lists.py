@@ -22,6 +22,7 @@ BOOKINGS = ListSpec(
         "student": ["exact"],
         "student__name": ["exact"],
         "student__phone": ["exact"],
+        "starts_at": ["gte", "lte"],
     },
     sorts=["status", "starts_at", "course__name", "student__name", "student__phone"],
     group_by=["status", "course"],

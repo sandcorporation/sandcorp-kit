@@ -1,0 +1,92 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Locator, type Page } from "@playwright/test";
+
+export const PASSWORD = "demo-pass-1234";
+
+export async function signIn(page: Page, username: string, next = "/"): Promise<void> {
+  await page.goto(`/login?next=${encodeURIComponent(next)}`);
+  await page.getByLabel("아이디").fill(username);
+  await page.getByLabel("비밀번호").fill(PASSWORD);
+  // 로그인 POST 가 응답 없이 멈추는 간헐 실패를 잡으려고 응답·시간을 따로 본다.
+  const started = Date.now();
+  const answered = page.waitForResponse(
+    (r) => r.url().endsWith("/kit/auth/login/") && r.request().method() === "POST",
+    { timeout: 15_000 },
+  );
+  await page.getByRole("button", { name: "로그인" }).click();
+  const response = await answered.catch((error: unknown) => {
+    throw new Error(`로그인 POST 응답 없음(${Date.now() - started}ms, ${username}): ${error}`);
+  });
+  expect(response.status(), `로그인 POST ${response.status()} (${Date.now() - started}ms)`).toBe(
+    200,
+  );
+  await expect(page.getByRole("navigation", { name: "주 메뉴" })).toBeVisible();
+}
+
+/** 문서 전체와 가로 스크롤 상자 어디에도 넘침이 없다(M8 판정 ③). */
+export async function expectNoHorizontalOverflow(page: Page): Promise<void> {
+  const overflow = await page.evaluate(() => {
+    const root = document.documentElement;
+    const out: string[] = [];
+    if (root.scrollWidth > root.clientWidth)
+      out.push(`document ${root.scrollWidth}>${root.clientWidth}`);
+    return out;
+  });
+  expect(overflow).toEqual([]);
+}
+
+/** 콘솔 오류를 모은다(M8 판정 ⑤). */
+export function collectConsoleErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  page.on("pageerror", (error) => errors.push(error.message));
+  return errors;
+}
+
+/** 프로젝트 이름에서 타입 이름(`visual-t1-classic` → `t1-classic`). */
+export const themeOf = (projectName: string): string => projectName.replace(/^visual-/, "");
+
+/** 필수 요소가 모두 보이고 뷰포트 가로 안이며(M8 ②), 서로 겹치지 않는다(④). */
+export async function expectLaidOut(page: Page, required: readonly Locator[]): Promise<void> {
+  const viewport = page.viewportSize();
+  const boxes: { name: string; x: number; y: number; w: number; h: number }[] = [];
+  for (const locator of required) {
+    await expect(locator).toBeVisible();
+    const box = await locator.boundingBox();
+    expect(box).not.toBeNull();
+    if (!box || !viewport) continue;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(viewport.width + 0.5);
+    expect(box.y).toBeLessThan(viewport.height);
+    boxes.push({ name: String(locator), x: box.x, y: box.y, w: box.width, h: box.height });
+  }
+  const overlaps: string[] = [];
+  boxes.forEach((a, i) => {
+    for (const b of boxes.slice(i + 1)) {
+      const dx = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+      const dy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+      const inside = (p: typeof a, q: typeof a) =>
+        p.x >= q.x - 0.5 &&
+        p.y >= q.y - 0.5 &&
+        p.x + p.w <= q.x + q.w + 0.5 &&
+        p.y + p.h <= q.y + q.h + 0.5;
+      // 감싸는 요소 안의 요소(카드 안 스위치)는 겹침이 아니다.
+      if (dx > 0.5 && dy > 0.5 && !inside(a, b) && !inside(b, a))
+        overlaps.push(`${a.name} × ${b.name}`);
+    }
+  });
+  expect(overlaps).toEqual([]);
+}
+
+/** 접근성 심각(serious·critical) 위반 0(M8 ⑤). */
+export async function expectNoSeriousA11y(page: Page): Promise<void> {
+  const result = await new AxeBuilder({ page }).analyze();
+  const serious = result.violations
+    .filter((v) => v.impact === "serious" || v.impact === "critical")
+    .flatMap((v) =>
+      v.nodes.map((n) => `${v.id}: ${n.target.join(" ")} — ${n.any[0]?.message ?? ""}`),
+    );
+  expect(serious).toEqual([]);
+}

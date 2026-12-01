@@ -47,10 +47,18 @@ TEMPLATES = [
 WSGI_APPLICATION = "config.wsgi.application"
 
 
-def _database() -> dict[str, str]:
+def _database() -> dict[str, object]:
     engine = os.environ.get("DB_ENGINE", "sqlite")
     if engine == "sqlite":
-        return {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}
+        # 데모 서버(`runserver`)는 `DB_NAME=<파일>` 로 파일 DB 를 쓴다. 단위 시험은 메모리.
+        # 트랜잭션을 IMMEDIATE 로 연다. DEFERRED 면 「읽은 뒤 쓰기」(감사 사슬 머리 등)가
+        # 동시 요청에서 쓰기 잠금으로 올릴 때 SQLITE_BUSY 를 기다림 없이 받아 500 이 난다.
+        # 시작부터 쓰기 잠금을 잡으면 다른 요청은 `timeout` 초까지 기다린다(Django 5.1+).
+        return {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": os.environ.get("DB_NAME", ":memory:"),
+            "OPTIONS": {"transaction_mode": "IMMEDIATE", "timeout": 20},
+        }
     backend = {"postgres": "postgresql", "mysql": "mysql"}[engine]
     return {
         "ENGINE": f"django.db.backends.{backend}",
@@ -122,6 +130,7 @@ SANDCORP_KIT = {
             "classify.booking": ["fake:demo-small"],
             "remind.unpaid": ["fake:demo-small", "fake:demo-backup"],
             "contact.absent": ["fake:demo-small", "fake:demo-backup"],
+            "search.booking": ["fake:demo-small"],
         },
         "PRICES": {
             "fake:demo-small": {"input": 3, "output": 15, "cached": 0.3},
@@ -164,6 +173,10 @@ SANDCORP_KIT = {
     },
 }
 
+# 화면 캡처용 멈춘 시각(e2e `serve-django.sh`). 없으면 시스템 시각.
+if os.environ.get("DEMO_NOW"):
+    SANDCORP_KIT["CLOCK"] = "booking.clock.DemoClock"
+
 # 세션 쿠키 경계(spec/modules/auth.md 「세션 경계」).
 SESSION_COOKIE_SECURE = True
 SESSION_COOKIE_HTTPONLY = True
@@ -185,3 +198,7 @@ LOGGING = {
     "root": {"handlers": ["console"], "level": "WARNING"},
 }
 ALLOWED_HOSTS += [".academy.test"]
+
+# 데모 프런트(`example/web`, Next.js)가 `/kit/*`·`/api/*` 를 이 서버로 넘긴다.
+# 브라우저 Origin 은 프런트 주소다(쉼표로 여럿).
+CSRF_TRUSTED_ORIGINS = [o for o in os.environ.get("DEMO_WEB_ORIGINS", "").split(",") if o]

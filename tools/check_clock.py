@@ -56,7 +56,11 @@ class Violation:
 
 def python_files(paths: Iterable[Path]) -> Iterator[Path]:
     for root in paths:
-        for path in [root] if root.is_file() else sorted(root.rglob("*.py")):
+        for path in (
+            [root]
+            if root.is_file()
+            else sorted(p for p in root.rglob("*.py") if "node_modules" not in p.parts)
+        ):
             if path.parts[-2:] in _ALLOWED_FILES:
                 continue
             yield path

@@ -85,6 +85,45 @@ def test_items_carry_relation_values() -> None:
     }
 
 
+@pytest.mark.django_db
+def test_gte_lte_bound_datetimes_and_reject_bad_values() -> None:
+    tenant = Tenant.objects.create(slug="a", name="a")
+    with with_tenant(tenant):
+        course = Course.objects.create(name="수학 1반")
+        student = Student.objects.create(name="가상 학생", phone="010-0000-0001")
+        rows = {
+            at: Booking.objects.create(course=course, student=student, starts_at=at).pk
+            for at in ("2026-11-04T09:00:00+09:00", "2026-11-04T18:00:00+09:00",
+                       "2026-11-05T10:00:00+09:00")
+        }  # fmt: skip
+        first, evening, next_day = rows.values()
+        spec = ListSpec(Booking, fields=["status"], filters={"starts_at": ["gte", "lte"]})
+
+        def ids(params: dict[str, str]) -> list[object]:
+            page = spec.run(NOBODY, params)
+            assert "items" in page
+            return [item["id"] for item in page["items"]]
+
+        # 경계는 포함, 시간대가 붙은 값은 그 시각, 날짜만이면 그날 0시(서버 시간대 Asia/Seoul).
+        assert ids({"filter[starts_at__gte]": "2026-11-04T18:00:00+09:00"}) == [evening, next_day]
+        assert ids({"filter[starts_at__lte]": "2026-11-04T18:00:00+09:00"}) == [first, evening]
+        assert ids({"filter[starts_at__gte]": "2026-11-04T00:00:01Z"}) == [evening, next_day]
+        assert ids({"filter[starts_at__gte]": "2026-11-05"}) == [next_day]
+        assert ids({"filter[starts_at__lte]": "2026-11-05"}) == [first, evening]
+        assert ids(
+            {"filter[starts_at__gte]": "2026-11-04T12:00", "filter[starts_at__lte]": "2026-11-05"}
+        ) == [evening]
+        for bad in ("어제", "2026-13-01", "2026-11-04T25:00", "", "2026-11-04,2026-11-05"):
+            for lookup in ("gte", "lte"):
+                with pytest.raises(InvalidFilter) as caught:
+                    spec.run(NOBODY, {f"filter[starts_at__{lookup}]": bad})
+                assert caught.value.fields == {f"filter[starts_at__{lookup}]": ["invalid_filter"]}
+        # 허용하지 않은 조회(정확히 같음·다른 필드의 범위)는 형식이 맞아도 거부.
+        for param in ("filter[starts_at]", "filter[status__gte]"):
+            with pytest.raises(InvalidFilter):
+                spec.run(NOBODY, {param: "2026-11-05"})
+
+
 def test_repeated_query_param_is_rejected() -> None:
     request = RequestFactory().get("/", {"sort": ["status", "memo"], "q": "a"})
     with pytest.raises(InvalidFilter) as caught:

@@ -1,6 +1,6 @@
 # perm — 권한 스코프·역할
 
-설계: [`docs/design.md`](../../docs/design.md) M1. 벡터: [`vectors/perm/`](../vectors/perm/).
+벡터: [`vectors/perm/`](../vectors/perm/).
 HTTP 규약: [`openapi/perm.yaml`](../openapi/perm.yaml). 이벤트: `perm.role.changed`([`events.md`](../events.md)).
 의존: core, audit. 클라이언트 서비스 역할(`ClientRoleAssignment`)은 K09.
 
@@ -96,6 +96,11 @@ def booking_list(request): ...
   `obj` 에 `tenant_id` 가 있고 주체의 `tenant_id` 와 다르면 `tenant`.
 - `filter` 는 같은 순서를 쿼리로: 스코프가 없으면 빈 쿼리셋, 규칙의 쿼리 필터를 모두 걸고,
   모델에 `tenant` 가 있으면 주체의 `tenant_id` 행만. 목록에서 빠지는 것은 거부가 아니라 기록하지 않는다.
+
+### 화면 메뉴
+
+`GET /kit/perm/me/` → `{"tenant", "scopes"}`(로그인만, 실효 스코프 정렬). 관리 화면(`@sandcorp-kit/ui` `AppShell`)은
+이 목록으로 메뉴를 숨긴다. 숨김은 표시일 뿐이다 — 각 길은 스스로 다시 검사한다.
 
 ## 객체 규칙
 

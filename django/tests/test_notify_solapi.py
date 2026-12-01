@@ -376,7 +376,7 @@ def test_solapi_webhook_vector(tenant: Tenant, fake: FakeChannel, case: Case) ->
         assert fake.sent == []
 
 
-# ── 리뷰 고침(PR #71) ─────────────────────────────────────────────────
+# ── 리뷰 고침 ─────────────────────────────────────────────────────────
 
 
 @pytest.mark.parametrize("header", ["t=²,v1=abc", "t=１２,v1=abc", "t=1773111600,v1=é"])

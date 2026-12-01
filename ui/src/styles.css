@@ -1,0 +1,9 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+.kit-root {
+  background: var(--kit-bg);
+  color: var(--kit-fg);
+  font-size: var(--kit-font-size);
+}

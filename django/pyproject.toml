@@ -10,7 +10,7 @@ requires-python = ">=3.12"
 dependencies = ["django>=5.2,<6.2"]
 
 [project.optional-dependencies]
-# docs/design.md §3 — 무거운 의존성은 모듈 extras.
+# 무거운 의존성은 모듈 extras.
 auth = ["pyjwt[crypto]>=2.10", "authlib>=1.6"]
 # mcp 는 auth 의 자원 서버 검증(pyjwt)을 쓴다. authlib(인가 서버)은 [auth] 에만.
 mcp = ["pydantic>=2.10", "pyjwt[crypto]>=2.10"]
@@ -27,7 +27,7 @@ dev = [
     "sandcorp-kit[auth,mcp,sheets]",
     "types-openpyxl>=3.1",
 ]
-# 지원 행렬(docs/design.md §3). 셋은 서로 배타라 한 번에 하나만 설치한다.
+# 지원 행렬. 셋은 서로 배타라 한 번에 하나만 설치한다.
 django52 = ["django>=5.2,<5.3"]
 django60 = ["django>=6.0,<6.1"]
 django61 = ["django>=6.1,<6.2"]
@@ -92,6 +92,8 @@ strict = true
 plugins = ["mypy_django_plugin.main"]
 mypy_path = ["src", "example"]
 files = ["src", "example", "tests", "conftest.py", "../tools"]
+# 데모 프런트(Next.js)의 node_modules 에 든 .py 는 보지 않는다.
+exclude = ["^example/web/"]
 explicit_package_bases = true
 
 [tool.django-stubs]

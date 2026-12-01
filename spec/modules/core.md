@@ -1,6 +1,6 @@
 # core — 테넌트·주체·목록·오류
 
-설계: [`docs/design.md`](../../docs/design.md) M0. 벡터: [`vectors/core/`](../vectors/core/).
+벡터: [`vectors/core/`](../vectors/core/).
 Outbox·워커는 「Outbox·워커」 절. HTTP 규약: [`openapi/core.yaml`](../openapi/core.yaml).
 
 ## 설정
@@ -174,7 +174,7 @@ class Student(TenantScoped):
 | `model` | 목록의 모델. 테넌트 모델이면 기본 매니저(문맥 테넌트)에서 시작한다 |
 | `fields` | 출력 필드 경로. `id` 는 언제나 첫 키로 나간다 |
 | `search` | `q` 대상 경로. 글자 필드만 |
-| `filters` | 경로 → 허용 조회(`exact`·`in`) |
+| `filters` | 경로 → 허용 조회(`exact`·`in`·`gte`·`lte`) |
 | `sorts` | 정렬 가능 경로 |
 | `group_by` | 집계 가능 경로 |
 | `default_sort` | `sort` 가 없을 때의 정렬(`sorts` 안). 생략하면 `id` 만 |
@@ -191,6 +191,7 @@ FK 로 끝나는 경로(`course`)의 값은 대상 행의 `id` 다.
 | `q` | 앞뒤 공백을 뗀다. 비면 검색하지 않는다. 읽을 수 있는 검색 경로 가운데 하나라도 값을 포함(대소문자 무시)하면 맞는다. 읽을 수 있는 검색 경로가 하나도 없으면 맞는 행이 없다 |
 | `filter[<경로>]` | 같은 값. 값은 필드 형으로 바꾸고, 못 바꾸면 `invalid_filter` |
 | `filter[<경로>__in]` | 쉼표로 나눈 값 중 하나 |
+| `filter[<경로>__gte]`·`filter[<경로>__lte]` | 그 값 이상·이하(기간·범위). 날짜시각 필드에 날짜만 주면 그날 0시(서버 시간대) |
 | `sort` | 쉼표로 나눈 경로, 앞에 `-` 면 내림차순. 끝에 언제나 `id` 오름차순이 붙어 동률에서도 순서가 고정된다 |
 | `group_by` | 쉼표로 나눈 경로. 있으면 항목 대신 집계를 낸다. `sort` 와 같이 쓰면 `invalid_filter`, `page`·`page_size` 는 쓰지 않는다 |
 | `page` | 1 이상 정수. 기본 1. 끝을 넘으면 빈 `items` |

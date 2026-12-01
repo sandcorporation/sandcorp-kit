@@ -1,6 +1,6 @@
 # notify — 알림 발송
 
-설계: [`docs/design.md`](../../docs/design.md) M6. 발송 줄은 코어 Outbox([`core.md`](core.md) 「Outbox·워커」). 이벤트: [`events.md`](../events.md).
+발송 줄은 코어 Outbox([`core.md`](core.md) 「Outbox·워커」). 이벤트: [`events.md`](../events.md).
 
 Django 앱 `sandcorp_kit.notify`(라벨 `kit_notify`). 코어 Outbox topic `notify.send`(발송)·`notify.status`(전달 확인)를 등록한다.
 

@@ -1,0 +1,28 @@
+# 태그 빌드(docs/design.md §8): 납품 기본 묶음을 만들어 artifact 로 남긴다. 레지스트리에 공개하지 않는다.
+name: release
+
+on:
+  push:
+    tags: ["django-v*", "ui-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  vendor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: "22"
+      - run: tools/kit-vendor build "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: vendor-${{ github.ref_name }}
+          path: ${{ runner.temp }}/out/vendor
+          retention-days: 90
