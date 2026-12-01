@@ -38,6 +38,7 @@ from django.db import models
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from sandcorp_kit.core.errors import InvalidArgs, NotFound
+from sandcorp_kit.core.fields import can_read, is_secret
 from sandcorp_kit.core.listing import MAX_PAGE_SIZE, ListSpec, Row
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.scopes import is_scope
@@ -143,6 +144,10 @@ class ModelToolset:
         ):
             raise ImproperlyConfigured(
                 f"ModelToolset: 쓸 수 없는 필드 {name!r}(FK·기본 키·편집 불가는 actions 로)"
+            )
+        if is_secret(self.model, name):
+            raise ImproperlyConfigured(
+                f"ModelToolset: secret 필드 {name!r} 는 쓰기 필드가 될 수 없다"
             )
         return column
 
@@ -267,9 +272,18 @@ class ModelToolset:
             if current is None:
                 raise NotFound("없다")
             shown = values.model_dump(mode="json", exclude_unset=True)
+            scopes = ctx.principal.scopes
+            # 읽을 수 없는 필드는 지금 값을 내지 않는다(M0 필드 공개). 바꿀 값은 주체가 보낸 것이다.
             return {
                 "id": values.id,
-                "changes": {name: {"from": current[name], "to": shown[name]} for name in wanted},
+                "changes": {
+                    name: (
+                        {"from": current[name], "to": shown[name]}
+                        if can_read(self.model, name, scopes)
+                        else {"to": shown[name]}
+                    )
+                    for name in wanted
+                },
             }
 
         def handler(ctx: ToolContext, values: Any) -> object:  # Any: 만든 인자 모델
