@@ -559,6 +559,33 @@
         "rows": 1,
         "created": 1
       }
+    },
+    {
+      "name": "unscoped_reads_all_tenants_and_is_audited",
+      "tenancy": "multi",
+      "context": null,
+      "op": "unscoped",
+      "model": "booking",
+      "reason": "data migration",
+      "expect": {
+        "ids": [
+          "a_bk",
+          "b_bk"
+        ],
+        "audited": 1
+      }
+    },
+    {
+      "name": "unscoped_without_reason_rejected",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "unscoped",
+      "model": "booking",
+      "reason": "",
+      "expect": {
+        "error": "invalid_args",
+        "audited": 0
+      }
     }
   ]
 }

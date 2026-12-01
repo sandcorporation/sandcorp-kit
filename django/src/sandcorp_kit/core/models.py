@@ -95,6 +95,32 @@ class TenantScoped(models.Model):
         check_references(type(self), tenant.pk, [self], update_fields)
         super().save(*args, **kwargs)
 
+    @classmethod
+    def unscoped(cls, *, reason: str) -> models.QuerySet[Self]:
+        """관리자 전용 우회 — 테넌트로 거르지 않는 QuerySet.
+
+        부를 때마다 감사 `core.unscoped` 1건. 까닭(`reason`)이 비면 `InvalidArgs`.
+        """
+        from django.apps import apps
+        from django.core.exceptions import ImproperlyConfigured
+
+        from sandcorp_kit.core.errors import InvalidArgs
+
+        if not reason.strip():
+            raise InvalidArgs("unscoped() 에는 까닭이 필요하다", fields={"reason": ["required"]})
+        if not apps.is_installed("sandcorp_kit.audit"):
+            raise ImproperlyConfigured("unscoped() 는 감사(kit_audit)가 있어야 쓴다")
+        from sandcorp_kit.audit.record import record_change
+
+        record_change(
+            "core.unscoped",
+            target_type=cls._meta.label_lower,
+            target_id="",
+            changes={},
+            meta={"reason": reason},
+        )
+        return cls._base_manager.all()  # check_tenancy: allow — unscoped 본체(감사에 남긴다)
+
 
 def tenant_foreign_keys(model: type[models.Model]) -> list[models.ForeignKey[Any, Any]]:
     """대상이 `TenantScoped` 인 정방향 FK(`tenant` 자신은 빼고)."""

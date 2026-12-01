@@ -13,7 +13,7 @@
 FK 이름은 검사하는 파일들의 `ForeignKey`/`OneToOneField` 선언에서 모은다. `<이름>_id=`,
 `tenant=`, `**값` 도 FK 변경으로 본다(정적으로 확인할 수 없다).
 `tests` 폴더와 `test_*.py` 는 건너뛴다 — 시험은 우회 길을 일부러 부른다.
-우회는 `TenantScoped.unscoped(reason=…)` 로 한다(감사에 남는다). 키트 안에서 그 줄이 정말 필요하면
+우회는 `Model.unscoped(reason=…)` 로 한다(감사에 남는다). 키트 안에서 그 줄이 정말 필요하면
 줄 끝에 `# check_tenancy: allow — <까닭>` 을 단다(까닭이 없으면 T000).
 """
 
@@ -122,13 +122,17 @@ def check_tree(tree: ast.Module, path: str, fk_names: set[str]) -> list[Violatio
                 and isinstance(node.value, ast.Attribute)
                 and node.value.attr == "_meta"
             ):
-                add(node, "T002", f"{node.attr} 는 테넌트로 거르지 않는다")
+                add(
+                    node,
+                    "T002",
+                    f"{node.attr} 대신 Model.unscoped(reason=…) 를 쓴다(감사에 남는다)",
+                )
         if not isinstance(node, ast.Call):
             continue
         name = _call_name(node.func)
         is_method = isinstance(node.func, ast.Attribute)
         if is_method and name in ("raw", "extra", "cursor"):
-            add(node, "T001", f"{name}() 금지")
+            add(node, "T001", f"{name}() 금지 — 우회가 필요하면 Model.unscoped(reason=…)")
         elif is_method and name in ("bulk_update", "bulk_create"):
             add(node, "T003", f"{name}() 대신 scoped_{name}() 를 쓴다")
         elif is_method and name == "update":

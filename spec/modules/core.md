@@ -82,6 +82,7 @@ SANDCORP_KIT = {
 | `get_scoped(model, id)` | 직접 ID 조회의 유일한 길. 다른 테넌트 id 는 `not_found`(없는 것과 같다) |
 | `scoped_update(qs, **values)` | `QuerySet.update` 대신. 문맥 테넌트 행만, FK 값은 같은 테넌트 행만, 테넌트 변경 거부 |
 | `scoped_bulk_update(model, objs, fields)` | `bulk_update` 대신. 모든 행이 DB 에서 문맥 테넌트 것이어야 하고 FK 대상도 같은 테넌트 |
+| `Model.unscoped(reason=…)` | 관리자 전용 우회의 유일한 길 — 테넌트로 거르지 않는 QuerySet(문맥 없어도 된다). `reason` 이 비면 `invalid_args`. 부를 때마다 감사 변경 기록 `core.unscoped` 1건(`target_type`=모델 라벨, `meta.reason`). `kit_audit` 이 없으면 설정 오류 |
 | `scoped_bulk_create(model, objs)` | `bulk_create` 대신. 테넌트가 비면 채우고, 다르면 거부, FK 대상 검사 |
 | `raw()`·`extra()`·`RawSQL` | 금지 |
 
