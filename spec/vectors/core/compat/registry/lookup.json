@@ -1,0 +1,29 @@
+{
+  "vector": "core/compat/registry",
+  "spec": "spec/modules/core.md#확장",
+  "description": "등록부 보존 계약 — MCP 도구·AI 동작·조건 연산자·Outbox 처리기·작업·시트·구독자의 공개 선언(`@tool`·`@action`·`@operator`·`outbox.register`·`@periodic`·`@subscriber`)과 조회(`all_tools`·`find`·`all_actions`·`matches`·`handler_for`·`get`·`all_jobs`·`registered`·`groups_for`)의 지금 동작. X03(Registry 이전) 전 코드에서 찍었고 옮긴 뒤에도 같다. `steps` 는 [키, 값 이름] 을 차례로 등록(값 이름 `one`·`two` 는 서로 다른 함수, 같은 이름은 같은 객체), `lookup` 은 조회할 키. `expect.keys` 는 그 등록부의 공개 목록(공개 순서), `expect.error` 는 마지막 등록이 내는 오류 갈래(그 클래스이거나 하위), `expect.found` 는 조회 결과(없으면 null), `expect.matches` 는 그 연산자 하나짜리 조건의 판정. 옮기며 의도적으로 바뀐 것(같은 topic 에 다른 처리기 클래스 — 전에는 조용히 덮어씀, 같은 identity 의 새 함수 객체 — 전에는 겹침 오류)은 여기 두지 않고 `core/ext/registries.json` 에 둔다",
+  "fixtures": {},
+  "cases": [
+    {"name": "tools_same_twice", "registry": "tools", "steps": [["compat_a", "one"], ["compat_a", "one"]], "expect": {"keys": ["compat_a"]}},
+    {"name": "tools_conflict", "registry": "tools", "steps": [["compat_a", "one"], ["compat_a", "two"]], "expect": {"error": "ImproperlyConfigured", "keys": ["compat_a"]}},
+    {"name": "tools_sorted_by_name", "registry": "tools", "steps": [["compat_b", "one"], ["compat_a", "two"]], "expect": {"keys": ["compat_a", "compat_b"]}},
+    {"name": "tools_missing", "registry": "tools", "lookup": "compat_nope", "expect": {"found": null}},
+    {"name": "actions_same_twice", "registry": "actions", "steps": [["compat.a", "one"], ["compat.a", "one"]], "expect": {"keys": ["compat.a"]}},
+    {"name": "actions_conflict", "registry": "actions", "steps": [["compat.a", "one"], ["compat.a", "two"]], "expect": {"error": "ImproperlyConfigured", "keys": ["compat.a"]}},
+    {"name": "actions_sorted_by_key", "registry": "actions", "steps": [["compat.b", "one"], ["compat.a", "two"]], "expect": {"keys": ["compat.a", "compat.b"]}},
+    {"name": "actions_missing", "registry": "actions", "lookup": "compat.nope", "expect": {"error": "UnknownAction"}},
+    {"name": "operators_same_twice", "registry": "operators", "steps": [["compat.op", "one"], ["compat.op", "one"]], "lookup": "compat.op", "expect": {"matches": true}},
+    {"name": "operators_conflict", "registry": "operators", "steps": [["compat.op", "one"], ["compat.op", "two"]], "expect": {"error": "ValueError"}},
+    {"name": "operators_unknown_is_false", "registry": "operators", "lookup": "compat.nope", "expect": {"matches": false}},
+    {"name": "handlers_same_twice", "registry": "handlers", "steps": [["compat.topic", "one"], ["compat.topic", "one"]], "lookup": "compat.topic", "expect": {"found": "one"}},
+    {"name": "handlers_missing", "registry": "handlers", "lookup": "compat.nope", "expect": {"found": null}},
+    {"name": "jobs_same_twice", "registry": "jobs", "steps": [["compat.a", "one"], ["compat.a", "one"]], "expect": {"keys": ["compat.a"]}},
+    {"name": "jobs_conflict", "registry": "jobs", "steps": [["compat.a", "one"], ["compat.a", "two"]], "expect": {"error": "ValueError", "keys": ["compat.a"]}},
+    {"name": "jobs_sorted_by_key", "registry": "jobs", "steps": [["compat.b", "one"], ["compat.a", "two"]], "expect": {"keys": ["compat.a", "compat.b"]}},
+    {"name": "jobs_missing", "registry": "jobs", "lookup": "compat.nope", "expect": {"found": null}},
+    {"name": "sheets_missing", "registry": "sheets", "lookup": "compat-nope", "expect": {"found": null}},
+    {"name": "subscribers_same_twice", "registry": "subscribers", "steps": [["compat.one", "one"], ["compat.one", "one"]], "expect": {"keys": ["compat.one"]}},
+    {"name": "subscribers_conflict", "registry": "subscribers", "steps": [["compat.one", "one"], ["compat.one", "two"]], "expect": {"error": "KitConfigError", "keys": ["compat.one"]}},
+    {"name": "subscribers_groups_sorted", "registry": "subscribers", "steps": [["compat.b", "one"], ["compat.a", "two"]], "expect": {"keys": ["compat.a", "compat.b"]}}
+  ]
+}
