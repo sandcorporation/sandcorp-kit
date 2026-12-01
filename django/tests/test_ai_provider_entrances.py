@@ -222,7 +222,9 @@ def test_kit_slots_list_shows_route_bindings(good: str, made: list[str]) -> None
     with override_settings(SANDCORP_KIT=GOOD[good]):
         call_command("kit_slots", "list", stdout=out)
         call_command("kit_check", stdout=io.StringIO())
-    [row] = [line.split("\t") for line in out.getvalue().splitlines() if line.startswith("ai.")]
+    [row] = [
+        line.split("\t") for line in out.getvalue().splitlines() if line.startswith("ai.provider\t")
+    ]
     assert (
         row[:6]
         == {

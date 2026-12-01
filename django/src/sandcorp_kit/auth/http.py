@@ -31,7 +31,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from sandcorp_kit.auth import session, social
-from sandcorp_kit.auth.conf import modes
+from sandcorp_kit.auth.conf import SESSION, modes
 from sandcorp_kit.auth.models import ExternalIdentity, TotpDevice
 from sandcorp_kit.core.errors import InvalidArgs, NotFound
 
@@ -202,7 +202,7 @@ def _session_mode[**P](
 
     @functools.wraps(view)
     def gated(request: HttpRequest, /, *args: P.args, **kwargs: P.kwargs) -> HttpResponse:
-        if "session" not in modes():
+        if SESSION not in modes():
             raise NotFound("세션 로그인이 꺼져 있다")
         return view(request, *args, **kwargs)
 
@@ -223,31 +223,11 @@ def auth_urls() -> list[URLPattern]:
         _route("reauth/", reauth, "kit-auth-reauth"),
         _route("password/", password, "kit-auth-password"),
         _route("password/reset/", password_reset, "kit-auth-password-reset"),
-        path(
-            "password/reset/confirm/",
-            _session_mode(password_reset_confirm),
-            name="kit-auth-reset-confirm",
-        ),
+        _route("password/reset/confirm/", password_reset_confirm, "kit-auth-reset-confirm"),
         _route("totp/", totp, "kit-auth-totp"),
         _route("totp/confirm/", totp_confirm, "kit-auth-totp-confirm"),
-        path(
-            "social/identities/",
-            _session_mode(social_identities),
-            name="kit-auth-social-identities",
-        ),
-        path(
-            "social/identities/<int:identity_id>/",
-            _session_mode(social_unlink),
-            name="kit-auth-social-unlink",
-        ),
-        path(
-            "social/<str:provider>/start/",
-            _session_mode(social_start),
-            name="kit-auth-social-start",
-        ),
-        path(
-            "social/<str:provider>/callback/",
-            _session_mode(social_callback),
-            name="kit-auth-social-callback",
-        ),
+        _route("social/identities/", social_identities, "kit-auth-social-identities"),
+        _route("social/identities/<int:identity_id>/", social_unlink, "kit-auth-social-unlink"),
+        _route("social/<str:provider>/start/", social_start, "kit-auth-social-start"),
+        _route("social/<str:provider>/callback/", social_callback, "kit-auth-social-callback"),
     ]

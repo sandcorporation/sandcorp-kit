@@ -158,6 +158,7 @@ def test_mcp_tool(case: Case, mcp_token: str) -> None:
 class _Handler:
     send_raises: BaseException | None = None
     lookup: Case | str | None = None
+    lookup_after: str | None = None  # 첫 조회 뒤의 결과(E1 — 일시 실패 뒤 다시 조회)
     sends: int = 0
     lookups: int = 0
     failed_calls: list[str] = field(default_factory=list)
@@ -169,6 +170,8 @@ class _Handler:
 
     def lookup_(self, row: Outbox) -> outbox.Seen:
         self.lookups += 1
+        if self.lookups > 1 and self.lookup_after is not None:
+            return outbox.Seen(self.lookup_after)
         if isinstance(self.lookup, dict):
             raise build(self.lookup)
         return outbox.Seen(self.lookup)
@@ -203,6 +206,7 @@ def _outbox(case: Case) -> dict[str, object]:
     handler = _Handler(
         send_raises=build(case["send_raises"]) if "send_raises" in case else None,
         lookup=case.get("lookup"),
+        lookup_after=case.get("lookup_after"),
     )
     for_this_test(outbox.HANDLERS.override({TOPIC: _Adapter(handler)}))
     with with_tenant(tenant):
@@ -220,7 +224,7 @@ def _outbox(case: Case) -> dict[str, object]:
     else:
         assert start == "new", start
     worker.run_once("w1")
-    if "rerun_after_minutes" in case:  # 다음 집기(E1 #80 — 재시도 대기 행은 lookup 없이 send)
+    if "rerun_after_minutes" in case:  # 다음 집기(E1 #80 — 재조회가 실패한 행은 다시 lookup 부터)
         current = current_clock()
         assert isinstance(current, FixedClock)
         current.advance(case["rerun_after_minutes"] * 60)
@@ -271,6 +275,7 @@ def observe_worker(case: Case) -> dict[str, object]:
             "retries",
             "body_raises",
             "rerun_after_minutes",
+            "lookup_after",
         },
     ),
 )

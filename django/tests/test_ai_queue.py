@@ -337,6 +337,46 @@ def test_worker_killed_while_executing_sends_once(
     assert calls == ["sent", "sent"] and len(mails()) == 1  # 같은 멱등 키 → 메일 한 통
 
 
+def test_late_executor_after_lease_does_not_write(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """E2(#81) — 실행이 임대를 넘기면 아무도 다시 잡지 않았어도 결과를 쓰지 않는다. 다시 잡은
+    실행이 멱등 키로 효과 한 번에 끝낸다."""
+    real = inquiries.answer
+    calls: list[str] = []
+
+    def slow(*args: object, **kwargs: object) -> Inquiry:
+        result = real(*args, **kwargs)  # type: ignore[arg-type]
+        calls.append("sent")
+        if len(calls) == 1:
+            world.clock.advance(queue.lease().total_seconds() + 1)
+        return result
+
+    monkeypatch.setattr(inquiries, "answer", slow)
+    p = reply(world)
+    queue.approve(web(world.bob), p.pk)
+    late = get_scoped(Proposal, p.pk)
+    assert (late.status, late.attempts) == ("executing", 1)
+    assert queue.sweep()["executed"] == 1
+    done = get_scoped(Proposal, p.pk)
+    assert (done.status, done.attempts) == ("executed", 2)
+    assert calls == ["sent", "sent"] and len(mails()) == 1
+
+
+def test_late_executor_does_not_overwrite_new_owner(world: World) -> None:
+    """E2(#81) — 늦은 실행자의 끝 쓰기는 다시 잡은 실행자의 임대를 덮지 않는다(주인 표지)."""
+    p = _approved_not_run(world)
+    late = queue._claim(p.pk)
+    assert late is not None
+    world.clock.advance(queue.lease().total_seconds() + 1)
+    assert queue._claim(p.pk) is not None  # 다른 실행자가 다시 잡음
+
+    queue._fail(late, "internal_error")
+
+    now_row = get_scoped(Proposal, p.pk)
+    assert (now_row.status, now_row.attempts, now_row.failure) == ("executing", 2, "")
+
+
 def test_review_reclaim_skips_checks(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """첫 시도가 보내기 전에 죽고, 재시도 전에 승인자가 강등되면 재시도도 실행하지 않는다."""
     real = inquiries.answer

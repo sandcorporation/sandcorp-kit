@@ -265,6 +265,7 @@ MCP 쪽(K11·K12)은 같은 정의를 keyset `cursor` 로 감싸 정렬 키가 �
 | `due_at` | 이 시각 전에는 집지 않는다 |
 | `attempts` / `max_attempts` | 집힐 때마다 1 늘어난다 / 기본 8 |
 | `locked_until` | 임대 끝(집을 때 `now + 5분`) |
+| `lookup_first` | 앞 시도의 결과를 아직 모른다 — 다음 시도는 `lookup` 부터(재집기 뒤 조회가 일시 실패한 행) |
 | `status` | `pending`·`sending`·`done`·`dead`·`unknown` |
 | `last_error`, `created_at`, `finished_at` | |
 
@@ -288,11 +289,11 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 
 - `last_error`·콜백 글: `Transient`·`Rejected`·`NeedsHuman` 클래스 자체는 메시지만, 그 밖은 `클래스: 메시지`.
 - `failed` 콜백이 예외를 내면 행 상태는 위 표대로 두고 예외를 운영 로그에 남긴다(재시도하지 않는다).
-- `lookup` 이 예외를 내면 처리기 버그와 같은 길(재시도)이다 — `pending` 으로 돌아간 행은 다음 집기에서 `lookup` 없이 `send` 한다(기존 결함 E1 #80, 벡터 `compat/errors/worker.json#outbox_e1_*`).
 
-- 결과는 **지금 임대 주인일 때만** 쓴다(`status=sending AND attempts=<집을 때 값>` 조건부 갱신). 임대가 끝나 다른 워커가 다시 집은 뒤에 늦게 끝난 워커는 아무것도 바꾸지 않고 `failed` 도 부르지 않는다.
+- 결과는 **지금 임대 주인일 때만** 쓴다(`status=sending AND attempts=<집을 때 값> AND locked_until >= now` 조건부 갱신, `now` 는 쓰는 순간 다시 얻는다). 임대가 끝났으면 — 다른 워커가 다시 집었든 아니든 — 늦게 끝난 워커는 아무것도 바꾸지 않고 `failed` 도 부르지 않는다. 그 행은 만료 회수가 `lookup` 으로 결과를 정한다. 정각(`locked_until = now`)은 아직 주인 몫이다(다시 집기는 `locked_until < now`).
 
-- 임대가 끝난 `sending` 행 = 앞 워커가 보내다 죽었다. 다시 집은 워커는 보내기 **전에** `lookup` 을 부른다: `done`(이미 닿음 → 보내지 않고 `done`) · `not_found`(다시 보낸다) · `unknown`(재조회할 수 없는 처리기 → 보내지 않고 `unknown`, 사람 확인 대기).
+- 임대가 끝난 `sending` 행 = 앞 워커가 보내다 죽었다. 다시 집은 워커는 보내기 **전에** `lookup` 을 부른다: `done`(이미 닿음 → 보내지 않고 `done`) · `not_found`(다시 보낸다) · `unknown`(재조회할 수 없는 처리기 → 보내지 않고 `unknown`, 사람 확인 대기). `lookup` 이 예외(일시 조회 실패)를 내면 `lookup_first` 를 켠 채 재시도 대기(`pending`)로 돌린다 — 다음 집기도 보내기 전에 `lookup` 부터 한다(E1 #80). 재조회가 `not_found` 로 끝난 뒤의 보내기 실패는 표지를 지운다.
+- `lookup_first` 는 행이 `sending` 을 떠나는 모든 길에서 쓴다: 결과(보냈는지)를 모른 채 떠나면 켠다 — 재조회 예외의 재시도·`dead`(마지막 시도), 다시 집힌 행이 재조회 전에 처리기 밖 예외(`renew`·문맥·처리기 찾기)를 낸 재시도·`dead`, `send` 를 부른 뒤 끝 쓰기 전에 난 예외, 다시 집힌 행의 처리기 없음 `dead`. 결과를 알면 끈다 — `send` 예외(보내지 않음)의 재시도·`dead`, `done`, `unknown`(사람이 확인한 뒤 재큐하면 보낸다). 재큐(`requeue`)는 표지를 그대로 둔다 — `dead` 로 끝난 행을 다시 돌려도 `lookup` 부터 한다. 시험 `test_core_outbox_lookup_first.py`, 벡터 `compat/errors/worker.json#outbox_e1_*`.
 - `dead`·`unknown` 으로 끝나면 `failed` 를 불러 업무 쪽 상태를 맞춘다.
 - 외부에 `idempotency_key` 를 같이 보낼 수 있으면 보낸다. 받는 쪽 처리기도 이 키로 중복을 버린다.
 
@@ -313,7 +314,7 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 
 ### 재큐 `outbox.requeue(row_id, *, actor)`·`manage.py kit_outbox requeue <id>`
 
-- `dead`·`unknown` 행을 `pending` 으로 — `due_at=now`, `locked_until`·`finished_at` 비움. 재큐의 한 길이다(`kit_outbox requeue`·`kit_events requeue` 가 이것만 부른다).
+- `dead`·`unknown` 행을 `pending` 으로 — `due_at=now`, `locked_until`·`finished_at` 비움, `lookup_first` 는 그대로(결과를 모르는 행은 다음 집기가 `lookup` 부터). 재큐의 한 길이다(`kit_outbox requeue`·`kit_events requeue` 가 이것만 부른다).
 - `attempts` 는 **되돌리지 않는다** — 주인 표지라서 되돌리면 늦은 옛 워커의 마감이 다시 맞는다. 재시도 몫은 `max_attempts = attempts + 8` 로 늘리고, 재시도 간격표는 처음부터 다시 돈다(`(attempts−1) mod 7 + 1` 번째 간격).
 - topic 별 적격 훅 `@outbox.requeue_check(topic)` — `fn(row) -> None`, topic 마다 하나(다른 함수를 겹쳐 등록하면 `KitConfigError`). 간선을 쓰기 전에 부르고, `Rejected` 를 올리면 행은 그대로다.
 - 없는 행 `NotFound`, 다른 상태 `IllegalTransition`(409). 명령은 종료 코드 1. 성공하면 운영 로그 `sandcorp_kit.ops` 에 `actor` 와 함께 남긴다.
@@ -321,6 +322,7 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 ### 워커 `manage.py kit_worker`
 
 - 한 바퀴: `status=pending AND due_at <= now` 또는 `status=sending AND locked_until < now` 인 행을 `due_at, id` 순으로 최대 20개 `SELECT … FOR UPDATE SKIP LOCKED` 로 집어 `sending`·임대·`attempts+1` 로 커밋한 뒤 하나씩 처리한다. 워커 둘이 같은 행을 집지 않는다.
+- 행 차례마다: 아직 차례가 오지 않은 묶음 행의 임대를 `now + 5분` 으로 이어 주고(주인 조건이 맞는 행만), 이 행의 임대를 다시 확인·연장한 뒤 처리한다. 확인이 실패하면(임대가 끝났거나 남이 집음) 그 행은 건너뛴다. 앞 행이 오래 걸려도(예: 보내기 30초 × 20건) 뒤쪽 행이 남에게 다시 집히지 않고, 한 행의 보내기가 임대를 넘기면 그 뒤 행은 만료 회수 몫이 된다(E2 #81).
 - 박동: `WorkerHeartbeat(worker_id, at)` 를 30초마다 쓴다. `worker_id` 기본은 `<호스트>:<pid>`.
 - `--once` 는 한 바퀴만(시험·크론). 빈 바퀴 뒤 `--interval` 초(기본 2) 쉰다.
 - 다른 모듈의 일거리는 `worker.add_step(step)` 으로 같은 바퀴에 붙는다(Outbox 뒤). `kit_jobs` 가 깔리면 예약 작업 실행이 붙는다(spec/modules/jobs.md).

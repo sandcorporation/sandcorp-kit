@@ -1,5 +1,5 @@
 {
-  "description": "Outbox 임대·집기 — 전이표로 옮기기 전 지금 동작(M0.2 ② 임대 표). 시각은 집는 순간 기준 ms 차이. E2(#81) 회귀는 지금 동작 고정이다 — #81 에서 바뀐다.",
+  "description": "Outbox 임대·집기 — 전이표로 옮기기 전 지금 동작(M0.2 ② 임대 표). 시각은 집는 순간 기준 ms 차이. E2(#81) 고침 뒤: 주인 조건은 표지(attempts) AND 마감(locked_until >= 쓰는 순간의 now), 행 차례마다 임대를 다시 확인·연장하고 남은 묶음 행의 임대를 이어 준다.",
   "lease_ms": 300000,
   "claim": [
     {"name": "pending_due_now", "status": "pending", "due_ms": 0, "locked_ms": null, "attempts": 0,
@@ -18,15 +18,24 @@
      "expect": {"claimed": false, "status": "unknown", "attempts": 1, "locked_ms": null}}
   ],
   "late_finish": [
-    {"name": "lease_over_nobody_reclaimed", "reclaimed_by_other": false,
+    {"name": "lease_ends_now_still_mine", "advance_ms": 300000, "reclaimed_by_other": false,
      "expect": {"written": 1, "status": "done", "attempts": 1}},
-    {"name": "lease_over_other_reclaimed", "reclaimed_by_other": true,
+    {"name": "lease_over_nobody_reclaimed", "advance_ms": 300001, "reclaimed_by_other": false,
+     "expect": {"written": 0, "status": "sending", "attempts": 1}},
+    {"name": "lease_over_other_reclaimed", "advance_ms": 300001, "reclaimed_by_other": true,
      "expect": {"written": 0, "status": "sending", "attempts": 2}}
   ],
   "batch_overrun": {
-    "name": "second_row_runs_without_recheck",
+    "name": "tail_row_lease_over_is_skipped",
     "keys": ["a", "b"],
     "advance_ms_in_first_send": 300001,
-    "expect": {"sent": ["a", "b"], "status": ["done", "done"]}
+    "expect": {"sent_count": 1, "status": ["sending", "sending"]}
+  },
+  "batch_slow_sends": {
+    "name": "solapi_worst_case_20_rows_30s_each",
+    "rows": 20,
+    "advance_ms_each_send": 30000,
+    "other_worker_claims_in_send": 11,
+    "expect": {"sent_each_once": true, "other_claimed": 0, "status": "done"}
   }
 }

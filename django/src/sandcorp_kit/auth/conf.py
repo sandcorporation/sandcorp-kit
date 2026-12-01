@@ -44,8 +44,11 @@ def auth_section() -> Mapping[str, object]:
     return cast(Mapping[str, object], value)
 
 
-MODES = frozenset({"session", "authorization_server", "resource_server"})
-DEFAULT_MODES = ("session",)
+SESSION = "session"
+AUTHORIZATION_SERVER = "authorization_server"
+RESOURCE_SERVER = "resource_server"
+MODES = frozenset({SESSION, AUTHORIZATION_SERVER, RESOURCE_SERVER})
+DEFAULT_MODES = (SESSION,)
 
 
 def modes() -> frozenset[str]:

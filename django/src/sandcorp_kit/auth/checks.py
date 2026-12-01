@@ -9,7 +9,7 @@ from django.conf import settings
 from django.core.checks import CheckMessage, Error, Tags, Warning, register
 from django.core.exceptions import ImproperlyConfigured
 
-from sandcorp_kit.auth.conf import auth_section, modes
+from sandcorp_kit.auth.conf import RESOURCE_SERVER, auth_section, modes
 
 _CSRF = "django.middleware.csrf.CsrfViewMiddleware"
 _BOUNDARY = "sandcorp_kit.auth.middleware.CredentialBoundary"
@@ -41,7 +41,7 @@ def check_modes(app_configs: Sequence[AppConfig] | None = None, **_: object) -> 
         on = modes()
     except ImproperlyConfigured as exc:
         return [Error(str(exc), id="kit_auth.E001")]
-    if auth_section().get("TRUSTED_ISSUERS") and "resource_server" not in on:
+    if auth_section().get("TRUSTED_ISSUERS") and RESOURCE_SERVER not in on:
         msg = "TRUSTED_ISSUERS 가 있지만 MODES 에 resource_server 가 없어 쓰이지 않는다"
         return [Warning(msg, id="kit_auth.W006")]
     return []

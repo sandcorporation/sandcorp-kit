@@ -1,7 +1,7 @@
 {
   "vector": "core/compat/errors/worker",
   "spec": "spec/modules/core.md#오류-계약표",
-  "description": "Outbox 처리기 send·lookup 예외와 JobRun 본문 예외마다 행 결과·콜백. Y01 이 옮기기 전 코드에서 찍었고, Y04 가 C1(Rejected·NotFound·Conflict·NotPermitted → 곧바로 dead/failed)·C2(설정 오류 → 곧바로 dead/failed) 자리만 고쳤다. 옛 Retry·GiveUp·Uncertain 은 Transient·Rejected·NeedsHuman. E1(#80)이 바꿀 자리는 그때 고친다",
+  "description": "Outbox 처리기 send·lookup 예외와 JobRun 본문 예외마다 행 결과·콜백. Y01 이 옮기기 전 코드에서 찍었고, Y04 가 C1(Rejected·NotFound·Conflict·NotPermitted → 곧바로 dead/failed)·C2(설정 오류 → 곧바로 dead/failed) 자리만 고쳤다. 옛 Retry·GiveUp·Uncertain 은 Transient·Rejected·NeedsHuman. E1(#80) 고침: 재집기 뒤 lookup 이 일시 실패한 행은 lookup_first 표지로 다음 시도도 lookup 부터",
   "fixtures": {},
   "cases": [
     {
@@ -295,7 +295,7 @@
       "lookup": "done"
     },
     {
-      "name": "outbox_e1_reclaimed_lookup_raises_next_pick_sends_without_lookup",
+      "name": "outbox_e1_reclaimed_lookup_raises_next_pick_looks_up_again",
       "target": "outbox",
       "start": "reclaimed",
       "lookup": {
@@ -304,6 +304,29 @@
           "조회 실패"
         ]
       },
+      "lookup_after": "done",
+      "rerun_after_minutes": 5,
+      "expect": {
+        "status": "done",
+        "attempts": 3,
+        "last_error": "RuntimeError: 조회 실패",
+        "due_in_minutes": 5,
+        "failed": [],
+        "send_calls": 0,
+        "lookup_calls": 2
+      }
+    },
+    {
+      "name": "outbox_e1_reclaimed_lookup_raises_then_not_found_sends_once",
+      "target": "outbox",
+      "start": "reclaimed",
+      "lookup": {
+        "class": "builtins.RuntimeError",
+        "args": [
+          "조회 실패"
+        ]
+      },
+      "lookup_after": "not_found",
       "rerun_after_minutes": 5,
       "expect": {
         "status": "done",
@@ -312,7 +335,7 @@
         "due_in_minutes": 5,
         "failed": [],
         "send_calls": 1,
-        "lookup_calls": 1
+        "lookup_calls": 2
       }
     },
     {

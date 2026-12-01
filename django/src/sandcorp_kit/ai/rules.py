@@ -46,6 +46,7 @@ from sandcorp_kit.core.errors import (
 from sandcorp_kit.core.events import emit
 from sandcorp_kit.core.ext.registry import Registry, code_identity
 from sandcorp_kit.core.ids import new_ulid
+from sandcorp_kit.core.lease import held as lease_held
 from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
 from sandcorp_kit.core.scoped import get_scoped, scoped_update
 from sandcorp_kit.core.scopes import covers_all, has_scope, invalid_patterns, normalize
@@ -372,9 +373,11 @@ def fire(event: str, *, fields: Mapping[str, JSON], dedupe: str | None = None) -
 
 
 def _close(run: RuleRun, status: str, failure: str = "", **values: object) -> RuleRun:
-    """끝 상태를 쓴다 — 내가 잡은 회차(`attempts`)일 때만. 임대가 끝나 남이 다시 잡았으면 그대로."""
+    """끝 상태를 쓴다 — 내가 잡은 회차(`attempts`)이고 임대가 살아 있을 때만(E2 #81). 임대가
+    끝났으면 아무도 다시 잡지 않았어도 쓰지 않는다 — 다시 잡은 쪽이 처음부터 한다."""
+    mine = lease_held(Q(attempts=run.attempts), field="lease_until")
     scoped_update(
-        RuleRun.objects.filter(pk=run.pk, status=RuleRun.Status.RUNNING, attempts=run.attempts),
+        RuleRun.objects.filter(Q(pk=run.pk, status=RuleRun.Status.RUNNING) & mine),
         status=status,
         failure=failure,
         lease_until=None,

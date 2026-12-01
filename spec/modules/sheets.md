@@ -148,7 +148,7 @@ HTTP(`path("kit/sheets/", include(import_urls(<요청 → 주체>)))`, 데모 `/
 
 ### ImportJob
 
-`id`(ULID), `tenant`, `spec_key`, `file_name`, `file_hash`(sha256), `content`(원본 바이트 — storage 모듈 전까지 DB), `status`, `commit_mode`, `total`·`valid`·`invalid`, `errors[]`, `created_by`(내부 사용자 id, 없으면 `iss sub`), `created_at`, `locked_until`(확정 임대), `committed_at`, `committed_hash`, `purged_at`, `error`.
+`id`(ULID), `tenant`, `spec_key`, `file_name`, `file_hash`(sha256), `content`(원본 바이트 — storage 모듈 전까지 DB), `status`, `commit_mode`, `total`·`valid`·`invalid`, `errors[]`, `created_by`(내부 사용자 id, 없으면 `iss sub`), `created_at`, `locked_until`(확정 임대), `claims`(확정 주인 표지 — 잡을 때마다 1 올림), `committed_at`, `committed_hash`, `purged_at`, `error`.
 
 #### 상태 전이
 
@@ -169,12 +169,12 @@ HTTP(`path("kit/sheets/", include(import_urls(<요청 → 주체>)))`, 데모 `/
 | 간선 | 출발 → 도착 | 쓰는 자리 |
 |---|---|---|
 | 생성 | `validated` 만(`check_initial`) | `upload` |
-| `commit` | `uploaded`·`validated`·`committing`(`locked_until` 이 NULL 이거나 `<= NOW`) → `committing` | `_claim` — 행 잠금 아래, guard 는 읽은 상태. `locked_until` 을 함께 쓴다 |
-| `finish` | 아무 상태 → `committed` | 확정 끝 — 지금 전체 저장(`job.save()`) 그대로 PK 만 본다 |
-| `revert`·`fail` | 아무 상태 → `validated`·`failed` | `_release` — PK 만 본다 |
-| `expire` | 아무 상태 → `expired` | `purge_expired` — 읽은 값이 `uploaded`·`validated` 일 때만 부른다. 끝 상태 행은 상태를 쓰지 않고 내용만 지우고, `committing` 은 건너뛴다 |
+| `commit` | `uploaded`·`validated`·`committing`(`locked_until` 이 NULL 이거나 `<= NOW`) → `committing` | `_claim` — 행 잠금 아래, guard 는 읽은 상태. `locked_until` 과 주인 표지 `claims`(1 올림)를 함께 쓴다 |
+| `finish` | `committing` → `committed` | 확정 끝 — 줄 저장과 같은 트랜잭션, guard 는 주인 조건 |
+| `revert`·`fail` | `committing` → `validated`·`failed` | `_release` — guard 는 주인 조건 |
+| `expire` | `uploaded`·`validated` → `expired` | `purge_expired` — guard 는 읽은 상태(그사이 확정이 잡았으면 0행, 건너뜀). 끝 상태 행은 상태를 쓰지 않고 내용만 지우고, `committing` 은 건너뛴다 |
 
-`finish`·`revert`·`fail` 이 출발 상태를 보지 않아, 임대가 끝난 뒤 늦게 끝난 확정이 다른 확정의 결과를 덮는다 — 기존 결함 E3(#82), 회귀 벡터 [`vectors/core/compat/transitions/importjob.json`](../vectors/core/compat/transitions/importjob.json) `e3_late_first_commit`.
+주인 조건은 잡을 때의 `claims` AND `locked_until > NOW`(다시 잡기 `<= NOW` 의 여집합)이다. 확정이 임대(10분)를 넘기거나 그사이 다른 확정이 다시 잡았으면 끝 쓰기가 0행이라 줄 저장까지 롤백하고, 되돌림·실패 쓰기도 하지 않는다 — 409 `import_state`. 만료된 `committing` 행은 다음 확정이 다시 잡는다(E3 #82, 벡터 [`vectors/core/compat/transitions/importjob.json`](../vectors/core/compat/transitions/importjob.json) `late_commit`·`e3_*`·`purge_race`).
 
 ### 확정
 
