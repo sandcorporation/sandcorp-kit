@@ -1,0 +1,42 @@
+# sandcorp-kit
+
+설계 명세 `docs/design.md` 가 정본이다. 크므로 `grep -n '^#'` 로 절을 찾아 범위만 읽는다. 명세와 어긋나야 하면 명세를 고치지 말고 PR 본문에 「명세와 다름」으로 적고 알린다. 티켓 표와 순서는 §6.
+
+## 명령 (`django/` 에서)
+
+```sh
+uv sync                                  # 기본: Django 5.2 + 개발 도구
+uv run pytest path/to/test_x.py -k name  # 바꾼 부분의 시험만
+uv run ruff check . && uv run ruff format --check .
+uv run mypy                              # strict
+```
+
+- 시험 전체와 지원 행렬은 로컬에서 돌리지 않고 PR 검사(`.github/workflows/pr-check.yml`)에 맡긴다.
+- 기본 DB 는 SQLite 메모리(단위 시험만). `SKIP LOCKED`·잠금 시험은 PostgreSQL 에서 돈다. `DB_ENGINE=postgres|mysql` 과 `DB_NAME`·`DB_USER`·`DB_PASSWORD`·`DB_HOST`·`DB_PORT` 로 바꾸고, 드라이버는 `uv sync --group postgres|mysql`.
+- 다른 Django 판: `uv sync --no-default-groups --group dev --group django61` 뒤 `uv run --no-sync …` (`django52`·`django60`·`django61` 은 서로 배타).
+
+## 시험 시간 한도
+
+- 시험 본문 CPU **1.0초**(`TEST_CPU_LIMIT`, CI 는 1.5, 0 이면 끔) — `django/conftest.py`. 조용한 기계의 목표는 0.5초.
+- 시험 하나의 벽시계 10초(`pytest-timeout`, 멈춤 방지).
+- 넘으면 한도를 올리지 말고 원인을 줄인다. 한도 변경은 저장소 주인의 결정이고, 시험별 예외는 두지 않는다. `sleep` 대신 사건을 기다린다.
+- 느린 시험 찾기: `uv run pytest --junitxml=<경로>` (속성 `cpu_seconds`), `--durations=20`.
+- 비밀번호를 해시하는 시험이 처음 생기면 시험에서만 `MD5PasswordHasher` 를 쓴다.
+
+## 폴더
+
+| 자리 | 내용 |
+|---|---|
+| `spec/` | 언어 중립 규약(정본). `modules/`·`vectors/<모듈>/`·`openapi/`·`events.md` |
+| `django/src/sandcorp_kit/<모듈>/` | Python 배포물. 앱 라벨 `kit_<모듈>` |
+| `django/tests/` | 키트 단위·벡터 시험 |
+| `django/example/` | 데모(booking-settlement), 시나리오 시험은 `example/tests/` |
+| `spring/`·`ui/`·`ops/`·`tools/` | 처음 쓰는 티켓에서 만든다(§1) |
+| `rust/` | 자리만 |
+
+## 규칙
+
+- 티켓 완료 조건: 단위 시험 + 데모 시나리오 시험 + `spec/` 규약 갱신. 기반만 있는 코드를 두지 않는다(§6 머리).
+- 시험·데모는 외부 계정 없이 `fake` 어댑터로 돈다.
+- 비밀값·실제 호스트·도메인을 커밋하지 않는다.
+- 키트의 런타임 의존성·extras 에 GPL/AGPL 을 넣지 않는다(§8). `mysql` 의존성 그룹(mysqlclient)은 시험 전용이다.
