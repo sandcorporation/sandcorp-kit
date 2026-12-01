@@ -1,0 +1,1346 @@
+{
+  "vector": "core/compat/errors/http",
+  "spec": "docs/design.md#m02-코어-도메인-도구 ① — 옮기기 전 HTTP 응답",
+  "description": "키트 오류 클래스마다 지금 응답(상태·본문·머리·보안 표시·kit_error_answered 신호 수). Y01 이 옮기기 전 코드에서 찍었다",
+  "fixtures": {},
+  "cases": [
+    {
+      "name": "ai_budget_AiNotConfigured",
+      "class": "sandcorp_kit.ai.budget.AiNotConfigured",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 500,
+        "body": {
+          "error": "ai_not_configured",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "ai_prompts_PromptMissing",
+      "class": "sandcorp_kit.ai.prompts.PromptMissing",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 500,
+        "body": {
+          "error": "prompt_missing",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "ai_prompts_PromptVariableMissing",
+      "class": "sandcorp_kit.ai.prompts.PromptVariableMissing",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "prompt_variable_missing",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "ai_queue_ProposalConflict",
+      "class": "sandcorp_kit.ai.queue.ProposalConflict",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "proposal_conflict",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "ai_queue_SelfApproval",
+      "class": "sandcorp_kit.ai.queue.SelfApproval",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 403,
+        "body": {
+          "error": "self_approval",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": true,
+        "signal": 1
+      }
+    },
+    {
+      "name": "ai_queue_SessionRequired",
+      "class": "sandcorp_kit.ai.queue.SessionRequired",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 403,
+        "body": {
+          "error": "session_required",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": true,
+        "signal": 1
+      }
+    },
+    {
+      "name": "ai_rules_RuleScopeExceedsOwner",
+      "class": "sandcorp_kit.ai.rules.RuleScopeExceedsOwner",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 403,
+        "body": {
+          "error": "rule_scope_exceeds_owner",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": true,
+        "signal": 1
+      }
+    },
+    {
+      "name": "ai_service_AiBudgetExceeded",
+      "class": "sandcorp_kit.ai.service.AiBudgetExceeded",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 429,
+        "body": {
+          "error": "ai_budget_exceeded",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "ai_service_AiRefused",
+      "class": "sandcorp_kit.ai.service.AiRefused",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 422,
+        "body": {
+          "error": "ai_refused",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "ai_service_AiUnavailable",
+      "class": "sandcorp_kit.ai.service.AiUnavailable",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 503,
+        "body": {
+          "error": "ai_unavailable",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "auth_errors_AmbiguousCredentials",
+      "class": "sandcorp_kit.auth.errors.AmbiguousCredentials",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "ambiguous_credentials",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": true,
+        "signal": 1
+      }
+    },
+    {
+      "name": "auth_errors_IdentityInUse",
+      "class": "sandcorp_kit.auth.errors.IdentityInUse",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "identity_in_use",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "auth_errors_IdentityNotLinked",
+      "class": "sandcorp_kit.auth.errors.IdentityNotLinked",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": {
+          "error": "identity_not_linked",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "auth_errors_InvalidCredentials",
+      "class": "sandcorp_kit.auth.errors.InvalidCredentials",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": {
+          "error": "invalid_credentials",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "auth_errors_InvalidResetToken",
+      "class": "sandcorp_kit.auth.errors.InvalidResetToken",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "invalid_token",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "auth_errors_LastIdentity",
+      "class": "sandcorp_kit.auth.errors.LastIdentity",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "last_identity",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "auth_errors_LoginLocked",
+      "class": "sandcorp_kit.auth.errors.LoginLocked",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 429,
+        "body": {
+          "error": "login_locked",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "auth_errors_ReauthRequired",
+      "class": "sandcorp_kit.auth.errors.ReauthRequired",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": {
+          "error": "reauth_required",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "auth_errors_SocialLoginFailed",
+      "class": "sandcorp_kit.auth.errors.SocialLoginFailed",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "social_login_failed",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "auth_errors_UnknownProvider",
+      "class": "sandcorp_kit.auth.errors.UnknownProvider",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 404,
+        "body": {
+          "error": "unknown_provider",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "auth_resource_InvalidToken",
+      "class": "sandcorp_kit.auth.resource.InvalidToken",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "resource": "https://api.example.test/mcp"
+      },
+      "expect": {
+        "status": 401,
+        "body": {
+          "error": "invalid_token",
+          "message": "시험 메시지",
+          "fields": {}
+        },
+        "headers": {
+          "WWW-Authenticate": "Bearer error=\"invalid_token\", resource_metadata=\"https://api.example.test/.well-known/oauth-protected-resource/mcp\""
+        },
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "auth_server_TenantRequired",
+      "class": "sandcorp_kit.auth.server.TenantRequired",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "tenant_required",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "core_errors_CrossTenantReference",
+      "class": "sandcorp_kit.core.errors.CrossTenantReference",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "cross_tenant_reference",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "core_errors_FeatureUnavailable",
+      "class": "sandcorp_kit.core.errors.FeatureUnavailable",
+      "args": [
+        "ai"
+      ],
+      "kwargs": {},
+      "expect": {
+        "status": 501,
+        "body": {
+          "error": "feature_unavailable",
+          "message": "ai 모듈이 설치되지 않았다",
+          "fields": {},
+          "module": "ai"
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "core_errors_InsufficientScope",
+      "class": "sandcorp_kit.core.errors.InsufficientScope",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 403,
+        "body": {
+          "error": "insufficient_scope",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": true,
+        "signal": 1
+      }
+    },
+    {
+      "name": "core_errors_InvalidArgs",
+      "class": "sandcorp_kit.core.errors.InvalidArgs",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "invalid_args",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "core_errors_InvalidCursor",
+      "class": "sandcorp_kit.core.errors.InvalidCursor",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "invalid_cursor",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "core_errors_InvalidFilter",
+      "class": "sandcorp_kit.core.errors.InvalidFilter",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "invalid_filter",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "core_errors_NoTenantContext",
+      "class": "sandcorp_kit.core.errors.NoTenantContext",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "tenant_required",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "core_errors_NotFound",
+      "class": "sandcorp_kit.core.errors.NotFound",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 404,
+        "body": {
+          "error": "not_found",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "core_errors_TenantError",
+      "class": "sandcorp_kit.core.errors.TenantError",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "tenant_error",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "core_errors_TenantForbidden",
+      "class": "sandcorp_kit.core.errors.TenantForbidden",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 403,
+        "body": {
+          "error": "tenant_forbidden",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": true,
+        "signal": 1
+      }
+    },
+    {
+      "name": "core_errors_TenantMismatch",
+      "class": "sandcorp_kit.core.errors.TenantMismatch",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "tenant_mismatch",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": true,
+        "signal": 1
+      }
+    },
+    {
+      "name": "core_errors_Unauthenticated",
+      "class": "sandcorp_kit.core.errors.Unauthenticated",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": {
+          "error": "unauthenticated",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "jobs_calls_CallNotQueued",
+      "class": "sandcorp_kit.jobs.calls.CallNotQueued",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "call_not_queued",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "mcp_confirm_ConfirmRejected",
+      "class": "sandcorp_kit.mcp.confirm.ConfirmRejected",
+      "args": [
+        "expired"
+      ],
+      "kwargs": {},
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "invalid_confirm_token",
+          "message": "확인 토큰이 올바르지 않다 — 미리보기부터 다시 부른다",
+          "fields": {}
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "notify_length_TooLong",
+      "class": "sandcorp_kit.notify.length.TooLong",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "message_too_long",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "notify_length_Unencodable",
+      "class": "sandcorp_kit.notify.length.Unencodable",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "unencodable_char",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "notify_service_MessageNotQueued",
+      "class": "sandcorp_kit.notify.service.MessageNotQueued",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "message_not_queued",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "perm_roles_RoleProtected",
+      "class": "sandcorp_kit.perm.roles.RoleProtected",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 403,
+        "body": {
+          "error": "role_protected",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": true,
+        "signal": 1
+      }
+    },
+    {
+      "name": "sheets_importing_AlreadyImported",
+      "class": "sandcorp_kit.sheets.importing.AlreadyImported",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "already_imported",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "sheets_importing_ImportInvalid",
+      "class": "sandcorp_kit.sheets.importing.ImportInvalid",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "import_invalid",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "sheets_importing_ImportState",
+      "class": "sandcorp_kit.sheets.importing.ImportState",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "import_state",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "sheets_importing_RevalidationFailed",
+      "class": "sandcorp_kit.sheets.importing.RevalidationFailed",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "revalidation_failed",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "sheets_reader_FileTooLarge",
+      "class": "sandcorp_kit.sheets.reader.FileTooLarge",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 413,
+        "body": {
+          "error": "file_too_large",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "sheets_reader_InvalidFile",
+      "class": "sandcorp_kit.sheets.reader.InvalidFile",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "invalid_file",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "sheets_reader_TooManyRows",
+      "class": "sandcorp_kit.sheets.reader.TooManyRows",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 413,
+        "body": {
+          "error": "too_many_rows",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    }
+  ]
+}

@@ -1,0 +1,248 @@
+"""오류 호환 벡터(`spec/vectors/core/compat/errors/`) — 옮기기 전 동작을 고정한다(M0.2 ①).
+
+Y01 이 지금 코드에서 찍었고, Y02–Y04 가 오류를 갈래로 옮긴 뒤에도 같은 벡터가 통과해야 한다.
+의도한 변경(C1–C4·C9)은 그 티켓이 벡터 값을 고치고 PR 에 적는다.
+"""
+
+from __future__ import annotations
+
+import importlib
+import json
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from django.test import Client, RequestFactory
+from pydantic import BaseModel
+
+from sandcorp_kit.audit.models import AuditEvent
+from sandcorp_kit.auth.testing import install_test_keys
+from sandcorp_kit.core import outbox, worker
+from sandcorp_kit.core.clock import FixedClock, use_clock
+from sandcorp_kit.core.context import with_tenant
+from sandcorp_kit.core.errors import KitError
+from sandcorp_kit.core.middleware import answer
+from sandcorp_kit.core.models import Outbox, Tenant
+from sandcorp_kit.core.signals import kit_error_answered
+from sandcorp_kit.jobs import registry, runner
+from sandcorp_kit.jobs.models import JobRun
+from sandcorp_kit.jobs.registry import JobContext
+from sandcorp_kit.mcp.registry import Tool, ToolContext, registered
+from sandcorp_kit.perm.models import Role, RoleAssignment
+from tests.mcp import kit_token, post, rpc
+from tests.oauth import oauth_client
+from tests.people import member
+from tests.vectors import Case, cases, load
+
+HTTP = load("core/compat/errors/http.json")
+MCP_TOOL = load("core/compat/errors/mcp-tool.json")
+WORKER = load("core/compat/errors/worker.json")
+START = datetime(2026, 3, 2, 9, 0, tzinfo=UTC)
+TOPIC = "test.compat"
+MCP_RESOURCE = "https://api.academy.test/mcp"
+
+
+def _symbol(path: str) -> type[BaseException]:
+    module, _, name = path.rpartition(".")
+    found = getattr(importlib.import_module(module), name)
+    assert isinstance(found, type) and issubclass(found, BaseException), path
+    return found
+
+
+def build(spec: Case) -> BaseException:
+    """벡터의 `{"class", "args", "kwargs"}` 로 예외를 만든다."""
+    return _symbol(spec["class"])(*spec["args"], **spec.get("kwargs", {}))
+
+
+# --- http ---
+
+
+def observe_http(case: Case) -> dict[str, object]:
+    error = build(case)
+    assert isinstance(error, KitError)
+    sent: list[object] = []
+
+    def receiver(sender: object, **kwargs: object) -> None:
+        sent.append(kwargs["error"])
+
+    kit_error_answered.connect(receiver, weak=False)
+    try:
+        response = answer(RequestFactory().get("/x"), error)
+    finally:
+        kit_error_answered.disconnect(receiver)
+    return {
+        "status": response.status_code,
+        "body": json.loads(response.content),
+        "headers": {
+            k: v for k, v in response.items() if k.lower() in ("www-authenticate", "retry-after")
+        },
+        "security": bool(error.security),
+        "signal": len(sent),
+    }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("case", cases(HTTP, {"class", "args", "kwargs"}))
+def test_http(case: Case) -> None:
+    assert observe_http(case) == case["expect"]
+
+
+# --- mcp-tool ---
+
+
+class _NoArgs(BaseModel):
+    pass
+
+
+@pytest.fixture
+def mcp_token(db: None) -> str:
+    install_test_keys()
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
+    role = Role.objects.create(tenant=hanbit, key="all", name="all", scopes=["thing.read"])
+    agent = member(hanbit, "agent")
+    RoleAssignment.objects.create(membership=agent, role=role)
+    app = oauth_client("claude", scopes=("thing.read",))
+    return kit_token(agent.user, app, hanbit, scope="thing.read", resource=MCP_RESOURCE)
+
+
+def observe_mcp_tool(case: Case, token: str) -> dict[str, object]:
+    def handler(ctx: ToolContext, args: _NoArgs) -> object:
+        raise build(case["raise"])
+
+    tool = Tool(name="t_compat", description="c", scope="thing.read", args=_NoArgs, handler=handler)
+    before = set(AuditEvent.objects.values_list("pk", flat=True))
+    with registered(tool):
+        body = post(
+            Client(),
+            rpc("tools/call", {"name": "t_compat", "arguments": {}}),
+            token=token,
+            **{"X-Tenant": "hanbit"},
+        ).json()
+    new = AuditEvent.objects.exclude(pk__in=before).order_by("action")
+    call = new.get(action="mcp.tool.called")
+    return {
+        "result": body["result"],
+        "audit": {"outcome": call.meta["outcome"], "error": call.meta["error"]},
+        "audit_actions": [event.action for event in new],
+    }
+
+
+@pytest.mark.parametrize("case", cases(MCP_TOOL, {"raise"}))
+def test_mcp_tool(case: Case, mcp_token: str) -> None:
+    assert observe_mcp_tool(case, mcp_token) == case["expect"]
+
+
+# --- worker ---
+
+
+@dataclass
+class _Handler:
+    send_raises: BaseException | None = None
+    lookup: Case | str | None = None
+    sends: int = 0
+    lookups: int = 0
+    failed_calls: list[str] = field(default_factory=list)
+
+    def send(self, row: Outbox) -> None:
+        self.sends += 1
+        if self.send_raises is not None:
+            raise self.send_raises
+
+    def lookup_(self, row: Outbox) -> outbox.Seen:
+        self.lookups += 1
+        if isinstance(self.lookup, dict):
+            raise build(self.lookup)
+        return outbox.Seen(self.lookup)
+
+    def failed(self, row: Outbox, error: str) -> None:
+        self.failed_calls.append(f"{row.status}:{error}")
+
+
+class _Adapter:
+    def __init__(self, handler: _Handler) -> None:
+        self.handler = handler
+
+    def send(self, row: Outbox) -> None:
+        self.handler.send(row)
+
+    def lookup(self, row: Outbox) -> outbox.Seen:
+        return self.handler.lookup_(row)
+
+    def failed(self, row: Outbox, error: str) -> None:
+        self.handler.failed(row, error)
+
+
+@pytest.fixture
+def clock() -> Iterator[FixedClock]:
+    with use_clock(FixedClock(START)) as value:
+        assert isinstance(value, FixedClock)
+        yield value
+
+
+def _outbox(case: Case) -> dict[str, object]:
+    tenant = Tenant.objects.create(slug="hanbit", name="한빛")
+    handler = _Handler(
+        send_raises=build(case["send_raises"]) if "send_raises" in case else None,
+        lookup=case.get("lookup"),
+    )
+    outbox.register(TOPIC, _Adapter(handler))
+    try:
+        with with_tenant(tenant):
+            row = outbox.enqueue(TOPIC, {"n": 1}, idempotency_key="k1")
+        start = case["start"]
+        rows = Outbox.objects.filter(pk=row.pk)
+        if start == "last_attempt":
+            rows.update(attempts=row.max_attempts - 1)
+        elif start == "reclaimed":
+            rows.update(
+                status=Outbox.Status.SENDING, attempts=1, locked_until=START - timedelta(seconds=1)
+            )
+        elif start == "retry_wait":
+            rows.update(status=Outbox.Status.PENDING, attempts=1, last_error="일시")
+        else:
+            assert start == "new", start
+        worker.run_once("w1")
+    finally:
+        outbox._handlers.pop(TOPIC, None)
+    row.refresh_from_db()
+    return {
+        "status": row.status,
+        "attempts": row.attempts,
+        "last_error": row.last_error,
+        "due_in_minutes": round((row.due_at - START).total_seconds() / 60),
+        "failed": handler.failed_calls,
+        "send_calls": handler.sends,
+        "lookup_calls": handler.lookups,
+    }
+
+
+def _jobrun(case: Case) -> dict[str, object]:
+    calls: list[str] = []
+
+    def body(run: JobContext) -> str:
+        calls.append(run.key)
+        if "body_raises" in case:
+            raise build(case["body_raises"])
+        return "ok"
+
+    registry.periodic(
+        "t.compat", cron="0 * * * *", tz="UTC", scope="global", retries=case["retries"]
+    )(body)
+    run = runner.run_now("t.compat", "w1")
+    row = JobRun.objects.get(pk=run.pk)
+    return {"status": row.status, "attempts": row.attempts, "error": row.error, "calls": len(calls)}
+
+
+def observe_worker(case: Case) -> dict[str, object]:
+    return _outbox(case) if case["target"] == "outbox" else _jobrun(case)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "case",
+    cases(WORKER, {"target", "start", "send_raises", "lookup", "retries", "body_raises"}),
+)
+def test_worker(case: Case, clock: FixedClock, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(registry, "_jobs", {})
+    assert observe_worker(case) == case["expect"]
