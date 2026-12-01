@@ -4,7 +4,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 
 import pytest
-from booking.models import Booking, Course
+from booking.models import Booking, Course, Student
 from django.db import models
 from django.test import override_settings
 
@@ -20,7 +20,11 @@ from sandcorp_kit.core.scoped import (
 from tests.vectors import Case, cases, load
 
 VECTOR = load("core/tenant-isolation.json")
-MODELS: dict[str, type[TenantScoped]] = {"booking": Booking, "course": Course}
+MODELS: dict[str, type[TenantScoped]] = {
+    "booking": Booking,
+    "course": Course,
+    "student": Student,
+}
 
 pytestmark = pytest.mark.django_db
 
@@ -33,7 +37,7 @@ class World:
         }
         self.rows: dict[str, TenantScoped] = {}
         self.names: dict[tuple[type[TenantScoped], object], str] = {}
-        for model, key in ((Course, "courses"), (Booking, "bookings")):
+        for model, key in ((Student, "students"), (Course, "courses"), (Booking, "bookings")):
             for name, spec in fx[key].items():
                 with with_tenant(self.tenants[spec["tenant"]]):
                     values = self.resolve(model, {k: v for k, v in spec.items() if k != "tenant"})
@@ -42,7 +46,7 @@ class World:
                 self.names[(model, obj.pk)] = name
 
     def resolve(self, model: type[TenantScoped], values: dict[str, object]) -> dict[str, object]:
-        """FK 값(`course`·`course_id`·`tenant`·`tenant_id`)의 픽스처 이름을 행·pk 로 바꾼다."""
+        """FK 값(`course`·`student`·`tenant` 와 그 `_id`)의 픽스처 이름을 행·pk 로 바꾼다."""
         out: dict[str, object] = {}
         for key, value in values.items():
             field = model._meta.get_field(key)

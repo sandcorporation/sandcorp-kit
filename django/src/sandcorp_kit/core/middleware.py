@@ -1,22 +1,19 @@
 """`TenantMiddleware` — 요청마다 테넌트 문맥을 열고 세션 주체를 붙인다.
 
-`AuthenticationMiddleware` 뒤에 둔다. 거부는 오류 형식 `{"error", "message"}` 로 답한다.
+`AuthenticationMiddleware` 뒤에 둔다. 거부와 뷰에서 난 `KitError` 는
+오류 형식(`errors.error_response`)으로 답한다.
 """
 
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 
-from django.http import HttpRequest, HttpResponse, JsonResponse
+from django.http import HttpRequest, HttpResponse
 
 from sandcorp_kit.core.conf import tenancy
 from sandcorp_kit.core.context import with_default_tenant, with_tenant
-from sandcorp_kit.core.errors import TenantError
+from sandcorp_kit.core.errors import KitError, TenantError
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.tenancy import resolve_tenant, session_principal, set_request_principal
-
-
-def error_response(error: TenantError) -> JsonResponse:
-    return JsonResponse({"error": error.code, "message": str(error)}, status=error.status)
 
 
 class TenantMiddleware:
@@ -35,8 +32,8 @@ class TenantMiddleware:
                 set_request_principal(request, session_principal(request))
                 return self.get_response(request)
         except TenantError as error:
-            return error_response(error)
+            return error.response()
 
     def process_exception(self, request: HttpRequest, exception: Exception) -> HttpResponse | None:
-        """뷰에서 난 테넌트 오류(문맥 없음·교차 참조)를 오류 형식으로 바꾼다."""
-        return error_response(exception) if isinstance(exception, TenantError) else None
+        """뷰에서 난 키트 오류(문맥 없음·교차 참조·목록 쿼리 등)를 오류 형식으로 바꾼다."""
+        return exception.response() if isinstance(exception, KitError) else None

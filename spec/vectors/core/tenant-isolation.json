@@ -11,6 +11,18 @@
         "slug": "b"
       }
     },
+    "students": {
+      "a_st": {
+        "tenant": "a",
+        "name": "가상 학생 1",
+        "phone": "010-0000-0001"
+      },
+      "b_st": {
+        "tenant": "b",
+        "name": "가상 학생 2",
+        "phone": "010-0000-0002"
+      }
+    },
     "courses": {
       "a_math": {
         "tenant": "a",
@@ -29,14 +41,14 @@
       "a_bk": {
         "tenant": "a",
         "course": "a_math",
-        "student_name": "가상 학생 1",
-        "status": "requested"
+        "status": "requested",
+        "student": "a_st"
       },
       "b_bk": {
         "tenant": "b",
         "course": "b_math",
-        "student_name": "가상 학생 2",
-        "status": "requested"
+        "status": "requested",
+        "student": "b_st"
       }
     }
   },
@@ -70,7 +82,8 @@
       "model": "booking",
       "values": {
         "course": "a_math",
-        "student_name": "가상 학생 3"
+        "student": "a_st",
+        "memo": "메모 3"
       },
       "expect": {
         "error": "tenant_required"
@@ -292,7 +305,8 @@
       "values": {
         "tenant": "a",
         "course": "a_math",
-        "student_name": "가상 학생 9"
+        "student": "a_st",
+        "memo": "메모 9"
       },
       "expect": {
         "error": "cross_tenant_reference"
@@ -307,7 +321,8 @@
       "values": {
         "tenant": "b",
         "course": "b_math",
-        "student_name": "가상 학생 3"
+        "student": "a_st",
+        "memo": "메모 3"
       },
       "expect": {
         "error": "cross_tenant_reference"
@@ -321,7 +336,8 @@
       "model": "booking",
       "values": {
         "course": "b_math",
-        "student_name": "가상 학생 3"
+        "student": "a_st",
+        "memo": "메모 3"
       },
       "expect": {
         "error": "cross_tenant_reference"
@@ -421,8 +437,9 @@
       "values": {
         "tenant": "a",
         "course": "a_math",
-        "student_name": "가상 학생 9",
-        "status": "cancelled"
+        "status": "cancelled",
+        "student": "a_st",
+        "memo": "메모 9"
       },
       "expect": {
         "error": "cross_tenant_reference"
@@ -436,7 +453,8 @@
       "model": "booking",
       "values": {
         "course": "b_math",
-        "student_name": "가상 학생 3"
+        "student": "a_st",
+        "memo": "메모 3"
       },
       "expect": {
         "error": "cross_tenant_reference"
@@ -451,7 +469,8 @@
       "values": {
         "tenant": "b",
         "course": "b_math",
-        "student_name": "가상 학생 3"
+        "student": "a_st",
+        "memo": "메모 3"
       },
       "expect": {
         "error": "cross_tenant_reference"
@@ -482,7 +501,8 @@
       "model": "booking",
       "values": {
         "course": "a_math",
-        "student_name": "가상 학생 3"
+        "student": "a_st",
+        "memo": "메모 3"
       },
       "expect": {
         "rows": 1,
@@ -532,7 +552,8 @@
       "model": "booking",
       "values": {
         "course": "a_math",
-        "student_name": "가상 학생 3"
+        "student": "a_st",
+        "memo": "메모 3"
       },
       "expect": {
         "rows": 1,

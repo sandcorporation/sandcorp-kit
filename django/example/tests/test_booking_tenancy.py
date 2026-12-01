@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 import pytest
-from booking.models import Booking, Course
+from booking.models import Booking, Course, Student
 from django.contrib.auth.models import User
 from django.test import Client, override_settings
 
@@ -26,7 +26,8 @@ def _academy(slug: str) -> Academy:
     with with_tenant(tenant):
         course = Course.objects.create(name="수학 1반")
         other = Course.objects.create(name="수학 2반")
-        booking = Booking.objects.create(course=course, student_name="가상 학생")
+        student = Student.objects.create(name="가상 학생", phone="010-0000-0001")
+        booking = Booking.objects.create(course=course, student=student)
     return Academy(tenant, course, other, booking)
 
 
@@ -46,7 +47,7 @@ def test_staff_reads_own_academy_booking(world: tuple[Academy, Academy, Client])
     response = client.get(f"/api/bookings/{hanbit.booking.pk}", headers={"X-Tenant": "hanbit"})
 
     assert response.status_code == 200
-    assert response.json()["course_id"] == hanbit.course.pk
+    assert response.json()["course"] == hanbit.course.pk
 
 
 def test_subdomain_selects_the_academy(world: tuple[Academy, Academy, Client]) -> None:
@@ -133,7 +134,8 @@ def test_request_without_academy_is_refused(world: tuple[Academy, Academy, Clien
 def test_single_academy_needs_no_tenant_header() -> None:
     staff = User.objects.create(username="owner")
     course = Course.objects.create(name="수학 1반")
-    booking = Booking.objects.create(course=course, student_name="가상 학생")
+    student = Student.objects.create(name="가상 학생", phone="010-0000-0001")
+    booking = Booking.objects.create(course=course, student=student)
     client = Client()
     client.force_login(staff)
 
