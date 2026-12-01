@@ -5,13 +5,15 @@ from typing import ClassVar
 from django.db import models
 
 from sandcorp_kit.core.fields import FieldRule, FieldRules
-from sandcorp_kit.core.models import TenantScoped
+from sandcorp_kit.core.models import Membership, TenantScoped
 
 # 학생 연락처를 읽는 스코프(spec/modules/core.md 「필드 공개」의 예).
 READ_CONTACT = "student.read_contact"
 # 예약 스코프(spec/modules/perm.md 「데모」). 역할 선언은 config/settings.py.
 READ_BOOKING = "booking.read"
 UPDATE_BOOKING = "booking.update"
+# 담당이 아닌 수업의 예약도 고치는 스코프(원장). 없으면 객체 규칙 `OwnCourseOnly` 가 막는다.
+UPDATE_ANY_BOOKING = "booking.update_any"
 # 예약을 확정하는 스코프. 없으면 거부가 보안 기록에 남는다(spec/modules/audit.md).
 CONFIRM_BOOKING = "booking.confirm"
 
@@ -33,6 +35,10 @@ class Student(TenantScoped):
 
 class Course(TenantScoped):
     name = models.CharField(max_length=200)
+    # 담당 강사(멤버십). 비어 있으면 원장만 이 수업의 예약을 고친다.
+    instructor = models.ForeignKey(
+        Membership, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
 
     def __str__(self) -> str:
         return self.name

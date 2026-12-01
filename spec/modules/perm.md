@@ -2,7 +2,7 @@
 
 설계: [`docs/design.md`](../../docs/design.md) M1. 벡터: [`vectors/perm/`](../vectors/perm/).
 HTTP 규약: [`openapi/perm.yaml`](../openapi/perm.yaml). 이벤트: `perm.role.changed`([`events.md`](../events.md)).
-의존: core, audit. 객체 규칙(`@rule`·`filter`)은 K06, 클라이언트 서비스 역할(`ClientRoleAssignment`)은 K09.
+의존: core, audit. 클라이언트 서비스 역할(`ClientRoleAssignment`)은 K09.
 
 ## 설정
 
@@ -80,17 +80,42 @@ Django: `ScopeMiddleware` 가 요청마다(질의 1회) 세션 주체(`iss=kit:s
 ## 판단
 
 ```python
-from sandcorp_kit.perm.check import check, require, require_scope, current_principal
+from sandcorp_kit.perm.check import check, filter, require, require_scope, current_principal
 
 check(principal, "booking.update", booking)   # → ALLOWED 또는 Denied(reason) — 기록하지 않는다
 require(principal, "booking.update", booking) # 거부면 보안 기록 + 403 insufficient_scope
+filter(principal, "booking.update", qs)       # check 가 허가할 행만 남긴 쿼리셋 — 기록하지 않는다
 
 @require_scope("booking.read")                # 로그인 없으면 401, 스코프 없으면 403 + 보안 기록
 def booking_list(request): ...
 ```
 
-- 순서: 실효 스코프 → 스코프 → (K06 객체 규칙) → 테넌트. 거부 까닭 `reason` 은 `scope`·`rule`·`tenant`.
+- 순서: 실효 스코프 → 스코프 → 객체 규칙 → 테넌트. 거부 까닭 `reason` 은 `scope`·`rule`·`tenant`.
+  `obj` 를 넘겼고 (스코프, `type(obj)`)에 규칙이 있으면 모두 참이어야 한다(아니면 `rule`).
   `obj` 에 `tenant_id` 가 있고 주체의 `tenant_id` 와 다르면 `tenant`.
+- `filter` 는 같은 순서를 쿼리로: 스코프가 없으면 빈 쿼리셋, 규칙의 쿼리 필터를 모두 걸고,
+  모델에 `tenant` 가 있으면 주체의 `tenant_id` 행만. 목록에서 빠지는 것은 거부가 아니라 기록하지 않는다.
+
+## 객체 규칙
+
+```python
+from sandcorp_kit.perm.rules import rule
+
+@rule("booking.update", Booking)
+class OwnCourseOnly:
+    @staticmethod
+    def test(principal, booking) -> bool: ...          # 객체 하나
+    @staticmethod
+    def filter(principal, qs) -> QuerySet: ...         # 같은 뜻의 쿼리
+```
+
+- 규칙 = (구체 스코프, 모델)에 거는 `test`·`filter` **짝**. 둘 중 하나라도 없거나 스코프가 와일드카드면 등록할 때
+  `ImproperlyConfigured`. 같은 (스코프, 모델)에 여럿이면 모두 통과해야 한다(AND). 등록은 앱 `ready()` 에서 모듈을 불러서.
+- 규칙은 스코프를 가진 주체에만 불린다. 「모두 고칠 수 있는」 주체는 규칙 안에서 더 넓은 스코프(예: `booking.update_any`)로 연다 —
+  규칙 밖 예외(주체 종류 면제 등)는 없다.
+- 두 함수는 같은 답이어야 한다: 어떤 주체·행이든 `check(p, s, row)` 허가 ⇔ `row ∈ filter(p, s, qs)`.
+  구현은 주체×객체 짝을 모두 도는 속성 시험으로 이것을 확인한다.
+- 거부는 `require` 가 보안 기록 1건(action = 스코프, `meta.reason = "rule"`, 대상 = 그 객체)으로 남긴다.
 - `check` 는 판단만 한다(화면 버튼 표시 등). 막는 길(`require`·`@require_scope`)은 거부마다 보안 기록 1건 —
   action 은 요구한 스코프, `meta.reason` 은 거부 까닭. 업무 트랜잭션이 롤백돼도 남는다(audit 「두 저장 경로」).
 - `require` 는 주체에 `tenant_id` 가 없으면 먼저 문맥 테넌트를 요구한다 — 다중 모드에서 문맥이 없으면 400 `tenant_required`(역할은 테넌트마다다).
@@ -132,10 +157,12 @@ def booking_list(request): ...
 |---|---|
 | owner(원장 위) | `*` |
 | admin(원장) | `role.*`·`member.manage`·`audit.read`·`booking.*`·`student.*`·`course.*` |
-| staff(강사) | `booking.read`·`booking.update`·`audit.read` |
+| staff(강사) | `booking.read`·`booking.update`·`audit.read` (자기 수업만 — 객체 규칙) |
 | viewer(열람자) | `booking.read` |
 
 - `GET /api/bookings`·`GET /api/bookings/<id>` 는 `booking.read`, `PATCH`·수업 바꾸기는 `booking.update`, 확정은 `booking.confirm` 도.
   학생 연락처(`student.read_contact`)는 admin 만 본다.
+- 객체 규칙 `OwnCourseOnly`(`booking.update`, `Booking`): 예약 수업의 담당 강사(`Course.instructor` 멤버십)이거나
+  `booking.update_any`(원장은 `booking.*` 로 가짐)가 있어야 고치기·수업 바꾸기가 된다. 아니면 403 + 보안 기록 `reason = "rule"`.
 - 열람자는 목록만 — 고치기·감사 타임라인·역할 목록은 403. 강사는 고치되 확정하지 못한다.
 - 원장은 `/kit/perm/` 으로 역할을 나누지만 기본 역할 고치기·자기에게 배정·owner 배정·자기보다 넓은 역할 편집이 모두 거부되고 보안 기록이 남는다.
