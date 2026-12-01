@@ -85,6 +85,9 @@ RFC 6238: HMAC-SHA-1, 30초 칸, 6자리. 공유 비밀은 20바이트 base32(�
 - 비밀번호가 바뀌면 Django 세션 인증 해시가 달라져 **그 사용자의 다른 세션이 다음 요청에서 모두 끊긴다**. 신호
   `sandcorp_kit.auth.signals.password_changed(user)` — `kit_auth` 가 받아 그 사용자의 살아 있는 리프레시 패밀리를 모두 폐기한다
   (`revoke_reason="password_changed"`, 감사 `auth.refresh.revoked` 1건: `meta.reason`·`meta.families`).
+  키트 밖의 변경 길(Django `SetPasswordForm`·admin 비밀번호 폼·`changepassword`·`set_password()`/`set_unusable_password()` 뒤
+  `save()`)도 같다: 사용자 모델 저장 때 비밀번호 해시가 저장된 것과 다르면 같은 폐기·감사를 남긴다.
+  `QuerySet.update(password=…)` 는 모델 신호가 없어 잡지 못한다 — 그 길을 쓰면 `password_changed` 를 직접 보낸다.
 
 ## 소셜 로그인
 

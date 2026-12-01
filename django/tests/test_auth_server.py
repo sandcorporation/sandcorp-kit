@@ -486,3 +486,76 @@ def test_password_change_revokes_refresh_family(owner: Membership, app: OAuthCli
     assert changed.status_code == 204
     assert refresh(https(), tokens["refresh_token"]).status_code == 400
     assert RefreshTokenFamily.objects.get().revoke_reason == "password_changed"
+
+
+def _revoked_once(tokens: dict[str, str]) -> None:
+    assert refresh(https(), tokens["refresh_token"]).status_code == 400
+    assert RefreshTokenFamily.objects.get().revoke_reason == "password_changed"
+    event = AuditEvent.objects.get(action="auth.refresh.revoked")
+    assert event.meta == {"reason": "password_changed", "families": 1}
+
+
+def test_django_setpasswordform_revokes_refresh(owner: Membership, app: OAuthClient) -> None:
+    from django.contrib.auth.forms import SetPasswordForm
+
+    tokens = issue(sign_in(owner.user_id))
+    user = User.objects.get(pk=owner.user_id)
+    form = SetPasswordForm(
+        user, {"new_password1": "brand-new-pass-1", "new_password2": "brand-new-pass-1"}
+    )
+    assert form.is_valid(), form.errors
+    form.save()
+    _revoked_once(tokens)
+
+
+def test_admin_password_form_revokes_refresh(owner: Membership, app: OAuthClient) -> None:
+    from django.contrib.auth.forms import AdminPasswordChangeForm
+
+    tokens = issue(sign_in(owner.user_id))
+    user = User.objects.get(pk=owner.user_id)
+    form = AdminPasswordChangeForm(
+        user, {"password1": "brand-new-pass-1", "password2": "brand-new-pass-1"}
+    )
+    assert form.is_valid(), form.errors
+    form.save()
+    _revoked_once(tokens)
+
+
+def test_changepassword_command_revokes_refresh(
+    owner: Membership, app: OAuthClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from io import StringIO
+
+    from django.core.management import call_command
+
+    tokens = issue(sign_in(owner.user_id))
+    monkeypatch.setattr("getpass.getpass", lambda prompt="": "brand-new-pass-1")
+    username = User.objects.get(pk=owner.user_id).username
+    call_command("changepassword", username, stdout=StringIO())
+    _revoked_once(tokens)
+
+
+@pytest.mark.parametrize("unusable", [False, True])
+def test_set_password_and_save_revokes_refresh(
+    owner: Membership, app: OAuthClient, unusable: bool
+) -> None:
+    tokens = issue(sign_in(owner.user_id))
+    user = User.objects.get(pk=owner.user_id)
+    if unusable:
+        user.set_unusable_password()
+    else:
+        user.set_password("brand-new-pass-1")
+    user.save()
+    _revoked_once(tokens)
+
+
+def test_user_save_without_password_change_keeps_refresh(
+    owner: Membership, app: OAuthClient
+) -> None:
+    tokens = issue(sign_in(owner.user_id))
+    user = User.objects.get(pk=owner.user_id)
+    user.first_name = "바뀐 이름"
+    user.save()
+    User.objects.only("pk").get(pk=owner.user_id).save()  # 미룬 password
+    assert RefreshTokenFamily.objects.get().revoked_at is None
+    assert refresh(https(), tokens["refresh_token"]).status_code == 200
