@@ -1,0 +1,60 @@
+[build-system]
+requires = ["uv_build>=0.12,<0.13"]
+build-backend = "uv_build"
+
+[project]
+name = "sandcorp-kit"
+version = "0.1.0"
+description = "외주 업무 시스템 공통 키트 (Django)"
+requires-python = ">=3.12"
+dependencies = ["django>=5.2,<6.2"]
+
+[dependency-groups]
+dev = [
+    "django-stubs>=6.1",
+    "mypy>=2.4",
+    "pytest>=9.2",
+    "pytest-django>=4.14",
+    "pytest-timeout>=2.4",
+    "ruff>=0.17",
+]
+# 지원 행렬(docs/design.md §3). 셋은 서로 배타라 한 번에 하나만 설치한다.
+django52 = ["django>=5.2,<5.3"]
+django60 = ["django>=6.0,<6.1"]
+django61 = ["django>=6.1,<6.2"]
+# CI 시험용 DB 드라이버. 키트의 런타임 의존성이 아니다(mysqlclient 는 GPL).
+postgres = ["psycopg[binary]>=3.3"]
+mysql = ["mysqlclient>=2.2"]
+
+[tool.uv]
+default-groups = ["dev", "django52"]
+conflicts = [[{ group = "django52" }, { group = "django60" }, { group = "django61" }]]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings"
+pythonpath = ["example"]
+testpaths = ["tests", "example/tests"]
+addopts = "--strict-markers --strict-config"
+# 멈춤 방지용 벽시계 한도. 본문 CPU 한도는 conftest.py.
+timeout = 10
+filterwarnings = ["error"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "DJ", "RUF"]
+# 한국어 주석·문자열의 전각 문장부호를 허용한다.
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["mypy_django_plugin.main"]
+mypy_path = ["src", "example"]
+files = ["src", "example", "tests", "conftest.py"]
+explicit_package_bases = true
+
+[tool.django-stubs]
+django_settings_module = "config.settings"

@@ -1,0 +1,115 @@
+name: PR 검사
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TEST_CPU_LIMIT: "1.5"
+
+# 지원 행렬: docs/design.md §3. DB 서버는 시험용이며 러너 안에서만 열린다(비밀번호 없음).
+jobs:
+  postgres:
+    name: Py ${{ matrix.python }} / Django ${{ matrix.django }} / PostgreSQL ${{ matrix.db }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { python: "3.12", django: "5.2", group: django52, db: "14" }
+          - { python: "3.13", django: "6.0", group: django60, db: "16" }
+          - { python: "3.14", django: "6.1", group: django61, db: "17" }
+    services:
+      db:
+        image: postgres:${{ matrix.db }}
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      DB_ENGINE: postgres
+      DB_USER: postgres
+      DB_NAME: postgres
+      DB_PORT: "5432"
+      EXPECT_PYTHON: ${{ matrix.python }}
+      EXPECT_DJANGO: ${{ matrix.django }}
+      EXPECT_DB: postgresql:${{ matrix.db }}
+    defaults:
+      run:
+        working-directory: django
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync --locked --no-default-groups --group dev --group ${{ matrix.group }} --group postgres
+      - run: uv run --no-sync ruff check .
+      - run: uv run --no-sync ruff format --check .
+      - run: uv run --no-sync mypy
+      - run: uv run --no-sync pytest -rs
+
+  mysql:
+    name: Py ${{ matrix.python }} / Django ${{ matrix.django }} / MySQL ${{ matrix.db }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { python: "3.13", django: "5.2", group: django52, db: "8.0" }
+          - { python: "3.14", django: "6.1", group: django61, db: "8.4" }
+    services:
+      db:
+        image: mysql:${{ matrix.db }}
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+          MYSQL_DATABASE: sandcorp_kit
+        ports: ["3306:3306"]
+        # TCP 로 확인한다. 초기화 중의 임시 서버는 TCP 를 열지 않는다.
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1"
+          --health-interval 3s --health-timeout 5s --health-retries 40
+    env:
+      DB_ENGINE: mysql
+      DB_USER: root
+      DB_PORT: "3306"
+      EXPECT_PYTHON: ${{ matrix.python }}
+      EXPECT_DJANGO: ${{ matrix.django }}
+      EXPECT_DB: mysql:${{ matrix.db }}
+    defaults:
+      run:
+        working-directory: django
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: sudo apt-get update -q && sudo apt-get install -yq pkg-config default-libmysqlclient-dev
+      - run: uv sync --locked --no-default-groups --group dev --group ${{ matrix.group }} --group mysql
+      - run: uv run --no-sync ruff check .
+      - run: uv run --no-sync ruff format --check .
+      - run: uv run --no-sync mypy
+      - run: uv run --no-sync pytest -rs
+
+  # 행렬 전체의 결과를 모은 필수 검사 하나.
+  pr-check:
+    name: pr-check
+    if: always()
+    needs: [postgres, mysql]
+    runs-on: ubuntu-24.04
+    steps:
+      - run: test "$POSTGRES" = success && test "$MYSQL" = success
+        env:
+          POSTGRES: ${{ needs.postgres.result }}
+          MYSQL: ${{ needs.mysql.result }}
