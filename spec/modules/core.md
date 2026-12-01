@@ -510,7 +510,8 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | 준비 검사 `readyz` | `probe` | `core/compat/errors/direct.json#readyz_ready` | `core/compat/errors/direct.json#readyz_worker_stale` |
 | 엑셀 가져오기 줄 오류 | `sheets-row` | `sheets/import-files.json` | `core/compat/errors/sheets-row.json`·`sheets/import-cells.json` |
 | 키트 관리 명령 | `cli` | `test_core_error_entrances.py::test_cli_success_passes_through` | `core/config-errors.json#cli_*` |
-| MCP 전송·인자 파싱·도구 실행 | `mcp-transport`·`mcp-tool` | 해당 없음 — Y03 | 해당 없음 — Y03 |
+| MCP 도구 실행(`tools/call` handler) | `mcp-tool` | `test_mcp_tool_success_passes_through` | `compat/errors/mcp-tool.json`(갈래·설정 오류·그 밖 예외), `test_mcp_tool_conflict_is_tool_result`·`test_mcp_tool_config_error_alerts_and_hides` |
+| MCP 전송·인자 파싱 | `mcp-transport` | `mcp/2025-11-25/transport.json` | `compat/errors/direct.json#mcp_bearer_malformed`·`#mcp_origin_forbidden` |
 | Outbox·`kit_jobs`·구독 배달 | `worker` | 해당 없음 — Y04 | 해당 없음 — Y04 |
 
 ### 공유 허용

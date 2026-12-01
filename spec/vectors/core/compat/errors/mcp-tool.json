@@ -7,11 +7,13 @@
     {
       "name": "tool_error",
       "raise": {
-        "class": "sandcorp_kit.mcp.registry.ToolError",
+        "class": "sandcorp_kit.core.errors.Rejected",
         "args": [
-          "approval_required",
           "사람 승인 도구는 승인 큐가 실행한다"
-        ]
+        ],
+        "kwargs": {
+          "code": "approval_required"
+        }
       },
       "expect": {
         "result": {
@@ -23,7 +25,8 @@
           ],
           "structuredContent": {
             "error": "approval_required",
-            "message": "사람 승인 도구는 승인 큐가 실행한다"
+            "message": "사람 승인 도구는 승인 큐가 실행한다",
+            "fields": {}
           },
           "isError": true
         },
@@ -54,7 +57,8 @@
           ],
           "structuredContent": {
             "error": "not_found",
-            "message": "없는 행"
+            "message": "없는 행",
+            "fields": {}
           },
           "isError": true
         },
@@ -92,7 +96,12 @@
           ],
           "structuredContent": {
             "error": "invalid_args",
-            "message": "인자가 틀렸다"
+            "message": "인자가 틀렸다",
+            "fields": {
+              "title": [
+                "required"
+              ]
+            }
           },
           "isError": true
         },
@@ -123,7 +132,8 @@
           ],
           "structuredContent": {
             "error": "proposal_conflict",
-            "message": "이미 결정됐다"
+            "message": "이미 결정됐다",
+            "fields": {}
           },
           "isError": true
         },
@@ -154,7 +164,8 @@
           ],
           "structuredContent": {
             "error": "invalid_confirm_token",
-            "message": "확인 토큰이 올바르지 않다 — 미리보기부터 다시 부른다"
+            "message": "확인 토큰이 올바르지 않다 — 미리보기부터 다시 부른다",
+            "fields": {}
           },
           "isError": true
         },
@@ -186,7 +197,8 @@
           ],
           "structuredContent": {
             "error": "insufficient_scope",
-            "message": "스코프 없음"
+            "message": "스코프 없음",
+            "fields": {}
           },
           "isError": true
         },
@@ -217,7 +229,8 @@
           ],
           "structuredContent": {
             "error": "internal_error",
-            "message": "도구 실행 중 오류가 났다"
+            "message": "도구 실행 중 오류가 났다",
+            "fields": {}
           },
           "isError": true
         },
@@ -248,7 +261,8 @@
           ],
           "structuredContent": {
             "error": "internal_error",
-            "message": "도구 실행 중 오류가 났다"
+            "message": "도구 실행 중 오류가 났다",
+            "fields": {}
           },
           "isError": true
         },
@@ -279,7 +293,8 @@
           ],
           "structuredContent": {
             "error": "role_protected",
-            "message": "보호된 역할"
+            "message": "보호된 역할",
+            "fields": {}
           },
           "isError": true
         },
@@ -310,7 +325,8 @@
           ],
           "structuredContent": {
             "error": "unauthenticated",
-            "message": "로그인 필요"
+            "message": "로그인 필요",
+            "fields": {}
           },
           "isError": true
         },
@@ -341,7 +357,8 @@
           ],
           "structuredContent": {
             "error": "ai_unavailable",
-            "message": "잠시 뒤"
+            "message": "잠시 뒤",
+            "fields": {}
           },
           "isError": true
         },
@@ -372,7 +389,8 @@
           ],
           "structuredContent": {
             "error": "internal_error",
-            "message": "도구 실행 중 오류가 났다"
+            "message": "도구 실행 중 오류가 났다",
+            "fields": {}
           },
           "isError": true
         },

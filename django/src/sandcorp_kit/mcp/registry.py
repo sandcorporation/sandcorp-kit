@@ -46,15 +46,6 @@ class ToolContext:
     request_id: str
 
 
-class ToolError(Exception):
-    """도구 실패(`result.isError`). `code` 는 짧은 이름, `message` 는 사람에게 보일 문장."""
-
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
-
-
 type Handler = Callable[[ToolContext, Any], object]  # Any: 도구마다 다른 인자 모델
 
 CONFIRM_ARG = "confirm_token"

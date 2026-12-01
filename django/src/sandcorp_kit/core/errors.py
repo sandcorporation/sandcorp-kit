@@ -138,6 +138,13 @@ class NotPermitted(KitError):
     status = 403
     audit: ClassVar[str] = "denied"
 
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        # MCP 감사 `denied` 는 갈래가 아니라 클래스가 정한다 — 선언하지 않은 하위는 지금처럼
+        # `tool_error`(호환 벡터 `core/compat/errors/mcp-tool.json`).
+        super().__init_subclass__(**kwargs)
+        if "audit" not in vars(cls):
+            cls.audit = "tool_error"
+
 
 class NeedsHuman(KitError):
     """갈래 — 자동으로 더 갈 수 없다(결과를 모름·운영자 확인). 실패로 세지 않는다."""
@@ -177,11 +184,12 @@ class Unauthenticated(NotPermitted):
 
 
 class InsufficientScope(NotPermitted):
-    """주체에게 그 동작의 스코프가 없다. 보안 기록에 남는다."""
+    """주체에게 그 동작의 스코프가 없다. 보안 기록에 남는다. MCP 감사는 `denied`."""
 
     code = "insufficient_scope"
     status = 403
     security = True
+    audit: ClassVar[str] = "denied"
 
 
 class InvalidArgs(Rejected):

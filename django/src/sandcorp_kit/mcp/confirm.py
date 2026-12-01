@@ -17,6 +17,7 @@ import json
 import re
 from collections.abc import Mapping
 from datetime import datetime, timedelta
+from typing import ClassVar
 
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import IntegrityError, transaction
@@ -25,7 +26,7 @@ from django.utils.crypto import constant_time_compare, salted_hmac
 from sandcorp_kit.audit.security import record_security
 from sandcorp_kit.core import ids
 from sandcorp_kit.core.clock import now
-from sandcorp_kit.core.errors import KitError
+from sandcorp_kit.core.errors import Rejected
 from sandcorp_kit.core.principal import Principal
 
 TTL = timedelta(seconds=300)
@@ -33,11 +34,12 @@ _SALT = "sandcorp_kit.mcp.confirm"
 _SHAPE = re.compile(r"[A-Za-z0-9_-]{1,2048}\.[A-Za-z0-9_-]{1,128}")
 
 
-class ConfirmRejected(KitError):
-    """확인 토큰을 받지 않았다. 까닭(`reason`)은 보안 기록에만."""
+class ConfirmRejected(Rejected):
+    """확인 토큰을 받지 않았다. 까닭(`reason`)은 보안 기록에만. MCP 감사는 `denied`."""
 
     code = "invalid_confirm_token"
     status = 400
+    audit: ClassVar[str] = "denied"
 
     def __init__(self, reason: str) -> None:
         super().__init__("확인 토큰이 올바르지 않다 — 미리보기부터 다시 부른다")

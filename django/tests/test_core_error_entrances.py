@@ -17,9 +17,17 @@ from django.http import Http404, HttpRequest, HttpResponse
 from django.test import Client
 from django.urls import path
 
+from sandcorp_kit.auth.testing import install_test_keys
 from sandcorp_kit.core.commands import KitCommand
 from sandcorp_kit.core.errors import Conflict, KitConfigError
+from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.signals import kit_ops_alert
+from sandcorp_kit.mcp.registry import Tool, ToolContext, registered
+from sandcorp_kit.perm.models import Role, RoleAssignment
+from tests.mcp import kit_token, post, rpc
+from tests.oauth import oauth_client
+from tests.people import member
+from tests.test_vectors_core_compat_errors import MCP_RESOURCE, _NoArgs
 from tests.vectors import Case, cases, load
 
 CONFIG = load("core/config-errors.json")
@@ -159,3 +167,71 @@ def test_conflict_in_kit_command_is_exit_1(alerts: list[str]) -> None:
     with pytest.raises(CommandError) as raised:
         call_command(_Command())
     assert (raised.value.returncode, alerts) == (1, [])
+
+
+# --- MCP 도구 실행 입구(Y03): 갈래 오류는 도구 결과, 설정 오류는 알림 + internal_error ---
+
+
+def _mcp_call(token: str, error: BaseException | None) -> dict[str, object]:
+    def handler(ctx: ToolContext, args: _NoArgs) -> object:
+        if error is not None:
+            raise error
+        return {"ok": True}
+
+    tool = Tool(
+        name="t_entrance", description="e", scope="thing.read", args=_NoArgs, handler=handler
+    )
+    with registered(tool):
+        body = post(
+            Client(),
+            rpc("tools/call", {"name": "t_entrance", "arguments": {}}),
+            token=token,
+            **{"X-Tenant": "hanbit"},
+        ).json()
+    result = body["result"]
+    assert isinstance(result, dict)
+    return result
+
+
+@pytest.fixture
+def mcp_token(db: None) -> str:
+    install_test_keys()
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
+    role = Role.objects.create(tenant=hanbit, key="all", name="all", scopes=["thing.read"])
+    agent = member(hanbit, "agent")
+    RoleAssignment.objects.create(membership=agent, role=role)
+    app = oauth_client("claude", scopes=("thing.read",))
+    return kit_token(agent.user, app, hanbit, scope="thing.read", resource=MCP_RESOURCE)
+
+
+def test_mcp_tool_success_passes_through(mcp_token: str, alerts: list[str]) -> None:
+    result = _mcp_call(mcp_token, None)
+    assert (result["isError"], result["structuredContent"], alerts) == (False, {"ok": True}, [])
+
+
+def test_mcp_tool_conflict_is_tool_result(mcp_token: str, alerts: list[str]) -> None:
+    result = _mcp_call(mcp_token, Conflict("이미 했다"))
+    assert result["isError"] is True
+    assert result["structuredContent"] == {
+        "error": "conflict",
+        "message": "이미 했다",
+        "fields": {},
+    }
+    assert alerts == []
+
+
+def test_mcp_tool_config_error_alerts_and_hides(mcp_token: str, alerts: list[str]) -> None:
+    result = _mcp_call(mcp_token, KitConfigError("UNKNOWN 어댑터"))
+    assert result["isError"] is True
+    assert result["structuredContent"]["error"] == "internal_error"  # type: ignore[index]
+    assert "UNKNOWN" not in str(result)
+    assert alerts == ["mcp-tool"]
+
+
+def test_mcp_tool_other_exception_is_internal_without_alert(
+    mcp_token: str, alerts: list[str]
+) -> None:
+    result = _mcp_call(mcp_token, RuntimeError("비밀 문장"))
+    assert result["structuredContent"]["error"] == "internal_error"  # type: ignore[index]
+    assert "비밀 문장" not in str(result)
+    assert alerts == []

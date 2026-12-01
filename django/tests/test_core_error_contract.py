@@ -52,8 +52,8 @@ CORE_MD = ROOT / "spec/modules/core.md"
 NONSTANDARD = {"oauth", "oauth-redirect", "mcp-transport", "probe"}
 # 직접 응답을 만드는 이름. `error_response(code, message, status)` 는 위치 인자, 나머지는 `status=`.
 DIRECT = {"error_response", "JsonResponse", "HttpResponse"}
-# 아직 갈래에 놓지 않은 클래스 — Y03 이 비운다(MCP 확인 토큰, 감사 `denied` 와 함께).
-NOT_YET_BRANCHED = {"mcp.confirm.ConfirmRejected"}
+# 아직 갈래에 놓지 않은 클래스 — 없다(Y03 에서 비웠다). 새 클래스는 처음부터 갈래 하위로 만든다.
+NOT_YET_BRANCHED: set[str] = set()
 
 
 # --- 계약표 읽기 ---
@@ -163,7 +163,7 @@ class _Scanner(ast.NodeVisitor):
         self.function: list[str] = []
         self.local: set[str] = set()
         self.status_at: dict[str, int] = {}  # 래퍼 이름 → `status` 인자 자리
-        self.kit_classes = {cls.__name__ for cls in kit_error_classes()} | {"ToolError"}
+        self.kit_classes = {cls.__name__ for cls in kit_error_classes()}
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
         self.function.append(node.name)
@@ -236,8 +236,6 @@ class _Scanner(ast.NodeVisitor):
         if name not in self.kit_classes:
             return
         code = next((k.value for k in node.keywords if k.arg == "code"), None)
-        if code is None and name == "ToolError" and node.args:
-            code = node.args[0]
         if code is None:
             return
         if not (isinstance(code, ast.Constant) and isinstance(code.value, str)):

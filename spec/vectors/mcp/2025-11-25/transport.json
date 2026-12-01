@@ -889,7 +889,8 @@
           "id": 1,
           "structured": {
             "error": "too_big",
-            "message": "too big"
+            "message": "too big",
+            "fields": {}
           },
           "is_error": true
         },
