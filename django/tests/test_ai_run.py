@@ -37,6 +37,7 @@ from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.jobs.registry import get as registered
+from tests import event_compat
 
 RECORDED = Path(__file__).resolve().parents[2] / "spec" / "vectors" / "ai" / "recorded"
 START = datetime(2026, 3, 10, 1, 0, tzinfo=UTC)
@@ -447,3 +448,14 @@ def test_remote_route_falls_back_to_openai(tenant: Tenant, clock: FixedClock) ->
     assert (run.status, run.provider, run.model) == ("ok", "openai", "gpt-example")
     assert run.usage == {"in": 15, "out": 10, "cached": 4}
     assert AiRun.objects.get(pk=run.fallback_from_id).provider == "anthropic"
+
+
+def test_compat_vector_run_completed(tenant: Tenant, fake: FakeProvider) -> None:
+    """호환 벡터 `core/events/ai.run.completed.json` — 정산·한도 거부 두 길."""
+    with event_compat.recording("ai.run.completed") as seen:
+        _run()
+    event_compat.check("settled", seen, "ai.run.completed")
+    limited = override_settings(SANDCORP_KIT=ai(MONTHLY_LIMIT_KRW=1))
+    with event_compat.recording("ai.run.completed") as seen, limited:
+        _run()
+    event_compat.check("budget_exceeded", seen, "ai.run.completed")

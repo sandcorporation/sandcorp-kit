@@ -26,6 +26,7 @@ from sandcorp_kit.perm.models import Role
 from sandcorp_kit.sheets import importing
 from sandcorp_kit.sheets.models import ImportJob
 from sandcorp_kit.sheets.signals import import_committed
+from tests import event_compat
 from tests.people import login, member
 
 if TYPE_CHECKING:
@@ -425,3 +426,12 @@ def test_two_jobs_create_same_key_at_once(live_world: World) -> None:
     with with_tenant(world.hanbit):
         assert Student.objects.filter(phone="010-0000-0015").count() == 1
         assert ImportJob.objects.filter(status="committed").count() == codes.count(200)
+
+
+def test_compat_vector_import_committed(world: World) -> None:
+    """호환 벡터 `core/events/sheets.import.committed.json`."""
+    row: Row = ["가상 학생 1 새이름", "010-0000-0001", None, "수학 1반"]
+    job_id = _upload(world.director, _xlsx([row])).json()["id"]
+    with event_compat.recording("sheets.import.committed") as seen:
+        _commit(world.director, job_id, "valid_only")
+    event_compat.check("valid_only", seen, "sheets.import.committed")

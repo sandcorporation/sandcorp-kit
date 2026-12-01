@@ -24,6 +24,7 @@ from sandcorp_kit.notify.channels import (
     use_channels,
 )
 from sandcorp_kit.notify.models import Message, Template
+from tests import event_compat
 from tests.mail import failing_mail
 
 START = datetime(2026, 3, 2, 9, 0, tzinfo=UTC)
@@ -215,3 +216,17 @@ def test_smtp_crash_after_send_is_unknown(tenant: Tenant, clock: FixedClock) -> 
     message.refresh_from_db()
     assert message.status == "unknown"
     assert mail.outbox == []
+
+
+def test_compat_vector_message_sent_and_failed(tenant: Tenant, fake: FakeChannel) -> None:
+    """호환 벡터 `core/events/notify.message.{sent,failed}.json`."""
+    names = ("notify.message.sent", "notify.message.failed")
+    with event_compat.recording(*names) as seen:
+        service.send("hello", to="a@academy.test", vars={"name": "가상"})
+        worker.run_once("w")
+    event_compat.check("accepted", seen, *names)
+    fake.fail = [Rejected("550 없는 주소")]
+    with event_compat.recording(*names) as seen:
+        service.send("hello", to="b@academy.test", vars={"name": "가상"})
+        worker.run_once("w")
+    event_compat.check("permanent_error", seen, *names)

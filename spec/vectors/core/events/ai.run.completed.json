@@ -1,0 +1,26 @@
+{
+  "event": "ai.run.completed",
+  "cases": {
+    "settled": {
+      "signals": [
+        {
+          "sender": "class:kit_ai.AiRun",
+          "kwargs": {
+            "run": "model:kit_ai.AiRun[ok]"
+          }
+        }
+      ]
+    },
+    "budget_exceeded": {
+      "signals": [
+        {
+          "sender": "class:kit_ai.AiRun",
+          "kwargs": {
+            "run": "model:kit_ai.AiRun[budget_exceeded]"
+          }
+        }
+      ]
+    }
+  },
+  "signal": "sandcorp_kit.ai.signals.run_completed"
+}

@@ -1,0 +1,19 @@
+{
+  "event": "perm.role.changed",
+  "cases": {
+    "assigned": {
+      "signals": [
+        {
+          "sender": "class:kit_perm.Role",
+          "kwargs": {
+            "change": "str",
+            "membership_id": "int",
+            "role": "str",
+            "tenant_id": "str"
+          }
+        }
+      ]
+    }
+  },
+  "signal": "sandcorp_kit.perm.signals.role_changed"
+}

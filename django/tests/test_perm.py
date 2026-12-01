@@ -25,6 +25,7 @@ from sandcorp_kit.perm.effective import delegated_scopes, membership_scopes, wit
 from sandcorp_kit.perm.models import Role
 from sandcorp_kit.perm.signals import role_changed
 from sandcorp_kit.perm.sync import sync_roles
+from tests import event_compat
 from tests.people import member
 
 
@@ -265,3 +266,16 @@ def test_two_owners_demoting_each_other_leaves_one(monkeypatch: pytest.MonkeyPat
     loser = next(k for k, v in outcomes.items() if v != "ok")
     denied = AuditEvent.objects.get(request_id=f"req-race-{loser}", kind="security")
     assert (denied.action, denied.meta["reason"]) == ("member.manage", "last_owner")
+
+
+def test_compat_vector_role_changed(hanbit: Tenant) -> None:
+    """호환 벡터 `core/events/perm.role.changed.json` — 동기 신호 인자 그대로."""
+    boss = _user(member(hanbit, "boss", "owner"))
+    kim = member(hanbit, "kim", "viewer")
+    with (
+        event_compat.recording("perm.role.changed") as seen,
+        with_tenant(hanbit),
+        audit_context(boss, request_id="req-compat"),
+    ):
+        roles.assign_role(boss, kim.pk, "staff")
+    event_compat.check("assigned", seen, "perm.role.changed")
