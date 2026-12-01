@@ -28,6 +28,7 @@ from sandcorp_kit.audit.record import JSONValue, record_change
 from sandcorp_kit.audit.security import refuse
 from sandcorp_kit.core.context import current_tenant
 from sandcorp_kit.core.errors import InvalidArgs, NotFound, NotPermitted
+from sandcorp_kit.core.events import JSON, emit
 from sandcorp_kit.core.models import Membership, Tenant
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.scopes import covers_all, invalid_patterns, normalize
@@ -198,12 +199,20 @@ def _jv(keys: Sequence[str]) -> list[JSONValue]:
 
 
 def _changed(tenant: Tenant, change: str, role: Role, membership: Membership | None = None) -> None:
-    role_changed.send(
+    fields: dict[str, JSON] = {
+        "tenant_id": tenant.pk,
+        "change": change,
+        "role": role.key,
+        "membership_id": None if membership is None else membership.pk,
+    }
+    emit(
+        "perm.role.changed",
+        payload=fields,
+        aggregate=role,
+        tenant=tenant,
+        signal=role_changed,
         sender=Role,
-        tenant_id=tenant.pk,
-        change=change,
-        role=role.key,
-        membership_id=None if membership is None else membership.pk,
+        signal_kwargs=fields,
     )
 
 

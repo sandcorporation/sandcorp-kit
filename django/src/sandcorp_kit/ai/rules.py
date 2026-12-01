@@ -35,6 +35,7 @@ from sandcorp_kit.audit.record import JSONValue, record_change
 from sandcorp_kit.audit.security import refuse
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.errors import InvalidArgs, KitError, NotFound, NotPermitted
+from sandcorp_kit.core.events import emit
 from sandcorp_kit.core.ids import new_ulid
 from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
 from sandcorp_kit.core.scoped import get_scoped, scoped_update
@@ -276,7 +277,16 @@ def set_rule(
             raise queue.ProposalConflict("규칙이 그새 바뀌었다")
         rule.refresh_from_db()
         record_change("rule.toggled", target_type="rule", target_id=rule.pk, changes=changes)
-        rule_toggled.send(sender=Rule, rule=rule, by=principal.user_id or principal.sub)
+        by = principal.user_id or principal.sub
+        emit(
+            "ai.rule.toggled",
+            payload={"rule": rule.pk, "by": by},
+            aggregate=rule,
+            actor=principal,
+            signal=rule_toggled,
+            sender=Rule,
+            signal_kwargs={"rule": rule, "by": by},
+        )
     return rule
 
 

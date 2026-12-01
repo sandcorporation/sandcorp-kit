@@ -1,8 +1,10 @@
 """사건 11개의 호환 벡터 `spec/vectors/core/events/<이름>.json`(M0.2 ⑤ 「옮길 것」).
 
-`recording(*names)` 가 동기 신호를 받아 적는다(보낸 순서, sender·kwargs 의 모양). 시험은
-`check(case, seen)` 로 벡터와 대조한다. `KIT_WRITE_EVENT_VECTORS=1` 이면 대조하지 않고 지금
-동작을 벡터에 찍는다(옮기기 전 한 번).
+`recording(*names)` 가 동기 신호를 받아 적는다(보낸 순서, sender·kwargs 의 모양). 같은 동안
+사건마다 시험 구독 그룹 `t.compat` 을 더하고 그 그룹의 `core.event` Outbox 행(봉투)을 쓴 차례대로
+적는다(봉투 모양 — 테넌트 null 여부·aggregate 모델·payload 키와 값 타입·actor 종류). 시험은
+`check(case, seen)` 로 벡터의 `signals`·`envelopes` 와 대조한다. `KIT_WRITE_EVENT_VECTORS=1`
+이면 대조하지 않고 지금 동작을 벡터에 찍는다(옮기기 전 한 번).
 """
 
 from __future__ import annotations
@@ -13,10 +15,12 @@ import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from django.db import models
 
+from sandcorp_kit.core import events, outbox
+from sandcorp_kit.core.events import EnvelopeJson, EventEnvelope
 from tests.vectors import VECTORS as KIT_VECTORS
 
 # 키트에서는 `spec/vectors/`, 납품 묶음(데모)에서는 복사본 `tests/spec_vectors/`.
@@ -57,9 +61,39 @@ def _signal(name: str) -> Any:
     return getattr(importlib.import_module(module), attr)
 
 
+GROUP = "t.compat"
+
+
+def _ignore(envelope: EventEnvelope) -> None:
+    """시험 구독자 — 배달은 이 도구의 몫이 아니다(봉투만 본다)."""
+
+
+def envelope_shape(envelope: EventEnvelope) -> dict[str, Any]:
+    aggregate = envelope.aggregate
+    return {
+        "tenant": "null" if envelope.tenant_id is None else "tenant",
+        "aggregate": None if aggregate is None else aggregate.rpartition(":")[0],
+        "payload": {k: describe(v) for k, v in sorted(envelope.payload.items())},
+        "actor": None if envelope.actor is None else envelope.actor["kind"],
+    }
+
+
 @contextmanager
 def recording(*names: str) -> Iterator[list[dict[str, Any]]]:
     seen: list[dict[str, Any]] = []
+    added = [n for n in names if (n, GROUP) not in events.SUBSCRIBERS]
+    for name in added:
+        events.subscriber(name, group=GROUP)(_ignore)
+    enqueue = outbox.enqueue
+
+    def spy(topic: str, payload: Any, **kwargs: Any) -> Any:
+        if topic == events.TOPIC and payload.get("group") == GROUP:
+            envelope = EventEnvelope.from_json(cast(EnvelopeJson, payload["envelope"]))
+            if envelope.name in names:
+                seen.append({"event": envelope.name, "envelope": envelope_shape(envelope)})
+        return enqueue(topic, payload, **kwargs)
+
+    outbox.enqueue = spy
     hooks = []
     for name in names:
 
@@ -79,8 +113,11 @@ def recording(*names: str) -> Iterator[list[dict[str, Any]]]:
     try:
         yield seen
     finally:
+        outbox.enqueue = enqueue
         for signal, name in hooks:
             signal.disconnect(dispatch_uid=f"compat:{name}")
+        for name in added:
+            del events.SUBSCRIBERS[(name, GROUP)]
 
 
 def _path(name: str) -> Path:
@@ -92,17 +129,32 @@ def load(name: str) -> dict[str, Any]:
 
 
 def check(case: str, seen: list[dict[str, Any]], *names: str) -> None:
-    """`names` 마다 그 사건의 신호 목록을 벡터 `cases[case].signals` 와 대조(또는 찍기)."""
+    """`names` 마다 그 사건의 신호·봉투 목록을 벡터 `cases[case]` 의 `signals`·`envelopes` 와
+    대조(또는 찍기). 신호와 봉투는 한 emit 에 하나씩 — 수가 같아야 한다."""
     for name in names:
-        mine = [{k: v for k, v in s.items() if k != "event"} for s in seen if s["event"] == name]
+        mine = [
+            {k: v for k, v in s.items() if k != "event"}
+            for s in seen
+            if s["event"] == name and "envelope" not in s
+        ]
+        shapes = [s["envelope"] for s in seen if s["event"] == name and "envelope" in s]
+        assert len(shapes) == len(mine), (name, case, "신호 수 ≠ 봉투 수")
         if WRITE:
             data: dict[str, Any] = (
                 load(name) if _path(name).exists() else {"event": name, "cases": {}}
             )
             data["signal"] = SIGNALS[name]
             data["cases"].setdefault(case, {})["signals"] = mine
+            data["cases"][case]["envelopes"] = shapes
             _path(name).write_text(
                 json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
             )
             continue
-        assert mine == load(name)["cases"][case]["signals"], (name, case)
+        expected = load(name)["cases"][case]
+        assert mine == expected["signals"], (name, case)
+        assert shapes == expected["envelopes"], (name, case, "봉투")
+
+
+def order(seen: list[dict[str, Any]]) -> list[str]:
+    """봉투(Outbox 행)를 쓴 차례의 사건 이름."""
+    return [s["event"] for s in seen if "envelope" in s]

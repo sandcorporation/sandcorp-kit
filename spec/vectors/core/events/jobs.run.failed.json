@@ -9,6 +9,16 @@
             "run": "model:kit_jobs.JobRun[failed]"
           }
         }
+      ],
+      "envelopes": [
+        {
+          "tenant": "null",
+          "aggregate": "kit_jobs.JobRun",
+          "payload": {
+            "run": "int"
+          },
+          "actor": null
+        }
       ]
     }
   },

@@ -7,10 +7,12 @@ from datetime import timedelta
 
 from django.core.exceptions import ImproperlyConfigured
 from django.db import IntegrityError, transaction
+from django.dispatch import Signal
 
 from sandcorp_kit.core import outbox, phone
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.errors import Rejected, Transient
+from sandcorp_kit.core.events import emit
 from sandcorp_kit.core.models import Outbox
 from sandcorp_kit.core.scoped import get_scoped
 from sandcorp_kit.notify import signals
@@ -38,6 +40,18 @@ def _message(row: Outbox) -> Message:
     return get_scoped(Message, int(str(row.payload["message_id"])))
 
 
+def _emit(name: str, signal: Signal, message: Message, **extra: object) -> None:
+    """메시지 사건 — 상태를 쓴 트랜잭션 안. 봉투는 id 만(오류 원문은 동기 신호에만)."""
+    emit(
+        name,
+        payload={"message": message.pk},
+        aggregate=message,
+        signal=signal,
+        sender=Message,
+        signal_kwargs={"message": message, **extra},
+    )
+
+
 def _accept(message: Message, result: SendResult) -> None:
     with transaction.atomic():
         message.status = Message.Status.ACCEPTED
@@ -45,7 +59,7 @@ def _accept(message: Message, result: SendResult) -> None:
         message.accepted_at = now()
         message.error = ""
         message.save(update_fields=["status", "provider_id", "accepted_at", "error"])
-        signals.message_sent.send(sender=Message, message=message)
+        _emit("notify.message.sent", signals.message_sent, message)
         if channel_for(message.channel).tracks_delivery:
             schedule_status(message, 0)
 
@@ -67,7 +81,7 @@ def _fail(message: Message, status: str, error: str, *, fall: bool = True) -> No
         message.error = error[:2000]
         message.save(update_fields=["status", "error"])
         if status == Message.Status.FAILED:
-            signals.message_failed.send(sender=Message, message=message, error=error)
+            _emit("notify.message.failed", signals.message_failed, message, error=error)
             if fall:
                 fall_back(message)
 
@@ -178,7 +192,7 @@ class StatusHandler:
                 message.status = Message.Status.DELIVERED
                 message.delivered_at = now()
                 message.save(update_fields=["status", "delivered_at"])
-                signals.message_delivered.send(sender=Message, message=message)
+                _emit("notify.message.delivered", signals.message_delivered, message)
             return
         if result is Delivery.FAILED:
             _fail(message, Message.Status.FAILED, "대행사 조회: 실패")

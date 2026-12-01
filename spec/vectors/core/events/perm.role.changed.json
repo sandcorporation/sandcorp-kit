@@ -12,6 +12,19 @@
             "tenant_id": "str"
           }
         }
+      ],
+      "envelopes": [
+        {
+          "tenant": "tenant",
+          "aggregate": "kit_perm.Role",
+          "payload": {
+            "change": "str",
+            "membership_id": "int",
+            "role": "str",
+            "tenant_id": "str"
+          },
+          "actor": null
+        }
       ]
     }
   },

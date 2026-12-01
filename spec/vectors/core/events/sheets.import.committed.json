@@ -11,6 +11,16 @@
             "spec": "SheetSpec"
           }
         }
+      ],
+      "envelopes": [
+        {
+          "tenant": "tenant",
+          "aggregate": "kit_sheets.ImportJob",
+          "payload": {
+            "job": "str"
+          },
+          "actor": "user"
+        }
       ]
     }
   },

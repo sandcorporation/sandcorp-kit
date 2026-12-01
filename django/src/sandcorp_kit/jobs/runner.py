@@ -25,6 +25,7 @@ from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.conf import tenancy
 from sandcorp_kit.core.context import default_tenant, with_tenant
 from sandcorp_kit.core.errors import worker_outcome, worker_report
+from sandcorp_kit.core.events import emit
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.ops import ops_scope
 from sandcorp_kit.core.transitions import DONE, FAILED, LEASED, NOW, OPEN, Edge, StateMachine
@@ -272,7 +273,15 @@ def _finish(run: JobRun, status: str, *, error: str = "", output: str = "") -> b
         if changed and status in (Status.FAILED, Status.TIMEOUT):
             run.refresh_from_db()
             ops.error("작업 %s %s: %s", run, status, error)
-            run_failed.send(sender=JobRun, run=run)
+            emit(  # 전역 실행(tenant 없음)은 전역 사건
+                "jobs.run.failed",
+                payload={"run": run.pk},
+                aggregate=run,
+                tenant=run.tenant,
+                signal=run_failed,
+                sender=JobRun,
+                signal_kwargs={"run": run},
+            )
     return bool(changed)
 
 

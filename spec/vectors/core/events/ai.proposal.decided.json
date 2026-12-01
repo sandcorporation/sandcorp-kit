@@ -2,7 +2,8 @@
   "event": "ai.proposal.decided",
   "cases": {
     "proposed": {
-      "signals": []
+      "signals": [],
+      "envelopes": []
     },
     "approved_and_executed": {
       "signals": [
@@ -11,6 +12,16 @@
           "kwargs": {
             "proposal": "model:kit_ai.Proposal[approved]"
           }
+        }
+      ],
+      "envelopes": [
+        {
+          "tenant": "tenant",
+          "aggregate": "kit_ai.Proposal",
+          "payload": {
+            "proposal": "str"
+          },
+          "actor": "user"
         }
       ]
     },
@@ -22,6 +33,16 @@
             "proposal": "model:kit_ai.Proposal[rejected]"
           }
         }
+      ],
+      "envelopes": [
+        {
+          "tenant": "tenant",
+          "aggregate": "kit_ai.Proposal",
+          "payload": {
+            "proposal": "str"
+          },
+          "actor": "user"
+        }
       ]
     },
     "auto_rule": {
@@ -31,6 +52,16 @@
           "kwargs": {
             "proposal": "model:kit_ai.Proposal[approved]"
           }
+        }
+      ],
+      "envelopes": [
+        {
+          "tenant": "tenant",
+          "aggregate": "kit_ai.Proposal",
+          "payload": {
+            "proposal": "str"
+          },
+          "actor": "user"
         }
       ]
     }

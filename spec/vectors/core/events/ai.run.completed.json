@@ -9,6 +9,16 @@
             "run": "model:kit_ai.AiRun[ok]"
           }
         }
+      ],
+      "envelopes": [
+        {
+          "tenant": "tenant",
+          "aggregate": "kit_ai.AiRun",
+          "payload": {
+            "run": "str"
+          },
+          "actor": null
+        }
       ]
     },
     "budget_exceeded": {
@@ -18,6 +28,16 @@
           "kwargs": {
             "run": "model:kit_ai.AiRun[budget_exceeded]"
           }
+        }
+      ],
+      "envelopes": [
+        {
+          "tenant": "tenant",
+          "aggregate": "kit_ai.AiRun",
+          "payload": {
+            "run": "str"
+          },
+          "actor": null
         }
       ]
     }

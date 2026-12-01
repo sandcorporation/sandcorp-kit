@@ -586,7 +586,9 @@ def test_compat_vector_rule_toggled_and_auto_proposal(world: World) -> None:
         origin = queue.rule_origin(rule)
         assert origin is not None
         queue.propose_rule(rule, origin, payload={"booking": world.booking.pk})
-    assert [s["event"] for s in seen] == ["ai.proposal.created", "ai.proposal.decided"]
+    pair = ["ai.proposal.created", "ai.proposal.decided"]
+    assert [s["event"] for s in seen if "envelope" not in s] == pair  # 동기 신호 차례
+    assert event_compat.order(seen) == pair  # 구독 Outbox 행도 같은 차례
     event_compat.check("auto_rule", seen, "ai.proposal.created", "ai.proposal.decided")
     with event_compat.recording(*names) as seen:
         rules.set_rule(web(world.director), rule.pk, enabled=False)

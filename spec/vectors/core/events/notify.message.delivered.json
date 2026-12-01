@@ -9,6 +9,16 @@
             "message": "model:kit_notify.Message[delivered]"
           }
         }
+      ],
+      "envelopes": [
+        {
+          "tenant": "tenant",
+          "aggregate": "kit_notify.Message",
+          "payload": {
+            "message": "int"
+          },
+          "actor": null
+        }
       ]
     }
   },

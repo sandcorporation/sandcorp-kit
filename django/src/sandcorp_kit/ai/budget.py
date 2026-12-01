@@ -31,6 +31,7 @@ from sandcorp_kit.ai.signals import run_completed
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import current_tenant
 from sandcorp_kit.core.errors import NeedsHuman
+from sandcorp_kit.core.events import emit
 from sandcorp_kit.core.scoped import scoped_update
 from sandcorp_kit.core.transitions import ANY, DONE, FAILED, OPEN, Edge, StateMachine
 
@@ -173,6 +174,18 @@ AI_RUNS = StateMachine(
 )
 
 
+def _completed(run: AiRun) -> None:
+    """`ai.run.completed` — 정산(또는 한도 거부) 트랜잭션 안, 커밋 전."""
+    emit(
+        "ai.run.completed",
+        payload={"run": run.pk},
+        aggregate=run,
+        signal=run_completed,
+        sender=AiRun,
+        signal_kwargs={"run": run},
+    )
+
+
 def reserve(run: AiRun, amount: Decimal) -> AiRun:
     """예약하거나 `budget_exceeded` 로 남긴다. `run` 은 아직 저장 전이다."""
     _ensure_budget(run.month)
@@ -182,7 +195,7 @@ def reserve(run: AiRun, amount: Decimal) -> AiRun:
             AI_RUNS.check_initial(_S.BUDGET_EXCEEDED, run)
             run.settled_at = now()
             run.save(force_insert=True)
-            run_completed.send(AiRun, run=run)
+            _completed(run)
             return run
         scoped_update(AiBudget.objects.filter(pk=budget.pk), reserved=F("reserved") + amount)
         run.reserved_krw = amount
@@ -227,7 +240,7 @@ def settle(
             spent=F("spent") + amount,
         )
         run.refresh_from_db()
-        run_completed.send(AiRun, run=run)
+        _completed(run)
     return True
 
 

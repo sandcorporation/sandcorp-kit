@@ -9,10 +9,21 @@
             "proposal": "model:kit_ai.Proposal[pending]"
           }
         }
+      ],
+      "envelopes": [
+        {
+          "tenant": "tenant",
+          "aggregate": "kit_ai.Proposal",
+          "payload": {
+            "proposal": "str"
+          },
+          "actor": "user"
+        }
       ]
     },
     "approved_and_executed": {
-      "signals": []
+      "signals": [],
+      "envelopes": []
     },
     "proposed_then_rejected": {
       "signals": [
@@ -21,6 +32,16 @@
           "kwargs": {
             "proposal": "model:kit_ai.Proposal[pending]"
           }
+        }
+      ],
+      "envelopes": [
+        {
+          "tenant": "tenant",
+          "aggregate": "kit_ai.Proposal",
+          "payload": {
+            "proposal": "str"
+          },
+          "actor": "user"
         }
       ]
     },
@@ -31,6 +52,16 @@
           "kwargs": {
             "proposal": "model:kit_ai.Proposal[approved]"
           }
+        }
+      ],
+      "envelopes": [
+        {
+          "tenant": "tenant",
+          "aggregate": "kit_ai.Proposal",
+          "payload": {
+            "proposal": "str"
+          },
+          "actor": "user"
         }
       ]
     }

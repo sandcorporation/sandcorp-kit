@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Iterator
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from django.conf import settings
@@ -31,9 +33,10 @@ from sandcorp_kit.ai.providers import (
     use_provider,
 )
 from sandcorp_kit.ai.signals import run_completed
+from sandcorp_kit.core import events
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
-from sandcorp_kit.core.models import Tenant
+from sandcorp_kit.core.models import Outbox, Tenant
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.jobs.registry import get as registered
 from tests import event_compat
@@ -564,3 +567,56 @@ def test_compat_vector_run_completed(tenant: Tenant, fake: FakeProvider) -> None
     with event_compat.recording("ai.run.completed") as seen, limited:
         _run()
     event_compat.check("budget_exceeded", seen, "ai.run.completed")
+
+
+def _event_rows() -> int:
+    return Outbox.objects.filter(topic=events.TOPIC).count()
+
+
+@pytest.mark.parametrize("limit", [None, 1], ids=["settle", "budget_exceeded"])
+def test_run_completed_signal_inside_settle_then_subscriber_row(
+    tenant: Tenant, fake: FakeProvider, limit: int | None
+) -> None:
+    """M0.2 ⑤ AI 정산과의 순서 — 동기 신호는 정산(한도 거부) 트랜잭션 **안**에서 구독 행보다
+    먼저 나가고, 구독 행은 같은 트랜잭션에 쓰여 커밋 뒤에만 배달된다."""
+    base = len(connection.atomic_blocks)
+    inside: list[tuple[bool, int]] = []
+
+    def receive(sender: object, run: AiRun, **kwargs: object) -> None:
+        inside.append((len(connection.atomic_blocks) > base, _event_rows()))
+
+    run_completed.connect(receive, weak=False, dispatch_uid="t:inside")
+    limited = (
+        override_settings(SANDCORP_KIT=ai(MONTHLY_LIMIT_KRW=limit)) if limit else nullcontext()
+    )
+    try:
+        with event_compat.recording("ai.run.completed"), limited:
+            run = _run()
+    finally:
+        run_completed.disconnect(dispatch_uid="t:inside")
+    assert inside == [(True, 0)]  # 트랜잭션 안, 구독 행은 아직
+    assert run.status == ("budget_exceeded" if limit else "ok")
+    [row] = Outbox.objects.filter(topic=events.TOPIC)
+    envelope = events.EventEnvelope.from_json(cast(Any, row.payload)["envelope"])
+    assert (envelope.name, envelope.payload) == ("ai.run.completed", {"run": run.pk})
+    assert envelope.aggregate == f"kit_ai.AiRun:{run.pk}"
+    assert envelope.tenant_id == str(tenant.pk)
+
+
+def test_run_completed_rollback_drops_receiver_writes_and_rows(
+    tenant: Tenant, fake: FakeProvider
+) -> None:
+    """정산 롤백 → 신호 수신자의 쓰기도 롤백, 구독 행 0."""
+
+    def receive(sender: object, run: AiRun, **kwargs: object) -> None:
+        Tenant.objects.create(slug="written-in-signal", name="롤백될 쓰기")
+        raise RuntimeError("수신자 실패")
+
+    run_completed.connect(receive, weak=False, dispatch_uid="t:rollback")
+    try:
+        with event_compat.recording("ai.run.completed"), pytest.raises(RuntimeError):
+            _run()
+    finally:
+        run_completed.disconnect(dispatch_uid="t:rollback")
+    assert not Tenant.objects.filter(slug="written-in-signal").exists()
+    assert _event_rows() == 0

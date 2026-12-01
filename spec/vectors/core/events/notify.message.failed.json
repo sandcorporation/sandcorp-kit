@@ -2,7 +2,8 @@
   "event": "notify.message.failed",
   "cases": {
     "accepted": {
-      "signals": []
+      "signals": [],
+      "envelopes": []
     },
     "permanent_error": {
       "signals": [
@@ -12,6 +13,16 @@
             "error": "str",
             "message": "model:kit_notify.Message[failed]"
           }
+        }
+      ],
+      "envelopes": [
+        {
+          "tenant": "tenant",
+          "aggregate": "kit_notify.Message",
+          "payload": {
+            "message": "int"
+          },
+          "actor": null
         }
       ]
     }

@@ -29,6 +29,7 @@ from sandcorp_kit.audit.security import deny
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.conf import kit_settings
 from sandcorp_kit.core.errors import Conflict, InsufficientScope, NotFound, Rejected
+from sandcorp_kit.core.events import emit
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.scopes import has_scope
 from sandcorp_kit.core.transitions import ANY, DONE, FAILED, LEASED, NOW, OPEN, Edge, StateMachine
@@ -303,7 +304,15 @@ def commit(
             except IntegrityError as error:
                 raise AlreadyImported("같은 파일을 이미 확정했다") from error
             IMPORT.mirror(job, "finish")
-            import_committed.send(sender=ImportJob, job=job, spec=spec, principal=importer)
+            emit(
+                "sheets.import.committed",
+                payload={"job": job.pk},
+                aggregate=job,
+                actor=importer,
+                signal=import_committed,
+                sender=ImportJob,
+                signal_kwargs={"job": job, "spec": spec, "principal": importer},
+            )
     except _Rejected as rejected:
         _count(job, rejected.checked)
         _release(job, Status.VALIDATED)
