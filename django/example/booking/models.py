@@ -68,22 +68,31 @@ class Course(TenantScoped):
 
 class Booking(TenantScoped):
     class Status(models.TextChoices):
-        REQUESTED = "requested"
-        CONFIRMED = "confirmed"
-        CANCELLED = "cancelled"
+        REQUESTED = "requested", "신청"
+        CONFIRMED = "confirmed", "확정"
+        CANCELLED = "cancelled", "취소"
         # 결제(확정) 없이 오래 둔 신청 — 매일 02:00 작업 `booking.expire_unpaid` 가 바꾼다.
-        EXPIRED = "expired"
+        EXPIRED = "expired", "만료"
 
-    course = models.ForeignKey(Course, on_delete=models.PROTECT, related_name="bookings")
-    student = models.ForeignKey(Student, on_delete=models.PROTECT, related_name="bookings")
-    status = models.CharField(max_length=16, choices=Status.choices, default=Status.REQUESTED)
-    memo = models.CharField(max_length=200, blank=True, default="")
-    starts_at = models.DateTimeField(null=True, blank=True)
-    created_at = models.DateTimeField(default=now)
+    course = models.ForeignKey(
+        Course, on_delete=models.PROTECT, related_name="bookings", verbose_name="수업"
+    )
+    student = models.ForeignKey(
+        Student, on_delete=models.PROTECT, related_name="bookings", verbose_name="학생"
+    )
+    status = models.CharField(
+        "상태", max_length=16, choices=Status.choices, default=Status.REQUESTED
+    )
+    memo = models.CharField("메모", max_length=200, blank=True, default="")
+    starts_at = models.DateTimeField("시작", null=True, blank=True)
+    created_at = models.DateTimeField("등록 시각", default=now)
     # AI 분류(규칙 「신규 예약 분류」, `AiAuthored` 배지). trial·regular·makeup·other.
-    tag = models.CharField(max_length=20, blank=True, default="")
+    tag = models.CharField("분류", max_length=20, blank=True, default="")
     # 결석 표시 시각(`automation.mark_absent`) — 규칙 「결석 연락 초안」이 걸린다.
-    absent_at = models.DateTimeField(null=True, blank=True)
+    absent_at = models.DateTimeField("결석 표시", null=True, blank=True)
+
+    class Meta:
+        verbose_name = "예약"
 
     def __str__(self) -> str:
         return f"{self.student_id} — {self.course_id}"

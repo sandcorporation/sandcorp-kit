@@ -239,7 +239,21 @@ paths:
                 type: object
                 required: [data]
                 properties:
-                  data: {type: array, items: {type: object}}
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [kind, name, status, scopes, detail, label, kind_label, status_label, abilities]
+                      properties:
+                        kind: {type: string}
+                        name: {type: string}
+                        status: {type: string}
+                        scopes: {type: array, items: {type: string}}
+                        detail: {type: object}
+                        label: {type: string, description: 사람 읽는 이름(「카카오 알림톡」)}
+                        kind_label: {type: string}
+                        status_label: {type: string, description: 「연결됨」·「시험 연결」 등}
+                        abilities: {type: array, items: {type: string}, description: 권한 범위 — 할 수 있는 일을 사람 말로}
         "401": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
 components:
@@ -312,6 +326,7 @@ components:
       properties:
         id: {type: string}
         action: {type: string}
+        action_label: {type: string, description: "설정 `AI.LABELS` → 동작 `description` → 키"}
         target:
           oneOf:
             - type: "null"
@@ -346,6 +361,7 @@ components:
         id: {type: integer}
         name: {type: string}
         trigger: {type: string}
+        trigger_label: {type: string, description: "설정 `AI.LABELS` 의 이름, 없으면 코드"}
         condition:
           type: array
           items:
@@ -355,7 +371,9 @@ components:
               op: {type: string}
               value: {}
         purpose: {type: string}
+        purpose_label: {type: string}
         action: {type: string}
+        action_label: {type: string}
         mode: {type: string, enum: [auto, approve]}
         scopes: {type: array, items: {type: string}}
         enabled: {type: boolean}

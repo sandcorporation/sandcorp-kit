@@ -13,3 +13,6 @@
 ### 올릴 때
 
 - 첫 납품 판. 옛 판 없음.
+- 표시값(W03): 감사 타임라인 `action_label`·`labels`·`shown`, AI 실행 주체 표시 「AI」. 자동화 규칙·제안의
+  `*_label`, 연결의 `label`·`kind_label`·`status_label`·`abilities`(설정 `AI.LABELS`). fake 답의 `[fake] ` 접두어와
+  규칙 사유의 이벤트 코드를 뺐다.

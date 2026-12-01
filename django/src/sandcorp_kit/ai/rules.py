@@ -442,7 +442,7 @@ def process(run_id: str) -> RuleRun | None:
                 origin,
                 payload=payload,
                 draft_text=text if act.draft_field is not None else None,
-                reason=f"규칙 「{rule.name}」({run.event})",
+                reason=f"규칙 「{rule.name}」",
                 ai_run=record,
             )
             closed = _close(run, RuleRun.Status.DONE, ai_run=record, proposal=proposal)

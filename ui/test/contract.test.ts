@@ -12,7 +12,11 @@ describe("규약 대조(spec/openapi)", () => {
   it.each([
     ["core.yaml", "Error", ["error", "message", "fields"]],
     ["core.yaml", "ListPage", ["items", "total", "page", "page_size"]],
-    ["audit.yaml", "TimelineItem", ["at", "actor", "via", "action", "changes", "ai_draft"]],
+    [
+      "audit.yaml",
+      "TimelineItem",
+      ["at", "actor", "via", "action", "action_label", "changes", "labels", "shown", "ai_draft"],
+    ],
   ])("%s %s", (file, schema, keys) => {
     expect(load(file).components.schemas[schema]?.required).toEqual(keys);
   });

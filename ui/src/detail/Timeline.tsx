@@ -4,9 +4,9 @@ import { AiBadge } from "../data/StatusBadge.js";
 export interface TimelineStrings {
   readonly empty: string;
   readonly label: string;
-  /** `booking.updated` 같은 동작 → 이름. 없으면 동작 그대로. */
+  /** `booking.updated` 같은 동작 → 이름. 없으면 서버 `action_label`, 그다음 동작 그대로. */
   readonly actions: Readonly<Record<string, string>>;
-  /** 필드 이름 → 이름. 없으면 필드 그대로. */
+  /** 필드 이름 → 이름. 없으면 서버 `labels`, 그다음 필드 그대로. */
   readonly fields: Readonly<Record<string, string>>;
   readonly via: Readonly<Record<TimelineItem["via"], string>>;
   readonly aiDraft: string;
@@ -21,16 +21,35 @@ export const DEFAULT_TIMELINE_STRINGS: TimelineStrings = {
   aiDraft: "AI 초안",
 };
 
-function show(value: unknown): string {
-  if (value === null || value === undefined || value === "") return "—";
+const ISO_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+
+/** 값 → 글자. 빈 값은 null, ISO 시각은 지역 시각 `MM. DD. HH:mm`. */
+export function showValue(value: unknown, timeZone = "Asia/Seoul"): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value === "string" && ISO_AT.test(value)) return formatShortAt(value, timeZone);
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
 
-/** `YYYY-MM-DDTHH:MM:SS.ffffffZ` → 지정 시간대의 `YYYY-MM-DD HH:MM`. */
-export function formatAt(at: string, timeZone = "Asia/Seoul"): string {
+/** 변경 줄 — 표시값(`shown`)이 있으면 그것, 빈 값 → 빈 값 줄은 뺀다. */
+export function changeRows(
+  item: TimelineItem,
+  fields: Readonly<Record<string, string>>,
+  timeZone?: string,
+): { field: string; label: string; before: string; after: string }[] {
+  return Object.entries(item.changes).flatMap(([field, pair]) => {
+    const [b, a] = item.shown?.[field] ?? pair;
+    const before = showValue(b, timeZone);
+    const after = showValue(a, timeZone);
+    if (before === null && after === null) return [];
+    const label = fields[field] ?? item.labels?.[field] ?? field;
+    return [{ field, label, before: before ?? "—", after: after ?? "—" }];
+  });
+}
+
+function parts(at: string, timeZone: string): ((type: string) => string) | null {
   const date = new Date(at);
-  if (Number.isNaN(date.getTime())) return at;
-  const parts = new Intl.DateTimeFormat("en-CA", {
+  if (Number.isNaN(date.getTime())) return null;
+  const found = new Intl.DateTimeFormat("en-CA", {
     timeZone,
     year: "numeric",
     month: "2-digit",
@@ -39,8 +58,19 @@ export function formatAt(at: string, timeZone = "Asia/Seoul"): string {
     minute: "2-digit",
     hourCycle: "h23",
   }).formatToParts(date);
-  const p = (type: string) => parts.find((x) => x.type === type)?.value ?? "";
-  return `${p("year")}-${p("month")}-${p("day")} ${p("hour")}:${p("minute")}`;
+  return (type) => found.find((x) => x.type === type)?.value ?? "";
+}
+
+/** 지역 시각 `MM. DD. HH:mm`(로캘과 무관하게 같은 꼴). */
+export function formatShortAt(at: string, timeZone = "Asia/Seoul"): string {
+  const p = parts(at, timeZone);
+  return p ? `${p("month")}. ${p("day")}. ${p("hour")}:${p("minute")}` : at;
+}
+
+/** `YYYY-MM-DDTHH:MM:SS.ffffffZ` → 지정 시간대의 `YYYY-MM-DD HH:MM`. */
+export function formatAt(at: string, timeZone = "Asia/Seoul"): string {
+  const p = parts(at, timeZone);
+  return p ? `${p("year")}-${p("month")}-${p("day")} ${p("hour")}:${p("minute")}` : at;
 }
 
 /** M4 이력(audit.yaml `Timeline`). 서버가 뺀 필드는 그리지 않는다 — 받은 `changes` 만. */
@@ -59,33 +89,43 @@ export function Timeline({
   }
   return (
     <ol aria-label={s.label} className="flex flex-col gap-3 border-l border-kit-line pl-4">
-      {[...items].reverse().map((item, i) => (
-        <li key={`${item.at}-${i}`} className="relative">
-          <span
-            aria-hidden="true"
-            className="absolute -left-[21px] top-1.5 h-2 w-2 rounded-full bg-kit-muted"
-          />
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium">{s.actions[item.action] ?? item.action}</span>
-            {item.ai_draft !== null && item.ai_draft !== undefined ? (
-              <AiBadge label={s.aiDraft} />
+      {[...items].reverse().map((item, i) => {
+        const rows = changeRows(item, s.fields, timeZone);
+        return (
+          <li key={`${item.at}-${i}`} className="relative">
+            <span
+              aria-hidden="true"
+              className="absolute -left-[21px] top-1.5 h-2 w-2 rounded-full bg-kit-muted"
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-medium" title={item.action}>
+                {s.actions[item.action] ?? item.action_label ?? item.action}
+              </span>
+              {item.ai_draft !== null && item.ai_draft !== undefined ? (
+                <AiBadge label={s.aiDraft} />
+              ) : null}
+              <time dateTime={item.at} className="text-sm text-kit-muted">
+                {formatAt(item.at, timeZone)}
+              </time>
+              <span
+                className="text-sm text-kit-muted"
+                title={item.actor.kind === "ai" ? item.actor.sub : undefined}
+              >
+                {item.actor.display} · {s.via[item.via] ?? item.via}
+              </span>
+            </div>
+            {rows.length ? (
+              <ul className="mt-1 text-sm">
+                {rows.map((row) => (
+                  <li key={row.field}>
+                    {row.label}: {row.before} → {row.after}
+                  </li>
+                ))}
+              </ul>
             ) : null}
-            <time dateTime={item.at} className="text-sm text-kit-muted">
-              {formatAt(item.at, timeZone)}
-            </time>
-            <span className="text-sm text-kit-muted">
-              {item.actor.display} · {s.via[item.via] ?? item.via}
-            </span>
-          </div>
-          <ul className="mt-1 text-sm">
-            {Object.entries(item.changes).map(([field, [before, after]]) => (
-              <li key={field}>
-                {s.fields[field] ?? field}: {show(before)} → {show(after)}
-              </li>
-            ))}
-          </ul>
-        </li>
-      ))}
+          </li>
+        );
+      })}
     </ol>
   );
 }

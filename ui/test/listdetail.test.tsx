@@ -283,11 +283,50 @@ describe("Timeline", () => {
     expect(screen.getAllByText("AI 초안")).toHaveLength(1);
   });
 
+  it("서버 표시값 — 동작·필드 이름, 선택지 라벨·연결 이름, 지역 시각, 빈→빈 줄 없음, 제안 번호는 툴팁", () => {
+    render(<Timeline items={SAMPLE_TIMELINE} />);
+    const items = [...screen.getByRole("list", { name: "처리 이력" }).children];
+    const updated = items[0]?.textContent ?? "";
+    const created = items[1]?.textContent ?? "";
+    expect(updated).toContain("예약 수정");
+    expect(updated).toContain("시작: — → 11. 03. 16:00");
+    expect(updated).not.toMatch(/proposal:|T16:00|starts_at|booking\.updated/);
+    expect(screen.getByText(/^AI ·/).getAttribute("title")).toBe(
+      "proposal:01J0000000000000000000000A",
+    );
+    expect(created).toContain("예약 등록");
+    expect(created).toContain("상태: — → 신청");
+    expect(created).toContain("수업: — → 수학 1반");
+    expect(created).not.toContain("메모");
+    expect(created).not.toMatch(/requested|course|: — → 3/);
+  });
+
+  it("표시값이 빠진 필드도 ISO 시각은 지역 시각, 빈→빈 줄은 뺀다", () => {
+    const old: TimelineItem = {
+      at: "2026-12-01T00:00:00.000000Z",
+      actor: { sub: "7", kind: "user", display: "teacher" },
+      via: "web",
+      action: "booking.updated",
+      action_label: "booking.updated",
+      changes: { memo: [null, ""], absent_at: [null, "2026-11-03T07:00:00Z"] },
+      labels: {},
+      shown: {},
+      ai_draft: null,
+    };
+    render(<Timeline items={[old]} />);
+    const text = screen.getByRole("list", { name: "처리 이력" }).textContent ?? "";
+    expect(text).toContain("absent_at: — → 11. 03. 16:00");
+    expect(text).not.toContain("memo");
+  });
+
   it("빈 이력·글자 렌더", () => {
     const evil: TimelineItem = {
       ...(SAMPLE_TIMELINE[0] as TimelineItem),
       action: XSS,
+      action_label: XSS,
       changes: { memo: [XSS, null] },
+      labels: { memo: XSS },
+      shown: { memo: [XSS, null] },
     };
     const { container } = render(<Timeline items={[evil]} />);
     expect(container.querySelector("img")).toBeNull();

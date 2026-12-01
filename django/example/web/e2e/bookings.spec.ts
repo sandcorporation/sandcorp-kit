@@ -47,6 +47,10 @@ test("강사: 연락처 없는 목록 → 상세 메모 고치기 → 이력, �
   await expect(page.getByRole("status").filter({ hasText: "저장했습니다" })).toBeVisible();
   const history = page.getByRole("list", { name: "처리 이력" });
   await expect(history.getByRole("listitem").first()).toContainText(`→ ${memo}`);
+  // V1 — 사람 읽는 동작·필드·값, 내부 코드·ISO 시각·빈→빈 줄 없음.
+  await expect(history).toContainText("예약 수정");
+  await expect(history).toContainText("상태: — → 신청");
+  await expect(history).not.toContainText(/booking\.|requested|ai:proposal|T\d\d:\d\d:|— → —/);
 
   await page.getByLabel(/상태/).selectOption("confirmed");
   await page.getByRole("button", { name: "저장" }).click();

@@ -14,3 +14,6 @@
 - 이동·응답 순서: `sameOriginPath`(바깥 이동 대상은 같은 출처의 길만 — `AppShell` 기본 이동·`TaskList` 링크),
   `latestGate`·`useLatestGate`(늦게 온 옛 응답 버리기).
 - 패키지: `publishConfig` 를 조직 비공개 레지스트리(GitHub Packages, restricted)로, tgz 에서 stories·fixtures 를 뺀다.
+- 사람 읽는 표시(W03): `Timeline` 은 서버 `action_label`·`labels`·`shown` 을 그리고 빈→빈 줄을 빼며, ISO 시각 값은
+  지역 시각 `MM. DD. HH:mm`, AI 제안 번호는 툴팁. `ConnectionList`·`RuleCard`·`RunLog` 는 서버 이름(`label`·
+  `*_label`)과 권한 범위(`abilities`)를 그리고 코드는 툴팁으로.

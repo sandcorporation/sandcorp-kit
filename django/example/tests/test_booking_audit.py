@@ -4,6 +4,7 @@
 """
 
 from dataclasses import dataclass
+from typing import cast
 
 import pytest
 from booking.models import Booking, Course, Student
@@ -75,6 +76,20 @@ def test_edit_shows_up_in_timeline(world: World) -> None:
     assert edit["actor"] == {"sub": edit["actor"]["sub"], "kind": "user", "display": "teacher"}  # type: ignore[index]
     assert edit["via"] == "web"
     assert AuditEvent.objects.get(action="booking.updated").request_id == "req-edit"
+
+
+@pytest.mark.django_db
+def test_timeline_carries_human_labels_and_values(world: World) -> None:
+    """V1 — 필드는 verbose_name, 값은 선택지 라벨·연결 객체 이름, 동작은 사람 말."""
+    items = _timeline(world.manager, world.booking)
+    assert items[0]["action_label"] == "예약 등록"
+    created = cast(dict[str, dict[str, object]], items[0])
+    assert created["labels"]["status"] == "상태"
+    assert created["labels"]["course"] == "수업"
+    assert created["shown"]["status"] == [None, "신청"]
+    assert created["shown"]["course"] == [None, "수학 1반"]
+    assert created["shown"]["student"] == [None, "가상 학생 김"]
+    assert created["changes"]["course"] == [None, world.booking.course_id]
 
 
 @pytest.mark.django_db

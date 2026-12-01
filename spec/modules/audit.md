@@ -110,6 +110,7 @@ track(Booking, fields=["course", "student", "status", "memo"], exclude=[], label
             "changes": {"memo": ["", "창가 자리"]}, "ai_draft": null}]}
 ```
 
+- 항목마다 표시값을 함께 준다: `action_label`(`예약 수정` 꼴), `labels`(필드 → verbose_name), `shown`(필드 → `[이전, 이후]` 표시값 — 선택지 라벨, FK 는 지금 대상 이름, 빈 값은 null, 시각은 ISO 그대로). 원래 값 `changes` 는 그대로 남는다. AI 실행 주체는 `actor.display` 가 「AI」(제안 번호는 `sub`).
 - 문맥 테넌트의 `kind=change` 행만. 다른 테넌트 객체는 빈 목록(존재를 드러내지 않는다).
 - 보는 주체가 읽을 수 없는 필드(`read_scope` 미보유)는 `changes` 에서 키째 빠진다. `secret` 은 저장 때 이미 `***`.
 - `<type>` 이 `track` label 이 아니면 404 `not_found`, 로그인이 없으면 401 `unauthenticated`, `audit.read` 스코프가 없으면 403 `insufficient_scope`(보안 기록).

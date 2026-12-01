@@ -45,8 +45,3 @@ export const FIELDS: readonly FieldDef[] = [
   },
   { name: "memo", label: "메모", kind: "textarea" },
 ];
-
-export const TIMELINE_STRINGS = {
-  actions: { "booking.created": "예약 등록", "booking.updated": "예약 고침" },
-  fields: { status: "상태", memo: "메모", course: "수업", student: "학생", starts_at: "시작" },
-};

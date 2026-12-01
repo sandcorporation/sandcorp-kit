@@ -32,8 +32,54 @@ class TimelineItem(TypedDict):
     actor: TimelineActor
     via: str
     action: str
+    action_label: str
     changes: dict[str, object]
+    labels: dict[str, str]
+    shown: dict[str, list[str | None]]
     ai_draft: object
+
+
+# `<label>.created` 같은 기본 동작의 이름. 서비스가 정한 동작은 이름 그대로.
+VERBS = {"created": "등록", "updated": "수정", "deleted": "삭제"}
+
+
+def _action_label(tracked: Tracked, action: str) -> str:
+    noun, _, verb = action.rpartition(".")
+    if noun == tracked.label and verb in VERBS:
+        return f"{tracked.model._meta.verbose_name} {VERBS[verb]}"
+    return action
+
+
+def _actor_display(kind: str, display: str) -> str:
+    """AI 실행 주체(`ai:proposal:<id>`)는 「AI」로 — 제안 번호는 `sub` 에 남는다."""
+    return "AI" if kind == "ai" else display
+
+
+class _Shower:
+    """기록된 값 → 사람이 읽는 값. 선택지는 라벨, FK 는 지금 대상의 이름(없으면 pk)."""
+
+    def __init__(self, tracked: Tracked) -> None:
+        self.by_name = {f.name: f for f in tracked.fields}
+        self.related: dict[tuple[str, object], str] = {}
+
+    def __call__(self, name: str, value: object) -> str | None:
+        if value is None or value == "":
+            return None
+        field = self.by_name.get(name)
+        if field is None:
+            return str(value)
+        if field.choices:
+            return str(dict(field.flatchoices).get(value, value))
+        target = field.related_model
+        if field.is_relation and isinstance(target, type):
+            key = (name, value)
+            if key not in self.related:
+                found = target._default_manager.filter(pk=value).first()
+                self.related[key] = str(found) if found is not None else str(value)
+            return self.related[key]
+        if isinstance(value, bool):
+            return "예" if value else "아니오"
+        return str(value)
 
 
 def timeline(tracked: Tracked, target_id: object, scopes: Iterable[str]) -> list[TimelineItem]:
@@ -50,17 +96,30 @@ def timeline(tracked: Tracked, target_id: object, scopes: Iterable[str]) -> list
         target_type=tracked.label,
         target_id=str(target_id),
     ).order_by("at", "id")
-    return [
-        {
-            "at": format_at(e.at),
-            "actor": {"sub": e.actor_sub, "kind": e.actor_kind, "display": e.actor_display},
-            "via": e.via,
-            "action": e.action,
-            "changes": {k: v for k, v in e.changes.items() if k not in hidden},
-            "ai_draft": e.meta.get("ai_draft"),
-        }
-        for e in events
-    ]
+    names = {f.name: str(f.verbose_name) for f in tracked.fields}
+    show = _Shower(tracked)
+    items: list[TimelineItem] = []
+    for e in events:
+        changes = {k: v for k, v in e.changes.items() if k not in hidden}
+        pairs = {k: v for k, v in changes.items() if isinstance(v, list) and len(v) == 2}
+        items.append(
+            {
+                "at": format_at(e.at),
+                "actor": {
+                    "sub": e.actor_sub,
+                    "kind": e.actor_kind,
+                    "display": _actor_display(e.actor_kind, e.actor_display),
+                },
+                "via": e.via,
+                "action": e.action,
+                "action_label": _action_label(tracked, e.action),
+                "changes": changes,
+                "labels": {k: names.get(k, k) for k in changes},
+                "shown": {k: [show(k, b), show(k, a)] for k, (b, a) in pairs.items()},
+                "ai_draft": e.meta.get("ai_draft"),
+            }
+        )
+    return items
 
 
 def history(obj: models.Model, scopes: Iterable[str] = ()) -> list[TimelineItem]:

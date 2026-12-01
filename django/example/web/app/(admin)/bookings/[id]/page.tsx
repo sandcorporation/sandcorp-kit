@@ -15,7 +15,7 @@ import {
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { z } from "zod";
-import { FIELDS, TIMELINE_STRINGS } from "@/lib/booking";
+import { FIELDS } from "@/lib/booking";
 import { kit, useMe } from "@/lib/kit";
 
 const schema = z.object({
@@ -126,7 +126,7 @@ export default function BookingDetailPage() {
         {timeline ? (
           <aside className="rounded-kit bg-kit-surface p-4 shadow-kit">
             <h2 className="mb-3 font-semibold">처리 이력</h2>
-            <Timeline items={timeline} strings={TIMELINE_STRINGS} />
+            <Timeline items={timeline} />
           </aside>
         ) : null}
       </div>
