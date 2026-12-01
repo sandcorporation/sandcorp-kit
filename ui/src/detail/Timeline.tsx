@@ -21,6 +21,11 @@ export const DEFAULT_TIMELINE_STRINGS: TimelineStrings = {
   aiDraft: "AI 초안",
 };
 
+/** 행위자·경로 한 줄 — 빈 값은 빼고, 같은 글자(`AI` · `AI`)는 한 번만. */
+export function actorLine(display: string, via: string): string {
+  return [...new Set([display.trim(), via].filter((part) => part !== ""))].join(" · ");
+}
+
 const ISO_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 
 /** 값 → 글자. 빈 값은 null, ISO 시각은 지역 시각 `MM. DD. HH:mm`. */
@@ -111,7 +116,7 @@ export function Timeline({
                 className="text-sm text-kit-muted"
                 title={item.actor.kind === "ai" ? item.actor.sub : undefined}
               >
-                {item.actor.display} · {s.via[item.via] ?? item.via}
+                {actorLine(item.actor.display, s.via[item.via] ?? item.via)}
               </span>
             </div>
             {rows.length ? (

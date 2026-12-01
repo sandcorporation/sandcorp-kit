@@ -86,8 +86,15 @@ class Booking(TenantScoped):
     memo = models.CharField("메모", max_length=200, blank=True, default="")
     starts_at = models.DateTimeField("시작", null=True, blank=True)
     created_at = models.DateTimeField("등록 시각", default=now)
-    # AI 분류(규칙 「신규 예약 분류」, `AiAuthored` 배지). trial·regular·makeup·other.
-    tag = models.CharField("분류", max_length=20, blank=True, default="")
+
+    # AI 분류(규칙 「신규 예약 분류」, `AiAuthored` 배지). 값은 `automation.LABELS`.
+    class Tag(models.TextChoices):
+        TRIAL = "trial", "체험"
+        REGULAR = "regular", "정규"
+        MAKEUP = "makeup", "보강"
+        OTHER = "other", "기타"
+
+    tag = models.CharField("분류", max_length=20, blank=True, default="", choices=Tag.choices)
     # 결석 표시 시각(`automation.mark_absent`) — 규칙 「결석 연락 초안」이 걸린다.
     absent_at = models.DateTimeField("결석 표시", null=True, blank=True)
 

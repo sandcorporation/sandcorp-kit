@@ -20,5 +20,5 @@
 - 화면 다듬기(W04): 메뉴 아이콘을 선 SVG(`MenuIcon`, 이름 여덟)로, t2 위 메뉴 알약 `h-9`·위아래 여백, `--kit-on-accent`·`color-scheme`(t3 dark),
   상태 배지 회색 바탕 `kit-chip`, 검색·AI 칸 자리표시와 흰 바탕 AI 칸, 날짜 칸을 `YYYY-MM-DD` 글자 칸(`DateField`)으로.
 - 사람 읽는 표시(W03): `Timeline` 은 서버 `action_label`·`labels`·`shown` 을 그리고 빈→빈 줄을 빼며, ISO 시각 값은
-  지역 시각 `MM. DD. HH:mm`, AI 제안 번호는 툴팁. `ConnectionList`·`RuleCard`·`RunLog` 는 서버 이름(`label`·
+  지역 시각 `MM. DD. HH:mm`, AI 제안 번호는 툴팁. 행위자 줄은 빈 이름을 빼고 같은 글자를 한 번만(`AI · AI` → `AI`). `ConnectionList`·`RuleCard`·`RunLog` 는 서버 이름(`label`·
   `*_label`)과 권한 범위(`abilities`)를 그리고 코드는 툴팁으로.

@@ -7,6 +7,7 @@ import {
   SAMPLE_PAGE,
   SAMPLE_TIMELINE,
 } from "../src/data/fixtures.js";
+import { actorLine } from "../src/detail/Timeline.js";
 import {
   AppShell,
   chipFilter,
@@ -317,6 +318,12 @@ describe("Timeline", () => {
     expect(screen.getAllByText("AI 초안")).toHaveLength(1);
   });
 
+  it("행위자 줄 — 빈 이름·같은 글자 반복 없음", () => {
+    expect(actorLine("AI", "AI")).toBe("AI");
+    expect(actorLine("", "작업")).toBe("작업");
+    expect(actorLine("teacher", "웹")).toBe("teacher · 웹");
+  });
+
   it("서버 표시값 — 동작·필드 이름, 선택지 라벨·연결 이름, 지역 시각, 빈→빈 줄 없음, 제안 번호는 툴팁", () => {
     render(<Timeline items={SAMPLE_TIMELINE} />);
     const items = [...screen.getByRole("list", { name: "처리 이력" }).children];
@@ -325,7 +332,7 @@ describe("Timeline", () => {
     expect(updated).toContain("예약 수정");
     expect(updated).toContain("시작: — → 11. 03. 16:00");
     expect(updated).not.toMatch(/proposal:|T16:00|starts_at|booking\.updated/);
-    expect(screen.getByText(/^AI ·/).getAttribute("title")).toBe(
+    expect(screen.getByText("AI").getAttribute("title")).toBe(
       "proposal:01J0000000000000000000000A",
     );
     expect(created).toContain("예약 등록");

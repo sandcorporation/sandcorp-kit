@@ -93,6 +93,17 @@ def test_timeline_carries_human_labels_and_values(world: World) -> None:
 
 
 @pytest.mark.django_db
+def test_timeline_shows_tag_label_not_code(world: World) -> None:
+    """V1 — AI 분류 값도 선택지 라벨(`other` → 「기타」)."""
+    with with_tenant(world.hanbit):
+        world.booking.tag = Booking.Tag.OTHER
+        world.booking.save(update_fields=["tag"])
+    tagged = cast(dict[str, dict[str, object]], _timeline(world.manager, world.booking)[-1])
+    assert tagged["labels"]["tag"] == "분류"
+    assert tagged["shown"]["tag"] == [None, "기타"]
+
+
+@pytest.mark.django_db
 def test_confirm_without_scope_is_denied_and_rolls_back_memo(world: World) -> None:
     body = {"memo": "확정 부탁", "status": "confirmed"}
     response = _patch(world.teacher, world.booking, body, "req-deny")
