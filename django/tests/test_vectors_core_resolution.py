@@ -51,10 +51,11 @@ def _world() -> dict[str, User]:
     return users
 
 
-@pytest.mark.parametrize("case", cases(VECTOR))
+@pytest.mark.parametrize("case", cases(VECTOR, {"tenancy", "request"}))
 def test_tenant_resolution_vector(case: Case) -> None:
     users = _world()
     given = case["request"]
+    assert given.keys() <= {"token", "header", "subdomain", "session"}
     domain = VECTOR["fixtures"]["tenant_domain"]
     headers = {"X-Tenant": given["header"]} if "header" in given else {}
     host = f"{given['subdomain']}.{domain}" if "subdomain" in given else "testserver"

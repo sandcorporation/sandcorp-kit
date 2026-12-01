@@ -18,5 +18,11 @@ def load(name: str) -> Vector:
     return data
 
 
-def cases(vector: Vector) -> list[Any]:  # Any: pytest.param
+def cases(vector: Vector, keys: set[str]) -> list[Any]:  # Any: pytest.param
+    """사례 목록. `keys` 밖의 키가 있으면 실행기가 모르는 입력이라 실패한다."""
+    names = [case["name"] for case in vector["cases"]]
+    assert len(names) == len(set(names)), "사례 이름이 겹친다"
+    for case in vector["cases"]:
+        unknown = case.keys() - keys - {"name", "expect"}
+        assert not unknown, f"{case['name']}: 모르는 키 {sorted(unknown)}"
     return [pytest.param(case, id=case["name"]) for case in vector["cases"]]

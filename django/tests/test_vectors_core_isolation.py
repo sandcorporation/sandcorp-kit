@@ -133,7 +133,10 @@ def _save(obj: TenantScoped) -> dict[str, object]:
     return {"rows": 1}
 
 
-@pytest.mark.parametrize("case", cases(VECTOR))
+@pytest.mark.parametrize(
+    "case",
+    cases(VECTOR, {"tenancy", "context", "op", "model", "target", "values", "relation", "filter"}),
+)
 def test_tenant_isolation_vector(case: Case) -> None:
     world = World()
     before, count = world.snapshot(), world.count()
