@@ -4,7 +4,7 @@ import base64
 import hashlib
 import threading
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import jwt
@@ -427,3 +427,44 @@ def test_extra_claims_hook_cannot_override_reserved(owner: Membership, app: OAut
     assert claims["name"] == "owner"
     assert claims["sub"] == str(owner.user_id)
     assert claims["aud"] == "academy-app"
+
+
+# ── 비밀번호 변경·재설정 → 리프레시 패밀리 폐기(#59) ─────────────────────────
+
+
+def test_password_reset_revokes_refresh_family(owner: Membership, app: OAuthClient) -> None:
+    from sandcorp_kit.auth.crypto import hash_secret
+    from sandcorp_kit.auth.models import PasswordResetToken
+    from sandcorp_kit.auth.session import confirm_password_reset
+    from sandcorp_kit.core.clock import now
+
+    tokens = issue(sign_in(owner.user_id))
+    PasswordResetToken.objects.create(
+        user_id=owner.user_id,
+        token_hash=hash_secret("reset:reset-token"),
+        expires_at=now() + timedelta(minutes=30),
+    )
+    confirm_password_reset("reset-token", "brand-new-pass-1")
+    assert refresh(https(), tokens["refresh_token"]).status_code == 400
+    family = RefreshTokenFamily.objects.get()
+    assert family.revoke_reason == "password_changed"
+    event = AuditEvent.objects.get(action="auth.refresh.revoked")
+    assert event.meta["reason"] == "password_changed" and event.meta["families"] == 1
+
+
+def test_password_change_revokes_refresh_family(owner: Membership, app: OAuthClient) -> None:
+    user = User.objects.get(pk=owner.user_id)
+    user.set_password("old-secret-pass")
+    user.save()
+    tokens = issue(sign_in(owner.user_id))
+    browser = sign_in(owner.user_id)
+    reauth = browser.post(
+        "/kit/auth/reauth/", {"password": "old-secret-pass"}, content_type="application/json"
+    )
+    assert reauth.status_code == 204
+    changed = browser.post(
+        "/kit/auth/password/", {"password": "brand-new-pass-1"}, content_type="application/json"
+    )
+    assert changed.status_code == 204
+    assert refresh(https(), tokens["refresh_token"]).status_code == 400
+    assert RefreshTokenFamily.objects.get().revoke_reason == "password_changed"

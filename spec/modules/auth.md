@@ -77,7 +77,8 @@ RFC 6238: HMAC-SHA-1, 30초 칸, 6자리. 공유 비밀은 20바이트 base32(�
 - 재설정(`POST password/reset/confirm/` `{"token","password"}`): 맞는 해시·안 쓴·만료 전 토큰만, 1회. 틀리면 400 `invalid_token`.
   Django 비밀번호 검사기를 거친다(틀리면 400 `invalid_args`, `fields.password`). 성공하면 그 사용자의 다른 재설정 토큰도 모두 쓴 것으로.
 - 비밀번호가 바뀌면 Django 세션 인증 해시가 달라져 **그 사용자의 다른 세션이 다음 요청에서 모두 끊긴다**. 신호
-  `sandcorp_kit.auth.signals.password_changed(user)` — 인가 서버가 리프레시 패밀리를 폐기한다.
+  `sandcorp_kit.auth.signals.password_changed(user)` — `kit_auth` 가 받아 그 사용자의 살아 있는 리프레시 패밀리를 모두 폐기한다
+  (`revoke_reason="password_changed"`, 감사 `auth.refresh.revoked` 1건: `meta.reason`·`meta.families`).
 
 ## 소셜 로그인
 
@@ -279,6 +280,7 @@ OAuth Client ID Metadata Document. `CIMD: True` 면 `client_id` 가 `https://` �
 | `auth.login.succeeded` | 변경 기록(대상 `user`) |
 | `auth.login.failed` | 보안 기록, `meta.reason` = `bad_password`·`bad_totp`·`locked`(`meta.username`), 소셜은 `social_<단계>`·`not_linked`·`same_email`·`inactive`(`meta.provider`) |
 | `auth.password.changed`·`auth.password.reset` | 변경 기록(대상 `user`) |
+| `auth.refresh.revoked` | 변경 기록(대상 `user`), 비밀번호가 바뀌어 리프레시 패밀리 폐기. `meta.reason`=`password_changed`, `meta.families`=폐기 수 |
 | `auth.totp.enabled`·`auth.totp.disabled` | 변경 기록(대상 `user`) |
 | `auth.identity.linked`·`auth.identity.unlinked` | 변경 기록(대상 `user`, `meta.provider`) |
 | `auth.identity.link_refused` | 보안 기록, `meta.reason` = `in_use` |
