@@ -1,0 +1,41 @@
+/** Tailwind 3.4 프리셋 — 색·모서리·줄 높이를 `--kit-*` 변수에 묶는다. 값은 테마 CSS 가 정한다. */
+const line = "color-mix(in srgb, var(--kit-fg) 14%, transparent)";
+const muted = "color-mix(in srgb, var(--kit-fg) 64%, var(--kit-surface))";
+
+export const preset = {
+  theme: {
+    extend: {
+      colors: {
+        kit: {
+          bg: "var(--kit-bg)",
+          surface: "var(--kit-surface)",
+          fg: "var(--kit-fg)",
+          muted,
+          line,
+          accent: "var(--kit-accent)",
+          "accent-2": "var(--kit-accent-2)",
+        },
+      },
+      borderRadius: { kit: "var(--kit-radius)" },
+      boxShadow: { kit: "var(--kit-shadow)" },
+      height: { "kit-row": "var(--kit-row-h)" },
+      minHeight: { "kit-row": "var(--kit-row-h)", touch: "44px" },
+      minWidth: { touch: "44px" },
+      fontSize: { kit: "var(--kit-font-size)" },
+      fontFamily: {
+        kit: [
+          "Pretendard Variable",
+          "Pretendard",
+          "-apple-system",
+          "BlinkMacSystemFont",
+          "system-ui",
+          "Apple SD Gothic Neo",
+          "Noto Sans KR",
+          "sans-serif",
+        ],
+      },
+    },
+  },
+};
+
+export default preset;

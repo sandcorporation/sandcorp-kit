@@ -50,7 +50,11 @@ WSGI_APPLICATION = "config.wsgi.application"
 def _database() -> dict[str, str]:
     engine = os.environ.get("DB_ENGINE", "sqlite")
     if engine == "sqlite":
-        return {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}
+        # 데모 서버(`runserver`)는 `DB_NAME=<파일>` 로 파일 DB 를 쓴다. 단위 시험은 메모리.
+        return {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": os.environ.get("DB_NAME", ":memory:"),
+        }
     backend = {"postgres": "postgresql", "mysql": "mysql"}[engine]
     return {
         "ENGINE": f"django.db.backends.{backend}",
@@ -185,3 +189,7 @@ LOGGING = {
     "root": {"handlers": ["console"], "level": "WARNING"},
 }
 ALLOWED_HOSTS += [".academy.test"]
+
+# 데모 프런트(`example/web`, Next.js)가 `/kit/*`·`/api/*` 를 이 서버로 넘긴다.
+# 브라우저 Origin 은 프런트 주소다(쉼표로 여럿).
+CSRF_TRUSTED_ORIGINS = [o for o in os.environ.get("DEMO_WEB_ORIGINS", "").split(",") if o]

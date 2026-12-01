@@ -92,6 +92,8 @@ strict = true
 plugins = ["mypy_django_plugin.main"]
 mypy_path = ["src", "example"]
 files = ["src", "example", "tests", "conftest.py", "../tools"]
+# 데모 프런트(Next.js)의 node_modules 에 든 .py 는 보지 않는다.
+exclude = ["^example/web/"]
 explicit_package_bases = true
 
 [tool.django-stubs]

@@ -67,7 +67,11 @@ class Violation:
 
 def python_files(paths: Iterable[Path]) -> Iterator[Path]:
     for root in paths:
-        files = [root] if root.is_file() else sorted(root.rglob("*.py"))
+        files = (
+            [root]
+            if root.is_file()
+            else sorted(p for p in root.rglob("*.py") if "node_modules" not in p.parts)
+        )
         for path in files:
             parts = path.relative_to(root).parts if root.is_dir() else (path.name,)
             if "tests" in parts or path.name.startswith("test_"):

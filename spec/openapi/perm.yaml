@@ -9,6 +9,27 @@ info:
 tags:
   - name: perm
 paths:
+  /kit/perm/me/:
+    get:
+      tags: [perm]
+      operationId: myScopes
+      summary: 요청 주체의 실효 스코프 — 화면 메뉴를 고를 때 쓴다
+      description: >-
+        로그인만 필요. 화면은 이 목록으로 메뉴를 숨기지만, 권한 판단은 각 길이 다시 한다.
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+      responses:
+        "200":
+          description: 실효 스코프(정렬)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tenant, scopes]
+                properties:
+                  tenant: {type: [string, "null"]}
+                  scopes: {type: array, items: {type: string}}
+        "401": {$ref: "#/components/responses/Error"}
   /kit/perm/roles/:
     get:
       tags: [perm]

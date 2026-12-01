@@ -2,6 +2,7 @@
 
 | 길 | 동작 | 스코프 |
 |---|---|---|
+| `GET me/` | 요청 주체의 실효 스코프(화면 메뉴용) | 로그인만 |
 | `GET roles/` | 보이는 역할 목록 | `role.read` |
 | `POST roles/` `{"from", "key", "name"}` | 복제 → 201 | `role.manage` |
 | `PATCH roles/<key>/` `{"scopes"?, "name"?}` | 고치기 | `role.manage` |
@@ -53,6 +54,12 @@ def _json(data: Mapping[str, object], status: int = 200) -> JsonResponse:
 
 
 def perm_urls(principal_of: PrincipalOf) -> list[URLPattern]:
+    @require_http_methods(["GET"])
+    def me(request: HttpRequest) -> JsonResponse:
+        # 화면이 메뉴를 고를 때 쓴다 — 서버 검사를 대신하지 않는다(각 길이 다시 검사).
+        principal = principal_of(request)
+        return _json({"tenant": principal.tenant_id, "scopes": sorted(principal.scopes)})
+
     @require_http_methods(["GET", "POST"])
     def role_list(request: HttpRequest) -> JsonResponse:
         principal = principal_of(request)
@@ -88,6 +95,7 @@ def perm_urls(principal_of: PrincipalOf) -> list[URLPattern]:
         return _json({"membership": membership.pk, "status": membership.status})
 
     return [
+        path("me/", me, name="kit-perm-me"),
         path("roles/", role_list, name="kit-perm-roles"),
         path("roles/<str:key>/", role_detail, name="kit-perm-role"),
         path(

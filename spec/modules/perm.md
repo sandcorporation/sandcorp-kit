@@ -97,6 +97,11 @@ def booking_list(request): ...
 - `filter` 는 같은 순서를 쿼리로: 스코프가 없으면 빈 쿼리셋, 규칙의 쿼리 필터를 모두 걸고,
   모델에 `tenant` 가 있으면 주체의 `tenant_id` 행만. 목록에서 빠지는 것은 거부가 아니라 기록하지 않는다.
 
+### 화면 메뉴
+
+`GET /kit/perm/me/` → `{"tenant", "scopes"}`(로그인만, 실효 스코프 정렬). 관리 화면(`@sandcorp-kit/ui` `AppShell`)은
+이 목록으로 메뉴를 숨긴다. 숨김은 표시일 뿐이다 — 각 길은 스스로 다시 검사한다.
+
 ## 객체 규칙
 
 ```python
