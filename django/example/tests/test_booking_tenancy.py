@@ -1,0 +1,143 @@
+"""데모 시나리오 — 두 학원이 한 서버에서 예약을 나눠 쓰고 서로의 행에 닿지 못한다."""
+
+from dataclasses import dataclass
+
+import pytest
+from booking.models import Booking, Course
+from django.contrib.auth.models import User
+from django.test import Client, override_settings
+
+from sandcorp_kit.core.context import with_tenant
+from sandcorp_kit.core.models import Membership, Tenant
+
+pytestmark = pytest.mark.django_db
+
+
+@dataclass
+class Academy:
+    tenant: Tenant
+    course: Course
+    other_course: Course
+    booking: Booking
+
+
+def _academy(slug: str) -> Academy:
+    tenant = Tenant.objects.create(slug=slug, name=f"{slug} 수학학원")
+    with with_tenant(tenant):
+        course = Course.objects.create(name="수학 1반")
+        other = Course.objects.create(name="수학 2반")
+        booking = Booking.objects.create(course=course, student_name="가상 학생")
+    return Academy(tenant, course, other, booking)
+
+
+@pytest.fixture
+def world() -> tuple[Academy, Academy, Client]:
+    hanbit, other = _academy("hanbit"), _academy("byeol")
+    staff = User.objects.create(username="staff")
+    Membership.objects.create(tenant=hanbit.tenant, user=staff, status="active")
+    client = Client()
+    client.force_login(staff)
+    return hanbit, other, client
+
+
+def test_staff_reads_own_academy_booking(world: tuple[Academy, Academy, Client]) -> None:
+    hanbit, _, client = world
+
+    response = client.get(f"/api/bookings/{hanbit.booking.pk}", headers={"X-Tenant": "hanbit"})
+
+    assert response.status_code == 200
+    assert response.json()["course_id"] == hanbit.course.pk
+
+
+def test_subdomain_selects_the_academy(world: tuple[Academy, Academy, Client]) -> None:
+    hanbit, _, client = world
+
+    response = client.get(f"/api/bookings/{hanbit.booking.pk}", HTTP_HOST="hanbit.academy.test")
+
+    assert response.status_code == 200
+
+
+def test_other_academy_booking_is_not_found(world: tuple[Academy, Academy, Client]) -> None:
+    _, other, client = world
+
+    response = client.get(f"/api/bookings/{other.booking.pk}", headers={"X-Tenant": "hanbit"})
+
+    assert response.status_code == 404
+    assert response.json()["error"] == "not_found"
+
+
+def test_moving_booking_to_other_academy_course_is_refused(
+    world: tuple[Academy, Academy, Client],
+) -> None:
+    hanbit, other, client = world
+    url = f"/api/bookings/{hanbit.booking.pk}/course"
+
+    refused = client.post(
+        url, {"course_id": other.course.pk}, "application/json", headers={"X-Tenant": "hanbit"}
+    )
+    moved = client.post(
+        url,
+        {"course_id": hanbit.other_course.pk},
+        "application/json",
+        headers={"X-Tenant": "hanbit"},
+    )
+
+    assert refused.status_code == 404
+    assert moved.status_code == 200
+    assert Booking._base_manager.get(pk=hanbit.booking.pk).course_id == hanbit.other_course.pk
+
+
+def test_staff_cannot_enter_academy_without_membership(
+    world: tuple[Academy, Academy, Client],
+) -> None:
+    _, other, client = world
+
+    response = client.get(f"/api/bookings/{other.booking.pk}", headers={"X-Tenant": "byeol"})
+
+    assert response.status_code == 403
+    assert response.json()["error"] == "tenant_forbidden"
+
+
+def test_disabled_membership_is_refused(world: tuple[Academy, Academy, Client]) -> None:
+    hanbit, _, client = world
+    Membership.objects.filter(tenant=hanbit.tenant).update(status="disabled")
+
+    response = client.get(f"/api/bookings/{hanbit.booking.pk}", headers={"X-Tenant": "hanbit"})
+
+    assert response.status_code == 403
+
+
+def test_header_and_subdomain_disagree(world: tuple[Academy, Academy, Client]) -> None:
+    hanbit, _, client = world
+
+    response = client.get(
+        f"/api/bookings/{hanbit.booking.pk}",
+        headers={"X-Tenant": "byeol"},
+        HTTP_HOST="hanbit.academy.test",
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "tenant_mismatch"
+
+
+def test_request_without_academy_is_refused(world: tuple[Academy, Academy, Client]) -> None:
+    hanbit, _, client = world
+
+    response = client.get(f"/api/bookings/{hanbit.booking.pk}")
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "tenant_required"
+
+
+@override_settings(SANDCORP_KIT={"TENANCY": "single"})
+def test_single_academy_needs_no_tenant_header() -> None:
+    staff = User.objects.create(username="owner")
+    course = Course.objects.create(name="수학 1반")
+    booking = Booking.objects.create(course=course, student_name="가상 학생")
+    client = Client()
+    client.force_login(staff)
+
+    response = client.get(f"/api/bookings/{booking.pk}")
+
+    assert response.status_code == 200
+    assert booking.tenant.slug == "default"

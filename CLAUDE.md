@@ -7,8 +7,9 @@
 ```sh
 uv sync                                  # 기본: Django 5.2 + 개발 도구
 uv run pytest path/to/test_x.py -k name  # 바꾼 부분의 시험만
-uv run ruff check . && uv run ruff format --check .
-uv run mypy                              # strict
+uv run ruff check . ../tools && uv run ruff format --check . ../tools
+uv run mypy                              # strict (../tools 포함)
+uv run python ../tools/check_tenancy.py src example   # 테넌트 격리 AST 검사
 ```
 
 - 시험 전체와 지원 행렬은 로컬에서 돌리지 않고 PR 검사(`.github/workflows/pr-check.yml`)에 맡긴다.
@@ -31,7 +32,8 @@ uv run mypy                              # strict
 | `django/src/sandcorp_kit/<모듈>/` | Python 배포물. 앱 라벨 `kit_<모듈>` |
 | `django/tests/` | 키트 단위·벡터 시험 |
 | `django/example/` | 데모(booking-settlement), 시나리오 시험은 `example/tests/` |
-| `spring/`·`ui/`·`ops/`·`tools/` | 처음 쓰는 티켓에서 만든다(§1) |
+| `tools/` | 저장소 검사 스크립트(`check_tenancy.py`). ruff·mypy 는 `django/` 설정을 쓴다 |
+| `spring/`·`ui/`·`ops/` | 처음 쓰는 티켓에서 만든다(§1) |
 | `rust/` | 자리만 |
 
 ## 규칙

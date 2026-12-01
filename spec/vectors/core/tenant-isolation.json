@@ -1,0 +1,543 @@
+{
+  "vector": "core/tenant-isolation",
+  "spec": "spec/modules/core.md#tenantscoped",
+  "description": "TenantScoped 우회·교차 FK. 문맥 테넌트 a 에서 b 의 행에 닿는 길은 모두 0건 또는 거부여야 한다.",
+  "fixtures": {
+    "tenants": {
+      "a": {
+        "slug": "a"
+      },
+      "b": {
+        "slug": "b"
+      }
+    },
+    "courses": {
+      "a_math": {
+        "tenant": "a",
+        "name": "수학 1반"
+      },
+      "a_eng": {
+        "tenant": "a",
+        "name": "영어 1반"
+      },
+      "b_math": {
+        "tenant": "b",
+        "name": "수학 1반"
+      }
+    },
+    "bookings": {
+      "a_bk": {
+        "tenant": "a",
+        "course": "a_math",
+        "student_name": "가상 학생 1",
+        "status": "requested"
+      },
+      "b_bk": {
+        "tenant": "b",
+        "course": "b_math",
+        "student_name": "가상 학생 2",
+        "status": "requested"
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "multi_no_context_list_rejected",
+      "tenancy": "multi",
+      "context": null,
+      "op": "list",
+      "model": "booking",
+      "expect": {
+        "error": "tenant_required"
+      }
+    },
+    {
+      "name": "multi_no_context_get_scoped_rejected",
+      "tenancy": "multi",
+      "context": null,
+      "op": "get_scoped",
+      "model": "booking",
+      "target": "a_bk",
+      "expect": {
+        "error": "tenant_required"
+      }
+    },
+    {
+      "name": "multi_no_context_save_rejected",
+      "tenancy": "multi",
+      "context": null,
+      "op": "save_new",
+      "model": "booking",
+      "values": {
+        "course": "a_math",
+        "student_name": "가상 학생 3"
+      },
+      "expect": {
+        "error": "tenant_required"
+      }
+    },
+    {
+      "name": "single_no_context_uses_default_tenant",
+      "tenancy": "single",
+      "context": null,
+      "op": "list",
+      "model": "booking",
+      "expect": {
+        "ids": []
+      }
+    },
+    {
+      "name": "single_with_context_filters",
+      "tenancy": "single",
+      "context": "a",
+      "op": "list",
+      "model": "booking",
+      "expect": {
+        "ids": [
+          "a_bk"
+        ]
+      }
+    },
+    {
+      "name": "default_manager_filters",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "list",
+      "model": "booking",
+      "expect": {
+        "ids": [
+          "a_bk"
+        ]
+      }
+    },
+    {
+      "name": "default_manager_filters_courses",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "list",
+      "model": "course",
+      "expect": {
+        "ids": [
+          "a_eng",
+          "a_math"
+        ]
+      }
+    },
+    {
+      "name": "base_manager_does_not_filter",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "base_list",
+      "model": "booking",
+      "expect": {
+        "ids": [
+          "a_bk",
+          "b_bk"
+        ]
+      }
+    },
+    {
+      "name": "get_scoped_own_row",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "get_scoped",
+      "model": "booking",
+      "target": "a_bk",
+      "expect": {
+        "ids": [
+          "a_bk"
+        ]
+      }
+    },
+    {
+      "name": "get_scoped_other_tenant_not_found",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "get_scoped",
+      "model": "booking",
+      "target": "b_bk",
+      "expect": {
+        "error": "not_found"
+      }
+    },
+    {
+      "name": "get_scoped_other_tenant_course_not_found",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "get_scoped",
+      "model": "course",
+      "target": "b_math",
+      "expect": {
+        "error": "not_found"
+      }
+    },
+    {
+      "name": "reverse_fk_other_tenant_empty",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "reverse_fk",
+      "model": "course",
+      "target": "b_math",
+      "relation": "bookings",
+      "expect": {
+        "ids": []
+      }
+    },
+    {
+      "name": "reverse_fk_own_tenant",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "reverse_fk",
+      "model": "course",
+      "target": "a_math",
+      "relation": "bookings",
+      "expect": {
+        "ids": [
+          "a_bk"
+        ]
+      }
+    },
+    {
+      "name": "forward_fk_stays_in_tenant",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "forward_fk",
+      "model": "booking",
+      "target": "a_bk",
+      "relation": "course",
+      "expect": {
+        "ids": [
+          "a_math"
+        ]
+      }
+    },
+    {
+      "name": "join_filter_other_tenant_empty",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "join_filter",
+      "model": "booking",
+      "filter": {
+        "course__name": "수학 1반"
+      },
+      "expect": {
+        "ids": [
+          "a_bk"
+        ]
+      }
+    },
+    {
+      "name": "queryset_update_other_tenant_zero_rows",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "queryset_update",
+      "model": "booking",
+      "target": "b_bk",
+      "values": {
+        "status": "cancelled"
+      },
+      "expect": {
+        "rows": 0
+      }
+    },
+    {
+      "name": "bulk_update_other_tenant_zero_rows",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "bulk_update",
+      "model": "booking",
+      "target": "b_bk",
+      "values": {
+        "status": "cancelled"
+      },
+      "expect": {
+        "rows": 0
+      }
+    },
+    {
+      "name": "save_cross_tenant_fk_rejected",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "save",
+      "model": "booking",
+      "target": "a_bk",
+      "values": {
+        "course": "b_math"
+      },
+      "expect": {
+        "error": "cross_tenant_reference"
+      }
+    },
+    {
+      "name": "save_other_tenant_row_rejected",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "save",
+      "model": "booking",
+      "target": "b_bk",
+      "values": {
+        "status": "cancelled"
+      },
+      "expect": {
+        "error": "cross_tenant_reference"
+      }
+    },
+    {
+      "name": "save_forged_pk_rejected",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "save_forged",
+      "model": "booking",
+      "target": "b_bk",
+      "values": {
+        "tenant": "a",
+        "course": "a_math",
+        "student_name": "가상 학생 9"
+      },
+      "expect": {
+        "error": "cross_tenant_reference"
+      }
+    },
+    {
+      "name": "save_new_other_tenant_rejected",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "save_new",
+      "model": "booking",
+      "values": {
+        "tenant": "b",
+        "course": "b_math",
+        "student_name": "가상 학생 3"
+      },
+      "expect": {
+        "error": "cross_tenant_reference"
+      }
+    },
+    {
+      "name": "save_new_cross_tenant_fk_rejected",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "save_new",
+      "model": "booking",
+      "values": {
+        "course": "b_math",
+        "student_name": "가상 학생 3"
+      },
+      "expect": {
+        "error": "cross_tenant_reference"
+      }
+    },
+    {
+      "name": "scoped_update_cross_tenant_fk_rejected",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "scoped_update",
+      "model": "booking",
+      "target": "a_bk",
+      "values": {
+        "course": "b_math"
+      },
+      "expect": {
+        "error": "cross_tenant_reference"
+      }
+    },
+    {
+      "name": "scoped_update_cross_tenant_fk_id_rejected",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "scoped_update",
+      "model": "booking",
+      "target": "a_bk",
+      "values": {
+        "course_id": "b_math"
+      },
+      "expect": {
+        "error": "cross_tenant_reference"
+      }
+    },
+    {
+      "name": "scoped_update_tenant_change_rejected",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "scoped_update",
+      "model": "booking",
+      "target": "a_bk",
+      "values": {
+        "tenant": "b"
+      },
+      "expect": {
+        "error": "cross_tenant_reference"
+      }
+    },
+    {
+      "name": "scoped_update_other_tenant_zero_rows",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "scoped_update",
+      "model": "booking",
+      "target": "b_bk",
+      "values": {
+        "status": "cancelled"
+      },
+      "expect": {
+        "rows": 0
+      }
+    },
+    {
+      "name": "scoped_bulk_update_cross_tenant_fk_rejected",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "scoped_bulk_update",
+      "model": "booking",
+      "target": "a_bk",
+      "values": {
+        "course": "b_math"
+      },
+      "expect": {
+        "error": "cross_tenant_reference"
+      }
+    },
+    {
+      "name": "scoped_bulk_update_other_tenant_row_rejected",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "scoped_bulk_update",
+      "model": "booking",
+      "target": "b_bk",
+      "values": {
+        "status": "cancelled"
+      },
+      "expect": {
+        "error": "cross_tenant_reference"
+      }
+    },
+    {
+      "name": "scoped_bulk_update_forged_pk_rejected",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "scoped_bulk_update_forged",
+      "model": "booking",
+      "target": "b_bk",
+      "values": {
+        "tenant": "a",
+        "course": "a_math",
+        "student_name": "가상 학생 9",
+        "status": "cancelled"
+      },
+      "expect": {
+        "error": "cross_tenant_reference"
+      }
+    },
+    {
+      "name": "scoped_bulk_create_cross_tenant_fk_rejected",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "scoped_bulk_create",
+      "model": "booking",
+      "values": {
+        "course": "b_math",
+        "student_name": "가상 학생 3"
+      },
+      "expect": {
+        "error": "cross_tenant_reference"
+      }
+    },
+    {
+      "name": "scoped_bulk_create_other_tenant_rejected",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "scoped_bulk_create",
+      "model": "booking",
+      "values": {
+        "tenant": "b",
+        "course": "b_math",
+        "student_name": "가상 학생 3"
+      },
+      "expect": {
+        "error": "cross_tenant_reference"
+      }
+    },
+    {
+      "name": "save_same_tenant_fk_allowed",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "save",
+      "model": "booking",
+      "target": "a_bk",
+      "values": {
+        "course": "a_eng"
+      },
+      "expect": {
+        "rows": 1,
+        "changed": [
+          "a_bk"
+        ]
+      }
+    },
+    {
+      "name": "save_new_fills_context_tenant",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "save_new",
+      "model": "booking",
+      "values": {
+        "course": "a_math",
+        "student_name": "가상 학생 3"
+      },
+      "expect": {
+        "rows": 1,
+        "created": 1
+      }
+    },
+    {
+      "name": "scoped_update_same_tenant_fk_allowed",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "scoped_update",
+      "model": "booking",
+      "target": "a_bk",
+      "values": {
+        "course": "a_eng"
+      },
+      "expect": {
+        "rows": 1,
+        "changed": [
+          "a_bk"
+        ]
+      }
+    },
+    {
+      "name": "scoped_bulk_update_same_tenant_allowed",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "scoped_bulk_update",
+      "model": "booking",
+      "target": "a_bk",
+      "values": {
+        "course": "a_eng",
+        "status": "confirmed"
+      },
+      "expect": {
+        "rows": 1,
+        "changed": [
+          "a_bk"
+        ]
+      }
+    },
+    {
+      "name": "scoped_bulk_create_same_tenant_allowed",
+      "tenancy": "multi",
+      "context": "a",
+      "op": "scoped_bulk_create",
+      "model": "booking",
+      "values": {
+        "course": "a_math",
+        "student_name": "가상 학생 3"
+      },
+      "expect": {
+        "rows": 1,
+        "created": 1
+      }
+    }
+  ]
+}

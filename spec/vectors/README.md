@@ -1,3 +1,76 @@
 # 적합성 시험 벡터
 
-`<모듈>/*.json` — 입력과 기대 출력. 모든 언어 구현이 같은 파일을 읽어 시험한다.
+`<모듈>/<이름>.json` — 입력과 기대 출력. 모든 언어 구현(Django·Spring)이 같은 파일을 읽어 시험한다.
+
+## 파일 모양
+
+```json
+{
+  "vector": "core/tenant-isolation",
+  "spec": "spec/modules/core.md#tenantscoped",
+  "description": "한 줄 설명",
+  "fixtures": { "...": "시험마다 새로 까는 자료. 이름(키)으로 서로 가리킨다" },
+  "cases": [
+    { "name": "snake_case_고유_이름", "...": "입력", "expect": { "...": "기대 출력" } }
+  ]
+}
+```
+
+| 키 | 규칙 |
+|---|---|
+| `vector` | `<모듈>/<파일 이름>`(확장자 없음) |
+| `spec` | 이 벡터가 고정하는 규약 문서와 절 |
+| `fixtures` | 벡터마다 모양이 다르다. 행은 **이름**으로 적고 id 는 적지 않는다 — 구현이 만든 id 를 이름에 대응시킨다 |
+| `cases[].name` | 파일 안에서 고유. 시험 id 로 쓴다 |
+| `cases[].expect` | 기대 출력. 정의되지 않은 키는 없다 — 구현은 키를 모두 확인한다 |
+
+- 실행기는 사례마다 `fixtures` 를 새로 깐다(사례끼리 상태를 나누지 않는다).
+- 실행기는 모르는 `op`·키를 만나면 **시험 실패**로 다룬다(건너뛰지 않는다).
+- 오류 기대값은 오류 형식의 `error` 코드(`{"error": "<code>"}`)다.
+- 행 목록 기대값은 픽스처 이름의 **정렬된** 배열이다.
+- 사람 이름·전화는 가상 값만(`가상 학생 1`, `010-0000-xxxx`).
+- 외부 응답 고정본은 `<모듈>/recorded/<제공자>/` 에 둔다(§0, D3).
+
+## 목록
+
+| 파일 | 고정하는 것 | Django 실행기 |
+|---|---|---|
+| `core/tenant-isolation.json` | `TenantScoped` 우회·교차 FK | `django/tests/test_vectors_core_isolation.py` |
+| `core/tenant-resolution.json` | 요청 테넌트 문맥 해석·멤버십 | `django/tests/test_vectors_core_resolution.py` |
+
+### `core/tenant-isolation.json`
+
+`fixtures`: `tenants`(이름 → `slug`), `courses`·`bookings`(이름 → `tenant`·필드, FK 값은 픽스처 이름).
+사례 입력: `tenancy`(`single`·`multi`), `context`(테넌트 이름 또는 `null`), `op`, `model`(`booking`·`course`),
+`target`(행 이름), `values`(필드 → 값. FK 필드(`course`·`course_id`·`tenant`)의 값은 픽스처 이름),
+`relation`, `filter`.
+
+| `op` | 하는 일 |
+|---|---|
+| `list` | 기본 매니저 전체 |
+| `base_list` | base 매니저 전체(거르지 않음) |
+| `get_scoped` | `get_scoped(model, target.id)` |
+| `reverse_fk` | `target.<relation>` 역참조 전체 |
+| `forward_fk` | `target.<relation>` 정방향 FK |
+| `join_filter` | 기본 매니저 `filter(<filter>)` |
+| `queryset_update` | 기본 매니저 `filter(id=target).update(values)` |
+| `bulk_update` | DB 에서 읽은 `target` 에 `values` 를 얹어 기본 매니저 `bulk_update` |
+| `scoped_update` | `scoped_update(<거르지 않은 target 쿼리>, values)` |
+| `scoped_bulk_update` | DB 에서 읽은 `target` 에 `values` 를 얹어 `scoped_bulk_update` |
+| `scoped_bulk_update_forged` | `target` 의 id 에 `values` 만 실은 새 객체로 `scoped_bulk_update` |
+| `scoped_bulk_create` | `values` 로 새 객체 하나를 `scoped_bulk_create` |
+| `save` | DB 에서 읽은 `target` 에 `values` 를 얹어 저장 |
+| `save_new` | `values` 로 새 객체를 저장 |
+| `save_forged` | `target` 의 id 에 `values` 만 실은 새 객체를 저장 |
+
+`expect`: `ids`(행 이름 배열) · `rows`(영향 행 수, 저장은 1) · `error`(`tenant_required`·`cross_tenant_reference`·`not_found`),
+그리고 언제나 확인하는 `changed`(값이 바뀐 픽스처 행 이름, 없으면 `[]`)·`created`(늘어난 행 수, 없으면 0).
+
+### `core/tenant-resolution.json`
+
+`fixtures`: `tenant_domain`(서브도메인 바탕), `tenants`(이름 → `slug`·`status`), `users`(이름 → 테넌트별 멤버십 상태).
+사례 입력: `tenancy`, `request` — `token`(검증된 토큰 claim `tenant`), `header`(`X-Tenant`), `subdomain`(`<값>.<tenant_domain>`),
+`session`(로그인한 사용자 이름). 모두 생략할 수 있다.
+
+`expect`: 성공이면 `status: 200`·`tenant`(문맥 테넌트 slug 또는 `null`)·`principal`(`null` 또는 `user`·`kind`·`via`·`membership`(멤버십 id 가 있나)),
+거부면 `status`·`error`.

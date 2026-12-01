@@ -1,0 +1,167 @@
+"""테넌트 격리 AST 검사기(docs/design.md M0 `TenantScoped` 규칙 ①–③).
+
+    python tools/check_tenancy.py <경로>...
+
+막는 것:
+  T001  `raw()`·`extra()`·`RawSQL` — 문맥 테넌트 거름을 건너뛴다.
+  T002  `_base_manager` — 거르지 않는 매니저를 직접 쓴다.
+  T003  FK 대량 변경 — `QuerySet.update(<FK>=…)`·`bulk_update()`·`bulk_create()`.
+        `sandcorp_kit.core.scoped` 의 `scoped_update`·`scoped_bulk_*` 를 쓴다.
+  T004  직접 ID 조회 — `.objects.get(pk=|id=)`·`get_object_or_404()`. `get_scoped` 를 쓴다.
+
+FK 이름은 검사하는 파일들의 `ForeignKey`/`OneToOneField` 선언에서 모은다. `<이름>_id=`,
+`tenant=`, `**값` 도 FK 변경으로 본다(정적으로 확인할 수 없다).
+`tests` 폴더와 `test_*.py` 는 건너뛴다 — 시험은 우회 길을 일부러 부른다.
+그 줄이 정말 필요하면 줄 끝에 `# check_tenancy: allow — <까닭>` 을 단다.
+"""
+
+from __future__ import annotations
+
+import ast
+import sys
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+ALLOW_MARK = "check_tenancy: allow"
+_FK_CALLS = frozenset({"ForeignKey", "OneToOneField"})
+_ID_KWARGS = frozenset({"pk", "id"})
+_LOOKUP_MANAGERS = frozenset({"objects", "_default_manager"})
+
+
+@dataclass(frozen=True, order=True)
+class Violation:
+    path: str
+    line: int
+    rule: str
+    message: str
+
+    def __str__(self) -> str:
+        return f"{self.path}:{self.line}: {self.rule} {self.message}"
+
+
+def python_files(paths: Iterable[Path]) -> Iterator[Path]:
+    for root in paths:
+        files = [root] if root.is_file() else sorted(root.rglob("*.py"))
+        for path in files:
+            parts = path.relative_to(root).parts if root.is_dir() else (path.name,)
+            if "tests" in parts or path.name.startswith("test_"):
+                continue
+            yield path
+
+
+def _call_name(func: ast.expr) -> str | None:
+    if isinstance(func, ast.Name):
+        return func.id
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    return None
+
+
+def foreign_key_names(trees: Iterable[ast.Module]) -> set[str]:
+    names = {"tenant"}
+    for tree in trees:
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ClassDef):
+                continue
+            for stmt in node.body:
+                target, value = None, None
+                if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+                    target, value = stmt.targets[0], stmt.value
+                elif isinstance(stmt, ast.AnnAssign):
+                    target, value = stmt.target, stmt.value
+                if (
+                    isinstance(target, ast.Name)
+                    and isinstance(value, ast.Call)
+                    and _call_name(value.func) in _FK_CALLS
+                ):
+                    names.add(target.id)
+    return names
+
+
+def _chain_has_manager(node: ast.expr) -> bool:
+    while isinstance(node, (ast.Attribute, ast.Call)):
+        if isinstance(node, ast.Attribute):
+            if node.attr in _LOOKUP_MANAGERS:
+                return True
+            node = node.value
+        else:
+            node = node.func
+    return False
+
+
+def _is_fk_kwarg(name: str | None, fk_names: set[str]) -> bool:
+    if name is None:  # **값
+        return True
+    return name in fk_names or (name.endswith("_id") and name[:-3] in fk_names | {"tenant"})
+
+
+def check_tree(tree: ast.Module, path: str, fk_names: set[str]) -> list[Violation]:
+    found: list[Violation] = []
+
+    def add(node: ast.AST, rule: str, message: str) -> None:
+        found.append(Violation(path, getattr(node, "lineno", 0), rule, message))
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id == "RawSQL":
+            add(node, "T001", "RawSQL 금지")
+        elif isinstance(node, ast.Attribute):
+            if node.attr == "RawSQL":
+                add(node, "T001", "RawSQL 금지")
+            elif node.attr == "_base_manager":
+                add(node, "T002", "_base_manager 는 테넌트로 거르지 않는다")
+        if not isinstance(node, ast.Call):
+            continue
+        name = _call_name(node.func)
+        is_method = isinstance(node.func, ast.Attribute)
+        if is_method and name in ("raw", "extra"):
+            add(node, "T001", f"{name}() 금지")
+        elif is_method and name in ("bulk_update", "bulk_create"):
+            add(node, "T003", f"{name}() 대신 scoped_{name}() 를 쓴다")
+        elif is_method and name == "update":
+            fks = [k.arg or "**" for k in node.keywords if _is_fk_kwarg(k.arg, fk_names)]
+            if fks:
+                add(node, "T003", f"update({', '.join(fks)}=…) 대신 scoped_update() 를 쓴다")
+        elif name == "get_object_or_404":
+            add(node, "T004", "get_object_or_404() 대신 get_scoped() 를 쓴다")
+        elif (
+            is_method
+            and name == "get"
+            and _chain_has_manager(node.func)
+            and any(k.arg in _ID_KWARGS for k in node.keywords)
+        ):
+            add(node, "T004", "ID 직접 조회는 get_scoped() 로만 한다")
+    return found
+
+
+def _allowed(lines: Sequence[str], violation: Violation) -> bool:
+    line = lines[violation.line - 1] if 0 < violation.line <= len(lines) else ""
+    return ALLOW_MARK in line
+
+
+def check_paths(paths: Iterable[Path]) -> list[Violation]:
+    sources = {path: path.read_text(encoding="utf-8") for path in python_files(paths)}
+    trees = {path: ast.parse(text, filename=str(path)) for path, text in sources.items()}
+    fk_names = foreign_key_names(trees.values())
+    violations: list[Violation] = []
+    for path, tree in trees.items():
+        lines = sources[path].splitlines()
+        violations += [v for v in check_tree(tree, str(path), fk_names) if not _allowed(lines, v)]
+    return sorted(violations)
+
+
+def main(argv: Sequence[str]) -> int:
+    if not argv:
+        print("사용: check_tenancy.py <경로>...", file=sys.stderr)
+        return 2
+    violations = check_paths(Path(a) for a in argv)
+    for violation in violations:
+        print(violation)
+    if violations:
+        print(f"테넌트 규칙 위반 {len(violations)}건", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
