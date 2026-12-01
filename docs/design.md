@@ -236,7 +236,7 @@ SANDCORP_KIT = {
 |---|---|
 | `AuditEvent` | `id`(ULID), `tenant`, `at`, `actor_sub`, `actor_kind`, `actor_display`, `via`, `action`(`<자원>.<동작>`), `target_type`, `target_id`, `changes`(`{필드: [이전,이후]}`), `meta`(JSON), `request_id`, `ip`(privacy 정책으로 마스킹), `result`(ok·denied·error) |
 | 성질 | 추가만(수정·삭제 API 없음). 보관 기간 정리는 정책으로만. 행마다 앞 행 해시를 잇는 선택 기능(`HASH_CHAIN`) — 전자서명 증적에 쓴다. |
-| 추적 | `track(model, fields=[...], exclude=[...], label=...)` 선언 → 저장·삭제 때 diff 자동 기록. 대량 `update()`는 서비스 함수가 명시 기록. |
+| 추적 | `track(model, fields=[...], exclude=[...], label=...)` 선언 → 저장·삭제 때 diff 자동 기록. 기본 거부: `fields`로 선언한 열만 남기고, `fields`가 없으면 시작 오류, `exclude`는 선언한 필드 안에서만. 대량 `update()`는 서비스 함수가 명시 기록. |
 | 조회 | `history(obj)` → 타임라인 항목 `{at, actor, via, action, changes, ai_draft}`. HTTP `GET /kit/audit/<type>/<id>/`. 목록 규약으로 전체 검색. |
 | 두 저장 경로 | ① 업무 변경 감사(`result=ok`, diff): 업무와 **같은 트랜잭션** — 롤백되면 같이 없다. ② 보안 기록 `SecurityEvent`(권한 거부·인증 실패·확인 토큰 거부·`tenant_mismatch`·원문 열람 거부): 업무 트랜잭션과 **별도 DB 연결(autocommit)**로 즉시 쓴다 — 업무가 롤백돼도 남는다. 같은 요청 안의 같은 거부(`request_id`·`action`·`reason`)는 1건으로 합친다. 같은 표 구조, `kind` 열로 구분. |
 | 이벤트 | 없음(감사가 이벤트의 끝) |
