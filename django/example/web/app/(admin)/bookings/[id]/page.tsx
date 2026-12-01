@@ -5,6 +5,8 @@ import {
   type FormValues,
   hasScope,
   KitApiError,
+  type NextAction,
+  NextActionBox,
   type Row,
   Timeline,
   type TimelineItem,
@@ -26,6 +28,10 @@ export default function BookingDetailPage() {
   const [booking, setBooking] = useState<Row | null>(null);
   const [timeline, setTimeline] = useState<readonly TimelineItem[] | null>(null);
   const [error, setError] = useState("");
+  const [next, setNext] = useState<readonly NextAction[]>([]);
+  const [nextBusy, setNextBusy] = useState(false);
+  const [nextDone, setNextDone] = useState("");
+  const [nextError, setNextError] = useState("");
 
   const canAudit = hasScope(me.scopes, "audit.read");
   const load = useCallback(async () => {
@@ -35,6 +41,10 @@ export default function BookingDetailPage() {
       setError(e instanceof KitApiError ? e.message : String(e));
       return;
     }
+    const actions = await kit
+      .get<{ data: NextAction[] }>(`/api/bookings/${encodeURIComponent(id)}/next`)
+      .catch(() => ({ data: [] }));
+    setNext(actions.data);
     if (canAudit) {
       setTimeline(await kit.timeline("booking", id).catch(() => null));
     }
@@ -47,6 +57,23 @@ export default function BookingDetailPage() {
   const save = async (changed: FormValues) => {
     await kit.patch(`/api/bookings/${encodeURIComponent(id)}`, changed);
     await load();
+  };
+
+  const propose = async (action: NextAction) => {
+    setNextBusy(true);
+    setNextError("");
+    try {
+      await kit.post(
+        `/api/bookings/${encodeURIComponent(id)}/next/${encodeURIComponent(action.key)}`,
+        {},
+      );
+      setNextDone(`${action.label} — 승인 대기에 올렸습니다`);
+      await load();
+    } catch (e) {
+      setNextError(e instanceof KitApiError ? e.message : String(e));
+    } finally {
+      setNextBusy(false);
+    }
   };
 
   if (error) {
@@ -80,12 +107,21 @@ export default function BookingDetailPage() {
           readOnly={!hasScope(me.scopes, "booking.update")}
         />
       </div>
-      {timeline ? (
-        <aside className="rounded-kit bg-kit-surface p-4 shadow-kit">
-          <h2 className="mb-3 font-semibold">처리 이력</h2>
-          <Timeline items={timeline} strings={TIMELINE_STRINGS} />
-        </aside>
-      ) : null}
+      <div className="flex flex-col gap-4">
+        <NextActionBox
+          actions={next}
+          onPropose={propose}
+          busy={nextBusy}
+          done={nextDone}
+          error={nextError}
+        />
+        {timeline ? (
+          <aside className="rounded-kit bg-kit-surface p-4 shadow-kit">
+            <h2 className="mb-3 font-semibold">처리 이력</h2>
+            <Timeline items={timeline} strings={TIMELINE_STRINGS} />
+          </aside>
+        ) : null}
+      </div>
     </section>
   );
 }

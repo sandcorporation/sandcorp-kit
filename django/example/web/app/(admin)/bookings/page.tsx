@@ -12,10 +12,12 @@ import {
   type LinkProps,
   type ListPage,
   type ListQuery,
+  periodFilter,
   type Row,
 } from "@sandcorp-kit/ui";
 import NextLink from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { COLUMNS, STATUS } from "@/lib/booking";
 import { kit, useMe } from "@/lib/kit";
 
@@ -35,9 +37,17 @@ const CHIPS = [
   },
 ];
 
-export default function BookingsPage() {
+function BookingsList() {
   const me = useMe();
-  const [filter, setFilter] = useState<FilterValue>({ q: "", chips: {} });
+  const params = useSearchParams();
+  const initialStatus = params.get("status");
+  const [filter, setFilter] = useState<FilterValue>({
+    q: "",
+    chips: initialStatus ? { status: [initialStatus] } : {},
+  });
+  // AI 검색이 돌려준 목록 인자(서버 목록 정의가 다시 검사한다).
+  const [aiFilter, setAiFilter] = useState<Readonly<Record<string, string>>>({});
+  const [aiBusy, setAiBusy] = useState(false);
   const [sort, setSort] = useState("-starts_at");
   const [pageNo, setPageNo] = useState(1);
   const [page, setPage] = useState<ListPage | null>(null);
@@ -47,8 +57,14 @@ export default function BookingsPage() {
   const [bulk, setBulk] = useState("");
 
   const query: ListQuery = useMemo(
-    () => ({ q: filter.q, filter: chipFilter(filter.chips), sort, page: pageNo, page_size: 20 }),
-    [filter, sort, pageNo],
+    () => ({
+      q: filter.q,
+      filter: { ...chipFilter(filter.chips), ...periodFilter(filter, "starts_at"), ...aiFilter },
+      sort,
+      page: pageNo,
+      page_size: 20,
+    }),
+    [filter, aiFilter, sort, pageNo],
   );
 
   const load = useCallback(async () => {
@@ -79,6 +95,24 @@ export default function BookingsPage() {
     await load();
   };
 
+  const aiSearch = async (text: string) => {
+    setAiBusy(true);
+    try {
+      const found = await kit.post<{ query: { q?: string; filter?: Record<string, string> } }>(
+        "/api/bookings/search",
+        { text },
+      );
+      setFilter({ q: found.query.q ?? "", chips: {} });
+      setAiFilter(found.query.filter ?? {});
+      setPageNo(1);
+      setError("");
+    } catch (e) {
+      setError(e instanceof KitApiError ? e.message : String(e));
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
   const canUpdate = hasScope(me.scopes, "booking.update");
 
   return (
@@ -90,8 +124,12 @@ export default function BookingsPage() {
       <FilterBar
         value={filter}
         chips={CHIPS}
+        period
+        onAiSearch={aiSearch}
+        aiBusy={aiBusy}
         onChange={(next) => {
           setFilter(next);
+          setAiFilter({});
           setPageNo(1);
         }}
       />
@@ -128,5 +166,13 @@ export default function BookingsPage() {
         />
       ) : null}
     </section>
+  );
+}
+
+export default function BookingsPage() {
+  return (
+    <Suspense>
+      <BookingsList />
+    </Suspense>
   );
 }
