@@ -80,7 +80,10 @@ jobs:
           MYSQL_DATABASE: sandcorp_kit
         ports: ["3306:3306"]
         # TCP 로 확인한다. 초기화 중의 임시 서버는 TCP 를 열지 않는다.
+        # 자료 폴더는 tmpfs — 8.0 의 원자 DDL 이 문장마다 디스크 동기화를 해 시험 DB migrate 가
+        # 10초(pytest-timeout) 근처였다(work 에서 디스크 11초 · tmpfs 2.8초).
         options: >-
+          --tmpfs /var/lib/mysql
           --health-cmd "mysqladmin ping -h 127.0.0.1"
           --health-interval 3s --health-timeout 5s --health-retries 40
     env:
