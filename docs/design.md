@@ -1,7 +1,7 @@
 # sandcorp-kit 설계 명세
 
 - 저장소: `sandcorporation/sandcorp-kit` (비공개)
-- 판: **확정** (2026-12-01, 적대적 리뷰 1·2·3·4판(4판 「통과」)과 대표 결정 D1–D5(항목 77) 반영 — 끝 절 「리뷰 반영 기록」). M0.1·6.2a(D6)는 **확정**(적대 리뷰 마침, #72). M0.2·6.2b(D7)는 **초안**(적대 리뷰 1판 반영, 재리뷰 전)
+- 판: **확정** (2026-12-01, 적대적 리뷰 1·2·3·4판(4판 「통과」)과 대표 결정 D1–D5(항목 77) 반영 — 끝 절 「리뷰 반영 기록」). M0.1·6.2a(D6)는 **확정**(적대 리뷰 마침, #72). M0.2·6.2b(D7)는 **초안**(적대 리뷰 1판·재리뷰 2판 반영 — 6판·7판 기록, 범위를 대장 지시대로 줄임)
 - 범위: 핵심 3 + 1차 5 + 2차 6 + 바탕 1 = 모듈 15
 - 구현 순서: Django → Spring(Kotlin) → Rust(의뢰 올 때)
 
@@ -38,19 +38,19 @@ tools/                납품 묶음 스크립트(kit-vendor)
 
 ## 2. 기존 자산
 
-### 2.1 sandcorp-authkit (sandcorp-auth `clients/python`, 현재 태그 `authkit-v0.3.0`)
+### 2.1 인증 클라이언트 키트 — 이하 authkit (사내 인증 서버 저장소의 `clients/python`)
 
 | 모듈 | 가져다 쓸 것 | 다른 점 |
 |---|---|---|
-| `tokens` | JWT 검증 순서(T1–T10 → 훅 → 스코프), `JwksCache`(TTL·재조회 간격·실패 시 옛 키 유지), `Clock` 주입, `TokenRejected`/`InsufficientScope` 구분 | authkit은 issuer가 sandcorp-auth 하나이고 `acct`·`amr: fed`·`owner_only`처럼 샌드코프 계정 체계를 안다. 키트는 issuer·계정 규칙을 설정으로 받는다. |
+| `tokens` | JWT 검증 순서(T1–T10 → 훅 → 스코프), `JwksCache`(TTL·재조회 간격·실패 시 옛 키 유지), `Clock` 주입, `TokenRejected`/`InsufficientScope` 구분 | authkit은 issuer가 사내 인증 서버 하나이고 `acct`·`amr: fed`·`owner_only`처럼 샌드코프 계정 체계를 안다. 키트는 issuer·계정 규칙을 설정으로 받는다. |
 | `resource` | RFC 9728 메타데이터·경로 계산·`WWW-Authenticate` 문자열 | 그대로 이식 |
 | `django` | `BearerConfig`(값 또는 인자 없는 함수), `require_bearer`, ninja `BearerAuth`, 401/403/503 응답 표 | 키트는 bearer 결과를 `Principal`(코어)로 바꿔 perm에 넘긴다. |
-| `login` | PKCE·state·nonce·600초 만료·`SessionAttemptStore`·`exchange_code`·`verify_id_token` | authkit은 sandcorp-auth만 상대. 키트는 제공자마다 기능을 선언한다(`ProviderCaps(oidc, pkce, nonce)`) — 구글: OIDC(PKCE·nonce·ID 토큰 RS256 검증), 카카오: OAuth 2.0 + 사용자 API(PKCE), 네이버: OAuth 2.0 접근 토큰 + 프로필 API `/v1/nid/me`(state만, ID 토큰·nonce·PKCE 없음). sandcorp-auth `services/social_providers.py`의 구글/카카오 분리 방식을 따른다. |
+| `login` | PKCE·state·nonce·600초 만료·`SessionAttemptStore`·`exchange_code`·`verify_id_token` | authkit은 사내 인증 서버만 상대. 키트는 제공자마다 기능을 선언한다(`ProviderCaps(oidc, pkce, nonce)`) — 구글: OIDC(PKCE·nonce·ID 토큰 RS256 검증), 카카오: OAuth 2.0 + 사용자 API(PKCE), 네이버: OAuth 2.0 접근 토큰 + 프로필 API `/v1/nid/me`(state만, ID 토큰·nonce·PKCE 없음). 사내 인증 서버 `services/social_providers.py`의 구글/카카오 분리 방식을 따른다. |
 | `testing` | `FixedClock`, `SigningKey`, `FakeJwks`, `FakeTokenEndpoint` | 키트 `testing`의 바탕. 가짜 카카오·네이버·구글을 더한다. |
 
-**의존하지 않고 이식한다.** authkit은 Python 3.14 전용이고 비공개 sandcorp-auth 저장소의 git 의존성이라, 고객 납품물이 그 저장소를 볼 수 없다. 코드를 키트로 옮기고(같은 소유, 출처 주석) 키트 하한(3.12)에 맞춘다. 원칙 「설정은 함수 인자로만」은 저수준 함수에 남기고, Django 앱 층은 `SANDCORP_KIT` 설정 하나를 읽는다.
+**의존하지 않고 이식한다.** authkit은 Python 3.14 전용이고 비공개 사내 인증 서버 저장소의 git 의존성이라, 고객 납품물이 그 저장소를 볼 수 없다. 코드를 키트로 옮기고(같은 소유, 출처 주석) 키트 하한(3.12)에 맞춘다. 원칙 「설정은 함수 인자로만」은 저수준 함수에 남기고, Django 앱 층은 `SANDCORP_KIT` 설정 하나를 읽는다.
 
-### 2.2 sandcorp-auth 서버 (`backend/oauth`, authlib 1.9)
+### 2.2 사내 인증 서버 (`backend/oauth`, authlib 1.9)
 
 | 가져다 쓸 것 | 키트에서 |
 |---|---|
@@ -61,7 +61,7 @@ tools/                납품 묶음 스크립트(kit-vendor)
 | 웹훅 대기열·HMAC 서명·8회 재시도 | 코어 `Outbox` 재시도 규칙의 원형 |
 | 대표/일반 사용자, TOTP, 약관 동의, 탈퇴 | 가져오지 않는다(샌드코프 고유). 약관 동의·탈퇴는 privacy 확장 지점으로만. |
 
-### 2.3 sandcorp-flow MCP (`backend/apps/mcp`)
+### 2.3 사내 업무 앱의 MCP (`backend/apps/mcp`)
 
 | 파일 | 구조 | 키트에서 |
 |---|---|---|
@@ -382,7 +382,7 @@ SANDCORP_KIT = {
 
 ### M0.2 코어 도메인 도구 — 오류·전이표·외부 HTTP·운영 설정·구독·전화번호
 
-**목적**: 모듈마다 따로 짜던 여섯 가지 도메인 규칙을 코어에 한 벌 두고, 규칙이 걸려야 하는 **모든 입구**를 도구마다 표로 고정한다. 대표 결정 D7. 모두 `sandcorp_kit.core` 안(`kit_core`), 표준 라이브러리와 Django만 쓴다 — extras를 끌지 않는다. 이 절은 M0.1(Slot·Registry, D6)보다 **먼저** 구현한다(6.2b Y01–Y16 → 6.2a X01–X04). M0.1의 경계 오류는 ① 「설정 오류」를 따르고, M0.1의 `Registry`가 들어오면 이 절의 등록 표 셋(전이표 `MACHINES`·운영 설정 `OPS`·구독자 `SUBSCRIBERS`)을 X03이 `Registry`로 옮긴다(아래 「등록 표」).
+**목적**: 모듈마다 따로 짜던 여섯 가지 도메인 규칙을 코어에 한 벌 두고, 규칙이 걸려야 하는 **모든 입구**를 도구마다 표로 고정한다. 대표 결정 D7. 모두 `sandcorp_kit.core` 안(`kit_core`), 표준 라이브러리와 Django만 쓴다 — extras를 끌지 않는다. 이 절은 M0.1(Slot·Registry, D6)보다 **먼저** 구현한다(6.2b Y01–Y18 → 6.2a X01–X04). **범위는 지금 동작을 한 자리로 모으는 데까지다** — 임대 의미·수신 거부 단위·처리 기록 보관 같은 기존 의미는 바꾸지 않고, 바꾸는 것은 끝의 「옮길 때 동작 보존」 C 번호에 적은 것뿐이다. 지금 코드에 이미 있는 구멍은 이 절에서 고치지 않고 「기존 결함」(공통 끝)으로 적는다. M0.1의 경계 오류는 ① 「설정 오류」를 따르고, M0.1의 `Registry`가 들어오면 이 절의 등록 표 셋(전이표 `MACHINES`·운영 설정 `OPS`·구독자 `SUBSCRIBERS`)을 X03이 `Registry`로 옮긴다(아래 「등록 표」).
 
 넣지 않는 것: Repository 계층, 복식부기 원장, rate limit, 선언형 조건(규칙 조건은 M5 그대로), plan-execute-undo.
 
@@ -402,23 +402,25 @@ SANDCORP_KIT = {
 | `Transient` | `unavailable` 503 | 일시 장애(바깥 서비스·네트워크). 시간이 지나면 될 수 있다. `retry_after`(초, 선택) | 503·429 |
 
 - **`NeedsHuman`의 HTTP**: 지금 두 오류(`AiNotConfigured`·`PromptMissing`)는 500을 그대로 둔다. 202는 「확인 대기 리소스를 만들고(행 id), 그 리소스의 조회 API와 상태 전이를 계약으로 주는」 비동기 API만 쓴다 — 응답 본문 `{"status": "needs_human", "id": …, "poll": "<조회 경로>"}`. 지금 그런 API는 없고, 생기면 그 티켓이 오류 계약표에 행을 더한다.
-- **`AiBudgetExceeded` 429는 `Rejected`**: 같은 결산 주기 안에서는 다시 해도 같다. 다음 결산 주기에 다시 돌리는 일은 오류 갈래가 아니라 규칙 스케줄의 명시 정책(M5 규칙 `on_budget_exceeded`: `skip`(기본)·`next_period`)이다 — 워커가 `Rejected`를 재시도로 바꾸지 않는다.
+- **`AiBudgetExceeded` 429는 `Rejected`**: 같은 결산 주기 안에서는 다시 해도 같다. 예산을 넘은 규칙 실행은 지금처럼 건너뛴다(`skip` — 이번 범위의 유일한 동작). 다음 결산 주기에 다시 돌리는 정책(`next_period`)과 그것을 고르는 규칙 필드(`on_budget_exceeded`)는 후속이다 — 워커가 `Rejected`를 재시도로 바꾸지 않는다.
 
 **설정 오류는 갈래 밖이다** — `KitConfigError(django.core.exceptions.ImproperlyConfigured)`. 배포 설정·선언이 틀려 생긴다. 고칠 사람은 호출자가 아니라 배포자다. 시작 검사가 잡고, 검사를 건너뛴 프로세스에서는 실행 중 같은 오류가 난다. `KitError`를 상속하지 않는다(호출자 응답 계약에 들어가지 않는다). M0.1의 경계 오류는 모두 여기다.
 
 | 설정 오류(M0.1·이 절) | 어디서 나나 | 시작 검사 | HTTP | MCP `tools/call` | Outbox | `JobRun` | CLI |
 |---|---|---|---|---|---|---|---|
-| `SlotMisconfigured` 아래 `UnknownSlot`·`UnknownKey`(+`KeyError`)·`UnknownAdapter`·`UnknownAccount`·`SlotEmpty`·`AdapterImportError`·`AdapterMismatch`·`SlotTenantRequired`·`BindingNotAllowed`(DB 행이 허용 밖 계정, 보안 기록) | 설정·DB 바인딩·`ROUTES`가 부른 이름 | 오류 | 500 `internal_error`(내용 없음) + 운영 알림 | JSON-RPC `-32603` `internal_error`(지금 내부 오류 처리) | 곧바로 `dead` + 운영 알림(C2) | `failed` + 운영 알림 | 종료 코드 1, 메시지에 원인(비밀 없음) |
+| `SlotMisconfigured` 아래 `UnknownSlot`·`UnknownKey`(+`KeyError`)·`UnknownAdapter`·`UnknownAccount`·`SlotEmpty`·`AdapterImportError`·`AdapterMismatch`·`SlotTenantRequired`·`BindingNotAllowed`(DB 행이 허용 밖 계정, 보안 기록) | 설정·DB 바인딩·`ROUTES`가 부른 이름 | 오류 | 500 `internal_error`(내용 없음) + 운영 알림 | 도구 실행 중이면 지금 그대로 `isError` `internal_error`(감사 `tool_error`) + 운영 알림, 도구 실행 밖(디스패치 전)이면 JSON-RPC `-32603` | 곧바로 `dead` + 운영 알림(C2) | `failed` + 운영 알림 | 종료 코드 1, 메시지에 원인(비밀 없음) |
 | `DemoModeViolation`·`FakeNotAllowed`(M0.1 ⑤ 정책) | 해석 때 언제나 | 오류(`kit_core.E111`) | 같음 — 403이 아니다(호출자가 고칠 수 없다) | 같음 | 같음 | 같음 | 같음 |
 | `RegistryConflict`(+`ValueError`)·봉인 뒤 등록·전이표·운영 설정·구독 선언 오류 | 앱 적재·`override` | 오류 | (요청 중에는 나지 않는다 — 봉인) | — | — | — | — |
 
 설정 오류가 **사람의 입력**에서 날 때는 그 입구가 바꿔 답한다: `bind()`(`kit_slots bind`·관리 화면)는 `UnknownAdapter`·`UnknownAccount`·`AdapterMismatch`·`FakeNotAllowed`·`DemoModeViolation`을 `Rejected`(`invalid_binding`, `fields={"adapter"|"account": [<원래 code>]}`)로, 허용 밖 계정은 `AccountNotAllowed`(`NotPermitted`, 403, `security`)로 답한다. M0.1 표의 `AccountNotAllowed`는 이 `bind()` 입구의 이름이고, 해석·기록 해석에서 같은 상황은 `BindingNotAllowed`(설정 오류)다.
 
+**공개 경계의 설정 오류 처리** — 변환기(`as_kit_error`)는 `KitError`만 갈래로 바꾼다. 설정 오류는 공개 경계(HTTP 응답 처리기·MCP 도구 실행·워커·CLI)마다 **따로 포착**해 ① 응답에서 내용을 지우고(클래스 이름·메시지·비밀 없음 — `internal_error`만), ② 운영 로그에 원래 클래스·메시지를 남기고, ③ 운영 알림을 낸다. MCP는 지금 동작(도구 안 예외 → `isError` `internal_error`)을 그대로 두고 `-32603`으로 바꾸지 않는다. 시험은 입구마다 따로: 해석(HTTP·MCP·워커·CLI 넷 — 같은 `UnknownAdapter`가 각 경계 답이 됨), 기록 재조회(`resolve_recorded`의 `BindingNotAllowed` → 워커 `unknown` 유지 + 알림), `bind()` 매핑(원래 클래스마다 `invalid_binding`의 `fields` 값 하나씩 — 원래 클래스가 응답으로 새지 않음).
+
 **공개 조회 매핑** — 「이름 → 값」 조회가 실패할 때 갈래는 **그 이름이 어디서 왔나**로 정한다.
 
 | 이름 출처 | 오류 | HTTP | MCP | 워커 | CLI |
 |---|---|---|---|---|---|
-| 설정·DB 바인딩·선언(`ROUTES`가 부르는 제공자, 바인딩의 어댑터, 등록된 topic) | 설정 오류(`UnknownKey`·`UnknownAdapter`·`UnknownEntry`) | 500 `internal_error` | `-32603` | `dead`/`failed` + 알림 | 종료 1 |
+| 설정·DB 바인딩·선언(`ROUTES`가 부르는 제공자, 바인딩의 어댑터, 등록된 topic) | 설정 오류(`UnknownKey`·`UnknownAdapter`·`UnknownEntry`) | 500 `internal_error` | 도구 안 `isError` `internal_error`, 밖 `-32603` | `dead`/`failed` + 알림 | 종료 1 |
 | 요청(경로·인자·본문이 준 이름 — 소셜 제공자 `UnknownProvider`, AI 동작 `UnknownAction`, 시트 키, 작업 키) | `NotFound`(지금 `LookupError` 상속은 유지) | 404 `not_found`(지금 code가 있으면 그것) | 도구 이름이 없으면 JSON-RPC `-32602`(지금 그대로), 도구 안의 조회는 `isError` `not_found` | — | 종료 1 |
 
 `Registry.get(key)`는 이름 출처를 모른다 — 키트 조회 함수(`find`·`get`·`registered`)가 지금처럼 `None`을 돌려주고, 부른 쪽이 위 표대로 바꾼다. `Registry.require(key)`는 `UnknownEntry`(설정 오류)다.
@@ -433,7 +435,7 @@ SANDCORP_KIT = {
 | 보안·감사 | `security`(신호 `kit_error_answered` 보안 기록), MCP 감사 결과(`tool_error`·`denied`), 웹훅 보안 기록 |
 | `extra` | 공개 `extra` 키(예: `feature_unavailable`의 `module`, `AiBudgetExceeded`의 예산 기간·`ai_run` id, `TenantMismatch`의 출처 이름 — 값 없음) |
 
-**같은 code를 여러 클래스가 쓰는 예외는 하나뿐이다**: `invalid_token` — `InvalidResetToken`(`Rejected`, `http` 400, 본문만)과 auth `InvalidToken`(`NotPermitted`, `http`·`mcp-transport` 401, `WWW-Authenticate`·보안 기록). 계약표에 두 행을 두고, 호환 벡터가 둘의 경계·상태·본문·머리·보안 기록을 따로 검사한다. 그 밖에 code 하나를 두 클래스가 선언하면 시작 검사 오류다 — 하위 클래스가 물려받는 것은 선언이 아니다. 그래서 auth `TenantRequired`(`tenant_required` 400)는 `NoTenantContext` 하위로 옮겨 선언을 하나로 만든다(응답은 같다). M0.1 Slot의 `TenantRequired`는 설정 오류라 code가 없다(이름 겹침을 피해 `SlotTenantRequired`로 부른다).
+**같은 code를 여러 클래스가 쓰는 예외는 하나뿐이다**: `invalid_token`. 공유 허용은 **클래스 쌍** (`InvalidResetToken`, `InvalidToken`)으로 선언하고, 계약표 행은 세 튜플이다 — (`http`, 400, `InvalidResetToken` — `Rejected`, 본문만), (`http`, 401, `InvalidToken` — 자원 서버, `WWW-Authenticate`·보안 기록), (`mcp-transport`, 401, `InvalidToken` — MCP 전송, `WWW-Authenticate`(`resource_metadata`)·보안 기록). 경계 벡터 셋이 각 튜플의 상태·본문·머리·보안 기록을 따로 검사한다. 그 밖에 code 하나를 두 클래스가 선언하면 시작 검사 오류다 — 하위 클래스가 물려받는 것은 선언이 아니다. 그래서 auth `TenantRequired`(`tenant_required` 400)는 `NoTenantContext` 하위로 옮겨 선언을 하나로 만든다(응답은 같다). M0.1 Slot의 `TenantRequired`는 설정 오류라 code가 없다(이름 겹침을 피해 `SlotTenantRequired`로 부른다).
 
 **변환은 한 곳** — `core/errors.py`의 함수만 갈래를 읽는다. 다른 코드가 `isinstance(…, Transient)`로 동작을 고르지 않는다.
 
@@ -442,21 +444,21 @@ SANDCORP_KIT = {
 | `as_kit_error(exc) -> KitError \| None` | 아래 둘, MCP 도구 실행, ninja 어댑터 | `KitError`는 그대로. Django `ValidationError` → `Rejected`(`code=invalid_args`, `message_dict`를 `fields`로), Django `PermissionDenied` → `NotPermitted`, `Http404` → `NotFound`. 그 밖은 `None`(내부 오류). **pydantic 인자 오류는 여기서 바꾸지 않는다** — MCP 인자 파싱은 전송 오류(아래 입구 표) |
 | `http_answer(request, error)` | `TenantMiddleware.process_exception`·미들웨어 자체 거부, 키트 ninja 라우터의 예외 처리기, auth 자원 서버 | 상태·본문 + `error.headers()`(`WWW-Authenticate`·`Retry-After`). 신호 `kit_error_answered`(보안 기록) 그대로. 미들웨어는 `KitError`만 바꾼다 — 고객 뷰의 `Http404`·`PermissionDenied`는 Django 기본 처리에 남긴다. 키트 ninja 라우터만 Django 예외도 변환한다 |
 | `tool_result(error)` | MCP `tools/call` 실행 | `isError` 결과 `{code, message, fields}`(+공개 `extra`), 감사 결과는 갈래가 아니라 클래스의 `audit`(기본 `tool_error`, `NotPermitted`·`ConfirmRejected`는 `denied`) |
-| `worker_outcome(exc, *, phase) -> Outcome` | Outbox 워커, `kit_jobs` 실행기, 구독 배달(⑤) | 아래 표. `phase` ∈ `send`·`lookup`·`run` |
+| `worker_outcome(exc, *, phase) -> Outcome` | Outbox 워커, `kit_jobs` 실행기, 구독 배달(⑤) | 아래 표. `phase` ∈ `send`·`run` — `lookup` 단계 예외는 바꾸지 않는다(아래) |
 | `cli_exit(exc)` | 키트 관리 명령 | `KitError` → `CommandError`(메시지·code, 종료 1), 설정 오류 → 종료 1 |
 
-**워커 결과** — Outbox는 처리 단계마다 다르다(지금 `Retry`·`GiveUp`·`Uncertain`과 notify `TemporaryError`·`PermanentError`·`UncertainError`의 동작을 그대로 옮긴다).
+**워커 결과** — Outbox는 처리 단계마다 다르다(지금 `Retry`·`GiveUp`·`Uncertain`과 notify `TemporaryError`·`PermanentError`·`UncertainError`의 동작을 그대로 옮긴다). **「조회 대기」는 새 상태를 만들지 않는다** — 지금 코드가 구별하는 것은 「다시 집힘」(`sending` 행의 임대 만료 회수 — `claim`의 `reclaimed`) 하나이고, 그 행만 `lookup`부터 한다. `pending`으로 돌아간 행(재시도)은 구별하지 않는다. 이 구별을 호환 벡터 둘로 고정한다: 만료 회수 → `lookup` 1회 뒤 결과대로, 재시도 대기 행 → `lookup` 0회·`send`.
 
 | 단계 · 예외 | Outbox 행 | 처리기 콜백 | `Message`(notify 처리기) | 대체 발송 | 알림 |
 |---|---|---|---|---|---|
 | `send` · `Transient`·그 밖의 예외(버그) | 재시도 간격대로 `pending`(`due_at`), 다 차면 `dead` | 다 찼을 때만 `failed(row, error)` | 재시도 중 `sending` 유지, 다 차면 `failed` | 다 찬 뒤(최종 실패)만 | 다 차면 |
 | `send` · `Rejected`·`NotFound`·`Conflict`·`NotPermitted` | 곧바로 `dead`(C1) | `failed(row, error)` | `failed` | 됨(최종 실패) | `NotPermitted`면 보안 기록 |
 | `send` · `NeedsHuman` | `unknown` | `failed(row, "needs_human:<code>")` — 지금 `Uncertain`과 같은 호출(처리기가 `Message`를 `unknown`으로) | `unknown` | **금지**(최종 실패가 아니다) | 운영 알림 |
-| `lookup`(재집기 뒤 재조회) · 결과 「보냄」 | `done` | 없음 | `accepted` 이후 그대로 | — | — |
-| `lookup` · 결과 「안 보냄」 | `send`로 다시(같은 임대) | — | — | — | — |
-| `lookup` · `Transient` | 지금의 별도 길 그대로: **재조회만** 다시 예약(보내기로 가지 않는다), 다 차면 `unknown` | 다 차면 `failed(row, "needs_human:lookup")` | `unknown` | 금지 | 다 차면 |
-| `lookup` · 재조회 불가(능력 `lookup` 없음)·`NeedsHuman`·`Rejected`·그 밖 | `unknown`(효과가 났을 수 있으므로 `dead`가 아니다) | `failed(row, "needs_human:…")` | `unknown` | 금지 | 운영 알림 |
-| 설정 오류(어느 단계든) | `dead` | `failed` | 효과 전(`send` 첫 호출 전)이면 `failed`, 재집기 뒤면 `unknown` | 금지 | 운영 알림 |
+| `lookup`(재집기 뒤 재조회 — `Seen`) · `DONE` | `done` | 없음 | `accepted` 이후 그대로 | — | — |
+| `lookup` · `NOT_FOUND`(닿지 않음) | 같은 임대로 `send` | — | — | — | — |
+| `lookup` · `UNKNOWN`(조회 능력 없음·모름) | `unknown` | `failed(row, …)` | `unknown` | 금지 | 운영 알림 |
+| `lookup` · 예외(일시 조회 실패 포함, 갈래 무관) | **지금 그대로**: 워커의 처리기 예외 길 → `_retry`(pending·`due_at`, 다 차면 `dead`). 다음 집기는 pending을 새 행으로 보므로 재조회 없이 `send`한다 — 기존 결함 E1, 이 절에서 바꾸지 않는다 | 다 차면 `failed` | 재시도 중 `sending`, 다 차면 `failed` | 다 찬 뒤 | 다 차면 |
+| 설정 오류 · `send` 단계 | `dead`(C2) | `failed` | `failed` | 금지 | 운영 알림 |
 
 `JobRun`: `Rejected`·`NotFound`·`Conflict`·`NotPermitted` → `failed`(재시도 없음, `NotPermitted`는 보안 기록), `NeedsHuman` → `failed`·`error=needs_human:<code>`·운영 알림, `Transient`·버그 → `retries` 안에서 다시(지금처럼), 설정 오류 → `failed` + 알림. 콜백 `failed`가 다시 예외를 내면 행 상태는 위 표대로 두고 예외를 운영 로그에 남긴다(콜백 실패가 재시도를 부르지 않는다).
 
@@ -473,8 +475,12 @@ SANDCORP_KIT = {
 | MCP 도구 실행 오류 | `ToolError`·`KitError` → `isError`, `ConfirmRejected` → 감사 `denied` | `tool_result` — `ToolError` 없앰(C3), `ConfirmRejected`의 `invalid_confirm_token`·감사 `denied`·기록 보존 |
 | 결과 웹훅 받기(`notify/webhooks.py`) | 직접 `error_response`: `invalid_signature` 401(보안 기록)·`not_found` 404·`invalid_args` 400 | 경계 `webhook` — 그대로, 계약표에 등록(직접 응답도 계약표 밖 code를 쓰면 시험 실패) |
 | Outbox·`kit_jobs`·구독 배달 | 모듈마다 예외 | `worker_outcome`(위 표) |
+| 준비 검사 `core.views.readyz` | 직접 `JsonResponse({"status": "unavailable", "checks": …}, status=503)` | 경계 `probe` — 비표준 본문 그대로(키트 오류 형식이 아니다). 계약표에 「비표준」 행으로 등록하고 벡터(200·503 본문 모양) |
+| OAuth authorize 리다이렉트 오류 | authlib가 `redirect_uri?error=…&state=…`로 302(본문 없음), 리다이렉트 주소를 못 믿을 때만 본문 오류 | 경계 `oauth-redirect` — 그대로. 계약표에 code만 등록, 벡터는 `Location`의 `error`·`state`와 「주소 못 믿음 → 본문 400」 |
 | 엑셀 가져오기 줄 오류 | `CellError`·`RowError` | 경계 `sheets-row` — `CellError`는 `Rejected` 하위, 줄 오류 목록 모양 그대로 |
 | 관리 명령 | 명령마다 | `cli_exit` |
+
+**비표준 오류 응답의 예외 규칙** — 키트 오류 형식(M0 「오류 형식」)이 아닌 응답은 위 표의 `oauth`·`oauth-redirect`·`mcp-transport`(빈 본문 405·413)·`probe` 넷뿐이다. 넷은 계약표에 경계 이름으로 「비표준」 표시를 달고 행마다 벡터를 둔다. 새 비표준 응답은 이 목록에 경계를 더하는 티켓만 만들 수 있다 — 계약 대조 시험(아래 ③)이 목록 밖 비표준 직접 응답을 실패로 본다.
 
 **지금 오류를 갈래에 놓는 표** (code·상태는 그대로 — 기존 시험과 `spec/` 오류표가 그대로 맞는다)
 
@@ -489,9 +495,11 @@ SANDCORP_KIT = {
 | (Outbox `GiveUp`·notify `PermanentError`) | 없애고 `Rejected` — 「다시 보내도 소용없음」이 곧 `Rejected`의 뜻 |
 | 갈래 밖(그대로) | `perm.check`의 `Denied(reason)`(예외가 아닌 판단 결과 — `require`가 `InsufficientScope`로), 내부 제어 예외 `_Violation`·`_Lost`·`_Rejected`·`SimulatedCrash`(밖으로 나가지 않음 — 나가면 시험 실패), authlib `OAuth2Error`(경계 `oauth`) |
 
-**불변식·검사**: ① 키트 코드는 `Http404`·`PermissionDenied`를 올리지 않는다(ruff `TID251` banned-api) — `NotFound`·`NotPermitted`를 쓴다. ② `KitError` 하위 클래스는 갈래 여섯 중 하나의 하위다(시험이 모든 하위 클래스를 훑는다). ③ **계약 대조 시험**은 선언 code 집합만 비교하지 않는다 — (a) 모든 `KitError` 하위 클래스, (b) `error_response(...)`·`JsonResponse(status=4xx/5xx)` 직접 응답 자리(AST로 모아 code 리터럴을 뽑는다 — 리터럴이 아니면 실패), (c) 동적 code(`Rejected(code=…)`에 변수)를 계약표와 대조하고, (d) 계약표 행마다 호환 벡터(상태·본문·머리·보안 기록·감사·공개 `extra`)가 하나 이상 있어야 한다. ④ code 공유는 계약표의 「공유 허용」 칸(`invalid_token`만)에 있을 때만.
+**불변식·검사**: ① 키트 코드는 `Http404`·`PermissionDenied`를 올리지 않는다(ruff `TID251` banned-api) — `NotFound`·`NotPermitted`를 쓴다. ② `KitError` 하위 클래스는 갈래 여섯 중 하나의 하위다(시험이 모든 하위 클래스를 훑는다). ③ **계약 대조 시험**은 선언 code 집합만 비교하지 않는다 — (a) 모든 `KitError` 하위 클래스, (b) `error_response(...)`·`JsonResponse(status=4xx/5xx)` 직접 응답 자리(AST로 모아 code 리터럴을 뽑는다 — 리터럴이 아니면 실패), (c) 동적 code(`Rejected(code=…)`에 변수)를 계약표와 대조하고, (d) 계약표 행마다 호환 벡터(상태·본문·머리·보안 기록·감사·공개 `extra`)가 하나 이상 있어야 한다. ④ code 공유는 계약표의 「공유 허용」 칸(`invalid_token` 클래스 쌍만)에 있을 때만. ⑤ **직접 응답 래퍼**: (b)의 직접 응답 자리에는 상태를 인자로 받는 래퍼(`mcp.http._json(body, status)`, OAuth 응답 래퍼)도 들어간다. 래퍼는 계약표의 「래퍼」 칸에 이름·모듈로 등록하고, 검사기는 래퍼를 **정의한 모듈 밖**에서 부르는 것을 금지하며(생산 위치 고정), 모듈 안의 호출마다 상태가 리터럴이거나 등록한 상수 집합(예: `_json`의 200·400·401·403)의 이름이어야 한다 — 변수·식이면 실패. 부정 시험: 래퍼를 다른 모듈에서 부름, 상태에 변수, 등록 안 한 래퍼(`JsonResponse`를 감싼 새 함수) — 모두 잡힘.
 
 #### ② 상태 전이표 — `sandcorp_kit.core.transitions`
+
+**범위**: 대상은 넷 — `ImportJob`·`JobRun`·`AiRun`·`Outbox`. 전이표는 지금 흩어진 상태 쓰기를 **한 자리로 모으는 얇은 층**이다. 간선 이름과 허용 출발 상태를 선언하고, 상태 쓰기 하나하나를 「지금 그 코드가 쓰는 조건 그대로」의 조건부 UPDATE로 바꾼다. **임대 의미는 바꾸지 않는다** — 임대 열 이름(`locked_until`), 주인 표지(`attempts`), 임대 길이, 만료 회수 식, `attempts`의 재시도 횟수 뜻은 지금 헬퍼(`core/worker.py` `claim`·`_mine`, `jobs/runner.py` `claim`·`_mine`, `sheets/importing.py` `_claim`)가 그대로 소유한다. 헬퍼는 상태 칸만 전이표로 쓴다. 임대 코드를 한 벌로 합치는 일은 이 절 밖이다(아래 「후속」).
 
 ```python
 IMPORT = StateMachine(
@@ -500,82 +508,82 @@ IMPORT = StateMachine(
            "committed": DONE, "failed": FAILED, "expired": FAILED},
     edges={
         "validate": Edge({"uploaded", "validated"}, "validated"),
-        "commit":   Edge({"uploaded", "validated"}, "committing", lease=timedelta(minutes=10),
-                         stale=Q(locked_until__isnull=True) | Q(locked_until__lte=NOW)),   # 지금 식 그대로
-        "finish":   Edge({"committing"}, "committed", owned=True),
-        "revert":   Edge({"committing"}, "validated", owned=True),   # 재검증 실패 → 다시 확정할 수 있게
-        "fail":     Edge({"committing"}, "failed", owned=True),
-        "expire":   Edge({"uploaded", "validated"}, "expired"),
+        "commit":   Edge({"uploaded", "validated", "committing"}, "committing",   # committing은 임대 만료일 때만 —
+                         where=~Q(status="committing") | Q(locked_until__isnull=True) | Q(locked_until__lte=NOW)),  # 지금 _claim 식
+        "finish":   Edge({"committing"}, "committed"),     # 지금처럼 주인 조건 없음(E3)
+        "revert":   Edge({"committing"}, "validated"),     # 재검증 실패·이미 확정 → 다시 확정할 수 있게
+        "fail":     Edge({"committing"}, "failed"),
+        "expire":   Edge({"uploaded", "validated"}, "expired"),   # purge_expired
     },
 )
 ```
 
 | 규약 | 내용 |
 |---|---|
-| 분류 `kinds` | 상태마다 하나: `OPEN`(기다림)·`LEASED`(임대 중 처리 — 임대 간선의 도착 상태)·`DONE`(정상 끝 — 성공·취소·반려·건너뜀)·`FAILED`(실패 끝 — 오류·만료)·`NEEDS_HUMAN`(사람 확인 대기). **빠짐없이** — `set(kinds) == set(Model.Status)`가 아니면 시작 검사 오류. 끝 상태(`DONE`·`FAILED`)에서 나가는 간선은 `manual=True`(관리 명령만 쓰는 간선, 예 Outbox `requeue`)가 아니면 선언 오류 |
-| 간선 `Edge(from_, to, *, lease=None, stale=None, where=None, owned=False, manual=False, order_by=None)` | 이름이 있다. `from_`·`to`는 그 열거형 값만. `where`는 상태 밖 적격 조건(`Q`, 시각은 자리표시 `NOW`). `lease`는 `timedelta` 또는 `row -> timedelta`(행마다 — `JobRun`은 `LEASE_MARGIN + job.timeout`). `stale`은 「만료된 임대를 다시 집을 수 있는」 조건 — 간선마다 **지금 코드의 식을 그대로** 옮긴다(Outbox·`RuleRun`·`Proposal` `locked_until < NOW`, `JobRun` running `locked_until < NOW`, `ImportJob` `IS NULL OR <= NOW`) — 같은 시각·NULL 경계 벡터로 고정. `owned=True`는 임대 주인만 쓸 수 있는 간선. `order_by`는 묶음 집기 정렬(Outbox `due_at, id`, `JobRun` 지금 정렬) |
+| 분류 `kinds` | 상태마다 하나: `OPEN`(기다림)·`LEASED`(임대 중 처리)·`DONE`(정상 끝 — 성공·취소·건너뜀)·`FAILED`(실패 끝 — 오류·만료)·`NEEDS_HUMAN`(사람 확인 대기). **빠짐없이** — `set(kinds) == set(Model.Status)`가 아니면 시작 검사 오류. 끝 상태(`DONE`·`FAILED`·`NEEDS_HUMAN`)에서 나가는 간선은 `manual=True`(관리 명령만 쓰는 간선, Outbox `requeue`)가 아니면 선언 오류 |
+| 간선 `Edge(from_, to, *, where=None, manual=False)` | 이름이 있다. `from_`·`to`는 그 열거형 값만. `where`는 상태 밖 적격 조건(`Q`, 시각은 자리표시 `NOW`) — **지금 코드의 식 그대로**(같은 시각·NULL 경계 벡터로 고정). 임대 길이·주인 표지는 간선에 없다(헬퍼 소유) |
+| 생성 시작 상태 `initial` | `StateMachine(…, initial={...})` — `create()`가 쓸 수 있는 상태(예: `JobRun` pending·skipped, `AiRun` pending·budget_exceeded). 그 밖의 상태로 만들면 검사기·실행 중 거부 |
 | `can(current, edge)` / `check(current, edge)` | 순수(DB 없음). `check`는 안 되면 `error`(기본 `IllegalTransition(Conflict)`, `extra={current, edge}`) |
-| `transition(qs, pk, edge, **fields) -> int` | 임대 없는 간선. 조건부 UPDATE `WHERE pk AND <field> IN from_ AND where` → 바뀐 행 수(0이면 남이 먼저 바꿨거나 상태가 아님). 테넌트 행은 `scoped_update`로(M0 쓰기 검증). `transition_or_raise`는 0일 때 다시 읽어 `NotFound`·`error`를 올린다. `version` 칸이 있는 모델(`Proposal`·`Payment`)은 `expect_version=`로 CAS를 더한다 |
-| 임대 세대 `lease_gen` | 임대 모델마다 **재시도 횟수와 따로** 두는 칸(`PositiveBigIntegerField`, 단조 증가, 어떤 간선도 줄이거나 초기화하지 않는다). `attempts`는 재시도 횟수로만 쓴다 — 관리 `requeue`가 `attempts`를 0으로 돌려도 `lease_gen`은 계속 오른다(ABA 방지) |
-| 임대 `claim(qs, pk, edge, *, now) -> Claim \| None` | `lease`가 있는 간선만. 하나의 원자적 문장으로 `WHERE pk AND ((<field> IN from_ AND where) OR (<field> = to AND stale))` → `<field>=to, locked_until=now+lease(row), lease_gen=lease_gen+1, attempts=attempts+1`. PostgreSQL·SQLite는 `UPDATE … RETURNING`, MySQL은 같은 트랜잭션의 `SELECT … FOR UPDATE` 뒤 UPDATE. 돌려주는 `Claim(row, token=lease_gen, reclaimed: bool, previous_status, previous_locked_until)` — `reclaimed`는 「직전 상태가 이미 `to`(임대 만료 회수)」. Outbox는 `reclaimed`이면 보내기 전에 `lookup`(M0 「외부 효과」) — 이 정보가 빠지면 재조회 없이 다시 보낸다 |
-| 임대 주인 `owned(claim, *, now) -> QuerySet` | `pk AND <field> = to AND lease_gen = token AND locked_until > now`. **마감 시각도 본다** — 만료 직후 아직 아무도 다시 집지 않았어도 늦은 주인은 쓰지 못한다. `owned=True` 간선과 결과 쓰기는 이것으로만 |
-| 임대 늘리기 `renew(claim, *, now, by)` | 주인일 때만 `locked_until` 연장(긴 작업). 0행이면 `LeaseLost` |
-| 묶음 집기 `claim_batch(qs, edge, *, now, limit)` | 워커용. 같은 적격 식으로 `SELECT … FOR UPDATE SKIP LOCKED ORDER BY edge.order_by` 뒤 행마다 `claim`과 같은 갱신, 행마다 `Claim` |
-| 업무 효과의 커밋 경계 | 주인 쓰기는 업무 효과와 **같은 트랜잭션**에서 한다: `with owned_effect(claim, edge, **fields):` 블록이 업무 쓰기 → 마지막에 주인 간선 UPDATE, 0행이면 `LeaseLost(Conflict)`를 올려 **블록 전체(업무 쓰기 포함)를 롤백**한다. 바깥 효과는 이 블록 안에서 내지 않는다 — Outbox `enqueue`(고정 `idempotency_key`)로만 |
-| 임대 없는 기다림 | `JobRun`의 재시도 대기(`pending` + `locked_until > now`는 적격 아님)와 부모 실행의 무임대 대기(`running` + `locked_until IS NULL` — 하위 실행을 기다림, 회수 대상 아님)는 `where`·`stale` 식으로 그대로 표현한다 |
-| `as_table() -> dict` | `{"model", "field", "kinds", "edges": {이름: {"from", "to", "lease_seconds", "owned", "manual"}}}`. `spec/vectors/<모듈>/transitions.json`으로 내보내 시험이 같음을 확인하고 Spring이 같은 벡터를 쓴다 |
+| `transition(qs, pk, edge, *, guard=None, **fields) -> int` | 조건부 `UPDATE … SET <field>=to, **fields WHERE pk AND <field> IN from_ AND where AND guard` → **바뀐 행 수만** 돌려준다. `guard`는 부른 헬퍼가 지금 쓰는 주인 조건 그대로(`Outbox`·`JobRun` `_mine` = `status=<임대 상태> AND attempts=<집을 때 값>`) — 전이표는 주인 조건을 만들거나 바꾸지 않는다. `fields`는 상태 칸 밖(`locked_until`·`due_at`·`finished_at`·`last_error`·`error`·`output` 등) — 지금 헬퍼가 함께 쓰던 칸 그대로. 테넌트 행은 `scoped_update`(M0 쓰기 검증). `transition_or_raise`는 0행이면 다시 읽어 `NotFound`·`error`를 올린다 |
+| `RETURNING`을 쓰지 않는다 | 결과는 행 수뿐이다. 직전 상태·기한이 필요한 헬퍼(Outbox `claim`의 「다시 집힘」 판정, `JobRun` `claim`)는 지금처럼 **잠금 조회**로 읽는다 — PostgreSQL·MySQL(8.0+)은 `SELECT … FOR UPDATE SKIP LOCKED`(지금 정렬 그대로) 뒤 행마다 `transition(…, guard=Q(status=<읽은 값>, attempts=<읽은 값>))`. 잠금 아래이므로 `guard`는 늘 참이고 결과는 지금과 같다 |
+| SQLite 경합 계약 | SQLite에는 행 잠금(`FOR UPDATE`)이 없다(Django가 무시). 쓰기 트랜잭션이 DB 하나를 잠그므로, 위 `guard`가 「읽은 뒤 남이 바꿨으면 0행 → 그 행을 버림」으로 경합을 닫는다. 시험: 두 연결이 같은 행을 읽고 차례로 쓰면 둘째가 0행(SQLite·PostgreSQL·MySQL 셋 다) |
+| `as_table() -> dict` | `{"model", "field", "kinds", "initial", "edges": {이름: {"from", "to", "manual"}}}`. `spec/vectors/<모듈>/transitions.json`으로 내보내 시험이 같음을 확인하고 Spring이 같은 벡터를 쓴다 |
 
-전이표는 순수하다 — 이벤트(`<모듈>.<대상>.<과거형>`)·감사는 전이를 부른 서비스 함수가 같은 트랜잭션에서 낸다.
+전이표는 순수하다 — 이벤트·신호·감사는 전이를 부른 서비스 함수가 지금 자리·순서 그대로 낸다.
 
-**임대를 하나로 합친다.** 지금 임대 잡기가 다섯 벌이다 — Outbox 워커(`core/worker.py`, `attempts`가 주인 표지), `JobRun`(`jobs/runner.py`), `RuleRun`(`ai/rules.py`, `lease_until`), `Proposal` 실행(`ai/queue.py`, `lease_until`·`version`), `ImportJob` 확정(`sheets/importing.py`, `select_for_update` 뒤 `locked_until`). 모두 `claim`·`owned`·`claim_batch`로 옮긴다. 이름은 `locked_until`(M0 공개 이름) — `Proposal`·`RuleRun`의 `lease_until`을 바꾼다. 다섯 모델 모두에 `lease_gen`을 더한다. #70의 「임대 네 벌·이름 갈림」은 Y06–Y09가 맡는다.
+**임대 — 바꾸지 않고 적어 둔다** (호환 벡터로 찍는다)
 
-**전환 중 행·워커**: 마이그레이션은 `lease_gen`을 0으로 채운다. 배포 순서는 「워커 멈춤(`kit_worker --drain`: 새로 집지 않고 쥔 임대를 끝냄) → 마이그레이션 → 새 워커」 — 옛 워커와 새 워커가 함께 돌지 않는다. 마이그레이션 시각에 `sending`·`running`·`executing`·`committing`인 행은 그대로 두고 새 워커가 `stale` 식으로 회수한다(`reclaimed=True` — Outbox는 `lookup`부터). 시험: 옛 상태로 만든 `sending` 행(임대 만료)이 새 워커에서 `lookup` 1회 뒤 처리됨.
+| 모델 | 임대 열 | 주인 표지 | 길이 | 다시 집는 조건 | `now` 획득 |
+|---|---|---|---|---|---|
+| `Outbox` | `locked_until` | `_mine`: `status=sending AND attempts=<집을 때>` — `locked_until`은 보지 않는다 | `outbox.LEASE` 5분 | `sending AND locked_until < now` | 묶음 집기 때 한 번(`at`), 묶음의 행 모두 `at + LEASE` |
+| `JobRun` | `locked_until` | `_mine`: `status=running AND attempts=<집을 때>` | `LEASE_MARGIN + job.timeout` | `running AND locked_until < now`, 재시도 대기는 `pending AND locked_until > now`면 안 집음, 부모 무임대 대기(`running AND locked_until IS NULL`)는 회수 안 됨 | 집기 때 |
+| `ImportJob` | `locked_until` | 없음 — `_claim`의 행 잠금 트랜잭션 안에서만 확인, 확정 끝 쓰기(`job.save()`)는 주인 검사 없음 | `COMMIT_LEASE` 10분 | `committing AND (locked_until IS NULL OR <= now)` | 잡기 때 |
+| `AiRun` | 임대 없음 | — | — | `settle_stale`이 기한 지난 `pending`을 `error`로 | — |
 
-**옮길 전이표** — 상태 열거는 지금 모델 그대로다(빠짐 없음은 시작 검사가 본다).
+지금 동작 그대로 두는 것(기존 결함은 끝의 「기존 결함」 E2·E3): 묶음의 `now`는 한 번만 얻고 행을 차례로 처리하므로, 뒤쪽 행은 임대가 끝난 뒤에 보낼 수 있고 보내기 전 재확인이 없다. `_mine`은 마감을 보지 않으므로 만료 뒤에도 아무도 다시 집지 않았으면 늦은 주인이 쓴다. 이 절은 이것을 바꾸지 않는다 — 만료 경계(정각·1ms 뒤) 벡터로 지금 결과를 찍어 둔다.
 
-| 모델 | 상태(분류) | 간선(임대 · 주인 · 수동) | 지금 전이 코드 |
+**옮길 전이표** — 상태 열거는 지금 모델 그대로다(빠짐 없음은 시작 검사가 본다). 아래 간선이 지금 코드의 상태 쓰기 **전부**다.
+
+| 모델 | 상태(분류) | 간선(`guard` · 수동) | 지금 쓰는 자리 |
 |---|---|---|---|
-| `Outbox` | pending(OPEN)·sending(LEASED)·done(DONE)·dead(FAILED)·unknown(NEEDS_HUMAN) | `pick` pending → sending(임대, `where due_at <= NOW`), `finish`·`retry`(→ pending, `due_at`)·`give_up`(→ dead)·`uncertain`(→ unknown)·`release`(→ pending, 처리 없이 임대 반납) 모두 주인, `requeue` dead·unknown → pending(수동, `attempts=0`, `lease_gen` 유지) | `core/worker.py`·`core/outbox.py` |
-| `JobRun` | pending(OPEN)·running(LEASED)·ok(DONE)·skipped(DONE)·failed·timeout(FAILED) | `start` pending → running(임대 `row -> timedelta`, 재시도 대기 `where`), 부모 `wait`(running, `locked_until=None` 주인), `ok`·`fail`·`timeout`·`retry`(→ pending + 대기) 주인, `skip` pending → skipped(놓친 회차), 호출 `cancel` pending → skipped(`CallNotQueued` — 지금 상태 이름 그대로), 부모 집계 `close` running → ok·failed(하위 모두 끝) | `jobs/runner.py`·`jobs/calls.py` |
-| `ImportJob` | 위 예 | `validate`(검증 다시 — uploaded·validated → validated), `commit`(임대)·`finish`·`revert`(재검증 실패 → validated)·`fail` 주인, `expire`, `purge`는 상태 간선이 아니다(만료 행의 파일·내용을 지우는 정리 작업 — 상태 `expired`만 대상) | `sheets/importing.py` |
-| `AiRun` | pending(OPEN)·ok(DONE)·refused·error·budget_exceeded(FAILED) | `reserve` → pending(생성), `settle` pending → ok·refused·error, `over` → budget_exceeded(생성 시), 미정산 정리 `expire` pending → error | `ai/service.py`·`ai/budget.py` |
-| `Proposal` | pending·approved(OPEN)·executing(LEASED)·executed·rejected(DONE)·failed·expired(FAILED) | `approve`·`reject`(`expect_version`), `execute` approved → executing(임대, `where expires_at > NOW`), `done`·`fail` 주인 + `version` CAS, `expire` pending·approved → expired | `ai/queue.py` |
-| `RuleRun` | pending(OPEN)·running(LEASED)·done·skipped(DONE)·failed(FAILED) | `run`(임대), `done`·`fail`·`skip`(조건 거짓·예산 정책 `skip`) 주인, 생성 시 `dedupe_key` 겹침은 생성 거부(간선 아님) | `ai/rules.py` |
-| `Message` | queued(OPEN)·sending(LEASED — 임대는 Outbox 행이 갖는다)·accepted(OPEN)·delivered·cancelled(DONE)·failed(FAILED)·unknown(NEEDS_HUMAN) | `start` queued → sending, `accept`·`fail`·`uncertain`은 **Outbox 주인 결속**(아래), `cancel`·`reschedule` queued(Outbox 행이 아직 안 집힘 — 지금 `MessageNotQueued` 조건), 웹훅·지연 조회 `settle` accepted·unknown → delivered·failed(재조회 결과, `from_` CAS) | `notify/service.py`·`notify/delivery.py`·`notify/webhooks.py` |
-| `Payment`(M9, 새로) | M9 상태 그대로 | M9가 처음부터 전이표로(`version` CAS) | K26 |
+| `Outbox` | pending(OPEN)·sending(LEASED)·done(DONE)·dead(FAILED)·unknown(NEEDS_HUMAN) | `pick` pending(`due_at <= NOW`)·sending(`locked_until < NOW`) → sending(`attempts+1`, `locked_until`) — 헬퍼 `claim`, guard는 읽은 상태·`attempts` / `finish` sending → done / `retry` sending → pending(`due_at`, `locked_until=None`) / `give_up` sending → dead(처리기 없음·재시도 다 참·`Rejected`) / `uncertain` sending → unknown — 넷 모두 guard `_mine` / `requeue` dead·unknown → pending(**수동**, 새로 — 아래) | `core/worker.py` `claim`·`_retry`·`_finish` |
+| `JobRun` | pending(OPEN)·running(LEASED)·ok·skipped(DONE)·failed·timeout(FAILED) | 생성 pending·skipped(놓친 회차 `plan`) / `start` pending(재시도 대기 아님)·running(만료) → running — 헬퍼 `claim` / `retry` running → pending(`locked_until=now+RETRY_DELAY`) / `ok`·`fail`·`timeout` running → 끝 — guard `_mine` / `close` 부모 running(`locked_until IS NULL`) → ok·failed(`settle`) / `cancel` pending → skipped(호출 취소, 0행이면 `CallNotQueued`). 부모의 무임대 대기(`_fan_out`의 `locked_until=None`)는 상태 쓰기가 아니다(임대 칸 — 헬퍼 소유) | `jobs/runner.py`·`jobs/calls.py` |
+| `ImportJob` | 위 예 | `validate` / `commit`(헬퍼 `_claim` 행 잠금 안) / `finish`(guard 없음 — 지금 `job.save()` 그대로) / `revert`·`fail`(`_release`) / `expire` — `purge_expired`가 보관 기간 지난 uploaded·validated를 expired로 바꾸며 내용을 지운다. committed·failed·expired 행은 **상태를 바꾸지 않고** 내용만 지운다. committing 행은 건너뛴다 | `sheets/importing.py` |
+| `AiRun` | pending(OPEN)·ok(DONE)·refused·error·budget_exceeded(FAILED) | 생성 pending·budget_exceeded(`reserve`) / `settle` pending → ok·refused·error / `expire` pending → error(`settle_stale`) | `ai/budget.py` |
 
-**업무 효과 결속(막힘 5)**: ① `ImportJob` 확정 — 행 저장과 `finish`가 한 `owned_effect` 블록, `finish` 0행이면 저장한 행까지 롤백(지금 0건을 무시하던 길을 없앤다). ② `Proposal` 실행 — 동작 실행의 DB 쓰기 + `done`(`lease_gen`·`version` CAS)이 한 블록, 늦은 실행은 롤백. 동작이 내는 바깥 효과는 Outbox `enqueue(idempotency_key="proposal:<id>:<동작 키>")` — 키가 임대 세대에 묶이지 않아 늦은 실행이 남긴 행도 받는 쪽에서 중복으로 버려진다. ③ `Message` — 상태 쓰기는 그 메시지의 Outbox 행 주인 조건(`owned(outbox_claim)`)과 같은 트랜잭션에서 하고, Outbox 쓰기가 0행이면 `Message` 쓰기도 롤백. 웹훅·지연 조회는 임대가 없으므로 재조회 결과로 `from_` CAS만 한다(재조회 자체는 멱등 — 같은 결과로 두 번 써도 두 번째는 0행).
+**Outbox `requeue`(수동 간선, 새로 — `kit_outbox requeue <id>`)**: dead·unknown → pending, `due_at=now`, `locked_until=None`, `finished_at=None`. **`attempts`는 되돌리지 않는다** — 주인 표지가 `attempts`이므로 0으로 돌리면 늦은 옛 워커의 `_mine`이 다시 맞는다(ABA). 재시도 몫은 `max_attempts = attempts + MAX_ATTEMPTS`로 늘린다. 재큐 규칙(어느 상태에서, 몇 번을 더)은 이 간선 하나가 소유하고 `kit_events requeue`(⑤)는 이것을 부른다. 시험: 재큐 뒤 옛 `attempts` 값의 쓰기 0행, 재큐 뒤 재시도 횟수가 `MAX_ATTEMPTS`만큼.
 
-**전이 규칙의 입구** — 상태를 바꾸는 길마다 전이표를 거친다. 「입구마다 시험」은 그 입구로 표에 없는 전이를 시도하면 거부되고, 경합하면 하나만 이기고, 늦은 주인은 0행인 것이다.
+**Message 보존 계약(전이표 밖)** — `Message`는 이번 대상이 아니다. 지금 `SendHandler`·`StatusHandler` 동작을 호환 벡터(`spec/vectors/core/compat/notify-message/`)로 찍고 ①의 워커 오류 이전 뒤에도 같게 둔다: `send`는 queued·sending만 처리해 sending(`attempts+1`) / 일시 오류 → queued로 되돌리고 Outbox 재시도 / 영구 오류 → failed(신호 `message_failed`·대체 발송) 뒤 Outbox dead / 불확실 → Outbox unknown → `failed()`가 `Message` unknown(대체 발송 없음) / `lookup`은 accepted·delivered·cancelled면 DONE, 조회 능력 없으면 UNKNOWN, 없으면 NOT_FOUND, 있으면 accepted / `failed()`는 끝·failed면 그대로, Outbox unknown이면 unknown, 아니면 failed(+대체 발송).
+
+**후속(전이표 적용 후보)** — 이번에 옮기지 않는다. 지금 상태 쓰기를 그대로 두고 검사기 대상도 아니다: `Proposal`(`ai/queue.py`, `lease_until`·`version`), `RuleRun`(`ai/rules.py`, `lease_until`·`fire`의 skipped), `Message`(위 보존 계약), `Payment`(M9 — K26이 정한다). 임대 한 벌 합치기(이름 `lease_until`/`locked_until` 통일, 주인 표지를 재시도 횟수와 분리, 마감 확인, 재집기 정보)도 후속이다.
+
+**전이 규칙의 입구** — 상태를 바꾸는 길마다 전이표를 거친다. 「입구마다 시험」은 그 입구로 표에 없는 전이를 시도하면 거부되고, 경합하면 하나만 이기고, guard가 어긋나면 0행인 것이다.
 
 | 모델 | 상태를 바꾸는 입구 |
 |---|---|
-| `Outbox` | 워커 집기(새 행·만료 임대 — `reclaimed`), 처리 결과(① 워커 결과 표), `lookup` 결과, `release`, 일반 관리 명령 `kit_outbox requeue`(Y06 — `kit_events requeue`는 이것을 부른다) |
-| `JobRun` | 워커 집기, 본문 결과(성공·오류·시간 초과), 재시도 대기, 부모의 하위 생성·무임대 대기·집계 마감, `skipped`(놓친 회차), `schedule_at` 호출 취소(`CallNotQueued`) |
-| `ImportJob` | 업로드·검증(HTTP·`kit_sheets`), 확정(HTTP — 임대), 재검증 실패 복귀, 확정 실패, 만료 작업, 정리(`purge` — 상태를 바꾸지 않음을 시험) |
-| `AiRun` | 한도 예약(`budget_exceeded`), 제공자 응답·거절·오류, 미정산 예약 정리 워커 |
-| `Proposal` | 생성(HTTP·MCP·규칙 auto), 승인·반려(HTTP·MCP), 실행 집기(워커·즉시 실행), 실행 결과, 만료 스캔 |
-| `RuleRun` | 사건·주기 트리거로 생성, 워커 집기, 결과(완료·실패·건너뜀) |
-| `Message` | 발송 Outbox 결과, 취소·시각 변경 API, 결과 웹훅 → 재조회, Outbox 지연 상태 조회, 대체 발송(새 `Message` 생성) |
+| `Outbox` | 워커 집기(새 행·만료 임대), 처리 결과(① 워커 결과 표), `lookup` 결과, `kit_outbox requeue` |
+| `JobRun` | 워커 집기, 본문 결과(성공·오류·시간 초과), 재시도 대기, 놓친 회차 생성, 부모 집계 마감, `schedule_at` 호출 취소 |
+| `ImportJob` | 업로드·검증(HTTP·`kit_sheets`), 확정(HTTP), 재검증 실패·이미 확정 복귀, 확정 실패, `purge_expired`(만료 간선 + 끝 상태 행은 상태 불변을 시험) |
+| `AiRun` | 한도 예약(`budget_exceeded`), 제공자 응답·거절·오류·미확정(③), 미정산 예약 정리 |
 
-**상태 쓰기 정적 검사** `tools/check_transitions.py`(AST, `check_tenancy.py` 옆, CI·pre-commit). 대상은 전이표 선언 파일(`<앱>/states.py`)이 선언한 (모델, 상태 필드)와 `OpsSettings`(④)다. **기본 거부** — 대상 모델에 대한 다음 쓰기는 상태 필드를 쓰는지 알 수 없어도 막는다:
+**상태 쓰기 정적 검사** `tools/check_transitions.py`(AST, `check_tenancy.py` 옆, CI·pre-commit). 대상은 전이표 넷의 (모델, 상태 필드)와 `OpsSettings`·`OpsSettingChange`(④ — 전체 열). **보호 열은 상태 열뿐**이다 — 임대 열(`locked_until`·`attempts`)은 지금 헬퍼가 소유하므로 막지 않는다. 대상 모델을 import하는 모듈(과 그 모델의 앱 모듈 전부)에서 **기본 거부**:
 
 | 막는 꼴 | 예 |
 |---|---|
-| 리터럴·동적 키워드 | `.update(status=…)`, `.update(**changes)`, `scoped_update(qs, **changes)`(지금 `ai/queue.py`), `filter(...).update(**{f: v})` |
-| 속성 쓰기 + 저장 | `obj.status = …`, `setattr(obj, name, …)`, `obj.save()`(상태 필드를 뺀 `update_fields` 리터럴만 허용 — `update_fields`가 변수면 거부) |
-| 대량 | `bulk_update(…, fields)`·`bulk_create`·`create(status=<시작 상태 아님>)`·`get_or_create`·`update_or_create`의 `defaults` |
+| 리터럴·동적 키워드 | `.update(status=…)`, `.update(**changes)`, `scoped_update(qs, **changes)`, `filter(...).update(**{f: v})` |
+| 속성 쓰기 + 저장 | `obj.status = …`, `setattr(obj, name, …)`, `obj.save()`(상태 필드를 뺀 `update_fields` 리터럴만 허용 — 변수면 거부) |
+| 대량 | `bulk_update(…, fields)`·`bulk_create`·`create(status=<initial 밖>)`·`get_or_create`·`update_or_create`의 `defaults` |
 | 우회 | `raw()`·`connection.cursor()`·`RawSQL`·`extra()`(이미 `check_tenancy.py`가 금지 — 같은 목록), `QuerySet._update` |
-| 관리 화면 | 대상 모델의 `ModelAdmin`은 상태 필드를 `readonly_fields`에 두거나 등록하지 않는다(시스템 점검 `kit_core.E121`) — 관리 화면의 상태 변경은 전이표를 부르는 admin action으로만 |
+| 관리 화면 | 대상 모델의 `ModelAdmin`은 상태 필드를 `readonly_fields`에 두거나 등록하지 않는다(시스템 점검 `kit_core.E121`) |
 
-허용 자리는 `core/transitions.py`·`core/ops.py`, 마이그레이션(데이터 마이그레이션은 `# transitions: migration` 표지와 사유 주석이 있을 때만 — 검사기가 표지를 본다), 시험. 검사기 자체 시험이 위 꼴마다 부정 사례(잡혀야 함)와 허용 사례를 갖는다.
+**receiver 판정**: 검사기는 쓰기의 receiver를 대상 모델로 **해석하지 못하면 거부**한다(대상 모델을 import한 모듈 안에서). 해석은 `<Model>.objects`·`_default_manager` 사슬과, 한 번 대입한 지역 별칭(`qs = Outbox.objects.filter(…)`)까지만 따라간다. 함수 인자로 받은 QuerySet·`getattr(Model, "objects")`·속성에 담은 QuerySet은 해석 불가 → 거부. 다른 모델로 해석되면 통과. 허용 자리는 `core/transitions.py`·`core/ops.py`, 마이그레이션(데이터 마이그레이션은 `# transitions: migration` 표지와 사유 주석이 있을 때만), 시험. 검사기 자체 시험이 위 꼴마다 부정 사례와 허용 사례를 갖고, 별칭·인자 receiver·`getattr` receiver·다른 모델 리터럴 쓰기(통과)를 포함한다.
 
 #### ③ 안전한 외부 HTTP(SSRF 관문) — `sandcorp_kit.core.outbound`
 
 ```python
 t = outbound.configured("ai.provider/anthropic/anthropic-1",           # 설정에서 발급 — 어댑터 생성 때
                         origins=["https://api.anthropic.com"], limits=Limits.LLM,
-                        credentials={"x-api-key": options["API_KEY"]})
+                        credentials=[Header("x-api-key", options["API_KEY"])])
 reply = t.fetch("https://api.anthropic.com/v1/messages", method="POST", json=…)
 public = outbound.public(limits=Limits.METADATA)                         # 바깥 입력 주소 — 자격증명 없음
 ```
@@ -583,15 +591,16 @@ public = outbound.public(limits=Limits.METADATA)                         # 바�
 | 규약 | 내용 |
 |---|---|
 | 전송기 | 호출은 문자열 `trust`가 아니라 **전송기 객체**로 한다. `outbound.public(limits)` — 주소가 바깥 입력에서 온다(CIMD `client_id`, 소셜 discovery가 알려 준 다음 주소, 앞으로 고객이 등록하는 웹훅 주소): https·443·공인 주소만, 자격증명 머리를 붙일 수 없다. `outbound.configured(name, origins, limits, credentials)` — 배포 설정에서 발급: 어댑터 `__init__(options, *, account, transport=None)`(M0.1)이 `transport`가 없으면 계정 옵션으로 만든다. `origins`는 정확한 `scheme://host:port` 집합이고 그 밖 URL은 `OutboundRefused(reason=origin)`. 사설 주소·http는 `SANDCORP_KIT["OUTBOUND"]["ALLOW"]`에 **그 출처**가 있을 때만(같은 compose 안 issuer, 사내 LLM). 허용 목록·출처는 설정에만 있고 DB·테넌트 입력·응답 본문에서 오지 않는다 |
-| 자격증명 | `credentials` 머리는 발급 출처로 가는 요청에만 붙는다. 부른 쪽이 `headers=`로 `Authorization`·`Cookie`·`credentials`에 선언된 이름을 넣으면 거부(자격증명은 전송기만 붙인다). 응답이 알려 준 다음 주소(OIDC `jwks_uri`·`token_endpoint`, `Location`)는 같은 출처면 같은 전송기, 아니면 `public` 전송기로만 — 자격증명 없음 |
+| 자격증명(출처별 비밀 주입) | 비밀은 전송기가 **발급 출처로 가는 요청에만** 넣는다. 넣는 자리는 셋이고 `credentials`에 출처별로 선언한다: ① 머리(`Header("x-api-key", 값)`), ② 폼·본문 칸(`FormField("client_secret", 값)` — 소셜 `_exchange`의 토큰 교환처럼 비밀이 본문에 들어가는 요청), ③ 요청마다 다른 서명(`Signer(fn)` — `fn(method, path, body) -> 머리`; 솔라피 `_call`의 HMAC처럼 시각·nonce가 들어가는 서명은 전송기가 보낼 때 부른다). 런타임에 얻은 사용자 토큰(소셜 `_fetch_profile`의 액세스 토큰)은 배포 비밀이 아니므로 `fetch(…, bearer=token)` 인자로 넘기되, 같은 규칙(그 전송기의 `origins` 안으로만)을 따른다. 부른 쪽이 `headers=`·본문으로 `Authorization`·`Cookie`·선언된 머리·폼 칸 이름을 직접 넣으면 거부(`reason=credentials`). **교차 출처 판정을 먼저 한다**: 요청이 비밀(`credentials`나 `bearer`)을 필요로 하는데 대상 출처가 `origins` 밖이면(discovery가 다른 출처의 `userinfo_endpoint`를 알려 준 경우) 비밀 없이 보내지 않고 `OutboundRefused(reason=credentials)`. 비밀이 필요 없는 요청(JWKS·discovery 문서)만 `public` 전송기로 넘어간다 |
 | 주소 정규화(홉마다, 한 번) | URL 호스트 문법: DNS 이름(IDNA, 소문자) · 표준 점 십진 IPv4(`a.b.c.d`, 각 0–255, 앞 0 없음) · 괄호 IPv6만. 비표준 리터럴(`2130706433`·`0177.0.0.1`·`0x7f.1`·`127.1`·zone id `%`)은 `reason=host`. 사용자 정보(`user@`) 거부. 이름을 해석기로 **한 번** 해석 → 주소마다 `ipaddress` 객체로 만들고 IPv4 매핑(`::ffff:0:0/96`)은 IPv4로 풀어 판정 → **모두** 허용 계열이어야 한다(혼합 DNS — 하나라도 아니면 전부 거부) |
 | 허용 계열 | IPv4 `is_global`이고 멀티캐스트·예약 아님. IPv6는 `2000::/3` 안 `is_global`이고 다음 전환 대역이 아님: NAT64 `64:ff9b::/96`·`64:ff9b:1::/48`, 6to4 `2002::/16`, Teredo `2001::/32`, IPv4 호환 `::/96` — **풀어 다시 판정하지 않고 거부**한다(런타임마다 다른 풀이를 믿지 않는다). 허용 목록 출처만 예외 |
 | 연결 | 검사한 IP로 연결하고 TLS SNI·`Host`·인증서 검증은 원래 이름. 연결은 요청마다 새로 연다(풀·keep-alive 없음 — 검증한 피어와 다른 연결을 재사용할 길을 없앤다). 연결 뒤 `getpeername()`이 검사한 IP와 같은지 확인 |
-| 리다이렉트 | 자동 추종 안 함. `public`은 `limits.redirects`(기본 0)만큼 손으로 따라가며 홉마다 위 검사를 다시 한다. `configured`는 리다이렉트를 따르지 않는다(3xx를 그대로 돌려준다) |
-| 마감·한도 `Limits` | 전체 마감은 **단조 시계**(`time.monotonic`) 하나로 DNS 해석(해석기를 스레드에서 돌려 남은 시간에 끊음)·연결·TLS 손잡기·요청 쓰기·머리 읽기·본문 읽기를 모두 덮는다. 단계 상한: `connect`, 머리 64KB·100줄, 본문 `max_bytes`(받은 바이트 기준). 소켓 시간 한도를 남은 시간으로 계속 줄인다(1바이트씩 흘려도 넘지 않게 — 지금 CIMD `_DeadlineSocket`). 압축: `Accept-Encoding: identity`를 보내고 `Content-Encoding`이 identity가 아니면 실패(풀지 않는다). 정해 둔 값: `METADATA`(3초·5초·64KB·리다이렉트 3), `API`(3초·30초·1MB·0), `LLM`(5초·120초·8MB·0), `HEALTH`(3초·3초·64KB·0 — M0.1 health 기한) |
+| 리다이렉트 | 자동 추종 안 함. `public`은 **GET·HEAD에서만** `limits.redirects`(기본 0)만큼 손으로 따라가며 홉마다 위 검사를 다시 한다(그 밖의 메서드는 3xx를 그대로 돌려준다). `configured`는 리다이렉트를 따르지 않는다(3xx를 그대로). **홉별 판단과 호출 단위 효과를 나눈다**: 홉마다의 주소 검사 결과는 그 홉의 판단이고, 호출 전체의 결과는 보수적으로 합친다 — 첫 홉에서 거부되면 `OutboundRefused`(바이트 0), 앞 홉이 요청 바이트를 이미 썼는데 뒤 홉이 거부되면 호출 결과는 `OutboundFailed(stage=redirect, effect=possible, extra.reason=<거부 사유>)`다(`OutboundRefused`는 호출 전체에서 바이트가 0일 때만). GET·HEAD만 따르므로 실제로는 읽기 효과지만 판정은 같은 규칙을 쓴다 |
+| 마감·한도 `Limits` | 전체 마감은 **단조 시계**(`time.monotonic`) 하나로 DNS 해석(해석기를 **공유 스레드 풀**에서 돌려 남은 시간에 끊음 — 아래 「해석 풀」)·연결·TLS 손잡기·요청 쓰기·머리 읽기·본문 읽기를 모두 덮는다. 단계 상한: `connect`, 머리 64KB·100줄, 본문 `max_bytes`(받은 바이트 기준). 소켓 시간 한도를 남은 시간으로 계속 줄인다(1바이트씩 흘려도 넘지 않게 — 지금 CIMD `_DeadlineSocket`). 압축: `Accept-Encoding: identity`를 보내고 `Content-Encoding`이 identity가 아니면 실패(풀지 않는다). 정해 둔 값: `METADATA`(3초·5초·64KB·리다이렉트 3), `API`(3초·30초·1MB·0), `LLM`(5초·120초·8MB·0), `HEALTH`(3초·3초·64KB·0 — M0.1 health 기한) |
+| 해석 풀 | DNS 해석은 프로세스 공유 스레드 풀에서 돈다 — 동시 실행 상한 `OUTBOUND.RESOLVER_THREADS`(기본 8)와 대기열 상한 `OUTBOUND.RESOLVER_QUEUE`(기본 32). 마감에 끊긴 해석 스레드는 끝날 때까지 자리를 차지하므로(파이썬 스레드는 죽일 수 없다) 상한이 곧 누수 상한이다. 대기열이 차면 기다리지 않고 곧바로 `OutboundFailed(stage=resolve, effect=none, extra.reason=saturated)` → `Transient`. 시험: 해석기가 계속 늦는 가짜로 반복 호출 → 살아 있는 해석 스레드 수가 상한을 넘지 않고, 넘친 호출은 포화 응답, 해석기가 돌아오면 다시 됨 |
 | 프록시 | 환경 변수 `HTTP(S)_PROXY`·`NO_PROXY`를 따르지 않는다(지금 `urllib`은 따른다 — IP 고정을 무력화). 출구 프록시는 범위 밖 |
 | 거부(효과 없음) | `OutboundRefused(Rejected)` `code=outbound_refused`, `extra.reason` ∈ scheme·host·userinfo·port·dns·private_address·origin·credentials·redirect. **요청 바이트를 하나도 쓰기 전에만** 난다. CIMD는 `invalid_client_metadata`로 감싸 지금 응답을 지킨다 |
-| 실패(효과 확실성) | `OutboundFailed(Transient)`, `stage` ∈ resolve·connect·tls·send·headers·body·decode, `effect` ∈ `none`(요청 바이트를 쓰기 전 — resolve·connect·tls)·`possible`(한 바이트라도 썼다 — send 이후 전부). 응답 읽기의 시간 초과·크기 초과·형식(`content_types`·압축·JSON) 오류는 **모두 `OutboundFailed(effect=possible)`** 이다 — `Rejected`가 아니다(받는 쪽에서 효과가 났을 수 있다). `effect` 판정은 전송 단계에서만 하고 HTTP 상태와 섞지 않는다 |
+| 실패(효과 확실성) | `OutboundFailed(Transient)`, `stage` ∈ resolve·connect·tls·send·headers·body·decode·redirect, `effect` ∈ `none`(요청 바이트를 쓰기 전 — resolve·connect·tls)·`possible`(한 바이트라도 썼다 — send 이후 전부). 응답 읽기의 시간 초과·크기 초과·형식(`content_types`·압축·JSON) 오류는 **모두 `OutboundFailed(effect=possible)`** 이다 — `Rejected`가 아니다(받는 쪽에서 효과가 났을 수 있다). `effect` 판정은 전송 단계에서만 하고 HTTP 상태와 섞지 않는다 |
 | 부른 쪽 규칙 | 멱등하지 않은 요청(POST 등)이 `effect=possible`로 실패하면: 멱등 키를 보냈고 바깥이 그것을 보장하면 `Transient`(재시도), 재조회 능력(`lookup`)이 있으면 재조회부터, 둘 다 없으면 `NeedsHuman`(Outbox `unknown`). `effect=none`이면 `Transient`. 솔라피 발송은 지금처럼 `lookup` 뒤 `unknown`, SMTP는 아래 |
 
 **관문의 입구** — 키트에서 바깥으로 나가는 HTTP는 모두 전송기를 거친다. 「입구마다 시험」은 「사설 주소로 해석되는 이름 → `OutboundRefused`·실연결 0」과 「응답 읽기 실패 → `effect=possible`·그 입구의 기존 결과(재조회·`unknown`)」 둘이다.
@@ -599,10 +608,10 @@ public = outbound.public(limits=Limits.METADATA)                         # 바�
 | 입구 | 지금 코드 | 전송기 · 한도 | 효과 실패 계약 |
 |---|---|---|---|
 | CIMD 메타데이터 문서 | `auth/cimd.py` `SafeFetcher`(관문의 원형 — 여기서 뽑아낸다) | `public` · `METADATA` | 읽기 — 실패는 `invalid_client_metadata` |
-| 소셜 로그인 discovery·토큰·사용자 정보 | `auth/outbound.py` `send_json`(`auth/social.py`) | 제공자 설정 출처 `configured`(클라이언트 비밀), discovery가 알려 준 다른 출처는 `public` · `API` | 토큰 교환 실패는 `SocialLoginFailed`(지금 그대로) |
+| 소셜 로그인 discovery·토큰·사용자 정보 | `auth/outbound.py` `send_json`(`auth/social.py` `_exchange`·`_fetch_profile`) | 제공자 설정 출처 `configured`(`FormField("client_secret")` — 토큰 교환 본문), 사용자 정보는 같은 전송기 `bearer=`(런타임 토큰 — 다른 출처면 거부), discovery가 알려 준 다른 출처의 공개 문서는 `public` · `API` | 토큰 교환 실패는 `SocialLoginFailed`(지금 그대로) |
 | 자원 서버 JWKS(`TRUSTED_ISSUERS`) | `auth/jwks.py` → `send_json` | issuer 출처 `configured`(자격증명 없음), `jwks_uri`가 다른 출처면 `public` · `METADATA` | 읽기 |
-| AI 제공자(anthropic·openai, `BASE_URL`) | `ai/providers.py` `urllib_transport` | 계정 `configured` · `LLM` | `effect=possible`이어도 `Transient`(과금 중복은 `AiRun` 예약·정산이 막는다 — 지금 그대로) |
-| 알림 대행사(솔라피 발송·조회·웹훅 뒤 재조회) | `notify/solapi.py` `urllib_transport` | 계정 `configured` · `API` | 발송 `effect=possible` → `lookup` → 모르면 `unknown`(지금 그대로) |
+| AI 제공자(anthropic·openai, `BASE_URL`) | `ai/providers.py` `urllib_transport` | 계정 `configured`(`Header`) · `LLM` | `effect=none` → `Transient`(지금처럼 다음 경로로 갈 수 있다). `effect=possible`(응답을 잃음) → **미확정**: 제공자 과금 멱등을 약속하지 않는다 — 자동 재시도·대체 모델 호출을 하지 않고 `AiRun`을 `error`(`error_code=provider_uncertain`)로 정산하되 비용은 **예약액**(최대 비용)으로 확정한다(보수적 — 과금됐을 수 있다). 호출자에게는 `AiUnavailable`(503) 그대로(C10) |
+| 알림 대행사(솔라피 발송·조회·웹훅 뒤 재조회) | `notify/solapi.py` `urllib_transport` | 계정 `configured`(`Signer` — 요청마다 HMAC) · `API` | 발송 `effect=possible` → `lookup` → 모르면 `unknown`(지금 그대로) |
 | health(M0.1, X02) | 새로 | 어댑터의 같은 전송기 · `HEALTH` | 읽기 — 실패는 `down` |
 | 결제 PG(토스·포트원) — 새로 | M9(K26·K27) | 상점 계정 `configured` · `API` | 승인·취소 `effect=possible` → `unknown` + 재조회(M9) |
 | 바깥 웹훅 발송(고객 등록 주소) — 새로 | 없음 — 생기는 티켓이 계약을 더한다 | `public` · `API` | 그 티켓 |
@@ -612,11 +621,11 @@ public = outbound.public(limits=Limits.METADATA)                         # 바�
 
 | 대상 | 방어 | 시험 |
 |---|---|---|
-| SMTP(`notify` smtp 채널·`auth/session.py` 재설정 메일) | 호스트는 배포 설정 `EMAIL_HOST`만(DB·요청에서 오지 않음), `EMAIL_TIMEOUT` 필수(시스템 점검 경고), TLS 인증서 검증. `DATA` 이후 끊김은 `effect=possible` 규칙 — 지금처럼 `unknown` | 시간 초과 설정 없음 → 점검 경고, `DATA` 뒤 끊김 → `unknown` |
-| S3(`boto3`, `[s3]` extras) | 끝점·지역은 설정만, botocore `Config(proxies={})`로 환경 프록시를 끄고, 다른 끝점으로의 리다이렉트는 따르지 않는다(지역 리다이렉트는 설정 오류로 보고) | 환경 변수 `HTTPS_PROXY`를 줘도 프록시 서버 접속 0(가짜 서버) |
+| SMTP — 두 경계 | ① `notify` smtp 채널(Outbox 경유): 호스트는 배포 설정 `EMAIL_HOST`만, `EMAIL_TIMEOUT` 필수(시스템 점검 경고), TLS 인증서 검증, `DATA` 이후 끊김은 `effect=possible` 규칙 — 지금처럼 `UncertainError` → Outbox `unknown`. ② `auth/session.py` 비밀번호 재설정 메일: 요청 처리 중 **동기** `send_mail`이고 Outbox 행이 없다 — `unknown`·재시도 계약을 주지 않는다. 같은 호스트·시간 한도·TLS 점검만 적용하고, 실패 때 HTTP 응답은 지금 그대로(벡터) | ① 시간 초과 설정 없음 → 점검 경고, `DATA` 뒤 끊김 → `unknown` ② 연결 실패 → 지금 응답 그대로, 시간 한도 점검 |
+| S3 | 지금 어댑터가 없다 — 끝점·지역은 설정만, 환경 프록시 끄기(`Config(proxies={})`), 다른 끝점 리다이렉트 거부는 S3 어댑터를 처음 만드는 K25(M11)가 계약·시험을 함께 넣는다 | K25 |
 | MCP·웹훅 **받기** | 들어오는 요청 — 관문 대상 아님 | — |
 
-**시험(실네트워크 없이)**: 이음매 둘 — `Resolver`(이름 → 주소들)와 `Connector`(검사한 IP로 연결). `core.outbound.testing.FakeNetwork`가 둘을 함께 바꾼다: 이름별 주소, (IP, 이름, 경로)별 응답 고정본(느린 흘림·크기 초과·압축·요청 뒤 끊김 포함), 호출 기록. Slot 어댑터 시험은 `transport=FakeNetwork().configured(...)`로 넣는다(M0.1 X02 health도 같은 것). 거부 벡터 `spec/vectors/core/outbound-addresses.json`: 127.0.0.1·10/8·172.16/12·192.168/16·100.64/10·169.254.169.254·0.0.0.0·255.255.255.255·::1·fe80::·fd00::·`::ffff:10.0.0.1`·`::ffff:8.8.8.8`(풀어서 허용)·`64:ff9b::808:808`·`64:ff9b:1::1`·`2002:0808:0808::`·`2001:0::1`(Teredo)·`::808:808`·비표준 리터럴 넷·혼합 DNS(공인+사설)·공인 둘. 재결속 — 해석기가 처음 공인, 두 번째 사설을 주어도 연결은 처음 IP로 한 번. 리다이렉트 — 공인 → 사설 `Location`은 둘째 홉에서 거부, 다른 출처로 넘어가면 자격증명 없음, `configured`는 3xx를 그대로. 실소켓 시험 하나: 127.0.0.1 TLS 시험 서버(허용 목록)로 IP 고정·SNI·`getpeername`·전체 마감(1바이트씩 흘림)·느린 해석.
+**시험(실네트워크 없이)**: 이음매 둘 — `Resolver`(이름 → 주소들)와 `Connector`(검사한 IP로 연결). `core.outbound.testing.FakeNetwork`가 둘을 함께 바꾼다: 이름별 주소, (IP, 이름, 경로)별 응답 고정본(느린 흘림·크기 초과·압축·요청 뒤 끊김 포함), 호출 기록. Slot 어댑터 시험은 `transport=FakeNetwork().configured(...)`로 넣는다(M0.1 X02 health도 같은 것). 거부 벡터 `spec/vectors/core/outbound-addresses.json`: 127.0.0.1·10/8·172.16/12·192.168/16·100.64/10·169.254.169.254·0.0.0.0·255.255.255.255·::1·fe80::·fd00::·`::ffff:10.0.0.1`·`::ffff:8.8.8.8`(풀어서 허용)·`64:ff9b::808:808`·`64:ff9b:1::1`·`2002:0808:0808::`·`2001:0::1`(Teredo)·`::808:808`·비표준 리터럴 넷·혼합 DNS(공인+사설)·공인 둘. 재결속 — 해석기가 처음 공인, 두 번째 사설을 주어도 연결은 처음 IP로 한 번. 리다이렉트 — GET에서 공인 → 사설 `Location`은 둘째 홉 거부 → 호출 결과 `OutboundFailed(stage=redirect, effect=possible)`(첫 홉에서 거부면 `OutboundRefused`), POST의 3xx는 따르지 않음, 비밀이 필요한 요청이 다른 출처로 넘어가면 `OutboundRefused(credentials)`, `configured`는 3xx를 그대로. 자격증명 — 출처별 머리·폼 칸·서명이 발급 출처에만 실리고(가짜 서버가 받은 바이트로 확인) 다른 출처 요청에는 0, 부른 쪽이 선언된 폼 칸 이름을 본문에 넣으면 거부, `Signer`는 요청마다 한 번 불림. 해석 풀 — 포화·반복 지연. 실소켓 시험 하나: 127.0.0.1 TLS 시험 서버(허용 목록)로 IP 고정·SNI·`getpeername`·전체 마감(1바이트씩 흘림)·느린 해석.
 
 **정적 검사**: ruff `TID251` banned-api에 `urllib.request`·`http.client`·`httpx`·`requests`·`urllib3`·`socket.create_connection`·`socket.getaddrinfo`·`socket.socket`을 더하고 `core/outbound.py`만 줄 단위 예외(S3 어댑터 모듈은 `boto3`만 쓴다). 문자열 import(`import_module("urllib.request")`)는 `tools/check_clock.py`의 동적 import 목록에 같은 이름을 더해 막는다.
 
@@ -634,12 +643,12 @@ CANCEL_HOURS.get()   # 테넌트 값 → 전역 값 → 선언 기본값
 |---|---|
 | 선언 | `ops_setting(name, kind, *, default, scope, label, read_scope=None)`. 이름은 `<모듈>.<…>` 소문자, 앱의 `ops.py`에서 선언(앱 적재 때 모음, 이름 겹침은 설정 오류). 형식 `Int(min, max)`·`Decimal(min, max, places)`·`Bool()`·`Choice(values)`·`Text(max_len)`·`Duration(min, max)`. 기본값도 범위 검사. **비밀은 선언할 수 없다** |
 | 키 범위 | `scope="global"` — 전역 전용(전역 행만, 테넌트 값 없음). `scope="tenant"` — 테넌트 행 → 전역 행(테넌트 기본값) → 선언 기본값. 단일 테넌트에서는 기본 테넌트 행 |
-| 저장 | `OpsSettings(scope_key, tenant null\|FK, values JSON, version)` — 범위마다 **행 하나**. `scope_key`는 NOT NULL 문자열(`"*"` 전역, 아니면 테넌트 id)이고 **유일 제약** — 조건부 유일 제약이 없는 MySQL을 포함해 지원 DB 전부에서 전역 행이 둘 생기지 않는다 |
+| 저장 | `OpsSettings(scope_key, tenant null\|FK, values JSON, version)` — 범위마다 **행 하나**. `scope_key`는 NOT NULL 문자열(`"*"` 전역, 아니면 테넌트 id)이고 **유일 제약** — 조건부 유일 제약이 없는 MySQL을 포함해 지원 DB 전부에서 전역 행이 둘 생기지 않는다. **전역 행은 미리 만든다** — `kit_core` 마이그레이션이 `scope_key="*"` 행을 만들고, 기동 검사(`kit_core.E131`)가 없으면 오류. 그래서 전역 쓰기는 늘 있는 행을 잠근다(첫 쓰기 경합 없음) |
 | 쓰기 행렬 | 아래 표. 서비스 함수 안에서 판정한다(HTTP 뷰·CLI·admin action이 따로 판정하지 않는다) |
 | 읽기 스냅숏 | 아래 「스냅숏」 |
 | 저장된 값 다시 검사 | 읽을 때 선언으로 다시 검사한다 — 선언이 좁아져 범위 밖이 된 값은 다음 단계로 넘어가고 운영 로그·`kit_check` 경고 |
 | 바꾸기 | `update_ops_settings(principal, {name: value}, *, tenant: Tenant \| None, reason)` 하나. 등록부 밖 이름 → `Rejected`(`unknown_setting`), 범위 밖 → `Rejected`(`invalid_args`, `fields={name: ["out_of_range"]}`), 키 범위 위반 → `Rejected`(`fields={name: ["global_only"]}`) — 하나라도 틀리면 아무것도 바꾸지 않는다 |
-| 원자성 | 한 `transaction.atomic()` 안에서: 범위 행 `SELECT … FOR UPDATE` → 없으면 savepoint 안 `INSERT`(유일 충돌이면 savepoint만 되돌리고 다시 `SELECT … FOR UPDATE` — 첫 쓰기 경합) → `version+1` → 이력 `OpsSettingChange(scope_key, tenant, name, before, after, actor_user_id, actor_sub, via, reason, at)` → 신호 `core.ops_setting.changed`(감사 모듈이 있으면 `track`으로 `AuditEvent`). 감사 기록이 실패하면 예외가 바깥으로 나가 설정·이력까지 롤백된다(감사 없는 변경은 없다). 부른 쪽의 바깥 `atomic`이 롤백되면 셋 모두 없다 |
+| 원자성 | 한 `transaction.atomic()` 안에서: ① 테넌트 행이 없을 수 있으면 먼저 DB별 upsert로 행을 보장한다 — Django `bulk_create([행], update_conflicts=True, unique_fields=["scope_key"], update_fields=["scope_key"])`(PostgreSQL·SQLite `INSERT … ON CONFLICT (scope_key) DO UPDATE`, MySQL `INSERT … ON DUPLICATE KEY UPDATE` — 값은 바꾸지 않는 빈 갱신). `ignore_conflicts`는 쓰지 않는다(MySQL `INSERT IGNORE`가 다른 오류까지 경고로 삼킨다). 없는 행에 `FOR UPDATE`를 걸지 않으므로 MySQL 갭 잠금 교착이 생기지 않는다 ② 범위 행 `SELECT … FOR UPDATE`(이제 늘 있다) → `version+1` → 이력 `OpsSettingChange(scope_key, tenant, name, before, after, actor_user_id, actor_sub, via, reason, at)` → 감사(아래) ③ 커밋. **무결성 오류는 제약 이름으로 가린다** — 이 함수가 예상하는 것은 `scope_key` 유일 제약(`kit_core_opssettings_scope_key`) 하나뿐이고, 이름을 DB별로 뽑는다(PostgreSQL `diag.constraint_name`, MySQL 오류 1062의 키 이름, SQLite `UNIQUE constraint failed: <표>.<열>`). 다른 제약의 `IntegrityError`는 그대로 올린다. MySQL 교착(1213)은 `Transient`로 바꿔 올린다(같은 요청 재시도 없음). **감사 연동**: 감사 모듈(M4)이 있으면 명시적 `audit.record_change(...)`를 같은 트랜잭션에서 부른다 — `track`(모델 저장·삭제 신호용)을 쓰지 않는다. 갱신 호출 하나에 감사 행 **하나**(바꾼 이름 전부의 before·after를 한 행에). 감사 기록이 실패하면 예외가 바깥으로 나가 설정·이력까지 롤백된다(감사 없는 변경은 없다). 감사 모듈이 없으면 이력만 남는다. 부른 쪽의 바깥 `atomic`이 롤백되면 셋 모두 없다. 신호 `core.ops_setting.changed`는 지금 규약대로 낸다 |
 | 보기 | `GET /kit/ops/settings`(값·출처 tenant·global·default·형식·범위), `PATCH`는 위 함수, `kit_ops list`·`kit_ops set`. `read_scope`가 있는 값은 그 스코프가 없으면 값 대신 `null`과 `"hidden": true`(이름·형식은 보인다) |
 | 스냅숏(결과 행) | 돈·기한에 영향을 준 값은 그 결과 행에 그때 값을 남긴다(예: 정산 행의 `fee_bps`) |
 
@@ -648,9 +657,11 @@ CANCEL_HOURS.get()   # 테넌트 값 → 전역 값 → 선언 기본값
 | 주체 | `tenant=T`(테넌트 값) | `tenant=None`(전역 값 — 전역 전용 키, 테넌트 키의 전역 기본값) |
 |---|---|---|
 | 사람(세션·OAuth) | 주체의 테넌트가 T이고(`principal.tenant_id == T.id`, 다르면 `NotFound` — 존재를 드러내지 않는다) `perm.check(principal, "kit.settings.update")`, 값마다 `read_scope`가 있으면 그것도. 전역 전용 키 → `global_only` | 거부(`NotPermitted`) — 전역 값은 사람이 HTTP로 바꾸지 않는다 |
-| `system`(관리 명령 `kit_ops set --tenant <slug>`·`--global`) | 됨(이력 `via=cli`) | 됨 |
+| `system`(신뢰된 쓰기 진입점 — 관리 명령 `kit_ops set --tenant <slug>`·`--global`, 데이터 마이그레이션) | 됨(이력 `via=cli`·`migration`) | 됨 |
 | AI·MCP·작업 주체 | 거부(`NotPermitted`) — 운영 설정 쓰기 도구를 두지 않는다 | 거부 |
 | perm 미설치 | HTTP 쓰기는 501 `feature_unavailable`(`module: perm`), 관리 명령은 됨 | 관리 명령만 |
+
+**신뢰된 쓰기 진입점** — `system` 줄은 `principal.kind == "system"`만으로 고르지 않는다. 서비스는 주체 외에 진입점 표지 `via`를 받고, `system` 행렬은 `via ∈ {cli, migration}`이고 그 표지가 `core.ops.trusted_entry(via)`로 만들어졌을 때만 적용한다. `trusted_entry`는 `management/commands/`·`migrations/` 모듈에서만 부를 수 있다(검사기 — 다른 자리의 호출은 실패). 그래서 워커·작업이 `system` 주체로 돌아도 운영 설정을 쓰지 못한다(AI·MCP·작업 줄). 시험: `system` 주체 + `via=cli`를 HTTP 뷰에서 흉내 → 거부, 작업 본문의 `system` 주체 → 거부.
 
 **스냅숏(요청당 한 번)** — ContextVar `ops_scope()`.
 
@@ -659,7 +670,7 @@ CANCEL_HOURS.get()   # 테넌트 값 → 전역 값 → 선언 기본값
 | 키 | 스냅숏은 `{테넌트 id 또는 None: 값}` — 한 범위 안에서 `with_tenant`로 테넌트를 바꾸면(global 작업의 테넌트 순회) 그 테넌트의 첫 `get()`이 `WHERE scope_key IN ('*', <id>)` 한 번으로 읽는다. 다른 테넌트의 값이 재사용되지 않는다 |
 | 수명 | `ops_scope()`는 들어갈 때 새 스냅숏, 나올 때 이전 값을 **토큰으로 복원**한다(중첩 가능). `TenantMiddleware`가 요청마다(동기·비동기 모두), 워커가 Outbox 행·`JobRun`·구독 배달마다, `kit_jobs`의 테넌트 하위 실행마다, 관리 명령은 명령 하나마다 연다. 범위 밖은 매번 새로 읽는다 |
 | 비동기 | 자식 task는 ContextVar 복사로 같은 스냅숏 객체를 본다 — 스냅숏의 테넌트별 값은 바꾸지 않고 통째로 갈아 끼운다(변경 불가 사전). 자식 task가 연 `ops_scope`는 부모에 새지 않는다 |
-| 쓰기 뒤 | 같은 범위에서 쓴 테넌트 키는 「더러움」 표시 — 커밋 전까지는 매번 DB에서 읽고(자기 트랜잭션의 새 값이 보인다), `transaction.on_commit`에서 표시를 지운다. 바깥 트랜잭션이 롤백되면 `on_commit`이 오지 않으므로 계속 DB에서 읽어 롤백된 값이 남지 않는다 |
+| 쓰기 뒤 | 같은 범위(`ops_scope`) 안에서 `update_ops_settings`가 한 번이라도 불리면 **스냅숏 전체를 버리고**(모든 테넌트·전역 값) 그 범위가 끝날 때까지 `get()`마다 DB에서 읽는다 — 전역 값 변경이 모든 테넌트의 fallback에 닿으므로 쓴 키 하나만 표시하지 않는다. 표지는 범위 객체에 두고, 바깥 범위(중첩)와 같은 범위를 공유하는 자식 task에도 전한다. 커밋 뒤에도 다시 스냅숏을 만들지 않는다(바깥 트랜잭션 롤백 뒤 옛 값이 다시 보여야 하므로). 시험: 커밋 뒤 새 값, 바깥 롤백 뒤 옛 값, 중첩 범위 안쪽 쓰기 → 바깥도 DB 읽기, 자식 task 쓰기 → 부모 범위도 DB 읽기, 다른 범위(다음 요청)는 새 스냅숏 |
 | 캐시 | 프로세스 간 캐시는 두지 않는다 — 무효화할 것이 없다 |
 
 **입구 표**
@@ -669,7 +680,7 @@ CANCEL_HOURS.get()   # 테넌트 값 → 전역 값 → 선언 기본값
 | `PATCH /kit/ops/settings` | `update_ops_settings` | 행렬의 사람 줄 전부, 다른 테넌트 지정 → `NotFound` |
 | `kit_ops set` | 같은 함수(`system`) | 전역·테넌트, 이력 `via=cli` |
 | 관리 화면 | `OpsSettings`·`OpsSettingChange`는 읽기 전용 등록(쓰기 폼 없음, 시스템 점검) | 관리 화면 POST로 바꾸기 → 거부 |
-| 데이터 마이그레이션 | 기본값을 옮기는 마이그레이션은 같은 함수를 `system`(`via=migration`)으로 부른다 — 이력이 남는다 | 마이그레이션 뒤 이력 1행 |
+| 데이터 마이그레이션 | `core.ops.migrate_values(apps, {name: value}, *, tenant_slug=None, reason, declared)` — 역사적 모델(`apps.get_model("kit_core", "OpsSettings")`)로 쓰고, 검증은 지금 선언이 아니라 마이그레이션 파일에 고정한 선언(`declared` — 이름·형식·범위의 그때 판)으로 한다. 이력 `via=migration`, 감사는 남기지 않는다(마이그레이션 시점에 감사 표가 없을 수 있다 — 이력이 기록) | 마이그레이션 뒤 이력 1행, 선언이 뒤에 좁아져도 옛 마이그레이션이 그대로 돎 |
 | 읽기 `get()`·`GET`·`kit_ops list` | 스냅숏·`read_scope` | 열 번 `get()` → SELECT 1, 테넌트 순회 시 테넌트마다 1, `read_scope` 없는 주체에 값 숨김 |
 | 직접 ORM 쓰기 | ② 상태 쓰기 정적 검사가 `OpsSettings`·`OpsSettingChange`도 막는다 | 검사기 부정 사례 |
 
@@ -685,14 +696,14 @@ emit("sheets.import.committed", aggregate=job, payload={"job": job.pk}, signal_k
 | 규약 | 내용 |
 |---|---|
 | 관계 | Outbox **위에 얹는다**. Outbox topic 처리기는 「바깥 효과 하나 보내기」(`send`·`lookup`·`failed`), 구독자는 「도메인 사건에 대한 안쪽 반응」. 동기 신호(같은 트랜잭션, 모델 인스턴스를 넘김)는 그대로 두고 `emit`이 함께 보낸다 |
-| `EventEnvelope` | `event_id`, `source`(`kit` 또는 `<어댑터>:<계정 ID>` — 바깥 사건), `name`, `tenant_id`(global이면 null), `aggregate`(`"<앱 라벨>.<모델>:<id>"`), `occurred_at`(키트 시계, 바깥 사건은 바깥 시각), `schema_version`(기본 1), `payload`(JSON — id만, 개인정보 원문 없음), `actor`(`sub`·`kind`·`via`) |
+| `EventEnvelope` | `event_id`, `source`(`kit` 또는 `<어댑터>:<계정 ID>` — 바깥 사건), `name`, `tenant_id`(global이면 null), `aggregate`(`"<앱 라벨>.<모델>:<id>"`), `occurred_at`(키트 시계, 바깥 사건은 바깥 시각), `received_at`(키트가 사건을 처음 받은 시각 — 키트 사건은 `occurred_at`과 같다), `deadline_basis`(`occurred_at`·`received_at` — 아래 기한), `schema_version`(기본 1), `payload`(JSON — id만, 개인정보 원문 없음), `actor`(`sub`·`kind`·`via`) |
 | 이벤트 id | 키트 사건은 `emit`이 `new_ulid()`. 바깥 사건(PG·대행사 웹훅)은 `emit(…, source=…, event_id=<바깥 id>)` |
-| 멱등 키 | **`(tenant_id, source, name, group, event_id)`** — 테넌트·출처·이벤트가 다르면 같은 바깥 id라도 다른 사건이다. Outbox 행 `idempotency_key`는 이 다섯을 이은 값의 해시 |
+| 멱등 키 | **`(tenant_id, source, name, group, event_id)`** — 테넌트·출처·이벤트가 다르면 같은 바깥 id라도 다른 사건이다. **NULL을 키에 두지 않는다**: 저장 키 `event_key`는 정규 직렬화 `"v1" \| tenant \| source \| name \| group \| event_id`(구분자 `\|`, 각 칸은 `%`·`\|`를 퍼센트 인코딩, 전역 사건의 tenant는 `-`)의 SHA-256 16진 64자, `CharField(64)` NOT NULL + 유일 제약(`kit_core_processedevent_key`). 다섯 칸은 조회·운영용으로 따로 저장한다. Outbox 행 `idempotency_key`도 같은 `event_key` |
 | 펼치기 | `emit`은 업무 트랜잭션 안에서 구독 그룹마다 Outbox 행 하나(topic `core.event`). 구독자가 없으면 행 0. 나중에 생긴 그룹은 지난 사건을 받지 않는다. 업무 트랜잭션이 롤백되면 행도 없다 |
-| 배달 | 워커의 `core.event` 처리기가 `with_tenant`·`ops_scope` 안에서 `transaction.atomic()`을 열고 ① savepoint 안에서 `ProcessedEvent` INSERT — `IntegrityError`가 나면 savepoint만 되돌리고 **같은 키의 행이 있는지 SELECT로 확인**해 있으면 이미 처리됨(구독자를 부르지 않고 `done`), 없으면(다른 무결성 오류) 다시 올린다 ② 구독자를 부른다 ③ 커밋. 구독자 예외는 처리 표 행까지 되돌리고 ① 워커 결과 표대로 |
-| 구독자 효과 | DB 쓰기와 Outbox `enqueue`뿐(같은 트랜잭션이라 DB 효과는 정확히 한 번). 구독자가 낸 Outbox 행의 `idempotency_key`는 `<group>:<event 멱등 키>:<구독자가 준 이름>`으로 고정 — 연쇄 바깥 효과도 받는 쪽에서 중복이 버려진다. **직접 효과는 실행 중 막는다**: 배달 중에는 문맥 표지가 서고, ③ 전송기·M0.1 Slot 해석(효과 자리)·`send_mail`이 표지를 보면 설정 오류 `SubscriberSideEffect`(→ `dead` + 알림). 등록 때: 구독자는 `<앱>/subscribers.py`에만 두고, AST 검사가 그 모듈의 `core.outbound`·어댑터 모듈 import를 막는다 |
-| 보관·재생 한계 | `ProcessedEvent(tenant, source, name, group, event_id, processed_at)`는 **영속 tombstone**이다(작은 행 — 해시 키 + 시각). 지우기는 `EVENTS.REPLAY_DAYS`(기본 400일)보다 오래된 행만, 그리고 그보다 오래된 사건은 받지 않는다: `emit`(바깥 사건의 `occurred_at`)·배달·`requeue`가 `occurred_at < now − REPLAY_DAYS`면 거부(`Rejected` `event_too_old` — 배달이면 `dead` + 운영 로그). 그래서 지워진 기록 뒤로 늦은 바깥 사건·장기 장애 뒤 재배달·수동 재큐가 과거 효과를 다시 내지 못한다 |
-| dead | 운영 알림, `manage.py kit_events dead`(목록)·`requeue <outbox id>`(일반 `kit_outbox requeue`(Y06)를 부른다 — `ProcessedEvent` 검사는 그대로 거친다) |
+| 배달 | 워커의 `core.event` 처리기가 `with_tenant`·`ops_scope` 안에서 `transaction.atomic()`을 열고 ① savepoint 안에서 `ProcessedEvent` INSERT — `IntegrityError`는 **제약 이름**(④와 같은 DB별 추출)이 `kit_core_processedevent_key`일 때만 「이미 처리됨」(savepoint만 되돌리고 구독자를 부르지 않고 `done`), 다른 제약이면 다시 올린다 ② 구독자를 부른다 ③ 커밋. 구독자 예외는 처리 표 행까지 되돌리고 ① 워커 결과 표대로. **Outbox 완료와의 결속**: 처리 표 커밋 뒤 Outbox `finish`를 잃으면(임대 만료) 다시 집힌 행의 `lookup`이 같은 `event_key`의 처리 표 행을 보고 `DONE` — 구독자를 두 번 부르지 않는다 |
+| 구독자 효과 | DB 쓰기와 Outbox `enqueue`뿐(같은 트랜잭션이라 DB 효과는 정확히 한 번). 구독자가 낸 Outbox 행의 `idempotency_key`는 `<group>:<event_key>:<구독자가 준 이름>`으로 고정. **직접 효과는 효과 입구 자체가 막는다**: 배달 중에는 문맥 표지가 서고, 효과 입구 셋이 표지를 보면 설정 오류 `SubscriberSideEffect`(→ `dead` + 알림) — ③ 전송기 `fetch`, M0.1 Slot 해석(효과 자리), 메일: 키트는 `EMAIL_BACKEND`를 감싸는 `sandcorp_kit.core.mail.GuardedBackend`(원래 백엔드는 `SANDCORP_KIT["EMAIL_BACKEND"]`)를 쓰고 시스템 점검(`kit_core.E141`)이 감쌌는지 본다 — 그래서 Django `send_mail`·`EmailMessage.send`를 직접 불러도 `send_messages`에서 막힌다. 파일 import 검사(`subscribers.py`의 `core.outbound`·어댑터 import 금지)는 보조다. 시험: 구독자 → 다른 모듈의 헬퍼 → `send_mail`·전송기 → 막힘(헬퍼 경유), 감싸지 않은 `EMAIL_BACKEND` → 점검 오류 |
+| 보관·수신 기한 | `ProcessedEvent`는 **영속 tombstone**이다 — 지우지도 정리하지도 않는다(작은 행 — 해시 키 + 다섯 칸 + 시각). `EVENTS.REPLAY_DAYS`(기본 400일)는 **수신 기한**으로만 쓴다: 기준 시각이 `now − REPLAY_DAYS`보다 오래된 사건은 받지 않는다 — `emit`·배달·`requeue`가 거부(`Rejected` `event_too_old` — 배달이면 `dead` + 운영 로그). 기준 시각은 키트 사건이면 `occurred_at`, 바깥 사건은 출처 어댑터가 「`occurred_at`이 안정적(같은 사건의 재전송에 같은 값)」이라고 선언(능력 `stable_occurred_at`)했을 때만 `occurred_at`, 아니면 키트가 처음 받은 `received_at`이다(재전송마다 바뀌는 바깥 시각으로 기한을 판정하지 않는다) |
+| dead | 운영 알림, `manage.py kit_events dead`(목록)·`requeue <outbox id>`(일반 `kit_outbox requeue`(Y07)를 부른다 — `ProcessedEvent` 검사는 그대로 거친다) |
 | 선언 검사 | `spec/events.md`에 없는 이름을 `emit`·`subscriber`하면 설정 오류. `(event, group)` 겹침도 |
 
 **입구 표**
@@ -702,38 +713,40 @@ emit("sheets.import.committed", aggregate=job, payload={"job": job.pk}, signal_k
 | 첫 배달 | 구독자 효과 1번, 처리 표 1행 |
 | 임대 만료 재배달 | 같은 Outbox 행 재집기 → 구독자 0번 |
 | 같은 바깥 사건 다시(웹훅 재전송) | 새 Outbox 행이어도 멱등 키 같음 → 0번. 다른 테넌트·출처의 같은 바깥 id → 각자 1번 |
-| `kit_events requeue`·`kit_outbox requeue` | 처리된 사건 → 0번, `REPLAY_DAYS` 밖 → 거부 |
+| 키 직렬화·NULL | 전역 사건(tenant 없음) 같은 키 두 번 → 처리 표 1행, 테넌트·이름·그룹 중 하나만 다른 키 → 각자 1행, 칸 안의 `\|`·`%` → 충돌 없음, 두 연결 동시 INSERT → 1행 + 다른 하나는 「이미 처리됨」 — SQLite·PostgreSQL·MySQL 각각 |
+| 수신 기한 기준 | `stable_occurred_at` 없는 출처의 재전송(바깥 시각이 바뀜) → `received_at` 기준, 키트 사건 → `occurred_at` 기준, 기한 400일 경계 |
+| `kit_events requeue`·`kit_outbox requeue` | 처리된 사건 → 0번, 수신 기한 밖 → 거부 |
 | 구독자 예외·롤백 | 처리 표 행 없음, 재시도에서 1번 |
 | 직접 효과 | 구독자에서 전송기·발송 Slot 해석 → `SubscriberSideEffect`, `subscribers.py`의 어댑터 import → 검사기 |
 | 다른 무결성 오류 | 구독자 안의 다른 유일 위반 → 중복으로 삼키지 않고 오류 |
 
-**옮길 것 — 이벤트 11개**: `spec/events.md`에 이벤트마다 호환 칸을 더한다 — **emit 자리**(파일·함수), 동기 신호의 sender·kwargs(그대로), 봉투 `payload`가 뽑는 id 필드(모델 인자에서 어떤 속성인지), 발행 조건, 같은 트랜잭션 안 순서(예: 규칙 auto 제안의 `ai.proposal.created` → `ai.proposal.decided` 연속 둘), 롤백 동작, global/tenant(`tenant_id` null 여부), AI 예산 정산과의 순서(정산 커밋 뒤). 이벤트마다 `spec/vectors/core/events/<이름>.json`(신호 인자·봉투·행 수)으로 호환 벡터를 두고 옮기기 전에 찍는다.
+**옮길 것 — 이벤트 11개**: `spec/events.md`에 이벤트마다 호환 칸을 더한다 — **emit 자리**(파일·함수), 동기 신호의 sender·kwargs(그대로), 봉투 `payload`가 뽑는 id 필드(모델 인자에서 어떤 속성인지), 발행 조건, 같은 트랜잭션 안 순서(예: 규칙 auto 제안의 `ai.proposal.created` → `ai.proposal.decided` 연속 둘), 롤백 동작, global/tenant(`tenant_id` null 여부), AI 정산과의 순서(**지금 계약 보존** — `ai.run.completed` 동기 신호는 `budget.reserve`·`settle`의 트랜잭션 **안**(커밋 전)에서 나간다. 구독 Outbox 행은 같은 트랜잭션에 쓰이므로 구독자는 커밋 뒤에만 배달받는다 — 두 길(동기 신호 커밋 전·구독 커밋 뒤)을 벡터 둘로, 정산 롤백 → 신호 수신자 쓰기도 롤백·구독 행 0). 이벤트마다 `spec/vectors/core/events/<이름>.json`(신호 인자·봉투·행 수)으로 호환 벡터를 두고 옮기기 전에 찍는다.
 
 #### ⑥ `PhoneNumber` 값 객체 — `sandcorp_kit.core.phone`
 
 | 규약 | 내용 |
 |---|---|
-| 문법(정규화 **전**) | 허용 문자: ASCII 숫자, 맨 앞 `+` 하나, 구분자 ASCII 공백·`-`·`.`·`(`·`)`. 구분자 연속은 하나로 보지 않는다(`--`·두 칸 공백은 `chars`). Unicode 구분자(NBSP·전각 숫자·`‐`·`–`·`~`·`〜`)는 바꾸지 않고 `chars`로 거부(몰래 NFKC 하지 않는다). 숫자 덩이 수가 한 번호 꼴(국내 2–3덩이, 국제 `+` 뒤 1–5덩이)을 넘으면 `multiple` |
+| 문법(정규화 **전** — 바깥 입력) | 허용 문자: ASCII 숫자, 맨 앞 `+` 하나, 구분자 ASCII 공백·`-`·`.`, 괄호 `(`·`)`. **괄호는 한 쌍만, 첫 숫자 덩이만 감싼다**(`(02) 123-4567`, `(010)1234-5678`, `+82 (10) 1234-5678`) — 그 밖의 자리·짝 안 맞음·빈 괄호는 `chars`. **구분자 없는 국내 번호**(`01012345678`, `0212345678`)는 허용 — 덩이 구조 판정 없이 번호 계획으로만 본다. 구분자 연속은 하나로 보지 않는다(`--`·두 칸 공백은 `chars`). Unicode 구분자(NBSP·전각 숫자·`‐`·`–`·`~`·`〜`)는 바꾸지 않고 `chars`로 거부(몰래 NFKC 하지 않는다). 숫자 덩이 수가 한 번호 꼴(국내 2–3덩이, 국제 `+` 뒤 1–5덩이)을 넘으면 `multiple`. `tel:` 꼴은 바깥 입력 문법이 아니다(`chars`) — 저장 역직렬화만 받는다(「저장 표현」) |
 | 여러 번호 | `,`·`;`·`/`·`|`·줄바꿈이 있거나, 덩이 구조가 두 번호로 읽히면(`010-1111-2222 010-3333-4444`) `InvalidPhone(reason=multiple)` |
 | 국가 앞머리 | `+82`·`0082`·`82`(뒤 국내 번호가 맞을 때만)를 국내로 모으고 그 뒤 `0`은 있든 없든 하나로. `+`가 다른 나라면 E.164 길이(총 8–15자리)만 검사, `kind=international` |
-| 국내 번호 계획 | 휴대 `010` **11자리만**(010-XXXX-XXXX), 옛 휴대 `011·016·017·018·019` 10–11자리(`kind=mobile`, `legacy=True`), 서울 `02` 9–10자리, 지역 `0[3-6][1-5]` 10–11자리, 인터넷 `070` 11자리, 대표 `15xx`·`16xx`·`18xx` 8자리(`17xx` 등 그 밖의 1로 시작하는 8자리는 `prefix`), 안심·평생 `050x`(`0502`–`0508`) 12자리. 대표·`050x`는 **거부하지 않고 보존**한다 — 받을 수 있는지는 채널 정책(아래)이 판정 |
-| 저장 표현 | `canonical`: 국제 전화가 되는 번호는 E.164(`+821012345678`), 국내 전용(대표 `15xx`·`16xx`·`18xx`)은 RFC 3966 지역 번호 `tel:15881234;phone-context=+82`. 저장·비교·수신 거부 대조는 `canonical` 하나 |
-| 값 | `canonical`, `kind`(mobile·landline·voip·representative·safe·international), `legacy`, `national()`(`01012345678` — 대행사로), `formatted()`(`010-1234-5678`, `02-123-4567`, `1588-1234`, `0505-123-4567`, 나라 밖 `+1 2025550123`), `masked()`(`010-****-5678` — M13 벡터와 같은 규칙) |
+| 국내 번호 계획 | 휴대 `010` **11자리만**(010-XXXX-XXXX), 옛 휴대 `011·016·017·018·019` 10–11자리(`kind=mobile`, `legacy=True`), 서울 `02` 9–10자리, 지역 `0[3-6][1-5]` 10–11자리, 인터넷 `070` 11자리, 대표 `15xx`·`16xx`·`18xx` 8자리(`17xx` 등 그 밖의 1로 시작하는 8자리는 `prefix`), 안심·평생 `050x`(`0502`–`0508`) **11–12자리**(`0505-123-4567` 11자리, `0502-1234-5678` 12자리). 대표·`050x`는 **거부하지 않고 보존**한다 — 받을 수 있는지는 채널 정책(아래)이 판정 |
+| 저장 표현 | `canonical`: 국제 전화가 되는 번호는 E.164(`+821012345678`), 국내 전용(대표 `15xx`·`16xx`·`18xx`)은 RFC 3966 지역 번호 `tel:15881234;phone-context=+82`. 저장·비교·수신 거부 대조는 `canonical` 하나. 역직렬화 `PhoneNumber.from_canonical(s)`는 `+`로 시작하는 E.164와 `tel:<숫자>;phone-context=+82`만 받는다(바깥 문법과 따로). 왕복 시험: 모든 벡터에서 `from_canonical(parse(x).canonical) == parse(x)`, `parse(parse(x).formatted()).canonical == parse(x).canonical` |
+| 값 | `canonical`, `kind`(mobile·landline·voip·representative·safe·international), `legacy`(옛 휴대 011·016·017·018·019), `accept_kind`(채널 정책의 이름 — `mobile`, 옛 휴대는 `mobile_legacy`, 그 밖은 `kind` 그대로), `national()`(`01012345678` — 대행사로), `formatted()`(`010-1234-5678`, `02-123-4567`, `1588-1234`, `0505-123-4567`·`0502-1234-5678`, 나라 밖 `+1 2025550123`), `masked()`(`010-****-5678` — M13 벡터와 같은 규칙) |
 | 엑셀 숫자 보정 | 시트 읽기가 숫자 칸(정수형)을 받은 경우만: 9–10자리이고 앞이 `1`(휴대 `10…`) 또는 `2`–`6`·`70`이면 앞에 `0`을 붙여 넘긴다(지금 `reader._phone` 동작). 소수·지수 표기·문자 칸은 보정하지 않는다 — `parse`가 판정 |
 | `PhoneNumberField` | `CharField(max_length=40)`에 `canonical` 저장, 읽으면 `PhoneNumber`, `to_python`·폼·모델 검증은 `parse`(→ `ValidationError(code="invalid_phone")`). `pii="phone"`(M13) 기본 |
 | 오류 | `InvalidPhone(Rejected)` `code=invalid_phone`, `reason` ∈ empty·chars·length·prefix·multiple·not_mobile |
-| 채널 정책 | 알림 sms·lms·alimtalk 수신자는 `kind=mobile`만(그 밖은 `not_mobile`). 대표·`050x` 수신 가능 여부는 대행사 계약에 따른 채널 정책 설정(`NOTIFY.ACCEPT_KINDS`, 기본 mobile)이 정한다 — 파서가 정하지 않는다 |
+| 채널 정책 | 받을 수 있는 종류는 파서가 아니라 설정 `NOTIFY.ACCEPT_KINDS`가 정한다 — 우선순위: 채널별 값(`{"sms": [...], "lms": [...], "alimtalk": [...]}`) → `"*"` 값 → 기본 `["mobile"]`. 이름은 `accept_kind`. 대표·`050x`·옛 휴대(`mobile_legacy`)는 대행사 지원이 확인된 채널에만 **명시**해서 연다. 대체 발송(알림톡 → sms/lms)은 새 채널의 정책으로 **다시 검사**한다 — 거부면 대체 메시지를 만들지 않고 원 메시지 `failed` 그대로(운영 로그). 옛 휴대 번호: 이미 저장된 값과 수신 거부 대조는 보존하고, 새 발송은 기본 거부(`not_mobile`, `extra.kind=mobile_legacy`). email 채널은 이 정책 밖 |
 | 데모 값 | 데모·fake 데이터는 `010-0000-0000`–`010-0000-9999`만 쓴다(데모 범위). `DEMO_MODE`의 `kit_check --demo`(K33)는 저장된 번호 중 데모 범위 밖·`050x`·대표 번호를 실번호로 보고 실패한다 |
 
-**옮기기(막힘 11)** — Y11 마이그레이션.
+**옮기기** — Y11 마이그레이션.
 
 | 대상 | 규칙 |
 |---|---|
-| `OptOut` | 테넌트마다 `recipient`를 `parse` → 같은 `canonical`로 모이는 행을 하나로 합친다(가장 이른 `created_at`·채널 합집합·사유는 이어 붙임 — 거부를 잃지 않는다). 파싱 안 되는 행·이메일 행은 **그대로 보존**하고(`recipient` 원문), 대조는 `canonical` 비교와 원문 비교를 함께 한다(옛 거부가 빠지지 않는다). 유일 제약 `(tenant, channel, recipient)`는 합친 뒤에 건다 |
+| `OptOut` | **의미는 지금 그대로** — (tenant, recipient) 하나가 그 테넌트의 **모든 광고 채널** 수신 거부다(채널별 제약으로 바꾸지 않는다). 바뀌는 것은 `recipient` 정규화뿐: 테넌트마다 `parse` → `canonical`(E.164, 국내 전용 번호는 `tel:` 꼴)로 바꾸고, 같은 번호의 여러 표기가 한 `canonical`로 모이면 **한 행으로 병합**한다(가장 이른 `created_at`을 남김). 병합한 행마다 기록 표 `OptOutMerge(tenant, kept_id, kept_recipient, merged_recipient, merged_created_at, migration, at)`에 한 줄. 파싱 안 되는 행·이메일 행은 원문 그대로 둔다(대조는 `canonical` 비교 + 원문 비교 — 옛 거부가 빠지지 않는다). 기존 유일 제약 `(tenant, recipient)`는 그대로(병합 뒤라 위반 없음). **비가역 이전**이다 — 병합은 되돌리지 않고(`RunPython`의 역방향 없음 — `migrate` 되돌림은 `IrreversibleError`), 원래 표기는 `OptOutMerge`에만 남는다. 출시 전이라 실고객 데이터는 없다 |
 | 대기 `Message`(queued·sending·accepted·unknown) | `recipient`를 `canonical`로 바꾼다. 파싱 안 되는 대기 행은 그대로 두고 발송 때 `failed`(`invalid_phone`, 대체 발송 없음 — 같은 번호로 대체할 수 없다) |
-| 대체 발송 | 새 `Message`는 원 메시지의 `canonical`을 그대로 쓰고 수신 거부를 다시 대조 |
+| 대체 발송 | 새 `Message`는 원 메시지의 `canonical`을 그대로 쓰고, 새 채널의 `ACCEPT_KINDS`와 수신 거부를 다시 대조. 원 메시지가 `invalid_phone`으로 최종 실패했으면 대체 발송을 부르지 않는다(같은 번호로 대체할 수 없다) |
 | 끝난 `Message` | 바꾸지 않는다(기록) |
-| 대조 시험 | 하이픈 모양으로 걸린 옛 거부 + 숫자만·`+82` 모양 발송 → 0, 이메일 거부 유지, 합쳐진 행 1, 파싱 안 되는 옛 거부의 원문 발송 → 0 |
+| 대조 시험 | 하이픈 모양으로 걸린 옛 거부 + 숫자만·`+82` 모양 발송 → 0(sms·lms·alimtalk 모두 — 채널 무관), 이메일 거부 유지, 같은 번호 세 표기 → 1행 + `OptOutMerge` 2줄, 파싱 안 되는 옛 거부의 원문 발송 → 0, 되돌림 → `IrreversibleError` |
 
 **입구 표** — 번호 문자열이 들어오고 나가는 길마다.
 
@@ -741,10 +754,10 @@ emit("sheets.import.committed", aggregate=job, payload={"job": job.pk}, signal_k
 |---|---|---|---|---|
 | 엑셀 가져오기 `phone` 칸 | `sheets/reader.py` `_phone` + `cells.py` `format_phone` | 대상이 `PhoneNumberField`면 `canonical`, 일반 `CharField`면 `formatted()`(지금 저장 모양) | 줄 오류 `invalid_phone`(`CellError` — `Rejected` 하위) | — |
 | 엑셀 내보내기 `phone` 칸 | `cells.py` `format_phone` | `formatted()` | 거부하지 않는다 | 원문 그대로 |
-| 알림 `notify.send(to=…)` sms·lms·alimtalk | 검사 없이 `str` | `recipient=canonical`, 대행사에 `national()` | `invalid_phone`(`not_mobile` 포함), 쓰기 전 | — |
+| 알림 `notify.send(to=…)`·`queue_message`·대체 발송 입구 sms·lms·alimtalk | 검사 없이 `str`, 기본 멱등 키 `default_key(template, to, related)`가 **원문** `to`로 계산 | `recipient=canonical`, 대행사에 `national()`, 기본 멱등 키는 `canonical`로 계산. **키 호환**: 중복 찾기는 새 키와 옛 키(원문 `to`로 계산한 값)를 **둘 다** 본다 — 이전 전에 대기한 같은 발송이 새 키로 다시 생기지 않는다. 이미 대기 중인 `Message`의 저장 키는 바꾸지 않는다 | `invalid_phone`(`not_mobile` 포함 — 채널 정책), 쓰기 전 | 대기 행은 발송 때 `failed`(`invalid_phone`, 대체 발송 없음) |
 | 알림 email 채널 | 이메일 검사 | 전화 규칙을 쓰지 않는다 | — | — |
 | `recipient_for(user)` | 고객 함수의 문자열 | 채널대로 `parse` | 그 메시지 `failed`(`invalid_phone`) | — |
-| `OptOut` 쓰기(`opt_out` 서비스·관리 화면·수신 거부 처리) | 원문 | `canonical` | `invalid_phone` | 이메일은 그대로 |
+| `OptOut` 쓰기(`opt_out` 서비스·관리 화면·수신 거부 처리) | 원문 | `canonical`(이미 같은 `canonical`이 있으면 그 행) | `invalid_phone` | 이메일은 그대로 |
 | `OptOut` 대조 | 원문 비교 | `canonical` + 원문 | — | 원문 비교 |
 | 모델·관리 입력(`PhoneNumberField`) | `CharField` | `canonical` | 폼 오류 `invalid_phone` | 읽으면 `PhoneNumber` 대신 `RawPhone`(원문, `masked()`만 — 마이그레이션이 남긴 값) |
 | 목록 필터 `filter[<전화>]`·`__in` | 문자열 비교 | 값마다 `parse` → `canonical` 비교 | 하나라도 틀리면 400 `invalid_filter` | — |
@@ -757,7 +770,7 @@ emit("sheets.import.committed", aggregate=job, payload={"job": job.pk}, signal_k
 
 **등록 표** — 이 절의 선언 셋은 처음에 모듈 수준 사전(`MACHINES`·`OPS`·`SUBSCRIBERS`)으로 두고, 앱 적재 때 모아 겹침을 설정 오류로 본다. X03(M0.1)이 셋을 `Registry`로 옮긴다: `MACHINES`(identity = (모델 라벨, 필드), validate = 열거형 대조·끝 상태 간선), `OPS`(identity = 이름 + 선언 위치, validate = 형식·기본값 범위·비밀 금지), `SUBSCRIBERS`(identity = (이벤트, 그룹) + 함수 `(__module__, __qualname__)`, validate = events.md 이름·`subscribers.py` 위치).
 
-**extras 경계**: 여섯 모두 `kit_core` 안, 표준 라이브러리(`http.client`·`ssl`·`socket`·`ipaddress`·`contextvars`)와 Django만. 국제 번호 자료(`phonenumbers`)·HTTP 클라이언트(`httpx`)·암호화(`cryptography`)를 쓰지 않는다. 새 표 셋 — `OpsSettings`·`OpsSettingChange`·`ProcessedEvent` — 과 별도 컬럼 마이그레이션(`Proposal`·`RuleRun` `lease_until` → `locked_until`, 다섯 임대 모델의 `lease_gen`, `ImportJob.attempts`, `PhoneNumberField` 칸 바꾸기와 `OptOut` 합치기).
+**extras 경계**: 여섯 모두 `kit_core` 안, 표준 라이브러리(`http.client`·`ssl`·`socket`·`ipaddress`·`contextvars`)와 Django만. 국제 번호 자료(`phonenumbers`)·HTTP 클라이언트(`httpx`)·암호화(`cryptography`)를 쓰지 않는다. 새 표 넷 — `OpsSettings`·`OpsSettingChange`·`ProcessedEvent`·`OptOutMerge` — 과 칸 마이그레이션(`Outbox.max_attempts`는 이미 있음 — 재큐가 늘린다, `PhoneNumberField` 칸 바꾸기와 `OptOut` 병합). 임대 열은 바꾸지 않는다.
 
 **옮길 때 동작 보존**: 기존 시험은 그대로 통과한다(오류 `code`·HTTP 상태·응답 본문·머리·보안 기록·감사·이벤트 신호 인자·전이 결과 불변 — 호환 벡터). 의도한 동작 변경은 이것뿐이다.
 
@@ -768,16 +781,25 @@ emit("sheets.import.committed", aggregate=job, payload={"job": job.pk}, signal_k
 | C3 | MCP `ToolError` 없앰 → `Rejected(code=…)`. 도구 오류 결과에 `fields` 칸이 더해진다 | 오류 형식 하나 |
 | C4 | `Transient` HTTP 응답에 `Retry-After`(값이 있을 때) | |
 | C5 | AI·솔라피·소셜·JWKS 호출이 사설 주소·http·설정 밖 출처를 거부(허용 목록에 넣으면 됨), 환경 변수 프록시를 따르지 않음, 응답 압축을 받지 않음 | SSRF 관문 하나 |
-| C6 | `notify.send`가 틀린·여러·휴대 아닌 번호를 쓰기 전에 거부(지금은 대행사에서 실패), `Message.recipient`·`OptOut`이 `canonical`, 겹친 `OptOut` 합침 | 수신 거부 우회 막기 |
+| C6 | `notify.send`·`queue_message`·대체 발송이 틀린·여러·정책 밖(기본: 휴대 아님·옛 휴대) 번호를 쓰기 전에 거부(지금은 대행사에서 실패), `Message.recipient`·`OptOut.recipient`가 `canonical`, 같은 번호 여러 표기의 `OptOut` 병합(비가역, `OptOutMerge`), 기본 멱등 키가 `canonical` 기준(옛 키도 중복으로 인정) | 수신 거부 우회 막기 |
 | C7 | 엑셀 `phone` 칸이 여러 번호·010 10자리·Unicode 구분자를 거부하고 `+` 국제 번호를 받음 | 다중 수신 주입 막기 |
-| C8 | `lease_until` → `locked_until`, `lease_gen` 추가, 늦은 주인이 마감 뒤 쓰지 못함, `ImportJob` 확정 잡기가 조건부 UPDATE, `finish` 0행이면 업무 쓰기 롤백 | 임대 한 벌 |
+| C8 | 전이표 넷(`ImportJob`·`JobRun`·`AiRun`·`Outbox`)의 상태 쓰기가 조건부 UPDATE로(결과 같음 — 행 잠금이 없는 SQLite에서는 guard가 경합을 0행으로 가른다), Outbox 수동 간선 `requeue`(새로 — `attempts` 유지, `max_attempts` 늘림) | 상태 쓰기 한 자리 |
 | C9 | auth `TenantRequired`가 `NoTenantContext` 하위(응답 같음), `TenantMismatch`가 `NotPermitted` 갈래(400·security 같음), M0.1 `DemoModeViolation`·`FakeNotAllowed`가 설정 오류(500/dead — 403 아님) | 갈래·code 하나 |
+| C10 | AI 제공자 호출이 응답을 잃으면(`effect=possible`) 다음 경로·대체 모델로 넘어가지 않고 `AiRun` `error`(`provider_uncertain`)·비용은 예약액으로 확정 | 과금 중복 위험을 자동 재시도로 키우지 않는다 |
 
-**Spring**: 이름과 뜻이 같다 — `KitException` 갈래 여섯 + `KitConfigException`(`@RestControllerAdvice` 하나가 HTTP로, MCP·워커도 같은 매퍼, 같은 오류 계약표 벡터), `StateMachine<S : Enum<S>>`(+ 같은 `transitions.json` 벡터, 조건부 갱신은 JPQL `UPDATE … WHERE status IN … AND leaseGen = ?`), `OutboundTransport`(JDK `HttpClient` + 직접 해석·IP 고정·풀 끔 — 같은 주소 벡터), `OpsSettings`(요청 범위 빈이 테넌트별로 한 번 읽음), `@KitSubscriber(event, group)` + 같은 `ProcessedEvent` 표, `PhoneNumber`(같은 파싱 벡터). ArchUnit이 정적 검사(바깥 HTTP 직접 사용·상태 필드 직접 쓰기)를 맡는다.
+**Spring**: 이름과 뜻이 같다 — `KitException` 갈래 여섯 + `KitConfigException`(`@RestControllerAdvice` 하나가 HTTP로, MCP·워커도 같은 매퍼, 같은 오류 계약표 벡터), `StateMachine<S : Enum<S>>`(+ 같은 `transitions.json` 벡터, 조건부 갱신은 JPQL `UPDATE … WHERE status IN … AND attempts = ?` — 임대는 모델마다 지금 의미 그대로), `OutboundTransport`(JDK `HttpClient` + 직접 해석·IP 고정·풀 끔 — 같은 주소 벡터), `OpsSettings`(요청 범위 빈이 테넌트별로 한 번 읽음), `@KitSubscriber(event, group)` + 같은 `ProcessedEvent` 표, `PhoneNumber`(같은 파싱 벡터). ArchUnit이 정적 검사(바깥 HTTP 직접 사용·상태 필드 직접 쓰기)를 맡는다.
 
-**시험 기준**: 도구마다 위 입구 표의 입구 하나하나 + 호환 벡터. 더해: 오류 — 계약 대조 시험(클래스·직접 응답·동적 code), `invalid_token` 두 행 벡터(400 본문만 / 401 `WWW-Authenticate`·보안 기록), 같은 `Conflict`를 HTTP·MCP·Outbox·`JobRun`에서 409·`isError`·`dead`·`failed`(재시도 0), `NeedsHuman`의 `send`·`lookup` 단계별 표(재조회 불가 → `unknown`·대체 발송 0) / 전이표 — 열거형과 `kinds` 어긋남 → 설정 오류, `as_table()` = 벡터, 두 워커 같은 행 → 하나만, **만료 경계**(마감 시각 정각·1ms 뒤 늦은 주인 쓰기 0행 — 아직 아무도 다시 안 집었어도), **ABA**(관리 `requeue`로 `attempts`가 돌아간 뒤 옛 워커 쓰기 0행), `reclaimed` 행은 `lookup`부터, `ImportJob` `finish` 0행 → 저장한 줄 0, 같은 시각·NULL `stale` 벡터, 검사기 부정 사례 / 관문 — 거부 벡터, 입구마다 사설 해석 → 연결 0, 응답 읽기 실패 → `effect=possible`(솔라피 `lookup`·`unknown`), 설정 밖 출처·자격증명 머리 → 거부, 압축·흘림·느린 해석 마감 / 운영 설정 — 행렬, 첫 쓰기 경합(두 스레드 → 전역 행 1·이력 2, PostgreSQL·MySQL), 감사 실패 → 변경 0, 바깥 롤백 → 다음 `get()`이 옛 값, 테넌트 순회 / 구독 — 입구 표, `REPLAY_DAYS` 밖 거부 / 전화번호 — 벡터, 옮기기 대조, 입구 표.
+**시험 기준**: 도구마다 위 입구 표의 입구 하나하나 + 호환 벡터. 더해: 오류 — 계약 대조 시험(클래스·직접 응답·래퍼·동적 code·비표준 경계 넷), `invalid_token` 세 튜플 벡터(`http` 400 본문만 / `http` 401 / `mcp-transport` 401 — `WWW-Authenticate`·보안 기록), 같은 `Conflict`를 HTTP·MCP·Outbox·`JobRun`에서 409·`isError`·`dead`·`failed`(재시도 0), 설정 오류를 경계 넷에서 정제·알림(MCP는 `isError` `internal_error` 유지), `NeedsHuman` `send` → `unknown`·대체 발송 0, `lookup` 지금 동작 벡터(만료 회수 → `lookup`부터, 재시도 대기 행 → `lookup` 0회) / 전이표 — 열거형과 `kinds` 어긋남 → 설정 오류, `as_table()` = 벡터, 두 연결 같은 행 → 하나만(SQLite guard·PostgreSQL·MySQL 잠금), 넷의 실제 간선 전부(표에 없는 전이 거부), `purge_expired`가 끝 상태 행의 상태를 바꾸지 않음, 임대 만료 경계(정각·1ms 뒤) 지금 결과 벡터, `requeue` 뒤 옛 `attempts` 쓰기 0행, Message 보존 벡터, 검사기 부정 사례(별칭·인자 receiver 포함) / 관문 — 거부 벡터, 입구마다 사설 해석 → 연결 0, 응답 읽기 실패 → `effect=possible`(솔라피 `lookup`·`unknown`, AI 미확정 → 대체 0·예약액 정산), 출처별 비밀 주입(머리·폼·서명·bearer)과 교차 출처 거부, 리다이렉트 GET·HEAD만·둘째 홉 거부의 호출 단위 결과, 해석 풀 포화, 압축·흘림·느린 해석 마감 / 운영 설정 — 행렬·신뢰된 진입점, 전역 행 미리 있음, 테넌트 첫 쓰기 경합(두 스레드 → 테넌트 행 1·이력 2, PostgreSQL·MySQL·SQLite), 다른 제약 `IntegrityError`는 삼키지 않음, 감사 실패 → 변경 0·감사 행 1(호출당), 감사 미설치 → 이력만, 바깥 롤백 → 다음 `get()`이 옛 값, 쓰기 뒤 스냅숏 전체 버림(중첩·자식 task) / 구독 — 입구 표, 키 직렬화·NULL·동시 INSERT(DB 셋), 수신 기한(400일·기준 시각), 처리 기록 삭제 없음, 효과 입구 가드(헬퍼 경유) / 전화번호 — 벡터(괄호·무구분·050x 11·12자리·왕복), 채널 정책 우선순위·대체 재검사·옛 휴대, 멱등 키 호환, `OptOut` 병합 대조·비가역, 입구 표.
 
 **범위 밖**: 출구 프록시 경유(`OUTBOUND.PROXY`), 운영 설정의 비밀 값·화면 편집기(관리 UI는 M8이 나중에), 구독 사건 다시 재생(지난 사건을 새 그룹에 흘리기), 나라별 번호 규칙 검증.
+
+**기존 결함(이 절에서 고치지 않음 — 별도 이슈)** — 지금 코드에 이미 있는 구멍이다. 이 절은 호환 벡터로 지금 결과를 찍어 두기만 하고, 고치는 일은 따로 한다.
+
+| # | 자리 | 결함 |
+|---|---|---|
+| E1 | `core/worker.py` `run_once`·`_retry` | 다시 집힌 행의 `lookup`이 예외(일시 조회 실패)를 내면 처리기 예외 길로 `_retry` → `pending`이 되고, 다음 집기는 `pending`을 새 행으로 보아 재조회 없이 `send`한다 — 앞 시도가 닿았으면 중복 발송 |
+| E2 | `core/worker.py` `claim`·`_mine`, `jobs/runner.py` 같은 꼴 | 묶음 집기의 `now`를 한 번만 얻고 행을 차례로 처리해, 뒤쪽 행은 임대가 끝난 뒤 보내기 전 재확인 없이 보낸다(그 사이 다른 워커가 다시 집으면 둘 다 보냄). `_mine`이 `locked_until`을 보지 않아 만료 뒤 늦은 주인이 쓸 수 있다 |
+| E3 | `sheets/importing.py` `commit` | 확정 끝 쓰기(`job.save()`)와 줄 저장에 임대 주인 조건이 없다 — 확정이 `COMMIT_LEASE`(10분)를 넘기면 다시 잡은 확정과 늦은 확정이 둘 다 줄을 저장할 수 있다 |
 
 ### M1 권한
 
@@ -809,7 +831,7 @@ emit("sheets.import.committed", aggregate=job, payload={"job": job.pk}, signal_k
 |---|---|
 | `session` | 관리자 웹: 아이디/비밀번호 + 소셜, Django 세션 |
 | `authorization_server` | 키트가 OAuth 2.1/OIDC 인가 서버. SPA·모바일·MCP 클라이언트(claude.ai)가 토큰을 받는다 |
-| `resource_server` | 외부 IdP(고객 사내 IdP, 또는 샌드코프 사이트면 sandcorp-auth)의 토큰만 검증 |
+| `resource_server` | 외부 IdP(고객 사내 IdP, 또는 샌드코프 사이트면 사내 인증 서버)의 토큰만 검증 |
 
 | 규약 | 내용 |
 |---|---|
@@ -817,11 +839,11 @@ emit("sheets.import.committed", aggregate=job, payload={"job": job.pk}, signal_k
 | 제공자 기능 | `ProviderCaps` 선언: google `oidc=True, pkce=True, nonce=True`(ID 토큰 RS256·`iss`·`aud`·`exp`·`nonce` 검증), kakao `oidc=False, pkce=True`(접근 토큰 → 사용자 API), naver `oidc=False, pkce=False`(state + 접근 토큰 → `/v1/nid/me`의 `response.id`). OIDC가 아닌 제공자는 nonce·ID 토큰 단계를 건너뛰고, 프로필 응답의 `resultcode`·필수 필드로 검증. |
 | `FederatedSubject` | `resource_server` 모드: 외부 토큰의 `(iss, sub)` 쌍 → 내부 `user` 매핑, `(iss, sub)` 유일. issuer는 설정의 허용 목록만(`TRUSTED_ISSUERS: [{iss, jwks_uri, audience, tenant_claim}]`). 다른 issuer의 같은 `sub`는 다른 사람. 매핑이 없으면 `on_first_federated_login`(기본: 거부)로 정한다. 사람이 없는 외부 클라이언트 토큰(`sub`가 클라이언트)은 `FederatedClient(iss, client_id)` → 서비스 역할(M1 클라이언트 주체). |
 | `OAuthClient` | `client_id`, `secret_hash`, `type`(confidential·public), `redirect_uris[]`, `allowed_scopes[]`, `metadata_url`(CIMD), `first_party`(동의 생략) |
-| `AuthorizationCode`·`Consent`·`RefreshTokenFamily`·`SigningKey` | sandcorp-auth 원형. 키 회전 시 옛 키 JWKS에 유지. 서명: 액세스 토큰은 EdDSA(Ed25519) 기본, **ID 토큰은 RS256 필수**(OIDC Core 15.1 — OP 필수 구현) + EdDSA 선택. 클라이언트별 `id_token_signed_response_alg`(기본 RS256). 키는 알고리즘마다 활성 1개. |
+| `AuthorizationCode`·`Consent`·`RefreshTokenFamily`·`SigningKey` | 사내 인증 서버 원형. 키 회전 시 옛 키 JWKS에 유지. 서명: 액세스 토큰은 EdDSA(Ed25519) 기본, **ID 토큰은 RS256 필수**(OIDC Core 15.1 — OP 필수 구현) + EdDSA 선택. 클라이언트별 `id_token_signed_response_alg`(기본 RS256). 키는 알고리즘마다 활성 1개. |
 | 토큰 | 액세스 JWT 10분(`iss`, `sub`, `aud`=요청한 `resource`의 정규 URI, `scope`, `client_id`, `tenant`, `jti`, `iat`, `exp`). ID 토큰(요청 스코프에 `openid`가 있을 때만, 토큰 엔드포인트에서만): `iss`, `sub`, `aud`=`client_id`, `exp`, `iat`, `auth_time`, `nonce`(요청에 있었으면 그대로), RS256이면 `at_hash`. 액세스 토큰을 ID 토큰으로, ID 토큰을 액세스 토큰으로 받지 않는다(`typ` `at+jwt` 구분). 리프레시 불투명 30일·회전·재사용 감지 시 패밀리 폐기. |
 | `resource` 결속 | authorize와 token 요청 모두 `resource`(RFC 8707) 필수 — 둘이 다르면 `invalid_target`. 등록된 `Resource`만 허용. 발급 토큰의 `aud`는 그 하나. 자원 서버(MCP 포함)는 `aud`가 자기 정규 URI가 아니면 401 `invalid_token`. 받은 토큰을 다른 상류 API로 넘기지 않는다(token passthrough 금지). |
 | 회수 | 즉시 회수(다음 요청부터): 동의 철회·멤버십 정지·사용자 비활성·클라이언트 정지 → 해당 리프레시 패밀리 폐기 + **grant 판 번호**: `GrantVersion(user, client, tenant, version)` — 액세스 토큰에 발급 시점 판을 `gv` 클레임으로 넣고, 회수는 `version += 1`. 발급과 회수는 같은 행을 `SELECT … FOR UPDATE`로 잠가 직렬화한다(발급이 판을 읽은 뒤 회수가 올리면 그 토큰은 낮은 판이 된다). 자원 서버는 `gv` ≠ 현재 판이면 거부(판은 오르기만 하므로 `<` 와 같다) — 시각 비교를 쓰지 않으므로 같은 시각(초 단위 `iat`) 발급·회수에도 빈틈이 없다. 같은 키트 안의 자원 서버는 이 표를 직접 보므로 유예 0. 외부 자원 서버는 액세스 토큰 수명(10분)이 최대 유예. 유출 키: `kit_keys revoke <kid>` → JWKS에서 즉시 빼고 그 kid로 서명한 토큰 전부 거부, 키트가 발급한 토큰은 `JwksCache` 를 거치지 않고 DB 의 서명 키를 바로 읽어 회수가 다음 요청부터 걸린다(유예 0, 바깥 issuer 만 `JwksCache`). 정상 회전은 옛 키 유지. |
-| 비밀 저장 | 클라이언트 비밀: Django 비밀번호 해시. 인가 코드·리프레시 토큰·서명 링크 토큰·OTP·확인 코드: SHA-256(HMAC, 서버 비밀) 해시만 저장(sandcorp-auth `code_hash`·`token_hash` 방식). 서명 개인키: `KIT_KEY_ENCRYPTION_KEY`로 암호화해 저장(sandcorp-auth `private_key_encrypted` 방식), 메모리 밖으로 내보내는 API 없음. 로그·감사·오류 응답에 토큰·코드·비밀값을 남기지 않는다(M0 `secret` 필드 + 로그 필터 시험). |
+| 비밀 저장 | 클라이언트 비밀: Django 비밀번호 해시. 인가 코드·리프레시 토큰·서명 링크 토큰·OTP·확인 코드: SHA-256(HMAC, 서버 비밀) 해시만 저장(사내 인증 서버 `code_hash`·`token_hash` 방식). 서명 개인키: `KIT_KEY_ENCRYPTION_KEY`로 암호화해 저장(사내 인증 서버 `private_key_encrypted` 방식), 메모리 밖으로 내보내는 API 없음. 로그·감사·오류 응답에 토큰·코드·비밀값을 남기지 않는다(M0 `secret` 필드 + 로그 필터 시험). |
 | CIMD 조회 | `metadata_url`은 https만. 조회는 전용 fetcher: 리다이렉트 자동 추종 끔·각 단계마다 다시 검사(최대 3단계), 이름을 한 번 해석해 그 IP로 연결(DNS 재결속 방지), 사설·루프백·링크 로컬·CGNAT·IPv6 ULA/링크 로컬·IPv4 매핑 IPv6 거부(수동 문자열 검사 대신 `ipaddress` 객체 판정), 연결 3초·전체 5초, 본문 64KB 상한, `Content-Type: application/json`만, 문서의 `client_id`가 URL과 정확히 같아야 함, 캐시는 HTTP 캐시 헤더(최대 24시간). 이 fetcher를 코어 관문 M0.2 ③(`public` 전송기, `Limits.METADATA`)으로 뽑아낸다 — 소셜·JWKS 호출도 같은 관문(설정 출처는 `configured` 전송기). |
 | 엔드포인트 | `/oauth/authorize`(PKCE S256 필수), `/oauth/token`, `/oauth/revoke`, `/oauth/userinfo`, `/oauth/jwks.json`, `/.well-known/openid-configuration`, `/.well-known/oauth-authorization-server`, 보호 자원마다 `/.well-known/oauth-protected-resource/<경로>` |
 | 로그인 | 비밀번호(Django 해시) + 선택 TOTP, 로그인 실패 잠금(5회/15분), 소셜 state(전 제공자)·PKCE·nonce(제공자 기능에 따라)·600초(authkit `login` 이식) |
@@ -839,7 +861,7 @@ emit("sheets.import.committed", aggregate=job, payload={"job": job.pk}, signal_k
 
 | 규약 | 내용 |
 |---|---|
-| 전송 | Streamable HTTP 한 엔드포인트(기본 `/mcp`), 규격 판 `2025-11-25`(지원 목록 `["2025-11-25", "2025-06-18", "2025-03-26"]`). POST 한 메시지 → JSON 한 답(SSE 응답 안 함). 요청: `initialize`·`ping`·`tools/list`·`tools/call`. 알림(`notifications/initialized` 등)·응답만 담긴 POST는 받아들이면 202 본문 없음. GET은 서버발 SSE를 내지 않으므로 405, DELETE도 405(세션 ID를 쓰지 않는다 — `Mcp-Session-Id` 미발급). JSON-RPC 배치는 판에 따라: `2025-03-26`(배치 수신 MUST — 그 판 규격 「Batching」)이면 배열의 요청마다 처리해 응답 배열(알림만이면 202), 그 뒤 판(배치가 빠진 2025-06-18·2025-11-25)이면 400. 판은 `MCP-Protocol-Version` 헤더(없으면 2025-03-26 간주)로 정하고, `initialize`는 배치에 넣을 수 없다(400), 본문 상한 1MB 초과 413. `Origin` 헤더가 있으면 허용 목록(설정)과 비교해 다르면 403. `MCP-Protocol-Version` 헤더가 없으면 `2025-03-26`으로 간주, 지원 목록 밖이면 400. `initialize`는 클라이언트가 낸 판을 지원하면 그대로, 아니면 지원하는 최신 판으로 답한다. 무상태 서버라 `initialized` 전 요청도 거부하지 않는다(규격상 클라이언트 의무). JSON-RPC 오류는 HTTP 200 + `error`, 도구 실패는 `result.isError`. 인증 실패는 401 + `WWW-Authenticate`(M2), `aud`가 이 서버가 아니면 401. sandcorp-flow `views.py`가 이미 이 동작(202·405·400·413)이라 그대로 옮긴다. |
+| 전송 | Streamable HTTP 한 엔드포인트(기본 `/mcp`), 규격 판 `2025-11-25`(지원 목록 `["2025-11-25", "2025-06-18", "2025-03-26"]`). POST 한 메시지 → JSON 한 답(SSE 응답 안 함). 요청: `initialize`·`ping`·`tools/list`·`tools/call`. 알림(`notifications/initialized` 등)·응답만 담긴 POST는 받아들이면 202 본문 없음. GET은 서버발 SSE를 내지 않으므로 405, DELETE도 405(세션 ID를 쓰지 않는다 — `Mcp-Session-Id` 미발급). JSON-RPC 배치는 판에 따라: `2025-03-26`(배치 수신 MUST — 그 판 규격 「Batching」)이면 배열의 요청마다 처리해 응답 배열(알림만이면 202), 그 뒤 판(배치가 빠진 2025-06-18·2025-11-25)이면 400. 판은 `MCP-Protocol-Version` 헤더(없으면 2025-03-26 간주)로 정하고, `initialize`는 배치에 넣을 수 없다(400), 본문 상한 1MB 초과 413. `Origin` 헤더가 있으면 허용 목록(설정)과 비교해 다르면 403. `MCP-Protocol-Version` 헤더가 없으면 `2025-03-26`으로 간주, 지원 목록 밖이면 400. `initialize`는 클라이언트가 낸 판을 지원하면 그대로, 아니면 지원하는 최신 판으로 답한다. 무상태 서버라 `initialized` 전 요청도 거부하지 않는다(규격상 클라이언트 의무). JSON-RPC 오류는 HTTP 200 + `error`, 도구 실패는 `result.isError`. 인증 실패는 401 + `WWW-Authenticate`(M2), `aud`가 이 서버가 아니면 401. 사내 업무 앱 `views.py`가 이미 이 동작(202·405·400·413)이라 그대로 옮긴다. |
 | `Tool` | `name`, `description`, `args`(JSON Schema), `scope`, `confirm`(bool), `annotations`(readOnly·destructive·idempotent), `handler(ctx, args)` |
 | 쓰기 경로 | 모든 쓰기 도구의 handler는 업무 서비스 함수(`services.<자원>.<동작>(principal, ...)`)를 부른다. 모델 `save()`를 직접 부르는 handler는 등록 오류. |
 | `ToolContext` | `principal`, `tenant`, `clock`, `request_id` |
@@ -906,7 +928,7 @@ emit("sheets.import.committed", aggregate=job, payload={"job": job.pk}, signal_k
 
 **Django**: `kit_ai`. 확장 지점 — `@action`(Registry `ACTIONS`), 제공자 어댑터(Slot `ai.provider`), 조건 연산자(Registry `OPERATORS`), 대시보드 요약 용도(`summary.daily`)·분류(`classify.<자원>`)·다음 행동(`next_action.<자원>`) 기본 프롬프트.
 **Spring**: `kit-ai` — Spring AI `ChatClient`를 제공자 어댑터로 감싸고 같은 표.
-**시험 기준**: fake 제공자로 규칙 하나가 이벤트→제안→승인→실행→감사까지 / 판 바꾸기 뒤 새 실행만 새 판 / 한도 초과 시 호출 0, 한도 직전에서 동시 호출 10건 → 예약 합이 한도를 넘는 호출은 0 / 자기 승인 거부(같은 사람이 세션으로 요청하고 다른 클라이언트 토큰으로 결정해도 거부, 규칙 owner의 승인 거부) / 동시 승인 2건 → 하나만 성공·실행 1회, 승인과 반려 동시 → 하나만 / auto 경로 — auto 규칙 제안은 사람 결정 없이 실행 1회·감사 `auto(rule=…)`, 실행 직전 규칙을 끄거나 approve로 바꾸면 `failed: auto_revoked`·외부 효과 0 / 사람 승인 강제(따로) — auto 규칙이 `approval="human"` 액션을 내면 `pending`·실행 0, 다른 직원 승인 뒤에만 실행, mcp·manual 제안은 auto 자격 없음 / 권한 확대 시험 — `booking.read`만 위임된 MCP 토큰은 쓰기 도구가 `tools/list`에 없고 `tools/call`은 입구에서 거부(제안 0), 필요한 스코프로 위임된 토큰으로 제안을 만든 뒤 요청자 역할에서 그 스코프를 회수 → owner가 승인해도 `failed: forbidden`, 담당이 아닌 강사가 요청한 제안을 owner가 승인 → 객체 규칙 거부, 요청자 역할 회수 뒤 실행 → 거부 / 승인 뒤 승인자 역할 회수 → 실행 `failed: approver_revoked` / 대상이 바뀐 뒤 실행 → `target_changed` / `executing` 중 워커 죽임 → 재실행해도 외부 효과 1회 / 승인 때 고친 초안이 실행 payload에 반영되고 `edited=true` / 제공자 오류 시 대체 모델로 1회.
+**시험 기준**: fake 제공자로 규칙 하나가 이벤트→제안→승인→실행→감사까지 / 판 바꾸기 뒤 새 실행만 새 판 / 한도 초과 시 호출 0, 한도 직전에서 동시 호출 10건 → 예약 합이 한도를 넘는 호출은 0 / 자기 승인 거부(같은 사람이 세션으로 요청하고 다른 클라이언트 토큰으로 결정해도 거부, 규칙 owner의 승인 거부) / 동시 승인 2건 → 하나만 성공·실행 1회, 승인과 반려 동시 → 하나만 / auto 경로 — auto 규칙 제안은 사람 결정 없이 실행 1회·감사 `auto(rule=…)`, 실행 직전 규칙을 끄거나 approve로 바꾸면 `failed: auto_revoked`·외부 효과 0 / 사람 승인 강제(따로) — auto 규칙이 `approval="human"` 액션을 내면 `pending`·실행 0, 다른 직원 승인 뒤에만 실행, mcp·manual 제안은 auto 자격 없음 / 권한 확대 시험 — `booking.read`만 위임된 MCP 토큰은 쓰기 도구가 `tools/list`에 없고 `tools/call`은 입구에서 거부(제안 0), 필요한 스코프로 위임된 토큰으로 제안을 만든 뒤 요청자 역할에서 그 스코프를 회수 → owner가 승인해도 `failed: forbidden`, 담당이 아닌 강사가 요청한 제안을 owner가 승인 → 객체 규칙 거부, 요청자 역할 회수 뒤 실행 → 거부 / 승인 뒤 승인자 역할 회수 → 실행 `failed: approver_revoked` / 대상이 바뀐 뒤 실행 → `target_changed` / `executing` 중 워커 죽임 → 재실행해도 외부 효과 1회 / 승인 때 고친 초안이 실행 payload에 반영되고 `edited=true` / 제공자 오류(요청 전 실패 — `effect=none`) 시 대체 모델로 1회, 응답을 잃은 호출(`effect=possible`) → 대체 0·`provider_uncertain`·예약액 정산(M0.2 ③).
 **범위 밖**: 에이전트 루프(여러 번 도구 호출하며 스스로 계획), 임베딩·RAG, 미세 조정, 스트리밍 UI.
 
 ### M6 알림 발송
@@ -1166,40 +1188,44 @@ ui ←─ spec/openapi (core 목록·audit·ai·sheets·storage)
 
 ### 6.2b Django — 코어 도메인 도구 (사슬 C 뒤·Slot 사슬(6.2a) 앞 — D7)
 
-차례: 사슬 C(K21–K24) → **이 사슬**(Y01–Y16) → Slot 사슬(6.2a X01–X04) → 사슬 D(6.3). 두 사슬 모두 `ai`·`notify` 코드를 옮기고 Slot 경계가 ① 오류 체계·③ 전송기를 쓰므로 나란히 돌리지 않는다. 이 사슬도 한 줄로 돈다(같은 파일 `ai/`·`notify/`·`core/worker.py`를 많이 만진다 — 「앞 티켓」은 실제 의존, 실행은 번호 순). 티켓 하나는 작업자 한 명이 도구 호출 약 100회 안에 끝낼 크기다.
+차례: 사슬 C(K21–K24) → **이 사슬**(Y01–Y18) → Slot 사슬(6.2a X01–X04) → 사슬 D(6.3). 두 사슬 모두 `ai`·`notify` 코드를 옮기고 Slot 경계가 ① 오류 체계·③ 전송기를 쓰므로 나란히 돌리지 않는다. 이 사슬도 한 줄로 돈다(같은 파일 `ai/`·`notify/`·`core/worker.py`를 많이 만진다 — 「앞 티켓」은 실제 의존, 실행은 번호 순). 티켓 하나는 작업자 한 명이 도구 호출 약 100회 안에 끝낼 크기다.
 
 공통 완료 조건(모든 Y 티켓):
 
 - **입구마다 시험** — 그 티켓이 건드린 도구의 M0.2 입구 표에서 그 티켓 몫의 입구마다 성공·거부 시험. 그 티켓에 없는 입구는 표에 「해당 없음 — <티켓>」.
-- **기존 동작 호환 벡터** — 옮기기 **전에** 지금 동작을 `spec/vectors/core/compat/<도구>/`에 찍고(첫 커밋), 옮긴 뒤 같은 벡터가 통과. 의도한 변경은 M0.2 「옮길 때 동작 보존」 C1–C9 중 그 티켓에 적힌 것뿐.
+- **기존 동작 호환 벡터** — 옮기기 **전에** 지금 동작을 `spec/vectors/core/compat/<도구>/`에 찍고(첫 커밋), 옮긴 뒤 같은 벡터가 통과. 의도한 변경은 M0.2 「옮길 때 동작 보존」 C1–C10 중 그 티켓에 적힌 것뿐.
 - 기존 단위·데모 시험 전부 그대로 통과, `spec/modules/core.md`·벡터 갱신, 데모 시나리오 시험 하나.
 - 실패 경로 — 각 행의 「실패 경로」 시험이 있다. 마이그레이션이 있는 티켓은 되돌림(`migrate <앱> <이전>`) 시험.
 
 | 티켓 | 조각 | 완료 조건 · 실패 경로 | 앞 티켓 |
 |---|---|---|---|
-| Y01 | 오류 바탕: `core.errors` 갈래 여섯·`KitConfigError`·`headers()`·`audit`·`as_kit_error`·`http_answer`·`tool_result`·`worker_outcome`(표만 — 워커 연결은 Y03)·`cli_exit`, 오류 계약표(`spec/modules/core.md`, 경계·code·상태·머리·보안·`extra`·공유 허용), 계약 대조 시험(클래스·직접 응답 AST·동적 code), `Http404`·`PermissionDenied` banned-api | 호환 벡터를 지금 코드에서 먼저 찍음(전체 오류 — Y02·Y03가 씀). 실패: code 공유(`invalid_token` 밖) → 시작 검사 오류, 계약표 밖 직접 응답 → 시험 실패, 벡터 없는 계약 행 → 실패 | K24 |
-| Y02 | 오류 이전 — HTTP 경계: core·auth·perm·ai·sheets·notify `KitError`를 갈래로(① 놓는 표), 미들웨어 자체 거부·auth 자원 서버(`WWW-Authenticate`)·웹훅 직접 응답·OAuth 경계 등록, auth `TenantRequired` → `NoTenantContext` 하위(C9), `TenantMismatch` 옮김 | 입구: ① 입구 표의 뷰·미들웨어·자원 서버·OAuth·웹훅·시트 줄·CLI. 실패: `invalid_token` 두 행 벡터, `TenantMismatch` 보안 기록 유지, `MessageNotQueued`·`Unencodable`·`TooLong`·`origin_forbidden` 벡터 | Y01 |
-| Y03 | 오류 이전 — MCP·워커: `ToolError` 없앰(C3), MCP 전송·인자 파싱(-32602)·스코프 challenge·`ConfirmRejected` 감사 `denied` 보존, Outbox `Retry`/`GiveUp`/`Uncertain`·notify `TemporaryError`/`PermanentError`/`UncertainError` → 갈래, `worker_outcome` 단계별 표(`send`·`lookup`)를 Outbox 워커·`kit_jobs`에 연결(C1·C2) | 입구: MCP 넷·Outbox·`JobRun`. 실패: `NeedsHuman` `send` → `unknown`·`failed` 콜백 1·대체 발송 0, `lookup` `Transient` → 재조회만 다시, 재조회 불가 → `unknown`, 콜백 예외 → 상태 유지·로그, 같은 `Conflict` 네 경계 벡터 | Y02 |
-| Y04 | 전이표 바탕: `core.transitions`(`StateMachine`·`Edge`(`lease`·`stale`·`where`·`owned`·`manual`·`order_by`)·`can`/`check`·`transition`(+`expect_version`)·`claim`(원자적, `Claim.reclaimed`·직전 상태)·`owned`(마감 확인)·`renew`·`claim_batch`·`owned_effect`·`as_table`·`IllegalTransition`·`LeaseLost`), 시작 검사(`kinds` = 열거형, 끝 상태 간선), `MACHINES` 사전 | 시험용 모델(`tests/` 앱)로: 경합 하나만, 만료 정각·1ms 뒤 늦은 주인 0행, ABA(`attempts` 초기화 뒤 옛 토큰 0행), `owned_effect` 0행 → 블록 롤백, SQLite·PostgreSQL·MySQL에서 `claim` 원자성 | Y01 |
-| Y05 | 상태 쓰기 검사기 `tools/check_transitions.py`(기본 거부 꼴 전부·admin 점검 `kit_core.E121`·마이그레이션 표지), 대상 목록은 `MACHINES` + 아직 안 옮긴 모델의 이름 목록(옮길 때마다 빠짐) | 검사기 자체 시험: 꼴마다 부정 사례(동적 `**changes`·`update_fields` 변수·`bulk_*`·`raw`·`setattr`·admin) 잡힘, 허용 사례 통과. 실패: 지금 코드에서 잡히는 자리 목록을 「옮길 자리」로 남김(Y06–Y09가 지움) | Y04 |
-| Y06 | Outbox·`JobRun` 전이표: 두 표·`lease_gen` 마이그레이션·`claim_batch`로 워커 집기(`reclaimed` → `lookup`), `JobRun` 행별 임대·재시도 대기·부모 무임대 대기·집계 마감·호출 취소, `release`, 일반 `kit_outbox requeue`(수동 간선), `kit_worker --drain` | 입구: ② 입구 표 Outbox·`JobRun`. 실패: 옛 `sending` 행(만료) → `lookup` 1회 뒤 처리, `requeue` 뒤 옛 워커 0행, 재시도 대기 행 안 집힘, 부모 무임대 행 회수 안 됨, `stale` 경계 벡터 | Y03, Y05 |
-| Y07 | `ImportJob`·`AiRun` 전이표: `ImportJob` `commit` 조건부 UPDATE·`revert`·`finish`가 `owned_effect`(0행이면 줄 저장 롤백)·`purge`는 상태 불변, `AiRun` 예약·정산·미정산 정리 | 입구: ② 입구 표 둘. 실패: 늦은 확정 → 줄 0·`LeaseLost`, 재검증 실패 → `validated`로 돌아가 다시 확정 가능, NULL·같은 시각 회수 벡터 | Y06 |
-| Y08 | `Proposal`·`RuleRun` 전이표: `lease_until` → `locked_until`, `claim`·`owned_effect` + `version` CAS, 동작 바깥 효과는 고정 키 Outbox, `RuleRun` `skipped` 간선, 예산 정책 `on_budget_exceeded`(`skip`·`next_period`), #70 임대 항목 닫음 | 입구: ② 입구 표 둘. 실패: 승인과 만료 스캔 동시 → 하나만, 늦은 실행 → 업무 쓰기 롤백·Outbox 행 중복 키 버림, `AiBudgetExceeded` 재시도 0 | Y07 |
-| Y09 | `Message` 전이표 + Outbox 결속: 상태 쓰기를 Outbox 주인 조건과 한 트랜잭션, 취소·시각 변경·웹훅 재조회·지연 조회의 `from_` CAS, 대체 발송은 최종 실패 뒤만 | 입구: ② 입구 표 `Message`. 실패: 임대 잃은 처리기의 `Message` 쓰기 롤백, `unknown`에서 대체 발송 0, 같은 재조회 두 번 → 두 번째 0행. 검사기 「옮길 자리」 0 | Y08 |
-| Y10 | `PhoneNumber` 바탕: `core.phone`(문법·번호 계획·`canonical`·`RawPhone`·`InvalidPhone`)·`PhoneNumberField`·`phone.json` 벡터, 시트 입구(`reader._phone` 숫자 보정·`cells` 출력)·`format_phone` 지움·`kit_core.W201`(C7) | 입구: ⑥ 입구 표 엑셀 둘·모델 입력. 실패: 벡터 전부, 줄 오류 `invalid_phone`, 내보내기 옛 값 원문 | Y01 |
-| Y11 | `PhoneNumber` 알림·수신 거부: `notify.send`·`recipient_for`·채널 정책 `ACCEPT_KINDS`·대체 발송, `OptOut` 쓰기·대조, `OptOut` 합치기·대기 `Message` 마이그레이션(C6), 목록 필터 `__in`, 마스킹 규칙(K30이 씀) | 입구: ⑥ 입구 표 나머지. 실패: 옮기기 대조 시험 전부, 마이그레이션 되돌림, email 채널 무영향 | Y09, Y10 |
-| Y12 | 관문 바탕: `core.outbound`(`public`·`configured`·정규화·허용 계열·연결 확인·리다이렉트·단조 마감·`Limits`(+`HEALTH`)·`OutboundRefused`·`OutboundFailed(stage, effect)`)·`testing.FakeNetwork`, CIMD `SafeFetcher`를 여기서 뽑아 CIMD가 씀, banned-api | 입구: CIMD. 실패: 거부 벡터 전부, 재결속·리다이렉트·흘림·압축·느린 해석, 실소켓 시험 하나 | Y03 |
-| Y13 | 관문 입구 이전: 소셜(discovery 다음 홉 `public`)·JWKS·AI 제공자·솔라피를 전송기로(C5) — 어댑터 생성자 `(options, *, transport=None)`(X01이 `account`를 더한다), SMTP 시간 한도 점검, S3 프록시·리다이렉트 방어 | 입구: ③ 입구 표 지금 있는 넷 + 관문 밖 표 둘. 실패: 입구마다 사설 해석 → 연결 0, 응답 읽기 실패 → 솔라피 `lookup`·`unknown`, 설정 밖 출처·자격증명 머리 거부 | Y11, Y12 |
-| Y14 | 운영 설정: `core.ops`(선언·`scope_key` 유일·쓰기 행렬·원자성·스냅숏 테넌트 키·더러움 표시)·`OpsSettings`·`OpsSettingChange`·`GET/PATCH /kit/ops/settings`·`kit_ops`·읽기 전용 admin·`OPS` 사전, 검사기 대상에 더함 | 입구: ④ 입구 표 전부. 실패: 다른 테넌트 지정 → `NotFound`, 전역 전용 키를 테넌트로 → `global_only`, 첫 쓰기 경합(PostgreSQL·MySQL), 감사 실패 → 0, 바깥 롤백 | Y05 |
-| Y15 | 구독 바탕: `core.events`(`emit`·봉투·멱등 키 다섯·`@subscriber`·`SUBSCRIBERS`·`core.event` 처리기·savepoint 충돌 판정·직접 효과 표지·`REPLAY_DAYS`)·`ProcessedEvent`, `subscribers.py` AST 검사 | 입구: ⑤ 입구 표(재큐 제외). 실패: 다른 무결성 오류 삼키지 않음, 다른 테넌트 같은 바깥 id 각자 1번, 직접 효과 → `SubscriberSideEffect` | Y06, Y14 |
-| Y16 | 이벤트 11개 이전: 이벤트마다 호환 칸·벡터를 먼저 찍고 `Signal.send` → `emit`(동기 신호 그대로), `kit_events dead/requeue`(Y06 `kit_outbox requeue` 위) | 입구: ⑤ 입구 표 재큐. 실패: 이벤트마다 신호 인자 벡터 불변, auto 제안 연속 두 이벤트 순서, 롤백 → 행 0, global 이벤트 `tenant_id` null, `REPLAY_DAYS` 밖 재큐 거부 | Y15 |
+| Y01 | 오류 바탕: `core.errors` 갈래 여섯·`KitConfigError`·`headers()`·`audit`·`as_kit_error`·`http_answer`·`tool_result`·`worker_outcome`(표만 — 연결은 Y04)·`cli_exit`, 오류 계약표(`spec/modules/core.md` — 경계·code·상태·머리·보안·`extra`·공유 허용 클래스 쌍·래퍼·비표준 경계), 계약 대조 시험(클래스·직접 응답 AST·래퍼·동적 code), `Http404`·`PermissionDenied` banned-api | 호환 벡터를 지금 코드에서 먼저 찍음(전체 오류 — Y02–Y04가 씀). 실패: 클래스 쌍 밖 code 공유 → 시작 검사 오류, 계약표 밖 직접 응답·래퍼 밖 호출·래퍼에 변수 상태 → 실패, 벡터 없는 계약 행 → 실패 | K24 |
+| Y02 | 오류 이전 — HTTP 경계: core·auth·perm·ai·sheets·notify `KitError`를 갈래로(① 놓는 표), 미들웨어 자체 거부·auth 자원 서버(`WWW-Authenticate`)·웹훅 직접 응답·OAuth·OAuth authorize 리다이렉트·`readyz` 비표준 등록, auth `TenantRequired` → `NoTenantContext` 하위·`TenantMismatch` 옮김(C9), HTTP 경계의 설정 오류 정제·알림 | 입구: ① 입구 표의 뷰·미들웨어·자원 서버·OAuth 둘·웹훅·`readyz`·시트 줄·CLI. 실패: `invalid_token` `http` 두 튜플 벡터, `TenantMismatch` 보안 기록 유지, `MessageNotQueued`·`Unencodable`·`TooLong` 벡터, 설정 오류 응답에 클래스 이름 없음 | Y01 |
+| Y03 | 오류 이전 — MCP: `ToolError` 없앰(C3), MCP 전송(`invalid_token` `mcp-transport` 튜플·`origin_forbidden`·`_json` 래퍼)·인자 파싱(-32602)·스코프 challenge·`ConfirmRejected` 감사 `denied` 보존, 도구 안 설정 오류 → `isError` `internal_error` 유지 + 알림 | 입구: MCP 넷. 실패: 같은 `Conflict` → `isError`, 설정 오류 → `isError` `internal_error`(`-32603` 아님)·감사 `tool_error`·알림 1 | Y01 |
+| Y04 | 오류 이전 — 워커: Outbox `Retry`/`GiveUp`/`Uncertain`·notify `TemporaryError`/`PermanentError`/`UncertainError` → 갈래, `worker_outcome`(`send`·`run`)을 Outbox 워커·`kit_jobs`에 연결(C1·C2), `lookup` 단계 지금 동작 보존(E1 벡터), Message 보존 계약 벡터(`notify-message`) | 입구: Outbox·`JobRun`. 실패: `NeedsHuman` `send` → `unknown`·`failed` 콜백 1·대체 발송 0, 만료 회수 → `lookup`부터·재시도 대기 행 → `lookup` 0회, 콜백 예외 → 상태 유지·로그, 같은 `Conflict` → `dead`·`failed`(재시도 0) | Y01 |
+| Y05 | 전이표 바탕: `core.transitions`(`StateMachine`·`Edge`(`where`·`manual`)·`initial`·`can`/`check`·`transition`(+`guard`)·`transition_or_raise`·`as_table`·`IllegalTransition`), 시작 검사(`kinds` = 열거형, 끝 상태 간선), `MACHINES` 사전 | 시험용 모델(`tests/` 앱)로: guard 어긋남 → 0행, 두 연결 같은 행 → 하나만(SQLite·PostgreSQL·MySQL), 표 밖 전이 → `IllegalTransition`, `as_table` 벡터 | Y01 |
+| Y06 | 상태 쓰기 검사기 `tools/check_transitions.py`(기본 거부 꼴 전부·receiver 판정·admin 점검 `kit_core.E121`·마이그레이션 표지), 대상 목록은 `MACHINES` + 아직 안 옮긴 넷의 이름 목록(옮길 때마다 빠짐) | 검사기 자체 시험: 꼴마다 부정 사례(동적 `**changes`·`update_fields` 변수·`bulk_*`·`raw`·`setattr`·admin·별칭·인자 receiver·`getattr` receiver) 잡힘, 다른 모델 쓰기·임대 열 쓰기 통과. 지금 코드에서 잡히는 자리 목록을 「옮길 자리」로 남김(Y07·Y08이 지움) | Y05 |
+| Y07 | Outbox·`JobRun` 전이표: 두 표, 헬퍼 `claim`·`_retry`·`_finish`·`_again`·`settle`·호출 취소의 상태 쓰기를 `transition(guard=…)`로(임대 코드는 그대로), Outbox `requeue` 수동 간선 + `kit_outbox requeue`(재큐 규칙 소유) | 입구: ② 입구 표 Outbox·`JobRun`. 실패: 임대 만료 경계(정각·1ms 뒤) 지금 결과 벡터, `requeue` 뒤 옛 `attempts` 쓰기 0행·재시도 몫 `MAX_ATTEMPTS`, 재시도 대기 행 안 집힘, 부모 무임대 행 회수 안 됨 | Y04, Y06 |
+| Y08 | `ImportJob`·`AiRun` 전이표: `ImportJob` 간선 여섯(`_claim`·`_release`·`purge_expired` 포함), `AiRun` 생성·`settle`·`settle_stale`, 검사기 「옮길 자리」 0 | 입구: ② 입구 표 둘. 실패: `purge_expired`가 committed·failed 행 상태 불변·committing 건너뜀, 재검증 실패 → `validated`로 돌아가 다시 확정 가능, NULL·같은 시각 `commit` 회수 벡터, E3 지금 결과 벡터 | Y06 |
+| Y09 | `PhoneNumber` 바탕: `core.phone`(문법·괄호·무구분·번호 계획·050x 11–12자리·`canonical`·`from_canonical`·`accept_kind`·`RawPhone`·`InvalidPhone`)·`PhoneNumberField`·`phone.json` 벡터, 시트 입구(`reader._phone` 숫자 보정·`cells` 출력)·`format_phone` 지움·`kit_core.W201`(C7) | 입구: ⑥ 입구 표 엑셀 둘·모델 입력. 실패: 벡터 전부, 왕복, 줄 오류 `invalid_phone`, 내보내기 옛 값 원문 | Y01 |
+| Y10 | `PhoneNumber` 알림: `notify.send`·`queue_message`·`recipient_for`·대체 발송 입구에 `parse`, 채널 정책 `ACCEPT_KINDS`(채널별 → `*` → mobile)·옛 휴대 기본 거부·대체 발송 재검사, 기본 멱등 키 `canonical` + 옛 키 인정, 대기 `Message` `recipient` 이전, 목록 필터 `__in`, 마스킹 규칙(K30이 씀) | 입구: ⑥ 입구 표 알림·필터·마스킹. 실패: 옛 키로 대기한 발송을 새 모양으로 다시 → 새 행 0, `invalid_phone` 최종 실패 → 대체 0, 대체 채널 정책 거부 → 대체 0, email 채널 무영향 | Y04, Y09 |
+| Y11 | `OptOut` 정규화·병합: 쓰기·대조(`canonical` + 원문), 병합 마이그레이션(비가역)·`OptOutMerge` 표 | 입구: ⑥ 입구 표 `OptOut` 둘. 실패: 옮기기 대조 시험 전부(채널 무관 거부 유지), 되돌림 → `IrreversibleError` | Y10 |
+| Y12 | 관문 바탕: `core.outbound`(`public`·`configured`·출처별 비밀 `Header`·`FormField`·`Signer`·`bearer`·교차 출처 판정·정규화·허용 계열·연결 확인·리다이렉트 GET·HEAD·호출 단위 효과·단조 마감·해석 풀·`Limits`(+`HEALTH`)·`OutboundRefused`·`OutboundFailed(stage, effect)`)·`testing.FakeNetwork`, CIMD `SafeFetcher`를 여기서 뽑아 CIMD가 씀, banned-api | 입구: CIMD. 실패: 거부 벡터 전부, 재결속·리다이렉트(둘째 홉 거부 → `effect=possible`)·흘림·압축·느린 해석·해석 풀 포화, 비밀 주입 자리 셋·교차 출처 거부, 실소켓 시험 하나 | Y01 |
+| Y13 | 관문 이전 — 인증: 소셜(`_exchange` `FormField`·`_fetch_profile` `bearer`·discovery 다음 홉)·JWKS를 전송기로(C5), 재설정 메일 SMTP 경계(동기 — 지금 응답 벡터·시간 한도 점검) | 입구: ③ 입구 표 소셜·JWKS + 관문 밖 SMTP ②. 실패: 사설 해석 → 연결 0, 다른 출처 `userinfo` → `OutboundRefused(credentials)`, 응답 읽기 실패 → `SocialLoginFailed` 그대로 | Y02, Y12 |
+| Y14 | 관문 이전 — AI·솔라피: AI 제공자(`Header`)·솔라피(`Signer`)를 전송기로 — 어댑터 생성자 `(options, *, transport=None)`(계정 `account`는 X01·X02가 더한다), AI 미확정(C10 — 대체 0·예약액 정산), notify smtp 채널 경계(`DATA` 뒤 → `unknown`·시간 한도 점검) | 입구: ③ 입구 표 AI·솔라피 + 관문 밖 SMTP ①. 실패: 입구마다 사설 해석 → 연결 0, 솔라피 응답 읽기 실패 → `lookup`·`unknown`, AI `effect=possible` → 대체 0·`provider_uncertain`, `effect=none` → 대체 1회 | Y08, Y10, Y12 |
+| Y15 | 운영 설정 — 저장·쓰기: `core.ops` 선언·`OPS` 사전·`OpsSettings`(전역 행 미리 — 마이그레이션·`kit_core.E131`)·`OpsSettingChange`·upsert·제약 이름 판정·쓰기 행렬·`trusted_entry`·`migrate_values`·`audit.record_change`·`PATCH /kit/ops/settings`·`kit_ops set`·읽기 전용 admin, 검사기 대상에 더함 | 입구: ④ 입구 표 쓰기 넷. 실패: 다른 테넌트 지정 → `NotFound`, `global_only`, 테넌트 첫 쓰기 경합(DB 셋), 다른 제약 오류 삼키지 않음, 감사 실패 → 0, 감사 미설치 → 이력만, `system` 흉내 → 거부 | Y06 |
+| Y16 | 운영 설정 — 읽기: `get()`·`ops_scope`(테넌트 키·토큰 복원·비동기)·쓰기 뒤 스냅숏 전체 버림·`read_scope` 숨김, `TenantMiddleware`·워커·`kit_jobs` 하위 실행·관리 명령에 범위 연결, `GET /kit/ops/settings`·`kit_ops list` | 입구: ④ 입구 표 읽기. 실패: 열 번 `get()` → SELECT 1, 테넌트 순회 시 테넌트마다 1, 커밋·바깥 롤백·중첩·자식 task 쓰기 뒤 값 | Y15 |
+| Y17 | 구독 바탕: `core.events`(`emit`·봉투·`event_key` 정규 직렬화·`@subscriber`·`SUBSCRIBERS`·`core.event` 처리기·제약 이름 판정·`lookup`의 처리 표 확인·효과 입구 가드(`GuardedBackend`·`kit_core.E141`)·수신 기한)·`ProcessedEvent`(영속), `subscribers.py` AST 검사 | 입구: ⑤ 입구 표(재큐 제외). 실패: 다른 무결성 오류 삼키지 않음, 키 직렬화·NULL·동시 INSERT(DB 셋), 다른 테넌트 같은 바깥 id 각자 1번, 헬퍼 경유 직접 효과 → `SubscriberSideEffect` | Y07, Y16 |
+| Y18 | 이벤트 11개 이전: 이벤트마다 호환 칸·벡터를 먼저 찍고 `Signal.send` → `emit`(동기 신호 그대로, AI 정산 신호는 커밋 전 그대로), `kit_events dead/requeue`(Y07 `kit_outbox requeue` 위) | 입구: ⑤ 입구 표 재큐. 실패: 이벤트마다 신호 인자 벡터 불변, auto 제안 연속 두 이벤트 순서, 롤백 → 행 0, global 이벤트 `tenant_id` null, 수신 기한 밖 재큐 거부, AI 정산 두 길 | Y17 |
 
-Slot 사슬과의 이음(6.2a): X01 앞 = Y03(오류 체계 — 설정 오류·`bind()` 매핑)·Y16(등록 표 셋이 다 선 뒤 X03이 옮긴다 — 사슬 마지막), X02 앞 = Y13(전송기·`FakeNetwork`·`Limits.HEALTH`), X03은 `MACHINES`·`OPS`·`SUBSCRIBERS`도 `Registry`로.
+Slot 사슬과의 이음(6.2a): X01 앞 = Y03(MCP 설정 오류)·Y14(솔라피 생성자 `transport` — X01이 `account`를 더한다)·Y18(코어 도메인 도구 사슬 끝), X02 앞 = Y14(AI 생성자·`FakeNetwork`·`Limits.HEALTH` — X02가 `account`를 더한다), X03은 `MACHINES`(Y05)·`OPS`(Y15)·`SUBSCRIBERS`(Y17)도 `Registry`로.
+
+**후속(이 사슬 밖 — 착수 조건이 생기면)**: `Proposal`·`RuleRun`·`Message`·`Payment` 전이표 적용(② 「후속」), 임대 한 벌 합치기, 예산 초과 규칙의 `next_period` 정책, 기존 결함 E1–E3 고침(각자 별도 이슈).
 
 
 ### 6.2a Django — 코어 확장 (사슬 C → 코어 도메인 도구 사슬 → **Slot 사슬** → 사슬 D — D6)
 
-M0.1을 세우고 지금 있는 어댑터·등록부를 옮긴다. 차례는 사슬 C(K21–K24) → 「코어 도메인 도구」 사슬(6.2b Y01–Y16 — 오류 체계·전송기 포함) → 이 사슬 → 사슬 D(K25–K27). X01은 사슬 C와 나란히 돌리지 않는다. 사슬 D의 새 어댑터는 처음부터 Slot 꼴로 만든다.
+M0.1을 세우고 지금 있는 어댑터·등록부를 옮긴다. 차례는 사슬 C(K21–K24) → 「코어 도메인 도구」 사슬(6.2b Y01–Y18 — 오류 체계·전송기 포함) → 이 사슬 → 사슬 D(K25–K27). X01은 사슬 C와 나란히 돌리지 않는다. 사슬 D의 새 어댑터는 처음부터 Slot 꼴로 만든다.
 
 공통 완료 조건(모든 X 티켓):
 
@@ -1209,9 +1235,9 @@ M0.1을 세우고 지금 있는 어댑터·등록부를 옮긴다. 차례는 사
 
 | 티켓 | 조각 | 앞 티켓 |
 |---|---|---|
-| X01 | 코어 확장 바탕 + 알림 채널 이전: `sandcorp_kit.core.ext`(`Slot`·`Slots`·`Adapter`·`Health`·`Registry`(`identity`·`validate`·봉인)·`isolated()` autouse 고정구)·**공통 해석 경계** ①–⑥과 오류(`SlotMisconfigured`·`DemoModeViolation`·`FakeNotAllowed`·`RegistryConflict` 등 — 코어 오류 체계 위)·설정 `SLOTS`·`ADAPTERS`(계정 별칭·`ID`·`OPTIONS`, `TENANTS`는 X04)·`DEMO_MODE`·`ALLOW_FAKE`·`TESTING`·system check `kit_core.E1xx`·`E111`·WSGI 기동 검사·`tools/check_adapters.py`(같은 CI 단계)·최소 설치 CI 잡, `notify.channel` Slot으로 smtp·solapi·fake 이전(능력 `lookup`·`tracks_delivery`, 대체 사슬 `alimtalk` → `sms`, `(options, account)` 생성자, 계정 `SENDER`를 `message_body`까지, `kit_notify.E001` 계정마다, `default`로 빠진 키 채움), `kit_slots list`. 데모(K14의 「예약 확정 메일」·하루 전 알림톡 — 이미 있음)가 Slot 해석으로 돈다. 실패 경로: 데모 settings에 `DEMO_MODE=1` + smtp 바인딩 → check 오류, check를 건너뛴 HTTP·워커·관리 명령에서도 `DemoModeViolation`·SMTP 연결 0 / `ALLOW_FAKE` 없음 + 빈 채널 → `DEBUG=True`여도 같은 세 입구에서 `FakeNotAllowed`, `check --deploy` E111 / 솔라피 계정에 `SENDER` 없음 → E001, fake·smtp만이면 통과 / extras 없는 최소 설치에서 키트 적재 | 사슬 C(K24), Y03(오류 체계 — 설정 오류·`bind()` 매핑), Y16(코어 도메인 도구 사슬 끝 — 등록 표 셋), K14 |
-| X02 | AI 제공자 이전 + 연결 상태 + health: `ai.provider` Slot(열린 keyed, `default="same_name"`, anthropic·openai·fake, 해석마다 새 인스턴스, `UnknownKey`는 `KeyError` 상속)·`ai.checks` 고정 집합을 Slot 검사로·`ai/connections.py`가 `slot.describe`를 읽음(응답 키·정렬 그대로)·`health()`를 anthropic·openai·solapi에(엔드포인트는 문서 근거와 함께 `spec/modules/core.md` 표에 고정, 근거 없으면 `unknown`)·health 호출 규칙(절대 기한 3초·계정 중복 제거·15분·동시 4·예산 20초·429)·`kit_check --health`. 데모 대시보드 `summary.daily`가 Slot으로 돌고, 이름이 `Fake`로 시작하지 않는 고객 fake 어댑터도 `GET /kit/ai/connections`에 `fake`로 나옴. 실패 경로: DNS 지연 가짜 → 3초 안에 `down`, 모든 계정 `down`이어도 기동·`kit_check` 기본 통과, 연결 응답 중 어댑터 생성·`health` 0 | X01, Y13(전송기·`FakeNetwork`·`Limits.HEALTH`), K18 |
-| X03 | Registry 이전: MCP `TOOLS`·AI `ACTIONS`·조건 연산자 `OPERATORS`·Outbox `HANDLERS`·jobs `JOBS`·sheets `SHEETS`를 `Registry`로 — 모듈 필수 검증을 `validate`로 옮김(sheets `save_row`·유일 제약, MCP 예약 인자·구체 스코프·쓰기 서비스 경계, jobs 값 검사), 모듈별 `identity`·조회 동작은 M0.1 표대로, 공개 데코레이터·조회 함수(`find`·`all_*`·`get`·sheets `register`·`registered`) 이름 유지, MCP 시험 도우미 `registered`와 `unregister`를 `override`로, `test_jobs.py`의 `jobs` 고정구를 `JOBS.override({}, clear=True)`로, 봉인, Outbox topic 겹침 감지, `kit_slots list`에 Registry 표. 데모 앱이 같은 MCP 도구 이름을 다른 handler로 두 번 등록하면 check 실패. 실패 경로: 공개 `SHEETS`·`TOOLS`에 검증을 어기는 값을 `register`·`replace`·`override` → 각각 거부 / 모듈 재적재 흉내(새 함수 객체·같은 identity) → 충돌 없음 / 봉인 뒤 지연 등록 → 오류 | X01, K12, K15, K17, K20, Y04·Y14·Y15(`MACHINES`·`OPS`·`SUBSCRIBERS`) |
+| X01 | 코어 확장 바탕 + 알림 채널 이전: `sandcorp_kit.core.ext`(`Slot`·`Slots`·`Adapter`·`Health`·`Registry`(`identity`·`validate`·봉인)·`isolated()` autouse 고정구)·**공통 해석 경계** ①–⑥과 오류(`SlotMisconfigured`·`DemoModeViolation`·`FakeNotAllowed`·`RegistryConflict` 등 — 코어 오류 체계 위)·설정 `SLOTS`·`ADAPTERS`(계정 별칭·`ID`·`OPTIONS`, `TENANTS`는 X04)·`DEMO_MODE`·`ALLOW_FAKE`·`TESTING`·system check `kit_core.E1xx`·`E111`·WSGI 기동 검사·`tools/check_adapters.py`(같은 CI 단계)·최소 설치 CI 잡, `notify.channel` Slot으로 smtp·solapi·fake 이전(능력 `lookup`·`tracks_delivery`, 대체 사슬 `alimtalk` → `sms`, `(options, *, account, transport=None)` 생성자(Y14의 `transport` 위에 `account`를 더함), 계정 `SENDER`를 `message_body`까지, `kit_notify.E001` 계정마다, `default`로 빠진 키 채움), `kit_slots list`. 데모(K14의 「예약 확정 메일」·하루 전 알림톡 — 이미 있음)가 Slot 해석으로 돈다. 실패 경로: 데모 settings에 `DEMO_MODE=1` + smtp 바인딩 → check 오류, check를 건너뛴 HTTP·워커·관리 명령에서도 `DemoModeViolation`·SMTP 연결 0 / `ALLOW_FAKE` 없음 + 빈 채널 → `DEBUG=True`여도 같은 세 입구에서 `FakeNotAllowed`, `check --deploy` E111 / 솔라피 계정에 `SENDER` 없음 → E001, fake·smtp만이면 통과 / extras 없는 최소 설치에서 키트 적재 | 사슬 C(K24), Y03(오류 체계 — 설정 오류·MCP 경계), Y14(솔라피 생성자 `(options, *, transport=None)` — X01이 `account`를 더한다), Y18(코어 도메인 도구 사슬 끝 — 등록 표 셋), K14 |
+| X02 | AI 제공자 이전 + 연결 상태 + health: `ai.provider` Slot(생성자에 `account`를 더함(Y14의 `transport` 위), 열린 keyed, `default="same_name"`, anthropic·openai·fake, 해석마다 새 인스턴스, `UnknownKey`는 `KeyError` 상속)·`ai.checks` 고정 집합을 Slot 검사로·`ai/connections.py`가 `slot.describe`를 읽음(응답 키·정렬 그대로)·`health()`를 anthropic·openai·solapi에(엔드포인트는 문서 근거와 함께 `spec/modules/core.md` 표에 고정, 근거 없으면 `unknown`)·health 호출 규칙(절대 기한 3초·계정 중복 제거·15분·동시 4·예산 20초·429)·`kit_check --health`. 데모 대시보드 `summary.daily`가 Slot으로 돌고, 이름이 `Fake`로 시작하지 않는 고객 fake 어댑터도 `GET /kit/ai/connections`에 `fake`로 나옴. 실패 경로: DNS 지연 가짜 → 3초 안에 `down`, 모든 계정 `down`이어도 기동·`kit_check` 기본 통과, 연결 응답 중 어댑터 생성·`health` 0 | X01, Y14(AI 생성자 `(options, *, transport=None)`·전송기·`FakeNetwork`·`Limits.HEALTH` — X02가 `account`를 더한다), K18 |
+| X03 | Registry 이전: MCP `TOOLS`·AI `ACTIONS`·조건 연산자 `OPERATORS`·Outbox `HANDLERS`·jobs `JOBS`·sheets `SHEETS`를 `Registry`로 — 모듈 필수 검증을 `validate`로 옮김(sheets `save_row`·유일 제약, MCP 예약 인자·구체 스코프·쓰기 서비스 경계, jobs 값 검사), 모듈별 `identity`·조회 동작은 M0.1 표대로, 공개 데코레이터·조회 함수(`find`·`all_*`·`get`·sheets `register`·`registered`) 이름 유지, MCP 시험 도우미 `registered`와 `unregister`를 `override`로, `test_jobs.py`의 `jobs` 고정구를 `JOBS.override({}, clear=True)`로, 봉인, Outbox topic 겹침 감지, `kit_slots list`에 Registry 표. 데모 앱이 같은 MCP 도구 이름을 다른 handler로 두 번 등록하면 check 실패. 실패 경로: 공개 `SHEETS`·`TOOLS`에 검증을 어기는 값을 `register`·`replace`·`override` → 각각 거부 / 모듈 재적재 흉내(새 함수 객체·같은 identity) → 충돌 없음 / 봉인 뒤 지연 등록 → 오류 | X01, K12, K15, K17, K20, Y05·Y15·Y17(`MACHINES`·`OPS`·`SUBSCRIBERS`) |
 | X04 | 계정 정체성 + 테넌트 바인딩: 계정 `TENANTS`(허용 목록·`"*"`)·`SlotBinding`(계정 이름만)·`bind()` 하나·해석 순서(테넌트 → 설정 → default)·`SlotTenantRequired`·`kit_slots bind/unbind/accounts/unassigned/assign`(감사 `core.slot_binding.changed`)·`Message.adapter/account_id`를 `sending` 저장과 함께 고정·`WebhookEndpoint.account_id`·(tenant, adapter, account_id, provider_id) 유일과 웹훅 조회 범위·`resolve_recorded`·기존 행 마이그레이션·`kit_check`의 바인딩·미확정 기록 계정 검사 함수(K32가 부른다). 데모 다중 테넌트 두 학원이 서로 다른 솔라피 계정(fake, 계정 `ID` 기록)으로 알림톡. 실패 경로: 바인딩 바꾼 뒤 앞 메시지 상태 조회는 옛 계정 / 발송 시작 저장 직후 워커 종료 + 바인딩 변경 → 재시도는 옛 계정 / 같은 별칭을 다른 `ID`로 → 옛 메시지는 `unknown`·알림 / B 전용 계정을 A에 bind → 거부, DB 직접 행 → 해석 거부 / 같은 테넌트 두 계정의 겹친 `provider_id` → 각자 자기 기록 / A 엔드포인트로 온 B 메시지 id → 무시·보안 기록 / 정책을 기동 뒤 바꿈(`bind`로 fake 아닌 계정을 `DEMO_MODE` 테넌트에) → 다음 해석 거부 / 옛 엔드포인트의 정상 웹훅 → 옛 계정으로 재조회 / 같은 웹훅 중복 id → 재조회 1번 | X01, K14 |
 
 **후속(착수 조건이 생기면)**
@@ -1240,7 +1266,7 @@ M0.1을 세우고 지금 있는 어댑터·등록부를 옮긴다. 차례는 사
 
 | 티켓 | 조각 | 앞 티켓 |
 |---|---|---|
-| S01 | Gradle 다중 모듈·Spring Boot 스타터 뼈대·M0.1 코어 확장(`SlotDefinition`·`KitSlots`·`KitAdapter`·`KitRegistry` — 개념 표대로)·M0.2 코어 도메인 도구(`KitException`·`StateMachine`·`OutboundTransport`·`OpsSettings`·`@KitSubscriber`·`PhoneNumber` — 같은 벡터)·벡터 실행기·예제 앱·로컬 Maven 저장소 납품 묶음(POM·Gradle 모듈 메타데이터·잠금 파일) | K24, Y01–Y16·X01–X04(규약·벡터) |
+| S01 | Gradle 다중 모듈·Spring Boot 스타터 뼈대·M0.1 코어 확장(`SlotDefinition`·`KitSlots`·`KitAdapter`·`KitRegistry` — 개념 표대로)·M0.2 코어 도메인 도구(`KitException`·`StateMachine`·`OutboundTransport`·`OpsSettings`·`@KitSubscriber`·`PhoneNumber` — 같은 벡터)·벡터 실행기·예제 앱·로컬 Maven 저장소 납품 묶음(POM·Gradle 모듈 메타데이터·잠금 파일) | K24, Y01–Y18·X01–X04(규약·벡터) |
 | S02 | core + audit + perm: 데모 「담당 강사가 자기 수업 예약 수정 → 감사 타임라인, 다른 강사는 거부 + 보안 기록」, 테넌트 우회 벡터 | S01 |
 | S03 | auth(Spring Authorization Server·소셜 프리셋·자원 서버) | S02 |
 | S04 | mcp(Spring AI MCP Server + 거르기·확인·감사) | S03 |
@@ -1328,7 +1354,7 @@ D1–D5 결정됨(대표, 2026-12-01, 항목 77). D6 결정됨(대표, 2026-12-0
 | D4 | 알림 대행사 첫 연동 | 솔라피. NHN Cloud 등은 고객 요구 시. | M6, K14, L02 |
 | D5 | 데모 공개 | booking-settlement 데모를 `demo.example.com`(demo 하위 도메인)에 fake 연동 상태로 공개하고 크몽 포트폴리오 링크로 쓴다. 공개 조건(가짜 데이터·매일 초기화·악용 방지)은 K33 완료 조건. | 7절, K33, L05 |
 | D6 | DDD용 공통 확장 | 코어에 확장 패키지(Slot·Slots·Adapter·Registry)를 한 벌 두고 기존 어댑터·등록부를 그리로 옮긴다. 별도 스펙(사슬 C 뒤·사슬 D 앞)이고, 사슬 D의 새 어댑터는 처음부터 이 꼴로 만든다. Spring도 이름과 뜻이 같은 개념을 둔다. 세부 규약은 M0.1. | M0.1, 6.2a |
-| D7 | 코어 도메인 도구(2026-12-01) | 코어에 여섯 가지를 한 벌 둔다 — 도메인 오류 체계(갈래 여섯과 HTTP·MCP·워커 변환 한 곳, 공개 경계별 계약), 상태 전이표(조건부 UPDATE·임대 세대 포함), 안전한 외부 HTTP(SSRF 관문), 운영 설정 등록부, 이벤트 구독 멱등, `PhoneNumber` 값 객체. 기존 오류·상태 기계·외부 호출·전화번호 처리를 옮긴다. 넣지 않는 것: Repository 계층, 복식부기 원장, rate limit, 선언형 조건, plan-execute-undo. 사슬 C 뒤·Slot 사슬(D6) 앞. | M0.2, 6.2b Y01–Y14, M0·M0.1·M2·M5·M6·M7·M9·M10·M12·M13, K26·K30·K33 |
+| D7 | 코어 도메인 도구(2026-12-01) | 코어에 여섯 가지를 한 벌 둔다 — 도메인 오류 체계(갈래 여섯과 HTTP·MCP·워커 변환 한 곳, 공개 경계별 계약), 상태 전이표(`ImportJob`·`JobRun`·`AiRun`·`Outbox` 넷 — 조건부 UPDATE, 임대 의미는 그대로), 안전한 외부 HTTP(SSRF 관문), 운영 설정 등록부, 이벤트 구독 멱등, `PhoneNumber` 값 객체. 기존 오류·상태 기계·외부 호출·전화번호 처리를 옮긴다. 넣지 않는 것: Repository 계층, 복식부기 원장, rate limit, 선언형 조건, plan-execute-undo. 사슬 C 뒤·Slot 사슬(D6) 앞. | M0.2, 6.2b Y01–Y18, M0·M0.1·M2·M5·M6·M7·M9·M10·M12·M13, K26·K30·K33 |
 
 D6 세부 결정(2026-12-01) — 대장: ① 대체 발송 사슬은 keyed Slot의 `fallback` 선언으로 두고, `Slots`는 「앱 하나의 자리 묶음」 한 뜻만 가진다. 최종 실패·문구·1회 정책은 M6. ② 운영 fake는 실행 중에도 막는다. 판정은 `DEBUG`가 아니라 명시 설정(`DEMO_MODE`·`ALLOW_FAKE`·`TESTING`)이고, 배포 점검(`check --deploy`·`kit_check`)도 그대로 둔다. ③ 테넌트별 DB 비밀은 미룬다 — `SlotBinding`은 계정 이름만, 셀프 온보딩은 K31 뒤 후속 X05. 조율자: ④ 차례는 사슬 C → 「코어 도메인 도구」 사슬 → Slot 사슬 → 사슬 D, Slot 오류는 도메인 도구 오류 체계 위. ⑤ 어댑터 직접 생성 AST 검사는 `tools/check_adapters.py` 별도 파일·같은 CI 단계, 실행 중 검증은 공통 해석 경계. ⑥ 티켓 번호는 X 접두어.
 
@@ -1336,7 +1362,7 @@ D6 세부 결정(2026-12-01) — 대장: ① 대체 발송 사슬은 keyed Slot�
 
 ### 리뷰 반영 기록 (1판)
 
-적대적 리뷰 `codex-runs/20261201-144102/result.md`(판정 「고쳐서 다시」, 막힘 15·고칠 것 30·취향 2). 사실 지적은 공식 문서·sandcorp-auth·sandcorp-flow 코드로 확인했다. 확인처는 각 줄 끝 괄호.
+적대적 리뷰 `codex-runs/20261201-144102/result.md`(판정 「고쳐서 다시」, 막힘 15·고칠 것 30·취향 2). 사실 지적은 공식 문서·사내 인증 서버·사내 업무 앱 코드로 확인했다. 확인처는 각 줄 끝 괄호.
 
 **막힘**
 
@@ -1364,11 +1390,11 @@ D6 세부 결정(2026-12-01) — 대장: ① 대체 발송 사슬은 keyed Slot�
 |---|---|---|
 | F1 | Django 6.x × PG14·MySQL 8 | 반영 — 3절 지원 행렬·CI 조합(6.1은 PG 15+·MySQL 8.4+, 6.0은 PG 14+ — Django 공식 DB 지원표) |
 | F2 | 네이버를 OIDC처럼 취급 | 반영 — `ProviderCaps`, 네이버는 OAuth 2.0 + `/v1/nid/me`(naver-openapi-guide 로그인 API 문서에 ID 토큰·nonce·PKCE 없음 확인, 개발자 사이트는 자동 조회 차단) |
-| F3 | OIDC인데 EdDSA만, ID 토큰 계약 없음 | 반영 — ID 토큰 RS256 필수(OIDC Core 15.1)·필수 클레임·nonce·`openid` 조건·`typ` 구분. sandcorp-auth는 ID 토큰도 EdDSA라 그대로 이식하지 않음 |
+| F3 | OIDC인데 EdDSA만, ID 토큰 계약 없음 | 반영 — ID 토큰 RS256 필수(OIDC Core 15.1)·필수 클레임·nonce·`openid` 조건·`typ` 구분. 사내 인증 서버는 ID 토큰도 EdDSA라 그대로 이식하지 않음 |
 | F4 | `resource`↔`aud` 결속 시험 없음 | 반영 — M2 「resource 결속」·벡터, M3 `aud` 검사(MCP 인가 규격 2025-11-25: 양쪽 요청에 `resource` MUST) |
 | F5 | Streamable HTTP 불완전 | 반영 — M3 전송: 202·GET/DELETE 405·Origin 403·판 헤더(없으면 2025-03-26, 틀리면 400)·initialize 협상(전송·생명주기 규격 확인, flow `views.py`가 이미 같은 동작) |
 | F6 | 유출 키·동의 철회·멤버십 정지 시 토큰 | 반영 — M2 「회수」: `RevokedGrant`·`kit_keys revoke`·JWKS 캐시 무효화·최대 유예 10분, 동시 리프레시 시험 |
-| F7 | 토큰·OTP·개인키·암호화 키 저장 기준 | 반영 — M2 「비밀 저장」(sandcorp-auth `code_hash`·`token_hash`·`private_key_encrypted` 방식), M13 재암호화·폐기·인덱스 재계산 |
+| F7 | 토큰·OTP·개인키·암호화 키 저장 기준 | 반영 — M2 「비밀 저장」(사내 인증 서버 `code_hash`·`token_hash`·`private_key_encrypted` 방식), M13 재암호화·폐기·인덱스 재계산 |
 | F8 | CIMD SSRF | 반영 — M2 「CIMD 조회」 fetcher 규칙(MCP 보안 지침: 리다이렉트 단계별 검사·IPv6·링크 로컬·DNS 고정). 크기·시간 제한은 지침에 없어 키트가 정함 |
 | F9 | 로그아웃·재설정·재인증·CSRF | 반영 — M2 「세션 경계」 |
 | F10 | 포트원 V2는 토스식 승인과 다름 | 반영 — M9 `complete` = 결제 결과 확인, 포트원은 `GET /payments/{paymentId}` 검증, 수동 승인은 `caps.manual_confirm`(포트원 연동·수동 승인 문서 확인) |
@@ -1521,3 +1547,44 @@ D6 세부 결정(2026-12-01) — 대장: ① 대체 발송 사슬은 keyed Slot�
 | N1 | 새 표 넷이라 적고 셋 | 「새 표 셋 — 과 별도 컬럼 마이그레이션」 |
 
 **티켓 변화**: Y01–Y07 → Y01–Y16. X01·X02·X03 앞 티켓에 Y 더함.
+
+### 리뷰 반영 기록 (7판 — M0.2 재리뷰 2판)
+
+조율자 결정 — **범위를 대장 지시대로 되돌린다**: ① 전이표 대상은 `ImportJob`·`JobRun`·`AiRun`·`Outbox` 넷(`Proposal`·`RuleRun`·`Message`·`Payment`는 「후속」), 상태 직접 쓰기 검사도 넷에만 ② 임대는 합치지 않는다 — 열 이름·`attempts` 뜻 그대로, `transition`은 지금 조건을 WHERE에 넣는 얇은 층, `lease_gen`·drain 없음 ③ Outbox 재조회 의미는 지금 코드 그대로, 구멍은 「기존 결함」 ④ `OptOut`은 (tenant, recipient)·모든 광고 채널 그대로, 바뀌는 것은 정규화와 병합(비가역) ⑤ 처리 기록은 영속, `REPLAY_DAYS`(400일)는 수신 기한만 ⑥ AI는 과금 멱등을 약속하지 않는다 — 응답 잃은 호출은 미확정, 자동 재시도·대체 없음, 예약액 정산. 열린 질문 다섯: 400일은 수신 기한 / `ACCEPT_KINDS` 기본 mobile·채널별 명시·대체 재검사 / 옛 01x는 저장·대조 보존·새 발송 기본 거부 / 예산 초과는 `skip`만(`next_period` 후속) / drain 없음.
+
+| # | 지적 | 처리 |
+|---|---|---|
+| B-1 | 조회 전용 재시도 단계 없음 — 일시 조회 실패 뒤 재발송 | 결정 ③ — ① 「워커 결과」에 지금 구별(만료 회수만 `lookup`)을 명시하고 벡터 둘로 고정, `lookup` 예외 행을 지금 동작대로. 구멍은 기존 결함 E1 |
+| B-2 | Message 상태 결속 계약 없음 | 범위 밖으로 — 결정 ①(Message는 전이표 밖). ② 「Message 보존 계약」에 `SendHandler`·`failed()` 지금 동작을 벡터로 |
+| B-3 | RETURNING으로 직전 상태·기한을 얻는 계약 없음 | ② `RETURNING` 안 씀 — 행 수만, 직전 상태는 잠금 조회(PG·MySQL) + guard, SQLite 경합 계약 |
+| B-4 | `now` 획득 시점·발송 전 재확인 없음 | 결정 ② — ② 「임대 — 바꾸지 않고 적어 둔다」의 `now` 칸·만료 경계 벡터, 구멍은 기존 결함 E2 |
+| B-5 | drain 절차 없음 | 범위 밖으로 — 결정 ②(`lease_gen`·drain 없음) |
+| B-6 | AiRun 예약·정산을 과금 멱등으로 취급 | 결정 ⑥ — ③ AI 입구 행 미확정, C10, M5 시험 |
+| B-7 | credentials가 출처별로 정의되지 않고 머리만 | ③ 「자격증명(출처별 비밀 주입)」 — `Header`·`FormField`·`Signer`·`bearer`, 교차 출처 판정 먼저, 소셜·솔라피 입구 행 |
+| B-8 | 영속이라면서 지움, `occurred_at` 안정성 | 결정 ⑤ — ⑤ 「보관·수신 기한」(삭제 없음, 기준 시각 `stable_occurred_at`/`received_at`) |
+| B-9 | 다섯 키의 NULL·직렬화·유일 제약 | ⑤ 멱등 키 — 정규 직렬화 `event_key` NOT NULL 유일, 입구 표 「키 직렬화·NULL」(DB 셋) |
+| B-10 | OptOut | 결정 ④ — ⑥ 「옮기기」 `OptOut` 행·`OptOutMerge`·비가역, C6, 대조 시험 |
+| B-11 | 없는 행 FOR UPDATE + savepoint, 무결성 오류 뭉뚱그림 | ④ 전역 행 미리(마이그레이션·`E131`), 테넌트 행 DB별 upsert(`bulk_create(update_conflicts)`), 제약 이름 판정, MySQL 1213 → `Transient` |
+| B-12 | 전역 변경이 모든 테넌트 fallback에 닿는데 키 하나만 표시 | ④ 「쓰기 뒤」 — 스냅숏 전체 버림, 중첩·자식 task 전파, 커밋·롤백·중첩·자식 시험 |
+| :436 | `invalid_token` 세 튜플 | ① 세 튜플 행·클래스 쌍 공유 허용·경계 벡터 셋 |
+| :411 | 변환기가 KitError만, bind 시험 | ① 「공개 경계의 설정 오류 처리」 — 경계마다 포착·정제·알림, MCP `isError` 유지(`-32603`으로 안 바꿈), 해석·기록 재조회·bind 매핑 따로 시험 |
+| :463 | `readyz` 503·authorize 리다이렉트 오류 없음 | ① 입구 표 `probe`·`oauth-redirect` 행, 「비표준 오류 응답의 예외 규칙」 |
+| :492 | 래퍼(`_json`·OAuth)를 규정 안 함 | ① 불변식 ⑤ — 래퍼 등록·생산 위치 고정·허용 상수·부정 시험 |
+| :540 | purge·실제 간선 누락 | ② 넷의 실제 간선 전부(`purge_expired`: 만료 간선 + 끝 상태 행 상태 불변). `RuleRun.fire` skipped는 범위 밖(결정 ①), `SendHandler` sending → queued는 Message 보존 벡터 |
+| :561 | 검사기 표에 임대 필드·간접 QuerySet | ② 보호 열은 상태 열뿐(임대 열은 헬퍼 소유), receiver 판정(별칭·인자·`getattr`) 시험 |
+| :590 | 둘째 홉 거부와 첫 홉 효과 충돌 | ③ 리다이렉트 — 홉별 판단과 호출 단위 효과 분리, GET·HEAD만 추종 |
+| :591 | DNS 스레드 상한 없음 | ③ 「해석 풀」 — 동시·대기열 상한, 포화 응답, 반복 지연 시험 |
+| :615 | 재설정 메일은 동기, S3 어댑터 없음 | ③ 「SMTP — 두 경계」, S3 행은 K25로 |
+| :641 | `system`이 CLI 한정인지, 마이그레이션 경계 | ④ 「신뢰된 쓰기 진입점」(`trusted_entry` — 명령·마이그레이션에서만), `migrate_values`(역사적 모델·고정 선언) |
+| :693 | 구독자 정적 검사가 import만 | ⑤ 「구독자 효과」 — 효과 입구 셋의 가드(`GuardedBackend`·`E141`), 헬퍼 경유 시험, Outbox 완료와 처리 표 결속(`lookup`) |
+| :710 | AiRun 신호 순서가 지금 계약과 다름 | ⑤ 「옮길 것」 — 지금 계약(정산 트랜잭션 안·커밋 전 신호) 보존, 구독은 커밋 뒤, 두 길 벡터 |
+| :716 | 괄호·무구분 번호·`tel:` 입력 | ⑥ 문법 행(괄호 한 쌍·첫 덩이, 무구분 허용, `tel:`은 입력 아님), `from_canonical`, 왕복 시험 |
+| :739 | 멱등 키가 원문, 입구 누락 | ⑥ `notify.send`·`queue_message`·대체 발송 입구 행 — `canonical` 키 + 옛 키 인정, 대기 행 키 불변, `invalid_phone` 최종 실패는 대체 0 |
+| :897 | `next_period` 필드 없음 | ① `AiBudgetExceeded` 문단 — `skip`만, `next_period`·`on_budget_exceeded` 필드는 후속 |
+| :1212 | X01이 고치는 솔라피 생성자의 의존 | 6.2a X01 ← Y14(솔라피 `transport`), X02 ← Y14(AI), `account`는 X01(솔라피)·X02(AI)가 더함 |
+| :1180 | Y 티켓 집중도 과다 | 6.2b Y01–Y18로 다시 나눔(오류 4·전이표 4·전화 3·관문 3·설정 2·구독 2), 재큐 규칙은 Y07 소유 |
+| :642 | 감사에 `track` | ④ 원자성 — 명시적 `audit.record_change`, 호출당 감사 1행, 감사 실패·바깥 롤백·미설치 시험 |
+| :719 | 050x 길이·`ACCEPT_KINDS` 모순 | ⑥ 050x 11–12자리, 채널 정책 우선순위(채널별 → `*` → mobile)·벡터 |
+| N(:530) | 내부 이슈 번호·비공개 명칭 | ②에서 내부 이슈 참조를 지우고 요구사항을 본문에, 2.1–2.3 제목과 본문의 비공개 프로젝트 명칭을 일반 이름으로 |
+
+**티켓 변화**: Y01–Y16 → Y01–Y18. 빠진 것: 옛 Y08(`Proposal`·`RuleRun`)·Y09(`Message`) — 후속. 나뉜 것: 오류 이전(MCP·워커), 상태 쓰기 이전(Outbox·JobRun / ImportJob·AiRun), 전화 알림(발송 / `OptOut`), 관문 이전(인증 / AI·솔라피), 운영 설정(쓰기 / 읽기).
