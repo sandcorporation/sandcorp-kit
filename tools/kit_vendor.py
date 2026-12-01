@@ -519,6 +519,7 @@ DEMO_TEST_HELPERS = (
     "oauth.py",
     "mcp.py",
     "mail.py",
+    "smtp.py",
     "fake_http.py",
     "event_compat.py",
 )
