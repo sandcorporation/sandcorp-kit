@@ -23,7 +23,14 @@ from sandcorp_kit.core.errors import Conflict, InvalidArgs, NotFound
 from sandcorp_kit.core.models import Outbox
 from sandcorp_kit.notify.delivery import TOPIC
 from sandcorp_kit.notify.length import text_kind
-from sandcorp_kit.notify.models import PHONE_CHANNELS, ChannelKind, Message, OptOut, Template
+from sandcorp_kit.notify.models import (
+    PHONE_CHANNELS,
+    ChannelKind,
+    Message,
+    OptOut,
+    Template,
+    opt_out_key,
+)
 
 _VAR = re.compile(r"#\{([^{}]+)\}")
 
@@ -78,8 +85,22 @@ def phone_for(channel: str, to: str) -> phone.PhoneNumber:
 
 
 def opted_out(*recipients: str) -> bool:
-    """수신 거부 대조 — 받은 모양 그대로(옛 거부는 원문으로 남아 있다)."""
-    return OptOut.objects.filter(recipient__in=[r for r in recipients if r]).exists()
+    """수신 거부 대조 — `canonical` + 원문(못 읽는 옛 거부는 원문으로 남아 있다, M0.2 ⑥).
+
+    채널과 무관하다 — 거부 한 행이 그 테넌트의 모든 광고 채널을 막는다.
+    """
+    keys = {r for r in recipients if r} | {opt_out_key(r) for r in recipients if r}
+    return OptOut.objects.filter(recipient__in=keys).exists()
+
+
+def opt_out(recipient: str) -> OptOut:
+    """수신 거부 쓰기 입구. 번호는 `canonical`(같은 번호의 다른 모양이 이미 있으면 그 행).
+
+    이메일(`@`)은 원문 그대로. 번호로 못 읽으면 `InvalidPhone`(`invalid_phone`) — 행을 쓰지 않는다.
+    """
+    key = recipient.strip() if "@" in recipient else phone.read(recipient).canonical
+    row, _ = OptOut.objects.get_or_create(recipient=key)
+    return row
 
 
 def _ad_policy(
