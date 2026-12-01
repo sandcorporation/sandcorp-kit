@@ -426,7 +426,7 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 
 ## 안전한 외부 HTTP
 
-`sandcorp_kit.core.outbound` — 키트에서 바깥으로 나가는 HTTP 는 모두 전송기를 거친다. 규칙의 정본은 design.md §4 M0.2 ③, 주소 벡터 `vectors/core/outbound-addresses.json`, CIMD 호환 `vectors/core/compat/outbound/cimd.json`.
+`sandcorp_kit.core.outbound` — 키트에서 바깥으로 나가는 HTTP 는 모두 전송기를 거친다. 규칙의 정본은 design.md §4 M0.2 ③, 주소 벡터 `vectors/core/outbound-addresses.json`, 옮긴 입구의 호환 벡터 `vectors/core/compat/outbound/`(`cimd.json`·`social.json`·`jwks.json`·`password-reset.json`).
 
 | 이름 | 내용 |
 |---|---|
@@ -439,24 +439,26 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 | `OutboundRefused(Rejected)` | `code=outbound_refused`, `reason` ∈ scheme·host·userinfo·port·dns·private_address·origin·credentials·redirect. 호출 전체에서 요청 바이트가 0 일 때만 |
 | `OutboundFailed(Transient)` | `code=outbound_failed`(503), `stage` ∈ resolve·connect·tls·send·headers·body·decode·redirect, `effect` ∈ none(resolve·connect·tls)·possible(그 뒤 전부), `reason`(timeout·too_large·encoding·saturated·peer·…). 앞 홉이 바이트를 쓴 뒤 뒤 홉이 거부·실패하면 `stage=redirect, effect=possible` |
 | `Network(resolver, connector, monotonic, pool)` | 이음매. 기본은 `system_resolver`·`SocketConnector`(검사한 IP 로 연결·`getpeername` 확인·SNI 는 원래 이름·연결마다 새로·환경 변수 프록시 안 따름) |
-| `testing.FakeNetwork` | 이름별 주소(`answers()` 로 재결속), (IP, 이름, 경로)별 응답 고정본(`fail` 단계·`seconds` 흘림·큰 본문·압축), `calls`·`connections`·`headers_of(i)`, `public()`·`configured()` |
+| `testing.FakeNetwork` | 이름별 주소(`answers()` 로 재결속, `add_host()` 는 없을 때만), (IP, 이름, 경로)별 응답 고정본(`fail` 단계·`seconds` 흘림·큰 본문·압축) 또는 요청을 받아 답하는 `route(url, handler)`, `calls`·`connections`·`resolved`·`headers_of(i)`, `network`·`public()`·`configured()` |
 
 주소 판정: 표준 점 십진 IPv4·괄호 IPv6·IDNA 이름만(비표준 리터럴·zone id 는 `host`), 해석은 한 번이고 **모든** 주소가 허용 계열이어야 한다(IPv4 `is_global`·멀티캐스트·예약 아님, IPv6 `2000::/3` 안 `is_global` 이고 NAT64·6to4·Teredo·IPv4 호환 아님, IPv4 매핑은 풀어 판정). 연결은 첫 주소로 한 번.
 
-정적 검사: ruff `TID251` 이 `urllib.request`·`http.client`·`httpx`·`requests`·`urllib3`·`socket.create_connection`·`socket.getaddrinfo`·`socket.socket` 을 막고 `core/outbound/wire.py` 만 예외(옮기기 전 자리 `auth/outbound.py`·`ai/providers.py`·`notify/solapi.py` 는 Y13·Y14 까지 예외). 문자열 import 는 `tools/check_clock.py` C002.
+정적 검사: ruff `TID251` 이 `urllib.request`·`http.client`·`httpx`·`requests`·`urllib3`·`socket.create_connection`·`socket.getaddrinfo`·`socket.socket` 을 막고 `core/outbound/wire.py` 만 예외(옮기기 전 자리 `ai/providers.py`·`notify/solapi.py` 는 Y14 까지 예외). 문자열 import 는 `tools/check_clock.py` C002.
 
 ### 입구
 
 | 입구 | 성공 | 거부 |
 |---|---|---|
 | CIMD 메타데이터 문서(`public` · `METADATA`) | `auth/cimd-fetch.json#accepts_public_document`·`#follows_public_redirect`, `compat/outbound/cimd.json#ipv4_mapped_public`, 데모 `test_mcp_demo.py::test_claude_connector_lists_bookings_over_mcp` | 사설 해석 → 연결 0: `auth/cimd-fetch.json#rejects_*`·`compat/outbound/cimd.json`, 데모 `test_mcp_demo.py::test_connector_whose_metadata_host_is_private_never_gets_fetched`. 응답 읽기 실패 → `invalid_client_metadata`(보안 기록 `timeout`·`too_large`·`encoding`): `#rejects_over_5_seconds`·`#rejects_body_over_64kb`·`compat/outbound/cimd.json#gzip_content_encoding` |
-| 소셜 로그인 discovery·토큰·사용자 정보 | 해당 없음 — Y13 | 해당 없음 — Y13 |
-| 자원 서버 JWKS | 해당 없음 — Y13 | 해당 없음 — Y13 |
+| 소셜 로그인 토큰·사용자 정보(제공자마다 `configured` `auth.social/<이름>` · `API` — 출처는 `token_url`·`userinfo_url`, `client_secret` 은 `FormField` 로 토큰 요청에만, 액세스 토큰은 `bearer_to` 의 사용자 정보 끝점에만) | `compat/outbound/social.json#kakao_ok`·`#naver_ok`·`#google_ok`, `test_auth_outbound.py::test_client_secret_only_on_token_request_bearer_only_on_userinfo`, 데모 `test_social_login.py::test_director_links_naver_and_signs_in_with_it` | 사설 해석 → 연결 0: `social.json#token_private_address`·`#userinfo_private_address`, `test_auth_outbound.py::test_userinfo_resolving_to_private_address_never_connects`, 데모 `test_social_login.py::test_kakao_profile_host_resolving_to_private_address_is_never_reached`. 다른 출처·다른 경로 사용자 정보에 bearer, 부른 쪽 `client_secret` → `credentials`: `test_auth_outbound.py::test_bearer_to_other_origin_userinfo_is_refused_before_any_byte`. 응답 읽기 실패 → `SocialLoginFailed`(`exchange`·`profile` 그대로): `social.json#token_too_large`·`#token_connect_fails`·`#token_gzip_content_encoding`·`#userinfo_connect_fails` 등 |
+| 소셜 로그인 discovery | 해당 없음 — 지금 코드에 discovery 가 없다(제공자 주소는 프리셋). 생기는 티켓이 다음 홉을 `public` 으로 | 해당 없음 — 같은 까닭 |
+| 자원 서버·구글 ID 토큰 JWKS(`jwks_uri` 가 issuer 와 같은 출처면 `configured` `auth.jwks/<출처>`, 다르면 `public` — 둘 다 `METADATA`, 자격증명 없음) | `compat/outbound/jwks.json#same_origin_ok`·`#other_origin_ok`·`#http_jwks_allowed`·`#private_address_allowed`, `test_auth_outbound.py::test_jwks_transmitter_same_origin_is_configured_other_is_public`, 데모 `test_federated_api.py` | 사설 해석 → 연결 0: `jwks.json#private_address`, http → `#http_jwks`. 응답 읽기 실패 → 옛 키 유지(없으면 `unknown_kid`): `#keeps_old_keys_on_failure`·`#too_large`·`#gzip_content_encoding`·`#connect_fails`, 구글 `social.json#google_jwks_down` |
 | AI 제공자 | 해당 없음 — Y14 | 해당 없음 — Y14 |
 | 알림 대행사(솔라피) | 해당 없음 — Y14 | 해당 없음 — Y14 |
 | health | 해당 없음 — X02 | 해당 없음 — X02 |
 | 결제 PG | 해당 없음 — K26·K27 | 해당 없음 — K26·K27 |
 | 바깥 웹훅 발송 | 해당 없음 — 생기는 티켓 | 해당 없음 — 생기는 티켓 |
+| 관문 밖 — 비밀번호 재설정 메일 SMTP(요청 중 동기 `send_mail`, Outbox 행 없음 — 재시도·`unknown` 계약 없음) | `compat/outbound/password-reset.json#sent` | 메일 백엔드 연결 실패·시간 초과 → 지금 그대로 500(재설정 토큰 행은 남고 메일 0), 모르는 이메일은 202: `#smtp_connection_refused`·`#smtp_timeout`·`#unknown_email_with_smtp_down`. 호스트는 배포 설정 `EMAIL_HOST` 만. `EMAIL_TIMEOUT` 시스템 점검은 아직 없다 — notify smtp 채널 경계와 함께 Y14 |
 | 관문 자체(전송기) | `test_core_outbound.py`(비밀 주입 셋·대상 요청만·리다이렉트·재결속), 실소켓 `test_core_outbound_socket.py` | 거부 벡터 `outbound-addresses.json`, 교차 출처·`bearer`·부른 쪽 비밀 이름 → `credentials`, 둘째 홉 거부 → `redirect`/`possible`, 흘림·압축·크기·느린 해석·해석 풀 포화 |
 
 ## 오류 형식

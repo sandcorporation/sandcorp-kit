@@ -17,7 +17,6 @@ SANDCORP_KIT["AUTH"] = {
         "kakao": {"client_id": "...", "client_secret": "...", "redirect_uri": "(선택)"},
     },
     "ON_FIRST_SOCIAL_LOGIN": "app.auth.first_login",  # (선택) profile -> user | None
-    "HTTP_TRANSPORT": "(선택) 바깥 HTTP 전송 함수 경로",
     "TRUSTED_ISSUERS": [                  # 자원 서버 — 받는 외부 issuer 허용 목록
         {"iss": "https://idp.example", "jwks_uri": "https://idp.example/jwks.json",
          "audience": "https://api.example/api", "tenant_claim": "tenant",
@@ -114,11 +113,15 @@ authkit `login` 이식. 제공자마다 기능을 선언한다(`ProviderCaps(oid
 
 ### 바깥 호출
 
-`sandcorp_kit.auth.outbound` — 전송 함수 하나(`Outbound` → `Reply`). 기본은 `urllib`(리다이렉트 따라가지 않음). JWKS 는 `jwks.JwksCache`(authkit J1–J5: TTL 600초, 모르는 `kid` 재조회 60초에 한 번, 실패 중 옛 키 유지, RS256·EdDSA 키만).
+바깥 HTTP 는 모두 관문 전송기(core.md 「안전한 외부 HTTP」)를 거친다 — 사설 주소·http·설정 밖 출처는 거부(`SANDCORP_KIT["OUTBOUND"]["ALLOW"]` 의 출처만 예외), 환경 변수 프록시를 따르지 않고 응답 압축을 받지 않는다.
+
+- 소셜: 제공자마다 `configured` 전송기 하나(`social.transmitter_for(client)`, 한도 `API`). 출처는 `token_url`·`userinfo_url`. `client_secret` 은 토큰 요청(POST 그 경로)의 폼 칸에만, 액세스 토큰은 사용자 정보 요청(GET 그 경로)에만 bearer 로. 리다이렉트를 따르지 않는다. 거부·실패·비200·JSON 아님·객체 아님 → `social_login_failed`(사유 `exchange`·`profile`).
+- JWKS: `jwks.JwksCache(url, issuer=)`(authkit J1–J5: TTL 600초, 모르는 `kid` 재조회 60초에 한 번, 실패 중 옛 키 유지, RS256·EdDSA 키만). `jwks_uri` 가 issuer 와 같은 출처면 그 출처 `configured`, 다르면 `public`(구글 `www.googleapis.com` 처럼) — 둘 다 한도 `METADATA`, 자격증명 없음.
+- `sandcorp_kit.auth.outbound` — `network()`·`use_network(net)`: auth 의 바깥 호출이 쓸 관문 `Network`(시험 이음매), `jwks_transmitter(url, issuer)`, `read_json(reply)`.
 
 ### 시험 도구
 
-`sandcorp_kit.auth.testing.FakeProviders(recorded_dir, clients)` — `use_transport(fakes)` 로 꽂는 가짜 구글·카카오·네이버. `spec/vectors/auth/recorded/<제공자>/` 의 공식 문서 예시 응답을 재생하고, 코드 1회·클라이언트·`redirect_uri`·PKCE 를 검사한다. 구글 ID 토큰은 시험 고정 RSA 키로 서명. 모르는 주소는 `OSError`(실네트워크 없음). 실제 개발자 앱 로그인은 L03.
+`sandcorp_kit.auth.testing.FakeProviders(recorded_dir, clients, net=)` — 관문 `FakeNetwork`(`net`, 없으면 새것) 위의 가짜 구글·카카오·네이버. `use_network(fakes.network)` 로 꽂으면 키트의 호출이 관문 검사를 그대로 거친 뒤 닿는다. 제공자 이름은 공인 주소 `FAKE_PUBLIC_IP` 로 풀린다(`net` 의 `dns` 가 먼저 정한 이름은 그대로 — 사설 해석 시험). `spec/vectors/auth/recorded/<제공자>/` 의 공식 문서 예시 응답을 재생하고, 코드 1회·클라이언트·`client_secret`·`redirect_uri`·PKCE 를 검사한다. 구글 ID 토큰은 시험 고정 RSA 키로 서명. 모르는 이름은 해석 실패(실네트워크 없음). `fakes.calls` 는 받은 요청들. 실제 개발자 앱 로그인은 L03.
 
 ## 자원 서버
 
@@ -171,7 +174,7 @@ RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected
 
 ### 시험 도구(자원 서버)
 
-`sandcorp_kit.auth.testing.FakeIssuer(iss, jwks_uri, audience=, tenant_claim=)` — Ed25519 키로 `token(sub, scope=, client_id=, tenant=, typ=, lifetime=, **덮어쓰기)` 을 서명하고 `jwks_uri` 를 내주는 전송 함수. `rotate()` 는 키를 바꾸고, `serving = False` 면 JWKS 가 내려간다.
+`sandcorp_kit.auth.testing.FakeIssuer(iss, jwks_uri, audience=, tenant_claim=, net=)` — Ed25519 키로 `token(sub, scope=, client_id=, tenant=, typ=, lifetime=, **덮어쓰기)` 을 서명하고 `FakeNetwork` 위에서 `jwks_uri` 를 내주는 가짜 IdP(`use_network(idp.network)`). `rotate()` 는 키를 바꾸고, `serving = False` 면 JWKS 연결이 실패한다.
 
 ## 인가 서버
 

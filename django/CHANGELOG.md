@@ -10,6 +10,7 @@
 - 알림·예약 작업·엑셀·AI(K13–K20): `kit_notify`·`kit_jobs`·`kit_sheets`·`kit_ai`(승인 큐·`RuleRun`).
 - 납품 묶음(K24): `tools/kit-vendor` — 휠·sdist·npm tgz·전체 소스·`SHA256SUMS`, `--with-deps`.
 - 관문(Y12): `core.outbound` — 바깥 HTTP 는 전송기(`public`·`configured`)만, CIMD 가 처음 옮김. ruff banned-api 에 HTTP·소켓 모듈.
+- 관문 이전 — 인증(Y13): 소셜 토큰·사용자 정보(`configured`, `client_secret` 은 `FormField`, 액세스 토큰은 `bearer_to`)·JWKS(issuer 와 같은 출처면 `configured`, 다르면 `public`)가 전송기로. `AUTH.HTTP_TRANSPORT`·`auth.outbound.use_transport` 를 빼고 시험은 `use_network(fakes.network)`.
 
 ### 올릴 때
 
