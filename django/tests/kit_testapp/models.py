@@ -5,6 +5,7 @@ from __future__ import annotations
 from django.db import models
 from django.db.models import Q
 
+from sandcorp_kit.core.phone import PhoneNumberField
 from sandcorp_kit.core.transitions import (
     ANY,
     DONE,
@@ -50,3 +51,13 @@ TICKET = StateMachine(
         "requeue": Edge({"failed", "dead"}, "pending", manual=True),
     },
 )
+
+
+class Contact(models.Model):
+    """`PhoneNumberField` 입구(M0.2 ⑥ 「모델·관리 입력」)."""
+
+    name = models.CharField(max_length=50, default="")
+    phone = PhoneNumberField(blank=True, default="")
+
+    def __str__(self) -> str:
+        return self.name

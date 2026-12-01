@@ -947,6 +947,27 @@
       }
     },
     {
+      "name": "core_phone_InvalidPhone",
+      "class": "sandcorp_kit.core.phone.InvalidPhone",
+      "args": [
+        "multiple",
+        "시험 메시지"
+      ],
+      "kwargs": {},
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "invalid_phone",
+          "message": "시험 메시지",
+          "fields": {},
+          "reason": "multiple"
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
       "name": "jobs_calls_CallNotQueued",
       "class": "sandcorp_kit.jobs.calls.CallNotQueued",
       "args": [

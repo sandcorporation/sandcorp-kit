@@ -6,12 +6,13 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from django.apps import AppConfig, apps
-from django.core.checks import CheckMessage, Error, Tags, register
+from django.core.checks import CheckMessage, Error, Tags, Warning, register
 from django.db.models import Model
 
 from sandcorp_kit.core.conf import kit_settings
 from sandcorp_kit.core.errors import kit_error_classes, shared_codes
 from sandcorp_kit.core.models import TenantManager, TenantScoped
+from sandcorp_kit.core.phone import PhoneNumberField
 
 if TYPE_CHECKING:
     from django.contrib.admin.options import BaseModelAdmin
@@ -167,3 +168,27 @@ def _import_kit_modules() -> None:
                 # 깔지 않은 extras(예: mcp 만 깔고 auth 없음)의 모듈 — 그 오류는 날 수 없다.
                 if (error.name or "").split(".")[0] == "sandcorp_kit":
                     raise
+
+
+@register(Tags.models)
+def check_phone_fields(
+    app_configs: Sequence[AppConfig] | None = None, **kwargs: object
+) -> list[CheckMessage]:
+    if app_configs is None:
+        return phone_field_warnings(apps.get_models())
+    return phone_field_warnings(m for c in app_configs for m in c.get_models())
+
+
+def phone_field_warnings(models: Iterable[type[Model]]) -> list[CheckMessage]:
+    """`pii="phone"` 인데 `PhoneNumberField` 가 아닌 필드(M0.2 ⑥) — 번호를 `parse` 없이 받는다."""
+    return [
+        Warning(
+            f"{model._meta.label}.{field.name} 은 pii='phone' 인데 PhoneNumberField 가 아니다",
+            hint="sandcorp_kit.core.phone.PhoneNumberField 로 바꾼다(바깥 입력을 parse 로 검증).",
+            obj=field,
+            id="kit_core.W201",
+        )
+        for model in models
+        for field in model._meta.get_fields()
+        if getattr(field, "pii", None) == "phone" and not isinstance(field, PhoneNumberField)
+    ]

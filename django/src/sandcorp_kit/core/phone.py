@@ -8,8 +8,13 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
+
+from django import forms
+from django.core.exceptions import ValidationError
+from django.db import models
 
 from sandcorp_kit.core.errors import Rejected
 
@@ -259,3 +264,92 @@ def _national(d: str) -> PhoneNumber:
     if len(d) not in lengths:
         raise InvalidPhone("length", "자릿수가 맞지 않다")
     return PhoneNumber(d, kind, legacy)
+
+
+# --- 모델 필드 ---
+
+Stored = PhoneNumber | RawPhone
+
+
+def validate(value: object) -> PhoneNumber:
+    """폼·모델 검증 — 바깥 문법 또는 저장 표현. 틀리면 `ValidationError(code="invalid_phone")`."""
+    if isinstance(value, PhoneNumber):
+        return value
+    text = str(value)
+    try:
+        return parse(text)
+    except InvalidPhone as error:
+        try:
+            return PhoneNumber.from_canonical(text)
+        except InvalidPhone:
+            raise ValidationError(str(error), code="invalid_phone") from error
+
+
+class PhoneNumberFormField(forms.CharField):
+    """폼 입력 — 읽히면 `formatted()` 로 돌려주고, 틀리면 `invalid_phone`."""
+
+    def clean(self, value: object) -> object:
+        text = super().clean(value)
+        return validate(text).formatted() if text else text
+
+    def prepare_value(self, value: object) -> object:
+        return value.formatted() if isinstance(value, PhoneNumber) else value
+
+
+class PhoneNumberField(models.CharField):  # type: ignore[type-arg]  # CharField 의 _ST·_GT 를 Stored 로
+    """`canonical` 을 저장하고 읽으면 `PhoneNumber`(옛 값은 `RawPhone`). 기본 `pii="phone"`(M13)."""
+
+    description = "전화번호(canonical)"
+
+    def __init__(self, *args: object, pii: str = "phone", **kwargs: object) -> None:
+        kwargs.setdefault("max_length", 40)
+        self.pii = pii
+        super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+
+    def deconstruct(self) -> tuple[str, str, Sequence[object], dict[str, object]]:
+        name, _, args, kwargs = super().deconstruct()
+        if kwargs.get("max_length") == 40:
+            del kwargs["max_length"]
+        if self.pii != "phone":
+            kwargs["pii"] = self.pii
+        return name, "sandcorp_kit.core.phone.PhoneNumberField", args, kwargs
+
+    def from_db_value(
+        self, value: str | None, expression: object, connection: object
+    ) -> Stored | str | None:
+        return value if not value else _stored(value)
+
+    def to_python(self, value: object) -> Stored | str | None:
+        if value is None or value == "" or isinstance(value, PhoneNumber | RawPhone):
+            return value  # 빈 값은 CharField 와 같이 그대로
+        return validate(value)
+
+    def get_prep_value(self, value: object) -> object:
+        """저장·대조 값 — 읽히면 `canonical`, 옛 값(파싱 안 됨)은 원문 그대로(원문 대조)."""
+        if isinstance(value, PhoneNumber):
+            return value.canonical
+        if isinstance(value, RawPhone):
+            return value.raw
+        if isinstance(value, str) and value:
+            try:
+                return validate(value).canonical
+            except ValidationError:
+                return value
+        return super().get_prep_value(value)
+
+    def run_validators(self, value: object) -> None:
+        super().run_validators(self.get_prep_value(value))
+
+    def value_to_string(self, obj: models.Model) -> str:
+        value = self.value_from_object(obj)
+        return "" if value is None else str(self.get_prep_value(value))
+
+    def formfield(self, **kwargs: object) -> forms.Field | None:
+        return super().formfield(**{"form_class": PhoneNumberFormField, **kwargs})  # type: ignore[arg-type]
+
+
+def _stored(value: str) -> Stored:
+    try:
+        return PhoneNumber.from_canonical(value)
+    except InvalidPhone:
+        return RawPhone(value)
