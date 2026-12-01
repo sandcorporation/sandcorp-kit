@@ -3,6 +3,7 @@
 from sandcorp_kit.notify.models import ChannelKind, Template
 
 BOOKING_CONFIRMED = "booking.confirmed"
+CLASS_REMINDER = "booking.reminder"
 
 TEMPLATES = [
     {
@@ -10,6 +11,15 @@ TEMPLATES = [
         "channel": ChannelKind.EMAIL,
         "subject": "[#{academy}] 예약이 확정됐습니다",
         "body": "#{student} 님, #{course} 수업 예약이 확정됐습니다.",
+    },
+    {
+        # 수업 전날 알림톡. 카카오 심사 통과를 가정한다(데모 — 실제 코드는 L02).
+        "key": CLASS_REMINDER,
+        "channel": ChannelKind.ALIMTALK,
+        "body": "#{student} 님, 내일 #{time} #{course} 수업이 있습니다.",
+        "kakao_template_code": "DEMO_REMINDER",
+        "kakao_status": Template.KakaoStatus.APPROVED,
+        "fallback_template": "#{student} 님, 내일 #{time} 수업이 있습니다.",
     },
 ]
 

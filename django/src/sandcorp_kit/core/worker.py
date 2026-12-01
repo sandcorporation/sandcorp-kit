@@ -113,6 +113,10 @@ def _process(row: Outbox, reclaimed: bool, tally: Tally) -> None:
                 return
         try:
             handler.send(row)
+        except outbox.Uncertain as error:
+            _finish(row, handler, Outbox.Status.UNKNOWN, str(error) or type(error).__name__)
+            tally.unknown += 1
+            return
         except outbox.GiveUp as error:
             _finish(row, handler, Outbox.Status.DEAD, str(error) or type(error).__name__)
             tally.dead += 1

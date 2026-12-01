@@ -39,6 +39,8 @@
 | `core/tenant-resolution.json` | 요청 테넌트 문맥 해석·멤버십 | `django/tests/test_vectors_core_resolution.py` |
 | `core/list-query.json` | 목록 쿼리·필드 공개(검색·필터·정렬·집계의 필드 권한) | `django/tests/test_vectors_core_list.py` |
 | `core/outbox-retry.json` | Outbox 재시도 간격과 dead 시점 | `django/tests/test_core_outbox.py` |
+| `notify/sms-length.json` | SMS·LMS 길이(EUC-KR 바이트)·인코딩 불가 글자 위치 | `django/tests/test_vectors_notify_length.py` |
+| `notify/solapi-webhook.json` | 솔라피 결과 웹훅 서명·시각 창·테넌트·중복 → 상태 조회·대체 발송 | `django/tests/test_notify_solapi.py` |
 | `audit/hash-chain.json` | 감사 해시 사슬의 해시 입력(정규 JSON)과 `row_hash` | `django/tests/test_audit_chain.py` |
 | `perm/scopes.json` | 스코프 문법·보유·덮음·교집합 | `django/tests/test_vectors_perm_scopes.py` |
 | `perm/roles.json` | 역할 배정·복제·고치기·보호 규칙과 보안 기록 | `django/tests/test_vectors_perm_roles.py` |
@@ -183,3 +185,5 @@ MCP 벡터는 규격 판 폴더(`mcp/<판>/`) 아래에 둔다 — `vector` 값�
 
 걸음의 `expect`: `error_code`·`fields`(JSON-RPC 오류와 `data.fields`), `tool_error`(`isError: true` 의 `error`),
 `ids`·`next`(목록 항목의 예약 이름 순서, `next_cursor` 가 있는지), `structured`(`structuredContent` 에 들어 있어야 할 부분). `null` 인 키는 보지 않는다.
+
+`notify/recorded/solapi/` 는 대행사 응답 고정본이다(문서 예시를 옮긴 것, 실계정 녹화는 L02).

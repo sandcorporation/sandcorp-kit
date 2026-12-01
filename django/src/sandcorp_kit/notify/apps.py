@@ -8,6 +8,7 @@ class NotifyConfig(AppConfig):
 
     def ready(self) -> None:
         from sandcorp_kit.core import outbox
-        from sandcorp_kit.notify import delivery
+        from sandcorp_kit.notify import checks, delivery  # noqa: F401 — 점검 등록
 
         outbox.register(delivery.TOPIC, delivery.SendHandler())
+        outbox.register(delivery.STATUS_TOPIC, delivery.StatusHandler())

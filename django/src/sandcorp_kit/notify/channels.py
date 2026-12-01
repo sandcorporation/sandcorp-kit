@@ -11,6 +11,7 @@ import smtplib
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import TYPE_CHECKING, ClassVar, Protocol, cast
 
 from django.conf import settings
@@ -22,7 +23,13 @@ from sandcorp_kit.core.conf import kit_settings
 if TYPE_CHECKING:
     from sandcorp_kit.notify.models import Message
 
-DEFAULT_CHANNELS: Mapping[str, str] = {"email": "sandcorp_kit.notify.channels.SmtpChannel"}
+_SOLAPI = "sandcorp_kit.notify.solapi.SolapiChannel"
+DEFAULT_CHANNELS: Mapping[str, str] = {
+    "email": "sandcorp_kit.notify.channels.SmtpChannel",
+    "sms": _SOLAPI,
+    "lms": _SOLAPI,
+    "alimtalk": _SOLAPI,
+}
 
 
 class TemporaryError(Exception):
@@ -31,6 +38,18 @@ class TemporaryError(Exception):
 
 class PermanentError(Exception):
     """다시 보내도 안 되는 오류(번호·주소 오류·5xx). 곧바로 failed."""
+
+
+class UncertainError(Exception):
+    """요청은 갔는데 응답을 못 받았다. 재조회할 수 없으면 다시 보내지 않는다(unknown)."""
+
+
+class Delivery(StrEnum):
+    """`status(provider_id)` 결과."""
+
+    PENDING = "pending"  # 아직 최종 아님
+    DELIVERED = "delivered"
+    FAILED = "failed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,10 +61,14 @@ class SendResult:
 class Channel(Protocol):
     # 참이면 `lookup` 으로 앞 시도가 닿았는지 알 수 있다. 거짓이면 다시 집힌 행은 unknown.
     can_lookup: ClassVar[bool]
+    # 참이면 접수 뒤 `status` 로 최종 전달을 확인한다(Outbox 지연 조회·결과 웹훅).
+    tracks_delivery: ClassVar[bool]
 
     def send(self, message: Message) -> SendResult: ...
 
     def lookup(self, idempotency_key: str) -> SendResult | None: ...
+
+    def status(self, provider_id: str) -> Delivery: ...
 
 
 _overrides: list[Mapping[str, Channel]] = []
@@ -73,6 +96,7 @@ def use_channels(channels: Mapping[str, Channel]) -> Iterator[Mapping[str, Chann
 
 @dataclass(slots=True)
 class Sent:
+    channel: str
     recipient: str
     subject: str
     body: str
@@ -93,9 +117,13 @@ class FakeChannel:
     """
 
     can_lookup: ClassVar[bool] = True
+    tracks_delivery: ClassVar[bool] = True
     sent: list[Sent] = field(default_factory=list)
     fail: list[Exception] = field(default_factory=list)
     crash_after_send: int = 0
+    # provider_id → 최종 결과. 없으면 아직 `pending`(대행사 리포트 대기).
+    results: dict[str, Delivery] = field(default_factory=dict)
+    status_calls: list[str] = field(default_factory=list)
 
     def send(self, message: Message) -> SendResult:
         if self.fail:
@@ -103,6 +131,7 @@ class FakeChannel:
         provider_id = f"fake-{len(self.sent) + 1}"
         self.sent.append(
             Sent(
+                message.channel,
                 message.recipient,
                 message.subject,
                 message.body,
@@ -113,6 +142,10 @@ class FakeChannel:
         if self.crash_after_send == len(self.sent):
             raise SimulatedCrash
         return SendResult(provider_id)
+
+    def status(self, provider_id: str) -> Delivery:
+        self.status_calls.append(provider_id)
+        return self.results.get(provider_id, Delivery.PENDING)
 
     def lookup(self, idempotency_key: str) -> SendResult | None:
         for item in self.sent:
@@ -136,6 +169,7 @@ class SmtpChannel:
     """
 
     can_lookup: ClassVar[bool] = False
+    tracks_delivery: ClassVar[bool] = False
 
     def send(self, message: Message) -> SendResult:
         mid = message_id(message.idempotency_key)
@@ -160,6 +194,9 @@ class SmtpChannel:
 
     def lookup(self, idempotency_key: str) -> SendResult | None:
         raise NotImplementedError("SMTP 는 재조회할 수 없다")
+
+    def status(self, provider_id: str) -> Delivery:
+        raise NotImplementedError("SMTP 는 전달 결과를 알 수 없다")
 
 
 def _by_code(code: int, text: str) -> Exception:

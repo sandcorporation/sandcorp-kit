@@ -1,16 +1,19 @@
 """데모 서비스 함수. 첫 인자는 `Principal`, 테넌트 행은 `get_scoped` 로만 찾는다."""
 
 from collections.abc import Mapping
+from datetime import timedelta
+from zoneinfo import ZoneInfo
 
 from django.db import transaction
 
 from booking.models import CONFIRM_BOOKING, READ_BOOKING, UPDATE_BOOKING, Booking, Course
-from booking.notify import BOOKING_CONFIRMED
+from booking.notify import BOOKING_CONFIRMED, CLASS_REMINDER
 from sandcorp_kit.core.context import current_tenant
 from sandcorp_kit.core.errors import InvalidArgs
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.scoped import get_scoped
 from sandcorp_kit.notify import service as notify
+from sandcorp_kit.notify.models import Message
 from sandcorp_kit.perm.check import require
 
 
@@ -53,6 +56,7 @@ def update_booking(
             booking.save(update_fields=["status"])
             if status == Booking.Status.CONFIRMED:
                 notify_confirmed(booking)
+            sync_reminder(booking)
         return booking
 
 
@@ -73,6 +77,46 @@ def notify_confirmed(booking: Booking) -> None:
     )
 
 
+SEOUL = ZoneInfo("Asia/Seoul")
+
+
+def sync_reminder(booking: Booking) -> None:
+    """수업 전날 알림톡을 예약 상태·시간에 맞춘다(호출한 쪽 트랜잭션 안에서).
+
+    확정 + 시간 있음 → 시작 24시간 전에 1통 예약. 시간이 바뀌면 예약을 옮기고, 취소·시간
+    지우기면 예약을 취소한다. 이미 나간 알림은 건드리지 않는다(바뀐 시간이면 새로 1통).
+    """
+    pending = Message.objects.filter(
+        template__key=CLASS_REMINDER,
+        related_type=booking._meta.label_lower,
+        related_id=str(booking.pk),
+        status=Message.Status.QUEUED,
+    ).first()
+    wanted = booking.status == Booking.Status.CONFIRMED and booking.starts_at is not None
+    if not wanted:
+        if pending is not None:
+            notify.cancel(pending)
+        return
+    assert booking.starts_at is not None
+    due = booking.starts_at - timedelta(days=1)
+    if pending is not None:
+        if pending.due_at != due:
+            notify.reschedule(pending, due)
+        return
+    notify.send(
+        CLASS_REMINDER,
+        to=booking.student.phone,
+        vars={
+            "student": booking.student.name,
+            "course": booking.course.name,
+            "time": booking.starts_at.astimezone(SEOUL).strftime("%H:%M"),
+        },
+        due_at=due,
+        related=booking,
+        idempotency_key=f"{CLASS_REMINDER}|{booking.pk}|{booking.starts_at.isoformat()}",
+    )
+
+
 UPDATABLE = frozenset({"memo", "starts_at"})
 
 
@@ -90,4 +134,6 @@ def update(principal: Principal, booking_id: int, changes: Mapping[str, object])
         for name, value in changes.items():
             setattr(booking, name, value)
         booking.save(update_fields=list(changes))
+        if "starts_at" in changes:
+            sync_reminder(booking)
         return booking

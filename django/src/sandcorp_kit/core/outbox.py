@@ -36,6 +36,10 @@ class GiveUp(Exception):
     """다시 보내도 소용없는 오류(번호 오류 등). 곧바로 dead."""
 
 
+class Uncertain(Exception):
+    """보냈는지 알 수 없다(요청은 갔는데 응답을 못 받음). 다시 보내지 않고 `unknown`."""
+
+
 class Seen(Enum):
     """`lookup` 결과 — 앞 시도가 외부에 닿았는가."""
 

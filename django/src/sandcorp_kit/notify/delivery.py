@@ -2,17 +2,34 @@
 
 from __future__ import annotations
 
-from django.db import transaction
+import logging
+from datetime import timedelta
+
+from django.db import IntegrityError, transaction
 
 from sandcorp_kit.core import outbox
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.models import Outbox
 from sandcorp_kit.core.scoped import get_scoped
 from sandcorp_kit.notify import signals
-from sandcorp_kit.notify.channels import PermanentError, SendResult, TemporaryError, channel_for
-from sandcorp_kit.notify.models import Message
+from sandcorp_kit.notify.channels import (
+    Delivery,
+    PermanentError,
+    SendResult,
+    TemporaryError,
+    UncertainError,
+    channel_for,
+)
+from sandcorp_kit.notify.models import ChannelKind, Message
 
 TOPIC = "notify.send"
+STATUS_TOPIC = "notify.status"
+# 접수 뒤 상태 조회 시각(접수부터 분). 마지막에도 미확정이면 unknown·운영 알림.
+STATUS_AFTER_MINUTES = (10, 30, 120, 360, 1440)
+# 결과 웹훅이 예약한 조회(뒤따르는 조회를 더 잡지 않는다).
+WEBHOOK_STEP = -1
+
+ops = logging.getLogger("sandcorp_kit.ops")
 
 _FINAL = (Message.Status.ACCEPTED, Message.Status.DELIVERED)
 
@@ -29,6 +46,19 @@ def _accept(message: Message, result: SendResult) -> None:
         message.error = ""
         message.save(update_fields=["status", "provider_id", "accepted_at", "error"])
         signals.message_sent.send(sender=Message, message=message)
+        if channel_for(message.channel).tracks_delivery:
+            schedule_status(message, 0)
+
+
+def schedule_status(message: Message, step: int) -> None:
+    """접수 뒤 `STATUS_AFTER_MINUTES[step]` 분에 상태를 조회한다(웹훅 누락 복구, jobs 비의존)."""
+    accepted = message.accepted_at or now()
+    outbox.enqueue(
+        STATUS_TOPIC,
+        {"message_id": message.pk, "step": step},
+        idempotency_key=f"status:{message.pk}:{step}",
+        due_at=accepted + timedelta(minutes=STATUS_AFTER_MINUTES[step]),
+    )
 
 
 def _fail(message: Message, status: str, error: str) -> None:
@@ -38,6 +68,32 @@ def _fail(message: Message, status: str, error: str) -> None:
         message.save(update_fields=["status", "error"])
         if status == Message.Status.FAILED:
             signals.message_failed.send(sender=Message, message=message, error=error)
+            fall_back(message)
+
+
+def fall_back(message: Message) -> Message | None:
+    """알림톡 최종 실패 → 키트가 대체 문구로 SMS/LMS 를 한 번 만든다(`fallback_of` 유일)."""
+    if message.channel != ChannelKind.ALIMTALK or not message.template.fallback_template:
+        return None
+    from sandcorp_kit.notify.service import queue_message, render, text_channel
+
+    body = render(message.template.fallback_template, message.vars)
+    fallback = Message(
+        recipient=message.recipient,
+        channel=text_channel(body),
+        template=message.template,
+        vars=message.vars,
+        body=body,
+        idempotency_key=f"fallback:{message.pk}",
+        related_type=message.related_type,
+        related_id=message.related_id,
+        fallback_of=message,
+    )
+    try:
+        with transaction.atomic():
+            return queue_message(fallback, now())
+    except IntegrityError:
+        return None  # 이미 대체했다
 
 
 class SendHandler:
@@ -58,6 +114,8 @@ class SendHandler:
         except PermanentError as error:
             _fail(message, Message.Status.FAILED, str(error))
             raise outbox.GiveUp(str(error)) from error
+        except UncertainError as error:
+            raise outbox.Uncertain(str(error)) from error
         _accept(message, result)
 
     def lookup(self, row: Outbox) -> outbox.Seen:
@@ -83,3 +141,40 @@ class SendHandler:
             else (Message.Status.FAILED)
         )
         _fail(message, status, error)
+
+
+class StatusHandler:
+    """접수된 메시지의 최종 결과를 대행사 조회 API 로만 정한다(웹훅 본문은 믿지 않는다)."""
+
+    def send(self, row: Outbox) -> None:
+        message = _message(row)
+        if message.status != Message.Status.ACCEPTED:
+            return  # 이미 최종이거나 취소 — 남은 조회는 할 일 없이 끝난다
+        try:
+            result = channel_for(message.channel).status(message.provider_id)
+        except TemporaryError as error:
+            raise outbox.Retry(str(error)) from error
+        if result is Delivery.DELIVERED:
+            with transaction.atomic():
+                message.status = Message.Status.DELIVERED
+                message.delivered_at = now()
+                message.save(update_fields=["status", "delivered_at"])
+                signals.message_delivered.send(sender=Message, message=message)
+            return
+        if result is Delivery.FAILED:
+            _fail(message, Message.Status.FAILED, "대행사 조회: 실패")
+            return
+        step = int(str(row.payload.get("step", 0)))
+        if step == WEBHOOK_STEP:
+            return
+        if step + 1 < len(STATUS_AFTER_MINUTES):
+            schedule_status(message, step + 1)
+            return
+        ops.error("알림 %s: 24시간 뒤에도 전달 미확정 — unknown", message.pk)
+        _fail(message, Message.Status.UNKNOWN, "24시간 미확정")
+
+    def lookup(self, row: Outbox) -> outbox.Seen:
+        return outbox.Seen.NOT_FOUND  # 조회는 다시 해도 된다
+
+    def failed(self, row: Outbox, error: str) -> None:
+        ops.error("알림 상태 조회 %s 실패: %s", row.pk, error)

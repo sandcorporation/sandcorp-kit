@@ -2,7 +2,7 @@
 
 설계: [`docs/design.md`](../../docs/design.md) M6. 발송 줄은 코어 Outbox([`core.md`](core.md) 「Outbox·워커」). 이벤트: [`events.md`](../events.md).
 
-Django 앱 `sandcorp_kit.notify`(라벨 `kit_notify`). 코어 Outbox topic `notify.send` 를 등록한다.
+Django 앱 `sandcorp_kit.notify`(라벨 `kit_notify`). 코어 Outbox topic `notify.send`(발송)·`notify.status`(전달 확인)를 등록한다.
 
 ## 설정
 
@@ -11,9 +11,15 @@ SANDCORP_KIT = {
     "NOTIFY": {
         # 채널 종류 → 어댑터 클래스 경로(인자 없이 만든다). 생략한 종류는 기본값.
         "CHANNELS": {"email": "sandcorp_kit.notify.channels.SmtpChannel"},
+        # SMS·LMS·알림톡(기본 어댑터 SolapiChannel)
+        "SENDER": "<등록 발신번호>",
+        "SOLAPI": {"API_KEY": "…", "API_SECRET": "…", "PF_ID": "<카카오 채널 id>"},
+        "AD_OPT_OUT": "무료수신거부 080…",   # 광고 본문 끝에 붙는 수신거부 안내
     },
 }
 ```
+
+- 시스템 검사 `kit_notify.E001`: `SOLAPI` 가 있거나 `CHANNELS` 에 `sms`·`lms`·`alimtalk` 가 있는데 `SENDER` 가 없다.
 
 메일 보낸이는 Django `DEFAULT_FROM_EMAIL`, 메일 서버는 Django 메일 설정(5.2·6.0 `EMAIL_BACKEND`, 6.1 `MAILERS`)을 그대로 쓴다.
 
@@ -27,7 +33,10 @@ SANDCORP_KIT = {
 | `channel` | `alimtalk`·`sms`·`lms`·`email` |
 | `subject` | 메일 제목(다른 채널은 비움) |
 | `body` | 본문. 변수는 `#{이름}`(알림톡 문법) |
-| `purpose` | `info`·`ad` |
+| `purpose` | `info`·`ad`. 알림톡은 `ad` 불가(저장 때 400 `fields={"purpose":["alimtalk_ad"]}`) |
+| `kakao_template_code`, `kakao_status` | 알림톡 심사 코드와 상태 `pending`·`approved`·`rejected` |
+| `buttons` | 알림톡 버튼(JSON 목록) |
+| `fallback_template` | 알림톡이 실패로 끝날 때 보낼 SMS/LMS 문구(변수 같음). 비우면 대체 없음 |
 
 ### Message (테넌트)
 
@@ -44,15 +53,42 @@ SANDCORP_KIT = {
 | `error` | 마지막 오류 |
 | `related_type`, `related_id` | 대상 객체(`<앱>.<모델>`, pk) |
 | `created_at`, `accepted_at`, `delivered_at` | 접수와 최종 전달을 따로 적는다 |
+| `fallback_of` | 대체 SMS/LMS 면 원래 알림톡(유일 — 한 알림톡에 대체는 1통) |
+
+### OptOut (테넌트)
+
+`recipient` — 광고 수신거부 번호·메일. 테넌트 안에서 유일.
+
+### WebhookEndpoint
+
+`id`(ULID, URL 에 들어감), `tenant`, `provider`(`solapi`), `secret`(서명 비밀, 필드 공개 `secret`). `notify.webhooks.register_endpoint(provider)` 로 지금 테넌트에 만든다.
 
 ## 보내기
 
-`notify.send(template_key, to=…, vars=…, due_at=None, related=None, idempotency_key=None) -> Message`
+`notify.send(template_key, to=…, vars=…, due_at=None, related=None, idempotency_key=None, consent=False) -> Message`
 
-1. 지금 테넌트의 템플릿을 찾는다(없으면 404 `not_found`).
-2. 제목·본문을 그린다. 빠진 변수가 있으면 **발송 전** 400 `invalid_args`, `fields = {"vars.<이름>": ["required"]}` — 행을 쓰지 않는다.
+1. 지금 테넌트의 템플릿을 찾는다(없으면 404 `not_found`). 알림톡은 `kakao_status=approved` 여야 한다(아니면 400 `fields={"template":["not_approved"]}`).
+2. 제목·본문을 그린다. 빠진 변수가 있으면 **발송 전** 400 `invalid_args`, `fields = {"vars.<이름>": ["required"]}` — 행을 쓰지 않는다. 광고는 아래 「광고」를 먼저 검사한다. 템플릿 채널이 `sms`·`lms` 면 그린 본문 길이로 둘 중 하나를 고른다(「길이」).
 3. 멱등 키: 주지 않으면 `<템플릿 키>|<수신자>|<대상 앱.모델>:<pk>`(200자를 넘으면 `sha256:<hex>`). 같은 키의 `Message` 가 있으면 그것을 돌려주고 아무것도 더 쓰지 않는다 — 같은 (템플릿·수신자·대상)은 한 번만.
 4. `Message(queued)` 와 Outbox 행(`notify.send`, 키 `message:<id>`, 같은 `due_at`)을 **호출한 쪽 트랜잭션 안에서** 쓴다. 롤백되면 둘 다 없다.
+
+### 길이
+
+SMS·LMS 길이는 EUC-KR 바이트로 센다(한글 2, ASCII 1). 90바이트 이하 SMS, 넘으면 LMS(2,000바이트까지, 넘으면 400 `message_too_long`, `extra.bytes`). EUC-KR 로 쓸 수 없는 글자(이모지, 완성형 밖 한글 등)는 400 `unencodable_char`, `extra.position`(0부터)·`extra.char`. 벡터 `vectors/notify/sms-length.json`.
+
+### 광고(`purpose=ad`)
+
+| 검사 | 거부 |
+|---|---|
+| `consent=True` 를 주지 않음 | 400 `fields={"consent":["required"]}` |
+| 보낼 시각(`due_at` 또는 지금)이 서울 21:00–08:00 | 400 `fields={"due_at":["ad_night"]}` |
+| 수신자가 `OptOut` 에 있음 | 400 `fields={"to":["opted_out"]}` |
+
+통과하면 본문이 `(광고)<본문>\n<AD_OPT_OUT>` 이 된다. 수신거부 목록은 광고에만 적용한다(정보성은 보낸다).
+
+### 예약 취소·변경
+
+`notify.cancel(message)`, `notify.reschedule(message, due_at)` — 메시지가 `queued` 이고 Outbox 행이 아직 `pending`(워커가 집기 전)일 때만. 아니면 409 `message_not_queued`. 행을 잠그고 바꾸므로 워커와 겹치지 않는다. 취소하면 Message `cancelled`, 행 `done`.
 
 ## 발송(Outbox 처리기 `notify.send`)
 
@@ -61,20 +97,61 @@ SANDCORP_KIT = {
 | 접수 | `accepted`, `provider_id`, `accepted_at` | `done` | `notify.message.sent` |
 | `TemporaryError` | `queued`, `error` | 재시도(1·5·15·…분), 8번째에 `dead` → `failed` | (dead 때) `notify.message.failed` |
 | `PermanentError` | `failed`, `error` | `dead` | `notify.message.failed` |
+| `UncertainError`(응답 없이 끊김) | `unknown` | `unknown` | — |
 | (이미 `cancelled`·끝난 메시지) | 그대로 | `done` | — |
 
 - 보낸 뒤 완료 기록 전에 워커가 죽으면, 임대가 끝나 다시 집은 워커가 채널 `lookup(idempotency_key)` 로 먼저 본다: 접수돼 있으면 `accepted`(다시 보내지 않음), 없으면 다시 보낸다. 재조회할 수 없는 채널(`can_lookup=False`)이면 `unknown` — 다시 보내지 않고 사람 확인 대기.
 
+## 전달 확인(Outbox 처리기 `notify.status`)
+
+접수(`accepted`)만으로는 수신자 단말에 닿았는지 모른다. 채널이 `tracks_delivery` 면 접수 때 확인 행을 쌓는다 — 접수 시각에서 **10·30·120·360·1440분**에 채널 `status(provider_id)` 를 부른다. jobs 없이 Outbox 만으로 돈다.
+
+| 결과 | Message | 다음 |
+|---|---|---|
+| `delivered` | `delivered`, `delivered_at` | `notify.message.delivered` |
+| `failed` | `failed` | `notify.message.failed`, 알림톡이면 대체 발송 |
+| `pending` | 그대로 | 다음 단계 행. 1440분째에도 `pending` 이면 `unknown` + 운영 로그(`sandcorp_kit.ops` ERROR) |
+
+이미 `accepted` 가 아닌 메시지는 건드리지 않는다(웹훅이 먼저 끝냈을 때).
+
+### 대체 발송
+
+알림톡이 `failed` 로 끝나고 템플릿에 `fallback_template` 이 있으면, 키트가 그 문구로 SMS/LMS 를 **한 번** 쌓는다(멱등 키 `fallback:<원래 id>`, `fallback_of` 유일). 대행사 자체 대체(`disableSms`)는 끈다 — 두 번 가지 않게.
+
+## 결과 웹훅
+
+`POST /kit/notify/webhooks/solapi/<endpoint id>/` (데모 URL. `notify.webhooks.webhook_urls()` 를 붙인다)
+
+1. 엔드포인트가 없으면 404.
+2. 헤더 `X-Solapi-Signature: t=<유닉스 초>,v1=<hex>` 를 검사한다. `v1 = HMAC-SHA256(key = hex(SHA1(secret)), msg = "<t>.<원본 본문 바이트>")`. 서명이 없거나 옛 방식(`X-Solapi-Secret`)뿐이면 `signature_missing`, `|지금 − t| > 300초` 면 `signature_expired`, 다르면 `signature_invalid` — 모두 401 `invalid_signature` 와 보안 기록(`notify.webhook`, `meta.reason`).
+3. 본문(배열)의 `messageId` 마다, 엔드포인트 테넌트 안에서 `provider_id` 가 같은 메시지를 찾는다. 없으면(다른 테넌트 것 포함) 보안 기록 `unknown_message`, 바꾸지 않는다.
+4. 찾은 메시지는 **본문의 상태를 믿지 않고** `notify.status` 행을 바로 쌓는다(멱등 키 `webhook:<endpoint>:<messageId>:<X-Solapi-Event-Name>` — 같은 웹훅이 다시 와도 행 하나). 처리는 위 「전달 확인」과 같고 다음 단계를 잇지 않는다.
+5. 200.
+
+벡터 `vectors/notify/solapi-webhook.json`.
+
 ## 채널
 
-`Channel`: `can_lookup`, `send(message) -> SendResult(provider_id, accepted)`, `lookup(idempotency_key) -> SendResult | None`.
+`Channel`: `can_lookup`, `tracks_delivery`, `send(message) -> SendResult(provider_id, accepted)`, `lookup(idempotency_key) -> SendResult | None`, `status(provider_id) -> delivered|pending|failed`.
+
+오류: `TemporaryError`(재시도), `PermanentError`(실패), `UncertainError`(보냈는지 모름 → `unknown`).
 
 | 어댑터 | 내용 |
 |---|---|
 | `SmtpChannel` | Django 메일로 보낸다. `Message-ID` = `<sha256(멱등 키) 앞 32자@보낸이 도메인>` — 같은 키면 같은 값이라 받는 쪽이 중복을 알아본다. 오류: 연결 끊김·시간 초과·응답 4xx·수신자 전원 4xx → 일시, 응답 5xx·수신자 거절(5xx 포함) → 영구. `can_lookup=False` |
+| `SolapiChannel` | SMS·LMS·알림톡(「솔라피」). `can_lookup=False`, `tracks_delivery=True` |
 | `FakeChannel` | 시험·데모. 보낸 것을 쌓고 멱등 키로 재조회한다. 정한 오류를 차례로 던지고, n 번째 발송 뒤 프로세스가 죽는 흉내(`crash_after_send`)를 낸다 |
 
-시험은 `use_channels({"email": FakeChannel()})` 로 바꾼다.
+시험은 `use_channels({"email": FakeChannel()})` 로 바꾼다. `FakeChannel.results[provider_id]` 로 `status` 결과를 정한다(기본 `pending`).
+
+### 솔라피
+
+- 보내기 `POST /messages/v4/send-many/detail`, 본문 `{"messages":[…]}` 하나. 인증 `Authorization: HMAC-SHA256 apiKey=…, date=<ISO 8601 UTC>, salt=<무작위>, signature=hex(HMAC-SHA256(API_SECRET, date+salt))`.
+- 메시지: SMS `type=SMS`, LMS `type=LMS`(+`subject`), 알림톡 `type=ATA` + `kakaoOptions={pfId, templateId, variables{"#{이름}":값}, disableSms:true}`. 예약 발송은 대행사에 맡기지 않는다(Outbox `due_at`).
+- 결과: 연결 실패·5xx·429 → 일시, 4xx·`failedMessageList` 가 비지 않음 → 영구, 응답 대기 중 끊김 → 모름. 접수 id = `messageList[0].messageId`.
+- 상태 `GET /messages/v4/list?messageId=…` — `messageList` 는 messageId 를 키로 하는 객체. `statusCode` 4000 → delivered, 2000·3000 → pending, 그 밖 → failed.
+- 사용자 정의 값으로 목록을 거를 수 없어 멱등 키 재조회가 안 된다(`can_lookup=False`).
+- 시험은 `SolapiChannel(transport=…)` 에 가짜 HTTP 를 넣고 `vectors/notify/recorded/solapi/` 고정본(문서 예시)을 돌려준다. 실계정 녹화는 L02.
 
 ## 데모(booking-settlement)
 
@@ -82,3 +159,5 @@ SANDCORP_KIT = {
 - 템플릿 `booking.confirmed`(메일) — 학원을 만들 때 `booking.notify.install_templates()`.
 - 예약을 `confirmed` 로 바꾸면(`PATCH /api/bookings/<id>`) 같은 트랜잭션에 확정 메일을 쌓는다. 메일 없는 학생은 건너뛴다. 확정이 거부·롤백되면 메일도 없다.
 - 시나리오 시험 `example/tests/test_booking_confirm_mail.py`: 요청 프로세스가 커밋 직후 죽어도 다음 워커가 보냄, SMTP 일시 장애 → 1분 뒤 재처리로 1통.
+- 템플릿 `booking.reminder`(알림톡, 대체 SMS 문구 있음). 확정된 예약에 시작 시각이 있으면 **시작 24시간 전**으로 1통 예약(`booking.services.sync_reminder`, 같은 트랜잭션). 시작 시각을 옮기면 예약도 옮기고, 예약 취소·시간 지우기면 알림 취소. 이미 나간 뒤 시간을 바꾸면 새 시각으로 1통 더.
+- 시나리오 시험 `example/tests/test_booking_class_reminder.py`: 전날 발송, 시간 변경, 취소, 알림톡 실패 → SMS 1통.
