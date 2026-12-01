@@ -90,6 +90,7 @@ jobs:
       - run: uv run --no-sync python ../tools/check_tenancy.py src example
       - run: uv run --no-sync python ../tools/check_transitions.py src example
       - run: uv run --no-sync python ../tools/check_effects.py src example
+      - run: uv run --no-sync python ../tools/check_adapters.py src example
       - run: uv run --no-sync pytest -rs
 
   mysql:
@@ -138,6 +139,7 @@ jobs:
       - run: uv run --no-sync python ../tools/check_tenancy.py src example
       - run: uv run --no-sync python ../tools/check_transitions.py src example
       - run: uv run --no-sync python ../tools/check_effects.py src example
+      - run: uv run --no-sync python ../tools/check_adapters.py src example
       - run: uv run --no-sync pytest -rs
 
   # extras 조합마다 그 조합만 깔고 앱 켜기·import·시스템 점검(tools/check_extras.py).

@@ -372,7 +372,8 @@ class Problem:
     message: str
 
 
-def _keys(slot: Slot[Any]) -> list[str]:
+def slot_keys(slot: Slot[Any]) -> list[str]:
+    """점검·목록이 보는 키 — 단수는 `""`, 닫힌 keyed 는 선언 키, 열린 keyed 는 설정·기본 키."""
     if slot.cardinality == "single":
         return [""]
     if slot.keys is not None:
@@ -430,7 +431,7 @@ def _slot_problems(slot: Slot[Any]) -> list[Problem]:
         found.append(Problem(kind, slot.name, str(error)))
 
     try:
-        keys = _keys(slot)
+        keys = slot_keys(slot)
     except SlotMisconfigured as error:
         note(error)
         return found

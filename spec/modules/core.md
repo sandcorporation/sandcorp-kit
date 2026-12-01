@@ -20,6 +20,11 @@ SANDCORP_KIT = {
     },
     "EVENTS": {"REPLAY_DAYS": 400},  # 「구독」 수신 기한(일)
     "EMAIL_BACKEND": "django.core.mail.backends.smtp.EmailBackend",  # 「구독」 GuardedBackend 안의 원래 백엔드
+    "SLOTS": {"notify.channel": {"email": "smtp"}},  # 「확장」 자리 → (키 →) 어댑터 이름·계정
+    "ADAPTERS": {},               # 「확장」 자리 → 어댑터 → 별칭 → {ID, OPTIONS}
+    "DEMO_MODE": False,           # 「확장」 공개 데모 — fake 어댑터만
+    "ALLOW_FAKE": False,          # 「확장」 데모 아닌 프로세스에서 fake 허용(개발)
+    "TESTING": False,             # 「확장」 시험 — override·isolated() 를 열고 fake 허용(키트 conftest 가 채운다)
 }
 ```
 
@@ -556,6 +561,68 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 주체 줄 거부: `test_non_human_without_trusted_entry_is_refused`(ai·mcp·job·client·표지 없는 system)·`test_job_body_with_system_principal_is_refused`·`test_trusted_entry_cannot_be_forged`. 원자성: `test_audit_failure_rolls_back_everything`·`test_without_audit_module_history_only`·`test_outer_rollback_leaves_nothing`·`test_other_integrity_error_is_not_swallowed`·`test_concurrent_first_tenant_writes_both_land`(PostgreSQL·MySQL). 스냅숏 쓰기 뒤: `test_write_in_scope_drops_whole_snapshot_and_commit_shows_new`·`test_outer_rollback_shows_old_value`·`test_nested_inner_write_makes_outer_read_db`·`test_child_task_shares_scope_and_its_write_reaches_parent`·`test_asyncio_child_task_sees_parent_scope_and_its_own_scope_does_not_leak`·`test_next_scope_takes_new_snapshot`. 범위 연결: `test_tenant_middleware_opens_scope_per_request`·`test_worker_opens_scope_per_outbox_row`·`test_kit_jobs_tenant_sub_runs_each_open_scope`·`test_kit_command_opens_scope_per_command`. 마이그레이션 되돌림: `test_migration_rollback_then_forward`(0002 로 → readyz `not_migrated`·`W131`·쓰기 409 → 점검을 켠 `migrate` 로 0003 → 전역 행 하나, 그 행을 지우면 `W132` → `kit_ops restore-global`). 전역 행 분실 복구: `test_lost_global_row_does_not_block_migrate_and_kit_ops_restores_it`(W132 는 경고·`migrate` 통과·`kit_ops set --global` 409 → `restore-global` → 쓰기 됨).
 
 호환 벡터: 해당 없음 — 새 도구(옮기는 지금 동작이 없다).
+
+## 확장 — Slot·Adapter·Registry
+
+바깥 구현(알림 채널 등)을 꽂는 자리. `sandcorp_kit.core.ext` 는 표준 라이브러리·Django·키트 코어만 import 한다(extras 는 어댑터 모듈 안에서만). 벡터 [`vectors/core/ext/`](../vectors/core/ext/)(`registry.json`·`slot.json`), 이전 전 동작 [`vectors/core/compat/notify-channel/`](../vectors/core/compat/notify-channel/).
+
+### 선언
+
+- `Slot[T](name, interface, *, fake, adapters, cardinality="single"|"keyed", keys=None, required=False|[키], default=None|"이름"|{키: 이름}|SAME_NAME, capabilities=(), requires={키: [능력]}, fallback={키: 대체 키}, per_tenant=False)`. 이름은 `<모듈>.<자리>`, 겹치면 `RegistryConflict`. `adapters` 는 이름 → 점 경로 문자열(이름표 — 어댑터 모듈을 import 하지 않는다), `fake` 는 그 가운데 fake 어댑터 이름.
+- 앱마다 `<앱>/slots.py` 에 `SLOTS = Slots("<앱>", [자리…])`. 코어 `ready` 가 모든 앱의 `slots` 모듈을 찾는다. 고객 어댑터는 고객 앱 `slots.py` 에서 `slot.adapter("이름", "점.경로")`.
+- `Adapter`: `name`, `fake: bool`(**반드시** 선언), `capabilities`, `required_options`, 생성자 `(options, *, account: AccountRef)`, `health() -> Health(ok|degraded|down|unknown)`(기본 fake `ok`, 그 밖 `unknown`). `AccountRef(slot, adapter, alias, id)` — 비밀 없음.
+
+### 설정
+
+- `SLOTS[자리]`: 단수는 바인딩 하나, keyed 는 {키: 바인딩}. 바인딩은 어댑터 이름(계정 `default`) 또는 `{"adapter": 이름, "account": 별칭}`.
+- `ADAPTERS[자리][어댑터][별칭] = {"ID": "<불변 바깥 계정 id>", "OPTIONS": {...}}`. 같은 (자리, 어댑터) 안에서 `ID` 가 겹치면 구조 오류. 항목 없는 `default` 별칭은 빈 옵션.
+- `DEMO_MODE`·`DEMO_LIVE`·`ALLOW_FAKE`·`TESTING`. 「fake 허용」 = `DEMO_MODE` 또는 `ALLOW_FAKE` 또는 `TESTING`. **`DEBUG` 는 보지 않는다.**
+
+### 공통 해석 경계
+
+어댑터 인스턴스가 생기거나 바인딩이 받아들여지는 모든 길이 같은 함수(`core/ext/boundary.py`)를 지난다.
+
+| 단계 | 내용 | 오류 |
+|---|---|---|
+| ① 선언 | 설정 `SLOTS`(키 단위) → Slot `default` → Slot `fake`(빈 `required` 는 fake 로 떨어지지 않음). 계정 별칭 → `ID`·`OPTIONS` | `UnknownKey`(`KeyError` 도)·`UnknownAdapter`(등록된 이름 목록)·`UnknownAccount`·`SlotEmpty`·`SlotMisconfigured` |
+| ② 테넌트 | (X04) | |
+| ③ import | 고른 어댑터 모듈만 | `AdapterImportError`(extras 를 설치하라는 말) |
+| ④ 구조 | 인터페이스 메서드 이름·매개변수 이름·종류, `capabilities` ⊆ 자리, 키의 `requires`, `fake` 선언, `Fake…` 이름에 `fake=False` 아님(클래스마다 캐시), `required_options` ⊆ 계정 `OPTIONS`(빈 값은 없음) | `AdapterMismatch` |
+| ⑤ 정책 | `DEMO_MODE` 인데 fake 아님, `DEMO_MODE`+`DEMO_LIVE`, fake 인데 「fake 허용」 아님. override 인스턴스도 해석할 때마다 다시 | `DemoModeViolation`·`FakeNotAllowed` |
+| ⑥ 생성 | ①–⑤를 지난 뒤에만 `cls(options, account=…)` — 해석마다 새 인스턴스 | |
+
+모든 오류는 `SlotMisconfigured`(설정 오류 `KitConfigError`) 아래 — 「오류 계약표」 설정 오류대로 HTTP 500 `internal_error`·워커 `dead`+운영 알림·관리 명령 종료 1.
+
+| 입구 | 경로 | 단계 |
+|---|---|---|
+| HTTP 요청 | 요청 처리 중 `slot.resolve(키)` | ①–⑥ |
+| 워커 | Outbox 처리기의 `resolve`(알림 `notify.send`) | ①–⑥ |
+| 관리 명령 | 모든 명령·셸의 `resolve`, `kit_slots list` | ①–⑥ / ①–⑤ |
+| 점검 | system check `kit_core.E151`(구조)·`kit_core.E152`(정책, `check --deploy` 포함) | ①–⑤(생성 없이) |
+| WSGI 기동 | `sandcorp_kit.core.wsgi.application` — check 를 돌지 않는 gunicorn 도 키트 오류(E 수준)면 `KitConfigError` 로 기동하지 않는다 | ①–⑤ |
+| 시험 override | `slot.override({키: 인스턴스})`·`Registry.override`·`isolated()` — `TESTING` 일 때만(`TestingOnly`), 넣는 인스턴스는 ④·⑤ | ④·⑤ |
+| bind·기록 조회·health | X04·M14 | |
+
+점검은 설정 바인딩 전부를 본다. `default` 로 채운 키는 계정 항목이 있을 때만 계정 옵션(④ `required_options`)을 본다 — 쓰지 않는 기본 채널 때문에 기동이 막히지 않게(그 키를 해석하면 `resolve` 가 막는다).
+
+입구: `slot.resolve(키)`, `slot.describe(키) -> Binding(slot, key, adapter, account, source, fake)`(생성 없음, `source`: settings·default·implicit_fake·override), `slot.supports(능력, 키)`, `slot.chain(키)`(대체 사슬, 고리는 점검 오류).
+
+### Registry
+
+`Registry[K, V](name, *, identity=같은 값, validate=None)` — 코드로 등록하는 이름 목록.
+
+- `register(key, value, replace=False)`: `identity` 가 같으면 갱신(순서 유지, 모듈 재적재), 다르면 `RegistryConflict`(`ValueError` 도). `validate` 는 `register`·`replace`·`override` 가 모두 지난다.
+- 봉인: 모든 앱 `ready` 뒤 등록·새 Registry 는 `ImproperlyConfigured`.
+- `override(entries, clear=False)`: `TESTING` 일 때만, 들어간 반대 순서로만 닫힌다.
+- 시험 도구 `core.ext.testing`: `isolated()`(초기 탐색 상태로 되돌림 — 키트 conftest autouse), `unsealed()`(시험이 자기 Slot·Registry 를 만들 때).
+
+### 관리 명령
+
+`manage.py kit_slots list` — 열: slot·key·adapter·account·source·fake·capabilities·problem, 이어 Registry 이름·항목 수. 어댑터를 만들지 않고 비밀을 내지 않는다. 키마다 ①–⑤를 돌아 문제를 그 줄에 적고, 하나라도 있으면 표를 다 낸 뒤 종료 1.
+
+### 정적 검사 `tools/check_adapters.py`
+
+어댑터는 경계만 만든다. `A001` 어댑터 클래스 직접 호출, `A002` 별칭(`X = 클래스`·`import … as X`), `A003` `partial`·`getattr("클래스")`·`import_string`·`import_module` 로 어댑터 얻기, `A004` `slots.py` 의 어댑터 모듈 import. 어댑터 클래스 = `Adapter` 를 (간접) 상속한 키트·고객 클래스와 `slots.py` 이름표의 클래스. 예외: `core/ext/boundary.py`·`core/ext/testing.py`·`tests/`. 줄 끝 `# check_adapters: allow — <까닭>`. AST 가 못 잡는 동적 경로는 실행 중 경계가 잡는다.
 
 ## 시각
 

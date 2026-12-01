@@ -1,0 +1,100 @@
+{
+  "vector": "core/ext/registry",
+  "spec": "spec/modules/core.md#확장",
+  "description": "Registry[K, V] — 등록·identity·replace·validate·override·봉인. 값은 {id, meta} 이고 identity 는 id, validate 는 「id 가 ok 로 시작」. `steps` 를 차례로 돌고 `expect.entries` 는 끝난 뒤 (키, id, meta) 목록(등록 순서), `expect.error` 는 마지막 단계가 내는 오류 갈래, `expect.after` 는 오류·블록이 끝난 뒤의 목록. 단계: register(key, value, replace?)·override(entries, clear?, steps — 그 안에서 돌 단계, entries_inside — 안에서 본 목록)·nested_wrong_order(안쪽을 닫기 전에 바깥을 닫음)·get(key, expect)·seal(봉인 뒤처럼). `testing` 이 false 면 TESTING 이 꺼진 프로세스",
+  "fixtures": {},
+  "cases": [
+    {
+      "name": "register_keeps_order",
+      "steps": [
+        {"op": "register", "key": "b", "value": {"id": "ok-b", "meta": "1"}},
+        {"op": "register", "key": "a", "value": {"id": "ok-a", "meta": "1"}}
+      ],
+      "expect": {"entries": [["b", "ok-b", "1"], ["a", "ok-a", "1"]]}
+    },
+    {
+      "name": "same_identity_updates_in_place",
+      "steps": [
+        {"op": "register", "key": "a", "value": {"id": "ok-a", "meta": "1"}},
+        {"op": "register", "key": "b", "value": {"id": "ok-b", "meta": "1"}},
+        {"op": "register", "key": "a", "value": {"id": "ok-a", "meta": "2"}}
+      ],
+      "expect": {"entries": [["a", "ok-a", "2"], ["b", "ok-b", "1"]]}
+    },
+    {
+      "name": "different_identity_conflicts",
+      "steps": [
+        {"op": "register", "key": "a", "value": {"id": "ok-a", "meta": "1"}},
+        {"op": "register", "key": "a", "value": {"id": "ok-other", "meta": "1"}}
+      ],
+      "expect": {"error": "RegistryConflict", "also": "ValueError", "after": [["a", "ok-a", "1"]]}
+    },
+    {
+      "name": "replace_changes",
+      "steps": [
+        {"op": "register", "key": "a", "value": {"id": "ok-a", "meta": "1"}},
+        {"op": "register", "key": "a", "value": {"id": "ok-other", "meta": "9"}, "replace": true}
+      ],
+      "expect": {"entries": [["a", "ok-other", "9"]]}
+    },
+    {
+      "name": "validate_rejects_register",
+      "steps": [{"op": "register", "key": "a", "value": {"id": "bad", "meta": "1"}}],
+      "expect": {"error": "ImproperlyConfigured", "after": []}
+    },
+    {
+      "name": "validate_rejects_replace",
+      "steps": [
+        {"op": "register", "key": "a", "value": {"id": "ok-a", "meta": "1"}},
+        {"op": "register", "key": "a", "value": {"id": "bad", "meta": "1"}, "replace": true}
+      ],
+      "expect": {"error": "ImproperlyConfigured", "after": [["a", "ok-a", "1"]]}
+    },
+    {
+      "name": "validate_rejects_override",
+      "steps": [{"op": "override", "entries": {"a": {"id": "bad", "meta": "1"}}}],
+      "expect": {"error": "ImproperlyConfigured", "after": []}
+    },
+    {
+      "name": "override_adds_then_restores",
+      "steps": [
+        {"op": "register", "key": "a", "value": {"id": "ok-a", "meta": "1"}},
+        {
+          "op": "override",
+          "entries": {"b": {"id": "ok-b", "meta": "1"}, "a": {"id": "ok-a2", "meta": "2"}},
+          "entries_inside": [["a", "ok-a2", "2"], ["b", "ok-b", "1"]]
+        }
+      ],
+      "expect": {"entries": [["a", "ok-a", "1"]]}
+    },
+    {
+      "name": "override_clear_starts_empty",
+      "steps": [
+        {"op": "register", "key": "a", "value": {"id": "ok-a", "meta": "1"}},
+        {"op": "override", "entries": {}, "clear": true, "entries_inside": []}
+      ],
+      "expect": {"entries": [["a", "ok-a", "1"]]}
+    },
+    {
+      "name": "nested_override_wrong_order",
+      "steps": [{"op": "nested_wrong_order"}],
+      "expect": {"error": "ImproperlyConfigured"}
+    },
+    {
+      "name": "override_needs_testing",
+      "testing": false,
+      "steps": [{"op": "override", "entries": {}}],
+      "expect": {"error": "TestingOnly"}
+    },
+    {
+      "name": "register_after_seal",
+      "steps": [{"op": "seal"}, {"op": "register", "key": "a", "value": {"id": "ok-a", "meta": "1"}}],
+      "expect": {"error": "ImproperlyConfigured", "after": []}
+    },
+    {
+      "name": "missing_key_is_none",
+      "steps": [{"op": "get", "key": "nope", "expect": null}],
+      "expect": {"entries": []}
+    }
+  ]
+}

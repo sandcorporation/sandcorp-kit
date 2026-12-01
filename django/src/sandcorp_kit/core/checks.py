@@ -163,6 +163,11 @@ def state_admin_problems(
     return errors
 
 
+# import 하면 일을 하는 모듈 — WSGI 기동은 import 때 점검을 돌려 구성 오류면 예외를 낸다(check 가
+# 오류를 보고하지 못하고 죽는다). 오류 클래스를 두지 않는다.
+_IMPORT_SIDE_EFFECTS = frozenset({"sandcorp_kit.core.wsgi"})
+
+
 def _import_kit_modules() -> None:
     """설치된 키트 앱의 모듈을 모두 불러 오류 클래스를 빠짐없이 본다.
 
@@ -174,6 +179,8 @@ def _import_kit_modules() -> None:
         package = importlib.import_module(config.name)
         for info in pkgutil.walk_packages(package.__path__, f"{config.name}."):
             if any(part in info.name for part in (".migrations", ".management", ".tests")):
+                continue
+            if info.name in _IMPORT_SIDE_EFFECTS:
                 continue
             try:
                 importlib.import_module(info.name)
@@ -323,7 +330,9 @@ def check_slots(
 
     return [
         Error(
-            f"{problem.slot}: {problem.message}" if problem.slot else problem.message,
+            problem.message
+            if not problem.slot or problem.message.startswith(problem.slot)
+            else f"{problem.slot}: {problem.message}",
             hint=SLOT_HINTS[problem.kind],
             id=SLOT_IDS[problem.kind],
         )

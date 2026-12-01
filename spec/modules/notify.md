@@ -8,12 +8,25 @@ Django 앱 `sandcorp_kit.notify`(라벨 `kit_notify`). 코어 Outbox topic `noti
 
 ```python
 SANDCORP_KIT = {
+    # 채널 종류 → 어댑터 이름(Slot `notify.channel`, core 「확장」). 생략한 종류는 기본값
+    # email→smtp, sms·lms·alimtalk→solapi. 계정을 고르면 {"adapter": "solapi", "account": "<별칭>"}.
+    "SLOTS": {"notify.channel": {"email": "smtp"}},
+    # 바깥 계정 — 어댑터마다 별칭 → {ID(불변 바깥 계정 id), OPTIONS}. 비밀은 OPTIONS 에.
+    "ADAPTERS": {
+        "notify.channel": {
+            "solapi": {
+                "default": {
+                    "ID": "<솔라피 계정 id>",
+                    "OPTIONS": {
+                        "API_KEY": "…", "API_SECRET": "…",
+                        "SENDER": "<등록 발신번호>",
+                        "PF_ID": "<카카오 채널 id>",  # 알림톡
+                    },
+                },
+            },
+        },
+    },
     "NOTIFY": {
-        # 채널 종류 → 어댑터 클래스 경로(인자 없이 만든다). 생략한 종류는 기본값.
-        "CHANNELS": {"email": "sandcorp_kit.notify.channels.SmtpChannel"},
-        # SMS·LMS·알림톡(기본 어댑터 SolapiChannel)
-        "SENDER": "<등록 발신번호>",
-        "SOLAPI": {"API_KEY": "…", "API_SECRET": "…", "PF_ID": "<카카오 채널 id>"},
         "AD_OPT_OUT": "무료수신거부 080…",   # 광고 본문 끝에 붙는 수신거부 안내
         # 전화 채널이 받는 번호 종류(core.phone kind·accept_kind). 채널 값 → "*" → 기본 ["mobile"]
         "ACCEPT_KINDS": {"*": ["mobile"], "alimtalk": ["mobile", "mobile_legacy"]},
@@ -21,7 +34,8 @@ SANDCORP_KIT = {
 }
 ```
 
-- 시스템 검사 `kit_notify.E001`: `SOLAPI` 가 있거나 `CHANNELS` 에 `sms`·`lms`·`alimtalk` 가 있는데 `SENDER` 가 없다.
+- 시스템 검사 `kit_notify.E001`: 계정마다 — `sms`·`lms` 키가 가리키는 계정의 어댑터가 `SENDER` 를 요구하는데(솔라피) 그 계정 `OPTIONS.SENDER` 가 없다. 메시지에 `<어댑터>/<별칭>`. fake·smtp 만이면 보지 않는다. 기본으로 채운 키는 계정 항목이 있을 때만 본다(문자를 안 쓰는 배포를 막지 않는다).
+- 바인딩·계정·「fake 허용」 오류는 core 「확장」의 `kit_core.E151`·`E152`.
 
 메일 보낸이는 Django `DEFAULT_FROM_EMAIL`, 메일 서버는 Django 메일 설정(5.2·6.0 `EMAIL_BACKEND`, 6.1 `MAILERS`)을 그대로 쓴다.
 
@@ -118,7 +132,7 @@ SMS·LMS 길이는 EUC-KR 바이트로 센다(한글 2, ASCII 1). 90바이트 �
 | 설정 오류(`KitConfigError`·`ImproperlyConfigured`) | `failed` — 대체 발송 없음 | `dead` | `notify.message.failed` |
 | (이미 `cancelled`·끝난 메시지) | 그대로 | `done` | — |
 
-- 보낸 뒤 완료 기록 전에 워커가 죽으면, 임대가 끝나 다시 집은 워커가 채널 `lookup(idempotency_key)` 로 먼저 본다: 접수돼 있으면 `accepted`(다시 보내지 않음), 없으면 다시 보낸다. 재조회할 수 없는 채널(`can_lookup=False`)이면 `unknown` — 다시 보내지 않고 사람 확인 대기.
+- 보낸 뒤 완료 기록 전에 워커가 죽으면, 임대가 끝나 다시 집은 워커가 채널 `lookup(idempotency_key)` 로 먼저 본다: 접수돼 있으면 `accepted`(다시 보내지 않음), 없으면 다시 보낸다. 재조회할 수 없는 채널(능력 `lookup` 없음)이면 `unknown` — 다시 보내지 않고 사람 확인 대기.
 
 ## 전달 확인(Outbox 처리기 `notify.status`)
 
@@ -150,17 +164,17 @@ SMS·LMS 길이는 EUC-KR 바이트로 센다(한글 2, ASCII 1). 90바이트 �
 
 ## 채널
 
-`Channel`: `can_lookup`, `tracks_delivery`, `send(message) -> SendResult(provider_id, accepted)`, `lookup(idempotency_key) -> SendResult | None`, `status(provider_id) -> delivered|pending|failed`.
+`Channel`(Slot `notify.channel` 의 인터페이스, keyed: `email`·`sms`·`lms`·`alimtalk`, 테넌트마다): 능력 `lookup`·`tracks_delivery`(어댑터 `capabilities`, `channel.supports(능력, 키)`), `send(message) -> SendResult(provider_id, accepted)`, `lookup(idempotency_key) -> SendResult | None`, `status(provider_id) -> delivered|pending|failed`.
 
 오류는 코어 갈래로 올린다: `Transient`(재시도), `Rejected`(실패), `NeedsHuman`(보냈는지 모름 → `unknown`). 위 「발송」 표, 보존 계약 벡터 `core/compat/notify-message/`.
 
-| 어댑터 | 내용 |
-|---|---|
-| `SmtpChannel` | Django 메일로 보낸다. `Message-ID` = `<sha256(멱등 키) 앞 32자@보낸이 도메인>` — 같은 키면 같은 값이라 받는 쪽이 중복을 알아본다. 오류: DATA 앞 연결 끊김·시간 초과·응답 4xx·수신자 전원 4xx → 일시, 응답 5xx·수신자 거절(5xx 포함) → 영구, DATA 를 보낸 뒤 끊김·시간 초과 → 모름(`unknown`, 다시 보내지 않음). 메일 백엔드에 시간 한도가 없으면 점검 경고 `kit_notify.W001`, TLS 가 꺼져 있으면 `kit_notify.W002`(TLS 를 켜면 인증서·이름 검증). `can_lookup=False` |
-| `SolapiChannel` | SMS·LMS·알림톡(「솔라피」). `can_lookup=False`, `tracks_delivery=True` |
-| `FakeChannel` | 시험·데모. 보낸 것을 쌓고 멱등 키로 재조회한다. 정한 오류를 차례로 던지고, n 번째 발송 뒤 프로세스가 죽는 흉내(`crash_after_send`)를 낸다 |
+| 어댑터 이름 | 클래스 | 내용 |
+|---|---|---|
+| `smtp` | `SmtpChannel` | Django 메일로 보낸다. `Message-ID` = `<sha256(멱등 키) 앞 32자@보낸이 도메인>` — 같은 키면 같은 값이라 받는 쪽이 중복을 알아본다. 오류: DATA 앞 연결 끊김·시간 초과·응답 4xx·수신자 전원 4xx → 일시, 응답 5xx·수신자 거절(5xx 포함) → 영구, DATA 를 보낸 뒤 끊김·시간 초과 → 모름(`unknown`, 다시 보내지 않음). 메일 백엔드에 시간 한도가 없으면 점검 경고 `kit_notify.W001`, TLS 가 꺼져 있으면 `kit_notify.W002`(TLS 를 켜면 인증서·이름 검증). 능력 없음(`lookup` 없음) |
+| `solapi` | `SolapiChannel` | SMS·LMS·알림톡(「솔라피」). 생성자 `(options, *, account, transport=None)` — 계정 `OPTIONS` 의 `API_KEY`·`API_SECRET`·`SENDER`(필수 `required_options`)·`PF_ID`. 계정 `SENDER` 가 보내는 본문의 `from` 이 된다. `tracks_delivery` |
+| `fake` | `FakeChannel` | 시험·데모(`fake=True`, 「fake 허용」일 때만 — core 「확장」). 보낸 것을 쌓고 멱등 키로 재조회한다. 정한 오류를 차례로 던지고, n 번째 발송 뒤 프로세스가 죽는 흉내(`crash_after_send`)를 낸다. `lookup`. 해석할 때마다 새 인스턴스 |
 
-시험은 `use_channels({"email": FakeChannel()})` 로 바꾼다. `FakeChannel.results[provider_id]` 로 `status` 결과를 정한다(기본 `pending`).
+대체 사슬 `alimtalk` → `sms`(`channel.chain(키)`, 90바이트 넘으면 `lms` — 아래 「대체 발송」). 시험은 `slots.channel.override({"email": FakeChannel()})`(`from sandcorp_kit.notify import slots`, `TESTING` 일 때만)로 바꾼다. `FakeChannel.results[provider_id]` 로 `status` 결과를 정한다(기본 `pending`).
 
 ### 솔라피
 
@@ -169,7 +183,7 @@ SMS·LMS 길이는 EUC-KR 바이트로 센다(한글 2, ASCII 1). 90바이트 �
 - 바깥 호출은 관문 `configured("notify.solapi", limits=Limits.API)` — 서명은 `Signer` 로 보내기·상태 끝점에만, 요청마다 새로. 관문 거부(사설 주소 등) → 설정 잘못(`KitConfigError`, 영구·대체 없음).
 - 결과: 연결 실패·5xx·429 → 일시, 4xx·`failedMessageList` 가 비지 않음 → 영구, 요청을 보낸 뒤 응답을 못 읽음(끊김·시간 초과·압축 응답) → 모름(다시 묻지 않음). 접수 id = `messageList[0].messageId`.
 - 상태 `GET /messages/v4/list?messageId=…` — `messageList` 는 messageId 를 키로 하는 객체. `statusCode` 4000 → delivered, 2000·3000 → pending, 그 밖 → failed. 조회가 실패하면 일시 — 메시지 상태는 그대로 두고 다음 조회에서 다시 본다.
-- 사용자 정의 값으로 목록을 거를 수 없어 멱등 키 재조회가 안 된다(`can_lookup=False`).
+- 사용자 정의 값으로 목록을 거를 수 없어 멱등 키 재조회가 안 된다(능력 `lookup` 없음).
 - 시험은 `SolapiChannel(options, transport=SolapiChannel.transmitter(options, network=…))` 에 가짜 네트워크(`core.outbound.testing.FakeNetwork`)를 넣고 `vectors/notify/recorded/solapi/` 고정본(문서 예시)을 돌려준다. 실계정 녹화는 L02.
 
 ## 데모(booking-settlement)
