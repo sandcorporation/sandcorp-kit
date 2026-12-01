@@ -17,7 +17,7 @@ export const DEFAULT_TIMELINE_STRINGS: TimelineStrings = {
   label: "처리 이력",
   actions: {},
   fields: {},
-  via: { web: "웹", api: "API", mcp: "MCP", ai: "AI", job: "작업", import: "가져오기" },
+  via: { web: "웹", api: "API", mcp: "MCP", ai: "AI", job: "자동 작업", import: "가져오기" },
   aiDraft: "AI 초안",
 };
 

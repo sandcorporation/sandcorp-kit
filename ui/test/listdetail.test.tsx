@@ -320,7 +320,7 @@ describe("Timeline", () => {
 
   it("행위자 줄 — 빈 이름·같은 글자 반복 없음", () => {
     expect(actorLine("AI", "AI")).toBe("AI");
-    expect(actorLine("", "작업")).toBe("작업");
+    expect(actorLine("", "자동 작업")).toBe("자동 작업");
     expect(actorLine("teacher", "웹")).toBe("teacher · 웹");
   });
 
