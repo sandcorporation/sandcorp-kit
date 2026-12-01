@@ -257,7 +257,7 @@ SANDCORP_KIT = {
 | `LlmProvider` | `complete(LlmRequest) -> LlmResponse`. 요청: `model`, `system`, `messages`, `tools`, `max_tokens`, `temperature`, `response_schema`(JSON 출력). 응답: `text`, `json`, `tool_calls`, `usage(in, out, cached)`, `model`, `latency_ms`. 어댑터 anthropic·openai·fake(HTTP만, SDK 없음). |
 | 용도 경로 | `ROUTES = {"summary": "anthropic:claude-…", "classify": ...}` — 코드는 용도 이름만 부르고 모델은 설정에서 바꾼다. 실패 시 대체 모델 목록. |
 | `PromptVersion` | `key`, `version`, `system`, `template`(변수 `{{ }}`), `params`, `output_schema`, `active`, `created_by`. 판은 바꾸지 않고 새로 더한다. 실행이 판을 기록한다. |
-| `AiRun` | `id`, `tenant`, `purpose`, `prompt_version`, `provider`, `model`, `input_ref`(대상), `input_digest`, `output`, `usage`, `cost_krw`, `latency_ms`, `status`(pending(예약·호출 중)·ok·error·refused·budget_exceeded), `principal` |
+| `AiRun` | `id`, `tenant`, `purpose`, `prompt_version`, `provider`, `model`, `input_ref`(대상), `input_digest`, `output`, `usage`, `cost_krw`, `latency_ms`, `status`(ok·error·refused·budget_exceeded), `principal` |
 | 비용 | 모델별 단가 표(설정, 원화 환산율 포함) × usage. 한도는 테넌트별 월(`Asia/Seoul` 달력 월, 설정으로 바꿈). 호출 전 **예약**: 최대 비용 = 입력 토큰 추정 × 입력 단가 + `max_tokens` × 출력 단가를 `AiBudget(tenant, month)` 행을 `SELECT … FOR UPDATE`로 잠그고 `reserved`에 더한다 — `spent + reserved + 이번 최대 > 한도`면 `budget_exceeded`로 호출 안 함. 끝나면 실제 usage로 정산(`reserved` 빼고 `spent` 더함). 실패해도 제공자가 과금한 usage가 있으면 그만큼 정산, 응답 없이 끊기면 최대 비용으로 정산. 대체 모델로 넘어가면 새로 예약. 월 경계를 넘긴 호출은 예약한 달에 정산. 15분 넘게 정산 안 된 예약은 워커가 최대 비용으로 확정. |
 | 개인정보 | 보내기 전 privacy 마스킹 훅(용도별 켜기). 입력 원문 저장은 설정(기본 해시만). |
 
@@ -414,7 +414,7 @@ SANDCORP_KIT = {
 | 규약 | 내용 |
 |---|---|
 | 선언 | `periodic(key, cron="0 2 * * *", tz="Asia/Seoul", missed="run_once"·"skip", timeout=600, scope="tenant"·"global")`. 기본 `tenant`: 테넌트마다 따로 돈다. `global`은 테넌트 문맥 없이 한 번(예: 감시·키 재암호화). `single` 테넌시에서는 기본 테넌트 하나. |
-| `JobRun` | `key`, `tenant`(global이면 null), `run_slot`(NULL 없는 실행 구분 키: 하위 실행은 `t:<tenant_id>`, 부모·global은 `*` — 문자열, NOT NULL), `parent`(테넌트 하위 실행이면 부모 회차), `scheduled_for`, `started_at`, `finished_at`, `status`(pending·running·ok·failed·timeout·skipped — pending 은 만들어져 집히기 전·재시도 대기), `error`, `output`(요약) |
+| `JobRun` | `key`, `tenant`(global이면 null), `run_slot`(NULL 없는 실행 구분 키: 하위 실행은 `t:<tenant_id>`, 부모·global은 `*` — 문자열, NOT NULL), `parent`(테넌트 하위 실행이면 부모 회차), `scheduled_for`, `started_at`, `finished_at`, `status`(running·ok·failed·timeout·skipped), `error`, `output`(요약) |
 | 실행 | 코어 워커가 돈다. `scope=tenant` 작업은 회차마다 부모 `JobRun(tenant=null)` 하나가 그 시점 `active` 테넌트마다 하위 `JobRun`을 만들고, 하위 실행은 `with_tenant`로 돈다(한 테넌트 실패가 다른 테넌트를 막지 않음, 부모 상태는 하위 집계). 유일 제약: 조건 없는 일반 유일 제약 하나 `(key, run_slot, scheduled_for)` — `run_slot`에 NULL이 없으므로 부모·global·하위 모두 같은 제약으로 막힌다. 부분(조건부) 유일 인덱스는 쓰지 않는다 — Django `UniqueConstraint.condition`은 MySQL·MariaDB에서 지원되지 않아 무시되므로 3절 지원 DB 전부에서 성립하지 않는다. 행 생성은 `INSERT`(유일 위반이면 이미 다른 워커가 만든 것으로 보고 넘어감). 실행은 임대(`locked_until`, timeout + 여유)로 집는다 — 임대가 끝난 `running`은 죽은 것으로 보고 다시 집는다. 그래서 작업 본문은 다시 돌아도 같은 결과여야 한다(멱등 의무, 외부 효과는 M0 「외부 효과」 — 멱등 키 `job:<key>:<tenant>:<scheduled_for>`). 실패 재시도 횟수 설정. |
 | 일회성 | `schedule_at(func_path, at, args)` — 리마인더(예약 하루 전 알림). Outbox 위에 얹는다(같은 트랜잭션에 행을 쓴다). |
 | 운영 | `manage.py kit_jobs list|run <key>|history`. 실패는 notify로 운영자에게(M14). |
