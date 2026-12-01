@@ -44,6 +44,8 @@ class Student(TenantScoped):
         "email": FieldRule(read_scope=READ_CONTACT),
         "access_code_hash": FieldRule(secret=True),
     }
+    # 이력의 FK 표시값(spec/modules/audit.md 「FK 표시값」).
+    kit_display: ClassVar[str] = "name"
 
     class Meta:
         # 엑셀 일괄 등록(upsert)의 key — 학원 안에서 연락처가 겹치지 않는다.
@@ -61,6 +63,7 @@ class Course(TenantScoped):
     instructor = models.ForeignKey(
         Membership, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
+    kit_display: ClassVar[str] = "name"
 
     def __str__(self) -> str:
         return self.name
