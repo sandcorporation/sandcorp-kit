@@ -25,7 +25,9 @@ def test_jwks_compat(case: Case) -> None:
     jwks_uri = case.get("jwks_uri", FIXTURES["jwks_uri"])
     dns = case.get("dns", {})
     net = FakeNetwork(dns)
-    issuer = FakeIssuer(case.get("iss", FIXTURES["iss"]), jwks_uri, audience=FIXTURES["audience"], net=net)
+    issuer = FakeIssuer(
+        case.get("iss", FIXTURES["iss"]), jwks_uri, audience=FIXTURES["audience"], net=net
+    )
     trusted = {"iss": issuer.iss, "jwks_uri": jwks_uri, "audience": issuer.audience}
     settings = {
         "AUTH": {"MODES": ["resource_server"], "TRUSTED_ISSUERS": [trusted]},

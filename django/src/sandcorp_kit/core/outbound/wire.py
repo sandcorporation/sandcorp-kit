@@ -316,7 +316,8 @@ class Network:
 
     def resolve(self, host: str, port: int, deadline: float) -> list[str]:
         """마감 안에서 한 번 해석한다. 해석 실패(EAI_AGAIN 등 OSError) → `OutboundFailed(resolve,
-        none, dns)` — 요청 바이트 0 의 실패라 다시 해도 된다. 거부는 해석 결과가 금지 대역일 때만."""
+        none, dns)` — 요청 바이트 0 의 실패라 다시 해도 된다. 거부는 해석 결과가 금지 대역일
+        때만."""
         remaining = deadline - self.monotonic()
         if remaining <= 0:
             raise OutboundFailed("resolve", "none", "timeout")

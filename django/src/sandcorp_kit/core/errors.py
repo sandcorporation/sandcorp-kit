@@ -301,10 +301,12 @@ def config_failure(boundary: str, exc: ImproperlyConfigured) -> None:
 def _robust(signal: Signal, **kwargs: object) -> None:
     """곁가지 신호는 `send_robust` 로 — 받는 쪽 예외는 운영 로그에만 남고 부른 쪽 길(상태 확정·
     응답)을 바꾸지 않는다."""
-    for receiver, result in signal.send_robust(**kwargs):  # type: ignore[arg-type]
+    for receiver, result in signal.send_robust(**kwargs):
         if isinstance(result, Exception):
             ops_log.error(
-                "신호 받는 쪽 예외(%s): %s", getattr(receiver, "__qualname__", receiver), result,
+                "신호 받는 쪽 예외(%s): %s",
+                getattr(receiver, "__qualname__", receiver),
+                result,
                 exc_info=result,
             )
 

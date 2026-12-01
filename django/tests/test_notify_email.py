@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import smtplib
+import ssl
 from collections.abc import Iterator
 from datetime import UTC, datetime
 
@@ -237,23 +238,23 @@ def test_smtp_check_ignores_other_backends() -> None:
 
 
 @pytest.mark.parametrize(
-    ("tls", "warned"),
-    [({}, ["kit_notify.W002"]), ({"use_tls": True}, []), ({"use_ssl": True}, [])],
+    ("use_tls", "use_ssl", "warned"),
+    [(False, False, ["kit_notify.W002"]), (True, False, []), (False, True, [])],
 )
 def test_smtp_without_tls_is_warned(
-    monkeypatch: pytest.MonkeyPatch, tls: dict[str, bool], warned: list[str]
+    monkeypatch: pytest.MonkeyPatch, use_tls: bool, use_ssl: bool, warned: list[str]
 ) -> None:
     """SMTP 메일(notify ①·비밀번호 재설정 ②)이 TLS 없이 나가면 경고(core.md 「관문 밖」 SMTP)."""
-    with scripted_smtp(monkeypatch, timeout=10, **tls):
+    with scripted_smtp(monkeypatch, timeout=10, use_tls=use_tls, use_ssl=use_ssl):
         assert [m.id for m in check_smtp_tls(None)] == warned
 
 
-@pytest.mark.parametrize("tls", [{"use_tls": True}, {"use_ssl": True}])
-def test_smtp_tls_verifies_certificate(monkeypatch: pytest.MonkeyPatch, tls: dict[str, bool]) -> None:
+@pytest.mark.parametrize(("use_tls", "use_ssl"), [(True, False), (False, True)])
+def test_smtp_tls_verifies_certificate(
+    monkeypatch: pytest.MonkeyPatch, use_tls: bool, use_ssl: bool
+) -> None:
     """TLS 를 켜면 인증서와 이름을 검증한다 — 채널 ①·재설정 ② 가 같은 기본 메일러를 쓴다."""
-    import ssl
-
-    with scripted_smtp(monkeypatch, timeout=10, **tls):
+    with scripted_smtp(monkeypatch, timeout=10, use_tls=use_tls, use_ssl=use_ssl):
         backend = smtp_backend(mailer())
         assert backend is not None and (backend.use_tls or backend.use_ssl)
         context = backend.ssl_context

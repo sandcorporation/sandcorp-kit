@@ -333,7 +333,7 @@ def test_repo_state_writes_match_moves_list(
     assert check_transitions.main(["src", "example"]) == 0, capsys.readouterr().out
 
 
-# --- 리뷰 6–9: 모듈 import·get_model 범위, scoped_* 별칭, 위치 인자, force_insert 의 check_initial ---
+# --- 리뷰 6–9: 모듈 import·get_model 범위, scoped_* 별칭, 위치 인자, force_insert ---
 
 
 @pytest.mark.parametrize(
@@ -346,7 +346,10 @@ def test_repo_state_writes_match_moves_list(
             "from django.apps import apps\ndef f():\n"
             "    M = apps.get_model('kit_app', 'Outbox')\n    M.objects.update(status='x')\n"
         ),
-        "from django.apps import apps\napps.get_model('kit_app.Outbox').objects.update(status='x')\n",
+        (
+            "from django.apps import apps\n"
+            "apps.get_model('kit_app.Outbox').objects.update(status='x')\n"
+        ),
     ],
 )
 def test_scope_includes_module_import_and_get_model(tmp_path: Path, code: str) -> None:

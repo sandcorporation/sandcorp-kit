@@ -145,9 +145,9 @@ def test_public_redirect_into_allow_list_is_refused() -> None:
         "https://api.example/start", status=302, headers={"Location": "https://issuer.local/x"}
     )
     net.reply("https://issuer.local/x", ip="10.0.0.5")
-    with override_settings(SANDCORP_KIT={"OUTBOUND": {"ALLOW": ["https://issuer.local"]}}):
-        with pytest.raises(OutboundFailed) as failed:
-            net.public().fetch("https://api.example/start")
+    allow = {"OUTBOUND": {"ALLOW": ["https://issuer.local"]}}
+    with override_settings(SANDCORP_KIT=allow), pytest.raises(OutboundFailed) as failed:
+        net.public().fetch("https://api.example/start")
     assert (failed.value.stage, failed.value.reason) == ("redirect", "private_address")
     assert len(net.calls) == 1
 

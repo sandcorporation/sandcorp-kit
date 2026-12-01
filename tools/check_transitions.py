@@ -145,6 +145,27 @@ class Index:
         return found - {ALL_COLUMNS}
 
 
+_WALKED: dict[int, tuple[ast.Module, dict[type, list[ast.AST]]]] = {}
+_IMPORTS = (ast.Import, ast.ImportFrom)
+
+
+def _nodes(tree: ast.Module, *types: type) -> list[ast.AST]:
+    """파일 하나의 노드 중 `types` 인 것(차례 유지) — 여러 규칙이 같은 트리를 다시 훑지 않게
+    한 번만 모아 종류별로 나눠 둔다."""
+    found = _WALKED.get(id(tree))
+    if found is None or found[0] is not tree:
+        by_type: dict[type, list[ast.AST]] = {}
+        for i, node in enumerate(ast.walk(tree)):
+            node._kit_order = i  # type: ignore[attr-defined]
+            by_type.setdefault(type(node), []).append(node)
+        found = (tree, by_type)
+        _WALKED[id(tree)] = found
+    lists = [found[1].get(t, []) for t in types]
+    if len(lists) == 1:
+        return lists[0]
+    return sorted((n for nodes in lists for n in nodes), key=lambda n: n._kit_order)  # type: ignore[attr-defined]
+
+
 def python_files(paths: Iterable[Path]) -> Iterator[Path]:
     for root in paths:
         files = [root] if root.is_file() else sorted(root.rglob("*.py"))
@@ -184,7 +205,7 @@ def build_index(trees: dict[Path, ast.Module]) -> Index:
     bases: dict[str, set[str]] = {}
     where: dict[str, Path] = {}
     for path, tree in trees.items():
-        for node in ast.walk(tree):
+        for node in _nodes(tree, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef):
             if isinstance(node, ast.ClassDef):
                 bases.setdefault(node.name, set()).update(
                     n for n in (_name(b) for b in node.bases) if n
@@ -203,7 +224,7 @@ def build_index(trees: dict[Path, ast.Module]) -> Index:
     index.models = {n: where[n] for n in found if n in where and n not in _MODEL_BASES}
     for tree in trees.values():
         aliases = _import_aliases(tree)
-        for node in ast.walk(tree):
+        for node in _nodes(tree, ast.Assign, ast.AnnAssign, ast.Call):
             _collect_unmoved(node, index)
             if isinstance(node, ast.Call) and _name(node.func) == "StateMachine" and node.args:
                 model = _name(node.args[0])
@@ -225,10 +246,14 @@ def build_index(trees: dict[Path, ast.Module]) -> Index:
 
 def _assigned_to(tree: ast.Module, call: ast.Call) -> list[str]:
     """`NAME = <call>`·`NAME: T = <call>` 의 이름들."""
-    for node in ast.walk(tree):
+    for node in _nodes(tree, ast.Assign, ast.AnnAssign):
         if isinstance(node, ast.Assign) and node.value is call:
             return [t.id for t in node.targets if isinstance(t, ast.Name)]
-        if isinstance(node, ast.AnnAssign) and node.value is call and isinstance(node.target, ast.Name):
+        if (
+            isinstance(node, ast.AnnAssign)
+            and node.value is call
+            and isinstance(node.target, ast.Name)
+        ):
             return [node.target.id]
     return []
 
@@ -236,7 +261,7 @@ def _assigned_to(tree: ast.Module, call: ast.Call) -> list[str]:
 def _module_names(tree: ast.Module) -> set[str]:
     """import 로 묶인 이름 — `from a import models`·`import a.models as m`·`import a`."""
     found: set[str] = set()
-    for node in ast.walk(tree):
+    for node in _nodes(tree, *_IMPORTS):
         if isinstance(node, ast.Import):
             found.update(alias.asname or alias.name.split(".")[0] for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
@@ -270,7 +295,7 @@ def _import_aliases(tree: ast.Module) -> dict[str, str]:
     """`from x import A as B` → {B: A}."""
     return {
         alias.asname: alias.name
-        for node in ast.walk(tree)
+        for node in _nodes(tree, ast.ImportFrom)
         if isinstance(node, ast.ImportFrom)
         for alias in node.names
         if alias.asname
@@ -280,7 +305,7 @@ def _import_aliases(tree: ast.Module) -> dict[str, str]:
 def _imported_names(tree: ast.Module) -> set[str]:
     return {
         alias.name
-        for node in ast.walk(tree)
+        for node in _nodes(tree, ast.ImportFrom)
         if isinstance(node, ast.ImportFrom)
         for alias in node.names
     }
@@ -679,12 +704,12 @@ class _Module:
         elif method == "bulk_create":
             self._write(node, "S001", ".bulk_create()", res, None, scope)
         elif method == "save":
-            receiver: ast.expr = func.value
+            saved: ast.expr = func.value
             args = list(node.args)
             if res is not None and res[0] == "cls":  # `Outbox.save(row, …)` — 첫 인자가 receiver
                 if not args:
                     return
-                receiver = args.pop(0)
+                saved = args.pop(0)
                 res = ("inst", res[1])
             strings = _strings(kwargs.get("update_fields"))
             touched = frozenset(strings) if strings is not None else None
@@ -695,7 +720,7 @@ class _Module:
                     return
                 touched = None
             elif _is_true(kwargs.get("force_insert")) and self._initial_checked(
-                node, receiver, res, scope
+                node, saved, res, scope
             ):
                 return  # 새 행 — 같은 객체·같은 표의 `check_initial` 이 앞에서 첫 상태를 지켰다
             self._write(node, "S003", ".save()", res, touched, scope)
@@ -772,11 +797,11 @@ class _Module:
         # `@admin.register(M)` 의 호출은 클래스 쪽에서 본다 — 아래 호출 꼴로 다시 보지 않는다.
         decorators = {
             id(d)
-            for n in ast.walk(self.tree)
+            for n in _nodes(self.tree, ast.ClassDef)
             if isinstance(n, ast.ClassDef)
             for d in n.decorator_list
         }
-        for node in ast.walk(self.tree):
+        for node in _nodes(self.tree, ast.ClassDef, ast.Call):
             pairs: list[tuple[ast.expr, ast.ClassDef | None, ast.AST]] = []
             if id(node) in decorators:
                 continue
@@ -851,7 +876,7 @@ def _in_scope(path: Path, tree: ast.Module, index: Index) -> bool:
     if _imported_names(tree) & set(index.targets):
         return True
     modules = _module_names(tree)
-    for node in ast.walk(tree):
+    for node in _nodes(tree, ast.Attribute):
         if isinstance(node, ast.Attribute) and node.attr == "get_model":
             return True
         if isinstance(node, ast.Attribute) and node.attr in index.targets:
@@ -906,6 +931,13 @@ def _marks(
 
 
 def check_paths(paths: Iterable[Path]) -> list[Violation]:
+    try:
+        return _check_paths(paths)
+    finally:
+        _WALKED.clear()
+
+
+def _check_paths(paths: Iterable[Path]) -> list[Violation]:
     sources: dict[Path, str] = {}
     trees: dict[Path, ast.Module] = {}
     for path in python_files(paths):
@@ -934,7 +966,7 @@ def _trusted_calls(path: Path, tree: ast.Module) -> list[Violation]:
     if path.parts[-2:] == ("core", "ops.py"):
         return []
     found: list[Violation] = []
-    for node in ast.walk(tree):
+    for node in _nodes(tree, ast.Call):
         if not isinstance(node, ast.Call):
             continue
         name = _name(node.func)

@@ -74,7 +74,8 @@ def check_smtp_tls(
 
 
 def _default_mailer() -> tuple[str, Mapping[str, object]]:
-    """기본 메일 연결의 (백엔드 경로 — `GuardedBackend` 면 안의 것, 옵션 timeout·use_tls·use_ssl)."""
+    """기본 메일 연결의 (백엔드 경로 — `GuardedBackend` 면 안의 것, 옵션 timeout·use_tls·
+    use_ssl)."""
     if hasattr(settings, "MAILERS"):
         mailers = cast(Mapping[str, Mapping[str, object]], settings.MAILERS)
         config = mailers.get("default", {})
