@@ -8,11 +8,12 @@ PKCE 검증, OAuth 오류 응답, OIDC ID 토큰 서명(`at_hash`·`nonce`·`aut
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import TYPE_CHECKING, ClassVar, cast
+from typing import TYPE_CHECKING, ClassVar, Concatenate, cast
 
 from authlib.integrations.django_oauth2 import AuthorizationServer as DjangoServer
 from authlib.oauth2 import OAuth2Error
@@ -641,8 +642,6 @@ def metadata() -> dict[str, object]:
 
 @require_GET
 def server_metadata(request: HttpRequest) -> JsonResponse:
-    if not issuer.enabled():
-        raise NotFound("인가 서버가 꺼져 있다")
     return JsonResponse(metadata())
 
 
@@ -682,20 +681,31 @@ def consent_revoke(request: HttpRequest, consent_id: int) -> HttpResponse:
     return HttpResponse(status=204)
 
 
+def _server_mode[**P](
+    view: Callable[Concatenate[HttpRequest, P], HttpResponse],
+) -> Callable[Concatenate[HttpRequest, P], HttpResponse]:
+    """`MODES` 에 `authorization_server` 가 없으면 인가 서버 끝점은 없는 것과 같다(404)."""
+
+    @functools.wraps(view)
+    def gated(request: HttpRequest, /, *args: P.args, **kwargs: P.kwargs) -> HttpResponse:
+        if not issuer.enabled():
+            raise NotFound("인가 서버가 꺼져 있다")
+        return view(request, *args, **kwargs)
+
+    return gated
+
+
 def oauth_urls() -> list[URLPattern]:
-    """`path("", include(oauth_urls()))` — 사이트 뿌리에 둔다."""
-    return [
-        path("oauth/authorize", authorize, name="kit-oauth-authorize"),
-        path("oauth/token", token, name="kit-oauth-token"),
-        path("oauth/revoke", revoke, name="kit-oauth-revoke"),
-        path("oauth/userinfo", userinfo, name="kit-oauth-userinfo"),
-        path("oauth/jwks.json", jwks, name="kit-oauth-jwks"),
-        path("oauth/consents", consents, name="kit-oauth-consents"),
-        path(
-            "oauth/consents/<int:consent_id>/revoke",
-            consent_revoke,
-            name="kit-oauth-revoke-consent",
-        ),
-        path(".well-known/openid-configuration", server_metadata, name="kit-oidc-configuration"),
-        path(".well-known/oauth-authorization-server", server_metadata, name="kit-oauth-metadata"),
+    """`path("", include(oauth_urls()))` — 사이트 뿌리에 둔다. `authorization_server` 모드에서만."""
+    routes: list[tuple[str, Callable[..., HttpResponse], str]] = [
+        ("oauth/authorize", authorize, "kit-oauth-authorize"),
+        ("oauth/token", token, "kit-oauth-token"),
+        ("oauth/revoke", revoke, "kit-oauth-revoke"),
+        ("oauth/userinfo", userinfo, "kit-oauth-userinfo"),
+        ("oauth/jwks.json", jwks, "kit-oauth-jwks"),
+        ("oauth/consents", consents, "kit-oauth-consents"),
+        ("oauth/consents/<int:consent_id>/revoke", consent_revoke, "kit-oauth-revoke-consent"),
+        (".well-known/openid-configuration", server_metadata, "kit-oidc-configuration"),
+        (".well-known/oauth-authorization-server", server_metadata, "kit-oauth-metadata"),
     ]
+    return [path(route, _server_mode(view), name=name) for route, view, name in routes]

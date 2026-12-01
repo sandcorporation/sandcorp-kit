@@ -18,6 +18,7 @@ from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
 from tests.oauth import (
     CALLBACK,
+    auth_settings,
     authorize_params,
     exchange,
     https,
@@ -123,3 +124,25 @@ def test_password_change_outside_kit_revokes_app_refresh() -> None:
         str(director.user_id),
         "password_changed",
     )
+
+
+def test_operator_turns_authorization_server_off_and_on() -> None:
+    """운영자가 `MODES` 에서 인가 서버를 빼면 앱 토큰·끝점이 멈추고, 세션 로그인은 그대로다(#66)."""
+    install_test_keys()
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
+    director = member(hanbit, "director", "owner")
+    oauth_client()
+    browser = sign_in(director.user_id)
+    tokens = issue(browser, scope="booking.read")
+    app = https(Authorization=f"Bearer {tokens['access_token']}", **{"X-Tenant": "hanbit"})
+    assert app.get("/api/bookings").status_code == 200
+
+    with auth_settings(MODES=["session", "resource_server"]):
+        assert app.get("/api/bookings").status_code == 401  # 키트 자신의 토큰 불신
+        assert browser.get("/oauth/authorize", authorize_params("v" * 43)).status_code == 404
+        assert https().get("/.well-known/oauth-authorization-server").status_code == 404
+        assert browser.get("/kit/auth/session/").status_code == 200  # 세션은 켜 둔 그대로
+
+    with auth_settings(MODES=["authorization_server", "resource_server"]):
+        assert browser.get("/kit/auth/session/").status_code == 404  # 세션 HTTP 를 뺐다
+        assert app.get("/api/bookings").status_code == 200

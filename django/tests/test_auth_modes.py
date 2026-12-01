@@ -51,3 +51,24 @@ def test_authorization_server_is_off_without_its_mode() -> None:
     path = "/.well-known/oauth-authorization-server"
     with override_settings(SANDCORP_KIT={"AUTH": {"MODES": ["session"]}}):
         assert Client().get(path).status_code == 404
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("get", "/oauth/authorize"),
+        ("post", "/oauth/token"),
+        ("post", "/oauth/revoke"),
+        ("get", "/oauth/userinfo"),
+        ("get", "/oauth/jwks.json"),
+        ("get", "/oauth/consents"),
+        ("post", "/oauth/consents/1/revoke"),
+        ("get", "/.well-known/openid-configuration"),
+    ],
+)
+def test_every_authorization_server_endpoint_is_off_without_its_mode(
+    method: str, path: str
+) -> None:
+    with override_settings(SANDCORP_KIT={"AUTH": {"MODES": ["session"]}}):
+        assert getattr(Client(), method)(path).status_code == 404
