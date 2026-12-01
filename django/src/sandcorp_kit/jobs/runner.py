@@ -14,8 +14,8 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
-from contextlib import AbstractContextManager, nullcontext
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta
 
 from django.db import IntegrityError, transaction
@@ -26,6 +26,7 @@ from sandcorp_kit.core.conf import tenancy
 from sandcorp_kit.core.context import default_tenant, with_tenant
 from sandcorp_kit.core.errors import worker_outcome, worker_report
 from sandcorp_kit.core.models import Tenant
+from sandcorp_kit.core.ops import ops_scope
 from sandcorp_kit.core.transitions import DONE, FAILED, LEASED, NOW, OPEN, Edge, StateMachine
 from sandcorp_kit.jobs import registry
 from sandcorp_kit.jobs.models import WHOLE, JobRun, tenant_slot
@@ -210,8 +211,11 @@ def process(run: JobRun, reclaimed: bool) -> None:
         _finish(run, Status.OK, output=output)
 
 
-def _scope(run: JobRun) -> AbstractContextManager[object]:
-    return nullcontext() if run.tenant is None else with_tenant(run.tenant)
+@contextmanager
+def _scope(run: JobRun) -> Iterator[None]:
+    """테넌트 문맥 + 운영 설정 스냅숏(`ops_scope`) — 행 하나마다 새로."""
+    with ops_scope(), nullcontext() if run.tenant is None else with_tenant(run.tenant):
+        yield
 
 
 def _tenants() -> Iterable[Tenant]:

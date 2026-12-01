@@ -45,3 +45,29 @@ def test_operator_sets_default_and_director_overrides_for_academy() -> None:
     history = [(c.scope_key, c.after, c.via) for c in OpsSettingChange.objects.order_by("id")]
     assert history == [("*", 48, "cli"), (hanbit.pk, 12, "web")]
     assert AuditEvent.objects.filter(action="core.ops_setting.update").count() == 2
+
+
+def test_teacher_reads_academy_deadline_and_booking_code_sees_it() -> None:
+    """강사는 화면(GET)에서 지금 마감과 출처를 보고, 예약 코드는 `CANCEL_HOURS.get()` 으로
+    읽는다."""
+    from booking.ops import CANCEL_HOURS
+
+    from sandcorp_kit.core.context import with_tenant
+    from sandcorp_kit.core.ops import ops_scope
+
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
+    call_command(
+        "kit_ops", "set", f"{NAME}=48", is_global=True, reason="전 학원 기본", stdout=StringIO()
+    )
+    teacher = login(member(hanbit, "teacher", "staff"))
+    response = teacher.get("/kit/ops/settings", headers={"X-Tenant": "hanbit"})
+    assert response.status_code == 200, response.content
+    row = next(r for r in response.json()["settings"] if r["name"] == NAME)
+    assert (row["value"], row["source"]) == (48, "global")
+
+    call_command("kit_ops", "set", f"{NAME}=6", tenant="hanbit", reason="방학", stdout=StringIO())
+    with ops_scope(), with_tenant(hanbit):
+        assert CANCEL_HOURS.get() == 6
+    out = StringIO()
+    call_command("kit_ops", "list", tenant="hanbit", stdout=out)
+    assert f"hanbit {NAME}=6 (tenant)" in out.getvalue().splitlines()

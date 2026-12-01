@@ -2,6 +2,7 @@
 
 | 길 | 동작 |
 |---|---|
+| `GET settings` | `core.ops.list_settings` — 요청 테넌트의 값·출처. `read_scope` 없으면 숨김 |
 | `PATCH settings` `{"values": {이름: 값}, "reason", "tenant"?}` | `core.ops.update_ops_settings` |
 
 `tenant` 를 빼면 요청의 테넌트 문맥, slug 를 주면 그 테넌트, `null` 이면 전역 값이다. 판정(쓰기
@@ -13,12 +14,13 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 
+from django.apps import apps
 from django.http import HttpRequest, JsonResponse
 from django.urls import URLPattern, path
 from django.views.decorators.http import require_http_methods
 
 from sandcorp_kit.core import ops
-from sandcorp_kit.core.context import current_tenant
+from sandcorp_kit.core.context import current_tenant, current_tenant_or_none
 from sandcorp_kit.core.errors import InvalidArgs, NotFound
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.principal import Principal
@@ -53,10 +55,34 @@ def _tenant(body: dict[str, object]) -> Tenant | None:
     return tenant
 
 
+def _reader(principal: Principal) -> Callable[[str], bool]:
+    """`read_scope` 판정. perm 이 없으면 판정할 수 없으니 숨긴다."""
+    if not apps.is_installed("sandcorp_kit.perm"):
+        return lambda scope: False
+    from sandcorp_kit.perm.check import check
+
+    return lambda scope: bool(check(principal, scope))
+
+
+def _read(principal: Principal) -> JsonResponse:
+    tenant = current_tenant_or_none()
+    if tenant is not None and principal.tenant_id not in (None, tenant.pk):
+        raise NotFound("테넌트가 없다")
+    return JsonResponse(
+        {
+            "tenant": None if tenant is None else tenant.slug,
+            "settings": ops.list_settings(tenant, can_read=_reader(principal)),
+        },
+        json_dumps_params={"ensure_ascii": False},
+    )
+
+
 def ops_urls(principal_of: PrincipalOf) -> list[URLPattern]:
-    @require_http_methods(["PATCH"])
+    @require_http_methods(["GET", "PATCH"])
     def settings(request: HttpRequest) -> JsonResponse:
         principal = principal_of(request)
+        if request.method == "GET":
+            return _read(principal)
         body = _body(request)
         values, reason = body.get("values"), body.get("reason", "")
         if not isinstance(values, dict) or not values:

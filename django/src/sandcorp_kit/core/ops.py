@@ -9,6 +9,9 @@
 선언은 앱의 `ops.py` 에 둔다(앱 적재 때 모은다 — `OPS`). 값 쓰기는 `update_ops_settings` 하나와
 데이터 마이그레이션의 `migrate_values` 뿐이다. 두 모델의 직접 ORM 쓰기는 상태 쓰기 검사기
 (`tools/check_transitions.py` — `GUARDED`)가 막는다.
+
+읽기는 `SETTING.get()`(테넌트 값 → 전역 값 → 선언 기본값). `ops_scope()` 안에서는 테넌트마다 한 번
+읽은 스냅숏을 쓰고, 그 범위에서 값을 쓰면 끝날 때까지 DB 에서 읽는다.
 """
 
 from __future__ import annotations
@@ -16,17 +19,28 @@ from __future__ import annotations
 import logging
 import re
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import timedelta
 from decimal import Decimal as _Decimal
 from decimal import InvalidOperation
-from typing import TYPE_CHECKING, Final, Literal, Protocol
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Final, Literal, Protocol, TypedDict, cast
 
 from django.apps import apps as global_apps
-from django.db import DEFAULT_DB_ALIAS, IntegrityError, OperationalError, connections, transaction
+from django.db import (
+    DEFAULT_DB_ALIAS,
+    DatabaseError,
+    IntegrityError,
+    OperationalError,
+    connections,
+    transaction,
+)
 
 from sandcorp_kit.core.clock import now
+from sandcorp_kit.core.context import current_tenant_or_none
 from sandcorp_kit.core.errors import (
     Conflict,
     FeatureUnavailable,
@@ -83,9 +97,13 @@ class OpsNotMigrated(Conflict):
 
 
 # --- 형식 ---
-class Kind(Protocol):
+class Kind[T](Protocol):
     def clean(self, value: object) -> Stored:
         """`value`(파이썬 값이나 저장 모양)를 검사해 저장 모양으로. 틀리면 `ValueError`."""
+        ...
+
+    def load(self, stored: Stored) -> T:
+        """저장 모양을 지금 선언으로 다시 검사해 파이썬 값으로. 틀리면 `ValueError`."""
         ...
 
     def describe(self) -> dict[str, Stored]: ...
@@ -102,6 +120,9 @@ class Int:
         if not self.min <= value <= self.max:
             raise ValueError("out_of_range")
         return value
+
+    def load(self, stored: Stored) -> int:
+        return cast(int, self.clean(stored))
 
     def describe(self) -> dict[str, Stored]:
         return {"type": "int", "min": self.min, "max": self.max}
@@ -129,6 +150,9 @@ class Decimal:
             raise ValueError("out_of_range")
         return str(number.quantize(_Decimal(1).scaleb(-self.places)))
 
+    def load(self, stored: Stored) -> _Decimal:
+        return _Decimal(cast(str, self.clean(stored)))
+
     def describe(self) -> dict[str, Stored]:
         return {
             "type": "decimal",
@@ -145,6 +169,9 @@ class Bool:
             raise ValueError("invalid_type")
         return value
 
+    def load(self, stored: Stored) -> bool:
+        return cast(bool, self.clean(stored))
+
     def describe(self) -> dict[str, Stored]:
         return {"type": "bool"}
 
@@ -160,6 +187,9 @@ class Choice:
             raise ValueError("out_of_range")
         return value
 
+    def load(self, stored: Stored) -> str:
+        return cast(str, self.clean(stored))
+
     def describe(self) -> dict[str, Stored]:
         return {"type": "choice", "values": ",".join(self.values)}
 
@@ -174,6 +204,9 @@ class Text:
         if len(value) > self.max_len:
             raise ValueError("out_of_range")
         return value
+
+    def load(self, stored: Stored) -> str:
+        return cast(str, self.clean(stored))
 
     def describe(self) -> dict[str, Stored]:
         return {"type": "text", "max_len": self.max_len}
@@ -199,6 +232,9 @@ class Duration:
             raise ValueError("out_of_range")
         return int(seconds)
 
+    def load(self, stored: Stored) -> timedelta:
+        return timedelta(seconds=cast(int, self.clean(stored)))
+
     def describe(self) -> dict[str, Stored]:
         return {
             "type": "duration",
@@ -208,28 +244,70 @@ class Duration:
 
 
 # --- 선언 ---
+Source = Literal["tenant", "global", "default"]
+
+
 @dataclass(frozen=True)
-class OpsSetting:
+class Resolved[T]:
+    """읽은 값 하나 — 파이썬 값, 저장 모양, 출처(테넌트 행·전역 행·선언 기본값)."""
+
+    value: T
+    stored: Stored
+    source: Source
+
+
+@dataclass(frozen=True)
+class OpsSetting[T]:
     name: str
-    kind: Kind
+    kind: Kind[T]
     default: Stored
     scope: Scope
     label: str
     read_scope: str | None = None
 
+    def get(self) -> T:
+        """테넌트 값 → 전역 값 → 선언 기본값(`scope="global"` 은 전역 값 → 기본값).
 
-OPS: dict[str, OpsSetting] = {}
+        테넌트는 지금 문맥(`current_tenant_or_none`)이다. `ops_scope()` 안에서는 테넌트마다 한 번
+        읽은 스냅숏을 쓰고, 밖에서는 매번 DB 에서 읽는다.
+        """
+        return self.resolve(_tenant_key()).value
+
+    def resolve(self, tenant_key: str | None) -> Resolved[T]:
+        """`tenant_key`(테넌트 id 글, 전역이면 None) 범위에서 값과 출처."""
+        global_values, tenant_values = _layers(tenant_key)
+        layers: list[tuple[Source, Mapping[str, Stored]]] = [("global", global_values)]
+        if self.scope == "tenant":
+            layers.insert(0, ("tenant", tenant_values))
+        for source, values in layers:
+            if self.name not in values:
+                continue
+            stored = values[self.name]
+            try:
+                return Resolved(self.kind.load(stored), stored, source)
+            except ValueError as error:  # 선언이 좁아져 범위 밖 — 다음 단계로
+                logger.warning(
+                    "운영 설정 %s: 저장된 %s 값 %r 이 선언에 맞지 않는다(%s) — 다음 단계로",
+                    self.name,
+                    source,
+                    stored,
+                    error,
+                )
+        return Resolved(self.kind.load(self.default), self.default, "default")
 
 
-def ops_setting(
+OPS: dict[str, OpsSetting[object]] = {}
+
+
+def ops_setting[T](
     name: str,
-    kind: Kind,
+    kind: Kind[T],
     *,
     default: object,
     scope: Scope,
     label: str,
     read_scope: str | None = None,
-) -> OpsSetting:
+) -> OpsSetting[T]:
     """운영 설정 하나를 선언하고 `OPS` 에 넣는다. 틀린 선언은 설정 오류다."""
     if not _NAME.fullmatch(name):
         raise KitConfigError(f"운영 설정 이름은 `<모듈>.<…>` 소문자: {name!r}")
@@ -246,6 +324,124 @@ def ops_setting(
     setting = OpsSetting(name, kind, stored, scope, label, read_scope)
     OPS[name] = setting
     return setting
+
+
+# --- 읽기 스냅숏 ---
+Layers = tuple[Mapping[str, Stored], Mapping[str, Stored]]  # (전역 행 값, 테넌트 행 값)
+_EMPTY: Final[Mapping[str, Stored]] = MappingProxyType({})
+
+
+@dataclass(eq=False)
+class _Scope:
+    """`ops_scope()` 하나. 스냅숏은 통째로 갈아 끼운다(자식 task 가 같은 객체를 본다)."""
+
+    parent: _Scope | None
+    snapshot: Mapping[str | None, Layers] = field(default_factory=lambda: MappingProxyType({}))
+    written: bool = False
+
+
+_scope: ContextVar[_Scope | None] = ContextVar("sandcorp_kit_ops_scope", default=None)
+
+
+@contextmanager
+def ops_scope() -> Iterator[None]:
+    """읽기 스냅숏 범위 — 들어갈 때 새 스냅숏, 나올 때 이전 범위를 토큰으로 복원(중첩 가능).
+
+    `TenantMiddleware`(요청)·워커(Outbox 행·`JobRun`)·`KitCommand`(명령 하나)가 연다.
+    """
+    token = _scope.set(_Scope(_scope.get()))
+    try:
+        yield
+    finally:
+        _scope.reset(token)
+
+
+def _mark_written() -> None:
+    """쓰기 뒤 — 지금 범위와 바깥 범위 전부 스냅숏을 버리고 끝날 때까지 DB 에서 읽는다."""
+    scope = _scope.get()
+    while scope is not None:
+        scope.written = True
+        scope.snapshot = MappingProxyType({})
+        scope = scope.parent
+
+
+def _tenant_key() -> str | None:
+    tenant = current_tenant_or_none()
+    return None if tenant is None else str(tenant.pk)
+
+
+def _layers(tenant_key: str | None) -> Layers:
+    scope = _scope.get()
+    if scope is not None and not scope.written:
+        found = scope.snapshot.get(tenant_key)
+        if found is not None:
+            return found
+    layers = _read(tenant_key)
+    if scope is not None and not scope.written:
+        scope.snapshot = MappingProxyType({**scope.snapshot, tenant_key: layers})
+    return layers
+
+
+def _read(tenant_key: str | None, using: str = DEFAULT_DB_ALIAS) -> Layers:
+    """`WHERE scope_key IN ('*', <id>)` 한 번. 표가 없으면(마이그레이션 전) 빈 값 + 운영 로그."""
+    keys = [GLOBAL_SCOPE] if tenant_key is None else [GLOBAL_SCOPE, tenant_key]
+    try:
+        with transaction.atomic(using=using):  # 마이그레이션 전 실패가 바깥 트랜잭션을 깨지 않게
+            rows = dict(
+                OpsSettings.objects.using(using)
+                .filter(scope_key__in=keys)
+                .values_list("scope_key", "values")
+            )
+    except DatabaseError:
+        tables = connections[using].introspection.table_names()
+        if OpsSettings._meta.db_table in tables:
+            raise
+        logger.warning("운영 설정 표가 없다(kit_core 마이그레이션 전) — 선언 기본값을 쓴다")
+        return _EMPTY, _EMPTY
+    found_global = rows.get(GLOBAL_SCOPE)
+    found_tenant = None if tenant_key is None else rows.get(tenant_key)
+    return (
+        _EMPTY if found_global is None else MappingProxyType(dict(found_global)),
+        _EMPTY if found_tenant is None else MappingProxyType(dict(found_tenant)),
+    )
+
+
+class SettingView(TypedDict):
+    """`GET /kit/ops/settings`·`kit_ops list` 의 한 줄."""
+
+    name: str
+    label: str
+    scope: Scope
+    kind: dict[str, Stored]
+    value: Stored
+    source: Source | None
+    hidden: bool
+
+
+def list_settings(
+    tenant: Tenant | None, *, can_read: Callable[[str], bool] | None = None
+) -> list[SettingView]:
+    """선언한 설정 전부(이름 순)의 값·출처. `can_read(read_scope)` 가 거짓이면 값·출처를 숨긴다."""
+    key = None if tenant is None else str(tenant.pk)
+    views: list[SettingView] = []
+    for name in sorted(OPS):
+        setting = OPS[name]
+        hidden = bool(setting.read_scope) and not (
+            can_read is None or can_read(cast(str, setting.read_scope))
+        )
+        found = None if hidden else setting.resolve(key)
+        views.append(
+            SettingView(
+                name=name,
+                label=setting.label,
+                scope=setting.scope,
+                kind=setting.kind.describe(),
+                value=None if found is None else found.stored,
+                source=None if found is None else found.source,
+                hidden=hidden,
+            )
+        )
+    return views
 
 
 # --- 신뢰된 쓰기 진입점 ---
@@ -405,6 +601,7 @@ def update_ops_settings(
             row.values = {**before, **{name: after for name, (_, after) in changes.items()}}
             row.version += 1
             row.save(using=using, update_fields=["values", "version"])
+            _mark_written()
             at = now()
             for name, (old, new) in changes.items():
                 OpsSettingChange.objects.using(using).create(
@@ -453,7 +650,7 @@ def update_ops_settings(
 class Declared:
     """마이그레이션 파일에 고정한 선언(그때 판의 형식·범위). 지금 선언과 무관하게 돈다."""
 
-    kind: Kind
+    kind: Kind[object]
     scope: Scope = "tenant"
 
 

@@ -373,7 +373,7 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 
 ## 운영 설정 `core.ops`
 
-업무 정책값(예약 취소 마감, 수수료 bp)을 재배포 없이 바꾸고 이력을 남긴다. 배포 설정(`SANDCORP_KIT` — 환경마다 다른 것·비밀·바깥 주소)과 겹치지 않는다. 읽기(`get()`·스냅숏 `ops_scope`·`GET /kit/ops/settings`·`kit_ops list`)는 다음 판에서 더한다.
+업무 정책값(예약 취소 마감, 수수료 bp)을 재배포 없이 바꾸고 이력을 남긴다. 배포 설정(`SANDCORP_KIT` — 환경마다 다른 것·비밀·바깥 주소)과 겹치지 않는다.
 
 ### 선언
 
@@ -425,6 +425,28 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 - **감사**: `kit_audit` 이 있으면 같은 트랜잭션에서 `record_change("core.ops_setting.update", target_type="kit_core.OpsSettings", target_id=<scope_key>, changes={이름: [before, after]}, meta={reason, via, version})` 한 행. 실패하면 설정·이력도 롤백된다. 없으면 이력만.
 - **신호** `kit_ops_setting_changed(tenant_id, changes, via)` — 트랜잭션 안에서 한 번.
 
+### 읽기 `SETTING.get()`
+
+| 규약 | 내용 |
+|---|---|
+| 값 | `tenant` 키: 테넌트 행 → 전역 행 → 선언 기본값. `global` 키: 전역 행 → 기본값. 테넌트는 지금 문맥(`current_tenant_or_none` — 단일 모드는 기본 테넌트). 파이썬 값으로 돌려준다(`Decimal`·`timedelta`) |
+| 다시 검사 | 저장 값을 지금 선언으로 다시 검사한다(`Kind.load`). 범위 밖·형식 틀림이면 다음 단계로 넘어가고 운영 로그 `sandcorp_kit.ops` 경고 |
+| 마이그레이션 전 | 표가 없으면 선언 기본값 + 운영 로그. 읽기는 savepoint 안에서 해 바깥 트랜잭션을 깨지 않는다. 표가 있는데 난 DB 오류는 그대로 올린다 |
+| `resolve(tenant_key)` | 값·저장 모양·출처(`tenant`·`global`·`default`) — `GET`·`kit_ops list` 가 쓴다 |
+
+**스냅숏 `ops_scope()`** — ContextVar 범위. 들어갈 때 새 스냅숏, 나올 때 이전 범위를 토큰으로 복원(중첩 가능).
+
+| 규약 | 내용 |
+|---|---|
+| 키 | `{테넌트 id 또는 None: (전역 행 값, 테넌트 행 값)}`. 범위 안 첫 `get()` 이 그 테넌트의 `WHERE scope_key IN ('*', <id>)` 한 번. `with_tenant` 로 테넌트를 바꾸면 그 테넌트가 따로 한 번 — 다른 테넌트 값을 쓰지 않는다 |
+| 범위 밖 | `get()` 마다 DB |
+| 여는 곳 | `TenantMiddleware`(요청마다), 워커(Outbox 행마다 — 구독 배달 `core.event` 도 Outbox 행이다), `kit_jobs`(`JobRun` 마다 — 테넌트 하위 실행 포함), `KitCommand`(명령 하나) |
+| 비동기 | 스냅숏은 변경 불가 사전을 통째로 갈아 끼운다. 자식 task 는 ContextVar 복사로 같은 범위 객체를 보고, 자식이 연 범위는 부모에 새지 않는다 |
+| 쓰기 뒤 | `update_ops_settings` 가 값을 바꾸면(행 저장 뒤) 지금 범위와 **바깥 범위 전부**의 스냅숏을 버리고 그 범위가 끝날 때까지 `get()` 마다 DB 에서 읽는다(전역 값 변경이 모든 테넌트 fallback 에 닿는다). 같은 범위 객체를 보는 자식 task 의 쓰기도 같다. 커밋 뒤에도 다시 만들지 않는다 — 바깥 롤백 뒤 옛 값이 보인다 |
+| 캐시 | 프로세스 간 캐시 없음 |
+
+**보기** — `GET /kit/ops/settings` → `{"tenant": slug|null, "settings": [{name, label, scope, kind, value, source, hidden}]}`(이름 순). 테넌트는 요청 문맥이고, 주체의 테넌트가 다르면 404. `read_scope` 가 있는 값은 주체가 그 스코프가 없으면(perm 미설치면 늘) `value`·`source` 가 `null`, `hidden: true` — 이름·형식은 보인다. `value` 는 저장 모양(Decimal 글·Duration 초). `kit_ops list [--tenant <slug> | --global]` 은 `<범위> <이름>=<JSON 값> (<출처>)` 줄이고(빼면 단일 모드는 기본 테넌트, 다중 모드는 전역), 운영자 셸이라 숨기지 않는다.
+
 ### 입구
 
 | 입구 | 성공 시험 | 거부 시험 |
@@ -434,9 +456,11 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 | 관리 화면 | 읽기 전용 등록(`OpsSettingsAdmin`·`OpsSettingChangeAdmin`) | `test_admin_post_is_refused`(POST → `PermissionDenied`)·`test_writable_admin_is_e121` |
 | 데이터 마이그레이션 `migrate_values(apps, {name: value}, *, tenant_slug=None, reason, declared={name: Declared(kind, scope)})` — 역사적 모델, 고정 선언으로 검사, 이력 `via=migration`, 감사 없음 | `test_migrate_values_uses_fixed_declaration`(지금 선언이 좁아도 돎, 이력 1행) | 고정 선언 밖 이름 → `KitConfigError` |
 | 직접 ORM 쓰기 | — | 검사기 `test_check_transitions_ops.py`(S001–S006) |
-| 읽기 `get()`·`GET`·`kit_ops list` | 해당 없음 — Y16 | 해당 없음 — Y16 |
+| 읽기 `get()` | `test_core_ops_read.py::test_get_falls_back_tenant_then_global_then_default`·`test_ten_gets_in_scope_are_one_select`·`test_tenant_loop_reads_once_per_tenant_and_never_reuses`, 데모 `test_teacher_reads_academy_deadline_and_booking_code_sees_it` | `test_stored_value_outside_declaration_falls_to_next_step`·`test_get_before_migration_is_default_and_logs` |
+| 읽기 `GET /kit/ops/settings` | `test_get_lists_values_sources_and_kinds`, 데모 | `test_get_hides_read_scope_value_without_that_scope`·`test_get_refusals`(익명 401·다른 테넌트 회원 403·다른 테넌트 주체 404) |
+| 읽기 `kit_ops list` | `test_kit_ops_list_tenant_and_global` | `test_kit_ops_list_refusals`(없는 테넌트·이름=값 받음·`set` 범위 없음 → 종료 코드 1) |
 
-주체 줄 거부: `test_non_human_without_trusted_entry_is_refused`(ai·mcp·job·client·표지 없는 system)·`test_job_body_with_system_principal_is_refused`·`test_trusted_entry_cannot_be_forged`. 원자성: `test_audit_failure_rolls_back_everything`·`test_without_audit_module_history_only`·`test_outer_rollback_leaves_nothing`·`test_other_integrity_error_is_not_swallowed`·`test_concurrent_first_tenant_writes_both_land`(PostgreSQL·MySQL). 마이그레이션 되돌림: `test_migration_rollback_then_forward`(0002 로 → readyz `not_migrated`·`W131`·쓰기 409 → 점검을 켠 `migrate` 로 0003 → 전역 행 하나, 그 행을 지우면 `E131`).
+주체 줄 거부: `test_non_human_without_trusted_entry_is_refused`(ai·mcp·job·client·표지 없는 system)·`test_job_body_with_system_principal_is_refused`·`test_trusted_entry_cannot_be_forged`. 원자성: `test_audit_failure_rolls_back_everything`·`test_without_audit_module_history_only`·`test_outer_rollback_leaves_nothing`·`test_other_integrity_error_is_not_swallowed`·`test_concurrent_first_tenant_writes_both_land`(PostgreSQL·MySQL). 스냅숏 쓰기 뒤: `test_write_in_scope_drops_whole_snapshot_and_commit_shows_new`·`test_outer_rollback_shows_old_value`·`test_nested_inner_write_makes_outer_read_db`·`test_child_task_shares_scope_and_its_write_reaches_parent`·`test_asyncio_child_task_sees_parent_scope_and_its_own_scope_does_not_leak`·`test_next_scope_takes_new_snapshot`. 범위 연결: `test_tenant_middleware_opens_scope_per_request`·`test_worker_opens_scope_per_outbox_row`·`test_kit_jobs_tenant_sub_runs_each_open_scope`·`test_kit_command_opens_scope_per_command`. 마이그레이션 되돌림: `test_migration_rollback_then_forward`(0002 로 → readyz `not_migrated`·`W131`·쓰기 409 → 점검을 켠 `migrate` 로 0003 → 전역 행 하나, 그 행을 지우면 `E131`).
 
 호환 벡터: 해당 없음 — 새 도구(옮기는 지금 동작이 없다).
 

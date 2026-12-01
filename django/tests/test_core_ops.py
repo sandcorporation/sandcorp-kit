@@ -1,5 +1,5 @@
 """운영 설정 — 저장·쓰기(M0.2 ④, spec/modules/core.md 「운영 설정」). 입구: PATCH·`kit_ops set`·
-관리 화면·데이터 마이그레이션. 읽기(`get()`·`GET`·`kit_ops list`)는 Y16."""
+관리 화면·데이터 마이그레이션. 읽기는 `test_core_ops_read.py`."""
 
 import json
 import threading
@@ -94,7 +94,9 @@ def test_declarations_are_collected_at_app_load() -> None:
         ("testapp.other", ops.Int(0, 1), 5),  # 기본값 범위 밖
     ],
 )
-def test_bad_declaration_is_config_error(name: str, kind: ops.Kind, default: object) -> None:
+def test_bad_declaration_is_config_error(
+    name: str, kind: ops.Kind[object], default: object
+) -> None:
     with pytest.raises(KitConfigError):
         ops.ops_setting(name, kind, default=default, scope="tenant", label="x")
     assert name not in ops.OPS or name == "testapp.limit"
@@ -111,7 +113,9 @@ def test_bad_declaration_is_config_error(name: str, kind: ops.Kind, default: obj
         (ops.Duration(timedelta(0), timedelta(hours=1)), 60, 60, [3601, -1, 1.5]),
     ],
 )
-def test_kinds_clean(kind: ops.Kind, good: object, stored: object, bad: list[object]) -> None:
+def test_kinds_clean(
+    kind: ops.Kind[object], good: object, stored: object, bad: list[object]
+) -> None:
     assert kind.clean(good) == stored
     for value in bad:
         with pytest.raises(ValueError):
