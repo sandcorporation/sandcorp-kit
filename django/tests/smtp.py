@@ -93,6 +93,7 @@ def scripted_smtp(
     monkeypatch.setattr(smtplib, "SMTP", _fake(server))
     monkeypatch.setattr(DNS_NAME, "_fqdn", "kit.test", raising=False)
     if django.VERSION >= (6, 1):
+        options.setdefault("host", "localhost")  # 6.1 SMTP 는 host 를 요구한다(가짜라 연결 안 함)
         change = override_settings(
             MAILERS={"default": {"BACKEND": GUARDED_BACKEND, "OPTIONS": dict(options)}}
         )

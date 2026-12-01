@@ -513,7 +513,7 @@ def add_deps(repo: Path, projects: Projects, *, python: str) -> None:
 # ── 데모 고객 저장소 ───────────────────────────────────────────────────────────
 
 # 데모 시험이 쓰는 키트 시험 도우미(django/tests/). 고객 저장소에는 복사본이 들어간다.
-DEMO_TEST_HELPERS = ("people.py", "social.py", "oauth.py", "mcp.py", "mail.py")
+DEMO_TEST_HELPERS = ("people.py", "social.py", "oauth.py", "mcp.py", "mail.py", "fake_http.py")
 
 
 def _copy_tracked(prefix: str, dest: Path) -> None:
