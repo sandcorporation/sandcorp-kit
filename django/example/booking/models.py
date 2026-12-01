@@ -21,11 +21,13 @@ CONFIRM_BOOKING = "booking.confirm"
 class Student(TenantScoped):
     name = models.CharField(max_length=100)
     phone = models.CharField(max_length=20)
+    email = models.EmailField(blank=True, default="")
     # 출석 체크 코드의 해시. 어떤 출력에도 나가지 않는다.
     access_code_hash = models.CharField(max_length=128, default="")
 
     kit_fields: ClassVar[FieldRules] = {
         "phone": FieldRule(read_scope=READ_CONTACT),
+        "email": FieldRule(read_scope=READ_CONTACT),
         "access_code_hash": FieldRule(secret=True),
     }
 

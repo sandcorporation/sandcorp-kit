@@ -5,9 +5,12 @@ from collections.abc import Mapping
 from django.db import transaction
 
 from booking.models import CONFIRM_BOOKING, READ_BOOKING, UPDATE_BOOKING, Booking, Course
+from booking.notify import BOOKING_CONFIRMED
+from sandcorp_kit.core.context import current_tenant
 from sandcorp_kit.core.errors import InvalidArgs
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.scoped import get_scoped
+from sandcorp_kit.notify import service as notify
 from sandcorp_kit.perm.check import require
 
 
@@ -32,7 +35,7 @@ def update_booking(
     """메모를 고치고 상태를 바꾼다. 한 트랜잭션 — 상태 바꾸기가 거부되면 메모도 그대로다.
 
     `booking.update` 와 객체 규칙(담당 강사, 원장은 `booking.update_any`)이 필요하고,
-    `confirmed` 로 바꾸려면 `booking.confirm` 도 필요하다.
+    `confirmed` 로 바꾸려면 `booking.confirm` 도 필요하고, 확정 메일이 같은 트랜잭션에 쌓인다.
     거부는 롤백 뒤에도 보안 기록에 남는다(`require`).
     """
     require(principal, UPDATE_BOOKING)
@@ -48,7 +51,26 @@ def update_booking(
                 require(principal, CONFIRM_BOOKING, booking)
             booking.status = status
             booking.save(update_fields=["status"])
+            if status == Booking.Status.CONFIRMED:
+                notify_confirmed(booking)
         return booking
+
+
+def notify_confirmed(booking: Booking) -> None:
+    """예약 확정 메일. 같은 트랜잭션에 쌓고 커밋 뒤 워커가 보낸다(메일 없는 학생은 건너뜀)."""
+    student = booking.student
+    if not student.email:
+        return
+    notify.send(
+        BOOKING_CONFIRMED,
+        to=student.email,
+        vars={
+            "academy": current_tenant().name,
+            "student": student.name,
+            "course": booking.course.name,
+        },
+        related=booking,
+    )
 
 
 UPDATABLE = frozenset({"memo", "starts_at"})

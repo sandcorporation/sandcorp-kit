@@ -1,7 +1,7 @@
 # core — 테넌트·주체·목록·오류
 
 설계: [`docs/design.md`](../../docs/design.md) M0. 벡터: [`vectors/core/`](../vectors/core/).
-Outbox·워커는 뒤 티켓(K13)이 이 문서에 더한다. HTTP 규약: [`openapi/core.yaml`](../openapi/core.yaml).
+Outbox·워커는 「Outbox·워커」 절. HTTP 규약: [`openapi/core.yaml`](../openapi/core.yaml).
 
 ## 설정
 
@@ -10,6 +10,7 @@ SANDCORP_KIT = {
     "TENANCY": "single",          # single | multi. 다른 값은 시스템 점검 오류 kit_core.E003
     "TENANT_RESOLVERS": [...],    # 생략하면 token → header → subdomain
     "TENANT_DOMAIN": "academy.test",  # 서브도메인 해석의 바탕. 없으면 서브도메인 해석 끔
+    "OUTBOX_MAX_LAG": 600,        # 초. 이보다 오래 밀린 pending 행이 있으면 /readyz 503
 }
 ```
 
@@ -209,6 +210,58 @@ HTTP 쪽은 offset 쪽 넘김이라 넘기는 사이에 행이 더해지거나 �
 MCP 쪽(K11·K12)은 같은 정의를 keyset `cursor` 로 감싸 정렬 키가 바뀐 행만 빠지거나 다시 보일 수 있다.
 
 벡터: `vectors/core/list-query.json`, keyset cursor 는 `vectors/mcp/2025-11-25/model-tools.json`.
+
+## Outbox·워커
+
+커밋 뒤에 할 외부 효과(메일·문자·대행사 호출). 전달 보장은 **최소 한 번**.
+
+### `Outbox` 행
+
+| 필드 | 뜻 |
+|---|---|
+| `id` | ULID |
+| `tenant` | 행의 테넌트(전역 작업이면 null). 워커는 이 테넌트로 `with_tenant` 를 열고 처리기를 부른다 |
+| `topic` | 처리기 이름(예: `notify.send`). 등록되지 않은 topic 으로 쓰면 오류 |
+| `payload` | JSON |
+| `idempotency_key` | (`topic`, `idempotency_key`) 유일 — 같은 키로 또 쓰면 앞 행을 돌려준다 |
+| `due_at` | 이 시각 전에는 집지 않는다 |
+| `attempts` / `max_attempts` | 집힐 때마다 1 늘어난다 / 기본 8 |
+| `locked_until` | 임대 끝(집을 때 `now + 5분`) |
+| `status` | `pending`·`sending`·`done`·`dead`·`unknown` |
+| `last_error`, `created_at`, `finished_at` | |
+
+- 행은 업무 변경과 **같은 트랜잭션**에서 쓴다(`outbox.enqueue`). 롤백되면 행도 없다. 보내는 일은 커밋 뒤 워커만 한다 — 요청 프로세스가 커밋 직후 죽어도 행이 남아 다음 워커가 보낸다.
+- 재시도: n 번째 실패 뒤 `[1, 5, 15, 60, 180, 360, 720]` 분의 n 번째 간격 뒤(`due_at`)에 다시. 8번째 실패(`attempts = max_attempts`)에 `dead`. 벡터 [`vectors/core/outbox-retry.json`](../vectors/core/outbox-retry.json).
+
+### 처리기
+
+topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
+
+| `send` 결과 | 행 |
+|---|---|
+| 정상 반환 | `done` |
+| `Retry`(일시 오류) | `pending`, `due_at` 을 재시도 간격만큼 뒤로. 횟수가 다 찼으면 `dead` |
+| `GiveUp`(영구 오류 — 번호·주소 오류) | 곧바로 `dead` |
+
+- 임대가 끝난 `sending` 행 = 앞 워커가 보내다 죽었다. 다시 집은 워커는 보내기 **전에** `lookup` 을 부른다: `done`(이미 닿음 → 보내지 않고 `done`) · `not_found`(다시 보낸다) · `unknown`(재조회할 수 없는 처리기 → 보내지 않고 `unknown`, 사람 확인 대기).
+- `dead`·`unknown` 으로 끝나면 `failed` 를 불러 업무 쪽 상태를 맞춘다.
+- 외부에 `idempotency_key` 를 같이 보낼 수 있으면 보낸다. 받는 쪽 처리기도 이 키로 중복을 버린다.
+
+### 워커 `manage.py kit_worker`
+
+- 한 바퀴: `status=pending AND due_at <= now` 또는 `status=sending AND locked_until < now` 인 행을 `due_at, id` 순으로 최대 20개 `SELECT … FOR UPDATE SKIP LOCKED` 로 집어 `sending`·임대·`attempts+1` 로 커밋한 뒤 하나씩 처리한다. 워커 둘이 같은 행을 집지 않는다.
+- 박동: `WorkerHeartbeat(worker_id, at)` 를 30초마다 쓴다. `worker_id` 기본은 `<호스트>:<pid>`.
+- `--once` 는 한 바퀴만(시험·크론). 빈 바퀴 뒤 `--interval` 초(기본 2) 쉰다.
+- 다른 모듈의 일거리(예: jobs)는 `worker.add_step(step)` 으로 같은 바퀴에 붙는다.
+
+### `/healthz`·`/readyz`
+
+| 경로 | 200 | 503 |
+|---|---|---|
+| `GET /healthz` | 프로세스가 요청을 받는다(바깥 상태를 보지 않음) | — |
+| `GET /readyz` | `{"status": "ok", "checks": {"db": "ok", "outbox": "ok", "worker": "ok"}}` | DB 실패(`db: down`), `OUTBOX_MAX_LAG` 보다 오래 밀린 `pending` 행(`outbox: backlog:<건수>`), 90초 안 박동 없음(`worker: stale`) 중 하나라도 |
+
+워커 박동 감시는 워커 밖에서 한다(납품 운영 템플릿).
 
 ## 시각
 

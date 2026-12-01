@@ -8,6 +8,29 @@ info:
 tags:
   - name: demo
 paths:
+  /healthz:
+    get:
+      summary: 프로세스 생존(바깥 상태를 보지 않는다)
+      responses:
+        "200":
+          description: 살아 있다
+          content:
+            application/json:
+              schema: {type: object, required: [status], properties: {status: {const: ok}}}
+  /readyz:
+    get:
+      summary: 준비 — DB·Outbox 적체·워커 박동(spec/modules/core.md 「/healthz·/readyz」)
+      responses:
+        "200":
+          description: 모두 ok
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Ready"}
+        "503":
+          description: 하나라도 나쁨
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Ready"}
   /api/bookings:
     get:
       tags: [demo]
@@ -109,6 +132,17 @@ components:
       required: false
       schema: {type: integer, minimum: 1, maximum: 200, default: 50}
   schemas:
+    Ready:
+      type: object
+      required: [status, checks]
+      properties:
+        status: {enum: [ok, unavailable]}
+        checks:
+          type: object
+          properties:
+            db: {enum: [ok, down]}
+            outbox: {type: string, description: "ok 또는 backlog:<건수>"}
+            worker: {enum: [ok, stale]}
     Error:
       type: object
       required: [error, message, fields]

@@ -135,3 +135,57 @@ def check_reference_ids(
     found = manager.filter(pk__in=wanted, tenant_id=tenant_id).count()
     if found != len(wanted):
         raise CrossTenantReference(f"{fk.name}: 다른 테넌트의 행을 가리킬 수 없다")
+
+
+class Outbox(models.Model):
+    """커밋 뒤 보낼 외부 효과 한 건(spec/modules/core.md 「Outbox」).
+
+    업무 변경과 같은 트랜잭션에서 `outbox.enqueue` 로 쓴다. 워커만 상태를 바꾼다.
+    테넌트로 갈리지만 `TenantScoped` 가 아니다 — 워커가 모든 테넌트의 행을 집는다.
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "pending"
+        SENDING = "sending"
+        DONE = "done"
+        DEAD = "dead"
+        UNKNOWN = "unknown"
+
+    id = models.CharField(primary_key=True, max_length=26, default=new_ulid, editable=False)
+    tenant = models.ForeignKey(
+        Tenant, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    topic = models.CharField(max_length=100)
+    payload = models.JSONField(default=dict)
+    idempotency_key = models.CharField(max_length=200)
+    due_at = models.DateTimeField()
+    attempts = models.PositiveIntegerField(default=0)
+    max_attempts = models.PositiveIntegerField(default=8)
+    locked_until = models.DateTimeField(null=True, blank=True)
+    last_error = models.TextField(blank=True, default="")
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
+    created_at = models.DateTimeField()
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [  # noqa: RUF012 — Django Meta
+            models.Index(fields=["status", "due_at"], name="kit_core_outbox_due"),
+        ]
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(
+                fields=["topic", "idempotency_key"], name="kit_core_outbox_idempotency"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.topic}:{self.idempotency_key}"
+
+
+class WorkerHeartbeat(models.Model):
+    """`kit_worker` 박동. `/readyz` 가 90초 안의 박동을 본다."""
+
+    worker_id = models.CharField(primary_key=True, max_length=100)
+    at = models.DateTimeField()
+
+    def __str__(self) -> str:
+        return self.worker_id

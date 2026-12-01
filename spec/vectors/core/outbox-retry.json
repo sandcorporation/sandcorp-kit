@@ -1,0 +1,26 @@
+{
+  "vector": "core/outbox-retry",
+  "spec": "spec/modules/core.md#outbox-워커",
+  "description": "일시 오류(Retry)마다 다음 시도까지의 간격(분)과 dead 가 되는 시도 횟수",
+  "fixtures": {},
+  "cases": [
+    {
+      "name": "retry_then_dead_on_eighth",
+      "max_attempts": 8,
+      "failures": 8,
+      "expect": {"waits_minutes": [1, 5, 15, 60, 180, 360, 720], "status": "dead", "attempts": 8}
+    },
+    {
+      "name": "third_attempt_succeeds",
+      "max_attempts": 8,
+      "failures": 2,
+      "expect": {"waits_minutes": [1, 5], "status": "done", "attempts": 3}
+    },
+    {
+      "name": "lower_max_attempts_dies_early",
+      "max_attempts": 3,
+      "failures": 3,
+      "expect": {"waits_minutes": [1, 5], "status": "dead", "attempts": 3}
+    }
+  ]
+}

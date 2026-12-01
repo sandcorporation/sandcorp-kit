@@ -19,6 +19,7 @@ INSTALLED_APPS = [
     "sandcorp_kit.perm",
     "sandcorp_kit.auth",
     "sandcorp_kit.mcp",
+    "sandcorp_kit.notify",
     "booking",
 ]
 MIDDLEWARE = [
@@ -109,6 +110,8 @@ SANDCORP_KIT = {
         "SERVER_NAME": "booking-settlement",
         "SERVER_VERSION": "0.1.0",
     },
+    # 알림(spec/modules/notify.md). 메일은 Django 메일 설정(아래 콘솔)으로 나간다.
+    "NOTIFY": {"CHANNELS": {"email": "sandcorp_kit.notify.channels.SmtpChannel"}},
     # 학원 역할(spec/modules/perm.md 「데모」). owner 는 `*`.
     "PERM": {
         "ROLES": {
