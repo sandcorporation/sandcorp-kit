@@ -1,0 +1,1115 @@
+{
+  "vector": "core/list-query",
+  "spec": "spec/modules/core.md#목록-쿼리",
+  "description": "목록 쿼리(q·filter·sort·group_by·page)와 필드 공개. 읽을 수 없는 필드는 출력·검색에서 빠지고 필터·정렬·집계는 없는 필드와 같은 400 invalid_filter.",
+  "fixtures": {
+    "tenants": {
+      "a": {
+        "slug": "a"
+      },
+      "b": {
+        "slug": "b"
+      }
+    },
+    "field_rules": {
+      "student.phone": {
+        "read_scope": "student.read_contact"
+      },
+      "student.access_code_hash": {
+        "secret": true
+      }
+    },
+    "students": {
+      "kim": {
+        "tenant": "a",
+        "name": "가상 학생 김",
+        "phone": "010-0000-1234",
+        "access_code_hash": "h-1111"
+      },
+      "lee": {
+        "tenant": "a",
+        "name": "가상 학생 이",
+        "phone": "010-0000-5678",
+        "access_code_hash": "h-2222"
+      },
+      "park": {
+        "tenant": "a",
+        "name": "가상 학생 박",
+        "phone": "010-0000-9999",
+        "access_code_hash": "h-3333"
+      },
+      "b_kim": {
+        "tenant": "b",
+        "name": "가상 학생 김",
+        "phone": "010-0000-1234",
+        "access_code_hash": "h-1111"
+      }
+    },
+    "courses": {
+      "a_math": {
+        "tenant": "a",
+        "name": "수학 1반"
+      },
+      "a_eng": {
+        "tenant": "a",
+        "name": "영어 1반"
+      },
+      "b_math": {
+        "tenant": "b",
+        "name": "수학 1반"
+      }
+    },
+    "bookings": {
+      "bk1": {
+        "tenant": "a",
+        "course": "a_math",
+        "student": "kim",
+        "status": "requested"
+      },
+      "bk2": {
+        "tenant": "a",
+        "course": "a_math",
+        "student": "lee",
+        "status": "confirmed"
+      },
+      "bk3": {
+        "tenant": "a",
+        "course": "a_eng",
+        "student": "park",
+        "status": "requested"
+      },
+      "bk4": {
+        "tenant": "a",
+        "course": "a_eng",
+        "student": "kim",
+        "status": "cancelled"
+      },
+      "b_bk": {
+        "tenant": "b",
+        "course": "b_math",
+        "student": "b_kim",
+        "status": "requested"
+      }
+    },
+    "lists": {
+      "bookings": {
+        "model": "booking",
+        "fields": [
+          "status",
+          "memo",
+          "course",
+          "course__name",
+          "student",
+          "student__name",
+          "student__phone"
+        ],
+        "search": [
+          "student__name",
+          "student__phone",
+          "course__name",
+          "memo"
+        ],
+        "filters": {
+          "status": [
+            "exact",
+            "in"
+          ],
+          "course": [
+            "exact",
+            "in"
+          ],
+          "student__name": [
+            "exact"
+          ],
+          "student__phone": [
+            "exact"
+          ]
+        },
+        "sorts": [
+          "status",
+          "course__name",
+          "student__name",
+          "student__phone"
+        ],
+        "group_by": [
+          "status",
+          "course",
+          "student__phone"
+        ]
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "default_order_is_id_and_other_tenant_absent",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {},
+      "expect": {
+        "status": 200,
+        "items": [
+          "bk1",
+          "bk2",
+          "bk3",
+          "bk4"
+        ],
+        "total": 4,
+        "page": 1,
+        "page_size": 50,
+        "keys": [
+          "course",
+          "course__name",
+          "id",
+          "memo",
+          "status",
+          "student",
+          "student__name"
+        ]
+      }
+    },
+    {
+      "name": "phone_hidden_without_scope",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {},
+      "expect": {
+        "status": 200,
+        "items": [
+          "bk1",
+          "bk2",
+          "bk3",
+          "bk4"
+        ],
+        "total": 4,
+        "page": 1,
+        "page_size": 50,
+        "keys": [
+          "course",
+          "course__name",
+          "id",
+          "memo",
+          "status",
+          "student",
+          "student__name"
+        ]
+      }
+    },
+    {
+      "name": "phone_shown_with_scope",
+      "context": "a",
+      "scopes": [
+        "student.read_contact"
+      ],
+      "list": "bookings",
+      "query": {},
+      "expect": {
+        "status": 200,
+        "items": [
+          "bk1",
+          "bk2",
+          "bk3",
+          "bk4"
+        ],
+        "total": 4,
+        "page": 1,
+        "page_size": 50,
+        "keys": [
+          "course",
+          "course__name",
+          "id",
+          "memo",
+          "status",
+          "student",
+          "student__name",
+          "student__phone"
+        ]
+      }
+    },
+    {
+      "name": "search_name_without_scope",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "q": "김"
+      },
+      "expect": {
+        "status": 200,
+        "items": [
+          "bk1",
+          "bk4"
+        ],
+        "total": 2,
+        "page": 1,
+        "page_size": 50,
+        "keys": [
+          "course",
+          "course__name",
+          "id",
+          "memo",
+          "status",
+          "student",
+          "student__name"
+        ]
+      }
+    },
+    {
+      "name": "search_phone_without_scope_ignored",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "q": "0000-1234"
+      },
+      "expect": {
+        "status": 200,
+        "items": [],
+        "total": 0,
+        "page": 1,
+        "page_size": 50,
+        "keys": []
+      }
+    },
+    {
+      "name": "search_other_phone_without_scope_same_result",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "q": "0000-9999"
+      },
+      "expect": {
+        "status": 200,
+        "items": [],
+        "total": 0,
+        "page": 1,
+        "page_size": 50,
+        "keys": []
+      }
+    },
+    {
+      "name": "search_phone_with_scope",
+      "context": "a",
+      "scopes": [
+        "student.read_contact"
+      ],
+      "list": "bookings",
+      "query": {
+        "q": "0000-1234"
+      },
+      "expect": {
+        "status": 200,
+        "items": [
+          "bk1",
+          "bk4"
+        ],
+        "total": 2,
+        "page": 1,
+        "page_size": 50,
+        "keys": [
+          "course",
+          "course__name",
+          "id",
+          "memo",
+          "status",
+          "student",
+          "student__name",
+          "student__phone"
+        ]
+      }
+    },
+    {
+      "name": "search_secret_value_never_matches",
+      "context": "a",
+      "scopes": [
+        "student.read_contact"
+      ],
+      "list": "bookings",
+      "query": {
+        "q": "h-1111"
+      },
+      "expect": {
+        "status": 200,
+        "items": [],
+        "total": 0,
+        "page": 1,
+        "page_size": 50,
+        "keys": []
+      }
+    },
+    {
+      "name": "search_blank_is_no_search",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "q": "  "
+      },
+      "expect": {
+        "status": 200,
+        "items": [
+          "bk1",
+          "bk2",
+          "bk3",
+          "bk4"
+        ],
+        "total": 4,
+        "page": 1,
+        "page_size": 50,
+        "keys": [
+          "course",
+          "course__name",
+          "id",
+          "memo",
+          "status",
+          "student",
+          "student__name"
+        ]
+      }
+    },
+    {
+      "name": "filter_exact",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "filter[status]": "requested"
+      },
+      "expect": {
+        "status": 200,
+        "items": [
+          "bk1",
+          "bk3"
+        ],
+        "total": 2,
+        "page": 1,
+        "page_size": 50,
+        "keys": [
+          "course",
+          "course__name",
+          "id",
+          "memo",
+          "status",
+          "student",
+          "student__name"
+        ]
+      }
+    },
+    {
+      "name": "filter_in",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "filter[status__in]": "requested,confirmed"
+      },
+      "expect": {
+        "status": 200,
+        "items": [
+          "bk1",
+          "bk2",
+          "bk3"
+        ],
+        "total": 3,
+        "page": 1,
+        "page_size": 50,
+        "keys": [
+          "course",
+          "course__name",
+          "id",
+          "memo",
+          "status",
+          "student",
+          "student__name"
+        ]
+      }
+    },
+    {
+      "name": "filter_relation_name_stays_in_tenant",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "filter[student__name]": "가상 학생 김"
+      },
+      "expect": {
+        "status": 200,
+        "items": [
+          "bk1",
+          "bk4"
+        ],
+        "total": 2,
+        "page": 1,
+        "page_size": 50,
+        "keys": [
+          "course",
+          "course__name",
+          "id",
+          "memo",
+          "status",
+          "student",
+          "student__name"
+        ]
+      }
+    },
+    {
+      "name": "filter_phone_with_scope",
+      "context": "a",
+      "scopes": [
+        "student.read_contact"
+      ],
+      "list": "bookings",
+      "query": {
+        "filter[student__phone]": "010-0000-1234"
+      },
+      "expect": {
+        "status": 200,
+        "items": [
+          "bk1",
+          "bk4"
+        ],
+        "total": 2,
+        "page": 1,
+        "page_size": 50,
+        "keys": [
+          "course",
+          "course__name",
+          "id",
+          "memo",
+          "status",
+          "student",
+          "student__name",
+          "student__phone"
+        ]
+      }
+    },
+    {
+      "name": "filter_phone_without_scope_rejected",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "filter[student__phone]": "010-0000-1234"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_filter",
+        "fields": {
+          "filter[student__phone]": [
+            "invalid_filter"
+          ]
+        }
+      }
+    },
+    {
+      "name": "filter_phone_without_scope_rejected_for_absent_value",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "filter[student__phone]": "010-0000-0000"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_filter",
+        "fields": {
+          "filter[student__phone]": [
+            "invalid_filter"
+          ]
+        }
+      }
+    },
+    {
+      "name": "filter_unknown_field_rejected_alike",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "filter[student__address]": "서울"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_filter",
+        "fields": {
+          "filter[student__address]": [
+            "invalid_filter"
+          ]
+        }
+      }
+    },
+    {
+      "name": "filter_field_outside_allowlist_rejected",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "filter[memo]": ""
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_filter",
+        "fields": {
+          "filter[memo]": [
+            "invalid_filter"
+          ]
+        }
+      }
+    },
+    {
+      "name": "filter_secret_rejected_even_with_scope",
+      "context": "a",
+      "scopes": [
+        "student.read_contact"
+      ],
+      "list": "bookings",
+      "query": {
+        "filter[student__access_code_hash]": "h-1111"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_filter",
+        "fields": {
+          "filter[student__access_code_hash]": [
+            "invalid_filter"
+          ]
+        }
+      }
+    },
+    {
+      "name": "filter_phone_in_without_scope_rejected",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "filter[student__phone__in]": "010-0000-1234"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_filter",
+        "fields": {
+          "filter[student__phone__in]": [
+            "invalid_filter"
+          ]
+        }
+      }
+    },
+    {
+      "name": "filter_lookup_outside_allowlist_rejected",
+      "context": "a",
+      "scopes": [
+        "student.read_contact"
+      ],
+      "list": "bookings",
+      "query": {
+        "filter[student__phone__in]": "010-0000-1234"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_filter",
+        "fields": {
+          "filter[student__phone__in]": [
+            "invalid_filter"
+          ]
+        }
+      }
+    },
+    {
+      "name": "filter_bad_value_rejected",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "filter[course]": "abc"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_filter",
+        "fields": {
+          "filter[course]": [
+            "invalid_filter"
+          ]
+        }
+      }
+    },
+    {
+      "name": "filter_malformed_key_rejected",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "filter[status": "requested"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_filter",
+        "fields": {
+          "filter[status": [
+            "invalid_filter"
+          ]
+        }
+      }
+    },
+    {
+      "name": "sort_ties_broken_by_id",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "sort": "status"
+      },
+      "expect": {
+        "status": 200,
+        "items": [
+          "bk4",
+          "bk2",
+          "bk1",
+          "bk3"
+        ],
+        "total": 4,
+        "page": 1,
+        "page_size": 50,
+        "keys": [
+          "course",
+          "course__name",
+          "id",
+          "memo",
+          "status",
+          "student",
+          "student__name"
+        ]
+      }
+    },
+    {
+      "name": "sort_desc_ties_still_by_id_asc",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "sort": "-status"
+      },
+      "expect": {
+        "status": 200,
+        "items": [
+          "bk1",
+          "bk3",
+          "bk2",
+          "bk4"
+        ],
+        "total": 4,
+        "page": 1,
+        "page_size": 50,
+        "keys": [
+          "course",
+          "course__name",
+          "id",
+          "memo",
+          "status",
+          "student",
+          "student__name"
+        ]
+      }
+    },
+    {
+      "name": "sort_two_keys",
+      "context": "a",
+      "scopes": [
+        "student.read_contact"
+      ],
+      "list": "bookings",
+      "query": {
+        "sort": "-status,-student__phone"
+      },
+      "expect": {
+        "status": 200,
+        "items": [
+          "bk3",
+          "bk1",
+          "bk2",
+          "bk4"
+        ],
+        "total": 4,
+        "page": 1,
+        "page_size": 50,
+        "keys": [
+          "course",
+          "course__name",
+          "id",
+          "memo",
+          "status",
+          "student",
+          "student__name",
+          "student__phone"
+        ]
+      }
+    },
+    {
+      "name": "sort_phone_with_scope",
+      "context": "a",
+      "scopes": [
+        "student.read_contact"
+      ],
+      "list": "bookings",
+      "query": {
+        "sort": "-student__phone"
+      },
+      "expect": {
+        "status": 200,
+        "items": [
+          "bk3",
+          "bk2",
+          "bk1",
+          "bk4"
+        ],
+        "total": 4,
+        "page": 1,
+        "page_size": 50,
+        "keys": [
+          "course",
+          "course__name",
+          "id",
+          "memo",
+          "status",
+          "student",
+          "student__name",
+          "student__phone"
+        ]
+      }
+    },
+    {
+      "name": "sort_phone_without_scope_rejected",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "sort": "-student__phone"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_filter",
+        "fields": {
+          "sort": [
+            "invalid_filter"
+          ]
+        }
+      }
+    },
+    {
+      "name": "sort_secret_rejected",
+      "context": "a",
+      "scopes": [
+        "student.read_contact"
+      ],
+      "list": "bookings",
+      "query": {
+        "sort": "student__access_code_hash"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_filter",
+        "fields": {
+          "sort": [
+            "invalid_filter"
+          ]
+        }
+      }
+    },
+    {
+      "name": "sort_outside_allowlist_rejected",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "sort": "memo"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_filter",
+        "fields": {
+          "sort": [
+            "invalid_filter"
+          ]
+        }
+      }
+    },
+    {
+      "name": "page_two",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "page": "2",
+        "page_size": "3"
+      },
+      "expect": {
+        "status": 200,
+        "items": [
+          "bk4"
+        ],
+        "total": 4,
+        "page": 2,
+        "page_size": 3,
+        "keys": [
+          "course",
+          "course__name",
+          "id",
+          "memo",
+          "status",
+          "student",
+          "student__name"
+        ]
+      }
+    },
+    {
+      "name": "page_past_end_is_empty",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "page": "9"
+      },
+      "expect": {
+        "status": 200,
+        "items": [],
+        "total": 4,
+        "page": 9,
+        "page_size": 50,
+        "keys": []
+      }
+    },
+    {
+      "name": "page_size_over_max_rejected",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "page_size": "201"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_filter",
+        "fields": {
+          "page_size": [
+            "invalid_filter"
+          ]
+        }
+      }
+    },
+    {
+      "name": "page_zero_rejected",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "page": "0"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_filter",
+        "fields": {
+          "page": [
+            "invalid_filter"
+          ]
+        }
+      }
+    },
+    {
+      "name": "unknown_param_rejected",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "foo": "1"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_filter",
+        "fields": {
+          "foo": [
+            "invalid_filter"
+          ]
+        }
+      }
+    },
+    {
+      "name": "errors_are_collected",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "filter[student__phone]": "010-0000-1234",
+        "sort": "student__phone",
+        "page": "x"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_filter",
+        "fields": {
+          "filter[student__phone]": [
+            "invalid_filter"
+          ],
+          "sort": [
+            "invalid_filter"
+          ],
+          "page": [
+            "invalid_filter"
+          ]
+        }
+      }
+    },
+    {
+      "name": "group_by_status",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "group_by": "status"
+      },
+      "expect": {
+        "status": 200,
+        "groups": [
+          {
+            "key": {
+              "status": "cancelled"
+            },
+            "count": 1
+          },
+          {
+            "key": {
+              "status": "confirmed"
+            },
+            "count": 1
+          },
+          {
+            "key": {
+              "status": "requested"
+            },
+            "count": 2
+          }
+        ],
+        "total": 4
+      }
+    },
+    {
+      "name": "group_by_relation_applies_filter",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "group_by": "course",
+        "filter[status]": "requested"
+      },
+      "expect": {
+        "status": 200,
+        "groups": [
+          {
+            "key": {
+              "course": "a_math"
+            },
+            "count": 1
+          },
+          {
+            "key": {
+              "course": "a_eng"
+            },
+            "count": 1
+          }
+        ],
+        "total": 2
+      }
+    },
+    {
+      "name": "group_by_phone_with_scope",
+      "context": "a",
+      "scopes": [
+        "student.read_contact"
+      ],
+      "list": "bookings",
+      "query": {
+        "group_by": "student__phone"
+      },
+      "expect": {
+        "status": 200,
+        "groups": [
+          {
+            "key": {
+              "student__phone": "010-0000-1234"
+            },
+            "count": 2
+          },
+          {
+            "key": {
+              "student__phone": "010-0000-5678"
+            },
+            "count": 1
+          },
+          {
+            "key": {
+              "student__phone": "010-0000-9999"
+            },
+            "count": 1
+          }
+        ],
+        "total": 4
+      }
+    },
+    {
+      "name": "group_by_phone_without_scope_rejected",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "group_by": "student__phone"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_filter",
+        "fields": {
+          "group_by": [
+            "invalid_filter"
+          ]
+        }
+      }
+    },
+    {
+      "name": "group_by_secret_rejected",
+      "context": "a",
+      "scopes": [
+        "student.read_contact"
+      ],
+      "list": "bookings",
+      "query": {
+        "group_by": "student__access_code_hash"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_filter",
+        "fields": {
+          "group_by": [
+            "invalid_filter"
+          ]
+        }
+      }
+    },
+    {
+      "name": "group_by_with_sort_rejected",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "group_by": "status",
+        "sort": "status"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_filter",
+        "fields": {
+          "sort": [
+            "invalid_filter"
+          ]
+        }
+      }
+    }
+  ]
+}

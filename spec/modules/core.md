@@ -1,7 +1,7 @@
-# core — 테넌트·주체
+# core — 테넌트·주체·목록·오류
 
 설계: [`docs/design.md`](../../docs/design.md) M0. 벡터: [`vectors/core/`](../vectors/core/).
-목록 규약·오류 형식 전체·Outbox·워커는 뒤 티켓(K03·K13)이 이 문서에 더한다.
+Outbox·워커는 뒤 티켓(K13)이 이 문서에 더한다. HTTP 규약: [`openapi/core.yaml`](../openapi/core.yaml).
 
 ## 설정
 
@@ -108,13 +108,111 @@ FK 대상 검사는 대상 행의 테넌트를 DB 에서 다시 읽어 비교한
 
 벡터: `vectors/core/tenant-isolation.json`.
 
+## 필드 공개
+
+규칙은 **모델 필드**에 붙는다. 목록·(뒤 티켓의) MCP 모델 도구·엑셀·감사 직렬화가 같은 규칙을 읽는다.
+privacy 의 마스킹은 이 위에 얹는 추가 층이다.
+
+| 규칙 | 뜻 |
+|---|---|
+| 허용 목록 | 출력·검색·필터·정렬·집계는 목록 정의에 적은 필드만(기본 거부) |
+| `read_scope` | 주체의 `scopes` 에 이 스코프가 없으면 필드를 **읽을 수 없다** |
+| `secret` | 누구도 읽을 수 없다. 목록 정의에 넣으면 정의 오류. `read_scope` 와 같이 두지 않는다 |
+
+관계 경로(`student__phone`)는 **모든 마디**를 읽을 수 있어야 읽을 수 있다(끝 필드 포함).
+읽을 수 없는 필드는
+
+- 출력에서 키째 빠진다(`null` 이 아니다),
+- `q` 검색 대상에서 빠진다 — 결과가 그 필드 값에 따라 달라지지 않는다,
+- `filter[…]`·`sort`·`group_by` 에 쓰면 허용 목록 밖·없는 필드와 **같은** 400 `invalid_filter` 다(본문의 `message` 도 같다).
+
+Django 선언:
+
+```python
+class Student(TenantScoped):
+    kit_fields: ClassVar[FieldRules] = {
+        "phone": FieldRule(read_scope="student.read_contact"),
+        "access_code_hash": FieldRule(secret=True),
+    }
+```
+
+## 목록 쿼리
+
+### 목록 정의
+
+| 항목 | 규칙 |
+|---|---|
+| `model` | 목록의 모델. 테넌트 모델이면 기본 매니저(문맥 테넌트)에서 시작한다 |
+| `fields` | 출력 필드 경로. `id` 는 언제나 첫 키로 나간다 |
+| `search` | `q` 대상 경로. 글자 필드만 |
+| `filters` | 경로 → 허용 조회(`exact`·`in`) |
+| `sorts` | 정렬 가능 경로 |
+| `group_by` | 집계 가능 경로 |
+| `default_sort` | `sort` 가 없을 때의 정렬(`sorts` 안). 생략하면 `id` 만 |
+
+경로는 `__` 로 잇는 필드 이름이다. 정방향 FK(일대일 포함)만 거치고 끝은 실제 열이다 — 역참조·M2M 은 정의 오류다.
+FK 로 끝나는 경로(`course`)의 값은 대상 행의 `id` 다.
+
+### 요청
+
+`GET <목록>?q=&filter[<경로>]=<값>&filter[<경로>__in]=a,b&sort=-a,b&page=1&page_size=50`
+
+| 인자 | 규칙 |
+|---|---|
+| `q` | 앞뒤 공백을 뗀다. 비면 검색하지 않는다. 읽을 수 있는 검색 경로 가운데 하나라도 값을 포함(대소문자 무시)하면 맞는다. 읽을 수 있는 검색 경로가 하나도 없으면 맞는 행이 없다 |
+| `filter[<경로>]` | 같은 값. 값은 필드 형으로 바꾸고, 못 바꾸면 `invalid_filter` |
+| `filter[<경로>__in]` | 쉼표로 나눈 값 중 하나 |
+| `sort` | 쉼표로 나눈 경로, 앞에 `-` 면 내림차순. 끝에 언제나 `id` 오름차순이 붙어 동률에서도 순서가 고정된다 |
+| `group_by` | 쉼표로 나눈 경로. 있으면 항목 대신 집계를 낸다. `sort` 와 같이 쓰면 `invalid_filter`, `page`·`page_size` 는 쓰지 않는다 |
+| `page` | 1 이상 정수. 기본 1. 끝을 넘으면 빈 `items` |
+| `page_size` | 1–200 정수. 기본 50 |
+
+위에 없는 인자, 같은 인자를 두 번 준 것, 형식이 틀린 `filter[` 키는 모두 `invalid_filter` 다.
+틀린 인자는 **모두 모아** 한 번에 답한다: `fields` 의 키는 인자 이름(`filter[student__phone]`·`sort`·`page`), 값은 `["invalid_filter"]`.
+필터·검색은 집계와 목록 모두에 먼저 적용한다.
+
+### 응답
+
+```json
+{"items": [{"id": 1, "status": "requested", "student__name": "가상 학생 김"}], "total": 4, "page": 1, "page_size": 50}
+```
+
+```json
+{"groups": [{"key": {"status": "cancelled"}, "count": 1}, {"key": {"status": "requested"}, "count": 2}], "total": 3}
+```
+
+집계는 키 경로 오름차순이다. `total` 은 거른 뒤 행 수(집계는 `count` 의 합)다.
+
+### 동시 변경
+
+HTTP 쪽은 offset 쪽 넘김이라 넘기는 사이에 행이 더해지거나 빠지면 **중복·누락이 날 수 있다**.
+MCP 쪽(K11·K12)은 같은 정의를 keyset `cursor` 로 감싸 정렬 키가 바뀐 행만 빠지거나 다시 보일 수 있다.
+
+벡터: `vectors/core/list-query.json`.
+
+## 오류 형식
+
+```json
+{"error": "<code>", "message": "<사람용>", "fields": {"<필드 또는 인자>": ["<code>"]}}
+```
+
+- `fields` 는 언제나 있다(없으면 `{}`).
+- 오류마다 키를 더할 수 있다: 501 `feature_unavailable` 은 `module`(설치되지 않은 모듈 이름).
+- `message` 는 사람용이다. 클라이언트는 `error` 코드로 판단한다.
+- 401/403 은 authkit 표를 따른다(인증 티켓 K07·K08 이 더한다).
+
+Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 형식으로 답한다. 뷰가 직접 답할 때는 `error_response(code, message, status, fields=…)`.
+
 ## 오류 코드
 
 | 코드 | HTTP | 뜻 |
 |---|---|---|
+| `invalid_filter` | 400 | 목록 쿼리 인자가 허용 밖·읽을 수 없는 필드·틀린 값이다 |
+| `invalid_args` | 400 | 요청 본문 인자가 틀렸다(`fields` 에 인자별 코드) |
+| `unauthenticated` | 401 | 로그인·토큰이 없다 |
+| `not_found` | 404 | 없는 행. 다른 테넌트의 행도 같다 |
+| `feature_unavailable` | 501 | 선택 모듈이 없다(본문에 `module`) |
 | `tenant_mismatch` | 400 | 테넌트 후보가 서로 다르다 |
 | `tenant_required` | 400 | 다중 모드에서 문맥 없이 테넌트 행에 닿았다 |
 | `cross_tenant_reference` | 400 | 다른 테넌트 행을 가리키거나 덮어쓰려 했다 |
 | `tenant_forbidden` | 403 | 없는·정지된 테넌트, 또는 활성 멤버십 없음 |
-
-응답 본문은 `{"error": "<code>", "message": "<사람용>"}`.

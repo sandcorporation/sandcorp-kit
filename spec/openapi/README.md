@@ -1,3 +1,7 @@
 # HTTP 규약
 
 목록 쿼리·오류·AI 승인·엑셀 가져오기의 OpenAPI 문서.
+
+| 파일 | 내용 |
+|---|---|
+| [`core.yaml`](core.yaml) | 오류 형식, 목록 쿼리 인자·응답(데모 `GET /api/bookings` 를 예로) |

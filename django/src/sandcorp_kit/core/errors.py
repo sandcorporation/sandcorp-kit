@@ -1,7 +1,108 @@
-"""테넌트 경계 오류. `code` 는 오류 형식(`{"error": code}`)의 값이다."""
+"""오류 형식(spec/modules/core.md 「오류 형식」).
+
+본문은 언제나 `{"error": "<code>", "message": "<사람용>", "fields": {"<필드>": ["<code>"]}}` 이고,
+오류에 따라 키를 더한다(예: 501 `feature_unavailable` 의 `module`).
+"""
+
+from collections.abc import Mapping, Sequence
+
+from django.http import JsonResponse
+
+FieldErrors = Mapping[str, Sequence[str]]
 
 
-class TenantError(Exception):
+class KitError(Exception):
+    """오류 형식으로 답할 수 있는 키트 오류. `process_exception` 이 응답으로 바꾼다."""
+
+    code = "error"
+    status = 400
+
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        fields: FieldErrors | None = None,
+        extra: Mapping[str, str] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.fields: dict[str, list[str]] = {k: list(v) for k, v in (fields or {}).items()}
+        self.extra: dict[str, str] = dict(extra or {})
+
+    def response(self) -> JsonResponse:
+        return error_response(
+            self.code, str(self), self.status, fields=self.fields, extra=self.extra
+        )
+
+
+def error_body(
+    code: str,
+    message: str,
+    *,
+    fields: FieldErrors | None = None,
+    extra: Mapping[str, str] | None = None,
+) -> dict[str, object]:
+    body: dict[str, object] = {
+        "error": code,
+        "message": message,
+        "fields": {k: list(v) for k, v in (fields or {}).items()},
+    }
+    for key, value in (extra or {}).items():
+        if key in body:
+            raise ValueError(f"오류 형식의 고정 키는 덮어쓸 수 없다: {key}")
+        body[key] = value
+    return body
+
+
+def error_response(
+    code: str,
+    message: str,
+    status: int,
+    *,
+    fields: FieldErrors | None = None,
+    extra: Mapping[str, str] | None = None,
+) -> JsonResponse:
+    return JsonResponse(
+        error_body(code, message, fields=fields, extra=extra),
+        status=status,
+        json_dumps_params={"ensure_ascii": False},
+    )
+
+
+class Unauthenticated(KitError):
+    code = "unauthenticated"
+    status = 401
+
+
+class NotFound(KitError):
+    """없는 행. 다른 테넌트의 행도 이것이다(존재를 드러내지 않는다)."""
+
+    code = "not_found"
+    status = 404
+
+
+class InvalidArgs(KitError):
+    code = "invalid_args"
+    status = 400
+
+
+class InvalidFilter(KitError):
+    """목록 쿼리가 허용 목록 밖이거나 읽을 수 없는 필드를 썼거나 값이 틀렸다."""
+
+    code = "invalid_filter"
+    status = 400
+
+
+class FeatureUnavailable(KitError):
+    """선택 모듈이 없어 못 하는 기능. 본문에 `module` 을 더한다."""
+
+    code = "feature_unavailable"
+    status = 501
+
+    def __init__(self, module: str, message: str = "") -> None:
+        super().__init__(message or f"{module} 모듈이 설치되지 않았다", extra={"module": module})
+
+
+class TenantError(KitError):
     code = "tenant_error"
     status = 400
 
