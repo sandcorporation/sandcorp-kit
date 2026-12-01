@@ -17,7 +17,7 @@ import {
 } from "@sandcorp-kit/ui";
 import NextLink from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { COLUMNS, STATUS } from "@/lib/booking";
 import { kit, useMe } from "@/lib/kit";
 
@@ -67,11 +67,17 @@ function BookingsList() {
     [filter, aiFilter, sort, pageNo],
   );
 
+  // 조건이 빨리 바뀌면 응답 순서가 뒤집힐 수 있다 — 마지막 요청의 응답만 쓴다.
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const seq = ++latest.current;
     try {
-      setPage(await kit.list("/api/bookings", query));
+      const got = await kit.list("/api/bookings", query);
+      if (seq !== latest.current) return;
+      setPage(got);
       setError("");
     } catch (e) {
+      if (seq !== latest.current) return;
       setError(e instanceof KitApiError ? e.message : String(e));
     }
   }, [query]);
