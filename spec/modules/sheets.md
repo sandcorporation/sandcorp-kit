@@ -164,6 +164,18 @@ HTTP(`path("kit/sheets/", include(import_urls(<요청 → 주체>)))`, 데모 `/
 
 `committing`(임대 유효)·`committed`·`failed`·`expired` 를 확정하면 409 `import_state`.
 
+전이표 `sheets.importing.IMPORT`(spec/modules/core.md 「상태 전이표」, 벡터 [`vectors/sheets/transitions.json`](../vectors/sheets/transitions.json)):
+
+| 간선 | 출발 → 도착 | 쓰는 자리 |
+|---|---|---|
+| 생성 | `validated` 만(`check_initial`) | `upload` |
+| `commit` | `uploaded`·`validated`·`committing`(`locked_until` 이 NULL 이거나 `<= NOW`) → `committing` | `_claim` — 행 잠금 아래, guard 는 읽은 상태. `locked_until` 을 함께 쓴다 |
+| `finish` | 아무 상태 → `committed` | 확정 끝 — 지금 전체 저장(`job.save()`) 그대로 PK 만 본다 |
+| `revert`·`fail` | 아무 상태 → `validated`·`failed` | `_release` — PK 만 본다 |
+| `expire` | 아무 상태 → `expired` | `purge_expired` — 읽은 값이 `uploaded`·`validated` 일 때만 부른다. 끝 상태 행은 상태를 쓰지 않고 내용만 지우고, `committing` 은 건너뛴다 |
+
+`finish`·`revert`·`fail` 이 출발 상태를 보지 않아, 임대가 끝난 뒤 늦게 끝난 확정이 다른 확정의 결과를 덮는다 — 기존 결함 E3(#82), 회귀 벡터 [`vectors/core/compat/transitions/importjob.json`](../vectors/core/compat/transitions/importjob.json) `e3_late_first_commit`.
+
 ### 확정
 
 1. `sheets.import` 확인 → 작업 행을 `FOR UPDATE` 로 잠가 `committing` 으로 바꾸고 커밋(같은 작업 동시 확정은 한쪽만 — 다른 쪽 409 `import_state`).

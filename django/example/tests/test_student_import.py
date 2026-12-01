@@ -194,6 +194,22 @@ def test_reference_deleted_after_preview_fails_revalidation(world: World) -> Non
     assert _coords(after) == {(2, "수업", "not_found")}
 
 
+def test_revalidation_failure_returns_to_validated_and_commits_again(world: World) -> None:
+    """전이표 `revert` 뒤 다시 `commit` — 재검증 실패는 끝 상태가 아니다(M0.2 ② ImportJob)."""
+    job = _upload(world.director, _xlsx([["가상 학생 8", "010-0000-0008", None, "영어 1반"]]))
+    job_id = job.json()["id"]
+    with with_tenant(world.hanbit):
+        Course.objects.filter(name="영어 1반").delete()
+    assert _commit(world.director, job_id).status_code == 409
+    with with_tenant(world.hanbit):
+        Course.objects.create(name="영어 1반")
+    done = _commit(world.director, job_id)
+    assert (done.status_code, done.json()["status"]) == (200, "committed")
+    assert _students(world)["010-0000-0008"] == ("가상 학생 8", "", "영어 1반")
+    again = _commit(world.director, job_id)
+    assert (again.status_code, again.json()["error"]) == (409, "import_state")
+
+
 def test_exported_file_imports_with_no_change(world: World) -> None:
     with with_tenant(world.hanbit):
         Student.objects.create(name="가상 학생 8", phone="010-0000-0008", email="s8@example.com")

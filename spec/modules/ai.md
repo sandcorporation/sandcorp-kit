@@ -76,6 +76,7 @@ SANDCORP_KIT["AI"] = {
 - 실패: 응답 온 오류는 받은 usage 만큼(없으면 0), 응답 없는 오류는 예약액 전부.
 - 워커 `ai.settle_stale`(5분마다, 테넌트마다): 15분 넘게 `pending` 인 실행을 예약액으로 확정(`error`, `unsettled`). 호출 중 프로세스가 죽은 경우다.
 - 벡터: `spec/vectors/ai/cost.json`.
+- 전이표 `ai.budget.AI_RUNS`(spec/modules/core.md 「상태 전이표」, 벡터 [`vectors/ai/transitions.json`](../vectors/ai/transitions.json)): 생성 `pending`·`budget_exceeded`(`reserve` — `check_initial`), `settle_ok`·`settle_refused`·`settle_error` 는 출발 상태 조건 없이 guard `settled_at IS NULL` 만(두 번째 정산은 0행 → `settle` 이 거짓). `settle_stale` 은 `settle_error` 를 부른다. 다른 도착 상태로 `settle` 하면 `KitConfigError`.
 
 ## 흐름
 

@@ -1,0 +1,32 @@
+{
+  "model": "kit_ai.AiRun",
+  "field": "status",
+  "kinds": {
+    "budget_exceeded": "failed",
+    "error": "failed",
+    "ok": "done",
+    "pending": "open",
+    "refused": "failed"
+  },
+  "initial": [
+    "budget_exceeded",
+    "pending"
+  ],
+  "edges": {
+    "settle_error": {
+      "from": "*",
+      "to": "error",
+      "manual": false
+    },
+    "settle_ok": {
+      "from": "*",
+      "to": "ok",
+      "manual": false
+    },
+    "settle_refused": {
+      "from": "*",
+      "to": "refused",
+      "manual": false
+    }
+  }
+}

@@ -91,10 +91,7 @@ MACHINES: dict[tuple[str, str], StateMachine] = {}
 
 # 아직 전이표로 옮기지 않은 대상(모델 라벨 → 상태 열). 옮길 때 그 줄을 지운다. 상태 쓰기 검사기
 # (`tools/check_transitions.py`)와 관리 화면 점검(`kit_core.E121`)이 MACHINES 와 함께 대상으로 본다.
-UNMOVED: Final[dict[str, str]] = {
-    "kit_sheets.ImportJob": "status",
-    "kit_ai.AiRun": "status",
-}
+UNMOVED: Final[dict[str, str]] = {}
 
 
 class StateMachine:
@@ -138,13 +135,16 @@ class StateMachine:
         if not self.can(current, edge):
             raise self._illegal(current, edge)
 
-    def check_initial(self, state: str) -> None:
-        """새 행이 이 상태로 만들어져도 되는가(`initial`)."""
+    def check_initial(self, state: str, obj: models.Model | None = None) -> None:
+        """새 행이 이 상태로 만들어져도 되는가(`initial`). `obj` 를 주면 저장 전 행의 상태 칸을
+        그 상태로 채운다(부른 쪽이 받은 새 인스턴스를 그대로 `save(force_insert=True)` 할 때)."""
         if state not in self.initial:
             raise self.error(
                 f"{self.model.__name__}: {state} 로 만들 수 없다",
                 extra={"current": state, "edge": "create"},
             )
+        if obj is not None:
+            setattr(obj, self.field, state)
 
     def _illegal(self, current: str, edge: str) -> Conflict:
         return self.error(
