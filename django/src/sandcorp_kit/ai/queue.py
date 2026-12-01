@@ -24,7 +24,7 @@ from datetime import timedelta
 
 from django.apps import apps
 from django.db import models, transaction
-from django.db.models import F
+from django.db.models import F, Q
 from django.dispatch import Signal
 
 from sandcorp_kit.ai import actions
@@ -39,6 +39,7 @@ from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import current_tenant
 from sandcorp_kit.core.errors import Conflict, InvalidArgs, KitError, NotFound, NotPermitted
 from sandcorp_kit.core.events import emit
+from sandcorp_kit.core.lease import held as lease_held
 from sandcorp_kit.core.models import Membership
 from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
 from sandcorp_kit.core.scoped import get_scoped, scoped_update
@@ -420,8 +421,10 @@ def rule_member(user_id: str) -> Principal | None:
 
 def _finish(proposal: Proposal, status: str, **values: object) -> Proposal:
     with transaction.atomic():
+        # 주인 조건(E2 #81) — 집을 때의 attempts AND 임대 마감. 늦은 실행자는 새 주인을 덮지 않는다.
+        mine = lease_held(Q(attempts=proposal.attempts), field="lease_until")
         done = scoped_update(
-            Proposal.objects.filter(pk=proposal.pk, status=Proposal.Status.EXECUTING),
+            Proposal.objects.filter(Q(pk=proposal.pk, status=Proposal.Status.EXECUTING) & mine),
             status=status,
             version=F("version") + 1,
             lease_until=None,

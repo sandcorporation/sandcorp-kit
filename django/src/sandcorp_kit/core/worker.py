@@ -17,7 +17,7 @@ from datetime import timedelta
 from django.db import transaction
 from django.db.models import Q
 
-from sandcorp_kit.core import outbox
+from sandcorp_kit.core import lease, outbox
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import worker_gave_up, worker_outcome, worker_report
@@ -85,8 +85,11 @@ def run_once(worker_id: str | None = None) -> Tally:
     """한 바퀴. 처리한 행 수를 센다."""
     worker_id = worker_id or default_worker_id()
     tally = Tally()
-    for row, reclaimed in claim(worker_id):
+    batch = claim(worker_id)
+    for index, (row, reclaimed) in enumerate(batch):
         tally.rows.append(row.pk)
+        # 아직 차례가 오지 않은 행의 임대를 이어 준다 — 앞 행이 오래 걸려도 남에게 넘어가지 않게.
+        lease.keep(Outbox.objects, ((r.pk, _mark(r), outbox.LEASE) for r, _ in batch[index + 1 :]))
         try:
             _process(row, reclaimed, tally)
         except Exception as error:  # 처리기의 예상 밖 예외 — 그 행만 재시도, 묶음은 계속
@@ -109,6 +112,13 @@ def _scope(row: Outbox) -> Iterator[None]:
 
 
 def _process(row: Outbox, reclaimed: bool, tally: Tally) -> None:
+    # 보내기(·재조회) 직전에 임대를 다시 확인하고 늘린다. 이미 끝났으면 손대지 않는다 — 남이 다시
+    # 집었을 수 있고, 아니면 만료 회수가 `lookup` 부터 한다.
+    until = lease.renew(Outbox.objects, row.pk, _mark(row), outbox.LEASE)
+    if until is None:
+        log.warning("Outbox %s: 차례가 왔을 때 임대가 끝나 있었다 — 건너뜀", row.pk)
+        return
+    row.locked_until = until
     handler = outbox.handler_for(row.topic)
     with _scope(row):
         if handler is None:
@@ -151,10 +161,15 @@ def _settle(row: Outbox, handler: outbox.Handler, error: Exception, tally: Tally
     worker_report(error, outcome, source=f"outbox:{row.topic}")  # 상태 확정 뒤
 
 
+def _mark(row: Outbox) -> Q:
+    """주인 표지 — 다른 워커가 다시 집었으면(`attempts` 증가) 맞는 행이 없다."""
+    return Q(status=Outbox.Status.SENDING, attempts=row.attempts)
+
+
 def _mine(row: Outbox) -> Q:
-    """주인 표지 — 임대가 끝나 다른 워커가 다시 집었으면(`attempts` 증가) 맞는 행이 없다.
-    상태(`sending`)는 간선의 출발 상태가 거른다."""
-    return Q(attempts=row.attempts)
+    """주인 조건 — 표지 AND 마감(`locked_until >= now`, 쓰는 순간의 now). 임대가 끝났으면 아무도
+    다시 집지 않았어도 쓰지 않는다 — 만료 회수가 `lookup` 으로 결과를 정한다(E2 #81)."""
+    return lease.held(_mark(row))
 
 
 # 끝 상태 → 간선

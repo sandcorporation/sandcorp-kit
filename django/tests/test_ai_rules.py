@@ -436,6 +436,26 @@ def test_slow_worker_losing_lease_does_not_duplicate_proposal(world: World) -> N
     assert (run.status, run.proposal_id, proposal.draft_text) == ("done", proposal.pk, "B 의 메모")
 
 
+def test_slow_worker_past_lease_does_not_close_even_if_nobody_retook(world: World) -> None:
+    """E2(#81) — AI 를 기다리는 사이 임대가 끝났으면 아무도 다시 잡지 않았어도 닫지 않는다.
+    제안은 되돌리고, 다시 잡은 처리가 한 번 만든다."""
+    make_rule(world, mode="approve")
+    [run] = fire(world)
+
+    def slow(request: LlmRequest) -> LlmResponse:
+        world.clock.advance(rules.LEASE.total_seconds() + 1)
+        return answer("늦은 메모")
+
+    world.fake.script(slow, answer("다시 잡은 메모"))
+    assert rules.process(run.pk) is None
+    run.refresh_from_db()
+    assert (run.status, Proposal.objects.count()) == ("running", 0)
+    assert rules.process_due() == {"processed": 1}
+    run.refresh_from_db()
+    proposal = Proposal.objects.get()
+    assert (run.status, proposal.draft_text) == ("done", "다시 잡은 메모")
+
+
 # ── 집계·신호·HTTP ────────────────────────────────────────────────────
 
 

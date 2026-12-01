@@ -21,6 +21,7 @@ from datetime import datetime, timedelta
 from django.db import IntegrityError, transaction
 from django.db.models import Max, Q
 
+from sandcorp_kit.core import lease
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.conf import tenancy
 from sandcorp_kit.core.context import default_tenant, with_tenant
@@ -86,10 +87,23 @@ _END_EDGES: dict[str, str] = {
 def step(worker_id: str) -> int:
     """워커 한 바퀴의 jobs 몫. 계획·실행·집계한 행 수."""
     count = plan()
-    for run, reclaimed in claim(worker_id):
+    for run, reclaimed, rest in _turns(claim(worker_id)):
+        _keep(rest)
         process(run, reclaimed)
         count += 1
     return count + settle()
+
+
+def _turns(
+    batch: list[tuple[JobRun, bool]],
+) -> Iterator[tuple[JobRun, bool, list[tuple[JobRun, bool]]]]:
+    for index, (run, reclaimed) in enumerate(batch):
+        yield run, reclaimed, batch[index + 1 :]
+
+
+def _keep(rest: list[tuple[JobRun, bool]]) -> None:
+    """아직 차례가 오지 않은 행의 임대를 이어 준다 — 앞 본문이 오래 걸려도 남에게 넘어가지 않게."""
+    lease.keep(JobRun.objects, ((r.pk, _mark(r), _lease_length(r)) for r, _ in rest))
 
 
 # --- 계획 ---
@@ -160,10 +174,8 @@ def claim(
             query = query.filter(only)
         for run in query.order_by("scheduled_for", "id")[:limit]:
             reclaimed = run.status == Status.RUNNING
-            job = registry.get(run.key)
-            body = job is not None and not (job.scope == "tenant" and run.run_slot == WHOLE)
             fields = {
-                "locked_until": at + LEASE_MARGIN + (job.timeout if body and job else timedelta()),
+                "locked_until": at + _lease_length(run),
                 "attempts": run.attempts + 1,
                 "started_at": run.started_at or at,
             }
@@ -178,7 +190,21 @@ def claim(
 # --- 실행 ---
 
 
+def _lease_length(run: JobRun) -> timedelta:
+    """본문 있는 등록 작업은 여유 + 시간 한도, 부모(테넌트 전체)·미등록은 여유만."""
+    job = registry.get(run.key)
+    if job is None or (job.scope == "tenant" and run.run_slot == WHOLE):
+        return LEASE_MARGIN
+    return LEASE_MARGIN + job.timeout
+
+
 def process(run: JobRun, reclaimed: bool) -> None:
+    # 본문 직전에 임대를 다시 확인하고 늘린다. 이미 끝났으면 손대지 않는다(E2 #81).
+    until = lease.renew(JobRun.objects, run.pk, _mark(run), _lease_length(run))
+    if until is None:
+        log.warning("작업 %s: 차례가 왔을 때 임대가 끝나 있었다 — 건너뜀", run)
+        return
+    run.locked_until = until
     job = registry.get(run.key)
     if job is None:
         _finish(run, Status.FAILED, error=f"등록되지 않은 작업: {run.key}")
@@ -240,10 +266,14 @@ def _fan_out(parent: JobRun) -> None:
     )
 
 
+def _mark(run: JobRun) -> Q:
+    """주인 표지 — 임대를 다른 워커에게 잃었으면(`attempts` 증가) 맞는 행이 없다."""
+    return Q(status=Status.RUNNING, attempts=run.attempts)
+
+
 def _mine(run: JobRun) -> Q:
-    """주인 표지 — 임대를 다른 워커에게 잃었으면(`attempts` 증가) 맞는 행이 없다.
-    상태(`running`)는 간선의 출발 상태가 거른다."""
-    return Q(attempts=run.attempts)
+    """주인 조건 — 표지 AND 마감(`locked_until >= now`, 쓰는 순간의 now)(E2 #81)."""
+    return lease.held(_mark(run))
 
 
 def _again(run: JobRun, error: str) -> None:
@@ -327,7 +357,8 @@ def run_now(key: str, worker_id: str, at: datetime | None = None) -> JobRun:
     only = Q(pk=root.pk) | Q(parent=root)
     for _ in range(1000):
         claimed = claim(worker_id, only=only)
-        for run, reclaimed in claimed:
+        for run, reclaimed, rest in _turns(claimed):
+            _keep(rest)
             process(run, reclaimed)
         settle()
         root.refresh_from_db()
