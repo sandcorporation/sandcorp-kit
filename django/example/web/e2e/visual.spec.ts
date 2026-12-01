@@ -48,6 +48,12 @@ test("예약 목록", async ({ page }) => {
     page.getByRole("button", { name: "엑셀 내보내기" }),
     table.getByRole("columnheader", { name: /학생/ }),
   ]);
+  // 상태 배지(M8 ② 필수 요소). t5 는 상태 열이 표 가로 스크롤 안이라 캡처 뒤 표 안에서 옮겨 본다.
+  const badge = table.getByRole("row").nth(1).locator("[data-tone]");
+  await badge.scrollIntoViewIfNeeded();
+  await expect(badge).toHaveText(/^(신청|확정|취소|만료)$/);
+  await expectLaidOut(page, [page.getByRole("navigation", { name: "주 메뉴" }), badge]);
+  await expectNoHorizontalOverflow(page);
   expect(errors).toEqual([]);
 });
 

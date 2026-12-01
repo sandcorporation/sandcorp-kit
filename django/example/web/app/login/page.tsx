@@ -1,6 +1,6 @@
 "use client";
 
-import { KitApiError } from "@sandcorp-kit/ui";
+import { KitApiError, sameOriginPath } from "@sandcorp-kit/ui";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type FormEvent, Suspense, useState } from "react";
 import { kit } from "@/lib/kit";
@@ -23,8 +23,7 @@ function LoginForm() {
     setError(null);
     try {
       await kit.login(String(form.get("username") ?? ""), String(form.get("password") ?? ""));
-      // 같은 출처 안의 길만 따른다.
-      router.replace(next?.startsWith("/") && !next.startsWith("//") ? next : "/");
+      router.replace(sameOriginPath(next));
     } catch (e) {
       const code = e instanceof KitApiError ? e.error : "";
       setError(MESSAGES[code] ?? "로그인하지 못했습니다");

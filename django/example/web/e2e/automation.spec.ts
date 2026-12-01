@@ -73,3 +73,17 @@ test("주인: 반려(비밀번호 다시 확인) → 승인 → 상세에서 초
   await page.goto("/automation");
   await expect(page.getByRole("tab", { name: /^승인 대기/ })).toHaveText("승인 대기 2");
 });
+
+test("열람자: 자동화 API 를 한꺼번에 불러도 모두 403(감사 기록 경합으로 500 없음)", async ({
+  page,
+}) => {
+  await signIn(page, "viewer");
+  const statuses = await page.evaluate(async () => {
+    const paths = ["/kit/ai/rules", "/kit/ai/connections"];
+    const calls = Array.from({ length: 8 }, (_, i) =>
+      fetch(paths[i % 2] ?? "", { headers: { "X-Tenant": "hanbit" } }).then((r) => r.status),
+    );
+    return Promise.all(calls);
+  });
+  expect(statuses).toEqual(Array(8).fill(403));
+});

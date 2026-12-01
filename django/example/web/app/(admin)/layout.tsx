@@ -1,6 +1,6 @@
 "use client";
 
-import { AppShell, KitApiError, type LinkProps, type Me } from "@sandcorp-kit/ui";
+import { AppShell, KitApiError, type LinkProps, type Me, sameOriginPath } from "@sandcorp-kit/ui";
 import NextLink from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
@@ -52,7 +52,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
       scopes={me.scopes}
       currentPath={pathname}
       link={Link}
-      onNavigate={(href) => router.push(href)}
+      onNavigate={(href) => router.push(sameOriginPath(href))}
       actions={
         <button
           type="button"

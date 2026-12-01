@@ -8,6 +8,11 @@ const config = {
   // Django 길은 끝 `/` 가 있다. Next 가 지우고 되돌려 보내지 않게 한다.
   skipTrailingSlashRedirect: true,
   poweredByHeader: false,
+  experimental: {
+    // 넘긴 요청이 Django 에서 답을 못 받으면 Next 기본 30초(시험 한도와 같음) 대신 이 시간에 끊어
+    // 502/500 과 「Failed to proxy …」 기록을 남긴다 — 멈춘 채 시험 한도에 걸리지 않게.
+    proxyTimeout: Number(process.env.KIT_PROXY_TIMEOUT_MS ?? 10_000),
+  },
   async rewrites() {
     return [
       // `:path*` 는 끝 `/` 를 떨어뜨린다 — 끝 `/` 가 있는 길을 먼저 맞춘다.

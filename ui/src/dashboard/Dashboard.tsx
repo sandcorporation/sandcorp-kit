@@ -1,6 +1,7 @@
 /** 대시보드 조각(M8) — 숫자 타일·추이 차트(인라인 SVG)·할 일·AI 요약. 서버 값은 모두 글자로 그린다. */
 import type { ReactNode } from "react";
 import { AiBadge, StatusBadge, type Tone } from "../data/StatusBadge.js";
+import { sameOriginPath } from "../nav/redirect.js";
 import type { LinkComponent } from "../shell/AppShell.js";
 
 export interface Stat {
@@ -146,22 +147,26 @@ export function TaskList({
         <p className="p-4 text-kit-muted">{empty}</p>
       ) : (
         <ul>
-          {items.map((task) => (
-            <li
-              key={task.key}
-              className="flex flex-col gap-1 border-b border-kit-line p-4 last:border-b-0"
-            >
-              <span className="flex items-center gap-2">
-                <StatusBadge label={task.label} tone={task.tone ?? "none"} />
-                {task.href && Link ? (
-                  <Link href={task.href} className="text-sm text-kit-accent">
-                    보기
-                  </Link>
-                ) : null}
-              </span>
-              {task.detail ? <span className="text-sm text-kit-muted">{task.detail}</span> : null}
-            </li>
-          ))}
+          {items.map((task) => {
+            // 서버가 준 링크는 같은 출처의 길일 때만 잇는다.
+            const href = sameOriginPath(task.href, "");
+            return (
+              <li
+                key={task.key}
+                className="flex flex-col gap-1 border-b border-kit-line p-4 last:border-b-0"
+              >
+                <span className="flex items-center gap-2">
+                  <StatusBadge label={task.label} tone={task.tone ?? "none"} />
+                  {href && Link ? (
+                    <Link href={href} className="text-sm text-kit-accent">
+                      보기
+                    </Link>
+                  ) : null}
+                </span>
+                {task.detail ? <span className="text-sm text-kit-muted">{task.detail}</span> : null}
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>

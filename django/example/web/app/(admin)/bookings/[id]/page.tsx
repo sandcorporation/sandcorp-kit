@@ -10,6 +10,7 @@ import {
   type Row,
   Timeline,
   type TimelineItem,
+  useLatestGate,
 } from "@sandcorp-kit/ui";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -34,21 +35,28 @@ export default function BookingDetailPage() {
   const [nextError, setNextError] = useState("");
 
   const canAudit = hasScope(me.scopes, "audit.read");
+  // 고치기·제안 뒤 다시 읽기나 다른 예약으로 옮김이 겹쳐도 마지막 읽기의 응답만 쓴다.
+  const gate = useLatestGate();
   const load = useCallback(async () => {
+    const current = gate();
     try {
-      setBooking(await kit.get<Row>(`/api/bookings/${encodeURIComponent(id)}`));
+      const got = await kit.get<Row>(`/api/bookings/${encodeURIComponent(id)}`);
+      if (!current()) return;
+      setBooking(got);
     } catch (e) {
-      setError(e instanceof KitApiError ? e.message : String(e));
+      if (current()) setError(e instanceof KitApiError ? e.message : String(e));
       return;
     }
     const actions = await kit
       .get<{ data: NextAction[] }>(`/api/bookings/${encodeURIComponent(id)}/next`)
       .catch(() => ({ data: [] }));
+    if (!current()) return;
     setNext(actions.data);
     if (canAudit) {
-      setTimeline(await kit.timeline("booking", id).catch(() => null));
+      const items = await kit.timeline("booking", id).catch(() => null);
+      if (current()) setTimeline(items);
     }
-  }, [id, canAudit]);
+  }, [id, canAudit, gate]);
 
   useEffect(() => {
     void load();

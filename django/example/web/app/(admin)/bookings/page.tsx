@@ -14,10 +14,11 @@ import {
   type ListQuery,
   periodFilter,
   type Row,
+  useLatestGate,
 } from "@sandcorp-kit/ui";
 import NextLink from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { COLUMNS, STATUS } from "@/lib/booking";
 import { kit, useMe } from "@/lib/kit";
 
@@ -68,19 +69,20 @@ function BookingsList() {
   );
 
   // 조건이 빨리 바뀌면 응답 순서가 뒤집힐 수 있다 — 마지막 요청의 응답만 쓴다.
-  const latest = useRef(0);
+  const listGate = useLatestGate();
+  const aiGate = useLatestGate();
   const load = useCallback(async () => {
-    const seq = ++latest.current;
+    const current = listGate();
     try {
       const got = await kit.list("/api/bookings", query);
-      if (seq !== latest.current) return;
+      if (!current()) return;
       setPage(got);
       setError("");
     } catch (e) {
-      if (seq !== latest.current) return;
+      if (!current()) return;
       setError(e instanceof KitApiError ? e.message : String(e));
     }
-  }, [query]);
+  }, [query, listGate]);
 
   useEffect(() => {
     void load();
@@ -102,20 +104,23 @@ function BookingsList() {
   };
 
   const aiSearch = async (text: string) => {
+    const current = aiGate();
     setAiBusy(true);
     try {
       const found = await kit.post<{ query: { q?: string; filter?: Record<string, string> } }>(
         "/api/bookings/search",
         { text },
       );
+      // 그 사이 다른 AI 검색이나 손으로 바꾼 조건이 있으면 늦은 답은 버린다.
+      if (!current()) return;
       setFilter({ q: found.query.q ?? "", chips: {} });
       setAiFilter(found.query.filter ?? {});
       setPageNo(1);
       setError("");
     } catch (e) {
-      setError(e instanceof KitApiError ? e.message : String(e));
+      if (current()) setError(e instanceof KitApiError ? e.message : String(e));
     } finally {
-      setAiBusy(false);
+      if (current()) setAiBusy(false);
     }
   };
 
@@ -134,6 +139,8 @@ function BookingsList() {
         onAiSearch={aiSearch}
         aiBusy={aiBusy}
         onChange={(next) => {
+          aiGate();
+          setAiBusy(false);
           setFilter(next);
           setAiFilter({});
           setPageNo(1);

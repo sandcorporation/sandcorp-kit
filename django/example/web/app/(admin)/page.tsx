@@ -11,6 +11,7 @@ import {
   TaskList,
   TrendChart,
   type TrendPoint,
+  useLatestGate,
 } from "@sandcorp-kit/ui";
 import NextLink from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -38,14 +39,18 @@ export default function DashboardPage() {
   const [summaryError, setSummaryError] = useState("");
   const [busy, setBusy] = useState(false);
 
+  const gate = useLatestGate();
   const load = useCallback(async () => {
+    const current = gate();
     try {
-      setData(await kit.get<Dashboard>("/api/dashboard"));
+      const got = await kit.get<Dashboard>("/api/dashboard");
+      if (!current()) return;
+      setData(got);
       setError("");
     } catch (e) {
-      setError(e instanceof KitApiError ? e.message : String(e));
+      if (current()) setError(e instanceof KitApiError ? e.message : String(e));
     }
-  }, []);
+  }, [gate]);
   useEffect(() => {
     void load();
   }, [load]);

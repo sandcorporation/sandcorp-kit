@@ -1,4 +1,5 @@
 import { type ComponentType, type ReactNode, useEffect } from "react";
+import { sameOriginPath } from "../nav/redirect.js";
 import { type ShellVariant, THEMES, type ThemeName } from "../themes/tokens.js";
 import { isActive, leaves, type MenuItem, visibleMenu } from "./menu.js";
 
@@ -254,7 +255,7 @@ function useShortcuts(
 }
 
 function defaultNavigate(href: string): void {
-  window.location.assign(href);
+  window.location.assign(sameOriginPath(href));
 }
 
 /** 관리 화면 뼈대. 메뉴는 데이터이고, 서버가 준 스코프로 거른다. */

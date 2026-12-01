@@ -10,6 +10,7 @@ import {
   RuleCard,
   RunLog,
   type RunTab,
+  useLatestGate,
 } from "@sandcorp-kit/ui";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { kit, useMe } from "@/lib/kit";
@@ -30,26 +31,31 @@ export default function AutomationPage() {
   const [reauth, setReauth] = useState<(() => Promise<void>) | null>(null);
   const [password, setPassword] = useState("");
 
+  // 켜고 끄기·승인 뒤 다시 읽기가 겹치면 늦게 온 옛 목록이 새 목록을 덮는다 — 마지막 것만.
+  const gate = useLatestGate();
   const load = useCallback(async () => {
+    const current = gate();
     try {
       const [r, c] = await Promise.all([
         kit.get<{ data: AiRule[] }>("/kit/ai/rules"),
         kit.get<{ data: AiConnection[] }>("/kit/ai/connections"),
       ]);
+      if (!current()) return;
       setRules(r.data);
       setConnections(c.data);
       setError("");
     } catch (e) {
-      setError(message(e));
+      if (current()) setError(message(e));
     }
     if (canApprove) {
       try {
-        setRuns((await kit.get<{ data: AiProposal[] }>("/kit/ai/proposals")).data);
+        const got = (await kit.get<{ data: AiProposal[] }>("/kit/ai/proposals")).data;
+        if (current()) setRuns(got);
       } catch (e) {
-        setError(message(e));
+        if (current()) setError(message(e));
       }
     }
-  }, [canApprove]);
+  }, [canApprove, gate]);
   useEffect(() => {
     void load();
   }, [load]);

@@ -87,6 +87,8 @@ Tailwind 프리셋은 `kit-bg`·`kit-surface`·`kit-fg`·`kit-muted`·`kit-line`
 - 화면은 서버가 내준 필드·권한만 그린다. 숨김 필드를 클라이언트에서 가리는 것에 기대지 않는다.
   스코프로 단추를 숨기는 것(데모의 읽기 전용 폼·이력 칸)은 표시일 뿐이고, 같은 쓰기는 서버가 거부한다.
 - 세션 쓰기 요청은 `csrftoken` 쿠키 값을 `X-CSRFToken` 로 보낸다([`auth.md`](auth.md) 「세션」). 테넌트는 `X-Tenant`.
+- 바깥에서 온 이동 대상(쿼리 `next`·`return_to`, 서버가 준 링크 `Task.href`, `AppShell` 기본 이동)은 `sameOriginPath(raw, fallback, origin)` 하나로 거른다: `new URL(raw, origin)` 의 origin 이 같고 `raw` 가 `/` 로 시작할 때만 그 길(경로·쿼리·조각), 아니면 `fallback`. `/\evil.com`·탭·개행이 섞인 길·`//evil.com`·`https://evil.com` 은 모두 `fallback`.
+- 비동기로 목록·상세·필터를 불러오는 화면은 `useLatestGate()`(`latestGate`)로 마지막 요청의 응답만 쓴다 — 요청마다 `begin()`, 응답 때 `current()` 가 거짓이면 버린다. 사용자가 조건을 바꾸면 `begin()` 만 불러 진행 중인 응답을 무효로 한다.
 - 컴포넌트에 자기 설명 문구를 넣지 않는다. 빈 상태·오류·되돌릴 수 없는 동작 경고만. 한국어 기본, 문자열 주입 가능.
 
 ## 데모

@@ -71,6 +71,8 @@ export {
   type FormStrings,
   type FormValues,
 } from "./form/Form.js";
+export { latestGate, useLatestGate } from "./nav/latest.js";
+export { sameOriginPath } from "./nav/redirect.js";
 export { hasScope, isScope, isScopePattern } from "./scope/scope.js";
 export {
   type ImportError,
