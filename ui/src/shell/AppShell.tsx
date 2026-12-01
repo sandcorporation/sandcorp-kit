@@ -60,7 +60,7 @@ interface NavProps {
 
 const itemBase = "flex items-center gap-2 rounded-kit px-3 min-h-kit-row text-kit";
 const activeCls = "bg-kit-accent text-kit-surface";
-const idleCls = "text-kit-fg hover:bg-kit-line";
+const idleCls = "text-kit-nav-fg hover:bg-kit-line";
 
 function cls(active: boolean, extra = ""): string {
   return `${itemBase} ${active ? activeCls : idleCls} ${extra}`.trim();
@@ -72,7 +72,7 @@ function current(active: boolean): { "aria-current"?: "page" } {
 
 function SidebarNav({ items, currentPath, Link, label }: NavProps) {
   return (
-    <nav aria-label={label} className="w-56 shrink-0 border-r border-kit-line bg-kit-surface p-3">
+    <nav aria-label={label} className="w-56 shrink-0 border-r border-kit-line bg-kit-nav p-3">
       <ul className="flex flex-col gap-1">
         {leaves(items).map((item) => {
           const active = isActive(item, currentPath);
@@ -114,7 +114,7 @@ function TopNav({ items, currentPath, Link, label }: NavProps) {
 
 function IconBar({ items, currentPath, Link, label }: NavProps) {
   return (
-    <nav aria-label={label} className="w-16 shrink-0 border-r border-kit-line bg-kit-surface py-3">
+    <nav aria-label={label} className="w-16 shrink-0 border-r border-kit-line bg-kit-nav py-3">
       <ul className="flex flex-col items-center gap-2">
         {leaves(items).map((item) => {
           const active = isActive(item, currentPath);
@@ -166,7 +166,7 @@ function TreeNav({
     </ul>
   );
   return (
-    <nav aria-label={label} className="w-60 shrink-0 border-r border-kit-line bg-kit-surface p-2">
+    <nav aria-label={label} className="w-60 shrink-0 border-r border-kit-line bg-kit-nav p-2">
       {render(items, 0)}
     </nav>
   );
@@ -204,7 +204,7 @@ function BottomTabs({ items, currentPath, Link, label }: NavProps) {
   return (
     <nav
       aria-label={label}
-      className="fixed inset-x-0 bottom-0 z-10 border-t border-kit-line bg-kit-surface pb-[env(safe-area-inset-bottom)]"
+      className="fixed inset-x-0 bottom-0 z-10 border-t border-kit-line bg-kit-nav pb-[env(safe-area-inset-bottom)]"
     >
       <ul className="flex">
         {leaves(items)

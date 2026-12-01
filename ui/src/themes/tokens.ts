@@ -1,11 +1,18 @@
 /** 타입 다섯의 토큰. CSS 변수 이름은 `docs/design.md` M8 「토큰」 그대로. */
 
-export const THEME_NAMES = ["t1-classic", "t2-modern", "t3-dark", "t4-dense", "t5-mobile"] as const;
+export const THEME_NAMES = [
+  "t1-classic",
+  "t2-minimal",
+  "t3-dark",
+  "t4-dense",
+  "t5-mobile",
+] as const;
 
 export type ThemeName = (typeof THEME_NAMES)[number];
 
 export type ShellVariant = "sidebar" | "topnav" | "iconbar" | "tree-tabs" | "bottom-tabs";
 
+/** 명세 M8 이 정한 아홉 변수 + 시안(BRIEF)에서 더한 여섯(`--kit-accent-soft`·`--kit-nav-*`·상태 점 셋). */
 export const TOKEN_NAMES = [
   "--kit-bg",
   "--kit-surface",
@@ -16,6 +23,12 @@ export const TOKEN_NAMES = [
   "--kit-row-h",
   "--kit-font-size",
   "--kit-shadow",
+  "--kit-accent-soft",
+  "--kit-nav-bg",
+  "--kit-nav-fg",
+  "--kit-ok",
+  "--kit-warn",
+  "--kit-bad",
 ] as const;
 
 export type TokenName = (typeof TOKEN_NAMES)[number];
@@ -26,80 +39,114 @@ export interface Theme {
   readonly vars: Readonly<Record<TokenName, string>>;
 }
 
+/**
+ * 값은 시안 BRIEF 표에 「색 절제」 값을 덮은 것. 포인트 색은 타입마다 하나이고
+ * `--kit-accent-2` 는 둘째 포인트가 아니라 보조 글자(회색)다.
+ */
 export const THEMES: Readonly<Record<ThemeName, Theme>> = {
   "t1-classic": {
     name: "t1-classic",
     shell: "sidebar",
     vars: {
-      "--kit-bg": "#f4f6f9",
+      "--kit-bg": "#f5f7fa",
       "--kit-surface": "#ffffff",
       "--kit-fg": "#1f2937",
-      "--kit-accent": "#1d4ed8",
-      "--kit-accent-2": "#0369a1",
+      "--kit-accent": "#2f5d9e",
+      "--kit-accent-2": "#6b7280",
       "--kit-radius": "6px",
       "--kit-row-h": "44px",
       "--kit-font-size": "14px",
-      "--kit-shadow": "0 1px 2px rgb(15 23 42 / 0.08)",
+      "--kit-shadow": "0 1px 2px rgb(16 24 40 / 0.06)",
+      "--kit-accent-soft": "#eef1f5",
+      "--kit-nav-bg": "#1e232b",
+      "--kit-nav-fg": "#cbd5e1",
+      "--kit-ok": "#4f7a5a",
+      "--kit-warn": "#a0702e",
+      "--kit-bad": "#a54a44",
     },
   },
-  "t2-modern": {
-    name: "t2-modern",
+  "t2-minimal": {
+    name: "t2-minimal",
     shell: "topnav",
     vars: {
-      "--kit-bg": "#fafaf9",
+      "--kit-bg": "#ffffff",
       "--kit-surface": "#ffffff",
-      "--kit-fg": "#18181b",
-      "--kit-accent": "#6d28d9",
-      "--kit-accent-2": "#be185d",
+      "--kit-fg": "#111111",
+      "--kit-accent": "#2f6f5e",
+      "--kit-accent-2": "#8a8f98",
       "--kit-radius": "12px",
-      "--kit-row-h": "48px",
+      "--kit-row-h": "52px",
       "--kit-font-size": "14px",
-      "--kit-shadow": "0 4px 14px rgb(24 24 27 / 0.08)",
+      "--kit-shadow": "none",
+      "--kit-accent-soft": "#f0f3f2",
+      "--kit-nav-bg": "#ffffff",
+      "--kit-nav-fg": "#8a8f98",
+      "--kit-ok": "#4f7a5a",
+      "--kit-warn": "#a0702e",
+      "--kit-bad": "#a54a44",
     },
   },
   "t3-dark": {
     name: "t3-dark",
     shell: "iconbar",
     vars: {
-      "--kit-bg": "#0f172a",
-      "--kit-surface": "#1e293b",
-      "--kit-fg": "#e2e8f0",
-      "--kit-accent": "#38bdf8",
-      "--kit-accent-2": "#c4b5fd",
-      "--kit-radius": "8px",
+      "--kit-bg": "#111418",
+      "--kit-surface": "#1a1e24",
+      "--kit-fg": "#e4e6e9",
+      "--kit-accent": "#6b8fb3",
+      "--kit-accent-2": "#a3a9b1",
+      "--kit-radius": "10px",
       "--kit-row-h": "40px",
-      "--kit-font-size": "14px",
-      "--kit-shadow": "0 0 0 1px rgb(148 163 184 / 0.16)",
+      "--kit-font-size": "13px",
+      "--kit-shadow": "0 0 0 1px #2a3038",
+      "--kit-accent-soft": "#20252c",
+      "--kit-nav-bg": "#1a1e24",
+      "--kit-nav-fg": "#8a9099",
+      "--kit-ok": "#7fa38a",
+      "--kit-warn": "#c2a06a",
+      "--kit-bad": "#c27c76",
     },
   },
   "t4-dense": {
     name: "t4-dense",
     shell: "tree-tabs",
     vars: {
-      "--kit-bg": "#eef1f5",
+      "--kit-bg": "#eef1f4",
       "--kit-surface": "#ffffff",
-      "--kit-fg": "#111827",
-      "--kit-accent": "#0f766e",
-      "--kit-accent-2": "#b45309",
+      "--kit-fg": "#1e2329",
+      "--kit-accent": "#2e6b66",
+      "--kit-accent-2": "#66707a",
       "--kit-radius": "2px",
       "--kit-row-h": "32px",
       "--kit-font-size": "13px",
       "--kit-shadow": "none",
+      "--kit-accent-soft": "#eef1f1",
+      "--kit-nav-bg": "#ffffff",
+      "--kit-nav-fg": "#66707a",
+      "--kit-ok": "#4f7a5a",
+      "--kit-warn": "#a0702e",
+      "--kit-bad": "#a54a44",
     },
   },
   "t5-mobile": {
     name: "t5-mobile",
     shell: "bottom-tabs",
     vars: {
-      "--kit-bg": "#f4f4f5",
+      "--kit-bg": "#f8fafc",
       "--kit-surface": "#ffffff",
-      "--kit-fg": "#18181b",
-      "--kit-accent": "#15803d",
-      "--kit-accent-2": "#c2410c",
+      "--kit-fg": "#1e2126",
+      "--kit-accent": "#b4532a",
+      "--kit-accent-2": "#64748b",
       "--kit-radius": "16px",
       "--kit-row-h": "56px",
       "--kit-font-size": "16px",
-      "--kit-shadow": "0 2px 8px rgb(24 24 27 / 0.08)",
+      "--kit-shadow": "0 1px 2px rgb(15 23 42 / 0.06)",
+      "--kit-accent-soft": "#f5f1ee",
+      "--kit-nav-bg": "#ffffff",
+      "--kit-nav-fg": "#64748b",
+      "--kit-ok": "#4f7a5a",
+      "--kit-warn": "#a0702e",
+      "--kit-bad": "#a54a44",
     },
   },
 };

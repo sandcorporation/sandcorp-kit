@@ -14,12 +14,36 @@ describe("테마 다섯", () => {
     ]);
   });
 
-  it.each(THEME_NAMES)("%s 는 변수 아홉을 모두 정한다", (name) => {
+  it.each(THEME_NAMES)("%s 는 변수를 모두 정한다", (name) => {
     const css = themeCss(THEMES[name]);
     expect(css.startsWith(`[data-kit-theme="${name}"] {`)).toBe(true);
     for (const token of TOKEN_NAMES) {
       expect(THEMES[name].vars[token]).toMatch(/\S/);
       expect(css).toContain(`${token}: ${THEMES[name].vars[token]};`);
+    }
+  });
+
+  it("포인트·바탕·둥글기는 시안 BRIEF(색 절제) 값이다", () => {
+    const brief: Record<string, [string, string, string]> = {
+      "t1-classic": ["#f5f7fa", "#2f5d9e", "6px"],
+      "t2-minimal": ["#ffffff", "#2f6f5e", "12px"],
+      "t3-dark": ["#111418", "#6b8fb3", "10px"],
+      "t4-dense": ["#eef1f4", "#2e6b66", "2px"],
+      "t5-mobile": ["#f8fafc", "#b4532a", "16px"],
+    };
+    for (const t of THEME_NAMES) {
+      const v = THEMES[t].vars;
+      expect([v["--kit-bg"], v["--kit-accent"], v["--kit-radius"]]).toEqual(brief[t]);
+    }
+    expect(THEMES["t4-dense"].vars["--kit-row-h"]).toBe("32px");
+    expect(THEMES["t4-dense"].vars["--kit-font-size"]).toBe("13px");
+  });
+
+  it("둘째 포인트 색이 없다 — accent-2 는 채도 낮은 회색", () => {
+    for (const t of THEME_NAMES) {
+      const hex = THEMES[t].vars["--kit-accent-2"];
+      const ch = [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
+      expect(Math.max(...ch) - Math.min(...ch)).toBeLessThan(48);
     }
   });
 

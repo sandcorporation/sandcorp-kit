@@ -57,7 +57,7 @@ function LoginForm() {
         />
       </label>
       {error && (
-        <p role="alert" className="text-kit-accent-2">
+        <p role="alert" className="text-kit-bad">
           {error}
         </p>
       )}

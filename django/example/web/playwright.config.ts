@@ -1,7 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
 // 타입 다섯 × Next 서버 하나씩(`KIT_THEME` 는 요청 때 읽는다). Django 는 하나를 같이 쓴다.
-const THEMES = ["t1-classic", "t2-modern", "t3-dark", "t4-dense", "t5-mobile"] as const;
+const THEMES = ["t1-classic", "t2-minimal", "t3-dark", "t4-dense", "t5-mobile"] as const;
 const DJANGO_PORT = 8765;
 const port = (i: number) => 3101 + i;
 const origins = THEMES.map((_, i) => `http://localhost:${port(i)}`).join(",");

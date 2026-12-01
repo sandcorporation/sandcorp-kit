@@ -57,7 +57,7 @@ describe("AppShell", () => {
         {children}
       </a>
     );
-    shell("t2-modern", { link: Link });
+    shell("t2-minimal", { link: Link });
     for (const a of screen.getAllByRole("link")) expect(a.dataset.router).toBe("x");
   });
 

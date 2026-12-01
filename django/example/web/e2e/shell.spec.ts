@@ -3,7 +3,7 @@ import { collectConsoleErrors, expectNoHorizontalOverflow, signIn } from "./supp
 
 const SHELL: Record<string, string> = {
   "t1-classic": "sidebar",
-  "t2-modern": "topnav",
+  "t2-minimal": "topnav",
   "t3-dark": "iconbar",
   "t4-dense": "tree-tabs",
   "t5-mobile": "bottom-tabs",

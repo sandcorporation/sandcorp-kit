@@ -20,7 +20,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Classic: Story = { args: { theme: "t1-classic" } };
-export const Modern: Story = { args: { theme: "t2-modern" } };
+export const Minimal: Story = { args: { theme: "t2-minimal" } };
 export const Dark: Story = { args: { theme: "t3-dark" } };
 export const Dense: Story = { args: { theme: "t4-dense" } };
 export const Mobile: Story = {

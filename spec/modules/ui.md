@@ -16,19 +16,27 @@ import { theme } from "@sandcorp-kit/ui/themes/t1-classic"; // { name, shell, va
 CSS 변수는 `[data-kit-theme="<타입>"]` 아래에 정의된다. `AppShell` 이 뿌리에 `data-kit-theme` 를 단다.
 고객은 같은 선택자로 값을 덮어써 바꾼다(확장 지점 「테마 토큰 덮어쓰기」).
 
-| 변수 | t1-classic | t2-modern | t3-dark | t4-dense | t5-mobile |
-|---|---|---|---|---|---|
-| `--kit-bg` | `#f4f6f9` | `#fafaf9` | `#0f172a` | `#eef1f5` | `#f4f4f5` |
-| `--kit-surface` | `#ffffff` | `#ffffff` | `#1e293b` | `#ffffff` | `#ffffff` |
-| `--kit-fg` | `#1f2937` | `#18181b` | `#e2e8f0` | `#111827` | `#18181b` |
-| `--kit-accent` | `#1d4ed8` | `#6d28d9` | `#38bdf8` | `#0f766e` | `#15803d` |
-| `--kit-accent-2` | `#0369a1` | `#be185d` | `#c4b5fd` | `#b45309` | `#c2410c` |
-| `--kit-radius` | `6px` | `12px` | `8px` | `2px` | `16px` |
-| `--kit-row-h` | `44px` | `48px` | `40px` | `32px` | `56px` |
-| `--kit-font-size` | `14px` | `14px` | `14px` | `13px` | `16px` |
-| `--kit-shadow` | 얕음 | 넓음 | 테두리 | 없음 | 얕음 |
+값은 시안 BRIEF 표에 「색 절제」 값을 덮은 것이다. 포인트 색은 타입마다 하나, `--kit-accent-2` 는 둘째 포인트가 아니라 보조 글자(회색)다.
+명세 M8 의 아홉 변수에 시안에서 쓰는 여섯(`--kit-accent-soft`·`--kit-nav-bg`·`--kit-nav-fg`·`--kit-ok`·`--kit-warn`·`--kit-bad`)을 더했다.
 
-Tailwind 프리셋은 `kit-bg`·`kit-surface`·`kit-fg`·`kit-muted`·`kit-line`·`kit-accent`·`kit-accent-2` 색, `rounded-kit`,
+| 변수 | t1-classic | t2-minimal | t3-dark | t4-dense | t5-mobile |
+|---|---|---|---|---|---|
+| `--kit-bg` | `#f5f7fa` | `#ffffff` | `#111418` | `#eef1f4` | `#f8fafc` |
+| `--kit-surface` | `#ffffff` | `#ffffff` | `#1a1e24` | `#ffffff` | `#ffffff` |
+| `--kit-fg` | `#1f2937` | `#111111` | `#e4e6e9` | `#1e2329` | `#1e2126` |
+| `--kit-accent` | `#2f5d9e` | `#2f6f5e` | `#6b8fb3` | `#2e6b66` | `#b4532a` |
+| `--kit-accent-2` | `#6b7280` | `#8a8f98` | `#a3a9b1` | `#66707a` | `#64748b` |
+| `--kit-accent-soft` | `#eef1f5` | `#f0f3f2` | `#20252c` | `#eef1f1` | `#f5f1ee` |
+| `--kit-nav-bg` / `--kit-nav-fg` | `#1e232b` / `#cbd5e1` | 흰 / `#8a8f98` | `#1a1e24` / `#8a9099` | 흰 / `#66707a` | 흰 / `#64748b` |
+| `--kit-ok`·`--kit-warn`·`--kit-bad` | `#4f7a5a`·`#a0702e`·`#a54a44` | 같음 | `#7fa38a`·`#c2a06a`·`#c27c76` | 같음 | 같음 |
+| `--kit-radius` | `6px` | `12px` | `10px` | `2px` | `16px` |
+| `--kit-row-h` | `44px` | `52px` | `40px` | `32px` | `56px` |
+| `--kit-font-size` | `14px` | `14px` | `13px` | `13px` | `16px` |
+| `--kit-shadow` | 얕음 | 없음 | 테두리 | 없음 | 얕음 |
+
+상태 배지는 회색 바탕 + 점 하나(`--kit-ok`·`--kit-warn`·`--kit-bad`)로 구분한다. 그라데이션·둘째 포인트 색·색 테두리 카드는 쓰지 않는다.
+
+Tailwind 프리셋은 `kit-bg`·`kit-surface`·`kit-fg`·`kit-muted`·`kit-line`·`kit-accent`·`kit-accent-2`·`kit-accent-soft`·`kit-nav`·`kit-nav-fg`·`kit-ok`·`kit-warn`·`kit-bad` 색, `rounded-kit`,
 `shadow-kit`, `h-kit-row`·`min-h-kit-row`, `min-h-touch`·`min-w-touch`(44px), `text-kit`, `font-kit`(Pretendard) 를 준다.
 `kit-muted`·`kit-line` 은 `--kit-fg` 와 `--kit-surface` 에서 `color-mix` 로 만든다.
 
@@ -37,7 +45,7 @@ Tailwind 프리셋은 `kit-bg`·`kit-surface`·`kit-fg`·`kit-muted`·`kit-line`
 | 타입 | `variant` | 모양 |
 |---|---|---|
 | t1-classic | `sidebar` | 왼쪽 메뉴 |
-| t2-modern | `topnav` | 위 가로 메뉴 |
+| t2-minimal | `topnav` | 위 가로 메뉴 |
 | t3-dark | `iconbar` | 왼쪽 아이콘 막대(이름은 `aria-label`·`title`) |
 | t4-dense | `tree-tabs` | 왼쪽 나무 + 하위 탭, 잎 앞 아홉에 `Alt+1…9` 단축키 표시·이동 |
 | t5-mobile | `bottom-tabs` | 아래 탭 최대 다섯, 누를 곳 44×44px 이상(390px 폭 기준) |
