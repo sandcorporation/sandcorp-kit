@@ -117,7 +117,7 @@ def test_opt_out_rejects_bad_number_before_write(tenant: Tenant, typed: str, rea
 
 
 def test_model_write_stores_canonical(tenant: Tenant) -> None:
-    """ORM 으로 바로 써도 번호는 canonical — 다른 모양의 두 번째 행은 유일 제약에 걸린다."""
+    """`save`·`objects.create` 는 번호를 canonical 로 쓴다(나머지 쓰기 길은 아래 리뷰 10 시험)."""
     assert OptOut.objects.create(recipient="010-0000-0001").recipient == "+821000000001"
     assert OptOut.objects.create(recipient="not a number").recipient == "not a number"
 
@@ -142,9 +142,9 @@ def test_unparsed_old_opt_out_still_matches_as_typed(tenant: Tenant) -> None:
 
 
 def _raw(recipient: str, at: datetime) -> int:
-    """옛 모양 그대로 남은 행(정규화 전) — `save` 를 거치지 않고 쓴다."""
+    """옛 모양 그대로 남은 행(정규화 전) — 정규화하는 기본 매니저를 거치지 않고 쓴다."""
     row = OptOut.objects.create(recipient=f"tmp-{recipient}")
-    OptOut.objects.filter(pk=row.pk).update(recipient=recipient, created_at=at)
+    OptOut._base_manager.filter(pk=row.pk).update(recipient=recipient, created_at=at)
     return row.pk
 
 
@@ -218,3 +218,45 @@ def test_merge_migration_is_irreversible() -> None:
         executor.migrate([("kit_notify", "0003_message_default_alias")])
     executor.loader.build_graph()
     assert ("kit_notify", MIGRATION) in executor.loader.applied_migrations
+
+
+# --- 모든 쓰기 길에서 정규화(리뷰 10) ---
+
+
+def test_get_or_create_with_typed_number_finds_canonical_row(tenant: Tenant) -> None:
+    """원문 번호로 `get_or_create` 해도 이미 있는 canonical 행을 찾는다(IntegrityError 아님)."""
+    first = service.opt_out("010-0000-0001")
+    row, created = OptOut.objects.get_or_create(recipient="010 0000 0001")
+    assert (row.pk, created) == (first.pk, False)
+    row, created = OptOut.objects.update_or_create(recipient="01000000001")
+    assert (row.pk, created) == (first.pk, False)
+
+
+def test_bulk_create_and_bulk_update_store_canonical(tenant: Tenant) -> None:
+    from sandcorp_kit.core.scoped import scoped_bulk_create, scoped_bulk_update
+
+    rows = scoped_bulk_create(OptOut, [OptOut(recipient="010-0000-0001")])
+    assert OptOut.objects.get().recipient == "+821000000001"
+    rows[0].recipient = "010-0000-0002"
+    scoped_bulk_update(OptOut, rows, ["recipient"])
+    assert OptOut.objects.get().recipient == "+821000000002"
+    assert service.opted_out("010 0000 0002")
+
+
+def test_queryset_update_stores_canonical(tenant: Tenant) -> None:
+    from sandcorp_kit.core.scoped import scoped_update
+
+    service.opt_out("a@example.com")
+    scoped_update(OptOut.objects.all(), recipient="010-0000-0003")
+    assert OptOut.objects.get().recipient == "+821000000003"
+    assert service.opted_out("01000000003")
+
+
+def test_queryset_update_refuses_expression_for_recipient(tenant: Tenant) -> None:
+    from django.db.models import F
+
+    from sandcorp_kit.core.errors import KitConfigError
+
+    service.opt_out("a@example.com")
+    with pytest.raises(KitConfigError):
+        OptOut.objects.update(recipient=F("recipient"))

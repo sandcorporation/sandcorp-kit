@@ -1,14 +1,17 @@
 """`Template`·`Message`(spec/modules/notify.md). 둘 다 테넌트로 갈린다."""
 
+from __future__ import annotations
+
+from contextvars import ContextVar
 from typing import Any, ClassVar
 
 from django.db import models
 
 from sandcorp_kit.core import phone
-from sandcorp_kit.core.errors import InvalidArgs
+from sandcorp_kit.core.errors import InvalidArgs, KitConfigError
 from sandcorp_kit.core.fields import FieldRule, FieldRules
 from sandcorp_kit.core.ids import new_ulid
-from sandcorp_kit.core.models import Tenant, TenantScoped
+from sandcorp_kit.core.models import Tenant, TenantManager, TenantQuerySet, TenantScoped
 
 
 class ChannelKind(models.TextChoices):
@@ -121,15 +124,78 @@ def opt_out_key(recipient: str) -> str:
         return recipient
 
 
+def _recipient(value: object) -> str:
+    if not isinstance(value, str):
+        raise KitConfigError("OptOut.recipient 에는 식이 아니라 문자열만 쓴다 — 정규화할 수 없다")
+    return opt_out_key(value)
+
+
+def _with_key(values: dict[str, Any]) -> dict[str, Any]:  # Any: ORM 키워드 값
+    return {k: _recipient(v) if k == "recipient" else v for k, v in values.items()}
+
+
+_NORMALIZED: ContextVar[bool] = ContextVar("kit_notify_optout_normalized", default=False)
+
+
+class OptOutQuerySet(TenantQuerySet["OptOut"]):
+    """기본 매니저로 가는 쓰기 길마다 `recipient` 를 `opt_out_key` 로 — `create`·`get_or_create`·
+    `update_or_create`(조회 키도)·`bulk_create`·`bulk_update`·`update`. `_base_manager`·raw SQL 은
+    거치지 않는다(이전·시험의 옛 모양 행 만들기에만 쓴다)."""
+
+    # Any: Django QuerySet 메서드 서명을 그대로 넘긴다.
+    def get_or_create(self, defaults: Any = None, **kwargs: Any) -> tuple[OptOut, bool]:
+        return super().get_or_create(
+            defaults=None if defaults is None else _with_key(dict(defaults)), **_with_key(kwargs)
+        )
+
+    def update_or_create(
+        self, defaults: Any = None, create_defaults: Any = None, **kwargs: Any
+    ) -> tuple[OptOut, bool]:
+        return super().update_or_create(
+            defaults=None if defaults is None else _with_key(dict(defaults)),
+            create_defaults=None if create_defaults is None else _with_key(dict(create_defaults)),
+            **_with_key(kwargs),
+        )
+
+    def bulk_create(self, objs: Any, *args: Any, **kwargs: Any) -> list[OptOut]:
+        objs = list(objs)
+        for obj in objs:
+            obj.recipient = _recipient(obj.recipient)
+        create = super().bulk_create
+        return create(objs, *args, **kwargs)  # check_tenancy: allow — scoped_bulk_create 가 부른다
+
+    def bulk_update(self, objs: Any, fields: Any, *args: Any, **kwargs: Any) -> int:
+        objs, fields = list(objs), list(fields)
+        if "recipient" in fields:
+            for obj in objs:
+                obj.recipient = _recipient(obj.recipient)
+        token = _NORMALIZED.set(True)  # 안에서 부르는 update 의 Case 식은 위에서 정규화한 값이다
+        try:
+            change = super().bulk_update
+            return change(objs, fields, *args, **kwargs)  # check_tenancy: allow — scoped 가 부른다
+        finally:
+            _NORMALIZED.reset(token)
+
+    def update(self, **kwargs: Any) -> int:
+        values = kwargs if _NORMALIZED.get() else _with_key(kwargs)
+        return super().update(**values)  # check_tenancy: allow — scoped_update 가 부른다
+
+
+class OptOutManager(TenantManager["OptOut"]):
+    _queryset_class = OptOutQuerySet
+
+
 class OptOut(TenantScoped):
     """수신 거부. (테넌트, 받는이) 하나가 그 테넌트의 모든 광고 채널 거부다.
 
-    번호는 `canonical` 로 저장한다(`save`). 못 읽는 옛 값·이메일은 원문 그대로 — 대조는
-    `canonical` + 원문(`notify.service.opted_out`).
+    번호는 `canonical` 로 저장한다 — `save` 와 기본 매니저의 쓰기 길 전부(`OptOutQuerySet`).
+    못 읽는 옛 값·이메일은 원문 그대로 — 대조는 `canonical` + 원문(`notify.service.opted_out`).
     """
 
     recipient = models.CharField(max_length=254)
     created_at = models.DateTimeField(auto_now_add=True)
+
+    objects: ClassVar[OptOutManager] = OptOutManager()
 
     def save(self, *args: Any, **kwargs: Any) -> None:  # Any: Model.save 서명을 그대로 넘긴다
         self.recipient = opt_out_key(self.recipient)

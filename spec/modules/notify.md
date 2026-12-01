@@ -62,7 +62,7 @@ SANDCORP_KIT = {
 
 `recipient` — 광고 수신거부 번호·메일. 테넌트 안에서 유일. 한 행이 그 테넌트의 **모든 광고 채널** 거부다.
 
-- 번호는 `core.phone` 의 `canonical` 로 저장한다(쓰는 길이 무엇이든 — `save`). 이메일·못 읽는 옛 값은 원문 그대로.
+- 번호는 `core.phone` 의 `canonical` 로 저장한다 — `save` 와 기본 매니저의 쓰기 길 전부(`create`·`get_or_create`·`update_or_create` 의 조회 키까지·`bulk_create`·`bulk_update`·`update`, 곧 `scoped_*` 헬퍼). `recipient` 에 문자열이 아닌 식을 주면 `KitConfigError`. `_base_manager`·raw SQL 은 정규화하지 않는다(이전·옛 모양 시험 전용). 이메일·못 읽는 옛 값은 원문 그대로.
 - 쓰기 입구 `notify.opt_out(recipient) -> OptOut`: 번호는 `canonical`(같은 번호의 다른 모양이 이미 있으면 그 행), 이메일(`@`)은 원문. 번호로 못 읽으면 400 `invalid_phone`(행 0). 채널 정책(`ACCEPT_KINDS`)과 무관 — 옛 휴대 번호도 받는다.
 - 대조 `opted_out(...)`: 받는이 원문과 그 `canonical` 둘로 찾는다.
 
