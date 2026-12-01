@@ -16,6 +16,7 @@ import {
   ExportButton,
   FilterBar,
   Form,
+  isIsoDate,
   KitApiError,
   type ListPage,
   StatusBadge,
@@ -130,8 +131,19 @@ describe("FilterBar 칸(V3)", () => {
     fireEvent.change(from, { target: { value: "2026-11" } });
     expect(onChange).not.toHaveBeenCalled();
     expect(from.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.change(from, { target: { value: "2026-13-45" } });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(from.getAttribute("aria-invalid")).toBe("true");
     fireEvent.change(from, { target: { value: "2026-11-15" } });
     expect(onChange).toHaveBeenLastCalledWith({ from: "2026-11-15" });
+  });
+
+  it("isIsoDate 는 달력에 있는 날만", () => {
+    expect(isIsoDate("2026-11-28")).toBe(true);
+    expect(isIsoDate("2028-02-29")).toBe(true);
+    expect(isIsoDate("2026-02-29")).toBe(false);
+    expect(isIsoDate("2026-13-45")).toBe(false);
+    expect(isIsoDate("2026-11-1")).toBe(false);
   });
 
   it("검색 칸 자리표시, AI 칸은 흰 바탕 + AI 머리표", () => {
@@ -213,6 +225,30 @@ describe("ExportButton", () => {
 });
 
 describe("Form", () => {
+  it("날짜 칸은 DateField(글자 칸), 실제 날짜가 아니면 보내지 않는다", async () => {
+    const onSubmit = vi.fn(async () => {});
+    const fields = [{ name: "day", label: "날짜", kind: "date" as const }];
+    render(
+      <Form
+        fields={fields}
+        initial={{ day: "2026-11-01" }}
+        schema={z.object({})}
+        onSubmit={onSubmit}
+      />,
+    );
+    const day = screen.getByLabelText("날짜") as HTMLInputElement;
+    expect(day.type).toBe("text");
+    expect(day.placeholder).toBe("YYYY-MM-DD");
+    fireEvent.change(day, { target: { value: "2026-13-45" } });
+    expect(day.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(screen.getByText("값이 올바르지 않습니다")).toBeTruthy());
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.change(day, { target: { value: "2026-11-28" } });
+    fireEvent.click(screen.getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({ day: "2026-11-28" }));
+  });
+
   const schema = z.object({
     memo: z.string().max(200, "200자 이하").optional(),
     status: z.string().optional(),

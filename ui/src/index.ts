@@ -48,10 +48,12 @@ export {
 export {
   type ChipGroup,
   chipFilter,
+  DateField,
   ExportButton,
   FilterBar,
   type FilterBarStrings,
   type FilterValue,
+  isIsoDate,
   periodFilter,
 } from "./data/FilterBar.js";
 export { AiBadge, StatusBadge, type Tone } from "./data/StatusBadge.js";

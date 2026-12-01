@@ -1,5 +1,8 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { KitApiError, type KitClient, type ListQuery } from "../client/client.js";
+import { DateField } from "../form/DateField.js";
+
+export { DateField, isIsoDate } from "../form/DateField.js";
 
 export interface ChipGroup {
   /** 목록 필터 경로. 여러 개를 고르면 `<경로>__in` 으로 보낸다. */
@@ -22,42 +25,6 @@ export function periodFilter(value: FilterValue, path: string): Record<string, s
   if (value.from) out[`${path}__gte`] = value.from;
   if (value.to) out[`${path}__lte`] = `${value.to}T23:59:59`;
   return out;
-}
-
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
-
-/** 날짜 칸 — 브라우저 로캘과 무관하게 `YYYY-MM-DD`. 꼴이 맞거나 비었을 때만 알린다. */
-export function DateField({
-  label,
-  value,
-  onChange,
-  placeholder = "YYYY-MM-DD",
-}: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  placeholder?: string;
-}) {
-  const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
-  const valid = draft === "" || ISO_DATE.test(draft);
-  return (
-    <input
-      type="text"
-      inputMode="numeric"
-      aria-label={label}
-      aria-invalid={valid ? undefined : true}
-      placeholder={placeholder}
-      maxLength={10}
-      value={draft}
-      onChange={(e) => {
-        const next = e.target.value;
-        setDraft(next);
-        if (next === "" || ISO_DATE.test(next)) onChange(next);
-      }}
-      className={`min-h-kit-row w-[8.5rem] rounded-kit border bg-kit-surface px-2 tabular-nums ${valid ? "border-kit-line" : "border-kit-bad"}`}
-    />
-  );
 }
 
 /** 칩 선택 → core.yaml `filter`. 하나면 `<경로>`, 여럿이면 `<경로>__in`. */
