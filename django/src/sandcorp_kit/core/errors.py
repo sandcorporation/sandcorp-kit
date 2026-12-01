@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, ClassVar, Literal
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.exceptions import PermissionDenied as _DjangoPermissionDenied  # noqa: TID251 — 변환 자리
 from django.core.management import CommandError
+from django.dispatch import Signal
 from django.http import Http404, JsonResponse  # noqa: TID251 — 변환 자리
 
 from sandcorp_kit.core.signals import kit_error_answered, kit_ops_alert, kit_worker_denied
@@ -294,7 +295,18 @@ def config_failure(boundary: str, exc: ImproperlyConfigured) -> None:
     응답에는 내용을 싣지 않는다 — 공개 경계는 이것을 부르고 `internal_error` 만 답한다.
     """
     ops_log.error("설정 오류(%s) %s: %s", boundary, type(exc).__name__, exc, exc_info=exc)
-    kit_ops_alert.send(sender=type(exc), boundary=boundary, error=exc)
+    _robust(kit_ops_alert, sender=type(exc), boundary=boundary, error=exc)
+
+
+def _robust(signal: Signal, **kwargs: object) -> None:
+    """곁가지 신호는 `send_robust` 로 — 받는 쪽 예외는 운영 로그에만 남고 부른 쪽 길(상태 확정·
+    응답)을 바꾸지 않는다."""
+    for receiver, result in signal.send_robust(**kwargs):  # type: ignore[arg-type]
+        if isinstance(result, Exception):
+            ops_log.error(
+                "신호 받는 쪽 예외(%s): %s", getattr(receiver, "__qualname__", receiver), result,
+                exc_info=result,
+            )
 
 
 # --- 변환(갈래를 읽는 곳은 여기뿐) ---
@@ -414,20 +426,21 @@ def _worker_text(exc: BaseException, phase: Phase) -> str:
 
 def worker_report(exc: BaseException, outcome: Outcome, *, source: str) -> None:
     """워커 결과의 곁가지 — 운영 알림(`alert`)·보안 기록 신호(`security`). `source` 는
-    `outbox:<topic>`·`job:<key>` 처럼 어느 일거리인지(비밀 없음)."""
+    `outbox:<topic>`·`job:<key>` 처럼 어느 일거리인지(비밀 없음). 행 상태를 확정한 **뒤에**
+    부른다 — 받는 쪽 예외는 로그만(`send_robust`)."""
     if isinstance(exc, ImproperlyConfigured):
         config_failure(f"worker {source}", exc)
     elif outcome.alert:
         ops_log.error("워커 %s 사람 확인 필요 — %s", source, outcome.error)
-        kit_ops_alert.send(sender=type(exc), boundary=f"worker {source}", error=exc)
+        _robust(kit_ops_alert, sender=type(exc), boundary=f"worker {source}", error=exc)
     if outcome.security and isinstance(exc, KitError):
-        kit_worker_denied.send(sender=type(exc), error=exc, source=source)
+        _robust(kit_worker_denied, sender=type(exc), error=exc, source=source)
 
 
 def worker_gave_up(error: str, *, source: str) -> None:
     """재시도를 다 써서 끝났다 — 운영 로그·알림(워커 결과 표 「다 차면」)."""
     ops_log.error("워커 %s 재시도 소진: %s", source, error)
-    kit_ops_alert.send(sender=None, boundary=f"worker {source}", error=error)
+    _robust(kit_ops_alert, sender=None, boundary=f"worker {source}", error=error)
 
 
 def cli_exit(exc: KitError | ImproperlyConfigured) -> CommandError:

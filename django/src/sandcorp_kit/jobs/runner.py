@@ -198,11 +198,11 @@ def process(run: JobRun, reclaimed: bool) -> None:
     except Exception as error:  # 본문 오류는 무엇이든 기록한다(워커는 계속 돈다)
         outcome = worker_outcome(error, phase="run")
         log.warning("작업 %s 실패(%d/%d): %s", run, run.attempts, job.max_attempts, outcome.error)
-        worker_report(error, outcome, source=f"job:{run.key}")
         if outcome.action == "retry" and run.attempts < job.max_attempts:
             _again(run, outcome.error)
         else:
             _finish(run, Status.FAILED, error=outcome.error)
+        worker_report(error, outcome, source=f"job:{run.key}")  # 상태 확정 뒤
         return
     elapsed = now() - started
     output = "" if result is None else str(result)

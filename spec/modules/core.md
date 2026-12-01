@@ -657,7 +657,7 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 
 `TenantError` 는 갈래가 아니라 테넌트 문맥 오류의 표지다(`NoTenantContext`·`CrossTenantReference`·`TenantMismatch`·`TenantForbidden` 이 함께 상속). `TenantMiddleware` 는 표지가 붙은 오류만 자체 거부로 답하고, 보안 기록 action 은 `tenant.resolve` 다.
 
-설정 오류(`KitConfigError`·Django `ImproperlyConfigured`)는 갈래 밖이다. 키트 HTTP 응답 처리기는 500 `internal_error`(클래스 이름·메시지 없음)로 답하고, 원래 클래스·메시지는 운영 로그(`sandcorp_kit.ops`)와 운영 알림 신호 `kit_ops_alert(boundary, error)` 에만 남긴다. 키트 관리 명령(`KitCommand`)은 키트 오류를 `<code>: <메시지>`, 설정 오류를 `설정 오류(<클래스>): <메시지>` 로 종료 코드 1 에 싣는다.
+설정 오류(`KitConfigError`·Django `ImproperlyConfigured`)는 갈래 밖이다. 키트 HTTP 응답 처리기는 500 `internal_error`(클래스 이름·메시지 없음)로 답하고, 원래 클래스·메시지는 운영 로그(`sandcorp_kit.ops`)와 운영 알림 신호 `kit_ops_alert(boundary, error)` 에만 남긴다. 운영 알림·보안 기록 신호(`kit_ops_alert`·`kit_worker_denied`)는 `send_robust` 로 보내고 받는 쪽 예외는 운영 로그에만 남긴다 — 워커는 Outbox·`JobRun` 행 상태를 먼저 확정한 뒤에 보내므로 받는 쪽 예외가 재시도·`running` 남김으로 번지지 않는다. 키트 관리 명령(`KitCommand`)은 키트 오류를 `<code>: <메시지>`, 설정 오류를 `설정 오류(<클래스>): <메시지>` 로 종료 코드 1 에 싣는다.
 
 ## 오류 코드
 

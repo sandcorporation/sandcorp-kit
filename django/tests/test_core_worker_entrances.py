@@ -247,3 +247,76 @@ def test_jobrun_config_error_fails_with_alert(
     run, _ = _job(monkeypatch, KitConfigError("키 없음"))
     assert (run.status, run.error) == ("failed", "KitConfigError: 키 없음")
     assert alerts == ["worker job:t.entrance"]
+
+
+# --- 알림 받는 쪽 예외: 상태를 먼저 확정하고 받는 쪽 예외는 로그만 ---
+
+
+@pytest.fixture
+def broken_receivers() -> Iterator[None]:
+    """`kit_ops_alert`·`kit_worker_denied` 받는 쪽이 터진다."""
+    from sandcorp_kit.core.signals import kit_worker_denied
+
+    def boom(sender: object, **_: object) -> None:
+        raise RuntimeError("받는 쪽 버그")
+
+    kit_ops_alert.connect(boom, weak=False)
+    kit_worker_denied.connect(boom, weak=False)
+    yield
+    kit_ops_alert.disconnect(boom)
+    kit_worker_denied.disconnect(boom)
+
+
+def test_outbox_alert_receiver_exception_keeps_unknown(
+    tenant: Tenant,
+    clock: FixedClock,
+    broken_receivers: None,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    handler = _Handler(raises=[NeedsHuman("응답 없음"), NeedsHuman("응답 없음")])
+    with caplog.at_level(logging.ERROR, logger="sandcorp_kit.ops"):
+        row = _outbox(tenant, handler, clock, picks=2)
+    assert (row.status, row.attempts, handler.sends) == ("unknown", 1, 1)
+    assert any("받는 쪽 예외" in r.getMessage() for r in caplog.records)
+
+
+def test_outbox_denied_receiver_exception_keeps_dead(
+    tenant: Tenant, clock: FixedClock, broken_receivers: None
+) -> None:
+    handler = _Handler(raises=[NotPermitted("권한 없음"), NotPermitted("권한 없음")])
+    row = _outbox(tenant, handler, clock, picks=2)
+    assert (row.status, row.attempts, handler.sends) == ("dead", 1, 1)
+
+
+def test_outbox_gave_up_receiver_exception_keeps_dead(
+    tenant: Tenant, clock: FixedClock, broken_receivers: None
+) -> None:
+    handler = _Handler(raises=[Transient("잠시")] * 20)
+    row = _outbox(tenant, handler, clock, picks=12)
+    assert row.status == "dead"
+
+
+@pytest.mark.django_db
+def test_jobrun_alert_receiver_exception_still_fails(
+    clock: FixedClock,
+    monkeypatch: pytest.MonkeyPatch,
+    broken_receivers: None,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.ERROR, logger="sandcorp_kit.ops"):
+        run, calls = _job(monkeypatch, NeedsHuman("모름"))
+    assert (run.status, run.error, run.locked_until, calls) == (
+        "failed",
+        "needs_human:needs_human",
+        None,
+        1,
+    )
+    assert any("받는 쪽 예외" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.django_db
+def test_jobrun_denied_receiver_exception_still_fails(
+    clock: FixedClock, monkeypatch: pytest.MonkeyPatch, broken_receivers: None
+) -> None:
+    run, _ = _job(monkeypatch, NotPermitted("권한 없음"))
+    assert (run.status, run.locked_until) == ("failed", None)

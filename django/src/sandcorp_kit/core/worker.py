@@ -141,7 +141,6 @@ def _settle(row: Outbox, handler: outbox.Handler, error: Exception, tally: Tally
     log.warning(
         "Outbox %s(%s): %s → %s", row.pk, row.topic, outcome.error, outcome.action, exc_info=error
     )
-    worker_report(error, outcome, source=f"outbox:{row.topic}")
     if outcome.action == "retry":
         _count(tally, _retry(row, handler, outcome.error))
     elif outcome.action == "unknown":
@@ -149,6 +148,7 @@ def _settle(row: Outbox, handler: outbox.Handler, error: Exception, tally: Tally
             tally.unknown += 1
     elif _finish(row, handler, Outbox.Status.DEAD, outcome.error):
         tally.dead += 1
+    worker_report(error, outcome, source=f"outbox:{row.topic}")  # 상태 확정 뒤
 
 
 def _mine(row: Outbox) -> Q:
