@@ -234,8 +234,11 @@ MCP 쪽(K11·K12)은 같은 정의를 keyset `cursor` 로 감싸 정렬 키가 �
 `SANDCORP_KIT["IDS"]` 는 인자 없이 만드는 `Ids`(`token_bytes(n) -> bytes`)의 경로(기본
 `sandcorp_kit.core.ids.SystemIds`, `secrets` 사용). 시험은 `use_ids(SeededIds(씨앗))` 로 정해진 바이트를 끼운다.
 
-`sandcorp_kit/` 안에서 `timezone.now`·`datetime.now`·`time.time`·`uuid4`·`secrets`·`random` 직접 사용은
-ruff `TID251`(`django/pyproject.toml` 의 banned-api)이 막는다. 허용 자리는 `core/clock.py`·`core/ids.py` 뿐이다.
+`sandcorp_kit/` 안에서 `timezone.now`·`datetime.now`·`time.time`·`time.localtime`·`time.gmtime`·`uuid4`·`secrets`·`random`·
+`django.utils.crypto.get_random_string` 직접 사용은 ruff `TID251`(`django/pyproject.toml` 의 banned-api)이 막는다.
+이름만으로 못 가르는 길 — 인자 없는 `timezone.localtime()`·`localdate()`, `import_module("secrets")`·`__import__`,
+`getattr(x, "now")` 처럼 문자열로 꺼내기 — 는 `tools/check_clock.py`(AST, 시험 `test_check_clock.py` 가 키트 코드를 훑는다)가 막는다.
+허용 자리는 `core/clock.py`·`core/ids.py` 뿐이다. 마이그레이션도 예외가 아니다 — 꼭 필요한 줄은 줄 단위 `noqa` 에 까닭을 단다.
 
 ## 오류 형식
 
