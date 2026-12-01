@@ -48,12 +48,16 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "DJ", "RUF"]
 # 한국어 주석·문자열의 전각 문장부호를 허용한다.
 ignore = ["RUF001", "RUF002", "RUF003"]
 
+[tool.ruff.lint.per-file-ignores]
+# 생성된 마이그레이션.
+"**/migrations/*.py" = ["RUF012", "E501"]
+
 [tool.mypy]
 python_version = "3.12"
 strict = true
 plugins = ["mypy_django_plugin.main"]
 mypy_path = ["src", "example"]
-files = ["src", "example", "tests", "conftest.py"]
+files = ["src", "example", "tests", "conftest.py", "../tools"]
 explicit_package_bases = true
 
 [tool.django-stubs]

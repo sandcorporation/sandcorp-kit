@@ -1,0 +1,137 @@
+"""`Tenant`·`Membership`·`TenantScoped`(spec/modules/core.md)."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from typing import Any, ClassVar, Self, TypeVar
+
+from django.conf import settings
+from django.db import models
+
+from sandcorp_kit.core.context import current_tenant
+from sandcorp_kit.core.errors import CrossTenantReference
+from sandcorp_kit.core.ids import new_ulid
+
+
+class Tenant(models.Model):
+    class Status(models.TextChoices):
+        ACTIVE = "active"
+        SUSPENDED = "suspended"
+
+    id = models.CharField(primary_key=True, max_length=26, default=new_ulid, editable=False)
+    slug = models.SlugField(max_length=63, unique=True)
+    name = models.CharField(max_length=200)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.ACTIVE)
+    settings = models.JSONField(default=dict, blank=True)
+
+    def __str__(self) -> str:
+        return self.slug
+
+
+class Membership(models.Model):
+    """테넌트와 내부 사용자의 관계. 역할은 perm 이 붙인다."""
+
+    class Status(models.TextChoices):
+        INVITED = "invited"
+        ACTIVE = "active"
+        DISABLED = "disabled"
+
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="memberships")
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="kit_memberships"
+    )
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.INVITED)
+
+    class Meta:
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(fields=["tenant", "user"], name="kit_core_membership_unique")
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.tenant_id}:{self.user_id}"
+
+
+_S = TypeVar("_S", bound="TenantScoped")
+
+
+class TenantQuerySet(models.QuerySet[_S]):
+    pass
+
+
+class TenantManager(models.Manager[_S]):
+    """기본 매니저. 문맥 테넌트로 거른다(문맥이 없으면 `NoTenantContext`).
+
+    역참조·M2M 관리자도 이 매니저를 쓴다. `_base_manager` 는 Django 기본(거르지 않음)으로 둔다.
+    """
+
+    def get_queryset(self) -> models.QuerySet[_S]:
+        return super().get_queryset().filter(tenant_id=current_tenant().pk)
+
+
+class TenantScoped(models.Model):
+    """테넌트로 갈리는 모델의 바탕.
+
+    격리 경계는 「교차 테넌트 FK 가 생기지 않는다」는 불변식이다. `save` 가 테넌트·FK 대상을
+    검사하고, 대량 변경은 `sandcorp_kit.core.scoped` 의 헬퍼로만 한다.
+    """
+
+    tenant = models.ForeignKey(Tenant, on_delete=models.PROTECT, related_name="+")
+
+    objects: ClassVar[TenantManager[Self]] = TenantManager()
+
+    class Meta:
+        abstract = True
+
+    def save(self, *args: Any, **kwargs: Any) -> None:  # Any: Model.save 의 서명을 그대로 넘긴다
+        tenant = current_tenant()
+        if self.tenant_id is None:
+            self.tenant = tenant
+        elif self.tenant_id != tenant.pk:
+            raise CrossTenantReference("tenant: 문맥 테넌트와 다른 테넌트로 저장할 수 없다")
+        manager = type(self)._base_manager  # check_tenancy: allow — 다른 테넌트 행을 찾아 거부
+        if self.pk is not None and manager.filter(pk=self.pk).exclude(tenant_id=tenant.pk).exists():
+            raise CrossTenantReference("pk: 다른 테넌트의 행을 덮어쓸 수 없다")
+        update_fields: Iterable[str] | None = kwargs.get("update_fields")
+        check_references(type(self), tenant.pk, [self], update_fields)
+        super().save(*args, **kwargs)
+
+
+def tenant_foreign_keys(model: type[models.Model]) -> list[models.ForeignKey[Any, Any]]:
+    """대상이 `TenantScoped` 인 정방향 FK(`tenant` 자신은 빼고)."""
+    return [
+        f
+        for f in model._meta.concrete_fields
+        if isinstance(f, models.ForeignKey)
+        and isinstance(f.related_model, type)
+        and issubclass(f.related_model, TenantScoped)
+    ]
+
+
+def check_references(
+    model: type[models.Model],
+    tenant_id: str,
+    objs: Iterable[models.Model],
+    fields: Iterable[str] | None = None,
+) -> None:
+    """`objs` 의 FK 가 가리키는 행이 모두 `tenant_id` 테넌트에 있는지 본다(FK 하나에 질의 하나)."""
+    names = None if fields is None else set(fields)
+    objs = list(objs)
+    for fk in tenant_foreign_keys(model):
+        if names is not None and fk.name not in names and fk.attname not in names:
+            continue
+        ids = {getattr(o, fk.attname) for o in objs} - {None}
+        check_reference_ids(fk, tenant_id, ids)
+
+
+def check_reference_ids(
+    fk: models.ForeignKey[Any, Any], tenant_id: str, ids: Iterable[object]
+) -> None:
+    wanted = {fk.target_field.to_python(i) for i in ids}
+    if not wanted:
+        return
+    target = fk.related_model
+    assert isinstance(target, type) and issubclass(target, TenantScoped)
+    manager = target._base_manager  # check_tenancy: allow — 대상 테넌트를 직접 비교한다
+    found = manager.filter(pk__in=wanted, tenant_id=tenant_id).count()
+    if found != len(wanted):
+        raise CrossTenantReference(f"{fk.name}: 다른 테넌트의 행을 가리킬 수 없다")

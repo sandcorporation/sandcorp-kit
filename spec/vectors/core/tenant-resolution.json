@@ -1,0 +1,312 @@
+{
+  "vector": "core/tenant-resolution",
+  "spec": "spec/modules/core.md#테넌트-문맥",
+  "description": "요청의 테넌트 문맥 해석. 후보(토큰 claim `tenant`·헤더 `X-Tenant`·서브도메인)는 모두 모아 비교하고, 세션 사용자는 활성 멤버십이 있어야 한다.",
+  "fixtures": {
+    "tenant_domain": "academy.test",
+    "tenants": {
+      "a": {
+        "slug": "a",
+        "status": "active"
+      },
+      "b": {
+        "slug": "b",
+        "status": "active"
+      },
+      "s": {
+        "slug": "s",
+        "status": "suspended"
+      },
+      "default": {
+        "slug": "default",
+        "status": "active"
+      }
+    },
+    "users": {
+      "alice": {
+        "memberships": {
+          "a": "active"
+        }
+      },
+      "dora": {
+        "memberships": {
+          "a": "disabled"
+        }
+      },
+      "ivan": {
+        "memberships": {
+          "a": "invited"
+        }
+      },
+      "sam": {
+        "memberships": {
+          "s": "active"
+        }
+      },
+      "erin": {
+        "memberships": {
+          "default": "disabled"
+        }
+      },
+      "nina": {
+        "memberships": {}
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "header_only",
+      "tenancy": "multi",
+      "request": {
+        "header": "a"
+      },
+      "expect": {
+        "status": 200,
+        "tenant": "a",
+        "principal": null
+      }
+    },
+    {
+      "name": "subdomain_only",
+      "tenancy": "multi",
+      "request": {
+        "subdomain": "a"
+      },
+      "expect": {
+        "status": 200,
+        "tenant": "a",
+        "principal": null
+      }
+    },
+    {
+      "name": "token_only",
+      "tenancy": "multi",
+      "request": {
+        "token": "a"
+      },
+      "expect": {
+        "status": 200,
+        "tenant": "a",
+        "principal": null
+      }
+    },
+    {
+      "name": "all_sources_agree",
+      "tenancy": "multi",
+      "request": {
+        "token": "a",
+        "header": "a",
+        "subdomain": "a"
+      },
+      "expect": {
+        "status": 200,
+        "tenant": "a",
+        "principal": null
+      }
+    },
+    {
+      "name": "no_candidates_no_context",
+      "tenancy": "multi",
+      "request": {},
+      "expect": {
+        "status": 200,
+        "tenant": null,
+        "principal": null
+      }
+    },
+    {
+      "name": "token_and_header_differ",
+      "tenancy": "multi",
+      "request": {
+        "token": "a",
+        "header": "b"
+      },
+      "expect": {
+        "status": 400,
+        "error": "tenant_mismatch"
+      }
+    },
+    {
+      "name": "token_and_subdomain_differ",
+      "tenancy": "multi",
+      "request": {
+        "token": "a",
+        "subdomain": "b"
+      },
+      "expect": {
+        "status": 400,
+        "error": "tenant_mismatch"
+      }
+    },
+    {
+      "name": "header_and_subdomain_differ",
+      "tenancy": "multi",
+      "request": {
+        "header": "a",
+        "subdomain": "b"
+      },
+      "expect": {
+        "status": 400,
+        "error": "tenant_mismatch"
+      }
+    },
+    {
+      "name": "mismatch_checked_before_lookup",
+      "tenancy": "multi",
+      "request": {
+        "token": "s",
+        "header": "missing"
+      },
+      "expect": {
+        "status": 400,
+        "error": "tenant_mismatch"
+      }
+    },
+    {
+      "name": "unknown_tenant_forbidden",
+      "tenancy": "multi",
+      "request": {
+        "header": "missing"
+      },
+      "expect": {
+        "status": 403,
+        "error": "tenant_forbidden"
+      }
+    },
+    {
+      "name": "suspended_tenant_forbidden",
+      "tenancy": "multi",
+      "request": {
+        "header": "s"
+      },
+      "expect": {
+        "status": 403,
+        "error": "tenant_forbidden"
+      }
+    },
+    {
+      "name": "suspended_tenant_forbidden_for_member",
+      "tenancy": "multi",
+      "request": {
+        "header": "s",
+        "session": "sam"
+      },
+      "expect": {
+        "status": 403,
+        "error": "tenant_forbidden"
+      }
+    },
+    {
+      "name": "session_active_member",
+      "tenancy": "multi",
+      "request": {
+        "header": "a",
+        "session": "alice"
+      },
+      "expect": {
+        "status": 200,
+        "tenant": "a",
+        "principal": {
+          "user": "alice",
+          "kind": "user",
+          "via": "web",
+          "membership": true
+        }
+      }
+    },
+    {
+      "name": "session_without_membership_forbidden",
+      "tenancy": "multi",
+      "request": {
+        "header": "b",
+        "session": "alice"
+      },
+      "expect": {
+        "status": 403,
+        "error": "tenant_forbidden"
+      }
+    },
+    {
+      "name": "session_disabled_membership_forbidden",
+      "tenancy": "multi",
+      "request": {
+        "header": "a",
+        "session": "dora"
+      },
+      "expect": {
+        "status": 403,
+        "error": "tenant_forbidden"
+      }
+    },
+    {
+      "name": "session_invited_membership_forbidden",
+      "tenancy": "multi",
+      "request": {
+        "header": "a",
+        "session": "ivan"
+      },
+      "expect": {
+        "status": 403,
+        "error": "tenant_forbidden"
+      }
+    },
+    {
+      "name": "session_without_tenant_has_no_context",
+      "tenancy": "multi",
+      "request": {
+        "session": "alice"
+      },
+      "expect": {
+        "status": 200,
+        "tenant": null,
+        "principal": {
+          "user": "alice",
+          "kind": "user",
+          "via": "web",
+          "membership": false
+        }
+      }
+    },
+    {
+      "name": "single_ignores_candidates",
+      "tenancy": "single",
+      "request": {
+        "token": "a",
+        "header": "b"
+      },
+      "expect": {
+        "status": 200,
+        "tenant": "default",
+        "principal": null
+      }
+    },
+    {
+      "name": "single_session_without_membership",
+      "tenancy": "single",
+      "request": {
+        "session": "nina"
+      },
+      "expect": {
+        "status": 200,
+        "tenant": "default",
+        "principal": {
+          "user": "nina",
+          "kind": "user",
+          "via": "web",
+          "membership": false
+        }
+      }
+    },
+    {
+      "name": "single_session_disabled_membership_forbidden",
+      "tenancy": "single",
+      "request": {
+        "session": "erin"
+      },
+      "expect": {
+        "status": 403,
+        "error": "tenant_forbidden"
+      }
+    }
+  ]
+}

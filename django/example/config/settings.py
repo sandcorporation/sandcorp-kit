@@ -11,9 +11,16 @@ ALLOWED_HOSTS = ["localhost", "127.0.0.1", "testserver"]
 INSTALLED_APPS = [
     "django.contrib.auth",
     "django.contrib.contenttypes",
+    "django.contrib.sessions",
     "sandcorp_kit.core",
+    "booking",
 ]
-MIDDLEWARE = ["django.middleware.common.CommonMiddleware"]
+MIDDLEWARE = [
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "sandcorp_kit.core.middleware.TenantMiddleware",
+]
 ROOT_URLCONF = "config.urls"
 WSGI_APPLICATION = "config.wsgi.application"
 
@@ -38,3 +45,10 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 USE_TZ = True
 TIME_ZONE = "Asia/Seoul"
 LANGUAGE_CODE = "ko-kr"
+
+# 데모는 학원 여럿을 한 서버에 둔다. `TENANT_DOMAIN` 은 예약 도메인(.test)만 쓴다.
+SANDCORP_KIT = {
+    "TENANCY": os.environ.get("KIT_TENANCY", "multi"),
+    "TENANT_DOMAIN": "academy.test",
+}
+ALLOWED_HOSTS += [".academy.test"]
