@@ -67,6 +67,9 @@ ignore = ["RUF001", "RUF002", "RUF003"]
 
 # 키트 코드의 시각은 `core.clock.now()`, 식별자·난수는 `core.ids`(#65).
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
+# 키트 코드는 Django 의 404·403 예외를 올리지 않는다 — 갈래 오류를 쓴다(design.md M0.2 ①).
+"django.http.Http404".msg = "sandcorp_kit.core.errors.NotFound 를 쓴다"
+"django.core.exceptions.PermissionDenied".msg = "sandcorp_kit.core.errors.NotPermitted 를 쓴다"
 "django.utils.timezone.now".msg = "sandcorp_kit.core.clock.now() 를 쓴다"
 "datetime.datetime.now".msg = "sandcorp_kit.core.clock.now() 를 쓴다"
 "datetime.datetime.utcnow".msg = "sandcorp_kit.core.clock.now() 를 쓴다"

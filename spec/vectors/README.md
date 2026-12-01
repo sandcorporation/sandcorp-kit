@@ -39,6 +39,11 @@
 | `core/tenant-resolution.json` | 요청 테넌트 문맥 해석·멤버십 | `django/tests/test_vectors_core_resolution.py` |
 | `core/list-query.json` | 목록 쿼리·필드 공개(검색·필터·정렬·집계의 필드 권한) | `django/tests/test_vectors_core_list.py` |
 | `core/outbox-retry.json` | Outbox 재시도 간격과 dead 시점 | `django/tests/test_core_outbox.py` |
+| `core/errors.json` | 오류 갈래 다섯(Rejected·NotFound·Conflict·NotPermitted·Transient)의 HTTP 응답·`Retry-After` | `django/tests/test_vectors_core_compat_errors.py` |
+| `core/compat/errors/http.json` | 옮기기 전 키트 오류 클래스마다 HTTP 응답(상태·본문·머리·보안·신호) | `django/tests/test_vectors_core_compat_errors.py` |
+| `core/compat/errors/mcp-tool.json` | 옮기기 전 MCP 도구 오류 결과와 감사 | `django/tests/test_vectors_core_compat_errors.py` |
+| `core/compat/errors/worker.json` | 옮기기 전 Outbox·JobRun 이 예외를 받았을 때의 상태·재시도 | `django/tests/test_vectors_core_compat_errors.py` |
+| `core/compat/errors/direct.json` | 옮기기 전 웹훅·readyz 직접 오류 응답 | `django/tests/test_vectors_core_compat_errors.py` |
 | `notify/sms-length.json` | SMS·LMS 길이(EUC-KR 바이트)·인코딩 불가 글자 위치 | `django/tests/test_vectors_notify_length.py` |
 | `notify/solapi-webhook.json` | 솔라피 결과 웹훅 서명·시각 창·테넌트·중복 → 상태 조회·대체 발송 | `django/tests/test_notify_solapi.py` |
 | `jobs/cron.json` | cron 식의 직전·다음 회차·틀린 식 거부 | `django/tests/test_vectors_jobs_cron.py` |

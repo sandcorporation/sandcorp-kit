@@ -377,3 +377,124 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `invalid_cursor` | 400 | keyset `cursor` 가 위조·변조됐거나 다른 목록 쿼리의 것이다(「keyset cursor」) |
 | `origin_forbidden` | 403 | MCP 끝점에 허용 목록 밖 `Origin` 이 왔다(보안 기록, spec/modules/mcp.md) |
 | `invalid_confirm_token` | 400 | MCP 쓰기 확인 토큰이 틀렸거나 지났거나 다른 호출의 것이다(까닭은 보안 기록에만) |
+
+## 오류 계약표
+
+정본은 이 표다(design.md M0.2 ①). 계약의 단위는 클래스가 아니라 **(경계, code, 상태)** 다. 계약 대조 시험(`django/tests/test_core_error_contract.py`)이 키트 오류 클래스·직접 응답 자리·래퍼·동적 code 를 이 표와 대조하고, 행마다 벡터가 있는지 본다.
+
+| 경계 | 뜻 |
+|---|---|
+| `http` | 키트 JSON 응답(「오류 형식」) |
+| `oauth` | RFC 6749/6750 본문 `{"error", "error_description"}` — authlib(비표준) |
+| `oauth-redirect` | authorize 오류의 302 `Location`(비표준) |
+| `mcp-transport` | HTTP 상태 + JSON-RPC 오류, 빈 본문 405·413(비표준) |
+| `mcp-tool` | `tools/call` 의 `isError` 결과 |
+| `webhook` | 결과 웹훅 받기 응답 |
+| `probe` | `/readyz` 503 본문 `{"status", "checks"}`(비표준) |
+| `worker` | Outbox·`JobRun` 결과(code 없음 — `core/compat/errors/worker.json`) |
+| `cli` | 관리 명령 종료 코드 1 |
+| `sheets-row` | 가져오기 줄 오류 목록 |
+
+### 계약 행
+
+「낸 자리」는 클래스(`sandcorp_kit.` 뒤 경로), `직접: <파일>`(그 파일의 `error_response`·`JsonResponse`·`HttpResponse`), `래퍼: <모듈.함수>`, 또는 바깥 라이브러리 이름이다. code `-` 는 비표준 경계의 본문 없는·키트 형식 아닌 응답, `*` 는 「키트 오류 전부가 자기 code 로」다.
+
+| 경계 | code | 상태 | 낸 자리 | 머리 | 보안·감사 | extra | 벡터 |
+|---|---|---|---|---|---|---|---|
+| http | `rejected` | 400 | `core.errors.Rejected` |  |  |  | `core/errors.json#rejected` |
+| http | `conflict` | 409 | `core.errors.Conflict` |  |  |  | `core/errors.json#conflict` |
+| http | `forbidden` | 403 | `core.errors.NotPermitted` |  | 감사 `denied` |  | `core/errors.json#notpermitted` |
+| http | `needs_human` | 500 | `core.errors.NeedsHuman` |  |  |  | `core/errors.json#needshuman` |
+| http | `unavailable` | 503 | `core.errors.Transient` | `Retry-After`(값이 있을 때) |  |  | `core/errors.json#transient` |
+| http | `ai_not_configured` | 500 | `ai.budget.AiNotConfigured` |  |  |  | `core/compat/errors/http.json#ai_budget_AiNotConfigured` |
+| http | `prompt_missing` | 500 | `ai.prompts.PromptMissing` |  |  |  | `core/compat/errors/http.json#ai_prompts_PromptMissing` |
+| http | `prompt_variable_missing` | 400 | `ai.prompts.PromptVariableMissing` |  |  |  | `core/compat/errors/http.json#ai_prompts_PromptVariableMissing` |
+| http | `proposal_conflict` | 409 | `ai.queue.ProposalConflict` |  |  |  | `core/compat/errors/http.json#ai_queue_ProposalConflict` |
+| http | `self_approval` | 403 | `ai.queue.SelfApproval` |  | `security` |  | `core/compat/errors/http.json#ai_queue_SelfApproval` |
+| http | `session_required` | 403 | `ai.queue.SessionRequired` |  | `security` |  | `core/compat/errors/http.json#ai_queue_SessionRequired` |
+| http | `rule_scope_exceeds_owner` | 403 | `ai.rules.RuleScopeExceedsOwner` |  | `security` |  | `core/compat/errors/http.json#ai_rules_RuleScopeExceedsOwner` |
+| http | `ai_budget_exceeded` | 429 | `ai.service.AiBudgetExceeded` |  |  | `run` | `core/compat/errors/http.json#ai_service_AiBudgetExceeded` |
+| http | `ai_refused` | 422 | `ai.service.AiRefused` |  |  |  | `core/compat/errors/http.json#ai_service_AiRefused` |
+| http | `ai_unavailable` | 503 | `ai.service.AiUnavailable` |  |  |  | `core/compat/errors/http.json#ai_service_AiUnavailable` |
+| http | `ambiguous_credentials` | 400 | `auth.errors.AmbiguousCredentials` |  | `security` |  | `core/compat/errors/http.json#auth_errors_AmbiguousCredentials` |
+| http | `identity_in_use` | 409 | `auth.errors.IdentityInUse` |  |  |  | `core/compat/errors/http.json#auth_errors_IdentityInUse` |
+| http | `identity_not_linked` | 401 | `auth.errors.IdentityNotLinked` |  |  |  | `core/compat/errors/http.json#auth_errors_IdentityNotLinked` |
+| http | `invalid_credentials` | 401 | `auth.errors.InvalidCredentials` |  |  |  | `core/compat/errors/http.json#auth_errors_InvalidCredentials` |
+| http | `invalid_token` | 400 | `auth.errors.InvalidResetToken` |  |  |  | `core/compat/errors/http.json#auth_errors_InvalidResetToken` |
+| http | `last_identity` | 409 | `auth.errors.LastIdentity` |  |  |  | `core/compat/errors/http.json#auth_errors_LastIdentity` |
+| http | `login_locked` | 429 | `auth.errors.LoginLocked` |  |  |  | `core/compat/errors/http.json#auth_errors_LoginLocked` |
+| http | `reauth_required` | 401 | `auth.errors.ReauthRequired` |  |  |  | `core/compat/errors/http.json#auth_errors_ReauthRequired` |
+| http | `social_login_failed` | 400 | `auth.errors.SocialLoginFailed` |  |  |  | `core/compat/errors/http.json#auth_errors_SocialLoginFailed` |
+| http | `unknown_provider` | 404 | `auth.errors.UnknownProvider` |  |  |  | `core/compat/errors/http.json#auth_errors_UnknownProvider` |
+| http | `invalid_token` | 401 | `auth.resource.InvalidToken` | `WWW-Authenticate` |  |  | `core/compat/errors/http.json#auth_resource_InvalidToken` |
+| http | `tenant_required` | 400 | `auth.server.TenantRequired` |  |  |  | `core/compat/errors/http.json#auth_server_TenantRequired` |
+| http | `cross_tenant_reference` | 400 | `core.errors.CrossTenantReference` |  |  |  | `core/compat/errors/http.json#core_errors_CrossTenantReference` |
+| http | `feature_unavailable` | 501 | `core.errors.FeatureUnavailable` |  |  | `module` | `core/compat/errors/http.json#core_errors_FeatureUnavailable` |
+| http | `insufficient_scope` | 403 | `core.errors.InsufficientScope` |  | `security` |  | `core/compat/errors/http.json#core_errors_InsufficientScope` |
+| http | `invalid_args` | 400 | `core.errors.InvalidArgs` |  |  |  | `core/compat/errors/http.json#core_errors_InvalidArgs` |
+| http | `invalid_cursor` | 400 | `core.errors.InvalidCursor` |  |  |  | `core/compat/errors/http.json#core_errors_InvalidCursor` |
+| http | `invalid_filter` | 400 | `core.errors.InvalidFilter` |  |  |  | `core/compat/errors/http.json#core_errors_InvalidFilter` |
+| http | `tenant_required` | 400 | `core.errors.NoTenantContext` |  |  |  | `core/compat/errors/http.json#core_errors_NoTenantContext` |
+| http | `not_found` | 404 | `core.errors.NotFound` |  |  |  | `core/compat/errors/http.json#core_errors_NotFound` |
+| http | `tenant_error` | 400 | `core.errors.TenantError` |  |  |  | `core/compat/errors/http.json#core_errors_TenantError` |
+| http | `tenant_forbidden` | 403 | `core.errors.TenantForbidden` |  | `security` |  | `core/compat/errors/http.json#core_errors_TenantForbidden` |
+| http | `tenant_mismatch` | 400 | `core.errors.TenantMismatch` |  | `security` |  | `core/compat/errors/http.json#core_errors_TenantMismatch` |
+| http | `unauthenticated` | 401 | `core.errors.Unauthenticated` |  |  |  | `core/compat/errors/http.json#core_errors_Unauthenticated` |
+| http | `call_not_queued` | 409 | `jobs.calls.CallNotQueued` |  |  |  | `core/compat/errors/http.json#jobs_calls_CallNotQueued` |
+| http | `invalid_confirm_token` | 400 | `mcp.confirm.ConfirmRejected` |  |  |  | `core/compat/errors/http.json#mcp_confirm_ConfirmRejected` |
+| http | `message_too_long` | 400 | `notify.length.TooLong` |  |  | `bytes` | `core/compat/errors/http.json#notify_length_TooLong` |
+| http | `unencodable_char` | 400 | `notify.length.Unencodable` |  |  | `position`·`char` | `core/compat/errors/http.json#notify_length_Unencodable` |
+| http | `message_not_queued` | 409 | `notify.service.MessageNotQueued` |  |  |  | `core/compat/errors/http.json#notify_service_MessageNotQueued` |
+| http | `role_protected` | 403 | `perm.roles.RoleProtected` |  | `security` |  | `core/compat/errors/http.json#perm_roles_RoleProtected` |
+| http | `already_imported` | 409 | `sheets.importing.AlreadyImported` |  |  |  | `core/compat/errors/http.json#sheets_importing_AlreadyImported` |
+| http | `import_invalid` | 400 | `sheets.importing.ImportInvalid` |  |  |  | `core/compat/errors/http.json#sheets_importing_ImportInvalid` |
+| http | `import_state` | 409 | `sheets.importing.ImportState` |  |  |  | `core/compat/errors/http.json#sheets_importing_ImportState` |
+| http | `revalidation_failed` | 409 | `sheets.importing.RevalidationFailed` |  |  |  | `core/compat/errors/http.json#sheets_importing_RevalidationFailed` |
+| http | `file_too_large` | 413 | `sheets.reader.FileTooLarge` |  |  |  | `core/compat/errors/http.json#sheets_reader_FileTooLarge` |
+| http | `invalid_file` | 400 | `sheets.reader.InvalidFile` |  |  |  | `core/compat/errors/http.json#sheets_reader_InvalidFile` |
+| http | `too_many_rows` | 413 | `sheets.reader.TooManyRows` |  |  |  | `core/compat/errors/http.json#sheets_reader_TooManyRows` |
+| webhook | `invalid_signature` | 401 | `직접: notify/webhooks.py` |  | 보안 기록 `notify.webhook` |  | `core/compat/errors/direct.json#webhook_bad_signature` |
+| webhook | `not_found` | 404 | `직접: notify/webhooks.py` |  |  |  | `core/compat/errors/direct.json#webhook_unknown_endpoint` |
+| webhook | `invalid_args` | 400 | `직접: notify/webhooks.py` |  |  |  | `core/compat/errors/direct.json#webhook_body_not_array` |
+| mcp-transport | `unauthenticated` | 401 | `직접: mcp/http.py` | `WWW-Authenticate`(`resource_metadata`) |  |  | `mcp/2025-11-25/transport.json#no_token_401` |
+| mcp-transport | `origin_forbidden` | 403 | `직접: mcp/http.py` |  |  |  | `mcp/2025-11-25/transport.json#origin_not_allowed_403` |
+| mcp-transport | `-` | 405 | `직접: mcp/http.py` | `Allow` |  |  | `mcp/2025-11-25/transport.json#get_405` |
+| mcp-transport | `-` | 413 | `직접: mcp/http.py` |  |  |  | `mcp/2025-11-25/transport.json#body_over_1mb_413` |
+| mcp-transport | `-` | 400 | `래퍼: mcp.http._json` |  |  |  | `mcp/2025-11-25/transport.json#parse_error_400` |
+| mcp-transport | `insufficient_scope` | 403 | `래퍼: mcp.http._json` | `WWW-Authenticate`(`insufficient_scope`) |  |  | `mcp/2025-11-25/transport.json#call_out_of_scope_403` |
+| mcp-tool | `*` | - | `키트 오류 전부(`tool_result`)` |  | 감사 `tool_error`·`denied` |  | `core/compat/errors/mcp-tool.json#kit_not_found` |
+| mcp-tool | `internal_error` | - | `직접: mcp/protocol.py` |  | 감사 `tool_error` |  | `core/compat/errors/mcp-tool.json#bug` |
+| probe | `-` | 503 | `직접: core/views.py` |  |  |  | `core/compat/errors/direct.json#readyz_worker_stale` |
+| oauth | `invalid_request` | 400 | `authlib` |  |  |  | `auth/authorization.json#token_missing_verifier` |
+| oauth | `invalid_client` | 400 | `authlib` |  |  |  | `auth/authorization.json#authorize_unknown_client` |
+| oauth | `invalid_grant` | 400 | `authlib` |  |  |  | `auth/authorization.json#token_wrong_verifier` |
+| oauth | `invalid_target` | 400 | `authlib` |  |  |  | `auth/authorization.json#token_without_resource` |
+| oauth-redirect | `invalid_request` | 302 | `authlib` | `Location`(`error`·`state`) |  |  | `auth/authorization.json#authorize_without_pkce` |
+| oauth-redirect | `invalid_target` | 302 | `authlib` | `Location`(`error`·`state`) |  |  | `auth/authorization.json#authorize_without_resource` |
+| oauth-redirect | `invalid_scope` | 302 | `authlib` | `Location`(`error`·`state`) |  |  | `auth/authorization.json#authorize_scope_outside_client` |
+
+### 공유 허용
+
+| code | 클래스 쌍 |
+|---|---|
+| `invalid_token` | `auth.errors.InvalidResetToken`(`http` 400, 본문만), `auth.resource.InvalidToken`(`http`·`mcp-transport` 401, `WWW-Authenticate`·보안 기록) |
+
+그 밖에 code 하나를 두 클래스가 선언하면 시작 검사 오류 `kit_core.E101` 이다(하위 클래스가 물려받는 것은 선언이 아니다).
+
+### 래퍼
+
+상태를 인자로 받아 응답을 만드는 함수. 정의한 모듈 안에서만 부르고, 상태는 아래 집합의 리터럴이다.
+
+| 래퍼 | 상태 |
+|---|---|
+| `mcp.http._json` | 200·400·403 |
+| `perm.http._json` | 200·201 |
+| `auth.http._json` | 200·201·202 |
+| `sheets.http._answer` | 200·201 |
+
+### 동적 code
+
+`Rejected(code=…)` 처럼 호출 자리에서 code 를 정하는 것. code 는 리터럴이고 이 표에 있어야 한다.
+
+| code | 경계 | 자리 |
+|---|---|---|

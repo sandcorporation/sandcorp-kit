@@ -11,9 +11,8 @@ from django.http import HttpRequest, HttpResponse
 
 from sandcorp_kit.core.conf import tenancy
 from sandcorp_kit.core.context import with_default_tenant, with_tenant
-from sandcorp_kit.core.errors import KitError, TenantError
+from sandcorp_kit.core.errors import KitError, TenantError, http_answer
 from sandcorp_kit.core.models import Tenant
-from sandcorp_kit.core.signals import kit_error_answered
 from sandcorp_kit.core.tenancy import resolve_tenant, session_principal, set_request_principal
 
 
@@ -41,6 +40,5 @@ class TenantMiddleware:
 
 
 def answer(request: HttpRequest, error: KitError) -> HttpResponse:
-    """오류 형식 응답. 받는 쪽(감사)이 보안 기록을 남기도록 `kit_error_answered` 를 보낸다."""
-    kit_error_answered.send(sender=type(error), request=request, error=error)
-    return error.response()
+    """오류 형식 응답 — `errors.http_answer`(상태·본문·머리, 신호 `kit_error_answered`)."""
+    return http_answer(request, error)

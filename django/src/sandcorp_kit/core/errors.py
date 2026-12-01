@@ -1,13 +1,29 @@
-"""오류 형식(spec/modules/core.md 「오류 형식」).
+"""오류 형식과 오류 갈래(spec/modules/core.md 「오류 형식」·「오류 계약표」, design.md M0.2 ①).
 
 본문은 언제나 `{"error": "<code>", "message": "<사람용>", "fields": {"<필드>": ["<code>"]}}` 이고,
 오류에 따라 키를 더한다(예: 501 `feature_unavailable` 의 `module`).
+
+호출자에게 답하는 키트 오류는 갈래 여섯(`Rejected`·`NotFound`·`Conflict`·`NotPermitted`·
+`NeedsHuman`·`Transient`) 중 하나에 속한다. 갈래를 읽어 동작을 고르는 것은 이 모듈의 변환
+함수(`as_kit_error`·`http_answer`·`tool_result`·`worker_outcome`·`cli_exit`)뿐이다.
+배포 설정이 틀린 것은 갈래 밖 `KitConfigError` 다.
 """
 
-from collections.abc import Mapping, Sequence
-from typing import ClassVar
+from __future__ import annotations
 
-from django.http import JsonResponse
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, ClassVar, Literal
+
+from django.core.exceptions import ImproperlyConfigured, ValidationError
+from django.core.exceptions import PermissionDenied as _DjangoPermissionDenied  # noqa: TID251 — 변환 자리
+from django.core.management import CommandError
+from django.http import Http404, JsonResponse  # noqa: TID251 — 변환 자리
+
+from sandcorp_kit.core.signals import kit_error_answered
+
+if TYPE_CHECKING:
+    from django.http import HttpRequest
 
 FieldErrors = Mapping[str, Sequence[str]]
 
@@ -19,22 +35,34 @@ class KitError(Exception):
     status = 400
     # 참이면 이 오류로 끝난 요청을 보안 기록(`SecurityEvent`, 감사 모듈)에 남긴다.
     security: ClassVar[bool] = False
+    # MCP 도구 호출 감사의 결과(`tool_error`·`denied`). 갈래가 아니라 클래스가 정한다.
+    audit: ClassVar[str] = "tool_error"
 
     def __init__(
         self,
         message: str = "",
         *,
+        code: str | None = None,
         fields: FieldErrors | None = None,
         extra: Mapping[str, str] | None = None,
     ) -> None:
         super().__init__(message)
+        if code is not None:  # 동적 code — 계약표에 선언한 것만(계약 대조 시험)
+            self.code = code
         self.fields: dict[str, list[str]] = {k: list(v) for k, v in (fields or {}).items()}
         self.extra: dict[str, str] = dict(extra or {})
 
+    def headers(self) -> dict[str, str]:
+        """응답에 더할 머리(`WWW-Authenticate`·`Retry-After`). 기본은 없음."""
+        return {}
+
     def response(self) -> JsonResponse:
-        return error_response(
+        response = error_response(
             self.code, str(self), self.status, fields=self.fields, extra=self.extra
         )
+        for name, value in self.headers().items():
+            response[name] = value
+        return response
 
 
 def error_body(
@@ -85,7 +113,7 @@ class InsufficientScope(KitError):
 
 
 class NotFound(KitError):
-    """없는 행. 다른 테넌트의 행도 이것이다(존재를 드러내지 않는다)."""
+    """갈래 — 없는 대상. 다른 테넌트의 행도 이것이다(존재를 드러내지 않는다)."""
 
     code = "not_found"
     status = 404
@@ -153,3 +181,250 @@ class TenantForbidden(TenantError):
     code = "tenant_forbidden"
     status = 403
     security = True
+
+
+# --- 갈래(design.md M0.2 ①) ---
+# `NotFound` 는 위에 있다(지금 코드의 404 가 곧 갈래다).
+
+
+class Rejected(KitError):
+    """갈래 — 입력·업무 규칙 위반. 같은 입력으로 다시 해도 같다. 하위: 400·413·422·429·501."""
+
+    code = "rejected"
+    status = 400
+
+    @classmethod
+    def at(cls, field: str, code: str, message: str) -> Rejected:
+        """칸 하나의 거부 — `fields={field: [code]}`, `code` 도 같은 값."""
+        return cls(message, code=code, fields={field: [code]})
+
+
+class Conflict(KitError):
+    """갈래 — 지금 상태로는 못 한다(전이 불가·남이 먼저 바꿈·이미 함).
+
+    다시 읽고 판단하면 달라질 수 있다.
+    """
+
+    code = "conflict"
+    status = 409
+
+
+class NotPermitted(KitError):
+    """갈래 — 인증·권한·테넌트 경계 거부. 하위: 400·401·403·429, `security`, `headers()`."""
+
+    code = "forbidden"
+    status = 403
+    audit: ClassVar[str] = "denied"
+
+
+class NeedsHuman(KitError):
+    """갈래 — 자동으로 더 갈 수 없다(결과를 모름·운영자 확인). 실패로 세지 않는다."""
+
+    code = "needs_human"
+    status = 500
+
+
+class Transient(KitError):
+    """갈래 — 일시 장애. 시간이 지나면 될 수 있다. `retry_after` 가 있으면 `Retry-After`(C4)."""
+
+    code = "unavailable"
+    status = 503
+
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        code: str | None = None,
+        fields: FieldErrors | None = None,
+        extra: Mapping[str, str] | None = None,
+        retry_after: int | None = None,
+    ) -> None:
+        super().__init__(message, code=code, fields=fields, extra=extra)
+        self.retry_after = retry_after
+
+    def headers(self) -> dict[str, str]:
+        return {} if self.retry_after is None else {"Retry-After": str(self.retry_after)}
+
+
+BRANCHES: tuple[type[KitError], ...] = (
+    Rejected,
+    NotFound,
+    Conflict,
+    NotPermitted,
+    NeedsHuman,
+    Transient,
+)
+
+
+def branch_of(error: KitError | type[KitError]) -> type[KitError] | None:
+    """오류가 속한 갈래. 갈래 밖(아직 옮기지 않은 클래스)이면 None."""
+    cls = error if isinstance(error, type) else type(error)
+    found = [branch for branch in BRANCHES if issubclass(cls, branch)]
+    return found[0] if len(found) == 1 else None
+
+
+class KitConfigError(ImproperlyConfigured):
+    """갈래 밖 — 배포 설정·선언이 틀렸다. 고칠 사람은 배포자다(호출자 응답 계약에 없다).
+
+    공개 경계는 내용을 지우고(`internal_error`) 운영 로그·알림에 원래 클래스·메시지를 남긴다.
+    """
+
+
+def is_config_error(exc: BaseException) -> bool:
+    """설정 오류인가 — `KitConfigError` 와 Django `ImproperlyConfigured`."""
+    return isinstance(exc, ImproperlyConfigured)
+
+
+# --- 변환(갈래를 읽는 곳은 여기뿐) ---
+
+
+def as_kit_error(exc: BaseException) -> KitError | None:
+    """예외를 키트 오류로. 바꿀 수 없으면 None(내부 오류). pydantic 인자 오류는 다루지 않는다."""
+    if isinstance(exc, KitError):
+        return exc
+    if isinstance(exc, ValidationError):
+        return InvalidArgs(_validation_message(exc), fields=_validation_fields(exc))
+    if isinstance(exc, _DjangoPermissionDenied):
+        return NotPermitted(str(exc))
+    if isinstance(exc, Http404):
+        return NotFound(str(exc))
+    return None
+
+
+def _validation_fields(exc: ValidationError) -> dict[str, list[str]]:
+    """칸마다 오류 code 목록(오류 형식의 `fields` 는 code 다). code 가 없으면 `invalid`."""
+    if hasattr(exc, "error_dict"):
+        return {
+            name: [item.code or "invalid" for item in items]
+            for name, items in exc.error_dict.items()
+        }
+    return {"__all__": [item.code or "invalid" for item in exc.error_list]}
+
+
+def _validation_message(exc: ValidationError) -> str:
+    return "; ".join(str(message) for message in exc.messages) or "입력이 틀렸다"
+
+
+def http_answer(request: HttpRequest, error: KitError) -> JsonResponse:
+    """키트 오류의 HTTP 응답 — 상태·본문 + `headers()`. 받는 쪽(감사)이 보안 기록을 남기도록
+    `kit_error_answered` 를 보낸다."""
+    kit_error_answered.send(sender=type(error), request=request, error=error)
+    return error.response()
+
+
+@dataclass(frozen=True, slots=True)
+class ToolFailure:
+    """MCP `tools/call` 의 `isError` 결과와 감사 결과."""
+
+    result: dict[str, object]
+    audit: str
+    code: str
+
+
+def tool_result(error: KitError) -> ToolFailure:
+    """MCP 도구 오류 결과 `{code, message, fields}`(+공개 `extra`). 감사는 클래스의 `audit`."""
+    message = str(error)
+    return ToolFailure(
+        result={
+            "content": [{"type": "text", "text": message}],
+            "structuredContent": error_body(
+                error.code, message, fields=error.fields, extra=error.extra
+            ),
+            "isError": True,
+        },
+        audit=error.audit,
+        code=error.code,
+    )
+
+
+Phase = Literal["send", "run"]
+Action = Literal["retry", "fail", "unknown"]
+
+
+@dataclass(frozen=True, slots=True)
+class Outcome:
+    """워커가 할 일. `retry` — 재시도 간격대로(다 차면 끝), `fail` — 곧바로 `dead`/`failed`,
+    `unknown` — 사람 확인 대기(Outbox `unknown`, 대체 발송 금지).
+
+    `error` 는 행·콜백에 남길 글, `alert` 는 운영 알림, `security` 는 보안 기록."""
+
+    action: Action
+    error: str
+    alert: bool = False
+    security: bool = False
+
+
+def worker_outcome(exc: BaseException, *, phase: Phase) -> Outcome:
+    """워커 결과 표(design.md M0.2 ① 「워커 결과」). `lookup` 단계 예외는 다루지 않는다 —
+    지금 동작(처리기 예외 길)을 그대로 둔다(기존 결함 E1 #80)."""
+    if phase not in ("send", "run"):
+        raise ValueError(f"worker_outcome: phase 는 send·run 이다({phase!r})")
+    text = f"{type(exc).__name__}: {exc}"
+    if is_config_error(exc):
+        return Outcome("fail", text, alert=True)
+    if not isinstance(exc, KitError):
+        return Outcome("retry", text)  # 버그·예상 밖 예외 — 지금처럼 재시도
+    branch = branch_of(exc)
+    if branch is NeedsHuman:
+        error = f"needs_human:{exc.code}"
+        return Outcome("unknown" if phase == "send" else "fail", error, alert=True)
+    if branch in (Rejected, NotFound, Conflict, NotPermitted):
+        return Outcome("fail", text, security=branch is NotPermitted)
+    return Outcome("retry", text)  # Transient·갈래 밖(아직 옮기지 않은 클래스)
+
+
+def cli_exit(exc: KitError | ImproperlyConfigured) -> CommandError:
+    """관리 명령의 종료 — 종료 코드 1. 키트 오류는 code 와 메시지, 설정 오류는 원인(비밀 없음)."""
+    if isinstance(exc, KitError):
+        return CommandError(f"{exc.code}: {exc}", returncode=1)
+    return CommandError(f"설정 오류({type(exc).__name__}): {exc}", returncode=1)
+
+
+# --- code 공유(계약표 「공유 허용」) ---
+
+# 같은 code 를 여러 클래스가 선언해도 되는 것은 이 클래스 쌍뿐이다(경계·상태로 구분된다).
+SHARED_CODES: Mapping[str, frozenset[str]] = {
+    "invalid_token": frozenset(
+        {"sandcorp_kit.auth.errors.InvalidResetToken", "sandcorp_kit.auth.resource.InvalidToken"}
+    ),
+}
+# 아직 옮기지 않은 겹침 — Y02 가 auth `TenantRequired` 를 `NoTenantContext` 하위로
+# 옮기며 지운다(C9).
+PENDING_SHARED: Mapping[str, frozenset[str]] = {
+    "tenant_required": frozenset(
+        {"sandcorp_kit.auth.server.TenantRequired", "sandcorp_kit.core.errors.NoTenantContext"}
+    ),
+}
+
+
+def kit_error_classes() -> list[type[KitError]]:
+    """불러온 `KitError` 하위 클래스 전부(갈래 포함), 모듈·이름 순."""
+    found: set[type[KitError]] = set()
+    stack: list[type[KitError]] = [KitError]
+    while stack:
+        for sub in stack.pop().__subclasses__():
+            if sub not in found:
+                found.add(sub)
+                stack.append(sub)
+    return sorted(found, key=qualified_name)
+
+
+def qualified_name(cls: type) -> str:
+    return f"{cls.__module__}.{cls.__qualname__}"
+
+
+def shared_codes(classes: Sequence[type[KitError]]) -> dict[str, list[str]]:
+    """「공유 허용」 밖에서 같은 code 를 **선언한** 클래스들.
+
+    하위 클래스가 물려받은 것은 세지 않는다.
+    """
+    declared: dict[str, list[str]] = {}
+    for cls in classes:
+        if "code" in vars(cls):
+            declared.setdefault(cls.code, []).append(qualified_name(cls))
+    allowed = {**SHARED_CODES, **PENDING_SHARED}
+    return {
+        code: names
+        for code, names in declared.items()
+        if len(names) > 1 and frozenset(names) != allowed.get(code)
+    }

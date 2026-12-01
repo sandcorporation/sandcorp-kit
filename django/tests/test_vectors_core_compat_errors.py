@@ -11,9 +11,9 @@ import json
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 
 import pytest
-from django.http import HttpResponse
 from django.test import Client, RequestFactory
 from pydantic import BaseModel
 
@@ -37,6 +37,9 @@ from tests.mcp import kit_token, post, rpc
 from tests.oauth import oauth_client
 from tests.people import member
 from tests.vectors import Case, cases, load
+
+if TYPE_CHECKING:
+    from django.test.client import _MonkeyPatchedWSGIResponse as Response
 
 HTTP = load("core/compat/errors/http.json")
 MCP_TOOL = load("core/compat/errors/mcp-tool.json")
@@ -85,8 +88,14 @@ def observe_http(case: Case) -> dict[str, object]:
     }
 
 
+BRANCHES = load("core/errors.json")
+
+
 @pytest.mark.django_db
-@pytest.mark.parametrize("case", cases(HTTP, {"class", "args", "kwargs"}))
+@pytest.mark.parametrize(
+    "case",
+    cases(HTTP, {"class", "args", "kwargs"}) + cases(BRANCHES, {"class", "args", "kwargs"}),
+)
 def test_http(case: Case) -> None:
     assert observe_http(case) == case["expect"]
 
@@ -256,7 +265,7 @@ def test_worker(case: Case, clock: FixedClock, monkeypatch: pytest.MonkeyPatch) 
 DIRECT = load("core/compat/errors/direct.json")
 
 
-def _webhook(op: str) -> HttpResponse:
+def _webhook(op: str) -> Response:
     tenant = Tenant.objects.create(slug="hanbit", name="한빛")
     with with_tenant(tenant):
         endpoint = register_endpoint()
@@ -280,6 +289,7 @@ def _webhook(op: str) -> HttpResponse:
 def observe_direct(case: Case) -> dict[str, object]:
     op = case["op"]
     before = set(AuditEvent.objects.values_list("pk", flat=True))
+    response: Response
     if op.startswith("webhook_"):
         response = _webhook(op)
     else:
