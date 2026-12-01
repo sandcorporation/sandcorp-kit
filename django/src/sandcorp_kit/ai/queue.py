@@ -9,9 +9,9 @@
 - 결정은 웹 세션 주체만(`session_required`), 요청자·규칙 owner 와 같은 `user_id` 는 거부
   (`self_approval`). 결정자도 그때 그 동작을 할 수 있어야 하고 스코프 `ai.approve` 가 있어야 한다.
 - 상태는 조건부 갱신만 — 영향 0 이면 409 `proposal_conflict`(동시 승인·승인/반려 경합).
-- 실행 직전 다시 검사(첫 시도만): 근원(요청자: 요청 당시 상한 ∩ 지금 역할, 규칙: 규칙 스코프 ∩
-  owner 지금 역할)·승인자의 지금 권한(auto 는 「자동 자격 재확인」)·대상 판. 재시도(임대 만료 뒤
-  같은 키)는 검사 없이 같은 `execution_key` 로 다시 부른다.
+- 실행 직전 다시 검사(모든 시도): 근원(요청자: 요청 당시 상한 ∩ 지금 역할, 규칙: 규칙 스코프 ∩
+  owner 지금 역할)·승인자의 지금 권한(auto 는 「자동 자격 재확인」)·대상 존재. 대상 판 비교만 첫
+  시도에 한한다(재시도의 다른 판은 첫 시도 효과일 수 있다). 재시도는 같은 `execution_key` 로 부른다.
 - 규칙발 제안(`propose_rule`)은 규칙 mode=auto 이고 동작이 `approval="human"` 이 아닐 때만
   approved·decision_kind=auto 로 태어난다. 그 밖은 언제나 pending.
 """
@@ -395,6 +395,11 @@ def rule_origin(rule: Rule) -> Principal | None:
     return _member(rule.owner, list(rule.scopes))
 
 
+def rule_member(user_id: str) -> Principal | None:
+    """규칙 owner 의 지금 역할 그대로(상한 없음) — 규칙 바꾸기 검사용."""
+    return _member(user_id)
+
+
 def _finish(proposal: Proposal, status: str, **values: object) -> Proposal:
     with transaction.atomic():
         done = scoped_update(
@@ -457,19 +462,22 @@ def execute(proposal_id: str) -> Proposal:
     origin = _origin(proposal)
     if origin is None:
         return _fail(proposal, "origin_inactive")
-    if proposal.attempts == 1:  # 실행 직전 검사 — 재시도는 같은 키로 다시 부르기만 한다
-        if proposal.decision_kind == Proposal.DecisionKind.AUTO and (
-            proposal.rule is None or not auto_eligible(proposal.rule, act)
-        ):  # 자동 자격 재확인 — 승인으로 넘기지 않는다(규칙이 다시 걸리면 새로 제안)
-            return _fail(proposal, "auto_revoked")
-        if not check(origin, act.scope, target):
-            return _fail(proposal, "forbidden", act.scope, target)
-        if proposal.decision_kind == Proposal.DecisionKind.HUMAN:
-            approver = _member(proposal.decided_by_user)
-            if approver is None or not check(approver, act.scope, target):
-                return _fail(proposal, "approver_revoked", act.scope, target)
-        if gone or actions.version_of(target) != proposal.target_version:
-            return _fail(proposal, "target_changed")
+    # 실행 직전 검사 — 모든 시도(재시도 포함). 권한은 시도마다 지금 것으로 다시 본다.
+    if proposal.decision_kind == Proposal.DecisionKind.AUTO and (
+        proposal.rule is None or not auto_eligible(proposal.rule, act)
+    ):  # 자동 자격 재확인 — 승인으로 넘기지 않는다(규칙이 다시 걸리면 새로 제안)
+        return _fail(proposal, "auto_revoked")
+    if not check(origin, act.scope, target):
+        return _fail(proposal, "forbidden", act.scope, target)
+    if proposal.decision_kind == Proposal.DecisionKind.HUMAN:
+        approver = _member(proposal.decided_by_user)
+        if approver is None or not check(approver, act.scope, target):
+            return _fail(proposal, "approver_revoked", act.scope, target)
+    if gone or (
+        # 판 비교는 첫 시도만 — 재시도 때의 다른 판은 첫 시도 자신의 효과일 수 있다
+        proposal.attempts == 1 and actions.version_of(target) != proposal.target_version
+    ):
+        return _fail(proposal, "target_changed")
     executor = Principal(
         iss=EXECUTOR_ISSUER,
         sub=f"proposal:{proposal.pk}",

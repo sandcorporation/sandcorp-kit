@@ -336,6 +336,30 @@ def test_worker_killed_while_executing_sends_once(
     assert calls == ["sent", "sent"] and len(mails()) == 1  # 같은 멱등 키 → 메일 한 통
 
 
+def test_review_reclaim_skips_checks(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """첫 시도가 보내기 전에 죽고, 재시도 전에 승인자가 강등되면 재시도도 실행하지 않는다."""
+    real = inquiries.answer
+    calls: list[str] = []
+
+    def dies_before_send(*args: object, **kwargs: object) -> Inquiry:
+        calls.append("called")
+        if len(calls) == 1:
+            raise _Killed
+        return real(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(inquiries, "answer", dies_before_send)
+    p = reply(world)
+    with pytest.raises(_Killed):
+        queue.approve(web(world.bob), p.pk)
+    regrant(world.bob, "viewer")
+    world.clock.advance(301)
+    queue.sweep()
+    done = get_scoped(Proposal, p.pk)
+    assert (done.status, done.failure, done.attempts) == ("failed", "approver_revoked", 2)
+    assert calls == ["called"] and mails() == []
+    assert security("approver_revoked") == 1
+
+
 # ── 객체 규칙은 근원(요청자)의 신원으로 ────────────────────────────────────
 
 

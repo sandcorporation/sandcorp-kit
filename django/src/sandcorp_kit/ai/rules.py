@@ -12,14 +12,15 @@
   `kit_jobs` 작업이 `fire(..., dedupe=run.idempotency_key)` 로 쏜다(같은 회차는 한 번만 쌓인다).
 - 조건은 코드 없는 필드 비교 목록(모두 참). 연산자는 `operator` 로 더한다.
 - 저장 때 규칙 스코프가 owner 의 스코프보다 넓으면 거부(`rule_scope_exceeds_owner`), 동작
-  스코프를 규칙 스코프가 덮어야 한다.
+  스코프를 규칙 스코프가 덮어야 한다. 권한을 넓히는 바꾸기(`set_rule` 의 auto 로 올리기·다시
+  켜기)도 같은 검사를 바꾸는 사람과 owner 지금 역할에 건다.
 - 제안 payload = 이벤트 필드 + AI JSON 출력(객체면) + 동작 `draft_field` ← AI 글.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import timedelta
 from typing import TypedDict
 
@@ -196,12 +197,7 @@ def save_rule(
         raise InvalidArgs(
             f"규칙 스코프가 동작 스코프 {act.scope} 를 덮지 않는다", fields={"scopes": ["action"]}
         )
-    if not covers_all(owner.scopes, wanted):
-        raise refuse(
-            RuleScopeExceedsOwner("규칙 스코프가 owner 스코프보다 넓다"),
-            MANAGE_SCOPE,
-            "rule_scope_exceeds_owner",
-        )
+    _within(owner.scopes, wanted)
     at = now()
     with transaction.atomic():
         rule = Rule(
@@ -250,6 +246,15 @@ def set_rule(
             "session_required",
             target=rule,
         )
+    raising = (mode == Rule.Mode.AUTO and rule.mode != Rule.Mode.AUTO) or (
+        enabled is True and not rule.enabled
+    )
+    if raising:
+        # 권한을 넓히는 바꾸기(auto 로 올리기·다시 켜기) — 꺼진 채 auto 로 올려 두는 것도 넓히기다.
+        # 규칙 스코프가 바꾸는 사람과 owner 지금 역할 안이어야 한다. 끄기·approve 로 내리기는 그냥.
+        _within(principal.scopes, rule.scopes, target=rule)
+        owner = queue.rule_member(rule.owner)
+        _within(owner.scopes if owner is not None else frozenset(), rule.scopes, target=rule)
     values: dict[str, object] = {}
     changes: dict[str, tuple[JSONValue, JSONValue]] = {}
     if enabled is not None and enabled != rule.enabled:
@@ -273,6 +278,17 @@ def set_rule(
         record_change("rule.toggled", target_type="rule", target_id=rule.pk, changes=changes)
         rule_toggled.send(sender=Rule, rule=rule, by=principal.user_id or principal.sub)
     return rule
+
+
+def _within(held: Iterable[str], wanted: Iterable[str], *, target: Rule | None = None) -> None:
+    """「규칙 스코프 ⊆ 주체 스코프」 — 규칙을 만들거나 권한을 넓히는 모든 입구가 부른다."""
+    if not covers_all(held, normalize(wanted)):
+        raise refuse(
+            RuleScopeExceedsOwner("규칙 스코프가 owner·바꾸는 사람 스코프보다 넓다"),
+            MANAGE_SCOPE,
+            "rule_scope_exceeds_owner",
+            target=target,
+        )
 
 
 def _web_session(principal: Principal) -> bool:

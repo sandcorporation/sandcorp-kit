@@ -164,19 +164,20 @@ def reply(ctx: ActionContext, payload) -> JSON: ...   # ctx.principal · ctx.exe
 
 `queue.execute(id)` — `approved → executing`(또는 임대가 끝난 `executing`)을 조건부로 잡은 쪽만 돈다.
 
-첫 시도의 실행 직전 검사(차례대로, 거부면 `failed` 와 `failure`):
+모든 시도(재시도 포함)의 실행 직전 검사(차례대로, 거부면 `failed` 와 `failure`):
 
 | 검사 | failure |
 |---|---|
 | 근원(요청자)의 활성 멤버십 | `origin_inactive` |
 | `check(근원, scope, target)` — 근원 스코프 = `requested_scopes` ∩ 요청자의 지금 역할, 객체 규칙은 요청자 신원 | `forbidden`(보안 기록) |
 | 사람 결정이면 `check(승인자, scope, target)` — 승인자의 지금 역할 | `approver_revoked`(보안 기록) |
-| 대상 판이 `target_version` 그대로 | `target_changed` |
+| 대상 행이 남아 있다(모든 시도) · 판이 `target_version` 그대로(첫 시도만) | `target_changed` |
 
 통과하면 실행 주체 `Principal(iss="kit:ai", sub="proposal:<id>", kind="ai", via="ai", scopes=근원 스코프,
 membership_id=근원 멤버십)` 로 `execute(ctx, payload)`. 감사 문맥 `meta` 에 `proposal`·`approved_by`·
 `requested_by`·`ai_draft`. `KitError` 는 그 코드로 `failed`, 다른 예외는 `internal_error`.
-재시도(임대 만료 뒤)는 검사 없이 같은 키로 다시 부른다 — 첫 시도의 효과가 판을 바꿨을 수 있다.
+재시도(임대 만료 뒤)도 권한 검사(자동 자격·근원·승인자)와 대상 존재를 다시 보고 같은 키로 부른다. 대상
+판 비교만 첫 시도에 한한다 — 첫 시도의 효과가 판을 바꿨을 수 있어 남의 바꾸기와 구분할 수 없다.
 끝나면 `ai.proposal.executed`(executed·failed).
 
 감사(변경, 대상 `proposal`): `proposal.created`·`proposal.approved`·`proposal.rejected`·
@@ -201,6 +202,9 @@ membership_id=근원 멤버십)` 로 `execute(ctx, payload)`. 감사 문맥 `met
 - 규칙 스코프가 owner 스코프보다 넓으면 403 `rule_scope_exceeds_owner`(보안 기록, 저장 0).
 - 규칙 스코프가 동작 스코프를 덮지 않으면 400 `invalid_args`(`scopes: ["action"]`).
 - `mode=auto` 로 만들기·바꾸기는 키트 웹 세션만(사람 승인을 걷어낸다) — 아니면 403 `session_required`.
+- 권한을 넓히는 바꾸기(`set_rule` 의 auto 로 올리기·다시 켜기, 꺼진 규칙 포함)도 규칙 스코프가 바꾸는
+  사람 스코프와 owner 지금 역할 안이어야 한다 — 아니면 403 `rule_scope_exceeds_owner`(보안 기록, 바꾸기 0).
+  끄기·approve 로 내리기는 `ai.manage` 만으로 된다.
 - 켜기/끄기·mode 바꾸기 `rules.set_rule` 은 `version` 조건부 갱신(어긋나면 409 `proposal_conflict`),
   감사 `rule.toggled`, 신호 `ai.rule.toggled`.
 
@@ -228,7 +232,7 @@ membership_id=근원 멤버십)` 로 `execute(ctx, payload)`. 감사 문맥 `met
 **auto 경로**: 자격 = `origin=rule` + 규칙 `enabled`·`mode=auto` + 동작 `approval` 이 `"human"` 아님.
 자격이면 제안을 `approved`·`decision_kind=auto`·`decided_by_user=""` 로 만들고(감사 `proposal.created`
 뒤 `proposal.approved` meta `decided_by: auto(rule=<id>)`, 신호 created·decided) 사람 승인과 같은
-`approved → executing` 조건부 전이를 탄다. 실행 직전(첫 시도) 「자동 자격 재확인」 — 규칙이 꺼졌거나
+`approved → executing` 조건부 전이를 탄다. 실행 직전(모든 시도) 「자동 자격 재확인」 — 규칙이 꺼졌거나
 approve 가 됐거나 동작이 사람 승인 강제면 `failed: auto_revoked`(외부 효과 0, 승인 대기로 넘기지 않는다
 — 규칙이 다시 걸리면 새로 제안). 근원 = 규칙 owner(규칙 스코프 ∩ owner 지금 역할), 객체 규칙·대상 판
 검사는 사람 경로와 같다. 실행 감사 meta `approved_by: auto(rule=<id>)`, `rule: <id>`. 그 밖(approve

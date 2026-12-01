@@ -513,3 +513,41 @@ def test_bearer_cannot_decide_rule_proposal(world: World) -> None:
     assert caught.value.code == "session_required"
     with pytest.raises(InsufficientScope):
         queue.approve(web(world.teacher), proposal.pk)
+
+
+# ── 리뷰 재현(PR #71) ─────────────────────────────────────────────────
+
+
+def test_review_manage_only_flips_owner_rule_to_auto(world: World) -> None:
+    """`ai.manage` 만 가진 사람이 남의 approve 규칙을 auto 로 바꿀 수 없다."""
+    rule = make_rule(world, mode="approve")
+    with pytest.raises(KitError) as caught:
+        rules.set_rule(_narrow(world.deputy, "ai.manage"), rule.pk, mode="auto")
+    assert caught.value.code == "rule_scope_exceeds_owner"
+    assert Rule.objects.get(pk=rule.pk).mode == "approve"
+    assert security("rule_scope_exceeds_owner") == 1
+    # 끄기·approve 로 내리기는 권한을 줄이므로 ai.manage 로 된다
+    lowered = rules.set_rule(_narrow(world.deputy, "ai.manage"), rule.pk, enabled=False)
+    assert lowered.enabled is False
+
+
+def test_set_rule_rechecks_owner_scope_when_raising(world: World) -> None:
+    """owner 가 규칙 스코프를 잃은 뒤에는 auto 로 올리거나 다시 켜지 못한다."""
+    rule = make_rule(world, mode="approve")
+    rules.set_rule(web(world.director), rule.pk, enabled=False)
+    RoleAssignment.objects.filter(membership=world.director).delete()
+    RoleAssignment.objects.create(
+        membership=world.director, role=Role.objects.get(key="viewer", tenant=None)
+    )
+    with pytest.raises(KitError) as raised:
+        rules.set_rule(web(world.deputy), rule.pk, mode="auto")
+    assert raised.value.code == "rule_scope_exceeds_owner"
+    with pytest.raises(KitError) as enabled:
+        rules.set_rule(web(world.deputy), rule.pk, enabled=True)
+    assert enabled.value.code == "rule_scope_exceeds_owner"
+    assert Rule.objects.filter(pk=rule.pk, enabled=False, mode="approve").exists()
+
+
+def test_set_rule_by_full_scoped_manager_still_works(world: World) -> None:
+    rule = make_rule(world, mode="approve")
+    assert rules.set_rule(web(world.deputy), rule.pk, mode="auto").mode == "auto"
