@@ -1,6 +1,9 @@
 """데모 서비스 함수. 첫 인자는 `Principal`, 테넌트 행은 `get_scoped` 로만 찾는다."""
 
-from booking.models import Booking, Course
+from django.db import transaction
+
+from booking.models import CONFIRM_BOOKING, Booking, Course
+from sandcorp_kit.audit.security import deny
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.scoped import get_scoped
 
@@ -15,3 +18,24 @@ def change_course(principal: Principal, booking_id: int, course_id: int) -> Book
     booking.course = get_scoped(Course, course_id)
     booking.save(update_fields=["course"])
     return booking
+
+
+def update_booking(
+    principal: Principal, booking_id: int, *, memo: str | None, status: str | None
+) -> Booking:
+    """메모를 고치고 상태를 바꾼다. 한 트랜잭션 — 상태 바꾸기가 거부되면 메모도 그대로다.
+
+    `confirmed` 로 바꾸려면 `booking.confirm` 스코프가 필요하다. 거부는 롤백 뒤에도
+    보안 기록에 남는다(`deny`).
+    """
+    with transaction.atomic():
+        booking = get_scoped(Booking, booking_id)
+        if memo is not None:
+            booking.memo = memo
+            booking.save(update_fields=["memo"])
+        if status is not None and status != booking.status:
+            if status == Booking.Status.CONFIRMED and CONFIRM_BOOKING not in principal.scopes:
+                raise deny(CONFIRM_BOOKING, target=booking)
+            booking.status = status
+            booking.save(update_fields=["status"])
+        return booking

@@ -1,0 +1,144 @@
+"""데모 시나리오 — 직원이 예약을 고치면 `GET /kit/audit/booking/<id>/` 타임라인에 남는다.
+
+확정 스코프 없이 확정하려 하면 403, 같이 보낸 메모 수정도 롤백되고 거부는 보안 기록에 남는다.
+"""
+
+from dataclasses import dataclass
+
+import pytest
+from booking.models import Booking, Course, Student
+from django.contrib.auth.models import Permission, User
+from django.db import connection
+from django.test import Client
+
+from sandcorp_kit.audit.models import AuditEvent
+from sandcorp_kit.core.context import with_tenant
+from sandcorp_kit.core.models import Membership, Tenant
+
+HANBIT = {"X-Tenant": "hanbit"}
+
+
+@dataclass
+class World:
+    hanbit: Tenant
+    booking: Booking
+    teacher: Client
+    manager: Client
+    outsider: Client
+
+
+def _staff(tenant: Tenant, username: str, *perms: str) -> Client:
+    user = User.objects.create(username=username)
+    Membership.objects.create(tenant=tenant, user=user, status="active")
+    for codename in perms:
+        user.user_permissions.add(Permission.objects.get(codename=codename))
+    client = Client()
+    client.force_login(user)
+    return client
+
+
+@pytest.fixture
+def world() -> World:
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
+    byeol = Tenant.objects.create(slug="byeol", name="별 수학학원")
+    with with_tenant(hanbit):
+        booking = Booking.objects.create(
+            course=Course.objects.create(name="수학 1반"),
+            student=Student.objects.create(name="가상 학생 김", phone="010-0000-1234"),
+        )
+    return World(
+        hanbit,
+        booking,
+        teacher=_staff(hanbit, "teacher"),
+        manager=_staff(hanbit, "manager", "confirm_booking"),
+        outsider=_staff(byeol, "outsider"),
+    )
+
+
+def _patch(client: Client, booking: Booking, body: dict[str, str], rid: str) -> object:
+    return client.patch(
+        f"/api/bookings/{booking.pk}",
+        body,
+        content_type="application/json",
+        headers={**HANBIT, "X-Request-ID": rid},
+    )
+
+
+def _timeline(client: Client, booking: Booking, tenant: str = "hanbit") -> list[dict[str, object]]:
+    response = client.get(f"/kit/audit/booking/{booking.pk}/", headers={"X-Tenant": tenant})
+    assert response.status_code == 200, response.content
+    items: list[dict[str, object]] = response.json()["items"]
+    return items
+
+
+@pytest.mark.django_db
+def test_edit_shows_up_in_timeline(world: World) -> None:
+    response = _patch(world.teacher, world.booking, {"memo": "창가 자리"}, "req-edit")
+    assert response.status_code == 200  # type: ignore[attr-defined]
+    assert response["X-Request-ID"] == "req-edit"  # type: ignore[index]
+
+    items = _timeline(world.manager, world.booking)
+    assert [i["action"] for i in items] == ["booking.created", "booking.updated"]
+    edit = items[1]
+    assert edit["changes"] == {"memo": ["", "창가 자리"]}
+    assert edit["actor"] == {"sub": edit["actor"]["sub"], "kind": "user", "display": "teacher"}  # type: ignore[index]
+    assert edit["via"] == "web"
+    assert AuditEvent.objects.get(action="booking.updated").request_id == "req-edit"
+
+
+@pytest.mark.django_db
+def test_confirm_without_scope_is_denied_and_rolls_back_memo(world: World) -> None:
+    body = {"memo": "확정 부탁", "status": "confirmed"}
+    response = _patch(world.teacher, world.booking, body, "req-deny")
+    assert response.status_code == 403  # type: ignore[attr-defined]
+    assert response.json()["error"] == "insufficient_scope"  # type: ignore[attr-defined]
+
+    world.booking.refresh_from_db()
+    assert (world.booking.memo, world.booking.status) == ("", "requested")
+    assert [i["action"] for i in _timeline(world.manager, world.booking)] == ["booking.created"]
+
+    response = _patch(world.manager, world.booking, body, "req-ok")
+    assert response.status_code == 200  # type: ignore[attr-defined]
+    last = _timeline(world.manager, world.booking)[-1]
+    assert last["changes"] == {"status": ["requested", "confirmed"]}
+
+
+@pytest.mark.skipif(connection.vendor == "sqlite", reason="SQLite 는 보안 기록을 같은 연결에 쓴다")
+@pytest.mark.django_db(transaction=True)
+def test_rolled_back_denial_stays_in_security_log(world: World) -> None:
+    body = {"memo": "확정 부탁", "status": "confirmed"}
+    assert _patch(world.teacher, world.booking, body, "req-sec").status_code == 403  # type: ignore[attr-defined]
+
+    # 서비스의 `deny` 와 응답 때의 기록이 합쳐져 1건, 롤백된 메모 수정은 0건.
+    rows = list(AuditEvent.objects.filter(request_id="req-sec"))
+    assert len(rows) == 1
+    denied = rows[0]
+    assert (denied.kind, denied.action, denied.result) == ("security", "booking.confirm", "denied")
+    assert (denied.target_type, denied.target_id) == ("booking", str(world.booking.pk))
+    assert (denied.tenant_id, denied.actor_display) == (world.hanbit.pk, "teacher")
+
+
+@pytest.mark.django_db
+def test_tenant_mismatch_is_recorded_without_tenant(world: World) -> None:
+    response = world.teacher.get(
+        "/api/bookings",
+        headers={"X-Tenant": "hanbit", "X-Request-ID": "req-mix"},
+        HTTP_HOST="byeol.academy.test",
+    )
+    assert response.status_code == 400
+    event = AuditEvent.objects.get(request_id="req-mix")
+    assert (event.kind, event.action, event.meta["reason"]) == (
+        "security",
+        "tenant.resolve",
+        "tenant_mismatch",
+    )
+    assert event.tenant_id is None and event.actor_kind == "anonymous"
+
+
+@pytest.mark.django_db
+def test_timeline_stays_inside_tenant(world: World) -> None:
+    assert _timeline(world.outsider, world.booking, tenant="byeol") == []
+    assert world.manager.get("/kit/audit/nothing/1/", headers=HANBIT).status_code == 404
+    assert (
+        Client().get(f"/kit/audit/booking/{world.booking.pk}/", headers=HANBIT).status_code == 401
+    )

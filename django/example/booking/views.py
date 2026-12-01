@@ -1,4 +1,4 @@
-"""데모 HTTP — 예약 목록·한 건 보기·수업 바꾸기.
+"""데모 HTTP — 예약 목록·한 건 보기·고치기·수업 바꾸기.
 
 오류는 `KitError` 를 올려 미들웨어가 오류 형식으로 답한다.
 """
@@ -6,7 +6,7 @@
 import json
 
 from django.http import HttpRequest, JsonResponse
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from booking import services
 from booking.access import demo_principal
@@ -32,13 +32,37 @@ def _booking_json(booking: Booking, scopes: frozenset[str]) -> JsonResponse:
     return JsonResponse(item, json_dumps_params={"ensure_ascii": False})
 
 
-@require_GET
+@require_http_methods(["GET", "PATCH"])
 def booking_detail(request: HttpRequest, booking_id: int) -> JsonResponse:
     principal = demo_principal(request)
     try:
-        return _booking_json(services.get_booking(principal, booking_id), principal.scopes)
+        if request.method == "PATCH":
+            memo, status = _patch_args(request)
+            booking = services.update_booking(principal, booking_id, memo=memo, status=status)
+        else:
+            booking = services.get_booking(principal, booking_id)
     except Booking.DoesNotExist as error:
         raise NotFound("예약이 없다") from error
+    return _booking_json(booking, principal.scopes)
+
+
+def _patch_args(request: HttpRequest) -> tuple[str | None, str | None]:
+    """`{"memo"?: str, "status"?: str}` — 다른 키·틀린 값은 `invalid_args`."""
+    try:
+        body = json.loads(request.body)
+    except ValueError as error:
+        raise InvalidArgs("JSON 본문이 필요하다") from error
+    if not isinstance(body, dict):
+        raise InvalidArgs("JSON 객체가 필요하다")
+    fields: dict[str, list[str]] = {k: ["not_allowed"] for k in body.keys() - {"memo", "status"}}
+    memo, status = body.get("memo"), body.get("status")
+    if memo is not None and (not isinstance(memo, str) or len(memo) > 200):
+        fields["memo"] = ["invalid"]
+    if status is not None and status not in Booking.Status.values:
+        fields["status"] = ["invalid_choice"]
+    if fields:
+        raise InvalidArgs("고칠 수 없는 값이다", fields=fields)
+    return memo, status
 
 
 @require_POST

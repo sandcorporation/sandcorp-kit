@@ -13,12 +13,14 @@ INSTALLED_APPS = [
     "django.contrib.contenttypes",
     "django.contrib.sessions",
     "sandcorp_kit.core",
+    "sandcorp_kit.audit",
     "booking",
 ]
 MIDDLEWARE = [
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "sandcorp_kit.audit.middleware.AuditMiddleware",
     "sandcorp_kit.core.middleware.TenantMiddleware",
 ]
 ROOT_URLCONF = "config.urls"
@@ -50,5 +52,16 @@ LANGUAGE_CODE = "ko-kr"
 SANDCORP_KIT = {
     "TENANCY": os.environ.get("KIT_TENANCY", "multi"),
     "TENANT_DOMAIN": "academy.test",
+    # 감사 행마다 앞 행 해시를 잇는다(spec/modules/audit.md 「해시 사슬」).
+    "AUDIT": {"HASH_CHAIN": True},
+}
+
+# `secret` 필드(학생 `access_code_hash` 등)는 로그에서 지운다.
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "filters": {"kit_secrets": {"()": "sandcorp_kit.core.logs.RedactSecrets"}},
+    "handlers": {"console": {"class": "logging.StreamHandler", "filters": ["kit_secrets"]}},
+    "root": {"handlers": ["console"], "level": "WARNING"},
 }
 ALLOWED_HOSTS += [".academy.test"]

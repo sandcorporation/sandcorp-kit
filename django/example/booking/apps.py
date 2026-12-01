@@ -4,3 +4,10 @@ from django.apps import AppConfig
 class BookingConfig(AppConfig):
     name = "booking"
     default_auto_field = "django.db.models.BigAutoField"
+
+    def ready(self) -> None:
+        from booking.models import Booking, Student
+        from sandcorp_kit.audit.tracking import track
+
+        track(Booking, fields=["course", "student", "status", "memo"])
+        track(Student, fields=["name", "phone", "access_code_hash"])

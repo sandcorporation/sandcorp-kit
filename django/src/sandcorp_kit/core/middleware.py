@@ -13,6 +13,7 @@ from sandcorp_kit.core.conf import tenancy
 from sandcorp_kit.core.context import with_default_tenant, with_tenant
 from sandcorp_kit.core.errors import KitError, TenantError
 from sandcorp_kit.core.models import Tenant
+from sandcorp_kit.core.signals import kit_error_answered
 from sandcorp_kit.core.tenancy import resolve_tenant, session_principal, set_request_principal
 
 
@@ -32,8 +33,14 @@ class TenantMiddleware:
                 set_request_principal(request, session_principal(request))
                 return self.get_response(request)
         except TenantError as error:
-            return error.response()
+            return answer(request, error)
 
     def process_exception(self, request: HttpRequest, exception: Exception) -> HttpResponse | None:
         """뷰에서 난 키트 오류(문맥 없음·교차 참조·목록 쿼리 등)를 오류 형식으로 바꾼다."""
-        return exception.response() if isinstance(exception, KitError) else None
+        return answer(request, exception) if isinstance(exception, KitError) else None
+
+
+def answer(request: HttpRequest, error: KitError) -> HttpResponse:
+    """오류 형식 응답. 받는 쪽(감사)이 보안 기록을 남기도록 `kit_error_answered` 를 보낸다."""
+    kit_error_answered.send(sender=type(error), request=request, error=error)
+    return error.response()

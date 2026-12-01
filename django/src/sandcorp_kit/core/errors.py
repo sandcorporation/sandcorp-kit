@@ -5,6 +5,7 @@
 """
 
 from collections.abc import Mapping, Sequence
+from typing import ClassVar
 
 from django.http import JsonResponse
 
@@ -16,6 +17,8 @@ class KitError(Exception):
 
     code = "error"
     status = 400
+    # 참이면 이 오류로 끝난 요청을 보안 기록(`SecurityEvent`, 감사 모듈)에 남긴다.
+    security: ClassVar[bool] = False
 
     def __init__(
         self,
@@ -73,6 +76,14 @@ class Unauthenticated(KitError):
     status = 401
 
 
+class InsufficientScope(KitError):
+    """주체에게 그 동작의 스코프가 없다. 보안 기록에 남는다."""
+
+    code = "insufficient_scope"
+    status = 403
+    security = True
+
+
 class NotFound(KitError):
     """없는 행. 다른 테넌트의 행도 이것이다(존재를 드러내지 않는다)."""
 
@@ -126,6 +137,7 @@ class TenantMismatch(TenantError):
 
     code = "tenant_mismatch"
     status = 400
+    security = True
 
 
 class TenantForbidden(TenantError):
@@ -133,3 +145,4 @@ class TenantForbidden(TenantError):
 
     code = "tenant_forbidden"
     status = 403
+    security = True

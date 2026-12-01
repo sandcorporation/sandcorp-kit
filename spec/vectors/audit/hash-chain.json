@@ -1,0 +1,115 @@
+{
+  "vector": "audit/hash-chain",
+  "spec": "spec/modules/audit.md#해시-사슬",
+  "description": "감사 행의 해시 입력(정규 JSON)과 row_hash. 구현은 row 로 감사 행을 만들어 같은 해시를 내야 한다",
+  "fixtures": {},
+  "cases": [
+    {
+      "name": "first_row_of_chain",
+      "row": {
+        "chain": "change:01JB0000000000000000000000",
+        "kind": "change",
+        "tenant": "01JB0000000000000000000000",
+        "actor_sub": "7",
+        "actor_kind": "user",
+        "actor_display": "teacher",
+        "via": "web",
+        "target_type": "booking",
+        "target_id": "1",
+        "request_id": "req-1",
+        "ip": "192.0.2.10",
+        "result": "ok",
+        "id": "01JB0000000000000000000001",
+        "chain_seq": 1,
+        "at": "2026-12-01T00:00:00.000000Z",
+        "action": "booking.created",
+        "changes": {
+          "memo": [
+            null,
+            ""
+          ],
+          "status": [
+            null,
+            "requested"
+          ],
+          "course": [
+            null,
+            1
+          ]
+        },
+        "meta": {},
+        "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "expect": {
+        "row_hash": "6c117fda0213631ef53781a3f039e4ad19946995d02f4660eaa89e2c0fa0c395"
+      }
+    },
+    {
+      "name": "second_row_links_prev_and_escapes_text",
+      "row": {
+        "chain": "change:01JB0000000000000000000000",
+        "kind": "change",
+        "tenant": "01JB0000000000000000000000",
+        "actor_sub": "7",
+        "actor_kind": "user",
+        "actor_display": "teacher",
+        "via": "web",
+        "target_type": "booking",
+        "target_id": "1",
+        "request_id": "req-1",
+        "ip": "192.0.2.10",
+        "result": "ok",
+        "id": "01JB0000000000000000000002",
+        "chain_seq": 2,
+        "at": "2026-12-01T00:00:01.250000Z",
+        "action": "booking.updated",
+        "changes": {
+          "memo": [
+            "",
+            "창가 자리 \"희망\"\n오후"
+          ]
+        },
+        "meta": {
+          "ai_draft": null,
+          "note": "é/\t"
+        },
+        "prev_hash": "6c117fda0213631ef53781a3f039e4ad19946995d02f4660eaa89e2c0fa0c395"
+      },
+      "expect": {
+        "canonical": "{\"action\":\"booking.updated\",\"actor_display\":\"teacher\",\"actor_kind\":\"user\",\"actor_sub\":\"7\",\"at\":\"2026-12-01T00:00:01.250000Z\",\"chain\":\"change:01JB0000000000000000000000\",\"chain_seq\":2,\"changes\":{\"memo\":[\"\",\"창가 자리 \\\"희망\\\"\\n오후\"]},\"id\":\"01JB0000000000000000000002\",\"ip\":\"192.0.2.10\",\"kind\":\"change\",\"meta\":{\"ai_draft\":null,\"note\":\"é/\\t\"},\"prev_hash\":\"6c117fda0213631ef53781a3f039e4ad19946995d02f4660eaa89e2c0fa0c395\",\"request_id\":\"req-1\",\"result\":\"ok\",\"target_id\":\"1\",\"target_type\":\"booking\",\"tenant\":\"01JB0000000000000000000000\",\"via\":\"web\"}",
+        "row_hash": "f3ca5623f96161ba176c41fd4d3de655cb1489fe15fd67bb673f2ed0e5299898"
+      }
+    },
+    {
+      "name": "security_row_without_tenant",
+      "row": {
+        "id": "01JB0000000000000000000003",
+        "chain": "security:-",
+        "chain_seq": 1,
+        "kind": "security",
+        "tenant": null,
+        "at": "2026-12-01T00:00:02.000001Z",
+        "actor_sub": "",
+        "actor_kind": "anonymous",
+        "actor_display": "",
+        "via": "web",
+        "action": "tenant.resolve",
+        "target_type": "",
+        "target_id": "",
+        "changes": {},
+        "meta": {
+          "method": "GET",
+          "path": "/api/bookings",
+          "reason": "tenant_mismatch"
+        },
+        "request_id": "req-2",
+        "ip": "",
+        "result": "denied",
+        "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "expect": {
+        "row_hash": "0864abc77653d1ca758bb2cf83b13c834370840cc89bfe9baedc56e0eef61572"
+      }
+    }
+  ]
+}
