@@ -9,19 +9,22 @@ import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
+from booking.followups import SUMMARY_TO
 from booking.models import Course, Student
+from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.test import Client
 from openpyxl import Workbook, load_workbook
 
 from sandcorp_kit.audit.models import AuditEvent
+from sandcorp_kit.core import events, worker
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import with_tenant
-from sandcorp_kit.core.models import Tenant
+from sandcorp_kit.core.models import Outbox, Tenant
 from sandcorp_kit.perm.models import Role
 from sandcorp_kit.sheets import importing
 from sandcorp_kit.sheets.models import ImportJob
@@ -435,3 +438,22 @@ def test_compat_vector_import_committed(world: World) -> None:
     with event_compat.recording("sheets.import.committed") as seen:
         _commit(world.director, job_id, "valid_only")
     event_compat.check("valid_only", seen, "sheets.import.committed")
+
+
+def test_committed_import_reaches_summary_mail_through_subscriber(world: World) -> None:
+    """데모 시나리오(M0.2 ⑤) — 명단 확정(HTTP) → `sheets.import.committed` 봉투 → 구독 배달이
+    후속 행만 → 후속 처리기가 배달 밖에서 요약 메일 한 통. 다시 돌려도 메일은 그대로 한 통."""
+    row: Row = ["가상 학생 1 새이름", "010-0000-0001", None, "수학 1반"]
+    job_id = _upload(world.director, _xlsx([row])).json()["id"]
+    assert _commit(world.director, job_id).status_code == 200
+    [event] = Outbox.objects.filter(topic=events.TOPIC)
+    envelope = events.EventEnvelope.from_json(cast(Any, event.payload)["envelope"])
+    assert (envelope.name, envelope.payload) == ("sheets.import.committed", {"job": job_id})
+    assert envelope.tenant_id == str(world.hanbit.pk)
+    assert envelope.actor is not None and envelope.actor["via"] == "import"
+    worker.run_once("w1")  # 구독 배달 — 메일은 아직
+    assert mail.outbox == []
+    worker.run_once("w1")  # 후속 처리기
+    worker.run_once("w1")
+    assert [m.to for m in mail.outbox] == [[SUMMARY_TO]]
+    assert job_id in mail.outbox[0].body

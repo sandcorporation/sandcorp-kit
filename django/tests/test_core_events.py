@@ -124,9 +124,14 @@ def test_processed_event_unique_constraint_is_recognised() -> None:
 
 
 def test_kit_events_match_spec_events_md() -> None:
+    """본문 표와 「호환」 표가 각각 키트 사건 11개를 한 번씩, 사건마다 호환 벡터가 있다."""
     text = (ROOT / "spec" / "events.md").read_text(encoding="utf-8")
-    names = re.findall(r"^\| `([a-z_.]+)` \|", text, flags=re.MULTILINE)
-    assert sorted(names) == sorted(events.KIT_EVENTS)
+    body, compat = text.split("## 호환", 1)
+    for part in (body, compat):
+        names = re.findall(r"^\| `([a-z_.]+)` \|", part, flags=re.MULTILINE)
+        assert sorted(names) == sorted(events.KIT_EVENTS)
+    for name in events.KIT_EVENTS:
+        assert (ROOT / "spec" / "vectors" / "core" / "events" / f"{name}.json").is_file(), name
 
 
 def test_declaration_errors(calls: Calls) -> None:
