@@ -411,7 +411,10 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 | 알림 발송·대체 발송 | `test_provider_gets_national`·`test_fallback_keeps_canonical` | `test_old_waiting_row_fails_invalid_phone_without_fallback`·`test_fallback_rechecks_new_channel_policy` |
 | `recipient_for(user)` | 해당 없음 — 아직 없는 확장 지점 | 해당 없음 — 아직 없는 확장 지점 |
 | 알림 email 채널 | `compat/notify-phone/send.json`#email·#email_twice(전화로 읽지 않는다) | 거부하지 않는다 |
-| `OptOut` 쓰기·대조 | 해당 없음 — Y11 | 해당 없음 — Y11 |
+| `OptOut` 쓰기 `notify.opt_out` | `test_notify_optout.py::test_opt_out_writes_canonical`·`test_opt_out_other_shape_returns_same_row`·`test_opt_out_keeps_email_as_typed`·`test_opt_out_keeps_legacy_mobile`, ORM `test_model_write_stores_canonical`, 데모 `test_booking_ad_opt_out.py::test_parent_opt_out_by_phone_blocks_ads_in_every_shape` | `test_opt_out_rejects_bad_number_before_write`(`invalid_phone`, 행 0) |
+| `OptOut` 쓰기 — 관리 화면·수신 거부 처리 | 해당 없음 — 아직 없는 입구 | 해당 없음 — 아직 없는 입구 |
+| `OptOut` 대조(광고 sms·lms·email·알림톡 대체 발송) | `compat/notify-optout/match.json`(18사례), `test_notify_optout.py::test_match_is_channel_free`·`test_unparsed_old_opt_out_still_matches_as_typed` | 거부하지 않는다 — 못 읽는 옛 거부는 원문 대조 |
+| `OptOut` 병합 이전(`kit_notify.0004_optout_merge`, 비가역) | `test_merge_keeps_canonical_row_with_earliest_date`·`test_merge_without_canonical_row_keeps_earliest`·`test_merge_renames_single_row_and_keeps_unparsed_and_email`·`test_merge_stays_inside_each_tenant` | 되돌림 `IrreversibleError` — `test_merge_migration_is_irreversible` |
 | 목록 필터 `filter[<전화>]`·`__in` | `test_notify_phone.py::test_list_filter_compares_canonical` | `test_list_filter_rejects_any_bad_value`(하나라도 못 읽으면 `invalid_filter`) |
 | 마스킹 `pii="phone"`(K30) | 규칙 `phone.mask` — `test_notify_phone.py::test_mask_rule`, 적용은 해당 없음 — K30 | 거부하지 않는다 — 못 읽는 값은 끝 4자리만 |
 | 전자서명 연락처(M10)·데모 실번호 검사(K33) | 해당 없음 — M10·K33 | 해당 없음 — M10·K33 |

@@ -4,6 +4,7 @@ from typing import Any, ClassVar
 
 from django.db import models
 
+from sandcorp_kit.core import phone
 from sandcorp_kit.core.errors import InvalidArgs
 from sandcorp_kit.core.fields import FieldRule, FieldRules
 from sandcorp_kit.core.ids import new_ulid
@@ -112,11 +113,27 @@ class Message(TenantScoped):
         return f"{self.channel}:{self.pk}"
 
 
+def opt_out_key(recipient: str) -> str:
+    """수신 거부의 저장·대조 모양 — 읽히는 번호는 `canonical`, 이메일·못 읽는 값은 원문(M0.2 ⑥)."""
+    try:
+        return phone.read(recipient).canonical
+    except phone.InvalidPhone:
+        return recipient
+
+
 class OptOut(TenantScoped):
-    """수신 거부. 광고성 발송은 모든 채널에서 이 목록을 거른다."""
+    """수신 거부. (테넌트, 받는이) 하나가 그 테넌트의 모든 광고 채널 거부다.
+
+    번호는 `canonical` 로 저장한다(`save`). 못 읽는 옛 값·이메일은 원문 그대로 — 대조는
+    `canonical` + 원문(`notify.service.opted_out`).
+    """
 
     recipient = models.CharField(max_length=254)
     created_at = models.DateTimeField(auto_now_add=True)
+
+    def save(self, *args: Any, **kwargs: Any) -> None:  # Any: Model.save 서명을 그대로 넘긴다
+        self.recipient = opt_out_key(self.recipient)
+        super().save(*args, **kwargs)
 
     class Meta:
         constraints = [  # noqa: RUF012 — Django Meta
@@ -127,6 +144,20 @@ class OptOut(TenantScoped):
 
     def __str__(self) -> str:
         return self.recipient
+
+
+class OptOutMerge(TenantScoped):
+    """`OptOut` 병합 기록(비가역 이전 — 원래 표기는 여기에만 남는다, M0.2 ⑥ 「옮기기」)."""
+
+    kept_id = models.BigIntegerField()
+    kept_recipient = models.CharField(max_length=254)
+    merged_recipient = models.CharField(max_length=254)
+    merged_created_at = models.DateTimeField()
+    migration = models.CharField(max_length=100)
+    at = models.DateTimeField()
+
+    def __str__(self) -> str:
+        return f"{self.merged_recipient} → {self.kept_recipient}"
 
 
 class WebhookEndpoint(models.Model):

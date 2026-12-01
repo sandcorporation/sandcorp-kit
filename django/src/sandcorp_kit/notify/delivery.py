@@ -78,14 +78,13 @@ def fall_back(message: Message) -> Message | None:
         return None
     from sandcorp_kit.notify.service import opted_out, queue_message, render, text_channel
 
-    # 대체 발송도 발송 입구와 같은 수신 거부 검사(광고는 모든 채널에서 거른다, §4 M6). 옛 거부는
-    # 원문 모양으로 남아 있으므로 canonical 과 흔한 두 모양(하이픈·숫자만)으로 대조한다.
+    # 대체 발송도 발송 입구와 같은 수신 거부 검사(광고는 모든 채널에서 거른다, §4 M6) —
+    # canonical + 원문 대조(M0.2 ⑥).
     try:
-        number = phone.read(message.recipient)
-        shapes = (message.recipient, number.formatted(), number.national())
+        phone.read(message.recipient)
     except phone.InvalidPhone:
         return None  # 같은 번호로 대체할 수 없다(M0.2 ⑥)
-    if message.template.purpose == Template.Purpose.AD and opted_out(*shapes):
+    if message.template.purpose == Template.Purpose.AD and opted_out(message.recipient):
         log.info("알림 %s: 수신 거부 받는이 — 대체 발송 안 함", message.pk)
         return None
 

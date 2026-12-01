@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import logging
 import threading
 from collections.abc import Callable, Iterator
@@ -10,7 +11,7 @@ from typing import Any, cast
 
 import pytest
 from django.db import connection
-from django.db.migrations.executor import MigrationExecutor
+from django.db.migrations.loader import MigrationLoader
 from django.test import override_settings
 
 from sandcorp_kit.core import phone, worker
@@ -185,13 +186,16 @@ def test_fallback_keeps_canonical(tenant: Tenant) -> None:
 # --- 이전(0003) ---
 
 
-def _migrate(target: str) -> None:
-    executor = MigrationExecutor(connection)
-    executor.loader.build_graph()
-    executor.migrate([("kit_notify", target)])
+def _fill_alias() -> None:
+    """0003 의 RunPython 을 그 시점 역사 모델로 다시 돌린다 — 0004(OptOut 병합)가 비가역이라
+    0002 로 되돌려 다시 올리지 못한다. 0003 이 더한 칸·제약은 지금 표에 그대로 있다."""
+    name = "0003_message_default_alias"
+    state = MigrationLoader(connection).project_state(("kit_notify", name))
+    module = importlib.import_module(f"sandcorp_kit.notify.migrations.{name}")
+    module.fill_alias(state.apps, None)
 
 
-@pytest.mark.django_db(transaction=True)
+@pytest.mark.django_db
 def test_migration_fills_alias_and_moves_waiting_recipients(clock: None) -> None:
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
     with override_settings(SANDCORP_KIT=KIT), with_tenant(hanbit):
@@ -209,8 +213,7 @@ def test_migration_fills_alias_and_moves_waiting_recipients(clock: None) -> None
             )
             rows[name] = message.pk
         service.send("info", to="010-0000-0008", idempotency_key="direct")
-    _migrate("0002_alimtalk_sms")
-    _migrate("0003_message_default_alias")
+    _fill_alias()
     got = {
         name: Message._base_manager.values_list(
             "recipient", "idempotency_key", "default_alias"

@@ -60,7 +60,15 @@ SANDCORP_KIT = {
 
 ### OptOut (테넌트)
 
-`recipient` — 광고 수신거부 번호·메일. 테넌트 안에서 유일.
+`recipient` — 광고 수신거부 번호·메일. 테넌트 안에서 유일. 한 행이 그 테넌트의 **모든 광고 채널** 거부다.
+
+- 번호는 `core.phone` 의 `canonical` 로 저장한다(쓰는 길이 무엇이든 — `save`). 이메일·못 읽는 옛 값은 원문 그대로.
+- 쓰기 입구 `notify.opt_out(recipient) -> OptOut`: 번호는 `canonical`(같은 번호의 다른 모양이 이미 있으면 그 행), 이메일(`@`)은 원문. 번호로 못 읽으면 400 `invalid_phone`(행 0). 채널 정책(`ACCEPT_KINDS`)과 무관 — 옛 휴대 번호도 받는다.
+- 대조 `opted_out(...)`: 받는이 원문과 그 `canonical` 둘로 찾는다.
+
+### OptOutMerge (테넌트)
+
+`kit_notify.0004_optout_merge` 가 같은 번호의 여러 표기를 한 행으로 합친 기록. `kept_id`·`kept_recipient`(canonical)·`merged_recipient`(지운 행의 원래 표기)·`merged_created_at`·`migration`·`at`. 남는 행은 이미 canonical 인 행(없으면 가장 이른 행)이고 일자는 무리 중 가장 이른 `created_at`. 지운 행마다 한 줄(혼자인 행의 모양 바꾸기는 기록하지 않는다). 이 이전은 되돌리지 않는다(`IrreversibleError`).
 
 ### WebhookEndpoint
 
