@@ -138,7 +138,9 @@ class OAuthClient(models.Model):
         CONFIDENTIAL = "confidential"
         PUBLIC = "public"
 
-    client_id = models.CharField(max_length=512, unique=True)
+    # 유일성은 Meta 제약으로 — 필드 `unique=True` 면 MySQL 이 max_length > 255 경고(mysql.W003).
+    # utf8mb4 512자 = 2,048바이트로 InnoDB 색인 한도(3,072) 안이다.
+    client_id = models.CharField(max_length=512)
     name = models.CharField(max_length=255, blank=True)
     # Django 비밀번호 해시. 공개 클라이언트는 빈 값.
     secret_hash = models.CharField(max_length=255, blank=True)
@@ -154,6 +156,11 @@ class OAuthClient(models.Model):
     created_at = models.DateTimeField()
 
     kit_fields: ClassVar[FieldRules] = {"secret_hash": FieldRule(secret=True)}
+
+    class Meta:
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(fields=["client_id"], name="kit_auth_client_id_unique")
+        ]
 
     def __str__(self) -> str:
         return self.name or self.client_id
