@@ -52,6 +52,23 @@ def _rules(tmp_path: Path, code: str) -> list[str]:
         ("Booking.objects.get(pk=1)", "T004"),
         ("Booking.objects.filter(status='x').get(id=1)", "T004"),
         ("get_object_or_404(Booking, pk=1)", "T004"),
+        # #62 리뷰어 재현(test_checker_misses) — 모두 놓쳤다
+        ("Booking._meta.base_manager.all()", "T002"),
+        ("connection.cursor().execute('select 1')", "T001"),
+        ("from django.db.models.expressions import RawSQL as R", "T001"),
+        # #62 2차 리뷰 — 문자열 getattr·Func template·query 내부·DB-API 연결
+        ("getattr(Booking, '_base_manager').all()", "T002"),
+        ("getattr(Booking._meta, 'base_manager').all()", "T002"),
+        ("getattr(expressions, 'RawSQL')('1', [])", "T001"),
+        ("getattr(Booking.objects, 'raw')('select 1')", "T001"),
+        ("attrgetter('_base_manager')(Booking)", "T002"),
+        ("Booking.objects.annotate(x=Func(template='(select 1)'))", "T001"),
+        ("Booking.objects.annotate(x=Aggregate(F('id'), template='(select 1)'))", "T001"),
+        ("class Sneak(Func):\n    template = '(select 1)'", "T001"),
+        ("class Base(Func):\n    pass\nclass Sneak(Base):\n    template = '(select 1)'", "T001"),
+        ("qs.query.add_extra(None, None, ['1=1'], None, None, None)", "T001"),
+        ("connection.connection.execute('select 1')", "T001"),
+        ("connections['default'].connection.execute('select 1')", "T001"),
     ],
 )
 def test_forbidden_path_is_reported(tmp_path: Path, code: str, rule: str) -> None:
@@ -66,10 +83,19 @@ def test_forbidden_path_is_reported(tmp_path: Path, code: str, rule: str) -> Non
         "get_scoped(Booking, 1)",
         "Booking.objects.get(student_name='x')",
         "Booking._base_manager.all()  # check_tenancy: allow — 시험",
+        "Booking.objects.annotate(x=Func(F('name'), function='LOWER'))",
+        "class Lower(Func):\n    function = 'LOWER'",
+        "getattr(Booking, 'objects').filter(status='x')",
+        "connection.vendor",
     ],
 )
 def test_allowed_path_is_not_reported(tmp_path: Path, code: str) -> None:
     assert _rules(tmp_path, code) == []
+
+
+@pytest.mark.parametrize("mark", ["# check_tenancy: allow", "# check_tenancy: allow —"])
+def test_allow_without_reason_is_reported(tmp_path: Path, mark: str) -> None:
+    assert _rules(tmp_path, f"Booking._base_manager.all()  {mark}") == ["T000", "T002"]
 
 
 def test_tests_folder_is_skipped(tmp_path: Path) -> None:

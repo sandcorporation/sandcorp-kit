@@ -912,6 +912,7 @@ auth = [
 ]
 mcp = [
     { name = "pydantic" },
+    { name = "pyjwt", extra = ["crypto"] },
 ]
 sheets = [
     { name = "openpyxl" },
@@ -951,6 +952,7 @@ requires-dist = [
     { name = "openpyxl", marker = "extra == 'sheets'", specifier = ">=3.1" },
     { name = "pydantic", marker = "extra == 'mcp'", specifier = ">=2.10" },
     { name = "pyjwt", extras = ["crypto"], marker = "extra == 'auth'", specifier = ">=2.10" },
+    { name = "pyjwt", extras = ["crypto"], marker = "extra == 'mcp'", specifier = ">=2.10" },
 ]
 provides-extras = ["auth", "mcp", "sheets"]
 

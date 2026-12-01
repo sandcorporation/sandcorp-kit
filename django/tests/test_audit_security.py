@@ -65,3 +65,11 @@ def test_denial_survives_rollback_of_business_transaction() -> None:
     # 쓰기마다 연 연결은 닫고 지운다.
     with pytest.raises(ConnectionDoesNotExist):
         connections[SECURITY_ALIAS]
+
+
+def test_log_eraser_lives_only_in_testing_module() -> None:
+    """보안 기록을 지우는 함수는 운영 모듈에 없다(#67-2)."""
+    from sandcorp_kit.audit import security, testing
+
+    assert not hasattr(security, "forget_committed_security_log")
+    assert callable(testing.forget_committed_security_log)

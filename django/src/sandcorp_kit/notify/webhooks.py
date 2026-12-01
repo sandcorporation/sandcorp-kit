@@ -10,14 +10,13 @@ from __future__ import annotations
 
 import hmac
 import json
-import secrets
 
 from django.http import HttpRequest, JsonResponse
 from django.urls import URLPattern, path
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
-from sandcorp_kit.core import outbox
+from sandcorp_kit.core import ids, outbox
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import current_tenant, with_tenant
 from sandcorp_kit.core.errors import error_response
@@ -32,7 +31,7 @@ ACTION = "notify.webhook"
 def register_endpoint(provider: str = "solapi") -> WebhookEndpoint:
     """지금 테넌트의 웹훅 주소 하나. 비밀은 키트가 무작위로 만든다(대행사 등록 때 넣는다)."""
     endpoint = WebhookEndpoint(
-        tenant=current_tenant(), provider=provider, secret=secrets.token_urlsafe(32)
+        tenant=current_tenant(), provider=provider, secret=ids.token_urlsafe(32)
     )
     endpoint.save(force_insert=True)
     return endpoint

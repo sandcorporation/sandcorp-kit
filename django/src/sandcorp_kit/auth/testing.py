@@ -14,7 +14,6 @@ import base64
 import copy
 import hashlib
 import json
-import secrets
 import urllib.parse
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -29,6 +28,7 @@ from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 from sandcorp_kit.auth.cimd import Connect, RawReply, SafeFetcher
 from sandcorp_kit.auth.outbound import Outbound, Reply, Transport
 from sandcorp_kit.auth.social import PRESETS, Provider
+from sandcorp_kit.core import ids
 from sandcorp_kit.core.clock import now
 
 # 시험 전용 고정 RSA 키(2048). 운영에서 쓰지 않는다 — RSA 키 생성은 시험 CPU 한도를 먹는다.
@@ -151,7 +151,7 @@ class FakeProviders:
             return {"error": "invalid_request", "state": state}
         if deny:
             return {"error": "access_denied", "state": state}
-        code = secrets.token_urlsafe(16)
+        code = ids.token_urlsafe(16)
         self.codes[code] = _Grant(
             provider.name,
             client_id,
@@ -209,11 +209,11 @@ class FakeProviders:
                 return _reply(400, {"error": "invalid_grant"})
         recorded = self.recorded[provider.name]["token.json"]
         body = copy.deepcopy(cast(dict[str, object], recorded["body"]))
-        access = secrets.token_urlsafe(24)
+        access = ids.token_urlsafe(24)
         self.tokens[access] = grant
         body["access_token"] = access
         if "refresh_token" in body:
-            body["refresh_token"] = secrets.token_urlsafe(24)
+            body["refresh_token"] = ids.token_urlsafe(24)
         if provider.caps.oidc:
             body["id_token"] = self._id_token(grant)
         overrides = self.tamper.pop("token_body", {})
@@ -324,7 +324,7 @@ class FakeIssuer:
             "aud": self.audience,
             "client_id": client_id,
             "scope": scope,
-            "jti": secrets.token_hex(8),
+            "jti": ids.token_hex(8),
             "iat": at,
             "exp": at + lifetime,
         }
@@ -373,7 +373,7 @@ def install_test_keys() -> None:
 
 def pkce_pair(verifier: str | None = None) -> tuple[str, str]:
     """(code_verifier, S256 code_challenge)."""
-    verifier = verifier or secrets.token_urlsafe(48)
+    verifier = verifier or ids.token_urlsafe(48)
     digest = hashlib.sha256(verifier.encode()).digest()
     return verifier, base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
 

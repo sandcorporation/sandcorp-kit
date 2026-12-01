@@ -1,11 +1,15 @@
 """`track` — 저장·삭제 diff, secret 가리기, 출처(via), 같은 트랜잭션 롤백, 필드 공개, 로그 필터."""
 
 import logging
+from collections.abc import Callable, Iterator
 
 import pytest
 from booking.models import READ_CONTACT, Booking, Course, Student
+from django.core.exceptions import ImproperlyConfigured
 from django.db import transaction
+from django.db.models.signals import post_delete, post_save, pre_save
 
+from sandcorp_kit.audit import tracking
 from sandcorp_kit.audit.context import audit_context
 from sandcorp_kit.audit.history import history
 from sandcorp_kit.audit.models import AuditEvent
@@ -14,6 +18,7 @@ from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.logs import RedactSecrets
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.principal import Principal, Via
+from tests.people import member
 
 pytestmark = pytest.mark.django_db
 
@@ -151,3 +156,50 @@ def test_log_filter_removes_secret_values(caplog: pytest.LogCaptureFixture) -> N
     text = caplog.text + str([r.__dict__ for r in caplog.records])
     assert "h1" not in text and "pw1" not in text and "pw2" not in text
     assert "***" in caplog.records[0].getMessage()
+
+
+@pytest.fixture
+def track_course() -> Iterator[Callable[..., None]]:
+    """시험 안에서만 `Course` 를 추적한다. 끝나면 신호·등록을 걷는다."""
+
+    def run(*args: object, **kwargs: object) -> None:
+        tracking.track(Course, *args, **kwargs)  # type: ignore[arg-type]
+
+    yield run
+    tracked = tracking._by_model.pop(Course, None)
+    if tracked is not None:
+        tracking._by_label.pop(tracked.label, None)
+        uid = f"kit_audit.track.{tracked.label}"
+        for signal in (pre_save, post_save, post_delete):
+            signal.disconnect(sender=Course, dispatch_uid=uid)
+
+
+def test_only_declared_fields_are_recorded(
+    hanbit: Tenant, track_course: Callable[..., None]
+) -> None:
+    track_course(fields=["name"], label="course_t")
+    with with_tenant(hanbit):
+        math = Course.objects.create(name="수학")
+        math.instructor = member(hanbit, "teacher")
+        math.save()  # 선언하지 않은 열만 바뀜 → 기록 없음
+        math.name = "수학 2"
+        math.save()
+    assert _changes("course_t.created") == [{"name": [None, "수학"]}]
+    assert _changes("course_t.updated") == [{"name": ["수학", "수학 2"]}]
+
+
+def test_track_without_fields_is_a_startup_error(track_course: Callable[..., None]) -> None:
+    with pytest.raises(ImproperlyConfigured, match="fields"):
+        track_course(label="course_t")
+    with pytest.raises(ImproperlyConfigured, match="fields"):
+        track_course(fields=[], label="course_t")
+
+
+def test_exclude_outside_declared_fields_is_an_error(track_course: Callable[..., None]) -> None:
+    with pytest.raises(ImproperlyConfigured, match="instructor"):
+        track_course(fields=["name"], exclude=["instructor"], label="course_t")
+
+
+def test_exclude_covering_all_fields_is_an_error(track_course: Callable[..., None]) -> None:
+    with pytest.raises(ImproperlyConfigured, match="남는 열이 없다"):
+        track_course(fields=["name"], exclude=["name"], label="course_t")

@@ -8,13 +8,26 @@ import io
 
 import pytest
 from booking.models import Booking, Course, Student
+from django.contrib.auth.forms import SetPasswordForm
 from django.core.management import call_command
 
+from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.auth.models import OAuthClient
 from sandcorp_kit.auth.testing import install_test_keys
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
-from tests.oauth import CALLBACK, authorize_params, exchange, https, redirect_query, refresh
+from tests.oauth import (
+    CALLBACK,
+    auth_settings,
+    authorize_params,
+    exchange,
+    https,
+    issue,
+    oauth_client,
+    redirect_query,
+    refresh,
+    sign_in,
+)
 from tests.people import member
 
 pytestmark = pytest.mark.django_db
@@ -89,3 +102,47 @@ def test_confidential_client_secret_shown_once_and_hashed() -> None:
     assert "booking.update" in _manage("kit_clients", "allow-scope", "backoffice", "booking.update")
     assert secret not in _manage("kit_clients", "list")
     assert "disabled backoffice" in _manage("kit_clients", "disable", "backoffice")
+
+
+def test_password_change_outside_kit_revokes_app_refresh() -> None:
+    """원장이 Django 비밀번호 폼으로 비밀번호를 바꾸면 앱의 리프레시가 끊긴다(#59)."""
+    install_test_keys()
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
+    director = member(hanbit, "director", "owner")
+    oauth_client()
+    tokens = issue(sign_in(director.user_id), scope="booking.read")
+
+    form = SetPasswordForm(
+        director.user, {"new_password1": "new-director-pass", "new_password2": "new-director-pass"}
+    )
+    assert form.is_valid(), form.errors
+    form.save()
+
+    assert refresh(https(), tokens["refresh_token"]).status_code == 400
+    revoked = AuditEvent.objects.get(action="auth.refresh.revoked")
+    assert (revoked.target_id, revoked.meta["reason"]) == (
+        str(director.user_id),
+        "password_changed",
+    )
+
+
+def test_operator_turns_authorization_server_off_and_on() -> None:
+    """운영자가 `MODES` 에서 인가 서버를 빼면 앱 토큰·끝점이 멈추고, 세션 로그인은 그대로다(#66)."""
+    install_test_keys()
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
+    director = member(hanbit, "director", "owner")
+    oauth_client()
+    browser = sign_in(director.user_id)
+    tokens = issue(browser, scope="booking.read")
+    app = https(Authorization=f"Bearer {tokens['access_token']}", **{"X-Tenant": "hanbit"})
+    assert app.get("/api/bookings").status_code == 200
+
+    with auth_settings(MODES=["session", "resource_server"]):
+        assert app.get("/api/bookings").status_code == 401  # 키트 자신의 토큰 불신
+        assert browser.get("/oauth/authorize", authorize_params("v" * 43)).status_code == 404
+        assert https().get("/.well-known/oauth-authorization-server").status_code == 404
+        assert browser.get("/kit/auth/session/").status_code == 200  # 세션은 켜 둔 그대로
+
+    with auth_settings(MODES=["authorization_server", "resource_server"]):
+        assert browser.get("/kit/auth/session/").status_code == 404  # 세션 HTTP 를 뺐다
+        assert app.get("/api/bookings").status_code == 200

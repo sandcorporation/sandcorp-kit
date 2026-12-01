@@ -11,6 +11,8 @@ SANDCORP_KIT = {
     "TENANT_RESOLVERS": [...],    # 생략하면 token → header → subdomain
     "TENANT_DOMAIN": "academy.test",  # 서브도메인 해석의 바탕. 없으면 서브도메인 해석 끔
     "OUTBOX_MAX_LAG": 600,        # 초. 이보다 오래 밀린 pending 행이 있으면 /readyz 503
+    "CLOCK": "sandcorp_kit.core.clock.SystemClock",  # 「시각」
+    "IDS": "sandcorp_kit.core.ids.SystemIds",        # 「식별자·난수」
 }
 ```
 
@@ -83,20 +85,25 @@ SANDCORP_KIT = {
 | `get_scoped(model, id)` | 직접 ID 조회의 유일한 길. 다른 테넌트 id 는 `not_found`(없는 것과 같다) |
 | `scoped_update(qs, **values)` | `QuerySet.update` 대신. 문맥 테넌트 행만, FK 값은 같은 테넌트 행만, 테넌트 변경 거부 |
 | `scoped_bulk_update(model, objs, fields)` | `bulk_update` 대신. 모든 행이 DB 에서 문맥 테넌트 것이어야 하고 FK 대상도 같은 테넌트 |
+| `Model.unscoped(reason=…)` | 관리자 전용 우회의 유일한 길 — 테넌트로 거르지 않는 QuerySet(문맥 없어도 된다). `reason` 이 비면 `invalid_args`. 부를 때마다 감사 변경 기록 `core.unscoped` 1건(`target_type`=모델 라벨, `meta.reason`). `kit_audit` 이 없으면 설정 오류 |
 | `scoped_bulk_create(model, objs)` | `bulk_create` 대신. 테넌트가 비면 채우고, 다르면 거부, FK 대상 검사 |
 | `raw()`·`extra()`·`RawSQL` | 금지 |
 
 FK 대상 검사는 대상 행의 테넌트를 DB 에서 다시 읽어 비교한다(메모리의 객체를 믿지 않는다).
+검사 대상은 `tenant` FK(→ `Tenant`)를 가진 모든 모델로 가는 FK다 — `TenantScoped` 뿐 아니라 `Membership` 도.
+대상의 `tenant` 가 null 일 수 있으면(전역 행) 테넌트 없는 행도 받는다.
 
 ### 정적 검사 `tools/check_tenancy.py`
 
 | 규칙 | 막는 것 |
 |---|---|
-| T001 | `raw()`·`extra()`·`RawSQL` |
-| T002 | `_base_manager` 직접 사용 |
+| T000 | 까닭 없는 `# check_tenancy: allow`(`—`/`-` 뒤 글자가 없음) |
+| T001 | `raw()`·`extra()`·`RawSQL`(`import RawSQL as <별칭>` 포함)·`.cursor()`·`query.add_extra()`·`Func`/`Aggregate`/`Transform`(과 검사하는 파일의 하위 클래스)의 `template`(인자·클래스 속성)·DB-API 연결 `connection.connection`·`connections[…].connection` |
+| T002 | `_base_manager`·`_meta.base_manager` 직접 사용 |
 | T003 | `update(<FK>=…)`·`update(<FK>_id=…)`·`update(tenant=…)`·`update(**값)`·`bulk_update()`·`bulk_create()` |
 | T004 | `.objects.get(pk=|id=)`·`get_object_or_404()` |
 
+T001–T003 의 금지 이름(`RawSQL`·`raw`·`extra`·`cursor`·`add_extra`·`_base_manager`·`base_manager`·`bulk_update`·`bulk_create`)은 문자열 상수로 꺼내도(`getattr(x, "<이름>")`·`attrgetter`·`methodcaller`) 잡는다.
 `tests` 폴더와 `test_*.py` 는 건너뛴다. 꼭 필요한 줄은 끝에 `# check_tenancy: allow — <까닭>`.
 
 ### 시스템 점검
@@ -105,6 +112,7 @@ FK 대상 검사는 대상 행의 테넌트를 DB 에서 다시 읽어 비교한
 |---|---|
 | `kit_core.E001` | `TenantScoped` 모델의 기본 매니저가 `TenantManager` 가 아니다 |
 | `kit_core.E002` | base 매니저가 거른다(`Meta.base_manager_name`) |
+| `kit_core.E004` | `TenantManager` 가 아닌 매니저가 하나라도 있다(두 번째 `models.Manager()` 포함) |
 | `kit_core.E003` | `TENANCY` 값이 `single`·`multi` 가 아니다 |
 
 벡터: `vectors/core/tenant-isolation.json`.
@@ -270,6 +278,22 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 (`now() -> datetime`)의 경로(기본 `sandcorp_kit.core.clock.SystemClock`). 시험은 `use_clock(FixedClock(at))` 로 멈춘
 시계를 끼우고 `advance(초)` 로만 움직인다.
 
+모델의 시각 기본값(`AuditEvent.at`·`RoleAssignment.granted_at` 등)도 이 시계에서 온다. 경과 시간 재기만
+`time.monotonic()` 을 쓴다.
+
+## 식별자·난수
+
+키트 코드는 식별자·토큰·비밀 난수를 `sandcorp_kit.core.ids` 에서 얻는다 — `new_ulid()`(앞 48비트는 키트 시계의
+밀리초, 뒤 80비트는 난수), `token_bytes(n)`·`token_hex(n)`·`token_urlsafe(n)`(`secrets` 와 같은 모양).
+`SANDCORP_KIT["IDS"]` 는 인자 없이 만드는 `Ids`(`token_bytes(n) -> bytes`)의 경로(기본
+`sandcorp_kit.core.ids.SystemIds`, `secrets` 사용). 시험은 `use_ids(SeededIds(씨앗))` 로 정해진 바이트를 끼운다.
+
+`sandcorp_kit/` 안에서 `timezone.now`·`datetime.now`·`time.time`·`time.localtime`·`time.gmtime`·`uuid4`·`secrets`·`random`·
+`django.utils.crypto.get_random_string` 직접 사용은 ruff `TID251`(`django/pyproject.toml` 의 banned-api)이 막는다.
+이름만으로 못 가르는 길 — 인자 없는 `timezone.localtime()`·`localdate()`, `import_module("secrets")`·`__import__`,
+`getattr(x, "now")` 처럼 문자열로 꺼내기 — 는 `tools/check_clock.py`(AST, 시험 `test_check_clock.py` 가 키트 코드를 훑는다)가 막는다.
+허용 자리는 `core/clock.py`·`core/ids.py` 뿐이다. 마이그레이션도 예외가 아니다 — 꼭 필요한 줄은 줄 단위 `noqa` 에 까닭을 단다.
+
 ## 오류 형식
 
 ```json
@@ -317,3 +341,6 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `identity_not_linked` | 401 | 연결된 사용자가 없는 외부 신원(보안 기록) |
 | `identity_in_use` | 409 | 다른 사용자에 연결된 외부 신원 |
 | `last_identity` | 409 | 비밀번호 없는 사용자의 마지막 외부 신원은 끊지 못한다 |
+| `invalid_cursor` | 400 | keyset `cursor` 가 위조·변조됐거나 다른 목록 쿼리의 것이다(「keyset cursor」) |
+| `origin_forbidden` | 403 | MCP 끝점에 허용 목록 밖 `Origin` 이 왔다(보안 기록, spec/modules/mcp.md) |
+| `invalid_confirm_token` | 400 | MCP 쓰기 확인 토큰이 틀렸거나 지났거나 다른 호출의 것이다(까닭은 보안 기록에만) |

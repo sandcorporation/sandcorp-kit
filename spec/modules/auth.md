@@ -6,7 +6,7 @@
 
 ```python
 SANDCORP_KIT["AUTH"] = {
-    "MODES": ["session"],                 # session · authorization_server · resource_server
+    "MODES": ["session"],                 # 기본. session · authorization_server · resource_server
     "LOCK_FAILURES": 5, "LOCK_WINDOW": 900,   # 실패 잠금(회/초)
     "RECENT_AUTH": 600,                   # 최근 인증(초)
     "RESET_TTL": 1800,                    # 재설정 링크(초)
@@ -33,8 +33,14 @@ SANDCORP_KIT["AUTH"] = {
     "EXTRA_CLAIMS": "app.auth.extra_claims",      # (선택) (user, client) -> dict, ID 토큰에 더함
     "CIMD": True,                         # client_id 가 https 주소인 공개 클라이언트 허용
     "CIMD_SCOPES": ["booking.read"],      # CIMD 클라이언트가 청할 수 있는 스코프
+    "CIMD_MAX_CLIENTS": 1000,             # CIMD 클라이언트 행 상한
 }
 ```
+
+`MODES` 는 켜는 것을 정한다. `session` 이 없으면 세션 HTTP(`auth_urls()`) 전부 404, `authorization_server` 가
+없으면 인가 서버 끝점 404·키트 자신의 토큰 불신, `resource_server` 가 없으면 `TRUSTED_ISSUERS` 를 무시한다.
+모르는 값·목록 아닌 값은 시스템 점검 오류 `kit_auth.E001`, `resource_server` 없이 `TRUSTED_ISSUERS` 만 있으면
+경고 `kit_auth.W006`.
 
 ## 비밀 저장
 
@@ -60,7 +66,7 @@ SANDCORP_KIT["AUTH"] = {
 
 RFC 6238: HMAC-SHA-1, 30초 칸, 6자리. 공유 비밀은 20바이트 base32(채움 `=` 없음). 지금 칸과 앞뒤 한 칸까지 받고,
 받은 칸 번호를 `last_step` 에 두어 **같은 칸 이하의 코드는 다시 받지 않는다**(재생 방지). 켜기는 최근 인증 뒤
-`POST totp/`(비밀·`otpauth://` URI, 확인 전) → `POST totp/confirm/` 코드로 확인. 끄기(`DELETE totp/`)는 최근 인증.
+`POST totp/`(비밀·`otpauth://` URI, 확인 전) → `POST totp/confirm/` 코드로 확인. 끄기(`DELETE totp/`)는 최근 인증. 설정도 최근 인증이며, 확인된 TOTP 위에 다시 설정하면 확인 전까지 꺼지므로 `auth.totp.disabled`(`meta.reason = "reset"`)를 남긴다.
 벡터 `spec/vectors/auth/totp.json`.
 
 ## 최근 인증
@@ -77,7 +83,11 @@ RFC 6238: HMAC-SHA-1, 30초 칸, 6자리. 공유 비밀은 20바이트 base32(�
 - 재설정(`POST password/reset/confirm/` `{"token","password"}`): 맞는 해시·안 쓴·만료 전 토큰만, 1회. 틀리면 400 `invalid_token`.
   Django 비밀번호 검사기를 거친다(틀리면 400 `invalid_args`, `fields.password`). 성공하면 그 사용자의 다른 재설정 토큰도 모두 쓴 것으로.
 - 비밀번호가 바뀌면 Django 세션 인증 해시가 달라져 **그 사용자의 다른 세션이 다음 요청에서 모두 끊긴다**. 신호
-  `sandcorp_kit.auth.signals.password_changed(user)` — 인가 서버가 리프레시 패밀리를 폐기한다.
+  `sandcorp_kit.auth.signals.password_changed(user)` — `kit_auth` 가 받아 그 사용자의 살아 있는 리프레시 패밀리를 모두 폐기한다
+  (`revoke_reason="password_changed"`, 감사 `auth.refresh.revoked` 1건: `meta.reason`·`meta.families`).
+  키트 밖의 변경 길(Django `SetPasswordForm`·admin 비밀번호 폼·`changepassword`·`set_password()`/`set_unusable_password()` 뒤
+  `save()`)도 같다: 사용자 모델 저장 때 비밀번호 해시가 저장된 것과 다르면 같은 폐기·감사를 남긴다.
+  `QuerySet.update(password=…)` 는 모델 신호가 없어 잡지 못한다 — 그 길을 쓰면 `password_changed` 를 직접 보낸다.
 
 ## 소셜 로그인
 
@@ -129,6 +139,7 @@ authkit `login` 이식. 제공자마다 기능을 선언한다(`ProviderCaps(oid
 | 필수 클레임 `iss sub aud exp iat jti client_id`, 타입(`scope` 는 공백 구분 문자열, 테넌트 클레임은 문자열) | `claims` |
 | `aud` 가 issuer 의 `audience`(또는 인자 `audience`)와 문자열로 정확히 같음(목록 `aud` 거부) | `audience` |
 | `exp` + 30초 여유 | `expired` |
+| `nbf` 가 있으면 정수이고(아니면 `claims`) 지금 + 30초 여유 ≥ `nbf` | `not_yet_valid` |
 | 등록 검사 `register_check(fn)`(K10 회수 키 등) | 검사가 정한다 |
 
 `sub` = `client_id` 면 사람 없는 클라이언트 토큰이다(`client_credentials`).
@@ -169,7 +180,7 @@ RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected
 
 | 엔드포인트 | 하는 일 |
 |---|---|
-| `GET·POST oauth/authorize` | 로그인 안 했으면 `LOGIN_URL?next=`. 테넌트는 문맥 테넌트, 없으면 활성 멤버십이 하나뿐일 때 그것, 아니면 400 `tenant_required`. 제3자 클라이언트는 동의 화면(`POST decision=allow|deny`, CSRF), 퍼스트파티(`first_party`)와 이미 동의한 스코프는 바로 코드 |
+| `GET·POST oauth/authorize` | 로그인 안 했으면 `LOGIN_URL?next=`. 테넌트는 문맥 테넌트, 없으면 활성 멤버십이 하나뿐일 때 그것, 아니면 400 `tenant_required`. 제3자 클라이언트는 동의 화면(`POST decision=allow|deny`, CSRF — CIMD 클라이언트는 이름 옆에 `client_id` 주소도 보인다), 퍼스트파티(`first_party`)와 이미 동의한 스코프는 바로 코드 |
 | `POST oauth/token` | `authorization_code`·`refresh_token`. 응답 `Cache-Control: no-store` |
 | `POST oauth/revoke` | RFC 7009. 리프레시 토큰을 내면 그 패밀리 폐기. 모르는 토큰도 200 |
 | `GET·POST oauth/userinfo` | 키트가 발급한 `openid` 토큰만. `{"sub"}` |
@@ -245,7 +256,7 @@ OAuth Client ID Metadata Document. `CIMD: True` 면 `client_id` 가 `https://` �
 | `https`, 사용자 정보 없음 | `url` |
 | 이름 해석(한 번, 그 IP 로 연결 — DNS 재결속 방지) | `dns` |
 | 해석한 주소가 모두 공개 주소(사설·루프백·링크 로컬·CGNAT·ULA·미지정·멀티캐스트·IPv4 매핑 IPv6 거부) | `address` |
-| 연결 3초·전체 5초 | `timeout`(연결 실패는 `connect`) |
+| 연결 3초·전체 5초(이름 해석·연결·TLS·헤더·본문 전체. 해석은 데몬 스레드에서 남은 시간만 기다리고, 받기마다 소켓 한도를 남은 시간으로 줄인다) | `timeout`(연결 실패는 `connect`) |
 | 리다이렉트는 단계마다 위 검사를 다시, 최대 3단계 | `redirects` |
 | 200 | `status` |
 | `Content-Type: application/json` | `content_type` |
@@ -254,8 +265,13 @@ OAuth Client ID Metadata Document. `CIMD: True` 면 `client_id` 가 `https://` �
 | 문서 `client_id` 가 주소와 같음 | `client_id` |
 | `redirect_uris` 가 비지 않은 https 목록 | `redirect_uris` |
 | `token_endpoint_auth_method` 가 없거나 `none` | `auth_method` |
+| 새 주소인데 CIMD 행이 `CIMD_MAX_CLIENTS` 에 닿음(아래 「행」) | `capacity` |
 
 거부는 보안 기록 `auth.cimd.rejected`(`meta.reason`, `meta.client_id`)를 남기고 authorize 는 400 `invalid_client`.
+
+행: 문서를 받지 못한 주소로는 `OAuthClient` 행을 만들지 않는다. 받은 CIMD 행은 `CIMD_MAX_CLIENTS`(기본 1000)까지. 상한에 닿으면
+문서 캐시가 지났고 동의·리프레시 패밀리·인가 코드가 없는 CIMD 행을 지운 뒤 다시 세고, 그래도 차 있으면 새 주소를 사유 `capacity` 로 거부한다
+(이미 있는 행의 문서 갱신은 상한과 무관). 세기와 만들기 사이에 잠금이 없어 동시 요청이 상한을 조금 넘을 수 있다 — 상한은 대략치다.
 
 ### 시험 도구(인가 서버)
 
@@ -279,7 +295,8 @@ OAuth Client ID Metadata Document. `CIMD: True` 면 `client_id` 가 `https://` �
 | `auth.login.succeeded` | 변경 기록(대상 `user`) |
 | `auth.login.failed` | 보안 기록, `meta.reason` = `bad_password`·`bad_totp`·`locked`(`meta.username`), 소셜은 `social_<단계>`·`not_linked`·`same_email`·`inactive`(`meta.provider`) |
 | `auth.password.changed`·`auth.password.reset` | 변경 기록(대상 `user`) |
-| `auth.totp.enabled`·`auth.totp.disabled` | 변경 기록(대상 `user`) |
+| `auth.refresh.revoked` | 변경 기록(대상 `user`), 비밀번호가 바뀌어 리프레시 패밀리 폐기. `meta.reason`=`password_changed`, `meta.families`=폐기 수 |
+| `auth.totp.enabled`·`auth.totp.disabled` | 변경 기록(대상 `user`). 확인된 TOTP 위에 다시 설정해 꺼지면 `auth.totp.disabled` 에 `meta.reason` = `reset` |
 | `auth.identity.linked`·`auth.identity.unlinked` | 변경 기록(대상 `user`, `meta.provider`) |
 | `auth.identity.link_refused` | 보안 기록, `meta.reason` = `in_use` |
 | `auth.token.rejected` | 보안 기록, `meta.reason` = 「토큰 검증」 표의 사유, `unmapped_subject`·`inactive_user`·`unknown_client`·`revoked` |

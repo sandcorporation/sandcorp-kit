@@ -75,7 +75,7 @@ SANDCORP_KIT = {
     "AUDIT": {"HASH_CHAIN": True},
     # 관리자 로그인(spec/modules/auth.md). 재설정 메일은 콘솔로 나간다.
     "AUTH": {
-        "MODES": ["session", "authorization_server"],
+        "MODES": ["session", "authorization_server", "resource_server"],
         "RESET_URL": "https://admin.academy.test/password/reset",
         "TOTP_ISSUER": "booking-settlement",
         "KEY_ENCRYPTION_KEY": os.environ.get("KIT_KEY_ENCRYPTION_KEY") or secrets.token_urlsafe(32),

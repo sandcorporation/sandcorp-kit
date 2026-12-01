@@ -15,7 +15,6 @@ import binascii
 import hashlib
 import json
 import re
-import secrets
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 
@@ -24,6 +23,7 @@ from django.db import IntegrityError, transaction
 from django.utils.crypto import constant_time_compare, salted_hmac
 
 from sandcorp_kit.audit.security import record_security
+from sandcorp_kit.core import ids
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.errors import KitError
 from sandcorp_kit.core.principal import Principal
@@ -77,7 +77,7 @@ def issue(tool: str, principal: Principal, digest: str) -> tuple[str, datetime]:
         "holder": _holder(principal),
         "args": digest,
         "exp": int(expires.timestamp()),
-        "jti": secrets.token_hex(16),
+        "jti": ids.token_hex(16),
     }
     body = json.dumps(claims, separators=(",", ":"), sort_keys=True).encode()
     return f"{_b64(body)}.{_b64(_sign(body))}", expires

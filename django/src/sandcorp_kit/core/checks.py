@@ -33,6 +33,16 @@ def check_models(models: Iterable[type[Model]]) -> list[CheckMessage]:
                     id="kit_core.E001",
                 )
             )
+        plain = [m.name for m in model._meta.managers if not isinstance(m, TenantManager)]
+        if plain:
+            errors.append(
+                Error(
+                    f"TenantScoped 모델에 거르지 않는 매니저가 있다: {', '.join(plain)}",
+                    hint="매니저는 모두 TenantManager 로 둔다. 우회는 unscoped(reason=…) 로 한다.",
+                    obj=model,
+                    id="kit_core.E004",
+                )
+            )
         if isinstance(model._base_manager, TenantManager):  # check_tenancy: allow — 점검만
             errors.append(
                 Error(

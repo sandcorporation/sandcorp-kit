@@ -90,7 +90,10 @@ if "booking.confirm" not in principal.scopes:
 track(Booking, fields=["course", "student", "status", "memo"], exclude=[], label="booking")
 ```
 
-- 앱 `ready()` 에서 부른다. `fields` 가 없으면 pk·`tenant` 를 뺀 모든 열. label 기본은 모델 이름 소문자, 두 모델이 같은 label 을 쓰면 설정 오류.
+- 앱 `ready()` 에서 부른다. **기본 거부** — `fields` 로 선언한 열만 남긴다. 모델에 열을 더해도 `fields` 에 넣기 전에는 기록되지 않는다.
+- `fields` 가 없거나 비면 시작 오류(`ImproperlyConfigured`). 조용히 전부 남기지도, 아무것도 안 남기지도 않는다.
+- `exclude` 는 선언한 `fields` 안에서만 뺀다. 선언하지 않은 이름을 주면 시작 오류. `exclude` 가 `fields` 를 모두 덮어 남는 열이 0개여도 시작 오류(`ImproperlyConfigured`).
+- label 기본은 모델 이름 소문자, 두 모델이 같은 label 을 쓰면 설정 오류.
 - 저장 직전에 DB 에서 이전 값을 한 번 읽어(질의 1회) 바뀐 필드만 남긴다. `update_fields` 가 있으면 그 필드만 본다. 바뀐 것이 없으면 행을 쓰지 않는다.
 - FK 는 대상 pk 를 값으로 쓴다(키는 필드 이름 `course`).
 - 대량 `update()`·`bulk_*` 는 신호가 없다 — 서비스 함수가 `record_change(action, target_type=, target_id=, changes=)` 로 남긴다.

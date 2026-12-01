@@ -33,11 +33,15 @@ def get_booking(principal: Principal, booking_id: int) -> Booking:
 
 
 def change_course(principal: Principal, booking_id: int, course_id: int) -> Booking:
-    """예약을 다른 수업으로 옮긴다. 다른 학원의 수업이면 `Course.DoesNotExist`."""
+    """예약을 다른 수업으로 옮긴다. 다른 학원의 수업이면 `Course.DoesNotExist`.
+
+    객체 규칙은 옮기기 전과 뒤 둘 다 — 담당 강사는 자기 수업 사이에서만 옮긴다.
+    """
     require(principal, UPDATE_BOOKING)
     booking = get_scoped(Booking, booking_id)
     require(principal, UPDATE_BOOKING, booking)
     booking.course = get_scoped(Course, course_id)
+    require(principal, UPDATE_BOOKING, booking)
     booking.save(update_fields=["course"])
     return booking
 

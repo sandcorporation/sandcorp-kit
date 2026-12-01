@@ -3,7 +3,7 @@
 authkit 과 다른 점: issuer 가 하나가 아니라 설정의 허용 목록(`TRUSTED_ISSUERS`)이고, 샌드코프 계정
 규칙(`acct`·`amr`)을 모른다. 검증 순서: 헤더(`typ`·`alg`·`kid`) → issuer 허용 목록(서명 전, 서명
 안 된 `iss` 로 JWKS 를 고르기만 한다) → JWKS 키로 서명 → 필수 클레임·타입 → `iss`·`aud` 정확히 같음
-→ `exp`(30초 여유) → 확장 검사(`checks`, K10 `gv`·회수 키 등).
+→ `exp`·`nbf`(있으면, 30초 여유) → 확장 검사(`checks`, K10 `gv`·회수 키 등).
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from typing import cast
 
 import jwt
 
-from sandcorp_kit.auth.conf import auth_section
+from sandcorp_kit.auth.conf import auth_section, modes
 from sandcorp_kit.auth.jwks import jwks_cache
 from sandcorp_kit.core.clock import now
 
@@ -81,7 +81,8 @@ def register_check(check: TokenCheck) -> TokenCheck:
 
 
 def trusted_issuers() -> list[TrustedIssuer]:
-    raw = auth_section().get("TRUSTED_ISSUERS", [])
+    # 외부 issuer 는 `resource_server` 모드에서만 믿는다. 키트 자신은 `_extra_issuers`(인가 서버).
+    raw = auth_section().get("TRUSTED_ISSUERS", []) if "resource_server" in modes() else []
     issuers = []
     for entry in cast(Sequence[Mapping[str, object]], raw):
         algorithms = entry.get("algorithms", ("EdDSA", "RS256"))
@@ -168,6 +169,7 @@ def validate_access_token(token: str, *, audience: str | None = None) -> AccessT
         and _is_int(iat)
         and _is_int(exp)
         and (tenant is None or isinstance(tenant, str))
+        and ("nbf" not in claims or _is_int(claims["nbf"]))
     ):
         raise TokenRejected("claims")
     if claims["iss"] != issuer.iss:
@@ -176,6 +178,8 @@ def validate_access_token(token: str, *, audience: str | None = None) -> AccessT
         raise TokenRejected("audience")
     if now().timestamp() > cast(int, exp) + EXP_LEEWAY_SECONDS:
         raise TokenRejected("expired")
+    if "nbf" in claims and now().timestamp() + EXP_LEEWAY_SECONDS < cast(int, claims["nbf"]):
+        raise TokenRejected("not_yet_valid")
     access = AccessToken(
         issuer=issuer,
         sub=sub,

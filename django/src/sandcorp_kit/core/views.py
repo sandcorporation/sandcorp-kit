@@ -1,6 +1,5 @@
 from datetime import timedelta
 
-from django.db import connection
 from django.db.models import Max
 from django.http import HttpRequest, JsonResponse
 from django.views.decorators.http import require_safe
@@ -27,17 +26,15 @@ def outbox_max_lag() -> timedelta:
 def readyz(request: HttpRequest) -> JsonResponse:
     """DB·Outbox 적체·워커 박동(90초 이내). 하나라도 나쁘면 503."""
     checks: dict[str, str] = {}
-    try:
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT 1")
+    at = now()
+    try:  # 첫 질의가 DB 확인을 겸한다
+        late = Outbox.objects.filter(
+            status=Outbox.Status.PENDING, due_at__lt=at - outbox_max_lag()
+        ).count()
         checks["db"] = "ok"
     except Exception:  # DB 가 어떤 식으로 죽었든 준비 안 됨으로 답한다
         checks["db"] = "down"
         return JsonResponse({"status": "unavailable", "checks": checks}, status=503)
-    at = now()
-    late = Outbox.objects.filter(
-        status=Outbox.Status.PENDING, due_at__lt=at - outbox_max_lag()
-    ).count()
     checks["outbox"] = "ok" if late == 0 else f"backlog:{late}"
     last = WorkerHeartbeat.objects.aggregate(last=Max("at"))["last"]
     checks["worker"] = "ok" if last is not None and at - last <= HEARTBEAT_WITHIN else "stale"

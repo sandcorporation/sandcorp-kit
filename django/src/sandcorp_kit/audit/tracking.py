@@ -1,5 +1,8 @@
 """`track(model, fields=…, exclude=…, label=…)` — 저장·삭제 때 바뀐 필드를 감사에 남긴다.
 
+- 기본 거부: `fields` 로 선언한 열만 남긴다. `fields` 가 없거나 비면 시작 오류, `exclude` 는 선언한
+  필드 안에서만 뺀다(밖의 이름이면 시작 오류). 모델에 열을 더해도 선언하기 전에는 기록되지 않는다.
+
 - 행동 이름 `<label>.created` · `<label>.updated` · `<label>.deleted`, 대상 `(label, pk)`.
 - `changes` 는 `{필드: [이전, 이후]}` — 바뀐 필드만. 만들 때 이전은 null, 지울 때 이후는 null.
 - `secret` 필드는 값 대신 `["***", "***"]`.
@@ -40,12 +43,20 @@ def track(
     exclude: Iterable[str] = (),
     label: str | None = None,
 ) -> None:
-    """모델을 추적한다. `fields` 가 없으면 pk·`tenant` 를 뺀 모든 열. 앱 `ready()` 에서 부른다."""
+    """모델을 추적한다. 선언한 `fields` 만 남긴다(기본 거부). 앱 `ready()` 에서 부른다."""
     label = label or model._meta.model_name or model.__name__.lower()
     if label in _by_label and _by_label[label].model is not model:
         raise ImproperlyConfigured(f"감사 label {label!r} 이 두 모델에 쓰였다")
-    names = list(fields) if fields is not None else _default_fields(model)
+    if not fields:
+        raise ImproperlyConfigured(
+            f"track({model.__name__}): 남길 열을 fields=[...] 로 선언해야 한다(기본 거부)"
+        )
+    names = list(fields)
     skipped = set(exclude)
+    if stray := sorted(skipped - set(names)):
+        raise ImproperlyConfigured(
+            f"track({model.__name__}): exclude {stray} 는 fields 에 선언하지 않은 필드다"
+        )
     chosen = []
     for name in names:
         if name in skipped:
@@ -57,6 +68,10 @@ def track(
         if not getattr(field, "concrete", False) or getattr(field, "many_to_many", False):
             raise ImproperlyConfigured(f"track({model.__name__}): {name!r} 는 열이 아니다")
         chosen.append(field)
+    if not chosen:
+        raise ImproperlyConfigured(
+            f"track({model.__name__}): exclude 가 fields 를 모두 덮어 남는 열이 없다"
+        )
     tracked = Tracked(model, label, tuple(chosen))  # type: ignore[arg-type]
     _by_model[model] = _by_label[label] = tracked
     uid = f"kit_audit.track.{label}"
@@ -72,10 +87,6 @@ def tracked_by_label(label: str) -> Tracked | None:
 def label_of(model: type[models.Model]) -> str:
     tracked = _by_model.get(model)
     return tracked.label if tracked else (model._meta.model_name or model.__name__.lower())
-
-
-def _default_fields(model: type[models.Model]) -> list[str]:
-    return [f.name for f in model._meta.concrete_fields if not f.primary_key and f.name != "tenant"]
 
 
 def _value(field: models.Field[object, object], raw: object) -> JSONValue:

@@ -19,8 +19,10 @@
 
 from __future__ import annotations
 
+import functools
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from typing import Concatenate
 
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.urls import URLPattern, path
@@ -29,8 +31,9 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from sandcorp_kit.auth import session, social
+from sandcorp_kit.auth.conf import modes
 from sandcorp_kit.auth.models import ExternalIdentity, TotpDevice
-from sandcorp_kit.core.errors import InvalidArgs
+from sandcorp_kit.core.errors import InvalidArgs, NotFound
 
 
 def _body(
@@ -192,21 +195,59 @@ def social_unlink(request: HttpRequest, identity_id: int) -> HttpResponse:
     return HttpResponse(status=204)
 
 
+def _session_mode[**P](
+    view: Callable[Concatenate[HttpRequest, P], HttpResponse],
+) -> Callable[Concatenate[HttpRequest, P], HttpResponse]:
+    """`MODES` 에 `session` 이 없으면 세션 HTTP 는 없는 것과 같다(404)."""
+
+    @functools.wraps(view)
+    def gated(request: HttpRequest, /, *args: P.args, **kwargs: P.kwargs) -> HttpResponse:
+        if "session" not in modes():
+            raise NotFound("세션 로그인이 꺼져 있다")
+        return view(request, *args, **kwargs)
+
+    return gated
+
+
+def _route(route: str, view: Callable[..., HttpResponse], name: str) -> URLPattern:
+    return path(route, _session_mode(view), name=name)
+
+
 def auth_urls() -> list[URLPattern]:
     return [
-        path("csrf/", csrf, name="kit-auth-csrf"),
-        path("login/", login, name="kit-auth-login"),
-        path("login/totp/", login_totp, name="kit-auth-login-totp"),
-        path("logout/", logout, name="kit-auth-logout"),
-        path("session/", current, name="kit-auth-session"),
-        path("reauth/", reauth, name="kit-auth-reauth"),
-        path("password/", password, name="kit-auth-password"),
-        path("password/reset/", password_reset, name="kit-auth-password-reset"),
-        path("password/reset/confirm/", password_reset_confirm, name="kit-auth-reset-confirm"),
-        path("totp/", totp, name="kit-auth-totp"),
-        path("totp/confirm/", totp_confirm, name="kit-auth-totp-confirm"),
-        path("social/identities/", social_identities, name="kit-auth-social-identities"),
-        path("social/identities/<int:identity_id>/", social_unlink, name="kit-auth-social-unlink"),
-        path("social/<str:provider>/start/", social_start, name="kit-auth-social-start"),
-        path("social/<str:provider>/callback/", social_callback, name="kit-auth-social-callback"),
+        _route("csrf/", csrf, "kit-auth-csrf"),
+        _route("login/", login, "kit-auth-login"),
+        _route("login/totp/", login_totp, "kit-auth-login-totp"),
+        _route("logout/", logout, "kit-auth-logout"),
+        _route("session/", current, "kit-auth-session"),
+        _route("reauth/", reauth, "kit-auth-reauth"),
+        _route("password/", password, "kit-auth-password"),
+        _route("password/reset/", password_reset, "kit-auth-password-reset"),
+        path(
+            "password/reset/confirm/",
+            _session_mode(password_reset_confirm),
+            name="kit-auth-reset-confirm",
+        ),
+        _route("totp/", totp, "kit-auth-totp"),
+        _route("totp/confirm/", totp_confirm, "kit-auth-totp-confirm"),
+        path(
+            "social/identities/",
+            _session_mode(social_identities),
+            name="kit-auth-social-identities",
+        ),
+        path(
+            "social/identities/<int:identity_id>/",
+            _session_mode(social_unlink),
+            name="kit-auth-social-unlink",
+        ),
+        path(
+            "social/<str:provider>/start/",
+            _session_mode(social_start),
+            name="kit-auth-social-start",
+        ),
+        path(
+            "social/<str:provider>/callback/",
+            _session_mode(social_callback),
+            name="kit-auth-social-callback",
+        ),
     ]

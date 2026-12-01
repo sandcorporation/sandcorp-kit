@@ -13,6 +13,7 @@ from sandcorp_kit.auth.jwks import clear_jwks_caches
 from sandcorp_kit.auth.models import ClientRoleAssignment, FederatedClient, FederatedSubject
 from sandcorp_kit.auth.outbound import use_transport
 from sandcorp_kit.auth.testing import FakeIssuer
+from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.perm.models import Role
@@ -75,4 +76,31 @@ def test_teacher_app_and_settlement_bot_call_the_api() -> None:
         refused = api.get("/api/bookings", headers={"Authorization": f"Bearer {expired}"})
         assert refused.status_code == 401
         assert "resource_metadata=" in refused["WWW-Authenticate"]
+    clear_jwks_caches()
+
+
+def test_hq_token_waits_for_its_not_before() -> None:
+    """본사가 수업 시작부터 쓰라고 `nbf` 를 단 토큰(#67) — 그 전엔 401, 시각이 되면 200."""
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
+    teacher = member(hanbit, "teacher", "staff")
+    FederatedSubject.objects.create(
+        iss="https://idp.academy.test", sub="hq-7", user=teacher.user, created_at=datetime.now(UTC)
+    )
+    idp = FakeIssuer(
+        "https://idp.academy.test",
+        "https://idp.academy.test/.well-known/jwks.json",
+        audience="https://api.academy.test/api",
+        tenant_claim="academy",
+    )
+    clear_jwks_caches()
+    clock = FixedClock(datetime(2026, 3, 2, 8, 50, tzinfo=UTC))
+    with use_transport(idp), use_clock(clock):
+        starts = int(clock.now().timestamp()) + 600  # 10분 뒤 수업 시작
+        token = idp.token("hq-7", scope="booking.read", tenant="hanbit", lifetime=3600, nbf=starts)
+        app = {"Authorization": f"Bearer {token}"}
+        early = Client().get("/api/bookings", headers=app)
+        assert early.status_code == 401
+        assert "resource_metadata=" in early["WWW-Authenticate"]
+        clock.advance(600)
+        assert Client().get("/api/bookings", headers=app).status_code == 200
     clear_jwks_caches()

@@ -10,7 +10,6 @@
 
 from __future__ import annotations
 
-import secrets
 import urllib.parse
 from collections.abc import Sequence
 from datetime import timedelta
@@ -23,7 +22,7 @@ from django.db.models.signals import post_save
 
 from sandcorp_kit.audit.security import record_security
 from sandcorp_kit.auth import keys
-from sandcorp_kit.auth.conf import auth_section
+from sandcorp_kit.auth.conf import auth_section, modes
 from sandcorp_kit.auth.crypto import hash_secret, new_secret
 from sandcorp_kit.auth.models import (
     GrantVersion,
@@ -39,6 +38,7 @@ from sandcorp_kit.auth.tokens import (
     register_check,
     register_issuer,
 )
+from sandcorp_kit.core import ids
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.models import Membership, Tenant
 
@@ -52,8 +52,7 @@ JWKS_PATH = "/oauth/jwks.json"
 
 
 def enabled() -> bool:
-    modes = cast(Sequence[str], auth_section().get("MODES", []))
-    return "authorization_server" in modes
+    return "authorization_server" in modes()
 
 
 def issuer_url() -> str:
@@ -156,7 +155,7 @@ def mint_access_token(
         "scope": scope,
         "client_id": client.client_id,
         "tenant": tenant.slug,
-        "jti": secrets.token_urlsafe(16),
+        "jti": ids.token_urlsafe(16),
         "iat": issued,
         "exp": issued + ACCESS_TTL,
         "gv": grant_version,

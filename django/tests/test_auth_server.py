@@ -4,7 +4,7 @@ import base64
 import hashlib
 import threading
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import jwt
@@ -335,6 +335,8 @@ def test_cimd_client_from_recorded_claude(owner: Membership) -> None:
         browser = sign_in(owner.user_id)
         screen = browser.get("/oauth/authorize", params)
         assert screen.status_code == 200  # 처음 보는 클라이언트는 동의를 묻는다
+        # 이름은 문서가 정한다 — 누구의 문서인지 주소를 함께 보인다(#67-6).
+        assert CLAUDE_ID in screen.content.decode()
         client = OAuthClient.objects.get(client_id=CLAUDE_ID)
         assert client.type == OAuthClient.Type.PUBLIC
         assert client.name == "Claude"
@@ -388,30 +390,46 @@ def test_callback_constant_is_registered(app: OAuthClient) -> None:
 # ── 동시성(서버 DB) ──────────────────────────────────────────────────────
 
 
+# 동시 다수는 PG 칸에서(#67-7). MySQL 은 요청마다 새 연결 비용이 커서
+# 36회면 CPU 한도를 넘는다 — 한 라운드만.
+THREADS = 12  # PG 연결 수(기본 100)를 넘지 않는다.
+
+
 @pytest.mark.skipif(connection.vendor == "sqlite", reason="행 잠금은 서버 DB 에서만 시험한다")
 @pytest.mark.django_db(transaction=True)
 def test_concurrent_refresh_only_one_wins() -> None:
+    """같은 리프레시로 동시 다수(라운드마다 THREADS 개) — 하나만 이기고 나머지는 재사용 감지로
+    패밀리를 폐기해, 이긴 쪽이 받은 새 리프레시도 못 쓴다(명세 리뷰 기록 F2, #67-7)."""
     install_test_keys()
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
     owner = member(hanbit, "owner", "owner")
     oauth_client()
-    tokens = issue(sign_in(owner.user_id))
-    statuses: list[int] = []
-    barrier = threading.Barrier(2)
+    for _ in range(3 if connection.vendor == "postgresql" else 1):
+        results = _race_refresh(issue(sign_in(owner.user_id))["refresh_token"])
+        assert sorted(status for status, _ in results) == [200] + [400] * (THREADS - 1)
+        rotated = next(new for status, new in results if status == 200)
+        assert refresh(https(), rotated).status_code == 400
+
+
+def _race_refresh(token: str) -> list[tuple[int, str]]:
+    """THREADS 개 스레드가 한꺼번에 같은 리프레시를 낸다. (상태, 새 리프레시) 목록."""
+    results: list[tuple[int, str]] = []
+    barrier = threading.Barrier(THREADS)
 
     def run() -> None:
         barrier.wait()
         try:
-            statuses.append(refresh(https(), tokens["refresh_token"]).status_code)
+            response = refresh(https(), token)
+            results.append((response.status_code, response.json().get("refresh_token", "")))
         finally:
             connection.close()
 
-    threads = [threading.Thread(target=run) for _ in range(2)]
+    threads = [threading.Thread(target=run) for _ in range(THREADS)]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
-    assert sorted(statuses) == [200, 400]
+    return results
 
 
 def extra_claims(user: User, client: OAuthClient) -> dict[str, object]:
@@ -427,3 +445,117 @@ def test_extra_claims_hook_cannot_override_reserved(owner: Membership, app: OAut
     assert claims["name"] == "owner"
     assert claims["sub"] == str(owner.user_id)
     assert claims["aud"] == "academy-app"
+
+
+# ── 비밀번호 변경·재설정 → 리프레시 패밀리 폐기(#59) ─────────────────────────
+
+
+def test_password_reset_revokes_refresh_family(owner: Membership, app: OAuthClient) -> None:
+    from sandcorp_kit.auth.crypto import hash_secret
+    from sandcorp_kit.auth.models import PasswordResetToken
+    from sandcorp_kit.auth.session import confirm_password_reset
+    from sandcorp_kit.core.clock import now
+
+    tokens = issue(sign_in(owner.user_id))
+    PasswordResetToken.objects.create(
+        user_id=owner.user_id,
+        token_hash=hash_secret("reset:reset-token"),
+        expires_at=now() + timedelta(minutes=30),
+    )
+    confirm_password_reset("reset-token", "brand-new-pass-1")
+    assert refresh(https(), tokens["refresh_token"]).status_code == 400
+    family = RefreshTokenFamily.objects.get()
+    assert family.revoke_reason == "password_changed"
+    event = AuditEvent.objects.get(action="auth.refresh.revoked")
+    assert event.meta["reason"] == "password_changed" and event.meta["families"] == 1
+
+
+def test_password_change_revokes_refresh_family(owner: Membership, app: OAuthClient) -> None:
+    user = User.objects.get(pk=owner.user_id)
+    user.set_password("old-secret-pass")
+    user.save()
+    tokens = issue(sign_in(owner.user_id))
+    browser = sign_in(owner.user_id)
+    reauth = browser.post(
+        "/kit/auth/reauth/", {"password": "old-secret-pass"}, content_type="application/json"
+    )
+    assert reauth.status_code == 204
+    changed = browser.post(
+        "/kit/auth/password/", {"password": "brand-new-pass-1"}, content_type="application/json"
+    )
+    assert changed.status_code == 204
+    assert refresh(https(), tokens["refresh_token"]).status_code == 400
+    assert RefreshTokenFamily.objects.get().revoke_reason == "password_changed"
+
+
+def _revoked_once(tokens: dict[str, str]) -> None:
+    assert refresh(https(), tokens["refresh_token"]).status_code == 400
+    assert RefreshTokenFamily.objects.get().revoke_reason == "password_changed"
+    event = AuditEvent.objects.get(action="auth.refresh.revoked")
+    assert event.meta == {"reason": "password_changed", "families": 1}
+
+
+def test_django_setpasswordform_revokes_refresh(owner: Membership, app: OAuthClient) -> None:
+    from django.contrib.auth.forms import SetPasswordForm
+
+    tokens = issue(sign_in(owner.user_id))
+    user = User.objects.get(pk=owner.user_id)
+    form = SetPasswordForm(
+        user, {"new_password1": "brand-new-pass-1", "new_password2": "brand-new-pass-1"}
+    )
+    assert form.is_valid(), form.errors
+    form.save()
+    _revoked_once(tokens)
+
+
+def test_admin_password_form_revokes_refresh(owner: Membership, app: OAuthClient) -> None:
+    from django.contrib.auth.forms import AdminPasswordChangeForm
+
+    tokens = issue(sign_in(owner.user_id))
+    user = User.objects.get(pk=owner.user_id)
+    form = AdminPasswordChangeForm(
+        user, {"password1": "brand-new-pass-1", "password2": "brand-new-pass-1"}
+    )
+    assert form.is_valid(), form.errors
+    form.save()
+    _revoked_once(tokens)
+
+
+def test_changepassword_command_revokes_refresh(
+    owner: Membership, app: OAuthClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from io import StringIO
+
+    from django.core.management import call_command
+
+    tokens = issue(sign_in(owner.user_id))
+    monkeypatch.setattr("getpass.getpass", lambda prompt="": "brand-new-pass-1")
+    username = User.objects.get(pk=owner.user_id).username
+    call_command("changepassword", username, stdout=StringIO())
+    _revoked_once(tokens)
+
+
+@pytest.mark.parametrize("unusable", [False, True])
+def test_set_password_and_save_revokes_refresh(
+    owner: Membership, app: OAuthClient, unusable: bool
+) -> None:
+    tokens = issue(sign_in(owner.user_id))
+    user = User.objects.get(pk=owner.user_id)
+    if unusable:
+        user.set_unusable_password()
+    else:
+        user.set_password("brand-new-pass-1")
+    user.save()
+    _revoked_once(tokens)
+
+
+def test_user_save_without_password_change_keeps_refresh(
+    owner: Membership, app: OAuthClient
+) -> None:
+    tokens = issue(sign_in(owner.user_id))
+    user = User.objects.get(pk=owner.user_id)
+    user.first_name = "바뀐 이름"
+    user.save()
+    User.objects.only("pk").get(pk=owner.user_id).save()  # 미룬 password
+    assert RefreshTokenFamily.objects.get().revoked_at is None
+    assert refresh(https(), tokens["refresh_token"]).status_code == 200

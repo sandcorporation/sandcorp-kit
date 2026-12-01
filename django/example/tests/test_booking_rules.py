@@ -101,3 +101,24 @@ def test_editable_bookings_match_rule(academy: Academy) -> None:
             editable = set(filter(p, UPDATE_BOOKING, Booking.objects.all()))
             assert editable == {b for b in Booking.objects.all() if check(p, UPDATE_BOOKING, b)}
     assert editable == {academy.math, academy.english}  # 원장
+
+
+def test_teacher_cannot_move_booking_into_other_course(academy: Academy) -> None:
+    """옮길 수업에도 객체 규칙 — 김 강사가 자기 예약을 이 강사 수업으로 못 옮긴다(#67-3)."""
+    english = academy.english.course
+    response = login(academy.kim).post(
+        f"/api/bookings/{academy.math.pk}/course",
+        {"course_id": english.pk},
+        content_type="application/json",
+        headers={**HANBIT, "X-Request-ID": "req-move"},
+    )
+    assert (response.status_code, response.json()["error"]) == (403, "insufficient_scope")
+    academy.math.refresh_from_db()
+    assert academy.math.course.name == "수학 1반"
+    director = login(academy.director).post(
+        f"/api/bookings/{academy.math.pk}/course",
+        {"course_id": english.pk},
+        content_type="application/json",
+        headers=HANBIT,
+    )
+    assert director.status_code == 200

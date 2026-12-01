@@ -1,4 +1,4 @@
-"""세션 쿠키 설정 검사 — `Secure`·`HttpOnly`·`SameSite=Lax`, CSRF 미들웨어."""
+"""시스템 검사 — 세션 쿠키(`Secure`·`HttpOnly`·`SameSite=Lax`)·CSRF 미들웨어, `MODES`."""
 
 from __future__ import annotations
 
@@ -6,7 +6,10 @@ from collections.abc import Sequence
 
 from django.apps import AppConfig
 from django.conf import settings
-from django.core.checks import CheckMessage, Tags, Warning, register
+from django.core.checks import CheckMessage, Error, Tags, Warning, register
+from django.core.exceptions import ImproperlyConfigured
+
+from sandcorp_kit.auth.conf import auth_section, modes
 
 _CSRF = "django.middleware.csrf.CsrfViewMiddleware"
 _BOUNDARY = "sandcorp_kit.auth.middleware.CredentialBoundary"
@@ -29,3 +32,16 @@ def check_session_cookies(
     elif _BOUNDARY not in middleware or middleware.index(_BOUNDARY) > middleware.index(_CSRF):
         found.append(Warning(f"{_BOUNDARY} 를 CSRF 미들웨어 앞에 둔다", id="kit_auth.W005"))
     return found
+
+
+@register()
+def check_modes(app_configs: Sequence[AppConfig] | None = None, **_: object) -> list[CheckMessage]:
+    """`MODES` 값(spec/modules/auth.md 「설정」)과, 꺼진 모드에만 쓰이는 설정."""
+    try:
+        on = modes()
+    except ImproperlyConfigured as exc:
+        return [Error(str(exc), id="kit_auth.E001")]
+    if auth_section().get("TRUSTED_ISSUERS") and "resource_server" not in on:
+        msg = "TRUSTED_ISSUERS 가 있지만 MODES 에 resource_server 가 없어 쓰이지 않는다"
+        return [Warning(msg, id="kit_auth.W006")]
+    return []

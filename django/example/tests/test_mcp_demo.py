@@ -4,7 +4,7 @@ claude.ai(CIMD 녹화 문서) → 원장 동의 → `resource=…/mcp` 토큰 �
 `list_bookings`. `/api` 용 토큰은 MCP 에서 401, MCP 토큰은 `/api` 에서 401(토큰 전달 금지).
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -14,12 +14,13 @@ from django.test import Client
 
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.auth import cimd
+from sandcorp_kit.auth.models import OAuthClient
 from sandcorp_kit.auth.testing import install_test_keys, pkce_pair, recorded_cimd
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
 from tests.mcp import post, rpc
-from tests.oauth import https, post_form, redirect_query
+from tests.oauth import auth_settings, https, post_form, redirect_query
 from tests.people import member
 
 pytestmark = pytest.mark.django_db
@@ -205,3 +206,43 @@ def test_claude_pages_bookings_and_updates_memo_with_confirm() -> None:
         AuditEvent.objects.filter(action="mcp.confirm").values_list("meta__reason", flat=True)
     )
     assert reasons == {"args", "reused", "expired"}
+
+
+def test_cimd_clients_stop_at_capacity_until_operator_raises_it() -> None:
+    """CIMD 클라이언트 행 상한(#61) — 꽉 차면 새 커넥터는 거부·감사, 상한을 올리면 붙는다."""
+    install_test_keys()
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
+    director = member(hanbit, "director", "owner")
+    live = datetime.now(UTC) + timedelta(days=1)
+    OAuthClient.objects.create(  # 아직 살아 있는 다른 CIMD 커넥터가 한 칸을 차지한다
+        client_id="https://other.example/meta",
+        name="other",
+        type=OAuthClient.Type.PUBLIC,
+        metadata_url="https://other.example/meta",
+        metadata_expires_at=live,
+        created_at=datetime.now(UTC),
+    )
+    browser = https(**{"X-Tenant": "hanbit"})
+    browser.force_login(director.user)
+    _, challenge = pkce_pair("c" * 43)
+    params = {
+        "response_type": "code",
+        "client_id": CLAUDE_ID,
+        "redirect_uri": CALLBACK,
+        "scope": "booking.read",
+        "state": "st-1",
+        "resource": MCP,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+    }
+    with cimd.use_fetcher(recorded_cimd(CLAUDE)):
+        with auth_settings(CIMD_MAX_CLIENTS=1):
+            assert browser.get("/oauth/authorize", params).status_code == 400
+        assert not OAuthClient.objects.filter(client_id=CLAUDE_ID).exists()
+        rejected = AuditEvent.objects.get(action="auth.cimd.rejected")
+        assert rejected.meta["reason"] == "capacity"
+
+        with auth_settings(CIMD_MAX_CLIENTS=2):
+            token = _connect(browser, MCP, "c" * 43)
+    assert token
+    assert OAuthClient.objects.filter(client_id=CLAUDE_ID).exists()

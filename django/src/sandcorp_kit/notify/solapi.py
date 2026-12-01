@@ -15,7 +15,6 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-import secrets
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -23,6 +22,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar, Protocol, cast
 
+from sandcorp_kit.core import ids
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.conf import kit_settings
 from sandcorp_kit.notify.channels import (
@@ -118,7 +118,7 @@ class SolapiChannel:
         date = now().strftime("%Y-%m-%dT%H:%M:%SZ")
         headers = {
             "Authorization": auth_header(
-                conf.get("API_KEY", ""), conf.get("API_SECRET", ""), date, secrets.token_hex(16)
+                conf.get("API_KEY", ""), conf.get("API_SECRET", ""), date, ids.token_hex(16)
             ),
             "Content-Type": "application/json",
         }

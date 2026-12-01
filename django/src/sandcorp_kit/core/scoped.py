@@ -22,7 +22,8 @@ _TENANT_NAMES = frozenset({"tenant", "tenant_id"})
 def get_scoped[S: TenantScoped](model: type[S], pk: object) -> S:
     """문맥 테넌트의 행 하나. 다른 테넌트 id 면 `model.DoesNotExist`(없는 것과 같다)."""
     tenant = current_tenant()
-    row = model._default_manager.get(pk=pk, tenant_id=tenant.pk)  # check_tenancy: allow
+    manager = model._default_manager
+    row = manager.get(pk=pk, tenant_id=tenant.pk)  # check_tenancy: allow — get_scoped 본체
     return cast(S, row)
 
 
@@ -65,7 +66,7 @@ def scoped_bulk_update[S: TenantScoped](
         raise CrossTenantReference("pk: 다른 테넌트의 행을 고칠 수 없다")
     check_references(model, tenant.pk, objs, fields)
     manager = model._default_manager
-    return manager.bulk_update(objs, fields, batch_size=batch_size)  # check_tenancy: allow
+    return manager.bulk_update(objs, fields, batch_size)  # check_tenancy: allow — 위 검사 뒤
 
 
 def scoped_bulk_create[S: TenantScoped](
@@ -80,5 +81,5 @@ def scoped_bulk_create[S: TenantScoped](
             raise CrossTenantReference("tenant: 문맥 테넌트와 다른 테넌트로 만들 수 없다")
     check_references(model, tenant.pk, objs)
     manager = model._default_manager
-    created = manager.bulk_create(objs, batch_size=batch_size)  # check_tenancy: allow
+    created = manager.bulk_create(objs, batch_size=batch_size)  # check_tenancy: allow — 위 검사 뒤
     return cast(list[S], created)
