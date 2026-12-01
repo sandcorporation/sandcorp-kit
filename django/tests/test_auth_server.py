@@ -390,30 +390,44 @@ def test_callback_constant_is_registered(app: OAuthClient) -> None:
 # ── 동시성(서버 DB) ──────────────────────────────────────────────────────
 
 
+ROUNDS, THREADS = 3, 12  # 36회 — 시험 CPU 한도 안. PG 연결 수(기본 100)도 넘지 않는다.
+
+
 @pytest.mark.skipif(connection.vendor == "sqlite", reason="행 잠금은 서버 DB 에서만 시험한다")
 @pytest.mark.django_db(transaction=True)
 def test_concurrent_refresh_only_one_wins() -> None:
+    """같은 리프레시로 동시 다수(라운드마다 THREADS 개) — 하나만 이기고 나머지는 재사용 감지로
+    패밀리를 폐기해, 이긴 쪽이 받은 새 리프레시도 못 쓴다(명세 리뷰 기록 F2, #67-7)."""
     install_test_keys()
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
     owner = member(hanbit, "owner", "owner")
     oauth_client()
-    tokens = issue(sign_in(owner.user_id))
-    statuses: list[int] = []
-    barrier = threading.Barrier(2)
+    for _ in range(ROUNDS):
+        results = _race_refresh(issue(sign_in(owner.user_id))["refresh_token"])
+        assert sorted(status for status, _ in results) == [200] + [400] * (THREADS - 1)
+        rotated = next(new for status, new in results if status == 200)
+        assert refresh(https(), rotated).status_code == 400
+
+
+def _race_refresh(token: str) -> list[tuple[int, str]]:
+    """THREADS 개 스레드가 한꺼번에 같은 리프레시를 낸다. (상태, 새 리프레시) 목록."""
+    results: list[tuple[int, str]] = []
+    barrier = threading.Barrier(THREADS)
 
     def run() -> None:
         barrier.wait()
         try:
-            statuses.append(refresh(https(), tokens["refresh_token"]).status_code)
+            response = refresh(https(), token)
+            results.append((response.status_code, response.json().get("refresh_token", "")))
         finally:
             connection.close()
 
-    threads = [threading.Thread(target=run) for _ in range(2)]
+    threads = [threading.Thread(target=run) for _ in range(THREADS)]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
-    assert sorted(statuses) == [200, 400]
+    return results
 
 
 def extra_claims(user: User, client: OAuthClient) -> dict[str, object]:
