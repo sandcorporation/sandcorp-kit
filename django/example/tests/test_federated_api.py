@@ -1,0 +1,78 @@
+"""데모 시나리오 — 본사 IdP 토큰으로 강사 앱과 정산 봇이 예약 API 를 부른다.
+
+가짜 IdP(`FakeIssuer`)가 서명한 at+jwt. 강사는 위임 스코프(토큰 ∩ 역할)만큼, 봇은 배정받은 역할만큼.
+"""
+
+from datetime import UTC, datetime
+
+import pytest
+from booking.models import Booking, Course, Student
+from django.test import Client
+
+from sandcorp_kit.auth.jwks import clear_jwks_caches
+from sandcorp_kit.auth.models import ClientRoleAssignment, FederatedClient, FederatedSubject
+from sandcorp_kit.auth.outbound import use_transport
+from sandcorp_kit.auth.testing import FakeIssuer
+from sandcorp_kit.core.context import with_tenant
+from sandcorp_kit.core.models import Tenant
+from sandcorp_kit.perm.models import Role
+from tests.people import member
+
+pytestmark = pytest.mark.django_db
+
+
+def test_teacher_app_and_settlement_bot_call_the_api() -> None:
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
+    Tenant.objects.create(slug="daon", name="다온 영어학원")
+    teacher = member(hanbit, "teacher", "staff")
+    with with_tenant(hanbit):
+        booking = Booking.objects.create(
+            course=Course.objects.create(name="수학 1반"),
+            student=Student.objects.create(name="가상 학생", phone="010-0000-0001"),
+        )
+    FederatedSubject.objects.create(
+        iss="https://idp.academy.test", sub="hq-7", user=teacher.user, created_at=datetime.now(UTC)
+    )
+    bot = FederatedClient.objects.create(
+        iss="https://idp.academy.test", client_id="settlement-bot", name="정산 봇"
+    )
+    idp = FakeIssuer(
+        "https://idp.academy.test",
+        "https://idp.academy.test/.well-known/jwks.json",
+        audience="https://api.academy.test/api",
+        tenant_claim="academy",
+    )
+    clear_jwks_caches()
+    api = Client()
+    with use_transport(idp):
+        app = {
+            "Authorization": "Bearer " + idp.token("hq-7", scope="booking.read", tenant="hanbit")
+        }
+        listing = api.get("/api/bookings", headers=app)
+        assert (listing.status_code, len(listing.json()["items"])) == (200, 1)
+        # 토큰에 없는 스코프는 역할이 있어도 못 쓴다(강사 역할엔 booking.update 가 있다).
+        patch = api.patch(
+            f"/api/bookings/{booking.pk}", {"memo": "x"}, "application/json", headers=app
+        )
+        assert patch.status_code == 403
+        # 다른 학원 토큰을 들고 남의 학원을 고르면 거부.
+        assert api.get("/api/bookings", headers=app | {"X-Tenant": "daon"}).status_code == 400
+
+        bot_token = idp.token(
+            "settlement-bot", client_id="settlement-bot", scope="booking.read", tenant="hanbit"
+        )
+        robot = {"Authorization": f"Bearer {bot_token}"}
+        assert api.get("/api/bookings", headers=robot).status_code == 403
+        ClientRoleAssignment.objects.create(
+            client=bot,
+            tenant=hanbit,
+            role=Role.objects.get(key="viewer", tenant__isnull=True),
+            granted_at=datetime.now(UTC),
+        )
+        assert api.get("/api/bookings", headers=robot).status_code == 200
+
+        expired = idp.token("hq-7", scope="booking.read", tenant="hanbit", lifetime=-60)
+        refused = api.get("/api/bookings", headers={"Authorization": f"Bearer {expired}"})
+        assert refused.status_code == 401
+        assert "resource_metadata=" in refused["WWW-Authenticate"]
+    clear_jwks_caches()

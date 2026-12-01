@@ -18,6 +18,12 @@ SANDCORP_KIT["AUTH"] = {
     },
     "ON_FIRST_SOCIAL_LOGIN": "app.auth.first_login",  # (선택) profile -> user | None
     "HTTP_TRANSPORT": "(선택) 바깥 HTTP 전송 함수 경로",
+    "TRUSTED_ISSUERS": [                  # 자원 서버 — 받는 외부 issuer 허용 목록
+        {"iss": "https://idp.example", "jwks_uri": "https://idp.example/jwks.json",
+         "audience": "https://api.example/api", "tenant_claim": "tenant",
+         "algorithms": ["EdDSA", "RS256"], "typ": "at+jwt"},   # 뒤 둘은 기본값
+    ],
+    "ON_FIRST_FEDERATED_LOGIN": "app.auth.first_federated",  # (선택) access -> user | None
 }
 ```
 
@@ -95,6 +101,56 @@ authkit `login` 이식. 제공자마다 기능을 선언한다(`ProviderCaps(oid
 
 `sandcorp_kit.auth.testing.FakeProviders(recorded_dir, clients)` — `use_transport(fakes)` 로 꽂는 가짜 구글·카카오·네이버. `spec/vectors/auth/recorded/<제공자>/` 의 공식 문서 예시 응답을 재생하고, 코드 1회·클라이언트·`redirect_uri`·PKCE 를 검사한다. 구글 ID 토큰은 시험 고정 RSA 키로 서명. 모르는 주소는 `OSError`(실네트워크 없음). 실제 개발자 앱 로그인은 L03.
 
+## 자원 서버
+
+외부 issuer(또는 K10 키트 자신)가 발급한 액세스 토큰(RFC 9068 `at+jwt`)으로 API 를 부른다. authkit `tokens`·`resource`·`django` 이식.
+
+### 토큰 검증
+
+`sandcorp_kit.auth.tokens.validate_access_token(token, audience=None)` → `AccessToken` 또는 `TokenRejected(reason)`. 순서와 `reason`:
+
+| 단계 | 거부 `reason` |
+|---|---|
+| JWT 모양 | `malformed` |
+| 서명 안 된 `iss` 가 `TRUSTED_ISSUERS` 에 있음(문자열 정확히 같음). 허용 목록 밖 issuer 의 JWKS 는 받지 않는다 | `untrusted_issuer` |
+| 헤더 `typ` = `at+jwt`(`application/` 접두 허용, 대소문자 무시). ID 토큰(`JWT`)은 거부 | `typ` |
+| 헤더 `alg` 가 issuer 의 `algorithms` 안, `kid` 있음(`HS256`·`none` 거부) | `alg` |
+| JWKS 에 `kid` 가 있고 키 종류가 `alg` 와 맞음(모르는 `kid` 는 60초에 한 번 재조회) | `unknown_kid` |
+| 서명 | `signature` |
+| 필수 클레임 `iss sub aud exp iat jti client_id`, 타입(`scope` 는 공백 구분 문자열, 테넌트 클레임은 문자열) | `claims` |
+| `aud` 가 issuer 의 `audience`(또는 인자 `audience`)와 문자열로 정확히 같음(목록 `aud` 거부) | `audience` |
+| `exp` + 30초 여유 | `expired` |
+| 등록 검사 `register_check(fn)`(K10 회수 키 등) | 검사가 정한다 |
+
+`sub` = `client_id` 면 사람 없는 클라이언트 토큰이다(`client_credentials`).
+
+### 주체
+
+`BearerMiddleware` 를 `AuthenticationMiddleware` 뒤, `TenantMiddleware` 앞에 둔다. `Authorization: Bearer` 가 없으면 아무것도 하지 않는다.
+
+- 거부는 401 `invalid_token` + `WWW-Authenticate: Bearer error="invalid_token", resource_metadata="<보호 자원 메타데이터 주소>"`, 보안 기록 `auth.token.rejected`(`meta.reason`). 토큰 값은 기록·응답에 남기지 않는다.
+- 사람 토큰: `FederatedSubject(iss, sub)` → 사용자. 다른 issuer 의 같은 `sub` 는 다른 사람. 매핑이 없으면 `ON_FIRST_FEDERATED_LOGIN(access)`(없거나 `None` 이면 `unmapped_subject`), 비활성 사용자는 `inactive_user`.
+  주체는 `iss`·`sub` 그대로, `kind=user`, `via=api`, 실효 스코프 = 토큰 스코프 ∩ 문맥 테넌트 역할(`delegated_scopes`). 멤버십이 없거나 활성이 아니면 403 `tenant_forbidden`.
+- 클라이언트 토큰: `FederatedClient(iss, client_id, active)` → `kind=client`, 실효 스코프 = 토큰 스코프 ∩ 그 테넌트의 `ClientRoleAssignment` 역할 스코프(배정 없으면 빈 집합). 등록 안 됐거나 꺼진 클라이언트는 `unknown_client`.
+- 테넌트 클레임(issuer 의 `tenant_claim`)은 해석기 `from_token_claim` 의 후보다. 헤더·서브도메인과 다르면 core 「테넌트 해석」대로 400.
+
+### 데이터 모델
+
+| 모델 | 필드 |
+|---|---|
+| `FederatedSubject` | `iss`, `sub`, `user`, `created_at`. `(iss, sub)` 유일 |
+| `FederatedClient` | `iss`, `client_id`, `name`, `active`. `(iss, client_id)` 유일 |
+| `ClientRoleAssignment` | `client`, `tenant`, `role`(`kit_perm.Role`), `granted_at`. `(client, tenant, role)` 유일 |
+
+### 보호 자원 메타데이터
+
+RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected-resource[/<경로>]` 를 연다. 자원은 `TRUSTED_ISSUERS[*].audience`, 경로는 그 주소의 경로 부분이다.
+응답: `resource`, `authorization_servers`(그 자원을 audience 로 둔 issuer 들), `bearer_methods_supported: ["header"]`. 없는 자원은 404.
+
+### 시험 도구(자원 서버)
+
+`sandcorp_kit.auth.testing.FakeIssuer(iss, jwks_uri, audience=, tenant_claim=)` — Ed25519 키로 `token(sub, scope=, client_id=, tenant=, typ=, lifetime=, **덮어쓰기)` 을 서명하고 `jwks_uri` 를 내주는 전송 함수. `rotate()` 는 키를 바꾸고, `serving = False` 면 JWKS 가 내려간다.
+
 ## 세션 경계
 
 - 세션 쿠키 기반 쓰기(POST·PUT·PATCH·DELETE)는 Django CSRF 필수. `GET csrf/` 가 `csrftoken` 쿠키를 준다.
@@ -112,6 +168,7 @@ authkit `login` 이식. 제공자마다 기능을 선언한다(`ProviderCaps(oid
 | `auth.totp.enabled`·`auth.totp.disabled` | 변경 기록(대상 `user`) |
 | `auth.identity.linked`·`auth.identity.unlinked` | 변경 기록(대상 `user`, `meta.provider`) |
 | `auth.identity.link_refused` | 보안 기록, `meta.reason` = `in_use` |
+| `auth.token.rejected` | 보안 기록, `meta.reason` = 「토큰 검증」 표의 사유, `unmapped_subject`·`inactive_user`·`unknown_client` |
 
 ## HTTP
 
@@ -121,4 +178,5 @@ authkit `login` 이식. 제공자마다 기능을 선언한다(`ProviderCaps(oid
 
 - 원장이 CSRF 를 검사하는 브라우저로 `GET csrf/` → `POST login/` → 예약 PATCH(CSRF 토큰 없으면 403) → `POST logout/`.
 - 원장이 네이버 계정을 잇고(최근 인증) 다른 기기에서 네이버로 로그인해 예약 목록을 본다. 연결 전 네이버 로그인은 `identity_not_linked`, 끊기는 CSRF 가 있어야 한다.
+- 본사 IdP(가상, `https://idp.academy.test`, 테넌트 클레임 `academy`) 토큰으로 강사 앱이 예약 목록을 본다. 토큰에 없는 `booking.update` 는 역할에 있어도 403, 다른 학원을 고르면 400. 정산 봇(클라이언트 토큰)은 `viewer` 를 배정받은 뒤에야 목록을 본다. 지난 토큰은 401 과 `WWW-Authenticate`.
 - 비밀번호를 잊으면 `POST password/reset/` → 메일(데모 설정은 콘솔 백엔드)의 링크 토큰으로 재설정 → 옛 세션 끊김.

@@ -95,10 +95,10 @@ def test_bearer_with_session_cookie_is_rejected(kim: User, clock: FixedClock) ->
     assert _login(client) == 200
     response = client.get("/kit/auth/session/", headers={"Authorization": "Bearer abc"})
     assert (response.status_code, response.json()["error"]) == (400, "ambiguous_credentials")
-    # Bearer 만 오면 CSRF 를 보지 않는다(인증은 자원 서버 몫이라 여기선 익명).
+    # Bearer 만 오면 CSRF 를 보지 않는다 — 판정은 자원 서버(`BearerMiddleware`)가 한다.
     strict = Client(enforce_csrf_checks=True)
     response = strict.post("/kit/auth/logout/", headers={"Authorization": "Bearer abc"})
-    assert response.status_code == 204
+    assert (response.status_code, response.json()["error"]) == (401, "invalid_token")
 
 
 def test_totp_login_and_replay(kim: User, clock: FixedClock) -> None:

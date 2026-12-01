@@ -69,3 +69,60 @@ class ExternalIdentity(models.Model):
 
     def __str__(self) -> str:
         return f"{self.provider}:{self.user_id}"
+
+
+class FederatedSubject(models.Model):
+    """외부 토큰의 `(iss, sub)` → 내부 사용자. 다른 issuer 의 같은 `sub` 는 다른 사람."""
+
+    iss = models.CharField(max_length=255)
+    sub = models.CharField(max_length=255)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="kit_federated"
+    )
+    created_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(fields=["iss", "sub"], name="kit_auth_federated_subject_unique")
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.iss}#{self.sub}"
+
+
+class FederatedClient(models.Model):
+    """사람 없는 클라이언트 토큰(`sub` = `client_id`)의 주인. 스코프는 서비스 역할 배정에서만."""
+
+    iss = models.CharField(max_length=255)
+    client_id = models.CharField(max_length=255)
+    name = models.CharField(max_length=255, blank=True)
+    active = models.BooleanField(default=True)
+
+    class Meta:
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(
+                fields=["iss", "client_id"], name="kit_auth_federated_client_unique"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.iss}#{self.client_id}"
+
+
+class ClientRoleAssignment(models.Model):
+    """클라이언트 주체의 테넌트별 서비스 역할(spec/modules/perm.md 「실효 스코프」)."""
+
+    client = models.ForeignKey(FederatedClient, on_delete=models.CASCADE, related_name="roles")
+    tenant = models.ForeignKey("kit_core.Tenant", on_delete=models.CASCADE, related_name="+")
+    role = models.ForeignKey("kit_perm.Role", on_delete=models.CASCADE, related_name="+")
+    granted_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(
+                fields=["client", "tenant", "role"], name="kit_auth_client_role_unique"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.client_id}@{self.tenant_id}:{self.role_id}"

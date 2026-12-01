@@ -234,6 +234,7 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `reauth_required` | 401 | 최근 인증(10분)이 필요한 동작이다 |
 | `login_locked` | 429 | 실패가 많아 로그인이 잠겼다(보안 기록) |
 | `invalid_token` | 400 | 재설정 링크 토큰이 틀렸거나 지났거나 이미 쓰였다 |
+| `invalid_token` | 401 | Bearer 액세스 토큰을 받지 않았다(RFC 6750, `WWW-Authenticate` 동봉, 보안 기록) — 같은 코드, 상태로 구분 |
 | `ambiguous_credentials` | 400 | 한 요청에 세션 쿠키와 Bearer 가 함께 왔다(보안 기록) |
 | `unknown_provider` | 404 | 설정에 없는 소셜 제공자 |
 | `social_login_failed` | 400 | 소셜 로그인 콜백 거부 — `reason` 에 단계 이름(보안 기록) |

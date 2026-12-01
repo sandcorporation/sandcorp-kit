@@ -8,6 +8,7 @@ info:
 tags:
   - name: auth-session
   - name: auth-social
+  - name: auth-resource
 paths:
   /kit/auth/csrf/:
     get:
@@ -261,6 +262,25 @@ paths:
         "401": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
+  /.well-known/oauth-protected-resource/{path}:
+    get:
+      tags: [auth-resource]
+      summary: 보호 자원 메타데이터(RFC 9728). 경로 없는 자원은 `/.well-known/oauth-protected-resource`
+      parameters:
+        - {name: path, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: 자원과 그 자원의 토큰을 내는 issuer
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [resource, authorization_servers, bearer_methods_supported]
+                properties:
+                  resource: {type: string, format: uri}
+                  authorization_servers: {type: array, items: {type: string, format: uri}}
+                  bearer_methods_supported: {type: array, items: {const: header}}
+        "404": {$ref: "#/components/responses/Error"}
 components:
   requestBodies:
     Code:

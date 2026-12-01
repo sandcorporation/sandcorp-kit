@@ -72,8 +72,9 @@ SANDCORP_KIT = {
 | 주체 | 실효 스코프 |
 |---|---|
 | 세션 사용자 | 문맥 테넌트 멤버십에 배정된 역할 스코프의 합집합. 멤버십이 `active` 가 아니면 빈 집합. 다른 테넌트의 역할은 셈하지 않는다 |
-| OAuth 토큰(사용자 위임) | 토큰 스코프 ∩ 그 사용자의 **현재** 역할 스코프(`delegated_scopes`). 위임은 권한을 늘리지 못하고, 역할을 빼면 다음 요청부터 줄어든다 — 토큰 주체는 K09 |
-| 클라이언트·AI | K09·K18(설계 M1) |
+| OAuth 토큰(사용자 위임) | 토큰 스코프 ∩ 그 사용자의 **현재** 역할 스코프(`delegated_scopes`). 위임은 권한을 늘리지 못하고, 역할을 빼면 다음 요청부터 줄어든다 — Django 는 `sandcorp_kit.auth.resource` |
+| 클라이언트(`client_credentials`) | 토큰 스코프 ∩ 그 클라이언트에 테넌트별로 배정한 역할(`ClientRoleAssignment(client, tenant, role)`)의 스코프. 배정이 없으면 빈 집합 |
+| AI | K18(설계 M1) |
 
 Django: `ScopeMiddleware` 가 요청마다(질의 1회) 세션 주체(`iss=kit:session`)의 `scopes` 를 채운다. 다른 주체는 그대로 둔다.
 

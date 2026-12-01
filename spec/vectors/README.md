@@ -43,6 +43,7 @@
 | `perm/roles.json` | 역할 배정·복제·고치기·보호 규칙과 보안 기록 | `django/tests/test_vectors_perm_roles.py` |
 | `auth/totp.json` | TOTP 코드(RFC 6238 값)와 칸 받기·재생 거부 | `django/tests/test_vectors_auth_totp.py` |
 | `auth/social.json` | 소셜 로그인 콜백 — 제공자 셋 성공과 단계별 거부 | `django/tests/test_vectors_auth_social.py` |
+| `auth/resource-token.json` | 자원 서버 액세스 토큰 검증 — 받음과 거부 사유 | `django/tests/test_vectors_auth_resource.py` |
 
 ### `core/tenant-isolation.json`
 
@@ -138,3 +139,8 @@
 | `fake` | 가짜 제공자의 다음 응답 조작: `token_status`·`token_body`·`id_token`(클레임, `null` 은 지움)·`id_token_alg`·`id_token_exp_offset`·`userinfo_status`·`userinfo_body`·`network_down` |
 
 `expect`: `status`(HTTP), `error`(오류 코드 또는 `null`), `reason`(`social_login_failed` 의 단계 또는 `null`), `signed_in`(콜백 뒤 세션이 로그인 상태인가).
+
+### `auth/resource-token.json`
+
+`fixtures`: `issuer`(`TRUSTED_ISSUERS` 한 항목), `token`(기본 클레임과 `lifetime`). `expect`: `accepted`, `reason`(거부 사유 또는 `null`).
+사례 입력과 실행 순서는 파일의 `runner` 가 정한다: `claims`(덮어쓰기, `null` 은 지움), `typ`(`null` 이면 헤더 없음), `sign`, `audience`, `advance`, `rotate_after_warmup`, `jwks_down_after_warmup`.

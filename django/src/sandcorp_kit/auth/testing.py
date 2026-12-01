@@ -23,9 +23,10 @@ from typing import cast
 
 import jwt
 from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 
-from sandcorp_kit.auth.outbound import Outbound, Reply
+from sandcorp_kit.auth.outbound import Outbound, Reply, Transport
 from sandcorp_kit.auth.social import PRESETS, Provider
 from sandcorp_kit.core.clock import now
 
@@ -266,3 +267,81 @@ class FakeProviders:
             response = cast(dict[str, object], body["response"])
             response.update(id=grant.sub, email=grant.email, nickname=grant.name)
         return _reply(200, body)
+
+
+class FakeIssuer:
+    """가짜 외부 IdP(자원 서버 시험) — Ed25519 키로 액세스 토큰을 서명하고 JWKS 를 내준다.
+
+    `Transport` 이기도 하다: `jwks_uri` 만 받고 나머지 주소는 `fallback`(없으면 `OSError`).
+    `rotate()` 는 새 키를 만들고 옛 키를 JWKS 에서 뺀다.
+    """
+
+    def __init__(
+        self,
+        iss: str,
+        jwks_uri: str,
+        *,
+        audience: str,
+        tenant_claim: str = "tenant",
+        fallback: Transport | None = None,
+    ) -> None:
+        self.iss, self.jwks_uri, self.audience = iss, jwks_uri, audience
+        self.tenant_claim = tenant_claim
+        self.fallback = fallback
+        self.serving = True
+        self._serial = 0
+        self.rotate()
+
+    def rotate(self) -> str:
+        self._serial += 1
+        self.kid = f"fake-ed25519-{self._serial}"
+        self.key = Ed25519PrivateKey.generate()
+        return self.kid
+
+    def jwks(self) -> dict[str, object]:
+        jwk = cast(
+            dict[str, object], json.loads(jwt.algorithms.OKPAlgorithm.to_jwk(self.key.public_key()))
+        )
+        jwk.update(kid=self.kid, use="sig", alg="EdDSA")
+        return {"keys": [jwk]}
+
+    def token(
+        self,
+        sub: str,
+        *,
+        scope: str = "",
+        client_id: str = "fake-client",
+        tenant: str | None = None,
+        typ: str | None = "at+jwt",
+        lifetime: int = 600,
+        **overrides: object,
+    ) -> str:
+        at = int(now().timestamp())
+        claims: dict[str, object] = {
+            "iss": self.iss,
+            "sub": sub,
+            "aud": self.audience,
+            "client_id": client_id,
+            "scope": scope,
+            "jti": secrets.token_hex(8),
+            "iat": at,
+            "exp": at + lifetime,
+        }
+        if tenant is not None:
+            claims[self.tenant_claim] = tenant
+        for key, value in overrides.items():
+            if value is None:
+                claims.pop(key, None)
+            else:
+                claims[key] = value
+        headers: dict[str, str] = {"kid": self.kid} | ({"typ": typ} if typ else {})
+        return jwt.encode(claims, self.key, algorithm="EdDSA", headers=headers)
+
+    def __call__(self, call: Outbound) -> Reply:
+        if call.url == self.jwks_uri:
+            if not self.serving:
+                raise OSError("가짜 IdP 내려감")
+            return _reply(200, self.jwks())
+        if self.fallback is not None:
+            return self.fallback(call)
+        raise OSError(f"시험에 실네트워크 없음: {call.url}")

@@ -25,6 +25,7 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "sandcorp_kit.audit.middleware.AuditMiddleware",
+    "sandcorp_kit.auth.resource.BearerMiddleware",
     "sandcorp_kit.core.middleware.TenantMiddleware",
     "sandcorp_kit.perm.effective.ScopeMiddleware",
 ]
@@ -73,6 +74,15 @@ SANDCORP_KIT = {
             }
             for name in ("google", "kakao", "naver")
         },
+        # 자원 서버: 학원 본사 IdP(가상)의 토큰으로 예약 API 를 부른다. 시험은 가짜 IdP.
+        "TRUSTED_ISSUERS": [
+            {
+                "iss": "https://idp.academy.test",
+                "jwks_uri": "https://idp.academy.test/.well-known/jwks.json",
+                "audience": "https://api.academy.test/api",
+                "tenant_claim": "academy",
+            }
+        ],
     },
     # 학원 역할(spec/modules/perm.md 「데모」). owner 는 `*`.
     "PERM": {

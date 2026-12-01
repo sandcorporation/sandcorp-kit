@@ -24,6 +24,9 @@ TOKEN_CLAIM = "tenant"
 # 인증 층(K05~)이 검증한 토큰 claim 을 이 속성에 둔다.
 TOKEN_CLAIMS_ATTR = "kit_token_claims"
 _PRINCIPAL_ATTR = "kit_principal"
+# 인증 층(K09)이 검증한 토큰의 주체를 만드는 함수(인자 없음)를 이 속성에 둔다.
+# 문맥 테넌트가 정해진 뒤 `session_principal` 이 부른다.
+TOKEN_PRINCIPAL_ATTR = "kit_token_principal"
 
 Source = Literal["token", "header", "subdomain"] | str
 
@@ -88,6 +91,11 @@ def session_principal(request: HttpRequest) -> Principal | None:
     다중: `active` 멤버십이 있어야 한다. 단일: 멤버십이 없어도 되지만 있으면 `active` 여야 한다.
     다중에서 문맥 테넌트가 없으면 테넌트 없는 주체를 낸다(테넌트 행을 읽으면 `tenant_required`).
     """
+    token_principal = cast(
+        Callable[[], Principal] | None, getattr(request, TOKEN_PRINCIPAL_ATTR, None)
+    )
+    if token_principal is not None:
+        return token_principal()
     user = getattr(request, "user", None)
     if user is None or not user.is_authenticated:
         return None
