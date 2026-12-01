@@ -329,6 +329,7 @@ def build_kit(vendor: Path) -> None:
     )  # fmt: skip
     for name in ("LICENSE.md", "NOTICE.md", "README.md"):
         shutil.copyfile(TEMPLATES / name, vendor / name)
+    shutil.copyfile(FONT_LICENSE, vendor / FONT_LICENSE.name)
     shutil.copyfile(ROOT / "django" / "CHANGELOG.md", vendor / "CHANGELOG-django.md")
     shutil.copyfile(ROOT / "ui" / "CHANGELOG.md", vendor / "CHANGELOG-ui.md")
 
@@ -432,6 +433,31 @@ def contract_problems(text: str) -> list[str]:
     return problems
 
 
+# 고지 표에 반드시 있어야 하는 행(패키지 이름 → 라이선스)과 동봉해야 하는 원문.
+NOTICE_ROWS = {"tailwindcss": "MIT", "Pretendard": "SIL OFL 1.1"}
+FONT_LICENSE = ROOT / "django" / "example" / "web" / "app" / "fonts" / "Pretendard-LICENSE.txt"
+
+
+def notice_problems(vendor: Path) -> list[str]:
+    """`NOTICE.md` 에 묶음에 들어가는 빌드 결과·글꼴의 행이 있고 글꼴 라이선스 원문이 동봉됐는지."""
+    text = (vendor / "NOTICE.md").read_text(encoding="utf-8")
+    rows = {
+        cells[1].strip("` "): cells
+        for line in text.splitlines()
+        if line.startswith("|") and len(cells := line.split("|")) > 3
+    }
+    problems = []
+    for name, license_name in NOTICE_ROWS.items():
+        row = rows.get(name)
+        if row is None:
+            problems.append(f"NOTICE.md 에 {name} 행 없음")
+        elif license_name not in "|".join(row):
+            problems.append(f"NOTICE.md {name} 행에 {license_name} 없음")
+    if not (vendor / FONT_LICENSE.name).is_file():
+        problems.append(f"{FONT_LICENSE.name} 동봉 안 됨")
+    return problems
+
+
 @dataclass(frozen=True)
 class Projects:
     python: Path | None
@@ -448,6 +474,8 @@ def check(repo: Path, projects: Projects, deny: re.Pattern[str]) -> list[str]:
     if (vendor / "LICENSE.md").is_file():
         text = (vendor / "LICENSE.md").read_text(encoding="utf-8")
         problems += [f"계약 문구 — {p}" for p in contract_problems(text)]
+    if (vendor / "NOTICE.md").is_file():
+        problems += [f"고지 — {p}" for p in notice_problems(vendor)]
     npm_lock = None
     if projects.python is not None and (projects.python / "uv.lock").is_file():
         problems += [f"출처 — {p}" for p in check_uv_lock(projects.python / "uv.lock")]

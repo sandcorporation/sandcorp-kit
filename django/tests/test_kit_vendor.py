@@ -64,7 +64,8 @@ def _write(path: Path, data: bytes | str) -> None:
 def _vendor(tmp_path: Path) -> Path:
     vendor = tmp_path / "vendor"
     _write(vendor / "LICENSE.md", (ROOT / "tools/vendor/LICENSE.md").read_text(encoding="utf-8"))
-    _write(vendor / "NOTICE.md", "고지")
+    _write(vendor / "NOTICE.md", (ROOT / "tools/vendor/NOTICE.md").read_text(encoding="utf-8"))
+    _write(vendor / "Pretendard-LICENSE.txt", "SIL OPEN FONT LICENSE Version 1.1")
     _write(vendor / "python/sandcorp_kit-0.1.0-py3-none-any.whl", _zip({"a/b.py": "x = 1\n"}))
     _write(vendor / "npm/sandcorp-kit-ui-0.1.0.tgz", _tgz({"package/index.js": "export {}\n"}))
     return vendor
@@ -78,7 +79,7 @@ def test_sums_round_trip_and_every_kind_of_drift(tmp_path: Path) -> None:
     kv.write_sums(vendor)
     lines = (vendor / "SHA256SUMS").read_text().splitlines()
     assert [line.split("  ")[1] for line in lines] == sorted(
-        ["LICENSE.md", "NOTICE.md", "npm/sandcorp-kit-ui-0.1.0.tgz",
+        ["LICENSE.md", "NOTICE.md", "Pretendard-LICENSE.txt", "npm/sandcorp-kit-ui-0.1.0.tgz",
          "python/sandcorp_kit-0.1.0-py3-none-any.whl"]
     )  # fmt: skip
     assert kv.verify_sums(vendor) == []
@@ -343,9 +344,33 @@ def test_check_command_reports_contract_text_and_exit_code(
     assert kv.main(["check", str(tmp_path)]) == 1
     assert "계약 문구 — vendor/NOTICE.md 없음" in capsys.readouterr().err
 
-    _write(vendor / "NOTICE.md", "고지")
+    _write(vendor / "NOTICE.md", (ROOT / "tools/vendor/NOTICE.md").read_text(encoding="utf-8"))
     kv.write_sums(vendor)
     assert kv.main(["check", str(tmp_path)]) == 0
+
+
+def test_check_requires_notice_rows_and_font_license(tmp_path: Path) -> None:
+    vendor = _vendor(tmp_path)
+    notice = (vendor / "NOTICE.md").read_text(encoding="utf-8")
+    assert kv.notice_problems(vendor) == []
+    (vendor / "NOTICE.md").write_text(
+        "\n".join(line for line in notice.splitlines() if "tailwindcss" not in line),
+        encoding="utf-8",
+    )
+    (vendor / "Pretendard-LICENSE.txt").unlink()
+    kv.write_sums(vendor)
+    found = kv.check(tmp_path, kv.Projects(None, None), kv.deny_patterns(None))
+    assert "고지 — NOTICE.md 에 tailwindcss 행 없음" in found
+    assert "고지 — Pretendard-LICENSE.txt 동봉 안 됨" in found
+    (vendor / "NOTICE.md").write_text(notice.replace("SIL OFL 1.1", "OFL"), encoding="utf-8")
+    assert "NOTICE.md Pretendard 행에 SIL OFL 1.1 없음" in kv.notice_problems(vendor)
+
+
+def test_ui_license_names_seller_by_trade_name() -> None:
+    text = (ROOT / "ui/LICENSE.md").read_text(encoding="utf-8")
+    assert "Copyright © 2026 샌드코프(Sandcorp)." in text
+    assert "납품 계약 없이 이 패키지를 사용·복제·배포할 수 없다." in text
+    assert "법인" not in text and "주식회사" not in text
 
 
 # ── 계약 문구 본문 ─────────────────────────────────────────────────────────────
