@@ -11,7 +11,7 @@ from django.test import Client
 
 from sandcorp_kit.auth.jwks import clear_jwks_caches
 from sandcorp_kit.auth.models import ClientRoleAssignment, FederatedClient, FederatedSubject
-from sandcorp_kit.auth.outbound import use_transport
+from sandcorp_kit.auth.outbound import use_network
 from sandcorp_kit.auth.testing import FakeIssuer
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
@@ -45,7 +45,7 @@ def test_teacher_app_and_settlement_bot_call_the_api() -> None:
     )
     clear_jwks_caches()
     api = Client()
-    with use_transport(idp):
+    with use_network(idp.network):
         app = {
             "Authorization": "Bearer " + idp.token("hq-7", scope="booking.read", tenant="hanbit")
         }
@@ -94,7 +94,7 @@ def test_hq_token_waits_for_its_not_before() -> None:
     )
     clear_jwks_caches()
     clock = FixedClock(datetime(2026, 3, 2, 8, 50, tzinfo=UTC))
-    with use_transport(idp), use_clock(clock):
+    with use_network(idp.network), use_clock(clock):
         starts = int(clock.now().timestamp()) + 600  # 10분 뒤 수업 시작
         token = idp.token("hq-7", scope="booking.read", tenant="hanbit", lifetime=3600, nbf=starts)
         app = {"Authorization": f"Bearer {token}"}

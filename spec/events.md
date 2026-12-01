@@ -15,3 +15,26 @@
 | `ai.proposal.executed` | `proposal`(`executed`·`failed`). 동기 신호 — 끝 상태를 쓴 트랜잭션 안 |
 | `ai.rule.toggled` | `rule`(`Rule`), `by`(바꾼 user_id). 켜기/끄기·mode 가 바뀌었다. 동기 신호 — 바꾼 트랜잭션 안(spec/modules/ai.md 「자동화 규칙」) |
 | `sheets.import.committed` | `job`(`ImportJob`, `status=committed`), `spec`(SheetSpec), `principal`(via=import). 동기 신호 — 확정 트랜잭션 안(spec/modules/sheets.md 「확정」) |
+
+## 호환 — 동기 신호에서 `emit` 으로 (M0.2 ⑤)
+
+11개 모두 `emit(name, payload=…, aggregate=…, signal=<기존 신호>, sender=…, signal_kwargs=…)` 로 낸다. `emit` 은 동기 신호를 **먼저**(인자 그대로, 같은 트랜잭션) 보내고, 그다음 구독 그룹마다 Outbox `core.event` 행 하나를 쓴다(spec/modules/core.md 「구독」). 그래서 공통으로:
+
+- **롤백**: 업무 트랜잭션이 롤백되면 신호 수신자의 쓰기와 구독 행이 함께 없어진다. 구독자는 커밋 뒤에만 배달받는다.
+- **payload**: id 만 — 개인정보·오류 원문은 봉투에 넣지 않는다(동기 신호에는 그대로 간다).
+- **tenant**: 따로 적지 않으면 지금 문맥의 테넌트(`tenant_id` 는 그 pk).
+- **벡터**: `spec/vectors/core/events/<이름>.json` — 경우(cases)마다 `signals`(sender·kwargs 의 모양, 옮기기 전에 찍음)와 `envelopes`(테넌트 null 여부·aggregate 모델·payload 키와 값 타입·actor 종류). 시험은 각 모듈의 `test_compat_vector_*`.
+
+| 이름 | emit 자리 | 동기 신호 sender · kwargs | 봉투 `payload` ← 모델 인자 · `aggregate` | 발행 조건 · 같은 트랜잭션 안 순서 | tenant · actor |
+|---|---|---|---|---|---|
+| `perm.role.changed` | `perm/roles.py` `_changed` ← `assign_role`·`unassign_role`·`clone_role`(created)·`update_role` | `Role` · `tenant_id`, `change`, `role`, `membership_id` | kwargs 넷 그대로(`tenant_id`=`tenant.pk`, `role`=`role.key`, `membership_id`=`membership.pk` 또는 null) · `kit_perm.Role` | 역할을 바꾼 트랜잭션 안, 바꿀 때마다 한 번 | 인자 `tenant`(명시) · 없음 |
+| `notify.message.sent` | `notify/delivery.py` `_accept` | `Message` · `message` | `message`=`message.pk` · `kit_notify.Message` | `accepted` 저장 직후, 상태 조회 예약(`schedule_status`)보다 먼저 | 문맥 · 없음 |
+| `notify.message.failed` | `notify/delivery.py` `_fail` | `Message` · `message`, `error` | `message`=`message.pk`(`error` 원문은 봉투에 없음) · `kit_notify.Message` | `status=failed` 일 때만, `fall_back` 보다 먼저 | 문맥 · 없음 |
+| `notify.message.delivered` | `notify/delivery.py` `StatusHandler.send` | `Message` · `message` | `message`=`message.pk` · `kit_notify.Message` | 대행사 조회가 `DELIVERED` 일 때, `delivered` 저장 트랜잭션 안 | 문맥 · 없음 |
+| `jobs.run.failed` | `jobs/runner.py` `_finish` | `JobRun` · `run` | `run`=`run.pk` · `kit_jobs.JobRun` | 끝 상태 `failed`·`timeout` 을 쓴 트랜잭션 안(`ok` 는 없음) | **`run.tenant`** — 전역 실행이면 `tenant_id` null · 없음 |
+| `ai.run.completed` | `ai/budget.py` `_completed` ← `reserve`(한도 거부 `budget_exceeded`)·`settle` | `AiRun` · `run` | `run`=`run.pk` · `kit_ai.AiRun` | 정산(또는 한도 거부) 트랜잭션 **안**, 커밋 전 — 신호가 구독 행보다 먼저. 대체 모델로 넘어가면 시도마다 | 문맥 · 없음 |
+| `ai.proposal.created` | `ai/queue.py` `propose`·`propose_rule` | `Proposal` · `proposal` | `proposal`=`proposal.pk` · `kit_ai.Proposal` | 만든 트랜잭션 안. 규칙 auto 자격이면 바로 뒤에 `ai.proposal.decided` — 신호·구독 행 모두 created → decided 차례 | 문맥 · 요청자(`propose`) 또는 규칙 owner 실효 주체(`propose_rule`) |
+| `ai.proposal.decided` | `ai/queue.py` `propose_rule`(auto)·`approve`·`reject` | `Proposal` · `proposal` | `proposal`=`proposal.pk` · `kit_ai.Proposal` | 결정 트랜잭션 안(`approve` 는 그 뒤 `execute`) | 문맥 · 결정한 주체(auto 는 규칙 owner 실효 주체) |
+| `ai.proposal.executed` | `ai/queue.py` `_finish` | `Proposal` · `proposal` | `proposal`=`proposal.pk` · `kit_ai.Proposal` | 끝 상태 `executed`·`failed` 를 쓴 트랜잭션 안 | 문맥 · 없음 |
+| `ai.rule.toggled` | `ai/rules.py` `set_rule` | `Rule` · `rule`, `by` | `rule`=`rule.pk`, `by`=`principal.user_id` 또는 `sub` · `kit_ai.Rule` | 켜기/끄기·mode 를 바꾼 트랜잭션 안, 감사 `rule.toggled` 뒤 | 문맥 · 바꾼 주체 |
+| `sheets.import.committed` | `sheets/importing.py` `commit` | `ImportJob` · `job`, `spec`, `principal` | `job`=`job.pk` · `kit_sheets.ImportJob` | 확정(`finish` 전이) 뒤, 확정 트랜잭션 안 | 문맥 · 가져온 주체(via=import) |

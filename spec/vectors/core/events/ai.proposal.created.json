@@ -1,0 +1,70 @@
+{
+  "event": "ai.proposal.created",
+  "cases": {
+    "proposed": {
+      "signals": [
+        {
+          "sender": "class:kit_ai.Proposal",
+          "kwargs": {
+            "proposal": "model:kit_ai.Proposal[pending]"
+          }
+        }
+      ],
+      "envelopes": [
+        {
+          "tenant": "tenant",
+          "aggregate": "kit_ai.Proposal",
+          "payload": {
+            "proposal": "str"
+          },
+          "actor": "user"
+        }
+      ]
+    },
+    "approved_and_executed": {
+      "signals": [],
+      "envelopes": []
+    },
+    "proposed_then_rejected": {
+      "signals": [
+        {
+          "sender": "class:kit_ai.Proposal",
+          "kwargs": {
+            "proposal": "model:kit_ai.Proposal[pending]"
+          }
+        }
+      ],
+      "envelopes": [
+        {
+          "tenant": "tenant",
+          "aggregate": "kit_ai.Proposal",
+          "payload": {
+            "proposal": "str"
+          },
+          "actor": "user"
+        }
+      ]
+    },
+    "auto_rule": {
+      "signals": [
+        {
+          "sender": "class:kit_ai.Proposal",
+          "kwargs": {
+            "proposal": "model:kit_ai.Proposal[approved]"
+          }
+        }
+      ],
+      "envelopes": [
+        {
+          "tenant": "tenant",
+          "aggregate": "kit_ai.Proposal",
+          "payload": {
+            "proposal": "str"
+          },
+          "actor": "user"
+        }
+      ]
+    }
+  },
+  "signal": "sandcorp_kit.ai.signals.proposal_created"
+}

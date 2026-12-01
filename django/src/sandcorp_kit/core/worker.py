@@ -9,20 +9,24 @@ from __future__ import annotations
 import logging
 import os
 import socket
-from collections.abc import Callable
-from contextlib import AbstractContextManager, nullcontext
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import timedelta
 
 from django.db import transaction
-from django.db.models import Q, QuerySet
+from django.db.models import Q
 
 from sandcorp_kit.core import outbox
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import with_tenant
+from sandcorp_kit.core.errors import worker_gave_up, worker_outcome, worker_report
 from sandcorp_kit.core.models import Outbox, WorkerHeartbeat
+from sandcorp_kit.core.ops import ops_scope
+from sandcorp_kit.core.outbox import OUTBOX
 
 log = logging.getLogger("sandcorp_kit.worker")
+ops = logging.getLogger("sandcorp_kit.ops")
 
 HEARTBEAT_EVERY = timedelta(seconds=30)
 BATCH = 20
@@ -69,11 +73,11 @@ def claim(worker_id: str, limit: int = BATCH) -> list[tuple[Outbox, bool]]:
         claimed = []
         for row in rows:
             reclaimed = row.status == Outbox.Status.SENDING
-            row.status = Outbox.Status.SENDING
-            row.locked_until = at + outbox.LEASE
-            row.attempts += 1
-            row.save(update_fields=["status", "locked_until", "attempts"])
-            claimed.append((row, reclaimed))
+            fields = {"locked_until": at + outbox.LEASE, "attempts": row.attempts + 1}
+            guard = Q(status=row.status, attempts=row.attempts)
+            if OUTBOX.transition(Outbox.objects, row.pk, "pick", guard=guard, **fields):
+                OUTBOX.mirror(row, "pick", **fields)
+                claimed.append((row, reclaimed))
     return claimed
 
 
@@ -97,8 +101,11 @@ def run_once(worker_id: str | None = None) -> Tally:
     return tally
 
 
-def _scope(row: Outbox) -> AbstractContextManager[object]:
-    return nullcontext() if row.tenant is None else with_tenant(row.tenant)
+@contextmanager
+def _scope(row: Outbox) -> Iterator[None]:
+    """테넌트 문맥 + 운영 설정 스냅숏(`ops_scope`) — 행 하나마다 새로."""
+    with ops_scope(), nullcontext() if row.tenant is None else with_tenant(row.tenant):
+        yield
 
 
 def _process(row: Outbox, reclaimed: bool, tally: Tally) -> None:
@@ -121,24 +128,41 @@ def _process(row: Outbox, reclaimed: bool, tally: Tally) -> None:
                 return
         try:
             handler.send(row)
-        except outbox.Uncertain as error:
-            if _finish(row, handler, Outbox.Status.UNKNOWN, str(error) or type(error).__name__):
-                tally.unknown += 1
-            return
-        except outbox.GiveUp as error:
-            if _finish(row, handler, Outbox.Status.DEAD, str(error) or type(error).__name__):
-                tally.dead += 1
-            return
-        except outbox.Retry as error:
-            _count(tally, _retry(row, handler, str(error) or type(error).__name__))
+        except Exception as error:  # 갈래로 결과를 정한다(워커 결과 표)
+            _settle(row, handler, error, tally)
             return
         if _finish(row, handler, Outbox.Status.DONE, ""):
             tally.done += 1
 
 
-def _mine(row: Outbox) -> QuerySet[Outbox]:
-    """내가 집은 그대로인 행 — 임대가 끝나 다른 워커가 다시 집었으면(`attempts` 증가) 비어 있다."""
-    return Outbox.objects.filter(pk=row.pk, status=Outbox.Status.SENDING, attempts=row.attempts)
+def _settle(row: Outbox, handler: outbox.Handler, error: Exception, tally: Tally) -> None:
+    """`send` 단계 예외 → `worker_outcome`. 재시도·곧바로 dead·unknown(사람 확인)."""
+    outcome = worker_outcome(error, phase="send")
+    log.warning(
+        "Outbox %s(%s): %s → %s", row.pk, row.topic, outcome.error, outcome.action, exc_info=error
+    )
+    if outcome.action == "retry":
+        _count(tally, _retry(row, handler, outcome.error))
+    elif outcome.action == "unknown":
+        if _finish(row, handler, Outbox.Status.UNKNOWN, outcome.error):
+            tally.unknown += 1
+    elif _finish(row, handler, Outbox.Status.DEAD, outcome.error):
+        tally.dead += 1
+    worker_report(error, outcome, source=f"outbox:{row.topic}")  # 상태 확정 뒤
+
+
+def _mine(row: Outbox) -> Q:
+    """주인 표지 — 임대가 끝나 다른 워커가 다시 집었으면(`attempts` 증가) 맞는 행이 없다.
+    상태(`sending`)는 간선의 출발 상태가 거른다."""
+    return Q(attempts=row.attempts)
+
+
+# 끝 상태 → 간선
+_END_EDGES: dict[str, str] = {
+    Outbox.Status.DONE: "finish",
+    Outbox.Status.DEAD: "give_up",
+    Outbox.Status.UNKNOWN: "uncertain",
+}
 
 
 def _count(tally: Tally, retried: bool | None) -> None:
@@ -151,11 +175,21 @@ def _count(tally: Tally, retried: bool | None) -> None:
 def _retry(row: Outbox, handler: outbox.Handler | None, error: str) -> bool | None:
     """다시 대기로(참) 또는 횟수를 다 써 dead(거짓). 임대를 잃었으면 아무것도 바꾸지 않는다(None) —
     새 주인의 상태를 덮지 않는다."""
-    delay = outbox.retry_delay(row.attempts)
+    failures = row.attempts
+    if len(outbox.RETRY_MINUTES) < failures < row.max_attempts:
+        # 운영 재큐(`requeue`)로 몫이 늘어난 행 — 간격표를 처음부터 다시 돈다.
+        failures = (failures - 1) % len(outbox.RETRY_MINUTES) + 1
+    delay = outbox.retry_delay(failures)
     if delay is None or row.attempts >= row.max_attempts:
-        return False if _finish(row, handler, Outbox.Status.DEAD, error) else None
-    written = _mine(row).update(
-        status=Outbox.Status.PENDING,
+        if not _finish(row, handler, Outbox.Status.DEAD, error):
+            return None
+        worker_gave_up(error, source=f"outbox:{row.topic}")
+        return False
+    written = OUTBOX.transition(
+        Outbox.objects,
+        row.pk,
+        "retry",
+        guard=_mine(row),
         due_at=now() + delay,
         locked_until=None,
         last_error=error[:2000],
@@ -166,8 +200,11 @@ def _retry(row: Outbox, handler: outbox.Handler | None, error: str) -> bool | No
 def _finish(row: Outbox, handler: outbox.Handler | None, status: str, error: str) -> bool:
     """끝 상태를 쓴다 — 지금 임대 주인일 때만. 못 썼으면 거짓(처리기 `failed` 도 부르지 않는다)."""
     with transaction.atomic():
-        written = _mine(row).update(
-            status=status,
+        written = OUTBOX.transition(
+            Outbox.objects,
+            row.pk,
+            _END_EDGES[status],
+            guard=_mine(row),
             locked_until=None,
             finished_at=now(),
             last_error=error[:2000] if error else row.last_error,
@@ -177,5 +214,17 @@ def _finish(row: Outbox, handler: outbox.Handler | None, status: str, error: str
             return False
         row.refresh_from_db()
         if handler is not None and status in (Outbox.Status.DEAD, Outbox.Status.UNKNOWN):
-            handler.failed(row, row.last_error)
+            _call_failed(row, handler)
     return True
+
+
+def _call_failed(row: Outbox, handler: outbox.Handler) -> None:
+    """처리기 `failed` 콜백. 콜백이 예외를 내도 행 상태는 그대로 두고 운영 로그에 남긴다 —
+    콜백 실패가 재시도를 부르지 않는다(워커 결과 표)."""
+    try:
+        with transaction.atomic():
+            handler.failed(row, row.last_error)
+    except Exception:
+        ops.exception(
+            "Outbox %s(%s): failed 콜백 예외 — 행 상태 %s 는 그대로", row.pk, row.topic, row.status
+        )

@@ -19,19 +19,21 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import ROUND_CEILING, Decimal
-from typing import cast
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 from django.db import IntegrityError, transaction
-from django.db.models import F
+from django.db.models import F, Q
 
 from sandcorp_kit.ai.models import AiBudget, AiRun
 from sandcorp_kit.ai.providers import JSON, LlmRequest, Usage
 from sandcorp_kit.ai.signals import run_completed
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import current_tenant
-from sandcorp_kit.core.errors import KitError
+from sandcorp_kit.core.errors import NeedsHuman
+from sandcorp_kit.core.events import emit
 from sandcorp_kit.core.scoped import scoped_update
+from sandcorp_kit.core.transitions import ANY, DONE, FAILED, OPEN, Edge, StateMachine
 
 # 15분 넘게 정산 안 된 예약은 워커가 최대 비용으로 확정한다.
 STALE_AFTER = timedelta(minutes=15)
@@ -39,7 +41,7 @@ _PER = Decimal(1_000_000)
 _STEP = Decimal("0.0001")
 
 
-class AiNotConfigured(KitError):
+class AiNotConfigured(NeedsHuman):
     code = "ai_not_configured"
     status = 500
 
@@ -152,21 +154,53 @@ def _locked_budget(month: str) -> AiBudget:
     return AiBudget.objects.select_for_update().get(month=month)
 
 
+_S = AiRun.Status
+# 상태 전이표(M0.2 ②). 임대 없음 — 정산 조건은 지금 그대로 `settled_at IS NULL` 뿐(상태 조건 없음).
+AI_RUNS = StateMachine(
+    AiRun,
+    kinds={
+        _S.PENDING: OPEN,
+        _S.OK: DONE,
+        _S.REFUSED: FAILED,
+        _S.ERROR: FAILED,
+        _S.BUDGET_EXCEEDED: FAILED,
+    },
+    initial={_S.PENDING, _S.BUDGET_EXCEEDED},
+    edges={
+        "settle_ok": Edge(ANY, _S.OK),
+        "settle_refused": Edge(ANY, _S.REFUSED),
+        "settle_error": Edge(ANY, _S.ERROR),
+    },
+)
+
+
+def _completed(run: AiRun) -> None:
+    """`ai.run.completed` — 정산(또는 한도 거부) 트랜잭션 안, 커밋 전."""
+    emit(
+        "ai.run.completed",
+        payload={"run": run.pk},
+        aggregate=run,
+        signal=run_completed,
+        sender=AiRun,
+        signal_kwargs={"run": run},
+    )
+
+
 def reserve(run: AiRun, amount: Decimal) -> AiRun:
     """예약하거나 `budget_exceeded` 로 남긴다. `run` 은 아직 저장 전이다."""
     _ensure_budget(run.month)
     with transaction.atomic():
         budget = _locked_budget(run.month)
         if budget.spent + budget.reserved + amount > monthly_limit():
-            run.status = AiRun.Status.BUDGET_EXCEEDED
+            AI_RUNS.check_initial(_S.BUDGET_EXCEEDED, run)
             run.settled_at = now()
-            run.save()
-            run_completed.send(AiRun, run=run)
+            run.save(force_insert=True)
+            _completed(run)
             return run
         scoped_update(AiBudget.objects.filter(pk=budget.pk), reserved=F("reserved") + amount)
         run.reserved_krw = amount
-        run.status = AiRun.Status.PENDING
-        run.save()
+        AI_RUNS.check_initial(_S.PENDING, run)
+        run.save(force_insert=True)
     return run
 
 
@@ -179,23 +213,26 @@ def settle(
     output: JSON = None,
     latency_ms: int = 0,
     error: str = "",
+    error_code: str = "",
 ) -> bool:
     """예약을 풀고 실제 비용을 예약한 달에 더한다. 이미 정산됐으면 아무것도 안 하고 거짓."""
     _ensure_budget(run.month)
     with transaction.atomic():
         budget = _locked_budget(run.month)
-        values: dict[str, object] = {
-            "status": status,
+        edge = f"settle_{status}"  # 없는 도착 상태면 KitConfigError(간선 없음)
+        values: dict[str, Any] = {  # Any: transition(**fields) 의 guard 키워드와 겹치지 않게
             "cost_krw": amount,
             "settled_at": now(),
             "latency_ms": latency_ms,
             "error": error[:2000],
+            "error_code": error_code,
         }
         if usage is not None:
             values["usage"] = usage.as_json()
         if output is not None:
             values["output"] = output
-        if scoped_update(AiRun.objects.filter(pk=run.pk, settled_at__isnull=True), **values) == 0:
+        guard = Q(settled_at__isnull=True)
+        if AI_RUNS.transition(AiRun.objects, run.pk, edge, guard=guard, **values) == 0:
             return False
         scoped_update(
             AiBudget.objects.filter(pk=budget.pk),
@@ -203,7 +240,7 @@ def settle(
             spent=F("spent") + amount,
         )
         run.refresh_from_db()
-        run_completed.send(AiRun, run=run)
+        _completed(run)
     return True
 
 

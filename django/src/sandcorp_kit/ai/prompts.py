@@ -15,17 +15,17 @@ from django.db.models import Max
 
 from sandcorp_kit.ai.models import PromptVersion
 from sandcorp_kit.ai.providers import JSON
-from sandcorp_kit.core.errors import KitError
+from sandcorp_kit.core.errors import NeedsHuman, Rejected
 
 _VAR = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_.]*)\s*\}\}")
 
 
-class PromptMissing(KitError):
+class PromptMissing(NeedsHuman):
     code = "prompt_missing"
     status = 500
 
 
-class PromptVariableMissing(KitError):
+class PromptVariableMissing(Rejected):
     code = "prompt_variable_missing"
     status = 400
 

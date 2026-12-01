@@ -1,0 +1,254 @@
+{
+  "vector": "core/errors",
+  "spec": "spec/modules/core.md#오류-계약표",
+  "description": "오류 갈래 다섯(NotFound 는 compat/errors/http.json)의 HTTP 응답 — 기본 code·상태, 동적 code·fields·extra, Transient Retry-After(C4)",
+  "fixtures": {},
+  "cases": [
+    {
+      "name": "rejected",
+      "class": "sandcorp_kit.core.errors.Rejected",
+      "args": [
+        "틀렸다"
+      ],
+      "kwargs": {},
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "rejected",
+          "message": "틀렸다",
+          "fields": {}
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "rejected_dynamic_code",
+      "class": "sandcorp_kit.core.errors.Rejected",
+      "args": [
+        "너무 크다"
+      ],
+      "kwargs": {
+        "code": "too_big",
+        "fields": {
+          "size": [
+            "too_big"
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "too_big",
+          "message": "너무 크다",
+          "fields": {
+            "size": [
+              "too_big"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "conflict",
+      "class": "sandcorp_kit.core.errors.Conflict",
+      "args": [
+        "이미 바뀌었다"
+      ],
+      "kwargs": {},
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "conflict",
+          "message": "이미 바뀌었다",
+          "fields": {}
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "illegaltransition",
+      "class": "sandcorp_kit.core.transitions.IllegalTransition",
+      "args": [
+        "Ticket: done 에서 claim 할 수 없다"
+      ],
+      "kwargs": {
+        "extra": {
+          "current": "done",
+          "edge": "claim"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "illegal_transition",
+          "message": "Ticket: done 에서 claim 할 수 없다",
+          "fields": {},
+          "current": "done",
+          "edge": "claim"
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "notpermitted",
+      "class": "sandcorp_kit.core.errors.NotPermitted",
+      "args": [
+        "안 된다"
+      ],
+      "kwargs": {},
+      "expect": {
+        "status": 403,
+        "body": {
+          "error": "forbidden",
+          "message": "안 된다",
+          "fields": {}
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "needshuman",
+      "class": "sandcorp_kit.core.errors.NeedsHuman",
+      "args": [
+        "보냈는지 모른다"
+      ],
+      "kwargs": {
+        "extra": {
+          "module": "notify"
+        }
+      },
+      "expect": {
+        "status": 500,
+        "body": {
+          "error": "needs_human",
+          "message": "보냈는지 모른다",
+          "fields": {},
+          "module": "notify"
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "transient",
+      "class": "sandcorp_kit.core.errors.Transient",
+      "args": [
+        "잠시 뒤"
+      ],
+      "kwargs": {},
+      "expect": {
+        "status": 503,
+        "body": {
+          "error": "unavailable",
+          "message": "잠시 뒤",
+          "fields": {}
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "transient_retry_after",
+      "class": "sandcorp_kit.core.errors.Transient",
+      "args": [
+        "잠시 뒤"
+      ],
+      "kwargs": {
+        "retry_after": 30
+      },
+      "expect": {
+        "status": 503,
+        "body": {
+          "error": "unavailable",
+          "message": "잠시 뒤",
+          "fields": {}
+        },
+        "headers": {
+          "Retry-After": "30"
+        },
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "unknownsetting",
+      "class": "sandcorp_kit.core.ops.UnknownSetting",
+      "args": [
+        "등록부 밖 이름: nope.x"
+      ],
+      "kwargs": {
+        "fields": {
+          "nope.x": [
+            "unknown_setting"
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "unknown_setting",
+          "message": "등록부 밖 이름: nope.x",
+          "fields": {
+            "nope.x": [
+              "unknown_setting"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "opsnotmigrated",
+      "class": "sandcorp_kit.core.ops.OpsNotMigrated",
+      "args": [
+        "운영 설정 표가 없다 — kit_core 마이그레이션을 적용한다"
+      ],
+      "kwargs": {},
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "ops_not_migrated",
+          "message": "운영 설정 표가 없다 — kit_core 마이그레이션을 적용한다",
+          "fields": {}
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "eventtooold",
+      "class": "sandcorp_kit.core.events.EventTooOld",
+      "args": [
+        "수신 기한 밖 사건: 400일"
+      ],
+      "kwargs": {},
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "event_too_old",
+          "message": "수신 기한 밖 사건: 400일",
+          "fields": {}
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    }
+  ]
+}

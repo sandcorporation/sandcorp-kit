@@ -1,0 +1,796 @@
+{
+ "vector": "core/compat/notify-phone/send",
+ "spec": "spec/modules/core.md#전화번호",
+ "description": "notify.send 의 받는이 번호 — core.phone 으로 옮기기 전 지금 동작(받는이·기본 멱등 키가 원문). 결과는 rowN(N번째 행) 또는 오류 code, rows 는 [recipient, idempotency_key]. `after`·`change` 는 옮긴 뒤 의도한 변경(⑥).",
+ "cases": [
+  {
+   "name": "hyphen",
+   "sends": [
+    {
+     "to": "010-0000-0001"
+    }
+   ],
+   "expect": {
+    "results": [
+     "row1"
+    ],
+    "rows": [
+     [
+      "010-0000-0001",
+      "info|010-0000-0001|"
+     ]
+    ]
+   },
+   "after": {
+    "results": [
+     "row1"
+    ],
+    "rows": [
+     [
+      "+821000000001",
+      "info|+821000000001|"
+     ]
+    ]
+   },
+   "change": "⑥ 입구 표 「알림」 — recipient=canonical, 기본 멱등 키는 canonical 로(모양만 다른 재요청은 같은 행)"
+  },
+  {
+   "name": "digits",
+   "sends": [
+    {
+     "to": "01000000001"
+    }
+   ],
+   "expect": {
+    "results": [
+     "row1"
+    ],
+    "rows": [
+     [
+      "01000000001",
+      "info|01000000001|"
+     ]
+    ]
+   },
+   "after": {
+    "results": [
+     "row1"
+    ],
+    "rows": [
+     [
+      "+821000000001",
+      "info|+821000000001|"
+     ]
+    ]
+   },
+   "change": "⑥ 입구 표 「알림」 — recipient=canonical, 기본 멱등 키는 canonical 로(모양만 다른 재요청은 같은 행)"
+  },
+  {
+   "name": "hyphen_then_digits",
+   "sends": [
+    {
+     "to": "010-0000-0001"
+    },
+    {
+     "to": "01000000001"
+    }
+   ],
+   "expect": {
+    "results": [
+     "row1",
+     "row2"
+    ],
+    "rows": [
+     [
+      "010-0000-0001",
+      "info|010-0000-0001|"
+     ],
+     [
+      "01000000001",
+      "info|01000000001|"
+     ]
+    ]
+   },
+   "after": {
+    "results": [
+     "row1",
+     "row1"
+    ],
+    "rows": [
+     [
+      "+821000000001",
+      "info|+821000000001|"
+     ]
+    ]
+   },
+   "change": "⑥ 입구 표 「알림」 — recipient=canonical, 기본 멱등 키는 canonical 로(모양만 다른 재요청은 같은 행)"
+  },
+  {
+   "name": "e164_then_hyphen",
+   "sends": [
+    {
+     "to": "+821000000001"
+    },
+    {
+     "to": "010-0000-0001"
+    }
+   ],
+   "expect": {
+    "results": [
+     "row1",
+     "row2"
+    ],
+    "rows": [
+     [
+      "+821000000001",
+      "info|+821000000001|"
+     ],
+     [
+      "010-0000-0001",
+      "info|010-0000-0001|"
+     ]
+    ]
+   },
+   "after": {
+    "results": [
+     "row1",
+     "row1"
+    ],
+    "rows": [
+     [
+      "+821000000001",
+      "info|+821000000001|"
+     ]
+    ]
+   },
+   "change": "⑥ 입구 표 「알림」 — recipient=canonical, 기본 멱등 키는 canonical 로(모양만 다른 재요청은 같은 행)"
+  },
+  {
+   "name": "digits_then_spaced",
+   "sends": [
+    {
+     "to": "01000000001"
+    },
+    {
+     "to": "010 0000 0001"
+    }
+   ],
+   "expect": {
+    "results": [
+     "row1",
+     "row2"
+    ],
+    "rows": [
+     [
+      "01000000001",
+      "info|01000000001|"
+     ],
+     [
+      "010 0000 0001",
+      "info|010 0000 0001|"
+     ]
+    ]
+   },
+   "after": {
+    "results": [
+     "row1",
+     "row1"
+    ],
+    "rows": [
+     [
+      "+821000000001",
+      "info|+821000000001|"
+     ]
+    ]
+   },
+   "change": "⑥ 입구 표 「알림」 — recipient=canonical, 기본 멱등 키는 canonical 로(모양만 다른 재요청은 같은 행)"
+  },
+  {
+   "name": "same_twice",
+   "sends": [
+    {
+     "to": "010-0000-0001"
+    },
+    {
+     "to": "010-0000-0001"
+    }
+   ],
+   "expect": {
+    "results": [
+     "row1",
+     "row1"
+    ],
+    "rows": [
+     [
+      "010-0000-0001",
+      "info|010-0000-0001|"
+     ]
+    ]
+   },
+   "after": {
+    "results": [
+     "row1",
+     "row1"
+    ],
+    "rows": [
+     [
+      "+821000000001",
+      "info|+821000000001|"
+     ]
+    ]
+   },
+   "change": "⑥ 입구 표 「알림」 — recipient=canonical, 기본 멱등 키는 canonical 로(모양만 다른 재요청은 같은 행)"
+  },
+  {
+   "name": "mobile_10_digits",
+   "sends": [
+    {
+     "to": "010-000-0001"
+    }
+   ],
+   "expect": {
+    "results": [
+     "row1"
+    ],
+    "rows": [
+     [
+      "010-000-0001",
+      "info|010-000-0001|"
+     ]
+    ]
+   },
+   "after": {
+    "results": [
+     "invalid_phone"
+    ],
+    "rows": []
+   },
+   "change": "⑥ 입구 표 「알림」 — parse 거부는 쓰기 전 invalid_phone(C7 과 같은 문법)"
+  },
+  {
+   "name": "two_numbers",
+   "sends": [
+    {
+     "to": "010-0000-0001, 010-0000-0002"
+    }
+   ],
+   "expect": {
+    "results": [
+     "row1"
+    ],
+    "rows": [
+     [
+      "010-0000-0001, 010-0000-0002",
+      "info|010-0000-0001, 010-0000-0002|"
+     ]
+    ]
+   },
+   "after": {
+    "results": [
+     "invalid_phone"
+    ],
+    "rows": []
+   },
+   "change": "⑥ 입구 표 「알림」 — parse 거부는 쓰기 전 invalid_phone(C7 과 같은 문법)"
+  },
+  {
+   "name": "two_numbers_space",
+   "sends": [
+    {
+     "to": "010-0000-0001 010-0000-0002"
+    }
+   ],
+   "expect": {
+    "results": [
+     "row1"
+    ],
+    "rows": [
+     [
+      "010-0000-0001 010-0000-0002",
+      "info|010-0000-0001 010-0000-0002|"
+     ]
+    ]
+   },
+   "after": {
+    "results": [
+     "invalid_phone"
+    ],
+    "rows": []
+   },
+   "change": "⑥ 입구 표 「알림」 — parse 거부는 쓰기 전 invalid_phone(C7 과 같은 문법)"
+  },
+  {
+   "name": "letters",
+   "sends": [
+    {
+     "to": "abc"
+    }
+   ],
+   "expect": {
+    "results": [
+     "row1"
+    ],
+    "rows": [
+     [
+      "abc",
+      "info|abc|"
+     ]
+    ]
+   },
+   "after": {
+    "results": [
+     "invalid_phone"
+    ],
+    "rows": []
+   },
+   "change": "⑥ 입구 표 「알림」 — parse 거부는 쓰기 전 invalid_phone(C7 과 같은 문법)"
+  },
+  {
+   "name": "legacy_mobile",
+   "sends": [
+    {
+     "to": "011-000-0001"
+    }
+   ],
+   "expect": {
+    "results": [
+     "row1"
+    ],
+    "rows": [
+     [
+      "011-000-0001",
+      "info|011-000-0001|"
+     ]
+    ]
+   },
+   "after": {
+    "results": [
+     "invalid_phone"
+    ],
+    "rows": []
+   },
+   "change": "⑥ 채널 정책 — ACCEPT_KINDS(채널별 → * → [mobile]), 옛 휴대·대표·유선·국제는 명시해야 받는다(not_mobile)"
+  },
+  {
+   "name": "legacy_mobile_opened",
+   "sends": [
+    {
+     "to": "011-000-0001"
+    }
+   ],
+   "notify": {
+    "ACCEPT_KINDS": {
+     "sms": [
+      "mobile",
+      "mobile_legacy"
+     ]
+    }
+   },
+   "expect": {
+    "results": [
+     "row1"
+    ],
+    "rows": [
+     [
+      "011-000-0001",
+      "info|011-000-0001|"
+     ]
+    ]
+   },
+   "after": {
+    "results": [
+     "row1"
+    ],
+    "rows": [
+     [
+      "+82110000001",
+      "info|+82110000001|"
+     ]
+    ]
+   },
+   "change": "⑥ 입구 표 「알림」 — recipient=canonical, 기본 멱등 키는 canonical 로(모양만 다른 재요청은 같은 행)"
+  },
+  {
+   "name": "representative",
+   "sends": [
+    {
+     "to": "1588-1234"
+    }
+   ],
+   "expect": {
+    "results": [
+     "row1"
+    ],
+    "rows": [
+     [
+      "1588-1234",
+      "info|1588-1234|"
+     ]
+    ]
+   },
+   "after": {
+    "results": [
+     "invalid_phone"
+    ],
+    "rows": []
+   },
+   "change": "⑥ 채널 정책 — ACCEPT_KINDS(채널별 → * → [mobile]), 옛 휴대·대표·유선·국제는 명시해야 받는다(not_mobile)"
+  },
+  {
+   "name": "representative_opened_star",
+   "sends": [
+    {
+     "to": "1588-1234"
+    }
+   ],
+   "notify": {
+    "ACCEPT_KINDS": {
+     "*": [
+      "mobile",
+      "representative"
+     ]
+    }
+   },
+   "expect": {
+    "results": [
+     "row1"
+    ],
+    "rows": [
+     [
+      "1588-1234",
+      "info|1588-1234|"
+     ]
+    ]
+   },
+   "after": {
+    "results": [
+     "row1"
+    ],
+    "rows": [
+     [
+      "tel:15881234;phone-context=+82",
+      "info|tel:15881234;phone-context=+82|"
+     ]
+    ]
+   },
+   "change": "⑥ 입구 표 「알림」 — recipient=canonical, 기본 멱등 키는 canonical 로(모양만 다른 재요청은 같은 행)"
+  },
+  {
+   "name": "channel_value_wins_over_star",
+   "sends": [
+    {
+     "to": "1588-1234"
+    }
+   ],
+   "notify": {
+    "ACCEPT_KINDS": {
+     "*": [
+      "mobile",
+      "representative"
+     ],
+     "sms": [
+      "mobile"
+     ]
+    }
+   },
+   "expect": {
+    "results": [
+     "row1"
+    ],
+    "rows": [
+     [
+      "1588-1234",
+      "info|1588-1234|"
+     ]
+    ]
+   },
+   "after": {
+    "results": [
+     "invalid_phone"
+    ],
+    "rows": []
+   },
+   "change": "⑥ 채널 정책 — ACCEPT_KINDS(채널별 → * → [mobile]), 옛 휴대·대표·유선·국제는 명시해야 받는다(not_mobile)"
+  },
+  {
+   "name": "landline",
+   "sends": [
+    {
+     "to": "02-123-4567"
+    }
+   ],
+   "expect": {
+    "results": [
+     "row1"
+    ],
+    "rows": [
+     [
+      "02-123-4567",
+      "info|02-123-4567|"
+     ]
+    ]
+   },
+   "after": {
+    "results": [
+     "invalid_phone"
+    ],
+    "rows": []
+   },
+   "change": "⑥ 채널 정책 — ACCEPT_KINDS(채널별 → * → [mobile]), 옛 휴대·대표·유선·국제는 명시해야 받는다(not_mobile)"
+  },
+  {
+   "name": "international",
+   "sends": [
+    {
+     "to": "+1 202 555 0123"
+    }
+   ],
+   "expect": {
+    "results": [
+     "row1"
+    ],
+    "rows": [
+     [
+      "+1 202 555 0123",
+      "info|+1 202 555 0123|"
+     ]
+    ]
+   },
+   "after": {
+    "results": [
+     "invalid_phone"
+    ],
+    "rows": []
+   },
+   "change": "⑥ 채널 정책 — ACCEPT_KINDS(채널별 → * → [mobile]), 옛 휴대·대표·유선·국제는 명시해야 받는다(not_mobile)"
+  },
+  {
+   "name": "alimtalk_hyphen",
+   "sends": [
+    {
+     "to": "010-0000-0001",
+     "template": "talk"
+    }
+   ],
+   "expect": {
+    "results": [
+     "row1"
+    ],
+    "rows": [
+     [
+      "010-0000-0001",
+      "talk|010-0000-0001|"
+     ]
+    ]
+   },
+   "after": {
+    "results": [
+     "row1"
+    ],
+    "rows": [
+     [
+      "+821000000001",
+      "talk|+821000000001|"
+     ]
+    ]
+   },
+   "change": "⑥ 입구 표 「알림」 — recipient=canonical, 기본 멱등 키는 canonical 로(모양만 다른 재요청은 같은 행)"
+  },
+  {
+   "name": "alimtalk_rejects_legacy",
+   "sends": [
+    {
+     "to": "011-000-0001",
+     "template": "talk"
+    }
+   ],
+   "notify": {
+    "ACCEPT_KINDS": {
+     "sms": [
+      "mobile",
+      "mobile_legacy"
+     ]
+    }
+   },
+   "expect": {
+    "results": [
+     "row1"
+    ],
+    "rows": [
+     [
+      "011-000-0001",
+      "talk|011-000-0001|"
+     ]
+    ]
+   },
+   "after": {
+    "results": [
+     "invalid_phone"
+    ],
+    "rows": []
+   },
+   "change": "⑥ 채널 정책 — ACCEPT_KINDS(채널별 → * → [mobile]), 옛 휴대·대표·유선·국제는 명시해야 받는다(not_mobile)"
+  },
+  {
+   "name": "email",
+   "sends": [
+    {
+     "to": "a@example.com",
+     "template": "mail"
+    }
+   ],
+   "expect": {
+    "results": [
+     "row1"
+    ],
+    "rows": [
+     [
+      "a@example.com",
+      "mail|a@example.com|"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "email_twice",
+   "sends": [
+    {
+     "to": "a@example.com",
+     "template": "mail"
+    },
+    {
+     "to": "a@example.com",
+     "template": "mail"
+    }
+   ],
+   "expect": {
+    "results": [
+     "row1",
+     "row1"
+    ],
+    "rows": [
+     [
+      "a@example.com",
+      "mail|a@example.com|"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "explicit_key",
+   "sends": [
+    {
+     "to": "010-0000-0001",
+     "key": "k1"
+    },
+    {
+     "to": "01000000001",
+     "key": "k1"
+    }
+   ],
+   "expect": {
+    "results": [
+     "row1",
+     "row1"
+    ],
+    "rows": [
+     [
+      "010-0000-0001",
+      "k1"
+     ]
+    ]
+   },
+   "after": {
+    "results": [
+     "row1",
+     "row1"
+    ],
+    "rows": [
+     [
+      "+821000000001",
+      "k1"
+     ]
+    ]
+   },
+   "change": "⑥ 입구 표 「알림」 — recipient=canonical, 기본 멱등 키는 canonical 로(모양만 다른 재요청은 같은 행)"
+  },
+  {
+   "name": "explicit_key_then_default",
+   "sends": [
+    {
+     "to": "010-0000-0001",
+     "key": "k1"
+    },
+    {
+     "to": "010-0000-0001"
+    }
+   ],
+   "expect": {
+    "results": [
+     "row1",
+     "row2"
+    ],
+    "rows": [
+     [
+      "010-0000-0001",
+      "k1"
+     ],
+     [
+      "010-0000-0001",
+      "info|010-0000-0001|"
+     ]
+    ]
+   },
+   "after": {
+    "results": [
+     "row1",
+     "row2"
+    ],
+    "rows": [
+     [
+      "+821000000001",
+      "k1"
+     ],
+     [
+      "+821000000001",
+      "info|+821000000001|"
+     ]
+    ]
+   },
+   "change": "⑥ 입구 표 「알림」 — recipient=canonical, 기본 멱등 키는 canonical 로(모양만 다른 재요청은 같은 행)"
+  },
+  {
+   "name": "ad_opted_out_same_form",
+   "sends": [
+    {
+     "to": "010-0000-0001",
+     "template": "ad"
+    }
+   ],
+   "opt_out": [
+    "010-0000-0001"
+   ],
+   "expect": {
+    "results": [
+     "invalid_args"
+    ],
+    "rows": []
+   }
+  },
+  {
+   "name": "ad_not_opted_out",
+   "sends": [
+    {
+     "to": "010-0000-0002",
+     "template": "ad"
+    }
+   ],
+   "opt_out": [
+    "010-0000-0001"
+   ],
+   "expect": {
+    "results": [
+     "row1"
+    ],
+    "rows": [
+     [
+      "010-0000-0002",
+      "ad|010-0000-0002|"
+     ]
+    ]
+   },
+   "after": {
+    "results": [
+     "row1"
+    ],
+    "rows": [
+     [
+      "+821000000002",
+      "ad|+821000000002|"
+     ]
+    ]
+   },
+   "change": "⑥ 입구 표 「알림」 — recipient=canonical, 기본 멱등 키는 canonical 로(모양만 다른 재요청은 같은 행)"
+  }
+ ]
+}

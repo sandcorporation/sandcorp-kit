@@ -1,0 +1,28 @@
+{
+  "event": "sheets.import.committed",
+  "cases": {
+    "valid_only": {
+      "signals": [
+        {
+          "sender": "class:kit_sheets.ImportJob",
+          "kwargs": {
+            "job": "model:kit_sheets.ImportJob[committed]",
+            "principal": "Principal",
+            "spec": "SheetSpec"
+          }
+        }
+      ],
+      "envelopes": [
+        {
+          "tenant": "tenant",
+          "aggregate": "kit_sheets.ImportJob",
+          "payload": {
+            "job": "str"
+          },
+          "actor": "user"
+        }
+      ]
+    }
+  },
+  "signal": "sandcorp_kit.sheets.signals.import_committed"
+}

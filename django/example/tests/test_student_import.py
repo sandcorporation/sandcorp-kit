@@ -9,23 +9,27 @@ import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
+from booking.followups import SUMMARY_TO
 from booking.models import Course, Student
+from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.test import Client
 from openpyxl import Workbook, load_workbook
 
 from sandcorp_kit.audit.models import AuditEvent
+from sandcorp_kit.core import events, worker
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import with_tenant
-from sandcorp_kit.core.models import Tenant
+from sandcorp_kit.core.models import Outbox, Tenant
 from sandcorp_kit.perm.models import Role
 from sandcorp_kit.sheets import importing
 from sandcorp_kit.sheets.models import ImportJob
 from sandcorp_kit.sheets.signals import import_committed
+from tests import event_compat
 from tests.people import login, member
 
 if TYPE_CHECKING:
@@ -170,6 +174,29 @@ def test_preview_then_valid_only_commit(world: World) -> None:
     assert (twice.status_code, twice.json()["error"]) == (409, "already_imported")
 
 
+def test_phone_column_takes_one_number_and_rejects_the_rest(world: World) -> None:
+    """연락처 칸(M0.2 ⑥·C7) — 앞 0 빠진 수 칸·`+82` 는 받고, 여러 번호·010 10자리·NBSP 는 거부."""
+    rows: list[Row] = [
+        ["가상 학생 21", 1000000021],
+        ["가상 학생 22", "+82 10-0000-0022"],
+        ["가상 학생 23", "010-0000-0023, 010-0000-0024"],
+        ["가상 학생 25", "010-0000-0025 010-0000-0026"],
+        ["가상 학생 27", "010-000-0027"],
+        ["가상 학생 28", "010\u00a00000\u00a00028"],
+    ]
+    preview = _upload(world.director, _xlsx(rows))
+    assert preview.status_code == 201, preview.content
+    body = preview.json()
+    assert (body["valid"], body["invalid"]) == (2, 4)
+    assert _coords(body) == {(r, "연락처", "invalid_phone") for r in (4, 5, 6, 7)}
+
+    done = _commit(world.director, body["id"], "valid_only")
+    assert done.status_code == 200, done.content
+    phones = set(_students(world))
+    assert {"010-0000-0021", "010-0000-0022"} <= phones
+    assert not any("0023" in p or "0027" in p for p in phones)
+
+
 def test_all_or_nothing_saves_everything(world: World) -> None:
     rows: list[Row] = [
         ["가상 학생 5", "010-0000-0005", None, None],
@@ -192,6 +219,22 @@ def test_reference_deleted_after_preview_fails_revalidation(world: World) -> Non
     after = world.director.get(f"/kit/sheets/imports/{body['id']}", headers=HANBIT).json()
     assert (after["status"], after["valid"], after["invalid"]) == ("validated", 0, 1)
     assert _coords(after) == {(2, "수업", "not_found")}
+
+
+def test_revalidation_failure_returns_to_validated_and_commits_again(world: World) -> None:
+    """전이표 `revert` 뒤 다시 `commit` — 재검증 실패는 끝 상태가 아니다(M0.2 ② ImportJob)."""
+    job = _upload(world.director, _xlsx([["가상 학생 8", "010-0000-0008", None, "영어 1반"]]))
+    job_id = job.json()["id"]
+    with with_tenant(world.hanbit):
+        Course.objects.filter(name="영어 1반").delete()
+    assert _commit(world.director, job_id).status_code == 409
+    with with_tenant(world.hanbit):
+        Course.objects.create(name="영어 1반")
+    done = _commit(world.director, job_id)
+    assert (done.status_code, done.json()["status"]) == (200, "committed")
+    assert _students(world)["010-0000-0008"] == ("가상 학생 8", "", "영어 1반")
+    again = _commit(world.director, job_id)
+    assert (again.status_code, again.json()["error"]) == (409, "import_state")
 
 
 def test_exported_file_imports_with_no_change(world: World) -> None:
@@ -386,3 +429,34 @@ def test_two_jobs_create_same_key_at_once(live_world: World) -> None:
     with with_tenant(world.hanbit):
         assert Student.objects.filter(phone="010-0000-0015").count() == 1
         assert ImportJob.objects.filter(status="committed").count() == codes.count(200)
+
+
+def test_compat_vector_import_committed(world: World) -> None:
+    """호환 벡터 `core/events/sheets.import.committed.json`."""
+    row: Row = ["가상 학생 1 새이름", "010-0000-0001", None, "수학 1반"]
+    job_id = _upload(world.director, _xlsx([row])).json()["id"]
+    with event_compat.recording("sheets.import.committed") as seen:
+        _commit(world.director, job_id, "valid_only")
+    event_compat.check("valid_only", seen, "sheets.import.committed")
+
+
+def test_committed_import_reaches_summary_mail_through_subscriber(world: World) -> None:
+    """데모 시나리오(M0.2 ⑤) — 명단 확정(HTTP) → `sheets.import.committed` 봉투 → 구독 배달이
+    후속 행만 → 후속 처리기가 배달 밖에서 요약 메일 한 통. 다시 돌려도 메일은 그대로 한 통."""
+    row: Row = ["가상 학생 1 새이름", "010-0000-0001", None, "수학 1반"]
+    job_id = _upload(world.director, _xlsx([row])).json()["id"]
+    assert _commit(world.director, job_id).status_code == 200
+    [event] = Outbox.objects.filter(topic=events.TOPIC)
+    envelope = events.EventEnvelope.from_json(cast(Any, event.payload)["envelope"])
+    assert (envelope.name, envelope.payload) == ("sheets.import.committed", {"job": job_id})
+    assert envelope.tenant_id == str(world.hanbit.pk)
+    assert envelope.actor is not None and envelope.actor["via"] == "import"
+    worker.run_once("w1")  # 구독 배달 — 메일은 아직
+    assert mail.outbox == []
+    worker.run_once("w1")  # 후속 처리기
+    worker.run_once("w1")
+    assert [m.to for m in mail.outbox] == [[SUMMARY_TO]]
+    assert job_id in mail.outbox[0].body
+    worker.run_once("w1")  # 다시 돌려도 그대로 한 통
+    assert len(mail.outbox) == 1
+    assert set(Outbox.objects.values_list("status", flat=True)) == {"done"}

@@ -1,13 +1,18 @@
 """솔라피 어댑터 — SMS·LMS·알림톡(spec/modules/notify.md 「솔라피」, 명세 D4).
 
 설정 `SANDCORP_KIT["NOTIFY"]["SOLAPI"] = {"API_KEY", "API_SECRET", "PF_ID", "BASE_URL"}`,
-발신번호는 `NOTIFY["SENDER"]`. 시험은 `SolapiChannel(transport=…)` 에 문서 예시 고정본을
-돌려주는 가짜 HTTP 를 넣는다(실계정 녹화는 L02).
+발신번호는 `NOTIFY["SENDER"]`. 호출은 관문(`core.outbound`) `configured` 전송기로만 한다 —
+생성자 `(options, *, transport=None)`, `transport` 가 없으면 계정 옵션으로 만든다(출처는 `BASE_URL`
+하나, HMAC 서명은 `Signer` 가 발송·조회 요청에만 보낼 때마다). 시험은
+`SolapiChannel(options, transport=SolapiChannel.transmitter(options, network=…))` 에
+`FakeNetwork` 로 문서 예시 고정본을 건다(실계정 녹화는 L02).
 
 - 알림톡은 `kakaoOptions.disableSms=true` — 대행사 자체 대체 발송을 끄고 키트가 대체한다.
 - 대행사 예약 발송은 쓰지 않는다(키트 Outbox `due_at`).
 - 사용자 정의 값(`customFields`)으로는 목록을 거를 수 없어 멱등 키 재조회가 안 된다
-  (`can_lookup=False`). 응답 없이 끊긴 요청은 `UncertainError` → unknown.
+  (`can_lookup=False`). 보낸 뒤 응답을 잃은 발송(관문 `effect=possible`)은 `NeedsHuman` → unknown,
+  요청 전 실패(`effect=none`)는 `Transient`(재시도), 관문 거부(사설 주소·http·설정 밖 출처)는
+  설정 오류(`KitConfigError` — 재시도로 고쳐지지 않는다).
 """
 
 from __future__ import annotations
@@ -15,22 +20,31 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-import urllib.error
 import urllib.parse
-import urllib.request
 from collections.abc import Mapping
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, ClassVar, Protocol, cast
+from typing import TYPE_CHECKING, ClassVar, cast
 
 from sandcorp_kit.core import ids
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.conf import kit_settings
+from sandcorp_kit.core.effects import guard_effect
+from sandcorp_kit.core.errors import KitConfigError, NeedsHuman, Rejected, Transient
+from sandcorp_kit.core.outbound import (
+    Limits,
+    Network,
+    OutboundFailed,
+    OutboundRefused,
+    Reply,
+    Signer,
+    Target,
+    Transmitter,
+    configured,
+    parse,
+)
 from sandcorp_kit.notify.channels import (
     Delivery,
-    PermanentError,
     SendResult,
-    TemporaryError,
-    UncertainError,
+    address,
 )
 
 if TYPE_CHECKING:
@@ -44,30 +58,9 @@ PENDING_CODES = frozenset({"2000", "3000"})
 DELIVERED_CODE = "4000"
 
 
-@dataclass(frozen=True, slots=True)
-class HttpResponse:
-    status: int
-    body: bytes
-
-
-class Transport(Protocol):
-    def __call__(
-        self, method: str, url: str, headers: Mapping[str, str], body: bytes | None
-    ) -> HttpResponse:
-        """응답을 돌려준다. 연결 전 실패는 `ConnectionError`, 응답 대기 중 끊김은 `TimeoutError`."""
-
-
-def urllib_transport(
-    method: str, url: str, headers: Mapping[str, str], body: bytes | None
-) -> HttpResponse:
-    request = urllib.request.Request(url, data=body, headers=dict(headers), method=method)
-    try:
-        with urllib.request.urlopen(request, timeout=10) as response:
-            return HttpResponse(response.status, response.read())
-    except urllib.error.HTTPError as error:
-        return HttpResponse(error.code, error.read())
-    except urllib.error.URLError as error:
-        raise ConnectionError(str(error.reason)) from error
+DEFAULT_BASE = "https://api.solapi.com"
+SEND_PATH = "/messages/v4/send-many/detail"
+LIST_PATH = "/messages/v4/list"
 
 
 def solapi_settings() -> Mapping[str, str]:
@@ -88,7 +81,7 @@ def auth_header(api_key: str, api_secret: str, date: str, salt: str) -> str:
 
 def message_body(message: Message, pf_id: str) -> JSONObject:
     """`POST /messages/v4/send-many/detail` 의 메시지 하나."""
-    item: JSONObject = {"to": message.recipient, "from": sender(), "text": message.body}
+    item: JSONObject = {"to": address(message), "from": sender(), "text": message.body}
     if message.channel == "alimtalk":
         item["type"] = "ATA"
         item["kakaoOptions"] = {
@@ -110,57 +103,87 @@ class SolapiChannel:
     can_lookup: ClassVar[bool] = False
     tracks_delivery: ClassVar[bool] = True
 
-    def __init__(self, transport: Transport | None = None) -> None:
-        self.transport: Transport = transport or urllib_transport
+    def __init__(
+        self, options: Mapping[str, str] | None = None, *, transport: Transmitter | None = None
+    ) -> None:
+        self.options: Mapping[str, str] = dict(
+            options if options is not None else solapi_settings()
+        )
+        self.transport = transport
 
-    def _call(self, method: str, path: str, body: JSONObject | None = None) -> HttpResponse:
-        conf = solapi_settings()
-        date = now().strftime("%Y-%m-%dT%H:%M:%SZ")
-        headers = {
-            "Authorization": auth_header(
-                conf.get("API_KEY", ""), conf.get("API_SECRET", ""), date, ids.token_hex(16)
-            ),
-            "Content-Type": "application/json",
+    @staticmethod
+    def transmitter(options: Mapping[str, str], *, network: Network | None = None) -> Transmitter:
+        """계정 옵션으로 만든 전송기 — `API` 한도, 서명은 발송(POST)·조회(GET) 요청에만."""
+        base = options.get("BASE_URL", DEFAULT_BASE).rstrip("/")
+        send, listing = parse(base + SEND_PATH), parse(base + LIST_PATH)
+        key, secret = options.get("API_KEY", ""), options.get("API_SECRET", "")
+
+        def sign(method: str, path: str, body: bytes) -> Mapping[str, str]:
+            date = now().strftime("%Y-%m-%dT%H:%M:%SZ")
+            return {"Authorization": auth_header(key, secret, date, ids.token_hex(16))}
+
+        targets = {
+            Target(send.origin, "POST", send.path),
+            Target(listing.origin, "GET", listing.path),
         }
-        url = conf.get("BASE_URL", "https://api.solapi.com").rstrip("/") + path
+        return configured(
+            "notify.solapi",
+            origins=[send.origin],
+            limits=Limits.API,
+            credentials=[Signer(sign, to=targets)],
+            network=network,
+        )
+
+    def _call(self, method: str, path: str, body: JSONObject | None = None) -> Reply:
+        """관문 거부는 설정 오류로 — 사설 주소·http·설정 밖 출처는 `OUTBOUND.ALLOW`·`BASE_URL`
+        로 고친다."""
+        url = self.options.get("BASE_URL", DEFAULT_BASE).rstrip("/") + path
         data = None if body is None else json.dumps(body, ensure_ascii=False).encode()
-        return self.transport(method, url, headers, data)
+        headers = {} if data is None else {"Content-Type": "application/json"}
+        try:
+            if self.transport is None:
+                self.transport = self.transmitter(self.options)
+            return self.transport.fetch(url, method=method, headers=headers, body=data)
+        except OutboundRefused as error:
+            raise KitConfigError(f"솔라피 호출을 관문이 거부했다: {error.reason}") from error
 
     def send(self, message: Message) -> SendResult:
+        guard_effect("채널 send")
         payload: JSONObject = {
             "messages": [message_body(message, solapi_settings().get("PF_ID", ""))]
         }
         try:
-            response = self._call("POST", "/messages/v4/send-many/detail", payload)
-        except ConnectionError as error:
-            raise TemporaryError(f"연결 실패: {error}") from error
-        except TimeoutError as error:
-            raise UncertainError(f"응답 없음: {error}") from error
+            response = self._call("POST", SEND_PATH, payload)
+        except OutboundFailed as error:
+            if error.effect == "none":  # 요청 바이트를 쓰기 전 — 다시 보내도 된다
+                raise Transient(f"연결 실패: {error.stage}/{error.reason}") from error
+            raise NeedsHuman(f"응답 없음: {error.stage}/{error.reason}") from error
         if response.status >= 500 or response.status == 429:
-            raise TemporaryError(f"HTTP {response.status}")
+            raise Transient(f"HTTP {response.status}")
         if response.status >= 400:
-            raise PermanentError(f"HTTP {response.status}: {response.body[:200]!r}")
+            raise Rejected(f"HTTP {response.status}: {response.body[:200]!r}")
         data = cast(JSONObject, json.loads(response.body))
         failed = cast(list[JSONObject], data.get("failedMessageList") or [])
         if failed:
             first = failed[0]
-            raise PermanentError(f"{first.get('statusCode')}: {first.get('statusMessage')}")
+            raise Rejected(f"{first.get('statusCode')}: {first.get('statusMessage')}")
         accepted = cast(list[JSONObject], data.get("messageList") or [])
         if not accepted:
-            raise UncertainError("접수 목록이 비었다")
+            raise NeedsHuman("접수 목록이 비었다")
         return SendResult(str(accepted[0]["messageId"]))
 
     def lookup(self, idempotency_key: str) -> SendResult | None:
         raise NotImplementedError("솔라피는 멱등 키로 조회할 수 없다")
 
     def status(self, provider_id: str) -> Delivery:
+        guard_effect("채널 status")
         query = urllib.parse.urlencode({"messageId": provider_id})
         try:
-            response = self._call("GET", f"/messages/v4/list?{query}")
-        except (ConnectionError, TimeoutError) as error:
-            raise TemporaryError(str(error)) from error
+            response = self._call("GET", f"{LIST_PATH}?{query}")
+        except OutboundFailed as error:  # 읽기 — 그 조회만 실패, 메시지 상태는 그대로
+            raise Transient(f"{error.stage}/{error.reason}") from error
         if response.status != 200:
-            raise TemporaryError(f"HTTP {response.status}")
+            raise Transient(f"HTTP {response.status}")
         data = cast(JSONObject, json.loads(response.body))
         # messageList 는 배열이 아니라 messageId 를 키로 하는 객체다.
         found = cast(Mapping[str, JSONObject], data.get("messageList") or {}).get(provider_id)

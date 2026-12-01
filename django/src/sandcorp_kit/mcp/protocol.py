@@ -19,6 +19,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal, cast
 
+from django.core.exceptions import ImproperlyConfigured
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import DEFAULT_DB_ALIAS
 from pydantic import BaseModel, SecretStr, ValidationError
@@ -26,11 +27,11 @@ from pydantic import BaseModel, SecretStr, ValidationError
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.audit.record import build, current_tenant_id, save
 from sandcorp_kit.audit.security import record_security
-from sandcorp_kit.core.errors import InsufficientScope, KitError
+from sandcorp_kit.core.errors import KitError, config_failure, error_body, tool_result
 from sandcorp_kit.core.logs import MASK, redact
 from sandcorp_kit.core.scopes import has_scope
 from sandcorp_kit.mcp import conf, confirm
-from sandcorp_kit.mcp.registry import CONFIRM_ARG, Tool, ToolContext, ToolError, find, visible
+from sandcorp_kit.mcp.registry import CONFIRM_ARG, Tool, ToolContext, find, visible
 
 log = logging.getLogger(__name__)
 
@@ -203,23 +204,19 @@ def _call(message_id: object, params: Mapping[str, object], session: Session) ->
                 confirm.redeem(cast(str, token), entry.name, principal, _digest(parsed))
             value = entry.handler(context, parsed)
             outcome = "ok"
-    except ToolError as failure:
-        _audit(entry, shown, "tool_error", started, failure.code)
-        return _result(message_id, _tool_error(failure.code, failure.message))
     except confirm.ConfirmRejected as failure:
         confirm.record_rejection(entry.name, failure)
-        _audit(entry, shown, "denied", started, failure.code)
-        return _result(message_id, _tool_error(failure.code, str(failure)))
-    except InsufficientScope as failure:  # 서비스 함수 안의 객체 규칙 거부(보안 기록은 이미 남았다)
-        _audit(entry, shown, "denied", started, failure.code)
-        return _result(message_id, _tool_error(failure.code, str(failure)))
-    except KitError as failure:
-        _audit(entry, shown, "tool_error", started, failure.code)
-        return _result(message_id, _tool_error(failure.code, str(failure)))
+        return _failed(message_id, entry, shown, started, failure)
+    except KitError as failure:  # 객체 규칙 거부(InsufficientScope)의 보안 기록은 이미 남았다
+        return _failed(message_id, entry, shown, started, failure)
+    except ImproperlyConfigured as failure:  # 설정 오류 — 내용을 지우고 운영 로그·알림
+        config_failure("mcp-tool", failure)
+        _audit(entry, shown, "tool_error", started, "internal_error")
+        return _result(message_id, _internal_error())
     except Exception:
         log.exception("MCP 도구 %s 실패", name)
         _audit(entry, shown, "tool_error", started, "internal_error")
-        return _result(message_id, _tool_error("internal_error", "도구 실행 중 오류가 났다"))
+        return _result(message_id, _internal_error())
     _audit(entry, shown, outcome, started, None)
     return _result(message_id, _tool_result(value))
 
@@ -270,10 +267,21 @@ def _tool_result(value: object) -> dict[str, object]:
     return result
 
 
-def _tool_error(code: str, message: str) -> dict[str, object]:
+def _failed(
+    message_id: object, entry: Tool, shown: Mapping[str, object], started: float, error: KitError
+) -> Message:
+    """키트 오류의 `isError` 결과(`errors.tool_result`)와 감사(클래스의 `audit`)."""
+    failure = tool_result(error)
+    _audit(entry, shown, failure.audit, started, failure.code)
+    return _result(message_id, failure.result)
+
+
+def _internal_error() -> dict[str, object]:
+    """버그·설정 오류의 `isError` 결과 — 내용 없이 `internal_error` 만."""
+    message = "도구 실행 중 오류가 났다"
     return {
         "content": [{"type": "text", "text": message}],
-        "structuredContent": {"error": code, "message": message},
+        "structuredContent": error_body("internal_error", message),
         "isError": True,
     }
 

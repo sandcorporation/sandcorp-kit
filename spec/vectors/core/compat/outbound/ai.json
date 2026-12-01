@@ -1,0 +1,193 @@
+{
+  "vector": "core/compat/outbound/ai",
+  "spec": "core.md 「안전한 외부 HTTP」 「관문의 입구」 AI 제공자",
+  "description": "AI 제공자(anthropic·openai) 호출을 관문(core.outbound)으로 옮기기 전 지금 동작. 용도 경로 anthropic → openai 로 ai 실행(service.run)과 raise_for 까지 돌리고 AiRun 행·정산·HTTP 상태를 본다. 바뀐 사례는 `expect` 에 새 결과, `was` 에 옮기기 전 결과와 까닭을 둔다.",
+  "runner": "경로 `remote.summary` = [anthropic:claude-example, openai:gpt-example], 제공자 API_KEY 만 설정. 기본 응답은 녹화 고정본(anthropic/messages.json·openai/chat-completions.json). `replies` 는 그 주소의 응답을 통째로 바꾼다 — status(기본 200)·json·text·recorded(녹화 고정본 이름)·headers·fail(`connect` 요청 전 끊김, `body` 응답 머리 뒤 끊김). `dns` 는 이름 → 주소(관문만 본다), `providers` 는 제공자 설정(BASE_URL 등)에 더할 값, `allow` 는 OUTBOUND.ALLOW. 기대: `runs` 는 만든 AiRun 차례(provider·status·charged — ceiling 이면 비용 = 예약액, usage 면 비용 = 받은 usage 로 셈한 값·error_code 가 있으면 그 값), `http` 는 raise_for 의 결과(200 또는 오류 상태), `calls` 는 제공자가 요청 바이트를 받은 횟수.",
+  "cases": [
+    {
+      "name": "anthropic_ok",
+      "expect": {
+        "runs": [{"provider": "anthropic", "status": "ok", "charged": "usage"}],
+        "http": 200,
+        "calls": 1
+      }
+    },
+    {
+      "name": "anthropic_overloaded_falls_back",
+      "replies": {
+        "https://api.anthropic.com/v1/messages": {"recorded": "anthropic/overloaded.json"}
+      },
+      "expect": {
+        "runs": [
+          {"provider": "anthropic", "status": "error", "charged": "usage"},
+          {"provider": "openai", "status": "ok", "charged": "usage"}
+        ],
+        "http": 200,
+        "calls": 2
+      }
+    },
+    {
+      "name": "anthropic_not_json_falls_back",
+      "replies": {
+        "https://api.anthropic.com/v1/messages": {"text": "<html>점검 중</html>"}
+      },
+      "expect": {
+        "runs": [
+          {"provider": "anthropic", "status": "error", "charged": "usage"},
+          {"provider": "openai", "status": "ok", "charged": "usage"}
+        ],
+        "http": 200,
+        "calls": 2
+      }
+    },
+    {
+      "name": "anthropic_connect_failure_falls_back",
+      "replies": {
+        "https://api.anthropic.com/v1/messages": {"fail": "connect"}
+      },
+      "expect": {
+        "runs": [
+          {"provider": "anthropic", "status": "error", "charged": "ceiling"},
+          {"provider": "openai", "status": "ok", "charged": "usage"}
+        ],
+        "http": 200,
+        "calls": 1
+      }
+    },
+    {
+      "name": "both_connect_failure",
+      "replies": {
+        "https://api.anthropic.com/v1/messages": {"fail": "connect"},
+        "https://api.openai.com/v1/chat/completions": {"fail": "connect"}
+      },
+      "expect": {
+        "runs": [
+          {"provider": "anthropic", "status": "error", "charged": "ceiling"},
+          {"provider": "openai", "status": "error", "charged": "ceiling"}
+        ],
+        "http": 503,
+        "calls": 0
+      }
+    },
+    {
+      "name": "anthropic_reply_lost",
+      "replies": {
+        "https://api.anthropic.com/v1/messages": {"fail": "body"}
+      },
+      "expect": {
+        "runs": [{"provider": "anthropic", "status": "error", "charged": "ceiling", "error_code": "provider_uncertain"}],
+        "http": 503,
+        "calls": 1
+      },
+      "was": {
+        "expect": {"runs": [{"provider": "anthropic", "status": "error", "charged": "ceiling"}, {"provider": "openai", "status": "ok", "charged": "usage"}], "http": 200, "calls": 2},
+        "why": "Y14 — C10: 요청을 보낸 뒤 응답을 잃으면(effect=possible) 과금됐을 수 있어 대체하지 않는다. 예약액으로 정산하고 error_code provider_uncertain, 503."
+      }
+    },
+    {
+      "name": "openai_reply_lost_after_fallback",
+      "replies": {
+        "https://api.anthropic.com/v1/messages": {"recorded": "anthropic/overloaded.json"},
+        "https://api.openai.com/v1/chat/completions": {"fail": "body"}
+      },
+      "expect": {
+        "runs": [
+          {"provider": "anthropic", "status": "error", "charged": "usage"},
+          {"provider": "openai", "status": "error", "charged": "ceiling", "error_code": "provider_uncertain"}
+        ],
+        "http": 503,
+        "calls": 2
+      },
+      "was": {
+        "expect": {"runs": [{"provider": "anthropic", "status": "error", "charged": "usage"}, {"provider": "openai", "status": "error", "charged": "ceiling"}], "http": 503, "calls": 2},
+        "why": "Y14 — C10: 결과는 같고 응답을 잃은 실행에 error_code provider_uncertain 이 붙는다."
+      }
+    },
+    {
+      "name": "anthropic_gzip_content_encoding",
+      "replies": {
+        "https://api.anthropic.com/v1/messages": {
+          "recorded": "anthropic/messages.json",
+          "headers": {"Content-Encoding": "gzip"}
+        }
+      },
+      "expect": {
+        "runs": [{"provider": "anthropic", "status": "error", "charged": "ceiling", "error_code": "provider_uncertain"}],
+        "http": 503,
+        "calls": 1
+      },
+      "was": {
+        "expect": {"runs": [{"provider": "anthropic", "status": "ok", "charged": "usage"}], "http": 200, "calls": 1},
+        "why": "Y14 — 관문은 Content-Encoding 을 풀지 않고 받은 뒤 해석 실패(body 단계, effect=possible)로 본다 → C10 불확실, 대체 없음."
+      }
+    },
+    {
+      "name": "anthropic_private_address",
+      "dns": {"api.anthropic.com": ["10.0.0.5"]},
+      "expect": {
+        "runs": [
+          {"provider": "anthropic", "status": "error", "charged": "ceiling"},
+          {"provider": "openai", "status": "ok", "charged": "usage"}
+        ],
+        "http": 200,
+        "calls": 1
+      },
+      "was": {
+        "expect": {"runs": [{"provider": "anthropic", "status": "ok", "charged": "usage"}], "http": 200, "calls": 1},
+        "why": "Y14 — C5: 이름이 사설 주소로 풀리면 연결 전에 거부(effect=none). 예약액으로 정산하고 다음 경로로 한 번 넘어간다."
+      }
+    },
+    {
+      "name": "openai_nat64_after_fallback",
+      "replies": {
+        "https://api.anthropic.com/v1/messages": {"recorded": "anthropic/overloaded.json"}
+      },
+      "dns": {"api.openai.com": ["64:ff9b::a00:5"]},
+      "expect": {
+        "runs": [
+          {"provider": "anthropic", "status": "error", "charged": "usage"},
+          {"provider": "openai", "status": "error", "charged": "ceiling"}
+        ],
+        "http": 503,
+        "calls": 1
+      },
+      "was": {
+        "expect": {"runs": [{"provider": "anthropic", "status": "error", "charged": "usage"}, {"provider": "openai", "status": "ok", "charged": "usage"}], "http": 200, "calls": 2},
+        "why": "Y14 — C5: NAT64(64:ff9b::/96·64:ff9b:1::/48) 주소는 안의 IPv4 가 공인이든 사설이든 풀지 않고 거부한다(`outbound-addresses.json#nat64`) — 연결 0, openai 예약액 정산. 여기 안의 IPv4(10.0.0.5)는 사설이지만 거부 까닭은 그것이 아니다."
+      }
+    },
+    {
+      "name": "anthropic_http_base_url",
+      "providers": {"anthropic": {"BASE_URL": "http://llm.example.test"}},
+      "replies": {
+        "http://llm.example.test/v1/messages": {"recorded": "anthropic/messages.json"}
+      },
+      "dns": {"llm.example.test": ["93.184.215.14"]},
+      "expect": {
+        "runs": [
+          {"provider": "anthropic", "status": "error", "charged": "ceiling"},
+          {"provider": "openai", "status": "ok", "charged": "usage"}
+        ],
+        "http": 200,
+        "calls": 1
+      },
+      "was": {
+        "expect": {"runs": [{"provider": "anthropic", "status": "ok", "charged": "usage"}], "http": 200, "calls": 1},
+        "why": "Y14 — C5: 허용 목록(OUTBOUND.ALLOW)에 없는 http 출처는 연결 전에 거부(scheme) → 다음 경로."
+      }
+    },
+    {
+      "name": "anthropic_allowed_private_base_url",
+      "providers": {"anthropic": {"BASE_URL": "http://10.0.0.7:8080"}},
+      "allow": ["http://10.0.0.7:8080"],
+      "replies": {
+        "http://10.0.0.7:8080/v1/messages": {"recorded": "anthropic/messages.json"}
+      },
+      "expect": {
+        "runs": [{"provider": "anthropic", "status": "ok", "charged": "usage"}],
+        "http": 200,
+        "calls": 1
+      }
+    }
+  ]
+}

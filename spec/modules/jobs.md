@@ -44,6 +44,21 @@ def expire_unpaid(run: JobContext) -> object: ...
 
 유일 제약은 조건 없는 `(key, run_slot, scheduled_for)` 하나다. `run_slot` 에 NULL 이 없어 부모·global·하위가 모두 같은 제약으로 막힌다. 부분 유일 색인은 MySQL 에서 무시되므로 쓰지 않는다.
 
+### 전이표 `jobs.runner.RUNS`
+
+| 상태(분류) | `pending`(open)·`running`(leased)·`ok`·`skipped`(done)·`failed`·`timeout`(failed) |
+|---|---|
+| 생성 | `pending`·`skipped`(놓친 회차) — `create_run` 이 `check_initial` |
+
+| 간선 | 출발 → 도착 | 쓰는 자리 · guard |
+|---|---|---|
+| `start` | `pending`(재시도 대기 끝)·`running`(임대 끝) → `running` | `claim` — 잠금 조회로 읽은 상태·`attempts`. `attempts+1`·임대·`started_at` 을 함께 쓴다 |
+| `retry` | `running` → `pending` | `_again` — 주인 표지 `attempts=<집은 때>` |
+| `ok`·`fail`·`timeout` | `running` → 끝 | `_finish` — 주인 표지 |
+| `close_ok`·`close_failed` | 무임대(`locked_until IS NULL`) `running` → `ok`·`failed` | `settle`(부모 집계) |
+
+부모의 무임대 대기(`_fan_out` 의 `locked_until=null`)는 상태 쓰기가 아니다(임대 칸). 예약 호출 취소는 Outbox 간선 `cancel` 이다(spec/modules/core.md). 벡터 [`vectors/jobs/transitions.json`](../vectors/jobs/transitions.json).
+
 ## 실행 (워커 한 바퀴)
 
 1. **계획**: 작업마다 지금까지 온 가장 늦은 회차를 구한다. 그 회차 이상의 부모·global 행이 이미 있으면 넘어간다. 없으면 `INSERT` — 유일 위반이면 다른 워커가 만든 것으로 보고 넘어간다.
@@ -84,7 +99,7 @@ def expire_unpaid(run: JobContext) -> object: ...
 ## 데모
 
 - `booking.expire_unpaid`(매일 02:00 서울, 테넌트마다): 신청 뒤 2일 넘게 확정되지 않은 `requested` 예약을 `expired` 로 바꾼다. 기준 시각은 `scheduled_for - 2일`.
-- 수업 전날 알림: 확정 + 시간 있음 → `schedule_at(send_class_reminder, 시작-24시간, {booking_id, starts_at})`. 시간 변경·취소·만료면 쌓인 호출을 취소하고 새로 쌓는다. 부를 때 예약 상태·시간을 다시 보고, 알림 멱등 키(`booking.reminder|<id>|<starts_at>`)로 1통.
+- 수업 전날 알림: 확정 + 시간 있음 → `schedule_at(send_class_reminder, 시작-24시간, {booking_id, starts_at})`. 시간 변경·취소·만료면 쌓인 호출을 취소하고 새로 쌓는다. 부를 때 예약 상태·시간을 다시 보고, 알림 멱등 키(`booking.reminder|<id>|<starts_at>`)로 1통. 알림 호출이 거부로 `dead` 가 되면 원인을 고친 뒤 `kit_outbox requeue <id>` 로 다시 보낸다.
 - `mcp.purge_confirm_tokens`(global, 매일 03:30 서울): 쓴 confirm_token 기록 정리(mcp.md).
 - `sheets.purge_imports`(tenant, 매일 03:40 서울): 보관 기간 지난 가져오기 원본 지우기(sheets.md 「보관」).
 - `ai.settle_stale`(tenant, 5분마다, 놓치면 건너뜀): 15분 넘게 정산 안 된 AI 예약을 최대 비용으로 확정(ai.md 「비용」).

@@ -13,8 +13,9 @@ from django.test import Client
 from pydantic import BaseModel
 
 from sandcorp_kit.auth.testing import install_test_keys
+from sandcorp_kit.core.errors import Rejected
 from sandcorp_kit.core.models import Tenant
-from sandcorp_kit.mcp.registry import Tool, ToolContext, ToolError, registered
+from sandcorp_kit.mcp.registry import Tool, ToolContext, registered
 from sandcorp_kit.perm.models import Role, RoleAssignment
 from tests.mcp import kit_token, mcp_settings
 from tests.oauth import oauth_client
@@ -37,7 +38,7 @@ class _Args(BaseModel):
 
 def _read(ctx: ToolContext, args: _Args) -> dict[str, int]:
     if args.n > 10:
-        raise ToolError("too_big", "too big")
+        raise Rejected("too big", code="too_big")
     return {"n": args.n}
 
 

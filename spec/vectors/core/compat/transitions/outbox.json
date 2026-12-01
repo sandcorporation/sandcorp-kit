@@ -1,0 +1,32 @@
+{
+  "description": "Outbox 임대·집기 — 전이표로 옮기기 전 지금 동작(M0.2 ② 임대 표). 시각은 집는 순간 기준 ms 차이. E2(#81) 회귀는 지금 동작 고정이다 — #81 에서 바뀐다.",
+  "lease_ms": 300000,
+  "claim": [
+    {"name": "pending_due_now", "status": "pending", "due_ms": 0, "locked_ms": null, "attempts": 0,
+     "expect": {"claimed": true, "reclaimed": false, "status": "sending", "attempts": 1, "locked_ms": 300000}},
+    {"name": "pending_due_1ms_later", "status": "pending", "due_ms": 1, "locked_ms": null, "attempts": 0,
+     "expect": {"claimed": false, "status": "pending", "attempts": 0, "locked_ms": null}},
+    {"name": "sending_lease_ends_now", "status": "sending", "due_ms": -600000, "locked_ms": 0, "attempts": 1,
+     "expect": {"claimed": false, "status": "sending", "attempts": 1, "locked_ms": 0}},
+    {"name": "sending_lease_ended_1ms_ago", "status": "sending", "due_ms": -600000, "locked_ms": -1, "attempts": 1,
+     "expect": {"claimed": true, "reclaimed": true, "status": "sending", "attempts": 2, "locked_ms": 300000}},
+    {"name": "done_is_not_claimed", "status": "done", "due_ms": -600000, "locked_ms": null, "attempts": 1,
+     "expect": {"claimed": false, "status": "done", "attempts": 1, "locked_ms": null}},
+    {"name": "dead_is_not_claimed", "status": "dead", "due_ms": -600000, "locked_ms": null, "attempts": 8,
+     "expect": {"claimed": false, "status": "dead", "attempts": 8, "locked_ms": null}},
+    {"name": "unknown_is_not_claimed", "status": "unknown", "due_ms": -600000, "locked_ms": null, "attempts": 1,
+     "expect": {"claimed": false, "status": "unknown", "attempts": 1, "locked_ms": null}}
+  ],
+  "late_finish": [
+    {"name": "lease_over_nobody_reclaimed", "reclaimed_by_other": false,
+     "expect": {"written": 1, "status": "done", "attempts": 1}},
+    {"name": "lease_over_other_reclaimed", "reclaimed_by_other": true,
+     "expect": {"written": 0, "status": "sending", "attempts": 2}}
+  ],
+  "batch_overrun": {
+    "name": "second_row_runs_without_recheck",
+    "keys": ["a", "b"],
+    "advance_ms_in_first_send": 300001,
+    "expect": {"sent": ["a", "b"], "status": ["done", "done"]}
+  }
+}

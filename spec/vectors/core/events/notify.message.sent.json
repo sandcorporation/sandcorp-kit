@@ -1,0 +1,30 @@
+{
+  "event": "notify.message.sent",
+  "cases": {
+    "accepted": {
+      "signals": [
+        {
+          "sender": "class:kit_notify.Message",
+          "kwargs": {
+            "message": "model:kit_notify.Message[accepted]"
+          }
+        }
+      ],
+      "envelopes": [
+        {
+          "tenant": "tenant",
+          "aggregate": "kit_notify.Message",
+          "payload": {
+            "message": "int"
+          },
+          "actor": null
+        }
+      ]
+    },
+    "permanent_error": {
+      "signals": [],
+      "envelopes": []
+    }
+  },
+  "signal": "sandcorp_kit.notify.signals.message_sent"
+}

@@ -7,12 +7,12 @@
 
 from __future__ import annotations
 
-import re
 from datetime import date, datetime
 from decimal import Decimal
 
 from django.utils import timezone
 
+from sandcorp_kit.core import phone
 from sandcorp_kit.sheets.spec import Column
 
 FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
@@ -29,14 +29,14 @@ PLAIN = Column("", "", "text")  # 제목·예시 칸
 Cell = str | int | Decimal | date | datetime | None
 
 
-def format_phone(raw: str) -> str:
-    """숫자만 남겨 한국 번호 모양으로(`01000001234` → `010-0000-1234`). 모르는 길이는 그대로."""
-    digits = re.sub(r"\D", "", raw)
-    if digits.startswith("02") and len(digits) in (9, 10):
-        return f"02-{digits[2:-4]}-{digits[-4:]}"
-    if len(digits) in (10, 11) and digits.startswith("0"):
-        return f"{digits[:3]}-{digits[3:-4]}-{digits[-4:]}"
-    return raw
+def _phone(stored: object) -> str:
+    """전화 칸(M0.2 ⑥) — 읽히는 번호는 `formatted()`, 옛 값(파싱 안 됨)은 원문 그대로."""
+    if isinstance(stored, phone.PhoneNumber):
+        return stored.formatted()
+    try:
+        return phone.read(str(stored)).formatted()
+    except phone.InvalidPhone:
+        return str(stored)
 
 
 def value(column: Column, stored: object) -> Cell:
@@ -51,7 +51,7 @@ def value(column: Column, stored: object) -> Cell:
     if kind == "bool":
         return TRUE_TEXT if stored else FALSE_TEXT
     if kind == "phone":
-        return format_phone(str(stored))
+        return _phone(stored)
     if kind == "datetime" and isinstance(stored, datetime):
         local = timezone.localtime(stored) if timezone.is_aware(stored) else stored
         return local.replace(tzinfo=None, microsecond=0)

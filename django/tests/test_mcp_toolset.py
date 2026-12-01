@@ -152,6 +152,7 @@ def test_create_with_confirm_and_action_over_mcp() -> None:
         assert call("cancel_slot", id=first.pk + 99, reason="x")["structuredContent"] == {
             "error": "not_found",
             "message": "없다",
+            "fields": {},
         }
 
 

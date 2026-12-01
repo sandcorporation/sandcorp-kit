@@ -8,16 +8,20 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from io import StringIO
 
 import pytest
 from booking import services
 from booking.models import Booking, Course, Student
 from booking.notify import CLASS_REMINDER, install_templates
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import Client
 
 from sandcorp_kit.core import worker
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
+from sandcorp_kit.core.errors import NeedsHuman, Rejected
 from sandcorp_kit.core.models import Membership, Outbox, Tenant
 from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
 from sandcorp_kit.jobs import calls
@@ -120,7 +124,21 @@ def test_reminder_goes_out_the_day_before(world: World) -> None:
     _run_at(world, CLASS - timedelta(days=1))
     assert _alimtalk(world) == ["가상 학생 김 님, 내일 18:00 수학 1반 수업이 있습니다."]
     (reminder,) = _reminders(world)
-    assert reminder.recipient == "01000001234"
+    assert reminder.recipient == "+821000001234"  # canonical(M0.2 ⑥)
+
+
+def test_reminder_retry_with_other_shape_keeps_one_row(world: World) -> None:
+    """학생 번호를 하이픈 모양으로 고친 뒤 같은 알림을 다시 불러도 행은 하나(M0.2 ⑥)."""
+    assert _patch(world, "confirmed") == 200
+    _run_at(world, CLASS - timedelta(days=1))
+    _run_at(world, CLASS - timedelta(days=1))
+    with with_tenant(world.hanbit):
+        Student.objects.filter(pk=world.booking.student_id).update(phone="010-0000-1234")
+        services.send_class_reminder(world.booking.pk, CLASS.isoformat())
+    _run_at(world, CLASS - timedelta(days=1))
+    (reminder,) = _reminders(world)
+    assert reminder.recipient == "+821000001234"
+    assert len(_alimtalk(world)) == 1
 
 
 def test_moving_the_class_moves_the_reminder(world: World) -> None:
@@ -174,3 +192,54 @@ def test_failed_alimtalk_falls_back_to_sms_once(world: World) -> None:
     assert [s.body for s in sms] == ["가상 학생 김 님, 내일 18:00 수업이 있습니다."]
     _run_at(world, sent_at + timedelta(days=2))
     assert len([s for s in world.kakao.sent if s.channel == "sms"]) == 1
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "sms"),
+    [
+        (NeedsHuman("응답 없음"), "unknown", 0),  # 보냈는지 모름 — 사람 확인, 대체 문자 없음
+        (Rejected("없는 번호"), "failed", 1),  # 최종 실패 — 대체 문자 한 번
+    ],
+)
+def test_reminder_send_error_decides_fallback(
+    world: World, error: Exception, status: str, sms: int
+) -> None:
+    assert _patch(world, "confirmed") == 200
+    world.kakao.fail.append(error)
+    _run_at(world, CLASS - timedelta(days=1))  # 예약 호출 → 알림 쌓임
+    _run_at(world, CLASS - timedelta(days=1))  # 알림톡 보내기 → 오류
+    _run_at(world, CLASS - timedelta(hours=23))  # 대체 문자(있으면)
+    (reminder,) = [m for m in _reminders(world) if m.fallback_of_id is None]
+    assert reminder.status == status
+    assert [s.channel for s in world.kakao.sent] == ["sms"] * sms
+
+
+def test_dead_reminder_is_requeued_by_operator(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """알림 호출이 거부로 dead → 운영자가 고친 뒤 `kit_outbox requeue` → 다시 보낸다."""
+    assert _patch(world, "confirmed") == 200
+    (call,) = _scheduled(world)
+    path = calls.task_path(services.send_class_reminder)
+    real = calls._tasks[path]
+
+    def refuse(**kwargs: object) -> None:
+        raise Rejected("템플릿 승인 대기")
+
+    monkeypatch.setitem(calls._tasks, path, refuse)
+    _run_at(world, CLASS - timedelta(days=1))
+    call.refresh_from_db()
+    assert (call.status, call.attempts) == (Outbox.Status.DEAD, 1)
+
+    monkeypatch.setitem(calls._tasks, path, real)
+    out = StringIO()
+    call_command("kit_outbox", "requeue", call.pk, stdout=out)
+    assert "pending max_attempts=9" in out.getvalue()
+    _run_at(world, CLASS - timedelta(days=1))
+    _run_at(world, CLASS - timedelta(days=1))
+    call.refresh_from_db()
+    assert (call.status, call.attempts) == (Outbox.Status.DONE, 2)
+    assert _alimtalk(world) == ["가상 학생 김 님, 내일 18:00 수학 1반 수업이 있습니다."]
+
+    with pytest.raises(CommandError):
+        call_command("kit_outbox", "requeue", call.pk, stdout=StringIO())

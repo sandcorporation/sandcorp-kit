@@ -1,0 +1,191 @@
+{
+  "vector": "core/compat/errors/direct",
+  "spec": "spec/modules/core.md#오류-계약표",
+  "description": "키트가 KitError 없이 직접 내는 오류 응답 중 다른 벡터에 없는 것. op 마다 상태·본문·보안 기록 action. Y01–Y03 이 옮기기 전 코드에서 찍었다",
+  "fixtures": {},
+  "cases": [
+    {
+      "name": "webhook_unknown_endpoint",
+      "op": "webhook_unknown_endpoint",
+      "expect": {
+        "status": 404,
+        "body": {
+          "error": "not_found",
+          "message": "없는 웹훅 주소",
+          "fields": {}
+        },
+        "audit_actions": []
+      }
+    },
+    {
+      "name": "webhook_malformed_signature",
+      "op": "webhook_malformed_signature",
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "invalid_args",
+          "message": "서명 머리 모양이 틀렸다",
+          "fields": {}
+        },
+        "audit_actions": [
+          "notify.webhook"
+        ]
+      }
+    },
+    {
+      "name": "webhook_body_not_array",
+      "op": "webhook_body_not_array",
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "invalid_args",
+          "message": "본문은 이벤트 배열이다",
+          "fields": {}
+        },
+        "audit_actions": []
+      }
+    },
+    {
+      "name": "webhook_bad_signature",
+      "op": "webhook_bad_signature",
+      "expect": {
+        "status": 401,
+        "body": {
+          "error": "invalid_signature",
+          "message": "웹훅 서명을 받지 않았다",
+          "fields": {}
+        },
+        "audit_actions": [
+          "notify.webhook"
+        ]
+      }
+    },
+    {
+      "name": "readyz_ready",
+      "op": "readyz_ready",
+      "expect": {
+        "status": 200,
+        "body": {
+          "status": "ok",
+          "checks": {
+            "db": "ok",
+            "outbox": "ok",
+            "worker": "ok",
+            "ops": "ok"
+          }
+        },
+        "audit_actions": []
+      }
+    },
+    {
+      "name": "readyz_worker_stale",
+      "op": "readyz_worker_stale",
+      "expect": {
+        "status": 503,
+        "body": {
+          "status": "unavailable",
+          "checks": {
+            "db": "ok",
+            "outbox": "ok",
+            "worker": "stale",
+            "ops": "ok"
+          }
+        },
+        "audit_actions": []
+      }
+    },
+    {
+      "name": "middleware_tenant_mismatch",
+      "op": "middleware_tenant_mismatch",
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "tenant_mismatch",
+          "message": "테넌트 후보가 서로 다르다: header=a, subdomain=b",
+          "fields": {}
+        },
+        "audit_actions": [
+          "tenant.resolve"
+        ]
+      }
+    },
+    {
+      "name": "middleware_tenant_forbidden",
+      "op": "middleware_tenant_forbidden",
+      "expect": {
+        "status": 403,
+        "body": {
+          "error": "tenant_forbidden",
+          "message": "테넌트를 쓸 수 없다",
+          "fields": {}
+        },
+        "audit_actions": [
+          "tenant.resolve"
+        ]
+      }
+    },
+    {
+      "name": "webhook_ok",
+      "op": "webhook_ok",
+      "expect": {
+        "status": 200,
+        "body": {
+          "status": "ok"
+        },
+        "audit_actions": []
+      }
+    },
+    {
+      "name": "bearer_malformed",
+      "op": "bearer_malformed",
+      "expect": {
+        "status": 401,
+        "body": {
+          "error": "invalid_token",
+          "message": "토큰을 받을 수 없다",
+          "fields": {}
+        },
+        "audit_actions": [
+          "auth.token.rejected"
+        ],
+        "headers": {
+          "WWW-Authenticate": "Bearer error=\"invalid_token\", resource_metadata=\"https://api.academy.test/.well-known/oauth-protected-resource/api\""
+        }
+      }
+    },
+    {
+      "name": "mcp_bearer_malformed",
+      "op": "mcp_bearer_malformed",
+      "expect": {
+        "status": 401,
+        "body": {
+          "error": "invalid_token",
+          "message": "토큰을 받을 수 없다",
+          "fields": {}
+        },
+        "audit_actions": [
+          "auth.token.rejected"
+        ],
+        "headers": {
+          "WWW-Authenticate": "Bearer error=\"invalid_token\", resource_metadata=\"https://api.academy.test/.well-known/oauth-protected-resource/mcp\""
+        }
+      }
+    },
+    {
+      "name": "mcp_origin_forbidden",
+      "op": "mcp_origin_forbidden",
+      "expect": {
+        "status": 403,
+        "body": {
+          "error": "origin_forbidden",
+          "message": "허용되지 않은 Origin",
+          "fields": {}
+        },
+        "audit_actions": [
+          "mcp.origin"
+        ],
+        "headers": {}
+      }
+    }
+  ]
+}

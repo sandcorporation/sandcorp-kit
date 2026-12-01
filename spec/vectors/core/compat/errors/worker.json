@@ -1,0 +1,415 @@
+{
+  "vector": "core/compat/errors/worker",
+  "spec": "spec/modules/core.md#오류-계약표",
+  "description": "Outbox 처리기 send·lookup 예외와 JobRun 본문 예외마다 행 결과·콜백. Y01 이 옮기기 전 코드에서 찍었고, Y04 가 C1(Rejected·NotFound·Conflict·NotPermitted → 곧바로 dead/failed)·C2(설정 오류 → 곧바로 dead/failed) 자리만 고쳤다. 옛 Retry·GiveUp·Uncertain 은 Transient·Rejected·NeedsHuman. E1(#80)이 바꿀 자리는 그때 고친다",
+  "fixtures": {},
+  "cases": [
+    {
+      "name": "outbox_send_retry",
+      "target": "outbox",
+      "start": "new",
+      "expect": {
+        "status": "pending",
+        "attempts": 1,
+        "last_error": "일시",
+        "due_in_minutes": 1,
+        "failed": [],
+        "send_calls": 1,
+        "lookup_calls": 0
+      },
+      "send_raises": {
+        "class": "sandcorp_kit.core.errors.Transient",
+        "args": [
+          "일시"
+        ]
+      }
+    },
+    {
+      "name": "outbox_send_giveup",
+      "target": "outbox",
+      "start": "new",
+      "expect": {
+        "status": "dead",
+        "attempts": 1,
+        "last_error": "번호 오류",
+        "due_in_minutes": 0,
+        "failed": [
+          "dead:번호 오류"
+        ],
+        "send_calls": 1,
+        "lookup_calls": 0
+      },
+      "send_raises": {
+        "class": "sandcorp_kit.core.errors.Rejected",
+        "args": [
+          "번호 오류"
+        ]
+      }
+    },
+    {
+      "name": "outbox_send_uncertain",
+      "target": "outbox",
+      "start": "new",
+      "expect": {
+        "status": "unknown",
+        "attempts": 1,
+        "last_error": "응답 없음",
+        "due_in_minutes": 0,
+        "failed": [
+          "unknown:응답 없음"
+        ],
+        "send_calls": 1,
+        "lookup_calls": 0
+      },
+      "send_raises": {
+        "class": "sandcorp_kit.core.errors.NeedsHuman",
+        "args": [
+          "응답 없음"
+        ]
+      }
+    },
+    {
+      "name": "outbox_send_bug",
+      "target": "outbox",
+      "start": "new",
+      "expect": {
+        "status": "pending",
+        "attempts": 1,
+        "last_error": "RuntimeError: 버그",
+        "due_in_minutes": 1,
+        "failed": [],
+        "send_calls": 1,
+        "lookup_calls": 0
+      },
+      "send_raises": {
+        "class": "builtins.RuntimeError",
+        "args": [
+          "버그"
+        ]
+      }
+    },
+    {
+      "name": "outbox_send_kit_conflict",
+      "target": "outbox",
+      "start": "new",
+      "expect": {
+        "status": "dead",
+        "attempts": 1,
+        "last_error": "ProposalConflict: 이미 결정됐다",
+        "due_in_minutes": 0,
+        "failed": [
+          "dead:ProposalConflict: 이미 결정됐다"
+        ],
+        "send_calls": 1,
+        "lookup_calls": 0
+      },
+      "send_raises": {
+        "class": "sandcorp_kit.ai.queue.ProposalConflict",
+        "args": [
+          "이미 결정됐다"
+        ]
+      }
+    },
+    {
+      "name": "outbox_send_kit_not_found",
+      "target": "outbox",
+      "start": "new",
+      "expect": {
+        "status": "dead",
+        "attempts": 1,
+        "last_error": "NotFound: 없는 행",
+        "due_in_minutes": 0,
+        "failed": [
+          "dead:NotFound: 없는 행"
+        ],
+        "send_calls": 1,
+        "lookup_calls": 0
+      },
+      "send_raises": {
+        "class": "sandcorp_kit.core.errors.NotFound",
+        "args": [
+          "없는 행"
+        ]
+      }
+    },
+    {
+      "name": "outbox_send_config_error",
+      "target": "outbox",
+      "start": "new",
+      "expect": {
+        "status": "dead",
+        "attempts": 1,
+        "last_error": "ImproperlyConfigured: 설정 틀림",
+        "due_in_minutes": 0,
+        "failed": [
+          "dead:ImproperlyConfigured: 설정 틀림"
+        ],
+        "send_calls": 1,
+        "lookup_calls": 0
+      },
+      "send_raises": {
+        "class": "django.core.exceptions.ImproperlyConfigured",
+        "args": [
+          "설정 틀림"
+        ]
+      }
+    },
+    {
+      "name": "outbox_send_retry_on_last_attempt",
+      "target": "outbox",
+      "start": "last_attempt",
+      "expect": {
+        "status": "dead",
+        "attempts": 8,
+        "last_error": "일시",
+        "due_in_minutes": 0,
+        "failed": [
+          "dead:일시"
+        ],
+        "send_calls": 1,
+        "lookup_calls": 0
+      },
+      "send_raises": {
+        "class": "sandcorp_kit.core.errors.Transient",
+        "args": [
+          "일시"
+        ]
+      }
+    },
+    {
+      "name": "outbox_send_bug_on_last_attempt",
+      "target": "outbox",
+      "start": "last_attempt",
+      "expect": {
+        "status": "dead",
+        "attempts": 8,
+        "last_error": "RuntimeError: 버그",
+        "due_in_minutes": 0,
+        "failed": [
+          "dead:RuntimeError: 버그"
+        ],
+        "send_calls": 1,
+        "lookup_calls": 0
+      },
+      "send_raises": {
+        "class": "builtins.RuntimeError",
+        "args": [
+          "버그"
+        ]
+      }
+    },
+    {
+      "name": "outbox_send_ok",
+      "target": "outbox",
+      "start": "new",
+      "expect": {
+        "status": "done",
+        "attempts": 1,
+        "last_error": "",
+        "due_in_minutes": 0,
+        "failed": [],
+        "send_calls": 1,
+        "lookup_calls": 0
+      }
+    },
+    {
+      "name": "outbox_reclaimed_lookup_done",
+      "target": "outbox",
+      "start": "reclaimed",
+      "expect": {
+        "status": "done",
+        "attempts": 2,
+        "last_error": "",
+        "due_in_minutes": 0,
+        "failed": [],
+        "send_calls": 0,
+        "lookup_calls": 1
+      },
+      "lookup": "done"
+    },
+    {
+      "name": "outbox_reclaimed_lookup_not_found",
+      "target": "outbox",
+      "start": "reclaimed",
+      "expect": {
+        "status": "done",
+        "attempts": 2,
+        "last_error": "",
+        "due_in_minutes": 0,
+        "failed": [],
+        "send_calls": 1,
+        "lookup_calls": 1
+      },
+      "lookup": "not_found"
+    },
+    {
+      "name": "outbox_reclaimed_lookup_unknown",
+      "target": "outbox",
+      "start": "reclaimed",
+      "expect": {
+        "status": "unknown",
+        "attempts": 2,
+        "last_error": "재조회 불가: 사람 확인 필요",
+        "due_in_minutes": 0,
+        "failed": [
+          "unknown:재조회 불가: 사람 확인 필요"
+        ],
+        "send_calls": 0,
+        "lookup_calls": 1
+      },
+      "lookup": "unknown"
+    },
+    {
+      "name": "outbox_reclaimed_lookup_raises",
+      "target": "outbox",
+      "start": "reclaimed",
+      "expect": {
+        "status": "pending",
+        "attempts": 2,
+        "last_error": "RuntimeError: 조회 실패",
+        "due_in_minutes": 5,
+        "failed": [],
+        "send_calls": 0,
+        "lookup_calls": 1
+      },
+      "lookup": {
+        "class": "builtins.RuntimeError",
+        "args": [
+          "조회 실패"
+        ]
+      }
+    },
+    {
+      "name": "outbox_retry_wait_row_skips_lookup",
+      "target": "outbox",
+      "start": "retry_wait",
+      "expect": {
+        "status": "done",
+        "attempts": 2,
+        "last_error": "일시",
+        "due_in_minutes": 0,
+        "failed": [],
+        "send_calls": 1,
+        "lookup_calls": 0
+      },
+      "lookup": "done"
+    },
+    {
+      "name": "outbox_e1_reclaimed_lookup_raises_next_pick_sends_without_lookup",
+      "target": "outbox",
+      "start": "reclaimed",
+      "lookup": {
+        "class": "builtins.RuntimeError",
+        "args": [
+          "조회 실패"
+        ]
+      },
+      "rerun_after_minutes": 5,
+      "expect": {
+        "status": "done",
+        "attempts": 3,
+        "last_error": "RuntimeError: 조회 실패",
+        "due_in_minutes": 5,
+        "failed": [],
+        "send_calls": 1,
+        "lookup_calls": 1
+      }
+    },
+    {
+      "name": "jobrun_bug_with_retry_left",
+      "target": "jobrun",
+      "retries": 1,
+      "expect": {
+        "status": "pending",
+        "attempts": 1,
+        "error": "RuntimeError: 버그",
+        "calls": 1
+      },
+      "body_raises": {
+        "class": "builtins.RuntimeError",
+        "args": [
+          "버그"
+        ]
+      }
+    },
+    {
+      "name": "jobrun_bug_last_attempt",
+      "target": "jobrun",
+      "retries": 0,
+      "expect": {
+        "status": "failed",
+        "attempts": 1,
+        "error": "RuntimeError: 버그",
+        "calls": 1
+      },
+      "body_raises": {
+        "class": "builtins.RuntimeError",
+        "args": [
+          "버그"
+        ]
+      }
+    },
+    {
+      "name": "jobrun_kit_conflict_with_retry_left",
+      "target": "jobrun",
+      "retries": 1,
+      "expect": {
+        "status": "failed",
+        "attempts": 1,
+        "error": "ProposalConflict: 이미 결정됐다",
+        "calls": 1
+      },
+      "body_raises": {
+        "class": "sandcorp_kit.ai.queue.ProposalConflict",
+        "args": [
+          "이미 결정됐다"
+        ]
+      }
+    },
+    {
+      "name": "jobrun_kit_conflict_last_attempt",
+      "target": "jobrun",
+      "retries": 0,
+      "expect": {
+        "status": "failed",
+        "attempts": 1,
+        "error": "ProposalConflict: 이미 결정됐다",
+        "calls": 1
+      },
+      "body_raises": {
+        "class": "sandcorp_kit.ai.queue.ProposalConflict",
+        "args": [
+          "이미 결정됐다"
+        ]
+      }
+    },
+    {
+      "name": "jobrun_config_error_with_retry_left",
+      "target": "jobrun",
+      "retries": 1,
+      "expect": {
+        "status": "failed",
+        "attempts": 1,
+        "error": "ImproperlyConfigured: 설정 틀림",
+        "calls": 1
+      },
+      "body_raises": {
+        "class": "django.core.exceptions.ImproperlyConfigured",
+        "args": [
+          "설정 틀림"
+        ]
+      }
+    },
+    {
+      "name": "jobrun_ok",
+      "target": "jobrun",
+      "retries": 0,
+      "expect": {
+        "status": "ok",
+        "attempts": 1,
+        "error": "",
+        "calls": 1
+      }
+    }
+  ]
+}

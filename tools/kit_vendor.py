@@ -513,7 +513,15 @@ def add_deps(repo: Path, projects: Projects, *, python: str) -> None:
 # ── 데모 고객 저장소 ───────────────────────────────────────────────────────────
 
 # 데모 시험이 쓰는 키트 시험 도우미(django/tests/). 고객 저장소에는 복사본이 들어간다.
-DEMO_TEST_HELPERS = ("people.py", "social.py", "oauth.py", "mcp.py", "mail.py")
+DEMO_TEST_HELPERS = (
+    "people.py",
+    "social.py",
+    "oauth.py",
+    "mcp.py",
+    "mail.py",
+    "fake_http.py",
+    "event_compat.py",
+)
 
 
 def _copy_tracked(prefix: str, dest: Path) -> None:
@@ -553,10 +561,8 @@ def demo(out: Path, *, with_deps: bool, python: str) -> Projects:
     tests = out / "tests"
     for helper in DEMO_TEST_HELPERS:
         shutil.copy2(ROOT / "django" / "tests" / helper, tests / helper)
-    shutil.copytree(
-        ROOT / "spec" / "vectors" / "auth",
-        tests / "spec_vectors" / "auth",
-    )
+    for vectors in ("auth", "core/events"):
+        shutil.copytree(ROOT / "spec" / "vectors" / vectors, tests / "spec_vectors" / vectors)
     shutil.copy2(TEMPLATES / "demo" / "vectors.py", tests / "vectors.py")
     shutil.copy2(ROOT / "django" / "conftest.py", out / "conftest.py")
     (out / "README.md").write_text(

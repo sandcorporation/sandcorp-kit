@@ -16,9 +16,10 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import timedelta
-from typing import Literal
+from typing import Any, Literal
 
 from django.db import IntegrityError, models, transaction
+from django.db.models import Q
 from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE, Cell
@@ -27,9 +28,11 @@ from sandcorp_kit.audit.context import audit_context, current_audit_context
 from sandcorp_kit.audit.security import deny
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.conf import kit_settings
-from sandcorp_kit.core.errors import InsufficientScope, KitError, NotFound
+from sandcorp_kit.core.errors import Conflict, InsufficientScope, NotFound, Rejected
+from sandcorp_kit.core.events import emit
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.scopes import has_scope
+from sandcorp_kit.core.transitions import ANY, DONE, FAILED, LEASED, NOW, OPEN, Edge, StateMachine
 from sandcorp_kit.perm.check import check, require
 from sandcorp_kit.sheets import reader
 from sandcorp_kit.sheets.models import ImportJob
@@ -46,32 +49,65 @@ COMMIT_MODES: tuple[CommitMode, ...] = ("all_or_nothing", "valid_only")
 Status = ImportJob.Status
 
 
-class ImportState(KitError):
+class ImportState(Conflict):
     """확정할 수 없는 상태(다른 확정이 진행 중·이미 확정·만료)."""
 
     code = "import_state"
     status = 409
 
 
-class AlreadyImported(KitError):
+class AlreadyImported(Conflict):
     """같은 테넌트에서 같은 파일(해시)이 이미 확정됐다."""
 
     code = "already_imported"
     status = 409
 
 
-class RevalidationFailed(KitError):
+class RevalidationFailed(Conflict):
     """확정 때 다시 검증한 결과가 미리보기와 다르고 all_or_nothing 이라 거부했다."""
 
     code = "revalidation_failed"
     status = 409
 
 
-class ImportInvalid(KitError):
+class ImportInvalid(Rejected):
     """미리보기 그대로 오류 줄이 있어 all_or_nothing 확정을 거부했다."""
 
     code = "import_invalid"
     status = 400
+
+
+# 상태 전이표(M0.2 ②). 임대(`locked_until`·`COMMIT_LEASE`·회수 식)는 `_claim` 이 소유한다.
+# `finish`·`revert`·`fail`·`expire` 는 지금 PK 저장 그대로 출발 상태 조건이 없다(E3 #82).
+IMPORT = StateMachine(
+    ImportJob,
+    error=ImportState,
+    kinds={
+        Status.UPLOADED: OPEN,
+        Status.VALIDATED: OPEN,
+        Status.COMMITTING: LEASED,
+        Status.COMMITTED: DONE,
+        Status.FAILED: FAILED,
+        Status.EXPIRED: FAILED,
+    },
+    initial={Status.VALIDATED},
+    edges={
+        # 확정 잡기 — 지금 `_claim` 식 그대로(committing 은 임대 만료일 때만).
+        "commit": Edge(
+            {Status.UPLOADED, Status.VALIDATED, Status.COMMITTING},
+            Status.COMMITTING,
+            where=~Q(status=Status.COMMITTING)
+            | Q(locked_until__isnull=True)
+            | Q(locked_until__lte=NOW),
+        ),
+        "finish": Edge(ANY, Status.COMMITTED),
+        "revert": Edge(ANY, Status.VALIDATED),
+        "fail": Edge(ANY, Status.FAILED),
+        # `purge_expired` — 읽은 값이 uploaded·validated 일 때만 부른다.
+        "expire": Edge(ANY, Status.EXPIRED),
+    },
+)
+_RELEASE: dict[str, str] = {Status.VALIDATED: "revert", Status.FAILED: "fail"}
 
 
 @dataclass(slots=True)
@@ -152,7 +188,7 @@ def upload(principal: Principal, spec: SheetSpec, file_name: str, content: bytes
     )
     checked = _validate(spec, principal, sheet, lock=False)  # 제목 오류면 작업을 만들지 않는다
     _count(job, checked)
-    job.status = Status.VALIDATED
+    IMPORT.check_initial(Status.VALIDATED, job)
     job.save(force_insert=True)
     return job
 
@@ -187,9 +223,12 @@ def _claim(job_id: str) -> ImportJob:
             .exists()
         ):
             raise AlreadyImported("같은 파일을 이미 확정했다")
-        job.status = Status.COMMITTING
-        job.locked_until = at + COMMIT_LEASE
-        job.save(update_fields=["status", "locked_until"])
+        # 행 잠금 아래라 guard(읽은 상태)는 늘 참이다.
+        lease = at + COMMIT_LEASE
+        IMPORT.transition(
+            ImportJob.objects, job.pk, "commit", guard=Q(status=job.status), locked_until=lease
+        )
+        IMPORT.mirror(job, "commit", locked_until=lease)
         return job
 
 
@@ -255,17 +294,25 @@ def commit(
                 if item.row.errors and mode == "all_or_nothing":
                     raise _Rejected(checked, True)
             _count(job, checked)
-            job.status = Status.COMMITTED
             job.commit_mode = mode
             job.committed_at = now()
             job.committed_hash = job.file_hash
             job.locked_until = None
             try:
                 with transaction.atomic():
-                    job.save()
+                    IMPORT.transition(ImportJob.objects, job.pk, "finish", **_saved(job))
             except IntegrityError as error:
                 raise AlreadyImported("같은 파일을 이미 확정했다") from error
-            import_committed.send(sender=ImportJob, job=job, spec=spec, principal=importer)
+            IMPORT.mirror(job, "finish")
+            emit(
+                "sheets.import.committed",
+                payload={"job": job.pk},
+                aggregate=job,
+                actor=importer,
+                signal=import_committed,
+                sender=ImportJob,
+                signal_kwargs={"job": job, "spec": spec, "principal": importer},
+            )
     except _Rejected as rejected:
         _count(job, rejected.checked)
         _release(job, Status.VALIDATED)
@@ -286,22 +333,33 @@ def commit(
     return job
 
 
+def _saved(job: ImportJob) -> dict[str, Any]:  # Any: transition(**fields) 의 guard 와 겹치지 않게
+    """`job.save()` 가 쓰던 칸 전부(PK·상태·테넌트 밖) — `finish` 는 지금 전체 저장 그대로."""
+    return {
+        f.attname: getattr(job, f.attname)
+        for f in ImportJob._meta.concrete_fields
+        if not f.primary_key and f.name not in ("status", "tenant")
+    }
+
+
 def _release(job: ImportJob, status: str) -> None:
-    job.status = status
+    """확정을 놓는다 — 지금 PK 저장(`update_fields`) 그대로, 출발 상태 조건 없음(E3 #82)."""
     job.locked_until = None
     job.committed_hash = None
-    job.save(
-        update_fields=[
-            "status",
-            "locked_until",
-            "total",
-            "valid",
-            "invalid",
-            "errors",
-            "error",
-            "committed_hash",
-        ]
+    edge = _RELEASE[status]
+    IMPORT.transition(
+        ImportJob.objects,
+        job.pk,
+        edge,
+        locked_until=None,
+        total=job.total,
+        valid=job.valid,
+        invalid=job.invalid,
+        errors=job.errors,
+        error=job.error,
+        committed_hash=None,
     )
+    IMPORT.mirror(job, edge)
 
 
 # --- 출구(작업 JSON·미리보기·오류 파일)의 필드 공개 ---
@@ -384,10 +442,11 @@ def purge_expired() -> int:
     old = ImportJob.objects.filter(created_at__lt=at - retention(), purged_at__isnull=True)
     count = 0
     for job in old.exclude(status=Status.COMMITTING):
-        job.content = b""
-        job.purged_at = at
         if job.status in (Status.UPLOADED, Status.VALIDATED):
-            job.status = Status.EXPIRED
-        job.save(update_fields=["content", "purged_at", "status"])
+            IMPORT.transition(ImportJob.objects, job.pk, "expire", content=b"", purged_at=at)
+        else:  # 끝 상태는 상태를 바꾸지 않고 내용만 지운다
+            job.content = b""
+            job.purged_at = at
+            job.save(update_fields=["content", "purged_at"])
         count += 1
     return count

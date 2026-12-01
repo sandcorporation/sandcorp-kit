@@ -1,12 +1,16 @@
 """LLM 제공자 어댑터(spec/modules/ai.md 「LlmProvider」). HTTP 만 쓰고 SDK 는 없다.
 
+호출은 관문(`core.outbound`) `configured` 전송기로만 한다(core.md 「안전한 외부 HTTP」) —
+생성자 `(options, *, transport=None)`, `transport` 가 없으면 계정 옵션으로 만든다.
+
 - `anthropic` — Messages API(`POST /v1/messages`, 헤더 `x-api-key`·`anthropic-version`).
 - `openai` — Chat Completions(`POST /v1/chat/completions`, `Authorization: Bearer`).
 - `fake` — 외부 없이 결정적으로 답한다. 시험은 `FakeProvider.script(...)` 로 답을 정한다.
 
 오류 분류: 응답이 왔으면 `ProviderError(answered=True, usage=…)`
 (과금된 usage 가 있으면 그만큼 정산),
-응답 없이 끊기면 `ProviderError(answered=False)`(최대 비용으로 정산). 거절은 오류가 아니라
+응답 없이 끊기면 `ProviderError(answered=False)`(최대 비용으로 정산) — 요청을 보낸 뒤
+응답을 잃었으면 `uncertain=True`(대체 모델로 넘어가지 않는다, C10). 거절은 오류가 아니라
 `LlmResponse.refused=True`.
 """
 
@@ -14,14 +18,25 @@ from __future__ import annotations
 
 import json
 import time
-import urllib.error
-import urllib.request
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Literal, Protocol, cast
+from typing import ClassVar, Literal, Protocol, cast
 
 from sandcorp_kit.core.conf import kit_settings
+from sandcorp_kit.core.effects import guard_effect
+from sandcorp_kit.core.outbound import (
+    Header,
+    Limits,
+    Network,
+    OutboundFailed,
+    OutboundRefused,
+    Target,
+    Transmitter,
+    configured,
+    parse,
+)
+from sandcorp_kit.core.outbound.address import Url
 
 type JSON = bool | int | float | str | list[JSON] | dict[str, JSON] | None
 Role = Literal["user", "assistant"]
@@ -83,13 +98,21 @@ class LlmResponse:
 
 
 class ProviderError(Exception):
-    """제공자 호출 실패. `answered` 는 응답(HTTP 상태)이 왔는가."""
+    """제공자 호출 실패. `answered` 는 응답(HTTP 상태)이 왔는가, `uncertain` 은 요청 바이트를
+    쓴 뒤 응답을 잃었는가(관문 `effect=possible` — 과금됐을 수 있어 대체 모델로 넘어가지 않는다)."""
 
     def __init__(
-        self, message: str, *, answered: bool, status: int = 0, usage: Usage | None = None
+        self,
+        message: str,
+        *,
+        answered: bool,
+        status: int = 0,
+        usage: Usage | None = None,
+        uncertain: bool = False,
     ) -> None:
         super().__init__(message)
         self.answered = answered
+        self.uncertain = uncertain
         self.status = status
         self.usage = usage or Usage()
 
@@ -98,43 +121,35 @@ class LlmProvider(Protocol):
     def complete(self, request: LlmRequest) -> LlmResponse: ...
 
 
-# ── HTTP ─────────────────────────────────────────────────────────────
+# ── HTTP(관문) ───────────────────────────────────────────────────────
 
 
-@dataclass(frozen=True, slots=True)
-class HttpResponse:
-    status: int
-    body: bytes
-
-
-class Transport(Protocol):
-    def __call__(
-        self, method: str, url: str, headers: Mapping[str, str], body: bytes | None
-    ) -> HttpResponse:
-        """응답을 돌려준다. 연결 전 실패는 `ConnectionError`, 응답 대기 중 끊김은 `TimeoutError`."""
-
-
-def urllib_transport(
-    method: str, url: str, headers: Mapping[str, str], body: bytes | None
-) -> HttpResponse:  # pragma: no cover — 실네트워크(L04)
-    request = urllib.request.Request(url, data=body, headers=dict(headers), method=method)
-    try:
-        with urllib.request.urlopen(request, timeout=120) as response:
-            return HttpResponse(response.status, response.read())
-    except urllib.error.HTTPError as error:
-        return HttpResponse(error.code, error.read())
-    except urllib.error.URLError as error:
-        raise ConnectionError(str(error.reason)) from error
+def _endpoint(options: Mapping[str, str], default_base: str, path: str) -> Url:
+    """`BASE_URL`(없으면 기본) + 끝점 경로. 주소 문법이 틀리면 `OutboundRefused`."""
+    return parse(options.get("BASE_URL", default_base).rstrip("/") + path)
 
 
 def _post(
-    transport: Transport, url: str, headers: Mapping[str, str], payload: dict[str, JSON]
+    transmitter: Callable[[], Transmitter],
+    url: str,
+    headers: Mapping[str, str],
+    payload: dict[str, JSON],
 ) -> tuple[dict[str, JSON], int]:
+    """관문으로 POST 하나. 거부·요청 전 실패(`effect=none`) → `ProviderError(answered=False)`,
+    요청 바이트를 쓴 뒤 응답을 잃음(`effect=possible`) → 거기에 `uncertain=True`(C10)."""
     started = time.monotonic()  # check_clock: allow — 지연 측정(벽시계 아님)
     try:
-        answer = transport("POST", url, headers, json.dumps(payload).encode())
-    except (ConnectionError, TimeoutError, OSError) as error:
-        raise ProviderError(f"연결 실패: {error}", answered=False) from error
+        answer = transmitter().fetch(
+            url, method="POST", headers=headers, body=json.dumps(payload).encode()
+        )
+    except OutboundRefused as error:
+        raise ProviderError(f"관문 거부: {error.reason}", answered=False) from error
+    except OutboundFailed as error:
+        raise ProviderError(
+            f"연결 실패: {error.stage}/{error.reason}",
+            answered=False,
+            uncertain=error.effect == "possible",
+        ) from error
     latency = int((time.monotonic() - started) * 1000)  # check_clock: allow — 지연 측정
     try:
         data = json.loads(answer.body or b"{}")
@@ -149,6 +164,47 @@ def _post(
         detail = error_obj.get("message", "") if isinstance(error_obj, dict) else ""
         raise ProviderError(f"HTTP {answer.status}: {detail}", answered=True, status=answer.status)
     return data, latency
+
+
+class _HttpProvider:
+    """계정 옵션(`AI.PROVIDERS.<이름>`) → 관문 `configured` 전송기(`LLM` 한도, 키는 끝점에만)."""
+
+    NAME: ClassVar[str]
+    DEFAULT_BASE: ClassVar[str]
+    PATH: ClassVar[str]
+
+    def __init__(
+        self, options: Mapping[str, str] | None = None, *, transport: Transmitter | None = None
+    ) -> None:
+        self.options: Mapping[str, str] = dict(options if options is not None else _conf(self.NAME))
+        self.transport = transport
+
+    @classmethod
+    def credential(cls, key: str, target: Target) -> Header:
+        raise NotImplementedError
+
+    @classmethod
+    def transmitter(
+        cls, options: Mapping[str, str], *, network: Network | None = None
+    ) -> Transmitter:
+        """계정 옵션으로 만든 전송기. 출처는 `BASE_URL` 의 출처 하나, 비밀은 끝점 POST 에만."""
+        url = _endpoint(options, cls.DEFAULT_BASE, cls.PATH)
+        target = Target(url.origin, "POST", url.path)
+        return configured(
+            f"ai.provider/{cls.NAME}",
+            origins=[url.origin],
+            limits=Limits.LLM,
+            credentials=[cls.credential(options.get("API_KEY", ""), target)],
+            network=network,
+        )
+
+    def _transmitter(self) -> Transmitter:
+        if self.transport is None:
+            self.transport = self.transmitter(self.options)
+        return self.transport
+
+    def _url(self) -> str:
+        return self.options.get("BASE_URL", self.DEFAULT_BASE).rstrip("/") + self.PATH
 
 
 def _schema_instruction(schema: dict[str, JSON] | None) -> str:
@@ -182,14 +238,18 @@ def _conf(name: str) -> Mapping[str, str]:
     return cast(Mapping[str, str], providers.get(name, {}))
 
 
-class AnthropicProvider:
+class AnthropicProvider(_HttpProvider):
+    NAME = "anthropic"
+    DEFAULT_BASE = "https://api.anthropic.com"
+    PATH = "/v1/messages"
     VERSION = "2023-06-01"
 
-    def __init__(self, transport: Transport | None = None) -> None:
-        self.transport = transport or urllib_transport
+    @classmethod
+    def credential(cls, key: str, target: Target) -> Header:
+        return Header("x-api-key", key, to=target)
 
     def complete(self, request: LlmRequest) -> LlmResponse:
-        conf = _conf("anthropic")
+        guard_effect("제공자 complete")
         payload: dict[str, JSON] = {
             "model": request.model,
             "max_tokens": request.max_tokens,
@@ -203,13 +263,8 @@ class AnthropicProvider:
                 {"name": t.name, "description": t.description, "input_schema": t.input_schema}
                 for t in request.tools
             ]
-        headers = {
-            "x-api-key": conf.get("API_KEY", ""),
-            "anthropic-version": self.VERSION,
-            "content-type": "application/json",
-        }
-        base = conf.get("BASE_URL", "https://api.anthropic.com")
-        data, latency = _post(self.transport, f"{base}/v1/messages", headers, payload)
+        headers = {"anthropic-version": self.VERSION, "content-type": "application/json"}
+        data, latency = _post(self._transmitter, self._url(), headers, payload)
         raw_usage = data.get("usage")
         usage_obj = raw_usage if isinstance(raw_usage, dict) else {}
         usage = Usage(
@@ -245,12 +300,17 @@ class AnthropicProvider:
         )
 
 
-class OpenAIProvider:
-    def __init__(self, transport: Transport | None = None) -> None:
-        self.transport = transport or urllib_transport
+class OpenAIProvider(_HttpProvider):
+    NAME = "openai"
+    DEFAULT_BASE = "https://api.openai.com"
+    PATH = "/v1/chat/completions"
+
+    @classmethod
+    def credential(cls, key: str, target: Target) -> Header:
+        return Header("Authorization", f"Bearer {key}", to=target)
 
     def complete(self, request: LlmRequest) -> LlmResponse:
-        conf = _conf("openai")
+        guard_effect("제공자 complete")
         messages: list[JSON] = [
             {
                 "role": "system",
@@ -277,12 +337,8 @@ class OpenAIProvider:
                 }
                 for t in request.tools
             ]
-        headers = {
-            "Authorization": f"Bearer {conf.get('API_KEY', '')}",
-            "Content-Type": "application/json",
-        }
-        base = conf.get("BASE_URL", "https://api.openai.com")
-        data, latency = _post(self.transport, f"{base}/v1/chat/completions", headers, payload)
+        headers = {"Content-Type": "application/json"}
+        data, latency = _post(self._transmitter, self._url(), headers, payload)
         raw_usage = data.get("usage")
         usage_obj = raw_usage if isinstance(raw_usage, dict) else {}
         details = usage_obj.get("prompt_tokens_details")
@@ -364,6 +420,7 @@ class FakeProvider:
         return self
 
     def complete(self, request: LlmRequest) -> LlmResponse:
+        guard_effect("제공자 complete")
         self.requests.append(request)
         if self.steps:
             step = self.steps.pop(0)
@@ -395,17 +452,17 @@ _default: dict[str, LlmProvider] = {}
 
 def provider(name: str) -> LlmProvider:
     """이름(`anthropic`·`openai`·`fake`)으로 제공자를 얻는다. 시험은 `use_provider` 로 바꾼다."""
+    guard_effect("provider")
     if name in _override:
         return _override[name]
     if name not in _default:
-        factories: dict[str, Callable[[], LlmProvider]] = {
-            "anthropic": AnthropicProvider,
-            "openai": OpenAIProvider,
-            "fake": FakeProvider,
-        }
-        if name not in factories:
+        if name == "anthropic":  # 계정 옵션은 부를 때마다 설정에서 읽는다
+            return AnthropicProvider()
+        if name == "openai":
+            return OpenAIProvider()
+        if name != "fake":
             raise KeyError(name)
-        _default[name] = factories[name]()
+        _default[name] = FakeProvider()
     return _default[name]
 
 

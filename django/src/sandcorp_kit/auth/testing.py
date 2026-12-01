@@ -1,8 +1,9 @@
 """시험 도구 — authkit `testing` 이식 + 가짜 구글·카카오·네이버(spec/modules/auth.md 「시험 도구」).
 
-`FakeProviders` 는 `Transport` 다: `use_transport(fakes)` 로 꽂으면 키트의 바깥 호출을 받아
-녹화 고정본(`spec/vectors/auth/recorded/<제공자>/`, 공식 문서 예시)을 재생한다. 모르는 주소는
-`OSError` — 시험은 실네트워크에 닿지 않는다.
+`FakeProviders` 는 관문 `FakeNetwork` 위의 가짜 서버다: `use_network(fakes.network)` 로 꽂으면
+키트의 바깥 호출이 관문 검사를 그대로 거친 뒤 여기 닿고, 녹화 고정본
+(`spec/vectors/auth/recorded/<제공자>/`, 공식 문서 예시)을 재생한다. 제공자 이름은 공인 주소
+`FAKE_PUBLIC_IP` 로 풀린다. 모르는 이름은 해석 실패 — 시험은 실네트워크에 닿지 않는다.
 
 가짜 authorize 서버는 사람이 동의한 것처럼 `authorize(url, sub=...)` 로 콜백 질의를 만든다. 토큰
 엔드포인트는 코드 1회·클라이언트·redirect_uri·PKCE(S256)를 실제 제공자처럼 검사한다.
@@ -25,11 +26,16 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 
-from sandcorp_kit.auth.cimd import Connect, RawReply, SafeFetcher
-from sandcorp_kit.auth.outbound import Outbound, Reply, Transport
+from sandcorp_kit.auth.cimd import SafeFetcher
 from sandcorp_kit.auth.social import PRESETS, Provider
 from sandcorp_kit.core import ids
 from sandcorp_kit.core.clock import now
+from sandcorp_kit.core.outbound import Network
+from sandcorp_kit.core.outbound.testing import FakeNetwork, FakeReply, Handler
+from sandcorp_kit.core.outbound.wire import Request
+
+# 가짜 제공자·IdP 의 이름이 풀리는 공인 주소(문서용 example.com 대역).
+FAKE_PUBLIC_IP = "93.184.215.14"
 
 # 시험 전용 고정 RSA 키(2048). 운영에서 쓰지 않는다 — RSA 키 생성은 시험 CPU 한도를 먹는다.
 TEST_RSA_KID = "kit-test-rsa-1"
@@ -106,8 +112,14 @@ class _Grant:
     name: str
 
 
-def _reply(status: int, body: object) -> Reply:
-    return Reply(status, json.dumps(body, ensure_ascii=False).encode())
+def _reply(status: int, body: object) -> FakeReply:
+    encoded = json.dumps(body, ensure_ascii=False).encode()
+    return FakeReply(status, {"Content-Type": "application/json"}, encoded)
+
+
+def _serve(net: FakeNetwork, url: str, handler: Handler) -> None:
+    net.add_host(urllib.parse.urlsplit(url).hostname or "", [FAKE_PUBLIC_IP])
+    net.route(url, handler)
 
 
 class FakeProviders:
@@ -116,10 +128,19 @@ class FakeProviders:
     한 번만 쓰는 조작(`tamper`) — 다음 응답 하나를 바꾼다:
     `token_status`, `token_body`(키 → 값, `None` 은 지움), `id_token`(클레임, `None` 은 지움),
     `id_token_alg`(`HS256` 이면 HMAC 으로 서명), `id_token_exp_offset`(초), `userinfo_status`,
-    `userinfo_body`(통째로), `network_down`(참이면 `OSError`).
+    `userinfo_body`(통째로), `network_down`(참이면 연결 실패).
+
+    `net` 을 주면 그 `FakeNetwork` 에 제공자 끝점을 더한다(시험이 먼저 정한 `dns` 는 덮지 않는다).
     """
 
-    def __init__(self, recorded: Path, clients: Mapping[str, tuple[str, str]]) -> None:
+    def __init__(
+        self,
+        recorded: Path,
+        clients: Mapping[str, tuple[str, str]],
+        *,
+        net: FakeNetwork | None = None,
+    ) -> None:
+        self.net = net or FakeNetwork()
         self.clients = dict(clients)
         self.recorded: dict[str, dict[str, Mapping[str, object]]] = {
             name: {
@@ -132,7 +153,22 @@ class FakeProviders:
         self.codes: dict[str, _Grant] = {}
         self.tokens: dict[str, _Grant] = {}
         self.tamper: dict[str, object] = {}
-        self.calls: list[Outbound] = []
+        for provider in PRESETS.values():
+            _serve(self.net, provider.token_url, self._token_handler(provider))
+            if provider.userinfo_url:
+                _serve(self.net, provider.userinfo_url, self._userinfo_handler(provider))
+            if provider.jwks_uri:
+                _serve(self.net, provider.jwks_uri, self._jwks_handler)
+
+    @property
+    def network(self) -> Network:
+        """`use_network(fakes.network)` 로 꽂는다."""
+        return self.net.network
+
+    @property
+    def calls(self) -> list[Request]:
+        """요청 바이트를 받은 요청들."""
+        return self.net.calls
 
     # ── 사람 쪽(브라우저) ──
 
@@ -164,20 +200,35 @@ class FakeProviders:
         )
         return {"code": code, "state": state}
 
-    # ── 서버 쪽(Transport) ──
+    # ── 서버 쪽(FakeNetwork 경로) ──
 
-    def __call__(self, call: Outbound) -> Reply:
-        self.calls.append(call)
-        if self.tamper.pop("network_down", False):
-            raise OSError("가짜 네트워크 끊김")
-        for provider in PRESETS.values():
-            if call.url == provider.token_url and call.method == "POST":
-                return self._token(provider, dict(call.form or {}))
-            if provider.userinfo_url and call.url == provider.userinfo_url:
-                return self._userinfo(provider, call.headers.get("Authorization", ""))
-            if provider.jwks_uri and call.url == provider.jwks_uri:
-                return _reply(200, self.jwks())
-        raise OSError(f"시험에 실네트워크 없음: {call.url}")
+    def _down(self) -> bool:
+        return bool(self.tamper.pop("network_down", False))
+
+    def _token_handler(self, provider: Provider) -> Handler:
+        def handle(request: Request) -> FakeReply:
+            if self._down():
+                return FakeReply(fail="connect")
+            if request.method != "POST":
+                return _reply(405, {"error": "method_not_allowed"})
+            form = dict(urllib.parse.parse_qsl(request.body.decode()))
+            return self._token(provider, form)
+
+        return handle
+
+    def _userinfo_handler(self, provider: Provider) -> Handler:
+        def handle(request: Request) -> FakeReply:
+            if self._down():
+                return FakeReply(fail="connect")
+            headers = {name.lower(): value for name, value in request.headers}
+            return self._userinfo(provider, headers.get("authorization", ""))
+
+        return handle
+
+    def _jwks_handler(self, request: Request) -> FakeReply:
+        if self._down():
+            return FakeReply(fail="connect")
+        return _reply(200, self.jwks())
 
     def jwks(self) -> dict[str, object]:
         return {"keys": [rsa_public_jwk(self.key, TEST_RSA_KID)]}
@@ -188,7 +239,7 @@ class FakeProviders:
                 return provider
         raise OSError(f"모르는 주소: {url}")
 
-    def _token(self, provider: Provider, form: dict[str, str]) -> Reply:
+    def _token(self, provider: Provider, form: dict[str, str]) -> FakeReply:
         status = self.tamper.pop("token_status", None)
         if isinstance(status, int):
             return _reply(status, {"error": "server_error"})
@@ -248,7 +299,7 @@ class FakeProviders:
             return jwt.encode(claims, "x" * 32, algorithm="HS256", headers={"kid": TEST_RSA_KID})
         return jwt.encode(claims, self.key, algorithm="RS256", headers={"kid": TEST_RSA_KID})
 
-    def _userinfo(self, provider: Provider, authorization: str) -> Reply:
+    def _userinfo(self, provider: Provider, authorization: str) -> FakeReply:
         status = self.tamper.pop("userinfo_status", None)
         if isinstance(status, int):
             return _reply(status, {"msg": "error"})
@@ -273,8 +324,9 @@ class FakeProviders:
 class FakeIssuer:
     """가짜 외부 IdP(자원 서버 시험) — Ed25519 키로 액세스 토큰을 서명하고 JWKS 를 내준다.
 
-    `Transport` 이기도 하다: `jwks_uri` 만 받고 나머지 주소는 `fallback`(없으면 `OSError`).
-    `rotate()` 는 새 키를 만들고 옛 키를 JWKS 에서 뺀다.
+    `FakeNetwork` 위에서 `jwks_uri` 를 내준다(`use_network(idp.network)`). `net` 을 주면 그
+    네트워크에 더한다(다른 가짜와 함께 쓰거나 시험이 먼저 정한 `dns` 를 살린다). `jwks_uri` 의
+    이름은 `FAKE_PUBLIC_IP` 로 풀린다. `rotate()` 는 새 키를 만들고 옛 키를 JWKS 에서 뺀다.
     """
 
     def __init__(
@@ -284,14 +336,19 @@ class FakeIssuer:
         *,
         audience: str,
         tenant_claim: str = "tenant",
-        fallback: Transport | None = None,
+        net: FakeNetwork | None = None,
     ) -> None:
         self.iss, self.jwks_uri, self.audience = iss, jwks_uri, audience
         self.tenant_claim = tenant_claim
-        self.fallback = fallback
+        self.net = net or FakeNetwork()
         self.serving = True
         self._serial = 0
         self.rotate()
+        _serve(self.net, jwks_uri, self._jwks_handler)
+
+    @property
+    def network(self) -> Network:
+        return self.net.network
 
     def rotate(self) -> str:
         self._serial += 1
@@ -338,14 +395,10 @@ class FakeIssuer:
         headers: dict[str, str] = {"kid": self.kid} | ({"typ": typ} if typ else {})
         return jwt.encode(claims, self.key, algorithm="EdDSA", headers=headers)
 
-    def __call__(self, call: Outbound) -> Reply:
-        if call.url == self.jwks_uri:
-            if not self.serving:
-                raise OSError("가짜 IdP 내려감")
-            return _reply(200, self.jwks())
-        if self.fallback is not None:
-            return self.fallback(call)
-        raise OSError(f"시험에 실네트워크 없음: {call.url}")
+    def _jwks_handler(self, request: Request) -> FakeReply:
+        if not self.serving:
+            return FakeReply(fail="connect", reason="가짜 IdP 내려감")
+        return _reply(200, self.jwks())
 
 
 # ── 인가 서버 시험 도구(spec/modules/auth.md 「시험 도구(인가 서버)」) ─────────────
@@ -381,24 +434,16 @@ def pkce_pair(verifier: str | None = None) -> tuple[str, str]:
 def recorded_cimd(recorded: Path, *, address: str = "160.79.104.10") -> SafeFetcher:
     """녹화한 CIMD 문서(`spec/vectors/auth/cimd/*.json`)를 내주는 `SafeFetcher`.
 
-    해석기는 문서 주소의 호스트를 공개 주소 `address` 로, 연결기는 녹화본을 재생한다 — SSRF 검사는
-    실제 fetcher 그대로 거친다. 모르는 주소는 `OSError`.
+    `FakeNetwork` 가 문서 주소의 호스트를 공개 주소 `address` 로 풀고 녹화본을 재생한다 — 관문의
+    검사는 실제 전송기 그대로 거친다. 모르는 호스트는 해석 실패(`dns`).
     """
     recorded_doc = json.loads(recorded.read_text())
     source = str(recorded_doc["source"])
-    parts = urllib.parse.urlsplit(source)
-
-    def resolve(host: str, port: int) -> list[str]:
-        if host != parts.hostname:
-            raise OSError(f"모르는 호스트 {host}")
-        return [address]
-
-    def connect(call: Connect) -> RawReply:
-        if (call.ip, call.host, call.target) != (address, parts.hostname, parts.path):
-            raise OSError("모르는 주소")
-        headers = {k.lower(): str(v) for k, v in recorded_doc["headers"].items()}
-        return RawReply(
-            int(recorded_doc["status"]), headers, json.dumps(recorded_doc["body"]).encode()
-        )
-
-    return SafeFetcher(resolver=resolve, connector=connect)
+    net = FakeNetwork({urllib.parse.urlsplit(source).hostname or "": [address]})
+    net.reply(
+        source,
+        status=int(recorded_doc["status"]),
+        headers={k: str(v) for k, v in recorded_doc["headers"].items()},
+        body=json.dumps(recorded_doc["body"]).encode(),
+    )
+    return SafeFetcher(net.public())

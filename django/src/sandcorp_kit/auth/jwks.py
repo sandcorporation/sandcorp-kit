@@ -5,7 +5,8 @@
 - 받기에 실패하면 옛 키를 그대로 쓰고 `min_refetch` 동안 다시 받지 않는다.
 - 받기에 성공하면 캐시 전체를 바꾼다(JWKS 에서 빠진 키는 여기서도 빠진다).
 
-authkit 과 다른 점: EdDSA 에 더해 RS256(구글·키트 ID 토큰)도 받는다. 시각은 코어 `now()`.
+authkit 과 다른 점: EdDSA 에 더해 RS256(구글·키트 ID 토큰)도 받는다. 시각은 코어 `now()`. 받기는
+관문 전송기(`auth.outbound.jwks_transmitter` — issuer 와 같은 출처면 `configured`, 다르면 `public`).
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ import threading
 
 import jwt
 
-from sandcorp_kit.auth.outbound import Outbound, send_json
+from sandcorp_kit.auth.outbound import jwks_transmitter, read_json
 from sandcorp_kit.core.clock import now
 
 TTL_SECONDS = 600
@@ -28,12 +29,14 @@ class JwksCache:
         self,
         url: str,
         *,
+        issuer: str = "",
         ttl: float = TTL_SECONDS,
         min_refetch: float = MIN_REFETCH_SECONDS,
     ) -> None:
         if not url.startswith(("https://", "http://")):
             raise ValueError("JWKS 주소는 http(s) 여야 한다")
         self.url = url
+        self.issuer = issuer
         self._ttl = ttl
         self._min_refetch = min_refetch
         self._lock = threading.Lock()
@@ -58,8 +61,10 @@ class JwksCache:
 
     def _refresh(self, at: float) -> None:
         try:
-            keys = usable_keys(send_json(Outbound("GET", self.url, {"Accept": "application/json"})))
-        except Exception:  # 네트워크·JSON·모양 실패: 가진 키로 계속 검증한다(J4)
+            transmitter = jwks_transmitter(self.url, self.issuer)
+            reply = transmitter.fetch(self.url, headers={"Accept": "application/json"})
+            keys = usable_keys(read_json(reply))
+        except Exception:  # 관문 거부·실패, 상태·JSON·모양 실패: 가진 키로 계속 검증한다(J4)
             self._failed_at = at
             return
         self._keys = keys
@@ -85,16 +90,16 @@ def usable_keys(document: object) -> dict[str, jwt.PyJWK]:
     return keys
 
 
-_caches: dict[str, JwksCache] = {}
+_caches: dict[tuple[str, str], JwksCache] = {}
 _caches_lock = threading.Lock()
 
 
-def jwks_cache(url: str) -> JwksCache:
-    """프로세스마다 주소 하나에 캐시 하나."""
+def jwks_cache(url: str, *, issuer: str = "") -> JwksCache:
+    """프로세스마다 (주소, issuer) 하나에 캐시 하나. `issuer` 는 전송기 고르기에만 쓴다."""
     with _caches_lock:
-        cache = _caches.get(url)
+        cache = _caches.get((url, issuer))
         if cache is None:
-            cache = _caches[url] = JwksCache(url)
+            cache = _caches[(url, issuer)] = JwksCache(url, issuer=issuer)
         return cache
 
 

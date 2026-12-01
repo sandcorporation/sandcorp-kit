@@ -34,7 +34,7 @@ from sandcorp_kit.auth.tokens import (
 )
 from sandcorp_kit.core.conf import tenancy
 from sandcorp_kit.core.context import current_tenant_or_none
-from sandcorp_kit.core.errors import KitError, NotFound, TenantForbidden
+from sandcorp_kit.core.errors import KitError, NotFound, NotPermitted, TenantForbidden
 from sandcorp_kit.core.middleware import answer
 from sandcorp_kit.core.models import Membership
 from sandcorp_kit.core.principal import Principal
@@ -63,7 +63,7 @@ def www_authenticate(resource: str, error: str | None = None) -> str:
     return "Bearer " + ", ".join(fields)
 
 
-class InvalidToken(KitError):
+class InvalidToken(NotPermitted):
     """Bearer 토큰을 받지 않았다(RFC 6750 `invalid_token`). 까닭은 보안 기록에만."""
 
     code = "invalid_token"
@@ -73,11 +73,10 @@ class InvalidToken(KitError):
         super().__init__(message)
         self.resource = resource
 
-    def response(self) -> JsonResponse:
-        response = super().response()
-        if self.resource:
-            response["WWW-Authenticate"] = www_authenticate(self.resource, self.code)
-        return response
+    def headers(self) -> dict[str, str]:
+        if not self.resource:
+            return {}
+        return {"WWW-Authenticate": www_authenticate(self.resource, self.code)}
 
 
 def _default_resource() -> str:

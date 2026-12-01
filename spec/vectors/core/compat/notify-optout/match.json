@@ -1,0 +1,613 @@
+{
+  "vector": "core/compat/notify-optout/match",
+  "spec": "spec/modules/core.md#전화번호",
+  "description": "수신 거부 대조 — OptOut 을 core.phone 으로 옮기기 전 지금 동작. 광고(sms·lms·email)와 알림톡 대체 발송(fallback). 결과는 rowN(N번째 Message 행)·오류 code·fallback/no_fallback, rows 는 [channel, recipient], opt_out 은 저장된 받는이(정렬). `after`·`change` 는 옮긴 뒤 의도한 변경(⑥ 「옮기기」·C6).",
+  "cases": [
+    {
+      "name": "sms_same_shape",
+      "opt_out": [
+        "010-0000-0001"
+      ],
+      "sends": [
+        {
+          "to": "010-0000-0001",
+          "template": "ad"
+        }
+      ],
+      "expect": {
+        "results": [
+          "invalid_args"
+        ],
+        "rows": [],
+        "opt_out": [
+          "010-0000-0001"
+        ]
+      },
+      "after": {
+        "results": [
+          "invalid_args"
+        ],
+        "rows": [],
+        "opt_out": [
+          "+821000000001"
+        ]
+      },
+      "change": "C6 — OptOut.recipient 가 canonical(⑥ 「옮기기」)"
+    },
+    {
+      "name": "sms_digits_after_hyphen",
+      "opt_out": [
+        "010-0000-0001"
+      ],
+      "sends": [
+        {
+          "to": "01000000001",
+          "template": "ad"
+        }
+      ],
+      "expect": {
+        "results": [
+          "row1"
+        ],
+        "rows": [
+          [
+            "sms",
+            "+821000000001"
+          ]
+        ],
+        "opt_out": [
+          "010-0000-0001"
+        ]
+      },
+      "after": {
+        "results": [
+          "invalid_args"
+        ],
+        "rows": [],
+        "opt_out": [
+          "+821000000001"
+        ]
+      },
+      "change": "C6 — OptOut.recipient 가 canonical, 대조는 canonical + 원문(모양이 달라도 같은 번호면 거부, 채널 무관)"
+    },
+    {
+      "name": "sms_plus82_after_hyphen",
+      "opt_out": [
+        "010-0000-0001"
+      ],
+      "sends": [
+        {
+          "to": "+82 10-0000-0001",
+          "template": "ad"
+        }
+      ],
+      "expect": {
+        "results": [
+          "row1"
+        ],
+        "rows": [
+          [
+            "sms",
+            "+821000000001"
+          ]
+        ],
+        "opt_out": [
+          "010-0000-0001"
+        ]
+      },
+      "after": {
+        "results": [
+          "invalid_args"
+        ],
+        "rows": [],
+        "opt_out": [
+          "+821000000001"
+        ]
+      },
+      "change": "C6 — OptOut.recipient 가 canonical, 대조는 canonical + 원문(모양이 달라도 같은 번호면 거부, 채널 무관)"
+    },
+    {
+      "name": "sms_e164_after_hyphen",
+      "opt_out": [
+        "010-0000-0001"
+      ],
+      "sends": [
+        {
+          "to": "+821000000001",
+          "template": "ad"
+        }
+      ],
+      "expect": {
+        "results": [
+          "row1"
+        ],
+        "rows": [
+          [
+            "sms",
+            "+821000000001"
+          ]
+        ],
+        "opt_out": [
+          "010-0000-0001"
+        ]
+      },
+      "after": {
+        "results": [
+          "invalid_args"
+        ],
+        "rows": [],
+        "opt_out": [
+          "+821000000001"
+        ]
+      },
+      "change": "C6 — OptOut.recipient 가 canonical, 대조는 canonical + 원문(모양이 달라도 같은 번호면 거부, 채널 무관)"
+    },
+    {
+      "name": "sms_hyphen_after_digits",
+      "opt_out": [
+        "01000000001"
+      ],
+      "sends": [
+        {
+          "to": "010-0000-0001",
+          "template": "ad"
+        }
+      ],
+      "expect": {
+        "results": [
+          "row1"
+        ],
+        "rows": [
+          [
+            "sms",
+            "+821000000001"
+          ]
+        ],
+        "opt_out": [
+          "01000000001"
+        ]
+      },
+      "after": {
+        "results": [
+          "invalid_args"
+        ],
+        "rows": [],
+        "opt_out": [
+          "+821000000001"
+        ]
+      },
+      "change": "C6 — OptOut.recipient 가 canonical, 대조는 canonical + 원문(모양이 달라도 같은 번호면 거부, 채널 무관)"
+    },
+    {
+      "name": "sms_hyphen_after_spaced",
+      "opt_out": [
+        "010 0000 0001"
+      ],
+      "sends": [
+        {
+          "to": "010-0000-0001",
+          "template": "ad"
+        }
+      ],
+      "expect": {
+        "results": [
+          "row1"
+        ],
+        "rows": [
+          [
+            "sms",
+            "+821000000001"
+          ]
+        ],
+        "opt_out": [
+          "010 0000 0001"
+        ]
+      },
+      "after": {
+        "results": [
+          "invalid_args"
+        ],
+        "rows": [],
+        "opt_out": [
+          "+821000000001"
+        ]
+      },
+      "change": "C6 — OptOut.recipient 가 canonical, 대조는 canonical + 원문(모양이 달라도 같은 번호면 거부, 채널 무관)"
+    },
+    {
+      "name": "sms_hyphen_after_e164",
+      "opt_out": [
+        "+821000000001"
+      ],
+      "sends": [
+        {
+          "to": "010-0000-0001",
+          "template": "ad"
+        }
+      ],
+      "expect": {
+        "results": [
+          "invalid_args"
+        ],
+        "rows": [],
+        "opt_out": [
+          "+821000000001"
+        ]
+      }
+    },
+    {
+      "name": "lms_digits_after_hyphen",
+      "opt_out": [
+        "010-0000-0001"
+      ],
+      "sends": [
+        {
+          "to": "01000000001",
+          "template": "ad_long"
+        }
+      ],
+      "expect": {
+        "results": [
+          "row1"
+        ],
+        "rows": [
+          [
+            "lms",
+            "+821000000001"
+          ]
+        ],
+        "opt_out": [
+          "010-0000-0001"
+        ]
+      },
+      "after": {
+        "results": [
+          "invalid_args"
+        ],
+        "rows": [],
+        "opt_out": [
+          "+821000000001"
+        ]
+      },
+      "change": "C6 — OptOut.recipient 가 canonical, 대조는 canonical + 원문(모양이 달라도 같은 번호면 거부, 채널 무관)"
+    },
+    {
+      "name": "lms_same_shape",
+      "opt_out": [
+        "010-0000-0001"
+      ],
+      "sends": [
+        {
+          "to": "010-0000-0001",
+          "template": "ad_long"
+        }
+      ],
+      "expect": {
+        "results": [
+          "invalid_args"
+        ],
+        "rows": [],
+        "opt_out": [
+          "010-0000-0001"
+        ]
+      },
+      "after": {
+        "results": [
+          "invalid_args"
+        ],
+        "rows": [],
+        "opt_out": [
+          "+821000000001"
+        ]
+      },
+      "change": "C6 — OptOut.recipient 가 canonical(⑥ 「옮기기」)"
+    },
+    {
+      "name": "fallback_digits_after_hyphen",
+      "opt_out": [
+        "010-0000-0001"
+      ],
+      "sends": [
+        {
+          "fallback": "01000000001"
+        }
+      ],
+      "expect": {
+        "results": [
+          "no_fallback"
+        ],
+        "rows": [
+          [
+            "alimtalk",
+            "+821000000001"
+          ]
+        ],
+        "opt_out": [
+          "010-0000-0001"
+        ]
+      },
+      "after": {
+        "results": [
+          "no_fallback"
+        ],
+        "rows": [
+          [
+            "alimtalk",
+            "+821000000001"
+          ]
+        ],
+        "opt_out": [
+          "+821000000001"
+        ]
+      },
+      "change": "C6 — OptOut.recipient 가 canonical(⑥ 「옮기기」)"
+    },
+    {
+      "name": "fallback_hyphen_after_digits",
+      "opt_out": [
+        "01000000001"
+      ],
+      "sends": [
+        {
+          "fallback": "010-0000-0001"
+        }
+      ],
+      "expect": {
+        "results": [
+          "no_fallback"
+        ],
+        "rows": [
+          [
+            "alimtalk",
+            "+821000000001"
+          ]
+        ],
+        "opt_out": [
+          "01000000001"
+        ]
+      },
+      "after": {
+        "results": [
+          "no_fallback"
+        ],
+        "rows": [
+          [
+            "alimtalk",
+            "+821000000001"
+          ]
+        ],
+        "opt_out": [
+          "+821000000001"
+        ]
+      },
+      "change": "C6 — OptOut.recipient 가 canonical(⑥ 「옮기기」)"
+    },
+    {
+      "name": "fallback_not_opted_out",
+      "opt_out": [
+        "010-0000-0002"
+      ],
+      "sends": [
+        {
+          "fallback": "010-0000-0001"
+        }
+      ],
+      "expect": {
+        "results": [
+          "fallback"
+        ],
+        "rows": [
+          [
+            "alimtalk",
+            "+821000000001"
+          ],
+          [
+            "sms",
+            "+821000000001"
+          ]
+        ],
+        "opt_out": [
+          "010-0000-0002"
+        ]
+      },
+      "after": {
+        "results": [
+          "fallback"
+        ],
+        "rows": [
+          [
+            "alimtalk",
+            "+821000000001"
+          ],
+          [
+            "sms",
+            "+821000000001"
+          ]
+        ],
+        "opt_out": [
+          "+821000000002"
+        ]
+      },
+      "change": "C6 — OptOut.recipient 가 canonical(⑥ 「옮기기」)"
+    },
+    {
+      "name": "other_number_passes",
+      "opt_out": [
+        "010-0000-0001"
+      ],
+      "sends": [
+        {
+          "to": "010-0000-0002",
+          "template": "ad"
+        }
+      ],
+      "expect": {
+        "results": [
+          "row1"
+        ],
+        "rows": [
+          [
+            "sms",
+            "+821000000002"
+          ]
+        ],
+        "opt_out": [
+          "010-0000-0001"
+        ]
+      },
+      "after": {
+        "results": [
+          "row1"
+        ],
+        "rows": [
+          [
+            "sms",
+            "+821000000002"
+          ]
+        ],
+        "opt_out": [
+          "+821000000001"
+        ]
+      },
+      "change": "C6 — OptOut.recipient 가 canonical(⑥ 「옮기기」)"
+    },
+    {
+      "name": "legacy_mobile_digits_after_hyphen",
+      "opt_out": [
+        "011-000-0001"
+      ],
+      "sends": [
+        {
+          "to": "0110000001",
+          "template": "ad"
+        }
+      ],
+      "notify": {
+        "ACCEPT_KINDS": {
+          "sms": [
+            "mobile",
+            "mobile_legacy"
+          ]
+        }
+      },
+      "expect": {
+        "results": [
+          "row1"
+        ],
+        "rows": [
+          [
+            "sms",
+            "+82110000001"
+          ]
+        ],
+        "opt_out": [
+          "011-000-0001"
+        ]
+      },
+      "after": {
+        "results": [
+          "invalid_args"
+        ],
+        "rows": [],
+        "opt_out": [
+          "+82110000001"
+        ]
+      },
+      "change": "C6 — OptOut.recipient 가 canonical, 대조는 canonical + 원문(모양이 달라도 같은 번호면 거부, 채널 무관)"
+    },
+    {
+      "name": "email_kept",
+      "opt_out": [
+        "a@example.com"
+      ],
+      "sends": [
+        {
+          "to": "a@example.com",
+          "template": "ad_mail"
+        }
+      ],
+      "expect": {
+        "results": [
+          "invalid_args"
+        ],
+        "rows": [],
+        "opt_out": [
+          "a@example.com"
+        ]
+      }
+    },
+    {
+      "name": "email_other_passes",
+      "opt_out": [
+        "a@example.com"
+      ],
+      "sends": [
+        {
+          "to": "b@example.com",
+          "template": "ad_mail"
+        }
+      ],
+      "expect": {
+        "results": [
+          "row1"
+        ],
+        "rows": [
+          [
+            "email",
+            "b@example.com"
+          ]
+        ],
+        "opt_out": [
+          "a@example.com"
+        ]
+      }
+    },
+    {
+      "name": "unparsed_old_opt_out_raw_send",
+      "opt_out": [
+        "010-0000-0001, 010-0000-0002"
+      ],
+      "sends": [
+        {
+          "to": "010-0000-0001, 010-0000-0002",
+          "template": "ad"
+        }
+      ],
+      "expect": {
+        "results": [
+          "invalid_phone"
+        ],
+        "rows": [],
+        "opt_out": [
+          "010-0000-0001, 010-0000-0002"
+        ]
+      }
+    },
+    {
+      "name": "unparsed_old_opt_out_keeps_number_free",
+      "opt_out": [
+        "abc"
+      ],
+      "sends": [
+        {
+          "to": "010-0000-0001",
+          "template": "ad"
+        }
+      ],
+      "expect": {
+        "results": [
+          "row1"
+        ],
+        "rows": [
+          [
+            "sms",
+            "+821000000001"
+          ]
+        ],
+        "opt_out": [
+          "abc"
+        ]
+      }
+    }
+  ]
+}

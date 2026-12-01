@@ -1,0 +1,34 @@
+{
+  "event": "ai.proposal.executed",
+  "cases": {
+    "proposed": {
+      "signals": [],
+      "envelopes": []
+    },
+    "approved_and_executed": {
+      "signals": [
+        {
+          "sender": "class:kit_ai.Proposal",
+          "kwargs": {
+            "proposal": "model:kit_ai.Proposal[executed]"
+          }
+        }
+      ],
+      "envelopes": [
+        {
+          "tenant": "tenant",
+          "aggregate": "kit_ai.Proposal",
+          "payload": {
+            "proposal": "str"
+          },
+          "actor": null
+        }
+      ]
+    },
+    "proposed_then_rejected": {
+      "signals": [],
+      "envelopes": []
+    }
+  },
+  "signal": "sandcorp_kit.ai.signals.proposal_executed"
+}

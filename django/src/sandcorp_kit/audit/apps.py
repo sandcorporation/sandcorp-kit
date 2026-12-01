@@ -8,6 +8,7 @@ class AuditConfig(AppConfig):
 
     def ready(self) -> None:
         from sandcorp_kit.audit import security
-        from sandcorp_kit.core.signals import kit_error_answered
+        from sandcorp_kit.core.signals import kit_error_answered, kit_worker_denied
 
         kit_error_answered.connect(security.on_kit_error, dispatch_uid="kit_audit.security")
+        kit_worker_denied.connect(security.on_worker_denied, dispatch_uid="kit_audit.worker")

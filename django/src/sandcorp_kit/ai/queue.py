@@ -25,6 +25,7 @@ from datetime import timedelta
 from django.apps import apps
 from django.db import models, transaction
 from django.db.models import F
+from django.dispatch import Signal
 
 from sandcorp_kit.ai import actions
 from sandcorp_kit.ai.actions import ActionContext, Payload
@@ -36,7 +37,8 @@ from sandcorp_kit.audit.record import JSONValue, record_change
 from sandcorp_kit.audit.security import record_security, refuse
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import current_tenant
-from sandcorp_kit.core.errors import InvalidArgs, KitError, NotFound
+from sandcorp_kit.core.errors import Conflict, InvalidArgs, KitError, NotFound, NotPermitted
+from sandcorp_kit.core.events import emit
 from sandcorp_kit.core.models import Membership
 from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
 from sandcorp_kit.core.scoped import get_scoped, scoped_update
@@ -52,18 +54,18 @@ DECIDE_ACTION = "ai.proposal.decide"
 EXECUTOR_ISSUER = "kit:ai"
 
 
-class ProposalConflict(KitError):
+class ProposalConflict(Conflict):
     code = "proposal_conflict"
     status = 409
 
 
-class SelfApproval(KitError):
+class SelfApproval(NotPermitted):
     code = "self_approval"
     status = 403
     security = True
 
 
-class SessionRequired(KitError):
+class SessionRequired(NotPermitted):
     code = "session_required"
     status = 403
     security = True
@@ -165,8 +167,21 @@ def propose(
         proposal.executor_principal = f"ai:proposal:{proposal.pk}"
         proposal.save()
         _changed(proposal, "proposal.created", "", Proposal.Status.PENDING, origin=origin)
-        proposal_created.send(sender=Proposal, proposal=proposal)
+        _emit("ai.proposal.created", proposal_created, proposal, principal)
     return proposal
+
+
+def _emit(name: str, signal: Signal, proposal: Proposal, actor: Principal | None = None) -> None:
+    """제안 사건 — 상태를 쓴 트랜잭션 안. 동기 신호 인자는 그대로(`proposal=`)."""
+    emit(
+        name,
+        payload={"proposal": proposal.pk},
+        aggregate=proposal,
+        actor=actor,
+        signal=signal,
+        sender=Proposal,
+        signal_kwargs={"proposal": proposal},
+    )
 
 
 def auto_eligible(rule: Rule, act: actions.Action) -> bool:
@@ -227,7 +242,7 @@ def propose_rule(
         proposal.executor_principal = f"ai:proposal:{proposal.pk}"
         proposal.save()
         _changed(proposal, "proposal.created", "", Proposal.Status.PENDING, origin=proposal.origin)
-        proposal_created.send(sender=Proposal, proposal=proposal)
+        _emit("ai.proposal.created", proposal_created, proposal, origin)
         if auto:
             _changed(
                 proposal,
@@ -236,7 +251,7 @@ def propose_rule(
                 Proposal.Status.APPROVED,
                 decided_by=auto_by(proposal),
             )
-            proposal_decided.send(sender=Proposal, proposal=proposal)
+            _emit("ai.proposal.decided", proposal_decided, proposal, origin)
     return proposal
 
 
@@ -326,7 +341,7 @@ def approve(
             Proposal.Status.APPROVED,
             edited=proposal.edited,
         )
-        proposal_decided.send(sender=Proposal, proposal=proposal)
+        _emit("ai.proposal.decided", proposal_decided, proposal, principal)
     return execute(proposal.pk)
 
 
@@ -354,7 +369,7 @@ def reject(
             raise ProposalConflict("이미 결정됐거나 바뀌었거나 만료된 제안이다")
         proposal.refresh_from_db()
         _changed(proposal, "proposal.rejected", Proposal.Status.PENDING, Proposal.Status.REJECTED)
-        proposal_decided.send(sender=Proposal, proposal=proposal)
+        _emit("ai.proposal.decided", proposal_decided, proposal, principal)
     return proposal
 
 
@@ -419,7 +434,7 @@ def _finish(proposal: Proposal, status: str, **values: object) -> Proposal:
             if isinstance(failure := values.get("failure"), str):
                 more["failure"] = failure
             _changed(proposal, f"proposal.{status}", Proposal.Status.EXECUTING, status, **more)
-            proposal_executed.send(sender=Proposal, proposal=proposal)
+            _emit("ai.proposal.executed", proposal_executed, proposal)
     return proposal
 
 

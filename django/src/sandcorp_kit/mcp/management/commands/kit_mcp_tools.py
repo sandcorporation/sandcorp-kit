@@ -9,14 +9,15 @@ from argparse import ArgumentParser
 from collections.abc import Sequence
 from typing import cast
 
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import CommandError
 
 from sandcorp_kit.auth.conf import auth_section
+from sandcorp_kit.core.commands import KitCommand
 from sandcorp_kit.core.scopes import has_scope
 from sandcorp_kit.mcp.registry import all_tools
 
 
-class Command(BaseCommand):
+class Command(KitCommand):
     help = "MCP 도구와 스코프 표, 인가 서버 스코프 등록 대조"
 
     def add_arguments(self, parser: ArgumentParser) -> None:

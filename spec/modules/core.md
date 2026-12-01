@@ -13,6 +13,13 @@ SANDCORP_KIT = {
     "OUTBOX_MAX_LAG": 600,        # 초. 이보다 오래 밀린 pending 행이 있으면 /readyz 503
     "CLOCK": "sandcorp_kit.core.clock.SystemClock",  # 「시각」
     "IDS": "sandcorp_kit.core.ids.SystemIds",        # 「식별자·난수」
+    "OUTBOUND": {                 # 「안전한 외부 HTTP」
+        "ALLOW": [],              # 사설 주소·http 를 허용할 정확한 출처(`scheme://host:port`) — configured 전송기에만
+        "RESOLVER_THREADS": 8,    # 공유 해석 풀 동시 실행 상한(= 끊긴 해석 스레드 누수 상한)
+        "RESOLVER_QUEUE": 32,     # 대기 상한. 넘치면 OutboundFailed(resolve, none, saturated)
+    },
+    "EVENTS": {"REPLAY_DAYS": 400},  # 「구독」 수신 기한(일)
+    "EMAIL_BACKEND": "django.core.mail.backends.smtp.EmailBackend",  # 「구독」 GuardedBackend 안의 원래 백엔드
 }
 ```
 
@@ -49,7 +56,7 @@ SANDCORP_KIT = {
 | `user_id` | 문자열 또는 null | 내부 사용자. **사람 동일성 판단은 `sub` 가 아니라 이것으로 한다** |
 | `client_id` | 문자열 또는 null | OAuth 클라이언트 |
 | `kind` | `user` · `client` · `ai` · `system` · `job` | |
-| `via` | `web` · `api` · `mcp` · `ai` · `job` · `import` | |
+| `via` | `web` · `api` · `mcp` · `ai` · `job` · `import` · `cli` · `migration` | `cli`·`migration` 은 관리 명령·데이터 마이그레이션의 `system` 주체(`core.ops.system_principal`) |
 | `tenant_id` | 문자열 또는 null | 문맥 테넌트 |
 | `membership_id` | 정수 또는 null | 문맥 테넌트의 멤버십 |
 | `scopes` | 문자열 집합 | 실효 스코프(와일드카드 그대로). perm 이 채운다 — 비교는 「스코프 문법」대로만 |
@@ -129,6 +136,7 @@ T001–T003 의 금지 이름(`RawSQL`·`raw`·`extra`·`cursor`·`add_extra`·`
 | `kit_core.E002` | base 매니저가 거른다(`Meta.base_manager_name`) |
 | `kit_core.E004` | `TenantManager` 가 아닌 매니저가 하나라도 있다(두 번째 `models.Manager()` 포함) |
 | `kit_core.E003` | `TENANCY` 값이 `single`·`multi` 가 아니다 |
+| `kit_core.E141` | 기본 메일 연결(5.2–6.0 `EMAIL_BACKEND`, 6.1 `MAILERS` 의 모든 별칭)이 `sandcorp_kit.core.mail.GuardedBackend` 가 아니다, 또는 `SANDCORP_KIT["EMAIL_BACKEND"]` 가 `GuardedBackend` 자신이다(「구독」). 설정만 읽는다 — 빈 DB 의 `migrate` 를 막지 않는다 |
 
 벡터: `vectors/core/tenant-isolation.json`.
 
@@ -262,18 +270,48 @@ MCP 쪽(K11·K12)은 같은 정의를 keyset `cursor` 로 감싸 정렬 키가 �
 
 topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 
-| `send` 결과 | 행 |
-|---|---|
-| 정상 반환 | `done` |
-| `Retry`(일시 오류) | `pending`, `due_at` 을 재시도 간격만큼 뒤로. 횟수가 다 찼으면 `dead` |
-| `GiveUp`(영구 오류 — 번호·주소 오류) | 곧바로 `dead` |
-| 그 밖의 예외(처리기 버그 등) | `Retry` 와 같다(`last_error` 에 예외 이름). 그 행만 — 같은 바퀴의 다른 행은 그대로 처리한다 |
+처리기는 오류를 갈래로 올리고, 워커가 `core.errors.worker_outcome(exc, phase="send")` 로 행 결과를 정한다.
+
+| `send` 결과 | 행 | `failed` 콜백 | 곁가지 |
+|---|---|---|---|
+| 정상 반환 | `done` | — | — |
+| `Transient`(일시 오류) | `pending`, `due_at` 을 재시도 간격만큼 뒤로. 횟수가 다 찼으면 `dead` | 다 찼을 때만 | 다 차면 운영 알림 |
+| 그 밖의 예외(처리기 버그 등) | `Transient` 와 같다(`last_error` 에 예외 이름). 그 행만 — 같은 바퀴의 다른 행은 그대로 처리한다 | 다 찼을 때만 | 다 차면 운영 알림 |
+| `Rejected`·`NotFound`·`Conflict`·`NotPermitted`(다시 해도 같은 결과) | 곧바로 `dead` | 1 | `NotPermitted` 면 보안 기록 `worker.denied`(`meta.source` = `outbox:<topic>`) |
+| `NeedsHuman`(보냈는지 모름) | `unknown` — 다시 보내지 않는다 | 1 | 운영 알림 |
+| 설정 오류(`KitConfigError`·`ImproperlyConfigured`) | 곧바로 `dead` | 1 | 운영 로그·알림 |
+
+- `last_error`·콜백 글: `Transient`·`Rejected`·`NeedsHuman` 클래스 자체는 메시지만, 그 밖은 `클래스: 메시지`.
+- `failed` 콜백이 예외를 내면 행 상태는 위 표대로 두고 예외를 운영 로그에 남긴다(재시도하지 않는다).
+- `lookup` 이 예외를 내면 처리기 버그와 같은 길(재시도)이다 — `pending` 으로 돌아간 행은 다음 집기에서 `lookup` 없이 `send` 한다(기존 결함 E1 #80, 벡터 `compat/errors/worker.json#outbox_e1_*`).
 
 - 결과는 **지금 임대 주인일 때만** 쓴다(`status=sending AND attempts=<집을 때 값>` 조건부 갱신). 임대가 끝나 다른 워커가 다시 집은 뒤에 늦게 끝난 워커는 아무것도 바꾸지 않고 `failed` 도 부르지 않는다.
 
 - 임대가 끝난 `sending` 행 = 앞 워커가 보내다 죽었다. 다시 집은 워커는 보내기 **전에** `lookup` 을 부른다: `done`(이미 닿음 → 보내지 않고 `done`) · `not_found`(다시 보낸다) · `unknown`(재조회할 수 없는 처리기 → 보내지 않고 `unknown`, 사람 확인 대기).
 - `dead`·`unknown` 으로 끝나면 `failed` 를 불러 업무 쪽 상태를 맞춘다.
 - 외부에 `idempotency_key` 를 같이 보낼 수 있으면 보낸다. 받는 쪽 처리기도 이 키로 중복을 버린다.
+
+### 전이표 `outbox.OUTBOX`
+
+| 상태(분류) | `pending`(open)·`sending`(leased)·`done`(done)·`dead`(failed)·`unknown`(needs_human) |
+|---|---|
+| 생성 | `pending` 만(`enqueue` 가 `check_initial`) |
+
+| 간선 | 출발 → 도착 | 쓰는 자리 · guard |
+|---|---|---|
+| `pick` | `pending`(`due_at <= NOW`)·`sending`(`locked_until < NOW`) → `sending` | `worker.claim` — 잠금 조회로 읽은 상태·`attempts`. `attempts+1`·`locked_until` 을 함께 쓴다 |
+| `finish`·`retry`·`give_up`·`uncertain` | `sending` → `done`·`pending`·`dead`·`unknown` | `worker._finish`·`_retry` — 주인 표지 `attempts=<집을 때>` |
+| `cancel` | `pending` → `done` | 예약 호출 취소(`jobs.calls.cancel`)·메시지 취소(`notify.cancel`) — 잠금 아래 |
+| `requeue`(수동) | `dead`·`unknown` → `pending` | `outbox.requeue` 만 |
+
+벡터 [`vectors/core/outbox/transitions.json`](../vectors/core/outbox/transitions.json)(`as_table()`).
+
+### 재큐 `outbox.requeue(row_id, *, actor)`·`manage.py kit_outbox requeue <id>`
+
+- `dead`·`unknown` 행을 `pending` 으로 — `due_at=now`, `locked_until`·`finished_at` 비움. 재큐의 한 길이다(`kit_outbox requeue`·`kit_events requeue` 가 이것만 부른다).
+- `attempts` 는 **되돌리지 않는다** — 주인 표지라서 되돌리면 늦은 옛 워커의 마감이 다시 맞는다. 재시도 몫은 `max_attempts = attempts + 8` 로 늘리고, 재시도 간격표는 처음부터 다시 돈다(`(attempts−1) mod 7 + 1` 번째 간격).
+- topic 별 적격 훅 `@outbox.requeue_check(topic)` — `fn(row) -> None`, topic 마다 하나(다른 함수를 겹쳐 등록하면 `KitConfigError`). 간선을 쓰기 전에 부르고, `Rejected` 를 올리면 행은 그대로다.
+- 없는 행 `NotFound`, 다른 상태 `IllegalTransition`(409). 명령은 종료 코드 1. 성공하면 운영 로그 `sandcorp_kit.ops` 에 `actor` 와 함께 남긴다.
 
 ### 워커 `manage.py kit_worker`
 
@@ -287,9 +325,237 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 | 경로 | 200 | 503 |
 |---|---|---|
 | `GET /healthz` | 프로세스가 요청을 받는다(바깥 상태를 보지 않음) | — |
-| `GET /readyz` | `{"status": "ok", "checks": {"db": "ok", "outbox": "ok", "worker": "ok"}}` | DB 실패(`db: down`), `OUTBOX_MAX_LAG` 보다 오래 밀린 `pending` 행(`outbox: backlog:<건수>`), 90초 안 박동 없음(`worker: stale`) 중 하나라도 |
+| `GET /readyz` | `{"status": "ok", "checks": {"db": "ok", "outbox": "ok", "worker": "ok", "ops": "ok"}}` | DB 실패(`db: down`), `OUTBOX_MAX_LAG` 보다 오래 밀린 `pending` 행(`outbox: backlog:<건수>`), 90초 안 박동 없음(`worker: stale`), 적용 안 된 `kit_core` 마이그레이션·운영 설정 전역 행 없음(`ops: not_migrated`) 중 하나라도. 본문 `status` 는 `unavailable` |
 
 워커 박동 감시는 워커 밖에서 한다(납품 운영 템플릿).
+
+## 구독 `core.events`
+
+사건 하나를 구독 그룹마다 정확히 한 번 처리한다. 발행은 업무 트랜잭션 안의 Outbox 행(topic `core.event`), 배달은 워커다.
+
+### 발행 `emit(name, *, payload, aggregate=None, tenant=<문맥>, actor=None, source="kit", event_id=None, occurred_at=None, stable_occurred_at=False, signal=None, sender=None)`
+
+- 이름은 `spec/events.md` 의 카탈로그(`KIT_EVENTS` 11개) 또는 `declare_event(name)` 로 더한 것. 없는 이름·형식 틀린 이름은 설정 오류.
+- 동기 신호(`signal`)를 먼저 보내고(인자 그대로), 구독 그룹마다 Outbox `core.event` 행 하나. 행의 `tenant` 는 사건의 테넌트, `idempotency_key` 는 `event_key`.
+- 봉투 `EventEnvelope`: `event_id`·`source`·`name`·`tenant_id`·`aggregate`·`occurred_at`·`received_at`·`deadline_basis`·`schema_version`·`payload`·`actor`.
+
+### 구독자 `@subscriber(name, *, group)`
+
+- 앱의 `subscribers.py` 에 둔다(`kit_core` 가 앱 적재 때 모은다). `(name, group)` 겹침·없는 이름·틀린 그룹 형식은 설정 오류.
+- 구독자 효과는 **DB 쓰기와 `follow_up(topic, payload, *, name)` 뿐**이다. `follow_up` 행의 `idempotency_key` 는 `<group>:<event_key>:<name>` 로 고정 — 재배달해도 같은 행이다.
+
+### 처리 표 `ProcessedEvent`
+
+| 열 | 내용 |
+|---|---|
+| `event_key` | 유일. `sha256(tenant|source|name|group|event_id)` — 칸에 `%`·`|` 가 있을 때만 퍼센트 인코딩, 전역은 `-`. 벡터 `vectors/core/event-key.json` |
+| `tenant`·`source`·`name`·`group`(열 `subscriber_group`)·`event_id`·`processed_at` | 기록 |
+
+배달: 세이브포인트 안에서 처리 표 행을 넣고, 그 유일 제약 위반만 「이미 처리됨」(구독자 0번)으로 본다. 다른 무결성 오류는 그대로 올린다. 구독자 예외 → 처리 표 행도 롤백(재시도에서 1번). 임대가 끝난 행의 `lookup` 은 처리 표를 본다.
+
+### 수신 기한
+
+`EVENTS.REPLAY_DAYS`(기본 400일). 기준은 키트 사건·`stable_occurred_at=True` 출처는 `occurred_at`, 그 밖은 봉투의 `received_at`(재시도·재큐가 바꾸지 않는다). 밖이면 배달은 `EventTooOld`(400 `event_too_old`, 행 `dead`), `kit_outbox requeue` 는 `requeue_check("core.event")` 훅이 거부하고 상태를 바꾸지 않는다.
+
+### 효과 입구 가드
+
+배달 중에는 문맥 표지(`core.effects.delivering`)가 서고, 효과 입구가 `guard_effect` 로 표지를 보면 설정 오류 `SubscriberSideEffect`(→ 행 `dead` + 운영 알림, 처리 표 행 롤백). 표지 밖에서는 아무것도 하지 않는다.
+
+| 효과 입구 | 막는 자리 |
+|---|---|
+| 바깥 HTTP | 전송기 `Transmitter.fetch`(관문 `core.outbound`) |
+| 알림 채널 | `notify.channels.channel_for()`, 키트 채널의 `send`(`FakeChannel`·`SmtpChannel`·`SolapiChannel`)·`status`(솔라피) |
+| AI 제공자 | `ai.providers.provider()`, 키트 제공자의 `complete` |
+| 메일 | `core.mail.GuardedBackend.send_messages` — Django `send_mail`·`EmailMessage.send` 가 모두 지난다 |
+
+메일: 기본 메일 연결을 `sandcorp_kit.core.mail.GuardedBackend` 로 두고(5.2–6.0 `EMAIL_BACKEND`, 6.1 `MAILERS["default"]["BACKEND"]`), 원래 백엔드는 `SANDCORP_KIT["EMAIL_BACKEND"]`(기본 SMTP). 생성 인자는 원래 백엔드로 그대로 간다. 점검 `kit_core.E141`. 허용 메일 연결은 이 기본 연결 하나다.
+
+정적 검사(보조):
+
+| 검사 | 잡는 것 |
+|---|---|
+| ruff banned-api | `smtplib.SMTP`·`SMTP_SSL`·`LMTP`(예외 클래스는 허용) |
+| `tools/check_effects.py` F001 | `get_connection(backend=…)`·`get_connection("…")` |
+| `tools/check_effects.py` F002 | `subscribers.py` 의 효과 모듈 import — `core.outbound`·`core.mail`·`notify.channels`·`notify.solapi`·`ai.providers`·`django.core.mail`·`smtplib`·바깥 HTTP·소켓 |
+
+예외 줄은 끝에 `# check_effects: allow — <까닭>`.
+
+### 입구
+
+| 입구 | 성공 | 거부 |
+|---|---|---|
+| 첫 배달 | `test_core_events.py::test_first_delivery_calls_subscriber_once_and_records` | `test_core_events.py::test_subscriber_exception_rolls_back_record_and_retry_calls_once` |
+| 임대 만료 재배달 | `test_core_events.py::test_lease_expired_redelivery_does_not_call_again`(처리 표 → 0번) | 위와 같음 |
+| 같은 바깥 사건 다시 | `test_core_events.py::test_same_external_event_again_is_zero_and_other_tenant_or_source_is_each_once` | `test_core_events.py::test_same_external_event_in_a_new_outbox_row_is_zero` |
+| 키 직렬화·NULL·동시 INSERT | `vectors/core/event-key.json`, `test_core_events.py::test_event_key_fields_do_not_collide` | `test_core_events.py::test_concurrent_delivery_of_same_key_records_one`(PostgreSQL·MySQL, SQLite 는 한 연결 순차) |
+| 수신 기한 | `test_core_events.py::test_kit_event_deadline_uses_occurred_at_with_400_day_boundary` | `test_core_events.py::test_external_without_stable_occurred_at_uses_received_at` |
+| `kit_outbox requeue` | `test_core_events.py::test_requeued_processed_event_calls_zero[kit_outbox]` | `test_core_events.py::test_kit_outbox_requeue_of_too_old_event_is_refused_and_unchanged[kit_outbox]` |
+| `kit_events requeue`·`dead` | `test_core_events.py::test_requeued_processed_event_calls_zero[kit_events]`(처리된 사건 → 0번), `test_kit_events_dead_lists_dead_event_rows_only` | `test_core_events.py::test_kit_outbox_requeue_of_too_old_event_is_refused_and_unchanged[kit_events]`(수신 기한 밖), `test_kit_events_requeue_refuses_non_event_row_and_missing_id` |
+| 동기 신호 → `emit`(11개) | 각 모듈 `test_compat_vector_*`(신호·봉투 벡터), `test_ai_run.py::test_run_completed_signal_inside_settle_then_subscriber_row` | `test_ai_run.py::test_run_completed_rollback_drops_receiver_writes_and_rows`(롤백 → 수신자 쓰기·구독 행 0) |
+| 구독자 예외·롤백 | `test_core_events.py::test_subscriber_exception_rolls_back_record_and_retry_calls_once`(재시도에서 1번) | 위와 같음(처리 표 행 없음) |
+| 직접 효과 | `test_core_effects.py::test_same_helper_outside_delivery_passes`(배달 밖 같은 도우미 통과)·`test_follow_up_is_allowed_in_subscriber` | `test_core_effects.py::test_effect_through_helper_in_subscriber_is_refused`(`send_mail`·`EmailMessage.send`·전송기·`channel_for`·`provider`)·`test_held_channel_and_provider_are_refused_too`, 감싸지 않은 메일 → `test_unwrapped_mail_backend_is_e141`, `subscribers.py` import → `test_effect_path_is_reported` |
+| 다른 무결성 오류 | 해당 없음(거부만) | `test_core_events.py::test_other_integrity_error_in_subscriber_is_not_swallowed` |
+| 마이그레이션 `0004_processed_events` | `test_core_events.py::test_processed_events_migration_rollback_then_forward` | 위와 같음(되돌림) |
+| 데모(종단) | 명단 확정(HTTP) → 봉투 → 구독 배달 → 후속 처리기 메일 한 통: `example/tests/test_student_import.py::test_committed_import_reaches_summary_mail_through_subscriber`. 구독자 단위: `example/tests/test_subscribers_demo.py::test_import_committed_queues_summary_mail_outside_delivery` | `example/tests/test_subscribers_demo.py::test_subscriber_sending_mail_directly_is_dead_without_mail` |
+
+## 상태 전이표
+
+`core.transitions.StateMachine` — 한 모델의 상태 열 하나에 대한 전이 선언. 대상은 ImportJob·JobRun·AiRun·Outbox 넷뿐이다(`Message` 등은 보존 계약 벡터로만 고정).
+
+| 선언 | 뜻 |
+|---|---|
+| `kinds` | 상태마다 분류 하나 — `open`·`leased`·`done`·`failed`·`needs_human`. 열거형(choices)과 같은 집합 |
+| `initial` | 새 행이 가질 수 있는 상태(`check_initial`) |
+| `edges` | 이름 → `Edge(from_, to, where=, manual=)`. 도착 상태는 하나. `from_=ANY` 는 상태 조건 없음 |
+| `where` | 상태 밖 적격 조건(지금 코드의 식 그대로). 시각은 `NOW`(전이 때 시계 값) |
+| `manual` | 관리 명령만 쓰는 간선. 끝 상태(`done`·`failed`·`needs_human`)에서 나가는 간선은 이것뿐 |
+
+- `transition(qs, pk, edge, *, guard=None, **fields)` → 바뀐 행 수. `UPDATE … SET <field>=to, **fields WHERE pk [AND <field> IN from_] AND where AND guard`. 테넌트 모델은 `scoped_update`. `RETURNING` 을 쓰지 않는다. `fields` 에 상태 칸이 오면 `KitConfigError`(도착 상태는 간선이 정한다 — `mirror` 도 같다).
+- `transition_or_raise` — 0행이면 다시 읽어 `NotFound`(행 없음) 또는 `IllegalTransition`(409 `illegal_transition`, extra `current`·`edge`). 모델별 `error=` 로 바꿀 수 있다.
+- `can`·`check` — DB 없는 판단. 없는 간선 이름은 `KitConfigError`.
+- 임대(열·주인 표지·길이·회수 식)는 부르는 헬퍼가 소유하고 `guard`·`fields` 로 넘긴다. 이벤트·신호·감사는 부른 서비스 함수가 낸다.
+- `as_table()` — 내보내기 모양. 벡터 `core/transitions/kit-testapp-ticket.json`.
+- 같은 (모델, 필드)를 두 번 선언하면 `KitConfigError`. 시작 검사 `kit_core.E111` — 분류 ≠ 열거형, 모르는 분류·상태, 끝 상태에서 나가는 수동 아닌 간선.
+- 경합 결과(같은 행을 두 워커가 집으면 하나만 1행)는 PostgreSQL·MySQL 에서만 약속한다.
+- `mirror(obj, edge, **fields)` — 이미 쓴 전이를 메모리의 행에 옮긴다(DB 쓰기 없음). 같은 행을 이어 쓰는 헬퍼가 새 `attempts` 를 주인 표지로 쓰게 한다.
+- 선언: Outbox `core.outbox.OUTBOX`(위 「Outbox·워커」), JobRun `jobs.runner.RUNS`(spec/modules/jobs.md), ImportJob `sheets.importing.IMPORT`(spec/modules/sheets.md), AiRun `ai.budget.AI_RUNS`(spec/modules/ai.md).
+- `check_initial(state, obj=None)` — `obj` 를 주면 저장 전 행의 상태 칸을 그 상태로 채운다(받은 새 인스턴스를 `save(force_insert=True)` 하는 `ai.budget.reserve`).
+- 아직 옮기지 않은 대상 `core.transitions.UNMOVED` 는 비었다(넷 모두 옮김).
+
+### 입구
+
+| 입구 | 성공 | 거부 |
+|---|---|---|
+| 선언·내보내기 `as_table` | `test_core_transitions.py::test_registered_and_table_matches_vector`, 대상마다 `test_core_transitions_outbox_jobrun.py::test_table_matches_vector`·`test_core_transitions_import_ai.py::test_table_matches_vector` | `test_duplicate_registration_refused`(같은 (모델, 필드) 두 번 → `KitConfigError`) |
+| 시작 검사 `kit_core.E111` | `test_e111_clean_with_registered_machines` | `test_problems_and_e111` |
+| `can`·`check` | `test_can_and_check` | `test_unknown_edge_is_config_error` |
+| `check_initial(state, obj=None)` | `test_check_initial`, `test_outbox_enqueue_only_initial_state`·`test_jobrun_create_only_initial_states`·`test_import_created_only_validated`·`test_airun_created_only_pending_or_budget_exceeded` | `test_check_initial` 과 위 넷 — initial 밖 상태 → `IllegalTransition`(`edge=create`) |
+| `transition` | `test_transition_writes_target_and_fields`·`test_claim_reclaims_only_expired_lease`·`test_now_follows_clock`·`test_any_edge_from_terminal` | `test_transition_wrong_source_changes_nothing`·`test_transition_guard_mismatch_changes_nothing`(0행), `test_state_field_in_fields_is_config_error`(`fields` 에 상태 칸) |
+| `transition_or_raise` | `test_transition_or_raise` | 같은 시험(`NotFound`·`IllegalTransition` 409) |
+| `mirror` | `test_outbox_worker_results`(워커가 이어 쓰는 행) | `test_state_field_in_fields_is_config_error`(`mirror` 도 상태 칸 거부) |
+| 경합(두 연결 같은 행) | `test_concurrent_claim_only_one_wins`·`test_airun_two_connections_settle_once`(PostgreSQL·MySQL) | 같은 시험(하나만 1행) |
+| 대상별 전이(Outbox·JobRun·ImportJob·AiRun) | `test_core_transitions_outbox_jobrun.py`·`test_core_transitions_import_ai.py`, 보존 계약 `test_vectors_core_compat_transitions.py` | `test_outbox_result_edges_refuse_other_states`·`test_jobrun_edges_refuse_finished_row`·`test_airun_double_settle_second_is_zero_rows`·`test_airun_settle_to_unknown_state_is_config_error` |
+| ImportJob 쓰기 입구 — HTTP 올리기·확정(`sheets/http.py`) | `test_import_commit_edge`, 데모 `example/tests/test_student_import.py::test_preview_then_valid_only_commit`·`test_revalidation_failure_returns_to_validated_and_commits_again` | `test_import_created_only_validated`, `test_vectors_core_compat_import_ai.py::test_import_e3_late_first_commit` |
+| ImportJob 관리 명령 | 해당 없음 — `kit_sheets` 에 올리기·확정 관리 명령이 없다(입구는 HTTP 뿐) | 해당 없음 — 같은 까닭 |
+| 관리 화면 `kit_core.E121` | `test_admin_with_readonly_state_passes` | `test_admin_with_editable_state_is_e121` |
+| 상태 쓰기 검사(아래) | `test_check_transitions.py::test_allowed_write_is_not_reported`·`test_review_allowed_writes`·`test_repo_state_writes_match_moves_list` | `test_state_write_is_reported`·`test_review_bypasses_are_reported`·`test_scope_includes_module_import_and_get_model` |
+| 데모 | `example/tests/test_state_writes_demo.py::test_demo_has_no_editable_state_admin` | 해당 없음 — 데모는 상태를 쓰는 화면이 없다 |
+
+### 상태 쓰기 검사 `tools/check_transitions.py`
+
+대상(`StateMachine` 선언 + `UNMOVED` + 운영 설정 `core/ops.py` `GUARDED`)의 **보호 열**(상태 열. 임대 열 `locked_until`·`attempts` 와 그 밖의 칸은 막지 않는다)에 닿을 수 있는 쓰기를 기본 거부한다. 보는 모듈은 대상 모델을 이름으로 import 하는 모듈, import 한 모듈의 속성으로 대상 모델에 닿는 모듈(`from …core import models; models.Outbox…`), `get_model` 을 부르는 모듈(이름이 리터럴이 아니어도), 그 모델의 앱 모듈 전부다.
+
+| 규칙 | 막는 꼴 |
+|---|---|
+| S000 | 표지 잘못 — 까닭 없음, `not-target` 에 대상·모르는 모델, 마이그레이션 밖 `migration` 표지 |
+| S001 | `update`(`**동적`·대상 QuerySet 의 위치 인자·`QuerySet.update(qs, …)` 포함)·`scoped_update`·`scoped_bulk_*`(import 별칭·모듈 속성 `scoped.scoped_update`·지역 대입 포함)·`_update`·`create(<보호 열>=<initial 밖>)`·`get_or_create`/`update_or_create`(`defaults` 키·동적)·`bulk_update`(필드 변수 포함)·`bulk_create` |
+| S002 | `obj.<보호 열> = …`·`setattr(obj, <이름>, …)`(이름이 변수면 동적) |
+| S003 | `save()` — 보호 열을 뺀 `update_fields` 리터럴만 통과. 없거나 변수면 거부. 대상 모델의 위치 인자 `save(x)`(Django 5.2 는 받는다)·`<Model>.save(obj)` 도 거부. `save(force_insert=True)` 는 그 앞에서 같은 함수가 **그 모델의 전이표**(`NAME = StateMachine(<Model>, …)`)로 **그 객체**에 `check_initial(<상태>, <객체>)`(또는 `obj=`)나 `check_initial(<객체>.<상태 열>)` 을 불렀을 때만 통과(새 행) |
+| S004 | `raw()`·`extra()`·`cursor()`·`RawSQL` |
+| S005 | 대상 모델을 등록한 `ModelAdmin` 이 보호 열을 `readonly_fields` 에 두지 않음. 열 전부가 보호 열(`*` — 운영 설정)인 모델은 `core.admin.ReadOnlyAdmin` 바탕이 아님(런타임 점검 `kit_core.E121` 과 같은 규칙) |
+| S006 | 신뢰된 쓰기 진입점 — `trusted_entry()` 를 `management/commands/`·`migrations/` 밖에서, `migrate_values()` 를 `migrations/` 밖에서 부름(검사하는 파일 전부. `core/ops.py` 와 시험은 뺀다) |
+
+- **receiver 판정**: `<Model>.objects`·`_default_manager`·`_base_manager` 사슬(`.iterator()` 포함), 모듈 속성 `models.<Model>`, 지역 별칭(`qs = Outbox.objects.filter(…)` — 다시 대입되면 마지막 대입, 분기마다 다르면 해석 불가), 반환 주석이 `QuerySet[<Model>]`·`<Model>` 인 함수(같은 모듈 → import 한 이름), `<Model>(…)`·`get/first/last/create/get_or_create`·`get_scoped`·`apps.get_model(…)`, `for x in <QuerySet>`, 인자·지역 타입 주석, 모델 메서드의 `self`·`super()`.
+- **통과**: 다른 모델로 해석된 쓰기(같은 앱 `Message`·`AiBudget` 포함), 모델이 아닌 타입 주석의 객체(`record: LogRecord`), 해석 못 해도 보호 열이 리터럴로 안 보이는 쓰기(`.update(reserved=…)`, 보호 열 없는 `update_fields`), 대상 모델로 해석되지 않는 receiver 의 위치 인자 `save(…)`·`update(…)`(통합 문서·사전 등 다른 객체).
+- **거부 고치기**: 동작을 바꾸지 않는 타입 주석을 더하거나 그 문장에 `# transitions: not-target <Model> — <까닭>`(검사기가 그 모델이 대상 밖인지 본다).
+- **허용 자리**: `core/transitions.py`·`core/ops.py`·`core/scoped.py`(범용 쓰기 도구 — 호출자를 `scoped_*` 규칙으로 본다), 시험. 데이터 마이그레이션은 파일에 `# transitions: migration — <까닭>` 이 있을 때만.
+- **옮길 자리**: 지금 코드에 남은 자리는 `tools/check_transitions_moves.txt`(줄 꼴 `<파일> <함수> <규칙> <모델|?>`)에 둔다. 목록 밖 위반도, 옮겨서 사라진 목록 줄도 실패다(`--list` 로 지금 자리를 찍는다). 넷을 모두 옮겨 비었다.
+- CI(`pr-check`)가 `check_tenancy.py` 옆에서 돌린다. 시작 검사 `kit_core.E121` — 관리 화면에 등록된 대상 모델의 상태 열이 `readonly_fields` 밖이면 오류(`django.contrib.admin` 을 깔았을 때만).
+
+## 운영 설정 `core.ops`
+
+업무 정책값(예약 취소 마감, 수수료 bp)을 재배포 없이 바꾸고 이력을 남긴다. 배포 설정(`SANDCORP_KIT` — 환경마다 다른 것·비밀·바깥 주소)과 겹치지 않는다.
+
+### 선언
+
+`ops_setting(name, kind, *, default, scope, label, read_scope=None)` 을 앱의 `ops.py` 에 둔다. `kit_core` 앱 적재 때 `autodiscover_modules("ops")` 로 모아 `OPS` 사전에 넣는다.
+
+| 규약 | 내용 |
+|---|---|
+| 이름 | `<모듈>.<…>` 소문자(`[a-z][a-z0-9_]*` 토막 둘 이상). 겹침·틀린 이름·기본값 범위 밖은 설정 오류(`KitConfigError`) |
+| 비밀 | 선언할 수 없다 — 이름 토막(`.`·`_` 로 가른 낱말) 하나가 `secret`·`password`·`passwd`·`pwd`·`token`·`key`·`apikey`·`privatekey`·`credential`(뒤에 `s` 붙어도)이면 설정 오류 — `x.solapi_key`·`x.api_token`(`test_bad_declaration_is_config_error`) |
+| 형식(저장 모양) | `Int(min, max)`(정수, bool 아님)·`Decimal(min, max, places)`(글 `"1.50"` — 자릿수 넘침은 `out_of_range`)·`Bool()`·`Choice(values)`·`Text(max_len)`·`Duration(min, max)`(정수 초 — `timedelta` 도 받음) |
+| `scope` | `global`(전역 행만) · `tenant`(테넌트 행 → 전역 행 → 선언 기본값) |
+
+### 저장
+
+| 표 | 칸 |
+|---|---|
+| `OpsSettings` | `scope_key`(`"*"` 전역, 아니면 테넌트 id — 유일 제약 `kit_core_opssettings_scope_key`)·`tenant`(null)·`values`(JSON)·`version` |
+| `OpsSettingChange` | `scope_key`·`tenant`·`name`·`before`·`after`·`actor_user_id`·`actor_sub`·`via`(`web`·`api`·`cli`·`migration`)·`reason`·`at` — 바꾼 이름 하나에 행 하나 |
+
+- 전역 행은 마이그레이션 `kit_core.0003_ops_settings` 가 만든다(되돌리면 표와 함께 없다).
+- 유일 키는 기본 키와 `scope_key` 둘뿐이다(MySQL 시험이 `information_schema.STATISTICS` 로 확인).
+- 직접 ORM 쓰기는 상태 쓰기 검사기가 막는다(열 전부가 보호 열, `GUARDED`). 관리 화면은 `ReadOnlyAdmin`(추가·변경·삭제 권한 없음) — 아니면 `kit_core.E121`.
+- 존재 검사: 시스템 점검(`Tags.database` — `manage.py check --database default` 로 배포 뒤 돈다)은 경고만 낸다. `migrate` 도 적용 전에 DB 와 함께 이 점검을 돌리므로 막지 않는다 — `kit_core` 마이그레이션이 남았으면 `kit_core.W131`, 다 적용했는데 전역 행이 없으면 `kit_core.W132`(복구 `kit_ops restore-global` — 0003 이 이미 적용돼 `migrate` 로는 행이 안 생긴다), DB 에 닿지 못하면 `kit_core.W133`. 배포 점검을 실패로 끝내려면 `--fail-level WARNING`. 강제는 `/readyz` `checks.ops`(503)와 쓰기 409 `ops_not_migrated`(전역 행이 없으면 메시지에 `kit_ops restore-global`).
+- 복구 `kit_ops restore-global`(`core.ops.restore_global_row`): 전역 행을 빈 값·`version=0` 으로 다시 만든다(있으면 그대로). 표가 없으면 `ops_not_migrated`.
+
+### 쓰기 `update_ops_settings(principal, {name: value}, *, tenant, reason, entry=None)`
+
+한 `transaction.atomic()`: 표·전역 행 확인 → (테넌트면) 행 upsert(`bulk_create(update_conflicts=True, update_fields=["scope_key"])`, `unique_fields=["scope_key"]` 는 `supports_update_conflicts_with_target` 일 때만) → 범위 행 `SELECT … FOR UPDATE` → 바뀐 이름만 `version+1`·이력 → 감사 → 신호. 값이 하나도 안 바뀌면 아무것도 쓰지 않는다.
+
+| 입력 | 결과 |
+|---|---|
+| 빈 값 | 400 `invalid_args`(`fields.values=["required"]`) |
+| 등록부 밖 이름 | 400 `unknown_setting`(`fields={이름: ["unknown_setting"]}`) |
+| 형식·범위 밖 | 400 `invalid_args`(`fields={이름: ["out_of_range"|"invalid_type"]}`) |
+| 전역 전용 이름 + 테넌트 | 400 `invalid_args`(`fields={이름: ["global_only"]}`) |
+
+하나라도 틀리면 아무것도 바꾸지 않는다.
+
+**쓰기 행렬** — 함수 안에서 판정한다(뷰·명령·관리 화면이 따로 판정하지 않는다).
+
+| 주체 | 테넌트 값 | 전역 값(`tenant=None`) |
+|---|---|---|
+| 사람(`kind=user`, `via` ∈ web·api) | 주체 테넌트 = 대상(아니면 404 `not_found`) + `kit_settings.update`(+ 값의 `read_scope`) — 없으면 403 `insufficient_scope` | 403 `forbidden` |
+| `system` + 진입점 표지(`trusted_entry("cli"|"migration")`) | 됨(이력 `via` = 표지) | 됨 |
+| AI·MCP·작업·OAuth 클라이언트·표지 없는 `system` | 403 `forbidden` | 403 `forbidden` |
+| perm 미설치 | 사람은 501 `feature_unavailable`(`module: perm`) | 관리 명령만 |
+
+- `TrustedEntry` 는 `trusted_entry()` 로만 만든다(직접 만들면 `TypeError`). 검사기 S006 이 부르는 자리를 관리 명령·마이그레이션으로 묶는다.
+- **무결성 오류**: `core.integrity.is_violation(error, OpsSettings, "kit_core_opssettings_scope_key")` 만 처리한다 — 이름은 PostgreSQL `diag.constraint_name`, MySQL 1062 글의 키, SQLite 열 묶음 → 모델 제약. 다른 제약의 `IntegrityError` 는 그대로 올린다. MySQL 교착(1213)은 `Transient`(503, 재시도 없음).
+- **감사**: `kit_audit` 이 있으면 같은 트랜잭션에서 `record_change("core.ops_setting.update", target_type="kit_core.OpsSettings", target_id=<scope_key>, changes={이름: [before, after]}, meta={reason, via, version})` 한 행. 실패하면 설정·이력도 롤백된다. 없으면 이력만.
+- **신호** `kit_ops_setting_changed(tenant_id, changes, via)` — 트랜잭션 안에서 한 번.
+
+### 읽기 `SETTING.get()`
+
+| 규약 | 내용 |
+|---|---|
+| 값 | `tenant` 키: 테넌트 행 → 전역 행 → 선언 기본값. `global` 키: 전역 행 → 기본값. 테넌트는 지금 문맥(`current_tenant_or_none` — 단일 모드는 기본 테넌트). 파이썬 값으로 돌려준다(`Decimal`·`timedelta`) |
+| 다시 검사 | 저장 값을 지금 선언으로 다시 검사한다(`Kind.load`). 범위 밖·형식 틀림이면 다음 단계로 넘어가고 운영 로그 `sandcorp_kit.ops` 경고 |
+| 마이그레이션 전 | 표가 없으면 선언 기본값 + 운영 로그. 읽기는 savepoint 안에서 해 바깥 트랜잭션을 깨지 않는다. 표가 있는데 난 DB 오류는 그대로 올린다 |
+| `resolve(tenant_key)` | 값·저장 모양·출처(`tenant`·`global`·`default`) — `GET`·`kit_ops list` 가 쓴다 |
+
+**스냅숏 `ops_scope()`** — ContextVar 범위. 들어갈 때 새 스냅숏, 나올 때 이전 범위를 토큰으로 복원(중첩 가능).
+
+| 규약 | 내용 |
+|---|---|
+| 키 | `{테넌트 id 또는 None: (전역 행 값, 테넌트 행 값)}`. 범위 안 첫 `get()` 이 그 테넌트의 `WHERE scope_key IN ('*', <id>)` 한 번. `with_tenant` 로 테넌트를 바꾸면 그 테넌트가 따로 한 번 — 다른 테넌트 값을 쓰지 않는다 |
+| 범위 밖 | `get()` 마다 DB |
+| 여는 곳 | `TenantMiddleware`(요청마다), 워커(Outbox 행마다 — 구독 배달 `core.event` 도 Outbox 행이다), `kit_jobs`(`JobRun` 마다 — 테넌트 하위 실행 포함), `KitCommand`(명령 하나) |
+| 비동기 | 스냅숏은 변경 불가 사전을 통째로 갈아 끼운다. 자식 task 는 ContextVar 복사로 같은 범위 객체를 보고, 자식이 연 범위는 부모에 새지 않는다 |
+| 쓰기 뒤 | `update_ops_settings` 가 값을 바꾸면(행 저장 뒤) 지금 범위와 **바깥 범위 전부**의 스냅숏을 버리고 그 범위가 끝날 때까지 `get()` 마다 DB 에서 읽는다(전역 값 변경이 모든 테넌트 fallback 에 닿는다). 같은 범위 객체를 보는 자식 task 의 쓰기도 같다. 커밋 뒤에도 다시 만들지 않는다 — 바깥 롤백 뒤 옛 값이 보인다 |
+| 캐시 | 프로세스 간 캐시 없음 |
+
+**보기** — `GET /kit/ops/settings` → `{"tenant": slug|null, "settings": [{name, label, scope, kind, value, source, hidden}]}`(이름 순). 테넌트는 요청 문맥이고, 주체의 테넌트가 다르면 404. `read_scope` 가 있는 값은 주체가 그 스코프가 없으면(perm 미설치면 늘) `value`·`source` 가 `null`, `hidden: true` — 이름·형식은 보인다. `value` 는 저장 모양(Decimal 글·Duration 초). `kit_ops list [--tenant <slug> | --global]` 은 `<범위> <이름>=<JSON 값> (<출처>)` 줄이고(빼면 단일 모드는 기본 테넌트, 다중 모드는 전역), 운영자 셸이라 숨기지 않는다.
+
+### 입구
+
+| 입구 | 성공 시험 | 거부 시험 |
+|---|---|---|
+| `PATCH /kit/ops/settings` `{"values", "reason"?, "tenant"?}`(`tenant` 빼면 요청 문맥, slug, `null` 은 전역) | `test_core_ops.py::test_owner_patch_writes_tenant_value_history_audit_signal`, 데모 `test_ops_settings_demo.py` | `test_viewer_without_scope_is_403`·`test_read_scope_value_needs_that_scope_too`·`test_other_tenant_is_404`·`test_human_global_write_is_403`·`test_global_only_key_with_tenant_is_rejected`·`test_unknown_or_out_of_range_changes_nothing`·`test_perm_not_installed_is_501`·`test_system_principal_in_http_view_is_refused` |
+| `manage.py kit_ops set <이름>=<값>… (--tenant <slug> \| --global) --reason <까닭>`(값은 JSON 리터럴, 아니면 글) | `test_kit_ops_set_tenant_and_global`(이력 `via=cli`, `actor_sub=cli:kit_ops`) | `test_kit_ops_set_refusals`(없는 테넌트·`global_only`·범위 밖 → 종료 코드 1) |
+| 관리 화면 | 읽기 전용 등록(`OpsSettingsAdmin`·`OpsSettingChangeAdmin`) | `test_admin_post_is_refused`(POST → `PermissionDenied`)·`test_writable_admin_is_e121` |
+| 데이터 마이그레이션 `migrate_values(apps, {name: value}, *, tenant_slug=None, reason, declared={name: Declared(kind, scope)})` — 역사적 모델, 고정 선언으로 검사, 이력 `via=migration`, 감사 없음 | `test_migrate_values_uses_fixed_declaration`(지금 선언이 좁아도 돎, 이력 1행) | 고정 선언 밖 이름 → `KitConfigError` |
+| 직접 ORM 쓰기 | — | 검사기 `test_check_transitions_ops.py`(S001–S006) |
+| 읽기 `get()` | `test_core_ops_read.py::test_get_falls_back_tenant_then_global_then_default`·`test_ten_gets_in_scope_are_one_select`·`test_tenant_loop_reads_once_per_tenant_and_never_reuses`, 데모 `test_teacher_reads_academy_deadline_and_booking_code_sees_it` | `test_stored_value_outside_declaration_falls_to_next_step`·`test_get_before_migration_is_default_and_logs` |
+| 읽기 `GET /kit/ops/settings` | `test_get_lists_values_sources_and_kinds`, 데모 | `test_get_hides_read_scope_value_without_that_scope`·`test_get_refusals`(익명 401·다른 테넌트 회원 403·다른 테넌트 주체 404) |
+| 복구 `kit_ops restore-global`(사라진 전역 행) | `test_lost_global_row_does_not_block_migrate_and_kit_ops_restores_it`(만듦·있으면 그대로) | 표 없음 → `ops_not_migrated` |
+| 읽기 `kit_ops list` | `test_kit_ops_list_tenant_and_global` | `test_kit_ops_list_refusals`(없는 테넌트·이름=값 받음·`set` 범위 없음 → 종료 코드 1) |
+
+주체 줄 거부: `test_non_human_without_trusted_entry_is_refused`(ai·mcp·job·client·표지 없는 system)·`test_job_body_with_system_principal_is_refused`·`test_trusted_entry_cannot_be_forged`. 원자성: `test_audit_failure_rolls_back_everything`·`test_without_audit_module_history_only`·`test_outer_rollback_leaves_nothing`·`test_other_integrity_error_is_not_swallowed`·`test_concurrent_first_tenant_writes_both_land`(PostgreSQL·MySQL). 스냅숏 쓰기 뒤: `test_write_in_scope_drops_whole_snapshot_and_commit_shows_new`·`test_outer_rollback_shows_old_value`·`test_nested_inner_write_makes_outer_read_db`·`test_child_task_shares_scope_and_its_write_reaches_parent`·`test_asyncio_child_task_sees_parent_scope_and_its_own_scope_does_not_leak`·`test_next_scope_takes_new_snapshot`. 범위 연결: `test_tenant_middleware_opens_scope_per_request`·`test_worker_opens_scope_per_outbox_row`·`test_kit_jobs_tenant_sub_runs_each_open_scope`·`test_kit_command_opens_scope_per_command`. 마이그레이션 되돌림: `test_migration_rollback_then_forward`(0002 로 → readyz `not_migrated`·`W131`·쓰기 409 → 점검을 켠 `migrate` 로 0003 → 전역 행 하나, 그 행을 지우면 `W132` → `kit_ops restore-global`). 전역 행 분실 복구: `test_lost_global_row_does_not_block_migrate_and_kit_ops_restores_it`(W132 는 경고·`migrate` 통과·`kit_ops set --global` 409 → `restore-global` → 쓰기 됨).
+
+호환 벡터: 해당 없음 — 새 도구(옮기는 지금 동작이 없다).
 
 ## 시각
 
@@ -313,6 +579,77 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 `getattr(x, "now")` 처럼 문자열로 꺼내기 — 는 `tools/check_clock.py`(AST, 시험 `test_check_clock.py` 가 키트 코드를 훑는다)가 막는다.
 허용 자리는 `core/clock.py`·`core/ids.py` 뿐이다. 마이그레이션도 예외가 아니다 — 꼭 필요한 줄은 줄 단위 `noqa` 에 까닭을 단다.
 
+## 전화번호
+
+`sandcorp_kit.core.phone` — 번호를 다루는 함수는 이 파일 하나다. 규칙의 정본은 design.md M0.2 ⑥, 벡터 `vectors/core/phone.json`(값·거부 reason·엑셀 숫자 보정·`from_canonical`·`RawPhone.masked`), 호환 `vectors/core/compat/phone/sheets.json`.
+
+| 이름 | 내용 |
+|---|---|
+| `parse(text)` | 바깥 입력 하나 → `PhoneNumber`. 틀리면 `InvalidPhone(Rejected)` `code=invalid_phone`, `reason` ∈ empty·chars·length·prefix·multiple·not_mobile(`extra.reason`) |
+| `read(text)` | `parse` 또는 저장 표현(`from_canonical` — `+82…`·대표 번호 `tel:<숫자>;phone-context=+82`) 하나. 둘 다 아니면 `parse` 의 `InvalidPhone`(그 밖의 `tel:` URI 는 `chars`). 수신 거부 쓰기·대조가 쓴다(`test_read_takes_outside_syntax_or_stored_form`) |
+| `PhoneNumber` | `canonical`(E.164, 국내 전용 대표 번호는 `tel:<숫자>;phone-context=+82`)·`kind`·`legacy`·`accept_kind`·`national()`·`formatted()`·`masked()`. `from_canonical(s)` 은 저장 표현만 |
+| `RawPhone` | 파싱되지 않는 옛 저장 값. 원문과 `masked()`(뒤 4자리만) |
+| `PhoneNumberField` | `CharField(max_length=40)` 에 `canonical`. 읽으면 `PhoneNumber`(옛 값 `RawPhone`), 검증·폼은 `parse`(저장 표현도 받음) → `ValidationError(code="invalid_phone")`, 조회는 `canonical` 비교(옛 값은 원문). 기본 `pii="phone"`(필드 속성) |
+| `kit_core.W201` | 시스템 점검 경고 — `pii="phone"` 인데 `PhoneNumberField` 가 아닌 필드 |
+
+### 입구
+
+| 입구 | 성공 | 거부 |
+|---|---|---|
+| 엑셀 가져오기 `phone` 칸 | `compat/phone/sheets.json#import`·`phone.json#excel`, 데모 `test_student_import.py::test_phone_column_takes_one_number_and_rejects_the_rest` | 줄 오류 `invalid_phone` — 같은 벡터·`compat/errors/sheets-row.json#invalid_phone`·`sheets/import-files.json#row_errors_coordinates` |
+| 엑셀 내보내기 `phone` 칸 | `compat/phone/sheets.json#export`, 데모 `test_booking_export.py::test_phone_column_is_formatted_and_old_values_stay_as_typed` | 거부하지 않는다 — 옛 값은 원문(`#old_text`·`#old_two_numbers`) |
+| 모델·관리 입력(`PhoneNumberField`) | `test_core_phone_field.py::test_model_input_*`·`test_form_success_saves_canonical` | `test_model_validation_rejects_with_invalid_phone`·`test_form_rejects_with_invalid_phone`, 옛 값 `test_old_value_reads_as_raw_phone` |
+| 알림 `notify.send` | `compat/notify-phone/send.json`#hyphen·#e164_then_hyphen·#legacy_mobile_opened, `test_notify_phone.py::test_reshaped_retry_finds_same_row`, 데모 `test_booking_class_reminder.py::test_reminder_retry_with_other_shape_keeps_one_row` | `compat/notify-phone/send.json`#two_numbers·#letters·#legacy_mobile·#representative, `test_channel_policy_rejects_before_write` |
+| 알림 `queue_message` | `test_notify_phone.py::test_queue_message_entrance_parses_and_checks_policy` | 같은 시험(`010-000-0001`·`011-000-0001`) |
+| 알림 발송·대체 발송 | `test_provider_gets_national`·`test_fallback_keeps_canonical` | `test_old_waiting_row_fails_invalid_phone_without_fallback`·`test_fallback_rechecks_new_channel_policy` |
+| `recipient_for(user)` | 해당 없음 — 아직 없는 확장 지점 | 해당 없음 — 아직 없는 확장 지점 |
+| 알림 email 채널 | `compat/notify-phone/send.json`#email·#email_twice(전화로 읽지 않는다) | 거부하지 않는다 |
+| `OptOut` 쓰기 `notify.opt_out` | `test_notify_optout.py::test_opt_out_writes_canonical`·`test_opt_out_other_shape_returns_same_row`·`test_opt_out_keeps_email_as_typed`·`test_opt_out_keeps_legacy_mobile`, ORM `test_model_write_stores_canonical`·`test_get_or_create_with_typed_number_finds_canonical_row`·`test_bulk_create_and_bulk_update_store_canonical`·`test_queryset_update_stores_canonical`, 데모 `test_booking_ad_opt_out.py::test_parent_opt_out_by_phone_blocks_ads_in_every_shape` | `test_opt_out_rejects_bad_number_before_write`(`invalid_phone`, 행 0), 식 값 `test_queryset_update_refuses_expression_for_recipient`(`KitConfigError`) |
+| `OptOut` 쓰기 — 관리 화면·수신 거부 처리 | 해당 없음 — 아직 없는 입구 | 해당 없음 — 아직 없는 입구 |
+| `OptOut` 대조(광고 sms·lms·email·알림톡 대체 발송) | `compat/notify-optout/match.json`(18사례), `test_notify_optout.py::test_match_is_channel_free`·`test_unparsed_old_opt_out_still_matches_as_typed` | 거부하지 않는다 — 못 읽는 옛 거부는 원문 대조 |
+| `OptOut` 병합 이전(`kit_notify.0004_optout_merge`, 비가역) | `test_merge_keeps_canonical_row_with_earliest_date`·`test_merge_without_canonical_row_keeps_earliest`·`test_merge_renames_single_row_and_keeps_unparsed_and_email`·`test_merge_stays_inside_each_tenant` | 되돌림 `IrreversibleError` — `test_merge_migration_is_irreversible` |
+| 목록 필터 `filter[<전화>]`·`__in` | `test_notify_phone.py::test_list_filter_compares_canonical` | `test_list_filter_rejects_any_bad_value`(하나라도 못 읽으면 `invalid_filter`) |
+| 마스킹 `pii="phone"`(K30) | 규칙 `phone.mask` — `test_notify_phone.py::test_mask_rule`, 적용은 해당 없음 — K30 | 거부하지 않는다 — 못 읽는 값은 끝 4자리만 |
+| 전자서명 연락처(M10)·데모 실번호 검사(K33) | 해당 없음 — M10·K33 | 해당 없음 — M10·K33 |
+
+## 안전한 외부 HTTP
+
+`sandcorp_kit.core.outbound` — 키트에서 바깥으로 나가는 HTTP 는 모두 전송기를 거친다. 규칙의 정본은 design.md §4 M0.2 ③, 주소 벡터 `vectors/core/outbound-addresses.json`, 옮긴 입구의 호환 벡터 `vectors/core/compat/outbound/`(`cimd.json`·`social.json`·`jwks.json`·`password-reset.json`).
+
+| 이름 | 내용 |
+|---|---|
+| `public(limits)` | 바깥 입력 주소용 — https·443·허용 계열 주소만(`OUTBOUND.ALLOW` 를 보지 않는다 — 302 로 따라간 홉도), 자격증명·`bearer` 를 실을 수 없다. GET·HEAD 의 3xx 만 `limits.redirects` 만큼 따르며 홉마다 다시 검사, 그 뒤 3xx 는 그대로 |
+| `configured(name, origins=, limits=, credentials=, bearer_to=)` | 배포 설정 출처용 — `origins` 정확한 출처 밖은 `origin`(비밀이 필요한 요청이면 먼저 `credentials`). 리다이렉트를 따르지 않는다. http·사설 주소는 허용 목록 출처만. 비밀 대상이 `origins` 밖이면 `KitConfigError` |
+| `Header`·`FormField`·`Signer(fn)` | 비밀마다 `to=Target(origin, method, path)`(정확한 경로, 쿼리 제외) — 그 요청에만 머리·폼 칸·서명 머리를 넣는다. `Signer` 는 보낼 때마다 한 번 `fn(method, path, body)`. `repr` 에 값을 드러내지 않는다 |
+| `fetch(url, method=, headers=, json=, form=, body=, bearer=)` | `bearer` 는 `bearer_to` 의 대상에만. 부른 쪽이 `Authorization`·`Cookie`·선언된 머리·폼 칸 이름을 직접 넣으면 `credentials`. 모든 요청에 `Accept-Encoding: identity` |
+| `Reply` | `status`·`headers`(소문자)·`body`·`url`(마지막 홉)·`json()`(형식 오류는 `OutboundFailed(decode, possible)`) |
+| `Limits` | `connect`·`total`(단조 마감 하나 — 해석·연결·TLS·쓰기·머리·본문)·`max_bytes`·`redirects`. `METADATA`(3·5·64KB·3)·`API`(3·30·1MB·0)·`LLM`(5·120·8MB·0)·`HEALTH`(3·3·64KB·0) |
+| `OutboundRefused(Rejected)` | `code=outbound_refused`, `reason` ∈ scheme·host·userinfo·port·private_address·origin·credentials·redirect. 호출 전체에서 요청 바이트가 0 일 때만. 이름 해석 실패(EAI_AGAIN 등·빈 답)는 거부가 아니라 `OutboundFailed(resolve, none, dns)` — 거부는 해석 결과가 금지 대역일 때만 |
+| `OutboundFailed(Transient)` | `code=outbound_failed`(503), `stage` ∈ resolve·connect·tls·send·headers·body·decode·redirect, `effect` ∈ none(resolve·connect·tls)·possible(그 뒤 전부), `reason`(timeout·dns·too_large·encoding·saturated·peer·…). 앞 홉이 바이트를 쓴 뒤 뒤 홉이 거부·실패하면 `stage=redirect, effect=possible` |
+| `Network(resolver, connector, monotonic, pool)` | 이음매. 기본은 `system_resolver`·`SocketConnector`(검사한 IP 로 연결·`getpeername` 확인·SNI 는 원래 이름·연결마다 새로·환경 변수 프록시 안 따름) |
+| `testing.FakeNetwork` | 이름별 주소(`answers()` 로 재결속, `add_host()` 는 없을 때만), (IP, 이름, 경로)별 응답 고정본(`fail` 단계·`seconds` 흘림·큰 본문·압축) 또는 요청을 받아 답하는 `route(url, handler)`, `calls`·`connections`·`resolved`·`headers_of(i)`, `network`·`public()`·`configured()` |
+
+주소 판정: 표준 점 십진 IPv4·괄호 IPv6·IDNA 이름만(비표준 리터럴·zone id 는 `host`), 해석은 한 번이고 **모든** 주소가 허용 계열이어야 한다(IPv4 `is_global`·멀티캐스트·예약 아님, IPv6 `2000::/3` 안 `is_global` 이고 NAT64·6to4·Teredo·IPv4 호환 아님, IPv4 매핑은 풀어 판정). 연결은 첫 주소로 한 번.
+
+정적 검사: ruff `TID251` 이 `urllib.request`·`http.client`·`httpx`·`requests`·`urllib3`·`socket.create_connection`·`socket.getaddrinfo`·`socket.socket` 을 막고 `core/outbound/wire.py` 만 예외. 문자열 import 는 `tools/check_clock.py` C002.
+
+### 입구
+
+| 입구 | 성공 | 거부 |
+|---|---|---|
+| CIMD 메타데이터 문서(`public` · `METADATA`) | `auth/cimd-fetch.json#accepts_public_document`·`#follows_public_redirect`, `compat/outbound/cimd.json#ipv4_mapped_public`, 데모 `test_mcp_demo.py::test_claude_connector_lists_bookings_over_mcp` | 사설 해석 → 연결 0: `auth/cimd-fetch.json#rejects_*`·`compat/outbound/cimd.json`, 데모 `test_mcp_demo.py::test_connector_whose_metadata_host_is_private_never_gets_fetched`. 응답 읽기 실패 → `invalid_client_metadata`(보안 기록 `timeout`·`too_large`·`encoding`): `#rejects_over_5_seconds`·`#rejects_body_over_64kb`·`compat/outbound/cimd.json#gzip_content_encoding` |
+| 소셜 로그인 토큰·사용자 정보(제공자마다 `configured` `auth.social/<이름>` · `API` — 출처는 `token_url`·`userinfo_url`, `client_secret` 은 `FormField` 로 토큰 요청에만, 액세스 토큰은 `bearer_to` 의 사용자 정보 끝점에만) | `compat/outbound/social.json#kakao_ok`·`#naver_ok`·`#google_ok`, `test_auth_outbound.py::test_client_secret_only_on_token_request_bearer_only_on_userinfo`, 데모 `test_social_login.py::test_director_links_naver_and_signs_in_with_it` | 사설 해석 → 연결 0: `social.json#token_private_address`·`#userinfo_private_address`, `test_auth_outbound.py::test_userinfo_resolving_to_private_address_never_connects`, 데모 `test_social_login.py::test_kakao_profile_host_resolving_to_private_address_is_never_reached`. 다른 출처·다른 경로 사용자 정보에 bearer, 부른 쪽 `client_secret` → `credentials`: `test_auth_outbound.py::test_bearer_to_other_origin_userinfo_is_refused_before_any_byte`. 응답 읽기 실패 → `SocialLoginFailed`(`exchange`·`profile` 그대로): `social.json#token_too_large`·`#token_connect_fails`·`#token_gzip_content_encoding`·`#userinfo_connect_fails` 등 |
+| 소셜 로그인 discovery | 해당 없음 — 지금 코드에 discovery 가 없다(제공자 주소는 프리셋). 생기는 티켓이 다음 홉을 `public` 으로 | 해당 없음 — 같은 까닭 |
+| 자원 서버·구글 ID 토큰 JWKS(`jwks_uri` 가 issuer 와 같은 출처면 `configured` `auth.jwks/<출처>`, 다르면 `public` — 둘 다 `METADATA`, 자격증명 없음) | `compat/outbound/jwks.json#same_origin_ok`·`#other_origin_ok`·`#http_jwks_allowed`·`#private_address_allowed`, `test_auth_outbound.py::test_jwks_transmitter_same_origin_is_configured_other_is_public`, 데모 `test_federated_api.py` | 사설 해석 → 연결 0: `jwks.json#private_address`, http → `#http_jwks`. 응답 읽기 실패 → 옛 키 유지(없으면 `unknown_kid`): `#keeps_old_keys_on_failure`·`#too_large`·`#gzip_content_encoding`·`#connect_fails`, 구글 `social.json#google_jwks_down` |
+| AI 제공자(제공자마다 `configured` `ai.provider/<이름>` · `LLM` — 출처는 `BASE_URL`, 키는 `Header` 로 그 출처·`POST`·끝점 경로에만) | `compat/outbound/ai.json#anthropic_ok`·`#anthropic_allowed_private_base_url`, `test_ai_run.py::test_api_key_goes_only_to_its_endpoint` | 사설 해석 → 연결 0, 예약액 정산 뒤 다음 경로 한 번: `ai.json#anthropic_private_address`·`#openai_nat64_after_fallback`·`#anthropic_http_base_url`, `test_ai_run.py::test_private_address_makes_no_connection`. 요청 전 실패(`effect=none`) → 다음 경로 한 번: `#anthropic_connect_failure_falls_back`, `test_ai_run.py::test_connect_failure_falls_back_once`. 보낸 뒤 응답 잃음(`effect=possible`) → 대체 없음·예약액 정산·`error_code=provider_uncertain`·503(C10): `#anthropic_reply_lost`·`#anthropic_gzip_content_encoding`, 데모 `test_dashboard_ai.py::test_reply_lost_is_not_retried_elsewhere` |
+| 알림 대행사(솔라피 — `configured` `notify.solapi` · `API`, 서명은 `Signer` 로 보내기 `POST`·상태 `GET` 끝점에만, 요청마다 한 번) | `compat/outbound/solapi.json#send_ok`·`#status_delivered`, `test_notify_solapi.py::test_solapi_signs_each_request_once_and_only_its_endpoints` | 사설 해석 → 연결 0, 설정 잘못(`KitConfigError` — 재시도·대체 없이 `failed`): `solapi.json#send_private_address`·`#send_6to4_address`·`#status_private_address`, `test_notify_solapi.py::test_solapi_private_address_makes_no_connection`. 보내기 응답 읽기 실패 → 다시 묻지 않고 `unknown`: `#send_reply_lost`·`#send_gzip_content_encoding`. 상태 조회 실패 → 메시지 상태 그대로(일시): `#status_reply_lost`·`#status_connect_failure`, `test_notify_solapi.py::test_status_lookup_failure_keeps_message_accepted` |
+| health | 해당 없음 — X02 | 해당 없음 — X02 |
+| 결제 PG | 해당 없음 — K26·K27 | 해당 없음 — K26·K27 |
+| 바깥 웹훅 발송 | 해당 없음 — 생기는 티켓 | 해당 없음 — 생기는 티켓 |
+| 관문 밖 — 비밀번호 재설정 메일 SMTP(요청 중 동기 `send_mail`, Outbox 행 없음 — 재시도·`unknown` 계약 없음) | `compat/outbound/password-reset.json#sent` | 메일 백엔드 연결 실패·시간 초과 → 지금 그대로 500(재설정 토큰 행은 남고 메일 0), 모르는 이메일은 202: `#smtp_connection_refused`·`#smtp_timeout`·`#unknown_email_with_smtp_down`. 호스트는 배포 설정 `EMAIL_HOST` 만. 시간 한도가 없으면 점검 `kit_notify.W001`, TLS(`EMAIL_USE_TLS`·`EMAIL_USE_SSL`, 6.1 `OPTIONS.use_tls`·`use_ssl`)가 꺼져 있으면 점검 경고 `kit_notify.W002`(아래 SMTP ① 과 같은 메일 백엔드) |
+| 관문 밖 — notify smtp 채널 SMTP ①(Outbox 경유, Django SMTP 메일 백엔드) | `compat/outbound/smtp-channel.json#sent` | DATA 앞 끊김·시간 초과·4xx → 일시(재시도), 5xx·수신자 거절 → 영구: `smtp-channel.json#connect_*`·`#*_before_data`·`#recipients_550`·`#reply_*_after_data`. DATA 를 보낸 뒤 끊김·시간 초과 → 받았는지 몰라 `unknown`(다시 보내지 않음): `#disconnected_after_data`·`#timeout_after_data`. 메일 백엔드가 SMTP 인데 시간 한도(`EMAIL_TIMEOUT`, 6.1 `MAILERS` 의 `OPTIONS.timeout`)가 없으면 점검 경고 `kit_notify.W001`: `test_notify_email.py::test_smtp_without_timeout_is_warned` · TLS 가 꺼져 있으면 점검 경고 `kit_notify.W002`, 켜면 Django SMTP 백엔드가 인증서·이름을 검증(`ssl.create_default_context`): `test_notify_email.py::test_smtp_without_tls_is_warned`·`::test_smtp_tls_verifies_certificate` |
+| 관문 자체(전송기) | `test_core_outbound.py`(비밀 주입 셋·대상 요청만·리다이렉트·재결속), 실소켓 `test_core_outbound_socket.py` | 거부 벡터 `outbound-addresses.json`, 교차 출처·`bearer`·부른 쪽 비밀 이름 → `credentials`, 둘째 홉 거부 → `redirect`/`possible`, 흘림·압축·크기·느린 해석·해석 풀 포화 |
+
 ## 오류 형식
 
 ```json
@@ -326,6 +663,23 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 
 Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 형식으로 답하고 신호
 `kit_error_answered(request, error)` 를 보낸다. `security = True` 인 오류는 감사 모듈이 보안 기록에 남긴다. 뷰가 직접 답할 때는 `error_response(code, message, status, fields=…)`.
+
+### 갈래
+
+키트 오류는 갈래 여섯 중 정확히 하나의 하위다. code·상태는 클래스가 정하고, 갈래는 워커·MCP 의 기본 처리만 정한다.
+
+| 갈래 | 기본 code·상태 | 키트 클래스 |
+|---|---|---|
+| `Rejected` | `rejected` 400 | `UnknownSetting`·`InvalidArgs`(notify `Unencodable`·`TooLong` 포함)·`InvalidFilter`·`InvalidCursor`·`NoTenantContext`(auth `TenantRequired` 포함)·`CrossTenantReference`·`FeatureUnavailable`·`InvalidResetToken`·`AmbiguousCredentials`·`SocialLoginFailed`·`PromptVariableMissing`·`AiRefused`·`AiBudgetExceeded`·`FileTooLarge`·`TooManyRows`·`InvalidFile`·`ImportInvalid`·sheets `CellError` |
+| `NotFound` | `not_found` 404 | `UnknownProvider` |
+| `Conflict` | `conflict` 409 | `OpsNotMigrated`·`IllegalTransition`(전이표)·`ProposalConflict`·`CallNotQueued`·`MessageNotQueued`·`ImportState`·`AlreadyImported`·`RevalidationFailed`·`IdentityInUse`·`LastIdentity` |
+| `NotPermitted` | `forbidden` 403 | `Unauthenticated`·`InvalidToken`·`InvalidCredentials`·`ReauthRequired`·`IdentityNotLinked`·`LoginLocked`·`InsufficientScope`·`TenantMismatch`(400)·`TenantForbidden`·`RoleProtected`·`SelfApproval`·`SessionRequired`·`RuleScopeExceedsOwner` |
+| `NeedsHuman` | `needs_human` 500 | `AiNotConfigured`·`PromptMissing` |
+| `Transient` | `unavailable` 503 | `AiUnavailable` |
+
+`TenantError` 는 갈래가 아니라 테넌트 문맥 오류의 표지다(`NoTenantContext`·`CrossTenantReference`·`TenantMismatch`·`TenantForbidden` 이 함께 상속). `TenantMiddleware` 는 표지가 붙은 오류만 자체 거부로 답하고, 보안 기록 action 은 `tenant.resolve` 다.
+
+설정 오류(`KitConfigError`·Django `ImproperlyConfigured`)는 갈래 밖이다. 키트 HTTP 응답 처리기는 500 `internal_error`(클래스 이름·메시지 없음)로 답하고, 원래 클래스·메시지는 운영 로그(`sandcorp_kit.ops`)와 운영 알림 신호 `kit_ops_alert(boundary, error)` 에만 남긴다. 운영 알림·보안 기록 신호(`kit_ops_alert`·`kit_worker_denied`)는 `send_robust` 로 보내고 받는 쪽 예외는 운영 로그에만 남긴다 — 워커는 Outbox·`JobRun` 행 상태를 먼저 확정한 뒤에 보내므로 받는 쪽 예외가 재시도·`running` 남김으로 번지지 않는다. 키트 관리 명령(`KitCommand`)은 키트 오류를 `<code>: <메시지>`, 설정 오류를 `설정 오류(<클래스>): <메시지>` 로 종료 코드 1 에 싣는다.
 
 ## 오류 코드
 
@@ -350,6 +704,7 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `ai_not_configured` | 500 | 용도 경로나 모델 단가가 설정에 없다(ai) |
 | `prompt_missing` | 500 | 프롬프트 키의 활성 판도 기본 판도 없다(ai) |
 | `prompt_variable_missing` | 400 | 프롬프트 변수 값이 없다. `fields` 에 변수 이름(ai) |
+| `illegal_transition` | 409 | 전이표에 없는 전이 — 지금 상태에서 그 간선을 쓸 수 없다. `current`·`edge`(core) |
 | `proposal_conflict` | 409 | 승인 큐 제안이 이미 결정됐거나 판이 바뀌었거나 만료됐다(ai) |
 | `self_approval` | 403 | 자기 요청(요청자·규칙 owner 와 같은 user_id)은 결정할 수 없다(ai, 보안 기록) |
 | `rule_scope_exceeds_owner` | 403 | 자동화 규칙 스코프가 owner(또는 권한을 넓히는 바꾸기에서 바꾸는 사람) 스코프보다 넓어 저장·바꾸기를 하지 않았다(ai, 보안 기록) |
@@ -377,3 +732,161 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `invalid_cursor` | 400 | keyset `cursor` 가 위조·변조됐거나 다른 목록 쿼리의 것이다(「keyset cursor」) |
 | `origin_forbidden` | 403 | MCP 끝점에 허용 목록 밖 `Origin` 이 왔다(보안 기록, spec/modules/mcp.md) |
 | `invalid_confirm_token` | 400 | MCP 쓰기 확인 토큰이 틀렸거나 지났거나 다른 호출의 것이다(까닭은 보안 기록에만) |
+
+## 오류 계약표
+
+정본은 이 표다. 계약의 단위는 클래스가 아니라 **(경계, code, 상태)** 다. 계약 대조 시험(`django/tests/test_core_error_contract.py`)이 키트 오류 클래스·직접 응답 자리·래퍼·동적 code 를 이 표와 대조하고, 행마다 벡터가 있는지 본다.
+
+| 경계 | 뜻 |
+|---|---|
+| `http` | 키트 JSON 응답(「오류 형식」) |
+| `oauth` | RFC 6749/6750 본문 `{"error", "error_description"}` — authlib(비표준) |
+| `oauth-redirect` | authorize 오류의 302 `Location`(비표준) |
+| `mcp-transport` | HTTP 상태 + JSON-RPC 오류, 빈 본문 405·413(비표준) |
+| `mcp-tool` | `tools/call` 의 `isError` 결과 |
+| `webhook` | 결과 웹훅 받기 응답 |
+| `probe` | `/readyz` 503 본문 `{"status", "checks"}`(비표준) |
+| `worker` | Outbox·`JobRun` 결과(code 없음 — `core/compat/errors/worker.json`) |
+| `cli` | 관리 명령 종료 코드 1 |
+| `sheets-row` | 가져오기 줄 오류 목록 |
+
+### 계약 행
+
+「낸 자리」는 클래스(`sandcorp_kit.` 뒤 경로), `직접: <파일>`(그 파일의 `error_response`·`JsonResponse`·`HttpResponse`), `래퍼: <모듈.함수>`, 또는 바깥 라이브러리 이름이다. code `-` 는 비표준 경계의 본문 없는·키트 형식 아닌 응답, `*` 는 「키트 오류 전부가 자기 code 로」다.
+
+| 경계 | code | 상태 | 낸 자리 | 머리 | 보안·감사 | extra | 벡터 |
+|---|---|---|---|---|---|---|---|
+| http | `rejected` | 400 | `core.errors.Rejected` |  |  |  | `core/errors.json#rejected` |
+| http | `conflict` | 409 | `core.errors.Conflict` |  |  |  | `core/errors.json#conflict` |
+| http | `illegal_transition` | 409 | `core.transitions.IllegalTransition` |  |  | `current`·`edge` | `core/errors.json#illegaltransition` |
+| http | `unknown_setting` | 400 | `core.ops.UnknownSetting` |  |  |  | `core/errors.json#unknownsetting` |
+| http | `ops_not_migrated` | 409 | `core.ops.OpsNotMigrated` |  |  |  | `core/errors.json#opsnotmigrated` |
+| http | `event_too_old` | 400 | `core.events.EventTooOld` |  |  |  | `core/errors.json#eventtooold` |
+| http | `forbidden` | 403 | `core.errors.NotPermitted` |  | 감사 `denied` |  | `core/errors.json#notpermitted` |
+| http | `needs_human` | 500 | `core.errors.NeedsHuman` |  |  |  | `core/errors.json#needshuman` |
+| http | `unavailable` | 503 | `core.errors.Transient` | `Retry-After`(값이 있을 때) |  |  | `core/errors.json#transient` |
+| http | `ai_not_configured` | 500 | `ai.budget.AiNotConfigured` |  |  |  | `core/compat/errors/http.json#ai_budget_AiNotConfigured` |
+| http | `prompt_missing` | 500 | `ai.prompts.PromptMissing` |  |  |  | `core/compat/errors/http.json#ai_prompts_PromptMissing` |
+| http | `prompt_variable_missing` | 400 | `ai.prompts.PromptVariableMissing` |  |  |  | `core/compat/errors/http.json#ai_prompts_PromptVariableMissing` |
+| http | `proposal_conflict` | 409 | `ai.queue.ProposalConflict` |  |  |  | `core/compat/errors/http.json#ai_queue_ProposalConflict` |
+| http | `self_approval` | 403 | `ai.queue.SelfApproval` |  | `security` |  | `core/compat/errors/http.json#ai_queue_SelfApproval` |
+| http | `session_required` | 403 | `ai.queue.SessionRequired` |  | `security` |  | `core/compat/errors/http.json#ai_queue_SessionRequired` |
+| http | `rule_scope_exceeds_owner` | 403 | `ai.rules.RuleScopeExceedsOwner` |  | `security` |  | `core/compat/errors/http.json#ai_rules_RuleScopeExceedsOwner` |
+| http | `ai_budget_exceeded` | 429 | `ai.service.AiBudgetExceeded` |  |  | `run` | `core/compat/errors/http.json#ai_service_AiBudgetExceeded` |
+| http | `ai_refused` | 422 | `ai.service.AiRefused` |  |  |  | `core/compat/errors/http.json#ai_service_AiRefused` |
+| http | `ai_unavailable` | 503 | `ai.service.AiUnavailable` |  |  |  | `core/compat/errors/http.json#ai_service_AiUnavailable` |
+| http | `ambiguous_credentials` | 400 | `auth.errors.AmbiguousCredentials` |  | `security` |  | `core/compat/errors/http.json#auth_errors_AmbiguousCredentials` |
+| http | `identity_in_use` | 409 | `auth.errors.IdentityInUse` |  |  |  | `core/compat/errors/http.json#auth_errors_IdentityInUse` |
+| http | `identity_not_linked` | 401 | `auth.errors.IdentityNotLinked` |  |  |  | `core/compat/errors/http.json#auth_errors_IdentityNotLinked` |
+| http | `invalid_credentials` | 401 | `auth.errors.InvalidCredentials` |  |  |  | `core/compat/errors/http.json#auth_errors_InvalidCredentials` |
+| http | `invalid_token` | 400 | `auth.errors.InvalidResetToken` |  |  |  | `core/compat/errors/http.json#auth_errors_InvalidResetToken` |
+| http | `last_identity` | 409 | `auth.errors.LastIdentity` |  |  |  | `core/compat/errors/http.json#auth_errors_LastIdentity` |
+| http | `login_locked` | 429 | `auth.errors.LoginLocked` |  |  |  | `core/compat/errors/http.json#auth_errors_LoginLocked` |
+| http | `reauth_required` | 401 | `auth.errors.ReauthRequired` |  |  |  | `core/compat/errors/http.json#auth_errors_ReauthRequired` |
+| http | `social_login_failed` | 400 | `auth.errors.SocialLoginFailed` |  |  |  | `core/compat/errors/http.json#auth_errors_SocialLoginFailed` |
+| http | `unknown_provider` | 404 | `auth.errors.UnknownProvider` |  |  |  | `core/compat/errors/http.json#auth_errors_UnknownProvider` |
+| http | `invalid_token` | 401 | `auth.resource.InvalidToken` | `WWW-Authenticate` |  |  | `core/compat/errors/http.json#auth_resource_InvalidToken` |
+| http | `tenant_required` | 400 | `auth.server.TenantRequired` |  |  |  | `core/compat/errors/http.json#auth_server_TenantRequired` |
+| http | `cross_tenant_reference` | 400 | `core.errors.CrossTenantReference` |  |  |  | `core/compat/errors/http.json#core_errors_CrossTenantReference` |
+| http | `feature_unavailable` | 501 | `core.errors.FeatureUnavailable` |  |  | `module` | `core/compat/errors/http.json#core_errors_FeatureUnavailable` |
+| http | `insufficient_scope` | 403 | `core.errors.InsufficientScope` |  | `security` |  | `core/compat/errors/http.json#core_errors_InsufficientScope` |
+| http | `invalid_args` | 400 | `core.errors.InvalidArgs` |  |  |  | `core/compat/errors/http.json#core_errors_InvalidArgs` |
+| http | `invalid_cursor` | 400 | `core.errors.InvalidCursor` |  |  |  | `core/compat/errors/http.json#core_errors_InvalidCursor` |
+| http | `invalid_filter` | 400 | `core.errors.InvalidFilter` |  |  |  | `core/compat/errors/http.json#core_errors_InvalidFilter` |
+| http | `tenant_required` | 400 | `core.errors.NoTenantContext` |  |  |  | `core/compat/errors/http.json#core_errors_NoTenantContext` |
+| http | `not_found` | 404 | `core.errors.NotFound` |  |  |  | `core/compat/errors/http.json#core_errors_NotFound` |
+| http | `tenant_forbidden` | 403 | `core.errors.TenantForbidden` |  | `security` |  | `core/compat/errors/http.json#core_errors_TenantForbidden` |
+| http | `tenant_mismatch` | 400 | `core.errors.TenantMismatch` |  | `security` |  | `core/compat/errors/http.json#core_errors_TenantMismatch` |
+| http | `unauthenticated` | 401 | `core.errors.Unauthenticated` |  |  |  | `core/compat/errors/http.json#core_errors_Unauthenticated` |
+| http | `invalid_phone` | 400 | `core.phone.InvalidPhone` |  |  |  | `core/compat/errors/http.json#core_phone_InvalidPhone` |
+| http | `outbound_refused` | 400 | `core.outbound.errors.OutboundRefused` |  |  | `reason` | `core/compat/errors/http.json#core_outbound_errors_OutboundRefused` |
+| http | `outbound_failed` | 503 | `core.outbound.errors.OutboundFailed` |  |  | `stage`·`effect`·`reason` | `core/compat/errors/http.json#core_outbound_errors_OutboundFailed` |
+| http | `call_not_queued` | 409 | `jobs.calls.CallNotQueued` |  |  |  | `core/compat/errors/http.json#jobs_calls_CallNotQueued` |
+| http | `invalid_confirm_token` | 400 | `mcp.confirm.ConfirmRejected` |  |  |  | `core/compat/errors/http.json#mcp_confirm_ConfirmRejected` |
+| http | `message_too_long` | 400 | `notify.length.TooLong` |  |  | `bytes` | `core/compat/errors/http.json#notify_length_TooLong` |
+| http | `unencodable_char` | 400 | `notify.length.Unencodable` |  |  | `position`·`char` | `core/compat/errors/http.json#notify_length_Unencodable` |
+| http | `message_not_queued` | 409 | `notify.service.MessageNotQueued` |  |  |  | `core/compat/errors/http.json#notify_service_MessageNotQueued` |
+| http | `role_protected` | 403 | `perm.roles.RoleProtected` |  | `security` |  | `core/compat/errors/http.json#perm_roles_RoleProtected` |
+| http | `already_imported` | 409 | `sheets.importing.AlreadyImported` |  |  |  | `core/compat/errors/http.json#sheets_importing_AlreadyImported` |
+| http | `import_invalid` | 400 | `sheets.importing.ImportInvalid` |  |  |  | `core/compat/errors/http.json#sheets_importing_ImportInvalid` |
+| http | `import_state` | 409 | `sheets.importing.ImportState` |  |  |  | `core/compat/errors/http.json#sheets_importing_ImportState` |
+| http | `revalidation_failed` | 409 | `sheets.importing.RevalidationFailed` |  |  |  | `core/compat/errors/http.json#sheets_importing_RevalidationFailed` |
+| http | `file_too_large` | 413 | `sheets.reader.FileTooLarge` |  |  |  | `core/compat/errors/http.json#sheets_reader_FileTooLarge` |
+| http | `invalid_file` | 400 | `sheets.reader.InvalidFile` |  |  |  | `core/compat/errors/http.json#sheets_reader_InvalidFile` |
+| http | `too_many_rows` | 413 | `sheets.reader.TooManyRows` |  |  |  | `core/compat/errors/http.json#sheets_reader_TooManyRows` |
+| http | `internal_error` | 500 | `직접: core/errors.py` |  | 운영 로그·알림 `kit_ops_alert` |  | `core/config-errors.json#http_config_error` |
+| webhook | `invalid_signature` | 401 | `직접: notify/webhooks.py` |  | 보안 기록 `notify.webhook` |  | `core/compat/errors/direct.json#webhook_bad_signature` |
+| webhook | `not_found` | 404 | `직접: notify/webhooks.py` |  |  |  | `core/compat/errors/direct.json#webhook_unknown_endpoint` |
+| webhook | `invalid_args` | 400 | `직접: notify/webhooks.py` |  |  |  | `core/compat/errors/direct.json#webhook_body_not_array` |
+| mcp-transport | `unauthenticated` | 401 | `직접: mcp/http.py` | `WWW-Authenticate`(`resource_metadata`) |  |  | `mcp/2025-11-25/transport.json#no_token_401` |
+| mcp-transport | `invalid_token` | 401 | `직접: mcp/http.py` | `WWW-Authenticate`(`invalid_token`) | 보안 기록 `auth.token.rejected` |  | `mcp/2025-11-25/transport.json#token_for_other_resource_401` |
+| mcp-transport | `origin_forbidden` | 403 | `직접: mcp/http.py` |  |  |  | `mcp/2025-11-25/transport.json#origin_not_allowed_403` |
+| mcp-transport | `-` | 405 | `직접: mcp/http.py` | `Allow` |  |  | `mcp/2025-11-25/transport.json#get_405` |
+| mcp-transport | `-` | 413 | `직접: mcp/http.py` |  |  |  | `mcp/2025-11-25/transport.json#body_over_1mb_413` |
+| mcp-transport | `-` | 400 | `래퍼: mcp.http._json` |  |  |  | `mcp/2025-11-25/transport.json#parse_error_400` |
+| mcp-transport | `insufficient_scope` | 403 | `래퍼: mcp.http._json` | `WWW-Authenticate`(`insufficient_scope`) |  |  | `mcp/2025-11-25/transport.json#call_out_of_scope_403` |
+| mcp-tool | `*` | - | `키트 오류 전부(`tool_result`)` |  | 감사 `tool_error`·`denied` |  | `core/compat/errors/mcp-tool.json#kit_not_found` |
+| mcp-tool | `internal_error` | - | `직접: mcp/protocol.py` |  | 감사 `tool_error` |  | `core/compat/errors/mcp-tool.json#bug` |
+| probe | `-` | 503 | `직접: core/views.py` |  |  |  | `core/compat/errors/direct.json#readyz_worker_stale` |
+| oauth | `invalid_request` | 400 | `authlib` |  |  |  | `auth/authorization.json#token_missing_verifier` |
+| oauth | `invalid_client` | 400 | `authlib` |  |  |  | `auth/authorization.json#authorize_unknown_client` |
+| oauth | `invalid_grant` | 400 | `authlib` |  |  |  | `auth/authorization.json#token_wrong_verifier` |
+| oauth | `invalid_target` | 400 | `authlib` |  |  |  | `auth/authorization.json#token_without_resource` |
+| oauth-redirect | `invalid_request` | 400 | `authlib` |  |  |  | `auth/authorization.json#authorize_unknown_redirect_uri` |
+| oauth-redirect | `invalid_request` | 302 | `authlib` | `Location`(`error`·`state`) |  |  | `auth/authorization.json#authorize_without_pkce` |
+| oauth-redirect | `invalid_target` | 302 | `authlib` | `Location`(`error`·`state`) |  |  | `auth/authorization.json#authorize_without_resource` |
+| oauth-redirect | `invalid_scope` | 302 | `authlib` | `Location`(`error`·`state`) |  |  | `auth/authorization.json#authorize_scope_outside_client` |
+| sheets-row | `*` | 400 | `sheets.spec.CellError` |  |  |  | `core/compat/errors/sheets-row.json#required_empty` |
+| cli | `*` | 1 | `core.errors.cli_exit` |  |  |  | `core/config-errors.json#cli_kit_error` |
+| cli | `-` | 1 | `core.errors.cli_exit` |  | 운영 로그·알림 `kit_ops_alert` |  | `core/config-errors.json#cli_config_error` |
+
+### 입구
+
+키트가 오류를 바깥으로 내보내는 길마다 성공·거부 시험이 있다. 그 티켓에 없는 입구는 「해당 없음 — <티켓>」.
+
+| 입구 | 경계 | 성공 | 거부 |
+|---|---|---|---|
+| 키트 뷰의 예외(`TenantMiddleware.process_exception` → `http_answer`) | `http` | `test_core_error_entrances.py::test_kit_view_success_passes_through` | `core/compat/errors/http.json`(클래스마다)·`core/errors.json`(갈래마다), 고객 뷰 `Http404` 는 Django 처리 `test_customer_django_404_is_left_to_django` |
+| 키트 뷰의 설정 오류 | `http` | 위와 같음 | `core/config-errors.json#http_*` — 500 `internal_error`, 클래스 이름·메시지 없음, 운영 로그·알림 1 |
+| `TenantMiddleware` 자체 거부 | `http` | `core/tenant-resolution.json`(200 사례) | `core/compat/errors/direct.json#middleware_*` — 보안 기록 `tenant.resolve` |
+| 자원 서버 Bearer 거부 | `http` | `test_auth_resource.py::test_delegated_scopes_are_token_and_role` | `core/compat/errors/direct.json#bearer_malformed` — `WWW-Authenticate`·보안 기록 `auth.token.rejected` |
+| OAuth 엔드포인트 | `oauth` | `auth/authorization.json`(토큰 발급 사례) | `auth/authorization.json#token_*` |
+| OAuth authorize 리다이렉트 | `oauth-redirect` | `auth/authorization.json`(동의 뒤 코드 발급) | `auth/authorization.json#authorize_without_*`(302 `Location`)·`#authorize_unknown_redirect_uri`(본문 400) |
+| 결과 웹훅 받기 | `webhook` | `core/compat/errors/direct.json#webhook_ok` | `core/compat/errors/direct.json#webhook_*` |
+| 준비 검사 `readyz` | `probe` | `core/compat/errors/direct.json#readyz_ready` | `core/compat/errors/direct.json#readyz_worker_stale` |
+| 엑셀 가져오기 줄 오류 | `sheets-row` | `sheets/import-files.json` | `core/compat/errors/sheets-row.json`·`sheets/import-cells.json` |
+| 키트 관리 명령 | `cli` | `test_core_error_entrances.py::test_cli_success_passes_through` | `core/config-errors.json#cli_*` |
+| MCP 도구 실행(`tools/call` handler) | `mcp-tool` | `test_mcp_tool_success_passes_through` | `compat/errors/mcp-tool.json`(갈래·설정 오류·그 밖 예외), `test_mcp_tool_conflict_is_tool_result`·`test_mcp_tool_config_error_alerts_and_hides` |
+| MCP 전송·인자 파싱 | `mcp-transport` | `mcp/2025-11-25/transport.json` | `compat/errors/direct.json#mcp_bearer_malformed`·`#mcp_origin_forbidden`, 다른 자원용 토큰 `mcp/2025-11-25/transport.json#token_for_other_resource_401`(`invalid_token` 401) |
+| Outbox 처리기 `send` | `worker` | `test_core_worker_entrances.py::test_outbox_success_done_without_side_effects`·`compat/errors/worker.json#outbox_send_ok` | `compat/errors/worker.json#outbox_send_*`(갈래·설정 오류·버그), `test_core_worker_entrances.py::test_outbox_*`(재시도 0·보안 기록·알림·콜백 예외), Message 는 `compat/notify-message/message.json` |
+| `kit_jobs` 작업 본문 | `worker` | `test_core_worker_entrances.py::test_jobrun_success_ok`·`compat/errors/worker.json#jobrun_ok` | `compat/errors/worker.json#jobrun_*`, `test_core_worker_entrances.py::test_jobrun_*` |
+| 구독 배달 | `worker` | `test_core_events.py::test_first_delivery_calls_subscriber_once_and_records` | 수신 기한 밖 `EventTooOld` → `dead`(`test_core_events.py::test_kit_event_deadline_uses_occurred_at_with_400_day_boundary`), `SubscriberSideEffect` → `dead` + 알림(`test_core_effects.py::test_effect_through_helper_in_subscriber_is_refused`) |
+| 키트 ninja 라우터의 예외(`as_kit_error`·`http_answer`) | `http` | 해당 없음 — 키트에 ninja 어댑터가 아직 없다(설계 T1, 티켓 없음) | 해당 없음 — 같은 까닭 |
+| 기록 재조회 `slot.resolve_recorded`(`BindingNotAllowed` → 워커 `unknown` + 알림) | `worker` | 해당 없음 — X04 | 해당 없음 — X04 |
+| 바인딩 저장 `bind()`(`invalid_binding`·`AccountNotAllowed` 403) | `http`·`cli` | 해당 없음 — X04 | 해당 없음 — X04 |
+
+### 공유 허용
+
+| code | 클래스 쌍 |
+|---|---|
+| `invalid_token` | `auth.errors.InvalidResetToken`(`http` 400, 본문만), `auth.resource.InvalidToken`(`http`·`mcp-transport` 401, `WWW-Authenticate`·보안 기록) |
+
+그 밖에 code 하나를 두 클래스가 선언하면 시작 검사 오류 `kit_core.E101` 이다(하위 클래스가 물려받는 것은 선언이 아니다).
+
+### 래퍼
+
+상태를 인자로 받아 응답을 만드는 함수. 정의한 모듈 안에서만 부르고, 상태는 아래 집합의 리터럴이다.
+
+| 래퍼 | 상태 |
+|---|---|
+| `mcp.http._json` | 200·400·403 |
+| `perm.http._json` | 200·201 |
+| `auth.http._json` | 200·201·202 |
+| `sheets.http._answer` | 200·201 |
+
+### 동적 code
+
+`Rejected(code=…)` 처럼 호출 자리에서 code 를 정하는 것. code 는 리터럴이고 이 표에 있어야 한다.
+
+| code | 경계 | 자리 |
+|---|---|---|

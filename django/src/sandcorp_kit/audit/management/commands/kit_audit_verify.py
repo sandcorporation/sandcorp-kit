@@ -6,12 +6,13 @@
 
 from argparse import ArgumentParser
 
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import CommandError
 
 from sandcorp_kit.audit.chain import verify
+from sandcorp_kit.core.commands import KitCommand
 
 
-class Command(BaseCommand):
+class Command(KitCommand):
     help = "감사 해시 사슬(HASH_CHAIN)의 끊김을 찾는다"
 
     def add_arguments(self, parser: ArgumentParser) -> None:

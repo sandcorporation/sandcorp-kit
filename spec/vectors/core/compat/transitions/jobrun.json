@@ -1,0 +1,26 @@
+{
+  "description": "JobRun 임대·집기 — 전이표로 옮기기 전 지금 동작(M0.2 ② 임대 표). 시각은 집는 순간 기준 ms 차이.",
+  "lease_margin_ms": 60000,
+  "claim": [
+    {"name": "pending_no_lease", "status": "pending", "locked_ms": null, "attempts": 0,
+     "expect": {"claimed": true, "reclaimed": false, "status": "running", "attempts": 1}},
+    {"name": "retry_wait_ends_now", "status": "pending", "locked_ms": 0, "attempts": 1,
+     "expect": {"claimed": true, "reclaimed": false, "status": "running", "attempts": 2}},
+    {"name": "retry_wait_1ms_left", "status": "pending", "locked_ms": 1, "attempts": 1,
+     "expect": {"claimed": false, "status": "pending", "attempts": 1}},
+    {"name": "running_lease_ends_now", "status": "running", "locked_ms": 0, "attempts": 1,
+     "expect": {"claimed": false, "status": "running", "attempts": 1}},
+    {"name": "running_lease_ended_1ms_ago", "status": "running", "locked_ms": -1, "attempts": 1,
+     "expect": {"claimed": true, "reclaimed": true, "status": "running", "attempts": 2}},
+    {"name": "parent_waiting_without_lease", "status": "running", "locked_ms": null, "attempts": 1,
+     "expect": {"claimed": false, "status": "running", "attempts": 1}},
+    {"name": "skipped_is_not_claimed", "status": "skipped", "locked_ms": null, "attempts": 0,
+     "expect": {"claimed": false, "status": "skipped", "attempts": 0}}
+  ],
+  "lease_length": [
+    {"name": "global_body", "scope": "global", "slot": "whole", "timeout_s": 30, "expect_ms": 90000},
+    {"name": "tenant_child_body", "scope": "tenant", "slot": "tenant", "timeout_s": 30, "expect_ms": 90000},
+    {"name": "tenant_parent", "scope": "tenant", "slot": "whole", "timeout_s": 30, "expect_ms": 60000},
+    {"name": "unregistered", "scope": null, "slot": "whole", "timeout_s": null, "expect_ms": 60000}
+  ]
+}

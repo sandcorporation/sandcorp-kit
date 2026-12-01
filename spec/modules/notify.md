@@ -15,6 +15,8 @@ SANDCORP_KIT = {
         "SENDER": "<등록 발신번호>",
         "SOLAPI": {"API_KEY": "…", "API_SECRET": "…", "PF_ID": "<카카오 채널 id>"},
         "AD_OPT_OUT": "무료수신거부 080…",   # 광고 본문 끝에 붙는 수신거부 안내
+        # 전화 채널이 받는 번호 종류(core.phone kind·accept_kind). 채널 값 → "*" → 기본 ["mobile"]
+        "ACCEPT_KINDS": {"*": ["mobile"], "alimtalk": ["mobile", "mobile_legacy"]},
     },
 }
 ```
@@ -42,7 +44,7 @@ SANDCORP_KIT = {
 
 | 필드 | 뜻 |
 |---|---|
-| `recipient` | 전화 또는 메일 |
+| `recipient` | 전화(`sms`·`lms`·`alimtalk` — E.164 canonical) 또는 메일(원문) |
 | `channel`, `template`, `vars` | 템플릿의 채널, 템플릿, 변수(문자열 값) |
 | `subject`, `body` | 쌓을 때 그린 결과 |
 | `due_at` | 이 시각 전에는 보내지 않는다 |
@@ -50,6 +52,7 @@ SANDCORP_KIT = {
 | `attempts` | 채널 `send` 를 부른 횟수 |
 | `provider_id` | 대행사 접수 id(메일은 `Message-ID`) |
 | `idempotency_key` | 테넌트 안에서 유일 |
+| `default_alias` | 기본 멱등 키의 정규 모양(받는이 canonical). 키를 직접 준 행은 비어 있다. 테넌트 안에서 유일(`kit_notify_message_alias`) |
 | `error` | 마지막 오류 |
 | `related_type`, `related_id` | 대상 객체(`<앱>.<모델>`, pk) |
 | `created_at`, `accepted_at`, `delivered_at` | 접수와 최종 전달을 따로 적는다 |
@@ -57,7 +60,15 @@ SANDCORP_KIT = {
 
 ### OptOut (테넌트)
 
-`recipient` — 광고 수신거부 번호·메일. 테넌트 안에서 유일.
+`recipient` — 광고 수신거부 번호·메일. 테넌트 안에서 유일. 한 행이 그 테넌트의 **모든 광고 채널** 거부다.
+
+- 번호는 `core.phone` 의 `canonical` 로 저장한다 — `save` 와 기본 매니저의 쓰기 길 전부(`create`·`get_or_create`·`update_or_create` 의 조회 키까지·`bulk_create`·`bulk_update`·`update`, 곧 `scoped_*` 헬퍼). `recipient` 에 문자열이 아닌 식을 주면 `KitConfigError`. `_base_manager`·raw SQL 은 정규화하지 않는다(이전·옛 모양 시험 전용). 이메일·못 읽는 옛 값은 원문 그대로.
+- 쓰기 입구 `notify.opt_out(recipient) -> OptOut`: 번호는 `canonical`(같은 번호의 다른 모양이 이미 있으면 그 행), 이메일(`@`)은 원문. 번호로 못 읽으면 400 `invalid_phone`(행 0). 채널 정책(`ACCEPT_KINDS`)과 무관 — 옛 휴대 번호도 받는다.
+- 대조 `opted_out(...)`: 받는이 원문과 그 `canonical` 둘로 찾는다.
+
+### OptOutMerge (테넌트)
+
+`kit_notify.0004_optout_merge` 가 같은 번호의 여러 표기를 한 행으로 합친 기록. `kept_id`·`kept_recipient`(canonical)·`merged_recipient`(지운 행의 원래 표기)·`merged_created_at`·`migration`·`at`. 남는 행은 이미 canonical 인 행(없으면 가장 이른 행)이고 일자는 무리 중 가장 이른 `created_at`. 지운 행마다 한 줄(혼자인 행의 모양 바꾸기는 기록하지 않는다). 이 이전은 되돌리지 않는다(`IrreversibleError`).
 
 ### WebhookEndpoint
 
@@ -68,8 +79,13 @@ SANDCORP_KIT = {
 `notify.send(template_key, to=…, vars=…, due_at=None, related=None, idempotency_key=None, consent=False) -> Message`
 
 1. 지금 테넌트의 템플릿을 찾는다(없으면 404 `not_found`). 알림톡은 `kakao_status=approved` 여야 한다(아니면 400 `fields={"template":["not_approved"]}`).
+2. 전화 채널이면 받는이를 `core.phone` 으로 읽는다. 못 읽거나 채널 `ACCEPT_KINDS` 밖이면 **행을 쓰기 전** 400 `invalid_phone`(`reason`, `not_mobile` 이면 `kind`). 받는이는 canonical 로 저장하고, 대행사에는 `national()`(`010…`)로 보낸다. 메일은 그대로.
 2. 제목·본문을 그린다. 빠진 변수가 있으면 **발송 전** 400 `invalid_args`, `fields = {"vars.<이름>": ["required"]}` — 행을 쓰지 않는다. 광고는 아래 「광고」를 먼저 검사한다. 템플릿 채널이 `sms`·`lms` 면 그린 본문 길이로 둘 중 하나를 고른다(「길이」).
-3. 멱등 키: 주지 않으면 `<템플릿 키>|<수신자>|<대상 앱.모델>:<pk>`(200자를 넘으면 `sha256:<hex>`). 같은 키의 `Message` 가 있으면 그것을 돌려주고 아무것도 더 쓰지 않는다 — 같은 (템플릿·수신자·대상)은 한 번만.
+3. 멱등 키: 주지 않으면 `<템플릿 키>|<수신자 canonical>|<대상 앱.모델>:<pk>`(200자를 넘으면 `sha256:<hex>`). 같은 키의 `Message` 가 있으면 그것을 돌려주고 아무것도 더 쓰지 않는다 — 같은 (템플릿·수신자·대상)은 한 번만. 찾을 때 `default_alias` 도 본다: 같은 번호를 다른 모양(`010-…`·`+82…`·숫자만)으로 다시 불러도, 이전 전 원문 키로 쓴 행도 그 행이다.
+
+`queue_message(message, due_at)` 도 같은 읽기·정책 검사를 한다.
+
+이전 `0003_message_default_alias`: 기본 키 모양의 옛 행에 별칭을 채운다(같은 별칭이 겹치면 먼저 만든 행만, 나머지는 비우고 경고). 아직 보내지 않은 전화 행(`queued`·`sending`·`accepted`·`unknown`)의 받는이는 canonical 로 바꾸고, 못 읽는 행은 그대로 둔다 — 발송 때 `failed`·`error=invalid_phone`, 대체 발송 없음.
 4. `Message(queued)` 와 Outbox 행(`notify.send`, 키 `message:<id>`, 같은 `due_at`)을 **호출한 쪽 트랜잭션 안에서** 쓴다. 롤백되면 둘 다 없다.
 
 ### 길이
@@ -95,9 +111,11 @@ SMS·LMS 길이는 EUC-KR 바이트로 센다(한글 2, ASCII 1). 90바이트 �
 | 채널 결과 | Message | Outbox 행 | 이벤트 |
 |---|---|---|---|
 | 접수 | `accepted`, `provider_id`, `accepted_at` | `done` | `notify.message.sent` |
-| `TemporaryError` | `queued`, `error` | 재시도(1·5·15·…분), 8번째에 `dead` → `failed` | (dead 때) `notify.message.failed` |
-| `PermanentError` | `failed`, `error` | `dead` | `notify.message.failed` |
-| `UncertainError`(응답 없이 끊김) | `unknown` | `unknown` | — |
+| `Transient` | `queued`, `error` | 재시도(1·5·15·…분), 8번째에 `dead` → `failed` | (dead 때) `notify.message.failed` |
+| `Rejected` | `failed`, `error` | `dead` | `notify.message.failed` |
+| `NotFound`·`Conflict`·`NotPermitted` | `failed`(`failed()` 콜백) | `dead` | `notify.message.failed` |
+| `NeedsHuman`(응답 없이 끊김) | `unknown` — 대체 발송 없음 | `unknown` | — |
+| 설정 오류(`KitConfigError`·`ImproperlyConfigured`) | `failed` — 대체 발송 없음 | `dead` | `notify.message.failed` |
 | (이미 `cancelled`·끝난 메시지) | 그대로 | `done` | — |
 
 - 보낸 뒤 완료 기록 전에 워커가 죽으면, 임대가 끝나 다시 집은 워커가 채널 `lookup(idempotency_key)` 로 먼저 본다: 접수돼 있으면 `accepted`(다시 보내지 않음), 없으면 다시 보낸다. 재조회할 수 없는 채널(`can_lookup=False`)이면 `unknown` — 다시 보내지 않고 사람 확인 대기.
@@ -116,7 +134,7 @@ SMS·LMS 길이는 EUC-KR 바이트로 센다(한글 2, ASCII 1). 90바이트 �
 
 ### 대체 발송
 
-알림톡이 `failed` 로 끝나고 템플릿에 `fallback_template` 이 있으면, 키트가 그 문구로 SMS/LMS 를 **한 번** 쌓는다(멱등 키 `fallback:<원래 id>`, `fallback_of` 유일). 대행사 자체 대체(`disableSms`)는 끈다 — 두 번 가지 않게.
+알림톡이 `failed` 로 끝나고 템플릿에 `fallback_template` 이 있으면, 키트가 그 문구로 SMS/LMS 를 **한 번** 쌓는다(멱등 키 `fallback:<원래 id>`, `fallback_of` 유일). 대행사 자체 대체(`disableSms`)는 끈다 — 두 번 가지 않게. 대체 채널의 `ACCEPT_KINDS` 로 다시 검사해 밖이면 쌓지 않고 운영 경고(「정책 거부」)를 남긴다.
 
 ## 결과 웹훅
 
@@ -134,11 +152,11 @@ SMS·LMS 길이는 EUC-KR 바이트로 센다(한글 2, ASCII 1). 90바이트 �
 
 `Channel`: `can_lookup`, `tracks_delivery`, `send(message) -> SendResult(provider_id, accepted)`, `lookup(idempotency_key) -> SendResult | None`, `status(provider_id) -> delivered|pending|failed`.
 
-오류: `TemporaryError`(재시도), `PermanentError`(실패), `UncertainError`(보냈는지 모름 → `unknown`).
+오류는 코어 갈래로 올린다: `Transient`(재시도), `Rejected`(실패), `NeedsHuman`(보냈는지 모름 → `unknown`). 위 「발송」 표, 보존 계약 벡터 `core/compat/notify-message/`.
 
 | 어댑터 | 내용 |
 |---|---|
-| `SmtpChannel` | Django 메일로 보낸다. `Message-ID` = `<sha256(멱등 키) 앞 32자@보낸이 도메인>` — 같은 키면 같은 값이라 받는 쪽이 중복을 알아본다. 오류: 연결 끊김·시간 초과·응답 4xx·수신자 전원 4xx → 일시, 응답 5xx·수신자 거절(5xx 포함) → 영구. `can_lookup=False` |
+| `SmtpChannel` | Django 메일로 보낸다. `Message-ID` = `<sha256(멱등 키) 앞 32자@보낸이 도메인>` — 같은 키면 같은 값이라 받는 쪽이 중복을 알아본다. 오류: DATA 앞 연결 끊김·시간 초과·응답 4xx·수신자 전원 4xx → 일시, 응답 5xx·수신자 거절(5xx 포함) → 영구, DATA 를 보낸 뒤 끊김·시간 초과 → 모름(`unknown`, 다시 보내지 않음). 메일 백엔드에 시간 한도가 없으면 점검 경고 `kit_notify.W001`, TLS 가 꺼져 있으면 `kit_notify.W002`(TLS 를 켜면 인증서·이름 검증). `can_lookup=False` |
 | `SolapiChannel` | SMS·LMS·알림톡(「솔라피」). `can_lookup=False`, `tracks_delivery=True` |
 | `FakeChannel` | 시험·데모. 보낸 것을 쌓고 멱등 키로 재조회한다. 정한 오류를 차례로 던지고, n 번째 발송 뒤 프로세스가 죽는 흉내(`crash_after_send`)를 낸다 |
 
@@ -148,10 +166,11 @@ SMS·LMS 길이는 EUC-KR 바이트로 센다(한글 2, ASCII 1). 90바이트 �
 
 - 보내기 `POST /messages/v4/send-many/detail`, 본문 `{"messages":[…]}` 하나. 인증 `Authorization: HMAC-SHA256 apiKey=…, date=<ISO 8601 UTC>, salt=<무작위>, signature=hex(HMAC-SHA256(API_SECRET, date+salt))`.
 - 메시지: SMS `type=SMS`, LMS `type=LMS`(+`subject`), 알림톡 `type=ATA` + `kakaoOptions={pfId, templateId, variables{"#{이름}":값}, disableSms:true}`. 예약 발송은 대행사에 맡기지 않는다(Outbox `due_at`).
-- 결과: 연결 실패·5xx·429 → 일시, 4xx·`failedMessageList` 가 비지 않음 → 영구, 응답 대기 중 끊김 → 모름. 접수 id = `messageList[0].messageId`.
-- 상태 `GET /messages/v4/list?messageId=…` — `messageList` 는 messageId 를 키로 하는 객체. `statusCode` 4000 → delivered, 2000·3000 → pending, 그 밖 → failed.
+- 바깥 호출은 관문 `configured("notify.solapi", limits=Limits.API)` — 서명은 `Signer` 로 보내기·상태 끝점에만, 요청마다 새로. 관문 거부(사설 주소 등) → 설정 잘못(`KitConfigError`, 영구·대체 없음).
+- 결과: 연결 실패·5xx·429 → 일시, 4xx·`failedMessageList` 가 비지 않음 → 영구, 요청을 보낸 뒤 응답을 못 읽음(끊김·시간 초과·압축 응답) → 모름(다시 묻지 않음). 접수 id = `messageList[0].messageId`.
+- 상태 `GET /messages/v4/list?messageId=…` — `messageList` 는 messageId 를 키로 하는 객체. `statusCode` 4000 → delivered, 2000·3000 → pending, 그 밖 → failed. 조회가 실패하면 일시 — 메시지 상태는 그대로 두고 다음 조회에서 다시 본다.
 - 사용자 정의 값으로 목록을 거를 수 없어 멱등 키 재조회가 안 된다(`can_lookup=False`).
-- 시험은 `SolapiChannel(transport=…)` 에 가짜 HTTP 를 넣고 `vectors/notify/recorded/solapi/` 고정본(문서 예시)을 돌려준다. 실계정 녹화는 L02.
+- 시험은 `SolapiChannel(options, transport=SolapiChannel.transmitter(options, network=…))` 에 가짜 네트워크(`core.outbound.testing.FakeNetwork`)를 넣고 `vectors/notify/recorded/solapi/` 고정본(문서 예시)을 돌려준다. 실계정 녹화는 L02.
 
 ## 데모(booking-settlement)
 

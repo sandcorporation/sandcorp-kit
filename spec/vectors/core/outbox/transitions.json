@@ -1,0 +1,67 @@
+{
+  "model": "kit_core.Outbox",
+  "field": "status",
+  "kinds": {
+    "dead": "failed",
+    "done": "done",
+    "pending": "open",
+    "sending": "leased",
+    "unknown": "needs_human"
+  },
+  "initial": [
+    "pending"
+  ],
+  "edges": {
+    "cancel": {
+      "from": [
+        "pending"
+      ],
+      "to": "done",
+      "manual": false
+    },
+    "finish": {
+      "from": [
+        "sending"
+      ],
+      "to": "done",
+      "manual": false
+    },
+    "give_up": {
+      "from": [
+        "sending"
+      ],
+      "to": "dead",
+      "manual": false
+    },
+    "pick": {
+      "from": [
+        "pending",
+        "sending"
+      ],
+      "to": "sending",
+      "manual": false
+    },
+    "requeue": {
+      "from": [
+        "dead",
+        "unknown"
+      ],
+      "to": "pending",
+      "manual": true
+    },
+    "retry": {
+      "from": [
+        "sending"
+      ],
+      "to": "pending",
+      "manual": false
+    },
+    "uncertain": {
+      "from": [
+        "sending"
+      ],
+      "to": "unknown",
+      "manual": false
+    }
+  }
+}

@@ -11,7 +11,8 @@ from pydantic import BaseModel, Field
 from booking import services
 from booking.lists import BOOKINGS
 from booking.models import READ_BOOKING, REPLY_INQUIRY, UPDATE_BOOKING, Booking
-from sandcorp_kit.mcp.registry import ToolContext, ToolError, tool
+from sandcorp_kit.core.errors import Rejected
+from sandcorp_kit.mcp.registry import ToolContext, tool
 from sandcorp_kit.mcp.toolset import ModelToolset
 
 BOOKING_TOOLS = ModelToolset(
@@ -40,4 +41,4 @@ class ReplyArgs(BaseModel):
     description="수강생 문의에 답장 메일을 보낸다. 학원 직원이 웹에서 승인해야 나간다.",
 )
 def reply_inquiry(ctx: ToolContext, args: ReplyArgs) -> None:
-    raise ToolError("approval_required", "사람 승인 도구는 승인 큐가 실행한다")
+    raise Rejected("사람 승인 도구는 승인 큐가 실행한다", code="approval_required")

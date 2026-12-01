@@ -66,7 +66,7 @@ BOOKING_SHEET = SheetSpec("bookings", BOOKINGS, title="예약", columns=[
 | `datetime` | 현재 시간대의 벽시계(시간대 없음, 초 버림), `yyyy-mm-dd hh:mm` | `2026-03-05 18:00` |
 | `bool` | `예`·`아니오` | 같음 |
 | `choice` | 표시값(모르는 값은 저장값) | 같음 |
-| `phone` | `010-0000-1234`·`02-1234-5678`(모르는 길이는 그대로) | 같음 |
+| `phone` | 읽히는 번호(바깥 문법·저장 표현 `+8210…`·`tel:`)는 `formatted()`(`010-0000-1234`·`02-1234-5678`·`1588-1234`), 옛 값(파싱 안 됨)은 원문 그대로 | 같음 |
 
 빈 값(`None`·`""`)은 빈 칸. xlsx 에 쓸 수 없는 제어 글자는 지운다.
 
@@ -124,7 +124,7 @@ HTTP(`path("kit/sheets/", include(import_urls(<요청 → 주체>)))`, 데모 `/
 | `datetime` | 일시 칸(벽시계 → 현재 시간대), 일련번호, `2026-03-05 18:00`(초 있어도 됨) | `invalid_type` |
 | `bool` | `예`·`아니오`(그리고 `Y`·`N`·`O`·`X`·`true`·`false`·`1`·`0`), 논리 칸 | `invalid_choice` |
 | `choice` | 표시값 또는 저장값 | `invalid_choice` |
-| `phone` | `01000001234`·`010-0000-1234`·`0212345678` → 하이픈 모양. 앞 0 이 빠진 수 칸(`1000001234`)도 | `invalid_type` |
+| `phone` | `core.phone.parse`(spec/modules/core.md 「전화번호」) → `formatted()`(`01000001234` → `010-0000-1234`, `+1 202 555 0123` → `+1 2025550123`). 정수 칸 9–10자리이고 앞이 `1`·`2`–`6`·`70` 이면 빠진 앞 0 을 붙인다(`1000001234`). 여러 번호·010 10자리·Unicode 구분자·전각 숫자는 거부 | `invalid_phone` |
 
 - **수식 칸은 계산하지 않고 `invalid_type`**. 문자열 칸의 `=1+1`·`@SUM(A1)` 은 그대로 글자다.
 - 다음 열의 `parse` 훅이 저장값을 만든다(참조 → `not_found`).
@@ -163,6 +163,18 @@ HTTP(`path("kit/sheets/", include(import_urls(<요청 → 주체>)))`, 데모 `/
 | `uploaded`·`validated` | `expired` | 보관 기간이 지났다 |
 
 `committing`(임대 유효)·`committed`·`failed`·`expired` 를 확정하면 409 `import_state`.
+
+전이표 `sheets.importing.IMPORT`(spec/modules/core.md 「상태 전이표」, 벡터 [`vectors/sheets/transitions.json`](../vectors/sheets/transitions.json)):
+
+| 간선 | 출발 → 도착 | 쓰는 자리 |
+|---|---|---|
+| 생성 | `validated` 만(`check_initial`) | `upload` |
+| `commit` | `uploaded`·`validated`·`committing`(`locked_until` 이 NULL 이거나 `<= NOW`) → `committing` | `_claim` — 행 잠금 아래, guard 는 읽은 상태. `locked_until` 을 함께 쓴다 |
+| `finish` | 아무 상태 → `committed` | 확정 끝 — 지금 전체 저장(`job.save()`) 그대로 PK 만 본다 |
+| `revert`·`fail` | 아무 상태 → `validated`·`failed` | `_release` — PK 만 본다 |
+| `expire` | 아무 상태 → `expired` | `purge_expired` — 읽은 값이 `uploaded`·`validated` 일 때만 부른다. 끝 상태 행은 상태를 쓰지 않고 내용만 지우고, `committing` 은 건너뛴다 |
+
+`finish`·`revert`·`fail` 이 출발 상태를 보지 않아, 임대가 끝난 뒤 늦게 끝난 확정이 다른 확정의 결과를 덮는다 — 기존 결함 E3(#82), 회귀 벡터 [`vectors/core/compat/transitions/importjob.json`](../vectors/core/compat/transitions/importjob.json) `e3_late_first_commit`.
 
 ### 확정
 

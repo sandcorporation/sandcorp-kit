@@ -1,0 +1,26 @@
+{
+  "event": "jobs.run.failed",
+  "cases": {
+    "global_body_failed": {
+      "signals": [
+        {
+          "sender": "class:kit_jobs.JobRun",
+          "kwargs": {
+            "run": "model:kit_jobs.JobRun[failed]"
+          }
+        }
+      ],
+      "envelopes": [
+        {
+          "tenant": "null",
+          "aggregate": "kit_jobs.JobRun",
+          "payload": {
+            "run": "int"
+          },
+          "actor": null
+        }
+      ]
+    }
+  },
+  "signal": "sandcorp_kit.jobs.signals.run_failed"
+}

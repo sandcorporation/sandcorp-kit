@@ -1,0 +1,106 @@
+{
+  "vector": "core/config-errors",
+  "spec": "spec/modules/core.md#오류-계약표",
+  "description": "공개 경계의 설정 오류 정제 — 응답에는 internal_error 만(클래스 이름·메시지 없음), 원래 클래스·메시지는 운영 로그와 운영 알림(kit_ops_alert)에만. CLI 는 키트 오류·설정 오류 모두 종료 코드 1",
+  "fixtures": {},
+  "cases": [
+    {
+      "name": "http_config_error",
+      "boundary": "http",
+      "raise": {
+        "class": "sandcorp_kit.core.errors.KitConfigError",
+        "args": [
+          "SECRET_X 설정이 틀렸다"
+        ]
+      },
+      "expect": {
+        "status": 500,
+        "body": {
+          "error": "internal_error",
+          "message": "내부 오류가 났다",
+          "fields": {}
+        },
+        "alerts": [
+          "http"
+        ],
+        "logged": true
+      }
+    },
+    {
+      "name": "http_django_improperly_configured",
+      "boundary": "http",
+      "raise": {
+        "class": "django.core.exceptions.ImproperlyConfigured",
+        "args": [
+          "SECRET_X 설정이 없다"
+        ]
+      },
+      "expect": {
+        "status": 500,
+        "body": {
+          "error": "internal_error",
+          "message": "내부 오류가 났다",
+          "fields": {}
+        },
+        "alerts": [
+          "http"
+        ],
+        "logged": true
+      }
+    },
+    {
+      "name": "http_kit_error_is_not_config",
+      "boundary": "http",
+      "raise": {
+        "class": "sandcorp_kit.core.errors.Conflict",
+        "args": [
+          "이미 했다"
+        ]
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "conflict",
+          "message": "이미 했다",
+          "fields": {}
+        },
+        "alerts": [],
+        "logged": false
+      }
+    },
+    {
+      "name": "cli_kit_error",
+      "boundary": "cli",
+      "raise": {
+        "class": "sandcorp_kit.core.errors.Conflict",
+        "args": [
+          "이미 했다"
+        ]
+      },
+      "expect": {
+        "returncode": 1,
+        "message": "conflict: 이미 했다",
+        "alerts": [],
+        "logged": false
+      }
+    },
+    {
+      "name": "cli_config_error",
+      "boundary": "cli",
+      "raise": {
+        "class": "sandcorp_kit.core.errors.KitConfigError",
+        "args": [
+          "X 가 없다"
+        ]
+      },
+      "expect": {
+        "returncode": 1,
+        "message": "설정 오류(KitConfigError): X 가 없다",
+        "alerts": [
+          "cli"
+        ],
+        "logged": true
+      }
+    }
+  ]
+}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import smtplib
+import ssl
 from collections.abc import Iterator
 from datetime import UTC, datetime
 
@@ -13,20 +14,23 @@ from django.db import transaction
 from sandcorp_kit.core import worker
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
-from sandcorp_kit.core.errors import InvalidArgs, NotFound
+from sandcorp_kit.core.errors import InvalidArgs, NotFound, Rejected, Transient
 from sandcorp_kit.core.models import Outbox, Tenant
 from sandcorp_kit.notify import service, signals
 from sandcorp_kit.notify.channels import (
     FakeChannel,
-    PermanentError,
     SimulatedCrash,
     SmtpChannel,
-    TemporaryError,
+    mailer,
     message_id,
+    smtp_backend,
     use_channels,
 )
+from sandcorp_kit.notify.checks import check_smtp_timeout, check_smtp_tls
 from sandcorp_kit.notify.models import Message, Template
+from tests import event_compat
 from tests.mail import failing_mail
+from tests.smtp import scripted_smtp
 
 START = datetime(2026, 3, 2, 9, 0, tzinfo=UTC)
 
@@ -125,7 +129,7 @@ def test_due_at_holds_message(tenant: Tenant, fake: FakeChannel, clock: FixedClo
 def test_temporary_error_retries_then_accepts(
     tenant: Tenant, fake: FakeChannel, clock: FixedClock
 ) -> None:
-    fake.fail = [TemporaryError("421 바쁨")]
+    fake.fail = [Transient("421 바쁨")]
     message = _send()
     assert worker.run_once("w").retried == 1
     message.refresh_from_db()
@@ -143,7 +147,7 @@ def test_permanent_error_fails_at_once(
     signals.message_failed.connect(
         lambda error, **_: failed.append(error), weak=False, dispatch_uid="t"
     )
-    fake.fail = [PermanentError("550 없는 주소")]
+    fake.fail = [Rejected("550 없는 주소")]
     try:
         message = _send()
         assert worker.run_once("w").dead == 1
@@ -217,3 +221,55 @@ def test_smtp_crash_after_send_is_unknown(tenant: Tenant, clock: FixedClock) -> 
     message.refresh_from_db()
     assert message.status == "unknown"
     assert mail.outbox == []
+
+
+@pytest.mark.parametrize(("timeout", "warned"), [(None, ["kit_notify.W001"]), (10, [])])
+def test_smtp_without_timeout_is_warned(
+    monkeypatch: pytest.MonkeyPatch, timeout: int | None, warned: list[str]
+) -> None:
+    """멈춘 SMTP 서버에 워커가 끝없이 묶이지 않게 — 시간 한도가 없으면 경고."""
+    with scripted_smtp(monkeypatch, timeout=timeout):
+        assert [m.id for m in check_smtp_timeout(None)] == warned
+
+
+def test_smtp_check_ignores_other_backends() -> None:
+    assert check_smtp_timeout(None) == []  # 시험 기본은 locmem
+    assert check_smtp_tls(None) == []
+
+
+@pytest.mark.parametrize(
+    ("use_tls", "use_ssl", "warned"),
+    [(False, False, ["kit_notify.W002"]), (True, False, []), (False, True, [])],
+)
+def test_smtp_without_tls_is_warned(
+    monkeypatch: pytest.MonkeyPatch, use_tls: bool, use_ssl: bool, warned: list[str]
+) -> None:
+    """SMTP 메일(notify ①·비밀번호 재설정 ②)이 TLS 없이 나가면 경고(core.md 「관문 밖」 SMTP)."""
+    with scripted_smtp(monkeypatch, timeout=10, use_tls=use_tls, use_ssl=use_ssl):
+        assert [m.id for m in check_smtp_tls(None)] == warned
+
+
+@pytest.mark.parametrize(("use_tls", "use_ssl"), [(True, False), (False, True)])
+def test_smtp_tls_verifies_certificate(
+    monkeypatch: pytest.MonkeyPatch, use_tls: bool, use_ssl: bool
+) -> None:
+    """TLS 를 켜면 인증서와 이름을 검증한다 — 채널 ①·재설정 ② 가 같은 기본 메일러를 쓴다."""
+    with scripted_smtp(monkeypatch, timeout=10, use_tls=use_tls, use_ssl=use_ssl):
+        backend = smtp_backend(mailer())
+        assert backend is not None and (backend.use_tls or backend.use_ssl)
+        context = backend.ssl_context
+    assert (context.verify_mode, context.check_hostname) == (ssl.CERT_REQUIRED, True)
+
+
+def test_compat_vector_message_sent_and_failed(tenant: Tenant, fake: FakeChannel) -> None:
+    """호환 벡터 `core/events/notify.message.{sent,failed}.json`."""
+    names = ("notify.message.sent", "notify.message.failed")
+    with event_compat.recording(*names) as seen:
+        service.send("hello", to="a@academy.test", vars={"name": "가상"})
+        worker.run_once("w")
+    event_compat.check("accepted", seen, *names)
+    fake.fail = [Rejected("550 없는 주소")]
+    with event_compat.recording(*names) as seen:
+        service.send("hello", to="b@academy.test", vars={"name": "가상"})
+        worker.run_once("w")
+    event_compat.check("permanent_error", seen, *names)

@@ -1,0 +1,68 @@
+{
+  "model": "kit_jobs.JobRun",
+  "field": "status",
+  "kinds": {
+    "failed": "failed",
+    "ok": "done",
+    "pending": "open",
+    "running": "leased",
+    "skipped": "done",
+    "timeout": "failed"
+  },
+  "initial": [
+    "pending",
+    "skipped"
+  ],
+  "edges": {
+    "close_failed": {
+      "from": [
+        "running"
+      ],
+      "to": "failed",
+      "manual": false
+    },
+    "close_ok": {
+      "from": [
+        "running"
+      ],
+      "to": "ok",
+      "manual": false
+    },
+    "fail": {
+      "from": [
+        "running"
+      ],
+      "to": "failed",
+      "manual": false
+    },
+    "ok": {
+      "from": [
+        "running"
+      ],
+      "to": "ok",
+      "manual": false
+    },
+    "retry": {
+      "from": [
+        "running"
+      ],
+      "to": "pending",
+      "manual": false
+    },
+    "start": {
+      "from": [
+        "pending",
+        "running"
+      ],
+      "to": "running",
+      "manual": false
+    },
+    "timeout": {
+      "from": [
+        "running"
+      ],
+      "to": "timeout",
+      "manual": false
+    }
+  }
+}

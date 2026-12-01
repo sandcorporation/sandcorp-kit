@@ -1,7 +1,7 @@
 {
   "vector": "auth/cimd-fetch",
   "spec": "spec/modules/auth.md#cimd",
-  "description": "CIMD 메타데이터 문서 받기 — SSRF 방어(주소·리다이렉트·크기·시간·형식)와 문서 검사",
+  "description": "CIMD 메타데이터 문서 받기 — SSRF 방어(주소·리다이렉트·크기·시간·형식)와 문서 검사. 관문으로 옮기며 바뀐 사례는 `expect` 에 새 결과, `was` 에 옮기기 전 결과와 까닭을 둔다",
   "runner": {
     "dns": "호스트 → IP 목록(null 이면 해석 실패). 적지 않은 호스트는 fixtures.dns",
     "replies": "주소 → 응답 덮어쓰기. status·headers·seconds(그 응답에 걸린 시간)·timeout(연결 시간 초과)·pad_bytes(본문 뒤에 붙일 공백 수). 본문은 fixtures.document(+사례 document 덮어쓰기)",
@@ -169,6 +169,61 @@
       "dns": {
         "client.example": [
           "::ffff:93.184.215.14"
+        ]
+      },
+      "expect": {
+        "accepted": true,
+        "reason": null
+      },
+      "was": {
+        "expect": {
+          "accepted": false,
+          "reason": "address"
+        },
+        "why": "Y12 — 관문 public 규약(core.md 「안전한 외부 HTTP」): IPv4 매핑 주소는 IPv4 로 풀어 판정한다 — 공인 매핑은 통과, 사설·CGNAT·0.0.0.0 매핑은 아래 rejects_ipv4_mapped_* 로 거부. 이름은 옛 사례 그대로 둔다. PR 「명세와 다름」"
+      }
+    },
+    {
+      "name": "rejects_ipv4_mapped_private",
+      "dns": {
+        "client.example": [
+          "::ffff:10.0.0.1"
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "address"
+      }
+    },
+    {
+      "name": "rejects_ipv4_mapped_cgnat",
+      "dns": {
+        "client.example": [
+          "::ffff:100.64.0.1"
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "address"
+      }
+    },
+    {
+      "name": "rejects_ipv4_mapped_unspecified",
+      "dns": {
+        "client.example": [
+          "::ffff:0.0.0.0"
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "address"
+      }
+    },
+    {
+      "name": "rejects_unspecified",
+      "dns": {
+        "client.example": [
+          "0.0.0.0"
         ]
       },
       "expect": {

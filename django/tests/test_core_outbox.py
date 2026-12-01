@@ -15,6 +15,7 @@ from django.test import Client, override_settings
 from sandcorp_kit.core import outbox, worker
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import current_tenant, with_tenant
+from sandcorp_kit.core.errors import Rejected, Transient
 from sandcorp_kit.core.models import Outbox, Tenant, WorkerHeartbeat
 from tests.vectors import Case, cases, load
 
@@ -123,7 +124,7 @@ def test_not_before_due_at(tenant: Tenant, effect: Effect, clock: FixedClock) ->
 def test_retry_schedule_then_dead_on_eighth(
     tenant: Tenant, effect: Effect, clock: FixedClock
 ) -> None:
-    effect.fail = [outbox.Retry(f"끊김 {i}") for i in range(8)]
+    effect.fail = [Transient(f"끊김 {i}") for i in range(8)]
     _enqueue(tenant)
     waits = []
     for _ in range(7):
@@ -139,7 +140,7 @@ def test_retry_schedule_then_dead_on_eighth(
 
 
 def test_give_up_is_dead_at_once(tenant: Tenant, effect: Effect, clock: FixedClock) -> None:
-    effect.fail = [outbox.GiveUp("번호 오류")]
+    effect.fail = [Rejected("번호 오류")]
     _enqueue(tenant)
     assert worker.run_once("w1").dead == 1
     assert _row().status == "dead"
@@ -247,17 +248,17 @@ def test_readyz(tenant: Tenant, effect: Effect, clock: FixedClock) -> None:
         response = client.get("/readyz")
         return response.status_code, response.json()["checks"]
 
-    assert ready() == (503, {"db": "ok", "outbox": "ok", "worker": "stale"})
+    assert ready() == (503, {"db": "ok", "outbox": "ok", "worker": "stale", "ops": "ok"})
     worker.beat("w1")
-    assert ready() == (200, {"db": "ok", "outbox": "ok", "worker": "ok"})
+    assert ready() == (200, {"db": "ok", "outbox": "ok", "worker": "ok", "ops": "ok"})
     _enqueue(tenant)
     clock.advance(90)
     assert ready()[0] == 200  # 90초째 박동은 받는다
     clock.advance(511)
-    assert ready() == (503, {"db": "ok", "outbox": "backlog:1", "worker": "stale"})
+    assert ready() == (503, {"db": "ok", "outbox": "backlog:1", "worker": "stale", "ops": "ok"})
     worker.beat("w1")
     worker.run_once("w1")
-    assert ready() == (200, {"db": "ok", "outbox": "ok", "worker": "ok"})
+    assert ready() == (200, {"db": "ok", "outbox": "ok", "worker": "ok", "ops": "ok"})
 
 
 @pytest.mark.parametrize(
@@ -265,7 +266,7 @@ def test_readyz(tenant: Tenant, effect: Effect, clock: FixedClock) -> None:
 )
 def test_retry_vector(tenant: Tenant, effect: Effect, clock: FixedClock, case: Case) -> None:
     failures = int(case["failures"])
-    effect.fail = [outbox.Retry(f"끊김 {i}") for i in range(failures)]
+    effect.fail = [Transient(f"끊김 {i}") for i in range(failures)]
     _enqueue(tenant, max_attempts=case["max_attempts"])
     waits = []
     while _row().status == "pending":
@@ -280,7 +281,7 @@ def test_retry_vector(tenant: Tenant, effect: Effect, clock: FixedClock, case: C
     ]
 
 
-@pytest.mark.parametrize("late", [outbox.Retry("늦은 실패"), outbox.GiveUp("늦은 포기")])
+@pytest.mark.parametrize("late", [Transient("늦은 실패"), Rejected("늦은 포기")])
 def test_late_worker_cannot_overwrite_final_state(
     tenant: Tenant, effect: Effect, clock: FixedClock, late: Exception
 ) -> None:

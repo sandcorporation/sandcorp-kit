@@ -6,6 +6,9 @@ authkit `login`(state·PKCE·nonce·600초 시도·`exchange_code`·`verify_id_t
 
 흐름: `start`(시도를 세션에 두고 authorize 주소) → 제공자 → `finish`(콜백 검사 → 토큰 교환 → ID 토큰
 또는 프로필 API → `SocialProfile`) → `sign_in` 또는 `link`.
+
+바깥 호출은 제공자마다 관문 `configured` 전송기 하나(core.md 「안전한 외부 HTTP」):
+`client_secret` 은 토큰 요청에만 폼 칸으로, 액세스 토큰은 사용자 정보 끝점에만 bearer 로 실린다.
 """
 
 from __future__ import annotations
@@ -37,10 +40,20 @@ from sandcorp_kit.auth.errors import (
 )
 from sandcorp_kit.auth.jwks import jwks_cache
 from sandcorp_kit.auth.models import ExternalIdentity
-from sandcorp_kit.auth.outbound import Outbound, OutboundFailed, send_json
+from sandcorp_kit.auth.outbound import network, read_json
 from sandcorp_kit.core import ids
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.errors import NotFound
+from sandcorp_kit.core.outbound import (
+    FormField,
+    Limits,
+    OutboundFailed,
+    OutboundRefused,
+    Target,
+    Transmitter,
+    configured,
+    parse,
+)
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import User as AbstractBaseUser
@@ -176,6 +189,30 @@ def client_for(request: HttpRequest, name: str) -> Client:
     )
 
 
+def transmitter_for(client: Client) -> Transmitter:
+    """제공자 전송기 — 출처는 토큰·사용자 정보 끝점, 한도 `Limits.API`. `client_secret` 은 토큰
+    요청(POST 그 경로)에만, bearer 는 사용자 정보 요청(GET 그 경로)에만 실린다."""
+    provider = client.provider
+    token = parse(provider.token_url)
+    origins = {token.origin}
+    bearer_to: list[Target] = []
+    if provider.userinfo_url:
+        userinfo = parse(provider.userinfo_url)
+        origins.add(userinfo.origin)
+        bearer_to.append(Target(userinfo.origin, "GET", userinfo.path))
+    secret = FormField(
+        "client_secret", client.client_secret, to=Target(token.origin, "POST", token.path)
+    )
+    return configured(
+        f"auth.social/{provider.name}",
+        origins=origins,
+        limits=Limits.API,
+        credentials=[secret],
+        bearer_to=bearer_to,
+        network=network(),
+    )
+
+
 def _reject(reason: RejectReason, provider: str) -> SocialLoginFailed:
     return refuse(
         SocialLoginFailed("소셜 로그인에 실패했다", extra={"reason": reason}),
@@ -256,31 +293,39 @@ def finish(request: HttpRequest, name: str, query: Mapping[str, str]) -> Callbac
     code = query.get("code")
     if not code:
         raise _reject("exchange", name)
-    tokens = _exchange(client, code, _str(attempt.get("verifier")), state)
+    transmitter = transmitter_for(client)
+    tokens = _exchange(client, transmitter, code, _str(attempt.get("verifier")), state)
     if client.provider.caps.oidc:
         profile = _verify_id_token(client, tokens, _str(attempt.get("nonce")))
     else:
-        profile = _fetch_profile(client, tokens["access_token"])
+        profile = _fetch_profile(client, transmitter, tokens["access_token"])
     intent: Intent = "link" if attempt.get("intent") == "link" else "login"
     return Callback(profile, intent, _str(attempt.get("next")))
 
 
-def _exchange(client: Client, code: str, verifier: str, state: str) -> dict[str, str]:
+def _exchange(
+    client: Client, transmitter: Transmitter, code: str, verifier: str, state: str
+) -> dict[str, str]:
+    # client_secret 은 전송기가 토큰 요청에만 폼 칸으로 넣는다(FormField).
     form = {
         "grant_type": "authorization_code",
         "code": code,
         "redirect_uri": client.redirect_uri,
         "client_id": client.client_id,
-        "client_secret": client.client_secret,
     }
     if client.provider.caps.pkce:
         form["code_verifier"] = verifier
     if client.provider.token_state:
         form["state"] = state
-    headers = {"Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"}
     try:
-        payload = send_json(Outbound("POST", client.provider.token_url, headers, form))
-    except OutboundFailed as error:
+        reply = transmitter.fetch(
+            client.provider.token_url,
+            method="POST",
+            headers={"Accept": "application/json"},
+            form=form,
+        )
+        payload = read_json(reply)
+    except (OutboundRefused, OutboundFailed, ValueError) as error:
         raise _reject("exchange", client.provider.name) from error
     access, token_type = payload.get("access_token"), payload.get("token_type")
     if not isinstance(access, str) or not access:
@@ -308,7 +353,7 @@ def _verify_id_token(client: Client, tokens: Mapping[str, str], nonce: str) -> S
     kid = header.get("kid")
     if header.get("alg") != provider.id_token_alg or not isinstance(kid, str):
         raise _reject("token", provider.name)
-    key = jwks_cache(provider.jwks_uri).key_for(kid)
+    key = jwks_cache(provider.jwks_uri, issuer=provider.issuers[0]).key_for(kid)
     if key is None or key.algorithm_name != provider.id_token_alg:
         raise _reject("token", provider.name)
     required = ["iss", "sub", "aud", "exp", "iat"] + (["nonce"] if provider.caps.nonce else [])
@@ -352,14 +397,15 @@ def _verify_id_token(client: Client, tokens: Mapping[str, str], nonce: str) -> S
     )
 
 
-def _fetch_profile(client: Client, access_token: str) -> SocialProfile:
+def _fetch_profile(client: Client, transmitter: Transmitter, access_token: str) -> SocialProfile:
     provider = client.provider
     assert provider.parse_profile is not None
-    headers = {"Authorization": f"Bearer {access_token}", "Accept": "application/json"}
     try:
-        body = send_json(Outbound("GET", provider.userinfo_url, headers))
-        return provider.parse_profile(body)
-    except (OutboundFailed, ValueError) as error:
+        reply = transmitter.fetch(
+            provider.userinfo_url, headers={"Accept": "application/json"}, bearer=access_token
+        )
+        return provider.parse_profile(read_json(reply))
+    except (OutboundRefused, OutboundFailed, ValueError) as error:
         raise _reject("profile", provider.name) from error
 
 

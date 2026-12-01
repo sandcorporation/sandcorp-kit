@@ -1,0 +1,46 @@
+{
+  "model": "kit_sheets.ImportJob",
+  "field": "status",
+  "kinds": {
+    "committed": "done",
+    "committing": "leased",
+    "expired": "failed",
+    "failed": "failed",
+    "uploaded": "open",
+    "validated": "open"
+  },
+  "initial": [
+    "validated"
+  ],
+  "edges": {
+    "commit": {
+      "from": [
+        "committing",
+        "uploaded",
+        "validated"
+      ],
+      "to": "committing",
+      "manual": false
+    },
+    "expire": {
+      "from": "*",
+      "to": "expired",
+      "manual": false
+    },
+    "fail": {
+      "from": "*",
+      "to": "failed",
+      "manual": false
+    },
+    "finish": {
+      "from": "*",
+      "to": "committed",
+      "manual": false
+    },
+    "revert": {
+      "from": "*",
+      "to": "validated",
+      "manual": false
+    }
+  }
+}

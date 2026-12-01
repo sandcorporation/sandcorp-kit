@@ -5,22 +5,23 @@ from __future__ import annotations
 import logging
 from datetime import timedelta
 
+from django.core.exceptions import ImproperlyConfigured
 from django.db import IntegrityError, transaction
+from django.dispatch import Signal
 
-from sandcorp_kit.core import outbox
+from sandcorp_kit.core import outbox, phone
 from sandcorp_kit.core.clock import now
+from sandcorp_kit.core.errors import Rejected, Transient
+from sandcorp_kit.core.events import emit
 from sandcorp_kit.core.models import Outbox
 from sandcorp_kit.core.scoped import get_scoped
 from sandcorp_kit.notify import signals
 from sandcorp_kit.notify.channels import (
     Delivery,
-    PermanentError,
     SendResult,
-    TemporaryError,
-    UncertainError,
     channel_for,
 )
-from sandcorp_kit.notify.models import ChannelKind, Message, OptOut, Template
+from sandcorp_kit.notify.models import PHONE_CHANNELS, ChannelKind, Message, Template
 
 TOPIC = "notify.send"
 STATUS_TOPIC = "notify.status"
@@ -39,6 +40,18 @@ def _message(row: Outbox) -> Message:
     return get_scoped(Message, int(str(row.payload["message_id"])))
 
 
+def _emit(name: str, signal: Signal, message: Message, **extra: object) -> None:
+    """메시지 사건 — 상태를 쓴 트랜잭션 안. 봉투는 id 만(오류 원문은 동기 신호에만)."""
+    emit(
+        name,
+        payload={"message": message.pk},
+        aggregate=message,
+        signal=signal,
+        sender=Message,
+        signal_kwargs={"message": message, **extra},
+    )
+
+
 def _accept(message: Message, result: SendResult) -> None:
     with transaction.atomic():
         message.status = Message.Status.ACCEPTED
@@ -46,7 +59,7 @@ def _accept(message: Message, result: SendResult) -> None:
         message.accepted_at = now()
         message.error = ""
         message.save(update_fields=["status", "provider_id", "accepted_at", "error"])
-        signals.message_sent.send(sender=Message, message=message)
+        _emit("notify.message.sent", signals.message_sent, message)
         if channel_for(message.channel).tracks_delivery:
             schedule_status(message, 0)
 
@@ -62,27 +75,30 @@ def schedule_status(message: Message, step: int) -> None:
     )
 
 
-def _fail(message: Message, status: str, error: str) -> None:
+def _fail(message: Message, status: str, error: str, *, fall: bool = True) -> None:
     with transaction.atomic():
         message.status = status
         message.error = error[:2000]
         message.save(update_fields=["status", "error"])
         if status == Message.Status.FAILED:
-            signals.message_failed.send(sender=Message, message=message, error=error)
-            fall_back(message)
+            _emit("notify.message.failed", signals.message_failed, message, error=error)
+            if fall:
+                fall_back(message)
 
 
 def fall_back(message: Message) -> Message | None:
     """알림톡 최종 실패 → 키트가 대체 문구로 SMS/LMS 를 한 번 만든다(`fallback_of` 유일)."""
     if message.channel != ChannelKind.ALIMTALK or not message.template.fallback_template:
         return None
-    from sandcorp_kit.notify.service import queue_message, render, text_channel
+    from sandcorp_kit.notify.service import opted_out, queue_message, render, text_channel
 
-    # 대체 발송도 발송 입구와 같은 수신 거부 검사(광고는 모든 채널에서 거른다, §4 M6)
-    if (
-        message.template.purpose == Template.Purpose.AD
-        and OptOut.objects.filter(recipient=message.recipient).exists()
-    ):
+    # 대체 발송도 발송 입구와 같은 수신 거부 검사(광고는 모든 채널에서 거른다, §4 M6) —
+    # canonical + 원문 대조(M0.2 ⑥).
+    try:
+        phone.read(message.recipient)
+    except phone.InvalidPhone:
+        return None  # 같은 번호로 대체할 수 없다(M0.2 ⑥)
+    if message.template.purpose == Template.Purpose.AD and opted_out(message.recipient):
         log.info("알림 %s: 수신 거부 받는이 — 대체 발송 안 함", message.pk)
         return None
 
@@ -103,6 +119,9 @@ def fall_back(message: Message) -> Message | None:
             return queue_message(fallback, now())
     except IntegrityError:
         return None  # 이미 대체했다
+    except phone.InvalidPhone as error:  # 새 채널의 정책이 거부 — 원 메시지 failed 그대로
+        ops.warning("알림 %s: 대체 채널 %s 정책 거부(%s)", message.pk, fallback.channel, error)
+        return None
 
 
 class SendHandler:
@@ -113,18 +132,26 @@ class SendHandler:
         message.status = Message.Status.SENDING
         message.attempts += 1
         message.save(update_fields=["status", "attempts"])
+        if message.channel in PHONE_CHANNELS:
+            try:
+                phone.read(message.recipient)
+            except phone.InvalidPhone as error:  # 옛 대기 행 — 같은 번호로 대체할 수 없다
+                _fail(message, Message.Status.FAILED, error.code, fall=False)
+                raise
         try:
             result = channel_for(message.channel).send(message)
-        except TemporaryError as error:
+        except Transient as error:
             message.status = Message.Status.QUEUED
             message.error = str(error)[:2000]
             message.save(update_fields=["status", "error"])
-            raise outbox.Retry(str(error)) from error
-        except PermanentError as error:
+            raise
+        except Rejected as error:
             _fail(message, Message.Status.FAILED, str(error))
-            raise outbox.GiveUp(str(error)) from error
-        except UncertainError as error:
-            raise outbox.Uncertain(str(error)) from error
+            raise
+        except ImproperlyConfigured as error:  # 설정 오류 — failed, 대체 발송 금지(C2)
+            _fail(message, Message.Status.FAILED, f"설정 오류({type(error).__name__})", fall=False)
+            raise
+        # NeedsHuman(보냈는지 모름)은 그대로 올린다 — 워커가 unknown, `failed()` 가 Message unknown.
         _accept(message, result)
 
     def lookup(self, row: Outbox) -> outbox.Seen:
@@ -159,16 +186,13 @@ class StatusHandler:
         message = _message(row)
         if message.status != Message.Status.ACCEPTED:
             return  # 이미 최종이거나 취소 — 남은 조회는 할 일 없이 끝난다
-        try:
-            result = channel_for(message.channel).status(message.provider_id)
-        except TemporaryError as error:
-            raise outbox.Retry(str(error)) from error
+        result = channel_for(message.channel).status(message.provider_id)  # Transient → 재시도
         if result is Delivery.DELIVERED:
             with transaction.atomic():
                 message.status = Message.Status.DELIVERED
                 message.delivered_at = now()
                 message.save(update_fields=["status", "delivered_at"])
-                signals.message_delivered.send(sender=Message, message=message)
+                _emit("notify.message.delivered", signals.message_delivered, message)
             return
         if result is Delivery.FAILED:
             _fail(message, Message.Status.FAILED, "대행사 조회: 실패")

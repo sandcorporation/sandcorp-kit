@@ -1,13 +1,21 @@
-"""시스템 점검 — `TenantScoped` 모델의 매니저 배치와 설정."""
+"""시스템 점검 — `TenantScoped` 모델의 매니저 배치·설정·오류 code 공유·전이표·상태 관리 화면."""
 
-from collections.abc import Iterable, Sequence
+import importlib
+import pkgutil
+from collections.abc import Iterable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, cast
 
 from django.apps import AppConfig, apps
-from django.core.checks import CheckMessage, Error, Tags, register
+from django.core.checks import CheckMessage, Error, Tags, Warning, register
 from django.db.models import Model
 
 from sandcorp_kit.core.conf import kit_settings
+from sandcorp_kit.core.errors import kit_error_classes, shared_codes
 from sandcorp_kit.core.models import TenantManager, TenantScoped
+from sandcorp_kit.core.phone import PhoneNumberField
+
+if TYPE_CHECKING:
+    from django.contrib.admin.options import BaseModelAdmin
 
 
 @register(Tags.models)
@@ -68,3 +76,235 @@ def check_settings(
             id="kit_core.E003",
         )
     ]
+
+
+@register()
+def check_error_codes(
+    app_configs: Sequence[AppConfig] | None = None, **kwargs: object
+) -> list[CheckMessage]:
+    """code 하나를 두 클래스가 선언하면 오류 — 「공유 허용」 클래스 쌍만 된다(core.md)."""
+    _import_kit_modules()
+    return [
+        Error(
+            f"오류 code {code!r} 를 여러 클래스가 선언한다: {', '.join(names)}",
+            hint="한 클래스가 선언하고 나머지는 그 하위로 둔다(계약표 「공유 허용」 밖).",
+            id="kit_core.E101",
+        )
+        for code, names in sorted(shared_codes(kit_error_classes()).items())
+    ]
+
+
+@register()
+def check_state_machines(
+    app_configs: Sequence[AppConfig] | None = None, **kwargs: object
+) -> list[CheckMessage]:
+    """전이표 선언(`core.transitions.MACHINES`) — 분류 = 열거형, 끝 상태 간선은 manual 만."""
+    from sandcorp_kit.core.transitions import MACHINES
+
+    return [
+        Error(
+            f"전이표 {label}.{field}: {problem}",
+            hint="spec/modules/core.md 「상태 전이표」 규약을 따른다.",
+            id="kit_core.E111",
+        )
+        for (label, field), machine in sorted(MACHINES.items())
+        for problem in machine.problems()
+    ]
+
+
+@register()
+def check_state_admin(
+    app_configs: Sequence[AppConfig] | None = None, **kwargs: object
+) -> list[CheckMessage]:
+    """전이표 대상(`MACHINES`·`UNMOVED`)의 관리 화면은 상태 열을 읽기 전용으로 둔다(M0.2 ②)."""
+    if not apps.is_installed("django.contrib.admin"):
+        return []
+    from django.contrib import admin
+
+    return state_admin_problems(admin.site._registry)
+
+
+def state_admin_problems(
+    registry: "Mapping[type[Model], BaseModelAdmin[Any]]",
+) -> list[CheckMessage]:
+    """관리 화면 등록표에서 상태 열을 고칠 수 있는 대상 모델 — `kit_core.E121`."""
+    from sandcorp_kit.core.admin import ReadOnlyAdmin
+    from sandcorp_kit.core.ops import GUARDED
+    from sandcorp_kit.core.transitions import MACHINES, UNMOVED
+
+    protected: dict[str, set[str]] = {}
+    for label, field in [*MACHINES, *UNMOVED.items()]:
+        protected.setdefault(label, set()).add(field)
+    errors: list[CheckMessage] = []
+    for model, model_admin in sorted(registry.items(), key=lambda item: item[0]._meta.label):
+        if model._meta.label in GUARDED and not isinstance(model_admin, ReadOnlyAdmin):
+            # 열 전부가 보호 열인 모델(운영 설정) — 쓰기 폼 없는 `ReadOnlyAdmin` 만 된다.
+            errors.append(
+                Error(
+                    f"관리 화면 {model._meta.label}: 쓰기 폼이 있다",
+                    hint="core.admin.ReadOnlyAdmin 으로 등록한다(값은 update_ops_settings 로만).",
+                    obj=model_admin,
+                    id="kit_core.E121",
+                )
+            )
+            continue
+        editable = sorted(
+            protected.get(model._meta.label, set()) - set(model_admin.readonly_fields)
+        )
+        if editable:
+            errors.append(
+                Error(
+                    f"관리 화면 {model._meta.label}: 상태 열 {', '.join(editable)} 을 고칠 수 있다",
+                    hint="readonly_fields 에 두거나 등록하지 않는다(상태는 전이표 간선으로만).",
+                    obj=model_admin,
+                    id="kit_core.E121",
+                )
+            )
+    return errors
+
+
+def _import_kit_modules() -> None:
+    """설치된 키트 앱의 모듈을 모두 불러 오류 클래스를 빠짐없이 본다.
+
+    깔지 않은 extras 의 모듈은 건너뛴다.
+    """
+    for config in apps.get_app_configs():
+        if not config.name.startswith("sandcorp_kit."):
+            continue
+        package = importlib.import_module(config.name)
+        for info in pkgutil.walk_packages(package.__path__, f"{config.name}."):
+            if any(part in info.name for part in (".migrations", ".management", ".tests")):
+                continue
+            try:
+                importlib.import_module(info.name)
+            except ModuleNotFoundError as error:
+                # 깔지 않은 extras(예: mcp 만 깔고 auth 없음)의 모듈 — 그 오류는 날 수 없다.
+                if (error.name or "").split(".")[0] == "sandcorp_kit":
+                    raise
+
+
+@register(Tags.models)
+def check_phone_fields(
+    app_configs: Sequence[AppConfig] | None = None, **kwargs: object
+) -> list[CheckMessage]:
+    if app_configs is None:
+        return phone_field_warnings(apps.get_models())
+    return phone_field_warnings(m for c in app_configs for m in c.get_models())
+
+
+def phone_field_warnings(models: Iterable[type[Model]]) -> list[CheckMessage]:
+    """`pii="phone"` 인데 `PhoneNumberField` 가 아닌 필드(M0.2 ⑥) — 번호를 `parse` 없이 받는다."""
+    return [
+        Warning(
+            f"{model._meta.label}.{field.name} 은 pii='phone' 인데 PhoneNumberField 가 아니다",
+            hint="sandcorp_kit.core.phone.PhoneNumberField 로 바꾼다(바깥 입력을 parse 로 검증).",
+            obj=field,
+            id="kit_core.W201",
+        )
+        for model in models
+        for field in model._meta.get_fields()
+        if getattr(field, "pii", None) == "phone" and not isinstance(field, PhoneNumberField)
+    ]
+
+
+@register(Tags.database)
+def check_ops_settings_migrated(
+    app_configs: Sequence[AppConfig] | None = None, **kwargs: object
+) -> list[CheckMessage]:
+    """운영 설정 표·전역 행 — `manage.py check --database default` 로 배포 뒤 돈다.
+
+    `migrate` 도 적용 전에 이 점검을 DB 와 함께 돌리므로 DB 를 본 결과로는 막지 않는다
+    (design.md 「check·migrate 전 점검에서는 DB 를 보지 않는다」 — 강제는 `/readyz`·쓰기 409).
+    `kit_core` 마이그레이션이 남았으면 `kit_core.W131`, 다 적용했는데 전역 행이 없으면
+    `kit_core.W132`(복구는 `kit_ops restore-global` — `migrate` 를 다시 돌려도 행이 안 생긴다),
+    DB 에 닿지 못하면 `kit_core.W133`. 배포 점검을 실패로 끝내려면 `--fail-level WARNING`.
+    """
+    from django.db import connections
+    from django.db.migrations.recorder import MigrationRecorder
+
+    from sandcorp_kit.core.models import GLOBAL_SCOPE, OpsSettings
+    from sandcorp_kit.core.views import _kit_core_leaves
+
+    errors: list[CheckMessage] = []
+    for alias in sorted(cast(Iterable[str], kwargs.get("databases") or [])):
+        connection = connections[alias]
+        try:
+            applied = {
+                name
+                for app, name in MigrationRecorder(connection).applied_migrations()
+                if app == "kit_core"
+            }
+            pending = sorted(_kit_core_leaves() - applied)
+            ok = bool(pending) or (
+                OpsSettings._meta.db_table in connection.introspection.table_names()
+                and OpsSettings.objects.using(alias).filter(scope_key=GLOBAL_SCOPE).exists()
+            )
+        except Exception as error:  # DB 에 닿지 못함 — 알리되 migrate 를 막지 않는다
+            errors.append(
+                Warning(f"{alias}: 운영 설정 표를 읽지 못했다({error})", id="kit_core.W133")
+            )
+            continue
+        if pending:
+            errors.append(
+                Warning(
+                    f"{alias}: kit_core 마이그레이션이 남았다({', '.join(pending)})",
+                    hint="migrate 를 적용한다 — 그 전까지 운영 설정은 기본값이고 쓰기는 409 다.",
+                    id="kit_core.W131",
+                )
+            )
+        elif not ok:
+            errors.append(
+                Warning(
+                    f"{alias}: 운영 설정 전역 행이 없다 — readyz 503, 운영 설정 쓰기 409",
+                    hint="manage.py kit_ops restore-global 로 다시 만든다"
+                    "(0003_ops_settings 가 이미 적용돼 migrate 로는 생기지 않는다).",
+                    id="kit_core.W132",
+                )
+            )
+    return errors
+
+
+@register()
+def check_mail_guarded(
+    app_configs: Sequence[AppConfig] | None = None, **kwargs: object
+) -> list[CheckMessage]:
+    """메일 연결이 `GuardedBackend` 인가(`kit_core.E141`, M0.2 ⑤). 설정만 읽는다 — DB 를 안 본다."""
+    return mail_guard_problems()
+
+
+def mail_guard_problems() -> list[CheckMessage]:
+    import warnings
+
+    from django.conf import settings
+
+    from sandcorp_kit.core.mail import DEFAULT_INNER, GUARDED_BACKEND, inner_backend_path
+
+    hint = (
+        f"기본 메일 연결을 {GUARDED_BACKEND} 로 두고 원래 백엔드는 "
+        "SANDCORP_KIT['EMAIL_BACKEND'] 에 둔다"
+    )
+    found: list[tuple[str, str]] = []
+    if hasattr(settings, "MAILERS"):
+        mailers = cast(Mapping[str, Mapping[str, object]], settings.MAILERS)
+        for alias, config in mailers.items():
+            found.append((f"MAILERS[{alias!r}]", str(config.get("BACKEND", DEFAULT_INNER))))
+    else:
+        with warnings.catch_warnings():  # 6.1 의 EMAIL_BACKEND 사용 중단 경고 — 읽기만 한다
+            warnings.simplefilter("ignore")
+            found.append(("EMAIL_BACKEND", str(settings.EMAIL_BACKEND)))
+    errors: list[CheckMessage] = [
+        Error(
+            f"{where} 가 {path} — 구독자 메일 가드를 거치지 않는다", hint=hint, id="kit_core.E141"
+        )
+        for where, path in found
+        if path != GUARDED_BACKEND
+    ]
+    if inner_backend_path() == GUARDED_BACKEND:
+        errors.append(
+            Error(
+                "SANDCORP_KIT['EMAIL_BACKEND'] 가 GuardedBackend 자신이다",
+                hint=hint,
+                id="kit_core.E141",
+            )
+        )
+    return errors

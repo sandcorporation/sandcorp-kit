@@ -1,7 +1,10 @@
 """데모(booking-settlement) 설정. 개발·시험 전용이며 운영에 쓰지 않는다."""
 
+import importlib
+import importlib.util
 import os
 import secrets
+from pathlib import Path
 
 import django
 
@@ -25,6 +28,13 @@ INSTALLED_APPS = [
     "sandcorp_kit.ai",
     "booking",
 ]
+
+# 시험 전용 앱(`django/tests/kit_testapp` — 전이표 등 키트 도구의 시험 모델). pytest 가 `django/` 를
+# 경로에 올렸을 때만 있다. 데모 실행(`example/manage.py`)에는 없다.
+if importlib.util.find_spec("tests") is not None and any(
+    (Path(p) / "kit_testapp").is_dir() for p in importlib.import_module("tests").__path__
+):
+    INSTALLED_APPS.append("tests.kit_testapp")
 MIDDLEWARE = [
     "sandcorp_kit.auth.middleware.CredentialBoundary",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -82,6 +92,7 @@ SANDCORP_KIT = {
     "TENANT_DOMAIN": "academy.test",
     # 감사 행마다 앞 행 해시를 잇는다(spec/modules/audit.md 「해시 사슬」).
     "AUDIT": {"HASH_CHAIN": True},
+    "EMAIL_BACKEND": "django.core.mail.backends.console.EmailBackend",
     # 관리자 로그인(spec/modules/auth.md). 재설정 메일은 콘솔로 나간다.
     "AUTH": {
         "MODES": ["session", "authorization_server", "resource_server"],
@@ -204,10 +215,11 @@ SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
 CSRF_COOKIE_SECURE = True
 # Django 6.1 부터 메일 설정은 MAILERS(EMAIL_BACKEND 는 사용 중단 경고 → 시험에서 오류).
+# 기본 연결은 구독자 메일 가드(kit_core.E141), 원래 백엔드는 SANDCORP_KIT["EMAIL_BACKEND"].
 if django.VERSION >= (6, 1):
-    MAILERS = {"default": {"BACKEND": "django.core.mail.backends.console.EmailBackend"}}
+    MAILERS = {"default": {"BACKEND": "sandcorp_kit.core.mail.GuardedBackend"}}
 else:
-    EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+    EMAIL_BACKEND = "sandcorp_kit.core.mail.GuardedBackend"
 DEFAULT_FROM_EMAIL = "no-reply@academy.test"
 
 # `secret` 필드(학생 `access_code_hash` 등)는 로그에서 지운다.

@@ -11,7 +11,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from django.test import override_settings
 
 from sandcorp_kit.auth.jwks import clear_jwks_caches
-from sandcorp_kit.auth.outbound import use_transport
+from sandcorp_kit.auth.outbound import use_network
 from sandcorp_kit.auth.testing import FakeIssuer
 from sandcorp_kit.auth.tokens import TokenRejected, validate_access_token
 from sandcorp_kit.core.clock import FixedClock, use_clock
@@ -68,7 +68,7 @@ def test_resource_token(case: Case) -> None:
     clear_jwks_caches()
     settings = {"AUTH": {"MODES": ["resource_server"], "TRUSTED_ISSUERS": [fixture]}}
     clock = FixedClock(datetime(2026, 3, 1, 9, 0, tzinfo=UTC))
-    with override_settings(SANDCORP_KIT=settings), use_transport(issuer), use_clock(clock):
+    with override_settings(SANDCORP_KIT=settings), use_network(issuer.network), use_clock(clock):
         validate_access_token(issuer.token("warmup"))
         if case.get("rotate_after_warmup"):
             issuer.rotate()

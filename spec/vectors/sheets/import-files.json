@@ -23,7 +23,7 @@
         "invalid": 4,
         "errors": [
           {"row": 3, "column": "이름", "code": "required"},
-          {"row": 3, "column": "연락처", "code": "invalid_type"},
+          {"row": 3, "column": "연락처", "code": "invalid_phone"},
           {"row": 4, "column": "상태", "code": "invalid_choice"},
           {"row": 4, "column": "수강료", "code": "invalid_type"},
           {"row": 5, "column": "연락처", "code": "duplicate_in_file"},

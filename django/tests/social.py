@@ -8,7 +8,7 @@ from django.conf import settings
 from django.test import Client
 
 from sandcorp_kit.auth.jwks import clear_jwks_caches
-from sandcorp_kit.auth.outbound import use_transport
+from sandcorp_kit.auth.outbound import use_network
 from sandcorp_kit.auth.testing import FakeProviders
 from tests.vectors import VECTORS
 
@@ -18,14 +18,18 @@ if TYPE_CHECKING:
 RECORDED = VECTORS / "auth" / "recorded"
 
 
-@contextmanager
-def fake_providers() -> Iterator[FakeProviders]:
+def clients() -> dict[str, tuple[str, str]]:
+    """설정 `AUTH.PROVIDERS` 의 (client_id, client_secret)."""
     kit = cast(dict[str, dict[str, dict[str, dict[str, str]]]], settings.SANDCORP_KIT)
     configured = kit["AUTH"]["PROVIDERS"]
-    clients = {name: (c["client_id"], c["client_secret"]) for name, c in configured.items()}
-    fakes = FakeProviders(RECORDED, clients)
+    return {name: (c["client_id"], c["client_secret"]) for name, c in configured.items()}
+
+
+@contextmanager
+def fake_providers() -> Iterator[FakeProviders]:
+    fakes = FakeProviders(RECORDED, clients())
     clear_jwks_caches()
-    with use_transport(fakes):
+    with use_network(fakes.network):
         yield fakes
     clear_jwks_caches()
 

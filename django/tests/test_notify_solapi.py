@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import astuple
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -15,14 +15,17 @@ from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.core import worker
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
-from sandcorp_kit.core.errors import InvalidArgs
-from sandcorp_kit.core.models import Tenant
+from sandcorp_kit.core.errors import InvalidArgs, KitConfigError, NeedsHuman, NotFound, Rejected
+from sandcorp_kit.core.models import Outbox, Tenant
 from sandcorp_kit.notify import service
+from sandcorp_kit.notify import solapi as solapi_module
 from sandcorp_kit.notify.channels import Delivery, FakeChannel, use_channels
 from sandcorp_kit.notify.checks import check_sender
 from sandcorp_kit.notify.models import Message, OptOut, Template
-from sandcorp_kit.notify.solapi import HttpResponse, SolapiChannel
+from sandcorp_kit.notify.solapi import SolapiChannel
 from sandcorp_kit.notify.webhooks import register_endpoint
+from tests import event_compat
+from tests.fake_http import Answer, FakeHttp, Step
 from tests.vectors import VECTORS, Case, cases, load
 
 START = datetime(2026, 3, 2, 1, 0, tzinfo=UTC)  # 서울 10시
@@ -37,25 +40,29 @@ NOTIFY = {
 }
 
 
-@dataclass
-class FakeHttp:
-    """요청을 쌓고 정한 응답을 차례로 돌려준다. 응답 대신 예외를 넣으면 그것을 던진다."""
-
-    replies: list[HttpResponse | Exception] = field(default_factory=list)
-    requests: list[tuple[str, str, Mapping[str, str], bytes | None]] = field(default_factory=list)
-
-    def __call__(
-        self, method: str, url: str, headers: Mapping[str, str], body: bytes | None
-    ) -> HttpResponse:
-        self.requests.append((method, url, headers, body))
-        reply = self.replies.pop(0)
-        if isinstance(reply, Exception):
-            raise reply
-        return reply
+SEND = "https://api.solapi.com/messages/v4/send-many/detail"
+LIST = "https://api.solapi.com/messages/v4/list"
+PROVIDER_ID = "M4V20260302090000ABCDEFGHIJKLMNO"
 
 
-def recorded(name: str, status: int = 200) -> HttpResponse:
-    return HttpResponse(status, (RECORDED / name).read_bytes())
+def solapi(http: FakeHttp) -> SolapiChannel:
+    """설정의 솔라피 계정으로 — 전송기만 `http` 의 가짜 네트워크로."""
+    channel = SolapiChannel()
+    channel.transport = SolapiChannel.transmitter(channel.options, network=http.network)
+    return channel
+
+
+def fake_solapi(answers: list[Step], *, dns: Mapping[str, list[str]] | None = None) -> FakeHttp:
+    http = FakeHttp(answers, dns=dns)
+    if dns:
+        for url in (SEND, LIST):
+            http.net.route(url, http._answer)
+        return http
+    return http.serve(SEND, LIST)
+
+
+def recorded(name: str, status: int = 200) -> Answer:
+    return Answer(status, (RECORDED / name).read_bytes())
 
 
 @pytest.fixture(autouse=True)
@@ -108,11 +115,11 @@ def _remind(**kwargs: object) -> Message:
 
 
 def test_alimtalk_request_disables_solapi_fallback(tenant: Tenant, clock: FixedClock) -> None:
-    http = FakeHttp([recorded("send-many-detail.json")])
+    http = fake_solapi([recorded("send-many-detail.json")])
     message = _remind()
-    with use_channels({"alimtalk": SolapiChannel(http)}):
+    with use_channels({"alimtalk": solapi(http)}):
         assert worker.run_once("w").done == 1
-    method, url, headers, body = http.requests[0]
+    method, url, headers, body = astuple(http.requests[0])
     assert (method, url) == ("POST", "https://api.solapi.com/messages/v4/send-many/detail")
     assert headers["Authorization"].startswith("HMAC-SHA256 apiKey=k, date=2026-03-02T01:00:00Z")
     sent = json.loads(body or b"")["messages"][0]
@@ -131,17 +138,17 @@ def test_alimtalk_request_disables_solapi_fallback(tenant: Tenant, clock: FixedC
     ("reply", "tally", "status"),
     [
         (lambda: recorded("send-many-detail-failed.json"), "dead", "failed"),
-        (lambda: HttpResponse(503, b""), "retried", "queued"),
-        (lambda: ConnectionError("연결 거부"), "retried", "queued"),
-        (lambda: TimeoutError("응답 없음"), "unknown", "unknown"),
+        (lambda: Answer(503), "retried", "queued"),
+        (lambda: "connect", "retried", "queued"),
+        (lambda: "body", "unknown", "unknown"),
     ],
 )
 def test_solapi_send_errors(
     tenant: Tenant, clock: FixedClock, reply: object, tally: str, status: str
 ) -> None:
-    http = FakeHttp([reply()])  # type: ignore[operator]
+    http = fake_solapi([reply()])  # type: ignore[operator]
     message = service.send("text", to="01000000001", vars={"body": "안녕"})
-    with use_channels({"sms": SolapiChannel(http)}):
+    with use_channels({"sms": solapi(http)}):
         assert getattr(worker.run_once("w"), tally) == 1
     message.refresh_from_db()
     assert message.status == status
@@ -153,16 +160,71 @@ def test_solapi_send_errors(
 def test_solapi_status(code: str, result: str, clock: FixedClock) -> None:
     data = json.loads((RECORDED / "list.json").read_bytes())
     data["messageList"]["M4V20260302090000ABCDEFGHIJKLMNO"]["statusCode"] = code
-    http = FakeHttp([HttpResponse(200, json.dumps(data).encode())])
-    assert SolapiChannel(http).status("M4V20260302090000ABCDEFGHIJKLMNO") == result
-    assert http.requests[0][1].endswith("/list?messageId=M4V20260302090000ABCDEFGHIJKLMNO")
+    http = fake_solapi([Answer(200, json.dumps(data).encode())])
+    assert solapi(http).status(PROVIDER_ID) == result
+    assert http.requests[0].url == f"{LIST}?messageId={PROVIDER_ID}"
+
+
+@pytest.mark.parametrize("op", ["send", "status"])
+def test_solapi_private_address_makes_no_connection(
+    tenant: Tenant, clock: FixedClock, op: str
+) -> None:
+    """C5 — 이름이 사설 주소로 풀리면 연결 0. 설정 잘못이라 재시도·대체 없이 실패."""
+    http = fake_solapi([recorded("send-many-detail.json")], dns={"api.solapi.com": ["10.0.0.9"]})
+    if op == "status":
+        with pytest.raises(KitConfigError):
+            solapi(http).status(PROVIDER_ID)
+    else:
+        message = service.send("text", to="01000000001", vars={"body": "안녕"})
+        with use_channels({"sms": solapi(http)}):
+            assert worker.run_once("w").dead == 1
+        message.refresh_from_db()
+        assert message.status == "failed"
+    assert (http.requests, http.net.calls) == ([], [])
+
+
+def test_solapi_signs_each_request_once_and_only_its_endpoints(
+    clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    signed: list[str] = []
+    real = solapi_module.auth_header
+
+    def counting(*args: str) -> str:
+        signed.append(args[3])
+        return real(*args)
+
+    monkeypatch.setattr(solapi_module, "auth_header", counting)
+    other = "https://api.solapi.com/messages/v4/other"
+    http = fake_solapi([recorded("list.json"), Answer(200, b"{}")])
+    http.serve(other)
+    channel = solapi(http)
+    channel.status(PROVIDER_ID)
+    channel.transport.fetch(other)  # type: ignore[union-attr]
+    first, second = http.requests
+    assert first.headers["Authorization"].startswith("HMAC-SHA256 apiKey=k, ")
+    assert "Authorization" not in second.headers
+    assert len(signed) == 1
+
+
+def test_status_lookup_failure_keeps_message_accepted(tenant: Tenant, clock: FixedClock) -> None:
+    """상태 조회가 끊기면 메시지 상태는 그대로 — 다음 조회에서 다시 본다."""
+    http = fake_solapi([recorded("send-many-detail.json"), "body", "connect"])
+    message = service.send("text", to="01000000001", vars={"body": "안녕"})
+    with use_channels({"sms": solapi(http)}):
+        assert worker.run_once("w").done == 1
+        for _ in range(2):
+            clock.advance(600)
+            worker.run_once("w")
+    message.refresh_from_db()
+    assert message.status == "accepted"
+    assert len(http.requests) == 2  # 보내기 1 + 끊긴 조회 1(연결 실패는 바이트 0)
 
 
 def test_sms_or_lms_by_euckr_bytes(tenant: Tenant, fake: FakeChannel) -> None:
-    assert service.send("text", to="010", vars={"body": "가" * 45}).channel == "sms"
-    assert service.send("text", to="011", vars={"body": "가" * 46}).channel == "lms"
+    assert service.send("text", to="010-0000-0010", vars={"body": "가" * 45}).channel == "sms"
+    assert service.send("text", to="010-0000-0011", vars={"body": "가" * 46}).channel == "lms"
     with pytest.raises(InvalidArgs) as error:
-        service.send("text", to="012", vars={"body": "안녕 😀"})
+        service.send("text", to="010-0000-0012", vars={"body": "안녕 😀"})
     assert (error.value.code, error.value.extra["position"]) == ("unencodable_char", "3")
 
 
@@ -227,6 +289,35 @@ def test_alimtalk_failure_falls_back_to_sms_once(
     clock.advance(86400 * 2)
     worker.run_once("w")
     assert Message.objects.filter(fallback_of__isnull=False).count() == 1
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "outbox", "fallbacks"),
+    [
+        (NeedsHuman("응답 없음"), "unknown", "unknown", 0),  # 보냈는지 모름 — 대체 발송 금지
+        (KitConfigError("키 없음"), "failed", "dead", 0),  # C2 — 설정 오류, 대체 발송 금지
+        (Rejected("없는 번호"), "failed", "dead", 1),  # 최종 실패 — 대체 발송
+        (NotFound("없는 템플릿"), "failed", "dead", 1),  # C1 — 곧바로 최종 실패
+    ],
+)
+def test_alimtalk_send_error_settles_message_and_fallback(
+    tenant: Tenant,
+    fake: FakeChannel,
+    clock: FixedClock,
+    error: Exception,
+    status: str,
+    outbox: str,
+    fallbacks: int,
+) -> None:
+    fake.fail.append(error)
+    message = _remind()
+    worker.run_once("w")
+    clock.advance(86400)
+    worker.run_once("w")
+    message.refresh_from_db()
+    row = Outbox.objects.get(topic="notify.send", idempotency_key=f"message:{message.pk}")
+    assert (message.status, row.status, row.attempts) == (status, outbox, 1)
+    assert Message.objects.filter(fallback_of=message).count() == fallbacks
 
 
 def test_accepted_then_delivered_by_polling_without_jobs(
@@ -450,3 +541,16 @@ def test_fallback_respects_opt_out_for_ad(
     assert message.status == "failed"
     assert not Message.objects.filter(fallback_of=message).exists()
     assert [s.channel for s in fake.sent] == ["alimtalk"]
+
+
+def test_compat_vector_message_delivered(
+    tenant: Tenant, fake: FakeChannel, clock: FixedClock
+) -> None:
+    """호환 벡터 `core/events/notify.message.delivered.json`."""
+    with event_compat.recording("notify.message.delivered") as seen:
+        _remind()
+        worker.run_once("w")
+        fake.results["fake-1"] = Delivery.DELIVERED
+        clock.advance(1800)
+        worker.run_once("w")
+    event_compat.check("polled", seen, "notify.message.delivered")

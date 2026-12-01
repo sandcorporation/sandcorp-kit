@@ -8,17 +8,23 @@ from __future__ import annotations
 
 import hashlib
 import smtplib
-from collections.abc import Iterator, Mapping
+from collections.abc import Buffer, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, ClassVar, Protocol, cast
 
 from django.conf import settings
+from django.core import mail
 from django.core.mail import EmailMessage
+from django.core.mail.backends.base import BaseEmailBackend
+from django.core.mail.backends.smtp import EmailBackend as SmtpBackend
 from django.utils.module_loading import import_string
 
+from sandcorp_kit.core import phone
 from sandcorp_kit.core.conf import kit_settings
+from sandcorp_kit.core.effects import guard_effect
+from sandcorp_kit.core.errors import NeedsHuman, Rejected, Transient
 
 if TYPE_CHECKING:
     from sandcorp_kit.notify.models import Message
@@ -30,18 +36,6 @@ DEFAULT_CHANNELS: Mapping[str, str] = {
     "lms": _SOLAPI,
     "alimtalk": _SOLAPI,
 }
-
-
-class TemporaryError(Exception):
-    """일시 오류(연결 끊김·4xx). 재시도한다."""
-
-
-class PermanentError(Exception):
-    """다시 보내도 안 되는 오류(번호·주소 오류·5xx). 곧바로 failed."""
-
-
-class UncertainError(Exception):
-    """요청은 갔는데 응답을 못 받았다. 재조회할 수 없으면 다시 보내지 않는다(unknown)."""
 
 
 class Delivery(StrEnum):
@@ -81,6 +75,7 @@ def channel_paths() -> dict[str, str]:
 
 
 def channel_for(kind: str) -> Channel:
+    guard_effect("channel_for")
     for override in reversed(_overrides):
         if kind in override:
             return override[kind]
@@ -88,6 +83,13 @@ def channel_for(kind: str) -> Channel:
     if kind not in paths:
         raise LookupError(f"알림 채널이 설정되지 않았다: {kind}")
     return cast(Channel, import_string(paths[kind])())
+
+
+def address(message: Message) -> str:
+    """대행사에 넘기는 받는이 — 전화 채널은 `national()`(M0.2 ⑥), 그 밖은 저장 값 그대로."""
+    if message.channel not in ("sms", "lms", "alimtalk"):
+        return message.recipient
+    return phone.read(message.recipient).national()
 
 
 @contextmanager
@@ -131,13 +133,14 @@ class FakeChannel:
     status_calls: list[str] = field(default_factory=list)
 
     def send(self, message: Message) -> SendResult:
+        guard_effect("채널 send")
         if self.fail:
             raise self.fail.pop(0)
         provider_id = f"fake-{len(self.sent) + 1}"
         self.sent.append(
             Sent(
                 message.channel,
-                message.recipient,
+                address(message),
                 message.subject,
                 message.body,
                 message.idempotency_key,
@@ -166,17 +169,57 @@ def message_id(idempotency_key: str) -> str:
     return f"<{digest}@{domain}>"
 
 
+class DataLost(smtplib.SMTPServerDisconnected):
+    """`DATA` 명령을 보낸 뒤 서버 응답 없이 끊김·시간 초과 — 받았는지 모른다(`effect=possible`)."""
+
+
+def mailer() -> BaseEmailBackend:
+    """기본 메일러(6.1 `mail.mailers.default`, 그 전 `get_connection()`)."""
+    mailers = getattr(mail, "mailers", None)
+    if mailers is not None:
+        backend: BaseEmailBackend = mailers.default
+        return backend
+    return mail.get_connection(fail_silently=False)
+
+
+def smtp_backend(backend: object) -> SmtpBackend | None:
+    """메일러가 SMTP 면 그 백엔드(`GuardedBackend` 면 안의 것), 아니면 None."""
+    inner = getattr(backend, "inner", backend)
+    return inner if isinstance(inner, SmtpBackend) else None
+
+
+class _SendsData(Protocol):
+    def data(self, msg: Buffer | str) -> tuple[int, bytes]: ...
+
+
+def _watch_data(connection: _SendsData) -> None:
+    """이 연결의 `data()` 가 응답 없이 끊기면 `DataLost` 로 바꾼다(서버가 답한 거절은 그대로)."""
+    send_data = connection.data
+
+    def data(msg: Buffer | str) -> tuple[int, bytes]:
+        try:
+            return send_data(msg)
+        except smtplib.SMTPResponseException:
+            raise
+        except OSError as error:  # 끊김(SMTPServerDisconnected)·시간 초과·소켓 오류
+            raise DataLost(f"DATA 뒤 {type(error).__name__}: {error}") from error
+
+    connection.data = data  # type: ignore[method-assign]  # 이 연결 하나만 감싼다
+
+
 class SmtpChannel:
     """Django 메일 설정(5.2–6.0 `EMAIL_BACKEND`, 6.1 `MAILERS`)으로 보낸다.
 
     SMTP 는 보낸 메일을 다시 조회할 수 없다(`can_lookup=False`). 같은 멱등 키는 같은
-    `Message-ID` 로 나간다.
+    `Message-ID` 로 나간다. SMTP 백엔드면 `DATA` 뒤 끊김(응답 없음)을 `NeedsHuman` → Outbox
+    `unknown` 으로 가른다(core.md 「관문 밖」 SMTP ①) — 그 앞 끊김은 `Transient`(재시도).
     """
 
     can_lookup: ClassVar[bool] = False
     tracks_delivery: ClassVar[bool] = False
 
     def send(self, message: Message) -> SendResult:
+        guard_effect("채널 send")
         mid = message_id(message.idempotency_key)
         email = EmailMessage(
             subject=message.subject,
@@ -185,16 +228,18 @@ class SmtpChannel:
             headers={"Message-ID": mid},
         )
         try:
-            email.send(fail_silently=False)
+            _deliver(mailer(), email)
+        except DataLost as error:
+            raise NeedsHuman(str(error)) from error
         except smtplib.SMTPResponseException as error:
             raise _by_code(error.smtp_code, str(error)) from error
         except smtplib.SMTPRecipientsRefused as error:
             codes = [code for code, _ in error.recipients.values()]
             temporary = bool(codes) and all(400 <= c < 500 for c in codes)
-            raise (TemporaryError if temporary else PermanentError)(str(error)) from error
+            raise (Transient if temporary else Rejected)(str(error)) from error
         except (smtplib.SMTPException, OSError) as error:
-            # 연결 끊김·시간 초과 등 — 서버가 받았다는 응답이 없었다.
-            raise TemporaryError(f"{type(error).__name__}: {error}") from error
+            # 연결 끊김·시간 초과 등 — DATA 앞이라 서버가 메일을 받지 않았다.
+            raise Transient(f"{type(error).__name__}: {error}") from error
         return SendResult(mid)
 
     def lookup(self, idempotency_key: str) -> SendResult | None:
@@ -204,5 +249,22 @@ class SmtpChannel:
         raise NotImplementedError("SMTP 는 전달 결과를 알 수 없다")
 
 
+def _deliver(backend: BaseEmailBackend, email: EmailMessage) -> None:
+    """보내기는 늘 메일러로(`GuardedBackend` 의 효과 입구를 거친다). SMTP 면 먼저 열어 연결의
+    `data()` 를 지켜본다."""
+    smtp = smtp_backend(backend)
+    if smtp is None:
+        backend.send_messages([email])
+        return
+    opened = backend.open()
+    try:
+        if smtp.connection is not None:
+            _watch_data(smtp.connection)
+        backend.send_messages([email])
+    finally:
+        if opened:
+            backend.close()
+
+
 def _by_code(code: int, text: str) -> Exception:
-    return TemporaryError(text) if 400 <= code < 500 else PermanentError(text)
+    return Transient(text) if 400 <= code < 500 else Rejected(text)

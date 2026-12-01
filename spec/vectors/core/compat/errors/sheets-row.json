@@ -1,0 +1,79 @@
+{
+  "vector": "core/compat/errors/sheets-row",
+  "spec": "spec/modules/core.md#오류-계약표",
+  "description": "엑셀 가져오기 줄 오류(경계 sheets-row) — 칸 오류 하나가 줄 오류 목록의 항목이 되는 모양. Y02 가 옮기기 전 코드에서 찍었다",
+  "fixtures": {},
+  "cases": [
+    {
+      "name": "required_empty",
+      "cell": {
+        "code": "required",
+        "message": "값이 필요하다"
+      },
+      "column": {
+        "header": "이름",
+        "field": "name",
+        "type": "text"
+      },
+      "row": 3,
+      "value": null,
+      "expect": {
+        "code": "required",
+        "row_error": {
+          "row": 3,
+          "column": "이름",
+          "code": "required",
+          "message": "값이 필요하다",
+          "value": ""
+        }
+      }
+    },
+    {
+      "name": "code_as_message",
+      "cell": {
+        "code": "invalid_choice"
+      },
+      "column": {
+        "header": "상태",
+        "field": "status",
+        "type": "text"
+      },
+      "row": 7,
+      "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "expect": {
+        "code": "invalid_choice",
+        "row_error": {
+          "row": 7,
+          "column": "상태",
+          "code": "invalid_choice",
+          "message": "invalid_choice",
+          "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      }
+    },
+    {
+      "name": "invalid_phone",
+      "cell": {
+        "code": "invalid_phone",
+        "message": "번호가 여럿이다"
+      },
+      "column": {
+        "header": "연락처",
+        "field": "phone",
+        "type": "phone"
+      },
+      "row": 4,
+      "value": "010-1111-2222, 010-3333-4444",
+      "expect": {
+        "code": "invalid_phone",
+        "row_error": {
+          "row": 4,
+          "column": "연락처",
+          "code": "invalid_phone",
+          "message": "번호가 여럿이다",
+          "value": "010-1111-2222, 010-3333-4444"
+        }
+      }
+    }
+  ]
+}

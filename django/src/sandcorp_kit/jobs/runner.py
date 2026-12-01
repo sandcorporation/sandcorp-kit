@@ -14,17 +14,21 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
-from contextlib import AbstractContextManager, nullcontext
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta
 
 from django.db import IntegrityError, transaction
-from django.db.models import Max, Q, QuerySet
+from django.db.models import Max, Q
 
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.conf import tenancy
 from sandcorp_kit.core.context import default_tenant, with_tenant
+from sandcorp_kit.core.errors import worker_outcome, worker_report
+from sandcorp_kit.core.events import emit
 from sandcorp_kit.core.models import Tenant
+from sandcorp_kit.core.ops import ops_scope
+from sandcorp_kit.core.transitions import DONE, FAILED, LEASED, NOW, OPEN, Edge, StateMachine
 from sandcorp_kit.jobs import registry
 from sandcorp_kit.jobs.models import WHOLE, JobRun, tenant_slot
 from sandcorp_kit.jobs.signals import run_failed
@@ -41,6 +45,42 @@ RETRY_DELAY = timedelta(minutes=1)
 BATCH = 20
 
 Status = JobRun.Status
+
+# 상태 전이표(M0.2 ②). 임대(열·주인 표지 `attempts`·길이·회수 식)는 이 모듈의 헬퍼가 소유한다.
+RUNS = StateMachine(
+    JobRun,
+    kinds={
+        Status.PENDING: OPEN,
+        Status.RUNNING: LEASED,
+        Status.OK: DONE,
+        Status.SKIPPED: DONE,
+        Status.FAILED: FAILED,
+        Status.TIMEOUT: FAILED,
+    },
+    initial={Status.PENDING, Status.SKIPPED},
+    edges={
+        # 집기 — 지금 `claim` 식 그대로. guard 는 잠금 조회로 읽은 상태·attempts.
+        "start": Edge(
+            {Status.PENDING, Status.RUNNING},
+            Status.RUNNING,
+            where=Q(status=Status.PENDING)
+            & (Q(locked_until__isnull=True) | Q(locked_until__lte=NOW))
+            | Q(status=Status.RUNNING, locked_until__lt=NOW),
+        ),
+        # 결과 — 하위·global 은 guard `_mine`. 부모 집계(`settle`)는 무임대 부모만.
+        "retry": Edge({Status.RUNNING}, Status.PENDING),
+        "ok": Edge({Status.RUNNING}, Status.OK),
+        "fail": Edge({Status.RUNNING}, Status.FAILED),
+        "timeout": Edge({Status.RUNNING}, Status.TIMEOUT),
+        "close_ok": Edge({Status.RUNNING}, Status.OK, where=Q(locked_until__isnull=True)),
+        "close_failed": Edge({Status.RUNNING}, Status.FAILED, where=Q(locked_until__isnull=True)),
+    },
+)
+_END_EDGES: dict[str, str] = {
+    Status.OK: "ok",
+    Status.FAILED: "fail",
+    Status.TIMEOUT: "timeout",
+}
 
 
 def step(worker_id: str) -> int:
@@ -91,10 +131,10 @@ def create_run(
         scheduled_for=scheduled_for,
         tenant=tenant,
         parent=parent,
-        status=status,
         output=output,
         finished_at=now() if status == Status.SKIPPED else None,
     )
+    RUNS.check_initial(status, run)  # 첫 상태를 검사하고 그 행에 채운다
     try:
         with transaction.atomic():
             run.save(force_insert=True)
@@ -122,12 +162,15 @@ def claim(
             reclaimed = run.status == Status.RUNNING
             job = registry.get(run.key)
             body = job is not None and not (job.scope == "tenant" and run.run_slot == WHOLE)
-            run.status = Status.RUNNING
-            run.locked_until = at + LEASE_MARGIN + (job.timeout if body and job else timedelta())
-            run.attempts += 1
-            run.started_at = run.started_at or at
-            run.save(update_fields=["status", "locked_until", "attempts", "started_at"])
-            claimed.append((run, reclaimed))
+            fields = {
+                "locked_until": at + LEASE_MARGIN + (job.timeout if body and job else timedelta()),
+                "attempts": run.attempts + 1,
+                "started_at": run.started_at or at,
+            }
+            guard = Q(status=run.status, attempts=run.attempts)
+            if RUNS.transition(JobRun.objects, run.pk, "start", guard=guard, **fields):
+                RUNS.mirror(run, "start", **fields)
+                claimed.append((run, reclaimed))
     log.debug("%s: jobs %d건 집음", worker_id, len(claimed))
     return claimed
 
@@ -152,12 +195,13 @@ def process(run: JobRun, reclaimed: bool) -> None:
         with _scope(run):
             result = job.func(context)
     except Exception as error:  # 본문 오류는 무엇이든 기록한다(워커는 계속 돈다)
-        text = f"{type(error).__name__}: {error}"
-        log.warning("작업 %s 실패(%d/%d): %s", run, run.attempts, job.max_attempts, text)
-        if run.attempts < job.max_attempts:
-            _again(run, text)
+        outcome = worker_outcome(error, phase="run")
+        log.warning("작업 %s 실패(%d/%d): %s", run, run.attempts, job.max_attempts, outcome.error)
+        if outcome.action == "retry" and run.attempts < job.max_attempts:
+            _again(run, outcome.error)
         else:
-            _finish(run, Status.FAILED, error=text)
+            _finish(run, Status.FAILED, error=outcome.error)
+        worker_report(error, outcome, source=f"job:{run.key}")  # 상태 확정 뒤
         return
     elapsed = now() - started
     output = "" if result is None else str(result)
@@ -167,8 +211,11 @@ def process(run: JobRun, reclaimed: bool) -> None:
         _finish(run, Status.OK, output=output)
 
 
-def _scope(run: JobRun) -> AbstractContextManager[object]:
-    return nullcontext() if run.tenant is None else with_tenant(run.tenant)
+@contextmanager
+def _scope(run: JobRun) -> Iterator[None]:
+    """테넌트 문맥 + 운영 설정 스냅숏(`ops_scope`) — 행 하나마다 새로."""
+    with ops_scope(), nullcontext() if run.tenant is None else with_tenant(run.tenant):
+        yield
 
 
 def _tenants() -> Iterable[Tenant]:
@@ -187,22 +234,36 @@ def _fan_out(parent: JobRun) -> None:
             tenant=tenant,
             parent=parent,
         )
-    _mine(parent).update(locked_until=None)
+    # 상태는 그대로(running) — 임대만 푼다.
+    JobRun.objects.filter(Q(pk=parent.pk, status=Status.RUNNING) & _mine(parent)).update(
+        locked_until=None
+    )
 
 
-def _mine(run: JobRun) -> QuerySet[JobRun]:
-    """내가 집은 그대로인 행(임대를 다른 워커에게 잃지 않았다)."""
-    return JobRun.objects.filter(pk=run.pk, status=Status.RUNNING, attempts=run.attempts)
+def _mine(run: JobRun) -> Q:
+    """주인 표지 — 임대를 다른 워커에게 잃었으면(`attempts` 증가) 맞는 행이 없다.
+    상태(`running`)는 간선의 출발 상태가 거른다."""
+    return Q(attempts=run.attempts)
 
 
 def _again(run: JobRun, error: str) -> None:
-    _mine(run).update(status=Status.PENDING, locked_until=now() + RETRY_DELAY, error=error[:2000])
+    RUNS.transition(
+        JobRun.objects,
+        run.pk,
+        "retry",
+        guard=_mine(run),
+        locked_until=now() + RETRY_DELAY,
+        error=error[:2000],
+    )
 
 
 def _finish(run: JobRun, status: str, *, error: str = "", output: str = "") -> bool:
     with transaction.atomic():
-        changed = _mine(run).update(
-            status=status,
+        changed = RUNS.transition(
+            JobRun.objects,
+            run.pk,
+            _END_EDGES[status],
+            guard=_mine(run),
             locked_until=None,
             finished_at=now(),
             error=error[:2000],
@@ -211,7 +272,15 @@ def _finish(run: JobRun, status: str, *, error: str = "", output: str = "") -> b
         if changed and status in (Status.FAILED, Status.TIMEOUT):
             run.refresh_from_db()
             ops.error("작업 %s %s: %s", run, status, error)
-            run_failed.send(sender=JobRun, run=run)
+            emit(  # 전역 실행(tenant 없음)은 전역 사건
+                "jobs.run.failed",
+                payload={"run": run.pk},
+                aggregate=run,
+                tenant=run.tenant,
+                signal=run_failed,
+                sender=JobRun,
+                signal_kwargs={"run": run},
+            )
     return bool(changed)
 
 
@@ -232,10 +301,10 @@ def settle() -> int:
             continue
         bad = counts.get(Status.FAILED, 0) + counts.get(Status.TIMEOUT, 0)
         summary = " ".join(f"{k}={counts[k]}" for k in sorted(counts)) or "tenants=0"
-        changed = JobRun.objects.filter(
-            pk=parent.pk, status=Status.RUNNING, locked_until__isnull=True
-        ).update(
-            status=Status.FAILED if bad else Status.OK,
+        changed = RUNS.transition(
+            JobRun.objects,
+            parent.pk,
+            "close_failed" if bad else "close_ok",
             finished_at=now(),
             output=summary,
             error=f"하위 실패 {bad}건" if bad else "",

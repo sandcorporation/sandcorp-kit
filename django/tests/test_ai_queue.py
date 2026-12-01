@@ -34,6 +34,7 @@ from sandcorp_kit.mcp.registry import Tool, ToolContext, register
 from sandcorp_kit.notify.models import Message
 from sandcorp_kit.perm.effective import membership_scopes
 from sandcorp_kit.perm.models import Role, RoleAssignment
+from tests import event_compat
 from tests.people import member
 
 NOON = datetime(2026, 3, 10, 3, 0, tzinfo=UTC)
@@ -534,3 +535,17 @@ def test_target_lookup_stays_in_tenant(world: World) -> None:
     assert actions.fetch_target(Role, global_role.pk) == global_role
     assert actions.fetch_target(Role, own_role.pk) == own_role
     assert actions.version_of(foreign_role) == "gone"
+
+
+def test_compat_vector_proposal_events(world: World) -> None:
+    """호환 벡터 `core/events/ai.proposal.{created,decided,executed}.json`."""
+    names = ("ai.proposal.created", "ai.proposal.decided", "ai.proposal.executed")
+    with event_compat.recording(*names) as seen:
+        p = reply(world)
+    event_compat.check("proposed", seen, *names)
+    with event_compat.recording(*names) as seen:
+        queue.approve(web(world.bob), p.pk)
+    event_compat.check("approved_and_executed", seen, *names)
+    with event_compat.recording(*names) as seen:
+        queue.reject(web(world.bob), reply(world).pk, note="x")
+    event_compat.check("proposed_then_rejected", seen, *names)

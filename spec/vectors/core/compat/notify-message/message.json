@@ -1,0 +1,75 @@
+{
+  "vector": "core/compat/notify-message",
+  "spec": "spec/modules/notify.md#발송outbox-처리기-notifysend",
+  "description": "Message 보존 계약(전이표 밖) — notify.send 처리기(SendHandler)의 send·lookup·failed 가 Message·Outbox 에 남기는 결과. Y04 가 워커 오류를 옮기기 전 코드에서 찍었고, 옮긴 뒤에도 같다. 채널 오류는 이름(temporary·permanent·uncertain)으로 적고 시험이 지금 클래스로 바꾼다. 채널은 알림톡(대체 문구 있음) fake",
+  "fixtures": {},
+  "cases": [
+    {
+      "name": "send_ok",
+      "start": "queued",
+      "expect": {"message": "accepted", "message_attempts": 1, "message_error": "", "outbox": "done", "sends": 1, "fallbacks": 0, "failed_signals": 0}
+    },
+    {
+      "name": "send_skips_cancelled",
+      "start": "queued",
+      "message": "cancelled",
+      "expect": {"message": "cancelled", "message_attempts": 0, "message_error": "", "outbox": "done", "sends": 0, "fallbacks": 0, "failed_signals": 0}
+    },
+    {
+      "name": "send_temporary_back_to_queued",
+      "start": "queued",
+      "raise": "temporary",
+      "expect": {"message": "queued", "message_attempts": 1, "message_error": "잠시 바쁨", "outbox": "pending", "sends": 0, "fallbacks": 0, "failed_signals": 0}
+    },
+    {
+      "name": "send_temporary_exhausted",
+      "start": "last_attempt",
+      "raise": "temporary",
+      "expect": {"message": "failed", "message_attempts": 1, "message_error": "잠시 바쁨", "outbox": "dead", "sends": 0, "fallbacks": 1, "failed_signals": 1}
+    },
+    {
+      "name": "send_permanent_failed_then_dead",
+      "start": "queued",
+      "raise": "permanent",
+      "expect": {"message": "failed", "message_attempts": 1, "message_error": "없는 번호", "outbox": "dead", "sends": 0, "fallbacks": 1, "failed_signals": 1}
+    },
+    {
+      "name": "send_uncertain_unknown_no_fallback",
+      "start": "queued",
+      "raise": "uncertain",
+      "expect": {"message": "unknown", "message_attempts": 1, "message_error": "응답 없음", "outbox": "unknown", "sends": 0, "fallbacks": 0, "failed_signals": 0}
+    },
+    {
+      "name": "lookup_final_message_done",
+      "start": "reclaimed",
+      "message": "accepted",
+      "expect": {"message": "accepted", "message_attempts": 1, "message_error": "", "outbox": "done", "sends": 0, "fallbacks": 0, "failed_signals": 0}
+    },
+    {
+      "name": "lookup_cancelled_message_done",
+      "start": "reclaimed",
+      "message": "cancelled",
+      "expect": {"message": "cancelled", "message_attempts": 1, "message_error": "", "outbox": "done", "sends": 0, "fallbacks": 0, "failed_signals": 0}
+    },
+    {
+      "name": "lookup_without_capability_unknown",
+      "start": "reclaimed",
+      "message": "sending",
+      "channel": "no_lookup",
+      "expect": {"message": "unknown", "message_attempts": 1, "message_error": "재조회 불가: 사람 확인 필요", "outbox": "unknown", "sends": 0, "fallbacks": 0, "failed_signals": 0}
+    },
+    {
+      "name": "lookup_not_found_sends",
+      "start": "reclaimed",
+      "message": "sending",
+      "expect": {"message": "accepted", "message_attempts": 2, "message_error": "", "outbox": "done", "sends": 1, "fallbacks": 0, "failed_signals": 0}
+    },
+    {
+      "name": "lookup_found_accepts",
+      "start": "reclaimed",
+      "message": "sending",
+      "sent_before": true,
+      "expect": {"message": "accepted", "message_attempts": 1, "message_error": "", "outbox": "done", "sends": 1, "fallbacks": 0, "failed_signals": 0}
+    }
+  ]
+}
