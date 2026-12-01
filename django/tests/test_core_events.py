@@ -1,5 +1,6 @@
 """이벤트 구독 멱등(M0.2 ⑤, spec/modules/core.md 「구독」) — 저장·발행·배달·수신 기한."""
 
+import io
 import json
 import re
 import threading
@@ -349,9 +350,11 @@ def test_retry_keeps_received_at_and_too_old_delivery_is_dead(
     assert len(calls.seen) == 1
 
 
+@pytest.mark.parametrize("command", ["kit_outbox", "kit_events"])
 def test_kit_outbox_requeue_of_too_old_event_is_refused_and_unchanged(
-    calls: Calls, hanbit: Tenant, clock: FixedClock
+    calls: Calls, hanbit: Tenant, clock: FixedClock, command: str
 ) -> None:
+    """두 CLI 가 같은 길(`outbox.requeue`)·같은 훅 — 같은 결과."""
     with with_tenant(hanbit):
         emit(NAME, payload={})
     clock.advance(timedelta(days=401).total_seconds())
@@ -360,13 +363,14 @@ def test_kit_outbox_requeue_of_too_old_event_is_refused_and_unchanged(
     assert row.status == "dead"
     before = (row.status, row.attempts, row.max_attempts)
     with pytest.raises(CommandError, match="event_too_old"):
-        call_command("kit_outbox", "requeue", row.pk)
+        call_command(command, "requeue", row.pk)
     row.refresh_from_db()
     assert (row.status, row.attempts, row.max_attempts) == before
 
 
+@pytest.mark.parametrize("command", [None, "kit_outbox", "kit_events"])
 def test_requeued_processed_event_calls_zero(
-    calls: Calls, hanbit: Tenant, clock: FixedClock
+    calls: Calls, hanbit: Tenant, clock: FixedClock, command: str | None
 ) -> None:
     with with_tenant(hanbit):
         emit(NAME, payload={})
@@ -376,7 +380,10 @@ def test_requeued_processed_event_calls_zero(
     with with_tenant(hanbit):
         handler.send(row)
     Outbox.objects.filter(pk=row.pk).update(status="dead")
-    outbox.requeue(row.pk, actor="test")
+    if command is None:
+        outbox.requeue(row.pk, actor="test")
+    else:
+        call_command(command, "requeue", row.pk, stdout=io.StringIO())
     worker.run_once("w1")
     assert len(calls.seen) == 1
     assert _rows()[0].status == "done"
@@ -414,3 +421,55 @@ def test_concurrent_delivery_of_same_key_records_one(calls: Calls) -> None:
     assert errors == []
     assert len(calls.seen) == 1
     assert ProcessedEvent.objects.count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_processed_events_migration_rollback_then_forward() -> None:
+    """`0004_processed_events` 되돌림 — 표가 없어졌다 돌아온다. 앞으로 가는 실제 `migrate` 의
+    사전 점검(E141 포함)이 막지 않는다."""
+    from django.db.migrations.executor import MigrationExecutor
+
+    table = ProcessedEvent._meta.db_table
+    MigrationExecutor(connection).migrate([("kit_core", "0003_ops_settings")])
+    try:
+        assert table not in connection.introspection.table_names()
+    finally:
+        call_command("migrate", "kit_core", verbosity=0, skip_checks=False)
+    assert table in connection.introspection.table_names()
+    values = {
+        "source": "kit",
+        "name": NAME,
+        "group": "g.a",
+        "event_id": "e1",
+        "processed_at": START,
+    }
+    ProcessedEvent.objects.create(event_key="r" * 64, **values)
+    with pytest.raises(IntegrityError), transaction.atomic():
+        ProcessedEvent.objects.create(event_key="r" * 64, **values)
+
+
+def test_kit_events_dead_lists_dead_event_rows_only(
+    calls: Calls, hanbit: Tenant, clock: FixedClock
+) -> None:
+    with with_tenant(hanbit):
+        emit(NAME, payload={})
+    clock.advance(timedelta(days=401).total_seconds())
+    worker.run_once("w1")
+    other = outbox.enqueue("demo.import_summary", {}, idempotency_key="other", tenant=None)
+    Outbox.objects.filter(pk=other.pk).update(status="dead")
+    out = io.StringIO()
+    call_command("kit_events", "dead", stdout=out)
+    lines = out.getvalue().splitlines()
+    assert len(lines) == 1
+    assert lines[0].startswith(f"{_rows()[0].pk} {NAME} t.first tenant={hanbit.pk} ")
+
+
+def test_kit_events_requeue_refuses_non_event_row_and_missing_id(db: None) -> None:
+    other = outbox.enqueue("demo.import_summary", {}, idempotency_key="other", tenant=None)
+    Outbox.objects.filter(pk=other.pk).update(status="dead")
+    with pytest.raises(CommandError, match="not_found"):
+        call_command("kit_events", "requeue", other.pk)
+    with pytest.raises(CommandError, match="not_found"):
+        call_command("kit_events", "requeue", "01NOPE")
+    other.refresh_from_db()
+    assert other.status == "dead"

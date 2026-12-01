@@ -13,6 +13,7 @@ import urllib.parse
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
+from sandcorp_kit.core.effects import guard_effect
 from sandcorp_kit.core.errors import KitConfigError
 from sandcorp_kit.core.outbound.address import Ip, Url, allow_list, check, parse
 from sandcorp_kit.core.outbound.errors import OutboundFailed, OutboundRefused
@@ -167,6 +168,7 @@ class Transmitter:
         HTTP 상태는 무엇이든 `Reply` 로 돌려준다. `public` 은 GET·HEAD 의 3xx 만 `limits.redirects`
         만큼 따른다(그 뒤의 3xx 는 그대로), `configured` 는 따르지 않는다.
         """
+        guard_effect("전송기 fetch")
         method = method.upper()
         deadline = self.network.monotonic() + self.limits.total
         allow = allow_list()

@@ -17,8 +17,11 @@ from dataclasses import dataclass, field
 
 import django
 import pytest
+from django.conf import settings
 from django.core.mail.utils import DNS_NAME
 from django.test import override_settings
+
+from sandcorp_kit.core.mail import GUARDED_BACKEND
 
 SMTP_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
 
@@ -85,16 +88,17 @@ def _fake(server: Server) -> type:
 def scripted_smtp(
     monkeypatch: pytest.MonkeyPatch, *, at: str | None = None, error: str = "", **options: object
 ) -> Iterator[Server]:
-    """`options` 는 메일 설정(`timeout` 등)."""
+    """`options` 는 메일 설정(`timeout` 등). 배포처럼 기본 연결은 `GuardedBackend`, 안은 SMTP."""
     server = Server(at, error)
     monkeypatch.setattr(smtplib, "SMTP", _fake(server))
     monkeypatch.setattr(DNS_NAME, "_fqdn", "kit.test", raising=False)
     if django.VERSION >= (6, 1):
         change = override_settings(
-            MAILERS={"default": {"BACKEND": SMTP_BACKEND, "OPTIONS": dict(options)}}
+            MAILERS={"default": {"BACKEND": GUARDED_BACKEND, "OPTIONS": dict(options)}}
         )
     else:
         names = {f"EMAIL_{name.upper()}": value for name, value in options.items()}
-        change = override_settings(EMAIL_BACKEND=SMTP_BACKEND, **names)
-    with change:
+        change = override_settings(EMAIL_BACKEND=GUARDED_BACKEND, **names)
+    inner = override_settings(SANDCORP_KIT={**settings.SANDCORP_KIT, "EMAIL_BACKEND": SMTP_BACKEND})
+    with change, inner:
         yield server

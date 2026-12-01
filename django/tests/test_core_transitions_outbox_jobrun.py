@@ -24,6 +24,7 @@ from sandcorp_kit.jobs import calls, registry, runner
 from sandcorp_kit.jobs.models import WHOLE, JobRun
 from sandcorp_kit.jobs.registry import JobContext, periodic
 from sandcorp_kit.jobs.runner import RUNS
+from tests import event_compat
 from tests.vectors import load
 
 START = datetime(2026, 3, 2, 9, 0, tzinfo=UTC)
@@ -358,3 +359,13 @@ def test_jobrun_settle_skips_leased_parent(clock: FixedClock) -> None:
     _run(run_slot="t:1", parent=root, status=R.OK)
     assert runner.settle() == 0
     assert RUNS.transition(JobRun.objects, root.pk, "close_ok") == 0
+
+
+def test_compat_vector_job_run_failed_global(clock: FixedClock, jobs: None) -> None:
+    """호환 벡터 `core/events/jobs.run.failed.json` — 전역 실행."""
+    periodic("t.job", scope="global")(_boom)
+    _run()
+    with event_compat.recording("jobs.run.failed") as seen:
+        [(claimed, reclaimed)] = runner.claim("w1")
+        runner.process(claimed, reclaimed)
+    event_compat.check("global_body_failed", seen, "jobs.run.failed")

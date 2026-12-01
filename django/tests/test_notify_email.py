@@ -25,6 +25,7 @@ from sandcorp_kit.notify.channels import (
 )
 from sandcorp_kit.notify.checks import check_smtp_timeout
 from sandcorp_kit.notify.models import Message, Template
+from tests import event_compat
 from tests.mail import failing_mail
 from tests.smtp import scripted_smtp
 
@@ -230,3 +231,17 @@ def test_smtp_without_timeout_is_warned(
 
 def test_smtp_check_ignores_other_backends() -> None:
     assert check_smtp_timeout(None) == []  # 시험 기본은 locmem
+
+
+def test_compat_vector_message_sent_and_failed(tenant: Tenant, fake: FakeChannel) -> None:
+    """호환 벡터 `core/events/notify.message.{sent,failed}.json`."""
+    names = ("notify.message.sent", "notify.message.failed")
+    with event_compat.recording(*names) as seen:
+        service.send("hello", to="a@academy.test", vars={"name": "가상"})
+        worker.run_once("w")
+    event_compat.check("accepted", seen, *names)
+    fake.fail = [Rejected("550 없는 주소")]
+    with event_compat.recording(*names) as seen:
+        service.send("hello", to="b@academy.test", vars={"name": "가상"})
+        worker.run_once("w")
+    event_compat.check("permanent_error", seen, *names)

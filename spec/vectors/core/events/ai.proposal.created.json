@@ -1,0 +1,39 @@
+{
+  "event": "ai.proposal.created",
+  "cases": {
+    "proposed": {
+      "signals": [
+        {
+          "sender": "class:kit_ai.Proposal",
+          "kwargs": {
+            "proposal": "model:kit_ai.Proposal[pending]"
+          }
+        }
+      ]
+    },
+    "approved_and_executed": {
+      "signals": []
+    },
+    "proposed_then_rejected": {
+      "signals": [
+        {
+          "sender": "class:kit_ai.Proposal",
+          "kwargs": {
+            "proposal": "model:kit_ai.Proposal[pending]"
+          }
+        }
+      ]
+    },
+    "auto_rule": {
+      "signals": [
+        {
+          "sender": "class:kit_ai.Proposal",
+          "kwargs": {
+            "proposal": "model:kit_ai.Proposal[approved]"
+          }
+        }
+      ]
+    }
+  },
+  "signal": "sandcorp_kit.ai.signals.proposal_created"
+}

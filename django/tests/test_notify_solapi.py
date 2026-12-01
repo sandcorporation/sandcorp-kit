@@ -24,6 +24,7 @@ from sandcorp_kit.notify.checks import check_sender
 from sandcorp_kit.notify.models import Message, OptOut, Template
 from sandcorp_kit.notify.solapi import SolapiChannel
 from sandcorp_kit.notify.webhooks import register_endpoint
+from tests import event_compat
 from tests.fake_http import Answer, FakeHttp, Step
 from tests.vectors import VECTORS, Case, cases, load
 
@@ -540,3 +541,16 @@ def test_fallback_respects_opt_out_for_ad(
     assert message.status == "failed"
     assert not Message.objects.filter(fallback_of=message).exists()
     assert [s.channel for s in fake.sent] == ["alimtalk"]
+
+
+def test_compat_vector_message_delivered(
+    tenant: Tenant, fake: FakeChannel, clock: FixedClock
+) -> None:
+    """호환 벡터 `core/events/notify.message.delivered.json`."""
+    with event_compat.recording("notify.message.delivered") as seen:
+        _remind()
+        worker.run_once("w")
+        fake.results["fake-1"] = Delivery.DELIVERED
+        clock.advance(1800)
+        worker.run_once("w")
+    event_compat.check("polled", seen, "notify.message.delivered")

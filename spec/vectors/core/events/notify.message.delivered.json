@@ -1,0 +1,16 @@
+{
+  "event": "notify.message.delivered",
+  "cases": {
+    "polled": {
+      "signals": [
+        {
+          "sender": "class:kit_notify.Message",
+          "kwargs": {
+            "message": "model:kit_notify.Message[delivered]"
+          }
+        }
+      ]
+    }
+  },
+  "signal": "sandcorp_kit.notify.signals.message_delivered"
+}

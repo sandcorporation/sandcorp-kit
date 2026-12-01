@@ -78,3 +78,19 @@ def _fast_password_hasher() -> Generator[None, None, None]:
 
     with override_settings(PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"]):
         yield
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _guarded_locmem_mail(django_test_environment: None) -> None:
+    """Django 시험 환경은 메일 연결을 locmem 으로 바꾼다 — 키트 가드(`GuardedBackend`)로 다시 감싸고
+    원래 백엔드 자리에 locmem 을 둔다. 배포 설정과 같은 길로 시험한다(kit_core.E141)."""
+    import django
+    from django.conf import settings
+
+    guarded = "sandcorp_kit.core.mail.GuardedBackend"
+    locmem = "django.core.mail.backends.locmem.EmailBackend"
+    settings.SANDCORP_KIT["EMAIL_BACKEND"] = locmem
+    if django.VERSION >= (6, 1) and hasattr(settings, "MAILERS"):
+        settings.MAILERS = {alias: {"BACKEND": guarded} for alias in settings.MAILERS}
+    else:
+        settings.EMAIL_BACKEND = guarded

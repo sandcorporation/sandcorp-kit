@@ -1,0 +1,39 @@
+{
+  "event": "ai.proposal.decided",
+  "cases": {
+    "proposed": {
+      "signals": []
+    },
+    "approved_and_executed": {
+      "signals": [
+        {
+          "sender": "class:kit_ai.Proposal",
+          "kwargs": {
+            "proposal": "model:kit_ai.Proposal[approved]"
+          }
+        }
+      ]
+    },
+    "proposed_then_rejected": {
+      "signals": [
+        {
+          "sender": "class:kit_ai.Proposal",
+          "kwargs": {
+            "proposal": "model:kit_ai.Proposal[rejected]"
+          }
+        }
+      ]
+    },
+    "auto_rule": {
+      "signals": [
+        {
+          "sender": "class:kit_ai.Proposal",
+          "kwargs": {
+            "proposal": "model:kit_ai.Proposal[approved]"
+          }
+        }
+      ]
+    }
+  },
+  "signal": "sandcorp_kit.ai.signals.proposal_decided"
+}

@@ -6,7 +6,6 @@ from typing import cast
 
 from django.apps import AppConfig
 from django.core import checks
-from django.core.mail.backends.smtp import EmailBackend as SmtpBackend
 
 from sandcorp_kit.core.conf import kit_settings
 
@@ -35,10 +34,10 @@ def check_smtp_timeout(
 ) -> list[checks.CheckMessage]:
     """SMTP 메일(notify smtp 채널·비밀번호 재설정 메일)에 시간 한도가 없으면 경고 — 없으면 멈춘
     서버에 워커·요청이 끝없이 묶인다(core.md 「관문 밖」 SMTP)."""
-    from sandcorp_kit.notify.channels import mailer
+    from sandcorp_kit.notify.channels import mailer, smtp_backend
 
-    backend = mailer()
-    if isinstance(backend, SmtpBackend) and backend.timeout is None:
+    backend = smtp_backend(mailer())
+    if backend is not None and backend.timeout is None:
         return [
             checks.Warning(
                 "SMTP 메일에 시간 한도가 없다",

@@ -39,6 +39,7 @@ from sandcorp_kit.core.models import Membership, Tenant
 from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
 from sandcorp_kit.perm.effective import membership_scopes
 from sandcorp_kit.perm.models import Role, RoleAssignment
+from tests import event_compat
 from tests.people import login, member
 
 NOON = datetime(2026, 3, 10, 3, 0, tzinfo=UTC)
@@ -575,3 +576,18 @@ def test_rule_chain_stops_at_max_depth(world: World) -> None:
     stopped = RuleRun.objects.get(failure="chain_too_deep")
     assert (stopped.status, stopped.depth) == ("skipped", 4)
     assert sorted(RuleRun.objects.values_list("depth", flat=True)) == [0, 1, 2, 3, 4]
+
+
+def test_compat_vector_rule_toggled_and_auto_proposal(world: World) -> None:
+    """호환 벡터 `ai.rule.toggled`·auto 규칙 제안의 `created` → `decided` 연속(같은 트랜잭션)."""
+    names = ("ai.proposal.created", "ai.proposal.decided", "ai.rule.toggled")
+    rule = make_rule(world)
+    with event_compat.recording(*names) as seen:
+        origin = queue.rule_origin(rule)
+        assert origin is not None
+        queue.propose_rule(rule, origin, payload={"booking": world.booking.pk})
+    assert [s["event"] for s in seen] == ["ai.proposal.created", "ai.proposal.decided"]
+    event_compat.check("auto_rule", seen, "ai.proposal.created", "ai.proposal.decided")
+    with event_compat.recording(*names) as seen:
+        rules.set_rule(web(world.director), rule.pk, enabled=False)
+    event_compat.check("disabled", seen, "ai.rule.toggled")

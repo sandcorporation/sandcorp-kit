@@ -23,6 +23,7 @@ from django.utils.module_loading import import_string
 
 from sandcorp_kit.core import phone
 from sandcorp_kit.core.conf import kit_settings
+from sandcorp_kit.core.effects import guard_effect
 from sandcorp_kit.core.errors import NeedsHuman, Rejected, Transient
 
 if TYPE_CHECKING:
@@ -74,6 +75,7 @@ def channel_paths() -> dict[str, str]:
 
 
 def channel_for(kind: str) -> Channel:
+    guard_effect("channel_for")
     for override in reversed(_overrides):
         if kind in override:
             return override[kind]
@@ -131,6 +133,7 @@ class FakeChannel:
     status_calls: list[str] = field(default_factory=list)
 
     def send(self, message: Message) -> SendResult:
+        guard_effect("채널 send")
         if self.fail:
             raise self.fail.pop(0)
         provider_id = f"fake-{len(self.sent) + 1}"
@@ -179,7 +182,17 @@ def mailer() -> BaseEmailBackend:
     return mail.get_connection(fail_silently=False)
 
 
-def _watch_data(connection: smtplib.SMTP) -> None:
+def smtp_backend(backend: object) -> SmtpBackend | None:
+    """메일러가 SMTP 면 그 백엔드(`GuardedBackend` 면 안의 것), 아니면 None."""
+    inner = getattr(backend, "inner", backend)
+    return inner if isinstance(inner, SmtpBackend) else None
+
+
+class _SendsData(Protocol):
+    def data(self, msg: Buffer | str) -> tuple[int, bytes]: ...
+
+
+def _watch_data(connection: _SendsData) -> None:
     """이 연결의 `data()` 가 응답 없이 끊기면 `DataLost` 로 바꾼다(서버가 답한 거절은 그대로)."""
     send_data = connection.data
 
@@ -206,6 +219,7 @@ class SmtpChannel:
     tracks_delivery: ClassVar[bool] = False
 
     def send(self, message: Message) -> SendResult:
+        guard_effect("채널 send")
         mid = message_id(message.idempotency_key)
         email = EmailMessage(
             subject=message.subject,
@@ -236,13 +250,16 @@ class SmtpChannel:
 
 
 def _deliver(backend: BaseEmailBackend, email: EmailMessage) -> None:
-    if not isinstance(backend, SmtpBackend):
+    """보내기는 늘 메일러로(`GuardedBackend` 의 효과 입구를 거친다). SMTP 면 먼저 열어 연결의
+    `data()` 를 지켜본다."""
+    smtp = smtp_backend(backend)
+    if smtp is None:
         backend.send_messages([email])
         return
     opened = backend.open()
     try:
-        if backend.connection is not None:
-            _watch_data(backend.connection)
+        if smtp.connection is not None:
+            _watch_data(smtp.connection)
         backend.send_messages([email])
     finally:
         if opened:

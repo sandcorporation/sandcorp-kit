@@ -1,0 +1,17 @@
+{
+  "event": "ai.rule.toggled",
+  "cases": {
+    "disabled": {
+      "signals": [
+        {
+          "sender": "class:kit_ai.Rule",
+          "kwargs": {
+            "by": "str",
+            "rule": "model:kit_ai.Rule"
+          }
+        }
+      ]
+    }
+  },
+  "signal": "sandcorp_kit.ai.signals.rule_toggled"
+}

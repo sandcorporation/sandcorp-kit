@@ -70,6 +70,10 @@ ignore = ["RUF001", "RUF002", "RUF003"]
 # 키트 코드의 시각은 `core.clock.now()`, 식별자·난수는 `core.ids`(#65).
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 # 키트 코드는 Django 의 404·403 예외를 올리지 않는다 — 갈래 오류를 쓴다(design.md M0.2 ①).
+# 메일은 기본 연결(GuardedBackend) 하나만 — 구독자 배달 중 발송을 막는다(M0.2 ⑤, kit_core.E141).
+"smtplib.SMTP".msg = "django.core.mail(기본 연결 GuardedBackend) 로 보낸다"
+"smtplib.SMTP_SSL".msg = "django.core.mail(기본 연결 GuardedBackend) 로 보낸다"
+"smtplib.LMTP".msg = "django.core.mail(기본 연결 GuardedBackend) 로 보낸다"
 "django.http.Http404".msg = "sandcorp_kit.core.errors.NotFound 를 쓴다"
 "django.core.exceptions.PermissionDenied".msg = "sandcorp_kit.core.errors.NotPermitted 를 쓴다"
 "django.utils.timezone.now".msg = "sandcorp_kit.core.clock.now() 를 쓴다"

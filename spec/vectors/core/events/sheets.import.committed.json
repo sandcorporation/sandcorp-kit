@@ -1,0 +1,18 @@
+{
+  "event": "sheets.import.committed",
+  "cases": {
+    "valid_only": {
+      "signals": [
+        {
+          "sender": "class:kit_sheets.ImportJob",
+          "kwargs": {
+            "job": "model:kit_sheets.ImportJob[committed]",
+            "principal": "Principal",
+            "spec": "SheetSpec"
+          }
+        }
+      ]
+    }
+  },
+  "signal": "sandcorp_kit.sheets.signals.import_committed"
+}

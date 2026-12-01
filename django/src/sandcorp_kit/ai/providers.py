@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import ClassVar, Literal, Protocol, cast
 
 from sandcorp_kit.core.conf import kit_settings
+from sandcorp_kit.core.effects import guard_effect
 from sandcorp_kit.core.outbound import (
     Header,
     Limits,
@@ -248,6 +249,7 @@ class AnthropicProvider(_HttpProvider):
         return Header("x-api-key", key, to=target)
 
     def complete(self, request: LlmRequest) -> LlmResponse:
+        guard_effect("제공자 complete")
         payload: dict[str, JSON] = {
             "model": request.model,
             "max_tokens": request.max_tokens,
@@ -308,6 +310,7 @@ class OpenAIProvider(_HttpProvider):
         return Header("Authorization", f"Bearer {key}", to=target)
 
     def complete(self, request: LlmRequest) -> LlmResponse:
+        guard_effect("제공자 complete")
         messages: list[JSON] = [
             {
                 "role": "system",
@@ -417,6 +420,7 @@ class FakeProvider:
         return self
 
     def complete(self, request: LlmRequest) -> LlmResponse:
+        guard_effect("제공자 complete")
         self.requests.append(request)
         if self.steps:
             step = self.steps.pop(0)
@@ -448,6 +452,7 @@ _default: dict[str, LlmProvider] = {}
 
 def provider(name: str) -> LlmProvider:
     """이름(`anthropic`·`openai`·`fake`)으로 제공자를 얻는다. 시험은 `use_provider` 로 바꾼다."""
+    guard_effect("provider")
     if name in _override:
         return _override[name]
     if name not in _default:

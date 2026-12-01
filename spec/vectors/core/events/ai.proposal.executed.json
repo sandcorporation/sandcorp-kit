@@ -1,0 +1,22 @@
+{
+  "event": "ai.proposal.executed",
+  "cases": {
+    "proposed": {
+      "signals": []
+    },
+    "approved_and_executed": {
+      "signals": [
+        {
+          "sender": "class:kit_ai.Proposal",
+          "kwargs": {
+            "proposal": "model:kit_ai.Proposal[executed]"
+          }
+        }
+      ]
+    },
+    "proposed_then_rejected": {
+      "signals": []
+    }
+  },
+  "signal": "sandcorp_kit.ai.signals.proposal_executed"
+}

@@ -36,6 +36,7 @@ from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.jobs.registry import get as registered
+from tests import event_compat
 from tests.fake_http import Answer, FakeHttp, Step
 
 RECORDED = Path(__file__).resolve().parents[2] / "spec" / "vectors" / "ai" / "recorded"
@@ -552,3 +553,14 @@ def test_error_code_migration_rolls_back() -> None:
             c.name for c in connection.introspection.get_table_description(cursor, "kit_ai_airun")
         ]
     assert "error_code" in columns
+
+
+def test_compat_vector_run_completed(tenant: Tenant, fake: FakeProvider) -> None:
+    """호환 벡터 `core/events/ai.run.completed.json` — 정산·한도 거부 두 길."""
+    with event_compat.recording("ai.run.completed") as seen:
+        _run()
+    event_compat.check("settled", seen, "ai.run.completed")
+    limited = override_settings(SANDCORP_KIT=ai(MONTHLY_LIMIT_KRW=1))
+    with event_compat.recording("ai.run.completed") as seen, limited:
+        _run()
+    event_compat.check("budget_exceeded", seen, "ai.run.completed")

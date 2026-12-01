@@ -259,3 +259,49 @@ def check_ops_settings_migrated(
                 )
             )
     return errors
+
+
+@register()
+def check_mail_guarded(
+    app_configs: Sequence[AppConfig] | None = None, **kwargs: object
+) -> list[CheckMessage]:
+    """메일 연결이 `GuardedBackend` 인가(`kit_core.E141`, M0.2 ⑤). 설정만 읽는다 — DB 를 안 본다."""
+    return mail_guard_problems()
+
+
+def mail_guard_problems() -> list[CheckMessage]:
+    import warnings
+
+    from django.conf import settings
+
+    from sandcorp_kit.core.mail import DEFAULT_INNER, GUARDED_BACKEND, inner_backend_path
+
+    hint = (
+        f"기본 메일 연결을 {GUARDED_BACKEND} 로 두고 원래 백엔드는 "
+        "SANDCORP_KIT['EMAIL_BACKEND'] 에 둔다"
+    )
+    found: list[tuple[str, str]] = []
+    if hasattr(settings, "MAILERS"):
+        mailers = cast(Mapping[str, Mapping[str, object]], settings.MAILERS)
+        for alias, config in mailers.items():
+            found.append((f"MAILERS[{alias!r}]", str(config.get("BACKEND", DEFAULT_INNER))))
+    else:
+        with warnings.catch_warnings():  # 6.1 의 EMAIL_BACKEND 사용 중단 경고 — 읽기만 한다
+            warnings.simplefilter("ignore")
+            found.append(("EMAIL_BACKEND", str(settings.EMAIL_BACKEND)))
+    errors: list[CheckMessage] = [
+        Error(
+            f"{where} 가 {path} — 구독자 메일 가드를 거치지 않는다", hint=hint, id="kit_core.E141"
+        )
+        for where, path in found
+        if path != GUARDED_BACKEND
+    ]
+    if inner_backend_path() == GUARDED_BACKEND:
+        errors.append(
+            Error(
+                "SANDCORP_KIT['EMAIL_BACKEND'] 가 GuardedBackend 자신이다",
+                hint=hint,
+                id="kit_core.E141",
+            )
+        )
+    return errors
