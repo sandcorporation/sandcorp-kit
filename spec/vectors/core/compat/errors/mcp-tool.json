@@ -1,6 +1,6 @@
 {
   "vector": "core/compat/errors/mcp-tool",
-  "spec": "docs/design.md ① — 옮기기 전 MCP tools/call 도구 오류 결과",
+  "spec": "spec/modules/core.md#오류-계약표",
   "description": "도구 처리기가 낸 예외마다 지금 tools/call 결과와 감사 기록(outcome·error)·감사 행 action 목록. Y01 이 옮기기 전 코드에서 찍었다",
   "fixtures": {},
   "cases": [

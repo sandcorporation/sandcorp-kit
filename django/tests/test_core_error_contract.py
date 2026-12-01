@@ -610,3 +610,29 @@ def test_cli_exit() -> None:
     assert isinstance(kit, CommandError) and isinstance(config, CommandError)
     assert (str(kit), kit.returncode) == ("conflict: 이미 바뀌었다", 1)
     assert (str(config), config.returncode) == ("설정 오류(KitConfigError): SLOT 없음", 1)
+
+
+def test_error_code_check_skips_modules_of_missing_extras(monkeypatch: pytest.MonkeyPatch) -> None:
+    """mcp 만 깔고 auth extras 가 없을 때도 E101 검사가 넘어간다(extras mcp CI)."""
+    real = importlib.import_module
+
+    def fake(name: str, package: str | None = None) -> object:
+        if name == "sandcorp_kit.mcp.http":
+            raise ModuleNotFoundError("No module named 'authlib'", name="authlib")
+        return real(name, package)
+
+    monkeypatch.setattr(importlib, "import_module", fake)
+    checks._import_kit_modules()
+
+
+def test_error_code_check_raises_on_missing_kit_module(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = importlib.import_module
+
+    def fake(name: str, package: str | None = None) -> object:
+        if name == "sandcorp_kit.mcp.http":
+            raise ModuleNotFoundError("gone", name="sandcorp_kit.mcp.gone")
+        return real(name, package)
+
+    monkeypatch.setattr(importlib, "import_module", fake)
+    with pytest.raises(ModuleNotFoundError):
+        checks._import_kit_modules()

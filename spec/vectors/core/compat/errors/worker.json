@@ -1,6 +1,6 @@
 {
   "vector": "core/compat/errors/worker",
-  "spec": "docs/design.md ① 「워커 결과」 — 옮기기 전 Outbox·JobRun 결과",
+  "spec": "spec/modules/core.md#오류-계약표",
   "description": "Outbox 처리기 send·lookup 예외와 JobRun 본문 예외마다 지금 행 결과·콜백. Y01 이 옮기기 전 코드에서 찍었다. C1·C2(Y04)·E1(#80)이 바꿀 자리는 그때 고친다",
   "fixtures": {},
   "cases": [

@@ -380,7 +380,7 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 
 ## 오류 계약표
 
-정본은 이 표다(design.md M0.2 ①). 계약의 단위는 클래스가 아니라 **(경계, code, 상태)** 다. 계약 대조 시험(`django/tests/test_core_error_contract.py`)이 키트 오류 클래스·직접 응답 자리·래퍼·동적 code 를 이 표와 대조하고, 행마다 벡터가 있는지 본다.
+정본은 이 표다. 계약의 단위는 클래스가 아니라 **(경계, code, 상태)** 다. 계약 대조 시험(`django/tests/test_core_error_contract.py`)이 키트 오류 클래스·직접 응답 자리·래퍼·동적 code 를 이 표와 대조하고, 행마다 벡터가 있는지 본다.
 
 | 경계 | 뜻 |
 |---|---|

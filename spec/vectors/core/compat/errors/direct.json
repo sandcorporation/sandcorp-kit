@@ -1,6 +1,6 @@
 {
   "vector": "core/compat/errors/direct",
-  "spec": "docs/design.md ① 「오류 규칙의 입구」 — 옮기기 전 직접 응답(웹훅·readyz)",
+  "spec": "spec/modules/core.md#오류-계약표",
   "description": "키트가 KitError 없이 직접 내는 오류 응답 중 다른 벡터에 없는 것. op 마다 상태·본문·보안 기록 action. Y01 이 옮기기 전 코드에서 찍었다",
   "fixtures": {},
   "cases": [

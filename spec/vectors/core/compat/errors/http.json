@@ -1,6 +1,6 @@
 {
   "vector": "core/compat/errors/http",
-  "spec": "docs/design.md#m02-코어-도메인-도구 ① — 옮기기 전 HTTP 응답",
+  "spec": "spec/modules/core.md#오류-계약표",
   "description": "키트 오류 클래스마다 지금 응답(상태·본문·머리·보안 표시·kit_error_answered 신호 수). Y01 이 옮기기 전 코드에서 찍었다",
   "fixtures": {},
   "cases": [

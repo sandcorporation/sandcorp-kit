@@ -1,4 +1,4 @@
-"""오류 형식과 오류 갈래(spec/modules/core.md 「오류 형식」·「오류 계약표」, design.md M0.2 ①).
+"""오류 형식과 오류 갈래(spec/modules/core.md 「오류 형식」·「오류 계약표」).
 
 본문은 언제나 `{"error": "<code>", "message": "<사람용>", "fields": {"<필드>": ["<code>"]}}` 이고,
 오류에 따라 키를 더한다(예: 501 `feature_unavailable` 의 `module`).
@@ -183,7 +183,7 @@ class TenantForbidden(TenantError):
     security = True
 
 
-# --- 갈래(design.md M0.2 ①) ---
+# --- 갈래(spec/modules/core.md 「오류 계약표」) ---
 # `NotFound` 는 위에 있다(지금 코드의 404 가 곧 갈래다).
 
 
@@ -355,7 +355,7 @@ class Outcome:
 
 
 def worker_outcome(exc: BaseException, *, phase: Phase) -> Outcome:
-    """워커 결과 표(design.md M0.2 ① 「워커 결과」). `lookup` 단계 예외는 다루지 않는다 —
+    """워커 결과 표(spec/modules/core.md 「오류 계약표」). `lookup` 단계 예외는 다루지 않는다 —
     지금 동작(처리기 예외 길)을 그대로 둔다(기존 결함 E1 #80)."""
     if phase not in ("send", "run"):
         raise ValueError(f"worker_outcome: phase 는 send·run 이다({phase!r})")

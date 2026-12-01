@@ -77,7 +77,7 @@ def check_settings(
 def check_error_codes(
     app_configs: Sequence[AppConfig] | None = None, **kwargs: object
 ) -> list[CheckMessage]:
-    """code 하나를 두 클래스가 선언하면 오류 — 「공유 허용」 클래스 쌍만 된다(design.md M0.2 ①)."""
+    """code 하나를 두 클래스가 선언하면 오류 — 「공유 허용」 클래스 쌍만 된다(core.md)."""
     _import_kit_modules()
     return [
         Error(
@@ -90,11 +90,20 @@ def check_error_codes(
 
 
 def _import_kit_modules() -> None:
-    """설치된 키트 앱의 모듈을 모두 불러 오류 클래스를 빠짐없이 본다."""
+    """설치된 키트 앱의 모듈을 모두 불러 오류 클래스를 빠짐없이 본다.
+
+    깔지 않은 extras 의 모듈은 건너뛴다.
+    """
     for config in apps.get_app_configs():
         if not config.name.startswith("sandcorp_kit."):
             continue
         package = importlib.import_module(config.name)
         for info in pkgutil.walk_packages(package.__path__, f"{config.name}."):
-            if not any(part in info.name for part in (".migrations", ".management", ".tests")):
+            if any(part in info.name for part in (".migrations", ".management", ".tests")):
+                continue
+            try:
                 importlib.import_module(info.name)
+            except ModuleNotFoundError as error:
+                # 깔지 않은 extras(예: mcp 만 깔고 auth 없음)의 모듈 — 그 오류는 날 수 없다.
+                if (error.name or "").split(".")[0] == "sandcorp_kit":
+                    raise
