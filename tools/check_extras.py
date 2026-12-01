@@ -92,6 +92,13 @@ def run(name: str) -> None:
             "RESOURCES": ["https://api.example.test/mcp"],
             "KEY_ENCRYPTION_KEY": "extras-check",
         }
+    # 기본 메일 연결은 구독자 메일 가드(kit_core.E141). 6.1 은 MAILERS, 그 전은 EMAIL_BACKEND.
+    guarded = "sandcorp_kit.core.mail.GuardedBackend"
+    mail: dict[str, object] = (
+        {"MAILERS": {"default": {"BACKEND": guarded}}}
+        if django.VERSION >= (6, 1)
+        else {"EMAIL_BACKEND": guarded}
+    )
     boundary = ["sandcorp_kit.auth.middleware.CredentialBoundary"] if "AUTH" in kit else []
     settings.configure(
         INSTALLED_APPS=list(combo.apps),
@@ -108,6 +115,7 @@ def run(name: str) -> None:
         SECRET_KEY="extras-check",
         ROOT_URLCONF=__name__,
         SANDCORP_KIT=kit,
+        **mail,
     )
     django.setup()
     for module in combo.modules:
