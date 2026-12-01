@@ -136,6 +136,10 @@ describe("자동화", () => {
     expect(card.textContent).toContain("보호자에게 미납 안내 발송");
     expect(card.textContent).not.toMatch(/booking\.|remind\./);
     expect(screen.getByText("미납 하루가 지나면").getAttribute("title")).toBe("booking.unpaid");
+    // 단계 칩은 배지와 같은 회색 바탕(kit-chip) — 카드 바탕(kit-bg)과 겹치지 않게
+    const chip = screen.getByText("미납 하루가 지나면");
+    expect(chip.className).toContain("bg-kit-chip");
+    expect(chip.className).not.toContain("bg-kit-bg");
   });
 
   it("RuleCard 는 서버 이름·단계 라벨을 글자로 그린다(XSS)", () => {

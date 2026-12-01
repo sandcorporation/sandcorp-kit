@@ -99,6 +99,7 @@ export const SAMPLE_PROPOSALS: readonly AiProposal[] = [
   {
     id: "01J0000000000000000000000A",
     action: "booking.remind_unpaid",
+    action_label: "보호자에게 미납 안내 발송",
     status: "pending",
     version: 1,
     origin: "rule",
@@ -112,6 +113,7 @@ export const SAMPLE_PROPOSALS: readonly AiProposal[] = [
   {
     id: "01J0000000000000000000000B",
     action: "booking.classify",
+    action_label: "예약에 분류 붙이기",
     status: "executed",
     version: 2,
     origin: "rule",
@@ -124,6 +126,7 @@ export const SAMPLE_PROPOSALS: readonly AiProposal[] = [
   {
     id: "01J0000000000000000000000C",
     action: "booking.contact_absent",
+    action_label: "결석 학생에게 연락",
     status: "failed",
     version: 2,
     origin: "rule",

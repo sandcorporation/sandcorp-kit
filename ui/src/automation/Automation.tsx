@@ -11,11 +11,11 @@ export interface AiRule {
   readonly id: number;
   readonly name: string;
   readonly trigger: string;
-  readonly trigger_label?: string;
+  readonly trigger_label: string;
   readonly purpose?: string;
-  readonly purpose_label?: string;
+  readonly purpose_label: string;
   readonly action: string;
-  readonly action_label?: string;
+  readonly action_label: string;
   readonly mode: "auto" | "approve";
   readonly scopes: readonly string[];
   readonly enabled: boolean;
@@ -39,7 +39,7 @@ export type ProposalStatus =
 export interface AiProposal {
   readonly id: string;
   readonly action: string;
-  readonly action_label?: string;
+  readonly action_label: string;
   readonly status: ProposalStatus;
   readonly version: number;
   readonly origin: "mcp" | "manual" | "rule";
@@ -158,9 +158,9 @@ export function RuleCard({
 }) {
   const s = { ...RULE_STRINGS, ...strings };
   const steps = [
-    { text: rule.trigger_label ?? rule.trigger, code: rule.trigger },
-    rule.purpose ? { text: s.ai(rule.purpose_label ?? rule.purpose), code: rule.purpose } : null,
-    { text: rule.action_label ?? rule.action, code: rule.action },
+    { text: rule.trigger_label, code: rule.trigger },
+    rule.purpose ? { text: s.ai(rule.purpose_label), code: rule.purpose } : null,
+    { text: rule.action_label, code: rule.action },
   ].filter((v): v is { text: string; code: string } => v !== null);
   return (
     <article
@@ -192,7 +192,7 @@ export function RuleCard({
         {steps.map((step, i) => (
           <li key={step.code} className="flex items-center gap-1">
             {i > 0 ? <span aria-hidden="true">→</span> : null}
-            <span className="rounded-kit bg-kit-bg px-2 py-0.5" title={step.code}>
+            <span className="rounded-kit bg-kit-chip px-2 py-0.5" title={step.code}>
               {step.text}
             </span>
           </li>

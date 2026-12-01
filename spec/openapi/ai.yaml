@@ -322,7 +322,7 @@ components:
       enum: [pending, approved, rejected, expired, executing, executed, failed]
     Proposal:
       type: object
-      required: [id, action, status, version, origin, expires_at, created_at]
+      required: [id, action, action_label, status, version, origin, expires_at, created_at]
       properties:
         id: {type: string}
         action: {type: string}
@@ -356,7 +356,7 @@ components:
         created_at: {type: string, format: date-time}
     Rule:
       type: object
-      required: [id, name, trigger, action, mode, scopes, enabled, owner, version]
+      required: [id, name, trigger, trigger_label, purpose_label, action, action_label, mode, scopes, enabled, owner, version]
       properties:
         id: {type: integer}
         name: {type: string}
