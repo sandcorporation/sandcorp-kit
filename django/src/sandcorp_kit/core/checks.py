@@ -1,8 +1,9 @@
-"""시스템 점검 — `TenantScoped` 모델의 매니저 배치·설정·오류 code 공유."""
+"""시스템 점검 — `TenantScoped` 모델의 매니저 배치·설정·오류 code 공유·전이표·상태 관리 화면."""
 
 import importlib
 import pkgutil
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any
 
 from django.apps import AppConfig, apps
 from django.core.checks import CheckMessage, Error, Tags, register
@@ -11,6 +12,9 @@ from django.db.models import Model
 from sandcorp_kit.core.conf import kit_settings
 from sandcorp_kit.core.errors import kit_error_classes, shared_codes
 from sandcorp_kit.core.models import TenantManager, TenantScoped
+
+if TYPE_CHECKING:
+    from django.contrib.admin.options import BaseModelAdmin
 
 
 @register(Tags.models)
@@ -105,6 +109,44 @@ def check_state_machines(
         for (label, field), machine in sorted(MACHINES.items())
         for problem in machine.problems()
     ]
+
+
+@register()
+def check_state_admin(
+    app_configs: Sequence[AppConfig] | None = None, **kwargs: object
+) -> list[CheckMessage]:
+    """전이표 대상(`MACHINES`·`UNMOVED`)의 관리 화면은 상태 열을 읽기 전용으로 둔다(M0.2 ②)."""
+    if not apps.is_installed("django.contrib.admin"):
+        return []
+    from django.contrib import admin
+
+    return state_admin_problems(admin.site._registry)
+
+
+def state_admin_problems(
+    registry: "Mapping[type[Model], BaseModelAdmin[Any]]",
+) -> list[CheckMessage]:
+    """관리 화면 등록표에서 상태 열을 고칠 수 있는 대상 모델 — `kit_core.E121`."""
+    from sandcorp_kit.core.transitions import MACHINES, UNMOVED
+
+    protected: dict[str, set[str]] = {}
+    for label, field in [*MACHINES, *UNMOVED.items()]:
+        protected.setdefault(label, set()).add(field)
+    errors: list[CheckMessage] = []
+    for model, model_admin in sorted(registry.items(), key=lambda item: item[0]._meta.label):
+        editable = sorted(
+            protected.get(model._meta.label, set()) - set(model_admin.readonly_fields)
+        )
+        if editable:
+            errors.append(
+                Error(
+                    f"관리 화면 {model._meta.label}: 상태 열 {', '.join(editable)} 을 고칠 수 있다",
+                    hint="readonly_fields 에 두거나 등록하지 않는다(상태는 전이표 간선으로만).",
+                    obj=model_admin,
+                    id="kit_core.E121",
+                )
+            )
+    return errors
 
 
 def _import_kit_modules() -> None:

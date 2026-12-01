@@ -89,6 +89,15 @@ class Edge:
 # 등록 표 — (모델 라벨, 필드) → 전이표. 앱 적재 때 시작 검사가 본다(X03 이 Registry 로 옮긴다).
 MACHINES: dict[tuple[str, str], StateMachine] = {}
 
+# 아직 전이표로 옮기지 않은 대상(모델 라벨 → 상태 열). 옮길 때 그 줄을 지운다. 상태 쓰기 검사기
+# (`tools/check_transitions.py`)와 관리 화면 점검(`kit_core.E121`)이 MACHINES 와 함께 대상으로 본다.
+UNMOVED: Final[dict[str, str]] = {
+    "kit_core.Outbox": "status",
+    "kit_jobs.JobRun": "status",
+    "kit_sheets.ImportJob": "status",
+    "kit_ai.AiRun": "status",
+}
+
 
 class StateMachine:
     def __init__(

@@ -5,16 +5,19 @@ from __future__ import annotations
 import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
+from django.contrib import admin
 from django.core.checks import Error
 from django.db import connection
-from django.db.models import Q
+from django.db.models import Model, Q
 
 from sandcorp_kit.core import transitions
-from sandcorp_kit.core.checks import check_state_machines
+from sandcorp_kit.core.checks import check_state_machines, state_admin_problems
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.errors import KitConfigError, NotFound
+from sandcorp_kit.core.models import Outbox, Tenant
 from sandcorp_kit.core.transitions import (
     ANY,
     DONE,
@@ -225,3 +228,33 @@ def test_concurrent_claim_only_one_wins() -> None:
         thread.join(10)
     assert sorted(results) == [0, 0, 0, 1]
     assert _status(pk) == "running"
+
+
+class _ReadOnlyStatus(admin.ModelAdmin):  # type: ignore[type-arg]
+    readonly_fields = ("status",)
+
+
+def test_admin_with_editable_state_is_e121() -> None:
+    site = admin.AdminSite()
+    registry: dict[type[Model], admin.ModelAdmin[Any]] = {
+        Ticket: admin.ModelAdmin(Ticket, site),  # 전이표(MACHINES) 대상
+        Outbox: admin.ModelAdmin(Outbox, site),  # 아직 옮기지 않은 대상(UNMOVED)
+    }
+
+    problems = state_admin_problems(registry)
+
+    assert [(p.id, p.obj) for p in problems] == [
+        ("kit_core.E121", registry[Outbox]),
+        ("kit_core.E121", registry[Ticket]),
+    ]
+
+
+def test_admin_with_readonly_state_passes() -> None:
+    site = admin.AdminSite()
+    registry: dict[type[Model], admin.ModelAdmin[Any]] = {
+        Ticket: _ReadOnlyStatus(Ticket, site),
+        Outbox: _ReadOnlyStatus(Outbox, site),
+        Tenant: admin.ModelAdmin(Tenant, site),  # 대상 밖
+    }
+
+    assert state_admin_problems(registry) == []

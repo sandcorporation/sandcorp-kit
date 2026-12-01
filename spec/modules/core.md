@@ -318,6 +318,27 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 - `as_table()` — 내보내기 모양. 벡터 `core/transitions/kit-testapp-ticket.json`.
 - 같은 (모델, 필드)를 두 번 선언하면 `KitConfigError`. 시작 검사 `kit_core.E111` — 분류 ≠ 열거형, 모르는 분류·상태, 끝 상태에서 나가는 수동 아닌 간선.
 - 경합 결과(같은 행을 두 워커가 집으면 하나만 1행)는 PostgreSQL·MySQL 에서만 약속한다.
+- 아직 옮기지 않은 대상은 `core.transitions.UNMOVED`(모델 라벨 → 상태 열)에 둔다. 옮길 때 그 줄을 지운다.
+
+### 상태 쓰기 검사 `tools/check_transitions.py`
+
+대상(`StateMachine` 선언 + `UNMOVED`)의 **보호 열**(상태 열. 임대 열 `locked_until`·`attempts` 와 그 밖의 칸은 막지 않는다)에 닿을 수 있는 쓰기를 기본 거부한다. 보는 모듈은 대상 모델을 import 하는 모듈과 그 모델의 앱 모듈 전부다.
+
+| 규칙 | 막는 꼴 |
+|---|---|
+| S000 | 표지 잘못 — 까닭 없음, `not-target` 에 대상·모르는 모델, 마이그레이션 밖 `migration` 표지 |
+| S001 | `update`(`**동적` 포함)·`scoped_update`·`scoped_bulk_*`·`_update`·`create(<보호 열>=<initial 밖>)`·`get_or_create`/`update_or_create`(`defaults` 키·동적)·`bulk_update`(필드 변수 포함)·`bulk_create` |
+| S002 | `obj.<보호 열> = …`·`setattr(obj, <이름>, …)`(이름이 변수면 동적) |
+| S003 | `save()` — 보호 열을 뺀 `update_fields` 리터럴만 통과. 없거나 변수면 거부 |
+| S004 | `raw()`·`extra()`·`cursor()`·`RawSQL` |
+| S005 | 대상 모델을 등록한 `ModelAdmin` 이 보호 열을 `readonly_fields` 에 두지 않음(런타임 점검 `kit_core.E121` 과 같은 규칙) |
+
+- **receiver 판정**: `<Model>.objects`·`_default_manager` 사슬, 지역 별칭(`qs = Outbox.objects.filter(…)` — 다시 대입되면 마지막 대입, 분기마다 다르면 해석 불가), 반환 주석이 `QuerySet[<Model>]`·`<Model>` 인 함수(같은 모듈 → import 한 이름), `<Model>(…)`·`get/first/last/create/get_or_create`·`get_scoped`·`apps.get_model(…)`, `for x in <QuerySet>`, 인자·지역 타입 주석, 모델 메서드의 `self`·`super()`.
+- **통과**: 다른 모델로 해석된 쓰기(같은 앱 `Message`·`AiBudget` 포함), 모델이 아닌 타입 주석의 객체(`record: LogRecord`), 해석 못 해도 보호 열이 리터럴로 안 보이는 쓰기(`.update(reserved=…)`, 보호 열 없는 `update_fields`), 위치 인자가 있는 `save(…)`(모델 `save` 는 위치 인자를 받지 않는다).
+- **거부 고치기**: 동작을 바꾸지 않는 타입 주석을 더하거나 그 문장에 `# transitions: not-target <Model> — <까닭>`(검사기가 그 모델이 대상 밖인지 본다).
+- **허용 자리**: `core/transitions.py`·`core/ops.py`·`core/scoped.py`(범용 쓰기 도구 — 호출자를 `scoped_*` 규칙으로 본다), 시험. 데이터 마이그레이션은 파일에 `# transitions: migration — <까닭>` 이 있을 때만.
+- **옮길 자리**: 지금 코드에 남은 자리는 `tools/check_transitions_moves.txt`(줄 꼴 `<파일> <함수> <규칙> <모델|?>`)에 둔다. 목록 밖 위반도, 옮겨서 사라진 목록 줄도 실패다(`--list` 로 지금 자리를 찍는다). Y07·Y08 이 지워 빈 목록이 된다.
+- CI(`pr-check`)가 `check_tenancy.py` 옆에서 돌린다. 시작 검사 `kit_core.E121` — 관리 화면에 등록된 대상 모델의 상태 열이 `readonly_fields` 밖이면 오류(`django.contrib.admin` 을 깔았을 때만).
 
 ## 시각
 
