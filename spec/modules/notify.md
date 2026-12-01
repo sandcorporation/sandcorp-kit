@@ -86,7 +86,9 @@ SANDCORP_KIT = {
 
 ### WebhookEndpoint
 
-`id`(ULID, URL 에 들어감), `tenant`, `provider`(`solapi`), `secret`(서명 비밀, 필드 공개 `secret`). `notify.webhooks.register_endpoint(provider)` 로 지금 테넌트에 만든다.
+`id`(ULID, URL 에 들어감), `tenant`, `provider`(`solapi`), `adapter`·`account_id`(그 주소가 받는 바깥 계정), `secret`(서명 비밀, 필드 공개 `secret`). `notify.webhooks.register_endpoint(provider, *, adapter=None, account_id=None)` 로 지금 테넌트에 만든다 — 계정을 주지 않으면 지금 바인딩에서 그 어댑터의 계정, 없으면 그 어댑터 설정 계정이 하나일 때만(아니면 400 `invalid_binding`).
+
+`Message` 의 `adapter`·`account_id` 는 첫 발송이 `sending` 저장과 같은 저장으로 고정한다(core 「테넌트 바인딩」 계정 고정). 유일 `(tenant, adapter, account_id, provider_id)`(`provider_id`·`account_id` 가 빈 행 제외).
 
 ## 보내기
 
@@ -122,6 +124,8 @@ SMS·LMS 길이는 EUC-KR 바이트로 센다(한글 2, ASCII 1). 90바이트 �
 
 ## 발송(Outbox 처리기 `notify.send`)
 
+첫 발송은 `sending` 과 같은 저장으로 계정을 고정하고(`channel.pin`), 재시도·`notify.status`·웹훅 재조회는 고정한 계정으로(`resolve_recorded`) — 바인딩이 그 사이에 바뀌어도 옛 계정이다. 고정한 계정 `ID` 가 설정에 없으면 다른 계정으로 대신하지 않고 `unknown` + 운영 로그(`kit_check` 도 실패). 상태 조회에서 고정 없는 옛 행은 지금 바인딩으로 고정한 뒤 조회한다(고정이 안 되면 `unknown`).
+
 | 채널 결과 | Message | Outbox 행 | 이벤트 |
 |---|---|---|---|
 | 접수 | `accepted`, `provider_id`, `accepted_at` | `done` | `notify.message.sent` |
@@ -156,7 +160,7 @@ SMS·LMS 길이는 EUC-KR 바이트로 센다(한글 2, ASCII 1). 90바이트 �
 
 1. 엔드포인트가 없으면 404.
 2. 헤더 `X-Solapi-Signature: t=<유닉스 초>,v1=<hex>` 를 검사한다. `v1 = HMAC-SHA256(key = hex(SHA1(secret)), msg = "<t>.<원본 본문 바이트>")`. 서명이 없거나 옛 방식(`X-Solapi-Secret`)뿐이면 `signature_missing`, `|지금 − t| > 300초` 면 `signature_expired`, 다르면 `signature_invalid` — 모두 401 `invalid_signature` 와 보안 기록(`notify.webhook`, `meta.reason`). `t` 가 ASCII 숫자가 아니거나 `v1` 에 비 ASCII 글자가 있으면 400 `invalid_args`(보안 기록 `signature_malformed`).
-3. 본문(배열)의 `messageId` 마다, 엔드포인트 테넌트 안에서 `provider_id` 가 같은 메시지를 찾는다. 없으면(다른 테넌트 것 포함) 보안 기록 `unknown_message`, 바꾸지 않는다.
+3. 본문(배열)의 `messageId` 마다, 엔드포인트의 (테넌트, 어댑터, 계정 `ID`) 안에서 `provider_id` 가 같은 메시지를 찾는다. 없으면(다른 테넌트·다른 계정 것 포함, 계정 없는 엔드포인트) 보안 기록 `unknown_message`, 바꾸지 않는다. 계정을 옮긴 뒤 옛 엔드포인트로 온 웹훅은 옛 계정 기록에만 붙고, 재조회는 그 기록의 계정으로 한다.
 4. 찾은 메시지는 **본문의 상태를 믿지 않고** `notify.status` 행을 바로 쌓는다(멱등 키 `webhook:<endpoint>:<messageId>:<서명된 본문 항목의 sha256 앞 32자>` — 같은 웹훅이 다시 와도 행 하나. 서명 밖 머리 `X-Solapi-Event-Name` 은 키에 넣지 않는다). 처리는 위 「전달 확인」과 같고 다음 단계를 잇지 않는다.
 5. 200.
 

@@ -5,6 +5,7 @@
   (SMTP 연결 0).
 - 「fake 허용」 없이 fake: `DEBUG=True` 여도 check 오류·워커 거부.
 - 솔라피 계정마다 발신번호: 빠진 계정만 `kit_notify.E001`.
+- 두 학원이 `kit_slots bind` 로 서로 다른 계정 — 알림톡이 그 학원 계정 ID 로 나가고 기록된다(X04).
 """
 
 import io
@@ -17,7 +18,7 @@ from booking.models import Booking, Course, Student
 from booking.notify import install_templates
 from django.conf import settings
 from django.core import checks, mail
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.test import Client, override_settings
 
 from sandcorp_kit.core.context import with_tenant
@@ -164,3 +165,51 @@ def test_sender_is_checked_per_account() -> None:
 def test_sender_not_needed_for_fake_or_smtp(bound: dict[str, str]) -> None:
     with override_settings(SANDCORP_KIT=kit(SLOTS={"notify.channel": bound})):
         assert _sender_errors() == []
+
+
+# --- 두 학원, 서로 다른 솔라피 계정(X04) ---
+
+ACADEMY_ACCOUNTS: dict[str, Any] = {  # Any: 설정 — fake 로 솔라피 계정 둘을 흉내 낸다
+    "notify.channel": {
+        "fake": {
+            "hanbit-solapi": {"ID": "solapi-hanbit", "TENANTS": ["hanbit"]},
+            "saessak-solapi": {"ID": "solapi-saessak", "TENANTS": ["saessak"]},
+        }
+    }
+}
+
+
+def test_two_academies_send_alimtalk_with_their_own_accounts(world: World) -> None:
+    """원장이 학원마다 `kit_slots bind` — 알림톡이 그 학원의 계정 ID 로 나가고 기록된다."""
+    from sandcorp_kit.notify import fake, service
+
+    saessak = Tenant.objects.create(slug="saessak", name="새싹 영어학원")
+    with with_tenant(saessak):
+        install_templates()
+    kit_ = kit(DEMO_MODE=True, SLOTS={"notify.channel": FAKE_ALL}, ADAPTERS=ACADEMY_ACCOUNTS)
+    with override_settings(SANDCORP_KIT=kit_):
+        for academy in ("hanbit", "saessak"):
+            call_command(
+                "kit_slots", "bind", academy, "notify.channel", "alimtalk", "fake",
+                "--account", f"{academy}-solapi", stdout=io.StringIO(),
+            )  # fmt: skip
+        with pytest.raises(CommandError, match="TENANTS"):  # 다른 학원 계정은 묶지 못한다
+            call_command(
+                "kit_slots", "bind", "hanbit", "notify.channel", "alimtalk", "fake",
+                "--account", "saessak-solapi", stdout=io.StringIO(),
+            )  # fmt: skip
+        sent = {}
+        for tenant, phone in ((world.hanbit, "010-0000-1001"), (saessak, "010-0000-2002")):
+            with with_tenant(tenant):
+                sent[tenant.slug] = service.send(
+                    "booking.reminder",
+                    to=phone,
+                    vars={"student": "가상 학생", "time": "16:00", "course": "수학 1반"},
+                )
+        _worker()
+    for slug, message in sent.items():
+        message.refresh_from_db()
+        assert (message.adapter, message.account_id) == ("fake", f"solapi-{slug}")
+    journal = {j.recipient: j.account_id for j in fake.JOURNAL}
+    assert journal["01000001001"] == "solapi-hanbit"
+    assert journal["01000002002"] == "solapi-saessak"

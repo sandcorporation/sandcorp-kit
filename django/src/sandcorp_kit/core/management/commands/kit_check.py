@@ -1,7 +1,8 @@
 """`manage.py kit_check [--health]` — 배포 뒤 점검(M0.1 「점검·기동」 — M14 가 항목을 더한다).
 
 기본: 공통 해석 경계 ①–⑤를 설정 바인딩 전부에(system check `kit_core.E151`·`E152` 와 같은 함수),
-문제가 있으면 줄마다 쓰고 종료 1. 네트워크를 부르지 않는다.
+DB 테넌트 바인딩 전부(①–⑤·② — `bindings.binding_problems`)와 미확정 기록이 가리키는 계정 `ID`
+가 설정에 있는지. 문제가 있으면 줄마다 쓰고 종료 1. 네트워크를 부르지 않는다.
 `--health`: 그 위에 어댑터 health(`core.ext.health` 규칙) — `down` 만 실패,
 `degraded`·`unknown` 은 경고.
 """
@@ -11,7 +12,7 @@ from argparse import ArgumentParser
 from django.core.management.base import CommandError
 
 from sandcorp_kit.core.commands import KitCommand
-from sandcorp_kit.core.ext import boundary, health
+from sandcorp_kit.core.ext import bindings, boundary, health
 from sandcorp_kit.core.ext.adapter import HealthStatus
 
 IDS = {"structure": "kit_core.E151", "policy": "kit_core.E152"}
@@ -27,6 +28,10 @@ class Command(KitCommand):
         failures: list[str] = []
         for problem in boundary.problems():
             line = f"{IDS[problem.kind]} {problem.slot or '-'}: {problem.message}"
+            failures.append(line)
+            self.stderr.write(line)
+        for found in bindings.binding_problems():
+            line = f"{IDS[found.kind]} {found.slot} [{found.tenant}]: {found.message}"
             failures.append(line)
             self.stderr.write(line)
         if options.get("health"):

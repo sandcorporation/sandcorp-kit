@@ -6,7 +6,7 @@ import logging
 from datetime import timedelta
 
 from django.core.exceptions import ImproperlyConfigured
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, models, transaction
 from django.db.models import Count
 from django.dispatch import Signal
 
@@ -15,13 +15,20 @@ from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.conf import tenancy
 from sandcorp_kit.core.errors import Rejected, Transient
 from sandcorp_kit.core.events import emit
-from sandcorp_kit.core.ext.bindings import Pending
+from sandcorp_kit.core.ext.adapter import AccountRef
+from sandcorp_kit.core.ext.bindings import Pending, RecordSource, Unassigned
 from sandcorp_kit.core.ext.errors import RecordedAccountMissing
-from sandcorp_kit.core.models import Outbox
-from sandcorp_kit.core.scoped import get_scoped
+from sandcorp_kit.core.models import Outbox, Tenant
+from sandcorp_kit.core.scoped import get_scoped, scoped_update
 from sandcorp_kit.notify import signals
 from sandcorp_kit.notify.channels import LOOKUP, TRACKS_DELIVERY, Channel, Delivery, SendResult
-from sandcorp_kit.notify.models import PHONE_CHANNELS, ChannelKind, Message, Template
+from sandcorp_kit.notify.models import (
+    PHONE_CHANNELS,
+    ChannelKind,
+    Message,
+    Template,
+    WebhookEndpoint,
+)
 from sandcorp_kit.notify.slots import channel
 
 TOPIC = "notify.send"
@@ -174,6 +181,42 @@ def pending_messages() -> list[Pending]:
         )
         for r in rows
     ]
+
+
+# 미배정 — 계정을 정하지 못한 옛 행. `queued`·`sending` 은 첫 발송이 고정하므로 넣지 않는다.
+UNASSIGNED_STATUSES = (Message.Status.ACCEPTED, Message.Status.UNKNOWN)
+
+
+def unassigned_records() -> list[Unassigned]:
+    """`core.ext.records` — 계정이 빈 `Message`·`WebhookEndpoint`(모든 테넌트)."""
+    every = Message._base_manager  # check_tenancy: allow — kit_slots unassigned 는 모든 테넌트
+    messages = every.filter(status__in=UNASSIGNED_STATUSES, adapter="").order_by("tenant_id", "pk")
+    found = [
+        Unassigned("notify.message", str(m.tenant_id), channel.name, m.channel, str(m.pk))
+        for m in messages.only("pk", "tenant_id", "channel")
+    ]
+    hooks = WebhookEndpoint._base_manager  # check_tenancy: allow — 같은 까닭
+    for e in hooks.filter(account_id="").order_by("tenant_id", "pk"):
+        found.append(Unassigned("notify.webhook", str(e.tenant_id), channel.name, "", str(e.pk)))
+    return found
+
+
+def assign_records(tenant: Tenant, slot: str, key: str, ref: AccountRef) -> int:
+    """미배정 행에 계정을 적는다 — 메시지는 그 채널(`key`), 엔드포인트는 어댑터가 비었거나 같은
+    것(`TenantScoped` 가 아니라 테넌트를 직접 건다)."""
+    if slot != channel.name:
+        return 0
+    fields = {"adapter": ref.adapter, "account_id": ref.id}
+    messages = Message.objects.filter(status__in=UNASSIGNED_STATUSES, adapter="", channel=key)
+    count = scoped_update(messages, **fields)
+    hooks = WebhookEndpoint.objects.filter(tenant=tenant, account_id="").filter(
+        models.Q(adapter="") | models.Q(adapter=ref.adapter)
+    )
+    return count + hooks.update(adapter=ref.adapter, account_id=ref.id)
+
+
+def record_source() -> RecordSource:
+    return RecordSource(pending_messages, unassigned_records, assign_records)
 
 
 class SendHandler:

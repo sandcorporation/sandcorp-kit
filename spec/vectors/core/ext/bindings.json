@@ -1,0 +1,219 @@
+{
+  "vector": "core/ext/bindings",
+  "spec": "spec/modules/core.md#테넌트-바인딩",
+  "description": "테넌트 바인딩(X04) — 다중 테넌트, 자리 notify.channel(per_tenant), SLOTS 는 모든 키 fake(별칭 default), ADAPTERS 는 fixtures.adapters. 테넌트 hanbit·saessak. 단계 순서: row(DB 에 직접 쓴 SlotBinding — 경계 없음) → bind(bind() — 오류면 expect.error 는 code, status·fields·security) → resolve(그 테넌트 문맥에서 resolve — expect.account_id·source, 오류는 설정 오류 클래스 이름) → recorded(resolve_recorded — 지금 바인딩 무시). demo_mode 면 DEMO_MODE=True.",
+  "fixtures": {
+    "adapters": {
+      "notify.channel": {
+        "fake": {
+          "a1": {
+            "ID": "fake-a1",
+            "TENANTS": [
+              "hanbit"
+            ]
+          },
+          "a2": {
+            "ID": "fake-a2",
+            "TENANTS": [
+              "hanbit"
+            ]
+          },
+          "b1": {
+            "ID": "fake-b1",
+            "TENANTS": [
+              "saessak"
+            ]
+          },
+          "shared": {
+            "ID": "fake-shared",
+            "TENANTS": "*"
+          }
+        }
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "bind_own_account",
+      "bind": {
+        "tenant": "hanbit",
+        "key": "email",
+        "adapter": "fake",
+        "account": "a1"
+      },
+      "resolve": {
+        "tenant": "hanbit",
+        "key": "email"
+      },
+      "expect": {
+        "account_id": "fake-a1",
+        "source": "tenant"
+      }
+    },
+    {
+      "name": "bind_shared_account",
+      "bind": {
+        "tenant": "saessak",
+        "key": "email",
+        "adapter": "fake",
+        "account": "shared"
+      },
+      "resolve": {
+        "tenant": "saessak",
+        "key": "email"
+      },
+      "expect": {
+        "account_id": "fake-shared",
+        "source": "tenant"
+      }
+    },
+    {
+      "name": "bind_other_tenants_account",
+      "bind": {
+        "tenant": "hanbit",
+        "key": "email",
+        "adapter": "fake",
+        "account": "b1"
+      },
+      "expect": {
+        "error": "account_not_allowed",
+        "status": 403,
+        "security": true
+      }
+    },
+    {
+      "name": "bind_unknown_account",
+      "bind": {
+        "tenant": "hanbit",
+        "key": "email",
+        "adapter": "fake",
+        "account": "nobody"
+      },
+      "expect": {
+        "error": "invalid_binding",
+        "status": 400,
+        "fields": {
+          "account": [
+            "unknown_account"
+          ]
+        }
+      }
+    },
+    {
+      "name": "bind_unknown_adapter",
+      "bind": {
+        "tenant": "hanbit",
+        "key": "email",
+        "adapter": "pigeon",
+        "account": "default"
+      },
+      "expect": {
+        "error": "invalid_binding",
+        "status": 400,
+        "fields": {
+          "adapter": [
+            "unknown_adapter"
+          ]
+        }
+      }
+    },
+    {
+      "name": "bind_smtp_in_demo_mode",
+      "demo_mode": true,
+      "bind": {
+        "tenant": "hanbit",
+        "key": "email",
+        "adapter": "smtp",
+        "account": "default"
+      },
+      "expect": {
+        "error": "invalid_binding",
+        "status": 400,
+        "fields": {
+          "adapter": [
+            "demo_mode_violation"
+          ]
+        }
+      }
+    },
+    {
+      "name": "direct_row_other_tenants_account",
+      "row": {
+        "tenant": "hanbit",
+        "key": "email",
+        "adapter": "fake",
+        "account": "b1"
+      },
+      "resolve": {
+        "tenant": "hanbit",
+        "key": "email"
+      },
+      "expect": {
+        "error": "BindingNotAllowed"
+      }
+    },
+    {
+      "name": "resolve_without_tenant",
+      "resolve": {
+        "tenant": null,
+        "key": "email"
+      },
+      "expect": {
+        "error": "SlotTenantRequired"
+      }
+    },
+    {
+      "name": "no_binding_uses_settings",
+      "resolve": {
+        "tenant": "hanbit",
+        "key": "email"
+      },
+      "expect": {
+        "account_id": "default",
+        "source": "settings"
+      }
+    },
+    {
+      "name": "recorded_ignores_current_binding",
+      "bind": {
+        "tenant": "hanbit",
+        "key": "email",
+        "adapter": "fake",
+        "account": "a2"
+      },
+      "recorded": {
+        "tenant": "hanbit",
+        "key": "email",
+        "adapter": "fake",
+        "account_id": "fake-a1"
+      },
+      "expect": {
+        "account_id": "fake-a1"
+      }
+    },
+    {
+      "name": "recorded_id_gone",
+      "recorded": {
+        "tenant": "hanbit",
+        "key": "email",
+        "adapter": "fake",
+        "account_id": "fake-old"
+      },
+      "expect": {
+        "error": "RecordedAccountMissing"
+      }
+    },
+    {
+      "name": "recorded_other_tenants_account",
+      "recorded": {
+        "tenant": "hanbit",
+        "key": "email",
+        "adapter": "fake",
+        "account_id": "fake-b1"
+      },
+      "expect": {
+        "error": "BindingNotAllowed"
+      }
+    }
+  ]
+}

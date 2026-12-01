@@ -587,7 +587,7 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 | 단계 | 내용 | 오류 |
 |---|---|---|
 | ① 선언 | 설정 `SLOTS`(키 단위) → Slot `default` → Slot `fake`(빈 `required` 는 fake 로 떨어지지 않음). 계정 별칭 → `ID`·`OPTIONS` | `UnknownKey`(`KeyError` 도)·`UnknownAdapter`(등록된 이름 목록)·`UnknownAccount`·`SlotEmpty`·`SlotMisconfigured` |
-| ② 테넌트 | (X04) | |
+| ② 테넌트 | 다중 테넌트(`TENANCY=multi`)의 `per_tenant` 자리: 문맥 테넌트의 `SlotBinding`(있으면 출처 `tenant`)이 설정보다 먼저. 고른 계정의 `TENANTS`(slug 목록·`"*"`)에 문맥 테넌트가 없으면 거부 + 보안 기록 `core.slot.denied`. 단일 테넌트는 바인딩을 보지 않고 `TENANTS` 를 기본 slug 로 본다 | `SlotTenantRequired`(문맥 없음)·`BindingNotAllowed`(`TENANTS` 밖) |
 | ③ import | 고른 어댑터 모듈만 | `AdapterImportError`(extras 를 설치하라는 말) |
 | ④ 구조 | 인터페이스 메서드 이름·매개변수 이름·종류, `capabilities` ⊆ 자리, 키의 `requires`, `fake` 선언, `Fake…` 이름에 `fake=False` 아님(클래스마다 캐시), `required_options` ⊆ 계정 `OPTIONS`(빈 값은 없음) | `AdapterMismatch` |
 | ⑤ 정책 | `DEMO_MODE` 인데 fake 아님, `DEMO_MODE`+`DEMO_LIVE`, fake 인데 「fake 허용」 아님. override 인스턴스도 해석할 때마다 다시 | `DemoModeViolation`·`FakeNotAllowed` |
@@ -604,9 +604,18 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 | WSGI 기동 | `sandcorp_kit.core.wsgi.application` — check 를 돌지 않는 gunicorn 도 키트 오류(E 수준)면 `KitConfigError` 로 기동하지 않는다 | ①–⑤ |
 | 시험 override | `slot.override({키: 인스턴스})`·`Registry.override`·`isolated()` — `TESTING` 일 때만(`TestingOnly`), 넣는 인스턴스는 ④·⑤ | ④·⑤ |
 | health | `kit_check --health`·(M14) `kit_watchdog` — 대상마다 `boundary.build`(키 없는 계정) 또는 `resolve`. 경계에서 걸린 대상은 만들지 않고 `unknown` | ①–⑥ |
-| bind·기록 조회 | X04 | |
+| bind | `bindings.bind()`·`unbind()`·`assign()` 하나 — `kit_slots bind`·`unbind`·`assign`·관리 화면·시험이 모두 이것. 거부는 사람 입력 오류로: ①·③–⑤ → `invalid_binding` 400(`fields={"adapter"\|"account": [<원래 클래스 snake_case>]}`), ② → `account_not_allowed` 403(보안 기록 `entrance=bind`·`assign`) | ①–⑤(생성 없이) |
+| 기록 조회 | `slot.resolve_recorded(키, tenant=, adapter=, account_id=)` — 기록의 (어댑터, 계정 `ID`) → 지금 설정의 별칭(없으면 `RecordedAccountMissing` — 다른 계정으로 대신하지 않는다), 지금 바인딩은 보지 않는다 | ①·②(`entrance=recorded`)·③–⑥ |
 
 점검은 설정 바인딩 전부를 본다. `default` 로 채운 키는 계정 항목이 있을 때만 계정 옵션(④ `required_options`)을 본다 — 쓰지 않는 기본 채널 때문에 기동이 막히지 않게(그 키를 해석하면 `resolve` 가 막는다).
+
+### 테넌트 바인딩
+
+- 계정 `TENANTS`: `ADAPTERS[자리][어댑터][별칭]["TENANTS"]` — slug 목록 또는 `"*"`. 다중 테넌트의 `per_tenant` 자리 계정은 필수(없으면 `kit_core.E151`), 그 밖에서 생략하면 `"*"`. 항목 없는 `default` 별칭(fake·smtp 처럼 계정이 필요 없는 어댑터)은 모두 허용.
+- `SlotBinding`(테넌트 행): `(tenant, slot, key)` 유일, `adapter`·`account`(별칭만 — 비밀 없음)·`updated_at`. 바꿀 때마다 감사 `core.slot_binding.changed`(`changes.binding: [전, 후]`, `meta.via`).
+- 해석 순서: 테넌트 바인딩 → 설정 `SLOTS` → Slot `default` → `fake`. `describe`·`supports` 는 문맥 테넌트가 있을 때만 바인딩을 본다(문맥 없는 `kit_slots list` 가 거부되지 않게).
+- 계정 고정: 외부 효과 기록(`Message`)은 첫 외부 효과 전에 `slot.pin(키) -> AccountRef` 로 (어댑터, 계정 `ID`)를 같은 저장에 적는다. 재시도·상태 조회·웹훅은 `resolve_recorded` 로 그 계정만 쓴다.
+- 미확정 기록: 모듈이 `bindings.RECORDS`(`core.ext.records`)에 `RecordSource(pending, unassigned, assign)` 을 등록한다 — `kit_slots accounts`·`unassigned`·`assign` 과 `kit_check` 가 쓴다.
 
 입구: `slot.resolve(키)`, `slot.describe(키) -> Binding(slot, key, adapter, account, source, fake)`(생성 없음, `source`: settings·default·implicit_fake·override), `slot.supports(능력, 키)`, `slot.chain(키)`(대체 사슬, 고리는 점검 오류).
 
@@ -665,9 +674,14 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 
 ### 관리 명령
 
-`manage.py kit_check [--health]` — 기본: 모든 자리의 ①–⑤ 문제를 `kit_core.E151`·`E152` 줄로 내고 있으면 종료 1(네트워크 없음). `--health`: 그 위에 health 표(slot·adapter·account·status·detail) — `down` 은 실패(종료 1), `degraded`·`unknown` 은 경고.
+`manage.py kit_check [--health]` — 기본: 모든 자리의 ①–⑤ 문제, DB `SlotBinding` 전부의 ①–⑤·②(`<id> <자리> [<테넌트>]: …`), 미확정 기록이 가리키는 계정 `ID` 가 설정에 없음(E151)을 `kit_core.E151`(구조)·`E152`(정책·`TENANTS` 밖) 줄로 내고 있으면 종료 1(네트워크 없음). system check 는 DB 를 읽지 않으므로 바인딩 행은 `kit_check`·해석만 본다. `--health`: 그 위에 health 표(slot·adapter·account·status·detail) — `down` 은 실패(종료 1), `degraded`·`unknown` 은 경고.
 
 `manage.py kit_slots list` — 열: slot·key·adapter·account·source·fake·capabilities·problem, 이어 Registry 이름·항목 수. 어댑터를 만들지 않고 비밀을 내지 않는다. 키마다 ①–⑤를 돌아 문제를 그 줄에 적고, 하나라도 있으면 표를 다 낸 뒤 종료 1.
+
+- `kit_slots bind <tenant> <slot> [<key>] <adapter> --account <별칭>` · `unbind <tenant> <slot> [<key>]` — `bindings.bind`·`unbind`(`via=kit_slots`).
+- `kit_slots accounts` — 열 slot·adapter·account_id·alias·tenant·source·pending: 계정 `ID` 별 미확정 기록 수(옛 계정 항목을 지워도 되는지). 설정에 없는 `ID` 는 alias `(설정에 없음)`.
+- `kit_slots unassigned` — 계정이 빈 옛 기록(source·tenant·slot·key·id). notify: `accepted`·`unknown` 메시지와 계정 없는 웹훅 엔드포인트(`queued`·`sending` 은 첫 발송이 고정한다).
+- `kit_slots assign <tenant> <slot> [<key>] <adapter> --account <별칭>` — 그 테넌트·키의 미배정 기록에 계정을 적는다. 경계는 bind 와 같다. 감사 `core.slot_binding.changed`(`changes.assigned`, `meta.count`).
 
 ### 정적 검사 `tools/check_adapters.py`
 
@@ -786,10 +800,10 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 
 | 갈래 | 기본 code·상태 | 키트 클래스 |
 |---|---|---|
-| `Rejected` | `rejected` 400 | `UnknownSetting`·`InvalidArgs`(notify `Unencodable`·`TooLong` 포함)·`InvalidFilter`·`InvalidCursor`·`NoTenantContext`(auth `TenantRequired` 포함)·`CrossTenantReference`·`FeatureUnavailable`·`InvalidResetToken`·`AmbiguousCredentials`·`SocialLoginFailed`·`PromptVariableMissing`·`AiRefused`·`AiBudgetExceeded`·`FileTooLarge`·`TooManyRows`·`InvalidFile`·`ImportInvalid`·sheets `CellError` |
+| `Rejected` | `rejected` 400 | `UnknownSetting`·`InvalidArgs`(notify `Unencodable`·`TooLong` 포함)·`InvalidFilter`·`InvalidCursor`·`NoTenantContext`(auth `TenantRequired` 포함)·`CrossTenantReference`·`FeatureUnavailable`·`InvalidResetToken`·`AmbiguousCredentials`·`SocialLoginFailed`·`PromptVariableMissing`·`AiRefused`·`AiBudgetExceeded`·`FileTooLarge`·`TooManyRows`·`InvalidFile`·`ImportInvalid`·sheets `CellError`·`InvalidBinding` |
 | `NotFound` | `not_found` 404 | `UnknownProvider` |
 | `Conflict` | `conflict` 409 | `OpsNotMigrated`·`IllegalTransition`(전이표)·`ProposalConflict`·`CallNotQueued`·`MessageNotQueued`·`ImportState`·`AlreadyImported`·`RevalidationFailed`·`IdentityInUse`·`LastIdentity` |
-| `NotPermitted` | `forbidden` 403 | `Unauthenticated`·`InvalidToken`·`InvalidCredentials`·`ReauthRequired`·`IdentityNotLinked`·`LoginLocked`·`InsufficientScope`·`TenantMismatch`(400)·`TenantForbidden`·`RoleProtected`·`SelfApproval`·`SessionRequired`·`RuleScopeExceedsOwner` |
+| `NotPermitted` | `forbidden` 403 | `Unauthenticated`·`InvalidToken`·`InvalidCredentials`·`ReauthRequired`·`IdentityNotLinked`·`LoginLocked`·`InsufficientScope`·`TenantMismatch`(400)·`TenantForbidden`·`RoleProtected`·`SelfApproval`·`SessionRequired`·`RuleScopeExceedsOwner`·`AccountNotAllowed` |
 | `NeedsHuman` | `needs_human` 500 | `AiNotConfigured`·`PromptMissing` |
 | `Transient` | `unavailable` 503 | `AiUnavailable` |
 
@@ -847,6 +861,8 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `last_identity` | 409 | 비밀번호 없는 사용자의 마지막 외부 신원은 끊지 못한다 |
 | `invalid_cursor` | 400 | keyset `cursor` 가 위조·변조됐거나 다른 목록 쿼리의 것이다(「keyset cursor」) |
 | `origin_forbidden` | 403 | MCP 끝점에 허용 목록 밖 `Origin` 이 왔다(보안 기록, spec/modules/mcp.md) |
+| `invalid_binding` | 400 | 테넌트 바인딩 입력이 해석 경계(별칭·`DEMO_MODE`·`ALLOW_FAKE`·용량)를 지나지 못한다(core 확장) |
+| `account_not_allowed` | 403 | 그 테넌트가 계정 `TENANTS` 밖이다(core 확장, 보안 기록) |
 | `invalid_confirm_token` | 400 | MCP 쓰기 확인 토큰이 틀렸거나 지났거나 다른 호출의 것이다(까닭은 보안 기록에만) |
 
 ## 오류 계약표
@@ -914,6 +930,8 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | http | `tenant_forbidden` | 403 | `core.errors.TenantForbidden` |  | `security` |  | `core/compat/errors/http.json#core_errors_TenantForbidden` |
 | http | `tenant_mismatch` | 400 | `core.errors.TenantMismatch` |  | `security` |  | `core/compat/errors/http.json#core_errors_TenantMismatch` |
 | http | `unauthenticated` | 401 | `core.errors.Unauthenticated` |  |  |  | `core/compat/errors/http.json#core_errors_Unauthenticated` |
+| http | `account_not_allowed` | 403 | `core.ext.errors.AccountNotAllowed` |  | `security` |  | `core/compat/errors/http.json#core_ext_errors_AccountNotAllowed` |
+| http | `invalid_binding` | 400 | `core.ext.errors.InvalidBinding` |  |  |  | `core/compat/errors/http.json#core_ext_errors_InvalidBinding` |
 | http | `invalid_phone` | 400 | `core.phone.InvalidPhone` |  |  |  | `core/compat/errors/http.json#core_phone_InvalidPhone` |
 | http | `outbound_refused` | 400 | `core.outbound.errors.OutboundRefused` |  |  | `reason` | `core/compat/errors/http.json#core_outbound_errors_OutboundRefused` |
 | http | `outbound_failed` | 503 | `core.outbound.errors.OutboundFailed` |  |  | `stage`·`effect`·`reason` | `core/compat/errors/http.json#core_outbound_errors_OutboundFailed` |
@@ -978,8 +996,8 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `kit_jobs` 작업 본문 | `worker` | `test_core_worker_entrances.py::test_jobrun_success_ok`·`compat/errors/worker.json#jobrun_ok` | `compat/errors/worker.json#jobrun_*`, `test_core_worker_entrances.py::test_jobrun_*` |
 | 구독 배달 | `worker` | `test_core_events.py::test_first_delivery_calls_subscriber_once_and_records` | 수신 기한 밖 `EventTooOld` → `dead`(`test_core_events.py::test_kit_event_deadline_uses_occurred_at_with_400_day_boundary`), `SubscriberSideEffect` → `dead` + 알림(`test_core_effects.py::test_effect_through_helper_in_subscriber_is_refused`) |
 | 키트 ninja 라우터의 예외(`as_kit_error`·`http_answer`) | `http` | 해당 없음 — 키트에 ninja 어댑터가 아직 없다(설계 T1, 티켓 없음) | 해당 없음 — 같은 까닭 |
-| 기록 재조회 `slot.resolve_recorded`(`BindingNotAllowed` → 워커 `unknown` + 알림) | `worker` | 해당 없음 — X04 | 해당 없음 — X04 |
-| 바인딩 저장 `bind()`(`invalid_binding`·`AccountNotAllowed` 403) | `http`·`cli` | 해당 없음 — X04 | 해당 없음 — X04 |
+| 기록 재조회 `slot.resolve_recorded`(`RecordedAccountMissing`·`BindingNotAllowed` → 워커 `unknown` + 운영 로그) | `worker` | `test_core_ext_bindings.py::test_retry_after_crash_keeps_the_pinned_account` | `test_core_ext_bindings.py::test_recorded_account_gone_is_unknown_and_fails_kit_check` |
+| 바인딩 저장 `bind()`·`assign()`(`invalid_binding` 400·`account_not_allowed` 403) | `cli`(관리 화면이 생기면 `http`) | `test_core_ext_bindings.py::test_kit_slots_bind_accounts_unbind`·`::test_kit_slots_unassigned_and_assign` | `core/compat/errors/http.json#core_ext_errors_*`, `test_core_ext_bindings.py::test_kit_slots_bind_refusals_exit_1`·`::test_bind_other_tenants_account_is_refused`·`::test_bind_bad_input_is_invalid_binding` |
 
 ### 공유 허용
 

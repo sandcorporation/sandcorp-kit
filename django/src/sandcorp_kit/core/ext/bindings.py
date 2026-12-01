@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
@@ -16,11 +17,15 @@ from django.db import transaction
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.ext import boundary
+from sandcorp_kit.core.ext.adapter import AccountRef
 from sandcorp_kit.core.ext.errors import (
     AccountNotAllowed,
     BindingNotAllowed,
+    DemoModeViolation,
+    FakeNotAllowed,
     InvalidBinding,
     SlotMisconfigured,
+    UnknownAccount,
     UnknownSlot,
 )
 from sandcorp_kit.core.ext.registry import Registry
@@ -64,7 +69,7 @@ def bind(
         _refused(tenant, target.name, adapter, account)
         raise AccountNotAllowed(str(error)) from error
     except (SlotMisconfigured, KeyError) as error:
-        raise InvalidBinding(str(error)) from error
+        raise _invalid(error) from error
     with with_tenant(tenant), transaction.atomic():
         row = SlotBinding.objects.select_for_update().filter(slot=target.name, key=k).first()
         before = None if row is None else f"{row.adapter}/{row.account}"
@@ -74,6 +79,13 @@ def bind(
         row.save()
         _audit(tenant, row.pk, before, f"{adapter}/{account}", via)
     return row
+
+
+def _invalid(error: Exception) -> InvalidBinding:
+    """설정 오류 → `invalid_binding`, `fields={"adapter"|"account": [<원래 code>]}`."""
+    code = re.sub(r"(?<!^)(?=[A-Z])", "_", type(error).__name__).lower()
+    field = "account" if isinstance(error, UnknownAccount) else "adapter"
+    return InvalidBinding(str(error), fields={field: [code]})
 
 
 def unbind(tenant: Tenant, slot: str, key: str = "", *, via: str = "code") -> bool:
@@ -91,7 +103,9 @@ def unbind(tenant: Tenant, slot: str, key: str = "", *, via: str = "code") -> bo
     return True
 
 
-def _refused(tenant: Tenant, slot: str, adapter: str, account: str) -> None:
+def _refused(
+    tenant: Tenant, slot: str, adapter: str, account: str, *, entrance: str = "bind"
+) -> None:
     if not apps.is_installed("sandcorp_kit.audit"):
         return
     from sandcorp_kit.audit.security import record_security
@@ -99,7 +113,7 @@ def _refused(tenant: Tenant, slot: str, adapter: str, account: str) -> None:
     record_security(
         "core.slot.denied",
         "account_not_allowed",
-        meta={"slot": slot, "adapter": adapter, "account": account, "entrance": "bind"},
+        meta={"slot": slot, "adapter": adapter, "account": account, "entrance": entrance},
         tenant_id=str(tenant.pk),
     )
 
@@ -119,22 +133,80 @@ class Pending:
     count: int
 
 
-PendingSource = Callable[[], Iterable[Pending]]
+@dataclass(frozen=True, slots=True)
+class Unassigned:
+    """계정을 정하지 못한 기록 — 마이그레이션이 비워 둔 행(`kit_slots unassigned`)."""
 
-# 외부 효과 기록을 가진 모듈이 등록한다(notify: Message, 결제가 생기면 Payment·Refund).
-RECORDS: Registry[str, PendingSource] = Registry("core.ext.records")
+    source: str
+    tenant_id: str
+    slot: str
+    key: str
+    pk: str
+
+
+@dataclass(frozen=True, slots=True)
+class RecordSource:
+    """외부 효과 기록을 가진 모듈이 등록한다(notify: Message·WebhookEndpoint, 결제가 생기면
+    Payment·Refund). `assign(tenant, slot, key, ref)` 는 그 테넌트·키의 미배정 행에 계정을 적고
+    바꾼 행 수를 돌려준다."""
+
+    pending: Callable[[], Iterable[Pending]]
+    unassigned: Callable[[], Iterable[Unassigned]]
+    assign: Callable[[Tenant, str, str, AccountRef], int]
+
+
+RECORDS: Registry[str, RecordSource] = Registry("core.ext.records")
 
 
 def pending() -> list[Pending]:
     found: list[Pending] = []
     for source in RECORDS.values():
-        found.extend(source())
+        found.extend(source.pending())
     return sorted(found, key=lambda p: (p.slot, p.adapter, p.account_id, p.tenant_id, p.source))
+
+
+def unassigned() -> list[Unassigned]:
+    found: list[Unassigned] = []
+    for source in RECORDS.values():
+        found.extend(source.unassigned())
+    return sorted(found, key=lambda u: (u.tenant_id, u.slot, u.key, u.source, u.pk))
+
+
+def assign(
+    tenant: Tenant, slot: str, key: str, adapter: str, account: str, *, via: str = "code"
+) -> int:
+    """미배정 기록(그 테넌트·자리·키)에 계정을 정한다 — `bind()` 와 같은 경계(①–⑤·②).
+    감사 `ACTION`(`changes={"assigned": [None, "<어댑터>/<별칭>"]}`, `meta.count`)."""
+    target = _slot(slot)
+    try:
+        k = target.key_of(key or None) if target.cardinality == "keyed" else ""
+        ref = boundary.admit_binding(target, k, adapter, account, tenant)
+    except BindingNotAllowed as error:
+        _refused(tenant, target.name, adapter, account, entrance="assign")
+        raise AccountNotAllowed(str(error)) from error
+    except (SlotMisconfigured, KeyError) as error:
+        raise _invalid(error) from error
+    count = 0
+    with with_tenant(tenant), transaction.atomic():
+        for source in RECORDS.values():
+            count += source.assign(tenant, target.name, k, ref)
+        if count and apps.is_installed("sandcorp_kit.audit"):
+            from sandcorp_kit.audit.record import record_change
+
+            record_change(
+                ACTION,
+                target_type=SlotBinding._meta.label,
+                target_id=f"{target.name}/{k}",
+                changes={"assigned": [None, f"{adapter}/{account}"]},
+                meta={"via": via, "count": count},
+                tenant_id=str(tenant.pk),
+            )
+    return count
 
 
 @dataclass(frozen=True, slots=True)
 class BindingProblem:
-    kind: str  # binding · recorded
+    kind: str  # structure · policy(`kit_core.E151`·`E152` 와 같은 나눔)
     tenant: str
     slot: str
     message: str
@@ -153,7 +225,9 @@ def binding_problems() -> list[BindingProblem]:
                 raise UnknownSlot(f"모르는 자리 {row.slot!r}")
             boundary.admit_binding(slot, row.key, row.adapter, row.account, row.tenant)
         except (SlotMisconfigured, KeyError) as error:
-            found.append(BindingProblem("binding", row.tenant.slug, row.slot, str(error)))
+            policy = isinstance(error, DemoModeViolation | FakeNotAllowed | BindingNotAllowed)
+            kind = "policy" if policy else "structure"
+            found.append(BindingProblem(kind, row.tenant.slug, row.slot, str(error)))
     for item in pending():
         slot = slot_named(item.slot)
         if slot is None:
@@ -165,7 +239,7 @@ def binding_problems() -> list[BindingProblem]:
         except SlotMisconfigured as error:
             found.append(
                 BindingProblem(
-                    "recorded",
+                    "structure",
                     item.tenant_id,
                     item.slot,
                     f"{error} — 미확정 {item.source} {item.count}건",

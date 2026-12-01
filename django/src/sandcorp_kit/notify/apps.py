@@ -14,4 +14,4 @@ class NotifyConfig(AppConfig):
         outbox.register(delivery.STATUS_TOPIC, delivery.StatusHandler())
         from sandcorp_kit.core.ext.bindings import RECORDS
 
-        RECORDS.register("notify.message", delivery.pending_messages)
+        RECORDS.register("notify", delivery.record_source())

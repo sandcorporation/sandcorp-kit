@@ -947,6 +947,110 @@
       }
     },
     {
+      "name": "core_ext_errors_AccountNotAllowed",
+      "class": "sandcorp_kit.core.ext.errors.AccountNotAllowed",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 403,
+        "body": {
+          "error": "account_not_allowed",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": true,
+        "signal": 1
+      }
+    },
+    {
+      "name": "core_ext_errors_InvalidBinding",
+      "class": "sandcorp_kit.core.ext.errors.InvalidBinding",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "invalid_binding",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "core_outbound_errors_OutboundFailed",
+      "class": "sandcorp_kit.core.outbound.errors.OutboundFailed",
+      "args": [
+        "body",
+        "possible",
+        "timeout",
+        "시험 메시지"
+      ],
+      "kwargs": {},
+      "expect": {
+        "status": 503,
+        "body": {
+          "error": "outbound_failed",
+          "message": "시험 메시지",
+          "fields": {},
+          "stage": "body",
+          "effect": "possible",
+          "reason": "timeout"
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "core_outbound_errors_OutboundRefused",
+      "class": "sandcorp_kit.core.outbound.errors.OutboundRefused",
+      "args": [
+        "private_address",
+        "시험 메시지"
+      ],
+      "kwargs": {},
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "outbound_refused",
+          "message": "시험 메시지",
+          "fields": {},
+          "reason": "private_address"
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
       "name": "core_phone_InvalidPhone",
       "class": "sandcorp_kit.core.phone.InvalidPhone",
       "args": [
@@ -1328,52 +1432,6 @@
               "required"
             ]
           }
-        },
-        "headers": {},
-        "security": false,
-        "signal": 1
-      }
-    },
-    {
-      "name": "core_outbound_errors_OutboundRefused",
-      "class": "sandcorp_kit.core.outbound.errors.OutboundRefused",
-      "args": [
-        "private_address",
-        "시험 메시지"
-      ],
-      "kwargs": {},
-      "expect": {
-        "status": 400,
-        "body": {
-          "error": "outbound_refused",
-          "message": "시험 메시지",
-          "fields": {},
-          "reason": "private_address"
-        },
-        "headers": {},
-        "security": false,
-        "signal": 1
-      }
-    },
-    {
-      "name": "core_outbound_errors_OutboundFailed",
-      "class": "sandcorp_kit.core.outbound.errors.OutboundFailed",
-      "args": [
-        "body",
-        "possible",
-        "timeout",
-        "시험 메시지"
-      ],
-      "kwargs": {},
-      "expect": {
-        "status": 503,
-        "body": {
-          "error": "outbound_failed",
-          "message": "시험 메시지",
-          "fields": {},
-          "stage": "body",
-          "effect": "possible",
-          "reason": "timeout"
         },
         "headers": {},
         "security": false,
