@@ -1,7 +1,7 @@
 # sandcorp-kit 설계 명세
 
 - 저장소: `sandcorporation/sandcorp-kit` (비공개)
-- 판: **확정** (2026-12-01, 적대적 리뷰 1·2·3·4판(4판 「통과」)과 대표 결정 D1–D5(항목 77) 반영 — 끝 절 「리뷰 반영 기록」)
+- 판: **확정** (2026-12-01, 적대적 리뷰 1·2·3·4판(4판 「통과」)과 대표 결정 D1–D5(항목 77) 반영 — 끝 절 「리뷰 반영 기록」). M0.1·6.2a(D6)는 **초안**(적대 리뷰 전)
 - 범위: 핵심 3 + 1차 5 + 2차 6 + 바탕 1 = 모듈 15
 - 구현 순서: Django → Spring(Kotlin) → Rust(의뢰 올 때)
 
@@ -14,7 +14,7 @@
 | 규약이 정본 | `spec/`의 데이터 모델·인터페이스·이벤트·오류 형식이 정본. 언어 구현은 `spec/vectors/`의 적합성 시험을 통과해야 한다. |
 | 단일 테넌트가 기본 | 외주 대부분은 회사 하나. `tenancy = single`이면 기본 테넌트가 자동으로 있고 모든 API가 그대로 돈다. 다중 테넌트는 설정 하나로 켠다. |
 | 모듈은 켜고 끈다 | 필요한 앱만 `INSTALLED_APPS`에 넣는다. 무거운 의존성(openpyxl·WeasyPrint·boto3·LLM SDK)은 extras. |
-| 외부 연동마다 가짜 | 모든 어댑터에 `fake` 구현. 시험·데모는 외부 계정 없이 돈다(대표 결정 D3). HTTP 어댑터 시험은 공식 문서 예시로 만든 응답 고정본을 가짜 HTTP 서버로 재생한다. 실계정이 필요한 시험(실발송·실결제 샌드박스·실소셜 로그인·실 LLM 호출)은 K 티켓의 완료 조건에 넣지 않고, 계정이 생긴 뒤의 실연동 티켓(L01–L05)으로 분리한다. |
+| 외부 연동마다 가짜 | 모든 어댑터에 `fake` 구현 — 바깥 구현은 M0.1 Slot 뒤에 두고 Slot마다 fake를 선언한다. 시험·데모는 외부 계정 없이 돈다(대표 결정 D3). HTTP 어댑터 시험은 공식 문서 예시로 만든 응답 고정본을 가짜 HTTP 서버로 재생한다. 실계정이 필요한 시험(실발송·실결제 샌드박스·실소셜 로그인·실 LLM 호출)은 K 티켓의 완료 조건에 넣지 않고, 계정이 생긴 뒤의 실연동 티켓(L01–L05)으로 분리한다. |
 | 시각·난수 주입 | `Clock`·`Ids`를 주입받는다(authkit 방식). 시험은 `FixedClock`. |
 
 ## 1. 저장소 구조
@@ -87,7 +87,7 @@ flow 운영에서 나온 관찰을 규약에 반영: 자기 요청 승인 금지
 
 | # | 모듈 | Django 앱 | 단계 | extras |
 |---|---|---|---|---|
-| M0 | 코어(테넌트·주체·목록·대기열) | `sandcorp_kit.core` (`kit_core`) | 바탕 | — |
+| M0 | 코어(테넌트·주체·목록·대기열·확장 M0.1) | `sandcorp_kit.core` (`kit_core`) | 바탕 | — |
 | M1 | 권한 | `sandcorp_kit.perm` (`kit_perm`) | 핵심 | — |
 | M2 | 인증 | `sandcorp_kit.auth` (`kit_auth`) | 핵심 | `[auth]` authlib, pyjwt[crypto] |
 | M3 | MCP 래퍼 | `sandcorp_kit.mcp` (`kit_mcp`) | 핵심 | `[mcp]` pydantic, pyjwt[crypto](자원 서버 검증 — authlib 없이) |
@@ -120,6 +120,7 @@ SANDCORP_KIT = {
     "TENANCY": "single",            # single | multi
     "CLOCK": "sandcorp_kit.core.clock.SystemClock",
     "AUTH": {...}, "AI": {...}, "NOTIFY": {...}, ...
+    "SLOTS": {...}, "ADAPTERS": {...}, "DEMO_MODE": False,   # M0.1
 }
 ```
 
@@ -151,6 +152,120 @@ SANDCORP_KIT = {
 **Spring**: `kit-core` 스타터 — `TenantContext`(요청 범위 빈) + Hibernate 필터. 필터는 `find()`(ID 직접 조회)와 JPQL 벌크 쓰기에 걸리지 않으므로 `ScopedRepository.getScoped(id)`가 테넌트를 다시 비교하고, 벌크 쓰기·네이티브 쿼리는 `tenant_id` 조건을 강제하는 헬퍼만 허용(ArchUnit 시험으로 직접 사용 금지). `@Scheduled` 대신 같은 DB 대기열 워커. 우회 시험은 Django와 같은 벡터.
 **시험 기준**: 다중 테넌트에서 문맥 없는 조회가 예외 / 테넌트 A 토큰으로 B 행 0건 / 우회 시험 — A 문맥에서 B 행 id로 `get_scoped`·FK 역참조·정방향 FK·`bulk_update`·`QuerySet.update` 모두 0건 또는 예외, 워커가 A 행을 처리하며 B 행에 닿지 않음 / 교차 테넌트 FK 시험 — A 예약의 `course`를 B 수업으로 바꾸는 `save`·`scoped_update`·`scoped_bulk_update` 모두 거부, `QuerySet.update(course=…)` 직접 호출은 `check_tenancy.py`가 CI에서 실패, JOIN 필터 `filter(course__name=…)`로 B 행 0건 / 필드 권한 시험(HTTP·MCP 공통 벡터) — `read_contact` 없는 주체가 `q=0101234`·`filter[phone]=…`·`sort=phone`·`filter[student__phone]=…`를 보내면 검색은 전화 필드를 무시해 결과 건수가 전화 값에 따라 달라지지 않고, 필터·정렬은 400 `invalid_filter`(없는 필드와 같은 응답) / 토큰 `tenant=A` + 헤더 `X-Tenant: B` → 400 `tenant_mismatch` / 멤버십 `disabled` 세션 → 403 / 목록 쿼리 벡터(허용 안 된 필드는 400 `invalid_filter`, 정렬 동률에서 순서 고정) / 허용 목록 밖 필드·`secret` 필드가 목록·MCP·내보내기 어디에도 없음 / Outbox: 롤백된 트랜잭션은 행 0, 업무 커밋 직후 프로세스를 죽여도 행이 남아 다음 워커가 보냄, 송신 성공 후 완료 기록 전 죽임 → 임대 만료 뒤 재조회로 중복 송신 0(fake 어댑터 송신 횟수 1), 8회 실패에 dead, 워커 둘이 같은 행을 집지 않음.
 **범위 밖**: 테넌트별 DB·스키마 분리, 메시지 브로커.
+
+### M0.1 코어 확장 — Slot·Slots·Adapter·Registry
+
+**목적**: 바깥 구현을 꽂는 자리(포트)와 코드로 등록하는 이름 목록을 키트 전체와 고객 업무 앱이 한 꼴로 쓴다. 대표 결정 D6. 패키지 `sandcorp_kit.core.ext`(앱 라벨은 `kit_core` 그대로, 의존성 없음).
+
+**두 개념으로 나눈다** — 둘 다 「이름 → 구현」이지만 누가 고르느냐가 다르다.
+
+| 개념 | 고르는 쪽 | 예 | 바뀌는 때 |
+|---|---|---|---|
+| Slot(자리) | 운영 설정·테넌트 바인딩 | `LlmProvider`, `Channel`, `Gateway`, `StorageBackend` | 배포·테넌트마다 |
+| Registry(등록부) | 코드(데코레이터) | MCP 도구, AI 동작, 작업, 시트, 조건 연산자, Outbox topic | 코드를 고칠 때만 |
+
+Slot의 어댑터 목록은 Registry로 만들지 않는다 — 키트 기본 어댑터는 Slot 선언에 경로 문자열로 적고(필요할 때만 import), 고객 어댑터는 설정에 경로로 적는다. 그래서 어댑터 모듈이 extras를 import해도 키트가 뜰 때 끌려오지 않는다.
+
+| 규약 | 내용 |
+|---|---|
+| `Slot[T]` | `name`(`<모듈>.<자리>`, 예 `notify.channel`), `interface`(Protocol 클래스 `T`), `cardinality`(`single` — 구현 하나, `keyed` — 키마다 하나: 키는 `keys`로 닫거나(`notify.channel`: email·sms·lms·alimtalk) `None`으로 연다(`ai.provider`: 경로가 부르는 이름)), `required`(빈 자리가 오류인가), `default`(설정이 없을 때 쓸 어댑터 이름, 없으면 `None`), `fake`(fake 어댑터 이름 — **필수**, 원칙 「외부 연동마다 가짜」), `adapters`(키트 기본 어댑터 `{이름: "점 경로"}`), `caps`(능력 dataclass 형식), `per_tenant`(테넌트 바인딩 허용). 해석: `slot.resolve(key=None) -> T`. |
+| `Slots` | 앱 하나의 Slot 묶음. 앱마다 `<앱>/slots.py`에 `SLOTS = Slots("notify", [channel])`. `kit_core`가 설치된 앱의 `slots.py`를 시작 때 모아(`AppConfig.ready`) 이름 유일을 검사한다. 고객 업무 앱도 같은 방법으로 자기 Slot을 둔다(DDD 포트). |
+| `Adapter` | 구현 기반 클래스(ABC 아님 — `ClassVar` 선언만): `name`(설정에 쓰는 이름), `fake: ClassVar[bool]`, `caps: ClassVar[<Slot의 caps 형식>]`, `__init__(self, options: Mapping[str, object])`(계정 설정 하나를 받는다), `health() -> Health`. fake 판정은 이 속성 하나로만 한다(클래스 이름 추측 금지 — 지금 `ai/connections.py`의 `startswith("fake")`를 없앤다). |
+| caps | Slot마다 frozen dataclass 하나(필드는 모두 `bool`, 기본 `False`). 예: `ChannelCaps(lookup, tracks_delivery)`(지금 `Channel.can_lookup`·`tracks_delivery`), `GatewayCaps(manual_confirm, partial_cancel, virtual_account)`(M9). 기능이 caps를 요구하면 그 caps가 없는 바인딩은 시작 검사 오류, 요청 시에는 501 `feature_unavailable`. auth 소셜 `ProviderCaps`(K08)는 Slot이 아니라 제공자 프리셋 자료라 그대로 둔다(아래 「Slot이 아닌 것」). |
+| `Health` | `status`(ok·degraded·down·unknown), `detail`(사람용 한 줄, 비밀 없음), `checked_at`. 계약: 과금·발송·쓰기 없는 호출만(잔액·인증 확인 API 같은 읽기, 없으면 `unknown`), 3초 안에 끝남(넘으면 `down`), 예외를 내지 않는다. 기본 구현은 `unknown`. fake는 언제나 `ok`. `kit_check`·`kit_watchdog`(M14)이 부른다. `/readyz`에는 넣지 않는다 — 바깥 장애는 Outbox 재시도가 맡고, 앱 준비 상태를 바깥 서비스에 묶지 않는다. |
+| `Registry[K, V]` | `name`, `register(key, value)`(데코레이터는 각 모듈이 이 위에 얹는다), `get(key)`, `all()`(등록 순서), `same(a, b)`(같은 것으로 볼 기준 — 다시 등록이 같으면 아무 일 없음, 다르면 `RegistryConflict`), `override(entries)`(시험용 문맥 관리자 — 잠깐 더하거나 바꾸고 끝나면 되돌림). `RegistryConflict`는 `ImproperlyConfigured`와 `ValueError`를 함께 상속한다(지금 `ValueError`를 기대하는 jobs·연산자 시험이 그대로 통과). 모든 Registry는 전역 목록 `registries()`에 이름으로 올라간다(이름 겹침도 오류). |
+| 시험 초기화 | `sandcorp_kit.core.ext.testing.isolated()` — 모든 Registry와 Slot 덮어쓰기의 상태를 사진 찍고 끝나면 되돌린다. 「비우기」가 아니라 「시작 직후 상태로 되돌리기」다(앱 적재 때 등록된 데모 도구·동작은 남는다). 키트 `conftest.py`의 autouse 고정구가 시험마다 이것을 건다. Slot 바꾸기는 `slot.override({키: 인스턴스})`(지금 `use_provider`·`use_channels`). |
+
+**설정**
+
+```python
+SANDCORP_KIT = {
+    "DEMO_MODE": False,                      # 프로젝트 settings 가 환경 변수에서 읽어 넣는다
+    "SLOTS": {                               # 자리 이름 → 어댑터(단수) 또는 {키: 어댑터}(keyed)
+        "notify.channel": {"email": "smtp", "sms": "solapi", "lms": "solapi", "alimtalk": "solapi"},
+        "ai.provider": {"anthropic": "anthropic", "fake": "fake"},
+        "storage.backend": "s3",
+        "shop.inventory": "myapp.adapters.ErpInventory",   # 고객 자리·고객 어댑터는 점 경로
+    },
+    "ADAPTERS": {                            # 어댑터 이름 → 계정 이름 → 옵션(비밀은 환경 변수에서)
+        "solapi": {"default": {"API_KEY": ..., "API_SECRET": ..., "PF_ID": ..., "SENDER": ...}},
+        "anthropic": {"default": {"API_KEY": ...}},
+    },
+}
+```
+
+- 바인딩 값은 어댑터 이름(그 Slot의 `adapters`에 있는 것) 또는 점 경로. 그 밖은 시작 검사 오류.
+- 계정 옵션은 모듈 절(`NOTIFY.SOLAPI`·`AI.PROVIDERS`)에서 `ADAPTERS`로 옮긴다. 용도 경로 `AI.ROUTES`·단가 `AI.PRICES`처럼 바인딩이 아닌 모듈 설정은 모듈 절에 남는다.
+- 설정이 없는 자리는 `default`, `default`도 없으면 비어 있다(`required`면 오류).
+
+**테넌트 바인딩**
+
+| 규약 | 내용 |
+|---|---|
+| 대상 | `per_tenant=True`인 Slot만: `notify.channel`(테넌트마다 솔라피 계정·발신번호·발신 프로필), `payments.gateway`(테넌트마다 PG 상점). `ai.provider`·`storage.backend`는 아니다(비용 한도는 `AiBudget`이 테넌트별, 저장소는 키 접두어로 갈린다). |
+| `SlotBinding` | `kit_core` 모델, `TenantScoped`: `tenant`, `slot`, `key`(keyed면 키, 단수면 `""`), `adapter`, `account`. `(tenant, slot, key)` 유일. **비밀은 DB에 두지 않는다** — 행은 계정 이름만 갖고, 옵션은 설정 `ADAPTERS[<어댑터>][<계정>]`에서 읽는다. |
+| 해석 순서 | 문맥 테넌트의 `SlotBinding` → 설정 `SLOTS` → Slot `default`. 문맥 테넌트 없이 `per_tenant` 자리를 해석하면 설정 바인딩을 쓴다(단일 테넌트 기본). |
+| 외부 효과와 계정 | 외부 효과를 낸 기록은 그때의 (어댑터, 계정)을 남긴다(`Message.adapter`·`Message.account`, `Payment.gateway`·`Payment.store_id`). 재조회·상태 조회·취소·환불은 **기록된 계정으로** 한다 — 지금 테넌트 바인딩이 아니다(전송 뒤 바인딩을 바꿔도 앞 메시지·결제는 원래 계정으로 확인). 기록된 계정이 설정에서 사라졌으면 `unknown`·운영 알림. |
+| 웹훅 엔드포인트 | `WebhookEndpoint`(M6)·PG 웹훅 엔드포인트(M9)는 (테넌트, 어댑터, 계정)에 묶인다 — URL의 `endpoint_id`가 셋과 웹훅 비밀을 정하고, 재조회는 그 계정 어댑터로 한다. 바인딩과는 별개 행이다: 바인딩을 바꾸면 새 계정용 엔드포인트를 새로 등록하고, 옛 엔드포인트는 그 계정 기록이 다 확정될 때까지 둔다. 본문의 id가 그 엔드포인트의 테넌트·계정 기록과 맞을 때만 재조회 대상(M6 ③과 같은 결속). |
+| 관리 | `manage.py kit_slots list`(자리·바인딩·fake·caps·Registry 개수 표, 비밀 없음), `kit_slots bind <tenant> <slot> [<key>] <adapter> --account <계정>`(계정이 설정에 없으면 거부), `kit_slots unbind`. 바꿀 때마다 감사 `core.slot_binding.changed`. |
+
+**시작 검사** — 둘로 나눈다. gunicorn은 Django system check를 돌리지 않으므로 안전 불변식은 해석 단계에도 둔다.
+
+| 검사 | 어디서 | 실패 |
+|---|---|---|
+| 설정의 모르는 자리 이름·어댑터 이름, keyed 자리의 모르는 키, 빈 `required` 자리, 어댑터 import 실패(extras 미설치 — 메시지에 필요한 extras 이름), 인터페이스 불일치(Protocol 메서드마다 어댑터에 같은 이름의 호출 가능 속성 + 매개변수 이름·종류 일치, `caps` 형식이 Slot과 같음, `fake` 선언 있음), 요구 caps 없음 | Django system check(`kit_core.E1xx`) — `manage.py check`·`migrate`·`runserver`·시험 | 오류 |
+| `DEMO_MODE`인데 fake 아닌 바인딩(설정·`SlotBinding` 모두), `DEMO_MODE`와 `DEMO_LIVE`가 함께 켜짐 | system check `kit_core.E110` + **해석 단계** `slot.resolve`가 `DemoModeViolation`(fake 아닌 어댑터를 만들지 않는다) | 오류 / 예외 |
+| DB의 `SlotBinding` 검사(계정이 설정에 있음·어댑터가 그 Slot 것), 바인딩된 어댑터마다 `health()` | `kit_check`(M14)·`kit_check --demo`(K33) | 0 아닌 종료(`health`는 `down`만 실패, `unknown`은 경고) |
+
+`DEMO_MODE` 판정은 설정 `SANDCORP_KIT["DEMO_MODE"]` 하나다(키트는 환경 변수를 직접 읽지 않는다 — 데모 settings가 `DEMO_MODE=1`을 옮긴다). 실 키·실 수신 번호 검사처럼 Slot 밖의 공개 데모 조건은 K33 `kit_check --demo`에 남는다.
+
+**옮길 것** (출시 전이라 호환층은 두지 않는다 — 옛 이름은 지운다)
+
+| 지금 | 옮긴 뒤 | 비고 |
+|---|---|---|
+| `ai.providers.provider(name)` | `ai.slots.llm_provider.resolve(name)` | 인스턴스는 해석마다 새로(지금 모듈 캐시 `_default` 없앰) |
+| `ai.providers.use_provider(name, p)` | `llm_provider.override({name: p})` | |
+| `SANDCORP_KIT["AI"]["PROVIDERS"][<n>]` | `SANDCORP_KIT["ADAPTERS"][<n>]["default"]` | `ai.checks.PROVIDERS` 고정 집합 → Slot `adapters` |
+| `notify.channels.channel_for(kind)`·`channel_paths()` | `notify.slots.channel.resolve(kind)`·`channel.bindings()` | |
+| `notify.channels.use_channels({...})` | `channel.override({...})` | |
+| `Channel.can_lookup`·`Channel.tracks_delivery` | `Channel.caps.lookup`·`caps.tracks_delivery` | |
+| `SANDCORP_KIT["NOTIFY"]["CHANNELS"]` | `SANDCORP_KIT["SLOTS"]["notify.channel"]` | |
+| `SANDCORP_KIT["NOTIFY"]["SOLAPI"]`·`["SENDER"]` | `SANDCORP_KIT["ADAPTERS"]["solapi"][<계정>]`(`SENDER` 포함) | `kit_notify.E001`은 계정마다 |
+| `SolapiChannel(transport=None)`·`AnthropicProvider(transport=None)` | `(options, *, transport=None)` | 설정을 스스로 읽지 않는다 |
+| `mcp.registry._tools`·`registered(*tools)` | `mcp.registry.TOOLS: Registry[str, Tool]`·`TOOLS.override(...)` | `@tool`·`find`·`all_tools`·`visible` 그대로 |
+| `ai.actions._actions`·`unregister(key)` | `ai.actions.ACTIONS`·`override` | `@action`·`find`·`all_actions` 그대로 |
+| `ai.rules._operators`·`@operator` | `ai.rules.OPERATORS`(기본 연산자를 앱 적재 때 등록) | `@operator` 그대로 |
+| `core.outbox._handlers`·`register(topic, h)` | `core.outbox.HANDLERS` | 같은 topic에 다른 처리기 형식이면 `RegistryConflict`(지금은 조용히 덮어씀 — 의도한 변경) |
+| `jobs.registry._jobs`·`unregister(key)` | `jobs.registry.JOBS` | `@periodic`·`get`·`all_jobs` 그대로 |
+| `sheets.spec._registry`·`register(spec)` | `sheets.spec.SHEETS` | `register`·`registered` 그대로 |
+| `ai.connections._notify`·`_ai`의 fake 추측 | `Slots`의 바인딩·`Adapter.fake` | 응답 모양 그대로, `status`는 `fake`·`configured` |
+
+**Slot이 아닌 것** — 「확장 지점」이라도 다음은 Slot·Registry로 옮기지 않는다.
+
+| 대상 | 이유 |
+|---|---|
+| `perm.rules`(`@rule`) | (스코프, 모델)마다 여럿·순서 있음·같은 이름은 갈아 끼움, 모든 권한 판정의 뜨거운 길 — 이름 하나에 값 하나인 Registry와 뜻이 다르다 |
+| auth 소셜 제공자(`PRESETS`·`ProviderCaps`) | 구현이 아니라 엔드포인트·형식 자료. 가짜는 어댑터가 아니라 HTTP 가짜 서버(`auth.testing.FakeProviders`). 공개 데모는 소셜 로그인을 끈다(K33) |
+| `TENANT_RESOLVERS`, `on_first_social_login`·`extra_claims` 같은 훅 | 순서 있는 함수 목록·함수 하나 — 바깥 서비스가 아니고 fake가 필요 없다 |
+| M10 PDF 렌더러 | 언어마다 구현 하나(WeasyPrint·openhtmltopdf)이고 시험은 실제 렌더 결과를 본다 |
+
+**불변식**: ① 바깥 서비스에 닿는 구현은 모두 Slot 뒤에 있고, Slot마다 fake가 있다. ② 키트 코드는 어댑터 클래스를 직접 만들지 않고 `resolve`만 쓴다(`tools/check_tenancy.py` 옆에 AST 검사 — 어댑터 클래스 직접 호출 금지, fake는 시험·testing 모듈만 예외). ③ `DEMO_MODE`에서 fake 아닌 어댑터 인스턴스는 만들어지지 않는다. ④ 외부 효과의 재조회는 효과를 낸 계정으로. ⑤ `sandcorp_kit.core.ext`는 표준 라이브러리와 Django만 import한다 — extras는 어댑터 모듈 안에서만(PR #69 #66).
+
+**Spring** — 이름과 뜻이 같다.
+
+| Django | Spring(`kit-core`) |
+|---|---|
+| `Slot[T]` | `SlotDefinition<T>`(이름·인터페이스·cardinality·required·default·fake·caps 형식·perTenant) 빈 |
+| `Slots` | 모듈 자동 구성(`@AutoConfiguration`)이 내는 `KitSlots` 빈 — 시작 때 모아 이름 유일 검사 |
+| `Adapter` | 인터페이스 구현 빈 + `KitAdapter`(`name`, `isFake`, `caps`), `health`는 Actuator `HealthIndicator`로도 노출(단 `readiness` 그룹에는 넣지 않는다) |
+| `Registry[K, V]` | `KitRegistry<K, V>` — 같은 형식 빈 목록(`List<T>` 주입)을 이름으로 모아 겹치면 기동 실패 |
+| 설정 `SLOTS`·`ADAPTERS`·`DEMO_MODE` | `sandcorp.kit.slots.*`·`sandcorp.kit.adapters.*`·`sandcorp.kit.demo-mode`(`@ConfigurationProperties`) |
+| `SlotBinding` | 같은 표 |
+| 시작 검사 | `SmartInitializingSingleton`에서 같은 검사 — Spring은 기동마다 돌므로 해석 단계 검사는 겸한다 |
+| `isolated()`·`override` | 시험 문맥 분리 + `@TestConfiguration`으로 fake 빈 바꾸기 |
+
+**시험 기준**: 빈 `required` 자리·모르는 어댑터·모르는 키·메서드 이름이나 매개변수가 다른 어댑터·`caps` 형식이 다른 어댑터 → 각각 system check 오류 / extras가 없는 어댑터 바인딩 → import 실패가 extras 이름을 담은 check 오류, 바인딩이 없으면 키트는 그 extras 없이 뜬다 / `DEMO_MODE`에서 설정·`SlotBinding` 어느 쪽이든 fake 아닌 바인딩 → check 오류이고, check를 건너뛰어도 `resolve`가 `DemoModeViolation`(fake 아닌 어댑터 생성 0) / 테넌트 A·B가 다른 솔라피 계정(fake 어댑터가 계정 이름을 기록)으로 바인딩 → A 문맥 발송은 A 계정, B는 B 계정, 바인딩 없는 테넌트는 설정 계정 / A 발송 뒤 A 바인딩을 다른 계정으로 바꿈 → 앞 메시지의 상태 조회는 옛 계정 / A 계정 엔드포인트로 B 메시지 id → 무시·보안 기록 / 같은 Registry 키에 다른 값 → `RegistryConflict`(그리고 `ValueError`로도 잡힘), 같은 값 다시 → 변화 없음 / `isolated()` 안에서 더한 도구·동작·작업·바꾼 Slot이 밖에서 사라지고 앱 적재 때 등록된 것은 남음 / `health` 3초 넘는 가짜 → `down`, 예외 내는 어댑터 → `down`(예외 전파 0) / 옮긴 뒤 기존 시험 전부 그대로 통과(시험 파일의 import·덮어쓰기 호출만 이전 표대로 바꿈).
+**범위 밖**: DB에 계정 비밀 저장(테넌트가 화면에서 자기 PG·대행사 계정을 넣는 셀프 온보딩), 실행 중 설정 재적재, 어댑터 플러그인 배포(entry points).
 
 ### M1 권한
 
@@ -223,7 +338,7 @@ SANDCORP_KIT = {
 | 감사 | 호출마다 `audit` 1건: 도구·인자(`secret` 제거, privacy 마스킹)·결과(ok·tool_error·denied·confirm_issued·proposal_created)·소요 ms. 출처 `mcp`. 거부(denied)는 M4 보안 기록. |
 | 자기 승인 금지 | 승인 판정은 M5 규칙(`user_id` 기준). MCP에는 승인 도구가 없다. |
 
-**Django**: `kit_mcp`. `@tool(name=..., scope=..., args=PydanticModel, confirm=False, approval=None)`, `kit_mcp.urls`. 프로토콜은 도구 handler 를 트랜잭션으로 감싸지 않는다 — 원자성은 업무 서비스 함수가 맡는다(바깥 롤백이 같은 연결의 보안 기록까지 지우지 않게). 확장 지점 — 도구 등록, 결과 직렬화기, 서버 이름·설명. `manage.py kit_mcp_tools`(도구·스코프 표 출력, 인가 서버 스코프 등록과 맞춰 본다).
+**Django**: `kit_mcp`. `@tool(name=..., scope=..., args=PydanticModel, confirm=False, approval=None)`(Registry `TOOLS`, M0.1), `kit_mcp.urls`. 프로토콜은 도구 handler 를 트랜잭션으로 감싸지 않는다 — 원자성은 업무 서비스 함수가 맡는다(바깥 롤백이 같은 연결의 보안 기록까지 지우지 않게). 확장 지점 — 도구 등록, 결과 직렬화기, 서버 이름·설명. `manage.py kit_mcp_tools`(도구·스코프 표 출력, 인가 서버 스코프 등록과 맞춰 본다).
 **Spring**: `kit-mcp` — Spring AI MCP Server 위에 스코프 필터·확인·감사 인터셉터, `@KitTool` 애너테이션.
 **시험 기준**: 스코프 없는 도구가 목록에 안 보이고 직접 불러도 `insufficient_scope` / confirm 토큰: 인자 하나 바꾸면 거부, 재사용 거부, 301초 뒤 거부 / 테넌트 B 객체 id로 `get_`하면 `not_found` / `update_booking`으로 `status`·`amount`·`course_id` 보내면 `invalid_args`(허용 목록 밖) / `approval="human"` 도구 호출 → 실행 0, `Proposal` 1건, 같은 토큰으로 승인 시도 불가 / 감사에 인자 비밀값 없음 / MCP 적합성 벡터 `spec/vectors/mcp/2025-11-25/*.json`: (입력 HTTP 요청 → 기대 상태·본문) — initialize 판 협상(지원 판 그대로·미지원 판은 `2025-11-25`), `notifications/initialized` POST → 202 빈 본문, GET → 405, 배치: 헤더 2025-11-25·2025-06-18이면 400, 헤더 2025-03-26 또는 헤더 없음이면 요청 2개 배치 → 응답 배열 2개·알림만 배치 → 202·`initialize` 포함 배치 → 400, 헤더 `MCP-Protocol-Version: 1999-01-01` → 400, 헤더 없음 → 2025-03-26 처리, 허용 밖 `Origin` → 403, 다른 `aud` 토큰 → 401, cursor 위조 → `invalid_cursor`.
 **범위 밖**: resources·prompts·sampling, stdio 전송, MCP 클라이언트 쪽(외부 MCP 서버 호출은 M5 연결의 확장 지점).
@@ -254,7 +369,7 @@ SANDCORP_KIT = {
 
 | 규약 | 내용 |
 |---|---|
-| `LlmProvider` | `complete(LlmRequest) -> LlmResponse`. 요청: `model`, `system`, `messages`, `tools`, `max_tokens`, `temperature`, `response_schema`(JSON 출력). 응답: `text`, `json`, `tool_calls`, `usage(in, out, cached)`, `model`, `latency_ms`. 어댑터 anthropic·openai·fake(HTTP만, SDK 없음). |
+| `LlmProvider` | `complete(LlmRequest) -> LlmResponse`. 요청: `model`, `system`, `messages`, `tools`, `max_tokens`, `temperature`, `response_schema`(JSON 출력). 응답: `text`, `json`, `tool_calls`, `usage(in, out, cached)`, `model`, `latency_ms`. Slot `ai.provider`(M0.1, keyed — 키는 경로가 부르는 제공자 이름, `per_tenant` 아님): 어댑터 anthropic·openai·fake(HTTP만, SDK 없음). |
 | 용도 경로 | `ROUTES = {"summary": "anthropic:claude-…", "classify": ...}` — 코드는 용도 이름만 부르고 모델은 설정에서 바꾼다. 실패 시 대체 모델 목록. |
 | `PromptVersion` | `key`, `version`, `system`, `template`(변수 `{{ }}`), `params`, `output_schema`, `active`, `created_by`. 판은 바꾸지 않고 새로 더한다. 실행이 판을 기록한다. |
 | `AiRun` | `id`, `tenant`, `purpose`, `prompt_version`, `provider`, `model`, `input_ref`(대상), `input_digest`, `output`, `usage`, `cost_krw`, `latency_ms`, `status`(ok·error·refused·budget_exceeded), `principal` |
@@ -277,7 +392,7 @@ SANDCORP_KIT = {
 | 이벤트 | `ai.run.completed`, `ai.proposal.created`, `ai.proposal.decided`, `ai.proposal.executed`, `ai.rule.toggled` |
 | HTTP | `GET /kit/ai/proposals?filter[status]=pending`, `POST …/{id}/approve {draft_text?}`, `POST …/{id}/reject {note}`, `GET /kit/ai/rules`, `PATCH /kit/ai/rules/{id} {enabled}`, `GET /kit/ai/runs`, `GET /kit/ai/connections`(MCP 연결·외부 어댑터 상태와 권한 범위) |
 
-**Django**: `kit_ai`. 확장 지점 — `@action`, 제공자 어댑터, 조건 연산자, 대시보드 요약 용도(`summary.daily`)·분류(`classify.<자원>`)·다음 행동(`next_action.<자원>`) 기본 프롬프트.
+**Django**: `kit_ai`. 확장 지점 — `@action`(Registry `ACTIONS`), 제공자 어댑터(Slot `ai.provider`), 조건 연산자(Registry `OPERATORS`), 대시보드 요약 용도(`summary.daily`)·분류(`classify.<자원>`)·다음 행동(`next_action.<자원>`) 기본 프롬프트.
 **Spring**: `kit-ai` — Spring AI `ChatClient`를 제공자 어댑터로 감싸고 같은 표.
 **시험 기준**: fake 제공자로 규칙 하나가 이벤트→제안→승인→실행→감사까지 / 판 바꾸기 뒤 새 실행만 새 판 / 한도 초과 시 호출 0, 한도 직전에서 동시 호출 10건 → 예약 합이 한도를 넘는 호출은 0 / 자기 승인 거부(같은 사람이 세션으로 요청하고 다른 클라이언트 토큰으로 결정해도 거부, 규칙 owner의 승인 거부) / 동시 승인 2건 → 하나만 성공·실행 1회, 승인과 반려 동시 → 하나만 / auto 경로 — auto 규칙 제안은 사람 결정 없이 실행 1회·감사 `auto(rule=…)`, 실행 직전 규칙을 끄거나 approve로 바꾸면 `failed: auto_revoked`·외부 효과 0 / 사람 승인 강제(따로) — auto 규칙이 `approval="human"` 액션을 내면 `pending`·실행 0, 다른 직원 승인 뒤에만 실행, mcp·manual 제안은 auto 자격 없음 / 권한 확대 시험 — `booking.read`만 위임된 MCP 토큰은 쓰기 도구가 `tools/list`에 없고 `tools/call`은 입구에서 거부(제안 0), 필요한 스코프로 위임된 토큰으로 제안을 만든 뒤 요청자 역할에서 그 스코프를 회수 → owner가 승인해도 `failed: forbidden`, 담당이 아닌 강사가 요청한 제안을 owner가 승인 → 객체 규칙 거부, 요청자 역할 회수 뒤 실행 → 거부 / 승인 뒤 승인자 역할 회수 → 실행 `failed: approver_revoked` / 대상이 바뀐 뒤 실행 → `target_changed` / `executing` 중 워커 죽임 → 재실행해도 외부 효과 1회 / 승인 때 고친 초안이 실행 payload에 반영되고 `edited=true` / 제공자 오류 시 대체 모델로 1회.
 **범위 밖**: 에이전트 루프(여러 번 도구 호출하며 스스로 계획), 임베딩·RAG, 미세 조정, 스트리밍 UI.
@@ -288,7 +403,7 @@ SANDCORP_KIT = {
 
 | 규약 | 내용 |
 |---|---|
-| `Channel` | `send(Message) -> SendResult(provider_id, accepted)`, `status(provider_id)`, `lookup(idempotency_key)`. 어댑터: `smtp`(메일), `solapi`(SMS·LMS·알림톡), `fake`. 다른 대행사는 확장 지점. |
+| `Channel` | `send(Message) -> SendResult(provider_id, accepted)`, `status(provider_id)`, `lookup(idempotency_key)`. Slot `notify.channel`(M0.1, keyed — email·sms·lms·alimtalk, `per_tenant`): 어댑터 `smtp`(메일), `solapi`(SMS·LMS·알림톡), `fake`. caps `ChannelCaps(lookup, tracks_delivery)`. 다른 대행사는 고객 어댑터. |
 | `Template` | `key`, `channel`(alimtalk·sms·lms·email), `subject`, `body`(변수 `#{이름}` — 알림톡 문법에 맞춤), `kakao_template_code`, `kakao_status`(승인 대기·승인·반려), `buttons`, `purpose`(info·ad), `fallback_template`(알림톡의 SMS/LMS 대체 문구, 선택) |
 | `Message` | `id`, `tenant`, `recipient`(전화·메일), `channel`, `template`, `vars`, `due_at`, `status`(queued·sending·accepted·delivered·failed·cancelled·unknown), `attempts`, `provider_id`, `idempotency_key`, `fallback_of`(대체 발송이면 원 메시지), `error`, `related`(대상 객체). `accepted`=대행사 접수, `delivered`=최종 전달(결과 웹훅 또는 `status` 조회) — 둘을 구분해 기록. |
 | 채널별 정책 | 알림톡: `purpose=info`만, `kakao_status=승인`인 템플릿만 발송(광고성 내용이 일부라도 있으면 발송 불가 — 카카오 심사 가이드). `purpose=ad` 알림톡 템플릿은 저장 거부. 광고성(`ad`)은 SMS·LMS·메일만: 수신 동의 확인·밤 21시~8시 차단·「(광고)」 머리말·수신 거부 방법 문구. 수신 거부 목록은 모든 채널. 같은 (템플릿·수신자·대상) 중복 발송 막기(멱등 키). |
@@ -297,7 +412,7 @@ SANDCORP_KIT = {
 | 결과 웹훅 | 신뢰 경계: 웹훅 본문은 「다시 조회하라」는 신호일 뿐, 상태·대체 발송은 대행사 조회 API(`status(provider_id)`) 결과로만 정한다(M9 PG 웹훅과 같은 원칙). ① 서명: 솔라피는 등록 때 `secret`을 넣어 `X-Solapi-Signature: t=<유닉스 초>,v1=<hex>`를 받는다 — `HMAC-SHA256(key=hex(SHA1(secret)), msg="<t>.<원본 본문 바이트>")`를 상수 시간 비교, 파싱 전 원본 바이트로 검사. 서명 없는 요청과 옛 `X-Solapi-Secret`만 온 요청은 401. ② 시각: 문서대로 `|now−t| ≤ 300초`를 넘으면 401(재전송 때 `t`가 새로 붙는지 문서에 없어 거부해도 손실 없음 — 아래 정기 조회가 상태를 맞춘다). ③ 결속: URL `/kit/notify/webhooks/solapi/<endpoint_id>/`가 테넌트·대행사 계정·비밀을 정하고, 본문의 `messageId`가 그 테넌트의 `Message.provider_id`와 맞을 때만 재조회 대상 — 모르는 id는 무시·보안 기록. ④ 중복: 본문은 배열(여러 이벤트) — (`endpoint_id`, `messageId`, 이벤트 이름) 단위로 재조회를 한 번만 예약, 상태는 앞으로만 간다(`delivered`·`failed` 뒤 되돌림 없음), 대체 발송은 `fallback_of` 유일 제약으로 1회. ⑤ 누락 복구는 jobs 없이 코어 Outbox로: `accepted`를 기록하는 같은 트랜잭션에 상태 조회 Outbox 행(`due_at`=+10분)을 넣고, 조회 결과가 최종(`delivered`·`failed`)이 아니면 다음 조회 행을 간격을 늘려(10분·30분·2시간·6시간·24시간) 다시 넣는다 — 24시간 뒤에도 미확정이면 `unknown`·운영 알림. 웹훅이 먼저 와서 최종 상태가 되면 남은 조회 행은 할 일 없이 끝난다. 그래서 notify는 jobs에 의존하지 않고 K14(K13 Outbox 위)에서 완결된다. 비밀은 `EncryptedField`(M13, 없으면 설정값) — 키트가 웹훅 등록 때 무작위 생성. |
 | 이벤트 | `notify.message.sent`, `notify.message.failed`, `notify.message.delivered`(대행사 결과 웹훅 → 조회로 확인) |
 
-**Django**: `kit_notify`. `notify.send(template_key, to=..., vars=..., due_at=..., related=obj)`. 확장 지점 — 채널 어댑터, 수신자 해석(`recipient_for(user)`), 결과 웹훅 URL `/kit/notify/webhooks/<provider>/`.
+**Django**: `kit_notify`. `notify.send(template_key, to=..., vars=..., due_at=..., related=obj)`. 확장 지점 — 채널 어댑터(Slot `notify.channel`, 테넌트별 계정은 M0.1 「테넌트 바인딩」), 수신자 해석(`recipient_for(user)`), 결과 웹훅 URL `/kit/notify/webhooks/<provider>/`.
 **Spring**: `kit-notify` — `NotificationSender` 빈 + 같은 대기열.
 **시험 기준**: fake 채널로 예약 발송이 `due_at` 전에는 안 나감 / 예약 취소·시각 변경(queued) 성공, sending 이후 거부 / 알림톡 실패 → 키트가 SMS 대체 1회, 솔라피 어댑터가 만든 요청 본문에 `disableSms: true`(HTTP 가짜 서버로 본문 검사 — 응답 고정본은 솔라피 공식 문서 예시로 만들고 실계정 녹화는 L02에서 교체) / `purpose=ad` 알림톡 템플릿 저장 거부 / 광고성 밤 발송 차단 / 길이 벡터 `spec/vectors/notify/sms-length.json`: 한글 45자(90B) → SMS, 한글 46자(92B) → LMS, 영문 90자 → SMS·91자 → LMS, 한글 44자+영문 2자(90B) → SMS, 이모지 1개 포함 → `unencodable_char`, 2,001바이트 → 거부 / 발신번호 미등록 시 `kit_check` 실패 / 접수(accepted)와 전달(delivered)이 따로 기록 / 멱등 키 중복 0 / 템플릿 변수 누락 시 발송 전 오류 / 결과 웹훅 벡터 `spec/vectors/notify/solapi-webhook.json`(문서 예시 본문·비밀·`t`로 만든 서명): 맞는 서명 → 재조회 예약, 본문 1바이트 바꿈·서명 없음·`X-Solapi-Secret`만·301초 지난 `t` → 401, **위조한 알림톡 실패 통보(서명 틀림, 또는 서명은 맞지만 조회 결과가 delivered) → 대체 SMS 0건**, 다른 테넌트의 `messageId` → 무시·보안 기록·발송 0, 같은 실패 통보 2번(재전송) → 대체 1건 / 웹훅이 오지 않음 → FixedClock으로 시각을 넘기면 Outbox 상태 조회로 `delivered`(jobs 모듈 미설치 상태에서), 24시간 미확정 → `unknown`·운영 알림.
 **범위 밖**: 앱 푸시(FCM), 친구톡, 대량 마케팅 캠페인 관리, 수신 통계 대시보드.
@@ -319,7 +434,7 @@ SANDCORP_KIT = {
 | 오류 파일 | 원본에 「오류」 열을 더한 xlsx 내려받기 — 고쳐서 다시 올린다. 올린 사람과 `sheets.import` 스코프 보유자만, 서명 주소 300초, 원본·오류 파일은 7일 뒤 삭제(설정). |
 | 이벤트 | `sheets.import.committed` |
 
-**Django**: `kit_sheets`. 확장 지점 — `SheetSpec` 등록, 열 타입 추가, 줄 저장 함수(`save_row`, 필수 — 업무 서비스 함수).
+**Django**: `kit_sheets`. 확장 지점 — `SheetSpec` 등록(Registry `SHEETS`, M0.1), 열 타입 추가, 줄 저장 함수(`save_row`, 필수 — 업무 서비스 함수).
 **Spring**: `kit-sheets` — Apache POI SXSSF + 같은 오류 규약.
 **시험 기준**: `spec/vectors/sheets/` 파싱 벡터(전화 `01000001234`→`010-0000-1234`, 날짜 엑셀 일련번호, 금액 `1,000원`) / 오류 좌표 벡터: 입력 파일(`spec/vectors/sheets/import/*.xlsx`)마다 기대 오류 목록 `[{row, column, code}]`과 **정확히 같은 집합**(행 번호는 엑셀 표시 행, 제목 줄=1, 열은 제목 문자열) / all_or_nothing 중 하나 실패면 0줄 / 미리보기 뒤 참조 대상 삭제 → 확정 시 `revalidation_failed` / 같은 작업 동시 확정 2건 → 1건만 / 수식 벡터: `=1+1`·`@SUM(A1)`·`+cmd` 값이 내보낸 xlsx에서 문자열 셀, CSV에서 `'` 접두 / 11MB·zip 폭탄·5만1줄 거부 / 내보낸 파일을 그대로 가져오면 변경 0 / 다른 테넌트 참조 `not_found` / 오류 파일을 다른 직원(스코프 없음)이 받으면 403.
 **범위 밖**: 서식이 자유로운 엑셀(병합 셀 양식) 해석, 수식 계산, 구글 시트 실시간 동기화.
@@ -354,7 +469,7 @@ SANDCORP_KIT = {
 
 | 규약 | 내용 |
 |---|---|
-| `Gateway` | `prepare(order) -> CheckoutParams`(키트가 만든 `payment_id`·금액·상점 식별자), `complete(payment, client_result) -> PaymentResult` = **결제 결과 확인**(어댑터마다 다름: 토스는 `paymentKey`로 승인 API 호출, 포트원 V2는 `GET /payments/{paymentId}` 조회 후 금액·상태 검증), `confirm_manual(payment, payment_token)`(포트원 수동 승인 채널만 — `caps.manual_confirm`), `cancel(payment, amount, reason, idempotency_key)`, `verify_webhook(request) -> Event`, `fetch(payment)`(재조회). 어댑터 `toss`, `portone`(V2), `fake`. 각 어댑터는 `caps`(manual_confirm·partial_cancel·virtual_account 등) 선언. |
+| `Gateway` | `prepare(order) -> CheckoutParams`(키트가 만든 `payment_id`·금액·상점 식별자), `complete(payment, client_result) -> PaymentResult` = **결제 결과 확인**(어댑터마다 다름: 토스는 `paymentKey`로 승인 API 호출, 포트원 V2는 `GET /payments/{paymentId}` 조회 후 금액·상태 검증), `confirm_manual(payment, payment_token)`(포트원 수동 승인 채널만 — `caps.manual_confirm`), `cancel(payment, amount, reason, idempotency_key)`, `verify_webhook(request) -> Event`, `fetch(payment)`(재조회). Slot `payments.gateway`(M0.1, keyed — 키는 PG 이름, `per_tenant` — 테넌트마다 상점): 어댑터 `toss`, `portone`(V2), `fake`. caps `GatewayCaps(manual_confirm, partial_cancel, virtual_account)`. `Payment.gateway`·`store_id`가 결제 때의 (어댑터, 계정)이고 재조회·취소·웹훅은 그 계정으로(M0.1 「외부 효과와 계정」). |
 | 결제수단 | 첫 판 지원: 카드·간편결제(토스페이·카카오페이·네이버페이 — PG가 주는 범위). 가상계좌는 `waiting_deposit` 상태로 받되 첫 판 데모 범위 밖. 그 밖은 범위 밖. |
 | `Payment` | `id`(= PG에 넘기는 `payment_id`/`orderId`), `tenant`, `order_ref`, `amount`, `currency=KRW`, `status`(ready·pending·waiting_deposit·paid·partial_cancelled·cancelled·failed·expired·unknown), `gateway`, `store_id`(상점·채널), `pg_tid`, `method`, `paid_at`, `receipt_url`, `raw`(마스킹), `last_event_at`(PG 이벤트 시각), `version` |
 | `Refund` | `payment`, `amount`, `reason`, `status`(reserved·requested·completed·failed·unknown), `requested_by_user`, `idempotency_key`, `pg_cancel_id` |
@@ -364,7 +479,7 @@ SANDCORP_KIT = {
 | 정산 | `SettlementPeriod`(기간·상태 open·closing·closed), `SettlementLine`(정산 대상·매출·환불·수수료·지급액). 수수료 계산은 확장 지점 `fee_rule(line)`(기본 0). 마감은 M12 작업(jobs 필수), 마감 뒤 수정은 조정 줄로만. 정산서는 M10. |
 | 이벤트 | `payments.payment.paid`, `payments.payment.cancelled`, `payments.refund.completed`, `payments.settlement.closed` |
 
-**Django**: `kit_payments`. 확장 지점 — 주문 해석(`resolve_order(order_ref) -> amount, name`), 수수료 규칙, 환불 정책, 정산 대상 분류.
+**Django**: `kit_payments`. 확장 지점 — PG 어댑터(Slot `payments.gateway`), 주문 해석(`resolve_order(order_ref) -> amount, name`), 수수료 규칙, 환불 정책, 정산 대상 분류.
 **Spring**: `kit-payments` — 같은 `Gateway` 인터페이스, WebClient.
 **시험 기준**: fake 어댑터와 PG 공식 문서 예시로 만든 응답 고정본(`spec/vectors/payments/recorded/<pg>/`, HTTP 가짜 서버가 재생 — 실계정 샌드박스 녹화로 교체는 L01)으로 결제 결과 확인(토스 승인 / 포트원 조회 검증)·부분 취소·전체 취소 / 금액 조작·다른 상점·다른 `payment_id` 응답 거부 / 웹훅 위조 거부, 같은 웹훅 2번·역순(취소 → 결제) 수신해도 최종 상태 같음 / `eventId` 없는 `PAYMENT_STATUS_CHANGED`를 전송 id만 바꿔 3번 → 재조회 3회, 상태 저장·`payments.payment.paid` 이벤트는 각 1회, `eventId` 있는 이벤트 재전송 → 재조회 없이 버림 / 승인 응답 타임아웃 → `unknown` → 재조회로 paid / 동시 환불 2건(합이 결제액 초과) → 1건만 예약 / 환불 PG 성공 후 응답 유실 → `unknown` 유지, 재조회로 completed, 재요청해도 PG 취소 1회 / 갱신 순서 시험(장벽으로 끼워 넣기): A가 `paid` 조회 뒤 멈춤 → B(취소 웹훅)가 `cancelled` 저장 → A 저장 시도 → 영향 행 0 → 재조회 → 최종 `cancelled`(되돌림 0), 정기 재조회와 환불 응답이 겹쳐도 같음 / 일할 벡터(월 중간 해지, 회차제, 반올림 인자별) / 마감 뒤 수정 거부.
 **범위 밖**: 정기결제(빌링키), 에스크로, 현금영수증·세금계산서 발행, 해외 결제.
@@ -385,7 +500,7 @@ SANDCORP_KIT = {
 | 증거 검증 | `kit_documents verify <파일>`: 완료본 해시가 기록과 같은지, 원본 해시가 요청에 묶인 해시와 같은지, 감사 사슬이 이어지는지를 검사해 보고서를 낸다. 한계(실명 미확인·간이 전자서명)도 보고서에 적는다. |
 | 이벤트 | `documents.document.issued`, `documents.sign.completed` |
 
-**Django**: `kit_documents`. 확장 지점 — 템플릿, 번호 형식, 서명 페이지 문구.
+**Django**: `kit_documents`. 확장 지점 — 템플릿, 번호 형식, 서명 페이지 문구. PDF 렌더러는 Slot이 아니다(M0.1 「Slot이 아닌 것」), 파일·발송은 storage·notify Slot을 거친다.
 **Spring**: `kit-documents` — openhtmltopdf + 같은 표.
 **시험 기준**: 같은 데이터·판이면 같은 내용 — 판정: `pdftotext` 추출 텍스트가 기준 텍스트(`spec/vectors/documents/*.txt`)와 정확히 같고, `pdffonts` 결과 모든 글꼴이 `emb=yes`이며 Pretendard/Noto Sans KR 부분집합만, 쪽 수 같음(PDF 바이트 해시는 생성 시각 때문에 비교하지 않는다) / 템플릿에 `<img src="file:///etc/passwd">`·`http://169.254.169.254/` → 렌더링 결과에 그 내용 없음·요청 0 / 무한 루프 CSS(거대 표) → 30초에 `render_failed` / 연번 동시 발행 중복 0 / 코드 5회 틀리면 잠김 / 재발행 뒤 옛 서명 요청 거부 / 서명 뒤 원본 해시 바뀌면 `verify` 실패 / 만료 링크 거부 / 완료본 교부 기록.
 **범위 밖**(D2): 공동인증서 등 인증서 기반 전자서명, 외부 전자계약 서비스 연동, 문서 편집기.
@@ -396,13 +511,13 @@ SANDCORP_KIT = {
 
 | 규약 | 내용 |
 |---|---|
-| `StorageBackend` | `put(key, stream, content_type)`, `open(key)`, `delete(key)`, `signed_url(key, method=GET·PUT, expires=300, filename=None)`. 어댑터 `local`(HMAC 서명 + Django 뷰), `s3`(AWS·NCP Object Storage·R2·MinIO), `fake`. |
+| `StorageBackend` | `put(key, stream, content_type)`, `open(key)`, `delete(key)`, `signed_url(key, method=GET·PUT, expires=300, filename=None)`. Slot `storage.backend`(M0.1, single, `per_tenant` 아님 — 테넌트는 키 접두어로 갈린다): 어댑터 `local`(HMAC 서명 + Django 뷰), `s3`(AWS·NCP Object Storage·R2·MinIO — `[s3]` extras는 어댑터 모듈 안에서만 import), `fake`. |
 | `StoredFile` | `id`, `tenant`, `key`(`<tenant>/<purpose>/<ULID>`), `name`, `size`, `content_type`, `sha256`, `owner`, `purpose`, `related`, `retain_until`, `status`(pending·ready·deleted) |
 | 올리기 | 서명된 PUT은 **임시 키** `<tenant>/_incoming/<ULID>`에만(300초, `Content-Length` 상한·`Content-Type` 서명에 포함) → `complete` 호출 → 서버가 임시 객체를 **한 번 읽으며** 크기·해시·형식을 계산하는 동시에 같은 바이트를 **불변 키** `<tenant>/<purpose>/<ULID>`로 올린다(스트리밍 멀티파트 업로드) → 해시·크기가 맞으면 ready, 틀리면 불변 키 객체 삭제. 검증한 바이트와 불변 키 바이트가 같은 스트림이라 검증과 복사 사이에 임시 객체를 덮어써도 소용없다(버킷 버전 관리·S3 호환 저장소의 조건부 복사 지원 여부에 기대지 않는다). 최적화로 서버 쪽 `CopyObject`를 쓸 때는 버전 관리가 켜진 버킷에서 검증한 `VersionId`를 `x-amz-copy-source`에 고정하거나 `x-amz-copy-source-if-match`(검증 때 ETag)를 걸고, 복사본을 다시 읽어 해시를 재확인한 뒤에만 ready — 이 길은 설정 `STORAGE_SERVER_COPY=True`일 때만. 임시 객체 삭제. 불변 키에는 PUT 서명 주소를 내지 않으므로 ready 뒤 덮어쓸 수 없다. 처리 안 된 임시 객체는 하루 뒤 정리(버킷 수명 주기 규칙). 허용 형식·최대 크기는 purpose별. |
 | 권한 | 서명 주소 발급 전 perm `check`. 주소에 테넌트 접두어 강제. |
 | 이벤트 | `storage.file.ready`, `storage.file.deleted` |
 
-**Django**: `kit_storage`. Django `Storage` API와 별개(미디어 필드는 `KitFileField`가 `StoredFile`을 가리킨다). 확장 지점 — purpose 정책.
+**Django**: `kit_storage`. Django `Storage` API와 별개(미디어 필드는 `KitFileField`가 `StoredFile`을 가리킨다). 확장 지점 — 저장소 어댑터(Slot `storage.backend`), purpose 정책.
 **Spring**: `kit-storage` — AWS SDK v2 S3 Presigner.
 **시험 기준**: MinIO 컨테이너로 서명 PUT·GET / 만료 주소 거부 / 다른 테넌트 키 서명 거부 / 크기·해시 불일치 시 ready 안 됨 / `complete` 뒤 살아 있는 PUT 주소로 다시 올려도 ready 파일의 바이트·해시 그대로(임시 키에만 써짐) / 경합 시험: fake 저장소가 `complete`의 읽기 도중(첫 청크 뒤) 임시 객체를 다른 바이트로 바꿔도 불변 키 바이트의 해시 = 기록된 `sha256` / `STORAGE_SERVER_COPY=True`에서 검증 뒤 덮어쓰기 → 조건부 복사 실패 또는 재확인 불일치로 ready 안 됨 / 불변 키로 PUT 서명 요청 거부.
 **범위 밖**: 바이러스 검사, 이미지 변환·썸네일, CDN.
@@ -420,7 +535,7 @@ SANDCORP_KIT = {
 | 운영 | `manage.py kit_jobs list|run <key>|history`. 실패는 notify로 운영자에게(M14). |
 | 이벤트 | `jobs.run.failed` |
 
-**Django**: `kit_jobs`. 확장 지점 — 작업 등록.
+**Django**: `kit_jobs`. 확장 지점 — 작업 등록(Registry `JOBS`, M0.1).
 **Spring**: `kit-jobs` — ShedLock 방식 잠금 + 같은 `JobRun` 표.
 **시험 기준**: FixedClock으로 놓친 실행 정책 / 워커 둘에 실행 1회 / 테넌트 셋 × 같은 작업 → 하위 실행 3건(충돌 없음), B 실패해도 A·C ok, 같은 회차 부모·global·하위를 워커 둘이 동시에 만들기(장벽으로 맞춰 실제 DB에서 경합) → 각 1행만(PostgreSQL·MySQL 8.4 CI 서비스 컨테이너 각각 — SQLite 대체 금지) / 실행 중 워커 죽임 → 임대 만료 뒤 재실행, 외부 효과(fake 발송) 1회 / timeout 기록 / 일회성 작업 취소.
 **범위 밖**: 작업 흐름(DAG), 분산 큐, 화면에서 cron 편집.
@@ -453,7 +568,7 @@ SANDCORP_KIT = {
 |---|---|
 | `ops/django/Dockerfile` | 다단계, uv, 비루트 사용자, `vendor/` 휠만으로 설치 |
 | `ops/django/compose.yml` | app(gunicorn)·worker(`kit_worker`)·watchdog(`kit_watchdog`)·db(PostgreSQL)·caddy(TLS 자동)·minio(선택) |
-| 설정 점검 | `manage.py kit_check` — DEBUG·SECRET·서명 키·암호화 키·외부 어댑터 fake 여부·TLS·백업 설정 확인, 실패 시 0 아닌 종료 |
+| 설정 점검 | `manage.py kit_check` — DEBUG·SECRET·서명 키·암호화 키·TLS·백업 설정 확인 + M0.1 시작 검사(system check, `SlotBinding` 검사, 바인딩된 어댑터 `health`), 실패 시 0 아닌 종료. `--demo`는 M0.1 `DEMO_MODE` 검사를 더한다 |
 | 백업 | `ops/backup.sh`: pg_dump + 파일 저장소 → 고객 지정 S3/외장 경로, 일 7·주 4·월 6 보관, 복원 시험 스크립트 `restore-check.sh`(복구 키 적재 → 복원 → `reapply-purges` → 재암호화 → 기동 순서 강제). 파기 원장 `_purge-ledger/`와 복구용 키는 백업 경로와 다른 곳에 둔다. |
 | 상태 감시 | `/healthz`·`/readyz`. 감시는 워커 밖의 별도 프로세스: compose의 `watchdog` 서비스(같은 이미지, `manage.py kit_watchdog` 5분 주기 루프 — 워커와 다른 컨테이너, `restart: always`) 또는 compose 없는 서버면 systemd 타이머 `kit-watchdog.timer`. 확인: 워커 박동(`WorkerHeartbeat` 90초 이내)·디스크·백업 나이·Outbox dead·작업 실패·`unknown` 결제/메시지. 알림은 Outbox를 거치지 않고 감시 프로세스가 직접 보낸다(워커가 죽어 있어도 나가도록 — 메일 SMTP 직접 + 선택 SMS). 같은 문제는 1시간에 1번만 다시 알림. |
 | 인수 문서 | `ops/HANDOVER.md` 틀: 접속·계정·백업 위치·복원 순서·외부 계정 목록·연락처 |
@@ -537,19 +652,30 @@ ui ←─ spec/openapi (core 목록·audit·ai·sheets·storage)
 | K23 | UI 대시보드·자동화·가져오기: `StatTile`·`TrendChart`·`AiSummaryCard`·`NextActionBox`·`ConnectionList`·`RuleCard`·`RunLog`·`AiBadge`·`ImportWizard`, 데모 dashboard·automation 화면, 타입 다섯 캡처(M8 판정 기준) | K22, K20, K17 |
 | K24 | 납품 묶음: 태그 빌드·`tools/kit-vendor`(휠 + sdist·npm tgz·`SHA256SUMS`를 고객 저장소 `vendor/`로, 선택 `--with-deps`는 제3자 의존성까지 휠하우스·npm 캐시로 묶음)·변경 기록. 완료 판정 둘: ① 기본 묶음 — 깨끗한 컨테이너에서 네트워크를 공개 레지스트리(PyPI·npm)만 허용하고 샌드코프 GitHub·패키지 레지스트리·ssh는 차단한 채 데모 백엔드·프런트 빌드·시험 통과, ② `--with-deps` 묶음 — 네트워크 완전 차단 상태에서 같은 빌드·시험 통과. 1차 납품은 이 티켓부터 가능 | K23 |
 
+### 6.2a Django — 코어 확장 (사슬 C 뒤·사슬 D 앞 — D6)
+
+M0.1을 세우고 지금 있는 어댑터·등록부를 옮긴다. 사슬 D(K25–K27)의 새 어댑터는 처음부터 Slot 꼴로 만든다. 옮기는 티켓의 공통 완료 조건: 동작 그대로 — 기존 단위·데모 시험이 import와 덮어쓰기 호출만 이전 표대로 바꾼 채 전부 통과(의도한 변경은 M0.1 이전 표 「비고」에 적은 것뿐).
+
+| 티켓 | 조각 | 앞 티켓 |
+|---|---|---|
+| X01 | 코어 확장 바탕 + 알림 채널 이전: `sandcorp_kit.core.ext`(`Slot`·`Slots`·`Adapter`·`Health`·`Registry`·`RegistryConflict`·`isolated()` autouse 고정구)·설정 `SLOTS`·`ADAPTERS`·`DEMO_MODE`·system check `kit_core.E1xx`(빈 필수 자리·인터페이스·caps 형식·extras import·모르는 이름)·`resolve`의 `DemoModeViolation`·어댑터 직접 생성 금지 AST 검사, `notify.channel` Slot으로 smtp·solapi·fake 이전(`ChannelCaps`, `(options)` 생성자, 계정 `SENDER`), `kit_slots list`, `spec/modules/core.md` 「확장」 절. 데모 「예약 확정 메일」·하루 전 알림톡이 Slot 해석으로 돌고, 데모 settings에 `DEMO_MODE=1` + smtp 바인딩 → check 오류, check를 건너뛰어도 발송 때 `DemoModeViolation`·SMTP 연결 0 | K14, K24(순서 — 사슬 C 뒤) |
+| X02 | AI 제공자 이전 + 연결 상태: `ai.provider` Slot(anthropic·openai·fake, 해석마다 새 인스턴스, `ADAPTERS` 계정)·`ai.checks`의 고정 제공자 집합을 Slot 검사로·`ai/connections.py`가 `Adapter.fake`·바인딩을 읽음·`health()`를 anthropic·openai·solapi에(문서의 읽기 API, 문서 예시 고정본 — 3초 초과·예외 → `down`). 데모 대시보드 `summary.daily`가 Slot으로 돌고, 이름이 `Fake`로 시작하지 않는 고객 fake 어댑터도 `GET /kit/ai/connections`에 `fake`로 나옴 | X01 |
+| X03 | Registry 이전: MCP `TOOLS`·AI `ACTIONS`·조건 연산자 `OPERATORS`·Outbox `HANDLERS`·jobs `JOBS`·sheets `SHEETS`를 `Registry`로(공개 데코레이터·조회 함수 이름 유지), 시험 도우미 `registered`·`unregister`를 `override`·`isolated()`로, Outbox topic 겹침 감지, `kit_slots list`에 Registry 표. 데모 앱이 같은 MCP 도구 이름을 다른 handler로 두 번 등록하면 기동(check) 실패, 데모 시나리오 시험 전부 그대로 | X01 |
+| X04 | 테넌트 바인딩: `SlotBinding`(계정 이름만, 비밀 없음)·해석 순서(테넌트 → 설정 → default)·`kit_slots bind/unbind`(감사 `core.slot_binding.changed`)·`Message.adapter/account`·`WebhookEndpoint.account`·재조회는 기록된 계정으로·바인딩 검사 함수(K32 `kit_check`가 부른다). 데모 다중 테넌트 두 학원이 서로 다른 솔라피 계정(fake, 계정 이름 기록)으로 알림톡 — 바인딩 바꾼 뒤 앞 메시지 상태 조회는 옛 계정, A 엔드포인트로 온 B 메시지 id는 무시·보안 기록 | X01 |
+
 ### 6.3 Django — 2차
 
 | 티켓 | 조각 | 앞 티켓 |
 |---|---|---|
-| K25 | 저장소: `StorageBackend`(local·s3·fake)·`StoredFile`·임시 키 PUT → 한 번 읽기로 검증·불변 키 쓰기(선택 조건부 서버 복사 + 재확인)·서명 GET·`KitFileField`, 데모 수강생 첨부 파일 | K05 |
-| K26 | 결제 공통·토스: `Gateway`(결제 결과 확인·`caps`)·`Payment`(미확정 상태·결속 검사)·환불 예약·판 번호 조건부 상태 저장(충돌 시 재조회)·웹훅(중복·역순, `eventId` 없는 웹훅은 매번 재조회·멱등 반영)·정기 재조회 작업, 데모 수강료 결제와 환불(사람 승인) — fake 토스와 문서 예시 고정본으로. 토스 테스트 키 샌드박스는 L01 | K12, K04, K15, K19 |
+| K25 | 저장소: `StorageBackend`(Slot `storage.backend` — local·s3·fake, `[s3]`는 어댑터 모듈 안에서만)·`StoredFile`·임시 키 PUT → 한 번 읽기로 검증·불변 키 쓰기(선택 조건부 서버 복사 + 재확인)·서명 GET·`KitFileField`, 데모 수강생 첨부 파일 | K05, X01 |
+| K26 | 결제 공통·토스: `Gateway`(Slot `payments.gateway`·`GatewayCaps`·테넌트별 상점 바인딩)·`Payment`(미확정 상태·결속 검사)·환불 예약·판 번호 조건부 상태 저장(충돌 시 재조회)·웹훅(중복·역순, `eventId` 없는 웹훅은 매번 재조회·멱등 반영)·정기 재조회 작업, 데모 수강료 결제와 환불(사람 승인) — fake 토스와 문서 예시 고정본으로. 토스 테스트 키 샌드박스는 L01 | K12, K04, K15, K19, X04 |
 | K27 | 결제 포트원·일할·정산: 포트원 V2 어댑터(`paymentId` 조회 검증, 수동 승인 `caps`, 문서 예시 고정본), `prorate` 벡터, `SettlementPeriod`·마감 작업·`fee_rule`, 데모 중도 환불(학원 정책은 `example/policies.py`)·월 정산 마감 | K26 |
 | K28 | 문서 PDF: 템플릿·렌더링 경계(fetcher·시간·메모리)·연번·발행·해시, 데모 견적서·정산서 PDF(추출 텍스트·글꼴 검사) | K25, K27 |
 | K29 | 전자서명(간이 — D2): 문서 판 결속 서명 요청·연락처 코드(시도 제한)·서명 방식 동의·서명·완료본 교부·`verify` 명령·감사 해시 사슬(K04 `HASH_CHAIN`), 데모 수강 계약서 서명(코드는 fake 채널로 받음) | K28, K14 |
 | K30 | 개인정보 노출: `pii` 표시·마스킹(API·엑셀·감사·AI 입력)·`reveal`·`AccessLog`(다운로드 사유·K04 해시 사슬·보관 기간)·`access-review`, 데모 「수강생 전화는 마스킹, 원장만 원문 열람, 엑셀 내보내기에 사유·접속기록」 | K17, K18, K04 |
 | K31 | 개인정보 암호화·파기: `EncryptedField`·키 회전/재암호화/운영 제거/복구 키 보관/폐기·블라인드 인덱스·`rrn` 법적 근거·`RetentionPolicy`(딸린 데이터·`legal_hold`)·`PurgeLedger`(DB 밖)·`reapply-purges`, 데모 「수강 종료 3년 지난 수강생 파기 — 결제 기록은 법정 보관으로 남음, 파기 전 백업을 복원해도 재적용 뒤 다시 없음」 | K30, K15, K25 |
-| K32 | 운영 템플릿: Dockerfile(`vendor/`만으로 설치)·compose(watchdog 포함)·`kit_check`·백업/복원(`restore-check.sh` 순서 강제)·`kit_watchdog`, 데모를 빈 VM에 올려 워커 정지 알림까지 | K24, K15, K25, K31 |
-| K33 | 데모 공개(D5): `demo.sandcorp.co.kr`에 K32 묶음으로 배포. 완료 조건 — ① 가짜 데이터만: `DEMO_MODE=1`에서 `kit_check --demo`가 fake 아닌 어댑터·실 키·실 수신 번호가 하나라도 있으면 실패, 시드는 가상 이름·`010-0000-xxxx`·`example.com` 메일만, ② 초기화: 매일 04:00 KST에 DB·저장소를 시드 스냅숏으로 되돌리는 `global` 작업, 화면 머리띠에 다음 초기화 시각, ③ 악용 방지: 공용 체험 계정(역할별) 로그인만·가입·비밀번호 변경·OAuth 클라이언트 등록·CIMD 조회 끔(claude.ai 고정 클라이언트만 허용), IP당 쓰기 분당 30·업로드 1MB·하루 20개, 자유 입력 텍스트는 다른 방문자 화면에 노출 안 되게 세션별 임시 테넌트(2시간 만료, 시드 복제)로 분리, PDF 렌더링 분당 5, 발송·결제·AI는 fake라 외부 비용 0, `robots.txt` 차단·`noindex`, ④ 시험: 공개 주소에 대해 Playwright 시나리오 1·2·3·5·7 통과(시나리오 1은 공개 모드에서 「공용 관리자 체험 계정 로그인 → 역할이 관리자로 보임」으로 치환 — 소셜 로그인·역할 배정은 꺼져 있으므로 「소셜 로그인 버튼 없음·가입 거부」도 함께 확인), 쓰기 한도 초과 시 429, 다음 날 초기화 뒤 방문자 데이터 0 | K32, K31, K29, K23 |
+| K32 | 운영 템플릿: Dockerfile(`vendor/`만으로 설치)·compose(watchdog 포함)·`kit_check`(M0.1 시작 검사·바인딩 검사·`health`)·백업/복원(`restore-check.sh` 순서 강제)·`kit_watchdog`, 데모를 빈 VM에 올려 워커 정지 알림까지 | K24, K15, K25, K31, X02, X04 |
+| K33 | 데모 공개(D5): `demo.sandcorp.co.kr`에 K32 묶음으로 배포. 완료 조건 — ① 가짜 데이터만: `DEMO_MODE=1`에서 `kit_check --demo`가 fake 아닌 어댑터(M0.1 `DEMO_MODE` 검사)·실 키·실 수신 번호가 하나라도 있으면 실패, 시드는 가상 이름·`010-0000-xxxx`·`example.com` 메일만, ② 초기화: 매일 04:00 KST에 DB·저장소를 시드 스냅숏으로 되돌리는 `global` 작업, 화면 머리띠에 다음 초기화 시각, ③ 악용 방지: 공용 체험 계정(역할별) 로그인만·가입·비밀번호 변경·OAuth 클라이언트 등록·CIMD 조회 끔(claude.ai 고정 클라이언트만 허용), IP당 쓰기 분당 30·업로드 1MB·하루 20개, 자유 입력 텍스트는 다른 방문자 화면에 노출 안 되게 세션별 임시 테넌트(2시간 만료, 시드 복제)로 분리, PDF 렌더링 분당 5, 발송·결제·AI는 fake라 외부 비용 0, `robots.txt` 차단·`noindex`, ④ 시험: 공개 주소에 대해 Playwright 시나리오 1·2·3·5·7 통과(시나리오 1은 공개 모드에서 「공용 관리자 체험 계정 로그인 → 역할이 관리자로 보임」으로 치환 — 소셜 로그인·역할 배정은 꺼져 있으므로 「소셜 로그인 버튼 없음·가입 거부」도 함께 확인), 쓰기 한도 초과 시 429, 다음 날 초기화 뒤 방문자 데이터 0 | K32, K31, K29, K23 |
 
 ### 6.4 Spring(Kotlin)
 
@@ -557,7 +683,7 @@ ui ←─ spec/openapi (core 목록·audit·ai·sheets·storage)
 
 | 티켓 | 조각 | 앞 티켓 |
 |---|---|---|
-| S01 | Gradle 다중 모듈·Spring Boot 스타터 뼈대·벡터 실행기·예제 앱·로컬 Maven 저장소 납품 묶음(POM·Gradle 모듈 메타데이터·잠금 파일) | K24 |
+| S01 | Gradle 다중 모듈·Spring Boot 스타터 뼈대·M0.1 코어 확장(`SlotDefinition`·`KitSlots`·`KitAdapter`·`KitRegistry` — 개념 표대로)·벡터 실행기·예제 앱·로컬 Maven 저장소 납품 묶음(POM·Gradle 모듈 메타데이터·잠금 파일) | K24 |
 | S02 | core + audit + perm: 데모 「담당 강사가 자기 수업 예약 수정 → 감사 타임라인, 다른 강사는 거부 + 보안 기록」, 테넌트 우회 벡터 | S01 |
 | S03 | auth(Spring Authorization Server·소셜 프리셋·자원 서버) | S02 |
 | S04 | mcp(Spring AI MCP Server + 거르기·확인·감사) | S03 |
@@ -580,9 +706,9 @@ ui ←─ spec/openapi (core 목록·audit·ai·sheets·storage)
 | L04 | LLM 실호출: anthropic·openai 키로 용도별 1회씩·사용량→비용 정산 대조·대체 모델, 녹화 교체, 월 한도 설정 | K18 · LLM 키 |
 | L05 | claude.ai 커넥터 수동 시험: 공개 데모 주소에 claude.ai 커넥터를 연결해 authorize→token→`list_bookings` 1회 | K33 |
 
-티켓 수: Django 33 + Spring 8 + 실연동 5 = **46**.
+티켓 수: Django 33 + 코어 확장 4(X01–X04) + Spring 8 + 실연동 5 = **50**.
 
-옛 번호 → 새 번호(초안 1 → 2): K01–K12 그대로 / K13+K14 → K13(합침) / K15 → K14 / K25 → K15(1차로 당김) / K16 → K16 / K17 → K17 / K18 → K18 / K19 → K19 / K20 → K20 / K21 → K21 / K22 → K22 / K23 → K23 / K32(납품 묶음) → K24 / K24 → K25 / K26 → K26 / K27 → K27 / K28 → K28 / K29 → K29 / K30 → K30·K31(나눔) / K31 → K32. 초안 3에서 K33·L01–L05 추가(번호 변화 없음).
+옛 번호 → 새 번호(초안 1 → 2): K01–K12 그대로 / K13+K14 → K13(합침) / K15 → K14 / K25 → K15(1차로 당김) / K16 → K16 / K17 → K17 / K18 → K18 / K19 → K19 / K20 → K20 / K21 → K21 / K22 → K22 / K23 → K23 / K32(납품 묶음) → K24 / K24 → K25 / K26 → K26 / K27 → K27 / K28 → K28 / K29 → K29 / K30 → K30·K31(나눔) / K31 → K32. 초안 3에서 K33·L01–L05 추가(번호 변화 없음). D6에서 X01–X04 추가(K 번호 변화 없음 — 사슬 C·D가 이미 K 번호로 돌고 있어 끼워 넣지 않고 따로 붙인다).
 
 ## 7. 데모 앱·통합 시험
 
@@ -635,7 +761,7 @@ ui ←─ spec/openapi (core 목록·audit·ai·sheets·storage)
 
 ## 10. 결정
 
-모두 결정됨(대표, 2026-12-01, 항목 77).
+D1–D5 결정됨(대표, 2026-12-01, 항목 77). D6 결정됨(대표, 2026-12-01).
 
 | # | 결정 | 결과 | 반영 위치 |
 |---|---|---|---|
@@ -644,6 +770,7 @@ ui ←─ spec/openapi (core 목록·audit·ai·sheets·storage)
 | D3 | 개발·시험용 외부 계정(토스페이먼츠·포트원, 솔라피, 카카오·네이버·구글 개발자 앱, LLM 키) | 나중에 만든다. 그때까지 모든 시험은 fake 어댑터나 문서 예시 고정본·녹화 재생으로 돌고, 어떤 K·S 티켓도 완료 판정에 실계정이 필요하지 않다. 실연동 시험은 계정이 생긴 뒤 L01–L05로 분리. 계정을 열 때 회사 명의, LLM은 월 한도를 건다. 실제 납품에서는 전부 고객 명의로 다시 연다. | 0절 원칙, M2·M6·M9 시험, K08·K14·K18·K26·K27, 6.5 |
 | D4 | 알림 대행사 첫 연동 | 솔라피. NHN Cloud 등은 고객 요구 시. | M6, K14, L02 |
 | D5 | 데모 공개 | booking-settlement 데모를 `demo.sandcorp.co.kr`(demo 하위 도메인)에 fake 연동 상태로 공개하고 크몽 포트폴리오 링크로 쓴다. 공개 조건(가짜 데이터·매일 초기화·악용 방지)은 K33 완료 조건. | 7절, K33, L05 |
+| D6 | DDD용 공통 확장 | 코어에 확장 패키지(Slot·Slots·Adapter·Registry)를 한 벌 두고 기존 어댑터·등록부를 그리로 옮긴다. 사슬 C 뒤·사슬 D 앞의 별도 스펙이고, 사슬 D의 새 어댑터(포트원·s3 등)는 처음부터 이 꼴로 만든다. Spring도 이름과 뜻이 같은 개념을 둔다. | M0.1, 6.2a X01–X04, K25–K27·K32·S01 |
 
 ## 11. 리뷰 반영 기록
 
