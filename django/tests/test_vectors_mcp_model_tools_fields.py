@@ -24,20 +24,26 @@ SCOPES = {"read": "student.read", "write": "student.update"}
 pytestmark = pytest.mark.django_db
 
 
-def _toolset(write_fields: list[str]) -> ModelToolset:
+def _toolset(list_fields: list[str], write_fields: list[str]) -> ModelToolset:
     service = SimpleNamespace(update=lambda principal, pk, values: Student.objects.get(pk=pk))
-    listing = ListSpec(Student, fields=["name"])
+    listing = ListSpec(Student, fields=list_fields)
     return ModelToolset(Student, listing, scopes=SCOPES, write_fields=write_fields, service=service)
 
 
-@pytest.mark.parametrize("case", cases(VECTOR, {"write_fields", "scopes", "arguments"}))
+@pytest.mark.parametrize(
+    "case", cases(VECTOR, {"list_fields", "write_fields", "scopes", "arguments"})
+)
 def test_mcp_model_tools_fields(case: Case) -> None:
     expect = case["expect"]
     if expect["registration_error"]:
         with pytest.raises(ImproperlyConfigured):
-            _toolset(case["write_fields"])
+            _toolset(case["list_fields"], case["write_fields"])
         return
-    update = next(t for t in _toolset(case["write_fields"]).tools() if t.name == "update_student")
+    update = next(
+        t
+        for t in _toolset(case["list_fields"], case["write_fields"]).tools()
+        if t.name == "update_student"
+    )
     tenant = Tenant.objects.create(slug="hanbit", name="hanbit")
     with with_tenant(tenant):
         student = Student.objects.create(name="Student A", phone="010-0000-0001")

@@ -1,17 +1,19 @@
 {
   "vector": "mcp/model-tools-fields",
   "spec": "spec/modules/mcp.md#model-tools",
-  "description": "Model tool write fields and confirm preview follow M0 field visibility: secret fields cannot be write fields, a read_scope field shows no current value to a principal without that scope",
+  "description": "Model tool write fields and confirm preview follow M0 field visibility: secret fields cannot be write fields; the preview shows a current value only for a field in the ListSpec output fields the principal may read (default deny)",
   "runner": {
-    "write_fields": "ModelToolset(Student, list over name, write_fields=...) with scopes read=student.read write=student.update",
+    "write_fields": "ModelToolset(Student, ListSpec(Student, fields=list_fields), write_fields=...) with scopes read=student.read write=student.update",
+    "list_fields": "ListSpec fields (the read surface); a write field outside it never shows its current value",
     "scopes": "principal scopes calling the update preview",
     "arguments": "update_student arguments; the student row starts as name=Student A, phone=010-0000-0001",
     "expect.registration_error": "true if building the toolset fails with a configuration error",
-    "expect.preview": "update preview (absent when registration_error is true). changes[field] has from only when the principal may read the field"
+    "expect.preview": "update preview, null when registration_error is true. changes[field] has from only when field is in list_fields and the principal may read it"
   },
   "cases": [
     {
       "name": "secret_write_field_rejected",
+      "list_fields": ["name"],
       "write_fields": ["name", "access_code_hash"],
       "scopes": [],
       "arguments": {},
@@ -19,6 +21,7 @@
     },
     {
       "name": "preview_hides_read_scope_field_without_scope",
+      "list_fields": ["name", "phone"],
       "write_fields": ["name", "phone"],
       "scopes": ["student.read", "student.update"],
       "arguments": {"name": "Student B", "phone": "010-9999-9999"},
@@ -29,12 +32,24 @@
     },
     {
       "name": "preview_shows_read_scope_field_with_scope",
+      "list_fields": ["name", "phone"],
       "write_fields": ["name", "phone"],
       "scopes": ["student.read", "student.update", "student.read_contact"],
       "arguments": {"phone": "010-9999-9999"},
       "expect": {
         "registration_error": false,
         "preview": {"changes": {"phone": {"from": "010-0000-0001", "to": "010-9999-9999"}}}
+      }
+    },
+    {
+      "name": "preview_hides_field_outside_listspec",
+      "list_fields": ["phone"],
+      "write_fields": ["name"],
+      "scopes": ["student.update"],
+      "arguments": {"name": "Student B"},
+      "expect": {
+        "registration_error": false,
+        "preview": {"changes": {"name": {"to": "Student B"}}}
       }
     }
   ]

@@ -38,7 +38,7 @@ from django.db import models
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from sandcorp_kit.core.errors import InvalidArgs, NotFound
-from sandcorp_kit.core.fields import can_read, is_secret
+from sandcorp_kit.core.fields import is_secret
 from sandcorp_kit.core.listing import MAX_PAGE_SIZE, ListSpec, Row
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.scopes import is_scope
@@ -272,14 +272,15 @@ class ModelToolset:
             if current is None:
                 raise NotFound("없다")
             shown = values.model_dump(mode="json", exclude_unset=True)
-            scopes = ctx.principal.scopes
-            # 읽을 수 없는 필드는 지금 값을 내지 않는다(M0 필드 공개). 바꿀 값은 주체가 보낸 것이다.
+            # 지금 값은 `_row` 와 같은 공개(ListSpec 출력 필드 ∩ 읽기 스코프)로만 낸다 — M0 기본
+            # 거부. 바꿀 값(to)은 주체가 보낸 것이다.
+            readable = set(self.list_spec.output_fields(ctx.principal.scopes))
             return {
                 "id": values.id,
                 "changes": {
                     name: (
                         {"from": current[name], "to": shown[name]}
-                        if can_read(self.model, name, scopes)
+                        if name in readable
                         else {"to": shown[name]}
                     )
                     for name in wanted
