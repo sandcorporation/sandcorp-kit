@@ -1,0 +1,144 @@
+"""`tools/ci_gate.py` — PR 검사 계획(초안 가벼움 / ready 전체)과 필수 검사 `pr-check` 판정."""
+
+import importlib.util
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOW = ROOT / ".github/workflows/pr-check.yml"
+
+
+def _load() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("ci_gate", ROOT / "tools/ci_gate.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclass 가 모듈을 찾는다
+    spec.loader.exec_module(module)
+    return module
+
+
+ci_gate = _load()
+ALL_GREEN = dict.fromkeys(ci_gate.JOBS, "success")
+
+
+@pytest.mark.parametrize(
+    ("event", "draft"),
+    [("pull_request", False), ("push", False), ("workflow_dispatch", False)],
+)
+def test_ready_pr_main_push_and_dispatch_run_full_matrix(event: str, draft: bool) -> None:
+    p = ci_gate.plan(event, draft, [])
+    out = p.outputs()
+
+    assert p.mode == "full"
+    assert set(p.selected) == set(ci_gate.JOBS)
+    assert [r["db"] for r in json.loads(out["postgres"])] == ["14", "16", "17"]
+    assert [r["db"] for r in json.loads(out["mysql"])] == ["8.0", "8.4"]
+    assert len(json.loads(out["extras"])) == 4
+    assert out["web"] == out["vendor"] == "true"
+
+
+def test_draft_runs_light_cells_only() -> None:
+    p = ci_gate.plan("pull_request", True, ["django/src/sandcorp_kit/core/models.py"])
+    out = p.outputs()
+
+    assert p.mode == "light"
+    assert set(p.selected) == {"plan", "postgres", "mysql", "extras", "ui"}
+    assert json.loads(out["postgres"]) == [
+        {"python": "3.13", "django": "6.0", "group": "django60", "db": "16"}
+    ]
+    assert [r["db"] for r in json.loads(out["mysql"])] == ["8.4"]
+    assert json.loads(out["extras"]) == [{"combo": "none", "extras": ""}]
+    assert out["web"] == out["vendor"] == "false"
+
+
+@pytest.mark.parametrize(
+    ("path", "jobs"),
+    [
+        ("ui/src/Button.tsx", {"web"}),
+        ("ui/visual/baseline/booking-list.png", {"web"}),
+        ("django/example/web/app/page.tsx", {"web"}),
+        ("ui/package.json", {"web", "vendor"}),
+        ("django/example/web/package-lock.json", {"web", "vendor"}),
+        ("tools/vendor/Dockerfile", {"vendor"}),
+        ("tools/kit_vendor.py", {"vendor"}),
+        ("tools/vendor-check.sh", {"vendor"}),
+        ("django/pyproject.toml", {"vendor"}),
+        ("django/uv.lock", {"vendor"}),
+        (".github/workflows/pr-check.yml", {"vendor"}),
+        ("django/example/booking/models.py", set()),
+        ("tools/check_tenancy.py", set()),
+        ("docs/design.md", set()),
+    ],
+)
+def test_draft_path_jobs(path: str, jobs: set[str]) -> None:
+    p = ci_gate.plan("pull_request", True, [path])
+
+    assert set(p.selected) - {"plan", "postgres", "mysql", "extras", "ui"} == jobs
+
+
+def test_light_allows_skipped_outside_plan() -> None:
+    results = {**ALL_GREEN, "web": "skipped", "vendor": "skipped"}
+
+    assert ci_gate.verdict("light", ["plan", "postgres", "mysql", "extras", "ui"], results) == []
+
+
+def test_light_requires_path_job_it_selected() -> None:
+    results = {**ALL_GREEN, "web": "skipped", "vendor": "skipped"}
+    selected = ["plan", "postgres", "mysql", "extras", "ui", "web"]
+
+    assert ci_gate.verdict("light", selected, results) == ["web: skipped"]
+
+
+@pytest.mark.parametrize("bad", ["failure", "cancelled"])
+def test_light_fails_on_failure(bad: str) -> None:
+    results = {**ALL_GREEN, "web": bad}
+
+    assert ci_gate.verdict("light", ["plan", "postgres", "mysql", "extras", "ui"], results)
+
+
+def test_full_green_only_when_every_job_succeeds() -> None:
+    assert ci_gate.verdict("full", ci_gate.JOBS, ALL_GREEN) == []
+
+
+def test_full_refuses_skipped() -> None:
+    results = {**ALL_GREEN, "vendor": "skipped"}
+
+    assert ci_gate.verdict("full", ci_gate.JOBS, results) == ["vendor: skipped"]
+
+
+def test_full_refuses_light_plan_and_missing_results() -> None:
+    results = {k: v for k, v in ALL_GREEN.items() if k != "ui"}
+
+    errors = ci_gate.verdict("full", ["plan", "postgres"], results)
+
+    assert "ui: 결과 없음" in errors
+    assert "web: 계획에 없음" in errors
+
+
+def test_cli_exit_codes() -> None:
+    script = str(ROOT / "tools/ci_gate.py")
+    light = ",".join(["plan", "postgres", "mysql", "extras", "ui"])
+    args = [f"{k}={'skipped' if k in ('web', 'vendor') else 'success'}" for k in ci_gate.JOBS]
+
+    def run(mode: str) -> int:
+        cmd = [sys.executable, script, "verdict", "--mode", mode, "--selected", light, *args]
+        return subprocess.run(cmd, capture_output=True, check=False).returncode
+
+    assert run("light") == 0
+    assert run("full") == 1
+
+
+def test_workflow_gate_waits_for_every_planned_job() -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    needs = re.search(r"pr-check:\n(?:    .*\n)*?    needs: \[(.*)\]", text)
+
+    assert needs is not None
+    assert [s.strip() for s in needs.group(1).split(",")] == list(ci_gate.JOBS)
+    for job in ci_gate.JOBS:
+        assert f'{job}="$' in text

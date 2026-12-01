@@ -13,6 +13,8 @@ uv run python ../tools/check_tenancy.py src example   # 테넌트 격리 AST 검
 ```
 
 - 시험 전체와 지원 행렬은 로컬에서 돌리지 않고 PR 검사(`.github/workflows/pr-check.yml`)에 맡긴다.
+- 병합 조건: ready 뒤 마지막 tip 에서 전체 행렬 초록(필수 검사 `pr-check`). 초안 PR 은 가벼운 칸(PG16·MySQL 8.4·`extras none`·`ui`)과 경로에 걸린 Playwright·납품 묶음만 돈다 — 계획·판정은 `tools/ci_gate.py`.
+- Actions 분은 run 마다 든다. 사슬 작업자는 티켓 경계에서만 push 한다(조각마다 push 하지 않는다).
 - 기본 DB 는 SQLite 메모리(단위 시험만). `SKIP LOCKED`·잠금 시험은 PostgreSQL 에서 돈다. `DB_ENGINE=postgres|mysql` 과 `DB_NAME`·`DB_USER`·`DB_PASSWORD`·`DB_HOST`·`DB_PORT` 로 바꾸고, 드라이버는 `uv sync --group postgres|mysql`.
 - 다른 Django 판: `uv sync --no-default-groups --group dev --group django61` 뒤 `uv run --no-sync …` (`django52`·`django60`·`django61` 은 서로 배타).
 
