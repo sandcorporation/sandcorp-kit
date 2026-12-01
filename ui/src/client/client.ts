@@ -37,7 +37,13 @@ export interface TimelineItem {
   readonly actor: { readonly sub: string; readonly kind: string; readonly display: string };
   readonly via: "web" | "api" | "mcp" | "ai" | "job" | "import";
   readonly action: string;
+  /** 사람 읽는 동작 이름(`예약 수정`). */
+  readonly action_label: string;
   readonly changes: Readonly<Record<string, readonly [unknown, unknown]>>;
+  /** 필드 → verbose_name. */
+  readonly labels: Readonly<Record<string, string>>;
+  /** 필드 → 표시값 `[이전, 이후]`(선택지 라벨·연결 객체 이름, 빈 값은 null). */
+  readonly shown: Readonly<Record<string, readonly [string | null, string | null]>>;
   readonly ai_draft: unknown;
 }
 

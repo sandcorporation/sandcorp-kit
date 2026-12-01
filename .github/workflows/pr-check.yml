@@ -152,6 +152,11 @@ jobs:
   web:
     name: 데모 웹 (Playwright)
     runs-on: ubuntu-24.04
+    # 시각 기준선과 같은 환경(글꼴·렌더러)에서 찍는다. 판은 django/example/web 의 @playwright/test 와 같다.
+    # 기준선 갱신도 이 이미지에서: `npx playwright test --project='visual-*' --update-snapshots=all`.
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.0-noble
+      options: --ipc=host
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7.0.1
@@ -173,8 +178,6 @@ jobs:
         working-directory: django/example/web
         env:
           DJANGO_URL: http://127.0.0.1:8765
-      - run: npx playwright install --with-deps chromium
-        working-directory: django/example/web
       - run: npx playwright test
         working-directory: django/example/web
       - if: failure()

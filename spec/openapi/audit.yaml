@@ -139,7 +139,7 @@ components:
           items: {$ref: "#/components/schemas/TimelineItem"}
     TimelineItem:
       type: object
-      required: [at, actor, via, action, changes, ai_draft]
+      required: [at, actor, via, action, action_label, changes, labels, shown, ai_draft]
       properties:
         at: {type: string, description: "UTC `YYYY-MM-DDTHH:MM:SS.ffffffZ`"}
         actor:
@@ -148,11 +148,28 @@ components:
           properties:
             sub: {type: string}
             kind: {type: string, description: "Principal.kind, 또는 system·anonymous"}
-            display: {type: string}
+            display: {type: string, description: "AI 실행 주체(`kind=ai`)는 「AI」 — 제안 번호는 `sub`"}
         via: {type: string, enum: [web, api, mcp, ai, job, import]}
         action: {type: string}
+        action_label:
+          type: string
+          description: "사람 읽는 동작 이름. `<label>.created|updated|deleted` → `<verbose_name> 등록|수정|삭제`, 그 밖은 `action` 그대로"
         changes:
           type: object
           description: "`{필드: [이전, 이후]}`. secret 필드는 [\"***\",\"***\"]"
           additionalProperties: {type: array, minItems: 2, maxItems: 2}
+        labels:
+          type: object
+          description: "`changes` 의 필드마다 verbose_name"
+          additionalProperties: {type: string}
+        shown:
+          type: object
+          description: >-
+            `changes` 의 필드마다 표시값 `[이전, 이후]` — 선택지는 라벨, FK 는 지금 대상의 이름(없으면 pk),
+            빈 값·null 은 null, 시각은 ISO 그대로(화면이 지역 시각으로 바꾼다)
+          additionalProperties:
+            type: array
+            minItems: 2
+            maxItems: 2
+            items: {type: [string, "null"]}
         ai_draft: {description: "AI 초안 표시(M5). 없으면 null"}

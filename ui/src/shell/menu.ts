@@ -1,4 +1,5 @@
 import { hasScope } from "../scope/scope.js";
+import type { IconName } from "./icons.js";
 
 export interface MenuItem {
   readonly key: string;
@@ -7,7 +8,8 @@ export interface MenuItem {
   /** 이 스코프가 서버가 준 실효 스코프에 없으면 숨긴다. */
   readonly scope?: string;
   /** 아이콘 막대(t3)·아래 탭(t5)에 쓰는 짧은 표시. 없으면 이름 첫 글자. */
-  readonly icon?: string;
+  /** 선 아이콘 이름(`ICON_NAMES`). 없으면 기본 아이콘 — 글자 한 자를 쓰지 않는다. */
+  readonly icon?: IconName;
   readonly children?: readonly MenuItem[];
 }
 

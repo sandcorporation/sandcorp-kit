@@ -8,6 +8,7 @@
 | `wheelhouse/`·`npm-cache/` | 제3자 의존성(폐쇄망 묶음에만) |
 | `LICENSE.md` | 사용권 |
 | `NOTICE.md` | 제3자 구성요소 |
+| `Pretendard-LICENSE.txt` | 글꼴 라이선스 원문(SIL OFL 1.1, `tools/vendor/` 에서 복사) |
 | `CHANGELOG-*.md` | 변경 기록 |
 | `SHA256SUMS` | 모든 파일 해시 |
 

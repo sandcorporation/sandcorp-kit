@@ -13,7 +13,10 @@ export const preset = {
           fg: "var(--kit-fg)",
           muted,
           line,
+          // 상태 배지 바탕 — 글자색 8%(바탕·표면이 같은 흰색인 t2 에서도 회색).
+          chip: "color-mix(in srgb, var(--kit-fg) 8%, var(--kit-surface))",
           accent: "var(--kit-accent)",
+          "on-accent": "var(--kit-on-accent, var(--kit-surface))",
           "accent-2": "var(--kit-accent-2)",
           "accent-soft": "var(--kit-accent-soft)",
           nav: "var(--kit-nav-bg)",

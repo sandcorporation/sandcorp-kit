@@ -145,7 +145,7 @@ def test_unpaid_reminder_needs_another_director(world: World) -> None:
     assert jobs.unpaid_rule(ctx(world, "booking.unpaid_rule", later)) == "fired=0"  # 예약마다 한 번
     rules.process_due()
     proposal = Proposal.objects.get(action_key="booking.remind_unpaid")
-    assert proposal.status == "pending" and proposal.draft_text.startswith("[fake]")
+    assert proposal.status == "pending" and proposal.draft_text != ""
     assert Message.objects.count() == 0
     status, body = approve(fresh(world.director, later), proposal.pk)
     assert (status, body["error"]) == (403, "self_approval")
@@ -174,7 +174,7 @@ def test_daily_summary_job_writes_ai_summary(world: World) -> None:
     assert jobs.daily_rule(ctx(world, "booking.daily_rule", at)) == "fired=0"  # 같은 회차
     rules.process_due()
     summary = DailySummary.objects.get()
-    assert summary.text.startswith("[fake]")
+    assert summary.text != ""
     assert authored.badges(summary)["text"]["ai_run"] is not None
 
 

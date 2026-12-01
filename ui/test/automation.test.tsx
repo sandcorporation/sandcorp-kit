@@ -8,11 +8,13 @@ import {
   SAMPLE_TREND,
 } from "../src/automation/fixtures.js";
 import {
+  type AiProposal,
+  type AiRule,
   AiSummaryCard,
   ConnectionList,
   createKitClient,
   FilterBar,
-  formatShort,
+  formatAt,
   ImportWizard,
   NextActionBox,
   periodFilter,
@@ -52,6 +54,23 @@ describe("대시보드", () => {
     expect(screen.getByText("자료가 없습니다")).toBeTruthy();
   });
 
+  it("TrendChart 는 상자 폭에 맞춰 다시 그린다 — 축 글자 12px, 끝 날짜는 그림 안(V4·V6d)", () => {
+    const spy = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(320);
+    try {
+      render(<TrendChart title="추이" points={SAMPLE_TREND} />);
+      const svg = screen.getByRole("img");
+      expect(svg.getAttribute("viewBox")).toBe("0 0 320 200");
+      expect(svg.getAttribute("width")).toBe("320");
+      const texts = [...svg.querySelectorAll("text")];
+      for (const t of texts) expect(Number(t.getAttribute("font-size"))).toBeGreaterThanOrEqual(10);
+      const last = texts[texts.length - 1] as SVGTextElement;
+      expect(last.getAttribute("text-anchor")).toBe("end");
+      expect(Number(last.getAttribute("x"))).toBeLessThanOrEqual(320);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("TaskList·AiSummaryCard 는 서버 글을 글자로 그린다(XSS)", () => {
     render(
       <>
@@ -87,7 +106,65 @@ describe("자동화", () => {
     render(<ConnectionList title="연결" items={SAMPLE_CONNECTIONS} />);
     const items = screen.getAllByRole("listitem");
     expect(items).toHaveLength(3);
-    expect(items[0]?.textContent).toContain("booking.read");
+    expect(items[0]?.textContent).toContain("권한 범위 · 예약 보기");
+    const notify = items[1]?.textContent ?? "";
+    expect(notify).toContain("카카오 알림톡");
+    expect(notify).toContain("연결됨");
+    expect(notify).toContain("알림");
+    expect(notify).not.toMatch(/alimtalk|notify|configured/);
+    expect(screen.getByText("카카오 알림톡").getAttribute("title")).toBe("alimtalk");
+    expect(items[2]?.textContent).toContain("시험 연결");
+    expect(items[2]?.textContent).not.toMatch(/fake/);
+  });
+
+  it("ConnectionList·RuleCard·RunLog 는 서버 이름이 없으면 코드로 물러나되, 서버 값은 글자로", () => {
+    render(
+      <ConnectionList
+        title="연결"
+        items={[{ kind: "notify", name: XSS, status: "configured", scopes: [] }]}
+      />,
+    );
+    expect(document.querySelector("img")).toBeNull();
+    expect(screen.getByText(XSS)).toBeTruthy();
+  });
+
+  it("RuleCard 는 사람 읽는 단계(트리거 → AI 작성 → 동작), 코드는 툴팁", () => {
+    render(<RuleCard rule={SAMPLE_RULES[1] as AiRule} />);
+    const card = screen.getByRole("article", { name: "미납 독촉 초안" });
+    expect(card.textContent).toContain("미납 하루가 지나면");
+    expect(card.textContent).toContain("AI가 미납 안내 문안 작성");
+    expect(card.textContent).toContain("보호자에게 미납 안내 발송");
+    expect(card.textContent).not.toMatch(/booking\.|remind\./);
+    expect(screen.getByText("미납 하루가 지나면").getAttribute("title")).toBe("booking.unpaid");
+    // 단계 칩은 배지와 같은 회색 바탕(kit-chip) — 카드 바탕(kit-bg)과 겹치지 않게
+    const chip = screen.getByText("미납 하루가 지나면");
+    expect(chip.className).toContain("bg-kit-chip");
+    expect(chip.className).not.toContain("bg-kit-bg");
+  });
+
+  it("RuleCard 는 서버 이름·단계 라벨을 글자로 그린다(XSS)", () => {
+    const rule = {
+      ...(SAMPLE_RULES[1] as AiRule),
+      name: XSS,
+      trigger_label: XSS,
+      purpose_label: XSS,
+      action_label: XSS,
+    };
+    render(<RuleCard rule={rule} />);
+    expect(document.querySelector("img")).toBeNull();
+    expect(screen.getAllByText(XSS, { exact: false }).length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("RunLog 제목은 사유 → 동작 이름 → 코드", () => {
+    const item = {
+      ...(SAMPLE_PROPOSALS[0] as AiProposal),
+      reason: "",
+      action_label: "보호자에게 미납 안내 발송",
+    };
+    render(<RunLog title="실행 기록" items={[item]} tab="all" onTab={() => {}} />);
+    expect(screen.getByText("보호자에게 미납 안내 발송").getAttribute("title")).toBe(
+      "booking.remind_unpaid",
+    );
   });
 
   it("RunLog 탭은 승인 대기·자동 처리·실패로 나누고, 처리기가 없으면 버튼이 없다", () => {
@@ -142,7 +219,9 @@ describe("자동화", () => {
       />,
     );
     expect(document.querySelector("img")).toBeNull();
-    expect(formatShort("2026-11-28T07:02:00+00:00")).toBe("11-28 16:02");
+    expect(formatAt("2026-11-28T07:02:00+00:00")).toBe("2026-11-28 16:02");
+    // 입구: 실행 기록 줄의 시각은 formatAt
+    expect(document.body.textContent).toContain(formatAt(first.created_at));
   });
 });
 

@@ -372,7 +372,9 @@ class FakeProvider:
             return step if isinstance(step, LlmResponse) else step(request)
         prompt = request.system + "".join(m.content for m in request.messages)
         last = request.messages[-1].content if request.messages else ""
-        text = "[fake] " + " ".join(last.split())[:120]
+        # 줄은 「 · 」로 잇는다 — 「수강생: 가 수업: 나」처럼 두 값이 붙어 보이지 않게.
+        lines = (" ".join(line.split()) for line in last.splitlines())
+        text = " · ".join(line for line in lines if line)[:120]
         if request.response_schema is not None:
             text = json.dumps({"summary": text}, ensure_ascii=False)
         text = text[: request.max_tokens]

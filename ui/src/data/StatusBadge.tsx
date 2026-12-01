@@ -13,7 +13,7 @@ export function StatusBadge({ label, tone = "none" }: { label: string; tone?: To
   return (
     <span
       data-tone={tone}
-      className="inline-flex items-center gap-1.5 rounded-kit bg-kit-bg px-2 py-0.5 text-xs text-kit-fg"
+      className="inline-flex items-center gap-1.5 rounded-kit bg-kit-chip px-2 py-0.5 text-xs text-kit-fg"
     >
       <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${DOT[tone]}`} />
       {label}

@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useId, useState } from "react";
 import type { ZodType } from "zod";
 import { KitApiError } from "../client/client.js";
+import { DateField } from "./DateField.js";
 
 export type FieldKind = "text" | "textarea" | "number" | "money" | "date" | "select" | "phone";
 
@@ -81,6 +82,8 @@ export function Form({ fields, initial, schema, onSubmit, readOnly = false, stri
   // biome-ignore lint/correctness/useExhaustiveDependencies: 서버 값이 달라질 때만
   useEffect(() => setDraft(JSON.parse(signature) as Record<string, string>), [signature]);
   const [errors, setErrors] = useState<Record<string, string[]>>({});
+  // 날짜 칸에 실제 날짜가 아닌 글이 남은 칸(값은 마지막 바른 날짜에 머문다).
+  const [badDates, setBadDates] = useState<ReadonlySet<string>>(new Set());
   const [alert, setAlert] = useState("");
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -98,6 +101,7 @@ export function Form({ fields, initial, schema, onSubmit, readOnly = false, stri
     const result = schema.safeParse(changed);
     const local: Record<string, string[]> = {};
     for (const f of missing) local[f.name] = [s.codes.required ?? s.required];
+    for (const name of badDates) local[name] = [s.codes.invalid ?? s.unknown("invalid")];
     if (!result.success) {
       for (const issue of result.error.issues) {
         const key = String(issue.path[0] ?? "");
@@ -176,18 +180,30 @@ export function Form({ fields, initial, schema, onSubmit, readOnly = false, stri
                 className={`${common.className} py-2`}
                 onChange={(e) => set(e.target.value)}
               />
+            ) : f.kind === "date" ? (
+              <DateField
+                id={fid}
+                name={f.name}
+                disabled={readOnly}
+                invalid={Boolean(err)}
+                describedBy={err ? `${fid}-err` : undefined}
+                required={f.required}
+                value={draft[f.name] ?? ""}
+                className={box}
+                onChange={set}
+                onValidity={(ok) =>
+                  setBadDates((bad) => {
+                    const next = new Set(bad);
+                    if (ok) next.delete(f.name);
+                    else next.add(f.name);
+                    return next;
+                  })
+                }
+              />
             ) : (
               <input
                 {...common}
-                type={
-                  f.kind === "date"
-                    ? "date"
-                    : f.kind === "number"
-                      ? "number"
-                      : f.kind === "phone"
-                        ? "tel"
-                        : "text"
-                }
+                type={f.kind === "number" ? "number" : f.kind === "phone" ? "tel" : "text"}
                 inputMode={f.kind === "money" ? "numeric" : undefined}
                 onChange={(e) => set(e.target.value)}
               />
@@ -205,7 +221,7 @@ export function Form({ fields, initial, schema, onSubmit, readOnly = false, stri
           <button
             type="submit"
             disabled={busy}
-            className="min-h-kit-row rounded-kit bg-kit-accent px-4 text-kit-surface disabled:opacity-50"
+            className="min-h-kit-row rounded-kit bg-kit-accent px-4 text-kit-on-accent disabled:opacity-50"
           >
             {s.submit}
           </button>

@@ -30,6 +30,12 @@ export async function expectNoHorizontalOverflow(page: Page): Promise<void> {
     const out: string[] = [];
     if (root.scrollWidth > root.clientWidth)
       out.push(`document ${root.scrollWidth}>${root.clientWidth}`);
+    // 가로 스크롤 상자 안에 숨은 넘침(표가 밀려 열이 화면 밖)도 넘침이다.
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>("main *"))) {
+      const x = getComputedStyle(el).overflowX;
+      if ((x === "auto" || x === "scroll") && el.scrollWidth > el.clientWidth + 1)
+        out.push(`${el.tagName.toLowerCase()}.${el.className} ${el.scrollWidth}>${el.clientWidth}`);
+    }
     return out;
   });
   expect(overflow).toEqual([]);

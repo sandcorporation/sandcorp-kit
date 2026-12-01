@@ -26,8 +26,11 @@ export const SAMPLE_RULES: readonly AiRule[] = [
     id: 1,
     name: "신규 예약 분류",
     trigger: "booking.created",
+    trigger_label: "새 예약이 들어오면",
     purpose: "classify.booking",
+    purpose_label: "예약 분류",
     action: "booking.classify",
+    action_label: "예약에 분류 붙이기",
     mode: "auto",
     scopes: ["booking.classify"],
     enabled: true,
@@ -42,8 +45,11 @@ export const SAMPLE_RULES: readonly AiRule[] = [
     id: 2,
     name: "미납 독촉 초안",
     trigger: "booking.unpaid",
+    trigger_label: "미납 하루가 지나면",
     purpose: "remind.unpaid",
+    purpose_label: "미납 안내 문안",
     action: "booking.remind_unpaid",
+    action_label: "보호자에게 미납 안내 발송",
     mode: "approve",
     scopes: ["booking.remind"],
     enabled: false,
@@ -57,15 +63,43 @@ export const SAMPLE_RULES: readonly AiRule[] = [
 ];
 
 export const SAMPLE_CONNECTIONS: readonly AiConnection[] = [
-  { kind: "mcp", name: "Claude", status: "connected", scopes: ["booking.read"] },
-  { kind: "notify", name: "email", status: "configured", scopes: [] },
-  { kind: "ai", name: "fake", status: "fake", scopes: ["summary.daily"] },
+  {
+    kind: "mcp",
+    name: "Claude",
+    status: "connected",
+    scopes: ["booking.read"],
+    label: "Claude",
+    kind_label: "외부 AI 도구",
+    status_label: "연결됨",
+    abilities: ["예약 보기"],
+  },
+  {
+    kind: "notify",
+    name: "alimtalk",
+    status: "configured",
+    scopes: [],
+    label: "카카오 알림톡",
+    kind_label: "알림",
+    status_label: "연결됨",
+    abilities: ["카카오 알림톡으로 알림 보내기"],
+  },
+  {
+    kind: "ai",
+    name: "fake",
+    status: "fake",
+    scopes: [],
+    label: "시험용 AI",
+    kind_label: "AI",
+    status_label: "시험 연결",
+    abilities: ["일일 요약 작성"],
+  },
 ];
 
 export const SAMPLE_PROPOSALS: readonly AiProposal[] = [
   {
     id: "01J0000000000000000000000A",
     action: "booking.remind_unpaid",
+    action_label: "보호자에게 미납 안내 발송",
     status: "pending",
     version: 1,
     origin: "rule",
@@ -79,6 +113,7 @@ export const SAMPLE_PROPOSALS: readonly AiProposal[] = [
   {
     id: "01J0000000000000000000000B",
     action: "booking.classify",
+    action_label: "예약에 분류 붙이기",
     status: "executed",
     version: 2,
     origin: "rule",
@@ -91,6 +126,7 @@ export const SAMPLE_PROPOSALS: readonly AiProposal[] = [
   {
     id: "01J0000000000000000000000C",
     action: "booking.contact_absent",
+    action_label: "결석 학생에게 연락",
     status: "failed",
     version: 2,
     origin: "rule",
