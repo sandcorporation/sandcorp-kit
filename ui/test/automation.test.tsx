@@ -14,7 +14,7 @@ import {
   ConnectionList,
   createKitClient,
   FilterBar,
-  formatShort,
+  formatAt,
   ImportWizard,
   NextActionBox,
   periodFilter,
@@ -215,7 +215,9 @@ describe("자동화", () => {
       />,
     );
     expect(document.querySelector("img")).toBeNull();
-    expect(formatShort("2026-11-28T07:02:00+00:00")).toBe("11-28 16:02");
+    expect(formatAt("2026-11-28T07:02:00+00:00")).toBe("2026-11-28 16:02");
+    // 입구: 실행 기록 줄의 시각은 formatAt
+    expect(document.body.textContent).toContain(formatAt(first.created_at));
   });
 });
 

@@ -1,5 +1,6 @@
 import type { TimelineItem } from "../client/client.js";
 import { AiBadge } from "../data/StatusBadge.js";
+import { formatAt } from "../time.js";
 
 export interface TimelineStrings {
   readonly empty: string;
@@ -28,10 +29,10 @@ export function actorLine(display: string, via: string): string {
 
 const ISO_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 
-/** 값 → 글자. 빈 값은 null, ISO 시각은 지역 시각 `MM. DD. HH:mm`. */
+/** 값 → 글자. 빈 값은 null, ISO 시각은 `formatAt`(지역 시각 `YYYY-MM-DD HH:mm`). */
 export function showValue(value: unknown, timeZone = "Asia/Seoul"): string | null {
   if (value === null || value === undefined || value === "") return null;
-  if (typeof value === "string" && ISO_AT.test(value)) return formatShortAt(value, timeZone);
+  if (typeof value === "string" && ISO_AT.test(value)) return formatAt(value, timeZone);
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
 
@@ -49,33 +50,6 @@ export function changeRows(
     const label = fields[field] ?? item.labels?.[field] ?? field;
     return [{ field, label, before: before ?? "—", after: after ?? "—" }];
   });
-}
-
-function parts(at: string, timeZone: string): ((type: string) => string) | null {
-  const date = new Date(at);
-  if (Number.isNaN(date.getTime())) return null;
-  const found = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(date);
-  return (type) => found.find((x) => x.type === type)?.value ?? "";
-}
-
-/** 지역 시각 `MM. DD. HH:mm`(로캘과 무관하게 같은 꼴). */
-export function formatShortAt(at: string, timeZone = "Asia/Seoul"): string {
-  const p = parts(at, timeZone);
-  return p ? `${p("month")}. ${p("day")}. ${p("hour")}:${p("minute")}` : at;
-}
-
-/** `YYYY-MM-DDTHH:MM:SS.ffffffZ` → 지정 시간대의 `YYYY-MM-DD HH:MM`. */
-export function formatAt(at: string, timeZone = "Asia/Seoul"): string {
-  const p = parts(at, timeZone);
-  return p ? `${p("year")}-${p("month")}-${p("day")} ${p("hour")}:${p("minute")}` : at;
 }
 
 /** M4 이력(audit.yaml `Timeline`). 서버가 뺀 필드는 그리지 않는다 — 받은 `changes` 만. */

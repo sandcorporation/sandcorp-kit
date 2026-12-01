@@ -2,8 +2,10 @@
  * 자동화 화면 조각(M8) — `spec/openapi/ai.yaml` 의 규칙·제안·연결 모양에 묶는다.
  * 동작 버튼은 처리기(`onToggle`·`onApprove`·`onReject`)를 줄 때만 그린다 — 권한 판단은 서버가 한다.
  */
+
 import { type FormEvent, useState } from "react";
 import { AiBadge, StatusBadge, type Tone } from "../data/StatusBadge.js";
+import { formatAt } from "../time.js";
 
 export interface AiRule {
   readonly id: number;
@@ -247,21 +249,6 @@ const RUN_STRINGS: RunLogStrings = {
   empty: "기록이 없습니다",
 };
 
-export function formatShort(at: string): string {
-  const d = new Date(at);
-  if (Number.isNaN(d.getTime())) return at;
-  const parts = new Intl.DateTimeFormat("ko-KR", {
-    timeZone: "Asia/Seoul",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(d);
-  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
-  return `${get("month")}-${get("day")} ${get("hour")}:${get("minute")}`;
-}
-
 function RunRow({
   item,
   onApprove,
@@ -290,7 +277,7 @@ function RunRow({
           dateTime={item.created_at}
           className="w-24 shrink-0 text-sm text-kit-muted tabular-nums"
         >
-          {formatShort(item.created_at)}
+          {formatAt(item.created_at)}
         </time>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="flex flex-wrap items-center gap-2">

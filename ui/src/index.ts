@@ -3,7 +3,6 @@ export {
   type AiProposal,
   type AiRule,
   ConnectionList,
-  formatShort,
   type ProposalStatus,
   RuleCard,
   type RuleCardStrings,
@@ -60,7 +59,6 @@ export { AiBadge, StatusBadge, type Tone } from "./data/StatusBadge.js";
 export { type NextAction, NextActionBox } from "./detail/NextActionBox.js";
 export {
   DEFAULT_TIMELINE_STRINGS,
-  formatAt,
   Timeline,
   type TimelineStrings,
 } from "./detail/Timeline.js";
@@ -104,3 +102,4 @@ export {
   type TokenName,
   themeCss,
 } from "./themes/tokens.js";
+export { formatAt } from "./time.js";

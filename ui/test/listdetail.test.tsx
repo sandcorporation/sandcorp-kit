@@ -16,6 +16,7 @@ import {
   ExportButton,
   FilterBar,
   Form,
+  formatAt,
   isIsoDate,
   KitApiError,
   type ListPage,
@@ -362,11 +363,14 @@ describe("Timeline", () => {
 
   it("서버 표시값 — 동작·필드 이름, 선택지 라벨·연결 이름, 지역 시각, 빈→빈 줄 없음, 제안 번호는 툴팁", () => {
     render(<Timeline items={SAMPLE_TIMELINE} />);
+    // 입구: 이력 머리 시각은 formatAt
+    const head = SAMPLE_TIMELINE[0] as TimelineItem;
+    expect(document.body.textContent).toContain(formatAt(head.at));
     const items = [...screen.getByRole("list", { name: "처리 이력" }).children];
     const updated = items[0]?.textContent ?? "";
     const created = items[1]?.textContent ?? "";
     expect(updated).toContain("예약 수정");
-    expect(updated).toContain("시작: — → 11. 03. 16:00");
+    expect(updated).toContain("시작: — → 2026-11-03 16:00");
     expect(updated).not.toMatch(/proposal:|T16:00|starts_at|booking\.updated/);
     expect(screen.getByText("AI").getAttribute("title")).toBe(
       "proposal:01J0000000000000000000000A",
@@ -392,7 +396,7 @@ describe("Timeline", () => {
     };
     render(<Timeline items={[old]} />);
     const text = screen.getByRole("list", { name: "처리 이력" }).textContent ?? "";
-    expect(text).toContain("absent_at: — → 11. 03. 16:00");
+    expect(text).toContain("absent_at: — → 2026-11-03 16:00");
     expect(text).not.toContain("memo");
   });
 
