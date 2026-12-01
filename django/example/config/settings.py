@@ -3,6 +3,8 @@
 import os
 import secrets
 
+import django
+
 # 커밋된 비밀값을 두지 않는다. 환경변수가 없으면 프로세스마다 새로 만든다.
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY") or secrets.token_urlsafe(48)
 DEBUG = False
@@ -135,7 +137,11 @@ SESSION_COOKIE_SECURE = True
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
 CSRF_COOKIE_SECURE = True
-EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+# Django 6.1 부터 메일 설정은 MAILERS(EMAIL_BACKEND 는 사용 중단 경고 → 시험에서 오류).
+if django.VERSION >= (6, 1):
+    MAILERS = {"default": {"BACKEND": "django.core.mail.backends.console.EmailBackend"}}
+else:
+    EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
 DEFAULT_FROM_EMAIL = "no-reply@academy.test"
 
 # `secret` 필드(학생 `access_code_hash` 등)는 로그에서 지운다.
