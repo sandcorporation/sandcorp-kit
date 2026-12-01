@@ -14,6 +14,7 @@ from typing import TypedDict, cast
 from django.apps import apps
 
 from sandcorp_kit.ai.budget import ai_settings
+from sandcorp_kit.ai.labels import label, ro
 from sandcorp_kit.core.context import current_tenant
 
 
@@ -23,6 +24,36 @@ class Connection(TypedDict):
     status: str
     scopes: list[str]
     detail: dict[str, object]
+
+
+class ShownConnection(Connection):
+    label: str
+    kind_label: str
+    status_label: str
+    abilities: list[str]
+
+
+def _abilities(c: Connection, name: str) -> list[str]:
+    """이 연결이 할 수 있는 일(권한 범위)을 사람 말로."""
+    if c["kind"] == "notify":
+        particle = ro(name)
+        return [f"{name}{particle} 알림 보내기" if particle else f"알림 보내기 · {name}"]
+    if c["kind"] == "ai":
+        purposes = cast(list[str], c["detail"].get("purposes", []))
+        return [f"{label(p)} 작성" for p in purposes]
+    return [label(s) for s in c["scopes"]]
+
+
+def shown(c: Connection) -> ShownConnection:
+    prefix = {"notify": "channel", "ai": "provider"}.get(c["kind"], "")
+    name = label(c["name"], prefix)
+    return ShownConnection(
+        **c,
+        label=name,
+        kind_label=label(c["kind"], "kind"),
+        status_label=label(c["status"], "status"),
+        abilities=_abilities(c, name),
+    )
 
 
 def _mcp() -> list[Connection]:
@@ -95,5 +126,5 @@ def _ai() -> list[Connection]:
     ]
 
 
-def connections() -> list[Connection]:
-    return [*_mcp(), *_notify(), *_ai()]
+def connections() -> list[ShownConnection]:
+    return [shown(c) for c in (*_mcp(), *_notify(), *_ai())]

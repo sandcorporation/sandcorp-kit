@@ -1,5 +1,5 @@
 /** 대시보드 조각(M8) — 숫자 타일·추이 차트(인라인 SVG)·할 일·AI 요약. 서버 값은 모두 글자로 그린다. */
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AiBadge, StatusBadge, type Tone } from "../data/StatusBadge.js";
 import { sameOriginPath } from "../nav/redirect.js";
 import type { LinkComponent } from "../shell/AppShell.js";
@@ -34,9 +34,31 @@ export interface TrendPoint {
 
 const W = 640;
 const H = 200;
-const PAD = { top: 12, right: 12, bottom: 24, left: 32 };
+// 축 글자는 화면 px 그대로(그림을 폭에 맞춰 다시 그리므로 줄지 않는다).
+const FONT = 12;
+const PAD = { top: 12, right: 12, bottom: 26 };
 
-/** 날짜별 값 한 줄. 선은 포인트 색 하나, 눈금·면은 회색(시안 「색 절제」). */
+/** 상자 안쪽 폭(px). 처음과 서버 그리기는 `fallback`, 붙은 뒤에는 실제 폭을 따라간다. */
+function useWidth(fallback: number) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(fallback);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const measure = () => {
+      const w = Math.floor(el.clientWidth);
+      if (w > 0) setWidth(w);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, width] as const;
+}
+
+/** 날짜별 값 한 줄. 선은 포인트 색 하나, 눈금·면은 회색(시안 「색 절제」). 폭에 맞춰 다시 그린다. */
 export function TrendChart({
   title,
   points,
@@ -46,10 +68,13 @@ export function TrendChart({
   points: readonly TrendPoint[];
   empty?: string;
 }) {
+  const [box, width] = useWidth(W);
   const max = Math.max(1, ...points.map((p) => p.value));
-  const innerW = W - PAD.left - PAD.right;
+  // 왼쪽 여백은 가장 긴 눈금 글자 폭만큼.
+  const left = 8 + Math.ceil(FONT * 0.62 * String(max).length);
+  const innerW = Math.max(1, width - left - PAD.right);
   const innerH = H - PAD.top - PAD.bottom;
-  const x = (i: number) => PAD.left + (points.length > 1 ? (innerW * i) / (points.length - 1) : 0);
+  const x = (i: number) => left + (points.length > 1 ? (innerW * i) / (points.length - 1) : 0);
   const y = (v: number) => PAD.top + innerH - (innerH * v) / max;
   const line = points.map((p, i) => `${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join(" ");
   const area = points.length
@@ -67,55 +92,59 @@ export function TrendChart({
       {points.length === 0 ? (
         <p className="text-kit-muted">{empty}</p>
       ) : (
-        <svg
-          viewBox={`0 0 ${W} ${H}`}
-          role="img"
-          aria-label={`${title} ${points[0]?.date}~${points[points.length - 1]?.date} 합계 ${total}`}
-          className="h-auto w-full"
-        >
-          {[0, 0.5, 1].map((f) => (
-            <g key={f}>
-              <line
-                x1={PAD.left}
-                x2={W - PAD.right}
-                y1={y(max * f)}
-                y2={y(max * f)}
-                className="stroke-kit-line"
-                strokeWidth={1}
-              />
+        <div ref={box} className="min-w-0">
+          <svg
+            width={width}
+            height={H}
+            viewBox={`0 0 ${width} ${H}`}
+            role="img"
+            aria-label={`${title} ${points[0]?.date}~${points[points.length - 1]?.date} 합계 ${total}`}
+            className="block max-w-full"
+          >
+            {[0, 0.5, 1].map((f) => (
+              <g key={f}>
+                <line
+                  x1={left}
+                  x2={width - PAD.right}
+                  y1={y(max * f)}
+                  y2={y(max * f)}
+                  className="stroke-kit-line"
+                  strokeWidth={1}
+                />
+                <text
+                  x={left - 6}
+                  y={y(max * f) + 4}
+                  textAnchor="end"
+                  className="fill-kit-muted"
+                  fontSize={FONT}
+                >
+                  {Math.round(max * f)}
+                </text>
+              </g>
+            ))}
+            <polygon points={area} className="fill-kit-bg" />
+            <polyline
+              points={line}
+              fill="none"
+              className="stroke-kit-accent"
+              strokeWidth={2}
+              strokeLinejoin="round"
+            />
+            {ticks.map((i) => (
               <text
-                x={PAD.left - 6}
-                y={y(max * f) + 4}
-                textAnchor="end"
+                key={i}
+                x={x(i)}
+                y={H - 8}
+                // 양 끝 날짜는 안쪽으로 붙여 그림 밖으로 잘리지 않게 한다.
+                textAnchor={i === 0 ? "start" : i === points.length - 1 ? "end" : "middle"}
                 className="fill-kit-muted"
-                fontSize={11}
+                fontSize={FONT}
               >
-                {Math.round(max * f)}
+                {points[i]?.date.slice(5)}
               </text>
-            </g>
-          ))}
-          <polygon points={area} className="fill-kit-bg" />
-          <polyline
-            points={line}
-            fill="none"
-            className="stroke-kit-accent"
-            strokeWidth={2}
-            strokeLinejoin="round"
-          />
-          {ticks.map((i) => (
-            <text
-              key={i}
-              x={x(i)}
-              y={H - 6}
-              // 양 끝 날짜는 안쪽으로 붙여 그림 밖으로 잘리지 않게 한다.
-              textAnchor={i === 0 ? "start" : i === points.length - 1 ? "end" : "middle"}
-              className="fill-kit-muted"
-              fontSize={11}
-            >
-              {points[i]?.date.slice(5)}
-            </text>
-          ))}
-        </svg>
+            ))}
+          </svg>
+        </div>
       )}
     </section>
   );

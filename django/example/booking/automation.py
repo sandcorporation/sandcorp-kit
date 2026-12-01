@@ -37,7 +37,7 @@ from sandcorp_kit.core.scoped import get_scoped
 from sandcorp_kit.notify import service as notify
 from sandcorp_kit.perm.check import require
 
-LABELS = ("trial", "regular", "makeup", "other")
+LABELS = tuple(Booking.Tag.values)
 # 신청 뒤 이만큼 지나도 확정(결제)이 없으면 독촉 초안 — 만료(2일)보다 먼저.
 UNPAID_AFTER = timedelta(days=1)
 

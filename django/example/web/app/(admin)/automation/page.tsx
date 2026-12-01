@@ -123,7 +123,7 @@ export default function AutomationPage() {
               className="rounded-kit border border-kit-line bg-kit-surface px-2"
             />
           </label>
-          <button type="submit" className="rounded-kit bg-kit-accent px-3 py-1 text-kit-surface">
+          <button type="submit" className="rounded-kit bg-kit-accent px-3 py-1 text-kit-on-accent">
             확인
           </button>
         </form>

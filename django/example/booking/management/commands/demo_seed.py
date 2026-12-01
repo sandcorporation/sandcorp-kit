@@ -16,10 +16,12 @@ from django.contrib.auth.models import User
 from django.core.management.base import BaseCommand, CommandParser
 from django.db import transaction
 
-from booking import automation
+from booking import automation, dashboard
 from booking.models import Booking, Course, Student
 from booking.notify import install_templates
-from sandcorp_kit.ai import rules
+from sandcorp_kit.ai import rules, service
+from sandcorp_kit.ai.models import AiRun
+from sandcorp_kit.ai.providers import FakeProvider, LlmRequest, LlmResponse, Usage, use_provider
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Membership, Tenant
@@ -43,6 +45,12 @@ BOOKINGS = [
     ("가상 학생 강", "010-0000-0106", "심화 수학", "requested", "2026-11-06T19:30"),
     ("가상 학생 조", "010-0000-0107", "심화 수학", "expired", "2026-11-01T19:30"),
 ]
+# 오늘 AI 요약(이상 징후 세 줄) — 위 예약과 맞춘 가상의 글. 대시보드 기준선이 채운 카드를 담는다.
+SUMMARY = (
+    "확정 대기 3건이 모두 사흘 넘게 처리되지 않았습니다.\n"
+    "수학 2반에서 이번 달 첫 취소(가상 학생 정)가 나왔습니다.\n"
+    "심화 수학 가상 학생 조 예약이 만료된 뒤 다시 신청이 없습니다."
+)
 
 
 class Command(BaseCommand):
@@ -79,6 +87,7 @@ class Command(BaseCommand):
                 rules.process_due()
                 automation.fire_unpaid(now())
                 rules.process_due()
+                _seed_summary(tenant)
         self.stdout.write(f"demo_seed: {TENANT_SLUG} 직원 {len(STAFF)}명, 예약 {len(BOOKINGS)}건")
 
 
@@ -104,6 +113,29 @@ def _seed_bookings(tenant: Tenant) -> None:
             starts_at=datetime.fromisoformat(starts).replace(tzinfo=kst),
             created_at=datetime(2026, 11, 1, 9, 0, tzinfo=kst),
         )
+
+
+def _seed_summary(tenant: Tenant) -> None:
+    """오늘 요약 한 건 — 대시보드와 같은 길(`service.run`)로, fake 제공자에 정한 답을 준다."""
+
+    def reply(request: LlmRequest) -> LlmResponse:
+        return LlmResponse(
+            text=SUMMARY,
+            usage=Usage(input=len(request.system), output=len(SUMMARY)),
+            model=request.model,
+        )
+
+    counts = dashboard.today_counts()
+    with use_provider("fake", FakeProvider().script(reply)):
+        run = service.run(
+            _web(tenant, "director"),
+            dashboard.PURPOSE,
+            variables=counts,
+            input_ref=f"dashboard:{counts['date']}",
+        )
+    # 아침에 만든 요약으로 앞당긴다 — 얼린 시계에서도 뒤에 만든 요약이 최신이다
+    # (같은 시각 ULID 는 순서가 없다).
+    AiRun.objects.filter(pk=run.pk).update(created_at=now() - timedelta(hours=1))
 
 
 def _web(tenant: Tenant, username: str) -> Principal:

@@ -38,7 +38,7 @@ SANDCORP_KIT["AI"] = {
 |---|---|
 | `anthropic` | `POST {BASE_URL}/v1/messages`, 헤더 `x-api-key`, `anthropic-version: 2023-06-01`. 본문 `model`·`max_tokens`·`system`·`messages`·`temperature`·`tools` |
 | `openai` | `POST {BASE_URL}/v1/chat/completions`, `Authorization: Bearer`. `system` 은 첫 메시지(`role=system`), `max_completion_tokens` |
-| `fake` | 외부 없음. 답은 `[fake] ` + 마지막 메시지 앞 120자, usage 는 글자 수. 시험은 정한 답·오류를 차례로 줄 수 있다 |
+| `fake` | 외부 없음. 답은 마지막 메시지 앞 120자(줄 안의 공백은 하나로, 줄 사이는 「 · 」로 잇는다), usage 는 글자 수. 시험은 정한 답·오류를 차례로 줄 수 있다 |
 
 응답 고정본(문서 예시 모양): `spec/vectors/ai/recorded/{anthropic,openai}/`. 시험은 가짜 HTTP 로 재생만 한다(실호출은 L04).
 
@@ -268,7 +268,7 @@ edited}}`. 실행 감사 meta `ai_draft: true`(제안에 `ai_run` 이 있을 때
 | `GET rules` | `ai.read` | `{"data": [규칙 + 집계…]}` 이름순 |
 | `PATCH rules/{id} {enabled?, mode?, version?}` | `ai.manage` | 바뀐 규칙. `mode: "auto"` 는 웹 세션(+최근 인증) |
 | `GET rules/{id}/runs` | `ai.read` | `{"data": [걸림…]}` 새것부터 50건(`status`·`failure`·`ai_run`·`proposal`) |
-| `GET connections` | `ai.read` | `{"data": [{kind, name, status, scopes, detail}…]}` — `mcp`(이 테넌트에 동의가 살아 있는 클라이언트, 스코프 = 동의 합, 사용자 수), `notify`(채널 어댑터, `fake`·`configured`), `ai`(제공자별 용도·모델). 비밀은 싣지 않는다 |
+| `GET connections` | `ai.read` | `{"data": [{kind, name, status, scopes, detail}…]}` — `mcp`(이 테넌트에 동의가 살아 있는 클라이언트, 스코프 = 동의 합, 사용자 수), `notify`(채널 어댑터, `fake`·`configured`), `ai`(제공자별 용도·모델). 비밀은 싣지 않는다. 항목마다 표시 이름 `label`·`kind_label`·`status_label` 과 권한 범위 `abilities`(할 수 있는 일, 사람 말) — 아래 「표시 이름」 |
 
 ## 데모
 
@@ -308,3 +308,12 @@ approve 규칙의 초안은 원장 본인이 승인하지 못하고 다른 원�
 않는다 — 막는 것은 언제나 서버다. 데모 시각은 `DEMO_NOW` 에서 출발해 흐른다(`booking/clock.py`, 멈추면 ULID·
 감사 순서가 흔들린다). 시나리오 시험 `example/tests/test_ui_dashboard_automation.py`, 브라우저 시험
 `example/web/e2e/{dashboard,automation,import,visual}.spec.ts`.
+
+## 표시 이름
+
+화면은 코드 이름(트리거·용도·동작·채널·상태)을 그리지 않고 서버가 준 이름을 그린다. 코드는 툴팁으로만.
+
+- 규칙: `trigger_label`·`purpose_label`·`action_label`. 제안: `action_label`.
+- 이름 찾는 순서: 설정 `SANDCORP_KIT["AI"]["LABELS"]`(`{코드: 이름}`) → 키트가 아는 이름(연결 종류·알림 채널·시험용 제공자·상태, `sandcorp_kit.ai.labels.KIT_LABELS`) → 동작은 `description` → 코드 그대로.
+- 연결 `abilities`: `notify` 는 「<채널 이름>으로·로 알림 보내기」(조사는 끝 글자 받침으로 고른다 — 괄호로 끝나면 괄호 앞 글자; 한글로 끝나지 않으면 조사 없는 「알림 보내기 · <채널 이름>」), `ai` 는 용도마다 「<용도 이름> 작성」, `mcp` 는 동의 스코프마다 그 이름.
+- 규칙 실행 제안의 `reason` 은 「규칙 「<이름>」」 — 이벤트 코드를 붙이지 않는다.

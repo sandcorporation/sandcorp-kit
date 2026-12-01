@@ -22,12 +22,19 @@ export default defineConfig({
   snapshotPathTemplate: "../../../ui/visual/baseline/{arg}{ext}",
   expect: {
     timeout: 5_000,
-    toHaveScreenshot: { maxDiffPixelRatio: 0.005, animations: "disabled" },
+    // 비율 허용치는 넓은 장에서 작은 영역 변화를 덮는다 — 화소 수로 둔다. 로컬과 CI 는 같은
+    // Playwright 이미지(`mcr.microsoft.com/playwright:v<@playwright/test 판>-noble`)에서 찍는다.
+    toHaveScreenshot: { maxDiffPixels: 30, threshold: 0.2, animations: "disabled" },
   },
   projects: THEMES.flatMap((theme, i): Project[] => {
     const use = {
       ...(theme === "t5-mobile"
-        ? { ...devices["Desktop Chrome"], viewport: { width: 390, height: 844 }, hasTouch: true }
+        ? {
+            ...devices["Desktop Chrome"],
+            viewport: { width: 390, height: 844 },
+            deviceScaleFactor: 2,
+            hasTouch: true,
+          }
         : { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } }),
       baseURL: `http://localhost:${port(i)}`,
     };

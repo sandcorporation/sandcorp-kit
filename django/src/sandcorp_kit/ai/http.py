@@ -26,6 +26,7 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 
 from sandcorp_kit.ai import actions, budget, queue, rules
 from sandcorp_kit.ai.connections import connections as list_connections
+from sandcorp_kit.ai.labels import label
 from sandcorp_kit.ai.models import AiBudget, AiRun, Proposal, Rule, RuleRun
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.errors import InvalidArgs
@@ -59,6 +60,17 @@ def run_json(run: AiRun) -> dict[str, object]:
     }
 
 
+def action_label(key: str) -> str:
+    """설정 `LABELS` → 동작 설명(`description`) → 키."""
+    named = label(key)
+    if named != key:
+        return named
+    try:
+        return actions.find(key).description or key
+    except actions.UnknownAction:
+        return key
+
+
 def proposal_json(proposal: Proposal) -> dict[str, object]:
     try:
         shown = actions.find(proposal.action_key).shown(dict(proposal.payload))
@@ -67,6 +79,7 @@ def proposal_json(proposal: Proposal) -> dict[str, object]:
     return {
         "id": proposal.pk,
         "action": proposal.action_key,
+        "action_label": action_label(proposal.action_key),
         "target": {"type": proposal.target_type, "id": proposal.target_id}
         if proposal.target_type
         else None,
@@ -98,9 +111,12 @@ def rule_json(rule: Rule, stats: rules.Stats) -> dict[str, object]:
         "id": rule.pk,
         "name": rule.name,
         "trigger": rule.trigger,
+        "trigger_label": label(rule.trigger),
         "condition": rule.condition,
         "purpose": rule.purpose,
+        "purpose_label": label(rule.purpose),
         "action": rule.action_key,
+        "action_label": action_label(rule.action_key),
         "mode": rule.mode,
         "scopes": rule.scopes,
         "enabled": rule.enabled,

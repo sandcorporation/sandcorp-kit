@@ -5,6 +5,18 @@ test("원장: 규칙 끄고 켜기는 새로고침해도 남는다", async ({ pa
   const errors = collectConsoleErrors(page);
   await signIn(page, "director", "/automation");
   await expect(page.getByRole("article")).toHaveCount(4);
+  // V2 — 규칙 단계·연결 도구·실행 기록은 사람 읽는 이름, 코드는 툴팁.
+  const absent = page.getByRole("article", { name: "결석 연락 초안" });
+  await expect(absent).toContainText("결석 처리 시");
+  await expect(absent).toContainText("AI가 결석 연락 문안 작성");
+  await expect(absent).toContainText("보호자에게 결석 연락 발송");
+  const tools = page.getByRole("heading", { name: /연결된 도구/ }).locator("..");
+  await expect(tools).toContainText("이메일");
+  await expect(tools).toContainText("권한 범위");
+  await expect(tools).not.toContainText(/configured|notify|\bfake\b|\bemail\b/);
+  await expect(page.locator("main")).not.toContainText(
+    /booking\.(absent|unpaid|created|daily)|\[fake\]/,
+  );
   const toggle = page.getByRole("switch", { name: "일일 요약 켜기" });
   await expect(toggle).toHaveAttribute("aria-checked", "true");
   await toggle.click();

@@ -2,15 +2,20 @@
  * 자동화 화면 조각(M8) — `spec/openapi/ai.yaml` 의 규칙·제안·연결 모양에 묶는다.
  * 동작 버튼은 처리기(`onToggle`·`onApprove`·`onReject`)를 줄 때만 그린다 — 권한 판단은 서버가 한다.
  */
+
 import { type FormEvent, useState } from "react";
 import { AiBadge, StatusBadge, type Tone } from "../data/StatusBadge.js";
+import { formatAt } from "../time.js";
 
 export interface AiRule {
   readonly id: number;
   readonly name: string;
   readonly trigger: string;
+  readonly trigger_label: string;
   readonly purpose?: string;
+  readonly purpose_label: string;
   readonly action: string;
+  readonly action_label: string;
   readonly mode: "auto" | "approve";
   readonly scopes: readonly string[];
   readonly enabled: boolean;
@@ -34,6 +39,7 @@ export type ProposalStatus =
 export interface AiProposal {
   readonly id: string;
   readonly action: string;
+  readonly action_label: string;
   readonly status: ProposalStatus;
   readonly version: number;
   readonly origin: "mcp" | "manual" | "rule";
@@ -50,6 +56,12 @@ export interface AiConnection {
   readonly name: string;
   readonly status: string;
   readonly scopes: readonly string[];
+  /** 사람 읽는 이름·종류·상태(ai.yaml `listConnections`). 없으면 코드. */
+  readonly label?: string;
+  readonly kind_label?: string;
+  readonly status_label?: string;
+  /** 권한 범위 — 이 연결이 할 수 있는 일, 사람 말로. */
+  readonly abilities?: readonly string[];
 }
 
 const CONNECTION_TONE: Record<string, Tone> = {
@@ -66,11 +78,13 @@ export function ConnectionList({
   items,
   statusLabel = (s) => s,
   empty = "연결이 없습니다",
+  abilitiesLabel = "권한 범위",
 }: {
   title: string;
   items: readonly AiConnection[];
   statusLabel?: (status: string) => string;
   empty?: string;
+  abilitiesLabel?: string;
 }) {
   return (
     <section className="flex flex-col rounded-kit border border-kit-line bg-kit-surface shadow-kit">
@@ -88,16 +102,22 @@ export function ConnectionList({
               className="flex flex-col gap-1 border-b border-kit-line p-4 last:border-b-0"
             >
               <span className="flex items-center justify-between gap-2">
-                <span className="min-w-0 truncate font-medium">{c.name}</span>
+                <span className="min-w-0 truncate font-medium" title={c.name}>
+                  {c.label ?? c.name}
+                </span>
                 <StatusBadge
-                  label={statusLabel(c.status)}
+                  label={c.status_label ?? statusLabel(c.status)}
                   tone={CONNECTION_TONE[c.status] ?? "none"}
                 />
               </span>
-              <span className="text-sm text-kit-muted">
-                {c.kind}
-                {c.scopes.length ? ` · ${c.scopes.join(", ")}` : ""}
+              <span className="text-sm text-kit-muted" title={c.kind}>
+                {c.kind_label ?? c.kind}
               </span>
+              {(c.abilities ?? c.scopes).length ? (
+                <span className="text-sm">
+                  {abilitiesLabel} · {(c.abilities ?? c.scopes).join(", ")}
+                </span>
+              ) : null}
             </li>
           ))}
         </ul>
@@ -108,12 +128,15 @@ export function ConnectionList({
 
 export interface RuleCardStrings {
   readonly toggle: string;
+  /** AI 단계 — 용도 이름 → 글. */
+  readonly ai: (purpose: string) => string;
   readonly stats: (rule: AiRule) => string;
   readonly mode: (mode: AiRule["mode"]) => string;
 }
 
 const RULE_STRINGS: RuleCardStrings = {
   toggle: "켜기",
+  ai: (p) => `AI가 ${p} 작성`,
   stats: (r) =>
     `최근 7일 ${r.runs_7d ?? 0}회 · 자동 ${r.auto_7d ?? 0} · 승인 대기 ${r.pending ?? 0} · 실패 ${r.failed_7d ?? 0}`,
   mode: (m) => (m === "auto" ? "자동 처리" : "사람 승인"),
@@ -134,9 +157,11 @@ export function RuleCard({
   strings?: Partial<RuleCardStrings>;
 }) {
   const s = { ...RULE_STRINGS, ...strings };
-  const steps = [rule.trigger, rule.purpose ? `AI · ${rule.purpose}` : null, rule.action].filter(
-    (v): v is string => Boolean(v),
-  );
+  const steps = [
+    { text: rule.trigger_label, code: rule.trigger },
+    rule.purpose ? { text: s.ai(rule.purpose_label), code: rule.purpose } : null,
+    { text: rule.action_label, code: rule.action },
+  ].filter((v): v is { text: string; code: string } => v !== null);
   return (
     <article
       aria-label={rule.name}
@@ -165,9 +190,11 @@ export function RuleCard({
       </header>
       <ol className="flex flex-wrap items-center gap-1 text-sm">
         {steps.map((step, i) => (
-          <li key={step} className="flex items-center gap-1">
+          <li key={step.code} className="flex items-center gap-1">
             {i > 0 ? <span aria-hidden="true">→</span> : null}
-            <span className="rounded-kit bg-kit-bg px-2 py-0.5">{step}</span>
+            <span className="rounded-kit bg-kit-chip px-2 py-0.5" title={step.code}>
+              {step.text}
+            </span>
           </li>
         ))}
       </ol>
@@ -222,21 +249,6 @@ const RUN_STRINGS: RunLogStrings = {
   empty: "기록이 없습니다",
 };
 
-export function formatShort(at: string): string {
-  const d = new Date(at);
-  if (Number.isNaN(d.getTime())) return at;
-  const parts = new Intl.DateTimeFormat("ko-KR", {
-    timeZone: "Asia/Seoul",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(d);
-  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
-  return `${get("month")}-${get("day")} ${get("hour")}:${get("minute")}`;
-}
-
 function RunRow({
   item,
   onApprove,
@@ -265,11 +277,13 @@ function RunRow({
           dateTime={item.created_at}
           className="w-24 shrink-0 text-sm text-kit-muted tabular-nums"
         >
-          {formatShort(item.created_at)}
+          {formatAt(item.created_at)}
         </time>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="flex flex-wrap items-center gap-2">
-            <span className="min-w-0 break-words">{item.reason || item.action}</span>
+            <span className="min-w-0 break-words" title={item.action}>
+              {item.reason || item.action_label || item.action}
+            </span>
             {item.ai_draft ? <AiBadge /> : null}
           </span>
           {item.draft_text && !editing ? (
@@ -287,7 +301,7 @@ function RunRow({
               onClick={() =>
                 onApprove(item, editing && draft !== item.draft_text ? draft : undefined)
               }
-              className="rounded-kit bg-kit-accent px-3 py-1 text-sm text-kit-surface"
+              className="rounded-kit bg-kit-accent px-3 py-1 text-sm text-kit-on-accent"
             >
               {s.approve}
             </button>

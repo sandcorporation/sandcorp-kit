@@ -56,14 +56,15 @@ def test_dashboard_fields_follow_scopes(seeded: None) -> None:
     # 열람자: 승인 대기·자동화 실패 칸은 싣지 않는다(화면이 가리는 게 아니라 서버가 뺀다).
     viewer = browser("viewer").get("/api/dashboard", headers=HANBIT).json()
     assert {t["key"] for t in viewer["tasks"]} == {"bookings.requested"}
-    assert viewer["summary"] is None
+    # 씨앗의 오늘 요약(세 줄)
+    assert viewer["summary"]["text"].count("\n") == 2
 
 
 def test_dashboard_summary_round_trip(seeded: None) -> None:
     teacher = browser("teacher")
     made = write(teacher, "post", "/api/dashboard/summary", {})
     assert made.status_code == 201
-    assert made.json()["text"].startswith("[fake]")
+    assert made.json()["text"] != ""
     again = teacher.get("/api/dashboard", headers=HANBIT).json()
     assert again["summary"]["ai_run"] == made.json()["ai_run"]
 
@@ -146,6 +147,27 @@ def test_automation_entrances_follow_ai_scopes(seeded: None) -> None:
     assert off.status_code == 403
     connections = director.get("/kit/ai/connections", headers=HANBIT).json()["data"]
     assert {c["kind"] for c in connections} >= {"notify", "ai"}
+    # V2 — 연결·규칙은 사람 읽는 이름과 권한 범위(할 수 있는 일)를 함께 준다.
+    email = next(c for c in connections if c["kind"] == "notify" and c["name"] == "email")
+    assert (email["label"], email["kind_label"], email["status_label"]) == (
+        "이메일",
+        "알림",
+        "연결됨",
+    )
+    assert email["abilities"] == ["이메일로 알림 보내기"]
+    ai = next(c for c in connections if c["kind"] == "ai")
+    assert ai["label"] == "시험용 AI" and ai["status_label"] == "시험 연결"
+    assert "결석 연락 문안 작성" in ai["abilities"]
+    absent = next(
+        r
+        for r in director.get("/kit/ai/rules", headers=HANBIT).json()["data"]
+        if r["trigger"] == "booking.absent"
+    )
+    assert (absent["trigger_label"], absent["purpose_label"], absent["action_label"]) == (
+        "결석 처리 시",
+        "결석 연락 문안",
+        "보호자에게 결석 연락 발송",
+    )
     # 규칙 owner(원장 director)는 자기 규칙 초안을 승인하지 못하고, owner 계정은 승인한다.
     pid = director.get("/kit/ai/proposals", {"filter[status]": "pending"}, headers=HANBIT).json()[
         "data"

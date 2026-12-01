@@ -33,10 +33,13 @@ CSS 변수는 `[data-kit-theme="<타입>"]` 아래에 정의된다. `AppShell` �
 | `--kit-row-h` | `44px` | `52px` | `40px` | `32px` | `56px` |
 | `--kit-font-size` | `14px` | `14px` | `13px` | `13px` | `16px` |
 | `--kit-shadow` | 얕음 | 없음 | 테두리 | 없음 | 얕음 |
+| `--kit-on-accent` | 흰 | 흰 | `#0b0d10` | 흰 | 흰 |
+| `color-scheme` | light | light | dark | light | light |
 
-상태 배지는 회색 바탕 + 점 하나(`--kit-ok`·`--kit-warn`·`--kit-bad`)로 구분한다. 그라데이션·둘째 포인트 색·색 테두리 카드는 쓰지 않는다.
+포인트 바탕 위 글자는 `--kit-on-accent`(4.5:1 이상)다. 어두운 타입은 `color-scheme: dark` 로 날짜·선택 같은 기본 위젯도 어둡게 그린다.
+상태 배지는 모든 타입에서 회색 바탕(`kit-chip`) + 점 하나(`--kit-ok`·`--kit-warn`·`--kit-bad`)로 구분한다. 그라데이션·둘째 포인트 색·색 테두리 카드는 쓰지 않는다.
 
-Tailwind 프리셋은 `kit-bg`·`kit-surface`·`kit-fg`·`kit-muted`·`kit-line`·`kit-accent`·`kit-accent-2`·`kit-accent-soft`·`kit-nav`·`kit-nav-fg`·`kit-ok`·`kit-warn`·`kit-bad` 색, `rounded-kit`,
+Tailwind 프리셋은 `kit-bg`·`kit-surface`·`kit-fg`·`kit-muted`·`kit-line`·`kit-accent`·`kit-accent-2`·`kit-accent-soft`·`kit-on-accent`·`kit-chip`·`kit-nav`·`kit-nav-fg`·`kit-ok`·`kit-warn`·`kit-bad` 색, `rounded-kit`,
 `shadow-kit`, `h-kit-row`·`min-h-kit-row`, `min-h-touch`·`min-w-touch`(44px), `text-kit`, `font-kit`(Pretendard) 를 준다.
 `kit-muted`·`kit-line` 은 `--kit-fg` 와 `--kit-surface` 에서 `color-mix` 로 만든다.
 
@@ -50,7 +53,11 @@ Tailwind 프리셋은 `kit-bg`·`kit-surface`·`kit-fg`·`kit-muted`·`kit-line`
 | t4-dense | `tree-tabs` | 왼쪽 나무 + 하위 탭, 잎 앞 아홉에 `Alt+1…9` 단축키 표시·이동 |
 | t5-mobile | `bottom-tabs` | 아래 탭 최대 다섯, 누를 곳 44×44px 이상(390px 폭 기준) |
 
-- 메뉴는 데이터다: `{ key, label, href, scope?, icon?, children? }`.
+- 메뉴는 데이터다: `{ key, label, href, scope?, icon?, children? }`. `icon` 은 키트 선 아이콘 이름(`home`·`calendar`·`users`·`bolt`·`shield`·`file`·`settings`·`list`)이고, 없거나 모르는 이름은 `list` 로 그린다. 글자 한 자로 대신하지 않는다.
+- 뿌리(`kit-root`)는 `word-break: keep-all`·`overflow-wrap: break-word` — 한국어는 낱말 단위로 꺾는다.
+- `bottom-tabs` 탭바는 높이 4rem(+ safe-area)이고, 본문 아래 여백은 탭바 + safe-area + 1rem 이다(본문 끝이 탭바에 덮이지 않는다).
+  `useKitShell()` 이 둘러싼 뼈대를 알려 준다.
+- 날짜 칸은 로캘과 무관하게 `YYYY-MM-DD` 글자 칸이다. 꼴이 맞을 때(또는 비웠을 때)만 바꿈을 알린다.
 - 메뉴는 서버가 준 실효 스코프(`GET /kit/perm/me/`, [`perm.md`](perm.md) 「화면 메뉴」)로 거른다. 스코프 판단은
   [`vectors/perm/scopes.json`](../vectors/perm/scopes.json) 의 `grammar`·`has` 와 같다. 숨김은 표시일 뿐 — 권한은 서버가 길마다 판단한다.
 - 지금 화면 메뉴에 `aria-current="page"`. 주 메뉴 `navigation` 이름은 「주 메뉴」(문자열 주입 `strings`).
@@ -74,7 +81,7 @@ Tailwind 프리셋은 `kit-bg`·`kit-surface`·`kit-fg`·`kit-muted`·`kit-line`
 
 | 컴포넌트 | 규칙 |
 |---|---|
-| `DataTable` | 열은 정의 가운데 **응답 줄에 키가 있는 것만** 그린다 — 읽을 수 없는 필드는 서버가 키째 빼므로 열도 없다. 정렬은 `sort` 값(`key`→`-key`)과 `aria-sort`, 선택·모두 선택, 열 숨김, 쪽 넘김(`total`·`page_size`), 빈 목록은 빈 상태 한 줄. 상태 열은 `StatusBadge`(회색 바탕 + 점). |
+| `DataTable` | 열은 정의 가운데 **응답 줄에 키가 있는 것만** 그린다 — 읽을 수 없는 필드는 서버가 키째 빼므로 열도 없다. 정렬은 `sort` 값(`key`→`-key`)과 `aria-sort`, 선택·모두 선택, 열 숨김, 쪽 넘김(`total`·`page_size`), 빈 목록은 빈 상태 한 줄. 상태 열은 `StatusBadge`(회색 바탕 + 점). `layout` 생략 시 `bottom-tabs` 뼈대 안에서는 **카드 목록**(표 요소 그대로, 머리줄은 화면 밖 — 칸 차례 선택 → 첫 열(제목) → 배지 열 → 나머지, 정렬은 「정렬」 고르기 칸)이고 가로 스크롤 상자가 없다. |
 | `BulkBar` | 고른 건수와 일괄 동작 단추. 고른 것이 없으면 그리지 않는다. |
 | `FilterBar` | 검색(`q`, 제출 때)·칩(`chipFilter` — 하나면 `<경로>`, 여럿이면 `<경로>__in`). |
 | `ExportButton` | 클라이언트 `download` 로 같은 쿼리를 내려받는다. 실패는 서버 `message` 를 글자로. |
@@ -82,6 +89,8 @@ Tailwind 프리셋은 `kit-bg`·`kit-surface`·`kit-fg`·`kit-muted`·`kit-line`
 | `Timeline` | 최신이 위. `changes` 는 받은 것만, `ai_draft` 가 있으면 「AI 초안」 배지, 시각은 `Asia/Seoul`(주입 가능). |
 
 ## 화면 규칙
+
+- 표시 규칙과 걸리는 입구(데모 e2e `display.spec.ts` 가 화면 넷 × 타입 다섯에 건다): 가로 넘침 없음(문서와 가로 스크롤 상자 모두), 낱말 단위 줄바꿈, t5 본문 끝이 탭바 위, `TrendChart` 는 상자 폭에 맞춰 다시 그려 축 글자 12px(10px 이상)·끝 날짜가 그림 안.
 
 - 서버 값은 모두 글자로 그린다(React 텍스트 노드). HTML 로 끼워 넣는 자리는 없다.
 - 화면은 서버가 내준 필드·권한만 그린다. 숨김 필드를 클라이언트에서 가리는 것에 기대지 않는다.

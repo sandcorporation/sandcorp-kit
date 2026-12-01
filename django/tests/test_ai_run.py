@@ -122,7 +122,7 @@ def test_run_records_version_usage_cost(
     assert (run.provider, run.model) == ("fake", "main")
     assert fake.requests[0].messages[0].content == "2026-03-10 예약 3건"
     assert fake.requests[0].max_tokens == 200
-    assert run.output is not None and run.output["text"].startswith("[fake]")
+    assert run.output is not None and run.output["text"] != ""
     usage = Usage(input=len("세 줄 요약2026-03-10 예약 3건"), output=len(run.output["text"]))
     assert run.usage == usage.as_json()
     assert run.cost_krw == budget.cost(

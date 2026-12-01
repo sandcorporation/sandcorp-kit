@@ -47,7 +47,7 @@ export function NextActionBox({
               type="button"
               disabled={busy}
               onClick={() => onPropose(action)}
-              className="rounded-kit bg-kit-accent px-3 py-1 text-sm text-kit-surface disabled:opacity-50"
+              className="rounded-kit bg-kit-accent px-3 py-1 text-sm text-kit-on-accent disabled:opacity-50"
             >
               {propose}
             </button>

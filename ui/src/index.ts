@@ -3,7 +3,6 @@ export {
   type AiProposal,
   type AiRule,
   ConnectionList,
-  formatShort,
   type ProposalStatus,
   RuleCard,
   type RuleCardStrings,
@@ -48,17 +47,18 @@ export {
 export {
   type ChipGroup,
   chipFilter,
+  DateField,
   ExportButton,
   FilterBar,
   type FilterBarStrings,
   type FilterValue,
+  isIsoDate,
   periodFilter,
 } from "./data/FilterBar.js";
 export { AiBadge, StatusBadge, type Tone } from "./data/StatusBadge.js";
 export { type NextAction, NextActionBox } from "./detail/NextActionBox.js";
 export {
   DEFAULT_TIMELINE_STRINGS,
-  formatAt,
   Timeline,
   type TimelineStrings,
 } from "./detail/Timeline.js";
@@ -87,7 +87,9 @@ export {
   type LinkComponent,
   type LinkProps,
   type ShellStrings,
+  useKitShell,
 } from "./shell/AppShell.js";
+export { ICON_NAMES, type IconName, isIconName, MenuIcon } from "./shell/icons.js";
 export { isActive, leaves, type MenuItem, visibleMenu } from "./shell/menu.js";
 export {
   isThemeName,
@@ -100,3 +102,4 @@ export {
   type TokenName,
   themeCss,
 } from "./themes/tokens.js";
+export { formatAt } from "./time.js";
