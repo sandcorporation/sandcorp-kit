@@ -6,7 +6,8 @@
 - `unknown_adapter`: `SLOTS["ai.provider"]` 가 이름표에 없는 어댑터 → `UnknownAdapter`(구조)
 
 입구: HTTP 요청·관리 명령(`kit_slots list`·`kit_check`·셸)·system check·WSGI 기동·시험 override.
-워커(`ai.rules`)·health 입구 시험은 다음 조각(#77 넘김 댓글). bind·기록 조회는 X04.
+워커(`ai.rules`)는 `test_ai_rules.py::test_worker_refuses_misconfigured_provider`, health 는
+`test_core_ext_health.py`, 데모 HTTP 는 `example/tests/test_dashboard_ai.py`. bind·기록 조회는 X04.
 """
 
 from __future__ import annotations

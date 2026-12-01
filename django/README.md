@@ -4,7 +4,7 @@ Python 배포물 `sandcorp-kit`. 모듈은 `src/sandcorp_kit/<모듈>/`, 데모 
 
 ```sh
 uv sync
-uv run python example/manage.py runserver   # GET /healthz
+KIT_ALLOW_FAKE=1 uv run python example/manage.py runserver   # GET /healthz — AI·알림 fake(개발)
 ```
 
 시험: `uv run pytest`. 린트: `uv run ruff check . && uv run mypy`.

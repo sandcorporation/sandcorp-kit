@@ -6,6 +6,7 @@ mkdir -p web/.e2e
 rm -f web/.e2e/db.sqlite3
 export DB_NAME="$PWD/web/.e2e/db.sqlite3"
 export DJANGO_SECRET_KEY=e2e-only-not-secret
+export KIT_ALLOW_FAKE=1  # AI 경로·알림이 fake — 「fake 허용」(M0.1 경계 ⑤)
 export DEMO_PASSWORD=demo-pass-1234
 export DEMO_NOW="${DEMO_NOW:-2026-11-28T18:00:00+09:00}"
 export DEMO_STARTED="${DEMO_STARTED:-$(date +%s)}"

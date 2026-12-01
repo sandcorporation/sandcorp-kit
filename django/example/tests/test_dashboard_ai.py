@@ -150,3 +150,35 @@ def test_reply_lost_is_not_retried_elsewhere(world: World) -> None:
         "provider_uncertain",
     )
     assert run.cost_krw == run.reserved_krw > 0
+
+
+def test_demo_mode_refuses_remote_route(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """공개 데모(`DEMO_MODE`)에서 경로가 원격 제공자면 요청 입구가 막는다 — 500, 제공자 생성·
+    실행 기록·네트워크 0(계정이 있어도)."""
+    made: list[str] = []
+    original = AnthropicProvider.__init__
+
+    def counted(self: AnthropicProvider, *args: object, **kwargs: object) -> None:
+        made.append("anthropic")
+        original(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(AnthropicProvider, "__init__", counted)
+    ai = cast(dict[str, dict[str, object]], settings.SANDCORP_KIT["AI"])
+    kit = {
+        **settings.SANDCORP_KIT,
+        "DEMO_MODE": True,
+        "AI": {
+            **ai,
+            "ROUTES": {**ai["ROUTES"], "summary.daily": ["anthropic:demo-remote"]},
+            "PRICES": {**ai["PRICES"], "anthropic:demo-remote": {"input": 3, "output": 15}},
+        },
+        "ADAPTERS": accounts("ai.provider", {"anthropic": {"API_KEY": "k-demo"}}),
+    }
+    with override_settings(SANDCORP_KIT=kit), use_clock(FixedClock(NOON)):
+        teacher = Client(raise_request_exception=False)
+        teacher.cookies = world.teacher.cookies
+        response = teacher.post("/api/dashboard/summary", headers=HANBIT)
+    assert (response.status_code, response.json()["error"]) == (500, "internal_error")
+    assert made == []
+    with with_tenant(world.hanbit):
+        assert AiRun.objects.count() == 0

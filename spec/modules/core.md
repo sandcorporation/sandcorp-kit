@@ -564,11 +564,11 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 
 ## 확장 — Slot·Adapter·Registry
 
-바깥 구현(알림 채널 등)을 꽂는 자리. `sandcorp_kit.core.ext` 는 표준 라이브러리·Django·키트 코어만 import 한다(extras 는 어댑터 모듈 안에서만). 벡터 [`vectors/core/ext/`](../vectors/core/ext/)(`registry.json`·`slot.json`), 이전 전 동작 [`vectors/core/compat/notify-channel/`](../vectors/core/compat/notify-channel/).
+바깥 구현(알림 채널 등)을 꽂는 자리. `sandcorp_kit.core.ext` 는 표준 라이브러리·Django·키트 코어만 import 한다(extras 는 어댑터 모듈 안에서만). 벡터 [`vectors/core/ext/`](../vectors/core/ext/)(`registry.json`·`slot.json`), 이전 전 동작 [`vectors/core/compat/notify-channel/`](../vectors/core/compat/notify-channel/)·[`vectors/core/compat/ai-provider/`](../vectors/core/compat/ai-provider/).
 
 ### 선언
 
-- `Slot[T](name, interface, *, fake, adapters, cardinality="single"|"keyed", keys=None, required=False|[키], default=None|"이름"|{키: 이름}|SAME_NAME, capabilities=(), requires={키: [능력]}, fallback={키: 대체 키}, per_tenant=False)`. 이름은 `<모듈>.<자리>`, 겹치면 `RegistryConflict`. `adapters` 는 이름 → 점 경로 문자열(이름표 — 어댑터 모듈을 import 하지 않는다), `fake` 는 그 가운데 fake 어댑터 이름.
+- `Slot[T](name, interface, *, fake, adapters, cardinality="single"|"keyed", keys=None, required=False|[키], default=None|"이름"|{키: 이름}|SAME_NAME, capabilities=(), requires={키: [능력]}, fallback={키: 대체 키}, per_tenant=False, used_keys=None)`. `used_keys` 는 열린 keyed 자리에서 설정이 부르는 키(예: `AI.ROUTES` 의 제공자 이름)를 돌려주는 함수 — 점검·기동·`kit_slots list`·health 가 `SLOTS` 의 키와 함께 이 키들의 바인딩도 본다. 이름은 `<모듈>.<자리>`, 겹치면 `RegistryConflict`. `adapters` 는 이름 → 점 경로 문자열(이름표 — 어댑터 모듈을 import 하지 않는다), `fake` 는 그 가운데 fake 어댑터 이름.
 - 앱마다 `<앱>/slots.py` 에 `SLOTS = Slots("<앱>", [자리…])`. 코어 `ready` 가 모든 앱의 `slots` 모듈을 찾는다. 고객 어댑터는 고객 앱 `slots.py` 에서 `slot.adapter("이름", "점.경로")`.
 - `Adapter`: `name`, `fake: bool`(**반드시** 선언), `capabilities`, `required_options`, 생성자 `(options, *, account: AccountRef)`, `health() -> Health(ok|degraded|down|unknown)`(기본 fake `ok`, 그 밖 `unknown`). `AccountRef(slot, adapter, alias, id)` — 비밀 없음.
 
@@ -596,12 +596,13 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 | 입구 | 경로 | 단계 |
 |---|---|---|
 | HTTP 요청 | 요청 처리 중 `slot.resolve(키)` | ①–⑥ |
-| 워커 | Outbox 처리기의 `resolve`(알림 `notify.send`) | ①–⑥ |
-| 관리 명령 | 모든 명령·셸의 `resolve`, `kit_slots list` | ①–⑥ / ①–⑤ |
+| 워커 | Outbox 처리기의 `resolve`(알림 `notify.send`), 자동화 규칙 `ai.rules`(`rules.process` — 설정 오류면 걸림 `failed`·`misconfigured`, 운영 알림 `worker ai.rules`, `AiRun` 0) | ①–⑥ |
+| 관리 명령 | 모든 명령·셸의 `resolve`, `kit_slots list`·`kit_check` | ①–⑥ / ①–⑤ |
 | 점검 | system check `kit_core.E151`(구조)·`kit_core.E152`(정책, `check --deploy` 포함) | ①–⑤(생성 없이) |
 | WSGI 기동 | `sandcorp_kit.core.wsgi.application` — check 를 돌지 않는 gunicorn 도 키트 오류(E 수준)면 `KitConfigError` 로 기동하지 않는다 | ①–⑤ |
 | 시험 override | `slot.override({키: 인스턴스})`·`Registry.override`·`isolated()` — `TESTING` 일 때만(`TestingOnly`), 넣는 인스턴스는 ④·⑤ | ④·⑤ |
-| bind·기록 조회·health | X04·M14 | |
+| health | `kit_check --health`·(M14) `kit_watchdog` — 대상마다 `boundary.build`(키 없는 계정) 또는 `resolve`. 경계에서 걸린 대상은 만들지 않고 `unknown` | ①–⑥ |
+| bind·기록 조회 | X04 | |
 
 점검은 설정 바인딩 전부를 본다. `default` 로 채운 키는 계정 항목이 있을 때만 계정 옵션(④ `required_options`)을 본다 — 쓰지 않는 기본 채널 때문에 기동이 막히지 않게(그 키를 해석하면 `resolve` 가 막는다).
 
@@ -616,7 +617,32 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 - `override(entries, clear=False)`: `TESTING` 일 때만, 들어간 반대 순서로만 닫힌다.
 - 시험 도구 `core.ext.testing`: `isolated()`(초기 탐색 상태로 되돌림 — 키트 conftest autouse), `unsealed()`(시험이 자기 Slot·Registry 를 만들 때).
 
+### 자리 `ai.provider`
+
+`Slot[LlmProvider]("ai.provider", keyed(열림), default=SAME_NAME, fake="fake", adapters={anthropic, openai, fake}, used_keys=AI.ROUTES 의 제공자)`. 경로 `이름:모델` 의 `이름` 이 키 — 바인딩이 없으면 같은 이름의 어댑터(계정 `default`), 별칭 바인딩(`{"mine": {"adapter": "openai", "account": "main"}}`)은 그 계정으로. 계정은 `ADAPTERS["ai.provider"][어댑터][별칭]`(`API_KEY`·`BASE_URL`). 해석은 `service.run` 이 예약·기록 전에 한다 — 설정 오류면 `AiRun` 행·예약액 0. 시험은 `llm_provider.override({"fake": FakeProvider()})`. 연결 응답(`GET /kit/ai/connections`)은 `describe` 로 `Adapter.fake` 만 읽는다(생성·health 0 — 고객 fake 어댑터도 `fake`).
+
+### health
+
+`Adapter.health()` 의 호출 규칙(`core/ext/health.py`). 기동(system check·WSGI·기본 `kit_check`)은 부르지 않는다.
+
+- 대상: 자리마다 유효 바인딩과 `ADAPTERS` 의 계정 — (자리, 어댑터, 계정 `ID`)로 중복 제거. 시험 override 인스턴스는 그대로.
+- 호출 하나의 절대 기한 3초(`DEADLINE` — 데몬 스레드, 넘으면 버리고 `down`), 동시 4, 한 번의 전체 예산 20초(넘은 대상 `unknown`). 예외는 `down`(원인은 예외 클래스 이름만).
+- 같은 계정은 15분 안에 다시 부르지 않는다(마지막 결과). `degraded` 면 그 계정의 다음 간격을 두 배로(최대 4시간).
+- 결과 `detail` 은 상태코드·관문 거부 사유만 — 비밀·응답 본문 없음.
+
+| 어댑터 | 끝점(읽기, 과금·발송 없음) | 결과 |
+|---|---|---|
+| anthropic | `GET {BASE_URL}/v1/models`(`x-api-key`·`anthropic-version`) | 2xx `ok`, 429 `degraded`, 그 밖·관문 거부(사설 주소 등)·연결 실패 `down` |
+| openai | `GET {BASE_URL}/v1/models`(`Authorization: Bearer`) | 같음 |
+| solapi | `GET {BASE_URL}/messages/v4/list?limit=1`(HMAC 서명) | 같음 |
+| smtp | 없음 | `unknown` |
+| fake | 없음 | `ok` |
+
+전송기는 `configured` `<자리>/<어댑터>/health` · `HEALTH` 한도(3초), 키·서명은 그 끝점의 `GET` 에만. 시험: `test_core_ext_health.py`.
+
 ### 관리 명령
+
+`manage.py kit_check [--health]` — 기본: 모든 자리의 ①–⑤ 문제를 `kit_core.E151`·`E152` 줄로 내고 있으면 종료 1(네트워크 없음). `--health`: 그 위에 health 표(slot·adapter·account·status·detail) — `down` 은 실패(종료 1), `degraded`·`unknown` 은 경고.
 
 `manage.py kit_slots list` — 열: slot·key·adapter·account·source·fake·capabilities·problem, 이어 Registry 이름·항목 수. 어댑터를 만들지 않고 비밀을 내지 않는다. 키마다 ①–⑤를 돌아 문제를 그 줄에 적고, 하나라도 있으면 표를 다 낸 뒤 종료 1.
 
@@ -710,7 +736,7 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 | 자원 서버·구글 ID 토큰 JWKS(`jwks_uri` 가 issuer 와 같은 출처면 `configured` `auth.jwks/<출처>`, 다르면 `public` — 둘 다 `METADATA`, 자격증명 없음) | `compat/outbound/jwks.json#same_origin_ok`·`#other_origin_ok`·`#http_jwks_allowed`·`#private_address_allowed`, `test_auth_outbound.py::test_jwks_transmitter_same_origin_is_configured_other_is_public`, 데모 `test_federated_api.py` | 사설 해석 → 연결 0: `jwks.json#private_address`, http → `#http_jwks`. 응답 읽기 실패 → 옛 키 유지(없으면 `unknown_kid`): `#keeps_old_keys_on_failure`·`#too_large`·`#gzip_content_encoding`·`#connect_fails`, 구글 `social.json#google_jwks_down` |
 | AI 제공자(제공자마다 `configured` `ai.provider/<이름>` · `LLM` — 출처는 `BASE_URL`, 키는 `Header` 로 그 출처·`POST`·끝점 경로에만) | `compat/outbound/ai.json#anthropic_ok`·`#anthropic_allowed_private_base_url`, `test_ai_run.py::test_api_key_goes_only_to_its_endpoint` | 사설 해석 → 연결 0, 예약액 정산 뒤 다음 경로 한 번: `ai.json#anthropic_private_address`·`#openai_nat64_after_fallback`·`#anthropic_http_base_url`, `test_ai_run.py::test_private_address_makes_no_connection`. 요청 전 실패(`effect=none`) → 다음 경로 한 번: `#anthropic_connect_failure_falls_back`, `test_ai_run.py::test_connect_failure_falls_back_once`. 보낸 뒤 응답 잃음(`effect=possible`) → 대체 없음·예약액 정산·`error_code=provider_uncertain`·503(C10): `#anthropic_reply_lost`·`#anthropic_gzip_content_encoding`, 데모 `test_dashboard_ai.py::test_reply_lost_is_not_retried_elsewhere` |
 | 알림 대행사(솔라피 — `configured` `notify.solapi` · `API`, 서명은 `Signer` 로 보내기 `POST`·상태 `GET` 끝점에만, 요청마다 한 번) | `compat/outbound/solapi.json#send_ok`·`#status_delivered`, `test_notify_solapi.py::test_solapi_signs_each_request_once_and_only_its_endpoints` | 사설 해석 → 연결 0, 설정 잘못(`KitConfigError` — 재시도·대체 없이 `failed`): `solapi.json#send_private_address`·`#send_6to4_address`·`#status_private_address`, `test_notify_solapi.py::test_solapi_private_address_makes_no_connection`. 보내기 응답 읽기 실패 → 다시 묻지 않고 `unknown`: `#send_reply_lost`·`#send_gzip_content_encoding`. 상태 조회 실패 → 메시지 상태 그대로(일시): `#status_reply_lost`·`#status_connect_failure`, `test_notify_solapi.py::test_status_lookup_failure_keeps_message_accepted` |
-| health | 해당 없음 — X02 | 해당 없음 — X02 |
+| 어댑터 health(`configured` `<자리>/<어댑터>/health` · `HEALTH` 3초, 키·서명은 health 끝점 `GET` 에만 — 「확장」 health) | 2xx `ok`·429 `degraded`: `test_core_ext_health.py::test_provider_health_reads_status_code_only`·`::test_health_key_goes_only_to_health_endpoint` | 사설 해석 → 연결 0·`down`: `::test_private_address_is_down_without_request`. 500 → `down` `HTTP 500`. 막힌 해석 → 기한 안에 `down`: `::test_blocked_dns_is_down_within_deadline`. 예외 → `down`(클래스 이름만) |
 | 결제 PG | 해당 없음 — K26·K27 | 해당 없음 — K26·K27 |
 | 바깥 웹훅 발송 | 해당 없음 — 생기는 티켓 | 해당 없음 — 생기는 티켓 |
 | 관문 밖 — 비밀번호 재설정 메일 SMTP(요청 중 동기 `send_mail`, Outbox 행 없음 — 재시도·`unknown` 계약 없음) | `compat/outbound/password-reset.json#sent` | 메일 백엔드 연결 실패·시간 초과 → 지금 그대로 500(재설정 토큰 행은 남고 메일 0), 모르는 이메일은 202: `#smtp_connection_refused`·`#smtp_timeout`·`#unknown_email_with_smtp_down`. 호스트는 배포 설정 `EMAIL_HOST` 만. 시간 한도가 없으면 점검 `kit_notify.W001`, TLS(`EMAIL_USE_TLS`·`EMAIL_USE_SSL`, 6.1 `OPTIONS.use_tls`·`use_ssl`)가 꺼져 있으면 점검 경고 `kit_notify.W002`(아래 SMTP ① 과 같은 메일 백엔드) |
