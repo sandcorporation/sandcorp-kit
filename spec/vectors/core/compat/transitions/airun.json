@@ -1,0 +1,37 @@
+{
+  "description": "AiRun 예약·정산 — 전이표로 옮기기 전 지금 동작(M0.2 ②). 정산 조건은 `settled_at IS NULL` 뿐(상태 조건 없음). 한도 100원.",
+  "monthly_limit_krw": "100",
+  "reserve": [
+    {"name": "within_limit", "spent": "0", "reserved": "0", "amount": "40",
+     "expect": {"status": "pending", "settled": false, "reserved_krw": "40", "budget_reserved": "40", "signals": 0}},
+    {"name": "exactly_at_limit", "spent": "60", "reserved": "0", "amount": "40",
+     "expect": {"status": "pending", "settled": false, "reserved_krw": "40", "budget_reserved": "40", "signals": 0}},
+    {"name": "over_limit", "spent": "60", "reserved": "1", "amount": "40",
+     "expect": {"status": "budget_exceeded", "settled": true, "reserved_krw": "0", "budget_reserved": "1", "signals": 1}}
+  ],
+  "settle": [
+    {"name": "pending_ok", "status": "pending", "settled": false, "to": "ok",
+     "expect": {"result": true, "status": "ok", "signals": 1}},
+    {"name": "pending_refused", "status": "pending", "settled": false, "to": "refused",
+     "expect": {"result": true, "status": "refused", "signals": 1}},
+    {"name": "pending_error", "status": "pending", "settled": false, "to": "error",
+     "expect": {"result": true, "status": "error", "signals": 1}},
+    {"name": "already_settled", "status": "ok", "settled": true, "to": "error",
+     "expect": {"result": false, "status": "ok", "signals": 0}},
+    {"name": "budget_exceeded_is_settled", "status": "budget_exceeded", "settled": true, "to": "ok",
+     "expect": {"result": false, "status": "budget_exceeded", "signals": 0}},
+    {"name": "unsettled_non_pending_has_no_state_check", "status": "refused", "settled": false, "to": "ok",
+     "expect": {"result": true, "status": "ok", "signals": 1}}
+  ],
+  "stale_after_ms": 900000,
+  "stale": [
+    {"name": "older_than_15min", "status": "pending", "settled": false, "age_ms": 900001,
+     "expect": {"status": "error", "settled": true}},
+    {"name": "exactly_15min", "status": "pending", "settled": false, "age_ms": 900000,
+     "expect": {"status": "pending", "settled": false}},
+    {"name": "settled_pending_skipped", "status": "pending", "settled": true, "age_ms": 3600000,
+     "expect": {"status": "pending", "settled": true}},
+    {"name": "unsettled_refused_skipped", "status": "refused", "settled": false, "age_ms": 3600000,
+     "expect": {"status": "refused", "settled": false}}
+  ]
+}

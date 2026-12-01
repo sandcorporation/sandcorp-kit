@@ -1,0 +1,53 @@
+{
+  "description": "ImportJob 확정 임대·만료·확정 흐름 — 전이표로 옮기기 전 지금 동작(M0.2 ② 임대 표). 시각은 잡는 순간 기준 ms 차이. E3(#82) 회귀는 지금 동작 고정 — #82 에서 바뀐다.",
+  "commit_lease_ms": 600000,
+  "claim": [
+    {"name": "uploaded", "status": "uploaded", "locked_ms": null,
+     "expect": {"claimed": true, "status": "committing", "locked_ms": 600000}},
+    {"name": "validated", "status": "validated", "locked_ms": null,
+     "expect": {"claimed": true, "status": "committing", "locked_ms": 600000}},
+    {"name": "committing_without_lease", "status": "committing", "locked_ms": null,
+     "expect": {"claimed": true, "status": "committing", "locked_ms": 600000}},
+    {"name": "committing_lease_ends_now", "status": "committing", "locked_ms": 0,
+     "expect": {"claimed": true, "status": "committing", "locked_ms": 600000}},
+    {"name": "committing_lease_ended_1ms_ago", "status": "committing", "locked_ms": -1,
+     "expect": {"claimed": true, "status": "committing", "locked_ms": 600000}},
+    {"name": "committing_lease_1ms_left", "status": "committing", "locked_ms": 1,
+     "expect": {"claimed": false, "error": "import_state", "status": "committing", "locked_ms": 1}},
+    {"name": "committed", "status": "committed", "locked_ms": null,
+     "expect": {"claimed": false, "error": "import_state", "status": "committed", "locked_ms": null}},
+    {"name": "failed", "status": "failed", "locked_ms": null,
+     "expect": {"claimed": false, "error": "import_state", "status": "failed", "locked_ms": null}},
+    {"name": "expired", "status": "expired", "locked_ms": null,
+     "expect": {"claimed": false, "error": "import_state", "status": "expired", "locked_ms": null}}
+  ],
+  "purge": [
+    {"name": "uploaded_expires", "status": "uploaded",
+     "expect": {"status": "expired", "content_cleared": true}},
+    {"name": "validated_expires", "status": "validated",
+     "expect": {"status": "expired", "content_cleared": true}},
+    {"name": "committing_skipped", "status": "committing",
+     "expect": {"status": "committing", "content_cleared": false}},
+    {"name": "committed_keeps_state", "status": "committed",
+     "expect": {"status": "committed", "content_cleared": true}},
+    {"name": "failed_keeps_state", "status": "failed",
+     "expect": {"status": "failed", "content_cleared": true}},
+    {"name": "expired_keeps_state", "status": "expired",
+     "expect": {"status": "expired", "content_cleared": true}}
+  ],
+  "commit": [
+    {"name": "ok", "before": "none",
+     "expect": {"error": null, "status": "committed", "committed": true, "signals": 1, "rows": 1, "locked": false, "counts": [1, 1, 0]}},
+    {"name": "revalidation_failed", "before": "same_key_created",
+     "expect": {"error": "revalidation_failed", "status": "validated", "committed": false, "signals": 0, "rows": 0, "locked": false, "counts": [1, 0, 1]}},
+    {"name": "save_error", "before": "save_raises",
+     "expect": {"error": "RuntimeError", "status": "failed", "committed": false, "signals": 0, "rows": 0, "locked": false, "counts": [1, 1, 0]}},
+    {"name": "already_imported", "before": "same_file_committed",
+     "expect": {"error": "already_imported", "status": "validated", "committed": false, "signals": 0, "rows": 0, "locked": false, "counts": [1, 1, 0]}}
+  ],
+  "e3_late_first_commit": {
+    "description": "첫 확정이 줄 저장 직전에 멈춘 사이 임대(10분)가 끝나 두 번째 확정이 잡아 끝낸다. 그 뒤 첫 확정이 이어 같은 key 를 만들다 유일 제약에 걸려 재검증 실패로 끝나고, `_release` 의 PK 저장이 두 번째 확정의 committed 를 validated 로 되돌린다(PostgreSQL). 지금 동작 고정 — #82 에서 바뀐다.",
+    "expect": {"first": "revalidation_failed", "second": "committed", "rows": {"second": 1},
+               "status": "validated", "committed": false, "signals": 1, "students": 1}
+  }
+}
