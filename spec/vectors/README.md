@@ -42,6 +42,7 @@
 | `notify/sms-length.json` | SMS·LMS 길이(EUC-KR 바이트)·인코딩 불가 글자 위치 | `django/tests/test_vectors_notify_length.py` |
 | `notify/solapi-webhook.json` | 솔라피 결과 웹훅 서명·시각 창·테넌트·중복 → 상태 조회·대체 발송 | `django/tests/test_notify_solapi.py` |
 | `jobs/cron.json` | cron 식의 직전·다음 회차·틀린 식 거부 | `django/tests/test_vectors_jobs_cron.py` |
+| `ai/cost.json` | AI 비용(usage × 단가 × 환율, 0.0001원 올림)·최대 비용 예약액·한도 달(`BUDGET_TZ`) | `django/tests/test_vectors_ai_cost.py` |
 | `sheets/export-cells.json` | 내보내기 칸 규칙·수식 방지(xlsx 문자열 칸, CSV `'`) | `django/tests/test_vectors_sheets_export.py` |
 | `sheets/import-cells.json` | 가져오기 칸 읽기(전화·엑셀 일련번호·`1,000원`·수식 칸 거부) | `django/tests/test_vectors_sheets_import.py` |
 | `sheets/import-files.json` | 오류 좌표 — `import/*.xlsx` 마다 `[{row, column, code}]` 집합 | `django/tests/test_vectors_sheets_import.py` |

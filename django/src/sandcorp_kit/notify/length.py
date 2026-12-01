@@ -52,7 +52,7 @@ def text_kind(text: str) -> Literal["sms", "lms"]:
     if size > LMS_MAX:
         raise TooLong(
             f"LMS 는 {LMS_MAX}바이트까지: {size}",
-            fields={"body": ["too_long"]},
+            fields={"body": ["message_too_long"]},
             extra={"bytes": str(size)},
         )
     return "sms" if size <= SMS_MAX else "lms"

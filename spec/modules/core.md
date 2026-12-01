@@ -333,7 +333,11 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `prompt_variable_missing` | 400 | 프롬프트 변수 값이 없다. `fields` 에 변수 이름(ai) |
 | `proposal_conflict` | 409 | 승인 큐 제안이 이미 결정됐거나 판이 바뀌었거나 만료됐다(ai) |
 | `self_approval` | 403 | 자기 요청(요청자·규칙 owner 와 같은 user_id)은 결정할 수 없다(ai, 보안 기록) |
-| `rule_scope_exceeds_owner` | 403 | 자동화 규칙 스코프가 owner 스코프보다 넓어 저장하지 않았다(ai, 보안 기록) |
+| `rule_scope_exceeds_owner` | 403 | 자동화 규칙 스코프가 owner(또는 권한을 넓히는 바꾸기에서 바꾸는 사람) 스코프보다 넓어 저장·바꾸기를 하지 않았다(ai, 보안 기록) |
+| `message_not_queued` | 409 | 메시지가 이미 워커에 집혔거나 `queued` 가 아니라 취소·시각 바꾸기를 못 한다(notify) |
+| `message_too_long` | 400 | LMS 가 2,000바이트(EUC-KR)를 넘는다. `extra.bytes`, `fields.body: ["message_too_long"]`(notify) |
+| `unencodable_char` | 400 | EUC-KR 로 쓸 수 없는 글자. `extra.position`·`extra.char`, `fields.body: ["unencodable_char"]`(notify) |
+| `call_not_queued` | 409 | 일회성 호출이 이미 워커에 집혀 취소·시각 바꾸기를 못 한다(jobs) |
 | `session_required` | 403 | 키트 웹 세션의 사람만 하는 동작이다 — 승인 큐 결정, 사람 요청자, 규칙 auto 로 만들기·바꾸기(ai, 보안 기록) |
 | `tenant_mismatch` | 400 | 테넌트 후보가 서로 다르다(보안 기록) |
 | `tenant_required` | 400 | 다중 모드에서 문맥 없이 테넌트 행에 닿았다 |
