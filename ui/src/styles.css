@@ -6,4 +6,6 @@
   background: var(--kit-bg);
   color: var(--kit-fg);
   font-size: var(--kit-font-size);
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }

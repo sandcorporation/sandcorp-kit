@@ -56,7 +56,8 @@ def test_dashboard_fields_follow_scopes(seeded: None) -> None:
     # 열람자: 승인 대기·자동화 실패 칸은 싣지 않는다(화면이 가리는 게 아니라 서버가 뺀다).
     viewer = browser("viewer").get("/api/dashboard", headers=HANBIT).json()
     assert {t["key"] for t in viewer["tasks"]} == {"bookings.requested"}
-    assert viewer["summary"] is None
+    # 씨앗의 오늘 요약(세 줄)
+    assert viewer["summary"]["text"].count("\n") == 2
 
 
 def test_dashboard_summary_round_trip(seeded: None) -> None:

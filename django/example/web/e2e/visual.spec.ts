@@ -17,6 +17,13 @@ async function capture(page: Page, name: string, required: readonly Locator[]): 
   await expectLaidOut(page, [page.getByRole("navigation", { name: "주 메뉴" }), ...required]);
   await expectNoHorizontalOverflow(page);
   await expectNoSeriousA11y(page);
+  if (theme === "t5-mobile") {
+    // 전체 페이지 캡처는 고정 탭바를 첫 화면 높이에 박는다 — 창을 문서 높이로 늘려 맨 아래에 둔다.
+    const height = await page.evaluate(() => document.documentElement.scrollHeight);
+    await page.setViewportSize({ width: 390, height });
+    await expect(page).toHaveScreenshot(`${theme}-${name}.png`);
+    return;
+  }
   await expect(page).toHaveScreenshot(`${theme}-${name}.png`, { fullPage: true });
 }
 
@@ -27,6 +34,8 @@ test("대시보드", async ({ page }) => {
   await capture(page, "dashboard", [
     page.getByRole("heading", { name: "대시보드", level: 1 }),
     page.getByRole("heading", { name: "AI 요약" }),
+    // 씨앗의 오늘 요약(이상 징후 세 줄) — 채운 카드가 기준선에 담긴다.
+    page.getByText(/^확정 대기 3건이 모두/),
     page.getByRole("button", { name: "요약 만들기" }),
     page.getByRole("region", { name: "확정 대기" }),
   ]);
@@ -48,7 +57,7 @@ test("예약 목록", async ({ page }) => {
     page.getByRole("button", { name: "엑셀 내보내기" }),
     table.getByRole("columnheader", { name: /학생/ }),
   ]);
-  // 상태 배지(M8 ② 필수 요소). t5 는 상태 열이 표 가로 스크롤 안이라 캡처 뒤 표 안에서 옮겨 본다.
+  // 상태 배지(M8 ② 필수 요소).
   const badge = table.getByRole("row").nth(1).locator("[data-tone]");
   await badge.scrollIntoViewIfNeeded();
   await expect(badge).toHaveText(/^(신청|확정|취소|만료)$/);

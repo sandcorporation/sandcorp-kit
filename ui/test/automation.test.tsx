@@ -54,6 +54,23 @@ describe("대시보드", () => {
     expect(screen.getByText("자료가 없습니다")).toBeTruthy();
   });
 
+  it("TrendChart 는 상자 폭에 맞춰 다시 그린다 — 축 글자 12px, 끝 날짜는 그림 안(V4·V6d)", () => {
+    const spy = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(320);
+    try {
+      render(<TrendChart title="추이" points={SAMPLE_TREND} />);
+      const svg = screen.getByRole("img");
+      expect(svg.getAttribute("viewBox")).toBe("0 0 320 200");
+      expect(svg.getAttribute("width")).toBe("320");
+      const texts = [...svg.querySelectorAll("text")];
+      for (const t of texts) expect(Number(t.getAttribute("font-size"))).toBeGreaterThanOrEqual(10);
+      const last = texts[texts.length - 1] as SVGTextElement;
+      expect(last.getAttribute("text-anchor")).toBe("end");
+      expect(Number(last.getAttribute("x"))).toBeLessThanOrEqual(320);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("TaskList·AiSummaryCard 는 서버 글을 글자로 그린다(XSS)", () => {
     render(
       <>

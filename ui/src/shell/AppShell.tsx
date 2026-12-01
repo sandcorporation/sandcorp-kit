@@ -1,4 +1,4 @@
-import { type ComponentType, type ReactNode, useEffect } from "react";
+import { type ComponentType, createContext, type ReactNode, useContext, useEffect } from "react";
 import { sameOriginPath } from "../nav/redirect.js";
 import { type ShellVariant, THEMES, type ThemeName } from "../themes/tokens.js";
 import { MenuIcon } from "./icons.js";
@@ -15,6 +15,17 @@ export interface LinkProps {
 
 /** 라우터 주입 자리 — Next.js 면 `next/link`. 기본은 `<a>`. */
 export type LinkComponent = ComponentType<LinkProps>;
+
+const ShellContext = createContext<ShellVariant | null>(null);
+
+/** 둘러싼 `AppShell` 의 뼈대(없으면 null). 조각이 뼈대에 맞춰 모양을 고른다(아래 탭 → 카드 목록). */
+export function useKitShell(): ShellVariant | null {
+  return useContext(ShellContext);
+}
+
+// 아래 탭바 높이. 본문 아래 여백 = 탭바 + safe-area + 1rem(본문 끝이 탭바에 덮이지 않게).
+const TABBAR_H = "h-16";
+const TABBAR_PAD = "pb-[calc(4rem+env(safe-area-inset-bottom)+1rem)]";
 
 export interface ShellStrings {
   readonly nav: string;
@@ -210,7 +221,7 @@ function BottomTabs({ items, currentPath, Link, label }: NavProps) {
       aria-label={label}
       className="fixed inset-x-0 bottom-0 z-10 border-t border-kit-line bg-kit-nav pb-[env(safe-area-inset-bottom)]"
     >
-      <ul className="flex">
+      <ul className={`flex ${TABBAR_H}`}>
         {leaves(items)
           .slice(0, 5)
           .map((item) => {
@@ -219,7 +230,7 @@ function BottomTabs({ items, currentPath, Link, label }: NavProps) {
               <li key={item.key} className="min-w-0 flex-1">
                 <Link
                   href={item.href}
-                  className={`flex min-h-touch min-w-touch flex-col items-center justify-center gap-0.5 px-1 py-1 text-xs ${active ? "text-kit-accent" : "text-kit-muted"}`}
+                  className={`flex h-full min-h-touch min-w-touch flex-col items-center justify-center gap-0.5 px-1 py-1 text-xs ${active ? "text-kit-accent" : "text-kit-muted"}`}
                   {...current(active)}
                 >
                   {glyph(item, "h-6 w-6")}
@@ -291,8 +302,9 @@ export function AppShell({
       {actions !== undefined && <div className="ml-auto flex items-center gap-2">{actions}</div>}
     </header>
   );
-  const main = (extra = "") => (
-    <main className={`min-w-0 flex-1 p-4 ${extra}`.trim()}>
+  // `p-4` 와 `pb-…` 을 섞지 않는다 — 앱의 Tailwind 가 `.p-4` 를 키트 CSS 뒤에 다시 내면 `p-4` 가 이긴다.
+  const main = (pad = "p-4") => (
+    <main className={`min-w-0 flex-1 ${pad}`}>
       {title !== undefined && shell === "topnav" && (
         <h1 className="mb-4 text-lg font-semibold">{title}</h1>
       )}
@@ -301,36 +313,39 @@ export function AppShell({
   );
 
   return (
-    <div
-      data-kit-theme={theme}
-      data-kit-shell={shell}
-      className="kit-root flex min-h-screen flex-col font-kit"
-    >
-      {shell === "topnav" ? (
-        <>
-          {header(<TopNav {...nav} />)}
-          {main()}
-        </>
-      ) : shell === "bottom-tabs" ? (
-        <>
-          {header()}
-          {main("pb-24")}
-          <BottomTabs {...nav} />
-        </>
-      ) : (
-        <>
-          {header()}
-          <div className="flex min-h-0 flex-1">
-            {shell === "sidebar" && <SidebarNav {...nav} />}
-            {shell === "iconbar" && <IconBar {...nav} />}
-            {shell === "tree-tabs" && <TreeNav {...nav} shortcuts={shortcuts} />}
-            <div className="flex min-w-0 flex-1 flex-col">
-              {shell === "tree-tabs" && <TabStrip {...nav} label={text.tabs} />}
-              {main()}
+    <ShellContext.Provider value={shell}>
+      <div
+        data-kit-theme={theme}
+        data-kit-shell={shell}
+        // 한국어는 낱말 단위로 꺾는다(낱자 꺾임 방지). 긴 낱말만 칸 안에서 끊는다.
+        className="kit-root flex min-h-screen flex-col break-keep break-words font-kit"
+      >
+        {shell === "topnav" ? (
+          <>
+            {header(<TopNav {...nav} />)}
+            {main()}
+          </>
+        ) : shell === "bottom-tabs" ? (
+          <>
+            {header()}
+            {main(`px-4 pt-4 ${TABBAR_PAD}`)}
+            <BottomTabs {...nav} />
+          </>
+        ) : (
+          <>
+            {header()}
+            <div className="flex min-h-0 flex-1">
+              {shell === "sidebar" && <SidebarNav {...nav} />}
+              {shell === "iconbar" && <IconBar {...nav} />}
+              {shell === "tree-tabs" && <TreeNav {...nav} shortcuts={shortcuts} />}
+              <div className="flex min-w-0 flex-1 flex-col">
+                {shell === "tree-tabs" && <TabStrip {...nav} label={text.tabs} />}
+                {main()}
+              </div>
             </div>
-          </div>
-        </>
-      )}
-    </div>
+          </>
+        )}
+      </div>
+    </ShellContext.Provider>
   );
 }

@@ -145,3 +145,20 @@ describe("AppShell", () => {
     expect(screen.getAllByText(evil).length).toBeGreaterThan(0);
   });
 });
+
+describe("AppShell 표시 규칙(V6b·c)", () => {
+  it.each(THEME_NAMES)("%s 뿌리는 낱말 단위로 꺾는다(keep-all)", (theme) => {
+    const { container } = shell(theme);
+    const root = container.querySelector(".kit-root") as HTMLElement;
+    expect(root.className).toContain("break-keep");
+    expect(root.className).toContain("break-words");
+  });
+
+  it("아래 탭바 높이 + safe-area 만큼 본문 아래 여백", () => {
+    const { container } = shell("t5-mobile");
+    const main = container.querySelector("main") as HTMLElement;
+    expect(main.className).toContain("pb-[calc(4rem+env(safe-area-inset-bottom)+1rem)]");
+    const nav = screen.getByRole("navigation", { name: "주 메뉴" });
+    expect(nav.querySelector("ul")?.className).toContain("h-16");
+  });
+});

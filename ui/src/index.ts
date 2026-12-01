@@ -87,6 +87,7 @@ export {
   type LinkComponent,
   type LinkProps,
   type ShellStrings,
+  useKitShell,
 } from "./shell/AppShell.js";
 export { ICON_NAMES, type IconName, isIconName, MenuIcon } from "./shell/icons.js";
 export { isActive, leaves, type MenuItem, visibleMenu } from "./shell/menu.js";

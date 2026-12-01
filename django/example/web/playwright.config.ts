@@ -27,7 +27,12 @@ export default defineConfig({
   projects: THEMES.flatMap((theme, i): Project[] => {
     const use = {
       ...(theme === "t5-mobile"
-        ? { ...devices["Desktop Chrome"], viewport: { width: 390, height: 844 }, hasTouch: true }
+        ? {
+            ...devices["Desktop Chrome"],
+            viewport: { width: 390, height: 844 },
+            deviceScaleFactor: 2,
+            hasTouch: true,
+          }
         : { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } }),
       baseURL: `http://localhost:${port(i)}`,
     };

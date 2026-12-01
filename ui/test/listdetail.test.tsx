@@ -8,6 +8,7 @@ import {
   SAMPLE_TIMELINE,
 } from "../src/data/fixtures.js";
 import {
+  AppShell,
   chipFilter,
   createKitClient,
   DataTable,
@@ -417,5 +418,68 @@ describe("Form — 같은 값 다시 읽기", () => {
       />,
     );
     expect(screen.getByLabelText(/메모/)).toHaveProperty("value", "입력 중");
+  });
+});
+
+describe("DataTable 모바일 카드(V6a)", () => {
+  const cards = (extra: Partial<Parameters<typeof DataTable>[0]> = {}) =>
+    render(
+      <AppShell theme="t5-mobile" brand="b" menu={[]} scopes={[]} currentPath="/">
+        <DataTable
+          caption="예약 목록"
+          columns={BOOKING_COLUMNS}
+          page={SAMPLE_PAGE}
+          sort="-student__name"
+          onSort={() => {}}
+          selected={new Set()}
+          onSelectedChange={() => {}}
+          {...extra}
+        />
+      </AppShell>,
+    );
+
+  it("아래 탭 뼈대 안에서는 카드 — 가로 스크롤 상자 없이 표 의미(행·칸)를 지킨다", () => {
+    const { container } = cards();
+    const table = screen.getByRole("table", { name: "예약 목록" });
+    expect(table.className).toContain("block");
+    expect(container.querySelector(".overflow-x-auto")).toBeNull();
+    const rows = within(table).getAllByRole("row");
+    expect(rows).toHaveLength(1 + SAMPLE_PAGE.items.length);
+    // 머리줄 차례 = 칸 차례: 선택 → 학생 → 상태(배지) → 나머지
+    const heads = within(table)
+      .getAllByRole("columnheader")
+      .map((h) => h.textContent);
+    expect(heads).toEqual(["모두 선택", "학생", "상태", "연락처", "수업", "메모"]);
+    const cells = within(rows[1] as HTMLElement).getAllByRole("cell");
+    expect(cells).toHaveLength(heads.length);
+    expect(cells[2]?.querySelector("[data-tone]")).not.toBeNull();
+  });
+
+  it("정렬은 고르기 칸, 모두 선택은 보이는 칸", () => {
+    const onSort = vi.fn();
+    cards({ onSort });
+    const select = screen.getByRole("combobox", { name: "정렬" }) as HTMLSelectElement;
+    expect(select.value).toBe("-student__name");
+    fireEvent.change(select, { target: { value: "course__name" } });
+    expect(onSort).toHaveBeenCalledWith("course__name");
+    expect(screen.getByRole("checkbox", { name: "모두 선택" })).toBeTruthy();
+  });
+
+  it("layout 을 주면 뼈대보다 앞선다, 뼈대 밖은 표", () => {
+    const { container } = cards({ layout: "table" });
+    expect(container.querySelector(".overflow-x-auto")).not.toBeNull();
+    cleanup();
+    const plain = render(<DataTable caption="예약" columns={BOOKING_COLUMNS} page={SAMPLE_PAGE} />);
+    expect(plain.container.querySelector(".overflow-x-auto")).not.toBeNull();
+  });
+
+  it("카드도 서버 값은 글자로 그린다(XSS)", () => {
+    const page = {
+      ...SAMPLE_PAGE,
+      items: [{ ...SAMPLE_PAGE.items[0], id: 1, memo: XSS }],
+    } as ListPage;
+    const { container } = cards({ page });
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByText(XSS)).toBeTruthy();
   });
 });
