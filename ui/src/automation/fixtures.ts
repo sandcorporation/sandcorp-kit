@@ -81,7 +81,7 @@ export const SAMPLE_CONNECTIONS: readonly AiConnection[] = [
     label: "카카오 알림톡",
     kind_label: "알림",
     status_label: "연결됨",
-    abilities: ["카카오 알림톡(으)로 알림 보내기"],
+    abilities: ["카카오 알림톡으로 알림 보내기"],
   },
   {
     kind: "ai",

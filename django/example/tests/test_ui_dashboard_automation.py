@@ -154,7 +154,7 @@ def test_automation_entrances_follow_ai_scopes(seeded: None) -> None:
         "알림",
         "연결됨",
     )
-    assert email["abilities"] == ["이메일(으)로 알림 보내기"]
+    assert email["abilities"] == ["이메일로 알림 보내기"]
     ai = next(c for c in connections if c["kind"] == "ai")
     assert ai["label"] == "시험용 AI" and ai["status_label"] == "시험 연결"
     assert "결석 연락 문안 작성" in ai["abilities"]

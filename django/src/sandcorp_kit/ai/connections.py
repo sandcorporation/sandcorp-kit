@@ -14,7 +14,7 @@ from typing import TypedDict, cast
 from django.apps import apps
 
 from sandcorp_kit.ai.budget import ai_settings
-from sandcorp_kit.ai.labels import label
+from sandcorp_kit.ai.labels import label, ro
 from sandcorp_kit.core.context import current_tenant
 
 
@@ -36,7 +36,8 @@ class ShownConnection(Connection):
 def _abilities(c: Connection, name: str) -> list[str]:
     """이 연결이 할 수 있는 일(권한 범위)을 사람 말로."""
     if c["kind"] == "notify":
-        return [f"{name}(으)로 알림 보내기"]
+        particle = ro(name)
+        return [f"{name}{particle} 알림 보내기" if particle else f"알림 보내기 · {name}"]
     if c["kind"] == "ai":
         purposes = cast(list[str], c["detail"].get("purposes", []))
         return [f"{label(p)} 작성" for p in purposes]

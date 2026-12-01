@@ -38,7 +38,7 @@ SANDCORP_KIT["AI"] = {
 |---|---|
 | `anthropic` | `POST {BASE_URL}/v1/messages`, 헤더 `x-api-key`, `anthropic-version: 2023-06-01`. 본문 `model`·`max_tokens`·`system`·`messages`·`temperature`·`tools` |
 | `openai` | `POST {BASE_URL}/v1/chat/completions`, `Authorization: Bearer`. `system` 은 첫 메시지(`role=system`), `max_completion_tokens` |
-| `fake` | 외부 없음. 답은 마지막 메시지 앞 120자(공백 하나로 맞춤), usage 는 글자 수. 시험은 정한 답·오류를 차례로 줄 수 있다 |
+| `fake` | 외부 없음. 답은 마지막 메시지 앞 120자(줄 안의 공백은 하나로, 줄 사이는 「 · 」로 잇는다), usage 는 글자 수. 시험은 정한 답·오류를 차례로 줄 수 있다 |
 
 응답 고정본(문서 예시 모양): `spec/vectors/ai/recorded/{anthropic,openai}/`. 시험은 가짜 HTTP 로 재생만 한다(실호출은 L04).
 
@@ -314,5 +314,5 @@ approve 규칙의 초안은 원장 본인이 승인하지 못하고 다른 원�
 
 - 규칙: `trigger_label`·`purpose_label`·`action_label`. 제안: `action_label`.
 - 이름 찾는 순서: 설정 `SANDCORP_KIT["AI"]["LABELS"]`(`{코드: 이름}`) → 키트가 아는 이름(연결 종류·알림 채널·시험용 제공자·상태, `sandcorp_kit.ai.labels.KIT_LABELS`) → 동작은 `description` → 코드 그대로.
-- 연결 `abilities`: `notify` 는 「<채널 이름>(으)로 알림 보내기」, `ai` 는 용도마다 「<용도 이름> 작성」, `mcp` 는 동의 스코프마다 그 이름.
+- 연결 `abilities`: `notify` 는 「<채널 이름>으로·로 알림 보내기」(조사는 끝 글자 받침으로 고른다 — 괄호로 끝나면 괄호 앞 글자; 한글로 끝나지 않으면 조사 없는 「알림 보내기 · <채널 이름>」), `ai` 는 용도마다 「<용도 이름> 작성」, `mcp` 는 동의 스코프마다 그 이름.
 - 규칙 실행 제안의 `reason` 은 「규칙 「<이름>」」 — 이벤트 코드를 붙이지 않는다.

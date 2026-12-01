@@ -37,3 +37,21 @@ def label(name: str, prefix: str = "") -> str:
     if name in own:
         return own[name]
     return KIT_LABELS.get(f"{prefix}:{name}" if prefix else name, name)
+
+
+def ro(word: str) -> str | None:
+    """조사 「로/으로」를 받침으로 고른다. 괄호로 끝나면 괄호 앞 글자로 본다.
+
+    받침 없음·ㄹ받침 → 「로」, 그 밖의 받침 → 「으로」. 끝 글자가 한글이 아니면(영문·숫자) 읽는 법을
+    모르므로 `None` — 부르는 쪽은 조사 없는 꼴을 쓴다.
+    """
+    text = word.rstrip()
+    while text.endswith(")") and "(" in text:
+        text = text[: text.rindex("(")].rstrip()
+    if not text:
+        return None
+    code = ord(text[-1]) - 0xAC00
+    if not 0 <= code < 11172:
+        return None
+    final = code % 28
+    return "로" if final in (0, 8) else "으로"
