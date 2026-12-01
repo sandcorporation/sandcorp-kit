@@ -12,6 +12,9 @@
 | `POST password/reset/` `{"email"}` | 재설정 메일 — 언제나 202 |
 | `POST password/reset/confirm/` `{"token","password"}` | 재설정 |
 | `POST totp/` · `POST totp/confirm/` `{"code"}` · `DELETE totp/` | TOTP 켜기·확인·끄기 |
+| `GET social/<제공자>/start/?intent=login 또는 link&next=` | 제공자 authorize 로 302 |
+| `GET social/<제공자>/callback/` | 콜백 — `next` 가 있으면 302, 없으면 `{"status","provider"}` |
+| `GET social/identities/` · `DELETE social/identities/<id>/` | 연결된 외부 신원·끊기(최근 인증) |
 """
 
 from __future__ import annotations
@@ -19,13 +22,14 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 
-from django.http import HttpRequest, HttpResponse, JsonResponse
+from django.http import HttpRequest, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.urls import URLPattern, path
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
-from sandcorp_kit.auth import session
-from sandcorp_kit.auth.models import TotpDevice
+from sandcorp_kit.auth import session, social
+from sandcorp_kit.auth.models import ExternalIdentity, TotpDevice
 from sandcorp_kit.core.errors import InvalidArgs
 
 
@@ -139,6 +143,55 @@ def totp_confirm(request: HttpRequest) -> HttpResponse:
     return HttpResponse(status=204)
 
 
+@require_GET
+def social_start(request: HttpRequest, provider: str) -> HttpResponse:
+    intent = request.GET.get("intent", "login")
+    if intent not in ("login", "link"):
+        raise InvalidArgs("intent 는 login 또는 link", fields={"intent": ["invalid"]})
+    next_url = request.GET.get("next", "")
+    if not url_has_allowed_host_and_scheme(
+        next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        next_url = ""
+    return HttpResponseRedirect(social.start(request, provider, intent, next_url))  # type: ignore[arg-type]
+
+
+@require_GET
+def social_callback(request: HttpRequest, provider: str) -> HttpResponse:
+    result = social.finish(request, provider, request.GET.dict())
+    if result.intent == "link":
+        social.link(request, result.profile)
+        status = "linked"
+    else:
+        status = social.sign_in(request, result.profile)
+    if result.next_url and status != "totp_required":
+        return HttpResponseRedirect(result.next_url)
+    return _json({"status": status, "provider": provider})
+
+
+@require_GET
+def social_identities(request: HttpRequest) -> JsonResponse:
+    user = session.signed_in_user(request)
+    rows = ExternalIdentity.objects.filter(user_id=user.pk).order_by("pk")
+    items = [
+        {
+            "id": row.pk,
+            "provider": row.provider,
+            "email": row.email,
+            "display_name": row.display_name,
+            "linked_at": row.linked_at.isoformat(),
+        }
+        for row in rows
+    ]
+    return _json({"items": items})
+
+
+@require_http_methods(["DELETE"])
+def social_unlink(request: HttpRequest, identity_id: int) -> HttpResponse:
+    social.unlink(request, identity_id)
+    return HttpResponse(status=204)
+
+
 def auth_urls() -> list[URLPattern]:
     return [
         path("csrf/", csrf, name="kit-auth-csrf"),
@@ -152,4 +205,8 @@ def auth_urls() -> list[URLPattern]:
         path("password/reset/confirm/", password_reset_confirm, name="kit-auth-reset-confirm"),
         path("totp/", totp, name="kit-auth-totp"),
         path("totp/confirm/", totp_confirm, name="kit-auth-totp-confirm"),
+        path("social/identities/", social_identities, name="kit-auth-social-identities"),
+        path("social/identities/<int:identity_id>/", social_unlink, name="kit-auth-social-unlink"),
+        path("social/<str:provider>/start/", social_start, name="kit-auth-social-start"),
+        path("social/<str:provider>/callback/", social_callback, name="kit-auth-social-callback"),
     ]

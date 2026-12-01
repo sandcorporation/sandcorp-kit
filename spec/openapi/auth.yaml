@@ -1,12 +1,13 @@
 openapi: 3.1.0
 info:
-  title: sandcorp-kit auth — 세션 로그인
+  title: sandcorp-kit auth — 세션·소셜 로그인
   version: 0.1.0
   description: >-
     규약 본문은 spec/modules/auth.md. 데모(django/example)는 `/kit/auth/` 아래에 둔다.
     세션 쿠키로 보내는 POST·DELETE 는 CSRF 토큰(`X-CSRFToken`)이 필요하다. 오류 형식은 core.yaml 과 같다.
 tags:
   - name: auth-session
+  - name: auth-social
 paths:
   /kit/auth/csrf/:
     get:
@@ -184,6 +185,82 @@ paths:
       responses:
         "204": {description: 켜짐}
         "400": {$ref: "#/components/responses/Error"}
+  /kit/auth/social/{provider}/start/:
+    get:
+      tags: [auth-social]
+      operationId: startSocial
+      summary: 제공자 authorize 로 보낸다. 연결(`link`)은 로그인·최근 인증
+      parameters:
+        - {name: provider, in: path, required: true, schema: {type: string, enum: [google, kakao, naver]}}
+        - {name: intent, in: query, schema: {type: string, enum: [login, link], default: login}}
+        - {name: next, in: query, description: 같은 호스트 상대 주소만(아니면 무시), schema: {type: string}}
+      responses:
+        "302": {description: 제공자 authorize 주소}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /kit/auth/social/{provider}/callback/:
+    get:
+      tags: [auth-social]
+      operationId: socialCallback
+      summary: 제공자 콜백. `next` 가 있었으면 302
+      parameters:
+        - {name: provider, in: path, required: true, schema: {type: string}}
+        - {name: state, in: query, schema: {type: string}}
+        - {name: code, in: query, schema: {type: string}}
+        - {name: error, in: query, schema: {type: string}}
+      responses:
+        "200":
+          description: 끝
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, provider]
+                properties:
+                  status: {type: string, enum: [ok, totp_required, linked]}
+                  provider: {type: string}
+        "302": {description: "`next` 로"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /kit/auth/social/identities/:
+    get:
+      tags: [auth-social]
+      operationId: listIdentities
+      responses:
+        "200":
+          description: 지금 사용자의 외부 신원
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, provider, email, display_name, linked_at]
+                      properties:
+                        id: {type: integer}
+                        provider: {type: string}
+                        email: {type: string}
+                        display_name: {type: string}
+                        linked_at: {type: string, format: date-time}
+        "401": {$ref: "#/components/responses/Error"}
+  /kit/auth/social/identities/{id}/:
+    delete:
+      tags: [auth-social]
+      operationId: unlinkIdentity
+      summary: 끊기(최근 인증). 비밀번호 없는 사용자의 마지막 신원은 409
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      responses:
+        "204": {description: 끊김}
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
 components:
   requestBodies:
     Code:

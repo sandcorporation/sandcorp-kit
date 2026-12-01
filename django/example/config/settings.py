@@ -65,6 +65,14 @@ SANDCORP_KIT = {
         "RESET_URL": "https://admin.academy.test/password/reset",
         "TOTP_ISSUER": "booking-settlement",
         "KEY_ENCRYPTION_KEY": os.environ.get("KIT_KEY_ENCRYPTION_KEY") or secrets.token_urlsafe(32),
+        # 소셜 로그인. 시험은 가짜 제공자(`sandcorp_kit.auth.testing.FakeProviders`)로 돈다.
+        "PROVIDERS": {
+            name: {
+                "client_id": os.environ.get(f"KIT_{name.upper()}_CLIENT_ID", f"demo-{name}"),
+                "client_secret": os.environ.get(f"KIT_{name.upper()}_CLIENT_SECRET", "demo"),
+            }
+            for name in ("google", "kakao", "naver")
+        },
     },
     # 학원 역할(spec/modules/perm.md 「데모」). owner 는 `*`.
     "PERM": {

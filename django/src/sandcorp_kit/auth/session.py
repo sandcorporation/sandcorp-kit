@@ -71,13 +71,25 @@ def _check_lock(username: str) -> None:
         )
 
 
-def _complete(request: HttpRequest, user: AbstractBaseUser, username: str) -> None:
-    LoginFailure.objects.filter(key=_lock_key(username)).delete()
+def complete_login(
+    request: HttpRequest,
+    user: AbstractBaseUser,
+    username: str | None = None,
+    method: str = "password",
+) -> None:
+    """로그인을 끝낸다 — 세션 ID 재발급·최근 인증·`auth.login.succeeded`. 소셜도 이 길."""
+    if username is not None:
+        LoginFailure.objects.filter(key=_lock_key(username)).delete()
     request.session.pop(_PENDING, None)
     django_auth.login(request, user, backend="django.contrib.auth.backends.ModelBackend")
     mark_recent_auth(request)
     record_change(
-        "auth.login.succeeded", target_type="user", target_id=user.pk, changes={}, tenant_id=None
+        "auth.login.succeeded",
+        target_type="user",
+        target_id=user.pk,
+        changes={},
+        meta={"method": method},
+        tenant_id=None,
     )
 
 
@@ -91,10 +103,25 @@ def login_password(request: HttpRequest, username: str, password: str) -> LoginS
     user = django_auth.authenticate(request, username=username, password=password)
     if user is None:
         raise _failed(username, "bad_password")
+    return begin_login(request, user, username)
+
+
+def begin_login(
+    request: HttpRequest,
+    user: AbstractBaseUser,
+    username: str | None = None,
+    method: str = "password",
+) -> LoginStep:
+    """첫 요소(비밀번호·소셜)를 통과한 사용자. TOTP 가 켜졌으면 세션에 대기 표시만 남긴다."""
     if _totp_device(user) is not None:
-        request.session[_PENDING] = {"user": str(user.pk), "username": username, "at": _ts()}
+        request.session[_PENDING] = {
+            "user": str(user.pk),
+            "username": username or user.get_username(),
+            "method": method,
+            "at": _ts(),
+        }
         return "totp_required"
-    _complete(request, user, username)
+    complete_login(request, user, username, method)
     return "ok"
 
 
@@ -110,7 +137,7 @@ def login_totp(request: HttpRequest, code: str) -> None:
     user = get_user_model()._default_manager.filter(pk=pending["user"], is_active=True).first()
     if user is None or not _use_totp(user, code):
         raise _failed(username, "bad_totp")
-    _complete(request, user, username)
+    complete_login(request, user, username, str(pending.get("method", "password")))
 
 
 def _use_totp(user: AbstractBaseUser, code: str) -> bool:

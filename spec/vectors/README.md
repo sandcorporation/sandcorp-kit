@@ -42,6 +42,7 @@
 | `perm/scopes.json` | 스코프 문법·보유·덮음·교집합 | `django/tests/test_vectors_perm_scopes.py` |
 | `perm/roles.json` | 역할 배정·복제·고치기·보호 규칙과 보안 기록 | `django/tests/test_vectors_perm_roles.py` |
 | `auth/totp.json` | TOTP 코드(RFC 6238 값)와 칸 받기·재생 거부 | `django/tests/test_vectors_auth_totp.py` |
+| `auth/social.json` | 소셜 로그인 콜백 — 제공자 셋 성공과 단계별 거부 | `django/tests/test_vectors_auth_social.py` |
 
 ### `core/tenant-isolation.json`
 
@@ -119,3 +120,21 @@
 
 `expect`: `status`, 성공이면 동작에 맞는 결과 — `list` 는 `keys`, 배정·해제는 `roles`, `disable` 은 `membership_status`, `update`·`clone` 은 `role` — 실패면 `error`,
 그리고 `security` — 그 요청의 보안 기록 `{action, reason}` 또는 `null`. 실패한 사례 뒤 역할·배정·멤버십 상태는 사례 전과 같아야 한다.
+
+### `auth/social.json`
+
+`fixtures`: `users`(이름 → `email`), `identities`(제공자 → 사용자 이름 → 연결된 `provider_sub`), `subs`(제공자 → `as` 이름 → 제공자가 내주는 `sub`).
+사례 입력: `provider`, `as`(로그인하는 사람), `tamper`. 녹화 고정본 `auth/recorded/<제공자>/` 를 재생하는 가짜 제공자로 시작 → authorize → 콜백.
+
+| `tamper` 키 | 하는 일 |
+|---|---|
+| `callback_state` | 콜백 `state` 를 이 값으로 |
+| `drop_attempt` | 세션의 시도를 지운다 |
+| `advance` | 콜백 전에 시계를 초만큼 |
+| `deny` | 사람이 동의하지 않음(`error=access_denied`) |
+| `drop_code` | 콜백에서 `code` 를 뺀다 |
+| `replay_code` | 다른 브라우저에서 이미 쓴 코드를 새 시도의 맞는 `state` 로 낸다 |
+| `session_verifier` | 세션의 PKCE 검증자를 이 값으로 |
+| `fake` | 가짜 제공자의 다음 응답 조작: `token_status`·`token_body`·`id_token`(클레임, `null` 은 지움)·`id_token_alg`·`id_token_exp_offset`·`userinfo_status`·`userinfo_body`·`network_down` |
+
+`expect`: `status`(HTTP), `error`(오류 코드 또는 `null`), `reason`(`social_login_failed` 의 단계 또는 `null`), `signed_in`(콜백 뒤 세션이 로그인 상태인가).

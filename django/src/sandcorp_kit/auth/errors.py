@@ -33,3 +33,36 @@ class AmbiguousCredentials(KitError):
     code = "ambiguous_credentials"
     status = 400
     security = True
+
+
+class UnknownProvider(KitError):
+    """설정 `PROVIDERS` 에 없는 소셜 제공자."""
+
+    code = "unknown_provider"
+    status = 404
+
+
+class SocialLoginFailed(KitError):
+    """소셜 로그인 콜백을 받지 않았다. 까닭은 보안 기록에만 남긴다(`extra.reason` 은 단계 이름)."""
+
+    code = "social_login_failed"
+    status = 400
+
+
+class IdentityNotLinked(KitError):
+    """이 외부 신원에 연결된 사용자가 없고 가입 정책(`ON_FIRST_SOCIAL_LOGIN`)도 받지 않았다."""
+
+    code = "identity_not_linked"
+    status = 401
+
+
+class IdentityInUse(KitError):
+    code = "identity_in_use"
+    status = 409
+
+
+class LastIdentity(KitError):
+    """비밀번호가 없는 사용자의 마지막 외부 신원은 끊지 못한다."""
+
+    code = "last_identity"
+    status = 409

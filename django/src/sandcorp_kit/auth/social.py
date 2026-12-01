@@ -1,0 +1,480 @@
+"""소셜 로그인·외부 신원 연결(spec/modules/auth.md 「소셜 로그인」).
+
+authkit `login`(state·PKCE·nonce·600초 시도·`exchange_code`·`verify_id_token`) 이식. 제공자마다
+기능을 선언한다(`ProviderCaps`) — 구글은 OIDC(ID 토큰 RS256), 카카오는 OAuth + 사용자 API(PKCE),
+네이버는 OAuth + `/v1/nid/me`(state 만).
+
+흐름: `start`(시도를 세션에 두고 authorize 주소) → 제공자 → `finish`(콜백 검사 → 토큰 교환 → ID 토큰
+또는 프로필 API → `SocialProfile`) → `sign_in` 또는 `link`.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import secrets
+import urllib.parse
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Literal, cast
+
+import jwt
+from django.db import IntegrityError, transaction
+from django.http import HttpRequest
+from django.urls import reverse
+from django.utils.module_loading import import_string
+
+from sandcorp_kit.audit.record import record_change
+from sandcorp_kit.audit.security import refuse
+from sandcorp_kit.auth import session
+from sandcorp_kit.auth.conf import auth_section
+from sandcorp_kit.auth.errors import (
+    IdentityInUse,
+    IdentityNotLinked,
+    LastIdentity,
+    SocialLoginFailed,
+    UnknownProvider,
+)
+from sandcorp_kit.auth.jwks import jwks_cache
+from sandcorp_kit.auth.models import ExternalIdentity
+from sandcorp_kit.auth.outbound import Outbound, OutboundFailed, send_json
+from sandcorp_kit.core.clock import now
+from sandcorp_kit.core.errors import NotFound
+
+if TYPE_CHECKING:
+    from django.contrib.auth.models import User as AbstractBaseUser
+
+ATTEMPT_MAX_AGE_SECONDS = 600
+EXP_LEEWAY_SECONDS = 30
+_ATTEMPT = "kit_auth.social"
+
+type Intent = Literal["login", "link"]
+type RejectReason = Literal["config", "state", "expired", "denied", "exchange", "token", "profile"]
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderCaps:
+    oidc: bool
+    pkce: bool
+    nonce: bool
+
+
+@dataclass(frozen=True, slots=True)
+class SocialProfile:
+    provider: str
+    sub: str
+    email: str = ""
+    email_verified: bool = False
+    display_name: str = ""
+
+
+type ProfileParser = Callable[[Mapping[str, object]], SocialProfile]
+
+
+@dataclass(frozen=True, slots=True)
+class Provider:
+    name: str
+    caps: ProviderCaps
+    authorize_url: str
+    token_url: str
+    scope: str = ""
+    # OIDC 만.
+    issuers: tuple[str, ...] = ()
+    jwks_uri: str = ""
+    id_token_alg: str = "RS256"
+    # OIDC 가 아닌 제공자만.
+    userinfo_url: str = ""
+    parse_profile: ProfileParser | None = None
+    # 토큰 요청에 state 를 함께 보낸다(네이버).
+    token_state: bool = False
+
+
+def _str(value: object) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def _mapping(value: object) -> Mapping[str, object]:
+    return cast(Mapping[str, object], value) if isinstance(value, dict) else {}
+
+
+def kakao_profile(body: Mapping[str, object]) -> SocialProfile:
+    """`GET /v2/user/me` — `id`(회원번호, 정수)가 없으면 `ValueError`."""
+    sub = body.get("id")
+    if not isinstance(sub, int) or isinstance(sub, bool):
+        raise ValueError("id 없음")
+    account = _mapping(body.get("kakao_account"))
+    nickname = _str(_mapping(account.get("profile")).get("nickname")) or _str(
+        _mapping(body.get("properties")).get("nickname")
+    )
+    verified = account.get("is_email_valid") is True and account.get("is_email_verified") is True
+    return SocialProfile("kakao", str(sub), _str(account.get("email")), verified, nickname)
+
+
+def naver_profile(body: Mapping[str, object]) -> SocialProfile:
+    """`GET /v1/nid/me` — `resultcode` 가 `"00"` 이고 `response.id` 가 있어야 한다.
+    네이버는 이메일 확인 여부를 주지 않으므로 `email_verified` 는 거짓."""
+    response = _mapping(body.get("response"))
+    sub = _str(response.get("id"))
+    if body.get("resultcode") != "00" or not sub:
+        raise ValueError("resultcode 또는 response.id 없음")
+    name = _str(response.get("nickname")) or _str(response.get("name"))
+    return SocialProfile("naver", sub, _str(response.get("email")), False, name)
+
+
+PRESETS: dict[str, Provider] = {
+    "google": Provider(
+        "google",
+        ProviderCaps(oidc=True, pkce=True, nonce=True),
+        authorize_url="https://accounts.google.com/o/oauth2/v2/auth",
+        token_url="https://oauth2.googleapis.com/token",
+        scope="openid email profile",
+        issuers=("https://accounts.google.com", "accounts.google.com"),
+        jwks_uri="https://www.googleapis.com/oauth2/v3/certs",
+    ),
+    "kakao": Provider(
+        "kakao",
+        ProviderCaps(oidc=False, pkce=True, nonce=False),
+        authorize_url="https://kauth.kakao.com/oauth/authorize",
+        token_url="https://kauth.kakao.com/oauth/token",
+        userinfo_url="https://kapi.kakao.com/v2/user/me",
+        parse_profile=kakao_profile,
+    ),
+    "naver": Provider(
+        "naver",
+        ProviderCaps(oidc=False, pkce=False, nonce=False),
+        authorize_url="https://nid.naver.com/oauth2.0/authorize",
+        token_url="https://nid.naver.com/oauth2.0/token",
+        userinfo_url="https://openapi.naver.com/v1/nid/me",
+        parse_profile=naver_profile,
+        token_state=True,
+    ),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class Client:
+    """설정 `PROVIDERS[<이름>]` 과 프리셋을 합친 것."""
+
+    provider: Provider
+    client_id: str
+    client_secret: str
+    redirect_uri: str
+
+
+def client_for(request: HttpRequest, name: str) -> Client:
+    providers = _mapping(auth_section().get("PROVIDERS"))
+    config = _mapping(providers.get(name))
+    preset = PRESETS.get(name)
+    if preset is None or not config:
+        raise UnknownProvider(f"소셜 제공자 {name!r} 가 설정에 없다")
+    redirect = _str(config.get("redirect_uri")) or request.build_absolute_uri(
+        reverse("kit-auth-social-callback", args=[name])
+    )
+    return Client(
+        preset, _str(config.get("client_id")), _str(config.get("client_secret")), redirect
+    )
+
+
+def _reject(reason: RejectReason, provider: str) -> SocialLoginFailed:
+    return refuse(
+        SocialLoginFailed("소셜 로그인에 실패했다", extra={"reason": reason}),
+        "auth.login.failed",
+        f"social_{reason}",
+        meta={"provider": provider},
+    )
+
+
+def code_challenge(verifier: str) -> str:
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+
+
+# ── 시작 ───────────────────────────────────────────────────────────────────────
+
+
+def start(request: HttpRequest, name: str, intent: Intent = "login", next_url: str = "") -> str:
+    """새 state(·PKCE·nonce)를 세션에 두고 제공자 authorize 주소를 돌려준다.
+    연결(`link`)은 로그인과 최근 인증이 먼저다. 새 시도는 옛 시도를 지운다."""
+    client = client_for(request, name)
+    if not (client.client_id and client.client_secret):
+        raise _reject("config", name)
+    if intent == "link":
+        session.require_recent_auth(request)
+    caps = client.provider.caps
+    attempt = {
+        "provider": name,
+        "intent": intent,
+        "next": next_url,
+        "state": secrets.token_urlsafe(32),
+        "verifier": secrets.token_urlsafe(64) if caps.pkce else "",
+        "nonce": secrets.token_urlsafe(32) if caps.nonce else "",
+        "started_at": int(now().timestamp()),
+    }
+    request.session[_ATTEMPT] = attempt
+    query = {
+        "response_type": "code",
+        "client_id": client.client_id,
+        "redirect_uri": client.redirect_uri,
+        "state": attempt["state"],
+    }
+    if client.provider.scope:
+        query["scope"] = client.provider.scope
+    if caps.pkce:
+        query["code_challenge"] = code_challenge(str(attempt["verifier"]))
+        query["code_challenge_method"] = "S256"
+    if caps.nonce:
+        query["nonce"] = str(attempt["nonce"])
+    return f"{client.provider.authorize_url}?{urllib.parse.urlencode(query)}"
+
+
+# ── 콜백 ───────────────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True, slots=True)
+class Callback:
+    profile: SocialProfile
+    intent: Intent
+    next_url: str
+
+
+def finish(request: HttpRequest, name: str, query: Mapping[str, str]) -> Callback:
+    """콜백을 끝까지 검사한다. 순서: 시도를 꺼낸다(뒤가 실패해도 사라진다) → 제공자·state(상수
+    시간) → 600초 → `error` → `code` → 토큰 교환 → ID 토큰(OIDC) 또는 프로필 API."""
+    client = client_for(request, name)
+    raw = request.session.pop(_ATTEMPT, None)
+    attempt = _mapping(raw)
+    state = _str(attempt.get("state"))
+    given = query.get("state", "")
+    if attempt.get("provider") != name or not state or not hmac.compare_digest(given, state):
+        raise _reject("state", name)
+    started = attempt.get("started_at")
+    if not isinstance(started, int) or now().timestamp() > started + ATTEMPT_MAX_AGE_SECONDS:
+        raise _reject("expired", name)
+    if query.get("error"):
+        raise _reject("denied", name)
+    code = query.get("code")
+    if not code:
+        raise _reject("exchange", name)
+    tokens = _exchange(client, code, _str(attempt.get("verifier")), state)
+    if client.provider.caps.oidc:
+        profile = _verify_id_token(client, tokens, _str(attempt.get("nonce")))
+    else:
+        profile = _fetch_profile(client, tokens["access_token"])
+    intent: Intent = "link" if attempt.get("intent") == "link" else "login"
+    return Callback(profile, intent, _str(attempt.get("next")))
+
+
+def _exchange(client: Client, code: str, verifier: str, state: str) -> dict[str, str]:
+    form = {
+        "grant_type": "authorization_code",
+        "code": code,
+        "redirect_uri": client.redirect_uri,
+        "client_id": client.client_id,
+        "client_secret": client.client_secret,
+    }
+    if client.provider.caps.pkce:
+        form["code_verifier"] = verifier
+    if client.provider.token_state:
+        form["state"] = state
+    headers = {"Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"}
+    try:
+        payload = send_json(Outbound("POST", client.provider.token_url, headers, form))
+    except OutboundFailed as error:
+        raise _reject("exchange", client.provider.name) from error
+    access, token_type = payload.get("access_token"), payload.get("token_type")
+    if not isinstance(access, str) or not access:
+        raise _reject("exchange", client.provider.name)
+    if not isinstance(token_type, str) or token_type.lower() != "bearer":
+        raise _reject("exchange", client.provider.name)
+    tokens = {"access_token": access}
+    id_token = payload.get("id_token")
+    if isinstance(id_token, str):
+        tokens["id_token"] = id_token
+    return tokens
+
+
+def _verify_id_token(client: Client, tokens: Mapping[str, str], nonce: str) -> SocialProfile:
+    """OIDC Core 3.1.3.7: 알고리즘·`kid` → JWKS 키로 서명 → `iss` 허용 목록 → `aud` 가 정확히
+    `client_id`(목록이면 `azp` 도) → `exp`(30초 여유) → `nonce`(상수 시간)."""
+    provider = client.provider
+    id_token = tokens.get("id_token")
+    if id_token is None:
+        raise _reject("token", provider.name)
+    try:
+        header = jwt.get_unverified_header(id_token)
+    except jwt.PyJWTError as error:
+        raise _reject("token", provider.name) from error
+    kid = header.get("kid")
+    if header.get("alg") != provider.id_token_alg or not isinstance(kid, str):
+        raise _reject("token", provider.name)
+    key = jwks_cache(provider.jwks_uri).key_for(kid)
+    if key is None or key.algorithm_name != provider.id_token_alg:
+        raise _reject("token", provider.name)
+    required = ["iss", "sub", "aud", "exp", "iat"] + (["nonce"] if provider.caps.nonce else [])
+    try:
+        claims: dict[str, object] = jwt.decode(
+            id_token,
+            key,
+            algorithms=[provider.id_token_alg],
+            options={
+                "require": required,
+                "verify_aud": False,
+                "verify_iss": False,
+                "verify_exp": False,
+                "verify_iat": False,
+                "verify_nbf": False,
+            },
+        )
+    except jwt.PyJWTError as error:
+        raise _reject("token", provider.name) from error
+    aud, exp, sub = claims["aud"], claims["exp"], claims["sub"]
+    auds = aud if isinstance(aud, list) else [aud]
+    checks = (
+        claims["iss"] in provider.issuers,
+        client.client_id in auds and (len(auds) == 1 or claims.get("azp") == client.client_id),
+        "azp" not in claims or claims["azp"] == client.client_id,
+        isinstance(exp, int) and not isinstance(exp, bool),
+        isinstance(sub, str) and bool(sub),
+    )
+    if not all(checks):
+        raise _reject("token", provider.name)
+    if now().timestamp() > cast(int, exp) + EXP_LEEWAY_SECONDS:
+        raise _reject("token", provider.name)
+    if provider.caps.nonce and not hmac.compare_digest(_str(claims.get("nonce")), nonce):
+        raise _reject("token", provider.name)
+    return SocialProfile(
+        provider.name,
+        cast(str, sub),
+        _str(claims.get("email")),
+        claims.get("email_verified") is True,
+        _str(claims.get("name")),
+    )
+
+
+def _fetch_profile(client: Client, access_token: str) -> SocialProfile:
+    provider = client.provider
+    assert provider.parse_profile is not None
+    headers = {"Authorization": f"Bearer {access_token}", "Accept": "application/json"}
+    try:
+        body = send_json(Outbound("GET", provider.userinfo_url, headers))
+        return provider.parse_profile(body)
+    except (OutboundFailed, ValueError) as error:
+        raise _reject("profile", provider.name) from error
+
+
+# ── 로그인·연결·해제 ───────────────────────────────────────────────────────────
+
+
+def _first_login_hook() -> Callable[[SocialProfile], AbstractBaseUser | None] | None:
+    path = auth_section().get("ON_FIRST_SOCIAL_LOGIN")
+    if not path:
+        return None
+    return cast(Callable[[SocialProfile], "AbstractBaseUser | None"], import_string(str(path)))
+
+
+def sign_in(request: HttpRequest, profile: SocialProfile) -> session.LoginStep:
+    """연결된 사용자로 로그인한다(TOTP 가 켜졌으면 그 단계로). 연결이 없으면 가입 정책
+    `ON_FIRST_SOCIAL_LOGIN(profile) -> user | None` 에 묻는다 — 기본은 거부. 같은 이메일의
+    사용자가 있어도 자동으로 합치지 않는다(보안 기록 사유 `same_email`)."""
+    identity = (
+        ExternalIdentity.objects.select_related("user")
+        .filter(provider=profile.provider, provider_sub=profile.sub)
+        .first()
+    )
+    if identity is None:
+        hook = _first_login_hook()
+        user = hook(profile) if hook is not None else None
+        if user is None:
+            raise refuse(
+                IdentityNotLinked("연결된 계정이 없다"),
+                "auth.login.failed",
+                "same_email" if _email_taken(profile) else "not_linked",
+                meta={"provider": profile.provider},
+            )
+        identity = _create(user, profile)
+    user = identity.user
+    if not user.is_active:
+        raise refuse(
+            IdentityNotLinked("연결된 계정이 없다"),
+            "auth.login.failed",
+            "inactive",
+            meta={"provider": profile.provider},
+        )
+    return session.begin_login(request, user, method=f"social:{profile.provider}")
+
+
+def _email_taken(profile: SocialProfile) -> bool:
+    from django.contrib.auth import get_user_model
+
+    if not profile.email:
+        return False
+    return get_user_model()._default_manager.filter(email__iexact=profile.email).exists()
+
+
+def _create(user: AbstractBaseUser, profile: SocialProfile) -> ExternalIdentity:
+    try:
+        with transaction.atomic():
+            identity = ExternalIdentity.objects.create(
+                user=user,
+                provider=profile.provider,
+                provider_sub=profile.sub,
+                email=profile.email,
+                email_verified=profile.email_verified,
+                display_name=profile.display_name,
+                linked_at=now(),
+            )
+    except IntegrityError as error:
+        raise IdentityInUse("이 외부 신원은 이미 다른 계정에 연결돼 있다") from error
+    record_change(
+        "auth.identity.linked",
+        target_type="user",
+        target_id=user.pk,
+        changes={},
+        meta={"provider": profile.provider},
+        tenant_id=None,
+    )
+    return identity
+
+
+def link(request: HttpRequest, profile: SocialProfile) -> ExternalIdentity:
+    """지금 사용자에 외부 신원을 잇는다(최근 인증). 이미 다른 사용자 것이면 `identity_in_use`."""
+    user = session.signed_in_user(request)
+    session.require_recent_auth(request)
+    existing = ExternalIdentity.objects.filter(
+        provider=profile.provider, provider_sub=profile.sub
+    ).first()
+    if existing is not None:
+        if existing.user_id != user.pk:
+            raise refuse(
+                IdentityInUse("이 외부 신원은 이미 다른 계정에 연결돼 있다"),
+                "auth.identity.link_refused",
+                "in_use",
+                meta={"provider": profile.provider},
+            )
+        return existing
+    return _create(user, profile)
+
+
+def unlink(request: HttpRequest, identity_id: int) -> None:
+    """외부 신원을 끊는다(최근 인증). 비밀번호가 없는 사용자의 마지막 신원은 `last_identity`."""
+    user = session.signed_in_user(request)
+    session.require_recent_auth(request)
+    with transaction.atomic():
+        identities = list(
+            ExternalIdentity.objects.select_for_update().filter(user_id=user.pk).order_by("pk")
+        )
+        target = next((i for i in identities if i.pk == identity_id), None)
+        if target is None:
+            raise NotFound("외부 신원이 없다")
+        if len(identities) == 1 and not user.has_usable_password():
+            raise LastIdentity("마지막 로그인 수단은 끊지 못한다")
+        target.delete()
+    record_change(
+        "auth.identity.unlinked",
+        target_type="user",
+        target_id=user.pk,
+        changes={},
+        meta={"provider": target.provider},
+        tenant_id=None,
+    )

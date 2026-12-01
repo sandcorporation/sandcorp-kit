@@ -13,6 +13,11 @@ SANDCORP_KIT["AUTH"] = {
     "RESET_URL": "https://<관리자 주소>/password/reset",
     "TOTP_ISSUER": "<서비스 이름>",
     "KEY_ENCRYPTION_KEY": "<환경변수에서>",  # TOTP 비밀·서명 개인키 암호화
+    "PROVIDERS": {                        # 소셜 — google·kakao·naver
+        "kakao": {"client_id": "...", "client_secret": "...", "redirect_uri": "(선택)"},
+    },
+    "ON_FIRST_SOCIAL_LOGIN": "app.auth.first_login",  # (선택) profile -> user | None
+    "HTTP_TRANSPORT": "(선택) 바깥 HTTP 전송 함수 경로",
 }
 ```
 
@@ -59,6 +64,37 @@ RFC 6238: HMAC-SHA-1, 30초 칸, 6자리. 공유 비밀은 20바이트 base32(�
 - 비밀번호가 바뀌면 Django 세션 인증 해시가 달라져 **그 사용자의 다른 세션이 다음 요청에서 모두 끊긴다**. 신호
   `sandcorp_kit.auth.signals.password_changed(user)` — 인가 서버가 리프레시 패밀리를 폐기한다.
 
+## 소셜 로그인
+
+authkit `login` 이식. 제공자마다 기능을 선언한다(`ProviderCaps(oidc, pkce, nonce)`).
+
+| 제공자 | 기능 | 신원(`provider_sub`) | 검증 |
+|---|---|---|---|
+| `google` | OIDC·PKCE S256·nonce | ID 토큰 `sub` | ID 토큰 RS256(JWKS `kid`), `iss` ∈ {`https://accounts.google.com`, `accounts.google.com`}, `aud` = `client_id`(목록이면 `azp` 도), `azp` 있으면 `client_id`, `exp`(30초 여유), `nonce` 상수 시간 비교 |
+| `kakao` | OAuth 2.0·PKCE S256 | `GET /v2/user/me` 의 `id`(정수) | 프로필 200·`id` 정수. 이메일 확인 = `is_email_valid` ∧ `is_email_verified` |
+| `naver` | OAuth 2.0(state 만) | `GET /v1/nid/me` 의 `response.id` | `resultcode` = `"00"`·`response.id`. 이메일 확인 정보가 없어 `email_verified` 는 거짓. 토큰 요청에 `state` 를 함께 보낸다 |
+
+- 시작: 새 `state`(·PKCE 검증자·`nonce`)를 세션에 한 칸 둔다(새 시도가 옛 시도를 지운다). 연결(`intent=link`)은 로그인·최근 인증이 먼저.
+- 콜백 순서: 시도를 꺼낸다(뒤가 실패해도 사라진다) → 제공자·`state` → 600초 → `error` → `code` → 토큰 교환(`client_secret_post`, 200·JSON·`access_token`·`token_type` Bearer, 64KB·5초) → ID 토큰 또는 프로필 API.
+- 거부는 400 `social_login_failed`, `reason` 은 단계 이름(`config`·`state`·`expired`·`denied`·`exchange`·`token`·`profile`). 보안 기록 `auth.login.failed`, `meta.reason` = `social_<단계>`.
+- 로그인: `(provider, provider_sub)` 로 연결된 사용자 → 세션 로그인과 같은 길(TOTP 가 켜졌으면 그 단계, `auth.login.succeeded` `meta.method` = `social:<제공자>`). 연결이 없으면 `ON_FIRST_SOCIAL_LOGIN(profile)` — 없거나 `None` 이면 401 `identity_not_linked`(보안 기록 `not_linked`, 같은 이메일 사용자가 있으면 `same_email`). 자동 병합 없음. 비활성 사용자는 `inactive`.
+- `next`: 같은 호스트 상대 주소만 받고 콜백 뒤 302. 아니면 JSON.
+
+### 외부 신원
+
+`ExternalIdentity(user, provider, provider_sub, email, email_verified, display_name, linked_at)`, `(provider, provider_sub)` 유일.
+
+- 연결: 최근 인증. 다른 사용자에 이미 연결된 신원이면 409 `identity_in_use`(보안 기록 `auth.identity.link_refused`). 같은 사용자면 그대로.
+- 해제: 최근 인증. 비밀번호가 없는(`has_usable_password()` 거짓) 사용자의 마지막 신원은 409 `last_identity`. 남의 신원은 404.
+
+### 바깥 호출
+
+`sandcorp_kit.auth.outbound` — 전송 함수 하나(`Outbound` → `Reply`). 기본은 `urllib`(리다이렉트 따라가지 않음). JWKS 는 `jwks.JwksCache`(authkit J1–J5: TTL 600초, 모르는 `kid` 재조회 60초에 한 번, 실패 중 옛 키 유지, RS256·EdDSA 키만).
+
+### 시험 도구
+
+`sandcorp_kit.auth.testing.FakeProviders(recorded_dir, clients)` — `use_transport(fakes)` 로 꽂는 가짜 구글·카카오·네이버. `spec/vectors/auth/recorded/<제공자>/` 의 공식 문서 예시 응답을 재생하고, 코드 1회·클라이언트·`redirect_uri`·PKCE 를 검사한다. 구글 ID 토큰은 시험 고정 RSA 키로 서명. 모르는 주소는 `OSError`(실네트워크 없음). 실제 개발자 앱 로그인은 L03.
+
 ## 세션 경계
 
 - 세션 쿠키 기반 쓰기(POST·PUT·PATCH·DELETE)는 Django CSRF 필수. `GET csrf/` 가 `csrftoken` 쿠키를 준다.
@@ -71,9 +107,11 @@ RFC 6238: HMAC-SHA-1, 30초 칸, 6자리. 공유 비밀은 20바이트 base32(�
 | 이벤트 | 기록 |
 |---|---|
 | `auth.login.succeeded` | 변경 기록(대상 `user`) |
-| `auth.login.failed` | 보안 기록, `meta.reason` = `bad_password`·`bad_totp`·`locked`, `meta.username` |
+| `auth.login.failed` | 보안 기록, `meta.reason` = `bad_password`·`bad_totp`·`locked`(`meta.username`), 소셜은 `social_<단계>`·`not_linked`·`same_email`·`inactive`(`meta.provider`) |
 | `auth.password.changed`·`auth.password.reset` | 변경 기록(대상 `user`) |
 | `auth.totp.enabled`·`auth.totp.disabled` | 변경 기록(대상 `user`) |
+| `auth.identity.linked`·`auth.identity.unlinked` | 변경 기록(대상 `user`, `meta.provider`) |
+| `auth.identity.link_refused` | 보안 기록, `meta.reason` = `in_use` |
 
 ## HTTP
 
@@ -82,4 +120,5 @@ RFC 6238: HMAC-SHA-1, 30초 칸, 6자리. 공유 비밀은 20바이트 base32(�
 ## 데모
 
 - 원장이 CSRF 를 검사하는 브라우저로 `GET csrf/` → `POST login/` → 예약 PATCH(CSRF 토큰 없으면 403) → `POST logout/`.
+- 원장이 네이버 계정을 잇고(최근 인증) 다른 기기에서 네이버로 로그인해 예약 목록을 본다. 연결 전 네이버 로그인은 `identity_not_linked`, 끊기는 CSRF 가 있어야 한다.
 - 비밀번호를 잊으면 `POST password/reset/` → 메일(데모 설정은 콘솔 백엔드)의 링크 토큰으로 재설정 → 옛 세션 끊김.

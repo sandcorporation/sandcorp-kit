@@ -44,3 +44,28 @@ class PasswordResetToken(models.Model):
 
     def __str__(self) -> str:
         return f"reset:{self.user_id}"
+
+
+class ExternalIdentity(models.Model):
+    """소셜 제공자 신원 하나(spec/modules/auth.md 「외부 신원」). 자동 병합 없음."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="kit_identities"
+    )
+    provider = models.CharField(max_length=32)
+    # 카카오 회원번호, 네이버 `response.id`, 구글 `sub`.
+    provider_sub = models.CharField(max_length=255)
+    email = models.CharField(max_length=254, blank=True)
+    email_verified = models.BooleanField(default=False)
+    display_name = models.CharField(max_length=255, blank=True)
+    linked_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(
+                fields=["provider", "provider_sub"], name="kit_auth_identity_unique"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.provider}:{self.user_id}"
