@@ -124,3 +124,39 @@ def test_cimd_rows_are_capped() -> None:
         assert cimd.client_from_metadata(CLAUDE_ID) is None
     assert not OAuthClient.objects.exists()
     assert AuditEvent.objects.filter(action="auth.cimd.rejected", meta__reason="capacity").exists()
+
+
+def test_slow_dns_counts_against_total_deadline() -> None:
+    """이름 해석이 멈춰도 전체 5초 안에서 끊는다 — 남은 시간이 0.05초면 0.05초만 기다린다(#61)."""
+    release = threading.Event()
+    calls: list[str] = []
+
+    def stuck_resolver(host: str, port: int) -> list[str]:
+        calls.append(host)
+        release.wait(5)
+        return ["93.184.216.34"]
+
+    ticks = iter([0.0])  # 시작 시각 0 → 마감 5. 그 뒤로는 마감 0.05초 전.
+
+    def clock() -> float:
+        return next(ticks, cimd.TOTAL_TIMEOUT - 0.05)
+
+    fetch = cimd.SafeFetcher(resolver=stuck_resolver, monotonic=clock)
+    started = time.monotonic()
+    try:
+        with pytest.raises(cimd.CimdRejected) as rejected:
+            fetch(f"https://{HOST}/meta")
+    finally:
+        release.set()
+    assert rejected.value.reason == "timeout"
+    assert calls == [HOST]
+    assert time.monotonic() - started < 1.0
+
+
+def test_dns_failure_inside_deadline_is_dns() -> None:
+    def failing(host: str, port: int) -> list[str]:
+        raise socket.gaierror("no such host")
+
+    with pytest.raises(cimd.CimdRejected) as rejected:
+        cimd.SafeFetcher(resolver=failing)(f"https://{HOST}/meta")
+    assert rejected.value.reason == "dns"

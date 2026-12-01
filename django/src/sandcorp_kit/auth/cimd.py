@@ -20,6 +20,7 @@ import json
 import re
 import socket
 import ssl
+import threading
 import time
 import urllib.parse
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -187,6 +188,32 @@ class SafeFetcher:
             return _document(reply)
         raise CimdRejected("redirects")
 
+    def _resolve(self, host: str, port: int, deadline: float) -> list[str]:
+        """이름 해석도 전체 마감 안에서 — `getaddrinfo` 는 끊을 수 없어 데몬 스레드로 돌리고
+        남은 시간만 기다린다(늦게 끝난 스레드는 결과를 버린다)."""
+        remaining = deadline - self.monotonic()
+        if remaining <= 0:
+            raise CimdRejected("timeout")
+        outcome: list[list[str] | Exception] = []
+
+        def run() -> None:
+            try:
+                outcome.append(list(self.resolver(host, port)))
+            except Exception as error:  # 호출한 스레드에서 다시 던진다
+                outcome.append(error)
+
+        worker = threading.Thread(target=run, name="kit-cimd-dns", daemon=True)
+        worker.start()
+        worker.join(remaining)
+        if not outcome:
+            raise CimdRejected("timeout")
+        result = outcome[0]
+        if isinstance(result, OSError):
+            raise CimdRejected("dns") from result
+        if isinstance(result, Exception):
+            raise result
+        return result
+
     def _get(self, url: str, deadline: float) -> RawReply:
         parts = urllib.parse.urlsplit(url)
         if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
@@ -195,10 +222,7 @@ class SafeFetcher:
             port = parts.port or 443
         except ValueError as error:
             raise CimdRejected("url") from error
-        try:
-            addresses = list(self.resolver(parts.hostname, port))
-        except OSError as error:
-            raise CimdRejected("dns") from error
+        addresses = self._resolve(parts.hostname, port, deadline)
         try:
             if not addresses or any(blocked(address) for address in addresses):
                 raise CimdRejected("address")

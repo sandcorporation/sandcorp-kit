@@ -256,7 +256,7 @@ OAuth Client ID Metadata Document. `CIMD: True` 면 `client_id` 가 `https://` �
 | `https`, 사용자 정보 없음 | `url` |
 | 이름 해석(한 번, 그 IP 로 연결 — DNS 재결속 방지) | `dns` |
 | 해석한 주소가 모두 공개 주소(사설·루프백·링크 로컬·CGNAT·ULA·미지정·멀티캐스트·IPv4 매핑 IPv6 거부) | `address` |
-| 연결 3초·전체 5초(연결·TLS·헤더·본문 전체, 받기마다 소켓 한도를 남은 시간으로 줄인다) | `timeout`(연결 실패는 `connect`) |
+| 연결 3초·전체 5초(이름 해석·연결·TLS·헤더·본문 전체. 해석은 데몬 스레드에서 남은 시간만 기다리고, 받기마다 소켓 한도를 남은 시간으로 줄인다) | `timeout`(연결 실패는 `connect`) |
 | 리다이렉트는 단계마다 위 검사를 다시, 최대 3단계 | `redirects` |
 | 200 | `status` |
 | `Content-Type: application/json` | `content_type` |
@@ -265,12 +265,13 @@ OAuth Client ID Metadata Document. `CIMD: True` 면 `client_id` 가 `https://` �
 | 문서 `client_id` 가 주소와 같음 | `client_id` |
 | `redirect_uris` 가 비지 않은 https 목록 | `redirect_uris` |
 | `token_endpoint_auth_method` 가 없거나 `none` | `auth_method` |
+| 새 주소인데 CIMD 행이 `CIMD_MAX_CLIENTS` 에 닿음(아래 「행」) | `capacity` |
 
 거부는 보안 기록 `auth.cimd.rejected`(`meta.reason`, `meta.client_id`)를 남기고 authorize 는 400 `invalid_client`.
 
 행: 문서를 받지 못한 주소로는 `OAuthClient` 행을 만들지 않는다. 받은 CIMD 행은 `CIMD_MAX_CLIENTS`(기본 1000)까지. 상한에 닿으면
 문서 캐시가 지났고 동의·리프레시 패밀리·인가 코드가 없는 CIMD 행을 지운 뒤 다시 세고, 그래도 차 있으면 새 주소를 사유 `capacity` 로 거부한다
-(이미 있는 행의 문서 갱신은 상한과 무관).
+(이미 있는 행의 문서 갱신은 상한과 무관). 세기와 만들기 사이에 잠금이 없어 동시 요청이 상한을 조금 넘을 수 있다 — 상한은 대략치다.
 
 ### 시험 도구(인가 서버)
 
@@ -295,7 +296,7 @@ OAuth Client ID Metadata Document. `CIMD: True` 면 `client_id` 가 `https://` �
 | `auth.login.failed` | 보안 기록, `meta.reason` = `bad_password`·`bad_totp`·`locked`(`meta.username`), 소셜은 `social_<단계>`·`not_linked`·`same_email`·`inactive`(`meta.provider`) |
 | `auth.password.changed`·`auth.password.reset` | 변경 기록(대상 `user`) |
 | `auth.refresh.revoked` | 변경 기록(대상 `user`), 비밀번호가 바뀌어 리프레시 패밀리 폐기. `meta.reason`=`password_changed`, `meta.families`=폐기 수 |
-| `auth.totp.enabled`·`auth.totp.disabled` | 변경 기록(대상 `user`) |
+| `auth.totp.enabled`·`auth.totp.disabled` | 변경 기록(대상 `user`). 확인된 TOTP 위에 다시 설정해 꺼지면 `auth.totp.disabled` 에 `meta.reason` = `reset` |
 | `auth.identity.linked`·`auth.identity.unlinked` | 변경 기록(대상 `user`, `meta.provider`) |
 | `auth.identity.link_refused` | 보안 기록, `meta.reason` = `in_use` |
 | `auth.token.rejected` | 보안 기록, `meta.reason` = 「토큰 검증」 표의 사유, `unmapped_subject`·`inactive_user`·`unknown_client`·`revoked` |
