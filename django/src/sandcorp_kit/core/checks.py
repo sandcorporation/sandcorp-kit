@@ -83,9 +83,10 @@ def check_settings(
 def check_error_codes(
     app_configs: Sequence[AppConfig] | None = None, **kwargs: object
 ) -> list[CheckMessage]:
-    """code 하나를 두 클래스가 선언하면 오류 — 「공유 허용」 클래스 쌍만 된다(core.md)."""
-    _import_kit_modules()
-    return [
+    """code 하나를 두 클래스가 선언하면 오류 — 「공유 허용」 클래스 쌍만 된다(core.md).
+    설치된 앱의 모듈이 봉인 뒤 등록해 불러지지 않으면 그 모듈의 오류 클래스를 볼 수 없다 — E102."""
+    late = _import_kit_modules()
+    return late + [
         Error(
             f"오류 code {code!r} 를 여러 클래스가 선언한다: {', '.join(names)}",
             hint="한 클래스가 선언하고 나머지는 그 하위로 둔다(계약표 「공유 허용」 밖).",
@@ -169,11 +170,13 @@ def state_admin_problems(
 _IMPORT_SIDE_EFFECTS = frozenset({"sandcorp_kit.core.wsgi"})
 
 
-def _import_kit_modules() -> None:
+def _import_kit_modules() -> list[CheckMessage]:
     """설치된 키트 앱의 모듈을 모두 불러 오류 클래스를 빠짐없이 본다.
 
-    깔지 않은 extras 의 모듈은 건너뛴다.
+    깔지 않은 extras 의 모듈은 건너뛴다. 봉인 뒤 기존 등록부에 등록하는 모듈(설치된 앱의 늦은
+    등록)은 `kit_core.E102` 로 돌려준다 — 건너뛰면 그 모듈의 오류 code 겹침도 못 본다.
     """
+    late: list[CheckMessage] = []
     for config in apps.get_app_configs():
         if not config.name.startswith("sandcorp_kit."):
             continue
@@ -189,10 +192,20 @@ def _import_kit_modules() -> None:
                 # 깔지 않은 extras(예: mcp 만 깔고 auth 없음)의 모듈 — 그 오류는 날 수 없다.
                 if (error.name or "").split(".")[0] == "sandcorp_kit":
                     raise
-            except RegistrySealed:
-                # 설치하지 않은 키트 앱의 등록부를 부르는 모듈(예: jobs 없이 mcp.jobs) — 적재 때
-                # 그 앱이 등록부를 만들지 않았으니 그 모듈의 오류도 날 수 없다.
-                continue
+            except RegistrySealed as error:
+                if error.created:
+                    # 설치하지 않은 키트 앱의 등록부를 처음 만드는 모듈(예: jobs 없이 mcp.jobs) —
+                    # 적재 때 그 앱이 등록부를 만들지 않았으니 그 모듈의 오류도 날 수 없다.
+                    continue
+                late.append(
+                    Error(
+                        f"{info.name} 이 앱 적재 뒤 등록부 {error.registry!r} 에 등록한다",
+                        hint="그 앱의 ready 에서 이 모듈을 import 한다(늦은 등록은 기동마다 다름).",
+                        obj=info.name,
+                        id="kit_core.E102",
+                    )
+                )
+    return late
 
 
 @register(Tags.models)

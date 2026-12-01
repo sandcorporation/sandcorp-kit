@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 from sandcorp_kit.core.conf import kit_settings, tenancy
 from sandcorp_kit.core.context import DEFAULT_TENANT_SLUG, current_tenant_or_none
 from sandcorp_kit.core.effects import guard_effect
-from sandcorp_kit.core.ext.adapter import AccountRef, Adapter
+from sandcorp_kit.core.ext.adapter import AccountRef, Adapter, make
 from sandcorp_kit.core.ext.errors import (
     AdapterImportError,
     AdapterMismatch,
@@ -70,11 +70,22 @@ def current_policy() -> Policy:
     """`DEMO_MODE`·`DEMO_LIVE`·`ALLOW_FAKE`·`TESTING` — **`DEBUG` 는 보지 않는다**."""
     kit = kit_settings()
     return Policy(
-        demo=bool(kit.get("DEMO_MODE", False)),
-        demo_live=bool(kit.get("DEMO_LIVE", False)),
-        allow_fake=bool(kit.get("ALLOW_FAKE", False)),
-        testing=bool(kit.get("TESTING", False)),
+        demo=_flag(kit, "DEMO_MODE"),
+        demo_live=_flag(kit, "DEMO_LIVE"),
+        allow_fake=_flag(kit, "ALLOW_FAKE"),
+        testing=_flag(kit, "TESTING"),
     )
+
+
+def _flag(kit: Mapping[str, object], name: str) -> bool:
+    """깃발은 `True`·`False` 만 — `bool("false")` 는 참이라 문자열·숫자는 설정 오류."""
+    value = kit.get(name, False)
+    if not isinstance(value, bool):
+        raise SlotMisconfigured(
+            f"SANDCORP_KIT[{name!r}] 는 True·False 다 — 받은 값 {value!r}"
+            "(환경 변수는 설정 파일에서 비교해 bool 로)"
+        )
+    return value
 
 
 def policy(slot: Slot[Any], cls: type[Adapter], name: str) -> None:
@@ -456,7 +467,7 @@ def resolve[T](slot: Slot[T], key: str | None) -> T:
     structure(s, k, cls)
     account_options(cls, ref, options)
     policy(s, cls, choice.adapter)
-    return cast(T, cls(options, account=ref))  # ⑥ — check_adapters: 경계만 만든다
+    return cast(T, make(cls, options, account=ref))  # ⑥
 
 
 def pin(slot: Slot[Any], key: str | None) -> AccountRef:
@@ -502,7 +513,7 @@ def resolve_recorded[T](
     structure(s, k, cls)
     account_options(cls, ref, options)
     policy(s, cls, adapter)
-    return cast(T, cls(options, account=ref))  # ⑥ — check_adapters: 경계만 만든다
+    return cast(T, make(cls, options, account=ref))  # ⑥
 
 
 def admit_binding(
@@ -533,7 +544,7 @@ def build(slot: Slot[Any], adapter: str, alias: str) -> Adapter:
     structure(slot, "", cls)
     account_options(cls, ref, options)
     policy(slot, cls, adapter)
-    return cls(options, account=ref)  # ⑥ — check_adapters: 경계만 만든다
+    return make(cls, options, account=ref)  # ⑥
 
 
 def describe(slot: Slot[Any], key: str | None) -> Binding:
@@ -635,7 +646,10 @@ def check_binding(slot: Slot[Any], key: str) -> None:
 def problems() -> list[Problem]:
     found: list[Problem] = []
     kit = kit_settings()
-    rule = current_policy()
+    try:
+        rule = current_policy()
+    except SlotMisconfigured as error:
+        return [Problem("policy", "", str(error))]  # 깃발을 못 읽으면 자리마다 같은 오류
     if rule.demo and rule.demo_live:
         found.append(Problem("policy", "", "DEMO_MODE 와 DEMO_LIVE 가 함께 켜졌다"))
     slots = all_slots()

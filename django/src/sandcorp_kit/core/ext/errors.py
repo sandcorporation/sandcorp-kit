@@ -60,6 +60,11 @@ class BindingNotAllowed(SlotMisconfigured):
     """해석·기록 해석의 테넌트가 계정 `TENANTS` 밖이다(경계 ② — DB 복원·직접 수정 행 등)."""
 
 
+class SingleTenantBinding(SlotMisconfigured):
+    """단일 테넌트(`TENANCY=single`)에서 테넌트 바인딩을 쓰려 했다 — 해석이 읽지 않으므로 효과가
+    없다. 자리는 설정 `SLOTS` 로 바꾼다."""
+
+
 class RecordedAccountMissing(SlotMisconfigured):
     """기록이 고정한 (어댑터, 계정 `ID`)가 설정에 없다 — 다른 계정으로 대신하지 않는다."""
 
@@ -81,6 +86,10 @@ class AccountNotAllowed(NotPermitted):
 
 class RegistryConflict(KitConfigError, ValueError):
     """같은 키에 다른 값(identity 가 다름). `ValueError` 도 상속한다."""
+
+
+class AdapterOutsideBoundary(KitConfigError):
+    """어댑터 인스턴스를 공통 해석 경계 밖에서 만들었다(`TESTING` 아님) — `slot.resolve` 로."""
 
 
 class TestingOnly(KitConfigError):

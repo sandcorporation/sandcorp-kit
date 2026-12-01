@@ -96,11 +96,22 @@ def _validate_machine(key: tuple[str, str], machine: StateMachine) -> None:
         raise KitConfigError(f"전이표 {key[0]}.{key[1]}: " + "; ".join(problems))
 
 
-# 등록 표 — (모델 라벨, 필드) → 전이표. 같은 키를 다시 선언하면 갱신(모듈 재적재).
+def _table(machine: StateMachine) -> tuple[object, ...]:
+    """전이표의 동일성 — (모델 라벨, 필드)와 표 내용. 같은 표의 재선언(모듈 재적재)은 갱신,
+    같은 (모델, 열)에 다른 표는 겹침(`RegistryConflict`, 설정 오류)."""
+    return (
+        machine.model._meta.label,
+        machine.field,
+        machine.error,
+        tuple(sorted(machine.kinds.items())),
+        machine.initial,
+        tuple(sorted(machine.edges.items())),
+    )
+
+
+# 등록 표 — (모델 라벨, 필드) → 전이표.
 MACHINES: Registry[tuple[str, str], StateMachine] = Registry(
-    "core.transitions.machines",
-    identity=lambda machine: (machine.model._meta.label, machine.field),
-    validate=_validate_machine,
+    "core.transitions.machines", identity=_table, validate=_validate_machine
 )
 
 # 아직 전이표로 옮기지 않은 대상(모델 라벨 → 상태 열). 옮길 때 그 줄을 지운다. 상태 쓰기 검사기

@@ -112,6 +112,24 @@ def _kit_testing(django_test_environment: None) -> None:
     setting_changed.connect(_keep_testing, dispatch_uid="sandcorp-kit-testing")
 
 
+def _no_outside(host: str, port: int) -> list[str]:
+    raise OSError(f"시험은 바깥에 나가지 않는다: {host}:{port} — FakeNetwork·FakeHttp 를 넘긴다")
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _offline_transmitters() -> Generator[None]:
+    """네트워크를 넘기지 않은 전송기(`Transmitter(network=None)`)는 시험에서 이름을 해석하지 않는다
+    — `kit_check --health` 같은 입구가 실제 제공자에 닿지 않게."""
+    import functools
+
+    from sandcorp_kit.core.outbound import transport
+    from sandcorp_kit.core.outbound.wire import Network
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(transport, "Network", functools.partial(Network, resolver=_no_outside))
+        yield
+
+
 @pytest.fixture(autouse=True)
 def _isolated_ext(_kit_testing: None) -> Generator[None]:
     """시험마다 Registry·Slot 을 초기 탐색 완료 상태로 되돌린다(M0.1 `isolated()`)."""

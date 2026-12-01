@@ -15,6 +15,7 @@ from django.apps import apps
 from django.db import transaction
 
 from sandcorp_kit.core.clock import now
+from sandcorp_kit.core.conf import tenancy
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.ext import boundary
 from sandcorp_kit.core.ext.adapter import AccountRef
@@ -24,6 +25,7 @@ from sandcorp_kit.core.ext.errors import (
     DemoModeViolation,
     FakeNotAllowed,
     InvalidBinding,
+    SingleTenantBinding,
     SlotMisconfigured,
     UnknownAccount,
     UnknownSlot,
@@ -60,8 +62,16 @@ def _audit(tenant: Tenant, row_id: object, before: str | None, after: str | None
 def bind(
     tenant: Tenant, slot: str, key: str, adapter: str, account: str, *, via: str = "code"
 ) -> SlotBinding:
-    """(테넌트, 자리, 키) → (어댑터, 계정 별칭). 같은 행이 있으면 바꾼다. 감사 `ACTION`."""
+    """(테넌트, 자리, 키) → (어댑터, 계정 별칭). 같은 행이 있으면 바꾼다. 감사 `ACTION`.
+
+    단일 테넌트에서는 해석이 테넌트 바인딩을 읽지 않으므로 `SingleTenantBinding`(설정 오류) —
+    효과 없는 성공을 답하지 않는다."""
     target = _slot(slot)
+    if tenancy() != "multi":
+        raise SingleTenantBinding(
+            f"{target.name}: 단일 테넌트(TENANCY=single)는 테넌트 바인딩을 읽지 않는다 — "
+            "설정 SANDCORP_KIT['SLOTS'] 로 바꾼다"
+        )
     try:
         k = target.key_of(key or None) if target.cardinality == "keyed" else ""
         boundary.admit_binding(target, k, adapter, account, tenant)
@@ -218,8 +228,21 @@ def binding_problems() -> list[BindingProblem]:
     found: list[BindingProblem] = []
     every = SlotBinding._base_manager  # check_tenancy: allow — 점검은 모든 테넌트의 행을 본다
     rows = every.select_related("tenant").order_by("tenant__slug", "slot", "key")
+    single = tenancy() != "multi"
     for row in rows:
         slot = slot_named(row.slot)
+        if single:
+            found.append(
+                BindingProblem(
+                    "structure",
+                    row.tenant.slug,
+                    row.slot,
+                    f"단일 테넌트(TENANCY=single)는 테넌트 바인딩 {row.key or '-'} → "
+                    f"{row.adapter}/{row.account} 를 읽지 않는다 — kit_slots unbind 로 지우고 "
+                    "설정 SLOTS 로 바꾼다",
+                )
+            )
+            continue
         try:
             if slot is None:
                 raise UnknownSlot(f"모르는 자리 {row.slot!r}")

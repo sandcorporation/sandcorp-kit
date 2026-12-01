@@ -31,11 +31,16 @@ def sealed() -> bool:
 
 
 class RegistrySealed(ImproperlyConfigured):
-    """앱 적재가 끝난 뒤 Registry 를 만들거나 등록했다."""
+    """앱 적재가 끝난 뒤 Registry 를 만들거나 등록했다. `created` — 새 Registry 를 만들려 했다
+    (그 등록부의 앱이 적재 때 불리지 않았다 = 설치하지 않은 앱), 아니면 기존 등록부에 늦은 등록."""
 
-
-def _seal_error() -> RegistrySealed:
-    return RegistrySealed("등록은 앱 적재 때(각 앱 ready 에서 등록 모듈을 import 한다)")
+    def __init__(self, registry: str, *, created: bool) -> None:
+        what = "새 Registry" if created else "등록"
+        super().__init__(
+            f"{registry}: 봉인 뒤 {what} — 등록은 앱 적재 때(각 앱 ready 에서 등록 모듈을 "
+            "import 한다)"
+        )
+        self.registry, self.created = registry, created
 
 
 def testing() -> bool:
@@ -73,7 +78,7 @@ class Registry[K, V](Mapping[K, V]):
         validate: Callable[[K, V], None] | None = None,
     ) -> None:
         if sealed():
-            raise _seal_error()
+            raise RegistrySealed(name, created=True)
         if name in _REGISTRIES:
             raise RegistryConflict(f"Registry 이름이 겹친다: {name!r}")
         self.name = name
@@ -102,7 +107,7 @@ class Registry[K, V](Mapping[K, V]):
             self._layers[-1].entries[key] = value
             return value
         if sealed():
-            raise _seal_error()
+            raise RegistrySealed(self.name, created=False)
         self._entries[key] = value
         return value
 

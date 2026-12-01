@@ -11,6 +11,8 @@ import importlib
 import json
 import pkgutil
 import re
+import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -43,6 +45,7 @@ from sandcorp_kit.core.errors import (
     tool_result,
     worker_outcome,
 )
+from sandcorp_kit.core.ext.registry import Registry
 from sandcorp_kit.core.signals import kit_error_answered
 from tests.vectors import VECTORS
 
@@ -585,6 +588,40 @@ def test_error_code_check_skips_modules_of_missing_extras(monkeypatch: pytest.Mo
 
     monkeypatch.setattr(importlib, "import_module", fake)
     checks._import_kit_modules()
+
+
+def _module_imports(monkeypatch: pytest.MonkeyPatch, body: Callable[[], object]) -> None:
+    """설치된 키트 앱 모듈 `sandcorp_kit.mcp.http` 의 import 를 `body()` 로 바꾼다."""
+    real = importlib.import_module
+
+    def fake(name: str, package: str | None = None) -> object:
+        if name == "sandcorp_kit.mcp.http":
+            return body()
+        return real(name, package)
+
+    monkeypatch.setattr(importlib, "import_module", fake)
+
+
+def test_error_code_check_reports_late_registration_of_installed_app(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """설치된 앱의 모듈이 봉인 뒤 기존 등록부에 등록 — 건너뛰지 않고 E102(오류 code 도 못 본다)."""
+    real = importlib.import_module
+    _module_imports(monkeypatch, lambda: real("tests.late_job"))
+    try:
+        messages = checks.check_error_codes()
+    finally:
+        sys.modules.pop("tests.late_job", None)
+    assert [m.id for m in messages] == ["kit_core.E102"]
+    assert "sandcorp_kit.mcp.http" in messages[0].msg and "jobs.jobs" in messages[0].msg
+
+
+def test_error_code_check_skips_registry_of_uninstalled_app(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """설치하지 않은 앱의 등록부를 처음 만드는 모듈(jobs 없이 `mcp.jobs`)만 건너뛴다."""
+    _module_imports(monkeypatch, lambda: Registry("absent.things"))
+    assert checks.check_error_codes() == []
 
 
 def test_error_code_check_raises_on_missing_kit_module(monkeypatch: pytest.MonkeyPatch) -> None:

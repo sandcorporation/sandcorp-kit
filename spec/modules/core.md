@@ -422,7 +422,7 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 - `can`·`check` — DB 없는 판단. 없는 간선 이름은 `KitConfigError`.
 - 임대(열·주인 표지·길이·회수 식)는 부르는 헬퍼가 소유하고 `guard`·`fields` 로 넘긴다. 이벤트·신호·감사는 부른 서비스 함수가 낸다.
 - `as_table()` — 내보내기 모양. 벡터 `core/transitions/kit-testapp-ticket.json`.
-- 같은 (모델, 필드)를 다시 선언하면 갱신(`core.transitions.machines` Registry — identity 가 키 자체). 틀린 전이표는 선언 때 `KitConfigError`. 시작 검사 `kit_core.E111` 은 등록부 밖 경로의 안전망으로 남는다 — 분류 ≠ 열거형, 모르는 분류·상태, 끝 상태에서 나가는 수동 아닌 간선.
+- 같은 (모델, 필드)에 같은 표를 다시 선언하면 갱신(멱등), 다른 표면 `RegistryConflict`(겹침 = 설정 오류; `core.transitions.machines` Registry — identity 는 키와 표 내용). 틀린 전이표는 선언 때 `KitConfigError`. 시작 검사 `kit_core.E111` 은 등록부 밖 경로의 안전망으로 남는다 — 분류 ≠ 열거형, 모르는 분류·상태, 끝 상태에서 나가는 수동 아닌 간선.
 - 경합 결과(같은 행을 두 워커가 집으면 하나만 1행)는 PostgreSQL·MySQL 에서만 약속한다.
 - `mirror(obj, edge, **fields)` — 이미 쓴 전이를 메모리의 행에 옮긴다(DB 쓰기 없음). 같은 행을 이어 쓰는 헬퍼가 새 `attempts` 를 주인 표지로 쓰게 한다.
 - 선언: Outbox `core.outbox.OUTBOX`(위 「Outbox·워커」), JobRun `jobs.runner.RUNS`(spec/modules/jobs.md), ImportJob `sheets.importing.IMPORT`(spec/modules/sheets.md), AiRun `ai.budget.AI_RUNS`(spec/modules/ai.md).
@@ -578,7 +578,7 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 
 - `SLOTS[자리]`: 단수는 바인딩 하나, keyed 는 {키: 바인딩}. 바인딩은 어댑터 이름(계정 `default`) 또는 `{"adapter": 이름, "account": 별칭}`.
 - `ADAPTERS[자리][어댑터][별칭] = {"ID": "<불변 바깥 계정 id>", "OPTIONS": {...}}`. 같은 (자리, 어댑터) 안에서 `ID` 가 겹치면 구조 오류. 항목 없는 `default` 별칭은 빈 옵션.
-- `DEMO_MODE`·`DEMO_LIVE`·`ALLOW_FAKE`·`TESTING`. 「fake 허용」 = `DEMO_MODE` 또는 `ALLOW_FAKE` 또는 `TESTING`. **`DEBUG` 는 보지 않는다.**
+- `DEMO_MODE`·`DEMO_LIVE`·`ALLOW_FAKE`·`TESTING`. 「fake 허용」 = `DEMO_MODE` 또는 `ALLOW_FAKE` 또는 `TESTING`. **`DEBUG` 는 보지 않는다.** 값은 `True`·`False` 만 — 문자열·숫자(`"false"`·`"1"`)는 `SlotMisconfigured`(점검 `policy`).
 
 ### 공통 해석 경계
 
@@ -587,7 +587,7 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 | 단계 | 내용 | 오류 |
 |---|---|---|
 | ① 선언 | 설정 `SLOTS`(키 단위) → Slot `default` → Slot `fake`(빈 `required` 는 fake 로 떨어지지 않음). 계정 별칭 → `ID`·`OPTIONS` | `UnknownKey`(`KeyError` 도)·`UnknownAdapter`(등록된 이름 목록)·`UnknownAccount`·`SlotEmpty`·`SlotMisconfigured` |
-| ② 테넌트 | 다중 테넌트(`TENANCY=multi`)의 `per_tenant` 자리: 문맥 테넌트의 `SlotBinding`(있으면 출처 `tenant`)이 설정보다 먼저. 고른 계정의 `TENANTS`(slug 목록·`"*"`)에 문맥 테넌트가 없으면 거부 + 보안 기록 `core.slot.denied`. 단일 테넌트는 바인딩을 보지 않고 `TENANTS` 를 기본 slug 로 본다 | `SlotTenantRequired`(문맥 없음)·`BindingNotAllowed`(`TENANTS` 밖) |
+| ② 테넌트 | 다중 테넌트(`TENANCY=multi`)의 `per_tenant` 자리: 문맥 테넌트의 `SlotBinding`(있으면 출처 `tenant`)이 설정보다 먼저. 고른 계정의 `TENANTS`(slug 목록·`"*"`)에 문맥 테넌트가 없으면 거부 + 보안 기록 `core.slot.denied`. 단일 테넌트는 바인딩을 보지 않고 `TENANTS` 를 기본 slug 로 본다. 바인딩 없이 설정 계정으로 정하는 웹훅 주소 등록(`register_endpoint`)도 ②(`entrance=webhook`) | `SlotTenantRequired`(문맥 없음)·`BindingNotAllowed`(`TENANTS` 밖) |
 | ③ import | 고른 어댑터 모듈만 | `AdapterImportError`(extras 를 설치하라는 말) |
 | ④ 구조 | 인터페이스 메서드 이름·매개변수 이름·종류, `capabilities` ⊆ 자리, 키의 `requires`, `fake` 선언, `Fake…` 이름에 `fake=False` 아님(클래스마다 캐시), `required_options` ⊆ 계정 `OPTIONS`(빈 값은 없음) | `AdapterMismatch` |
 | ⑤ 정책 | `DEMO_MODE` 인데 fake 아님, `DEMO_MODE`+`DEMO_LIVE`, fake 인데 「fake 허용」 아님. override 인스턴스도 해석할 때마다 다시 | `DemoModeViolation`·`FakeNotAllowed` |
@@ -604,7 +604,7 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 | WSGI 기동 | `sandcorp_kit.core.wsgi.application` — check 를 돌지 않는 gunicorn 도 키트 오류(E 수준)면 `KitConfigError` 로 기동하지 않는다 | ①–⑤ |
 | 시험 override | `slot.override({키: 인스턴스})`·`Registry.override`·`isolated()` — `TESTING` 일 때만(`TestingOnly`), 넣는 인스턴스는 ④·⑤ | ④·⑤ |
 | health | `kit_check --health`·(M14) `kit_watchdog` — 대상마다 `boundary.build`(키 없는 계정) 또는 `resolve`. 경계에서 걸린 대상은 만들지 않고 `unknown` | ①–⑥ |
-| bind | `bindings.bind()`·`unbind()`·`assign()` 하나 — `kit_slots bind`·`unbind`·`assign`·관리 화면·시험이 모두 이것. 거부는 사람 입력 오류로: ①·③–⑤ → `invalid_binding` 400(`fields={"adapter"\|"account": [<원래 클래스 snake_case>]}`), ② → `account_not_allowed` 403(보안 기록 `entrance=bind`·`assign`) | ①–⑤(생성 없이) |
+| bind | `bindings.bind()`·`unbind()`·`assign()` 하나 — `kit_slots bind`·`unbind`·`assign`·관리 화면·시험이 모두 이것. 거부는 사람 입력 오류로: ①·③–⑤ → `invalid_binding` 400(`fields={"adapter"\|"account": [<원래 클래스 snake_case>]}`), ② → `account_not_allowed` 403(보안 기록 `entrance=bind`·`assign`). 단일 테넌트의 `bind` 는 설정 오류 `SingleTenantBinding`(바인딩을 읽지 않으니 저장하지 않는다 — 설정 `SLOTS` 로), 남은 바인딩 행은 `kit_check` 문제 | ①–⑤(생성 없이) |
 | 기록 조회 | `slot.resolve_recorded(키, tenant=, adapter=, account_id=)` — 기록의 (어댑터, 계정 `ID`) → 지금 설정의 별칭(없으면 `RecordedAccountMissing` — 다른 계정으로 대신하지 않는다), 지금 바인딩은 보지 않는다 | ①·②(`entrance=recorded`)·③–⑥ |
 
 점검은 설정 바인딩 전부를 본다. `default` 로 채운 키는 계정 항목이 있을 때만 계정 옵션(④ `required_options`)을 본다 — 쓰지 않는 기본 채널 때문에 기동이 막히지 않게(그 키를 해석하면 `resolve` 가 막는다).
@@ -624,7 +624,7 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 `Registry[K, V](name, *, identity=같은 값, validate=None)` — 코드로 등록하는 이름 목록.
 
 - `register(key, value, replace=False)`: `identity` 가 같으면 갱신(순서 유지, 모듈 재적재), 다르면 `RegistryConflict`(`ValueError` 도). `validate` 는 `register`·`replace`·`override` 가 모두 지난다.
-- 봉인: 모든 앱 `ready` 뒤 등록·새 Registry 는 `ImproperlyConfigured`(Django 하위 `RegistrySealed`). system check 의 오류 코드 수집(모든 키트 모듈 import)은 설치하지 않은 키트 앱의 등록부를 부르는 모듈(예: jobs 없이 `mcp.jobs`)을 이 오류로 알아보고 건너뛴다.
+- 봉인: 모든 앱 `ready` 뒤 등록·새 Registry 는 `ImproperlyConfigured`(Django 하위 `RegistrySealed`). system check 의 오류 코드 수집(모든 키트 모듈 import)은 설치하지 않은 키트 앱의 등록부를 부르는 모듈(예: jobs 없이 `mcp.jobs`)을 이 오류(새 Registry)로 알아보고 건너뛴다. 설치한 앱 모듈이 적재 뒤 기존 등록부에 등록하면 `kit_core.E102`.
 - `override(entries, clear=False)`: `TESTING` 일 때만, 들어간 반대 순서로만 닫힌다.
 - 봉인 뒤라도 활성 `override` 층이 있으면(`TESTING`) 등록은 맨 위 층으로 들어가고 층이 닫히면 사라진다 — 시험 모듈이 import 때 하는 선언용.
 - 값은 읽기 전용 `Mapping`(`in`·`[]`·`get`·`items()`). 순서는 등록 순서.
@@ -641,9 +641,9 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 | `core.outbox.handlers` | topic | 처리기 클래스 | 빈 topic, `send`·`lookup`·`failed` 메서드 | `outbox.register` |
 | `jobs.jobs` | 작업 키 | 본문 함수 | 키 일치, `missed`·`scope` 값, `timeout` ≥ 1초, `retries` ≥ 0 — `JobDeclarationError`(`KitConfigError`·`ValueError`) | `@periodic` |
 | `sheets.sheets` | 시트 키 | (키, 모델) | 키 일치, `save_row`, upsert 의 `UniqueConstraint(tenant, *key_fields)` | `sheets.spec.register` |
-| `core.transitions.machines` | (모델 라벨, 열) | (모델 라벨, 열) | 열거형 대조·끝 상태 간선·`initial` | `StateMachine` 선언 |
+| `core.transitions.machines` | (모델 라벨, 열) | (모델 라벨, 열, 오류 클래스, 상태 종류, `initial`, 간선) | 열거형 대조·끝 상태 간선·`initial` | `StateMachine` 선언 |
 | `core.ops` | 설정 이름 | (이름, 모듈) | 이름 형식·비밀 이름 금지·`scope`·기본값 형식 | `ops_setting` |
-| `core.events.subscribers` | (이벤트 이름, 그룹) | (이름, 그룹, 함수) | 그룹 형식, 위치 `subscribers.py`(시험 모듈 허용) | `@subscriber` |
+| `core.events.subscribers` | (이벤트 이름, 그룹) | (이름, 그룹, 함수) | 그룹 형식, 위치 `subscribers.py`(`TESTING` 일 때만 시험 모듈 허용) | `@subscriber` |
 
 `kit_slots list` 는 자리 표 뒤에 이 이름과 항목 수(그리고 각 자리의 어댑터 이름표 `slot:<자리>`)를 낸다.
 
@@ -680,12 +680,12 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 
 - `kit_slots bind <tenant> <slot> [<key>] <adapter> --account <별칭>` · `unbind <tenant> <slot> [<key>]` — `bindings.bind`·`unbind`(`via=kit_slots`).
 - `kit_slots accounts` — 열 slot·adapter·account_id·alias·tenant·source·pending: 계정 `ID` 별 미확정 기록 수(옛 계정 항목을 지워도 되는지). 설정에 없는 `ID` 는 alias `(설정에 없음)`.
-- `kit_slots unassigned` — 계정이 빈 옛 기록(source·tenant·slot·key·id). notify: `accepted`·`unknown` 메시지와 계정 없는 웹훅 엔드포인트(`queued`·`sending` 은 첫 발송이 고정한다).
+- `kit_slots unassigned` — 계정이 빈 옛 기록(source·tenant·slot·key·id). notify: `sending`·`accepted`·`unknown` 메시지, 한 번 시도한 `queued`(`attempts>0`) 메시지와 계정 없는 웹훅 엔드포인트(새 `queued` 는 첫 발송이 고정한다). 계정이 빈 옛 `sending`·`accepted` 는 지금 바인딩으로 다시 보내거나 재조회하지 않는다 — `unknown`(`설정 오류(RecordedAccountMissing)`) + 운영 알림, `assign` 으로 정한다.
 - `kit_slots assign <tenant> <slot> [<key>] <adapter> --account <별칭>` — 그 테넌트·키의 미배정 기록에 계정을 적는다. 경계는 bind 와 같다. 감사 `core.slot_binding.changed`(`changes.assigned`, `meta.count`).
 
 ### 정적 검사 `tools/check_adapters.py`
 
-어댑터는 경계만 만든다. `A001` 어댑터 클래스 직접 호출, `A002` 별칭(`X = 클래스`·`import … as X`), `A003` `partial`·`getattr("클래스")`·`import_string`·`import_module` 로 어댑터 얻기, `A004` `slots.py` 의 어댑터 모듈 import. 어댑터 클래스 = `Adapter` 를 (간접) 상속한 키트·고객 클래스와 `slots.py` 이름표의 클래스. 예외: `core/ext/boundary.py`·`core/ext/testing.py`·`tests/`. 줄 끝 `# check_adapters: allow — <까닭>`. AST 가 못 잡는 동적 경로는 실행 중 경계가 잡는다.
+어댑터는 경계만 만든다. `A001` 어댑터 클래스 직접 호출, `A002` 별칭(`X = 클래스`·`import … as X`·사전·목록에 담기), `A003` `partial`·`getattr("클래스")`(상수 조립 포함)·`vars(m)["클래스"]`·`m.__dict__[…]`·`import_string`·`import_module` 로 어댑터 얻기, `A004` `slots.py` 의 어댑터 모듈 import, `A005` `type(x)(…)`·`x.__class__(…)`. 어댑터 클래스 = `Adapter` 를 (간접) 상속한 키트·고객 클래스와 `slots.py` 이름표의 클래스. 예외: `core/ext/boundary.py`·`core/ext/testing.py`·`tests/`. 줄 끝 `# check_adapters: allow — <까닭>`. 흔한 꼴만 잡는다 — 변수에 든 이름·실행 중 조립한 import 같은 동적 경로는 실행 중 경계가 잡는다: `TESTING` 이 아니면 경계(`adapter.make`) 밖 `Adapter.__init__` 은 `AdapterOutsideBoundary`.
 
 ## 시각
 
@@ -996,8 +996,8 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `kit_jobs` 작업 본문 | `worker` | `test_core_worker_entrances.py::test_jobrun_success_ok`·`compat/errors/worker.json#jobrun_ok` | `compat/errors/worker.json#jobrun_*`, `test_core_worker_entrances.py::test_jobrun_*` |
 | 구독 배달 | `worker` | `test_core_events.py::test_first_delivery_calls_subscriber_once_and_records` | 수신 기한 밖 `EventTooOld` → `dead`(`test_core_events.py::test_kit_event_deadline_uses_occurred_at_with_400_day_boundary`), `SubscriberSideEffect` → `dead` + 알림(`test_core_effects.py::test_effect_through_helper_in_subscriber_is_refused`) |
 | 키트 ninja 라우터의 예외(`as_kit_error`·`http_answer`) | `http` | 해당 없음 — 키트에 ninja 어댑터가 아직 없다(설계 T1, 티켓 없음) | 해당 없음 — 같은 까닭 |
-| 기록 재조회 `slot.resolve_recorded`(`RecordedAccountMissing`·`BindingNotAllowed` → 워커 `unknown` + 운영 로그) | `worker` | `test_core_ext_bindings.py::test_retry_after_crash_keeps_the_pinned_account` | `test_core_ext_bindings.py::test_recorded_account_gone_is_unknown_and_fails_kit_check` |
-| 바인딩 저장 `bind()`·`assign()`(`invalid_binding` 400·`account_not_allowed` 403) | `cli`(관리 화면이 생기면 `http`) | `test_core_ext_bindings.py::test_kit_slots_bind_accounts_unbind`·`::test_kit_slots_unassigned_and_assign` | `core/compat/errors/http.json#core_ext_errors_*`, `test_core_ext_bindings.py::test_kit_slots_bind_refusals_exit_1`·`::test_bind_other_tenants_account_is_refused`·`::test_bind_bad_input_is_invalid_binding` |
+| 기록 해석 `slot.resolve_recorded`·② `TENANTS` 밖(`core.slot.denied`) — 발송(첫·재시도) `failed`·`dead` + `config_failure` 알림, 조회(`lookup`·상태 조회)는 `unknown` + `config_failure` 알림, 계정 빈 옛 행은 `unknown` + 알림 | `worker`·`http` | `test_core_ext_bindings.py::test_retry_after_crash_keeps_the_pinned_account` | `test_core_ext_bindings.py::test_recorded_account_gone_is_unknown_and_fails_kit_check`·`::test_recorded_account_gone_on_lookup_alerts`·`::test_recorded_account_gone_on_status_lookup_alerts`·`::test_unpinned_old_row_is_not_resent_after_rebind`·`::test_http_resolve_outside_tenants_is_500`·`::test_worker_first_send_outside_tenants_fails_dead`·`::test_worker_retry_of_record_outside_tenants_fails_dead`·`::test_worker_lookup_of_record_outside_tenants_is_unknown`·`::test_status_lookup_of_record_outside_tenants_is_unknown` |
+| 바인딩 저장 `bind()`·`assign()`(`invalid_binding` 400·`account_not_allowed` 403) | `cli`(관리 화면이 생기면 `http`) | `test_core_ext_bindings.py::test_kit_slots_bind_accounts_unbind`·`::test_kit_slots_unassigned_and_assign` | `core/compat/errors/http.json#core_ext_errors_*`, `test_core_ext_bindings.py::test_kit_slots_bind_refusals_exit_1`·`::test_bind_other_tenants_account_is_refused`·`::test_bind_bad_input_is_invalid_binding`·`::test_single_tenant_refuses_bind_and_kit_check_flags_rows`(단일 테넌트 bind → `SingleTenantBinding`, 종료 1) |
 
 ### 공유 허용
 

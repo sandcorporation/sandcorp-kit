@@ -35,7 +35,7 @@ from sandcorp_kit.core.effects import (  # 표지·가드는 effects 에 — 여
 from sandcorp_kit.core.effects import current_delivery, delivering
 from sandcorp_kit.core.effects import guard_effect as guard_effect
 from sandcorp_kit.core.errors import KitConfigError, Rejected
-from sandcorp_kit.core.ext.registry import Registry, code_identity
+from sandcorp_kit.core.ext.registry import Registry, code_identity, testing
 from sandcorp_kit.core.ids import new_ulid
 from sandcorp_kit.core.integrity import is_violation
 from sandcorp_kit.core.models import Outbox, ProcessedEvent, Tenant
@@ -198,9 +198,11 @@ class Subscriber:
 
 
 def _declared_in_place(module: str) -> bool:
-    """`subscribers.py` 위치 — 시험 모듈(`tests` 꾸러미·`test_*`)은 시험 구독자를 둘 수 있다."""
+    """`subscribers.py` 위치 — `TESTING` 일 때만 시험 모듈(`tests` 꾸러미·`test_*`)도 된다."""
     parts = module.split(".")
-    return parts[-1] == "subscribers" or "tests" in parts or parts[-1].startswith("test_")
+    if parts[-1] == "subscribers":
+        return True
+    return testing() and ("tests" in parts or parts[-1].startswith("test_"))
 
 
 def _validate(key: tuple[str, str], found: Subscriber) -> None:

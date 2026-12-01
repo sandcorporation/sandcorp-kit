@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import ClassVar
@@ -60,6 +61,8 @@ class Adapter:
     required_options: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(self, options: Mapping[str, object], *, account: AccountRef) -> None:
+        if not _MAKING.get():
+            _outside_boundary(type(self))
         self.options: Mapping[str, object] = dict(options)
         self.account = account
 
@@ -71,3 +74,27 @@ class Adapter:
     def health(self) -> Health:
         """근거 있는 읽기 엔드포인트가 없으면 `unknown`(M0.1 「health」). fake 는 `ok`."""
         return Health(HealthStatus.OK if self.fake else HealthStatus.UNKNOWN)
+
+
+_MAKING: ContextVar[bool] = ContextVar("sandcorp_kit_adapter_making", default=False)
+
+
+def make[A: Adapter](cls: type[A], options: Mapping[str, object], *, account: AccountRef) -> A:
+    """⑥ — 공통 해석 경계(`boundary`)가 인스턴스를 만드는 유일한 길."""
+    token = _MAKING.set(True)
+    try:
+        return cls(options, account=account)
+    finally:
+        _MAKING.reset(token)
+
+
+def _outside_boundary(cls: type[Adapter]) -> None:
+    """경계 밖 생성 — 시험(`TESTING`)만 허용한다. `check_adapters` 가 못 잡는 동적 경로의 몫."""
+    from sandcorp_kit.core.ext.errors import AdapterOutsideBoundary
+    from sandcorp_kit.core.ext.registry import testing
+
+    if not testing():
+        name = f"{cls.__module__}.{cls.__qualname__}"
+        raise AdapterOutsideBoundary(
+            f"어댑터 {name} 를 공통 해석 경계 밖에서 만든다 — slot.resolve"
+        )

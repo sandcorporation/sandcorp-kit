@@ -16,7 +16,7 @@ import importlib
 import io
 import sys
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from django.core.management import CommandError, call_command
@@ -35,8 +35,10 @@ from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import KitConfigError
 from sandcorp_kit.core.ext import (
     AccountRef,
+    AdapterOutsideBoundary,
     DemoModeViolation,
     FakeNotAllowed,
+    SlotMisconfigured,
     TestingOnly,
     UnknownAdapter,
     UnknownKey,
@@ -216,6 +218,27 @@ def test_command_exits_1(command: str, rule: str, made: list[str]) -> None:
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("rule", sorted(RULES))
+def test_kit_check_health_is_unknown_without_making(rule: str, made: list[str]) -> None:
+    """health 입구 — 거부된 바인딩은 만들지 않고 `unknown` 에 경계 사유(바깥 호출 없음)."""
+    kit, debug, error, _ = RULES[rule]
+    out, err = io.StringIO(), io.StringIO()
+    with override_settings(SANDCORP_KIT=kit, DEBUG=debug), pytest.raises(CommandError):
+        call_command("kit_check", "--health", stdout=out, stderr=err)
+    [row] = [
+        line.split("\t") for line in out.getvalue().splitlines() if line.startswith("ai.provider\t")
+    ]
+    reason = {  # type 키 — RULES 의 오류 클래스
+        DemoModeViolation: "DEMO_MODE 에서 fake 아닌 어댑터 'anthropic'",
+        FakeNotAllowed: "fake 어댑터 'fake' — DEMO_MODE·ALLOW_FAKE 가 꺼져 있다",
+        UnknownAdapter: "모르는 어댑터 'pigeon'",
+    }[cast(type[SlotMisconfigured], error)]
+    assert row[3] == "unknown" and reason in row[4]
+    assert f"경고: {chr(9).join(row)}" in err.getvalue()
+    assert made == []
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize("good", sorted(GOOD))
 def test_kit_slots_list_shows_route_bindings(good: str, made: list[str]) -> None:
     out = io.StringIO()
@@ -302,10 +325,11 @@ def test_wsgi_starts(good: str) -> None:
 
 
 def test_override_outside_testing_refused() -> None:
+    fake = FakeProvider()  # 시험 중에 만든다 — TESTING 밖 생성은 AdapterOutsideBoundary
     with (
         override_settings(SANDCORP_KIT={"TESTING": False, "ALLOW_FAKE": True}),
         pytest.raises(TestingOnly),
-        llm_provider.override({"fake": FakeProvider()}),
+        llm_provider.override({"fake": fake}),
     ):
         pass
 
@@ -333,3 +357,33 @@ def test_override_policy_rechecked_on_each_resolve() -> None:
             pytest.raises(DemoModeViolation),
         ):
             llm_provider.resolve("anthropic")
+
+
+# --- 경계 밖 생성(check_adapters 가 못 잡는 동적 경로) ---
+
+
+@pytest.mark.parametrize("testing", [False, True])
+def test_adapter_made_outside_boundary_refused_unless_testing(testing: bool) -> None:
+    ref = AccountRef("ai.provider", "anthropic", "default", "default")
+    made_by_name = getattr(
+        importlib.import_module("sandcorp_kit.ai.providers"), "Anthropic" + "Provider"
+    )
+    with override_settings(SANDCORP_KIT={"TESTING": testing, "AI": ai("anthropic")}):
+        if testing:
+            assert type(made_by_name({}, account=ref)) is AnthropicProvider
+            return
+        with pytest.raises(AdapterOutsideBoundary, match="AnthropicProvider"):
+            made_by_name({}, account=ref)
+
+
+@pytest.mark.parametrize("value", ["false", "0", "1", 1])
+def test_policy_flags_take_only_booleans(value: object) -> None:
+    """`bool("false")` 는 참이다 — 문자열·숫자 깃발은 fake 를 허용하지 않고 설정 오류로 막는다."""
+    kit = {"TESTING": False, "ALLOW_FAKE": value, "AI": ai("fake")}
+    with (
+        override_settings(SANDCORP_KIT=kit),
+        pytest.raises(SlotMisconfigured, match=r"ALLOW_FAKE.. 는 True·False"),
+    ):
+        llm_provider.resolve("fake")
+    with override_settings(SANDCORP_KIT=kit), pytest.raises(SystemCheckError, match="ALLOW_FAKE"):
+        call_command("check", stdout=io.StringIO(), stderr=io.StringIO())

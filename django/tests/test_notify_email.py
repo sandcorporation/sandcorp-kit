@@ -205,15 +205,22 @@ def test_smtp_error_classes(
 
 
 def test_smtp_crash_after_send_is_unknown(tenant: Tenant, clock: FixedClock) -> None:
-    """SMTP 는 재조회할 수 없다 — 다시 집힌 행은 다시 보내지 않고 unknown."""
+    """SMTP 는 재조회할 수 없다 — 다시 집힌 행은 다시 보내지 않고 unknown.
+
+    앞 워커는 `sending` 과 같은 저장으로 계정을 고정한 뒤 보내다 죽었다(X04 「기록 해석」) — 빈
+    옛 행의 unknown 은 다른 까닭이라 notify-message 벡터 `lookup_unpinned_unknown` 이 본다."""
     message = _send()
+    smtp = smtp_channel()
     with transaction.atomic():
+        Message.objects.filter(pk=message.pk).update(
+            status="sending", adapter=smtp.account.adapter, account_id=smtp.account.id
+        )
         Outbox.objects.update(status="sending", locked_until=START)  # 앞 워커가 보내다 죽음
     clock.advance(1)
-    with slots.channel.override({"email": smtp_channel()}):
+    with slots.channel.override({"email": smtp}):
         assert worker.run_once("w").unknown == 1
     message.refresh_from_db()
-    assert message.status == "unknown"
+    assert (message.status, message.error) == ("unknown", "재조회 불가: 사람 확인 필요")
     assert mail.outbox == []
 
 

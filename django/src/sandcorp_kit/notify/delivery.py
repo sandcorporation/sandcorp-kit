@@ -13,7 +13,7 @@ from django.dispatch import Signal
 from sandcorp_kit.core import outbox, phone
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.conf import tenancy
-from sandcorp_kit.core.errors import Rejected, Transient
+from sandcorp_kit.core.errors import Rejected, Transient, config_failure
 from sandcorp_kit.core.events import emit
 from sandcorp_kit.core.ext.adapter import AccountRef
 from sandcorp_kit.core.ext.bindings import Pending, RecordSource, Unassigned
@@ -58,10 +58,24 @@ def _recorded(message: Message) -> Channel:
     )
 
 
-def _missing(message: Message, error: RecordedAccountMissing) -> None:
-    """기록의 계정이 설정에 없다 — 다른 계정으로 대신하지 않고 unknown·운영 알림."""
+def _missing(message: Message, error: ImproperlyConfigured, *, alert: str = "") -> None:
+    """기록의 계정을 쓸 수 없다(설정에 없음·`TENANTS` 밖 등) — 다른 계정으로 대신하지 않고
+    unknown·운영 알림.
+
+    `alert` 는 예외를 올리지 않는 경로(lookup·상태 조회)의 운영 알림 경계 — send 경로는 예외를
+    올려 워커가 같은 알림(`config_failure`)을 낸다."""
     ops.error("알림 %s: 고정된 계정을 찾지 못했다 — unknown (%s)", message.pk, error)
     _fail(message, Message.Status.UNKNOWN, f"설정 오류({type(error).__name__})", fall=False)
+    if alert:
+        config_failure(alert, error)
+
+
+def _unpinned(message: Message) -> RecordedAccountMissing:
+    """계정 칸이 빈 옛 행 — 첫 효과가 났을 수 있다(X04 마이그레이션이 정하지 못한 `sending` 등).
+    지금 바인딩으로 고정해 재조회·재발송하지 않는다(M0.1 「기존 행」 — 빈 행은 unknown)."""
+    return RecordedAccountMissing(
+        f"알림 {message.pk}: 계정이 빈 옛 행 — kit_slots unassigned·assign 으로 정한다"
+    )
 
 
 def _emit(name: str, signal: Signal, message: Message, **extra: object) -> None:
@@ -183,14 +197,21 @@ def pending_messages() -> list[Pending]:
     ]
 
 
-# 미배정 — 계정을 정하지 못한 옛 행. `queued`·`sending` 은 첫 발송이 고정하므로 넣지 않는다.
-UNASSIGNED_STATUSES = (Message.Status.ACCEPTED, Message.Status.UNKNOWN)
+def _unassigned() -> models.Q:
+    """미배정 — 계정이 빈 옛 행 중 첫 효과가 났을 수 있는 것. 새 코드는 `sending` 저장과 함께
+    고정하므로 빈 `sending`·`accepted`·`unknown` 과 시도한 적 있는 빈 `queued` 는 모두 옛 행이다.
+    시도한 적 없는 빈 `queued`(새 행 포함)는 첫 발송이 고정한다."""
+    tried = models.Q(status=Message.Status.QUEUED, attempts__gt=0)
+    return models.Q(adapter="") & (models.Q(status__in=UNASSIGNED_STATUSES) | tried)
+
+
+UNASSIGNED_STATUSES = (Message.Status.SENDING, Message.Status.ACCEPTED, Message.Status.UNKNOWN)
 
 
 def unassigned_records() -> list[Unassigned]:
     """`core.ext.records` — 계정이 빈 `Message`·`WebhookEndpoint`(모든 테넌트)."""
     every = Message._base_manager  # check_tenancy: allow — kit_slots unassigned 는 모든 테넌트
-    messages = every.filter(status__in=UNASSIGNED_STATUSES, adapter="").order_by("tenant_id", "pk")
+    messages = every.filter(_unassigned()).order_by("tenant_id", "pk")
     found = [
         Unassigned("notify.message", str(m.tenant_id), channel.name, m.channel, str(m.pk))
         for m in messages.only("pk", "tenant_id", "channel")
@@ -207,7 +228,7 @@ def assign_records(tenant: Tenant, slot: str, key: str, ref: AccountRef) -> int:
     if slot != channel.name:
         return 0
     fields = {"adapter": ref.adapter, "account_id": ref.id}
-    messages = Message.objects.filter(status__in=UNASSIGNED_STATUSES, adapter="", channel=key)
+    messages = Message.objects.filter(_unassigned(), channel=key)
     count = scoped_update(messages, **fields)
     hooks = WebhookEndpoint.objects.filter(tenant=tenant, account_id="").filter(
         models.Q(adapter="") | models.Q(adapter=ref.adapter)
@@ -224,6 +245,10 @@ class SendHandler:
         message = _message(row)
         if message.status not in (Message.Status.QUEUED, Message.Status.SENDING):
             return  # 취소됐거나 이미 끝남 — 할 일 없음
+        if not message.adapter and message.status == Message.Status.SENDING:
+            error = _unpinned(message)  # 옛 행이 보내다 멈춤 — 지금 바인딩으로 다시 보내지 않는다
+            _missing(message, error)
+            raise error
         message.status = Message.Status.SENDING
         message.attempts += 1
         pinned: list[str] = []
@@ -268,22 +293,20 @@ class SendHandler:
         message = _message(row)
         if message.status in _FINAL or message.status == Message.Status.CANCELLED:
             return outbox.Seen.DONE
+        source = f"worker outbox:{row.topic}"
         if not message.adapter:
-            # 고정 없는 행(고정 저장 전에 죽은 앞 워커·이전 전 행) — 지금 바인딩으로 고정한 뒤
-            # 이전 전처럼 조회한다. 고정할 수 없으면(설정 오류) 재조회하지 않고 unknown.
-            try:
-                ref = channel.pin(message.channel)
-            except ImproperlyConfigured as error:
-                ops.error("알림 %s: 계정을 고정하지 못했다 — unknown (%s)", message.pk, error)
-                return outbox.Seen.UNKNOWN
-            message.adapter, message.account_id = ref.adapter, ref.id
-            message.save(update_fields=["adapter", "account_id"])
-        if not channel.supports(LOOKUP, message.channel, recorded=message):
+            # 계정이 빈 행 — 고정은 `sending` 과 같은 저장이라 이 행은 고정 전 옛 행이다. 지금
+            # 바인딩은 앞 시도의 계정이 아닐 수 있다 — 재조회 없이 unknown·운영 알림(「기존 행」).
+            if message.status == Message.Status.QUEUED:
+                return outbox.Seen.NOT_FOUND  # 앞 시도가 내보내기 전에 되돌렸다 — 효과 없음
+            _missing(message, _unpinned(message), alert=source)
             return outbox.Seen.UNKNOWN
         try:
+            if not channel.supports(LOOKUP, message.channel, recorded=message):
+                return outbox.Seen.UNKNOWN
             found = _recorded(message).lookup(message.idempotency_key)
-        except RecordedAccountMissing as error:
-            _missing(message, error)
+        except ImproperlyConfigured as error:  # 기록 해석 거부 — 보냈는지 모르니 failed 가 아니다
+            _missing(message, error, alert=source)
             return outbox.Seen.UNKNOWN
         if found is None:
             return outbox.Seen.NOT_FOUND
@@ -314,8 +337,8 @@ class StatusHandler:
             return  # 이미 최종이거나 취소 — 남은 조회는 할 일 없이 끝난다
         try:
             result = _recorded(message).status(message.provider_id)  # Transient → 재시도
-        except RecordedAccountMissing as error:
-            _missing(message, error)
+        except ImproperlyConfigured as error:  # 기록 해석 거부 — 접수됐으니 failed 가 아니다
+            _missing(message, error, alert=f"worker outbox:{row.topic}")
             return
         if result is Delivery.DELIVERED:
             with transaction.atomic():

@@ -107,13 +107,19 @@ def _arrange(case: Case, message: Message, row: Outbox, channel: FakeChannel) ->
         Message.objects.filter(pk=message.pk).update(attempts=1)
     else:
         assert start == "queued", start
+    if case.get("pinned"):  # 첫 발송이 `sending` 과 함께 고정한 계정(기록 해석)
+        ref = channel.account
+        Message.objects.filter(pk=message.pk).update(adapter=ref.adapter, account_id=ref.id)
     if "message" in case:
         Message.objects.filter(pk=message.pk).update(status=case["message"])
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    "case", cases(VECTOR, {"start", "message", "channel", "raise", "sent_before"})
+    "case",
+    cases(
+        VECTOR, {"start", "message", "channel", "raise", "sent_before", "pinned", "was", "after"}
+    ),
 )
 def test_message_contract(case: Case, clock: FixedClock) -> None:
     assert observe(case) == case["expect"]

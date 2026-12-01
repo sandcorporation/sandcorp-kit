@@ -22,6 +22,7 @@ from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import current_tenant, with_tenant
 from sandcorp_kit.core.errors import Rejected, error_response
 from sandcorp_kit.core.ext import boundary
+from sandcorp_kit.core.ext.errors import BindingNotAllowed
 from sandcorp_kit.notify.delivery import STATUS_TOPIC, WEBHOOK_STEP
 from sandcorp_kit.notify.models import Message, WebhookEndpoint
 from sandcorp_kit.notify.slots import channel
@@ -52,6 +53,10 @@ def register_endpoint(
                 "adapter", "invalid_binding", f"지금 바인딩·설정에 어댑터 {wanted!r} 계정이 없다"
             )
         ref, _ = boundary.account(channel, wanted, found[0])
+        try:  # ② — 그 계정의 TENANTS 밖 테넌트에 주소를 내주지 않는다
+            boundary.admit_tenant(channel, ref, current_tenant(), entrance="webhook")
+        except BindingNotAllowed as error:
+            raise Rejected.at("adapter", "invalid_binding", str(error)) from error
         adapter, account_id = wanted, ref.id
     endpoint = WebhookEndpoint(
         tenant=current_tenant(),

@@ -130,6 +130,10 @@ def _other(name: str, value: Any) -> Any:  # Any: 등록부 값
         return _other_model_sheet(value)
     if name == "ops":
         return dataclasses.replace(value, module="other.ops")
+    if name == "machines":  # 같은 (모델, 열)에 간선 하나 더 — 다른 표
+        changed = copy.copy(value)
+        changed.edges = {**value.edges, "again": next(iter(value.edges.values()))}
+        return changed
     assert name == "subscribers"
     return dataclasses.replace(value, func=other)
 

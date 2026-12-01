@@ -479,3 +479,23 @@ def test_kit_events_requeue_refuses_non_event_row_and_missing_id(db: None) -> No
         call_command("kit_events", "requeue", "01NOPE")
     other.refresh_from_db()
     assert other.status == "dead"
+
+
+def _test_module_handler(envelope: EventEnvelope) -> None:
+    return None
+
+
+@pytest.mark.parametrize("testing", [True, False])
+def test_test_module_subscriber_only_while_testing(testing: bool) -> None:
+    """시험 모듈(`tests`·`test_*`)의 구독자는 `TESTING` 일 때만 — 운영은 subscribers.py 만."""
+    from django.conf import settings
+    from django.test import override_settings
+
+    key = ("sheets.import.committed", "demo.test_module")
+    found = events.Subscriber(*key, _test_module_handler)
+    with override_settings(SANDCORP_KIT={**settings.SANDCORP_KIT, "TESTING": testing}):
+        if testing:
+            events.SUBSCRIBERS.validate(key, found)
+        else:
+            with pytest.raises(KitConfigError, match=r"subscribers\.py"):
+                events.SUBSCRIBERS.validate(key, found)

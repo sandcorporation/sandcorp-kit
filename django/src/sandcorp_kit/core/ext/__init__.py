@@ -13,6 +13,7 @@ from sandcorp_kit.core.ext.adapter import (
 from sandcorp_kit.core.ext.errors import (
     AdapterImportError,
     AdapterMismatch,
+    AdapterOutsideBoundary,
     DemoModeViolation,
     FakeNotAllowed,
     RegistryConflict,
@@ -33,6 +34,7 @@ __all__ = [
     "Adapter",
     "AdapterImportError",
     "AdapterMismatch",
+    "AdapterOutsideBoundary",
     "Binding",
     "DemoModeViolation",
     "FakeNotAllowed",

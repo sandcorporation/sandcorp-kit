@@ -68,6 +68,14 @@ def _rules(tmp_path: Path, code: str, *, name: str = "code.py") -> list[str]:
         ("import_string('shop.erp.ErpClient')", "A003"),
         ("import importlib\nimportlib.import_module('shop.solapi')", "A003"),
         ("from importlib import import_module\nimport_module('shop.erp')", "A003"),
+        ("getattr(mod, 'Solapi' + 'Channel')", "A003"),  # 상수 조립
+        ("getattr(mod, f'Solapi{\"Channel\"}')", "A003"),
+        ("vars(mod)['SolapiChannel']", "A003"),  # 이름공간 사전
+        ("mod.__dict__['SolapiChannel']", "A003"),
+        ("from shop.solapi import SolapiChannel\nMAKERS = {'sms': SolapiChannel}", "A002"),
+        ("from shop.solapi import SolapiChannel\nMAKERS = [SolapiChannel]", "A002"),
+        ("type(channel)({}, account=a)", "A005"),  # 인스턴스의 클래스로 새로
+        ("channel.__class__({}, account=a)", "A005"),
     ],
 )
 def test_rejects(tmp_path: Path, code: str, rule: str) -> None:
@@ -87,6 +95,10 @@ def test_slots_file_must_not_import_adapter_module(tmp_path: Path) -> None:
         "from shop.solapi import SolapiChannel",  # 별칭 없는 import(형식 주석 등)
         "import importlib\nimportlib.import_module(name)",  # 동적 — 실행 중 경계가 잡는다
         "getattr(mod, 'other')",
+        "getattr(mod, 'Sol' + suffix)",  # 상수가 아닌 조립 — 실행 중 경계가 잡는다
+        "MAKERS = {'sms': 1}",
+        "from shop.solapi import SolapiChannel, Child\nisinstance(x, (SolapiChannel, Child))",
+        "kind = type(channel)",  # 클래스 읽기(호출 아님)
         "slot.resolve('sms')",
         "SolapiChannel({})  # check_adapters: allow — 문서 예시",
     ],

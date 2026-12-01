@@ -1,7 +1,7 @@
 {
  "vector": "core/ext/registries",
  "spec": "spec/modules/core.md#확장",
- "description": "키트 등록부 아홉(tools·actions·operators·handlers·jobs·sheets·machines·ops·subscribers)의 identity·validate·봉인(X03). 각 사례는 앱 적재 때 등록된 항목 하나(표본)를 잡고 돈다. op: reload = 같은 identity 의 새 값(모듈 재적재 흉내 — 새 함수 객체·같은 `(__module__, __qualname__)`, 메타데이터만 바뀜) 을 register → 갱신·순서 유지 / other = identity 가 다른 값을 같은 키에 register → RegistryConflict(ValueError 도), 원래 값 그대로 / replace_other = 같은 것을 replace=True → 바뀜 / invalid = 등록부 validate 를 어기는 값(`invalid` 갈래)을 `via`(register·replace·override)로 → 거부(ImproperlyConfigured 하위), 원래 값 그대로 / late = 봉인 뒤 override 밖에서 표본 키를 다시 register(지연 import 로 다시 실행된 선언) → ImproperlyConfigured(「등록은 앱 적재 때」), RegistryConflict 아님. 전이표(machines)는 identity 가 키 (모델 라벨, 필드) 자체라 other·replace_other 가 없다. invalid 갈래 — tools: reserved_arg(인자 confirm_token)·vague_scope(와일드카드 스코프)·direct_write(쓰기 도구 본문의 모델 직접 저장), actions: vague_scope, operators: not_callable, handlers: no_send(send·lookup·failed 없음), jobs: negative_retries, sheets: no_save_row·upsert_without_unique(key_fields 에 맞는 UniqueConstraint 없음), machines: terminal_edge(끝 상태에서 나가는 수동 아닌 간선), ops: default_out_of_range·secret_name, subscribers: unknown_event(events.md 에 없음)·outside_subscribers_py(subscribers.py·시험 모듈 밖 함수)",
+ "description": "키트 등록부 아홉(tools·actions·operators·handlers·jobs·sheets·machines·ops·subscribers)의 identity·validate·봉인(X03). 각 사례는 앱 적재 때 등록된 항목 하나(표본)를 잡고 돈다. op: reload = 같은 identity 의 새 값(모듈 재적재 흉내 — 새 함수 객체·같은 `(__module__, __qualname__)`, 메타데이터만 바뀜) 을 register → 갱신·순서 유지 / other = identity 가 다른 값을 같은 키에 register → RegistryConflict(ValueError 도), 원래 값 그대로 / replace_other = 같은 것을 replace=True → 바뀜 / invalid = 등록부 validate 를 어기는 값(`invalid` 갈래)을 `via`(register·replace·override)로 → 거부(ImproperlyConfigured 하위), 원래 값 그대로 / late = 봉인 뒤 override 밖에서 표본 키를 다시 register(지연 import 로 다시 실행된 선언) → ImproperlyConfigured(「등록은 앱 적재 때」), RegistryConflict 아님. 전이표(machines)의 identity 는 (모델 라벨, 필드)와 표 내용(오류 클래스·상태 종류·initial·간선) — 같은 표의 재선언은 갱신(멱등), 다른 표는 other(겹침 = 설정 오류). invalid 갈래 — tools: reserved_arg(인자 confirm_token)·vague_scope(와일드카드 스코프)·direct_write(쓰기 도구 본문의 모델 직접 저장), actions: vague_scope, operators: not_callable, handlers: no_send(send·lookup·failed 없음), jobs: negative_retries, sheets: no_save_row·upsert_without_unique(key_fields 에 맞는 UniqueConstraint 없음), machines: terminal_edge(끝 상태에서 나가는 수동 아닌 간선), ops: default_out_of_range·secret_name, subscribers: unknown_event(events.md 에 없음)·outside_subscribers_py(subscribers.py·시험 모듈 밖 함수)",
  "fixtures": {},
  "cases": [
   {
@@ -524,6 +524,24 @@
    "expect": {
     "updated": true,
     "order_kept": true
+   }
+  },
+  {
+   "name": "machines_other_conflicts",
+   "registry": "machines",
+   "op": "other",
+   "expect": {
+    "error": "RegistryConflict",
+    "also": "ValueError",
+    "kept": true
+   }
+  },
+  {
+   "name": "machines_replace_other",
+   "registry": "machines",
+   "op": "replace_other",
+   "expect": {
+    "replaced": true
    }
   },
   {
