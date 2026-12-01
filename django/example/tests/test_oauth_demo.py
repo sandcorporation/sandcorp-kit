@@ -103,7 +103,6 @@ def test_confidential_client_secret_shown_once_and_hashed() -> None:
     assert "disabled backoffice" in _manage("kit_clients", "disable", "backoffice")
 
 
-
 def test_password_change_outside_kit_revokes_app_refresh() -> None:
     """원장이 Django 비밀번호 폼으로 비밀번호를 바꾸면 앱의 리프레시가 끊긴다(#59)."""
     install_test_keys()
@@ -120,4 +119,7 @@ def test_password_change_outside_kit_revokes_app_refresh() -> None:
 
     assert refresh(https(), tokens["refresh_token"]).status_code == 400
     revoked = AuditEvent.objects.get(action="auth.refresh.revoked")
-    assert (revoked.target_id, revoked.meta["reason"]) == (str(director.user_id), "password_changed")
+    assert (revoked.target_id, revoked.meta["reason"]) == (
+        str(director.user_id),
+        "password_changed",
+    )
