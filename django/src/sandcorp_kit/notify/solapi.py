@@ -181,4 +181,10 @@ def webhook_signature(secret: str, t: str, body: bytes) -> str:
 def parse_signature(header: str) -> tuple[str, str] | None:
     parts = dict(p.strip().split("=", 1) for p in header.split(",") if "=" in p)
     t, v1 = parts.get("t", ""), parts.get("v1", "")
-    return (t, v1) if t.isdigit() and v1 else None
+    return (t, v1) if t and v1 else None
+
+
+def well_formed(t: str, v1: str) -> bool:
+    """`t` 는 ASCII 숫자만(`'²'` 같은 유니코드 숫자는 `int` 가 받거나 터진다), `v1` 은 ASCII 만
+    (`compare_digest` 가 비 ASCII 글자에 TypeError)."""
+    return t.isascii() and t.isdigit() and v1.isascii()

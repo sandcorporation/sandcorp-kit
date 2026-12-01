@@ -20,7 +20,7 @@ from sandcorp_kit.notify.channels import (
     UncertainError,
     channel_for,
 )
-from sandcorp_kit.notify.models import ChannelKind, Message
+from sandcorp_kit.notify.models import ChannelKind, Message, OptOut, Template
 
 TOPIC = "notify.send"
 STATUS_TOPIC = "notify.status"
@@ -30,6 +30,7 @@ STATUS_AFTER_MINUTES = (10, 30, 120, 360, 1440)
 WEBHOOK_STEP = -1
 
 ops = logging.getLogger("sandcorp_kit.ops")
+log = logging.getLogger(__name__)
 
 _FINAL = (Message.Status.ACCEPTED, Message.Status.DELIVERED)
 
@@ -76,6 +77,14 @@ def fall_back(message: Message) -> Message | None:
     if message.channel != ChannelKind.ALIMTALK or not message.template.fallback_template:
         return None
     from sandcorp_kit.notify.service import queue_message, render, text_channel
+
+    # 대체 발송도 발송 입구와 같은 수신 거부 검사(광고는 모든 채널에서 거른다, §4 M6)
+    if (
+        message.template.purpose == Template.Purpose.AD
+        and OptOut.objects.filter(recipient=message.recipient).exists()
+    ):
+        log.info("알림 %s: 수신 거부 받는이 — 대체 발송 안 함", message.pk)
+        return None
 
     body = render(message.template.fallback_template, message.vars)
     fallback = Message(

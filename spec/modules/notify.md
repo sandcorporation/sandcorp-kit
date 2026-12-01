@@ -84,7 +84,7 @@ SMS·LMS 길이는 EUC-KR 바이트로 센다(한글 2, ASCII 1). 90바이트 �
 | 보낼 시각(`due_at` 또는 지금)이 서울 21:00–08:00 | 400 `fields={"due_at":["ad_night"]}` |
 | 수신자가 `OptOut` 에 있음 | 400 `fields={"to":["opted_out"]}` |
 
-통과하면 본문이 `(광고)<본문>\n<AD_OPT_OUT>` 이 된다. 수신거부 목록은 광고에만 적용한다(정보성은 보낸다).
+통과하면 본문이 `(광고)<본문>\n<AD_OPT_OUT>` 이 된다. 수신거부 목록은 광고에만 적용한다(정보성은 보낸다). 알림톡 실패 뒤 대체 발송(`fall_back`)도 같은 수신 거부 검사를 거친다(광고면 대체하지 않는다).
 
 ### 예약 취소·변경
 
@@ -123,9 +123,9 @@ SMS·LMS 길이는 EUC-KR 바이트로 센다(한글 2, ASCII 1). 90바이트 �
 `POST /kit/notify/webhooks/solapi/<endpoint id>/` (데모 URL. `notify.webhooks.webhook_urls()` 를 붙인다)
 
 1. 엔드포인트가 없으면 404.
-2. 헤더 `X-Solapi-Signature: t=<유닉스 초>,v1=<hex>` 를 검사한다. `v1 = HMAC-SHA256(key = hex(SHA1(secret)), msg = "<t>.<원본 본문 바이트>")`. 서명이 없거나 옛 방식(`X-Solapi-Secret`)뿐이면 `signature_missing`, `|지금 − t| > 300초` 면 `signature_expired`, 다르면 `signature_invalid` — 모두 401 `invalid_signature` 와 보안 기록(`notify.webhook`, `meta.reason`).
+2. 헤더 `X-Solapi-Signature: t=<유닉스 초>,v1=<hex>` 를 검사한다. `v1 = HMAC-SHA256(key = hex(SHA1(secret)), msg = "<t>.<원본 본문 바이트>")`. 서명이 없거나 옛 방식(`X-Solapi-Secret`)뿐이면 `signature_missing`, `|지금 − t| > 300초` 면 `signature_expired`, 다르면 `signature_invalid` — 모두 401 `invalid_signature` 와 보안 기록(`notify.webhook`, `meta.reason`). `t` 가 ASCII 숫자가 아니거나 `v1` 에 비 ASCII 글자가 있으면 400 `invalid_args`(보안 기록 `signature_malformed`).
 3. 본문(배열)의 `messageId` 마다, 엔드포인트 테넌트 안에서 `provider_id` 가 같은 메시지를 찾는다. 없으면(다른 테넌트 것 포함) 보안 기록 `unknown_message`, 바꾸지 않는다.
-4. 찾은 메시지는 **본문의 상태를 믿지 않고** `notify.status` 행을 바로 쌓는다(멱등 키 `webhook:<endpoint>:<messageId>:<X-Solapi-Event-Name>` — 같은 웹훅이 다시 와도 행 하나). 처리는 위 「전달 확인」과 같고 다음 단계를 잇지 않는다.
+4. 찾은 메시지는 **본문의 상태를 믿지 않고** `notify.status` 행을 바로 쌓는다(멱등 키 `webhook:<endpoint>:<messageId>:<서명된 본문 항목의 sha256 앞 32자>` — 같은 웹훅이 다시 와도 행 하나. 서명 밖 머리 `X-Solapi-Event-Name` 은 키에 넣지 않는다). 처리는 위 「전달 확인」과 같고 다음 단계를 잇지 않는다.
 5. 200.
 
 벡터 `vectors/notify/solapi-webhook.json`.

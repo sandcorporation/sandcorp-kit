@@ -374,3 +374,79 @@ def test_solapi_webhook_vector(tenant: Tenant, fake: FakeChannel, case: Case) ->
         assert [s.channel for s in fake.sent] == ["sms"]
     else:
         assert fake.sent == []
+
+
+# ── 리뷰 고침(PR #71) ─────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("header", ["t=²,v1=abc", "t=１２,v1=abc", "t=1773111600,v1=é"])
+def test_malformed_signature_header_is_400(tenant: Tenant, header: str) -> None:
+    """유니코드 숫자 `t`·비 ASCII `v1` 은 500 이 아니라 400(보안 기록)."""
+    with with_tenant(tenant):
+        endpoint = register_endpoint()
+    response = Client().post(
+        f"/kit/notify/webhooks/solapi/{endpoint.pk}/",
+        b"[]",
+        content_type="application/json",
+        headers={"X-Solapi-Signature": header},
+    )
+    assert (response.status_code, response.json()["error"]) == (400, "invalid_args")
+    assert AuditEvent.objects.filter(meta__reason="signature_malformed").count() == 1
+
+
+def test_unsigned_event_name_cannot_bypass_dedupe(tenant: Tenant, fake: FakeChannel) -> None:
+    """멱등 키는 서명된 본문에서만 — 서명 밖 `X-Solapi-Event-Name` 을 바꿔도 조회 한 번."""
+    from sandcorp_kit.core.models import Outbox
+    from sandcorp_kit.notify.delivery import STATUS_TOPIC
+
+    with with_tenant(tenant):
+        template = Template.objects.get(key="remind")
+        Message(
+            recipient="01000000001",
+            channel="alimtalk",
+            template=template,
+            vars={"student": "가상 학생"},
+            body="x",
+            status="accepted",
+            provider_id=FIX["message"]["provider_id"],
+            idempotency_key="m1",
+            due_at=START,
+            created_at=START,
+            accepted_at=START,
+        ).save()
+        endpoint = register_endpoint()
+    endpoint.secret = FIX["secret"]
+    endpoint.save()
+    client = Client()
+    with use_clock(FixedClock(datetime.fromtimestamp(FIX["t"], tz=UTC))):
+        for name in ("SINGLE-REPORT", "OTHER", ""):
+            response = client.post(
+                f"/kit/notify/webhooks/solapi/{endpoint.pk}/",
+                FIX["body"].encode(),
+                content_type="application/json",
+                headers={"X-Solapi-Signature": FIX["signature"], "X-Solapi-Event-Name": name},
+            )
+            assert response.status_code == 200
+    assert (
+        Outbox.objects.filter(topic=STATUS_TOPIC, idempotency_key__startswith="webhook:").count()
+        == 1
+    )
+
+
+def test_fallback_respects_opt_out_for_ad(
+    tenant: Tenant, fake: FakeChannel, clock: FixedClock
+) -> None:
+    """대체 발송도 수신 거부를 거른다(광고 — 저장 검사를 우회해 만든 알림톡 광고 템플릿으로)."""
+    message = _remind()
+    with with_tenant(tenant):
+        Template.objects.filter(key="remind").update(purpose="ad")  # check_tenancy: allow — 시험
+        OptOut.objects.create(recipient=message.recipient)
+    worker.run_once("w")
+    fake.results["fake-1"] = Delivery.FAILED
+    clock.advance(600)
+    worker.run_once("w")
+    worker.run_once("w")
+    message.refresh_from_db()
+    assert message.status == "failed"
+    assert not Message.objects.filter(fallback_of=message).exists()
+    assert [s.channel for s in fake.sent] == ["alimtalk"]
