@@ -131,7 +131,7 @@ SANDCORP_KIT = {
             },
             "staff": {
                 "name": "강사",
-                "scopes": ["booking.read", "booking.update", "audit.read", "sheets.import"],
+                "scopes": ["booking.read", "booking.update", "audit.read"],
             },
             "viewer": {"name": "열람자", "scopes": ["booking.read"]},
         }

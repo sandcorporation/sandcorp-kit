@@ -22,6 +22,7 @@ from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
+from sandcorp_kit.perm.models import Role
 from sandcorp_kit.sheets import importing
 from sandcorp_kit.sheets.models import ImportJob
 from sandcorp_kit.sheets.signals import import_committed
@@ -48,7 +49,11 @@ def _world() -> World:
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
     dasom = Tenant.objects.create(slug="dasom", name="다솜")
     director = member(hanbit, "director", "admin")
-    teacher = member(hanbit, "teacher", "staff")
+    # 올리기만 하는 테넌트 역할(수강생 권한 없음) — 줄마다 `forbidden`.
+    Role.objects.create(
+        tenant=hanbit, key="uploader", name="업로더", scopes=["booking.read", "sheets.import"]
+    )
+    teacher = member(hanbit, "teacher", "uploader")
     viewer = member(hanbit, "viewer", "viewer")
     with with_tenant(hanbit):
         math = Course.objects.create(name="수학 1반")
@@ -343,7 +348,10 @@ def test_two_jobs_create_same_key_at_once(live_world: World) -> None:
             job_id = next(ids)
         return _commit(world.director, job_id).status_code
 
-    assert _race(2, commit) == [200, 409]
+    codes = _race(2, commit)
+    # PostgreSQL: 뒤 쪽 INSERT 가 유일 제약에 걸려 `exists` → 409. MySQL(REPEATABLE READ):
+    # 뒤 쪽의 잠금 읽기가 앞 쪽이 커밋한 행을 보고 upsert 갱신 → 200. 어느 쪽이든 행은 하나.
+    assert codes in ([200, 409], [200, 200])
     with with_tenant(world.hanbit):
         assert Student.objects.filter(phone="010-0000-0015").count() == 1
-        assert ImportJob.objects.filter(status="committed").count() == 1
+        assert ImportJob.objects.filter(status="committed").count() == codes.count(200)
