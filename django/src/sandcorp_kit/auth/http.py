@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import functools
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Concatenate
 
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect, JsonResponse
@@ -34,7 +34,6 @@ from sandcorp_kit.auth import session, social
 from sandcorp_kit.auth.conf import SESSION, modes
 from sandcorp_kit.auth.models import ExternalIdentity, TotpDevice
 from sandcorp_kit.core.errors import InvalidArgs, NotFound
-from sandcorp_kit.core.responses import json_response
 
 
 def _body(
@@ -58,6 +57,10 @@ def _body(
     return {k: v for k, v in body.items()}
 
 
+def _json(data: Mapping[str, object], status: int = 200) -> JsonResponse:
+    return JsonResponse(data, status=status, json_dumps_params={"ensure_ascii": False})
+
+
 def _signed_in(request: HttpRequest) -> None:
     session.signed_in_user(request)
 
@@ -71,15 +74,13 @@ def csrf(request: HttpRequest) -> HttpResponse:
 @require_POST
 def login(request: HttpRequest) -> JsonResponse:
     body = _body(request, {"username", "password"})
-    return json_response(
-        {"status": session.login_password(request, body["username"], body["password"])}
-    )
+    return _json({"status": session.login_password(request, body["username"], body["password"])})
 
 
 @require_POST
 def login_totp(request: HttpRequest) -> JsonResponse:
     session.login_totp(request, _body(request, {"code"})["code"])
-    return json_response({"status": "ok"})
+    return _json({"status": "ok"})
 
 
 @require_POST
@@ -91,7 +92,7 @@ def logout(request: HttpRequest) -> HttpResponse:
 @require_GET
 def current(request: HttpRequest) -> JsonResponse:
     user = session.signed_in_user(request)
-    return json_response(
+    return _json(
         {
             "user": str(user.pk),
             "display": user.get_username(),
@@ -119,7 +120,7 @@ def password(request: HttpRequest) -> HttpResponse:
 @require_POST
 def password_reset(request: HttpRequest) -> JsonResponse:
     session.request_password_reset(_body(request, {"email"})["email"])
-    return json_response({"status": "sent"}, status=202)
+    return _json({"status": "sent"}, status=202)
 
 
 @require_POST
@@ -135,7 +136,7 @@ def totp(request: HttpRequest) -> HttpResponse:
     if request.method == "DELETE":
         session.totp_disable(request)
         return HttpResponse(status=204)
-    return json_response(session.totp_setup(request), status=201)
+    return _json(session.totp_setup(request), status=201)
 
 
 @require_POST
@@ -168,7 +169,7 @@ def social_callback(request: HttpRequest, provider: str) -> HttpResponse:
         status = social.sign_in(request, result.profile)
     if result.next_url and status != "totp_required":
         return HttpResponseRedirect(result.next_url)
-    return json_response({"status": status, "provider": provider})
+    return _json({"status": status, "provider": provider})
 
 
 @require_GET
@@ -185,7 +186,7 @@ def social_identities(request: HttpRequest) -> JsonResponse:
         }
         for row in rows
     ]
-    return json_response({"items": items})
+    return _json({"items": items})
 
 
 @require_http_methods(["DELETE"])

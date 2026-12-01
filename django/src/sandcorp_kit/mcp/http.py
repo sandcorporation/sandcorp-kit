@@ -25,7 +25,6 @@ from sandcorp_kit.core.clock import clock
 from sandcorp_kit.core.context import current_tenant_or_none
 from sandcorp_kit.core.errors import KitError, error_response
 from sandcorp_kit.core.principal import Principal
-from sandcorp_kit.core.responses import json_response
 from sandcorp_kit.mcp import conf
 from sandcorp_kit.mcp.protocol import (
     ASSUMED_VERSION,
@@ -45,8 +44,12 @@ from sandcorp_kit.mcp.registry import ToolContext
 VERSION_HEADER = "MCP-Protocol-Version"
 
 
+def _json(body: object, status: int = 200) -> JsonResponse:
+    return JsonResponse(body, status=status, safe=False, json_dumps_params={"ensure_ascii": False})
+
+
 def _bad_request(text: str, code: int = INVALID_REQUEST) -> JsonResponse:
-    return json_response(error(None, code, text), 400)
+    return _json(error(None, code, text), 400)
 
 
 def _unauthorized() -> HttpResponse:
@@ -124,13 +127,13 @@ def _single(payload: object, session: Session) -> HttpResponse:
     try:
         response = handle(cast(Message, payload), session)
     except ScopeChallenge as challenge:
-        answer = json_response(challenge.response, 403)
+        answer = _json(challenge.response, 403)
         answer["WWW-Authenticate"] = (
             f'Bearer error="insufficient_scope", scope="{challenge.scope}", '
             + www_authenticate(conf.resource()).removeprefix("Bearer ")
         )
         return answer
-    return json_response(response)
+    return _json(response)
 
 
 def _batch(payload: list[object], session: Session) -> HttpResponse:
@@ -151,7 +154,7 @@ def _batch(payload: list[object], session: Session) -> HttpResponse:
             responses.append(response)
     if not responses:
         return HttpResponse(status=202)
-    return json_response(responses)
+    return _json(responses)
 
 
 @contextmanager
