@@ -355,7 +355,8 @@ def test_contract_clauses_must_match_word_for_word(tmp_path: Path) -> None:
     template = (ROOT / "tools/vendor/LICENSE.md").read_text(encoding="utf-8")
     assert kv.contract_problems(template) == []
     assert sorted(kv.contract_clauses(template)) == list("①②③④⑤")
-    changed = template.replace("이 밖의 제한은 두지 않는다.", "이 밖의 제한은 따로 정한다.")
+    old = "이 밖의 제한은 ③에 적은 것 말고는 두지 않는다."
+    changed = template.replace(old, "이 밖의 제한은 따로 정한다.")
     assert kv.contract_problems(changed) == ["LICENSE.md ④ 조항이 계약 문구와 다름"]
     dropped = "\n\n".join(p for p in template.split("\n\n") if not p.startswith("⑤"))
     assert kv.contract_problems(dropped) == ["LICENSE.md 에 ⑤ 조항 없음"]
@@ -366,6 +367,36 @@ def test_contract_clauses_must_match_word_for_word(tmp_path: Path) -> None:
     kv.write_sums(vendor)
     assert "계약 문구 — LICENSE.md ④ 조항이 계약 문구와 다름" in kv.check(
         tmp_path, kv.Projects(None, None), kv.deny_patterns(None)
+    )
+
+
+@pytest.mark.parametrize(
+    ("mark", "phrase"),
+    [
+        ("①", "그 안의 원래 부분은 샌드코프 키트로 본다"),  # L1
+        ("③", "대금을 모두 지급한 때부터 영구적이고 철회할 수 없다"),  # L2
+        ("③", "도급인 자신(계열사 제외)의 업무용 소프트웨어"),  # L3
+        ("③", "도급인을 위한 일 밖에서 샌드코프 키트를 쓰거나 반출하지 않도록"),  # L4
+        ("③", "합병·분할·영업양도로 이전하면"),  # L5
+        ("④", "누구나 받을 수 있는 곳에 소스를 공개할 수 없다"),  # L6
+        ("②", "도급인 업무에 고유하지 않은 범용 개선"),  # L7
+        ("①", "다른 고객에게 제공하고 개량할 수 있으며"),  # L7
+        ("⑤", "이 계약의 대금을 한도로 한다"),  # L8
+    ],
+)
+def test_contract_clauses_carry_review_fixes(mark: str, phrase: str) -> None:
+    clauses = kv.contract_clauses((ROOT / "tools/vendor/LICENSE.md").read_text(encoding="utf-8"))
+    assert phrase in clauses[mark]
+
+
+def test_contract_wording_names_seller_by_trade_name_only() -> None:
+    """판매자는 상호로만 적고, 전면 면책 문구를 쓰지 않는다(약관규제법 제7조)."""
+    for name in ("LICENSE.md", "NOTICE.md"):
+        text = (ROOT / "tools/vendor" / name).read_text(encoding="utf-8")
+        for word in ("법인", "주식회사", "어떠한 경우에도"):
+            assert word not in text, (name, word)
+    assert "고의 또는 중대한 과실이 없는 한" in (ROOT / "tools/vendor/LICENSE.md").read_text(
+        encoding="utf-8"
     )
 
 
