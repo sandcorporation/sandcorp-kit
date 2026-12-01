@@ -15,13 +15,14 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 
 from django.db import transaction
-from django.db.models import Q, QuerySet
+from django.db.models import Q
 
 from sandcorp_kit.core import outbox
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import worker_gave_up, worker_outcome, worker_report
 from sandcorp_kit.core.models import Outbox, WorkerHeartbeat
+from sandcorp_kit.core.outbox import OUTBOX
 
 log = logging.getLogger("sandcorp_kit.worker")
 ops = logging.getLogger("sandcorp_kit.ops")
@@ -71,11 +72,11 @@ def claim(worker_id: str, limit: int = BATCH) -> list[tuple[Outbox, bool]]:
         claimed = []
         for row in rows:
             reclaimed = row.status == Outbox.Status.SENDING
-            row.status = Outbox.Status.SENDING
-            row.locked_until = at + outbox.LEASE
-            row.attempts += 1
-            row.save(update_fields=["status", "locked_until", "attempts"])
-            claimed.append((row, reclaimed))
+            fields = {"locked_until": at + outbox.LEASE, "attempts": row.attempts + 1}
+            guard = Q(status=row.status, attempts=row.attempts)
+            if OUTBOX.transition(Outbox.objects, row.pk, "pick", guard=guard, **fields):
+                OUTBOX.mirror(row, "pick", **fields)
+                claimed.append((row, reclaimed))
     return claimed
 
 
@@ -146,9 +147,18 @@ def _settle(row: Outbox, handler: outbox.Handler, error: Exception, tally: Tally
         tally.dead += 1
 
 
-def _mine(row: Outbox) -> QuerySet[Outbox]:
-    """내가 집은 그대로인 행 — 임대가 끝나 다른 워커가 다시 집었으면(`attempts` 증가) 비어 있다."""
-    return Outbox.objects.filter(pk=row.pk, status=Outbox.Status.SENDING, attempts=row.attempts)
+def _mine(row: Outbox) -> Q:
+    """주인 표지 — 임대가 끝나 다른 워커가 다시 집었으면(`attempts` 증가) 맞는 행이 없다.
+    상태(`sending`)는 간선의 출발 상태가 거른다."""
+    return Q(attempts=row.attempts)
+
+
+# 끝 상태 → 간선
+_END_EDGES: dict[str, str] = {
+    Outbox.Status.DONE: "finish",
+    Outbox.Status.DEAD: "give_up",
+    Outbox.Status.UNKNOWN: "uncertain",
+}
 
 
 def _count(tally: Tally, retried: bool | None) -> None:
@@ -161,14 +171,21 @@ def _count(tally: Tally, retried: bool | None) -> None:
 def _retry(row: Outbox, handler: outbox.Handler | None, error: str) -> bool | None:
     """다시 대기로(참) 또는 횟수를 다 써 dead(거짓). 임대를 잃었으면 아무것도 바꾸지 않는다(None) —
     새 주인의 상태를 덮지 않는다."""
-    delay = outbox.retry_delay(row.attempts)
+    failures = row.attempts
+    if len(outbox.RETRY_MINUTES) < failures < row.max_attempts:
+        # 운영 재큐(`requeue`)로 몫이 늘어난 행 — 간격표를 처음부터 다시 돈다.
+        failures = (failures - 1) % len(outbox.RETRY_MINUTES) + 1
+    delay = outbox.retry_delay(failures)
     if delay is None or row.attempts >= row.max_attempts:
         if not _finish(row, handler, Outbox.Status.DEAD, error):
             return None
         worker_gave_up(error, source=f"outbox:{row.topic}")
         return False
-    written = _mine(row).update(
-        status=Outbox.Status.PENDING,
+    written = OUTBOX.transition(
+        Outbox.objects,
+        row.pk,
+        "retry",
+        guard=_mine(row),
         due_at=now() + delay,
         locked_until=None,
         last_error=error[:2000],
@@ -179,8 +196,11 @@ def _retry(row: Outbox, handler: outbox.Handler | None, error: str) -> bool | No
 def _finish(row: Outbox, handler: outbox.Handler | None, status: str, error: str) -> bool:
     """끝 상태를 쓴다 — 지금 임대 주인일 때만. 못 썼으면 거짓(처리기 `failed` 도 부르지 않는다)."""
     with transaction.atomic():
-        written = _mine(row).update(
-            status=status,
+        written = OUTBOX.transition(
+            Outbox.objects,
+            row.pk,
+            _END_EDGES[status],
+            guard=_mine(row),
             locked_until=None,
             finished_at=now(),
             last_error=error[:2000] if error else row.last_error,

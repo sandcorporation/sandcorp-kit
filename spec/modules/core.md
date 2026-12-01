@@ -283,6 +283,28 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 - `dead`·`unknown` 으로 끝나면 `failed` 를 불러 업무 쪽 상태를 맞춘다.
 - 외부에 `idempotency_key` 를 같이 보낼 수 있으면 보낸다. 받는 쪽 처리기도 이 키로 중복을 버린다.
 
+### 전이표 `outbox.OUTBOX`
+
+| 상태(분류) | `pending`(open)·`sending`(leased)·`done`(done)·`dead`(failed)·`unknown`(needs_human) |
+|---|---|
+| 생성 | `pending` 만(`enqueue` 가 `check_initial`) |
+
+| 간선 | 출발 → 도착 | 쓰는 자리 · guard |
+|---|---|---|
+| `pick` | `pending`(`due_at <= NOW`)·`sending`(`locked_until < NOW`) → `sending` | `worker.claim` — 잠금 조회로 읽은 상태·`attempts`. `attempts+1`·`locked_until` 을 함께 쓴다 |
+| `finish`·`retry`·`give_up`·`uncertain` | `sending` → `done`·`pending`·`dead`·`unknown` | `worker._finish`·`_retry` — 주인 표지 `attempts=<집을 때>` |
+| `cancel` | `pending` → `done` | 예약 호출 취소(`jobs.calls.cancel`)·메시지 취소(`notify.cancel`) — 잠금 아래 |
+| `requeue`(수동) | `dead`·`unknown` → `pending` | `outbox.requeue` 만 |
+
+벡터 [`vectors/core/outbox/transitions.json`](../vectors/core/outbox/transitions.json)(`as_table()`).
+
+### 재큐 `outbox.requeue(row_id, *, actor)`·`manage.py kit_outbox requeue <id>`
+
+- `dead`·`unknown` 행을 `pending` 으로 — `due_at=now`, `locked_until`·`finished_at` 비움. 재큐의 한 길이다(`kit_outbox requeue`·`kit_events requeue` 가 이것만 부른다).
+- `attempts` 는 **되돌리지 않는다** — 주인 표지라서 되돌리면 늦은 옛 워커의 마감이 다시 맞는다. 재시도 몫은 `max_attempts = attempts + 8` 로 늘리고, 재시도 간격표는 처음부터 다시 돈다(`(attempts−1) mod 7 + 1` 번째 간격).
+- topic 별 적격 훅 `@outbox.requeue_check(topic)` — `fn(row) -> None`, topic 마다 하나(다른 함수를 겹쳐 등록하면 `KitConfigError`). 간선을 쓰기 전에 부르고, `Rejected` 를 올리면 행은 그대로다.
+- 없는 행 `NotFound`, 다른 상태 `IllegalTransition`(409). 명령은 종료 코드 1. 성공하면 운영 로그 `sandcorp_kit.ops` 에 `actor` 와 함께 남긴다.
+
 ### 워커 `manage.py kit_worker`
 
 - 한 바퀴: `status=pending AND due_at <= now` 또는 `status=sending AND locked_until < now` 인 행을 `due_at, id` 순으로 최대 20개 `SELECT … FOR UPDATE SKIP LOCKED` 로 집어 `sending`·임대·`attempts+1` 로 커밋한 뒤 하나씩 처리한다. 워커 둘이 같은 행을 집지 않는다.
@@ -318,6 +340,8 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 - `as_table()` — 내보내기 모양. 벡터 `core/transitions/kit-testapp-ticket.json`.
 - 같은 (모델, 필드)를 두 번 선언하면 `KitConfigError`. 시작 검사 `kit_core.E111` — 분류 ≠ 열거형, 모르는 분류·상태, 끝 상태에서 나가는 수동 아닌 간선.
 - 경합 결과(같은 행을 두 워커가 집으면 하나만 1행)는 PostgreSQL·MySQL 에서만 약속한다.
+- `mirror(obj, edge, **fields)` — 이미 쓴 전이를 메모리의 행에 옮긴다(DB 쓰기 없음). 같은 행을 이어 쓰는 헬퍼가 새 `attempts` 를 주인 표지로 쓰게 한다.
+- 선언: Outbox `core.outbox.OUTBOX`(위 「Outbox·워커」), JobRun `jobs.runner.RUNS`(spec/modules/jobs.md).
 - 아직 옮기지 않은 대상은 `core.transitions.UNMOVED`(모델 라벨 → 상태 열)에 둔다. 옮길 때 그 줄을 지운다.
 
 ### 상태 쓰기 검사 `tools/check_transitions.py`
@@ -329,7 +353,7 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 | S000 | 표지 잘못 — 까닭 없음, `not-target` 에 대상·모르는 모델, 마이그레이션 밖 `migration` 표지 |
 | S001 | `update`(`**동적` 포함)·`scoped_update`·`scoped_bulk_*`·`_update`·`create(<보호 열>=<initial 밖>)`·`get_or_create`/`update_or_create`(`defaults` 키·동적)·`bulk_update`(필드 변수 포함)·`bulk_create` |
 | S002 | `obj.<보호 열> = …`·`setattr(obj, <이름>, …)`(이름이 변수면 동적) |
-| S003 | `save()` — 보호 열을 뺀 `update_fields` 리터럴만 통과. 없거나 변수면 거부 |
+| S003 | `save()` — 보호 열을 뺀 `update_fields` 리터럴만 통과. 없거나 변수면 거부. `save(force_insert=True)` 는 같은 함수가 `check_initial` 을 부르면 통과(새 행) |
 | S004 | `raw()`·`extra()`·`cursor()`·`RawSQL` |
 | S005 | 대상 모델을 등록한 `ModelAdmin` 이 보호 열을 `readonly_fields` 에 두지 않음(런타임 점검 `kit_core.E121` 과 같은 규칙) |
 

@@ -183,6 +183,11 @@ def test_state_write_is_reported(tmp_path: Path, code: str, rule: str, model: st
         "Ticket.objects.create(status='pending')",
         "Ticket.objects.create(note='x')",
         "Outbox.objects.create(key=1)",
+        # 새 행 — 같은 함수가 첫 상태를 검사
+        (
+            "def f():\n    row = Outbox(key=1)\n    OUTBOX.check_initial(row.status)\n"
+            "    row.save(force_insert=True)"
+        ),
         # 다른 모델 — 같은 앱 비대상(Message·AiBudget)
         "Message.objects.filter(pk=1).update(status='sent')",
         "def f(c):\n    Message.objects.filter(pk=1).update(**c)",
@@ -318,3 +323,4 @@ def test_moves_list(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert check_transitions.main(["--moves", str(moves), *paths]) == 1
     assert "목록에서 지운다" in capsys.readouterr().out
     assert check_transitions.main([]) == 2
+

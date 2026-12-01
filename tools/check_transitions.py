@@ -12,6 +12,7 @@
         `get_or_create`/`update_or_create`(`defaults` 포함)·`bulk_update`·`bulk_create`.
   S002  속성 쓰기 — `obj.<보호 열> = …`·`setattr(obj, <이름>, …)`.
   S003  `save()` — 보호 열을 뺀 `update_fields` 리터럴만 통과(없거나 변수면 거부).
+        `save(force_insert=True)` 는 같은 함수가 `check_initial` 을 부르면 통과(새 행).
   S004  우회 — `raw()`·`extra()`·`cursor()`·`RawSQL`.
   S005  관리 화면 — 대상 모델의 `ModelAdmin` 이 보호 열을 `readonly_fields` 에 두지 않음.
 
@@ -245,6 +246,20 @@ class _Binding:
     value: ast.expr | None  # 대입 값(없으면 kind·model 이 이미 정해짐)
     res: Res = None
     unpack: int | None = None  # 튜플 풀기에서의 자리
+
+
+def _is_true(node: ast.expr | None) -> bool:
+    return isinstance(node, ast.Constant) and node.value is True
+
+
+def _calls_check_initial(node: ast.AST) -> bool:
+    """함수 본문이 `<전이표>.check_initial(...)` 을 부르는가."""
+    return any(
+        isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Attribute)
+        and n.func.attr == "check_initial"
+        for n in ast.walk(node)
+    )
 
 
 class _Scope:
@@ -590,6 +605,8 @@ class _Module:
         elif method == "save":
             if node.args:  # Model.save() 는 위치 인자를 받지 않는다 — 다른 객체(통합 문서 등)
                 return
+            if _is_true(kwargs.get("force_insert")) and _calls_check_initial(scope.node):
+                return  # 새 행 — 첫 상태는 같은 함수의 `check_initial` 이 지킨다
             strings = _strings(kwargs.get("update_fields"))
             touched = frozenset(strings) if strings is not None else None
             self._write(node, "S003", ".save()", res, touched, scope)

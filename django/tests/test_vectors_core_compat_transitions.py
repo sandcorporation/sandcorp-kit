@@ -139,7 +139,7 @@ def test_outbox_batch_overrun_runs_without_recheck(clock: FixedClock, sender: _S
     worker.run_once("w1")
 
     rows = Outbox.objects.filter(topic=TOPIC).order_by("idempotency_key")
-    assert sender.sent == case["expect"]["sent"]
+    assert sorted(sender.sent) == case["expect"]["sent"]  # 고정 시계: ULID 순서 무작위
     assert [r.status for r in rows] == case["expect"]["status"]
 
 

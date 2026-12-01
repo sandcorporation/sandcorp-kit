@@ -10,7 +10,7 @@ import hashlib
 import re
 from collections.abc import Mapping
 from datetime import datetime
-from typing import cast
+from typing import Any, cast
 
 from django.db import IntegrityError, models, transaction
 from django.utils import timezone
@@ -168,10 +168,9 @@ def _queued_row(message: Message) -> Outbox:
 def cancel(message: Message) -> Message:
     with transaction.atomic():
         row = _queued_row(message)
-        row.status = Outbox.Status.DONE
-        row.finished_at = now()
-        row.last_error = "cancelled"
-        row.save(update_fields=["status", "finished_at", "last_error"])
+        fields: dict[str, Any] = {"finished_at": now(), "last_error": "cancelled"}
+        outbox.OUTBOX.transition_or_raise(Outbox.objects, row.pk, "cancel", **fields)
+        outbox.OUTBOX.mirror(row, "cancel", **fields)
         message.status = Message.Status.CANCELLED
         message.save(update_fields=["status"])
     return message

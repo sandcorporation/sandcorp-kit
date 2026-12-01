@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Mapping
 from datetime import datetime
+from typing import Any
 
 from django.db import transaction
 
@@ -94,10 +95,9 @@ def cancel(row: Outbox) -> Outbox:
     """아직 집히지 않은 호출을 취소한다(`done`·`last_error="cancelled"`). 아니면 409."""
     with transaction.atomic():
         locked = _locked(row)
-        locked.status = Outbox.Status.DONE
-        locked.finished_at = now()
-        locked.last_error = CANCELLED
-        locked.save(update_fields=["status", "finished_at", "last_error"])
+        fields: dict[str, Any] = {"finished_at": now(), "last_error": CANCELLED}
+        outbox.OUTBOX.transition_or_raise(Outbox.objects, locked.pk, "cancel", **fields)
+        outbox.OUTBOX.mirror(locked, "cancel", **fields)
     return locked
 
 

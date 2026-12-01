@@ -92,8 +92,6 @@ MACHINES: dict[tuple[str, str], StateMachine] = {}
 # 아직 전이표로 옮기지 않은 대상(모델 라벨 → 상태 열). 옮길 때 그 줄을 지운다. 상태 쓰기 검사기
 # (`tools/check_transitions.py`)와 관리 화면 점검(`kit_core.E121`)이 MACHINES 와 함께 대상으로 본다.
 UNMOVED: Final[dict[str, str]] = {
-    "kit_core.Outbox": "status",
-    "kit_jobs.JobRun": "status",
     "kit_sheets.ImportJob": "status",
     "kit_ai.AiRun": "status",
 }
@@ -200,6 +198,12 @@ class StateMachine:
         raise self._illegal(str(current), edge)
 
     # --- 내보내기 ---
+
+    def mirror(self, obj: models.Model, edge: str, **fields: object) -> None:
+        """이미 쓴 전이를 메모리의 행에 옮긴다(DB 쓰기 없음) — 같은 행을 이어 쓰는 헬퍼용."""
+        setattr(obj, self.field, self.edge(edge).to)
+        for name, value in fields.items():
+            setattr(obj, name, value)
 
     def as_table(self) -> dict[str, object]:
         return {

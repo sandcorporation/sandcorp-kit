@@ -8,11 +8,14 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from io import StringIO
 
 import pytest
 from booking import services
 from booking.models import Booking, Course, Student
 from booking.notify import CLASS_REMINDER, install_templates
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import Client
 
 from sandcorp_kit.core import worker
@@ -195,3 +198,34 @@ def test_reminder_send_error_decides_fallback(
     (reminder,) = [m for m in _reminders(world) if m.fallback_of_id is None]
     assert reminder.status == status
     assert [s.channel for s in world.kakao.sent] == ["sms"] * sms
+
+
+def test_dead_reminder_is_requeued_by_operator(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """알림 호출이 거부로 dead → 운영자가 고친 뒤 `kit_outbox requeue` → 다시 보낸다."""
+    assert _patch(world, "confirmed") == 200
+    (call,) = _scheduled(world)
+    path = calls.task_path(services.send_class_reminder)
+    real = calls._tasks[path]
+
+    def refuse(**kwargs: object) -> None:
+        raise Rejected("템플릿 승인 대기")
+
+    monkeypatch.setitem(calls._tasks, path, refuse)
+    _run_at(world, CLASS - timedelta(days=1))
+    call.refresh_from_db()
+    assert (call.status, call.attempts) == (Outbox.Status.DEAD, 1)
+
+    monkeypatch.setitem(calls._tasks, path, real)
+    out = StringIO()
+    call_command("kit_outbox", "requeue", call.pk, stdout=out)
+    assert "pending max_attempts=9" in out.getvalue()
+    _run_at(world, CLASS - timedelta(days=1))
+    _run_at(world, CLASS - timedelta(days=1))
+    call.refresh_from_db()
+    assert (call.status, call.attempts) == (Outbox.Status.DONE, 2)
+    assert _alimtalk(world) == ["가상 학생 김 님, 내일 18:00 수학 1반 수업이 있습니다."]
+
+    with pytest.raises(CommandError):
+        call_command("kit_outbox", "requeue", call.pk, stdout=StringIO())
