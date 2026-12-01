@@ -2,7 +2,8 @@
 
 - `mcp`: 이 테넌트에 동의가 살아 있는 OAuth 클라이언트마다(스코프 = 동의 스코프 합, 사용자 수).
 - `notify`: 알림 채널마다 어댑터(클래스 이름, 시험용 Fake 인가).
-- `ai`: 제공자마다 용도·모델.
+- `ai`: 제공자(경로가 부르는 이름)마다 용도·모델, 상태는 Slot `ai.provider` 유효 바인딩의
+  `Adapter.fake`.
 비밀(클라이언트 비밀 해시·API 키)은 싣지 않는다.
 """
 
@@ -119,12 +120,25 @@ def _ai() -> list[Connection]:
         Connection(
             kind="ai",
             name=provider,
-            status="fake" if provider == "fake" else "configured",
+            status="fake" if _ai_fake(provider) else "configured",
             scopes=[],
             detail={"purposes": sorted(slot["purposes"]), "models": sorted(slot["models"])},
         )
         for provider, slot in sorted(providers.items())
     ]
+
+
+def _ai_fake(name: str) -> bool:
+    """어댑터를 만들지 않고 유효 바인딩만 읽는다(M0.1 「연결 응답」).
+
+    모르는 이름은 점검(E001) 몫."""
+    from sandcorp_kit.ai.slots import llm_provider
+    from sandcorp_kit.core.ext import SlotMisconfigured
+
+    try:
+        return llm_provider.describe(name).fake
+    except SlotMisconfigured:
+        return False
 
 
 def connections() -> list[ShownConnection]:

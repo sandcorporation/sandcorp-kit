@@ -1,7 +1,9 @@
 """LLM 제공자 어댑터(spec/modules/ai.md 「LlmProvider」). HTTP 만 쓰고 SDK 는 없다.
 
 호출은 관문(`core.outbound`) `configured` 전송기로만 한다(core.md 「안전한 외부 HTTP」) —
-생성자 `(options, *, transport=None)`, `transport` 가 없으면 계정 옵션으로 만든다.
+어댑터는 Slot `ai.provider`(`ai/slots.py`) 뒤에 있다 — 해석은 `llm_provider.resolve(이름)`, 시험은
+`llm_provider.override({이름: 인스턴스})`. 생성자 `(options, *, account, transport=None)` —
+설정을 스스로 읽지 않고, `transport` 가 없으면 계정 옵션으로 만든다.
 
 - `anthropic` — Messages API(`POST /v1/messages`, 헤더 `x-api-key`·`anthropic-version`).
 - `openai` — Chat Completions(`POST /v1/chat/completions`, `Authorization: Bearer`).
@@ -18,13 +20,23 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
-from dataclasses import dataclass, field
-from typing import ClassVar, Literal, Protocol, cast
+from collections.abc import Callable, Mapping, Sequence
+from typing import ClassVar, cast
 
-from sandcorp_kit.core.conf import kit_settings
+from sandcorp_kit.ai.llm import (
+    JSON,
+    LlmProvider,
+    LlmRequest,
+    LlmResponse,
+    Message,
+    ProviderError,
+    Role,
+    ToolCall,
+    ToolSpec,
+    Usage,
+)
 from sandcorp_kit.core.effects import guard_effect
+from sandcorp_kit.core.ext import AccountRef, Adapter, Health, HealthStatus, status_health
 from sandcorp_kit.core.outbound import (
     Header,
     Limits,
@@ -38,95 +50,32 @@ from sandcorp_kit.core.outbound import (
 )
 from sandcorp_kit.core.outbound.address import Url
 
-type JSON = bool | int | float | str | list[JSON] | dict[str, JSON] | None
-Role = Literal["user", "assistant"]
-
-
-@dataclass(frozen=True, slots=True)
-class Message:
-    role: Role
-    content: str
-
-
-@dataclass(frozen=True, slots=True)
-class ToolSpec:
-    name: str
-    description: str
-    input_schema: dict[str, JSON]
-
-
-@dataclass(frozen=True, slots=True)
-class LlmRequest:
-    model: str
-    system: str
-    messages: Sequence[Message]
-    max_tokens: int
-    temperature: float | None = None
-    tools: Sequence[ToolSpec] = ()
-    # JSON 출력 — 어댑터는 스키마를 시스템 지시에 덧붙이고 답을 JSON 으로 읽는다.
-    response_schema: dict[str, JSON] | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class Usage:
-    """토큰 수. `input` 은 캐시에서 읽지 않은 입력, `cached` 는 캐시에서 읽은 입력."""
-
-    input: int = 0
-    output: int = 0
-    cached: int = 0
-
-    def as_json(self) -> dict[str, int]:
-        return {"in": self.input, "out": self.output, "cached": self.cached}
-
-
-@dataclass(frozen=True, slots=True)
-class ToolCall:
-    id: str
-    name: str
-    input: dict[str, JSON]
-
-
-@dataclass(frozen=True, slots=True)
-class LlmResponse:
-    text: str
-    usage: Usage
-    model: str
-    latency_ms: int = 0
-    json: JSON = None
-    tool_calls: tuple[ToolCall, ...] = ()
-    refused: bool = False
-
-
-class ProviderError(Exception):
-    """제공자 호출 실패. `answered` 는 응답(HTTP 상태)이 왔는가, `uncertain` 은 요청 바이트를
-    쓴 뒤 응답을 잃었는가(관문 `effect=possible` — 과금됐을 수 있어 대체 모델로 넘어가지 않는다)."""
-
-    def __init__(
-        self,
-        message: str,
-        *,
-        answered: bool,
-        status: int = 0,
-        usage: Usage | None = None,
-        uncertain: bool = False,
-    ) -> None:
-        super().__init__(message)
-        self.answered = answered
-        self.uncertain = uncertain
-        self.status = status
-        self.usage = usage or Usage()
-
-
-class LlmProvider(Protocol):
-    def complete(self, request: LlmRequest) -> LlmResponse: ...
-
+__all__ = [  # 형식은 `ai.llm` 에 있고 여기서도 그대로 쓴다
+    "JSON",
+    "AnthropicProvider",
+    "FakeProvider",
+    "LlmProvider",
+    "LlmRequest",
+    "LlmResponse",
+    "Message",
+    "OpenAIProvider",
+    "ProviderError",
+    "Role",
+    "ToolCall",
+    "ToolSpec",
+    "Usage",
+]
 
 # ── HTTP(관문) ───────────────────────────────────────────────────────
 
 
-def _endpoint(options: Mapping[str, str], default_base: str, path: str) -> Url:
+def _base(options: Mapping[str, object], default_base: str) -> str:
+    return str(options.get("BASE_URL") or default_base).rstrip("/")
+
+
+def _endpoint(options: Mapping[str, object], default_base: str, path: str) -> Url:
     """`BASE_URL`(없으면 기본) + 끝점 경로. 주소 문법이 틀리면 `OutboundRefused`."""
-    return parse(options.get("BASE_URL", default_base).rstrip("/") + path)
+    return parse(_base(options, default_base) + path)
 
 
 def _post(
@@ -166,18 +115,26 @@ def _post(
     return data, latency
 
 
-class _HttpProvider:
-    """계정 옵션(`AI.PROVIDERS.<이름>`) → 관문 `configured` 전송기(`LLM` 한도, 키는 끝점에만)."""
+class _HttpProvider(Adapter):
+    """계정 옵션(`ADAPTERS["ai.provider"][<이름>][<별칭>]["OPTIONS"]`) → 관문 `configured` 전송기
+    (`LLM` 한도, 키는 끝점에만). health 는 `HEALTH_PATH` 의 GET 하나(과금 없는 모델 목록)."""
 
     NAME: ClassVar[str]
     DEFAULT_BASE: ClassVar[str]
     PATH: ClassVar[str]
+    HEALTH_PATH: ClassVar[str] = "/v1/models"
+    fake: ClassVar[bool] = False
 
     def __init__(
-        self, options: Mapping[str, str] | None = None, *, transport: Transmitter | None = None
+        self,
+        options: Mapping[str, object],
+        *,
+        account: AccountRef,
+        transport: Transmitter | None = None,
     ) -> None:
-        self.options: Mapping[str, str] = dict(options if options is not None else _conf(self.NAME))
+        super().__init__(options, account=account)
         self.transport = transport
+        self.health_transport: Transmitter | None = None  # 시험이 가짜 네트워크 전송기를 건다
 
     @classmethod
     def credential(cls, key: str, target: Target) -> Header:
@@ -185,7 +142,7 @@ class _HttpProvider:
 
     @classmethod
     def transmitter(
-        cls, options: Mapping[str, str], *, network: Network | None = None
+        cls, options: Mapping[str, object], *, network: Network | None = None
     ) -> Transmitter:
         """계정 옵션으로 만든 전송기. 출처는 `BASE_URL` 의 출처 하나, 비밀은 끝점 POST 에만."""
         url = _endpoint(options, cls.DEFAULT_BASE, cls.PATH)
@@ -194,9 +151,39 @@ class _HttpProvider:
             f"ai.provider/{cls.NAME}",
             origins=[url.origin],
             limits=Limits.LLM,
-            credentials=[cls.credential(options.get("API_KEY", ""), target)],
+            credentials=[cls.credential(str(options.get("API_KEY") or ""), target)],
             network=network,
         )
+
+    @classmethod
+    def health_transmitter(
+        cls, options: Mapping[str, object], *, network: Network | None = None
+    ) -> Transmitter:
+        """health 전용 — `HEALTH` 한도(3초), 키는 모델 목록 GET 에만."""
+        url = _endpoint(options, cls.DEFAULT_BASE, cls.HEALTH_PATH)
+        target = Target(url.origin, "GET", url.path)
+        return configured(
+            f"ai.provider/{cls.NAME}/health",
+            origins=[url.origin],
+            limits=Limits.HEALTH,
+            credentials=[cls.credential(str(options.get("API_KEY") or ""), target)],
+            network=network,
+        )
+
+    def health_headers(self) -> dict[str, str]:
+        return {}
+
+    def health(self) -> Health:
+        """모델 목록 GET 하나 — 2xx `ok`, 429 `degraded`, 그 밖·실패 `down`. 본문은 읽지 않는다."""
+        url = _base(self.options, self.DEFAULT_BASE) + self.HEALTH_PATH
+        try:
+            sender = self.health_transport or self.health_transmitter(self.options)
+            answer = sender.fetch(url, headers=self.health_headers())
+        except OutboundRefused as error:
+            return Health(HealthStatus.DOWN, f"관문 거부: {error.reason}")
+        except OutboundFailed as error:
+            return Health(HealthStatus.DOWN, f"{error.stage}/{error.reason}")
+        return status_health(answer.status)
 
     def _transmitter(self) -> Transmitter:
         if self.transport is None:
@@ -204,7 +191,7 @@ class _HttpProvider:
         return self.transport
 
     def _url(self) -> str:
-        return self.options.get("BASE_URL", self.DEFAULT_BASE).rstrip("/") + self.PATH
+        return _base(self.options, self.DEFAULT_BASE) + self.PATH
 
 
 def _schema_instruction(schema: dict[str, JSON] | None) -> str:
@@ -232,14 +219,11 @@ def _int(value: JSON) -> int:
     return value if isinstance(value, int) else 0
 
 
-def _conf(name: str) -> Mapping[str, str]:
-    ai = cast(Mapping[str, object], kit_settings().get("AI", {}))
-    providers = cast(Mapping[str, object], ai.get("PROVIDERS", {}))
-    return cast(Mapping[str, str], providers.get(name, {}))
-
-
 class AnthropicProvider(_HttpProvider):
+    """health: `GET /v1/models`(Models API — 모델 목록, 과금 없음, 같은 키·버전 머리)."""
+
     NAME = "anthropic"
+    name: ClassVar[str] = "anthropic"
     DEFAULT_BASE = "https://api.anthropic.com"
     PATH = "/v1/messages"
     VERSION = "2023-06-01"
@@ -247,6 +231,9 @@ class AnthropicProvider(_HttpProvider):
     @classmethod
     def credential(cls, key: str, target: Target) -> Header:
         return Header("x-api-key", key, to=target)
+
+    def health_headers(self) -> dict[str, str]:
+        return {"anthropic-version": self.VERSION}
 
     def complete(self, request: LlmRequest) -> LlmResponse:
         guard_effect("제공자 complete")
@@ -301,7 +288,10 @@ class AnthropicProvider(_HttpProvider):
 
 
 class OpenAIProvider(_HttpProvider):
+    """health: `GET /v1/models`(Models API — 모델 목록, 과금 없음, `Authorization: Bearer`)."""
+
     NAME = "openai"
+    name: ClassVar[str] = "openai"
     DEFAULT_BASE = "https://api.openai.com"
     PATH = "/v1/chat/completions"
 
@@ -405,15 +395,29 @@ def _finish(
 FakeStep = LlmResponse | ProviderError | Callable[[LlmRequest], LlmResponse]
 
 
-@dataclass
-class FakeProvider:
+FAKE_ACCOUNT = AccountRef("ai.provider", "fake", "default", "default")
+
+
+class FakeProvider(Adapter):
     """외부 없는 제공자. 정한 답(`script`)이 없으면 입력 앞부분을 되돌리는 결정적 답을 준다.
 
-    usage 는 글자 수로 센다(입력 = 시스템 + 메시지 글자 수, 출력 = 답 글자 수).
+    usage 는 글자 수로 센다(입력 = 시스템 + 메시지 글자 수, 출력 = 답 글자 수). 시험은
+    `FakeProvider().script(...)` 처럼 옵션 없이 만들어 `llm_provider.override` 로 넣는다.
     """
 
-    steps: list[FakeStep] = field(default_factory=list)
-    requests: list[LlmRequest] = field(default_factory=list)
+    name: ClassVar[str] = "fake"
+    fake: ClassVar[bool] = True
+
+    def __init__(
+        self,
+        options: Mapping[str, object] | None = None,
+        *,
+        account: AccountRef = FAKE_ACCOUNT,
+        steps: Sequence[FakeStep] = (),
+    ) -> None:
+        super().__init__(options or {}, account=account)
+        self.steps: list[FakeStep] = list(steps)
+        self.requests: list[LlmRequest] = []
 
     def script(self, *steps: FakeStep) -> FakeProvider:
         self.steps.extend(steps)
@@ -444,36 +448,3 @@ class FakeProvider:
             (),
             refused=False,
         )
-
-
-_override: dict[str, LlmProvider] = {}
-_default: dict[str, LlmProvider] = {}
-
-
-def provider(name: str) -> LlmProvider:
-    """이름(`anthropic`·`openai`·`fake`)으로 제공자를 얻는다. 시험은 `use_provider` 로 바꾼다."""
-    guard_effect("provider")
-    if name in _override:
-        return _override[name]
-    if name not in _default:
-        if name == "anthropic":  # 계정 옵션은 부를 때마다 설정에서 읽는다
-            return AnthropicProvider()
-        if name == "openai":
-            return OpenAIProvider()
-        if name != "fake":
-            raise KeyError(name)
-        _default[name] = FakeProvider()
-    return _default[name]
-
-
-@contextmanager
-def use_provider[P: LlmProvider](name: str, value: P) -> Iterator[P]:
-    before = _override.get(name)
-    _override[name] = value
-    try:
-        yield value
-    finally:
-        if before is None:
-            _override.pop(name, None)
-        else:
-            _override[name] = before

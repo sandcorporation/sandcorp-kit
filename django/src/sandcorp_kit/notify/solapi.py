@@ -29,7 +29,7 @@ from sandcorp_kit.core import ids
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.effects import guard_effect
 from sandcorp_kit.core.errors import KitConfigError, NeedsHuman, Rejected, Transient
-from sandcorp_kit.core.ext import AccountRef, Adapter
+from sandcorp_kit.core.ext import AccountRef, Adapter, Health, HealthStatus, status_health
 from sandcorp_kit.core.outbound import (
     Limits,
     Network,
@@ -106,6 +106,7 @@ class SolapiChannel(Adapter):
     ) -> None:
         super().__init__(options, account=account)
         self.transport = transport
+        self.health_transport: Transmitter | None = None  # 시험이 가짜 네트워크 전송기를 건다
 
     @staticmethod
     def transmitter(
@@ -131,6 +132,41 @@ class SolapiChannel(Adapter):
             credentials=[Signer(sign, to=targets)],
             network=network,
         )
+
+    @staticmethod
+    def health_transmitter(
+        options: Mapping[str, object], *, network: Network | None = None
+    ) -> Transmitter:
+        """health 전용 — `HEALTH` 한도(3초), 서명은 메시지 목록 GET 에만."""
+        base = str(options.get("BASE_URL") or DEFAULT_BASE).rstrip("/")
+        listing = parse(base + LIST_PATH)
+        key, secret = str(options.get("API_KEY", "")), str(options.get("API_SECRET", ""))
+
+        def sign(method: str, path: str, body: bytes) -> Mapping[str, str]:
+            date = now().strftime("%Y-%m-%dT%H:%M:%SZ")
+            return {"Authorization": auth_header(key, secret, date, ids.token_hex(16))}
+
+        return configured(
+            "notify.solapi/health",
+            origins=[listing.origin],
+            limits=Limits.HEALTH,
+            credentials=[Signer(sign, to=Target(listing.origin, "GET", listing.path))],
+            network=network,
+        )
+
+    def health(self) -> Health:
+        """메시지 목록 GET 하나(`limit=1` — 상태 조회와 같은 읽기 끝점, 발송·과금 없음).
+
+        2xx `ok`, 429 `degraded`, 그 밖·실패 `down`. 본문은 읽지 않는다."""
+        url = (self.option("BASE_URL") or DEFAULT_BASE).rstrip("/") + LIST_PATH + "?limit=1"
+        try:
+            sender = self.health_transport or self.health_transmitter(self.options)
+            answer = sender.fetch(url)
+        except OutboundRefused as error:
+            return Health(HealthStatus.DOWN, f"관문 거부: {error.reason}")
+        except OutboundFailed as error:
+            return Health(HealthStatus.DOWN, f"{error.stage}/{error.reason}")
+        return status_health(answer.status)
 
     def _call(self, method: str, path: str, body: JSONObject | None = None) -> Reply:
         """관문 거부는 설정 오류로 — 사설 주소·http·설정 밖 출처는 `OUTBOUND.ALLOW`·`BASE_URL`

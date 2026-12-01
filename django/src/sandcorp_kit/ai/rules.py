@@ -34,7 +34,14 @@ from sandcorp_kit.ai.signals import rule_toggled
 from sandcorp_kit.audit.record import JSONValue, record_change
 from sandcorp_kit.audit.security import refuse
 from sandcorp_kit.core.clock import now
-from sandcorp_kit.core.errors import InvalidArgs, KitError, NotFound, NotPermitted
+from sandcorp_kit.core.errors import (
+    InvalidArgs,
+    KitConfigError,
+    KitError,
+    NotFound,
+    NotPermitted,
+    config_failure,
+)
 from sandcorp_kit.core.events import emit
 from sandcorp_kit.core.ids import new_ulid
 from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
@@ -442,6 +449,9 @@ def process(run_id: str) -> RuleRun | None:
         )
     except KitError as error:  # 프롬프트 변수 없음 등 — 다시 돌아도 같다
         return _close(run, RuleRun.Status.FAILED, error.code)
+    except KitConfigError as error:  # 제공자 바인딩(DEMO_MODE·fake 허용·계정) — 고칠 사람은 배포자
+        config_failure("worker ai.rules", error)
+        return _close(run, RuleRun.Status.FAILED, "misconfigured")
     if record.status != AiRun.Status.OK:
         return _close(run, RuleRun.Status.FAILED, f"ai_{record.status}", ai_run=record)
     payload, text = _payload(act, run.fields, record)

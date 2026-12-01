@@ -19,7 +19,8 @@ import pytest
 from django.core import mail
 from django.test import override_settings
 
-from sandcorp_kit.ai.providers import FakeProvider, use_provider
+from sandcorp_kit.ai.providers import FakeProvider
+from sandcorp_kit.ai.slots import llm_provider
 from sandcorp_kit.core import events, worker
 from sandcorp_kit.core.checks import check_mail_guarded, mail_guard_problems
 from sandcorp_kit.core.context import with_tenant
@@ -76,7 +77,10 @@ def world(monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
 
     kit_ops_alert.connect(alert, weak=False)
     try:
-        with slots.channel.override({"sms": found.channel}), use_provider("fake", found.model):
+        with (
+            slots.channel.override({"sms": found.channel}),
+            llm_provider.override({"fake": found.model}),
+        ):
             yield found
     finally:
         kit_ops_alert.disconnect(alert)
@@ -238,7 +242,8 @@ def _rules(tmp_path: Path, code: str, name: str = "subscribers.py") -> list[str]
         ("import sandcorp_kit.core.outbound.transport", "F002"),
         ("from sandcorp_kit.notify.slots import channel", "F002"),
         ("from sandcorp_kit.notify import solapi", "F002"),
-        ("from sandcorp_kit.ai.providers import provider", "F002"),
+        ("from sandcorp_kit.ai.providers import FakeProvider", "F002"),
+        ("from sandcorp_kit.ai.slots import llm_provider", "F002"),
         ("from django.core.mail import send_mail", "F002"),
         ("import smtplib", "F002"),
         ("import httpx", "F002"),

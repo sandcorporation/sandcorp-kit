@@ -35,6 +35,17 @@ class Health:
     checked_at: datetime.datetime = field(default_factory=now)
 
 
+def status_health(status: int) -> Health:
+    """health 읽기 응답의 HTTP 상태 → 결과(`detail` 은 상태 코드만 — 본문 없음).
+
+    2xx `ok`, 429 `degraded`(다음 호출을 미룬다), 그 밖 `down`."""
+    if 200 <= status < 300:
+        return Health(HealthStatus.OK, f"HTTP {status}")
+    if status == 429:
+        return Health(HealthStatus.DEGRADED, "HTTP 429")
+    return Health(HealthStatus.DOWN, f"HTTP {status}")
+
+
 class Adapter:
     """구현 기반 클래스(ABC 아님 — `ClassVar` 선언만).
 

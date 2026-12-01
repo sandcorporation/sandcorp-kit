@@ -13,10 +13,11 @@ from sandcorp_kit.ai.providers import (
     AnthropicProvider,
     OpenAIProvider,
     Usage,
-    use_provider,
 )
+from sandcorp_kit.ai.slots import llm_provider
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import KitError
+from sandcorp_kit.core.ext.testing import accounts
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.outbound.testing import FakeNetwork
 from sandcorp_kit.core.principal import Principal
@@ -65,7 +66,11 @@ def settings_for(case: Case) -> dict[str, object]:
     }
     for name, extra in case.get("providers", {}).items():
         providers[name] = {**providers[name], **extra}
-    kit: dict[str, object] = {**settings.SANDCORP_KIT, "AI": {**AI, "PROVIDERS": providers}}
+    kit: dict[str, object] = {
+        **settings.SANDCORP_KIT,
+        "AI": AI,
+        "ADAPTERS": accounts("ai.provider", providers),
+    }
     if "allow" in case:
         kit["OUTBOUND"] = {"ALLOW": case["allow"]}
     return kit
@@ -99,7 +104,8 @@ def network_for(case: Case) -> FakeNetwork:
 
 
 def serving[P: (AnthropicProvider, OpenAIProvider)](cls: type[P], net: FakeNetwork) -> P:
-    provider = cls()
+    provider = llm_provider.resolve(cls.name)  # 설정의 계정으로 — 전송기만 가짜 네트워크
+    assert isinstance(provider, cls)
     provider.transport = cls.transmitter(provider.options, network=net.network)
     return provider
 
@@ -110,8 +116,8 @@ def test_ai_compat(case: Case, tenant: Tenant) -> None:
     net = network_for(case)
     with override_settings(SANDCORP_KIT=settings_for(case)):
         with (
-            use_provider("anthropic", serving(AnthropicProvider, net)),
-            use_provider("openai", serving(OpenAIProvider, net)),
+            llm_provider.override({"anthropic": serving(AnthropicProvider, net)}),
+            llm_provider.override({"openai": serving(OpenAIProvider, net)}),
         ):
             run = service.run(WHO, "remote.summary", variables={"x": "hi"})
         try:

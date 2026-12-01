@@ -1,0 +1,51 @@
+"""`manage.py kit_check [--health]` — 배포 뒤 점검(M0.1 「점검·기동」 — M14 가 항목을 더한다).
+
+기본: 공통 해석 경계 ①–⑤를 설정 바인딩 전부에(system check `kit_core.E151`·`E152` 와 같은 함수),
+문제가 있으면 줄마다 쓰고 종료 1. 네트워크를 부르지 않는다.
+`--health`: 그 위에 어댑터 health(`core.ext.health` 규칙) — `down` 만 실패,
+`degraded`·`unknown` 은 경고.
+"""
+
+from argparse import ArgumentParser
+
+from django.core.management.base import CommandError
+
+from sandcorp_kit.core.commands import KitCommand
+from sandcorp_kit.core.ext import boundary, health
+from sandcorp_kit.core.ext.adapter import HealthStatus
+
+IDS = {"structure": "kit_core.E151", "policy": "kit_core.E152"}
+
+
+class Command(KitCommand):
+    help = "배포 점검: 자리 바인딩 ①–⑤(기본), --health 로 어댑터 health"
+
+    def add_arguments(self, parser: ArgumentParser) -> None:
+        parser.add_argument("--health", action="store_true", help="어댑터 health 를 부른다")
+
+    def handle(self, *args: object, **options: object) -> None:
+        failures: list[str] = []
+        for problem in boundary.problems():
+            line = f"{IDS[problem.kind]} {problem.slot or '-'}: {problem.message}"
+            failures.append(line)
+            self.stderr.write(line)
+        if options.get("health"):
+            failures.extend(self._health())
+        if failures:
+            raise CommandError(f"kit_check 실패 {len(failures)}건")
+        self.stdout.write("kit_check: 문제 없음")
+
+    def _health(self) -> list[str]:
+        failures: list[str] = []
+        self.stdout.write("slot\tadapter\taccount\tstatus\tdetail")
+        for found in health.run(health.targets()):
+            status = found.health.status
+            line = "\t".join(
+                [found.slot, found.adapter, found.alias, status.value, found.health.detail or "-"]
+            )
+            self.stdout.write(line)
+            if status is HealthStatus.DOWN:
+                failures.append(line)
+            elif status is not HealthStatus.OK:
+                self.stderr.write(f"경고: {line}")
+        return failures

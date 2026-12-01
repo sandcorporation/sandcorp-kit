@@ -30,12 +30,14 @@ from sandcorp_kit.ai.providers import (
     OpenAIProvider,
     ProviderError,
     Usage,
-    use_provider,
 )
 from sandcorp_kit.ai.signals import run_completed
+from sandcorp_kit.ai.slots import llm_provider
 from sandcorp_kit.core import events
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
+from sandcorp_kit.core.ext import AccountRef
+from sandcorp_kit.core.ext.testing import accounts
 from sandcorp_kit.core.models import Outbox, Tenant
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.jobs.registry import get as registered
@@ -70,7 +72,12 @@ prompts.default_prompt(
 
 
 def ai(**changes: object) -> dict[str, object]:
-    return {**settings.SANDCORP_KIT, "AI": {**AI, **changes}}
+    """AI 설정을 바꾼 `SANDCORP_KIT` — `PROVIDERS={이름: 옵션}` 은 Slot 계정(`ADAPTERS`)으로."""
+    providers = changes.pop("PROVIDERS", None)
+    kit: dict[str, object] = {**settings.SANDCORP_KIT, "AI": {**AI, **changes}}
+    if isinstance(providers, dict):
+        kit["ADAPTERS"] = accounts("ai.provider", providers)
+    return kit
 
 
 @pytest.fixture(autouse=True)
@@ -95,7 +102,8 @@ def tenant(db: None) -> Iterator[Tenant]:
 
 @pytest.fixture
 def fake() -> Iterator[FakeProvider]:
-    with use_provider("fake", FakeProvider()) as value:
+    value = FakeProvider()
+    with llm_provider.override({"fake": value}):
         yield value
 
 
@@ -328,7 +336,7 @@ def test_concurrent_reservations_never_exceed_limit() -> None:
         override_settings(
             SANDCORP_KIT=ai(MONTHLY_LIMIT_KRW=str(limit), ROUTES={"test.summary": ["fake:main"]})
         ),
-        use_provider("fake", fake),
+        llm_provider.override({"fake": fake}),
     ):
         threads = [threading.Thread(target=call) for _ in range(10)]
         for thread in threads:
@@ -355,8 +363,9 @@ OPENAI = "https://api.openai.com/v1/chat/completions"
 
 
 def serving[P: (AnthropicProvider, OpenAIProvider)](cls: type[P], http: FakeHttp) -> P:
-    """설정의 계정 옵션으로 만든 제공자 — 전송기만 `http` 의 가짜 네트워크로."""
-    provider = cls()
+    """설정의 계정으로 해석한 제공자 — 전송기만 `http` 의 가짜 네트워크로."""
+    provider = llm_provider.resolve(cls.name)
+    assert isinstance(provider, cls)
     provider.transport = cls.transmitter(provider.options, network=http.network)
     return provider
 
@@ -458,7 +467,7 @@ def test_remote_route_falls_back_to_openai(tenant: Tenant, clock: FixedClock) ->
     prompts.default_prompt("remote.summary", template="{{ x }}", params={"max_tokens": 50})
     anthropic = serving(AnthropicProvider, fake_anthropic([recorded("anthropic/overloaded.json")]))
     openai = serving(OpenAIProvider, fake_openai([recorded("openai/chat-completions.json")]))
-    with use_provider("anthropic", anthropic), use_provider("openai", openai):
+    with llm_provider.override({"anthropic": anthropic}), llm_provider.override({"openai": openai}):
         run = service.run(WHO, "remote.summary", variables={"x": "hi"})
     assert (run.status, run.provider, run.model) == ("ok", "openai", "gpt-example")
     assert run.usage == {"in": 15, "out": 10, "cached": 4}
@@ -473,8 +482,8 @@ def test_reply_lost_is_uncertain_and_not_retried_elsewhere(
     lost = fake_anthropic(["body"])
     openai = fake_openai([recorded("openai/chat-completions.json")])
     with (
-        use_provider("anthropic", serving(AnthropicProvider, lost)),
-        use_provider("openai", serving(OpenAIProvider, openai)),
+        llm_provider.override({"anthropic": serving(AnthropicProvider, lost)}),
+        llm_provider.override({"openai": serving(OpenAIProvider, openai)}),
     ):
         run = service.run(WHO, "remote.summary", variables={"x": "hi"})
     with pytest.raises(service.AiUnavailable):
@@ -495,8 +504,8 @@ def test_connect_failure_falls_back_once(tenant: Tenant, clock: FixedClock) -> N
     down = fake_anthropic(["connect"])
     openai = fake_openai([recorded("openai/chat-completions.json")])
     with (
-        use_provider("anthropic", serving(AnthropicProvider, down)),
-        use_provider("openai", serving(OpenAIProvider, openai)),
+        llm_provider.override({"anthropic": serving(AnthropicProvider, down)}),
+        llm_provider.override({"openai": serving(OpenAIProvider, openai)}),
     ):
         run = service.run(WHO, "remote.summary", variables={"x": "hi"})
     assert (run.status, run.provider) == ("ok", "openai")
@@ -510,7 +519,7 @@ def test_private_address_makes_no_connection(cls: type[AnthropicProvider | OpenA
     host = url.split("/")[2]
     http = FakeHttp([recorded("anthropic/messages.json")], dns={host: ["10.0.0.5"]})
     http.net.route(url, http._answer)
-    provider = cls()
+    provider = cls({}, account=AccountRef("ai.provider", cls.name, "default", "default"))
     provider.transport = cls.transmitter(provider.options, network=http.network)
     with pytest.raises(ProviderError) as caught:
         provider.complete(REQUEST)
@@ -531,7 +540,7 @@ def test_api_key_goes_only_to_its_endpoint(
     """키는 정한 출처·POST·경로에만 붙는다 — 다른 경로로 보내면 붙지 않는다."""
     other = url.rsplit("/", 1)[0] + "/other"
     http = FakeHttp([Answer(200, b"{}"), Answer(200, b"{}")]).serve(url, other)
-    provider = cls({"API_KEY": "k-test"})
+    provider = cls({"API_KEY": "k-test"}, account=AccountRef("ai.provider", cls.name, "a", "a"))
     transmitter = cls.transmitter(provider.options, network=http.network)
     transmitter.fetch(url, method="POST", body=b"{}")
     transmitter.fetch(other, method="POST", body=b"{}")

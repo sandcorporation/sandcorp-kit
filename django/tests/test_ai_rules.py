@@ -27,9 +27,9 @@ from sandcorp_kit.ai.providers import (
     LlmRequest,
     LlmResponse,
     Usage,
-    use_provider,
 )
 from sandcorp_kit.ai.signals import rule_toggled
+from sandcorp_kit.ai.slots import llm_provider
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.auth.session import AUTH_AT
 from sandcorp_kit.core.clock import FixedClock, use_clock
@@ -103,7 +103,7 @@ class World:
 def world(db: None) -> Iterator[World]:
     clock = FixedClock(NOON)
     fake = FakeProvider()
-    with use_clock(clock), use_provider("fake", fake):
+    with use_clock(clock), llm_provider.override({"fake": fake}):
         tenant = Tenant.objects.create(slug="hanbit", name="한빛")
         director = member(tenant, "director", "admin")
         deputy = member(tenant, "deputy", "admin")

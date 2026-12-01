@@ -3,7 +3,13 @@
 표준 라이브러리와 Django(와 키트 코어)만 import 한다 — extras 는 어댑터 모듈 안에서만.
 """
 
-from sandcorp_kit.core.ext.adapter import AccountRef, Adapter, Health, HealthStatus
+from sandcorp_kit.core.ext.adapter import (
+    AccountRef,
+    Adapter,
+    Health,
+    HealthStatus,
+    status_health,
+)
 from sandcorp_kit.core.ext.errors import (
     AdapterImportError,
     AdapterMismatch,
@@ -45,4 +51,5 @@ __all__ = [
     "UnknownSlot",
     "all_slots",
     "registries",
+    "status_health",
 ]

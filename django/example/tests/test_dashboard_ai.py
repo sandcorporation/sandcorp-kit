@@ -17,9 +17,11 @@ from django.conf import settings
 from django.test import Client, override_settings
 
 from sandcorp_kit.ai.models import AiRun
-from sandcorp_kit.ai.providers import AnthropicProvider, FakeProvider, use_provider
+from sandcorp_kit.ai.providers import AnthropicProvider, FakeProvider
+from sandcorp_kit.ai.slots import llm_provider
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
+from sandcorp_kit.core.ext.testing import accounts
 from sandcorp_kit.core.models import Tenant
 from tests.fake_http import FakeHttp
 from tests.people import login, member
@@ -53,7 +55,8 @@ def world(db: None) -> Iterator[World]:
 
 @pytest.fixture
 def fake() -> Iterator[FakeProvider]:
-    with use_provider("fake", FakeProvider()) as value:
+    value = FakeProvider()
+    with llm_provider.override({"fake": value}):
         yield value
 
 
@@ -126,15 +129,16 @@ def test_reply_lost_is_not_retried_elsewhere(world: World) -> None:
                 "summary.daily": ["anthropic:demo-remote", "fake:demo-backup"],
             },
             "PRICES": {**ai["PRICES"], "anthropic:demo-remote": {"input": 3, "output": 15}},
-            "PROVIDERS": {"anthropic": {"API_KEY": "k-demo"}},
         },
+        "ADAPTERS": accounts("ai.provider", {"anthropic": {"API_KEY": "k-demo"}}),
     }
     http = FakeHttp(["body"]).serve("https://api.anthropic.com/v1/messages")
     backup = FakeProvider()
     with override_settings(SANDCORP_KIT=kit), use_clock(FixedClock(NOON)):
-        remote = AnthropicProvider()
+        remote = llm_provider.resolve("anthropic")
+        assert isinstance(remote, AnthropicProvider)
         remote.transport = AnthropicProvider.transmitter(remote.options, network=http.network)
-        with use_provider("anthropic", remote), use_provider("fake", backup):
+        with llm_provider.override({"anthropic": remote}), llm_provider.override({"fake": backup}):
             response = world.teacher.post("/api/dashboard/summary", headers=HANBIT)
     assert (response.status_code, response.json()["error"]) == (503, "ai_unavailable")
     assert (len(http.requests), backup.requests) == (1, [])

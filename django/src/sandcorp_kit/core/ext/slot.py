@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
@@ -53,14 +53,15 @@ class Slot[T]:
         requires: Mapping[str, Sequence[str]] | None = None,
         fallback: Mapping[str, str] | None = None,
         per_tenant: bool = False,
+        used_keys: Callable[[], Iterable[str]] | None = None,
     ) -> None:
         module, _, place = name.partition(".")
         if not module or not place:
             raise ImproperlyConfigured(f"Slot 이름은 `<모듈>.<자리>`: {name!r}")
         if name in _SLOTS:
             raise RegistryConflict(f"Slot 이름이 겹친다: {name!r}")
-        if cardinality == "single" and (keys is not None or fallback):
-            raise ImproperlyConfigured(f"{name}: 단수 자리에는 keys·fallback 이 없다")
+        if cardinality == "single" and (keys is not None or fallback or used_keys):
+            raise ImproperlyConfigured(f"{name}: 단수 자리에는 keys·fallback·used_keys 가 없다")
         self.name = name
         self.interface = interface
         self.cardinality: Cardinality = cardinality
@@ -72,6 +73,8 @@ class Slot[T]:
         self.requires = {k: frozenset(v) for k, v in (requires or {}).items()}
         self.fallback = dict(fallback or {})
         self.per_tenant = per_tenant
+        # 열린 keyed 에서 모듈 설정이 부르는 키(AI 경로의 제공자 이름) — 점검·기동·health 가 본다
+        self.used_keys = used_keys
         self.adapters: Registry[str, str] = Registry(f"slot:{name}", validate=_dotted)
         for adapter, path in adapters.items():
             self.adapters.register(adapter, path)

@@ -13,7 +13,8 @@ from django.core.management import call_command
 from django.test import Client
 from tests.test_ui_list_detail import HANBIT, browser, write
 
-from sandcorp_kit.ai.providers import FakeProvider, LlmResponse, Usage, use_provider
+from sandcorp_kit.ai.providers import FakeProvider, LlmResponse, Usage
+from sandcorp_kit.ai.slots import llm_provider
 from sandcorp_kit.core.clock import FixedClock, use_clock
 
 if TYPE_CHECKING:
@@ -99,7 +100,7 @@ def test_natural_language_search_keeps_only_allowed_filters(seeded: None) -> Non
             json={"status": "requested", "memo": "x", "student__phone": "010"},
         )
     )
-    with use_provider("fake", scripted):
+    with llm_provider.override({"fake": scripted}):
         found = write(director, "post", "/api/bookings/search", {"text": "확정 안 된 예약"})
     assert found.json()["query"] == {"filter": {"status": "requested"}}
     assert write(director, "post", "/api/bookings/search", {"text": " "}).status_code == 400

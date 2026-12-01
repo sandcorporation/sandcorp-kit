@@ -1,6 +1,7 @@
 """AI 제공자 해석 보존 벡터(`spec/vectors/core/compat/ai-provider/`) — M0.1 X02.
 
-제공자 이름(anthropic·openai·fake)과 계정 옵션을 그때 코드의 설정 모양으로 바꿔 돌린다.
+제공자 이름(anthropic·openai·fake)과 계정 옵션을 지금 설정 모양(`ADAPTERS["ai.provider"][이름]
+["default"]`)으로 바꿔 돌린다. 벡터는 X02 이전 전 코드(`providers.provider`)로 찍었다.
 """
 
 from __future__ import annotations
@@ -14,6 +15,8 @@ from django.test import override_settings
 from sandcorp_kit.ai import providers
 from sandcorp_kit.ai.checks import check_routes
 from sandcorp_kit.ai.connections import _ai
+from sandcorp_kit.ai.slots import llm_provider
+from sandcorp_kit.core.ext.testing import accounts
 from tests.vectors import Case, cases, load
 
 VECTOR = load("core/compat/ai-provider/resolve.json")
@@ -29,9 +32,10 @@ def kit(case: Case) -> dict[str, Any]:  # Any: 설정
         "ROUTES": case.get("routes", {}),
         "PRICES": case.get("prices", {}),
     }
+    kit: dict[str, Any] = {"AI": ai}  # Any: 설정
     if "account" in case:
-        ai["PROVIDERS"] = {case["provider"]: dict(case["account"])}
-    return {"AI": ai}
+        kit["ADAPTERS"] = accounts("ai.provider", {case["provider"]: dict(case["account"])})
+    return kit
 
 
 @pytest.mark.parametrize("case", cases(VECTOR, {"op", "provider", "account", "routes", "prices"}))
@@ -41,11 +45,11 @@ def test_ai_provider_vector(case: Case) -> None:
         if case["op"] == "resolve":
             if expect == {"error": "KeyError"}:
                 with pytest.raises(KeyError):
-                    providers.provider(case["provider"])
+                    llm_provider.resolve(case["provider"])
                 return
-            assert {"adapter": NAMES[type(providers.provider(case["provider"]))]} == expect
+            assert {"adapter": NAMES[type(llm_provider.resolve(case["provider"]))]} == expect
         elif case["op"] == "options":
-            found = providers.provider(case["provider"])
+            found = llm_provider.resolve(case["provider"])
             assert isinstance(found, providers.AnthropicProvider | providers.OpenAIProvider)
             assert {k: found.options.get(k) for k in expect} == expect
         elif case["op"] == "check":

@@ -327,6 +327,16 @@ def resolve[T](slot: Slot[T], key: str | None) -> T:
     return cast(T, cls(options, account=ref))  # ⑥ — check_adapters: 경계만 만든다
 
 
+def build(slot: Slot[Any], adapter: str, alias: str) -> Adapter:
+    """계정 하나의 인스턴스(①–⑥, 키 없이) — health 가 키에 묶이지 않은 계정을 부를 때만 쓴다."""
+    ref, options = account(slot, adapter, alias)
+    cls = load(slot, adapter)
+    structure(slot, "", cls)
+    account_options(cls, ref, options)
+    policy(slot, cls, adapter)
+    return cls(options, account=ref)  # ⑥ — check_adapters: 경계만 만든다
+
+
 def describe(slot: Slot[Any], key: str | None) -> Binding:
     """유효 바인딩 — 클래스를 import 해 `fake` 를 읽지만 만들지 않는다."""
     k = slot.key_of(key)
@@ -373,7 +383,9 @@ class Problem:
 
 
 def slot_keys(slot: Slot[Any]) -> list[str]:
-    """점검·목록이 보는 키 — 단수는 `""`, 닫힌 keyed 는 선언 키, 열린 keyed 는 설정·기본 키."""
+    """점검·목록이 보는 키.
+
+    단수는 `""`, 닫힌 keyed 는 선언 키, 열린 keyed 는 설정·기본·`used_keys`."""
     if slot.cardinality == "single":
         return [""]
     if slot.keys is not None:
@@ -381,6 +393,9 @@ def slot_keys(slot: Slot[Any]) -> list[str]:
     named = set(settings_bindings(slot))
     if isinstance(slot.default, Mapping):
         named |= set(slot.default)
+    if slot.used_keys is not None:
+        # 모르는 이름(설정에도 `same_name` 이름표에도 없음)은 그 모듈 점검이 자기 번호로 알린다
+        named |= {k for k in slot.used_keys() if k in named or _default_for(slot, k) is not None}
     return sorted(named)
 
 

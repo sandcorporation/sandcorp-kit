@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from django.core.mail import EmailMessage, send_mail
 
-from sandcorp_kit.ai.providers import LlmProvider, LlmRequest, Message, provider
+from sandcorp_kit.ai.llm import LlmProvider, LlmRequest, Message
+from sandcorp_kit.ai.slots import llm_provider
 from sandcorp_kit.core.outbound.transport import Transmitter
 from sandcorp_kit.notify import slots
 from sandcorp_kit.notify.channels import Channel
@@ -32,7 +33,7 @@ def resolve_channel(kind: str) -> Channel:
 
 
 def resolve_provider(name: str) -> LlmProvider:
-    return provider(name)
+    return llm_provider.resolve(name)
 
 
 def complete(held: LlmProvider) -> None:

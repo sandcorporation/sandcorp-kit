@@ -13,8 +13,9 @@ import hashlib
 from collections.abc import Mapping
 
 from sandcorp_kit.ai import budget, prompts
+from sandcorp_kit.ai.llm import JSON, LlmRequest, Message, ProviderError
 from sandcorp_kit.ai.models import AiRun
-from sandcorp_kit.ai.providers import JSON, LlmRequest, Message, ProviderError, provider
+from sandcorp_kit.ai.slots import llm_provider
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.errors import Rejected, Transient
 from sandcorp_kit.core.principal import Principal
@@ -69,6 +70,8 @@ def run(
     fx = budget.krw_per_usd()
     previous: AiRun | None = None
     for target in budget.route(purpose):
+        # 계정·정책(공통 해석 경계 ①–⑥)은 예약·기록 전에 — 설정 오류는 행·예약액을 남기지 않는다
+        model = llm_provider.resolve(target.provider)
         request = LlmRequest(
             model=target.model,
             system=version.system,
@@ -98,7 +101,7 @@ def run(
         if record.status == AiRun.Status.BUDGET_EXCEEDED:
             return record
         try:
-            answer = provider(target.provider).complete(request)
+            answer = model.complete(request)
         except ProviderError as error:
             # 응답이 왔으면 과금된 usage 만큼, 응답 없이 끊겼으면 최대 비용(예약액)으로.
             charged = budget.cost(unit, error.usage, fx) if error.answered else ceiling
