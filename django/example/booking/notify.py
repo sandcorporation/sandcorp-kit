@@ -4,6 +4,7 @@ from sandcorp_kit.notify.models import ChannelKind, Template
 
 BOOKING_CONFIRMED = "booking.confirmed"
 CLASS_REMINDER = "booking.reminder"
+INQUIRY_REPLY = "inquiry.reply"
 
 TEMPLATES = [
     {
@@ -20,6 +21,13 @@ TEMPLATES = [
         "kakao_template_code": "DEMO_REMINDER",
         "kakao_status": Template.KakaoStatus.APPROVED,
         "fallback_template": "#{student} 님, 내일 #{time} 수업이 있습니다.",
+    },
+    {
+        # 문의 답장 — 사람이 승인한 초안을 그대로 보낸다.
+        "key": INQUIRY_REPLY,
+        "channel": ChannelKind.EMAIL,
+        "subject": "문의하신 「#{subject}」 답변입니다",
+        "body": "#{student} 님,\n\n#{body}",
     },
 ]
 

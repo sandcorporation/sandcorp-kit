@@ -26,3 +26,36 @@ def check_routes(app_configs: Sequence[AppConfig] | None, **kwargs: object) -> l
             if name not in prices:
                 errors.append(Error(f"AI 경로 {purpose}: 단가 없음 {name}", id="kit_ai.E002"))
     return errors
+
+
+@register()
+def check_approval_tools(
+    app_configs: Sequence[AppConfig] | None, **kwargs: object
+) -> list[CheckMessage]:
+    """MCP `approval="human"` 도구마다 동작이 등록돼 있고 스코프가 같아야 한다."""
+    from django.apps import apps
+
+    if not apps.is_installed("sandcorp_kit.mcp"):
+        return []
+    from sandcorp_kit.ai import actions
+    from sandcorp_kit.mcp.registry import all_tools
+
+    errors: list[CheckMessage] = []
+    for entry in all_tools():
+        if entry.approval is None:
+            continue
+        try:
+            act = actions.find(entry.action)
+        except actions.UnknownAction:
+            errors.append(
+                Error(f"MCP 도구 {entry.name}: 모르는 동작 {entry.action}", id="kit_ai.E003")
+            )
+            continue
+        if act.scope != entry.scope:
+            errors.append(
+                Error(
+                    f"MCP 도구 {entry.name}: 스코프 {entry.scope} ≠ 동작 {act.key} {act.scope}",
+                    id="kit_ai.E003",
+                )
+            )
+    return errors

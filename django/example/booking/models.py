@@ -17,6 +17,9 @@ UPDATE_BOOKING = "booking.update"
 UPDATE_ANY_BOOKING = "booking.update_any"
 # 수강생을 등록·고치는 스코프(엑셀 일괄 등록의 줄 권한).
 UPDATE_STUDENT = "student.update"
+# 문의를 읽고 답장하는 스코프(답장은 사람 승인 뒤 메일 — spec/modules/ai.md 「데모」).
+READ_INQUIRY = "inquiry.read"
+REPLY_INQUIRY = "inquiry.reply"
 # 예약을 확정하는 스코프. 없으면 거부가 보안 기록에 남는다(spec/modules/audit.md).
 CONFIRM_BOOKING = "booking.confirm"
 
@@ -76,3 +79,22 @@ class Booking(TenantScoped):
 
     def __str__(self) -> str:
         return f"{self.student_id} — {self.course_id}"
+
+
+class Inquiry(TenantScoped):
+    """수강생 문의. 답장은 AI 초안 → 다른 직원 승인 → 메일(`inquiry.reply` 동작)."""
+
+    class Status(models.TextChoices):
+        OPEN = "open"
+        ANSWERED = "answered"
+
+    student = models.ForeignKey(Student, on_delete=models.PROTECT, related_name="inquiries")
+    subject = models.CharField(max_length=200)
+    body = models.TextField()
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.OPEN)
+    reply = models.TextField(blank=True, default="")
+    answered_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(default=now)
+
+    def __str__(self) -> str:
+        return self.subject

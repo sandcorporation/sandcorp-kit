@@ -106,3 +106,86 @@ class AiRun(TenantScoped):
 
     def __str__(self) -> str:
         return f"{self.purpose}:{self.pk}:{self.status}"
+
+
+class Proposal(TenantScoped):
+    """승인 큐의 제안 한 건(spec/modules/ai.md 「승인 큐」). 상태는 조건부 갱신으로만 바꾼다.
+
+    pending → approved → executing → executed | failed. pending → rejected·expired.
+    `rule` FK 는 `Rule` 과 함께 K20 이 더한다(origin=rule 은 그때부터).
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "pending"
+        APPROVED = "approved"
+        REJECTED = "rejected"
+        EXECUTING = "executing"
+        EXECUTED = "executed"
+        FAILED = "failed"
+        EXPIRED = "expired"
+
+    class Origin(models.TextChoices):
+        RULE = "rule"
+        MCP = "mcp"
+        MANUAL = "manual"
+
+    class Via(models.TextChoices):
+        WEB = "web"
+        API = "api"
+        MCP = "mcp"
+
+    class DecisionKind(models.TextChoices):
+        HUMAN = "human"
+        AUTO = "auto"
+
+    id = models.CharField(primary_key=True, max_length=26, default=new_ulid, editable=False)
+    action_key = models.CharField(max_length=100)
+    # 대상 행 — `app_label.model` 과 pk. 대상 없는 동작이면 빈 값.
+    target_type = models.CharField(max_length=100, blank=True, default="")
+    target_id = models.CharField(max_length=64, blank=True, default="")
+    # 만들 때 대상의 판(`actions.version_of`). 실행 직전 다르면 target_changed.
+    target_version = models.CharField(max_length=64, blank=True, default="")
+    payload = models.JSONField(default=dict)
+    draft_text = models.TextField(blank=True, default="")
+    reason = models.TextField(blank=True, default="")
+    ai_run = models.ForeignKey(
+        AiRun, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    origin = models.CharField(max_length=8, choices=Origin.choices)
+    # 사람 요청자 user_id(규칙발이면 빈 값). 자기 승인 판정은 이것으로.
+    requested_by_user = models.CharField(max_length=64, blank=True, default="")
+    requested_via = models.CharField(max_length=8, choices=Via.choices, blank=True, default="")
+    # 요청 당시 위임 상한(토큰 스코프 ∩ 역할). 실행 때 요청자의 그때 역할과 다시 교집합.
+    requested_scopes = models.JSONField(default=list)
+    rule_owner_user = models.CharField(max_length=64, blank=True, default="")
+    decision_kind = models.CharField(
+        max_length=8, choices=DecisionKind.choices, blank=True, default=""
+    )
+    # 실행 주체 표시(`ai:proposal:<id>`).
+    executor_principal = models.CharField(max_length=100, blank=True, default="")
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING)
+    version = models.PositiveIntegerField(default=1)
+    decided_by_user = models.CharField(max_length=64, blank=True, default="")
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decision_note = models.TextField(blank=True, default="")
+    edited = models.BooleanField(default=False)
+    expires_at = models.DateTimeField()
+    # 멱등 키 = id. `Action.execute` 에 넘긴다.
+    execution_key = models.CharField(max_length=26, blank=True, default="")
+    # 실행 임대 — 이 시각까지 `executing` 을 잡은 워커가 있다. 지나면 다른 워커가 같은 키로 다시.
+    lease_until = models.DateTimeField(null=True, blank=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    result = models.JSONField(null=True, blank=True)
+    # failed 의 까닭: forbidden·approver_revoked·origin_inactive·target_changed·error 코드.
+    failure = models.CharField(max_length=64, blank=True, default="")
+    created_at = models.DateTimeField(default=now)
+    executed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [  # noqa: RUF012 — Django Meta
+            models.Index(fields=["tenant", "status", "created_at"], name="kit_ai_proposal_status"),
+            models.Index(fields=["status", "lease_until"], name="kit_ai_proposal_lease"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.action_key}:{self.pk}:{self.status}"

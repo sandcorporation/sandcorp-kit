@@ -8,10 +8,11 @@ import json
 from django.http import FileResponse, HttpRequest, JsonResponse, StreamingHttpResponse
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
-from booking import services
+from booking import inquiries, services
 from booking.lists import BOOKINGS
 from booking.models import READ_BOOKING, UPDATE_STUDENT, Booking, Course
 from booking.sheets import BOOKING_SHEET, STUDENT_SHEET
+from sandcorp_kit.ai.http import proposal_json
 from sandcorp_kit.core.errors import InvalidArgs, NotFound
 from sandcorp_kit.core.listing import list_response
 from sandcorp_kit.perm.check import current_principal, require_scope
@@ -106,3 +107,12 @@ def booking_change_course(request: HttpRequest, booking_id: int) -> JsonResponse
     except (Booking.DoesNotExist, Course.DoesNotExist) as error:
         raise NotFound("예약 또는 수업이 없다") from error
     return _booking_json(booking, principal.scopes)
+
+
+@require_POST
+def inquiry_draft(request: HttpRequest, inquiry_id: int) -> JsonResponse:
+    """AI 답장 초안을 승인 큐에 올린다 → 201 제안. 승인은 다른 직원이 `/kit/ai/proposals/…`."""
+    proposal = inquiries.draft_reply(current_principal(request), inquiry_id)
+    return JsonResponse(
+        proposal_json(proposal), status=201, json_dumps_params={"ensure_ascii": False}
+    )

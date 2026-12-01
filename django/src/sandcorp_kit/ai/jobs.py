@@ -8,3 +8,11 @@ from sandcorp_kit.jobs.registry import JobContext, periodic
 def settle_stale(run: JobContext) -> str:
     """15분 넘게 정산 안 된 예약을 최대 비용으로 확정한다."""
     return f"settled={budget.settle_stale()}"
+
+
+@periodic("ai.proposals", cron="* * * * *", scope="tenant", missed="skip")
+def sweep_proposals(run: JobContext) -> dict[str, int]:
+    """만료 표시, 남은 승인 실행, 임대가 끝난 `executing` 을 같은 멱등 키로 다시 실행."""
+    from sandcorp_kit.ai import queue
+
+    return queue.sweep()

@@ -88,3 +88,4 @@ def expire_unpaid(run: JobContext) -> object: ...
 - `mcp.purge_confirm_tokens`(global, 매일 03:30 서울): 쓴 confirm_token 기록 정리(mcp.md).
 - `sheets.purge_imports`(tenant, 매일 03:40 서울): 보관 기간 지난 가져오기 원본 지우기(sheets.md 「보관」).
 - `ai.settle_stale`(tenant, 5분마다, 놓치면 건너뜀): 15분 넘게 정산 안 된 AI 예약을 최대 비용으로 확정(ai.md 「비용」).
+- `ai.proposals`(tenant, 매분, 놓치면 건너뜀): 승인 큐 만료 표시, 남은 승인 실행, 임대가 끝난 실행을 같은 멱등 키로 다시(ai.md 「승인 큐」).

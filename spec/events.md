@@ -10,4 +10,7 @@
 | `notify.message.delivered` | `message`(수신자 단말까지 전달, `status=delivered`). 동기 신호 |
 | `jobs.run.failed` | `run`(`JobRun`, 하위·global 실행이 `failed`·`timeout` 으로 끝남). 동기 신호 — 상태를 바꾼 트랜잭션 안(spec/modules/jobs.md) |
 | `ai.run.completed` | `run`(`AiRun`, 끝 상태 ok·refused·error·budget_exceeded). 동기 신호 — 정산(또는 한도 거부) 트랜잭션 안(spec/modules/ai.md 「흐름」). 대체 모델로 넘어가면 시도마다 한 번 |
+| `ai.proposal.created` | `proposal`(`Proposal`, `pending`). 동기 신호 — 만든 트랜잭션 안(spec/modules/ai.md 「승인 큐」) |
+| `ai.proposal.decided` | `proposal`(`approved`·`rejected`, 사람 결정). 동기 신호 — 결정 트랜잭션 안 |
+| `ai.proposal.executed` | `proposal`(`executed`·`failed`). 동기 신호 — 끝 상태를 쓴 트랜잭션 안 |
 | `sheets.import.committed` | `job`(`ImportJob`, `status=committed`), `spec`(SheetSpec), `principal`(via=import). 동기 신호 — 확정 트랜잭션 안(spec/modules/sheets.md 「확정」) |

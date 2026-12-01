@@ -74,6 +74,7 @@ Streamable HTTP 한 엔드포인트. POST 한 번에 JSON 한 답 — SSE·세�
 | 모르는 도구 | `-32602`, `data.error = "unknown_tool"` | 없음 |
 | 도구 스코프가 실효 스코프에 없음 | 「스코프」 | 보안 기록만 |
 | 인자 모델 밖 키, 타입·범위 위반(`confirm_token` 이 문자열이 아님 포함) | `-32602` `invalid_args`, `data = {"error": "invalid_args", "fields": {<필드>: ["invalid_args"]}}` | `invalid_args` |
+| 사람 승인 도구(`approval="human"`) | 실행하지 않고 승인 큐 제안 `{"status": "pending_approval", "proposal_id"}`(spec/modules/ai.md 「MCP 사람 승인 도구」) | `pending_approval` |
 | 확인 도구인데 `confirm_token` 없음 | 「재확인」의 미리보기 답(`isError: false`), handler 는 돌지 않는다 | `confirm_issued` |
 | `confirm_token` 을 받지 않음 | 도구 오류 `invalid_confirm_token`, 보안 기록 `mcp.confirm` | `denied` |
 | handler 가 `ToolError(code, message)` | `result.isError = true`, `structuredContent = {"error": code, "message": message}` | `tool_error` |

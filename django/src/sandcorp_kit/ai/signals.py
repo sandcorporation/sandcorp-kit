@@ -2,8 +2,14 @@
 
 - `run_completed` (`ai.run.completed`): 호출 한 번이 끝났다
   (ok·refused·error·budget_exceeded). 인자 `run`.
+- `proposal_created` (`ai.proposal.created`): 제안이 생겼다(pending). 인자 `proposal`.
+- `proposal_decided` (`ai.proposal.decided`): 사람이 승인·반려했다. 인자 `proposal`.
+- `proposal_executed` (`ai.proposal.executed`): 실행이 끝났다(executed·failed). 인자 `proposal`.
 """
 
 from django.dispatch import Signal
 
 run_completed = Signal()
+proposal_created = Signal()
+proposal_decided = Signal()
+proposal_executed = Signal()

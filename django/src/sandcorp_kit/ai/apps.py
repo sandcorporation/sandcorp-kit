@@ -11,4 +11,5 @@ class AiConfig(AppConfig):
 
         from sandcorp_kit.ai import checks  # noqa: F401 — 시스템 점검 등록
 
-        autodiscover_modules("prompts")  # 앱마다 `prompts.py` 의 `default_prompt(...)` 를 읽는다
+        # 앱마다 `prompts.py`(기본 판)·`actions.py`(`@action`)를 읽는다
+        autodiscover_modules("prompts", "actions")

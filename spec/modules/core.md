@@ -331,6 +331,9 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `ai_not_configured` | 500 | 용도 경로나 모델 단가가 설정에 없다(ai) |
 | `prompt_missing` | 500 | 프롬프트 키의 활성 판도 기본 판도 없다(ai) |
 | `prompt_variable_missing` | 400 | 프롬프트 변수 값이 없다. `fields` 에 변수 이름(ai) |
+| `proposal_conflict` | 409 | 승인 큐 제안이 이미 결정됐거나 판이 바뀌었거나 만료됐다(ai) |
+| `self_approval` | 403 | 자기 요청(요청자·규칙 owner 와 같은 user_id)은 결정할 수 없다(ai, 보안 기록) |
+| `session_required` | 403 | 키트 웹 세션의 사람만 하는 동작이다 — 승인 큐 결정, 사람 요청자(ai, 보안 기록) |
 | `tenant_mismatch` | 400 | 테넌트 후보가 서로 다르다(보안 기록) |
 | `tenant_required` | 400 | 다중 모드에서 문맥 없이 테넌트 행에 닿았다 |
 | `cross_tenant_reference` | 400 | 다른 테넌트 행을 가리키거나 덮어쓰려 했다 |
