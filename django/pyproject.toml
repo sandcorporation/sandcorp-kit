@@ -64,6 +64,12 @@ ignore = ["RUF001", "RUF002", "RUF003"]
 "!src/sandcorp_kit/**" = ["TID251"]
 "src/sandcorp_kit/core/clock.py" = ["TID251"]
 "src/sandcorp_kit/core/ids.py" = ["TID251"]
+# 바깥 HTTP·소켓은 관문 전송 층만(design.md §4 M0.2 ③).
+"src/sandcorp_kit/core/outbound/wire.py" = ["TID251"]
+# 관문으로 옮기기 전 자리 — Y13(auth/outbound.py)·Y14(ai/providers.py·notify/solapi.py)가 지운다.
+"src/sandcorp_kit/auth/outbound.py" = ["TID251"]
+"src/sandcorp_kit/ai/providers.py" = ["TID251"]
+"src/sandcorp_kit/notify/solapi.py" = ["TID251"]
 
 # 키트 코드의 시각은 `core.clock.now()`, 식별자·난수는 `core.ids`(#65).
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
@@ -88,6 +94,15 @@ ignore = ["RUF001", "RUF002", "RUF003"]
 "os.urandom".msg = "sandcorp_kit.core.ids 를 쓴다"
 "django.utils.crypto.get_random_string".msg = "sandcorp_kit.core.ids 를 쓴다"
 "uuid.uuid7".msg = "sandcorp_kit.core.ids 를 쓴다"
+# 바깥 HTTP 는 관문 전송기만(design.md §4 M0.2 ③, spec/modules/core.md 「안전한 외부 HTTP」).
+"urllib.request".msg = "sandcorp_kit.core.outbound 전송기를 쓴다"
+"http.client".msg = "sandcorp_kit.core.outbound 전송기를 쓴다"
+"httpx".msg = "sandcorp_kit.core.outbound 전송기를 쓴다"
+"requests".msg = "sandcorp_kit.core.outbound 전송기를 쓴다"
+"urllib3".msg = "sandcorp_kit.core.outbound 전송기를 쓴다"
+"socket.create_connection".msg = "sandcorp_kit.core.outbound 전송기를 쓴다"
+"socket.getaddrinfo".msg = "sandcorp_kit.core.outbound 전송기를 쓴다"
+"socket.socket".msg = "sandcorp_kit.core.outbound 전송기를 쓴다"
 
 [tool.mypy]
 python_version = "3.12"
