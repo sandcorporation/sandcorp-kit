@@ -38,6 +38,7 @@
 | `core/tenant-isolation.json` | `TenantScoped` 우회·교차 FK | `django/tests/test_vectors_core_isolation.py` |
 | `core/tenant-resolution.json` | 요청 테넌트 문맥 해석·멤버십 | `django/tests/test_vectors_core_resolution.py` |
 | `core/list-query.json` | 목록 쿼리·필드 공개(검색·필터·정렬·집계의 필드 권한) | `django/tests/test_vectors_core_list.py` |
+| `audit/hash-chain.json` | 감사 해시 사슬의 해시 입력(정규 JSON)과 `row_hash` | `django/tests/test_audit_chain.py` |
 
 ### `core/tenant-isolation.json`
 
@@ -88,3 +89,10 @@
 - 목록: `status: 200`·`items`(행 이름 배열, **응답 순서 그대로** — 정렬하지 않는다)·`total`·`page`·`page_size`·`keys`(항목 키의 정렬된 합집합, 모든 항목이 같은 키를 가진다. 항목이 없으면 `[]`)
 - 집계: `status: 200`·`groups`(`key` 의 FK 값은 픽스처 이름)·`total`
 - 거부: `status: 400`·`error: "invalid_filter"`·`fields`(인자 이름 → `["invalid_filter"]`)
+
+### `audit/hash-chain.json`
+
+`fixtures`: 없음. 사례 입력 `row` 는 해시 입력 객체 그대로다(spec/modules/audit.md 「해시 사슬」의 19개 키).
+실행기는 `row` 로 감사 행을 만들고(`at` 은 시각으로 읽는다) 해시 입력을 다시 뽑아 `row` 와 같은지 본 뒤 해시를 낸다.
+
+`expect`: `row_hash`(소문자 16진 64자), 있으면 `canonical`(정규 JSON 문자열 — 키 순서·이스케이프 확인용).

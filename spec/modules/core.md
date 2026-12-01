@@ -119,6 +119,11 @@ privacy 의 마스킹은 이 위에 얹는 추가 층이다.
 | `read_scope` | 주체의 `scopes` 에 이 스코프가 없으면 필드를 **읽을 수 없다** |
 | `secret` | 누구도 읽을 수 없다. 목록 정의에 넣으면 정의 오류. `read_scope` 와 같이 두지 않는다 |
 
+`secret` 필드는 로그에서도 지운다. 로그 필터 `sandcorp_kit.core.logs.RedactSecrets` 가 로그 레코드의
+`args`(사전·순서열, 안쪽까지)·사전 `msg`·`extra` 에서 `secret` 필드 이름(설치된 모델 전체)과 `password` 키의 값을
+`***` 로 바꾼다. 형식 문자열에 값을 직접 넣은 문자열은 알아볼 수 없으니 값은 인자로 넘긴다. 감사 기록은
+`secret` 필드 값을 `["***","***"]` 로 남긴다(spec/modules/audit.md).
+
 관계 경로(`student__phone`)는 **모든 마디**를 읽을 수 있어야 읽을 수 있다(끝 필드 포함).
 읽을 수 없는 필드는
 
@@ -201,7 +206,8 @@ MCP 쪽(K11·K12)은 같은 정의를 keyset `cursor` 로 감싸 정렬 키가 �
 - `message` 는 사람용이다. 클라이언트는 `error` 코드로 판단한다.
 - 401/403 은 authkit 표를 따른다(인증 티켓 K07·K08 이 더한다).
 
-Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 형식으로 답한다. 뷰가 직접 답할 때는 `error_response(code, message, status, fields=…)`.
+Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 형식으로 답하고 신호
+`kit_error_answered(request, error)` 를 보낸다. `security = True` 인 오류는 감사 모듈이 보안 기록에 남긴다. 뷰가 직접 답할 때는 `error_response(code, message, status, fields=…)`.
 
 ## 오류 코드
 
@@ -210,9 +216,10 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `invalid_filter` | 400 | 목록 쿼리 인자가 허용 밖·읽을 수 없는 필드·틀린 값이다 |
 | `invalid_args` | 400 | 요청 본문 인자가 틀렸다(`fields` 에 인자별 코드) |
 | `unauthenticated` | 401 | 로그인·토큰이 없다 |
+| `insufficient_scope` | 403 | 주체에게 그 동작의 스코프가 없다(보안 기록) |
 | `not_found` | 404 | 없는 행. 다른 테넌트의 행도 같다 |
 | `feature_unavailable` | 501 | 선택 모듈이 없다(본문에 `module`) |
-| `tenant_mismatch` | 400 | 테넌트 후보가 서로 다르다 |
+| `tenant_mismatch` | 400 | 테넌트 후보가 서로 다르다(보안 기록) |
 | `tenant_required` | 400 | 다중 모드에서 문맥 없이 테넌트 행에 닿았다 |
 | `cross_tenant_reference` | 400 | 다른 테넌트 행을 가리키거나 덮어쓰려 했다 |
-| `tenant_forbidden` | 403 | 없는·정지된 테넌트, 또는 활성 멤버십 없음 |
+| `tenant_forbidden` | 403 | 없는·정지된 테넌트, 또는 활성 멤버십 없음(보안 기록) |

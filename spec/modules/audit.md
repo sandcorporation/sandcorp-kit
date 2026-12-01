@@ -1,0 +1,153 @@
+# audit — 감사 로그·변경 이력
+
+설계: [`docs/design.md`](../../docs/design.md) M4. 벡터: [`vectors/audit/`](../vectors/audit/).
+HTTP 규약: [`openapi/audit.yaml`](../openapi/audit.yaml). 이벤트: 없음(감사가 이벤트의 끝).
+
+## 설정
+
+```python
+SANDCORP_KIT = {
+    "AUDIT": {"HASH_CHAIN": True},  # 기본 False. 켜면 행마다 앞 행 해시를 잇는다
+}
+MIDDLEWARE = [
+    ...,
+    "sandcorp_kit.audit.middleware.AuditMiddleware",   # TenantMiddleware 앞
+    "sandcorp_kit.core.middleware.TenantMiddleware",
+]
+```
+
+## 데이터 모델
+
+### AuditEvent
+
+업무 변경과 보안 기록이 **한 표**(`kit_audit_event`)를 쓰고 `kind` 로 가른다. 추가만 한다(수정·삭제 API 없음).
+
+| 필드 | 타입 | 규칙 |
+|---|---|---|
+| `id` | ULID(26) | |
+| `kind` | `change`·`security` | `change` = 업무 변경, `security` = 보안 기록(`SecurityEvent`) |
+| `tenant` | Tenant id \| null | 테넌트를 정하기 전의 거부(`tenant_mismatch`)는 null. DB FK 제약 없음(아래 「두 저장 경로」) |
+| `at` | 시각(마이크로초) | 행을 만든 때 |
+| `actor_sub`·`actor_kind`·`actor_display` | 문자열 | 감사 문맥의 주체(`Principal.sub`·`kind`·`display`). 문맥이 없으면 `""`·`system`·`""`, 요청인데 로그인이 없으면 `""`·`anonymous`·`""` |
+| `via` | `web`·`api`·`mcp`·`ai`·`job`·`import` | 주체의 `via`. 문맥 없음 → `job`, 익명 요청 → `web` |
+| `action` | `<자원>.<동작>` | 업무 변경은 `<label>.created`·`.updated`·`.deleted` 또는 서비스가 정한 이름. 보안 기록은 거부된 스코프(`booking.confirm`) 또는 `tenant.resolve`·`request.denied` |
+| `target_type`·`target_id` | 문자열 | `track` label 과 pk 문자열. 없으면 `""` |
+| `changes` | `{필드: [이전, 이후]}` | 바뀐 필드만. 만들 때 이전 `null`, 지울 때 이후 `null`. `secret` 필드는 `["***","***"]` |
+| `meta` | JSON 객체 | 보안 기록은 `reason`(거부 까닭 코드)을 담는다. `secret` 필드 이름의 키는 값이 `***` 로 바뀐다. AI 초안이면 `ai_draft`(M5) |
+| `request_id` | 문자열 | 감사 문맥의 요청 id |
+| `ip` | 문자열 | 요청의 `REMOTE_ADDR`(`X-Forwarded-For` 는 믿지 않는다). privacy 마스킹은 K30 |
+| `result` | `ok`·`denied`·`error` | 업무 변경은 `ok`, 보안 기록은 `denied` |
+| `chain`·`chain_seq`·`prev_hash`·`row_hash` | | 「해시 사슬」. 사슬이 꺼져 있으면 `""`·null·`""`·`""` |
+
+`changes`·`meta` 값은 JSON 의 null·참거짓·정수·문자열·배열·객체만 쓴다. 실수·Decimal·UUID 는 문자열,
+날짜·시각은 ISO 8601 문자열로 바꿔 저장한다(언어마다 실수 표기가 달라 해시가 갈리지 않게).
+
+### AuditChainHead
+
+| 필드 | 규칙 |
+|---|---|
+| `chain` | 사슬 이름(기본 키) |
+| `last_seq` | 마지막 행의 `chain_seq`(빈 사슬 0) |
+| `last_hash` | 마지막 행의 `row_hash`(빈 사슬은 시작 해시) |
+
+## 감사 문맥
+
+누가·어느 요청·어디서를 기록에 붙인다.
+
+- 요청: `AuditMiddleware` 가 연다. `request_id` 는 들어온 `X-Request-ID` 가 `[A-Za-z0-9._-]{1,64}` 이면 그것, 아니면 새 ULID. 응답 헤더 `X-Request-ID` 로 돌려준다. 주체는 테넌트 미들웨어가 정한 요청 주체를 **쓸 때** 읽는다.
+- 요청 밖(작업·MCP·가져오기·AI): `with audit_context(principal, request_id=…, ip=…):`. 출처는 그 주체의 `via` 다.
+
+## 두 저장 경로
+
+| 경로 | 쓰는 곳 | 롤백 |
+|---|---|---|
+| ① 업무 변경 `record_change` (`track` 이 부름) | 업무와 **같은 연결·트랜잭션** | 업무가 롤백되면 같이 없다 |
+| ② 보안 기록 `record_security`·`deny` | 쓰기마다 새로 여는 **별도 DB 연결**(autocommit), 쓰고 바로 닫는다 | 업무가 롤백돼도 남는다 |
+
+- 보안 기록 대상: 권한(스코프) 거부, `tenant_mismatch`·`tenant_forbidden`, (뒤 티켓) 인증 실패·확인 토큰 거부·원문 열람 거부.
+- 같은 감사 문맥(요청) 안의 같은 `(action, reason)` 은 1건이다. 서비스가 `deny` 로 남긴 거부가 응답 때 다시 남지 않는다.
+- 업무 트랜잭션은 아직 커밋되지 않은 테넌트를 만들었을 수 있으므로 `tenant` 에 DB FK 제약을 걸지 않는다(별도 연결이 그 행을 기다리면 같은 스레드에서 교착).
+- SQLite 는 다른 연결이 쓰는 동안 잠기므로 같은 연결에 쓴다 — 롤백되면 같이 없다. SQLite 는 시험 전용이다.
+- 시험(PostgreSQL·MySQL): 시험 트랜잭션을 롤백해도 보안 기록은 남는다. `django/conftest.py` 가 다음 시험 전에 지운다(`forget_committed_security_log`).
+
+Django:
+
+```python
+from sandcorp_kit.audit.security import deny
+
+if "booking.confirm" not in principal.scopes:
+    raise deny("booking.confirm", target=booking)   # 기록하고 403 insufficient_scope 를 돌려준다
+```
+
+코어 미들웨어가 `KitError` 를 응답으로 바꿀 때 신호 `kit_error_answered` 를 보내고, 감사가 `security = True`
+인 오류(`insufficient_scope`·`tenant_mismatch`·`tenant_forbidden`)를 `reason` = 오류 코드로 남긴다.
+
+## 추적
+
+```python
+track(Booking, fields=["course", "student", "status", "memo"], exclude=[], label="booking")
+```
+
+- 앱 `ready()` 에서 부른다. `fields` 가 없으면 pk·`tenant` 를 뺀 모든 열. label 기본은 모델 이름 소문자, 두 모델이 같은 label 을 쓰면 설정 오류.
+- 저장 직전에 DB 에서 이전 값을 한 번 읽어(질의 1회) 바뀐 필드만 남긴다. `update_fields` 가 있으면 그 필드만 본다. 바뀐 것이 없으면 행을 쓰지 않는다.
+- FK 는 대상 pk 를 값으로 쓴다(키는 필드 이름 `course`).
+- 대량 `update()`·`bulk_*` 는 신호가 없다 — 서비스 함수가 `record_change(action, target_type=, target_id=, changes=)` 로 남긴다.
+- 바깥 트랜잭션 없이 저장하면 업무 저장과 감사 쓰기가 각각 커밋된다. 서비스 함수는 `transaction.atomic()` 안에서 고친다.
+
+## 조회
+
+`history(obj, scopes)` 와 HTTP `GET /kit/audit/<type>/<id>/` → 타임라인(오래된 것부터, `at`·`id` 순).
+
+```json
+{"items": [{"at": "2026-12-01T00:00:00.000000Z",
+            "actor": {"sub": "7", "kind": "user", "display": "teacher"},
+            "via": "web", "action": "booking.updated",
+            "changes": {"memo": ["", "창가 자리"]}, "ai_draft": null}]}
+```
+
+- 문맥 테넌트의 `kind=change` 행만. 다른 테넌트 객체는 빈 목록(존재를 드러내지 않는다).
+- 보는 주체가 읽을 수 없는 필드(`read_scope` 미보유)는 `changes` 에서 키째 빠진다. `secret` 은 저장 때 이미 `***`.
+- `<type>` 이 `track` label 이 아니면 404 `not_found`, 로그인이 없으면 401 `unauthenticated`.
+- Django: `path("kit/audit/", include(audit_urls(<요청 → Principal>)))` — 주체 함수는 스코프를 채운 주체를 낸다.
+
+## 해시 사슬
+
+`HASH_CHAIN` 을 켜면 행마다 앞 행의 해시를 잇는다(전자서명 증적 K29·접속기록 K30 이 쓴다).
+
+- **사슬 이름** `chain` = `<kind>:<tenant id>`, 테넌트가 없으면 `<kind>:-`. 업무 변경과 보안 기록은 다른 사슬이다(서로 다른 연결로 쓰므로).
+- **칸 번호** `chain_seq` 는 사슬 안에서 1부터 1씩.
+- **시작 해시**는 `0` 64개. 첫 행의 `prev_hash` 다.
+- **해시 입력**은 아래 19개 키를 가진 JSON 객체다(`row_hash` 는 넣지 않는다):
+  `id`, `chain`, `chain_seq`(정수), `kind`, `tenant`(id 문자열 또는 null), `at`, `actor_sub`, `actor_kind`,
+  `actor_display`, `via`, `action`, `target_type`, `target_id`, `changes`, `meta`, `request_id`, `ip`, `result`, `prev_hash`.
+- **`at` 표기**: UTC, `YYYY-MM-DDTHH:MM:SS.ffffffZ`(마이크로초 6자리 고정).
+- **정규 JSON**: 객체 키를 유니코드 코드 포인트 순으로(안쪽 객체도), 구분자 `,`·`:` 뒤 공백 없음, 비 ASCII 문자는 그대로(이스케이프하지 않음).
+  문자열 이스케이프는 `"`→`\"`, `\`→`\\`, U+0008·0009·000A·000C·000D → `\b`·`\t`·`\n`·`\f`·`\r`, 나머지 U+0000–001F → `\u00XX`(소문자 16진).
+  `/` 는 이스케이프하지 않는다. 정수는 10진, 앞 0 없음.
+- **`row_hash`** = 정규 JSON 의 UTF-8 바이트의 SHA-256, 소문자 16진 64자.
+- **붙이기**: `AuditChainHead` 행을 잠그고(`SELECT … FOR UPDATE`) `chain_seq = last_seq + 1`, `prev_hash = last_hash` 로 행을 넣고 머리를 고친다. 잠금은 트랜잭션 끝까지라 같은 사슬(= 같은 테넌트·kind)의 쓰기는 한 줄로 선다. 머리가 없으면 잠그지 않고 먼저 넣은 뒤 잠근다(MySQL 의 틈 잠금이 다른 연결을 막지 않게).
+- 사슬이 꺼져 있을 때 쓴 행은 사슬에 들지 않는다. 나중에 켜면 그때부터 1번이다.
+
+### 끊김 검사
+
+`manage.py kit_audit_verify [--chain <이름>] [--database <별칭>]` — 사슬마다 한 줄.
+
+```
+ok change:01JB… 4
+BROKEN change:01JC… #2: 칸 번호가 3 — 앞 행이 빠졌다
+```
+
+| 끊김 | 판단 |
+|---|---|
+| 앞 행이 빠졌다 | `chain_seq` 가 1, 2, 3… 으로 이어지지 않는다 |
+| 이음이 틀렸다 | `prev_hash` 가 앞 행의 `row_hash`(첫 행은 시작 해시)와 다르다 |
+| 행이 바뀌었다 | 다시 계산한 `row_hash` 가 저장된 값과 다르다 |
+| 끝 행이 빠졌다 | 머리의 `last_seq`·`last_hash` 가 마지막 행과 다르다, 또는 머리가 없다 |
+
+끊긴 사슬이 하나라도 있으면 종료 코드 1. 사슬 전체를 처음부터 다시 계산해 바꿔 쓴 위조는 이 검사로 알 수 없다 —
+바깥에 머리 해시를 남기는 것(K29 증적)이 그 몫이다.
+
+## 데모
+
+- `PATCH /api/bookings/<id>` `{"memo"?, "status"?}` — 한 트랜잭션. `status=confirmed` 는 `booking.confirm` 스코프(K05 전까지 Django 권한 `booking.confirm_booking`)가 필요하고, 없으면 403 `insufficient_scope` · 같이 보낸 메모도 롤백 · 보안 기록 1건.
+- `GET /kit/audit/booking/<id>/` 타임라인. 예약·학생을 추적하고(학생 `access_code_hash` 는 `***`, `phone` 은 `student.read_contact` 가 있을 때만 보인다), `HASH_CHAIN` 을 켠다.

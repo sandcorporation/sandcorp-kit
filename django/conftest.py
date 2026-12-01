@@ -12,6 +12,7 @@ import time
 from collections.abc import Generator
 
 import pytest
+from pytest_django import DjangoDbBlocker
 
 _CPU_LIMIT_SECONDS = float(os.environ.get("TEST_CPU_LIMIT", "1.0"))
 _spent_key = pytest.StashKey[float]()
@@ -48,3 +49,22 @@ def pytest_runtest_makereport(
                 " (TEST_CPU_LIMIT). 원인을 찾아 줄인다; 한도를 늘리지 않는다."
             )
     return report
+
+
+_security_writes_seen = 0
+
+
+@pytest.fixture(autouse=True)
+def _forget_security_log(django_db_blocker: DjangoDbBlocker) -> None:
+    """보안 기록은 별도 연결로 커밋돼 시험 트랜잭션을 롤백해도 남는다(PostgreSQL·MySQL).
+
+    앞 시험이 남긴 것을 이 시험 전에 지운다. 별도 연결 쓰기가 없었으면 아무것도 하지 않는다.
+    """
+    global _security_writes_seen
+    from sandcorp_kit.audit.security import forget_committed_security_log, separate_writes
+
+    if separate_writes() == _security_writes_seen:
+        return
+    with django_db_blocker.unblock():
+        forget_committed_security_log()
+    _security_writes_seen = separate_writes()
