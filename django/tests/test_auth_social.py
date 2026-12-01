@@ -10,7 +10,6 @@ from django.test import Client, override_settings
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.auth.jwks import JwksCache
 from sandcorp_kit.auth.models import ExternalIdentity, TotpDevice
-from sandcorp_kit.auth.outbound import Outbound, Reply, use_transport
 from sandcorp_kit.auth.social import SocialProfile, kakao_profile, naver_profile
 from sandcorp_kit.auth.testing import FakeProviders
 from sandcorp_kit.core.clock import FixedClock, use_clock
@@ -223,24 +222,15 @@ def test_profile_parsers() -> None:
 
 
 def test_jwks_cache_keeps_keys_and_limits_refetch(fakes: FakeProviders, clock: FixedClock) -> None:
-    calls: list[str] = []
-    down = False
-
-    def transport(call: Outbound) -> Reply:
-        calls.append(call.url)
-        if down:
-            raise OSError("down")
-        return fakes(call)
-
-    with use_transport(transport):
-        cache = JwksCache("https://www.googleapis.com/oauth2/v3/certs")
-        assert cache.key_for("kit-test-rsa-1") is not None
-        assert cache.key_for("unknown") is None
-        assert cache.key_for("unknown") is None  # 60초 안 재조회 없음
-        assert len(calls) == 2
-        down = True
-        clock.advance(601)
-        assert cache.key_for("kit-test-rsa-1") is not None  # 실패 중에는 옛 키
-        assert len(calls) == 3
-        assert cache.key_for("kit-test-rsa-1") is not None
-        assert len(calls) == 3
+    calls = fakes.net.resolved  # 받기를 시도할 때마다 이름을 한 번 푼다
+    cache = JwksCache("https://www.googleapis.com/oauth2/v3/certs")
+    assert cache.key_for("kit-test-rsa-1") is not None
+    assert cache.key_for("unknown") is None
+    assert cache.key_for("unknown") is None  # 60초 안 재조회 없음
+    assert len(calls) == 2
+    fakes.net.reply("https://www.googleapis.com/oauth2/v3/certs", fail="connect")
+    clock.advance(601)
+    assert cache.key_for("kit-test-rsa-1") is not None  # 실패 중에는 옛 키
+    assert len(calls) == 3
+    assert cache.key_for("kit-test-rsa-1") is not None
+    assert len(calls) == 3

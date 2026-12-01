@@ -6,9 +6,11 @@
     t.fetch("https://api.example/v1/x")
     assert [r.target for r in net.calls] == ["/v1/x"]
 
-응답 고정본은 (IP, 이름, 경로)마다다. `fail` 로 단계별 실패(`connect`·`tls`·`send`·`headers`·
-`body` — `body` 는 응답 머리 뒤 끊김), `seconds` 로 느린 흘림(가짜 시계를 그만큼 민다), 큰 `body` 로
-크기 초과, `headers={"Content-Encoding": "gzip"}` 로 압축을 흉내 낸다.
+응답 고정본은 (IP, 이름, 경로)마다다. `route(url, handler)` 는 고정본 대신 요청(`Request`)을 받아
+`FakeReply` 를 만드는 함수를 건다(가짜 제공자처럼 요청 본문을 보고 답하는 서버). `fail` 로 단계별
+실패(`connect`·`tls`·`send`·`headers`·`body` — `body` 는 응답 머리 뒤 끊김), `seconds` 로
+느린 흘림(가짜 시계를 그만큼 민다), 큰 `body` 로 크기 초과,
+`headers={"Content-Encoding": "gzip"}` 로 압축을 흉내 낸다.
 """
 
 from __future__ import annotations
@@ -16,7 +18,7 @@ from __future__ import annotations
 import ipaddress
 import json as jsonlib
 import urllib.parse
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from sandcorp_kit.core.outbound.errors import OutboundFailed, Stage, effect_of
@@ -34,6 +36,10 @@ class FakeReply:
     reason: str = "reset"
 
 
+type Handler = Callable[[Request], FakeReply]
+"""요청 하나 → 응답 고정본. `fail` 을 단 `FakeReply` 로 단계별 실패도 낸다."""
+
+
 class FakeNetwork:
     """`dns`: 이름 → 주소들(None 이면 해석 실패). 같은 이름에 `answers()` 로 차례 답(재결속)."""
 
@@ -46,7 +52,7 @@ class FakeNetwork:
         self._dns: dict[str, list[Sequence[str] | None]] = {
             host: [answer] for host, answer in (dns or {}).items()
         }
-        self._replies: dict[tuple[str, str, str], FakeReply] = {}
+        self._replies: dict[tuple[str, str, str], FakeReply | Handler] = {}
         self.calls: list[Request] = []
         self.resolved: list[str] = []
         self.clock = 0.0
@@ -56,6 +62,10 @@ class FakeNetwork:
     def answers(self, host: str, *answers: Sequence[str] | None) -> None:
         """해석할 때마다 차례로 낸다(마지막 답은 계속)."""
         self._dns[host] = list(answers)
+
+    def add_host(self, host: str, addresses: Sequence[str]) -> None:
+        """이름이 아직 없을 때만 주소를 둔다(시험이 먼저 정한 `dns` 를 덮지 않는다)."""
+        self._dns.setdefault(host, [list(addresses)])
 
     def reply(
         self,
@@ -70,18 +80,23 @@ class FakeNetwork:
         fail: Stage | None = None,
         reason: str = "reset",
     ) -> None:
+        merged = dict(headers or {})
+        if json is not None:
+            body = jsonlib.dumps(json).encode()
+            merged.setdefault("Content-Type", "application/json")
+        self._replies[self._key(url, ip)] = FakeReply(status, merged, body, seconds, fail, reason)
+
+    def route(self, url: str, handler: Handler, *, ip: str | None = None) -> None:
+        """그 주소의 요청을 `handler` 가 받아 답한다(같은 열쇠의 `reply` 를 바꾼다)."""
+        self._replies[self._key(url, ip)] = handler
+
+    def _key(self, url: str, ip: str | None) -> tuple[str, str, str]:
         parts = urllib.parse.urlsplit(url)
         host = parts.hostname or ""
         if ip is None:
             answer = self._dns.get(host, [None])[0]
             ip = answer[0] if answer else host
-        merged = dict(headers or {})
-        if json is not None:
-            body = jsonlib.dumps(json).encode()
-            merged.setdefault("Content-Type", "application/json")
-        self._replies[(_ip_key(ip), host, parts.path or "/")] = FakeReply(
-            status, merged, body, seconds, fail, reason
-        )
+        return (_ip_key(ip), host, parts.path or "/")
 
     # --- 이음매 ---
     def resolve(self, host: str, port: int) -> Sequence[str]:
@@ -99,6 +114,8 @@ class FakeNetwork:
         found = self._replies.get((_ip_key(request.ip), request.host, path))
         if found is None:
             raise OutboundFailed("connect", "none", "refused")
+        if not isinstance(found, FakeReply):
+            found = found(request)
         if found.fail in ("connect", "tls"):
             raise OutboundFailed(found.fail, "none", found.reason)
         self.calls.append(request)  # 요청 바이트가 나갔다

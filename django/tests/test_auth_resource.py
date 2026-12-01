@@ -11,7 +11,7 @@ from django.test import Client, override_settings
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.auth.jwks import clear_jwks_caches
 from sandcorp_kit.auth.models import ClientRoleAssignment, FederatedClient, FederatedSubject
-from sandcorp_kit.auth.outbound import use_transport
+from sandcorp_kit.auth.outbound import use_network
 from sandcorp_kit.auth.resource import metadata_url
 from sandcorp_kit.auth.testing import FakeIssuer
 from sandcorp_kit.auth.tokens import AccessToken
@@ -41,7 +41,7 @@ def clock() -> Iterator[FixedClock]:
 def idp(clock: FixedClock) -> Iterator[FakeIssuer]:
     issuer = FakeIssuer(ISS, JWKS, audience=AUD, tenant_claim="academy")
     clear_jwks_caches()
-    with use_transport(issuer):
+    with use_network(issuer.network):
         yield issuer
     clear_jwks_caches()
 
@@ -106,7 +106,7 @@ def test_same_sub_from_other_issuer_is_not_the_same_user(
             ],
         }
     }
-    with override_settings(SANDCORP_KIT=settings), use_transport(other):
+    with override_settings(SANDCORP_KIT=settings), use_network(other.network):
         token = other.token("idp-teacher", scope="booking.read", tenant="hanbit")
         response = Client().get(BOOKINGS, headers={"Authorization": f"Bearer {token}"})
     assert (response.status_code, response.json()["error"]) == (401, "invalid_token")
@@ -115,16 +115,10 @@ def test_same_sub_from_other_issuer_is_not_the_same_user(
 
 def test_untrusted_issuer_never_fetches_its_keys(clock: FixedClock, hanbit: Tenant) -> None:
     rogue = FakeIssuer("https://rogue.test", "https://rogue.test/jwks", audience=AUD)
-    fetched: list[str] = []
-
-    def spy(call: object) -> object:
-        fetched.append(str(call))
-        return rogue(call)  # type: ignore[arg-type]
-
-    with use_transport(spy):  # type: ignore[arg-type]
+    with use_network(rogue.network):
         token = rogue.token("x", scope="booking.read", tenant="hanbit")
         response = Client().get(BOOKINGS, headers={"Authorization": f"Bearer {token}"})
-    assert response.status_code == 401 and not fetched
+    assert response.status_code == 401 and not rogue.net.resolved and not rogue.net.calls
     assert _rejected("untrusted_issuer")
 
 

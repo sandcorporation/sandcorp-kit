@@ -66,8 +66,7 @@ ignore = ["RUF001", "RUF002", "RUF003"]
 "src/sandcorp_kit/core/ids.py" = ["TID251"]
 # 바깥 HTTP·소켓은 관문 전송 층만(design.md §4 M0.2 ③).
 "src/sandcorp_kit/core/outbound/wire.py" = ["TID251"]
-# 관문으로 옮기기 전 자리 — Y13(auth/outbound.py)·Y14(ai/providers.py·notify/solapi.py)가 지운다.
-"src/sandcorp_kit/auth/outbound.py" = ["TID251"]
+# 관문으로 옮기기 전 자리 — Y14(ai/providers.py·notify/solapi.py)가 지운다.
 "src/sandcorp_kit/ai/providers.py" = ["TID251"]
 "src/sandcorp_kit/notify/solapi.py" = ["TID251"]
 

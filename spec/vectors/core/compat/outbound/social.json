@@ -229,8 +229,16 @@
         ]
       },
       "expect": {
-        "status": 200,
-        "result": "ok"
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "profile"
+      },
+      "was": {
+        "expect": {
+          "status": 200,
+          "result": "ok"
+        },
+        "why": "Y13 — 관문 C5(core.md 「안전한 외部 HTTP」): 사설 주소로 풀린 사용자 정보 끝점은 연결 0 — 허용 목록(OUTBOUND.ALLOW)에 넣으면 됨"
       }
     },
     {
@@ -242,8 +250,16 @@
         ]
       },
       "expect": {
-        "status": 200,
-        "result": "ok"
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "exchange"
+      },
+      "was": {
+        "expect": {
+          "status": 200,
+          "result": "ok"
+        },
+        "why": "Y13 — 관문 C5(core.md 「안전한 외部 HTTP」): 사설 주소로 풀린 토큰 끝점은 연결 0(client_secret 이 나가지 않는다)"
       }
     },
     {
@@ -266,8 +282,16 @@
         }
       },
       "expect": {
-        "status": 200,
-        "result": "ok"
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "exchange"
+      },
+      "was": {
+        "expect": {
+          "status": 200,
+          "result": "ok"
+        },
+        "why": "Y13 — 관문 C5(core.md 「안전한 외部 HTTP」): 응답 압축(Content-Encoding 이 identity 아님)을 받지 않는다"
       }
     }
   ]

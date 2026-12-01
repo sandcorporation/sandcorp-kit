@@ -135,7 +135,7 @@ def validate_access_token(token: str, *, audience: str | None = None) -> AccessT
     if issuer.key_source is not None:
         key = issuer.key_source(kid)
     else:
-        key = jwks_cache(issuer.jwks_uri).key_for(kid)
+        key = jwks_cache(issuer.jwks_uri, issuer=issuer.iss).key_for(kid)
     if key is None or key.algorithm_name != alg:
         raise TokenRejected("unknown_kid")
     try:
