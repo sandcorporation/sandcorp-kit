@@ -7,13 +7,13 @@ from dataclasses import dataclass
 
 import pytest
 from booking.models import Booking, Course, Student
-from django.contrib.auth.models import Permission, User
 from django.db import connection
 from django.test import Client
 
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.core.context import with_tenant
-from sandcorp_kit.core.models import Membership, Tenant
+from sandcorp_kit.core.models import Tenant
+from tests.people import staff
 
 HANBIT = {"X-Tenant": "hanbit"}
 
@@ -25,16 +25,6 @@ class World:
     teacher: Client
     manager: Client
     outsider: Client
-
-
-def _staff(tenant: Tenant, username: str, *perms: str) -> Client:
-    user = User.objects.create(username=username)
-    Membership.objects.create(tenant=tenant, user=user, status="active")
-    for codename in perms:
-        user.user_permissions.add(Permission.objects.get(codename=codename))
-    client = Client()
-    client.force_login(user)
-    return client
 
 
 @pytest.fixture
@@ -49,9 +39,9 @@ def world() -> World:
     return World(
         hanbit,
         booking,
-        teacher=_staff(hanbit, "teacher"),
-        manager=_staff(hanbit, "manager", "confirm_booking"),
-        outsider=_staff(byeol, "outsider"),
+        teacher=staff(hanbit, "teacher", "staff"),
+        manager=staff(hanbit, "manager", "admin"),
+        outsider=staff(byeol, "outsider", "staff"),
     )
 
 

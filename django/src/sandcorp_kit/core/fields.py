@@ -20,6 +20,8 @@ from dataclasses import dataclass
 
 from django.db import models
 
+from sandcorp_kit.core.scopes import has_scope
+
 KIT_FIELDS_ATTR = "kit_fields"
 
 
@@ -54,4 +56,4 @@ def can_read(model: type[models.Model], name: str, scopes: Iterable[str]) -> boo
     rule = field_rule(model, name)
     if rule.secret:
         return False
-    return rule.read_scope is None or rule.read_scope in set(scopes)
+    return rule.read_scope is None or has_scope(scopes, rule.read_scope)

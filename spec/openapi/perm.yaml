@@ -1,0 +1,200 @@
+openapi: 3.1.0
+info:
+  title: sandcorp-kit perm — 역할 관리
+  version: 0.1.0
+  description: >-
+    규약 본문은 spec/modules/perm.md 「보호 규칙」. 데모(django/example)는 `/kit/perm/` 아래에 둔다.
+    보호 규칙 위반은 403 `role_protected` 이고 보안 기록 1건(meta.reason = 규칙 이름)이 남는다.
+    오류 형식은 core.yaml 과 같다.
+tags:
+  - name: perm
+paths:
+  /kit/perm/roles/:
+    get:
+      tags: [perm]
+      operationId: listRoles
+      summary: 문맥 테넌트에서 보이는 역할(전역 + 그 테넌트)
+      description: "`role.read` 필요"
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/X-Request-ID"
+      responses:
+        "200":
+          description: 전역 역할(키 순) 다음 테넌트 역할(키 순)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: "#/components/schemas/Role"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [perm]
+      operationId: cloneRole
+      summary: 역할 복제 — 테넌트 역할을 만든다
+      description: "`role.manage` 필요. 원본 스코프가 편집자 실효 스코프를 넘으면 `delegation_ceiling`"
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/X-Request-ID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [from, key]
+              additionalProperties: false
+              properties:
+                from: {type: string, description: 원본 역할 키}
+                key: {type: string, pattern: "^[a-z][a-z0-9_]{0,62}$"}
+                name: {type: string, minLength: 1, maxLength: 200, description: 없으면 원본 이름}
+            example: {from: staff, key: deputy, name: 부강사}
+      responses:
+        "201":
+          description: 만든 역할
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Role"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /kit/perm/roles/{key}/:
+    patch:
+      tags: [perm]
+      operationId: updateRole
+      summary: 테넌트 역할 고치기
+      description: >-
+        `role.manage` 필요. 전역·기본 역할은 `global_role`, 자기가 가진 역할은 `self_role`,
+        결과 스코프가 편집자 실효 스코프를 넘으면 `delegation_ceiling`.
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/X-Request-ID"
+        - {name: key, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                scopes: {type: array, items: {type: string}}
+                name: {type: string, minLength: 1, maxLength: 200}
+            example: {scopes: [booking.read]}
+      responses:
+        "200":
+          description: 고친 역할
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Role"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /kit/perm/members/{membership_id}/roles/{key}/:
+    parameters:
+      - $ref: "#/components/parameters/X-Tenant"
+      - $ref: "#/components/parameters/X-Request-ID"
+      - {name: membership_id, in: path, required: true, schema: {type: integer}}
+      - {name: key, in: path, required: true, schema: {type: string}}
+    put:
+      tags: [perm]
+      operationId: assignRole
+      summary: 멤버에게 역할 배정(이미 있으면 그대로 성공)
+      description: "`member.manage` 필요. 보호 규칙: self_role·owner_only·delegation_ceiling"
+      responses:
+        "200": {$ref: "#/components/responses/MemberRoles"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [perm]
+      operationId: unassignRole
+      summary: 멤버의 역할 해제(없으면 그대로 성공)
+      description: "`member.manage` 필요. 보호 규칙: self_role·owner_only·last_owner"
+      responses:
+        "200": {$ref: "#/components/responses/MemberRoles"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /kit/perm/members/{membership_id}/disable/:
+    post:
+      tags: [perm]
+      operationId: disableMembership
+      summary: 멤버십 비활성
+      description: "`member.manage` 필요. 보호 규칙: self_role·owner_only·last_owner"
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/X-Request-ID"
+        - {name: membership_id, in: path, required: true, schema: {type: integer}}
+      responses:
+        "200":
+          description: 비활성된 멤버십
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [membership, status]
+                properties:
+                  membership: {type: integer}
+                  status: {type: string, enum: [disabled]}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+components:
+  parameters:
+    X-Tenant:
+      name: X-Tenant
+      in: header
+      required: false
+      description: 다중 테넌트에서 테넌트 slug(spec/modules/core.md 「요청 해석」)
+      schema: {type: string}
+    X-Request-ID:
+      name: X-Request-ID
+      in: header
+      required: false
+      description: "`[A-Za-z0-9._-]{1,64}` 이면 감사 기록의 `request_id` 로 쓴다. 아니면 서버가 ULID 를 만든다"
+      schema: {type: string, pattern: "^[A-Za-z0-9._-]{1,64}$"}
+  responses:
+    Error:
+      description: >-
+        오류 형식(core.yaml). 403 은 `insufficient_scope`(스코프 없음) 또는 `role_protected`(보호 규칙),
+        404 는 다른 테넌트의 역할·멤버십도 같다.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+          example: {error: role_protected, message: 자기 역할은 배정·해제·편집할 수 없다, fields: {}}
+    MemberRoles:
+      description: 바뀐 뒤 멤버의 역할 키(정렬)
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [membership, roles]
+            properties:
+              membership: {type: integer}
+              roles: {type: array, items: {type: string}}
+  schemas:
+    Error:
+      type: object
+      required: [error, message, fields]
+      properties:
+        error: {type: string}
+        message: {type: string}
+        fields:
+          type: object
+          additionalProperties: {type: array, items: {type: string}}
+    Role:
+      type: object
+      required: [key, name, scopes, system, global]
+      properties:
+        key: {type: string}
+        name: {type: string}
+        scopes: {type: array, items: {type: string}, description: 정렬한 스코프 패턴(spec/modules/perm.md 「스코프 문법」)}
+        system: {type: boolean, description: 기본 역할(owner·admin·staff·viewer)}
+        global: {type: boolean, description: 전역 역할(tenant=null)}

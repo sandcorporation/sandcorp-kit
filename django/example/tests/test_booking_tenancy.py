@@ -4,11 +4,11 @@ from dataclasses import dataclass
 
 import pytest
 from booking.models import Booking, Course, Student
-from django.contrib.auth.models import User
 from django.test import Client, override_settings
 
-from sandcorp_kit.core.context import with_tenant
+from sandcorp_kit.core.context import default_tenant, with_tenant
 from sandcorp_kit.core.models import Membership, Tenant
+from tests.people import login, member
 
 pytestmark = pytest.mark.django_db
 
@@ -34,11 +34,8 @@ def _academy(slug: str) -> Academy:
 @pytest.fixture
 def world() -> tuple[Academy, Academy, Client]:
     hanbit, other = _academy("hanbit"), _academy("byeol")
-    staff = User.objects.create(username="staff")
-    Membership.objects.create(tenant=hanbit.tenant, user=staff, status="active")
-    client = Client()
-    client.force_login(staff)
-    return hanbit, other, client
+    membership = member(hanbit.tenant, "staff", "staff")
+    return hanbit, other, login(membership)
 
 
 def test_staff_reads_own_academy_booking(world: tuple[Academy, Academy, Client]) -> None:
@@ -132,12 +129,10 @@ def test_request_without_academy_is_refused(world: tuple[Academy, Academy, Clien
 
 @override_settings(SANDCORP_KIT={"TENANCY": "single"})
 def test_single_academy_needs_no_tenant_header() -> None:
-    staff = User.objects.create(username="owner")
+    client = login(member(default_tenant(), "owner", "staff"))
     course = Course.objects.create(name="수학 1반")
     student = Student.objects.create(name="가상 학생", phone="010-0000-0001")
     booking = Booking.objects.create(course=course, student=student)
-    client = Client()
-    client.force_login(staff)
 
     response = client.get(f"/api/bookings/{booking.pk}")
 

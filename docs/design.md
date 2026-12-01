@@ -167,7 +167,7 @@ SANDCORP_KIT = {
 | 이벤트 | `perm.denied`(보안 기록, M4), `perm.role.changed` |
 | 보호 규칙 | ① 위임 상한: 역할을 배정하거나 역할의 스코프를 고칠 때, 결과 스코프가 편집자 자신의 실효 스코프의 부분집합이어야 한다. ② 자기가 가진 역할의 스코프 편집 금지(자기 역할 배정·해제도 금지). ③ `tenant=null` 전역 역할·`system` 역할은 화면에서 수정 금지(복제만). ④ owner 역할은 owner만 배정·해제. ⑤ 마지막 owner 강등·삭제 금지 — 강등·삭제·멤버십 비활성은 같은 테넌트의 owner 배정 행 전체를 `SELECT … FOR UPDATE`로 잠근 뒤 남은 활성 owner 수를 세서 1 미만이면 거부(두 owner가 동시에 서로를 강등해도 하나는 실패). |
 
-**Django**: `kit_perm`. `@require_scope("booking.update")` 뷰 데코레이터, ninja `auth=` 어댑터(DRF `KitPermission`은 DRF 고객이 생길 때), Django admin `has_*_permission` 믹스인. 확장 지점 — `@rule`, 역할 선언 `KIT_ROLES`.
+**Django**: `kit_perm`. `@require_scope("booking.update")` 뷰 데코레이터, ninja `auth=` 어댑터(DRF `KitPermission`은 DRF 고객이 생길 때), Django admin `has_*_permission` 믹스인. 확장 지점 — `@rule`, 역할 선언 `SANDCORP_KIT["PERM"]["ROLES"]`.
 **Spring**: `kit-perm` — `@RequireScope`, Spring Security `PermissionEvaluator` 구현, JPA `Specification` 필터.
 **시험 기준**: `spec/vectors/perm/` 스코프 일치 벡터 / 토큰 스코프가 역할보다 넓어도 교집합만 / 객체 규칙 함수와 쿼리 필터가 같은 결과(속성 시험) / 마지막 owner 보호(owner 둘이 동시에 서로 강등 → 정확히 하나만 성공) / admin이 자기 역할에 `*` 추가 거부, 자기보다 넓은 역할 배정 거부, 전역 역할 수정 거부 / 클라이언트 주체에 서비스 역할이 없으면 모든 검사 거부 / 거부마다 보안 기록 1건(업무 롤백과 무관하게 남음).
 **범위 밖**: ABAC 정책 언어. 필드 단위 읽기는 M0 「필드 공개」(`read_scope`)가 맡고 privacy 마스킹은 추가 층.

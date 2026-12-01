@@ -12,11 +12,13 @@ from django.views.decorators.http import require_GET
 
 from sandcorp_kit.audit.chain import format_at
 from sandcorp_kit.audit.models import AuditEvent
+from sandcorp_kit.audit.security import deny
 from sandcorp_kit.audit.tracking import Tracked, label_of, tracked_by_label
 from sandcorp_kit.core.context import current_tenant
 from sandcorp_kit.core.errors import NotFound
 from sandcorp_kit.core.fields import field_rule
 from sandcorp_kit.core.principal import Principal
+from sandcorp_kit.core.scopes import has_scope
 
 
 class TimelineActor(TypedDict):
@@ -40,7 +42,7 @@ def timeline(tracked: Tracked, target_id: object, scopes: Iterable[str]) -> list
     hidden = {
         f.name
         for f in tracked.fields
-        if (scope := field_rule(tracked.model, f.name).read_scope) and scope not in held
+        if (scope := field_rule(tracked.model, f.name).read_scope) and not has_scope(held, scope)
     }
     events = AuditEvent.objects.filter(
         tenant_id=current_tenant().pk,
@@ -68,15 +70,23 @@ def history(obj: models.Model, scopes: Iterable[str] = ()) -> list[TimelineItem]
     return timeline(tracked, obj.pk, scopes)
 
 
+# 타임라인을 읽는 스코프. 없으면 403 `insufficient_scope` 와 보안 기록.
+AUDIT_READ = "audit.read"
+
 PrincipalOf = Callable[[HttpRequest], Principal]
 
 
 def audit_urls(principal_of: PrincipalOf) -> list[URLPattern]:
-    """`path("kit/audit/", include(audit_urls(<요청 → 주체>)))`. 주체의 스코프로 필드를 거른다."""
+    """`path("kit/audit/", include(audit_urls(<요청 → 주체>)))`.
+
+    `audit.read` 가 있어야 읽고, 주체의 스코프로 필드를 거른다.
+    """
 
     @require_GET
     def object_timeline(request: HttpRequest, target_type: str, target_id: str) -> JsonResponse:
         principal = principal_of(request)
+        if not has_scope(principal.scopes, AUDIT_READ):
+            raise deny(AUDIT_READ)
         tracked = tracked_by_label(target_type)
         if tracked is None:
             raise NotFound("감사 대상 종류가 없다")

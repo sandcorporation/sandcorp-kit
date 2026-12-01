@@ -6,3 +6,4 @@
 |---|---|
 | [`core.yaml`](core.yaml) | 오류 형식, 목록 쿼리 인자·응답(데모 `GET /api/bookings` 를 예로) |
 | [`audit.yaml`](audit.yaml) | 객체 이력 타임라인 `GET /kit/audit/{type}/{id}/`, 데모 예약 고치기 `PATCH /api/bookings/{id}` |
+| [`perm.yaml`](perm.yaml) | 역할 목록·복제·고치기, 멤버 역할 배정·해제, 멤버십 비활성 `/kit/perm/…` |

@@ -14,6 +14,7 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "sandcorp_kit.core",
     "sandcorp_kit.audit",
+    "sandcorp_kit.perm",
     "booking",
 ]
 MIDDLEWARE = [
@@ -22,6 +23,7 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "sandcorp_kit.audit.middleware.AuditMiddleware",
     "sandcorp_kit.core.middleware.TenantMiddleware",
+    "sandcorp_kit.perm.effective.ScopeMiddleware",
 ]
 ROOT_URLCONF = "config.urls"
 WSGI_APPLICATION = "config.wsgi.application"
@@ -54,6 +56,27 @@ SANDCORP_KIT = {
     "TENANT_DOMAIN": "academy.test",
     # 감사 행마다 앞 행 해시를 잇는다(spec/modules/audit.md 「해시 사슬」).
     "AUDIT": {"HASH_CHAIN": True},
+    # 학원 역할(spec/modules/perm.md 「데모」). owner 는 `*`.
+    "PERM": {
+        "ROLES": {
+            "admin": {
+                "name": "원장",
+                "scopes": [
+                    "role.*",
+                    "member.manage",
+                    "audit.read",
+                    "booking.*",
+                    "student.*",
+                    "course.*",
+                ],
+            },
+            "staff": {
+                "name": "강사",
+                "scopes": ["booking.read", "booking.update", "audit.read"],
+            },
+            "viewer": {"name": "열람자", "scopes": ["booking.read"]},
+        }
+    },
 }
 
 # `secret` 필드(학생 `access_code_hash` 등)는 로그에서 지운다.

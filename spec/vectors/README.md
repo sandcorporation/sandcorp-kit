@@ -39,6 +39,8 @@
 | `core/tenant-resolution.json` | 요청 테넌트 문맥 해석·멤버십 | `django/tests/test_vectors_core_resolution.py` |
 | `core/list-query.json` | 목록 쿼리·필드 공개(검색·필터·정렬·집계의 필드 권한) | `django/tests/test_vectors_core_list.py` |
 | `audit/hash-chain.json` | 감사 해시 사슬의 해시 입력(정규 JSON)과 `row_hash` | `django/tests/test_audit_chain.py` |
+| `perm/scopes.json` | 스코프 문법·보유·덮음·교집합 | `django/tests/test_vectors_perm_scopes.py` |
+| `perm/roles.json` | 역할 배정·복제·고치기·보호 규칙과 보안 기록 | `django/tests/test_vectors_perm_roles.py` |
 
 ### `core/tenant-isolation.json`
 
@@ -96,3 +98,23 @@
 실행기는 `row` 로 감사 행을 만들고(`at` 은 시각으로 읽는다) 해시 입력을 다시 뽑아 `row` 와 같은지 본 뒤 해시를 낸다.
 
 `expect`: `row_hash`(소문자 16진 64자), 있으면 `canonical`(정규 JSON 문자열 — 키 순서·이스케이프 확인용).
+
+### `perm/scopes.json`
+
+`fixtures`: 없음. 사례 `op` 와 입력(spec/modules/perm.md 「스코프 문법」):
+
+| `op` | 입력 | `expect` |
+|---|---|---|
+| `grammar` | `value` | `pattern`(가진 쪽에 둘 수 있나)·`scope`(구체 스코프인가) |
+| `has` | `held`·`scope` | `allowed`(참·거짓) |
+| `covers` | `held`·`wanted`(패턴 배열) | `covered`(위임 상한을 넘지 않나) |
+| `intersect` | `a`·`b` | `scopes`(정렬한 패턴 배열, 덮이는 패턴 없음) |
+
+### `perm/roles.json`
+
+`fixtures`: `global_roles`(선언 → `PERM.ROLES`), `tenants`, `tenant_roles`(테넌트 이름·키·스코프), `members`(이름 → 테넌트·역할·`status`).
+사례: `context`(테넌트 이름), `actor`(멤버 이름 또는 `system`), `op` 와 인자 — `list`, `assign`·`unassign`(`member`·`role`),
+`disable`(`member`), `update`(`role`·`scopes`), `clone`(`from`·`key`).
+
+`expect`: `status`, 성공이면 동작에 맞는 결과 — `list` 는 `keys`, 배정·해제는 `roles`, `disable` 은 `membership_status`, `update`·`clone` 은 `role` — 실패면 `error`,
+그리고 `security` — 그 요청의 보안 기록 `{action, reason}` 또는 `null`. 실패한 사례 뒤 역할·배정·멤버십 상태는 사례 전과 같아야 한다.

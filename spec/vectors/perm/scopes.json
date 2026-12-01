@@ -1,0 +1,350 @@
+{
+  "vector": "perm/scopes",
+  "spec": "spec/modules/perm.md#스코프-문법",
+  "description": "스코프 문법·보유 판단·위임 상한(부분집합)·교집합(토큰 ∩ 역할)",
+  "fixtures": {},
+  "cases": [
+    {
+      "name": "grammar_booking_dot_read",
+      "op": "grammar",
+      "value": "booking.read",
+      "expect": {
+        "pattern": true,
+        "scope": true
+      }
+    },
+    {
+      "name": "grammar_booking_dot_star",
+      "op": "grammar",
+      "value": "booking.*",
+      "expect": {
+        "pattern": true,
+        "scope": false
+      }
+    },
+    {
+      "name": "grammar_star",
+      "op": "grammar",
+      "value": "*",
+      "expect": {
+        "pattern": true,
+        "scope": false
+      }
+    },
+    {
+      "name": "grammar_read_contact_dot_read_contact",
+      "op": "grammar",
+      "value": "read_contact.read_contact",
+      "expect": {
+        "pattern": true,
+        "scope": true
+      }
+    },
+    {
+      "name": "grammar_Booking_dot_read",
+      "op": "grammar",
+      "value": "Booking.read",
+      "expect": {
+        "pattern": false,
+        "scope": false
+      }
+    },
+    {
+      "name": "grammar_booking",
+      "op": "grammar",
+      "value": "booking",
+      "expect": {
+        "pattern": false,
+        "scope": false
+      }
+    },
+    {
+      "name": "grammar_booking_dot_read_dot_all",
+      "op": "grammar",
+      "value": "booking.read.all",
+      "expect": {
+        "pattern": false,
+        "scope": false
+      }
+    },
+    {
+      "name": "grammar_booking_dot_re_dash_ad",
+      "op": "grammar",
+      "value": "booking.re-ad",
+      "expect": {
+        "pattern": false,
+        "scope": false
+      }
+    },
+    {
+      "name": "grammar_star_dot_read",
+      "op": "grammar",
+      "value": "*.read",
+      "expect": {
+        "pattern": false,
+        "scope": false
+      }
+    },
+    {
+      "name": "grammar_empty",
+      "op": "grammar",
+      "value": "",
+      "expect": {
+        "pattern": false,
+        "scope": false
+      }
+    },
+    {
+      "name": "grammar_booking_dot_",
+      "op": "grammar",
+      "value": "booking.",
+      "expect": {
+        "pattern": false,
+        "scope": false
+      }
+    },
+    {
+      "name": "has_exact_scope",
+      "op": "has",
+      "held": [
+        "booking.read"
+      ],
+      "scope": "booking.read",
+      "expect": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "has_other_action",
+      "op": "has",
+      "held": [
+        "booking.read"
+      ],
+      "scope": "booking.update",
+      "expect": {
+        "allowed": false
+      }
+    },
+    {
+      "name": "has_resource_wildcard",
+      "op": "has",
+      "held": [
+        "booking.*"
+      ],
+      "scope": "booking.confirm",
+      "expect": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "has_resource_wildcard_other_resource",
+      "op": "has",
+      "held": [
+        "booking.*"
+      ],
+      "scope": "student.read",
+      "expect": {
+        "allowed": false
+      }
+    },
+    {
+      "name": "has_prefix_is_not_resource",
+      "op": "has",
+      "held": [
+        "book.*"
+      ],
+      "scope": "booking.read",
+      "expect": {
+        "allowed": false
+      }
+    },
+    {
+      "name": "has_all_wildcard",
+      "op": "has",
+      "held": [
+        "*"
+      ],
+      "scope": "student.read_contact",
+      "expect": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "has_empty_holds_nothing",
+      "op": "has",
+      "held": [],
+      "scope": "booking.read",
+      "expect": {
+        "allowed": false
+      }
+    },
+    {
+      "name": "has_union_of_roles",
+      "op": "has",
+      "held": [
+        "booking.read",
+        "student.*"
+      ],
+      "scope": "student.read_contact",
+      "expect": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "covers_subset",
+      "op": "covers",
+      "held": [
+        "booking.*",
+        "member.manage"
+      ],
+      "wanted": [
+        "booking.read",
+        "member.manage"
+      ],
+      "expect": {
+        "covered": true
+      }
+    },
+    {
+      "name": "covers_wildcard_needs_wildcard",
+      "op": "covers",
+      "held": [
+        "booking.read",
+        "booking.update"
+      ],
+      "wanted": [
+        "booking.*"
+      ],
+      "expect": {
+        "covered": false
+      }
+    },
+    {
+      "name": "covers_star_needs_star",
+      "op": "covers",
+      "held": [
+        "booking.*",
+        "student.*"
+      ],
+      "wanted": [
+        "*"
+      ],
+      "expect": {
+        "covered": false
+      }
+    },
+    {
+      "name": "covers_star_covers_all",
+      "op": "covers",
+      "held": [
+        "*"
+      ],
+      "wanted": [
+        "*",
+        "booking.*"
+      ],
+      "expect": {
+        "covered": true
+      }
+    },
+    {
+      "name": "covers_empty_wanted",
+      "op": "covers",
+      "held": [],
+      "wanted": [],
+      "expect": {
+        "covered": true
+      }
+    },
+    {
+      "name": "covers_one_missing",
+      "op": "covers",
+      "held": [
+        "booking.*"
+      ],
+      "wanted": [
+        "booking.read",
+        "student.read"
+      ],
+      "expect": {
+        "covered": false
+      }
+    },
+    {
+      "name": "intersect_token_wider_than_role",
+      "op": "intersect",
+      "a": [
+        "booking.*",
+        "student.*"
+      ],
+      "b": [
+        "booking.read"
+      ],
+      "expect": {
+        "scopes": [
+          "booking.read"
+        ]
+      }
+    },
+    {
+      "name": "intersect_role_wider_than_token",
+      "op": "intersect",
+      "a": [
+        "booking.read"
+      ],
+      "b": [
+        "*"
+      ],
+      "expect": {
+        "scopes": [
+          "booking.read"
+        ]
+      }
+    },
+    {
+      "name": "intersect_disjoint",
+      "op": "intersect",
+      "a": [
+        "booking.read"
+      ],
+      "b": [
+        "student.read"
+      ],
+      "expect": {
+        "scopes": []
+      }
+    },
+    {
+      "name": "intersect_wildcards_meet",
+      "op": "intersect",
+      "a": [
+        "booking.*"
+      ],
+      "b": [
+        "booking.*",
+        "student.read"
+      ],
+      "expect": {
+        "scopes": [
+          "booking.*"
+        ]
+      }
+    },
+    {
+      "name": "intersect_redundant_folded",
+      "op": "intersect",
+      "a": [
+        "booking.read",
+        "booking.*"
+      ],
+      "b": [
+        "*"
+      ],
+      "expect": {
+        "scopes": [
+          "booking.*"
+        ]
+      }
+    }
+  ]
+}

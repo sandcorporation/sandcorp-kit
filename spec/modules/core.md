@@ -49,7 +49,7 @@ SANDCORP_KIT = {
 | `via` | `web` · `api` · `mcp` · `ai` · `job` · `import` | |
 | `tenant_id` | 문자열 또는 null | 문맥 테넌트 |
 | `membership_id` | 정수 또는 null | 문맥 테넌트의 멤버십 |
-| `scopes` | 문자열 집합 | 실효 스코프. perm 이 채운다 |
+| `scopes` | 문자열 집합 | 실효 스코프(와일드카드 그대로). perm 이 채운다 — 비교는 「스코프 문법」대로만 |
 | `display` | 문자열 | 사람용 이름 |
 
 ## 테넌트 문맥
@@ -116,7 +116,7 @@ privacy 의 마스킹은 이 위에 얹는 추가 층이다.
 | 규칙 | 뜻 |
 |---|---|
 | 허용 목록 | 출력·검색·필터·정렬·집계는 목록 정의에 적은 필드만(기본 거부) |
-| `read_scope` | 주체의 `scopes` 에 이 스코프가 없으면 필드를 **읽을 수 없다** |
+| `read_scope` | 주체가 이 스코프를 **가지지**(와일드카드 포함, spec/modules/perm.md 「스코프 문법」) 않으면 필드를 **읽을 수 없다** |
 | `secret` | 누구도 읽을 수 없다. 목록 정의에 넣으면 정의 오류. `read_scope` 와 같이 두지 않는다 |
 
 `secret` 필드는 로그에서도 지운다. 로그 필터 `sandcorp_kit.core.logs.RedactSecrets` 가 로그 레코드의
@@ -223,3 +223,4 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `tenant_required` | 400 | 다중 모드에서 문맥 없이 테넌트 행에 닿았다 |
 | `cross_tenant_reference` | 400 | 다른 테넌트 행을 가리키거나 덮어쓰려 했다 |
 | `tenant_forbidden` | 403 | 없는·정지된 테넌트, 또는 활성 멤버십 없음(보안 기록) |
+| `role_protected` | 403 | 역할 보호 규칙 위반(보안 기록, spec/modules/perm.md 「보호 규칙」) |
