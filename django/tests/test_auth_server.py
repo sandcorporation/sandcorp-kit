@@ -335,6 +335,8 @@ def test_cimd_client_from_recorded_claude(owner: Membership) -> None:
         browser = sign_in(owner.user_id)
         screen = browser.get("/oauth/authorize", params)
         assert screen.status_code == 200  # 처음 보는 클라이언트는 동의를 묻는다
+        # 이름은 문서가 정한다 — 누구의 문서인지 주소를 함께 보인다(#67-6).
+        assert CLAUDE_ID in screen.content.decode()
         client = OAuthClient.objects.get(client_id=CLAUDE_ID)
         assert client.type == OAuthClient.Type.PUBLIC
         assert client.name == "Claude"

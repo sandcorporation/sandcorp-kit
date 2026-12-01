@@ -176,7 +176,7 @@ RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected
 
 | 엔드포인트 | 하는 일 |
 |---|---|
-| `GET·POST oauth/authorize` | 로그인 안 했으면 `LOGIN_URL?next=`. 테넌트는 문맥 테넌트, 없으면 활성 멤버십이 하나뿐일 때 그것, 아니면 400 `tenant_required`. 제3자 클라이언트는 동의 화면(`POST decision=allow|deny`, CSRF), 퍼스트파티(`first_party`)와 이미 동의한 스코프는 바로 코드 |
+| `GET·POST oauth/authorize` | 로그인 안 했으면 `LOGIN_URL?next=`. 테넌트는 문맥 테넌트, 없으면 활성 멤버십이 하나뿐일 때 그것, 아니면 400 `tenant_required`. 제3자 클라이언트는 동의 화면(`POST decision=allow|deny`, CSRF — CIMD 클라이언트는 이름 옆에 `client_id` 주소도 보인다), 퍼스트파티(`first_party`)와 이미 동의한 스코프는 바로 코드 |
 | `POST oauth/token` | `authorization_code`·`refresh_token`. 응답 `Cache-Control: no-store` |
 | `POST oauth/revoke` | RFC 7009. 리프레시 토큰을 내면 그 패밀리 폐기. 모르는 토큰도 200 |
 | `GET·POST oauth/userinfo` | 키트가 발급한 `openid` 토큰만. `{"sub"}` |

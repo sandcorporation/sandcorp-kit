@@ -4,6 +4,7 @@
 <body>
 <main>
   <h1>{{ client.name|default:client.client_id }}</h1>
+  {% if client.metadata_url %}<p><code>{{ client.client_id }}</code></p>{% endif %}
   <p>{{ tenant.name }}</p>
   <ul>{% for scope in scopes %}<li>{{ scope }}</li>{% endfor %}</ul>
   <form method="post">
