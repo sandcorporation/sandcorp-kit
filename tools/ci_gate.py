@@ -1,0 +1,157 @@
+"""PR 검사(`.github/workflows/pr-check.yml`)의 계획과 판정.
+
+    python3 tools/ci_gate.py plan < 바뀐-파일-목록       # $GITHUB_OUTPUT 에 계획을 쓴다
+    python3 tools/ci_gate.py verdict --mode <light|full> --selected <잡,…> <잡>=<결과>…
+
+계획(`plan`, 환경변수 `EVENT_NAME`·`DRAFT`):
+  full   초안이 아닌 PR(opened·reopened·ready_for_review·synchronize), `main` push,
+         workflow_dispatch. 지원 행렬 전체와 web·vendor 를 돌린다.
+  light  초안 PR. PostgreSQL 16 칸·MySQL 8.4 칸·`extras none`·`ui` 만, 그리고 바뀐 경로가 걸린
+         web(데모 웹 Playwright)·vendor(납품 묶음).
+
+판정(`verdict`, 필수 검사 `pr-check`):
+  full   모든 잡이 success. 건너뜀(skipped)도 실패.
+  light  계획에 든 잡은 success, 들지 않은 잡은 success 또는 skipped.
+
+러너 기본 python3(3.12)로 돈다. 표준 라이브러리만 쓴다.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from fnmatch import fnmatchcase
+from typing import Literal
+
+Mode = Literal["light", "full"]
+
+# 지원 행렬(설계 명세 §3). light 는 각 표에서 light=True 인 칸만.
+POSTGRES = (
+    {"python": "3.12", "django": "5.2", "group": "django52", "db": "14", "light": False},
+    {"python": "3.13", "django": "6.0", "group": "django60", "db": "16", "light": True},
+    {"python": "3.14", "django": "6.1", "group": "django61", "db": "17", "light": False},
+)
+MYSQL = (
+    {"python": "3.13", "django": "5.2", "group": "django52", "db": "8.0", "light": False},
+    {"python": "3.14", "django": "6.1", "group": "django61", "db": "8.4", "light": True},
+)
+EXTRAS = (
+    {"combo": "none", "extras": "", "light": True},
+    {"combo": "auth", "extras": "--extra auth", "light": False},
+    {"combo": "mcp", "extras": "--extra mcp", "light": False},
+    {"combo": "auth+mcp", "extras": "--extra auth --extra mcp", "light": False},
+)
+
+ALWAYS = ("plan", "postgres", "mysql", "extras", "ui")
+PATH_JOBS: Mapping[str, tuple[str, ...]] = {
+    # 시각 기준선은 ui/visual/baseline 에 있다(django/example/web/playwright.config.ts).
+    "web": ("ui/**", "django/example/web/**"),
+    "vendor": (
+        "tools/vendor/**",
+        "tools/kit_vendor.py",
+        "tools/kit-vendor",
+        "tools/vendor-check.sh",
+        "pyproject.toml",
+        "**/pyproject.toml",
+        "uv.lock",
+        "**/uv.lock",
+        "package.json",
+        "**/package.json",
+        "package-lock.json",
+        "**/package-lock.json",
+        ".github/workflows/**",
+    ),
+}
+JOBS = (*ALWAYS, *PATH_JOBS)
+
+
+@dataclass(frozen=True)
+class Plan:
+    mode: Mode
+    selected: tuple[str, ...]
+
+    def outputs(self) -> dict[str, str]:
+        def cells(table: Sequence[Mapping[str, object]]) -> str:
+            rows = [
+                {k: v for k, v in row.items() if k != "light"}
+                for row in table
+                if self.mode == "full" or row["light"]
+            ]
+            return json.dumps(rows, separators=(",", ":"))
+
+        out = {
+            "mode": self.mode,
+            "selected": ",".join(self.selected),
+            "postgres": cells(POSTGRES),
+            "mysql": cells(MYSQL),
+            "extras": cells(EXTRAS),
+        }
+        out.update({job: str(job in self.selected).lower() for job in PATH_JOBS})
+        return out
+
+
+def _matches(path: str, patterns: Iterable[str]) -> bool:
+    # fnmatch 의 `*` 는 `/` 도 넘는다. `a/**` 는 a 아래 전부, `**/x` 는 어느 깊이의 x.
+    return any(fnmatchcase(path, p) for p in patterns)
+
+
+def plan(event: str, draft: bool, changed: Iterable[str]) -> Plan:
+    if event != "pull_request" or not draft:
+        return Plan("full", JOBS)
+    paths = [p.strip() for p in changed if p.strip()]
+    hit = tuple(job for job, pats in PATH_JOBS.items() if any(_matches(p, pats) for p in paths))
+    return Plan("light", (*ALWAYS, *hit))
+
+
+def verdict(mode: Mode, selected: Iterable[str], results: Mapping[str, str]) -> list[str]:
+    """실패 사유 목록. 비면 초록."""
+    chosen = set(selected)
+    errors = [f"{job}: 결과 없음" for job in JOBS if job not in results]
+    for job, result in results.items():
+        if result == "success":
+            continue
+        if mode == "light" and job not in chosen and result == "skipped":
+            continue
+        errors.append(f"{job}: {result}")
+    if mode == "full":
+        errors += [f"{job}: 계획에 없음" for job in JOBS if job not in chosen]
+    return errors
+
+
+def _main(argv: Sequence[str]) -> int:
+    parser = argparse.ArgumentParser(prog="ci_gate")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("plan")
+    v = sub.add_parser("verdict")
+    v.add_argument("--mode", choices=["light", "full"], required=True)
+    v.add_argument("--selected", required=True)
+    v.add_argument("results", nargs="*", metavar="잡=결과")
+    args = parser.parse_args(argv)
+
+    if args.cmd == "plan":
+        draft = os.environ.get("DRAFT", "") == "true"
+        p = plan(os.environ.get("EVENT_NAME", ""), draft, sys.stdin.read().splitlines())
+        lines = [f"{k}={v}" for k, v in p.outputs().items()]
+        print("\n".join(lines))
+        target = os.environ.get("GITHUB_OUTPUT")
+        if target:
+            with open(target, "a", encoding="utf-8") as f:
+                f.write("\n".join(lines) + "\n")
+        return 0
+
+    mode: Mode = "full" if args.mode == "full" else "light"
+    results = dict(item.split("=", 1) for item in args.results)
+    selected = [s for s in args.selected.split(",") if s]
+    errors = verdict(mode, selected, results)
+    for e in errors:
+        print(f"::error::{e}")
+    print(f"{mode}: {'초록' if not errors else '실패'}")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(_main(sys.argv[1:]))

@@ -1,15 +1,18 @@
 name: PR 검사
 
+# 초안 PR 은 가벼운 잡과 경로에 걸린 잡만, ready PR·main push·수동 실행은 전체 행렬(tools/ci_gate.py).
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: pr-check-${{ github.ref }}
+  group: pr-check-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -17,17 +20,44 @@ env:
 
 # 지원 행렬: docs/design.md §3. DB 서버는 시험용이며 러너 안에서만 열린다(비밀번호 없음).
 jobs:
+  # 행렬 칸과 경로 조건 잡을 고른다. 머지 커밋(HEAD)의 첫 부모가 기준 브랜치 끝이다.
+  plan:
+    name: 계획
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      selected: ${{ steps.plan.outputs.selected }}
+      postgres: ${{ steps.plan.outputs.postgres }}
+      mysql: ${{ steps.plan.outputs.mysql }}
+      extras: ${{ steps.plan.outputs.extras }}
+      web: ${{ steps.plan.outputs.web }}
+      vendor: ${{ steps.plan.outputs.vendor }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 2
+      - id: plan
+        run: |
+          if [ "$EVENT_NAME" = pull_request ]; then
+            git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed"
+          else
+            : > "$RUNNER_TEMP/changed"
+          fi
+          python3 tools/ci_gate.py plan < "$RUNNER_TEMP/changed"
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+
   postgres:
     name: Py ${{ matrix.python }} / Django ${{ matrix.django }} / PostgreSQL ${{ matrix.db }}
+    needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { python: "3.12", django: "5.2", group: django52, db: "14" }
-          - { python: "3.13", django: "6.0", group: django60, db: "16" }
-          - { python: "3.14", django: "6.1", group: django61, db: "17" }
+        include: ${{ fromJSON(needs.plan.outputs.postgres) }}
     services:
       db:
         image: postgres:${{ matrix.db }}
@@ -64,14 +94,13 @@ jobs:
 
   mysql:
     name: Py ${{ matrix.python }} / Django ${{ matrix.django }} / MySQL ${{ matrix.db }}
+    needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { python: "3.13", django: "5.2", group: django52, db: "8.0" }
-          - { python: "3.14", django: "6.1", group: django61, db: "8.4" }
+        include: ${{ fromJSON(needs.plan.outputs.mysql) }}
     services:
       db:
         image: mysql:${{ matrix.db }}
@@ -114,16 +143,13 @@ jobs:
   # extras 조합마다 그 조합만 깔고 앱 켜기·import·시스템 점검(tools/check_extras.py).
   extras:
     name: extras ${{ matrix.combo }}
+    needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { combo: none, extras: "" }
-          - { combo: auth, extras: "--extra auth" }
-          - { combo: mcp, extras: "--extra mcp" }
-          - { combo: auth+mcp, extras: "--extra auth --extra mcp" }
+        include: ${{ fromJSON(needs.plan.outputs.extras) }}
     defaults:
       run:
         working-directory: django
@@ -138,6 +164,7 @@ jobs:
   # 관리자 UI 키트(npm @sandcorp-kit/ui) — 잠금 그대로 설치(npm ci).
   ui:
     name: ui (lint·타입·단위·Storybook)
+    needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
@@ -158,6 +185,8 @@ jobs:
   # 데모 프런트(django/example/web, Next.js) + 데모 Django 로 브라우저 시나리오(타입 다섯).
   web:
     name: 데모 웹 (Playwright)
+    needs: plan
+    if: needs.plan.outputs.web == 'true'
     runs-on: ubuntu-24.04
     # 시각 기준선과 같은 환경(글꼴·렌더러)에서 찍는다. 판은 django/example/web 의 @playwright/test 와 같다.
     # 기준선 갱신도 이 이미지에서: `npx playwright test --project='visual-*' --update-snapshots=all`.
@@ -200,6 +229,8 @@ jobs:
   # 납품 묶음(K24, spec/vendor.md): 데모를 고객 저장소 꼴로 묶어 ① 공개 레지스트리만 ② 완전 차단에서 빌드·시험.
   vendor:
     name: 납품 묶음 (공개 레지스트리·완전 차단)
+    needs: plan
+    if: needs.plan.outputs.vendor == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -213,17 +244,26 @@ jobs:
       - run: tools/kit-vendor demo "$RUNNER_TEMP/demo" --with-deps
       - run: tools/vendor-check.sh "$RUNNER_TEMP/demo" online offline
 
-  # 행렬 전체의 결과를 모은 필수 검사 하나.
+  # 행렬 전체의 결과를 모은 필수 검사 하나. 초안은 계획 밖 잡의 건너뜀을 허용, ready 는 불허.
   pr-check:
     name: pr-check
     if: always()
-    needs: [postgres, mysql, extras, ui, web, vendor]
+    needs: [plan, postgres, mysql, extras, ui, web, vendor]
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          sparse-checkout: tools/ci_gate.py
+          sparse-checkout-cone-mode: false
       - run: >-
-          test "$POSTGRES" = success && test "$MYSQL" = success && test "$EXTRAS" = success
-          && test "$UI" = success && test "$WEB" = success && test "$VENDOR" = success
+          python3 tools/ci_gate.py verdict --mode "$MODE" --selected "$SELECTED"
+          plan="$PLAN" postgres="$POSTGRES" mysql="$MYSQL" extras="$EXTRAS"
+          ui="$UI" web="$WEB" vendor="$VENDOR"
         env:
+          MODE: ${{ needs.plan.outputs.mode || 'full' }}
+          SELECTED: ${{ needs.plan.outputs.selected }}
+          PLAN: ${{ needs.plan.result }}
           POSTGRES: ${{ needs.postgres.result }}
           MYSQL: ${{ needs.mysql.result }}
           EXTRAS: ${{ needs.extras.result }}
