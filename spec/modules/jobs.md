@@ -71,7 +71,7 @@ def expire_unpaid(run: JobContext) -> object: ...
      - 끝: 걸린 시간 > `timeout` 이면 `timeout`(output 유지), 아니면 `ok`.
      - 본문 예외: `attempts < retries+1` 이면 `pending`·1분 뒤 재시도, 아니면 `failed`(`error="<예외 이름>: <메시지>"`).
      - 다시 집힌(임대가 끝난) 행: 앞 워커가 죽었거나 멈췄다. `attempts > retries+1` 이면 돌지 않고 `timeout`(「임대 만료」), 아니면 다시 돈다.
-   - 본문 직전에 임대를 다시 확인·연장한다(`now + timeout + 60초`). 확인이 실패하면 돌지 않는다. 묶음에서 아직 차례가 오지 않은 행의 임대도 차례마다 이어 준다.
+   - 본문 직전에 임대를 다시 확인·연장한다 — 본문 있는 등록 작업은 `now + timeout + 60초`, 부모(테넌트 전체)·미등록 작업은 여유 `now + 60초` 만(`runner._lease_length`, 집을 때와 같은 길이). 확인이 실패하면 돌지 않는다. 묶음에서 아직 차례가 오지 않은 행의 임대도 차례마다 이어 준다.
    - 결과 기록은 **조건부**(`status=running AND attempts=<집은 때 값> AND locked_until >= now`, `now` 는 쓰는 순간). 임대가 끝난 뒤 늦게 끝난 워커의 기록은 — 다시 집혔든 아니든 — 버린다(E2 #81).
 4. **집계**: 하위가 모두 끝난 부모를 닫는다 — 하위에 `failed`·`timeout` 이 있으면 `failed`(`error="하위 실패 n건"`), 아니면 `ok`. `output` 은 하위 상태별 수(`failed=1 ok=2`, 테넌트가 없으면 `tenants=0`).
 

@@ -308,3 +308,65 @@ def test_jobrun_batch_slow_bodies_keep_tail_lease(clock: FixedClock, jobs: None)
     assert sorted(body.ran) == case["keys"]
     assert other == [expect["other_claimed"]]
     assert {r.status for r in JobRun.objects.all()} == {expect["status"]}
+
+
+def _tenants(n: int) -> None:
+    from sandcorp_kit.core.models import Tenant
+
+    for i in range(n):
+        Tenant.objects.create(slug=f"t{i}", name=f"테넌트{i}")
+
+
+def test_jobrun_run_now_slow_bodies_keep_tail_lease(clock: FixedClock, jobs: None) -> None:
+    """`kit_jobs run`(`run_now`)도 `step` 과 같은 `_keep` 길 — 테넌트 하위 회차가 느려도 뒤쪽
+    하위 회차가 다른 워커에게 다시 집히지 않고 한 번씩만 돈다."""
+    case = JOBRUN["batch_slow_bodies"]
+    _tenants(len(case["keys"]))
+    body = _Bodies(clock, case["advance_ms_each_body"], every=True)
+    periodic("t.job", scope="tenant", timeout=case["timeout_s"])(body)
+    other: list[int] = []
+
+    def claim_other(n: int) -> None:
+        if n == case["other_worker_claims_in_body"]:
+            other.append(len(runner.claim("w2")))
+
+    body.during = claim_other
+
+    root = runner.run_now("t.job", "w1")
+
+    expect = case["expect"]
+    assert len(body.ran) == len(case["keys"])
+    assert other == [expect["other_claimed"]]
+    assert root.status == expect["status"]
+    children = JobRun.objects.filter(parent=root)
+    assert {r.status for r in children} == {expect["status"]}
+    assert {r.attempts for r in children} == {1}
+
+
+def test_jobrun_run_now_reclaims_expired_child_once(clock: FixedClock, jobs: None) -> None:
+    """`run_now` 가 앞 워커가 죽어 임대가 끝난 하위 회차를 다시 집는다 — 한 번 더 돈다
+    (`attempts ≤ retries+1`), 아직 임대 안인 하위 회차는 건드리지 않는다."""
+    _tenants(2)
+    body = _Bodies(clock, 0, every=True)
+    periodic("t.job", scope="tenant", timeout=60, retries=1)(body)
+    at = START.replace(microsecond=0)
+    runner.create_run("t.job", WHOLE, at)
+    root = JobRun.objects.get(key="t.job", run_slot=WHOLE)
+    runner._fan_out(root)  # 부모를 펼친 상태(running·임대 없음)로 만든다
+    JobRun.objects.filter(pk=root.pk).update(status="running", attempts=1, locked_until=None)
+    dead, alive = list(JobRun.objects.filter(parent=root).order_by("pk"))
+    JobRun.objects.filter(pk=dead.pk).update(
+        status="running", attempts=1, locked_until=START - timedelta(seconds=1)
+    )
+    JobRun.objects.filter(pk=alive.pk).update(
+        status="running", attempts=1, locked_until=START + timedelta(minutes=5)
+    )
+
+    root = runner.run_now("t.job", "w1", at=at)
+
+    dead.refresh_from_db()
+    alive.refresh_from_db()
+    assert len(body.ran) == 1
+    assert (dead.status, dead.attempts) == ("ok", 2)
+    assert (alive.status, alive.attempts) == ("running", 1)
+    assert root.status == "running"

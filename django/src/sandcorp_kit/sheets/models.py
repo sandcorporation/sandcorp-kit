@@ -41,7 +41,7 @@ class ImportJob(TenantScoped):
     created_at = models.DateTimeField(default=now)
     locked_until = models.DateTimeField(null=True, blank=True)
     # 확정 주인 표지 — 잡을 때마다 1 올린다. 끝 쓰기·되돌림은 이 값과 마감을 함께 본다(E3 #82).
-    claims = models.PositiveIntegerField(default=0)
+    claims = models.PositiveIntegerField(default=0, db_default=0)
     committed_at = models.DateTimeField(null=True, blank=True)
     # 확정된 작업만 file_hash 를 여기 둔다 — (테넌트, 파일 해시) 재확정 금지(NULL 은 겹쳐도 됨).
     committed_hash = models.CharField(max_length=64, null=True, blank=True)  # noqa: DJ001 — NULL 은 유일 제약에서 겹쳐도 된다

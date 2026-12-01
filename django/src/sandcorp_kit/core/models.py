@@ -198,7 +198,7 @@ class Outbox(models.Model):
     max_attempts = models.PositiveIntegerField(default=8)
     locked_until = models.DateTimeField(null=True, blank=True)
     # 앞 시도가 닿았을 수 있다 — 다음 시도는 `lookup` 부터(재집기 뒤 조회가 일시 실패한 행, E1 #80).
-    lookup_first = models.BooleanField(default=False)
+    lookup_first = models.BooleanField(default=False, db_default=False)
     last_error = models.TextField(blank=True, default="")
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
     created_at = models.DateTimeField()
