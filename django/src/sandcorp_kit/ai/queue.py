@@ -37,7 +37,7 @@ from sandcorp_kit.audit.security import record_security, refuse
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import current_tenant
 from sandcorp_kit.core.errors import InvalidArgs, KitError, NotFound
-from sandcorp_kit.core.models import Membership, TenantScoped
+from sandcorp_kit.core.models import Membership
 from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
 from sandcorp_kit.core.scoped import get_scoped, scoped_update
 from sandcorp_kit.core.scopes import intersect, normalize
@@ -251,18 +251,11 @@ def _load(proposal_id: str) -> Proposal:
 
 
 def _target(proposal: Proposal) -> tuple[models.Model | None, bool]:
-    """(대상 행, 사라졌나)."""
+    """(대상 행, 사라졌나). 문맥 테넌트 밖의 행은 사라진 것과 같다."""
     if not proposal.target_type:
         return None, False
-    model = apps.get_model(proposal.target_type)
-    try:
-        if issubclass(model, TenantScoped):
-            return get_scoped(model, proposal.target_id), False
-        manager = model._default_manager
-        # check_tenancy: allow — 테넌트 없는 공용 모델(테넌트 행은 위 get_scoped)
-        return manager.get(pk=proposal.target_id), False
-    except model.DoesNotExist:
-        return None, True
+    row = actions.fetch_target(apps.get_model(proposal.target_type), proposal.target_id)
+    return row, row is None
 
 
 def _decider(principal: Principal, proposal: Proposal) -> None:

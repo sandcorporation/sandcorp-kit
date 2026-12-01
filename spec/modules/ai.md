@@ -172,7 +172,7 @@ def reply(ctx: ActionContext, payload) -> JSON: ...   # ctx.principal · ctx.exe
 | 근원(요청자)의 활성 멤버십 | `origin_inactive` |
 | `check(근원, scope, target)` — 근원 스코프 = `requested_scopes` ∩ 요청자의 지금 역할, 객체 규칙은 요청자 신원 | `forbidden`(보안 기록) |
 | 사람 결정이면 `check(승인자, scope, target)` — 승인자의 지금 역할 | `approver_revoked`(보안 기록) |
-| 대상 행이 남아 있다(모든 시도) · 판이 `target_version` 그대로(첫 시도만) | `target_changed` |
+| 대상 행이 문맥 테넌트 안에 남아 있다(모든 시도) · 판이 `target_version` 그대로(첫 시도만) | `target_changed` |
 
 통과하면 실행 주체 `Principal(iss="kit:ai", sub="proposal:<id>", kind="ai", via="ai", scopes=근원 스코프,
 membership_id=근원 멤버십)` 로 `execute(ctx, payload)`. 감사 문맥 `meta` 에 `proposal`·`approved_by`·

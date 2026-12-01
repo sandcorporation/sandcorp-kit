@@ -512,3 +512,25 @@ def _world(tenant: Tenant) -> World:
         kim = Student.objects.create(name="김하나", phone="01000000001", email="kim@x.test")
         inquiry = Inquiry.objects.create(student=kim, subject="보강", body="보강 언제예요?")
     return World(tenant, director, alice, bob, inquiry, FixedClock(NOON))
+
+
+# ── 대상 조회는 문맥 테넌트 안에서만(우회 매니저 없음) ───────────────────────
+
+
+def test_target_lookup_stays_in_tenant(world: World) -> None:
+    other = Tenant.objects.create(slug="other", name="다른")
+    with with_tenant(other):
+        foreign = Student.objects.create(name="남", phone="01000000009")
+    mine = Student.objects.create(name="내", phone="01000000008")
+    # TenantScoped: 남의 행은 없는 것과 같다
+    assert actions.fetch_target(Student, foreign.pk) is None
+    assert actions.version_of(foreign) == "gone"
+    assert actions.fetch_target(Student, mine.pk) == mine
+    # tenant FK 가 있는 비 TenantScoped: 남의 행은 없고, 전역 행(tenant=None)과 내 행은 보인다
+    global_role = Role.objects.get(key="staff", tenant=None)
+    foreign_role = Role.objects.create(key="x", name="x", tenant=other)
+    own_role = Role.objects.create(key="y", name="y", tenant=world.tenant)
+    assert actions.fetch_target(Role, foreign_role.pk) is None
+    assert actions.fetch_target(Role, global_role.pk) == global_role
+    assert actions.fetch_target(Role, own_role.pk) == own_role
+    assert actions.version_of(foreign_role) == "gone"

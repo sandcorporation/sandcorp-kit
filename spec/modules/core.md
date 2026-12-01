@@ -93,6 +93,21 @@ FK 대상 검사는 대상 행의 테넌트를 DB 에서 다시 읽어 비교한
 검사 대상은 `tenant` FK(→ `Tenant`)를 가진 모든 모델로 가는 FK다 — `TenantScoped` 뿐 아니라 `Membership` 도.
 대상의 `tenant` 가 null 일 수 있으면(전역 행) 테넌트 없는 행도 받는다.
 
+### tenant FK 가 있는 비 TenantScoped
+
+아래 모델은 `tenant` FK 를 갖지만 `TenantScoped` 가 아니다. 기본 매니저가 문맥 테넌트로 거르면 안 되는 자리에서 읽히기 때문이다. 이 모델들의 조회는 코드가 `tenant_id` 를 직접 건다. 다른 테넌트 행을 가리키는 FK 검사(위)는 이들에게도 걸린다.
+
+| 모델 | 까닭 |
+|---|---|
+| `Membership` | 요청 해석이 테넌트 문맥을 세우기 전에 읽는다 |
+| `Outbox`·`JobRun` | 워커가 문맥 없이 여러 테넌트 행을 잡고, 행의 테넌트로 문맥을 연다. 테넌트 없는 행(tenant 비움)도 있다 |
+| `WebhookEndpoint` | 대행사 웹훅의 URL id 가 테넌트를 정한다 — 찾기 전에는 문맥이 없다 |
+| `Role` | 전역 행(tenant 비움)과 테넌트 행을 함께 읽는다 |
+| `AuditEvent` | 테넌트 없는 보안 기록이 있고, 사슬 검증이 테넌트를 가로질러 읽는다 |
+| `ClientRoleAssignment`·`AuthorizationCode`·`Consent`·`RefreshTokenFamily`·`GrantVersion` | 인가 서버 끝점(토큰·동의)이 테넌트 문맥 밖에서 클라이언트·코드로 찾는다 |
+
+ai 제안의 대상(`actions.fetch_target`)이 이런 모델이면 문맥 테넌트 행과 전역 행만 본다. 다른 테넌트 행은 없는 것과 같다(실행 직전 `target_changed`).
+
 ### 정적 검사 `tools/check_tenancy.py`
 
 | 규칙 | 막는 것 |

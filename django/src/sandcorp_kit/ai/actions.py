@@ -22,11 +22,14 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Literal
 
-from django.core.exceptions import ImproperlyConfigured
+from django.core.exceptions import FieldDoesNotExist, ImproperlyConfigured
 from django.db import models
 
 from sandcorp_kit.ai.providers import JSON
+from sandcorp_kit.core.context import current_tenant
+from sandcorp_kit.core.models import Tenant, TenantScoped
 from sandcorp_kit.core.principal import Principal
+from sandcorp_kit.core.scoped import get_scoped
 from sandcorp_kit.core.scopes import is_scope
 
 if TYPE_CHECKING:
@@ -129,11 +132,35 @@ def unregister(key: str) -> None:
     _actions.pop(key, None)
 
 
+def fetch_target[M: models.Model](model: type[M], pk: object) -> M | None:
+    """제안 대상 행 하나. 문맥 테넌트 밖이면 None(없는 것과 같다).
+
+    `TenantScoped` 는 `get_scoped`. `tenant` FK 가 있는 비 TenantScoped(spec/modules/core.md
+    「tenant FK 가 있는 비 TenantScoped」)는 문맥 테넌트 행과 전역 행(tenant 비움)만 본다.
+    """
+    if issubclass(model, TenantScoped):
+        try:
+            return get_scoped(model, pk)
+        except model.DoesNotExist:
+            return None
+    rows = model._default_manager.filter(pk=pk)
+    try:
+        field = model._meta.get_field("tenant")
+    except FieldDoesNotExist:
+        return rows.first()
+    if getattr(field, "related_model", None) is not Tenant:
+        return rows.first()
+    own = models.Q(tenant_id=current_tenant().pk)
+    if field.null:
+        own |= models.Q(tenant__isnull=True)
+    return rows.filter(own).first()
+
+
 def version_of(obj: models.Model | None) -> str:
     """대상의 판. `version` 필드 → `updated_at` → 열 값 전체의 해시(어느 열이 바뀌어도 다르다)."""
     if obj is None:
         return ""
-    fresh = type(obj)._base_manager.filter(pk=obj.pk).first()  # check_tenancy: allow — 이미 고른 행
+    fresh = fetch_target(type(obj), obj.pk)
     if fresh is None:
         return "gone"
     version = getattr(fresh, "version", None)
