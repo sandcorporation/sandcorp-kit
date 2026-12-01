@@ -1,0 +1,22 @@
+{
+  "vector": "core/compat/notify-channel",
+  "spec": "spec/modules/notify.md#channel",
+  "description": "알림 채널 해석 보존 계약 — 채널 종류(email·sms·lms·alimtalk)마다 어떤 어댑터가 고르는지, 어댑터 능력(lookup·tracks_delivery), 모르는 종류, 발신번호 점검 kit_notify.E001. X01(Slot 이전) 전 코드에서 찍었고 옮긴 뒤에도 같다. 어댑터는 이름(smtp·solapi·fake)으로 적고 시험이 그때 코드의 설정 모양으로 바꾼다. `bind` 는 설정으로 명시한 종류 → 어댑터(빠진 종류는 기본), `solapi` 는 솔라피 계정 설정이 있는가, `sender` 는 발신번호",
+  "fixtures": {},
+  "cases": [
+    {"name": "default_email", "op": "resolve", "key": "email", "expect": {"adapter": "smtp"}},
+    {"name": "default_sms", "op": "resolve", "key": "sms", "expect": {"adapter": "solapi"}},
+    {"name": "default_lms", "op": "resolve", "key": "lms", "expect": {"adapter": "solapi"}},
+    {"name": "default_alimtalk", "op": "resolve", "key": "alimtalk", "expect": {"adapter": "solapi"}},
+    {"name": "partial_bind_sms", "op": "resolve", "bind": {"sms": "fake"}, "key": "sms", "expect": {"adapter": "fake"}},
+    {"name": "partial_bind_keeps_lms_default", "op": "resolve", "bind": {"sms": "fake"}, "key": "lms", "expect": {"adapter": "solapi"}},
+    {"name": "partial_bind_keeps_email_default", "op": "resolve", "bind": {"sms": "fake"}, "key": "email", "expect": {"adapter": "smtp"}},
+    {"name": "unknown_kind", "op": "resolve", "key": "fax", "expect": {"error": "LookupError"}},
+    {"name": "smtp_capabilities", "op": "capabilities", "adapter": "smtp", "expect": {"lookup": false, "tracks_delivery": false}},
+    {"name": "solapi_capabilities", "op": "capabilities", "adapter": "solapi", "expect": {"lookup": false, "tracks_delivery": true}},
+    {"name": "fake_capabilities", "op": "capabilities", "adapter": "fake", "expect": {"lookup": true, "tracks_delivery": true}},
+    {"name": "sender_check_email_only", "op": "check_sender", "bind": {"email": "smtp"}, "solapi": false, "sender": "", "expect": {"E001": false}},
+    {"name": "sender_check_solapi_without_sender", "op": "check_sender", "solapi": true, "sender": "", "expect": {"E001": true}},
+    {"name": "sender_check_solapi_with_sender", "op": "check_sender", "solapi": true, "sender": "0200000000", "expect": {"E001": false}}
+  ]
+}
