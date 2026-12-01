@@ -29,7 +29,7 @@ from typing import Literal
 
 Mode = Literal["light", "full"]
 
-# 지원 행렬(docs/design.md §3). light 는 각 표에서 light=True 인 칸만.
+# 지원 행렬(설계 명세 §3). light 는 각 표에서 light=True 인 칸만.
 POSTGRES = (
     {"python": "3.12", "django": "5.2", "group": "django52", "db": "14", "light": False},
     {"python": "3.13", "django": "6.0", "group": "django60", "db": "16", "light": True},

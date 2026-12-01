@@ -73,7 +73,7 @@ def test_draft_runs_light_cells_only() -> None:
         (".github/workflows/pr-check.yml", {"vendor"}),
         ("django/example/booking/models.py", set()),
         ("tools/check_tenancy.py", set()),
-        ("docs/design.md", set()),
+        ("docs/notes.md", set()),
     ],
 )
 def test_draft_path_jobs(path: str, jobs: set[str]) -> None:
