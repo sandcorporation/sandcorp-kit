@@ -103,7 +103,7 @@ def test_same_sub_from_other_issuer_is_not_the_same_user(
             "TRUSTED_ISSUERS": [
                 {"iss": ISS, "jwks_uri": JWKS, "audience": AUD, "tenant_claim": "academy"},
                 {"iss": other.iss, "jwks_uri": other.jwks_uri, "audience": AUD},
-            ]
+            ],
         }
     }
     with override_settings(SANDCORP_KIT=settings), use_transport(other):
