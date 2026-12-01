@@ -138,6 +138,19 @@ describe("자동화", () => {
     expect(screen.getByText("미납 하루가 지나면").getAttribute("title")).toBe("booking.unpaid");
   });
 
+  it("RuleCard 는 서버 이름·단계 라벨을 글자로 그린다(XSS)", () => {
+    const rule = {
+      ...(SAMPLE_RULES[1] as AiRule),
+      name: XSS,
+      trigger_label: XSS,
+      purpose_label: XSS,
+      action_label: XSS,
+    };
+    render(<RuleCard rule={rule} />);
+    expect(document.querySelector("img")).toBeNull();
+    expect(screen.getAllByText(XSS, { exact: false }).length).toBeGreaterThanOrEqual(3);
+  });
+
   it("RunLog 제목은 사유 → 동작 이름 → 코드", () => {
     const item = {
       ...(SAMPLE_PROPOSALS[0] as AiProposal),
