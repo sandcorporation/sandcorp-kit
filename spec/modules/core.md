@@ -396,7 +396,7 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 - 전역 행은 마이그레이션 `kit_core.0003_ops_settings` 가 만든다(되돌리면 표와 함께 없다).
 - 유일 키는 기본 키와 `scope_key` 둘뿐이다(MySQL 시험이 `information_schema.STATISTICS` 로 확인).
 - 직접 ORM 쓰기는 상태 쓰기 검사기가 막는다(열 전부가 보호 열, `GUARDED`). 관리 화면은 `ReadOnlyAdmin`(추가·변경·삭제 권한 없음) — 아니면 `kit_core.E121`.
-- 존재 검사: 시스템 점검 `kit_core.E131`(`Tags.database` — `manage.py check --database default` 로 배포 뒤 돈다. 보통 `check`·`migrate` 전 점검에서는 DB 를 보지 않는다), `/readyz` `checks.ops`. 표·전역 행이 없을 때 쓰기는 409 `ops_not_migrated`.
+- 존재 검사: 시스템 점검 `kit_core.E131`(`Tags.database` — `manage.py check --database default` 로 배포 뒤 돈다. `migrate` 도 적용 전에 DB 와 함께 이 점검을 돌리므로, `kit_core` 마이그레이션이 남았으면 막지 않고 경고 `kit_core.W131` 만 낸다. 다 적용했는데 전역 행이 없을 때만 E131), `/readyz` `checks.ops`. 표·전역 행이 없을 때 쓰기는 409 `ops_not_migrated`.
 
 ### 쓰기 `update_ops_settings(principal, {name: value}, *, tenant, reason, entry=None)`
 
@@ -436,7 +436,7 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 | 직접 ORM 쓰기 | — | 검사기 `test_check_transitions_ops.py`(S001–S006) |
 | 읽기 `get()`·`GET`·`kit_ops list` | 해당 없음 — Y16 | 해당 없음 — Y16 |
 
-주체 줄 거부: `test_non_human_without_trusted_entry_is_refused`(ai·mcp·job·client·표지 없는 system)·`test_job_body_with_system_principal_is_refused`·`test_trusted_entry_cannot_be_forged`. 원자성: `test_audit_failure_rolls_back_everything`·`test_without_audit_module_history_only`·`test_outer_rollback_leaves_nothing`·`test_other_integrity_error_is_not_swallowed`·`test_concurrent_first_tenant_writes_both_land`(PostgreSQL·MySQL). 마이그레이션 되돌림: `test_migration_rollback_then_forward`(0002 로 → readyz `not_migrated`·`E131`·쓰기 409 → 0003 으로 전역 행 하나).
+주체 줄 거부: `test_non_human_without_trusted_entry_is_refused`(ai·mcp·job·client·표지 없는 system)·`test_job_body_with_system_principal_is_refused`·`test_trusted_entry_cannot_be_forged`. 원자성: `test_audit_failure_rolls_back_everything`·`test_without_audit_module_history_only`·`test_outer_rollback_leaves_nothing`·`test_other_integrity_error_is_not_swallowed`·`test_concurrent_first_tenant_writes_both_land`(PostgreSQL·MySQL). 마이그레이션 되돌림: `test_migration_rollback_then_forward`(0002 로 → readyz `not_migrated`·`W131`·쓰기 409 → 점검을 켠 `migrate` 로 0003 → 전역 행 하나, 그 행을 지우면 `E131`).
 
 호환 벡터: 해당 없음 — 새 도구(옮기는 지금 동작이 없다).
 

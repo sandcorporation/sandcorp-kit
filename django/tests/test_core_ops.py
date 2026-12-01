@@ -394,6 +394,7 @@ def test_mysql_deadlock_becomes_transient() -> None:
 @pytest.mark.skipif(connection.vendor == "sqlite", reason="경합 결과는 PostgreSQL·MySQL")
 @pytest.mark.django_db(transaction=True)
 def test_concurrent_first_tenant_writes_both_land() -> None:
+    OpsSettings.objects.get_or_create(scope_key="*")  # 앞선 transaction 시험의 flush 가 지운다
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
     gate = threading.Barrier(4)
     errors: list[BaseException] = []
@@ -495,8 +496,9 @@ def test_migration_rollback_then_forward() -> None:
     try:
         assert "kit_core_opssettings" not in connection.introspection.table_names()
         assert Client().get("/readyz").json()["checks"]["ops"] == "not_migrated"
+        # migrate 의 사전 점검이 새 DB 를 막지 않는다 — 남은 마이그레이션은 경고다
         assert [e.id for e in check_ops_settings_migrated(databases=["default"])] == [
-            "kit_core.E131"
+            "kit_core.W131"
         ]
         with pytest.raises(ops.OpsNotMigrated):
             ops.update_ops_settings(
@@ -507,8 +509,11 @@ def test_migration_rollback_then_forward() -> None:
                 entry=ops.trusted_entry("cli"),
             )
     finally:
-        executor.loader.build_graph()
-        executor.migrate([("kit_core", "0003_ops_settings")])
+        # 실제 `migrate` — 사전 점검(`databases` 와 함께 도는 E131/W131)이 막지 않아야 한다
+        call_command("migrate", "kit_core", "0003_ops_settings", verbosity=0, skip_checks=False)
     assert OpsSettings.objects.filter(scope_key="*").count() == 1
     assert check_ops_settings_migrated(databases=["default"]) == []
+    OpsSettings.objects.filter(scope_key="*").delete()  # 다 적용했는데 전역 행이 없다
+    assert [e.id for e in check_ops_settings_migrated(databases=["default"])] == ["kit_core.E131"]
+    OpsSettings.objects.create(scope_key="*")
     assert Client().get("/readyz").json()["checks"]["ops"] == "ok"

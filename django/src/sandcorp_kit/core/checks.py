@@ -213,26 +213,44 @@ def check_ops_settings_migrated(
 ) -> list[CheckMessage]:
     """운영 설정 표·전역 행(`kit_core.E131`) — `manage.py check --database default` 로 배포 뒤 돈다.
 
-    `database` 꼬리표라 보통 `check`·`migrate` 전 점검에서는 돌지 않는다(새 DB 를 막지 않는다).
+    `migrate` 도 적용 전에 이 점검을 DB 와 함께 돌린다. 그래서 `kit_core` 마이그레이션이 남아
+    있으면 막지 않고 경고(`kit_core.W131`)만 낸다 — 마이그레이션을 다 적용했는데 전역 행이
+    없을 때만 오류다.
     """
     from django.db import connections
+    from django.db.migrations.recorder import MigrationRecorder
 
     from sandcorp_kit.core.models import GLOBAL_SCOPE, OpsSettings
+    from sandcorp_kit.core.views import _kit_core_leaves
 
     errors: list[CheckMessage] = []
     for alias in sorted(cast(Iterable[str], kwargs.get("databases") or [])):
         connection = connections[alias]
         try:
-            present = OpsSettings._meta.db_table in connection.introspection.table_names()
-            ok = (
-                present and OpsSettings.objects.using(alias).filter(scope_key=GLOBAL_SCOPE).exists()
+            applied = {
+                name
+                for app, name in MigrationRecorder(connection).applied_migrations()
+                if app == "kit_core"
+            }
+            pending = sorted(_kit_core_leaves() - applied)
+            ok = bool(pending) or (
+                OpsSettings._meta.db_table in connection.introspection.table_names()
+                and OpsSettings.objects.using(alias).filter(scope_key=GLOBAL_SCOPE).exists()
             )
         except Exception as error:  # DB 에 닿지 못함 — 점검 실패로 알린다
             errors.append(
                 Error(f"{alias}: 운영 설정 표를 읽지 못했다({error})", id="kit_core.E131")
             )
             continue
-        if not ok:
+        if pending:
+            errors.append(
+                Warning(
+                    f"{alias}: kit_core 마이그레이션이 남았다({', '.join(pending)})",
+                    hint="migrate 를 적용한다 — 그 전까지 운영 설정은 기본값이고 쓰기는 409 다.",
+                    id="kit_core.W131",
+                )
+            )
+        elif not ok:
             errors.append(
                 Error(
                     f"{alias}: 운영 설정 전역 행이 없다",
