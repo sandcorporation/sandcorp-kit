@@ -325,6 +325,12 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `already_imported` | 409 | 같은 테넌트에서 같은 파일을 이미 확정했다(sheets) |
 | `revalidation_failed` | 409 | 확정 때 다시 검증한 결과가 미리보기와 달라 all_or_nothing 확정을 거부했다(sheets) |
 | `import_invalid` | 400 | 오류 줄이 있어 all_or_nothing 확정을 거부했다(sheets) |
+| `ai_budget_exceeded` | 429 | 이번 달 AI 한도를 넘어 호출하지 않았다. `run` 은 실행 id(ai) |
+| `ai_refused` | 422 | 모델이 답을 거절했다(ai) |
+| `ai_unavailable` | 503 | 용도 경로의 모든 모델이 실패했다(ai) |
+| `ai_not_configured` | 500 | 용도 경로나 모델 단가가 설정에 없다(ai) |
+| `prompt_missing` | 500 | 프롬프트 키의 활성 판도 기본 판도 없다(ai) |
+| `prompt_variable_missing` | 400 | 프롬프트 변수 값이 없다. `fields` 에 변수 이름(ai) |
 | `tenant_mismatch` | 400 | 테넌트 후보가 서로 다르다(보안 기록) |
 | `tenant_required` | 400 | 다중 모드에서 문맥 없이 테넌트 행에 닿았다 |
 | `cross_tenant_reference` | 400 | 다른 테넌트 행을 가리키거나 덮어쓰려 했다 |

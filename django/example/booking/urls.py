@@ -1,8 +1,10 @@
 from django.urls import path
 
-from booking import views
+from booking import dashboard, views
 
 urlpatterns = [
+    path("dashboard", dashboard.dashboard, name="dashboard"),
+    path("dashboard/summary", dashboard.dashboard_summary, name="dashboard-summary"),
     path("api/bookings", views.booking_list, name="booking-list"),
     path("api/bookings/export", views.booking_export, name="booking-export"),
     path("api/bookings/template.xlsx", views.booking_template, name="booking-template"),

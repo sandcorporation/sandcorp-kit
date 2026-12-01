@@ -257,7 +257,7 @@ SANDCORP_KIT = {
 | `LlmProvider` | `complete(LlmRequest) -> LlmResponse`. 요청: `model`, `system`, `messages`, `tools`, `max_tokens`, `temperature`, `response_schema`(JSON 출력). 응답: `text`, `json`, `tool_calls`, `usage(in, out, cached)`, `model`, `latency_ms`. 어댑터 anthropic·openai·fake(HTTP만, SDK 없음). |
 | 용도 경로 | `ROUTES = {"summary": "anthropic:claude-…", "classify": ...}` — 코드는 용도 이름만 부르고 모델은 설정에서 바꾼다. 실패 시 대체 모델 목록. |
 | `PromptVersion` | `key`, `version`, `system`, `template`(변수 `{{ }}`), `params`, `output_schema`, `active`, `created_by`. 판은 바꾸지 않고 새로 더한다. 실행이 판을 기록한다. |
-| `AiRun` | `id`, `tenant`, `purpose`, `prompt_version`, `provider`, `model`, `input_ref`(대상), `input_digest`, `output`, `usage`, `cost_krw`, `latency_ms`, `status`(ok·error·refused·budget_exceeded), `principal` |
+| `AiRun` | `id`, `tenant`, `purpose`, `prompt_version`, `provider`, `model`, `input_ref`(대상), `input_digest`, `output`, `usage`, `cost_krw`, `latency_ms`, `status`(pending(예약·호출 중)·ok·error·refused·budget_exceeded), `principal` |
 | 비용 | 모델별 단가 표(설정, 원화 환산율 포함) × usage. 한도는 테넌트별 월(`Asia/Seoul` 달력 월, 설정으로 바꿈). 호출 전 **예약**: 최대 비용 = 입력 토큰 추정 × 입력 단가 + `max_tokens` × 출력 단가를 `AiBudget(tenant, month)` 행을 `SELECT … FOR UPDATE`로 잠그고 `reserved`에 더한다 — `spent + reserved + 이번 최대 > 한도`면 `budget_exceeded`로 호출 안 함. 끝나면 실제 usage로 정산(`reserved` 빼고 `spent` 더함). 실패해도 제공자가 과금한 usage가 있으면 그만큼 정산, 응답 없이 끊기면 최대 비용으로 정산. 대체 모델로 넘어가면 새로 예약. 월 경계를 넘긴 호출은 예약한 달에 정산. 15분 넘게 정산 안 된 예약은 워커가 최대 비용으로 확정. |
 | 개인정보 | 보내기 전 privacy 마스킹 훅(용도별 켜기). 입력 원문 저장은 설정(기본 해시만). |
 

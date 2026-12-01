@@ -1,5 +1,6 @@
 from django.urls import include, path
 
+from sandcorp_kit.ai.http import ai_urls
 from sandcorp_kit.audit.history import audit_urls
 from sandcorp_kit.auth.http import auth_urls
 from sandcorp_kit.auth.resource import resource_urls
@@ -13,6 +14,7 @@ from sandcorp_kit.sheets.http import import_urls
 urlpatterns = [
     path("", include("sandcorp_kit.core.urls")),
     path("", include("booking.urls")),
+    path("kit/ai/", include(ai_urls(current_principal))),
     path("kit/audit/", include(audit_urls(current_principal))),
     path("kit/auth/", include(auth_urls())),
     path("", include(resource_urls())),

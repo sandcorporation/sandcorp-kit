@@ -22,6 +22,7 @@ INSTALLED_APPS = [
     "sandcorp_kit.notify",
     "sandcorp_kit.jobs",
     "sandcorp_kit.sheets",
+    "sandcorp_kit.ai",
     "booking",
 ]
 MIDDLEWARE = [
@@ -113,6 +114,16 @@ SANDCORP_KIT = {
         "SERVER_VERSION": "0.1.0",
     },
     # 알림(spec/modules/notify.md). 메일은 Django 메일 설정(아래 콘솔)으로 나간다.
+    # 데모 AI 는 fake 제공자(spec/modules/ai.md 「데모」). 실 LLM 은 L04.
+    "AI": {
+        "ROUTES": {"summary.daily": ["fake:demo-small", "fake:demo-backup"]},
+        "PRICES": {
+            "fake:demo-small": {"input": 3, "output": 15, "cached": 0.3},
+            "fake:demo-backup": {"input": 1, "output": 5},
+        },
+        "KRW_PER_USD": 1400,
+        "MONTHLY_LIMIT_KRW": 1000,
+    },
     "NOTIFY": {"CHANNELS": {"email": "sandcorp_kit.notify.channels.SmtpChannel"}},
     # 학원 역할(spec/modules/perm.md 「데모」). owner 는 `*`.
     "PERM": {
@@ -127,6 +138,7 @@ SANDCORP_KIT = {
                     "student.*",
                     "course.*",
                     "sheets.import",
+                    "ai.read",
                 ],
             },
             "staff": {

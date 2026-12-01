@@ -1,0 +1,17 @@
+{
+  "vector": "ai/cost",
+  "spec": "spec/modules/ai.md#비용",
+  "description": "usage × 단가(USD/100만 토큰) × 환율 = 원화 비용(0.0001원 올림). reserve 는 입력 추정(UTF-8 바이트 ÷ 2 올림) × 입력 단가 + max_tokens × 출력 단가. month 는 BUDGET_TZ 달력 월",
+  "fixtures": {"price": {"input": "3", "output": "15", "cached": "0.3"}, "krw_per_usd": "1400"},
+  "cases": [
+    {"name": "zero", "usage": {"in": 0, "out": 0, "cached": 0}, "expect": {"cost_krw": "0.0000"}},
+    {"name": "in_out", "usage": {"in": 1000, "out": 500, "cached": 0}, "expect": {"cost_krw": "14.7000"}},
+    {"name": "cached_cheaper", "usage": {"in": 0, "out": 0, "cached": 1000}, "expect": {"cost_krw": "0.4200"}},
+    {"name": "round_up", "usage": {"in": 1, "out": 0, "cached": 0}, "expect": {"cost_krw": "0.0042"}},
+    {"name": "round_up_fraction", "usage": {"in": 0, "out": 1, "cached": 1}, "expect": {"cost_krw": "0.0215"}},
+    {"name": "reserve_ascii", "reserve": {"system": "abcd", "message": "abcdef", "max_tokens": 100}, "expect": {"input_tokens": 5, "cost_krw": "2.1210"}},
+    {"name": "reserve_hangul", "reserve": {"system": "", "message": "가나", "max_tokens": 10}, "expect": {"input_tokens": 3, "cost_krw": "0.2226"}},
+    {"name": "month_seoul_next_day", "at": "2026-01-31T15:00:00Z", "expect": {"month": "2026-02"}},
+    {"name": "month_seoul_same_day", "at": "2026-01-31T14:59:59Z", "expect": {"month": "2026-01"}}
+  ]
+}

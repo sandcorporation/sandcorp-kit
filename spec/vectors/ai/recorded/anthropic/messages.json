@@ -1,0 +1,14 @@
+{
+  "source": "Anthropic Messages API 문서 예시 모양(POST /v1/messages 200)",
+  "status": 200,
+  "body": {
+    "id": "msg_013Zva2CMHLNnXjNJJKqJ2EF",
+    "type": "message",
+    "role": "assistant",
+    "model": "claude-sonnet-example",
+    "content": [{"type": "text", "text": "Today: 3 bookings, 1 cancelled."}],
+    "stop_reason": "end_turn",
+    "stop_sequence": null,
+    "usage": {"input_tokens": 2095, "output_tokens": 503, "cache_read_input_tokens": 100, "cache_creation_input_tokens": 0}
+  }
+}

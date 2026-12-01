@@ -1,0 +1,5 @@
+{
+  "source": "OpenAI 오류 문서 모양 — 429 rate_limit_exceeded",
+  "status": 429,
+  "body": {"error": {"message": "Rate limit reached for requests", "type": "requests", "param": null, "code": "rate_limit_exceeded"}}
+}

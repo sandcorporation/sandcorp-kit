@@ -87,3 +87,4 @@ def expire_unpaid(run: JobContext) -> object: ...
 - 수업 전날 알림: 확정 + 시간 있음 → `schedule_at(send_class_reminder, 시작-24시간, {booking_id, starts_at})`. 시간 변경·취소·만료면 쌓인 호출을 취소하고 새로 쌓는다. 부를 때 예약 상태·시간을 다시 보고, 알림 멱등 키(`booking.reminder|<id>|<starts_at>`)로 1통.
 - `mcp.purge_confirm_tokens`(global, 매일 03:30 서울): 쓴 confirm_token 기록 정리(mcp.md).
 - `sheets.purge_imports`(tenant, 매일 03:40 서울): 보관 기간 지난 가져오기 원본 지우기(sheets.md 「보관」).
+- `ai.settle_stale`(tenant, 5분마다, 놓치면 건너뜀): 15분 넘게 정산 안 된 AI 예약을 최대 비용으로 확정(ai.md 「비용」).
