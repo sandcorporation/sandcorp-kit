@@ -8,13 +8,25 @@ import io
 
 import pytest
 from booking.models import Booking, Course, Student
+from django.contrib.auth.forms import SetPasswordForm
 from django.core.management import call_command
 
+from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.auth.models import OAuthClient
 from sandcorp_kit.auth.testing import install_test_keys
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
-from tests.oauth import CALLBACK, authorize_params, exchange, https, redirect_query, refresh
+from tests.oauth import (
+    CALLBACK,
+    authorize_params,
+    exchange,
+    https,
+    issue,
+    oauth_client,
+    redirect_query,
+    refresh,
+    sign_in,
+)
 from tests.people import member
 
 pytestmark = pytest.mark.django_db
@@ -89,3 +101,23 @@ def test_confidential_client_secret_shown_once_and_hashed() -> None:
     assert "booking.update" in _manage("kit_clients", "allow-scope", "backoffice", "booking.update")
     assert secret not in _manage("kit_clients", "list")
     assert "disabled backoffice" in _manage("kit_clients", "disable", "backoffice")
+
+
+
+def test_password_change_outside_kit_revokes_app_refresh() -> None:
+    """원장이 Django 비밀번호 폼으로 비밀번호를 바꾸면 앱의 리프레시가 끊긴다(#59)."""
+    install_test_keys()
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
+    director = member(hanbit, "director", "owner")
+    oauth_client()
+    tokens = issue(sign_in(director.user_id), scope="booking.read")
+
+    form = SetPasswordForm(
+        director.user, {"new_password1": "new-director-pass", "new_password2": "new-director-pass"}
+    )
+    assert form.is_valid(), form.errors
+    form.save()
+
+    assert refresh(https(), tokens["refresh_token"]).status_code == 400
+    revoked = AuditEvent.objects.get(action="auth.refresh.revoked")
+    assert (revoked.target_id, revoked.meta["reason"]) == (str(director.user_id), "password_changed")
