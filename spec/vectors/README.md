@@ -37,12 +37,13 @@
 |---|---|---|
 | `core/tenant-isolation.json` | `TenantScoped` 우회·교차 FK | `django/tests/test_vectors_core_isolation.py` |
 | `core/tenant-resolution.json` | 요청 테넌트 문맥 해석·멤버십 | `django/tests/test_vectors_core_resolution.py` |
+| `core/list-query.json` | 목록 쿼리·필드 공개(검색·필터·정렬·집계의 필드 권한) | `django/tests/test_vectors_core_list.py` |
 
 ### `core/tenant-isolation.json`
 
-`fixtures`: `tenants`(이름 → `slug`), `courses`·`bookings`(이름 → `tenant`·필드, FK 값은 픽스처 이름).
+`fixtures`: `tenants`(이름 → `slug`), `students`·`courses`·`bookings`(이름 → `tenant`·필드, FK 값은 픽스처 이름).
 사례 입력: `tenancy`(`single`·`multi`), `context`(테넌트 이름 또는 `null`), `op`, `model`(`booking`·`course`),
-`target`(행 이름), `values`(필드 → 값. FK 필드(`course`·`course_id`·`tenant`)의 값은 픽스처 이름),
+`target`(행 이름), `values`(필드 → 값. FK 필드(`course`·`student`·`tenant` 와 그 `_id`)의 값은 픽스처 이름),
 `relation`, `filter`.
 
 | `op` | 하는 일 |
@@ -74,3 +75,16 @@
 
 `expect`: 성공이면 `status: 200`·`tenant`(문맥 테넌트 slug 또는 `null`)·`principal`(`null` 또는 `user`·`kind`·`via`·`membership`(멤버십 id 가 있나)),
 거부면 `status`·`error`.
+
+### `core/list-query.json`
+
+`fixtures`: `tenants`, `field_rules`(`<모델>.<필드>` → `read_scope`·`secret` — 실행기는 모델 선언과 같은지 먼저 확인한다),
+`students`·`courses`·`bookings`(이름 → `tenant`·필드, FK 값은 픽스처 이름), `lists`(이름 → 목록 정의
+`model`·`fields`·`search`·`filters`·`sorts`·`group_by`, 「목록 정의」 그대로).
+사례 입력: `context`(문맥 테넌트 이름), `scopes`(주체 스코프 배열), `list`(목록 정의 이름), `query`(인자 이름 → 문자열 값).
+
+`expect`:
+
+- 목록: `status: 200`·`items`(행 이름 배열, **응답 순서 그대로** — 정렬하지 않는다)·`total`·`page`·`page_size`·`keys`(항목 키의 정렬된 합집합, 모든 항목이 같은 키를 가진다. 항목이 없으면 `[]`)
+- 집계: `status: 200`·`groups`(`key` 의 FK 값은 픽스처 이름)·`total`
+- 거부: `status: 400`·`error: "invalid_filter"`·`fields`(인자 이름 → `["invalid_filter"]`)

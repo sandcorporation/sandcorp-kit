@@ -1,0 +1,173 @@
+openapi: 3.1.0
+info:
+  title: sandcorp-kit core — 오류 형식·목록 쿼리
+  version: 0.1.0
+  description: >-
+    규약 본문은 spec/modules/core.md 「필드 공개」「목록 쿼리」「오류 형식」.
+    경로 `/api/bookings` 는 데모(django/example)의 목록이며, 다른 목록도 같은 인자와 응답을 쓴다.
+tags:
+  - name: demo
+paths:
+  /api/bookings:
+    get:
+      tags: [demo]
+      operationId: listBookings
+      summary: 예약 목록
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/q"
+        - $ref: "#/components/parameters/filter"
+        - $ref: "#/components/parameters/sort"
+        - $ref: "#/components/parameters/group_by"
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/page_size"
+      responses:
+        "200":
+          description: 목록 또는(`group_by` 가 있으면) 집계
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ListPage"
+                  - $ref: "#/components/schemas/GroupPage"
+              examples:
+                list:
+                  value:
+                    items:
+                      - id: 1
+                        status: requested
+                        memo: ""
+                        course: 3
+                        course__name: 수학 1반
+                        student: 7
+                        student__name: 가상 학생 김
+                    total: 1
+                    page: 1
+                    page_size: 50
+                groups:
+                  value:
+                    groups:
+                      - key: {status: confirmed}
+                        count: 1
+                      - key: {status: requested}
+                        count: 2
+                    total: 3
+        "400":
+          $ref: "#/components/responses/InvalidFilter"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+components:
+  parameters:
+    X-Tenant:
+      name: X-Tenant
+      in: header
+      required: false
+      description: 다중 테넌트에서 테넌트 slug(spec/modules/core.md 「요청 해석」)
+      schema: {type: string}
+    q:
+      name: q
+      in: query
+      required: false
+      description: >-
+        읽을 수 있는 검색 필드 가운데 하나라도 값을 포함하면 맞는다(대소문자 무시).
+        `read_scope` 가 없는·`secret` 필드는 검색 대상에서 빠진다.
+      schema: {type: string}
+    filter:
+      name: filter
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      description: >-
+        `filter[<경로>]=<값>` 또는 `filter[<경로>__in]=a,b`. 허용 목록 밖·읽을 수 없는·없는 경로는
+        모두 같은 400 `invalid_filter`.
+      schema:
+        type: object
+        additionalProperties: {type: string}
+    sort:
+      name: sort
+      in: query
+      required: false
+      description: 쉼표로 나눈 경로, `-` 면 내림차순. 끝에 언제나 `id` 오름차순이 붙는다.
+      schema: {type: string}
+    group_by:
+      name: group_by
+      in: query
+      required: false
+      description: 쉼표로 나눈 경로. `sort` 와 같이 쓸 수 없다.
+      schema: {type: string}
+    page:
+      name: page
+      in: query
+      required: false
+      schema: {type: integer, minimum: 1, default: 1}
+    page_size:
+      name: page_size
+      in: query
+      required: false
+      schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+  schemas:
+    Error:
+      type: object
+      required: [error, message, fields]
+      properties:
+        error:
+          type: string
+          description: 오류 코드(spec/modules/core.md 「오류 코드」)
+        message:
+          type: string
+          description: 사람용. 클라이언트는 `error` 로 판단한다.
+        fields:
+          type: object
+          description: 필드·인자 이름 → 오류 코드 배열. 없으면 `{}`.
+          additionalProperties:
+            type: array
+            items: {type: string}
+        module:
+          type: string
+          description: "`feature_unavailable` 에만 — 설치되지 않은 모듈"
+    ListPage:
+      type: object
+      required: [items, total, page, page_size]
+      properties:
+        items:
+          type: array
+          description: 읽을 수 있는 허용 필드만. 읽을 수 없는 필드는 키째 없다. `id` 는 언제나 있다.
+          items:
+            type: object
+            required: [id]
+        total: {type: integer, minimum: 0}
+        page: {type: integer, minimum: 1}
+        page_size: {type: integer, minimum: 1, maximum: 200}
+    GroupPage:
+      type: object
+      required: [groups, total]
+      properties:
+        groups:
+          type: array
+          items:
+            type: object
+            required: [key, count]
+            properties:
+              key: {type: object}
+              count: {type: integer, minimum: 1}
+        total: {type: integer, minimum: 0}
+  responses:
+    Error:
+      description: 오류 형식
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    InvalidFilter:
+      description: 틀린 목록 인자를 모두 모은 `invalid_filter`
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+          example:
+            error: invalid_filter
+            message: 목록 쿼리가 올바르지 않다
+            fields:
+              filter[student__phone]: [invalid_filter]
+              sort: [invalid_filter]
