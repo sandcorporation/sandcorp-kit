@@ -261,6 +261,7 @@ class _Staged(Exception):
 def _exchange(request: Request, sock: socket.socket) -> RawReply:
     connection = _Pinned(request, sock)
     stage: Stage = "send"
+    response: http.client.HTTPResponse | None = None
     try:
         connection.putrequest(request.method, request.target, skip_accept_encoding=True)
         for name, value in request.headers:
@@ -283,6 +284,10 @@ def _exchange(request: Request, sock: socket.socket) -> RawReply:
         raise
     except (OSError, http.client.HTTPException, ValueError) as error:
         raise _Staged(stage) from error
+    finally:  # 응답 파일까지 닫아야 fd 가 풀린다(will_close 응답은 연결이 쥐지 않는다)
+        if response is not None:
+            response.close()
+        connection.close()
 
 
 def _remaining(request: Request, cap: float) -> float:
