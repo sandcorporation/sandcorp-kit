@@ -1,7 +1,7 @@
 # core — 테넌트·주체·목록·오류
 
 설계: [`docs/design.md`](../../docs/design.md) M0. 벡터: [`vectors/core/`](../vectors/core/).
-Outbox·워커는 뒤 티켓(K13)이 이 문서에 더한다. HTTP 규약: [`openapi/core.yaml`](../openapi/core.yaml).
+Outbox·워커는 「Outbox·워커」 절. HTTP 규약: [`openapi/core.yaml`](../openapi/core.yaml).
 
 ## 설정
 
@@ -10,6 +10,7 @@ SANDCORP_KIT = {
     "TENANCY": "single",          # single | multi. 다른 값은 시스템 점검 오류 kit_core.E003
     "TENANT_RESOLVERS": [...],    # 생략하면 token → header → subdomain
     "TENANT_DOMAIN": "academy.test",  # 서브도메인 해석의 바탕. 없으면 서브도메인 해석 끔
+    "OUTBOX_MAX_LAG": 600,        # 초. 이보다 오래 밀린 pending 행이 있으면 /readyz 503
     "CLOCK": "sandcorp_kit.core.clock.SystemClock",  # 「시각」
     "IDS": "sandcorp_kit.core.ids.SystemIds",        # 「식별자·난수」
 }
@@ -91,6 +92,21 @@ SANDCORP_KIT = {
 FK 대상 검사는 대상 행의 테넌트를 DB 에서 다시 읽어 비교한다(메모리의 객체를 믿지 않는다).
 검사 대상은 `tenant` FK(→ `Tenant`)를 가진 모든 모델로 가는 FK다 — `TenantScoped` 뿐 아니라 `Membership` 도.
 대상의 `tenant` 가 null 일 수 있으면(전역 행) 테넌트 없는 행도 받는다.
+
+### tenant FK 가 있는 비 TenantScoped
+
+아래 모델은 `tenant` FK 를 갖지만 `TenantScoped` 가 아니다. 기본 매니저가 문맥 테넌트로 거르면 안 되는 자리에서 읽히기 때문이다. 이 모델들의 조회는 코드가 `tenant_id` 를 직접 건다. 다른 테넌트 행을 가리키는 FK 검사(위)는 이들에게도 걸린다.
+
+| 모델 | 까닭 |
+|---|---|
+| `Membership` | 요청 해석이 테넌트 문맥을 세우기 전에 읽는다 |
+| `Outbox`·`JobRun` | 워커가 문맥 없이 여러 테넌트 행을 잡고, 행의 테넌트로 문맥을 연다. 테넌트 없는 행(tenant 비움)도 있다 |
+| `WebhookEndpoint` | 대행사 웹훅의 URL id 가 테넌트를 정한다 — 찾기 전에는 문맥이 없다 |
+| `Role` | 전역 행(tenant 비움)과 테넌트 행을 함께 읽는다 |
+| `AuditEvent` | 테넌트 없는 보안 기록이 있고, 사슬 검증이 테넌트를 가로질러 읽는다 |
+| `ClientRoleAssignment`·`AuthorizationCode`·`Consent`·`RefreshTokenFamily`·`GrantVersion` | 인가 서버 끝점(토큰·동의)이 테넌트 문맥 밖에서 클라이언트·코드로 찾는다 |
+
+ai 제안의 대상(`actions.fetch_target`)이 이런 모델이면 문맥 테넌트 행과 전역 행만 본다. 다른 테넌트 행은 없는 것과 같다(실행 직전 `target_changed`).
 
 ### 정적 검사 `tools/check_tenancy.py`
 
@@ -183,6 +199,7 @@ FK 로 끝나는 경로(`course`)의 값은 대상 행의 `id` 다.
 위에 없는 인자, 같은 인자를 두 번 준 것, 형식이 틀린 `filter[` 키는 모두 `invalid_filter` 다.
 틀린 인자는 **모두 모아** 한 번에 답한다: `fields` 의 키는 인자 이름(`filter[student__phone]`·`sort`·`page`), 값은 `["invalid_filter"]`.
 필터·검색은 집계와 목록 모두에 먼저 적용한다.
+`ListSpec.export_query(principal, params)` 는 같은 규칙으로 쿼리셋만 낸다(페이지 없음 — `page`·`page_size`·`group_by` 는 `invalid_filter`, 정렬 끝에 `pk`). 엑셀 내보내기(sheets)가 쓴다.
 
 ### 응답
 
@@ -217,6 +234,61 @@ HTTP 쪽은 offset 쪽 넘김이라 넘기는 사이에 행이 더해지거나 �
 MCP 쪽(K11·K12)은 같은 정의를 keyset `cursor` 로 감싸 정렬 키가 바뀐 행만 빠지거나 다시 보일 수 있다.
 
 벡터: `vectors/core/list-query.json`, keyset cursor 는 `vectors/mcp/2025-11-25/model-tools.json`.
+
+## Outbox·워커
+
+커밋 뒤에 할 외부 효과(메일·문자·대행사 호출). 전달 보장은 **최소 한 번**.
+
+### `Outbox` 행
+
+| 필드 | 뜻 |
+|---|---|
+| `id` | ULID |
+| `tenant` | 행의 테넌트(전역 작업이면 null). 워커는 이 테넌트로 `with_tenant` 를 열고 처리기를 부른다 |
+| `topic` | 처리기 이름(예: `notify.send`). 등록되지 않은 topic 으로 쓰면 오류 |
+| `payload` | JSON |
+| `idempotency_key` | (`topic`, `idempotency_key`) 유일 — 같은 키로 또 쓰면 앞 행을 돌려준다 |
+| `due_at` | 이 시각 전에는 집지 않는다 |
+| `attempts` / `max_attempts` | 집힐 때마다 1 늘어난다 / 기본 8 |
+| `locked_until` | 임대 끝(집을 때 `now + 5분`) |
+| `status` | `pending`·`sending`·`done`·`dead`·`unknown` |
+| `last_error`, `created_at`, `finished_at` | |
+
+- 행은 업무 변경과 **같은 트랜잭션**에서 쓴다(`outbox.enqueue`). 롤백되면 행도 없다. 보내는 일은 커밋 뒤 워커만 한다 — 요청 프로세스가 커밋 직후 죽어도 행이 남아 다음 워커가 보낸다.
+- 재시도: n 번째 실패 뒤 `[1, 5, 15, 60, 180, 360, 720]` 분의 n 번째 간격 뒤(`due_at`)에 다시. 8번째 실패(`attempts = max_attempts`)에 `dead`. 벡터 [`vectors/core/outbox-retry.json`](../vectors/core/outbox-retry.json).
+
+### 처리기
+
+topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
+
+| `send` 결과 | 행 |
+|---|---|
+| 정상 반환 | `done` |
+| `Retry`(일시 오류) | `pending`, `due_at` 을 재시도 간격만큼 뒤로. 횟수가 다 찼으면 `dead` |
+| `GiveUp`(영구 오류 — 번호·주소 오류) | 곧바로 `dead` |
+| 그 밖의 예외(처리기 버그 등) | `Retry` 와 같다(`last_error` 에 예외 이름). 그 행만 — 같은 바퀴의 다른 행은 그대로 처리한다 |
+
+- 결과는 **지금 임대 주인일 때만** 쓴다(`status=sending AND attempts=<집을 때 값>` 조건부 갱신). 임대가 끝나 다른 워커가 다시 집은 뒤에 늦게 끝난 워커는 아무것도 바꾸지 않고 `failed` 도 부르지 않는다.
+
+- 임대가 끝난 `sending` 행 = 앞 워커가 보내다 죽었다. 다시 집은 워커는 보내기 **전에** `lookup` 을 부른다: `done`(이미 닿음 → 보내지 않고 `done`) · `not_found`(다시 보낸다) · `unknown`(재조회할 수 없는 처리기 → 보내지 않고 `unknown`, 사람 확인 대기).
+- `dead`·`unknown` 으로 끝나면 `failed` 를 불러 업무 쪽 상태를 맞춘다.
+- 외부에 `idempotency_key` 를 같이 보낼 수 있으면 보낸다. 받는 쪽 처리기도 이 키로 중복을 버린다.
+
+### 워커 `manage.py kit_worker`
+
+- 한 바퀴: `status=pending AND due_at <= now` 또는 `status=sending AND locked_until < now` 인 행을 `due_at, id` 순으로 최대 20개 `SELECT … FOR UPDATE SKIP LOCKED` 로 집어 `sending`·임대·`attempts+1` 로 커밋한 뒤 하나씩 처리한다. 워커 둘이 같은 행을 집지 않는다.
+- 박동: `WorkerHeartbeat(worker_id, at)` 를 30초마다 쓴다. `worker_id` 기본은 `<호스트>:<pid>`.
+- `--once` 는 한 바퀴만(시험·크론). 빈 바퀴 뒤 `--interval` 초(기본 2) 쉰다.
+- 다른 모듈의 일거리는 `worker.add_step(step)` 으로 같은 바퀴에 붙는다(Outbox 뒤). `kit_jobs` 가 깔리면 예약 작업 실행이 붙는다(spec/modules/jobs.md).
+
+### `/healthz`·`/readyz`
+
+| 경로 | 200 | 503 |
+|---|---|---|
+| `GET /healthz` | 프로세스가 요청을 받는다(바깥 상태를 보지 않음) | — |
+| `GET /readyz` | `{"status": "ok", "checks": {"db": "ok", "outbox": "ok", "worker": "ok"}}` | DB 실패(`db: down`), `OUTBOX_MAX_LAG` 보다 오래 밀린 `pending` 행(`outbox: backlog:<건수>`), 90초 안 박동 없음(`worker: stale`) 중 하나라도 |
+
+워커 박동 감시는 워커 밖에서 한다(납품 운영 템플릿).
 
 ## 시각
 
@@ -264,6 +336,27 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `insufficient_scope` | 403 | 주체에게 그 동작의 스코프가 없다(보안 기록) |
 | `not_found` | 404 | 없는 행. 다른 테넌트의 행도 같다 |
 | `feature_unavailable` | 501 | 선택 모듈이 없다(본문에 `module`) |
+| `file_too_large` | 413 | 올린 파일·압축 해제 합계·항목 수가 한도를 넘었다(sheets) |
+| `too_many_rows` | 413 | 시트의 행·열 수가 한도를 넘었다(sheets) |
+| `invalid_file` | 400 | xlsx 가 아니거나 시트가 하나가 아니거나 필수 제목이 없다(sheets) |
+| `import_state` | 409 | 확정할 수 없는 가져오기 상태(확정 중·확정됨·만료)(sheets) |
+| `already_imported` | 409 | 같은 테넌트에서 같은 파일을 이미 확정했다(sheets) |
+| `revalidation_failed` | 409 | 확정 때 다시 검증한 결과가 미리보기와 달라 all_or_nothing 확정을 거부했다(sheets) |
+| `import_invalid` | 400 | 오류 줄이 있어 all_or_nothing 확정을 거부했다(sheets) |
+| `ai_budget_exceeded` | 429 | 이번 달 AI 한도를 넘어 호출하지 않았다. `run` 은 실행 id(ai) |
+| `ai_refused` | 422 | 모델이 답을 거절했다(ai) |
+| `ai_unavailable` | 503 | 용도 경로의 모든 모델이 실패했다(ai) |
+| `ai_not_configured` | 500 | 용도 경로나 모델 단가가 설정에 없다(ai) |
+| `prompt_missing` | 500 | 프롬프트 키의 활성 판도 기본 판도 없다(ai) |
+| `prompt_variable_missing` | 400 | 프롬프트 변수 값이 없다. `fields` 에 변수 이름(ai) |
+| `proposal_conflict` | 409 | 승인 큐 제안이 이미 결정됐거나 판이 바뀌었거나 만료됐다(ai) |
+| `self_approval` | 403 | 자기 요청(요청자·규칙 owner 와 같은 user_id)은 결정할 수 없다(ai, 보안 기록) |
+| `rule_scope_exceeds_owner` | 403 | 자동화 규칙 스코프가 owner(또는 권한을 넓히는 바꾸기에서 바꾸는 사람) 스코프보다 넓어 저장·바꾸기를 하지 않았다(ai, 보안 기록) |
+| `message_not_queued` | 409 | 메시지가 이미 워커에 집혔거나 `queued` 가 아니라 취소·시각 바꾸기를 못 한다(notify) |
+| `message_too_long` | 400 | LMS 가 2,000바이트(EUC-KR)를 넘는다. `extra.bytes`, `fields.body: ["message_too_long"]`(notify) |
+| `unencodable_char` | 400 | EUC-KR 로 쓸 수 없는 글자. `extra.position`·`extra.char`, `fields.body: ["unencodable_char"]`(notify) |
+| `call_not_queued` | 409 | 일회성 호출이 이미 워커에 집혀 취소·시각 바꾸기를 못 한다(jobs) |
+| `session_required` | 403 | 키트 웹 세션의 사람만 하는 동작이다 — 승인 큐 결정, 사람 요청자, 규칙 auto 로 만들기·바꾸기(ai, 보안 기록) |
 | `tenant_mismatch` | 400 | 테넌트 후보가 서로 다르다(보안 기록) |
 | `tenant_required` | 400 | 다중 모드에서 문맥 없이 테넌트 행에 닿았다 |
 | `cross_tenant_reference` | 400 | 다른 테넌트 행을 가리키거나 덮어쓰려 했다 |

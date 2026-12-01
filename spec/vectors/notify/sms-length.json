@@ -1,0 +1,18 @@
+{
+  "vector": "notify/sms-length",
+  "spec": "spec/modules/notify.md#길이",
+  "description": "SMS·LMS 본문의 EUC-KR 바이트 수와 종류(sms·lms) 또는 거부 코드. 본문은 repeat 를 이어 붙여 만든다",
+  "fixtures": {},
+  "cases": [
+    {"name": "hangul_45_is_sms", "repeat": [["가", 45]], "expect": {"kind": "sms", "bytes": 90}},
+    {"name": "hangul_46_is_lms", "repeat": [["가", 46]], "expect": {"kind": "lms", "bytes": 92}},
+    {"name": "ascii_90_is_sms", "repeat": [["a", 90]], "expect": {"kind": "sms", "bytes": 90}},
+    {"name": "ascii_91_is_lms", "repeat": [["a", 91]], "expect": {"kind": "lms", "bytes": 91}},
+    {"name": "hangul_44_ascii_2_is_sms", "repeat": [["가", 44], ["a", 2]], "expect": {"kind": "sms", "bytes": 90}},
+    {"name": "newline_and_space_are_one_byte", "repeat": [["가", 44], ["\n", 1], [" ", 1]], "expect": {"kind": "sms", "bytes": 90}},
+    {"name": "emoji_is_refused", "repeat": [["가", 3], ["😀", 1]], "expect": {"error": "unencodable_char", "position": 3}},
+    {"name": "extended_hangul_is_refused", "repeat": [["a", 1], ["똠", 1]], "expect": {"error": "unencodable_char", "position": 1}},
+    {"name": "lms_2000_is_lms", "repeat": [["가", 1000]], "expect": {"kind": "lms", "bytes": 2000}},
+    {"name": "lms_2001_is_refused", "repeat": [["가", 1000], ["a", 1]], "expect": {"error": "message_too_long", "bytes": 2001}}
+  ]
+}

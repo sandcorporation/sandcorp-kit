@@ -13,7 +13,8 @@ from functools import wraps
 from typing import Concatenate, Final, Literal, ParamSpec, TypeVar
 
 from django.db import models
-from django.http import HttpRequest, HttpResponse
+from django.http import HttpRequest
+from django.http.response import HttpResponseBase
 
 from sandcorp_kit.audit.security import deny
 from sandcorp_kit.core.context import current_tenant
@@ -94,7 +95,7 @@ def current_principal(request: HttpRequest) -> Principal:
 
 
 _P = ParamSpec("_P")
-_R = TypeVar("_R", bound=HttpResponse)
+_R = TypeVar("_R", bound=HttpResponseBase)
 View = Callable[Concatenate[HttpRequest, _P], _R]
 
 

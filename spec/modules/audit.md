@@ -56,6 +56,7 @@ MIDDLEWARE = [
 
 - 요청: `AuditMiddleware` 가 연다. `request_id` 는 들어온 `X-Request-ID` 가 `[A-Za-z0-9._-]{1,64}` 이면 그것, 아니면 새 ULID. 응답 헤더 `X-Request-ID` 로 돌려준다. 주체는 테넌트 미들웨어가 정한 요청 주체를 **쓸 때** 읽는다.
 - 요청 밖(작업·MCP·가져오기·AI): `with audit_context(principal, request_id=…, ip=…):`. 출처는 그 주체의 `via` 다.
+- `audit_context(…, meta={…})` 의 `meta` 는 그 문맥의 모든 기록 `meta` 에 더해진다(기록 자체의 `meta` 가 이긴다). 가져오기 확정은 요청 안에서 주체를 `via=import` 로 바꾸고 `meta.import_job` 을 단다(sheets.md).
 
 ## 두 저장 경로
 

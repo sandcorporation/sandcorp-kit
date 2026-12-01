@@ -1,0 +1,137 @@
+{
+  "vector": "notify/solapi-webhook",
+  "spec": "spec/modules/notify.md#결과-웹훅",
+  "description": "솔라피 결과 웹훅 — 서명·시각·테넌트 결속·중복. 위조 통보로 대체 SMS 0건(상태는 조회로만 정한다)",
+  "fixtures": {
+    "secret": "vector-secret-0001",
+    "t": 1772409600,
+    "body": "[{\"messageId\":\"M4V20260302090000ABCDEFGHIJKLMNO\",\"groupId\":\"G4V20260302090000ABCDEFGHIJKLMNO\",\"type\":\"ATA\",\"to\":\"01000000001\",\"from\":\"0200000000\",\"statusCode\":\"3107\",\"statusMessage\":\"카카오톡 미사용자\",\"dateProcessed\":\"2026-03-02T00:00:05.000Z\",\"dateReported\":\"2026-03-02T00:00:06.000Z\",\"dateReceived\":\"2026-03-02T00:00:06.000Z\",\"networkCode\":\"KAKAO\",\"customFields\":{}}]",
+    "event": "SINGLE-REPORT",
+    "signature": "t=1772409600,v1=306cf14e3df57cb94f7487f7158656a5d4c2e0b6cdf9885a770d1e4b8a30fa33",
+    "message": {
+      "provider_id": "M4V20260302090000ABCDEFGHIJKLMNO",
+      "channel": "alimtalk",
+      "fallback_template": "#{student} 님, 내일 수업이 있습니다"
+    }
+  },
+  "cases": [
+    {
+      "name": "valid_failure_report_falls_back_once",
+      "provider_result": "failed",
+      "expect": {
+        "http": 200,
+        "status_queries": 1,
+        "message": "failed",
+        "fallbacks": 1,
+        "security": null
+      }
+    },
+    {
+      "name": "valid_report_but_lookup_delivered_no_fallback",
+      "provider_result": "delivered",
+      "expect": {
+        "http": 200,
+        "status_queries": 1,
+        "message": "delivered",
+        "fallbacks": 0,
+        "security": null
+      }
+    },
+    {
+      "name": "body_one_byte_changed_401",
+      "provider_result": "failed",
+      "tamper": "body_byte",
+      "expect": {
+        "http": 401,
+        "status_queries": 0,
+        "message": "accepted",
+        "fallbacks": 0,
+        "security": "signature_invalid"
+      }
+    },
+    {
+      "name": "wrong_secret_401",
+      "provider_result": "failed",
+      "tamper": "wrong_secret",
+      "expect": {
+        "http": 401,
+        "status_queries": 0,
+        "message": "accepted",
+        "fallbacks": 0,
+        "security": "signature_invalid"
+      }
+    },
+    {
+      "name": "no_signature_401",
+      "provider_result": "failed",
+      "tamper": "no_signature",
+      "expect": {
+        "http": 401,
+        "status_queries": 0,
+        "message": "accepted",
+        "fallbacks": 0,
+        "security": "signature_missing"
+      }
+    },
+    {
+      "name": "legacy_secret_header_only_401",
+      "provider_result": "failed",
+      "tamper": "legacy_secret_only",
+      "expect": {
+        "http": 401,
+        "status_queries": 0,
+        "message": "accepted",
+        "fallbacks": 0,
+        "security": "signature_missing"
+      }
+    },
+    {
+      "name": "t_301_seconds_old_401",
+      "provider_result": "failed",
+      "now_offset": 301,
+      "expect": {
+        "http": 401,
+        "status_queries": 0,
+        "message": "accepted",
+        "fallbacks": 0,
+        "security": "signature_expired"
+      }
+    },
+    {
+      "name": "t_300_seconds_old_accepted",
+      "provider_result": "failed",
+      "now_offset": 300,
+      "expect": {
+        "http": 200,
+        "status_queries": 1,
+        "message": "failed",
+        "fallbacks": 1,
+        "security": null
+      }
+    },
+    {
+      "name": "other_tenant_message_ignored",
+      "provider_result": "failed",
+      "message_tenant": "other",
+      "expect": {
+        "http": 200,
+        "status_queries": 0,
+        "message": "accepted",
+        "fallbacks": 0,
+        "security": "unknown_message"
+      }
+    },
+    {
+      "name": "same_report_twice_one_fallback",
+      "provider_result": "failed",
+      "repeat": 2,
+      "expect": {
+        "http": 200,
+        "status_queries": 1,
+        "message": "failed",
+        "fallbacks": 1,
+        "security": null
+      }
+    }
+  ]
+}

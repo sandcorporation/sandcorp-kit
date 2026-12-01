@@ -1,0 +1,176 @@
+"""데모 시나리오 — 확정된 수업의 전날 알림톡.
+
+확정하면 수업 24시간 전에 `send_class_reminder` 1회가 `schedule_at` 으로 쌓인다. 수업 시간을
+옮기면 쌓인 호출을 바꾸고, 예약을 취소하면 호출도 취소된다. 알림톡이 실패로 끝나면 SMS 로 한 번
+대신 보낸다.
+"""
+
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from booking import services
+from booking.models import Booking, Course, Student
+from booking.notify import CLASS_REMINDER, install_templates
+from django.test import Client
+
+from sandcorp_kit.core import worker
+from sandcorp_kit.core.clock import FixedClock, use_clock
+from sandcorp_kit.core.context import with_tenant
+from sandcorp_kit.core.models import Membership, Outbox, Tenant
+from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
+from sandcorp_kit.jobs import calls
+from sandcorp_kit.notify.channels import Delivery, FakeChannel, use_channels
+from sandcorp_kit.notify.models import Message
+from sandcorp_kit.perm.effective import membership_scopes
+from tests.people import login, member
+
+HANBIT = {"X-Tenant": "hanbit"}
+NOW = datetime(2026, 3, 2, 0, 0, tzinfo=UTC)  # 서울 09:00
+CLASS = datetime(2026, 3, 5, 9, 0, tzinfo=UTC)  # 서울 18:00
+
+
+@dataclass
+class World:
+    hanbit: Tenant
+    booking: Booking
+    director: Membership
+    clock: FixedClock
+    kakao: FakeChannel
+
+
+@pytest.fixture
+def world(db: None) -> Iterator[World]:
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
+    director = member(hanbit, "director", "admin")
+    with with_tenant(hanbit):
+        install_templates()
+        booking = Booking.objects.create(
+            course=Course.objects.create(name="수학 1반", instructor=director),
+            student=Student.objects.create(name="가상 학생 김", phone="01000001234"),
+            starts_at=CLASS,
+        )
+    kakao = FakeChannel()
+    with (
+        use_clock(FixedClock(NOW)) as clock,
+        use_channels({"alimtalk": kakao, "sms": kakao, "lms": kakao}),
+    ):
+        assert isinstance(clock, FixedClock)
+        yield World(hanbit, booking, director, clock, kakao)
+
+
+def _patch(world: World, status: str) -> int:
+    client: Client = login(world.director)
+    response = client.patch(
+        f"/api/bookings/{world.booking.pk}",
+        {"status": status},
+        content_type="application/json",
+        headers=HANBIT,
+    )
+    return response.status_code
+
+
+def _move(world: World, starts_at: datetime | None) -> None:
+    m = world.director
+    principal = Principal(
+        iss=SESSION_ISSUER,
+        sub=str(m.user_id),
+        kind="user",
+        via="web",
+        user_id=str(m.user_id),
+        tenant_id=m.tenant_id,
+        membership_id=m.pk,
+        scopes=membership_scopes(m.pk),
+    )
+    with with_tenant(world.hanbit):
+        services.update(principal, world.booking.pk, {"starts_at": starts_at})
+
+
+def _reminders(world: World) -> list[Message]:
+    with with_tenant(world.hanbit):
+        return list(Message.objects.filter(template__key=CLASS_REMINDER).order_by("created_at"))
+
+
+def _scheduled(world: World) -> list[Outbox]:
+    with with_tenant(world.hanbit):
+        return calls.pending(f"{CLASS_REMINDER}|{world.booking.pk}|")
+
+
+def _alimtalk(world: World) -> list[str]:
+    return [s.body for s in world.kakao.sent if s.channel == "alimtalk"]
+
+
+def _run_at(world: World, at: datetime) -> None:
+    world.clock.at = at
+    worker.run_once("demo")
+
+
+def test_reminder_goes_out_the_day_before(world: World) -> None:
+    assert _patch(world, "confirmed") == 200
+    (call,) = _scheduled(world)
+    assert (call.due_at, call.tenant_id, call.payload["func"]) == (
+        CLASS - timedelta(days=1),
+        world.hanbit.pk,
+        calls.task_path(services.send_class_reminder),
+    )
+    _run_at(world, CLASS - timedelta(days=1, minutes=1))
+    assert _alimtalk(world) == []
+    _run_at(world, CLASS - timedelta(days=1))
+    _run_at(world, CLASS - timedelta(days=1))
+    assert _alimtalk(world) == ["가상 학생 김 님, 내일 18:00 수학 1반 수업이 있습니다."]
+    (reminder,) = _reminders(world)
+    assert reminder.recipient == "01000001234"
+
+
+def test_moving_the_class_moves_the_reminder(world: World) -> None:
+    assert _patch(world, "confirmed") == 200
+    later = CLASS + timedelta(days=2)
+    _move(world, later)
+    (call,) = _scheduled(world)
+    assert call.due_at == later - timedelta(days=1)
+    _move(world, later)  # 같은 시간이면 그대로
+    assert [c.pk for c in _scheduled(world)] == [call.pk]
+    _run_at(world, CLASS - timedelta(days=1))
+    assert _alimtalk(world) == []
+    _run_at(world, later - timedelta(days=1))
+    _run_at(world, later - timedelta(days=1))
+    assert len(_alimtalk(world)) == 1
+
+
+def test_cancelling_the_booking_cancels_the_reminder(world: World) -> None:
+    assert _patch(world, "confirmed") == 200
+    (call,) = _scheduled(world)
+    assert _patch(world, "cancelled") == 200
+    assert _scheduled(world) == []
+    call.refresh_from_db()
+    assert (call.status, call.last_error) == ("done", "cancelled")
+    _run_at(world, CLASS)
+    assert _alimtalk(world) == []
+    assert _patch(world, "confirmed") == 200  # 다시 확정하면 새로 1회
+    assert len(_scheduled(world)) == 1
+
+
+def test_reminder_rechecks_the_booking_when_it_fires(world: World) -> None:
+    """호출이 쌓인 뒤 상태가 키트 밖에서 바뀌어도(취소 동기화 누락) 부를 때 다시 본다."""
+    assert _patch(world, "confirmed") == 200
+    with with_tenant(world.hanbit):
+        Booking.objects.filter(pk=world.booking.pk).update(status="cancelled")
+    _run_at(world, CLASS - timedelta(days=1))
+    assert _alimtalk(world) == []
+    assert _reminders(world) == []
+
+
+def test_failed_alimtalk_falls_back_to_sms_once(world: World) -> None:
+    assert _patch(world, "confirmed") == 200
+    sent_at = CLASS - timedelta(days=1)
+    _run_at(world, sent_at)
+    _run_at(world, sent_at)
+    (alimtalk,) = [s for s in world.kakao.sent if s.channel == "alimtalk"]
+    world.kakao.results[alimtalk.provider_id] = Delivery.FAILED
+    _run_at(world, sent_at + timedelta(minutes=10))
+    _run_at(world, sent_at + timedelta(minutes=10))
+    sms = [s for s in world.kakao.sent if s.channel == "sms"]
+    assert [s.body for s in sms] == ["가상 학생 김 님, 내일 18:00 수업이 있습니다."]
+    _run_at(world, sent_at + timedelta(days=2))
+    assert len([s for s in world.kakao.sent if s.channel == "sms"]) == 1

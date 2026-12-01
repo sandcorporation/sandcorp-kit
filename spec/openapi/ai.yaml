@@ -1,0 +1,381 @@
+openapi: 3.1.0
+info:
+  title: sandcorp-kit ai — 실행·한도·승인 큐·자동화 규칙
+  version: 0.1.0
+  description: >-
+    규약 본문은 spec/modules/ai.md. 데모(django/example)는 `/kit/ai/` 아래에 둔다.
+    결정(approve·reject)과 규칙을 auto 로 올리기는 키트 웹 세션 + 최근 인증(10분)만 — Bearer 토큰은
+    403 `session_required`. 오류 형식은 core.yaml 과 같다.
+tags:
+  - name: ai
+paths:
+  /kit/ai/runs:
+    get:
+      tags: [ai]
+      operationId: listAiRuns
+      summary: 최근 실행 50건(새것부터)
+      description: "`ai.read` 필요"
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - {name: purpose, in: query, required: false, schema: {type: string}}
+        - name: status
+          in: query
+          required: false
+          schema: {type: string, enum: [pending, ok, error, refused, budget_exceeded]}
+      responses:
+        "200":
+          description: 실행 목록
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: {type: array, items: {$ref: "#/components/schemas/AiRun"}}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /kit/ai/budget:
+    get:
+      tags: [ai]
+      operationId: getAiBudget
+      summary: 이번 달(Asia/Seoul) 한도·사용·예약(원, 10진 문자열)
+      description: "`ai.read` 필요"
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+      responses:
+        "200":
+          description: 이번 달 한도
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [month, limit_krw, spent_krw, reserved_krw]
+                properties:
+                  month: {type: string, example: "2026-03"}
+                  limit_krw: {type: string, example: "50000"}
+                  spent_krw: {type: string, example: "1234.5"}
+                  reserved_krw: {type: string, example: "0"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /kit/ai/proposals:
+    get:
+      tags: [ai]
+      operationId: listProposals
+      summary: 제안 50건(새것부터)
+      description: "`ai.approve` 필요"
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - name: "filter[status]"
+          in: query
+          required: false
+          schema: {$ref: "#/components/schemas/ProposalStatus"}
+      responses:
+        "200":
+          description: 제안 목록
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: {type: array, items: {$ref: "#/components/schemas/Proposal"}}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /kit/ai/proposals/{id}/approve:
+    post:
+      tags: [ai]
+      operationId: approveProposal
+      summary: 승인하고 바로 실행
+      description: >-
+        `ai.approve` + 그 동작 스코프. 웹 세션 + 최근 인증만. 요청자·규칙 owner 와 같은 user_id 는 403
+        `self_approval`. `version` 이 어긋나거나 그새 결정됐으면 409 `proposal_conflict`.
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/ProposalId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                draft_text: {type: string, description: 고친 문장(다르면 edited=true)}
+                version: {type: integer}
+                note: {type: string}
+      responses:
+        "200":
+          description: 결정·실행 뒤 제안(실행 실패면 status=failed 와 failure)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Proposal"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /kit/ai/proposals/{id}/reject:
+    post:
+      tags: [ai]
+      operationId: rejectProposal
+      summary: 반려
+      description: "`ai.approve`. 웹 세션 + 최근 인증만. `note` 필수"
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/ProposalId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              additionalProperties: false
+              properties:
+                note: {type: string}
+                version: {type: integer}
+      responses:
+        "200":
+          description: 반려된 제안
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Proposal"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /kit/ai/rules:
+    get:
+      tags: [ai]
+      operationId: listRules
+      summary: 규칙과 7일 집계(이름 순)
+      description: "`ai.read` 필요"
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+      responses:
+        "200":
+          description: 규칙 목록
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: {type: array, items: {$ref: "#/components/schemas/Rule"}}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /kit/ai/rules/{id}:
+    patch:
+      tags: [ai]
+      operationId: setRule
+      summary: 켜기/끄기·mode 바꾸기
+      description: >-
+        `ai.manage`. auto 로 올리기는 웹 세션(+ 최근 인증)만. 권한을 넓히는 바꾸기(auto 로 올리기·다시
+        켜기)는 규칙 스코프가 바꾸는 사람과 owner 지금 역할 안이어야 한다 — 아니면 403
+        `rule_scope_exceeds_owner`. `version` 이 어긋나면 409 `proposal_conflict`.
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/RuleId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: {type: boolean}
+                mode: {type: string, enum: [auto, approve]}
+                version: {type: integer}
+      responses:
+        "200":
+          description: 바뀐 규칙
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Rule"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /kit/ai/rules/{id}/runs:
+    get:
+      tags: [ai]
+      operationId: listRuleRuns
+      summary: 걸림 50건(새것부터)
+      description: "`ai.read` 필요"
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/RuleId"
+      responses:
+        "200":
+          description: 걸림 목록
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: {type: array, items: {$ref: "#/components/schemas/RuleRun"}}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /kit/ai/connections:
+    get:
+      tags: [ai]
+      operationId: listConnections
+      summary: MCP 연결·알림·AI 어댑터와 권한 범위
+      description: "`ai.read` 필요. 항목 모양은 spec/modules/ai.md 「연결 목록」"
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+      responses:
+        "200":
+          description: 연결 목록
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: {type: array, items: {type: object}}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+components:
+  parameters:
+    X-Tenant:
+      name: X-Tenant
+      in: header
+      required: false
+      description: 다중 테넌트에서 테넌트 slug(spec/modules/core.md 「요청 해석」)
+      schema: {type: string}
+    ProposalId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, description: ULID}
+    RuleId:
+      name: id
+      in: path
+      required: true
+      schema: {type: integer}
+  responses:
+    Error:
+      description: 오류 형식(core.yaml)
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+          example: {error: self_approval, message: 자기 요청은 결정할 수 없다, fields: {}}
+  schemas:
+    Error:
+      type: object
+      required: [error, message, fields]
+      properties:
+        error: {type: string}
+        message: {type: string}
+        fields:
+          type: object
+          additionalProperties: {type: array, items: {type: string}}
+    AiRun:
+      type: object
+      required: [id, purpose, provider, model, status, cost_krw, created_at]
+      properties:
+        id: {type: string}
+        purpose: {type: string}
+        prompt_version:
+          oneOf:
+            - type: "null"
+            - type: object
+              properties:
+                key: {type: string}
+                version: {type: integer}
+        provider: {type: string}
+        model: {type: string}
+        input_ref: {type: string}
+        input_digest: {type: string}
+        output: {}
+        usage: {type: object}
+        cost_krw: {type: string}
+        latency_ms: {type: [integer, "null"]}
+        status: {type: string, enum: [pending, ok, error, refused, budget_exceeded]}
+        error: {type: string}
+        principal_kind: {type: string}
+        fallback_from: {type: [string, "null"]}
+        created_at: {type: string, format: date-time}
+    ProposalStatus:
+      type: string
+      enum: [pending, approved, rejected, expired, executing, executed, failed]
+    Proposal:
+      type: object
+      required: [id, action, status, version, origin, expires_at, created_at]
+      properties:
+        id: {type: string}
+        action: {type: string}
+        target:
+          oneOf:
+            - type: "null"
+            - type: object
+              properties:
+                type: {type: string}
+                id: {type: string}
+        preview: {description: 동작이 보여 주는 payload(모르는 동작이면 null)}
+        draft_text: {type: string}
+        reason: {type: string}
+        ai_run: {type: [string, "null"]}
+        ai_draft: {type: boolean}
+        origin: {type: string, enum: [mcp, manual, rule]}
+        rule: {type: [integer, "null"]}
+        requested_by_user: {type: string}
+        requested_via: {type: string}
+        status: {$ref: "#/components/schemas/ProposalStatus"}
+        version: {type: integer}
+        decision_kind: {type: [string, "null"], enum: [human, auto, null]}
+        decided_by_user: {type: [string, "null"]}
+        decided_at: {type: [string, "null"], format: date-time}
+        decision_note: {type: string}
+        edited: {type: boolean}
+        failure: {type: [string, "null"]}
+        result: {}
+        expires_at: {type: string, format: date-time}
+        created_at: {type: string, format: date-time}
+    Rule:
+      type: object
+      required: [id, name, trigger, action, mode, scopes, enabled, owner, version]
+      properties:
+        id: {type: integer}
+        name: {type: string}
+        trigger: {type: string}
+        condition:
+          type: array
+          items:
+            type: object
+            properties:
+              field: {type: string}
+              op: {type: string}
+              value: {}
+        purpose: {type: string}
+        action: {type: string}
+        mode: {type: string, enum: [auto, approve]}
+        scopes: {type: array, items: {type: string}}
+        enabled: {type: boolean}
+        owner: {type: string}
+        version: {type: integer}
+        runs_7d: {type: integer}
+        auto_7d: {type: integer}
+        pending: {type: integer}
+        failed_7d: {type: integer}
+        updated_at: {type: string, format: date-time}
+    RuleRun:
+      type: object
+      required: [id, event, status, attempts, created_at]
+      properties:
+        id: {type: string, description: ULID}
+        event: {type: string}
+        status: {type: string, enum: [pending, running, done, failed, skipped]}
+        failure: {type: [string, "null"]}
+        ai_run: {type: [string, "null"]}
+        proposal: {type: [string, "null"]}
+        attempts: {type: integer}
+        created_at: {type: string, format: date-time}
+        finished_at: {type: [string, "null"], format: date-time}

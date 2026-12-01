@@ -38,6 +38,14 @@
 | `core/tenant-isolation.json` | `TenantScoped` 우회·교차 FK | `django/tests/test_vectors_core_isolation.py` |
 | `core/tenant-resolution.json` | 요청 테넌트 문맥 해석·멤버십 | `django/tests/test_vectors_core_resolution.py` |
 | `core/list-query.json` | 목록 쿼리·필드 공개(검색·필터·정렬·집계의 필드 권한) | `django/tests/test_vectors_core_list.py` |
+| `core/outbox-retry.json` | Outbox 재시도 간격과 dead 시점 | `django/tests/test_core_outbox.py` |
+| `notify/sms-length.json` | SMS·LMS 길이(EUC-KR 바이트)·인코딩 불가 글자 위치 | `django/tests/test_vectors_notify_length.py` |
+| `notify/solapi-webhook.json` | 솔라피 결과 웹훅 서명·시각 창·테넌트·중복 → 상태 조회·대체 발송 | `django/tests/test_notify_solapi.py` |
+| `jobs/cron.json` | cron 식의 직전·다음 회차·틀린 식 거부 | `django/tests/test_vectors_jobs_cron.py` |
+| `ai/cost.json` | AI 비용(usage × 단가 × 환율, 0.0001원 올림)·최대 비용 예약액·한도 달(`BUDGET_TZ`) | `django/tests/test_vectors_ai_cost.py` |
+| `sheets/export-cells.json` | 내보내기 칸 규칙·수식 방지(xlsx 문자열 칸, CSV `'`) | `django/tests/test_vectors_sheets_export.py` |
+| `sheets/import-cells.json` | 가져오기 칸 읽기(전화·엑셀 일련번호·`1,000원`·수식 칸 거부) | `django/tests/test_vectors_sheets_import.py` |
+| `sheets/import-files.json` | 오류 좌표 — `import/*.xlsx` 마다 `[{row, column, code}]` 집합 | `django/tests/test_vectors_sheets_import.py` |
 | `audit/hash-chain.json` | 감사 해시 사슬의 해시 입력(정규 JSON)과 `row_hash` | `django/tests/test_audit_chain.py` |
 | `perm/scopes.json` | 스코프 문법·보유·덮음·교집합 | `django/tests/test_vectors_perm_scopes.py` |
 | `perm/roles.json` | 역할 배정·복제·고치기·보호 규칙과 보안 기록 | `django/tests/test_vectors_perm_roles.py` |
@@ -182,3 +190,5 @@ MCP 벡터는 규격 판 폴더(`mcp/<판>/`) 아래에 둔다 — `vector` 값�
 
 걸음의 `expect`: `error_code`·`fields`(JSON-RPC 오류와 `data.fields`), `tool_error`(`isError: true` 의 `error`),
 `ids`·`next`(목록 항목의 예약 이름 순서, `next_cursor` 가 있는지), `structured`(`structuredContent` 에 들어 있어야 할 부분). `null` 인 키는 보지 않는다.
+
+`notify/recorded/solapi/` 는 대행사 응답 고정본이다(문서 예시를 옮긴 것, 실계정 녹화는 L02).

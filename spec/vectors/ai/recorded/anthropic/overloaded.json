@@ -1,0 +1,5 @@
+{
+  "source": "Anthropic 오류 문서 예시 모양 — 529 overloaded_error",
+  "status": 529,
+  "body": {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}, "request_id": "req_011CSHoEeqs5C35K2UUqR7Fy"}
+}

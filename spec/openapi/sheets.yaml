@@ -1,0 +1,181 @@
+openapi: 3.1.0
+info:
+  title: sandcorp-kit sheets — 엑셀 가져오기
+  version: 0.1.0
+  description: >-
+    규약 본문은 spec/modules/sheets.md 「가져오기」. 데모(django/example)는 `/kit/sheets/` 아래에 둔다.
+    작업 본문(미리보기 `errors[]`)과 오류 파일은 보는 사람의 필드 공개(내보내기 `visible_columns` 와
+    같다)를 따르고, 올린 사람이 아니면 대상 쓰기 권한도 있어야 줄 값을 본다. 오류 형식은 core.yaml 과 같다.
+tags:
+  - name: sheets
+paths:
+  /kit/sheets/specs/{key}/imports:
+    post:
+      tags: [sheets]
+      operationId: uploadImport
+      summary: 파일 올리기 → 미리보기(validated)
+      description: >-
+        `sheets.import` 필요. 10MB·줄·열 한도를 넘거나 필수 열이 없으면 작업을 만들지 않고 거부
+        (413 `file_too_large`, 400 `invalid_file`).
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - {name: key, in: path, required: true, schema: {type: string}, example: students}
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: {type: string, format: binary}
+      responses:
+        "201":
+          description: 작업(미리보기)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ImportJob"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "413": {$ref: "#/components/responses/Error"}
+  /kit/sheets/imports/{id}:
+    get:
+      tags: [sheets]
+      operationId: getImport
+      summary: 작업
+      description: 올린 사람 또는 `sheets.import` 보유자. 다른 테넌트의 작업은 404
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/JobId"
+      responses:
+        "200":
+          description: 작업
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ImportJob"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /kit/sheets/imports/{id}/commit:
+    post:
+      tags: [sheets]
+      operationId: commitImport
+      summary: 확정(다시 검증하고 저장)
+      description: "`sheets.import` 필요. 이미 확정 중·확정됨이면 409"
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/JobId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                mode: {type: string, enum: [all_or_nothing, valid_only], default: all_or_nothing}
+      responses:
+        "200":
+          description: 확정 뒤 작업
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ImportJob"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /kit/sheets/imports/{id}/errors.xlsx:
+    get:
+      tags: [sheets]
+      operationId: downloadImportErrors
+      summary: 오류 파일(원본 + 「오류」 열)
+      description: >-
+        올린 사람, 또는 `sheets.import` 와 대상 쓰기 권한(`write_scope`)을 함께 가진 사람(그 밖 403
+        `insufficient_scope`, 보안 기록). 보는 사람이 읽을 수 없는 열과 시트 밖 열은 빠진다.
+        보관 기간이 지나 원본을 지웠으면 404.
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/JobId"
+      responses:
+        "200":
+          description: xlsx 첨부
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: {type: string, format: binary}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+components:
+  parameters:
+    X-Tenant:
+      name: X-Tenant
+      in: header
+      required: false
+      description: 다중 테넌트에서 테넌트 slug(spec/modules/core.md 「요청 해석」)
+      schema: {type: string}
+    JobId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, description: ULID}
+  responses:
+    Error:
+      description: 오류 형식(core.yaml)
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+          example: {error: insufficient_scope, message: 권한이 없다, fields: {}}
+  schemas:
+    Error:
+      type: object
+      required: [error, message, fields]
+      properties:
+        error: {type: string}
+        message: {type: string}
+        fields:
+          type: object
+          additionalProperties: {type: array, items: {type: string}}
+    ImportJob:
+      type: object
+      required: [id, spec, file_name, status, total, valid, invalid, errors, created_at]
+      properties:
+        id: {type: string}
+        spec: {type: string}
+        file_name: {type: string}
+        status:
+          type: string
+          enum: [uploaded, validated, committing, committed, failed, expired]
+        total: {type: integer}
+        valid: {type: integer}
+        invalid: {type: integer}
+        errors:
+          type: array
+          items:
+            type: object
+            required: [row, column, code, message, value]
+            properties:
+              row: {type: integer, description: 시트의 줄 번호(제목 줄 = 1)}
+              column: {type: string, description: 열 제목}
+              code: {type: string, example: forbidden}
+              message: {type: string}
+              value:
+                type: string
+                maxLength: 200
+                description: 보는 사람이 읽을 수 없는 열이거나 줄 값을 볼 권한이 없으면 ""
+        commit_mode: {type: [string, "null"], enum: [all_or_nothing, valid_only, null]}
+        created_at: {type: string, format: date-time}
+        committed_at: {type: [string, "null"], format: date-time}
+      example:
+        id: 01J0000000000000000000000A
+        spec: students
+        file_name: students.xlsx
+        status: validated
+        total: 1
+        valid: 0
+        invalid: 1
+        errors: [{row: 2, column: 연락처, code: forbidden, message: 권한이 없다, value: ""}]
+        commit_mode: null
+        created_at: "2026-03-10T03:00:00+00:00"
+        committed_at: null

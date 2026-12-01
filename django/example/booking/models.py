@@ -4,6 +4,7 @@ from typing import ClassVar
 
 from django.db import models
 
+from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.fields import FieldRule, FieldRules
 from sandcorp_kit.core.models import Membership, TenantScoped
 
@@ -14,20 +15,41 @@ READ_BOOKING = "booking.read"
 UPDATE_BOOKING = "booking.update"
 # 담당이 아닌 수업의 예약도 고치는 스코프(원장). 없으면 객체 규칙 `OwnCourseOnly` 가 막는다.
 UPDATE_ANY_BOOKING = "booking.update_any"
+# 수강생을 등록·고치는 스코프(엑셀 일괄 등록의 줄 권한).
+UPDATE_STUDENT = "student.update"
+# 문의를 읽고 답장하는 스코프(답장은 사람 승인 뒤 메일 — spec/modules/ai.md 「데모」).
+READ_INQUIRY = "inquiry.read"
+REPLY_INQUIRY = "inquiry.reply"
 # 예약을 확정하는 스코프. 없으면 거부가 보안 기록에 남는다(spec/modules/audit.md).
 CONFIRM_BOOKING = "booking.confirm"
+# 자동화 규칙 동작의 스코프(spec/modules/ai.md 「데모」) — 원장 `booking.*` 가 덮는다.
+CLASSIFY_BOOKING = "booking.classify"
+REMIND_BOOKING = "booking.remind"
+SUMMARIZE_BOOKING = "booking.summarize"
 
 
 class Student(TenantScoped):
     name = models.CharField(max_length=100)
     phone = models.CharField(max_length=20)
+    email = models.EmailField(blank=True, default="")
     # 출석 체크 코드의 해시. 어떤 출력에도 나가지 않는다.
     access_code_hash = models.CharField(max_length=128, default="")
+    # 등록 수업(엑셀 일괄 등록의 참조 열).
+    course = models.ForeignKey(
+        "Course", on_delete=models.SET_NULL, null=True, blank=True, related_name="students"
+    )
 
     kit_fields: ClassVar[FieldRules] = {
         "phone": FieldRule(read_scope=READ_CONTACT),
+        "email": FieldRule(read_scope=READ_CONTACT),
         "access_code_hash": FieldRule(secret=True),
     }
+
+    class Meta:
+        # 엑셀 일괄 등록(upsert)의 key — 학원 안에서 연락처가 겹치지 않는다.
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(fields=["tenant", "phone"], name="booking_student_phone")
+        ]
 
     def __str__(self) -> str:
         return self.name
@@ -49,12 +71,54 @@ class Booking(TenantScoped):
         REQUESTED = "requested"
         CONFIRMED = "confirmed"
         CANCELLED = "cancelled"
+        # 결제(확정) 없이 오래 둔 신청 — 매일 02:00 작업 `booking.expire_unpaid` 가 바꾼다.
+        EXPIRED = "expired"
 
     course = models.ForeignKey(Course, on_delete=models.PROTECT, related_name="bookings")
     student = models.ForeignKey(Student, on_delete=models.PROTECT, related_name="bookings")
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.REQUESTED)
     memo = models.CharField(max_length=200, blank=True, default="")
     starts_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(default=now)
+    # AI 분류(규칙 「신규 예약 분류」, `AiAuthored` 배지). trial·regular·makeup·other.
+    tag = models.CharField(max_length=20, blank=True, default="")
+    # 결석 표시 시각(`automation.mark_absent`) — 규칙 「결석 연락 초안」이 걸린다.
+    absent_at = models.DateTimeField(null=True, blank=True)
 
     def __str__(self) -> str:
         return f"{self.student_id} — {self.course_id}"
+
+
+class Inquiry(TenantScoped):
+    """수강생 문의. 답장은 AI 초안 → 다른 직원 승인 → 메일(`inquiry.reply` 동작)."""
+
+    class Status(models.TextChoices):
+        OPEN = "open"
+        ANSWERED = "answered"
+
+    student = models.ForeignKey(Student, on_delete=models.PROTECT, related_name="inquiries")
+    subject = models.CharField(max_length=200)
+    body = models.TextField()
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.OPEN)
+    reply = models.TextField(blank=True, default="")
+    answered_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(default=now)
+
+    def __str__(self) -> str:
+        return self.subject
+
+
+class DailySummary(TenantScoped):
+    """일일 요약(규칙 「일일 요약」, auto). 날짜마다 한 줄, 글은 AI 가 쓴다(`AiAuthored`)."""
+
+    date = models.DateField()
+    text = models.TextField()
+    created_at = models.DateTimeField(default=now)
+
+    class Meta:
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(fields=["tenant", "date"], name="booking_daily_summary_date")
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.date}"

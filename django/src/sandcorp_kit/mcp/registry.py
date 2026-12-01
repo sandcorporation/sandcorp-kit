@@ -12,6 +12,9 @@ def list_bookings(ctx: ToolContext, args: ListArgs) -> dict[str, object]: ...
 - 쓰기 도구(`read_only=False`)의 handler 는 업무 서비스 함수를 불러야 한다 — 본문에 모델
   `.save(`·`.objects.create(`·`.delete(`·`.update(` 가 있으면 등록 오류.
 - `confirm=True` 면 인자 `confirm_token` 이 더해지고 2단계 확인을 거친다(confirm.py).
+- `approval="human"` 이면 MCP 에서 실행하지 않는다. 검사를 지난 인자로 `kit_ai` 승인 큐에
+  제안(`action` 키, 요청자 = 토큰 사용자, origin=mcp)을 만들고 `pending_approval` 을 돌려준다.
+  handler 는 부르지 않는다. 승인·실행은 키트 웹 세션에서(spec/modules/ai.md 「승인 큐」).
 """
 
 from __future__ import annotations
@@ -21,7 +24,7 @@ import re
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from django.core.exceptions import ImproperlyConfigured
 from pydantic import BaseModel
@@ -72,6 +75,9 @@ class Tool:
     # 2단계 확인(confirm.py). `preview` 가 없으면 미리보기는 검사를 지난 인자 그대로.
     confirm: bool = False
     preview: Handler | None = None
+    # 사람 승인 필요 도구 — 승인 큐 동작 키(`kit_ai` `@action`).
+    approval: Literal["human"] | None = None
+    action: str = ""
 
     def input_schema(self) -> dict[str, object]:
         schema = self.args.model_json_schema()
@@ -115,6 +121,14 @@ def register(entry: Tool) -> Tool:
         raise ImproperlyConfigured(f"MCP 도구 {entry.name}: 인자 이름 {CONFIRM_ARG} 는 예약어")
     if not is_scope(entry.scope):
         raise ImproperlyConfigured(f"MCP 도구 {entry.name}: 구체 스코프가 아니다 {entry.scope!r}")
+    if entry.approval is not None and (entry.approval != "human" or not entry.action):
+        raise ImproperlyConfigured(
+            f"MCP 도구 {entry.name}: approval='human' 은 action 키가 필요하다"
+        )
+    if entry.approval is not None and entry.confirm:
+        raise ImproperlyConfigured(
+            f"MCP 도구 {entry.name}: approval 과 confirm 은 함께 쓰지 않는다"
+        )
     if not entry.read_only:
         try:
             source = inspect.getsource(entry.handler)
@@ -143,6 +157,8 @@ def tool[F: Handler](
     title: str = "",
     confirm: bool = False,
     preview: Handler | None = None,
+    approval: Literal["human"] | None = None,
+    action: str = "",
 ) -> Callable[[F], F]:
     def wrap(handler: F) -> F:
         register(
@@ -158,6 +174,8 @@ def tool[F: Handler](
                 title=title,
                 confirm=confirm,
                 preview=preview,
+                approval=approval,
+                action=action,
             )
         )
         return handler

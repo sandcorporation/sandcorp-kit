@@ -1,0 +1,8 @@
+{
+  "source": "솔라피 문서 GET /messages/v4/list 응답 모양 — messageList 는 messageId 를 키로 하는 객체",
+  "messageList": {
+    "M4V20260302090000ABCDEFGHIJKLMNO": {"messageId": "M4V20260302090000ABCDEFGHIJKLMNO", "groupId": "G4V20260302090000ABCDEFGHIJKLMNO", "to": "01000000001", "from": "0200000000", "type": "ATA", "status": "COMPLETE", "statusCode": "4000", "reason": "수신 완료", "dateCreated": "2026-03-02T00:00:00.000Z"}
+  },
+  "limit": 20,
+  "startKey": null
+}

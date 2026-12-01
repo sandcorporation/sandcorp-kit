@@ -19,6 +19,10 @@ INSTALLED_APPS = [
     "sandcorp_kit.perm",
     "sandcorp_kit.auth",
     "sandcorp_kit.mcp",
+    "sandcorp_kit.notify",
+    "sandcorp_kit.jobs",
+    "sandcorp_kit.sheets",
+    "sandcorp_kit.ai",
     "booking",
 ]
 MIDDLEWARE = [
@@ -87,11 +91,11 @@ SANDCORP_KIT = {
         # 인가 서버(spec/modules/auth.md 「인가 서버」): 학원 앱·MCP 커넥터가 토큰을 받는다.
         "ISSUER": "https://api.academy.test",
         "RESOURCES": ["https://api.academy.test/api", "https://api.academy.test/mcp"],
-        "SCOPES": ["booking.read", "booking.update"],
+        "SCOPES": ["booking.read", "booking.update", "inquiry.read", "inquiry.reply"],
         "LOGIN_URL": "/kit/auth/login/",
         # claude.ai 처럼 메타데이터 문서 주소를 client_id 로 쓰는 공개 클라이언트.
         "CIMD": True,
-        "CIMD_SCOPES": ["booking.read", "booking.update"],
+        "CIMD_SCOPES": ["booking.read", "booking.update", "inquiry.read", "inquiry.reply"],
         # 자원 서버: 학원 본사 IdP(가상)의 토큰으로 예약 API 를 부른다. 시험은 가짜 IdP.
         "TRUSTED_ISSUERS": [
             {
@@ -109,6 +113,24 @@ SANDCORP_KIT = {
         "SERVER_NAME": "booking-settlement",
         "SERVER_VERSION": "0.1.0",
     },
+    # 알림(spec/modules/notify.md). 메일은 Django 메일 설정(아래 콘솔)으로 나간다.
+    # 데모 AI 는 fake 제공자(spec/modules/ai.md 「데모」). 실 LLM 은 L04.
+    "AI": {
+        "ROUTES": {
+            "summary.daily": ["fake:demo-small", "fake:demo-backup"],
+            "reply.inquiry": ["fake:demo-small", "fake:demo-backup"],
+            "classify.booking": ["fake:demo-small"],
+            "remind.unpaid": ["fake:demo-small", "fake:demo-backup"],
+            "contact.absent": ["fake:demo-small", "fake:demo-backup"],
+        },
+        "PRICES": {
+            "fake:demo-small": {"input": 3, "output": 15, "cached": 0.3},
+            "fake:demo-backup": {"input": 1, "output": 5},
+        },
+        "KRW_PER_USD": 1400,
+        "MONTHLY_LIMIT_KRW": 1000,
+    },
+    "NOTIFY": {"CHANNELS": {"email": "sandcorp_kit.notify.channels.SmtpChannel"}},
     # 학원 역할(spec/modules/perm.md 「데모」). owner 는 `*`.
     "PERM": {
         "ROLES": {
@@ -121,6 +143,11 @@ SANDCORP_KIT = {
                     "booking.*",
                     "student.*",
                     "course.*",
+                    "sheets.import",
+                    "ai.read",
+                    "ai.approve",
+                    "ai.manage",
+                    "inquiry.*",
                 ],
             },
             "staff": {
@@ -128,6 +155,11 @@ SANDCORP_KIT = {
                 "scopes": ["booking.read", "booking.update", "audit.read"],
             },
             "viewer": {"name": "열람자", "scopes": ["booking.read"]},
+            # 문의 답장 — AI 초안을 올리고 다른 상담 직원의 초안을 승인한다(spec/modules/ai.md).
+            "counselor": {
+                "name": "상담",
+                "scopes": ["booking.read", "inquiry.read", "inquiry.reply", "ai.approve"],
+            },
         }
     },
 }

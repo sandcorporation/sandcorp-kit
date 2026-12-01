@@ -9,3 +9,6 @@
 | [`perm.yaml`](perm.yaml) | 역할 목록·복제·고치기, 멤버 역할 배정·해제, 멤버십 비활성 `/kit/perm/…` |
 | [`auth.yaml`](auth.yaml) | 세션 로그인·소셜·보호 자원 메타데이터, 인가 서버 `/oauth/…` |
 | [`mcp.yaml`](mcp.yaml) | MCP Streamable HTTP `/mcp`(POST 한 메시지·배치, GET·DELETE 405) |
+| [`ai.yaml`](ai.yaml) | AI 실행·한도·승인 큐(제안 결정)·자동화 규칙·연결 목록 `/kit/ai/…` |
+| [`sheets.yaml`](sheets.yaml) | 엑셀 가져오기 올리기·작업·확정·오류 파일 `/kit/sheets/…` |
+| [`notify.yaml`](notify.yaml) | Solapi 결과 웹훅 `/kit/notify/webhooks/solapi/{endpoint_id}/` |

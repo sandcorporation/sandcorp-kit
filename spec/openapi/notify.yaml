@@ -1,0 +1,79 @@
+openapi: 3.1.0
+info:
+  title: sandcorp-kit notify — 결과 웹훅
+  version: 0.1.0
+  description: >-
+    규약 본문은 spec/modules/notify.md 「결과 웹훅」. 데모(django/example)는 `/kit/notify/webhooks/` 아래에
+    둔다. 본문은 「다시 조회하라」는 신호일 뿐이다 — 상태·대체 발송은 대행사 조회(`status`)로만 정한다.
+    인증은 세션·토큰이 아니라 엔드포인트 비밀로 만든 서명이다. 오류 형식은 core.yaml 과 같다.
+tags:
+  - name: notify
+paths:
+  /kit/notify/webhooks/solapi/{endpoint_id}/:
+    post:
+      tags: [notify]
+      operationId: solapiWebhook
+      summary: Solapi 결과 웹훅
+      description: >-
+        ① 서명 `X-Solapi-Signature: t=<unix 초, ASCII 숫자>,v1=<hex HMAC-SHA256(비밀, "<t>." + 원본 바이트)>`
+        — 없거나 틀리면 401 `invalid_signature`(보안 기록). ② 시각 ±300초. ③ 결속: URL 의 엔드포인트가
+        테넌트를 정하고 `messageId` 가 그 테넌트의 메시지일 때만(아니면 그 항목만 건너뛰고 보안 기록).
+        ④ 중복: (엔드포인트, messageId, 이벤트)마다 조회 한 번 — 멱등 키는 서명된 본문에서만 만든다.
+        CSRF 면제.
+      parameters:
+        - name: endpoint_id
+          in: path
+          required: true
+          schema: {type: string}
+        - name: X-Solapi-Signature
+          in: header
+          required: true
+          schema: {type: string}
+          example: "t=1773111600,v1=3f1c…"
+        - name: X-Solapi-Event-Name
+          in: header
+          required: false
+          description: 서명 밖 값 — 멱등 키에 쓰지 않는다
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                type: object
+                properties:
+                  messageId: {type: string}
+            example: [{messageId: M4V20260310000000000000000000001}]
+      responses:
+        "200":
+          description: 받음(조회는 Outbox 워커가 한다)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string, const: ok}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+components:
+  responses:
+    Error:
+      description: >-
+        오류 형식(core.yaml). 400 `invalid_args`(배열이 아닌 본문·틀린 서명 머리), 401 `invalid_signature`,
+        404 `not_found`(없는 웹훅 주소).
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error, message, fields]
+            properties:
+              error: {type: string}
+              message: {type: string}
+              fields:
+                type: object
+                additionalProperties: {type: array, items: {type: string}}
+          example: {error: invalid_signature, message: 웹훅 서명을 받지 않았다, fields: {}}

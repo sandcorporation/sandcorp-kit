@@ -1,0 +1,8 @@
+{
+  "source": "솔라피 문서 예시 모양 — 상태 코드 1062(발신번호 미등록)",
+  "groupInfo": {"groupId": "G4V20260302090000FAILEDGROUP0001", "status": "FAILED", "count": {"total": 1, "registeredSuccess": 0, "registeredFailed": 1}},
+  "failedMessageList": [
+    {"to": "01000000001", "from": "0200000000", "type": "SMS", "statusCode": "1062", "statusMessage": "발신번호 미등록"}
+  ],
+  "messageList": []
+}

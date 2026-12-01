@@ -1,0 +1,8 @@
+{
+  "source": "솔라피 문서 예시 모양(solapi.com/developers) — 실계정 녹화는 L02 에서 교체",
+  "groupInfo": {"groupId": "G4V20260302090000ABCDEFGHIJKLMNO", "status": "SENDING", "count": {"total": 1, "registeredSuccess": 1, "registeredFailed": 0}},
+  "failedMessageList": [],
+  "messageList": [
+    {"messageId": "M4V20260302090000ABCDEFGHIJKLMNO", "to": "01000000001", "from": "0200000000", "type": "ATA", "statusCode": "2000", "statusMessage": "정상 접수(이통사로 접수 예정)"}
+  ]
+}

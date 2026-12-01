@@ -1,0 +1,22 @@
+{
+  "vector": "sheets/export-cells",
+  "spec": "spec/modules/sheets.md#칸-규칙",
+  "description": "열 타입별 저장값 → 내보낸 칸. csv 는 CSV 따옴표 처리 전 글자, xlsx 는 다시 읽은 칸의 종류(string·number·datetime·empty)와 글자. 시간대는 Asia/Seoul",
+  "fixtures": {},
+  "cases": [
+    {"name": "formula_equals_is_text", "type": "text", "value": "=1+1", "expect": {"csv": "'=1+1", "xlsx": {"kind": "string", "text": "=1+1"}}},
+    {"name": "formula_at_is_text", "type": "text", "value": "@SUM(A1)", "expect": {"csv": "'@SUM(A1)", "xlsx": {"kind": "string", "text": "@SUM(A1)"}}},
+    {"name": "formula_plus_is_text", "type": "text", "value": "+cmd", "expect": {"csv": "'+cmd", "xlsx": {"kind": "string", "text": "+cmd"}}},
+    {"name": "minus_in_text_column", "type": "text", "value": "-2", "expect": {"csv": "'-2", "xlsx": {"kind": "string", "text": "-2"}}},
+    {"name": "tab_start", "type": "text", "value": "\tx", "expect": {"csv": "'\tx", "xlsx": {"kind": "string", "text": "\tx"}}},
+    {"name": "equals_inside_is_plain", "type": "text", "value": "a=b", "expect": {"csv": "a=b", "xlsx": {"kind": "string", "text": "a=b"}}},
+    {"name": "negative_int_is_number", "type": "int", "value": -5, "expect": {"csv": "-5", "xlsx": {"kind": "number", "text": "-5"}}},
+    {"name": "money_is_number", "type": "money", "value": 15000, "expect": {"csv": "15000", "xlsx": {"kind": "number", "text": "15000"}}},
+    {"name": "mobile_phone", "type": "phone", "value": "01000001234", "expect": {"csv": "010-0000-1234", "xlsx": {"kind": "string", "text": "010-0000-1234"}}},
+    {"name": "seoul_phone", "type": "phone", "value": "0212345678", "expect": {"csv": "02-1234-5678", "xlsx": {"kind": "string", "text": "02-1234-5678"}}},
+    {"name": "bool_true", "type": "bool", "value": true, "expect": {"csv": "예", "xlsx": {"kind": "string", "text": "예"}}},
+    {"name": "choice_label", "type": "choice", "choices": {"confirmed": "확정"}, "value": "confirmed", "expect": {"csv": "확정", "xlsx": {"kind": "string", "text": "확정"}}},
+    {"name": "datetime_local_wall_clock", "type": "datetime", "value": "2026-03-05T09:00:00Z", "expect": {"csv": "2026-03-05 18:00", "xlsx": {"kind": "datetime", "text": "2026-03-05 18:00"}}},
+    {"name": "empty", "type": "text", "value": null, "expect": {"csv": "", "xlsx": {"kind": "empty", "text": ""}}}
+  ]
+}

@@ -14,6 +14,7 @@ dependencies = ["django>=5.2,<6.2"]
 auth = ["pyjwt[crypto]>=2.10", "authlib>=1.6"]
 # mcp 는 auth 의 자원 서버 검증(pyjwt)을 쓴다. authlib(인가 서버)은 [auth] 에만.
 mcp = ["pydantic>=2.10", "pyjwt[crypto]>=2.10"]
+sheets = ["openpyxl>=3.1"]
 
 [dependency-groups]
 dev = [
@@ -23,7 +24,8 @@ dev = [
     "pytest-django>=4.14",
     "pytest-timeout>=2.4",
     "ruff>=0.17",
-    "sandcorp-kit[auth,mcp]",
+    "sandcorp-kit[auth,mcp,sheets]",
+    "types-openpyxl>=3.1",
 ]
 # 지원 행렬(docs/design.md §3). 셋은 서로 배타라 한 번에 하나만 설치한다.
 django52 = ["django>=5.2,<5.3"]

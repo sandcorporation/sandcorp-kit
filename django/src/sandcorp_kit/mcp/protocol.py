@@ -192,7 +192,10 @@ def _call(message_id: object, params: Mapping[str, object], session: Session) ->
     # 도구를 트랜잭션으로 감싸지 않는다 — 쓰기의 원자성은 업무 서비스 함수가 정한다.
     # 감싸면 같은 연결에 쓰는 DB(SQLite)에서 서비스 안의 거부 보안 기록이 롤백에 쓸려 간다.
     try:
-        if entry.confirm and token is None:
+        if entry.approval == "human":  # 실행하지 않고 승인 큐로
+            value = _propose(entry, context, parsed)
+            outcome = "pending_approval"
+        elif entry.confirm and token is None:
             value = _ask_confirm(entry, context, parsed, shown)
             outcome = "confirm_issued"
         else:
@@ -219,6 +222,18 @@ def _call(message_id: object, params: Mapping[str, object], session: Session) ->
         return _result(message_id, _tool_error("internal_error", "도구 실행 중 오류가 났다"))
     _audit(entry, shown, outcome, started, None)
     return _result(message_id, _tool_result(value))
+
+
+def _propose(entry: Tool, context: ToolContext, parsed: BaseModel) -> dict[str, object]:
+    from sandcorp_kit.ai import queue  # 사람 승인 도구는 kit_ai 가 깔려 있어야 한다
+
+    proposal = queue.propose(
+        context.principal,
+        entry.action,
+        payload=parsed.model_dump(mode="json"),
+        origin="mcp",
+    )
+    return {"status": "pending_approval", "proposal_id": proposal.pk}
 
 
 def _digest(parsed: BaseModel) -> str:
