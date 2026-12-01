@@ -86,6 +86,9 @@ USE_TZ = True
 TIME_ZONE = "Asia/Seoul"
 LANGUAGE_CODE = "ko-kr"
 
+# 공개 데모 모드 — 환경 변수를 옮기는 것은 프로젝트 settings 다(키트는 환경 변수를 읽지 않는다).
+DEMO_MODE = os.environ.get("DEMO_MODE") == "1"
+
 # 데모는 학원 여럿을 한 서버에 둔다. `TENANT_DOMAIN` 은 예약 도메인(.test)만 쓴다.
 SANDCORP_KIT = {
     "TENANCY": os.environ.get("KIT_TENANCY", "multi"),
@@ -171,7 +174,17 @@ SANDCORP_KIT = {
             "inquiry.reply": "문의 답장 보내기",
         },
     },
-    "NOTIFY": {"CHANNELS": {"email": "sandcorp_kit.notify.channels.SmtpChannel"}},
+    # 바깥 구현 자리(M0.1). 공개 데모는 `DEMO_MODE=1` — 모든 알림 채널이 fake 이고 fake 아닌
+    # 바인딩은 기동·해석에서 거부된다. 개발 중 fake 를 쓰려면 `KIT_ALLOW_FAKE=1`.
+    "DEMO_MODE": DEMO_MODE,
+    "ALLOW_FAKE": os.environ.get("KIT_ALLOW_FAKE") == "1",
+    "SLOTS": {
+        "notify.channel": (
+            dict.fromkeys(("email", "sms", "lms", "alimtalk"), "fake")
+            if DEMO_MODE
+            else {"email": "smtp"}
+        ),
+    },
     # 학원 역할(spec/modules/perm.md 「데모」). owner 는 `*`.
     "PERM": {
         "ROLES": {

@@ -21,7 +21,6 @@ from booking.models import Booking, Course, Student
 from booking.notify import install_templates
 from sandcorp_kit.ai import rules, service
 from sandcorp_kit.ai.models import AiRun
-from sandcorp_kit.ai.providers import FakeProvider, LlmRequest, LlmResponse, Usage, use_provider
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Membership, Tenant
@@ -116,26 +115,20 @@ def _seed_bookings(tenant: Tenant) -> None:
 
 
 def _seed_summary(tenant: Tenant) -> None:
-    """오늘 요약 한 건 — 대시보드와 같은 길(`service.run`)로, fake 제공자에 정한 답을 준다."""
-
-    def reply(request: LlmRequest) -> LlmResponse:
-        return LlmResponse(
-            text=SUMMARY,
-            usage=Usage(input=len(request.system), output=len(SUMMARY)),
-            model=request.model,
-        )
-
+    """오늘 요약 한 건 — 대시보드와 같은 길(`service.run`, Slot `ai.provider`)로 만들고 본문만
+    정한 요약으로 바꾼다(시험 밖이라 `override` 를 쓰지 않는다)."""
     counts = dashboard.today_counts()
-    with use_provider("fake", FakeProvider().script(reply)):
-        run = service.run(
-            _web(tenant, "director"),
-            dashboard.PURPOSE,
-            variables=counts,
-            input_ref=f"dashboard:{counts['date']}",
-        )
+    run = service.run(
+        _web(tenant, "director"),
+        dashboard.PURPOSE,
+        variables=counts,
+        input_ref=f"dashboard:{counts['date']}",
+    )
     # 아침에 만든 요약으로 앞당긴다 — 얼린 시계에서도 뒤에 만든 요약이 최신이다
     # (같은 시각 ULID 는 순서가 없다).
-    AiRun.objects.filter(pk=run.pk).update(created_at=now() - timedelta(hours=1))
+    AiRun.objects.filter(pk=run.pk).update(
+        output={"text": SUMMARY, "model": run.model}, created_at=now() - timedelta(hours=1)
+    )
 
 
 def _web(tenant: Tenant, username: str) -> Principal:

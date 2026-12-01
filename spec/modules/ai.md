@@ -14,12 +14,18 @@ SANDCORP_KIT["AI"] = {
     "MAX_TOKENS": 1024,          # 프롬프트 판 params 에 없을 때
     "STORE_INPUT": False,        # 입력 원문 저장. 기본은 해시(input_digest)만
     "RULE_MAX_DEPTH": 3,         # 규칙 연쇄 깊이 상한(넘는 걸림은 skipped: chain_too_deep)
-    "PROVIDERS": {"anthropic": {"API_KEY": "…", "BASE_URL": "…"}, "openai": {"API_KEY": "…"}},
 }
+# 제공자는 자리 `ai.provider`(core.md 「확장」) — 경로 `이름:모델` 의 이름이 키(바인딩 없으면 같은 이름 어댑터)
+SANDCORP_KIT["SLOTS"] = {"ai.provider": {"mine": {"adapter": "openai", "account": "main"}}}  # 별칭(선택)
+SANDCORP_KIT["ADAPTERS"] = {"ai.provider": {
+    "anthropic": {"default": {"ID": "<계정 id>", "OPTIONS": {"API_KEY": "…", "BASE_URL": "…"}}},
+    "openai": {"main": {"ID": "<계정 id>", "OPTIONS": {"API_KEY": "…"}}},
+}}
 ```
 
 - 용도 `a.b` 의 경로가 없으면 `a` 를 찾는다. 둘 다 없으면 `ai_not_configured`.
-- 시스템 점검: 모르는 제공자 `kit_ai.E001`, 경로 모델의 단가 없음 `kit_ai.E002`.
+- 시스템 점검: 모르는 제공자 `kit_ai.E001`, 경로 모델의 단가 없음 `kit_ai.E002`. 경로가 부르는 제공자 바인딩은 `ai.provider` 의 `used_keys` 로 코어 점검(`kit_core.E151` 구조·`E152` 정책 — `DEMO_MODE` 에서 원격 제공자, 「fake 허용」 없이 `fake`)이 본다.
+- 제공자는 `llm_provider.resolve(이름)` 으로만 얻는다(해석마다 새 인스턴스). `service.run` 은 예약·`AiRun` 기록 전에 해석한다 — 설정 오류(`KitConfigError`)면 행·예약액 0, HTTP 500 `internal_error`, 워커 `ai.rules` 는 걸림 `failed`·`misconfigured`(운영 알림). 시험은 `llm_provider.override({"fake": FakeProvider()})`.
 
 ## LlmProvider
 
@@ -33,7 +39,7 @@ SANDCORP_KIT["AI"] = {
 - JSON 출력: 어댑터가 스키마를 시스템 지시 끝에 붙이고 답을 JSON 으로 읽는다(코드 울타리는 걷는다). 못 읽으면 응답이 온 오류.
 - 거절: anthropic `stop_reason=refusal`, openai `message.refusal` → `refused=true`(오류 아님, 상태 `refused`).
 - 오류: HTTP 4xx·5xx 나 본문을 못 읽음 → 「응답 온 오류」(usage 가 있으면 그만큼 과금). 요청 전 실패(관문 거부·연결 실패 — `effect=none`) → 「응답 없는 오류」(최대 비용으로 과금). 요청을 보낸 뒤 응답을 잃음(`OutboundFailed` `effect=possible` — 끊김·시간 초과·압축 응답) → 「불확실」(최대 비용으로 과금, 대체하지 않음).
-- 바깥 호출은 관문(core.md 「안전한 외부 HTTP」) — 제공자마다 `configured("ai.provider/<이름>", origins=[BASE_URL 출처], limits=Limits.LLM)`, 키는 `Header` 로 끝점에만. 어댑터는 `Provider(options=None, *, transport=None)`(옵션 기본은 `PROVIDERS.<이름>`), 시험은 `transport=Provider.transmitter(options, network=FakeNetwork(…).network)`.
+- 바깥 호출은 관문(core.md 「안전한 외부 HTTP」) — 제공자마다 `configured("ai.provider/<이름>", origins=[BASE_URL 출처], limits=Limits.LLM)`, 키는 `Header` 로 끝점에만. 어댑터는 `Adapter`(`Provider(options, *, account)` — 경계만 만든다, `tools/check_adapters.py`), 시험은 해석한 인스턴스의 `transport = Provider.transmitter(options, network=FakeNetwork(…).network)`. health 는 `GET {BASE_URL}/v1/models`(core.md 「확장」 health).
 
 | 어댑터 | 요청 |
 |---|---|

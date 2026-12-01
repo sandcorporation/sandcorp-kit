@@ -50,6 +50,7 @@ from sandcorp_kit.core.errors import (
     NotPermitted,
     Rejected,
 )
+from sandcorp_kit.core.ext.registry import Registry
 from sandcorp_kit.core.integrity import deadlock_as_transient, is_violation
 from sandcorp_kit.core.models import GLOBAL_SCOPE, OpsSettingChange, OpsSettings, Tenant
 from sandcorp_kit.core.principal import Principal
@@ -265,6 +266,7 @@ class OpsSetting[T]:
     scope: Scope
     label: str
     read_scope: str | None = None
+    module: str = ""  # 선언 위치(identity) — 같은 이름·같은 모듈이면 모듈 재적재
 
     def get(self) -> T:
         """테넌트 값 → 전역 값 → 선언 기본값(`scope="global"` 은 전역 값 → 기본값).
@@ -297,7 +299,26 @@ class OpsSetting[T]:
         return Resolved(self.kind.load(self.default), self.default, "default")
 
 
-OPS: dict[str, OpsSetting[object]] = {}
+def _validate(name: str, setting: OpsSetting[object]) -> None:
+    """형식·기본값 범위·비밀 금지 — `register`·`replace`·`override` 가 모두 지난다."""
+    if name != setting.name:
+        raise KitConfigError(f"운영 설정 키 {name!r} 와 {setting.name!r} 가 다르다")
+    if not _NAME.fullmatch(name):
+        raise KitConfigError(f"운영 설정 이름은 `<모듈>.<…>` 소문자: {name!r}")
+    if _SECRET.search(name):
+        raise KitConfigError(f"비밀은 운영 설정으로 선언할 수 없다(SANDCORP_KIT 에 둔다): {name!r}")
+    if setting.scope not in ("global", "tenant"):
+        raise KitConfigError(f"{name}: scope 는 global·tenant: {setting.scope!r}")
+    try:
+        setting.kind.clean(setting.default)
+    except ValueError as error:
+        raise KitConfigError(f"{name}: 기본값이 형식에 맞지 않는다({error})") from error
+
+
+# 이름 → 선언. 같은 이름을 다른 모듈에서 선언하면 겹침(`RegistryConflict`, 설정 오류).
+OPS: Registry[str, OpsSetting[object]] = Registry(
+    "core.ops", identity=lambda setting: (setting.name, setting.module), validate=_validate
+)
 
 
 def ops_setting[T](
@@ -310,20 +331,13 @@ def ops_setting[T](
     read_scope: str | None = None,
 ) -> OpsSetting[T]:
     """운영 설정 하나를 선언하고 `OPS` 에 넣는다. 틀린 선언은 설정 오류다."""
-    if not _NAME.fullmatch(name):
-        raise KitConfigError(f"운영 설정 이름은 `<모듈>.<…>` 소문자: {name!r}")
-    if _SECRET.search(name):
-        raise KitConfigError(f"비밀은 운영 설정으로 선언할 수 없다(SANDCORP_KIT 에 둔다): {name!r}")
-    if scope not in ("global", "tenant"):
-        raise KitConfigError(f"{name}: scope 는 global·tenant: {scope!r}")
-    if name in OPS:
-        raise KitConfigError(f"운영 설정 이름이 겹친다: {name!r}")
     try:
         stored = kind.clean(default)
     except ValueError as error:
         raise KitConfigError(f"{name}: 기본값이 형식에 맞지 않는다({error})") from error
-    setting = OpsSetting(name, kind, stored, scope, label, read_scope)
-    OPS[name] = setting
+    module = str(sys._getframe(1).f_globals.get("__name__", ""))
+    setting = OpsSetting(name, kind, stored, scope, label, read_scope, module)
+    OPS.register(name, cast(OpsSetting[object], setting))
     return setting
 
 

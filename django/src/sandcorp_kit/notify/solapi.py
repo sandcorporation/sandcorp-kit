@@ -1,16 +1,17 @@
 """솔라피 어댑터 — SMS·LMS·알림톡(spec/modules/notify.md 「솔라피」, 명세 D4).
 
-설정 `SANDCORP_KIT["NOTIFY"]["SOLAPI"] = {"API_KEY", "API_SECRET", "PF_ID", "BASE_URL"}`,
-발신번호는 `NOTIFY["SENDER"]`. 호출은 관문(`core.outbound`) `configured` 전송기로만 한다 —
-생성자 `(options, *, transport=None)`, `transport` 가 없으면 계정 옵션으로 만든다(출처는 `BASE_URL`
-하나, HMAC 서명은 `Signer` 가 발송·조회 요청에만 보낼 때마다). 시험은
-`SolapiChannel(options, transport=SolapiChannel.transmitter(options, network=…))` 에
-`FakeNetwork` 로 문서 예시 고정본을 건다(실계정 녹화는 L02).
+계정 옵션은 `SANDCORP_KIT["ADAPTERS"]["notify.channel"]["solapi"][<별칭>]["OPTIONS"]` =
+`{"API_KEY", "API_SECRET", "PF_ID", "SENDER", "BASE_URL"}`(발신번호 `SENDER` 포함 — 설정을 스스로
+읽지 않는다). 인스턴스는 Slot `notify.channel` 경계만 만든다. 호출은 관문(`core.outbound`)
+`configured` 전송기로만 한다 — 생성자 `(options, *, account, transport=None)`, `transport` 가 없으면
+계정 옵션으로 만든다(출처는 `BASE_URL` 하나, HMAC 서명은 `Signer` 가 발송·조회 요청에만 보낼
+때마다). 시험은 `SolapiChannel(options, account=…, transport=SolapiChannel.transmitter(options,
+network=…))` 에 `FakeNetwork` 로 문서 예시 고정본을 건다(실계정 녹화는 L02).
 
 - 알림톡은 `kakaoOptions.disableSms=true` — 대행사 자체 대체 발송을 끄고 키트가 대체한다.
 - 대행사 예약 발송은 쓰지 않는다(키트 Outbox `due_at`).
 - 사용자 정의 값(`customFields`)으로는 목록을 거를 수 없어 멱등 키 재조회가 안 된다
-  (`can_lookup=False`). 보낸 뒤 응답을 잃은 발송(관문 `effect=possible`)은 `NeedsHuman` → unknown,
+  (능력 `lookup` 없음). 보낸 뒤 응답을 잃은 발송(관문 `effect=possible`)은 `NeedsHuman` → unknown,
   요청 전 실패(`effect=none`)는 `Transient`(재시도), 관문 거부(사설 주소·http·설정 밖 출처)는
   설정 오류(`KitConfigError` — 재시도로 고쳐지지 않는다).
 """
@@ -26,9 +27,9 @@ from typing import TYPE_CHECKING, ClassVar, cast
 
 from sandcorp_kit.core import ids
 from sandcorp_kit.core.clock import now
-from sandcorp_kit.core.conf import kit_settings
 from sandcorp_kit.core.effects import guard_effect
 from sandcorp_kit.core.errors import KitConfigError, NeedsHuman, Rejected, Transient
+from sandcorp_kit.core.ext import AccountRef, Adapter, Health, HealthStatus, status_health
 from sandcorp_kit.core.outbound import (
     Limits,
     Network,
@@ -42,6 +43,7 @@ from sandcorp_kit.core.outbound import (
     parse,
 )
 from sandcorp_kit.notify.channels import (
+    TRACKS_DELIVERY,
     Delivery,
     SendResult,
     address,
@@ -63,25 +65,15 @@ SEND_PATH = "/messages/v4/send-many/detail"
 LIST_PATH = "/messages/v4/list"
 
 
-def solapi_settings() -> Mapping[str, str]:
-    notify = cast(Mapping[str, object], kit_settings().get("NOTIFY", {}))
-    return cast(Mapping[str, str], notify.get("SOLAPI", {}))
-
-
-def sender() -> str:
-    notify = cast(Mapping[str, object], kit_settings().get("NOTIFY", {}))
-    return str(notify.get("SENDER", ""))
-
-
 def auth_header(api_key: str, api_secret: str, date: str, salt: str) -> str:
     """`HMAC-SHA256 apiKey=…, date=…, salt=…, signature=hex(HMAC(secret, date+salt))`."""
     signature = hmac.new(api_secret.encode(), (date + salt).encode(), hashlib.sha256).hexdigest()
     return f"HMAC-SHA256 apiKey={api_key}, date={date}, salt={salt}, signature={signature}"
 
 
-def message_body(message: Message, pf_id: str) -> JSONObject:
-    """`POST /messages/v4/send-many/detail` 의 메시지 하나."""
-    item: JSONObject = {"to": address(message), "from": sender(), "text": message.body}
+def message_body(message: Message, *, sender: str, pf_id: str = "") -> JSONObject:
+    """`POST /messages/v4/send-many/detail` 의 메시지 하나 — `sender` 는 계정 `OPTIONS.SENDER`."""
+    item: JSONObject = {"to": address(message), "from": sender, "text": message.body}
     if message.channel == "alimtalk":
         item["type"] = "ATA"
         item["kakaoOptions"] = {
@@ -99,24 +91,31 @@ def message_body(message: Message, pf_id: str) -> JSONObject:
     return item
 
 
-class SolapiChannel:
-    can_lookup: ClassVar[bool] = False
-    tracks_delivery: ClassVar[bool] = True
+class SolapiChannel(Adapter):
+    name: ClassVar[str] = "solapi"
+    fake: ClassVar[bool] = False
+    capabilities: ClassVar[frozenset[str]] = frozenset({TRACKS_DELIVERY})
+    required_options: ClassVar[frozenset[str]] = frozenset({"API_KEY", "API_SECRET", "SENDER"})
 
     def __init__(
-        self, options: Mapping[str, str] | None = None, *, transport: Transmitter | None = None
+        self,
+        options: Mapping[str, object],
+        *,
+        account: AccountRef,
+        transport: Transmitter | None = None,
     ) -> None:
-        self.options: Mapping[str, str] = dict(
-            options if options is not None else solapi_settings()
-        )
+        super().__init__(options, account=account)
         self.transport = transport
+        self.health_transport: Transmitter | None = None  # 시험이 가짜 네트워크 전송기를 건다
 
     @staticmethod
-    def transmitter(options: Mapping[str, str], *, network: Network | None = None) -> Transmitter:
+    def transmitter(
+        options: Mapping[str, object], *, network: Network | None = None
+    ) -> Transmitter:
         """계정 옵션으로 만든 전송기 — `API` 한도, 서명은 발송(POST)·조회(GET) 요청에만."""
-        base = options.get("BASE_URL", DEFAULT_BASE).rstrip("/")
+        base = str(options.get("BASE_URL") or DEFAULT_BASE).rstrip("/")
         send, listing = parse(base + SEND_PATH), parse(base + LIST_PATH)
-        key, secret = options.get("API_KEY", ""), options.get("API_SECRET", "")
+        key, secret = str(options.get("API_KEY", "")), str(options.get("API_SECRET", ""))
 
         def sign(method: str, path: str, body: bytes) -> Mapping[str, str]:
             date = now().strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -134,10 +133,45 @@ class SolapiChannel:
             network=network,
         )
 
+    @staticmethod
+    def health_transmitter(
+        options: Mapping[str, object], *, network: Network | None = None
+    ) -> Transmitter:
+        """health 전용 — `HEALTH` 한도(3초), 서명은 메시지 목록 GET 에만."""
+        base = str(options.get("BASE_URL") or DEFAULT_BASE).rstrip("/")
+        listing = parse(base + LIST_PATH)
+        key, secret = str(options.get("API_KEY", "")), str(options.get("API_SECRET", ""))
+
+        def sign(method: str, path: str, body: bytes) -> Mapping[str, str]:
+            date = now().strftime("%Y-%m-%dT%H:%M:%SZ")
+            return {"Authorization": auth_header(key, secret, date, ids.token_hex(16))}
+
+        return configured(
+            "notify.solapi/health",
+            origins=[listing.origin],
+            limits=Limits.HEALTH,
+            credentials=[Signer(sign, to=Target(listing.origin, "GET", listing.path))],
+            network=network,
+        )
+
+    def health(self) -> Health:
+        """메시지 목록 GET 하나(`limit=1` — 상태 조회와 같은 읽기 끝점, 발송·과금 없음).
+
+        2xx `ok`, 429 `degraded`, 그 밖·실패 `down`. 본문은 읽지 않는다."""
+        url = (self.option("BASE_URL") or DEFAULT_BASE).rstrip("/") + LIST_PATH + "?limit=1"
+        try:
+            sender = self.health_transport or self.health_transmitter(self.options)
+            answer = sender.fetch(url)
+        except OutboundRefused as error:
+            return Health(HealthStatus.DOWN, f"관문 거부: {error.reason}")
+        except OutboundFailed as error:
+            return Health(HealthStatus.DOWN, f"{error.stage}/{error.reason}")
+        return status_health(answer.status)
+
     def _call(self, method: str, path: str, body: JSONObject | None = None) -> Reply:
         """관문 거부는 설정 오류로 — 사설 주소·http·설정 밖 출처는 `OUTBOUND.ALLOW`·`BASE_URL`
         로 고친다."""
-        url = self.options.get("BASE_URL", DEFAULT_BASE).rstrip("/") + path
+        url = (self.option("BASE_URL") or DEFAULT_BASE).rstrip("/") + path
         data = None if body is None else json.dumps(body, ensure_ascii=False).encode()
         headers = {} if data is None else {"Content-Type": "application/json"}
         try:
@@ -150,7 +184,9 @@ class SolapiChannel:
     def send(self, message: Message) -> SendResult:
         guard_effect("채널 send")
         payload: JSONObject = {
-            "messages": [message_body(message, solapi_settings().get("PF_ID", ""))]
+            "messages": [
+                message_body(message, sender=self.option("SENDER"), pf_id=self.option("PF_ID"))
+            ]
         }
         try:
             response = self._call("POST", SEND_PATH, payload)

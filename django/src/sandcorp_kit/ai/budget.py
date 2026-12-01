@@ -9,7 +9,7 @@
     "BUDGET_TZ": "Asia/Seoul",   # 달 경계
     "MAX_TOKENS": 1024,          # 프롬프트 판에 없을 때
     "STORE_INPUT": False,        # 입력 원문 저장(기본은 해시만)
-    "PROVIDERS": {"anthropic": {"API_KEY": "…", "BASE_URL": "…"}, "openai": {…}},
+    # 제공자 계정은 `ADAPTERS["ai.provider"]`(자리 `ai.provider` — `ai/slots.py`)
 """
 
 from __future__ import annotations

@@ -21,8 +21,7 @@ from __future__ import annotations
 
 import inspect
 import re
-from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 
@@ -30,6 +29,7 @@ from django.core.exceptions import ImproperlyConfigured
 from pydantic import BaseModel
 
 from sandcorp_kit.core.clock import Clock
+from sandcorp_kit.core.ext.registry import Registry, code_identity
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.scopes import has_scope, is_scope
@@ -102,10 +102,10 @@ class Tool:
         return data
 
 
-_tools: dict[str, Tool] = {}
-
-
-def register(entry: Tool) -> Tool:
+def _validate(name: str, entry: Tool) -> None:
+    """필수 검증 — `register`·`replace`·`override` 가 모두 지난다(M0.1 「Registry」)."""
+    if name != entry.name:
+        raise ImproperlyConfigured(f"MCP 도구 키 {name!r} 와 이름 {entry.name!r} 가 다르다")
     if not _NAME.fullmatch(entry.name):
         raise ImproperlyConfigured(f"MCP 도구 이름 형식: {entry.name!r}")
     if CONFIRM_ARG in entry.args.model_fields:
@@ -129,11 +129,18 @@ def register(entry: Tool) -> Tool:
             raise ImproperlyConfigured(
                 f"MCP 도구 {entry.name}: 쓰기는 업무 서비스 함수를 거쳐야 한다(모델 직접 저장 금지)"
             )
-    known = _tools.get(entry.name)
-    if known is not None and known.handler is not entry.handler:
-        raise ImproperlyConfigured(f"MCP 도구 이름이 겹친다: {entry.name}")
-    _tools[entry.name] = entry
-    return entry
+
+
+# 도구 이름 → 도구. 같은 이름·같은 처리 함수(모듈 재적재)면 메타데이터 갱신, 다르면 겹침.
+TOOLS: Registry[str, Tool] = Registry(
+    "mcp.tools",
+    identity=lambda entry: (entry.name, code_identity(entry.handler)),
+    validate=_validate,
+)
+
+
+def register(entry: Tool) -> Tool:
+    return TOOLS.register(entry.name, entry)
 
 
 def tool[F: Handler](
@@ -175,25 +182,13 @@ def tool[F: Handler](
 
 
 def all_tools() -> list[Tool]:
-    return sorted(_tools.values(), key=lambda t: t.name)
+    return sorted(TOOLS.values(), key=lambda t: t.name)
 
 
 def find(name: str) -> Tool | None:
-    return _tools.get(name)
+    return TOOLS.get(name)
 
 
 def visible(scopes: frozenset[str]) -> list[Tool]:
     """실효 스코프로 부를 수 있는 도구만."""
     return [t for t in all_tools() if has_scope(scopes, t.scope)]
-
-
-@contextmanager
-def registered(*entries: Tool) -> Iterator[None]:
-    """시험 전용 — 도구를 잠깐 더한다."""
-    for entry in entries:
-        register(entry)
-    try:
-        yield
-    finally:
-        for entry in entries:
-            _tools.pop(entry.name, None)

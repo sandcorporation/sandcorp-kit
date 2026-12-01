@@ -12,6 +12,7 @@ from django.core.mail import send_mail
 from sandcorp_kit.core import events, worker
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.events import EventEnvelope, emit, subscriber
+from sandcorp_kit.core.ext.testing import for_this_test
 from sandcorp_kit.core.models import Outbox, ProcessedEvent, Tenant
 
 NAME = "sheets.import.committed"
@@ -39,7 +40,7 @@ def test_import_committed_queues_summary_mail_outside_delivery(academy: Tenant) 
 def test_subscriber_sending_mail_directly_is_dead_without_mail(
     academy: Tenant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(events, "SUBSCRIBERS", {})
+    for_this_test(events.SUBSCRIBERS.override({}, clear=True))
 
     @subscriber(NAME, group="demo.mail_directly")
     def mail_directly(envelope: EventEnvelope) -> None:

@@ -10,9 +10,9 @@ from sandcorp_kit.core import worker
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
-from sandcorp_kit.notify import service
-from sandcorp_kit.notify.channels import SmtpChannel, use_channels
+from sandcorp_kit.notify import service, slots
 from sandcorp_kit.notify.models import Template
+from tests.channels import smtp_channel
 from tests.smtp import scripted_smtp
 from tests.vectors import Case, cases, load
 
@@ -42,7 +42,7 @@ def test_smtp_channel_compat(case: Case, monkeypatch: pytest.MonkeyPatch) -> Non
         scripted_smtp(
             monkeypatch, at=fail.get("at"), error=fail.get("error", ""), timeout=10
         ) as server,
-        use_channels({"email": SmtpChannel()}),
+        slots.channel.override({"email": smtp_channel()}),
     ):
         tally = worker.run_once("w")
     message.refresh_from_db()

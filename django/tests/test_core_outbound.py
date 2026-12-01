@@ -427,3 +427,9 @@ def test_request_and_prepared_repr_hide_header_values_and_body() -> None:
     for text in (repr(request), repr(prepared), str(request)):
         assert "secret" not in text
         assert "x-api-key" in text and "Authorization" in text and "24 bytes" in text
+
+
+def test_default_network_does_not_leave_the_test_process() -> None:
+    """시험(conftest)에서 전송기를 네트워크 없이 만들면 바깥으로 나가지 않는다 — 해석부터 거부."""
+    with pytest.raises(OSError, match="시험은 바깥에 나가지 않는다"):
+        public().network.resolver("example.com", 443)

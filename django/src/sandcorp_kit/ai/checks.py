@@ -1,4 +1,10 @@
-"""시스템 점검 — 용도 경로의 제공자·단가(spec/modules/ai.md 「설정」)."""
+"""시스템 점검 — 용도 경로의 제공자·단가(spec/modules/ai.md 「설정」).
+
+제공자 이름은 Slot `ai.provider` 의 어댑터 이름표·설정 `SLOTS` 로 안다(고정 집합 없음).
+이름이 가리키는 바인딩의 구조·정책(`DEMO_MODE`·「fake 허용」)은
+코어 점검 `kit_core.E151`·`E152` 가 본다
+(`used_keys` — WSGI 기동 검사도 같다).
+"""
 
 from collections.abc import Mapping, Sequence
 from typing import cast
@@ -7,8 +13,19 @@ from django.apps import AppConfig
 from django.core.checks import CheckMessage, Error, register
 
 from sandcorp_kit.ai.budget import ai_settings
+from sandcorp_kit.ai.slots import llm_provider
+from sandcorp_kit.core.ext import SlotMisconfigured, UnknownKey
+from sandcorp_kit.core.ext.boundary import choose
 
-PROVIDERS = frozenset({"anthropic", "openai", "fake"})
+
+def _known(provider: str) -> bool:
+    try:
+        choose(llm_provider, provider)
+    except UnknownKey:
+        return False
+    except SlotMisconfigured:
+        return True  # 이름은 안다 — 바인딩 문제는 kit_core.E151 이 알린다
+    return True
 
 
 @register()
@@ -19,7 +36,7 @@ def check_routes(app_configs: Sequence[AppConfig] | None, **kwargs: object) -> l
     for purpose, names in routes.items():
         for name in names:
             provider = name.partition(":")[0]
-            if provider not in PROVIDERS:
+            if not _known(provider):
                 errors.append(
                     Error(f"AI 경로 {purpose}: 모르는 제공자 {provider}", id="kit_ai.E001")
                 )

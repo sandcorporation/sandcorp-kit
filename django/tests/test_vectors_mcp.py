@@ -15,7 +15,8 @@ from pydantic import BaseModel
 from sandcorp_kit.auth.testing import install_test_keys
 from sandcorp_kit.core.errors import Rejected
 from sandcorp_kit.core.models import Tenant
-from sandcorp_kit.mcp.registry import Tool, ToolContext, registered
+from sandcorp_kit.mcp import registry
+from sandcorp_kit.mcp.registry import Tool, ToolContext
 from sandcorp_kit.perm.models import Role, RoleAssignment
 from tests.mcp import kit_token, mcp_settings
 from tests.oauth import oauth_client
@@ -110,7 +111,10 @@ def test_mcp_transport(case: Case) -> None:
         "SERVER_NAME": server["name"],
         "SERVER_VERSION": server["version"],
     }
-    with mcp_settings(mcp, [server["resource"], FIXTURES["other_resource"]]), registered(*TOOLS):
+    with (
+        mcp_settings(mcp, [server["resource"], FIXTURES["other_resource"]]),
+        registry.TOOLS.override({t.name: t for t in TOOLS}),
+    ):
         tokens = {
             name: kit_token(user.user, app, hanbit, scope=spec["scope"], resource=spec["aud"])
             for name, spec in FIXTURES["tokens"].items()

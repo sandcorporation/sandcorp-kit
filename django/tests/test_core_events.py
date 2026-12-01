@@ -19,6 +19,7 @@ from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import KitConfigError
 from sandcorp_kit.core.events import EventEnvelope, emit, event_key, subscriber
+from sandcorp_kit.core.ext.testing import for_this_test
 from sandcorp_kit.core.integrity import is_violation
 from sandcorp_kit.core.models import Outbox, ProcessedEvent, Tenant
 
@@ -47,7 +48,7 @@ class Calls:
 @pytest.fixture
 def calls(monkeypatch: pytest.MonkeyPatch) -> Iterator[Calls]:
     """이 시험의 구독자만 둔다(데모 구독자를 뺀다)."""
-    monkeypatch.setattr(events, "SUBSCRIBERS", {})
+    for_this_test(events.SUBSCRIBERS.override({}, clear=True))
     found = Calls()
     subscriber(NAME, group="t.first")(found.handler("t.first"))
     yield found
@@ -282,7 +283,7 @@ def test_subscriber_exception_rolls_back_record_and_retry_calls_once(
 def test_other_integrity_error_in_subscriber_is_not_swallowed(
     hanbit: Tenant, clock: FixedClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(events, "SUBSCRIBERS", {})
+    for_this_test(events.SUBSCRIBERS.override({}, clear=True))
 
     @subscriber(NAME, group="t.dup")
     def duplicate(envelope: EventEnvelope) -> None:
@@ -478,3 +479,23 @@ def test_kit_events_requeue_refuses_non_event_row_and_missing_id(db: None) -> No
         call_command("kit_events", "requeue", "01NOPE")
     other.refresh_from_db()
     assert other.status == "dead"
+
+
+def _test_module_handler(envelope: EventEnvelope) -> None:
+    return None
+
+
+@pytest.mark.parametrize("testing", [True, False])
+def test_test_module_subscriber_only_while_testing(testing: bool) -> None:
+    """시험 모듈(`tests`·`test_*`)의 구독자는 `TESTING` 일 때만 — 운영은 subscribers.py 만."""
+    from django.conf import settings
+    from django.test import override_settings
+
+    key = ("sheets.import.committed", "demo.test_module")
+    found = events.Subscriber(*key, _test_module_handler)
+    with override_settings(SANDCORP_KIT={**settings.SANDCORP_KIT, "TESTING": testing}):
+        if testing:
+            events.SUBSCRIBERS.validate(key, found)
+        else:
+            with pytest.raises(KitConfigError, match=r"subscribers\.py"):
+                events.SUBSCRIBERS.validate(key, found)

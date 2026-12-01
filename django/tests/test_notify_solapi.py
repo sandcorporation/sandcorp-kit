@@ -17,14 +17,16 @@ from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import InvalidArgs, KitConfigError, NeedsHuman, NotFound, Rejected
 from sandcorp_kit.core.models import Outbox, Tenant
-from sandcorp_kit.notify import service
+from sandcorp_kit.notify import service, slots
 from sandcorp_kit.notify import solapi as solapi_module
-from sandcorp_kit.notify.channels import Delivery, FakeChannel, use_channels
+from sandcorp_kit.notify.channels import Delivery
 from sandcorp_kit.notify.checks import check_sender
+from sandcorp_kit.notify.fake import FakeChannel
 from sandcorp_kit.notify.models import Message, OptOut, Template
 from sandcorp_kit.notify.solapi import SolapiChannel
 from sandcorp_kit.notify.webhooks import register_endpoint
 from tests import event_compat
+from tests.channels import adapters, solapi_channel
 from tests.fake_http import Answer, FakeHttp, Step
 from tests.vectors import VECTORS, Case, cases, load
 
@@ -32,11 +34,8 @@ START = datetime(2026, 3, 2, 1, 0, tzinfo=UTC)  # 서울 10시
 RECORDED = VECTORS / "notify" / "recorded" / "solapi"
 NOTIFY = {
     "TENANCY": "multi",
-    "NOTIFY": {
-        "SENDER": "0200000000",
-        "AD_OPT_OUT": "무료수신거부 0800000000",
-        "SOLAPI": {"API_KEY": "k", "API_SECRET": "s", "PF_ID": "PF01"},
-    },
+    "NOTIFY": {"AD_OPT_OUT": "무료수신거부 0800000000"},
+    "ADAPTERS": adapters(),
 }
 
 
@@ -47,9 +46,7 @@ PROVIDER_ID = "M4V20260302090000ABCDEFGHIJKLMNO"
 
 def solapi(http: FakeHttp) -> SolapiChannel:
     """설정의 솔라피 계정으로 — 전송기만 `http` 의 가짜 네트워크로."""
-    channel = SolapiChannel()
-    channel.transport = SolapiChannel.transmitter(channel.options, network=http.network)
-    return channel
+    return solapi_channel(http.network)
 
 
 def fake_solapi(answers: list[Step], *, dns: Mapping[str, list[str]] | None = None) -> FakeHttp:
@@ -98,7 +95,7 @@ def tenant(db: None) -> Iterator[Tenant]:
 @pytest.fixture
 def fake() -> Iterator[FakeChannel]:
     channel = FakeChannel()
-    with use_channels({"alimtalk": channel, "sms": channel, "lms": channel}):
+    with slots.channel.override({"alimtalk": channel, "sms": channel, "lms": channel}):
         yield channel
 
 
@@ -117,7 +114,7 @@ def _remind(**kwargs: object) -> Message:
 def test_alimtalk_request_disables_solapi_fallback(tenant: Tenant, clock: FixedClock) -> None:
     http = fake_solapi([recorded("send-many-detail.json")])
     message = _remind()
-    with use_channels({"alimtalk": solapi(http)}):
+    with slots.channel.override({"alimtalk": solapi(http)}):
         assert worker.run_once("w").done == 1
     method, url, headers, body = astuple(http.requests[0])
     assert (method, url) == ("POST", "https://api.solapi.com/messages/v4/send-many/detail")
@@ -148,7 +145,7 @@ def test_solapi_send_errors(
 ) -> None:
     http = fake_solapi([reply()])  # type: ignore[operator]
     message = service.send("text", to="01000000001", vars={"body": "안녕"})
-    with use_channels({"sms": solapi(http)}):
+    with slots.channel.override({"sms": solapi(http)}):
         assert getattr(worker.run_once("w"), tally) == 1
     message.refresh_from_db()
     assert message.status == status
@@ -176,7 +173,7 @@ def test_solapi_private_address_makes_no_connection(
             solapi(http).status(PROVIDER_ID)
     else:
         message = service.send("text", to="01000000001", vars={"body": "안녕"})
-        with use_channels({"sms": solapi(http)}):
+        with slots.channel.override({"sms": solapi(http)}):
             assert worker.run_once("w").dead == 1
         message.refresh_from_db()
         assert message.status == "failed"
@@ -210,7 +207,7 @@ def test_status_lookup_failure_keeps_message_accepted(tenant: Tenant, clock: Fix
     """상태 조회가 끊기면 메시지 상태는 그대로 — 다음 조회에서 다시 본다."""
     http = fake_solapi([recorded("send-many-detail.json"), "body", "connect"])
     message = service.send("text", to="01000000001", vars={"body": "안녕"})
-    with use_channels({"sms": solapi(http)}):
+    with slots.channel.override({"sms": solapi(http)}):
         assert worker.run_once("w").done == 1
         for _ in range(2):
             clock.advance(600)
@@ -264,7 +261,7 @@ def test_ad_policy(tenant: Tenant, fake: FakeChannel, clock: FixedClock) -> None
 
 
 def test_sender_is_required_for_text_channels() -> None:
-    with override_settings(SANDCORP_KIT={"NOTIFY": {"SOLAPI": {"API_KEY": "k"}}}):
+    with override_settings(SANDCORP_KIT={"ADAPTERS": adapters({"API_KEY": "k"})}):
         assert "kit_notify.E001" in [m.id for m in check_sender(None)]
     assert "kit_notify.E001" not in [m.id for m in check_sender(None)]
 
@@ -416,6 +413,8 @@ def test_solapi_webhook_vector(tenant: Tenant, fake: FakeChannel, case: Case) ->
             body="x",
             status="accepted",
             provider_id=FIX["message"]["provider_id"],
+            adapter="solapi",  # 첫 발송 때 고정한 계정(M0.1 「기록 해석」)
+            account_id="solapi-test",
             idempotency_key="m1",
             due_at=START,
             created_at=START,
@@ -500,6 +499,8 @@ def test_unsigned_event_name_cannot_bypass_dedupe(tenant: Tenant, fake: FakeChan
             body="x",
             status="accepted",
             provider_id=FIX["message"]["provider_id"],
+            adapter="solapi",  # 첫 발송 때 고정한 계정(M0.1 「기록 해석」)
+            account_id="solapi-test",
             idempotency_key="m1",
             due_at=START,
             created_at=START,

@@ -19,7 +19,7 @@ from sandcorp_kit.notify.models import Message, OptOut, Template
 
 NOW = datetime(2026, 3, 2, 2, 0, tzinfo=UTC)  # 11:00 KST
 _BASE: dict[str, Any] = settings.SANDCORP_KIT  # Any: 설정 덩어리(JSON)
-KIT = {**_BASE, "NOTIFY": {**_BASE["NOTIFY"], "AD_OPT_OUT": "무료거부 0800000000"}}
+KIT = {**_BASE, "NOTIFY": {**_BASE.get("NOTIFY", {}), "AD_OPT_OUT": "무료거부 0800000000"}}
 
 
 @pytest.mark.django_db

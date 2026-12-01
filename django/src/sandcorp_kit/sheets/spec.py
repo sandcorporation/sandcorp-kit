@@ -11,6 +11,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.db import models
 
 from sandcorp_kit.core.errors import Rejected
+from sandcorp_kit.core.ext.registry import Registry
 from sandcorp_kit.core.listing import ListSpec
 from sandcorp_kit.core.principal import Principal
 
@@ -109,16 +110,12 @@ class SheetSpec:
         return [c for c in self.columns if self.list_spec.readable(c.field, granted)]
 
 
-_registry: dict[str, SheetSpec] = {}
-
-
-def register(spec: SheetSpec) -> SheetSpec:
-    """가져오기 시트를 등록한다(앱의 `sheets.py` 에서 — `kit_sheets` 가 자동으로 읽는다).
-
-    `save_row` 가 필요하고, upsert 는 모델에 조건 없는 `UniqueConstraint(tenant, *key_fields)`
-    가 있어야 한다(동시 가져오기 경합을 DB 가 막는다).
-    """
+def _validate(key: str, spec: SheetSpec) -> None:
+    """가져오기 필수 검증 — `save_row`, upsert 의 조건 없는 `UniqueConstraint(tenant, *key_fields)`
+    (동시 가져오기 경합을 DB 가 막는다). 열 검사는 `SheetSpec.__post_init__`."""
     name = f"SheetSpec {spec.key!r}"
+    if key != spec.key:
+        raise ImproperlyConfigured(f"{name}: 등록 키 {key!r} 와 다르다")
     if spec.save_row is None:
         raise ImproperlyConfigured(f"{name}: 가져오기는 save_row(업무 서비스 함수)가 필요하다")
     if spec.mode == "upsert":
@@ -130,12 +127,20 @@ def register(spec: SheetSpec) -> SheetSpec:
             for c in spec.model._meta.constraints
         ):
             raise ImproperlyConfigured(f"{name}: upsert 는 UniqueConstraint{sorted(wanted)} 필요")
-    known = _registry.get(spec.key)
-    if known is not None and known.model is not spec.model:  # 같은 모델이면 모듈 재적재
-        raise ImproperlyConfigured(f"{name}: 같은 key 를 두 모델이 쓴다")
-    _registry[spec.key] = spec
-    return spec
+
+
+# 시트 키 → 시트. 같은 키·같은 모델이면 새 정의 반영(모듈 재적재), 모델이 다르면 겹침.
+SHEETS: Registry[str, SheetSpec] = Registry(
+    "sheets.sheets",
+    identity=lambda spec: (spec.key, spec.model._meta.label),
+    validate=_validate,
+)
+
+
+def register(spec: SheetSpec) -> SheetSpec:
+    """가져오기 시트를 등록한다(앱의 `sheets.py` 에서 — `kit_sheets` 가 자동으로 읽는다)."""
+    return SHEETS.register(spec.key, spec)
 
 
 def registered(key: str) -> SheetSpec | None:
-    return _registry.get(key)
+    return SHEETS.get(key)

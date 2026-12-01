@@ -14,6 +14,7 @@ import pytest
 
 from sandcorp_kit.core import outbox, worker
 from sandcorp_kit.core.clock import FixedClock, use_clock
+from sandcorp_kit.core.ext.testing import for_this_test
 from sandcorp_kit.core.models import Outbox
 from sandcorp_kit.jobs import registry, runner
 from sandcorp_kit.jobs.models import WHOLE, JobRun, tenant_slot
@@ -71,9 +72,8 @@ class _Sender:
 @pytest.fixture
 def sender(clock: FixedClock) -> Iterator[_Sender]:
     handler = _Sender(clock)
-    outbox.register(TOPIC, handler)
+    for_this_test(outbox.HANDLERS.override({TOPIC: handler}))
     yield handler
-    outbox._handlers.pop(TOPIC, None)
 
 
 def _outbox_row(key: str, **fields: object) -> Outbox:
@@ -179,7 +179,7 @@ def test_outbox_batch_slow_sends_keep_tail_lease(clock: FixedClock, sender: _Sen
 
 @pytest.fixture
 def jobs(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(registry, "_jobs", {})
+    for_this_test(registry.JOBS.override({}, clear=True))
 
 
 def test_jobrun_lease_margin() -> None:

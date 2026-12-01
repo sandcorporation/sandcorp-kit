@@ -16,6 +16,7 @@ from django.db import connection
 
 from sandcorp_kit.core import outbox, worker
 from sandcorp_kit.core.clock import FixedClock, use_clock
+from sandcorp_kit.core.ext.testing import for_this_test
 from sandcorp_kit.core.models import Outbox
 from sandcorp_kit.jobs import registry, runner
 from sandcorp_kit.jobs.models import WHOLE, JobRun
@@ -89,8 +90,7 @@ def _in_thread(target: object) -> threading.Thread:
 
 def test_outbox_late_worker_skips_tail_row_reclaimed_by_other(clock: FixedClock) -> None:
     gate = _Gate()
-    outbox.register(TOPIC, _Handler(gate))
-    try:
+    with outbox.HANDLERS.override({TOPIC: _Handler(gate)}):
         for key in ("a", "b"):
             Outbox.objects.create(
                 topic=TOPIC, idempotency_key=key, payload={}, created_at=START, due_at=START
@@ -102,18 +102,14 @@ def test_outbox_late_worker_skips_tail_row_reclaimed_by_other(clock: FixedClock)
         gate.go.set()
         first.join(WAIT)
         assert not first.is_alive()
-    finally:
-        outbox._handlers.pop(TOPIC, None)
 
     assert sorted(gate.effects) == ["a", "b"]  # 행마다 한 번
     assert other.done == 2
     assert set(Outbox.objects.values_list("status", flat=True)) == {"done"}
 
 
-def test_jobrun_late_worker_skips_tail_run_reclaimed_by_other(
-    clock: FixedClock, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(registry, "_jobs", {})
+def test_jobrun_late_worker_skips_tail_run_reclaimed_by_other(clock: FixedClock) -> None:
+    for_this_test(registry.JOBS.override({}, clear=True))
     gate = _Gate()
 
     def body(run: JobContext) -> None:
@@ -160,8 +156,7 @@ def test_outbox_lookup_failure_then_other_worker_looks_up_first(clock: FixedCloc
     """E1(#80) — 재집기 뒤 조회가 일시 실패한 행을 다른 워커(다른 연결)가 집어도
     lookup 부터 한다."""
     handler = _FlakyLookup()
-    outbox.register(TOPIC, handler)
-    try:
+    with outbox.HANDLERS.override({TOPIC: handler}):
         row = Outbox.objects.create(
             topic=TOPIC,
             idempotency_key="k",
@@ -178,8 +173,6 @@ def test_outbox_lookup_failure_then_other_worker_looks_up_first(clock: FixedCloc
         thread = _in_thread(lambda: worker.run_once("w2"))
         thread.join(WAIT)
         assert not thread.is_alive()
-    finally:
-        outbox._handlers.pop(TOPIC, None)
 
     row.refresh_from_db()
     assert (row.status, handler.lookups, handler.sends) == ("done", 2, 0)

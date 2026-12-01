@@ -24,6 +24,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import timedelta
 from typing import TypedDict
 
+from django.core.exceptions import ImproperlyConfigured
 from django.db import IntegrityError, models, transaction
 from django.db.models import Count, F, Q
 
@@ -34,8 +35,16 @@ from sandcorp_kit.ai.signals import rule_toggled
 from sandcorp_kit.audit.record import JSONValue, record_change
 from sandcorp_kit.audit.security import refuse
 from sandcorp_kit.core.clock import now
-from sandcorp_kit.core.errors import InvalidArgs, KitError, NotFound, NotPermitted
+from sandcorp_kit.core.errors import (
+    InvalidArgs,
+    KitConfigError,
+    KitError,
+    NotFound,
+    NotPermitted,
+    config_failure,
+)
 from sandcorp_kit.core.events import emit
+from sandcorp_kit.core.ext.registry import Registry, code_identity
 from sandcorp_kit.core.ids import new_ulid
 from sandcorp_kit.core.lease import held as lease_held
 from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
@@ -96,7 +105,7 @@ def _contains(left: JSON, right: JSON) -> bool:
     return isinstance(left, list) and right in left
 
 
-_operators: dict[str, Operator] = {
+_DEFAULT_OPERATORS: dict[str, Operator] = {
     "eq": lambda left, right: left == right,
     "ne": lambda left, right: left != right,
     "gt": _ordered("gt"),
@@ -109,17 +118,30 @@ _operators: dict[str, Operator] = {
 }
 
 
+def _validate_operator(name: str, func: Operator) -> None:
+    if not isinstance(name, str) or not name or not callable(func):
+        raise ImproperlyConfigured(f"조건 연산자 선언이 틀렸다: {name!r}")
+
+
+# 연산자 이름 → 함수. 기본 연산자는 `kit_ai` 앱 적재 때 등록한다(`register_defaults`).
+OPERATORS: Registry[str, Operator] = Registry(
+    "ai.operators", identity=code_identity, validate=_validate_operator
+)
+
+
 def operator(name: str) -> Callable[[Operator], Operator]:
-    """조건 연산자를 더한다(확장 지점). 같은 이름을 다른 함수로 다시 걸면 `ValueError`."""
+    """조건 연산자를 더한다(확장 지점). 같은 이름을 다른 함수로 다시 걸면 `RegistryConflict`
+    (`ValueError`)."""
 
     def register(func: Operator) -> Operator:
-        known = _operators.get(name)
-        if known is not None and known is not func:
-            raise ValueError(f"조건 연산자가 겹친다: {name}")
-        _operators[name] = func
-        return func
+        return OPERATORS.register(name, func)
 
     return register
+
+
+def register_defaults() -> None:
+    for name, func in _DEFAULT_OPERATORS.items():
+        OPERATORS.register(name, func)
 
 
 def _clauses(condition: object) -> list[dict[str, JSON]]:
@@ -134,7 +156,7 @@ def _clauses(condition: object) -> list[dict[str, JSON]]:
         field, name = clause.get("field"), clause.get("op")
         if not isinstance(field, str) or not field:
             raise InvalidArgs("조건 field 가 필요하다", fields={where: ["field"]})
-        if not isinstance(name, str) or name not in _operators:
+        if not isinstance(name, str) or name not in OPERATORS:
             raise InvalidArgs("모르는 조건 연산자", fields={where: ["op"]})
         clauses.append({"field": field, "op": name, "value": clause.get("value")})
     return clauses
@@ -144,7 +166,7 @@ def matches(condition: Sequence[Mapping[str, JSON]], fields: Mapping[str, JSON])
     """모든 항목이 참인가(빈 조건은 참). 모르는 연산자는 거짓(저장 뒤 연산자가 사라진 경우)."""
     for clause in condition:
         name = clause.get("op")
-        func = _operators.get(name) if isinstance(name, str) else None
+        func = OPERATORS.get(name) if isinstance(name, str) else None
         field = clause.get("field")
         if func is None or not isinstance(field, str):
             return False
@@ -445,6 +467,9 @@ def process(run_id: str) -> RuleRun | None:
         )
     except KitError as error:  # 프롬프트 변수 없음 등 — 다시 돌아도 같다
         return _close(run, RuleRun.Status.FAILED, error.code)
+    except KitConfigError as error:  # 제공자 바인딩(DEMO_MODE·fake 허용·계정) — 고칠 사람은 배포자
+        config_failure("worker ai.rules", error)
+        return _close(run, RuleRun.Status.FAILED, "misconfigured")
     if record.status != AiRun.Status.OK:
         return _close(run, RuleRun.Status.FAILED, f"ai_{record.status}", ai_run=record)
     payload, text = _payload(act, run.fields, record)

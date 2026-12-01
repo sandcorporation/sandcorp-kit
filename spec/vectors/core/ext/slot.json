@@ -1,0 +1,125 @@
+{
+  "vector": "core/ext/slot",
+  "spec": "spec/modules/core.md#확장",
+  "description": "공통 해석 경계 ①–⑥ — 시험 자리 `demo.box`(fixtures.slot)에 설정 `SLOTS`(slots)·`ADAPTERS`(accounts)·정책(policy: demo·demo_live·allow_fake·testing, 빠지면 false)을 주고 키 하나를 해석(op resolve)한다. 성공이면 고른 어댑터·계정 ID·출처·fake, 실패면 오류 갈래와 생성된 인스턴스 수(0). `check` 는 같은 상태에서 system check 가 이 자리에 내는 id 목록(정렬, 중복 없음). `required` 는 그 사례에서만 자리의 required 키. op chain 은 대체 사슬, op override 는 시험 override(adapter 의 인스턴스를 넣는다). 어댑터 이름표(fixtures.adapters)의 클래스는 실행기가 언어마다 만든다: interface 「ok」 는 자리 인터페이스를 그대로, 「missing」 은 메서드 없음, 「params」 는 매개변수 이름이 다름. class 는 클래스 이름(Fake… 규칙), fake 가 null 이면 fake 선언 없음, module 「missing」 은 import 실패",
+  "fixtures": {
+    "slot": {
+      "name": "demo.box",
+      "interface": "put(item, *, urgent)",
+      "cardinality": "keyed",
+      "keys": [
+        "a",
+        "b"
+      ],
+      "default": {
+        "a": "real"
+      },
+      "fake": "fake",
+      "capabilities": [
+        "lookup"
+      ],
+      "requires": {
+        "b": [
+          "lookup"
+        ]
+      },
+      "fallback": {
+        "b": "a"
+      }
+    },
+    "adapters": {
+      "real": {
+        "class": "RealBox",
+        "fake": false,
+        "capabilities": [
+          "lookup"
+        ],
+        "required_options": [
+          "TOKEN"
+        ]
+      },
+      "plain": {
+        "class": "PlainBox",
+        "fake": false
+      },
+      "fake": {
+        "class": "FakeBox",
+        "fake": true,
+        "capabilities": [
+          "lookup"
+        ]
+      },
+      "stub": {
+        "class": "StubBox",
+        "fake": true,
+        "capabilities": [
+          "lookup"
+        ]
+      },
+      "no_method": {
+        "class": "NoMethodBox",
+        "fake": false,
+        "interface": "missing"
+      },
+      "wrong_params": {
+        "class": "WrongParamsBox",
+        "fake": false,
+        "interface": "params"
+      },
+      "extra_capability": {
+        "class": "TeleportBox",
+        "fake": false,
+        "capabilities": [
+          "teleport"
+        ]
+      },
+      "fake_named_real": {
+        "class": "FakeLooking",
+        "fake": false
+      },
+      "no_fake_decl": {
+        "class": "UndeclaredBox",
+        "fake": null
+      },
+      "missing_module": {
+        "class": "GoneBox",
+        "module": "missing"
+      }
+    }
+  },
+  "cases": [
+    {"name": "settings_binding_with_account", "op": "resolve", "key": "b", "policy": {}, "slots": {"b": {"adapter": "real", "account": "main"}}, "accounts": {"real": {"main": {"ID": "acc-main", "OPTIONS": {"TOKEN": "t"}}}}, "expect": {"adapter": "real", "account": "acc-main", "source": "settings", "fake": false, "check": []}},
+    {"name": "string_binding_is_default_account", "op": "resolve", "key": "b", "policy": {}, "slots": {"b": "real"}, "accounts": {"real": {"default": {"ID": "acc-1", "OPTIONS": {"TOKEN": "t"}}}}, "expect": {"adapter": "real", "account": "acc-1", "source": "settings", "fake": false, "check": []}},
+    {"name": "default_fills_unbound_key", "op": "resolve", "key": "a", "policy": {}, "slots": {"b": "fake"}, "accounts": {"real": {"default": {"ID": "acc-1", "OPTIONS": {"TOKEN": "t"}}}}, "expect": {"adapter": "real", "account": "acc-1", "source": "default", "fake": false, "check": ["kit_core.E152"]}},
+    {"name": "default_without_account_entry_checks_on_resolve", "op": "resolve", "key": "a", "policy": {"testing": true}, "expect": {"error": "AdapterMismatch", "instances": 0, "check": []}},
+    {"name": "implicit_fake_when_allowed", "op": "resolve", "key": "b", "policy": {"testing": true}, "expect": {"adapter": "fake", "account": "default", "source": "implicit_fake", "fake": true, "check": []}},
+    {"name": "implicit_fake_refused_without_allowance_even_debug", "op": "resolve", "key": "b", "policy": {"debug": true}, "expect": {"error": "FakeNotAllowed", "instances": 0, "check": ["kit_core.E152"]}},
+    {"name": "allow_fake_lets_fake", "op": "resolve", "key": "b", "policy": {"allow_fake": true}, "slots": {"b": "fake"}, "expect": {"adapter": "fake", "account": "default", "source": "settings", "fake": true, "check": []}},
+    {"name": "customer_fake_without_fake_prefix", "op": "resolve", "key": "b", "policy": {"allow_fake": true}, "slots": {"b": "stub"}, "expect": {"adapter": "stub", "account": "default", "source": "settings", "fake": true, "check": []}},
+    {"name": "demo_mode_refuses_real", "op": "resolve", "key": "b", "policy": {"demo": true}, "slots": {"b": "real"}, "accounts": {"real": {"default": {"ID": "acc-1", "OPTIONS": {"TOKEN": "t"}}}}, "expect": {"error": "DemoModeViolation", "instances": 0, "check": ["kit_core.E152"]}},
+    {"name": "demo_mode_allows_fake", "op": "resolve", "key": "b", "policy": {"demo": true}, "slots": {"a": "fake", "b": "fake"}, "expect": {"adapter": "fake", "account": "default", "source": "settings", "fake": true, "check": []}},
+    {"name": "demo_and_demo_live_together", "op": "resolve", "key": "b", "policy": {"demo": true, "demo_live": true}, "slots": {"a": "fake", "b": "fake"}, "expect": {"error": "DemoModeViolation", "instances": 0, "check": ["kit_core.E152"]}},
+    {"name": "required_key_does_not_fall_to_fake", "op": "resolve", "key": "b", "policy": {"testing": true}, "expect": {"error": "SlotEmpty", "instances": 0, "check": ["kit_core.E151"]}, "required": ["b"]},
+    {"name": "unknown_adapter_lists_names", "op": "resolve", "key": "b", "policy": {"testing": true}, "slots": {"b": "nope"}, "expect": {"error": "UnknownAdapter", "instances": 0, "check": ["kit_core.E151"], "message_contains": ["'nope'", "real", "fake", "stub"]}},
+    {"name": "empty_string_binding", "op": "resolve", "key": "b", "policy": {"testing": true}, "slots": {"b": ""}, "expect": {"error": "SlotMisconfigured", "instances": 0, "check": ["kit_core.E151"]}},
+    {"name": "unknown_key", "op": "resolve", "key": "z", "policy": {"testing": true}, "expect": {"error": "UnknownKey", "also": "KeyError", "instances": 0, "check": []}},
+    {"name": "unknown_key_in_settings", "op": "resolve", "key": "b", "policy": {"testing": true}, "slots": {"z": "fake"}, "expect": {"error": "UnknownKey", "instances": 0, "check": ["kit_core.E151"]}},
+    {"name": "unknown_account_alias", "op": "resolve", "key": "b", "policy": {}, "slots": {"b": {"adapter": "real", "account": "other"}}, "accounts": {"real": {"default": {"ID": "acc-1", "OPTIONS": {"TOKEN": "t"}}}}, "expect": {"error": "UnknownAccount", "instances": 0, "check": ["kit_core.E151"]}},
+    {"name": "account_without_id", "op": "resolve", "key": "b", "policy": {}, "slots": {"b": "real"}, "accounts": {"real": {"default": {"OPTIONS": {"TOKEN": "t"}}}}, "expect": {"error": "SlotMisconfigured", "instances": 0, "check": ["kit_core.E151"]}},
+    {"name": "duplicate_account_id", "op": "resolve", "key": "b", "policy": {}, "slots": {"b": "real"}, "accounts": {"real": {"default": {"ID": "same", "OPTIONS": {"TOKEN": "t"}}, "second": {"ID": "same", "OPTIONS": {"TOKEN": "u"}}}}, "expect": {"error": "SlotMisconfigured", "instances": 0, "check": ["kit_core.E151"]}},
+    {"name": "required_option_missing", "op": "resolve", "key": "b", "policy": {}, "slots": {"b": "real"}, "accounts": {"real": {"default": {"ID": "acc-1", "OPTIONS": {"TOKEN": ""}}}}, "expect": {"error": "AdapterMismatch", "instances": 0, "check": ["kit_core.E151"]}},
+    {"name": "required_capability_missing", "op": "resolve", "key": "b", "policy": {"testing": true}, "slots": {"b": "plain"}, "expect": {"error": "AdapterMismatch", "instances": 0, "check": ["kit_core.E151"]}},
+    {"name": "interface_method_missing", "op": "resolve", "key": "a", "policy": {"testing": true}, "slots": {"a": "no_method"}, "expect": {"error": "AdapterMismatch", "instances": 0, "check": ["kit_core.E151"]}},
+    {"name": "interface_params_differ", "op": "resolve", "key": "a", "policy": {"testing": true}, "slots": {"a": "wrong_params"}, "expect": {"error": "AdapterMismatch", "instances": 0, "check": ["kit_core.E151"]}},
+    {"name": "capability_outside_slot", "op": "resolve", "key": "a", "policy": {"testing": true}, "slots": {"a": "extra_capability"}, "expect": {"error": "AdapterMismatch", "instances": 0, "check": ["kit_core.E151"]}},
+    {"name": "fake_named_class_must_be_fake", "op": "resolve", "key": "a", "policy": {"testing": true}, "slots": {"a": "fake_named_real"}, "expect": {"error": "AdapterMismatch", "instances": 0, "check": ["kit_core.E151"]}},
+    {"name": "fake_declaration_required", "op": "resolve", "key": "a", "policy": {"testing": true}, "slots": {"a": "no_fake_decl"}, "expect": {"error": "AdapterMismatch", "instances": 0, "check": ["kit_core.E151"]}},
+    {"name": "missing_module_names_extras", "op": "resolve", "key": "a", "policy": {"testing": true}, "slots": {"a": "missing_module"}, "expect": {"error": "AdapterImportError", "instances": 0, "check": ["kit_core.E151"], "message_contains": ["extras"]}},
+    {"name": "unchosen_missing_module_is_fine", "op": "resolve", "key": "b", "policy": {"allow_fake": true}, "slots": {"a": "fake", "b": "fake"}, "expect": {"adapter": "fake", "account": "default", "source": "settings", "fake": true, "check": []}},
+    {"name": "fallback_chain", "op": "chain", "key": "b", "policy": {"testing": true}, "expect": {"chain": ["b", "a"]}},
+    {"name": "override_needs_testing", "op": "override", "key": "b", "adapter": "fake", "policy": {"allow_fake": true}, "expect": {"error": "TestingOnly"}},
+    {"name": "override_real_in_demo_mode", "op": "override", "key": "b", "adapter": "real", "policy": {"testing": true, "demo": true}, "expect": {"error": "DemoModeViolation"}},
+    {"name": "override_structure_checked", "op": "override", "key": "b", "adapter": "plain", "policy": {"testing": true}, "expect": {"error": "AdapterMismatch"}},
+    {"name": "override_fake_in_testing", "op": "override", "key": "b", "adapter": "fake", "policy": {"testing": true}, "expect": {"adapter": "fake", "source": "override", "fake": true}}
+  ]
+}

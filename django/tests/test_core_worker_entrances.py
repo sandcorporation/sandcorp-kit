@@ -26,6 +26,7 @@ from sandcorp_kit.core.errors import (
     Rejected,
     Transient,
 )
+from sandcorp_kit.core.ext.testing import for_this_test
 from sandcorp_kit.core.models import Outbox, Tenant
 from sandcorp_kit.core.signals import kit_ops_alert
 from sandcorp_kit.jobs import registry, runner
@@ -82,15 +83,12 @@ def tenant(db: None) -> Tenant:
 
 
 def _outbox(tenant: Tenant, handler: _Handler, clock: FixedClock, picks: int = 1) -> Outbox:
-    outbox.register(TOPIC, handler)
-    try:
-        with with_tenant(tenant):
-            row = outbox.enqueue(TOPIC, {"n": 1}, idempotency_key="k1")
-        for _ in range(picks):
-            worker.run_once("w1")
-            clock.advance(24 * 3600)
-    finally:
-        outbox._handlers.pop(TOPIC, None)
+    for_this_test(outbox.HANDLERS.override({TOPIC: handler}))
+    with with_tenant(tenant):
+        row = outbox.enqueue(TOPIC, {"n": 1}, idempotency_key="k1")
+    for _ in range(picks):
+        worker.run_once("w1")
+        clock.advance(24 * 3600)
     row.refresh_from_db()
     return row
 
@@ -184,7 +182,7 @@ def test_outbox_failed_callback_exception_keeps_state_and_logs(
 
 
 def _job(monkeypatch: pytest.MonkeyPatch, raises: BaseException | None) -> tuple[JobRun, int]:
-    monkeypatch.setattr(registry, "_jobs", {})
+    for_this_test(registry.JOBS.override({}, clear=True))
     calls: list[str] = []
 
     def body(run: JobContext) -> str:

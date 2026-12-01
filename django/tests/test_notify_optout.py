@@ -214,10 +214,15 @@ def test_merge_stays_inside_each_tenant(tenant: Tenant) -> None:
 @pytest.mark.django_db(transaction=True)
 def test_merge_migration_is_irreversible() -> None:
     executor = MigrationExecutor(connection)
-    with pytest.raises(IrreversibleError):
-        executor.migrate([("kit_notify", "0003_message_default_alias")])
-    executor.loader.build_graph()
-    assert ("kit_notify", MIGRATION) in executor.loader.applied_migrations
+    try:
+        with pytest.raises(IrreversibleError):
+            executor.migrate([("kit_notify", "0003_message_default_alias")])
+        executor.loader.build_graph()
+        assert ("kit_notify", MIGRATION) in executor.loader.applied_migrations
+    finally:
+        # 되돌릴 수 있는 뒤 마이그레이션(0005~)은 이미 되돌아갔다 — 다음 시험을 위해 끝까지 다시
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes("kit_notify"))
 
 
 # --- 모든 쓰기 길에서 정규화(리뷰 10) ---

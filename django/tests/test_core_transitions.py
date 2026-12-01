@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -9,14 +10,13 @@ from typing import Any
 
 import pytest
 from django.contrib import admin
-from django.core.checks import Error
 from django.db import connection
 from django.db.models import Model, Q
 
-from sandcorp_kit.core import transitions
 from sandcorp_kit.core.checks import check_state_machines, state_admin_problems
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.errors import KitConfigError, NotFound
+from sandcorp_kit.core.ext.testing import for_this_test
 from sandcorp_kit.core.models import Outbox, Tenant
 from sandcorp_kit.core.transitions import (
     ANY,
@@ -91,38 +91,60 @@ def test_check_initial() -> None:
     assert caught.value.extra == {"current": "done", "edge": "create"}
 
 
-def test_duplicate_registration_refused() -> None:
-    with pytest.raises(KitConfigError, match="겹친다"):
-        StateMachine(Ticket, kinds={}, initial=(), edges={})
-    assert MACHINES[("kit_testapp.Ticket", "status")] is TICKET
+KEY = ("kit_testapp.Ticket", "status")
+BAD = [
+    "kinds 가 열거형과 다르다(빠짐 ['dead'], 남음 [])",
+    "모르는 분류 running: sleeping",
+    "initial 의 모르는 상태 draft",
+    "간선 lost: 모르는 도착 상태 nowhere",
+    "간선 lost: 모르는 출발 상태 ghost",
+    "간선 reopen: 끝 상태 ['done'] 에서 나간다(manual 아님)",
+]
 
 
-# --- 시작 검사(E111) ---
+def _bad_copy() -> StateMachine:
+    bad = copy.copy(TICKET)
+    bad.kinds = {"pending": OPEN, "running": "sleeping", "done": DONE, "failed": DONE}  # type: ignore[dict-item]
+    bad.initial = frozenset({"pending", "draft"})
+    bad.edges = {
+        "reopen": Edge({"done"}, "pending"),
+        "lost": Edge({"ghost"}, "nowhere"),
+        "kill": Edge(ANY, "failed"),
+    }
+    return bad
 
 
-def test_problems_and_e111(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(transitions, "MACHINES", {})
-    bad = StateMachine(
-        Ticket,
-        kinds={"pending": OPEN, "running": "sleeping", "done": DONE, "failed": DONE},  # type: ignore[dict-item]
-        initial={"pending", "draft"},
-        edges={
-            "reopen": Edge({"done"}, "pending"),
-            "lost": Edge({"ghost"}, "nowhere"),
-            "kill": Edge(ANY, "failed"),
-        },
-    )
-    assert bad.problems() == [
-        "kinds 가 열거형과 다르다(빠짐 ['dead'], 남음 [])",
-        "모르는 분류 running: sleeping",
-        "initial 의 모르는 상태 draft",
-        "간선 lost: 모르는 도착 상태 nowhere",
-        "간선 lost: 모르는 출발 상태 ghost",
-        "간선 reopen: 끝 상태 ['done'] 에서 나간다(manual 아님)",
-    ]
-    found = check_state_machines(None)
-    assert len(found) == 6
-    assert all(isinstance(e, Error) and e.id == "kit_core.E111" for e in found)
+def test_redeclare_same_key_updates() -> None:
+    """같은 (모델, 필드) 다시 선언 — 모듈 재적재로 보고 갱신(M0.1 MACHINES identity)."""
+    for_this_test(MACHINES.override({}))
+    again = StateMachine(Ticket, kinds=TICKET.kinds, initial=TICKET.initial, edges=TICKET.edges)
+    assert MACHINES[KEY] is again
+
+
+# --- 선언 검증(validate) — 선언·replace·override 모두, 그리고 E111 ---
+
+
+def test_bad_declaration_refused_at_every_entrance() -> None:
+    with pytest.raises(KitConfigError) as caught:
+        StateMachine(
+            Ticket,
+            kinds={"pending": OPEN, "running": "sleeping", "done": DONE, "failed": DONE},  # type: ignore[dict-item]
+            initial={"pending", "draft"},
+            edges={
+                "reopen": Edge({"done"}, "pending"),
+                "lost": Edge({"ghost"}, "nowhere"),
+                "kill": Edge(ANY, "failed"),
+            },
+        )
+    assert str(caught.value) == "전이표 kit_testapp.Ticket.status: " + "; ".join(BAD)
+    bad = _bad_copy()
+    assert bad.problems() == BAD
+    with pytest.raises(KitConfigError, match="끝 상태"):
+        MACHINES.register(KEY, bad, replace=True)
+    with pytest.raises(KitConfigError, match="끝 상태"):
+        MACHINES.override({KEY: bad})
+    assert MACHINES[KEY] is TICKET
+    assert check_state_machines(None) == []  # 틀린 전이표는 등록부에 들어가지 못한다
 
 
 def test_e111_clean_with_registered_machines() -> None:

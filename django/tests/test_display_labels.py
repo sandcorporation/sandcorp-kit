@@ -12,6 +12,7 @@ from sandcorp_kit.ai.labels import label, ro
 from sandcorp_kit.audit.history import _related_display, _Shower
 from sandcorp_kit.audit.tracking import label_of, tracked_by_label
 from sandcorp_kit.core.context import with_tenant
+from sandcorp_kit.core.ext.testing import for_this_test
 from sandcorp_kit.core.models import Tenant
 
 
@@ -85,6 +86,7 @@ def _noop(ctx: Any, payload: Any) -> None:
 
 def test_action_label_falls_back_to_description_then_key(settings: Any) -> None:
     _labels(settings, {"test.labels.named": "이름 붙은 동작"})
+    for_this_test(actions.ACTIONS.override({}))
     actions.register(
         actions.Action(
             key="test.labels.described", scope="booking.read", execute=_noop, description="설명"

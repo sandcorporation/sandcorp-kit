@@ -19,7 +19,8 @@ from django.test import Client
 
 from sandcorp_kit.ai import authored, rules
 from sandcorp_kit.ai.models import Proposal, Rule, RuleRun
-from sandcorp_kit.ai.providers import FakeProvider, LlmResponse, Usage, use_provider
+from sandcorp_kit.ai.providers import FakeProvider, LlmResponse, Usage
+from sandcorp_kit.ai.slots import llm_provider
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.auth.session import AUTH_AT
 from sandcorp_kit.core.clock import FixedClock, use_clock
@@ -64,7 +65,7 @@ def web(m: Membership) -> Principal:
 def world(db: None) -> Iterator[World]:
     clock = FixedClock(NOON)
     fake = FakeProvider()
-    with use_clock(clock), use_provider("fake", fake):
+    with use_clock(clock), llm_provider.override({"fake": fake}):
         hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
         director = member(hanbit, "director", "admin")
         deputy = member(hanbit, "deputy", "admin")

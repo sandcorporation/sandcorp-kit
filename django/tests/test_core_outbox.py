@@ -16,6 +16,7 @@ from sandcorp_kit.core import outbox, worker
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import current_tenant, with_tenant
 from sandcorp_kit.core.errors import Rejected, Transient
+from sandcorp_kit.core.ext.testing import for_this_test
 from sandcorp_kit.core.models import Outbox, Tenant, WorkerHeartbeat
 from tests.vectors import Case, cases, load
 
@@ -59,9 +60,8 @@ class Effect:
 @pytest.fixture
 def effect() -> Iterator[Effect]:
     handler = Effect()
-    outbox.register(TOPIC, handler)
+    for_this_test(outbox.HANDLERS.override({TOPIC: handler}))
     yield handler
-    outbox._handlers.pop(TOPIC, None)
 
 
 @pytest.fixture

@@ -19,7 +19,8 @@ from django.test import Client
 
 from sandcorp_kit.ai import authored
 from sandcorp_kit.ai.models import Proposal
-from sandcorp_kit.ai.providers import FakeProvider, use_provider
+from sandcorp_kit.ai.providers import FakeProvider
+from sandcorp_kit.ai.slots import llm_provider
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.auth.session import AUTH_AT
 from sandcorp_kit.auth.testing import install_test_keys
@@ -46,7 +47,7 @@ class World:
 
 @pytest.fixture
 def world(db: None) -> Iterator[World]:
-    with use_clock(FixedClock(NOON)), use_provider("fake", FakeProvider()):
+    with use_clock(FixedClock(NOON)), llm_provider.override({"fake": FakeProvider()}):
         hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
         alice = member(hanbit, "alice", "counselor")
         bob = member(hanbit, "bob", "counselor")

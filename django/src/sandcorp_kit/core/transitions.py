@@ -23,6 +23,7 @@ from django.db.models import Q
 
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.errors import Conflict, KitConfigError, NotFound
+from sandcorp_kit.core.ext.registry import Registry
 from sandcorp_kit.core.models import TenantScoped
 from sandcorp_kit.core.scoped import scoped_update
 
@@ -86,8 +87,32 @@ class Edge:
         object.__setattr__(self, "manual", manual)
 
 
-# 등록 표 — (모델 라벨, 필드) → 전이표. 앱 적재 때 시작 검사가 본다(X03 이 Registry 로 옮긴다).
-MACHINES: dict[tuple[str, str], StateMachine] = {}
+def _validate_machine(key: tuple[str, str], machine: StateMachine) -> None:
+    """열거형 대조·끝 상태 간선·`initial` — 틀리면 선언·`replace`·`override` 가 거부된다."""
+    if key != (machine.model._meta.label, machine.field):
+        raise KitConfigError(f"전이표 키 {key} 가 {machine!r} 와 다르다")
+    problems = machine.problems()
+    if problems:
+        raise KitConfigError(f"전이표 {key[0]}.{key[1]}: " + "; ".join(problems))
+
+
+def _table(machine: StateMachine) -> tuple[object, ...]:
+    """전이표의 동일성 — (모델 라벨, 필드)와 표 내용. 같은 표의 재선언(모듈 재적재)은 갱신,
+    같은 (모델, 열)에 다른 표는 겹침(`RegistryConflict`, 설정 오류)."""
+    return (
+        machine.model._meta.label,
+        machine.field,
+        machine.error,
+        tuple(sorted(machine.kinds.items())),
+        machine.initial,
+        tuple(sorted(machine.edges.items())),
+    )
+
+
+# 등록 표 — (모델 라벨, 필드) → 전이표.
+MACHINES: Registry[tuple[str, str], StateMachine] = Registry(
+    "core.transitions.machines", identity=_table, validate=_validate_machine
+)
 
 # 아직 전이표로 옮기지 않은 대상(모델 라벨 → 상태 열). 옮길 때 그 줄을 지운다. 상태 쓰기 검사기
 # (`tools/check_transitions.py`)와 관리 화면 점검(`kit_core.E121`)이 MACHINES 와 함께 대상으로 본다.
@@ -105,16 +130,13 @@ class StateMachine:
         initial: Iterable[str],
         edges: Mapping[str, Edge],
     ) -> None:
-        self.model = model
-        self.field = field
+        self.model: type[models.Model] = model
+        self.field: str = field
         self.error = error
         self.kinds = dict(kinds)
         self.initial = frozenset(initial)
         self.edges = dict(edges)
-        key = (model._meta.label, field)
-        if key in MACHINES:
-            raise KitConfigError(f"전이표가 겹친다: {key[0]}.{field}")
-        MACHINES[key] = self
+        MACHINES.register((model._meta.label, field), self)
 
     def __repr__(self) -> str:
         return f"StateMachine({self.model._meta.label}.{self.field})"

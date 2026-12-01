@@ -76,9 +76,8 @@ def clock() -> Iterator[FixedClock]:
 @pytest.fixture
 def handler() -> Iterator[_Handler]:
     value = _Handler()
-    outbox.register(TOPIC, value)
-    yield value
-    outbox._handlers.pop(TOPIC, None)
+    with outbox.HANDLERS.override({TOPIC: value}):
+        yield value
 
 
 def _enqueue(**fields: object) -> Outbox:
@@ -238,10 +237,9 @@ def test_reclaimed_row_without_handler_dead_keeps_mark_through_requeue(
     clock: FixedClock, handler: _Handler
 ) -> None:
     row = _reclaimable()
-    outbox._handlers.pop(TOPIC)
-    worker.run_once("w1")
+    with outbox.HANDLERS.override({}, clear=True):  # 처리기 없음
+        worker.run_once("w1")
     assert _state(row) == (Outbox.Status.DEAD, True)
-    outbox.register(TOPIC, handler)
     outbox.requeue(row.pk, actor="ops")
     handler.lookups = [outbox.Seen.DONE]
     _next_turn(clock)

@@ -35,6 +35,7 @@ from sandcorp_kit.core.effects import (  # 표지·가드는 effects 에 — 여
 from sandcorp_kit.core.effects import current_delivery, delivering
 from sandcorp_kit.core.effects import guard_effect as guard_effect
 from sandcorp_kit.core.errors import KitConfigError, Rejected
+from sandcorp_kit.core.ext.registry import Registry, code_identity, testing
 from sandcorp_kit.core.ids import new_ulid
 from sandcorp_kit.core.integrity import is_violation
 from sandcorp_kit.core.models import Outbox, ProcessedEvent, Tenant
@@ -196,8 +197,32 @@ class Subscriber:
     func: Handler
 
 
-# (이벤트 이름, 그룹) → 구독자.
-SUBSCRIBERS: dict[tuple[str, str], Subscriber] = {}
+def _declared_in_place(module: str) -> bool:
+    """`subscribers.py` 위치 — `TESTING` 일 때만 시험 모듈(`tests` 꾸러미·`test_*`)도 된다."""
+    parts = module.split(".")
+    if parts[-1] == "subscribers":
+        return True
+    return testing() and ("tests" in parts or parts[-1].startswith("test_"))
+
+
+def _validate(key: tuple[str, str], found: Subscriber) -> None:
+    """`events.md` 이름·그룹 형식·`subscribers.py` 위치 — 선언·`replace`·`override` 가 지난다."""
+    if key != (found.name, found.group):
+        raise KitConfigError(f"구독 키 {key} 가 {found.name} / {found.group} 와 다르다")
+    _known(found.name)
+    if not _GROUP.fullmatch(found.group):
+        raise KitConfigError(f"구독 그룹은 `<모듈>.<…>` 소문자: {found.group!r}")
+    module = getattr(found.func, "__module__", "") or ""
+    if not _declared_in_place(module):
+        raise KitConfigError(f"구독자는 앱의 subscribers.py 에 둔다: {found.name} / {module}")
+
+
+# (이벤트 이름, 그룹) → 구독자. 같은 키·같은 함수(모듈 재적재)면 갱신, 다르면 겹침.
+SUBSCRIBERS: Registry[tuple[str, str], Subscriber] = Registry(
+    "core.events.subscribers",
+    identity=lambda found: (found.name, found.group, code_identity(found.func)),
+    validate=_validate,
+)
 
 
 def subscriber(name: str, *, group: str) -> Callable[[Handler], Handler]:
@@ -208,13 +233,15 @@ def subscriber(name: str, *, group: str) -> Callable[[Handler], Handler]:
         raise KitConfigError(f"구독 그룹은 `<모듈>.<…>` 소문자: {group!r}")
 
     def register(func: Handler) -> Handler:
-        found = SUBSCRIBERS.get((name, group))
-        if found is not None and found.func is not func:
-            raise KitConfigError(f"구독이 겹친다: {name} / {group}")
-        SUBSCRIBERS[(name, group)] = Subscriber(name, group, func)
+        SUBSCRIBERS.register((name, group), Subscriber(name, group, func))
         return func
 
     return register
+
+
+def subscribers_for(name: str) -> list[Subscriber]:
+    """그 이벤트의 구독자(그룹순)."""
+    return [SUBSCRIBERS[(name, group)] for group in groups_for(name)]
 
 
 def groups_for(name: str) -> list[str]:

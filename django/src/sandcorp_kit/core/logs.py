@@ -39,7 +39,7 @@ def redact(value: object, names: frozenset[str] | None = None) -> object:
     if isinstance(value, Mapping):
         return {k: MASK if k in names else redact(v, names) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
-        return type(value)(redact(v, names) for v in value)
+        return type(value)(redact(v, names) for v in value)  # check_adapters: allow — 목록·튜플
     return value
 
 

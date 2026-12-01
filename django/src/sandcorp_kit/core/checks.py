@@ -11,6 +11,7 @@ from django.db.models import Model
 
 from sandcorp_kit.core.conf import kit_settings
 from sandcorp_kit.core.errors import kit_error_classes, shared_codes
+from sandcorp_kit.core.ext.registry import RegistrySealed
 from sandcorp_kit.core.models import TenantManager, TenantScoped
 from sandcorp_kit.core.phone import PhoneNumberField
 
@@ -82,9 +83,10 @@ def check_settings(
 def check_error_codes(
     app_configs: Sequence[AppConfig] | None = None, **kwargs: object
 ) -> list[CheckMessage]:
-    """code 하나를 두 클래스가 선언하면 오류 — 「공유 허용」 클래스 쌍만 된다(core.md)."""
-    _import_kit_modules()
-    return [
+    """code 하나를 두 클래스가 선언하면 오류 — 「공유 허용」 클래스 쌍만 된다(core.md).
+    설치된 앱의 모듈이 봉인 뒤 등록해 불러지지 않으면 그 모듈의 오류 클래스를 볼 수 없다 — E102."""
+    late = _import_kit_modules()
+    return late + [
         Error(
             f"오류 code {code!r} 를 여러 클래스가 선언한다: {', '.join(names)}",
             hint="한 클래스가 선언하고 나머지는 그 하위로 둔다(계약표 「공유 허용」 밖).",
@@ -163,11 +165,18 @@ def state_admin_problems(
     return errors
 
 
-def _import_kit_modules() -> None:
+# import 하면 일을 하는 모듈 — WSGI 기동은 import 때 점검을 돌려 구성 오류면 예외를 낸다(check 가
+# 오류를 보고하지 못하고 죽는다). 오류 클래스를 두지 않는다.
+_IMPORT_SIDE_EFFECTS = frozenset({"sandcorp_kit.core.wsgi"})
+
+
+def _import_kit_modules() -> list[CheckMessage]:
     """설치된 키트 앱의 모듈을 모두 불러 오류 클래스를 빠짐없이 본다.
 
-    깔지 않은 extras 의 모듈은 건너뛴다.
+    깔지 않은 extras 의 모듈은 건너뛴다. 봉인 뒤 기존 등록부에 등록하는 모듈(설치된 앱의 늦은
+    등록)은 `kit_core.E102` 로 돌려준다 — 건너뛰면 그 모듈의 오류 code 겹침도 못 본다.
     """
+    late: list[CheckMessage] = []
     for config in apps.get_app_configs():
         if not config.name.startswith("sandcorp_kit."):
             continue
@@ -175,12 +184,28 @@ def _import_kit_modules() -> None:
         for info in pkgutil.walk_packages(package.__path__, f"{config.name}."):
             if any(part in info.name for part in (".migrations", ".management", ".tests")):
                 continue
+            if info.name in _IMPORT_SIDE_EFFECTS:
+                continue
             try:
                 importlib.import_module(info.name)
             except ModuleNotFoundError as error:
                 # 깔지 않은 extras(예: mcp 만 깔고 auth 없음)의 모듈 — 그 오류는 날 수 없다.
                 if (error.name or "").split(".")[0] == "sandcorp_kit":
                     raise
+            except RegistrySealed as error:
+                if error.created:
+                    # 설치하지 않은 키트 앱의 등록부를 처음 만드는 모듈(예: jobs 없이 mcp.jobs) —
+                    # 적재 때 그 앱이 등록부를 만들지 않았으니 그 모듈의 오류도 날 수 없다.
+                    continue
+                late.append(
+                    Error(
+                        f"{info.name} 이 앱 적재 뒤 등록부 {error.registry!r} 에 등록한다",
+                        hint="그 앱의 ready 에서 이 모듈을 import 한다(늦은 등록은 기동마다 다름).",
+                        obj=info.name,
+                        id="kit_core.E102",
+                    )
+                )
+    return late
 
 
 @register(Tags.models)
@@ -308,3 +333,36 @@ def mail_guard_problems() -> list[CheckMessage]:
             )
         )
     return errors
+
+
+@register()
+def check_slots(
+    app_configs: Sequence[AppConfig] | None = None, **kwargs: object
+) -> list[CheckMessage]:
+    """코어 확장 공통 해석 경계 ①–⑤를 설정 바인딩 전부에(M0.1 「검사 표」) — 생성 없이.
+
+    구조 오류는 `kit_core.E151`, 정책(`DEMO_MODE`·「fake 허용」, `check --deploy` 포함)은
+    `kit_core.E152`. WSGI 기동 검사(`sandcorp_kit.core.wsgi`)도 같은 점검을 돈다.
+    """
+    from sandcorp_kit.core.ext.boundary import problems
+
+    return [
+        Error(
+            problem.message
+            if not problem.slot or problem.message.startswith(problem.slot)
+            else f"{problem.slot}: {problem.message}",
+            hint=SLOT_HINTS[problem.kind],
+            id=SLOT_IDS[problem.kind],
+        )
+        for problem in problems()
+    ]
+
+
+SLOT_IDS = {"structure": "kit_core.E151", "policy": "kit_core.E152"}
+SLOT_HINTS = {
+    "structure": "SANDCORP_KIT['SLOTS']·['ADAPTERS'] 와 어댑터 선언을 "
+    "spec/modules/core.md 「확장」 "
+    "규약대로 고친다",
+    "policy": "DEMO_MODE 에서는 fake 어댑터만, fake 는 DEMO_MODE·ALLOW_FAKE(시험은 TESTING)일 "
+    "때만 — DEBUG 는 보지 않는다",
+}

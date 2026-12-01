@@ -1,4 +1,4 @@
-"""설정 점검 — SMS·LMS 를 쓰면 등록된 발신번호(`NOTIFY.SENDER`)가 있어야 하고, 메일이 SMTP 로
+"""설정 점검 — SMS·LMS 계정에 등록된 발신번호(계정 `OPTIONS.SENDER`)가 있어야 하고, 메일이 SMTP 로
 나가면 시간 한도(`EMAIL_TIMEOUT`, 6.1 `MAILERS` 는 `OPTIONS.timeout`)와 TLS(`EMAIL_USE_TLS`·
 `EMAIL_USE_SSL`, 6.1 `OPTIONS.use_tls`·`use_ssl`)가 있어야 한다."""
 
@@ -12,7 +12,6 @@ from django.core import checks
 from django.core.mail.backends.smtp import EmailBackend as SmtpBackend
 from django.utils.module_loading import import_string
 
-from sandcorp_kit.core.conf import kit_settings
 from sandcorp_kit.core.mail import DEFAULT_INNER, GUARDED_BACKEND, inner_backend_path
 
 
@@ -20,18 +19,37 @@ from sandcorp_kit.core.mail import DEFAULT_INNER, GUARDED_BACKEND, inner_backend
 def check_sender(
     app_configs: Sequence[AppConfig] | None = None, **kwargs: object
 ) -> list[checks.CheckMessage]:
-    notify = cast(Mapping[str, object], kit_settings().get("NOTIFY", {}))
-    channels = cast(Mapping[str, str], notify.get("CHANNELS", {}))
-    texts = "SOLAPI" in notify or bool({"sms", "lms", "alimtalk"} & channels.keys())
-    if texts and not notify.get("SENDER"):
-        return [
-            checks.Error(
-                "SMS·LMS 발신번호가 없다",
-                hint="SANDCORP_KIT['NOTIFY']['SENDER'] 에 대행사에 등록한 발신번호를 넣는다",
-                id="kit_notify.E001",
-            )
-        ]
-    return []
+    """계정마다 — SMS·LMS 키가 가리키는 계정의 어댑터 `required_options` 에 `SENDER` 가 있으면
+    (솔라피) 그 계정 `OPTIONS.SENDER` 가 있어야 한다(M0.1 「발신번호」). fake 는 보지 않는다.
+
+    기본으로 채운 키는 계정 항목이 있을 때만 본다(문자를 안 쓰는 배포를 막지 않는다 — 지금 조건
+    「솔라피 설정이 있거나 문자 채널을 명시」와 같다). 바인딩 자체의 오류는 `kit_core.E151` 몫이다.
+    """
+    from sandcorp_kit.core.ext import SlotMisconfigured, boundary
+    from sandcorp_kit.notify.slots import channel
+
+    missing: dict[str, str] = {}  # 계정 ID → 표시
+    for key in ("sms", "lms"):
+        try:
+            choice = boundary.choose(channel, key)
+            cls = boundary.load(channel, choice.adapter)
+            listed = choice.alias in boundary.accounts_of(channel, choice.adapter)
+            if "SENDER" not in cls.required_options or not (choice.source == "settings" or listed):
+                continue
+            ref, options = boundary.account(channel, choice.adapter, choice.alias)
+        except SlotMisconfigured:
+            continue
+        if not options.get("SENDER"):
+            missing[ref.id] = f"{ref.adapter}/{ref.alias}"
+    return [
+        checks.Error(
+            f"SMS·LMS 발신번호가 없다 — 계정 {shown}",
+            hint=f"SANDCORP_KIT['ADAPTERS']['notify.channel'][{shown.split('/')[0]!r}]"
+            f"[{shown.split('/')[1]!r}]['OPTIONS']['SENDER'] 에 대행사에 등록한 발신번호를 넣는다",
+            id="kit_notify.E001",
+        )
+        for shown in missing.values()
+    ]
 
 
 @checks.register(checks.Tags.compatibility)

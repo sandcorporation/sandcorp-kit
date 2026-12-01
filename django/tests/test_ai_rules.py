@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import cast
+from typing import Any, cast
 
 import pytest
 from booking.models import Booking, Course, Student
@@ -19,7 +19,7 @@ from django.test import Client, override_settings
 
 from sandcorp_kit.ai import actions, authored, queue, rules
 from sandcorp_kit.ai.actions import ActionContext, Payload
-from sandcorp_kit.ai.models import AiAuthored, Proposal, Rule, RuleRun
+from sandcorp_kit.ai.models import AiAuthored, AiRun, Proposal, Rule, RuleRun
 from sandcorp_kit.ai.prompts import default_prompt
 from sandcorp_kit.ai.providers import (
     JSON,
@@ -27,16 +27,18 @@ from sandcorp_kit.ai.providers import (
     LlmRequest,
     LlmResponse,
     Usage,
-    use_provider,
 )
 from sandcorp_kit.ai.signals import rule_toggled
+from sandcorp_kit.ai.slots import llm_provider
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.auth.session import AUTH_AT
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import InsufficientScope, InvalidArgs, KitError
+from sandcorp_kit.core.ext.testing import for_this_test, isolated, unsealed
 from sandcorp_kit.core.models import Membership, Tenant
 from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
+from sandcorp_kit.core.signals import kit_ops_alert
 from sandcorp_kit.perm.effective import membership_scopes
 from sandcorp_kit.perm.models import Role, RoleAssignment
 from tests import event_compat
@@ -67,6 +69,7 @@ def test_actions() -> Iterator[None]:
         authored.mark(booking, "memo", ai_run=ctx.proposal.ai_run, proposal=ctx.proposal)
         return {"memo": booking.memo}
 
+    for_this_test(actions.ACTIONS.override({}))
     actions.register(
         actions.Action(
             "test.rule_memo", "booking.update", memo, target=_booking, draft_field="memo"
@@ -84,8 +87,6 @@ def test_actions() -> Iterator[None]:
     )
     effects.clear()
     yield
-    actions.unregister("test.rule_memo")
-    actions.unregister("test.rule_human")
 
 
 @dataclass
@@ -103,7 +104,7 @@ class World:
 def world(db: None) -> Iterator[World]:
     clock = FixedClock(NOON)
     fake = FakeProvider()
-    with use_clock(clock), use_provider("fake", fake):
+    with use_clock(clock), llm_provider.override({"fake": fake}):
         tenant = Tenant.objects.create(slug="hanbit", name="한빛")
         director = member(tenant, "director", "admin")
         deputy = member(tenant, "deputy", "admin")
@@ -258,6 +259,8 @@ def test_condition_operators() -> None:
     assert rules.matches(ok, fields)
     assert not rules.matches([{"field": "count", "op": "gt", "value": "3"}], fields)  # 섞인 종류
     assert not rules.matches([{"field": "status", "op": "ne", "value": "requested"}], fields)
+
+    for_this_test(rules.OPERATORS.override({}))
 
     @rules.operator("test.startswith")
     def startswith(left: JSON, right: JSON) -> bool:
@@ -583,15 +586,12 @@ def test_rule_chain_stops_at_max_depth(world: World) -> None:
         return {}
 
     actions.register(actions.Action("test.rule_chain", "booking.update", chain, target=_booking))
-    try:
-        make_rule(world, action="test.rule_chain")
-        world.fake.script(*[answer("x") for _ in range(5)])
-        fire(world)
-        for _ in range(8):
-            rules.process_due()
-            queue.sweep()
-    finally:
-        actions.unregister("test.rule_chain")
+    make_rule(world, action="test.rule_chain")
+    world.fake.script(*[answer("x") for _ in range(5)])
+    fire(world)
+    for _ in range(8):
+        rules.process_due()
+        queue.sweep()
     assert len(effects) == 4  # 깊이 0·1·2·3
     stopped = RuleRun.objects.get(failure="chain_too_deep")
     assert (stopped.status, stopped.depth) == ("skipped", 4)
@@ -613,3 +613,77 @@ def test_compat_vector_rule_toggled_and_auto_proposal(world: World) -> None:
     with event_compat.recording(*names) as seen:
         rules.set_rule(web(world.director), rule.pk, enabled=False)
     event_compat.check("disabled", seen, "ai.rule.toggled")
+
+
+# ── 워커 입구(M0.1 입구 표 — `ai.provider` 정책·구조 규칙, X02) ─────────────
+
+
+def _kit() -> dict[str, Any]:  # Any: 설정
+    return dict(cast(dict[str, Any], settings.SANDCORP_KIT))  # Any: 설정
+
+
+def _worker_kit(rule: str) -> dict[str, Any]:  # Any: 설정
+    kit = _kit()
+    if rule == "fake_not_allowed":  # 경로는 fake 그대로
+        return {**kit, "TESTING": False, "ALLOW_FAKE": False, "DEMO_MODE": False}
+    ai = dict(kit["AI"])
+    ai["ROUTES"] = {**ai["ROUTES"], "classify.booking": ["anthropic:demo-small"]}
+    ai["PRICES"] = {**ai["PRICES"], "anthropic:demo-small": {"input": 3, "output": 15}}
+    kit["AI"] = ai
+    if rule == "demo_remote":
+        kit["DEMO_MODE"] = True
+    else:  # unknown_adapter — 구조 규칙
+        kit["SLOTS"] = {**kit.get("SLOTS", {}), "ai.provider": {"anthropic": "pigeon"}}
+    return kit
+
+
+@pytest.mark.parametrize("rule", ["demo_remote", "fake_not_allowed", "unknown_adapter"])
+def test_worker_refuses_misconfigured_provider(world: World, rule: str) -> None:
+    """워커 `ai.rules` 도 같은 규칙으로 막힌다 — 걸림은 FAILED "misconfigured", 경보 하나,
+    AiRun·제안 0, 원격 제공자는 만들지도 않는다(check 를 건너뛴 기동)."""
+    seen: list[str] = []
+
+    def receiver(sender: object, boundary: str, **_: object) -> None:
+        seen.append(boundary)
+
+    make_rule(world)
+    [run] = fire(world)
+    kit_ops_alert.connect(receiver, weak=False, dispatch_uid="ai-rules-worker")
+    try:
+        with override_settings(SANDCORP_KIT=_worker_kit(rule)):
+            assert rules.process_due() == {"processed": 1}
+    finally:
+        kit_ops_alert.disconnect(dispatch_uid="ai-rules-worker")
+    run.refresh_from_db()
+    assert (run.status, run.failure) == ("failed", "misconfigured")
+    assert seen == ["worker ai.rules"]
+    assert AiRun.objects.count() == 0 and Proposal.objects.count() == 0
+    assert world.fake.requests == [] and effects == []
+
+
+class Mimic(FakeProvider):
+    """고객 fake 어댑터 — 이름이 Fake 로 시작하지 않는다. 연결 응답은 `Adapter.fake` 로 본다."""
+
+    name = "mimic"
+    made = 0
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        Mimic.made += 1
+        super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+
+
+def test_connections_shows_customer_fake_adapter_without_making_it(world: World) -> None:
+    """`GET /kit/ai/connections` 는 바인딩만 읽는다 — 고객 fake 도 fake 로, 생성·health 0."""
+    kit = _kit()
+    kit["AI"] = {**kit["AI"], "ROUTES": {"classify.booking": ["mine:m"]}}
+    kit["SLOTS"] = {**kit.get("SLOTS", {}), "ai.provider": {"mine": "mimic"}}
+    director = login(world.director)
+    Mimic.made = 0
+    with isolated():
+        with unsealed():
+            llm_provider.adapter("mimic", f"{__name__}.Mimic")
+        with override_settings(SANDCORP_KIT=kit):
+            data = director.get("/kit/ai/connections", headers=HANBIT).json()["data"]
+    [mine] = [c for c in data if c["kind"] == "ai"]
+    assert (mine["name"], mine["status"]) == ("mine", "fake")
+    assert Mimic.made == 0
