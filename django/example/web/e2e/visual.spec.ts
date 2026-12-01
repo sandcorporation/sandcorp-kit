@@ -42,6 +42,20 @@ test("대시보드", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("대시보드 — AI 요약 빈 상태", async ({ page }, info) => {
+  test.skip(themeOf(info.project.name) !== "t1-classic", "빈 상태는 한 타입에서 한 장");
+  await page.route("**/api/dashboard", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), summary: null } });
+  });
+  await signIn(page, "director");
+  await expect(page.getByText("오늘 요약이 없습니다")).toBeVisible();
+  await capture(page, "dashboard-empty", [
+    page.getByRole("heading", { name: "AI 요약" }),
+    page.getByRole("button", { name: "요약 만들기" }),
+  ]);
+});
+
 test("예약 목록", async ({ page }) => {
   const errors = collectConsoleErrors(page);
   await signIn(page, "director", "/bookings");
