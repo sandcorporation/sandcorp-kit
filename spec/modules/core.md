@@ -274,7 +274,7 @@ MCP 쪽(K11·K12)은 같은 정의를 keyset `cursor` 로 감싸 정렬 키가 �
 
 ### 처리기
 
-topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
+topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스면 `RegistryConflict`). `send(row)` · `lookup(row)` · `failed(row, error)`.
 
 처리기는 오류를 갈래로 올리고, 워커가 `core.errors.worker_outcome(exc, phase="send")` 로 행 결과를 정한다.
 
@@ -422,7 +422,7 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 - `can`·`check` — DB 없는 판단. 없는 간선 이름은 `KitConfigError`.
 - 임대(열·주인 표지·길이·회수 식)는 부르는 헬퍼가 소유하고 `guard`·`fields` 로 넘긴다. 이벤트·신호·감사는 부른 서비스 함수가 낸다.
 - `as_table()` — 내보내기 모양. 벡터 `core/transitions/kit-testapp-ticket.json`.
-- 같은 (모델, 필드)를 두 번 선언하면 `KitConfigError`. 시작 검사 `kit_core.E111` — 분류 ≠ 열거형, 모르는 분류·상태, 끝 상태에서 나가는 수동 아닌 간선.
+- 같은 (모델, 필드)를 다시 선언하면 갱신(`core.transitions.machines` Registry — identity 가 키 자체). 틀린 전이표는 선언 때 `KitConfigError`. 시작 검사 `kit_core.E111` 은 등록부 밖 경로의 안전망으로 남는다 — 분류 ≠ 열거형, 모르는 분류·상태, 끝 상태에서 나가는 수동 아닌 간선.
 - 경합 결과(같은 행을 두 워커가 집으면 하나만 1행)는 PostgreSQL·MySQL 에서만 약속한다.
 - `mirror(obj, edge, **fields)` — 이미 쓴 전이를 메모리의 행에 옮긴다(DB 쓰기 없음). 같은 행을 이어 쓰는 헬퍼가 새 `attempts` 를 주인 표지로 쓰게 한다.
 - 선언: Outbox `core.outbox.OUTBOX`(위 「Outbox·워커」), JobRun `jobs.runner.RUNS`(spec/modules/jobs.md), ImportJob `sheets.importing.IMPORT`(spec/modules/sheets.md), AiRun `ai.budget.AI_RUNS`(spec/modules/ai.md).
@@ -566,7 +566,7 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 
 ## 확장 — Slot·Adapter·Registry
 
-바깥 구현(알림 채널 등)을 꽂는 자리. `sandcorp_kit.core.ext` 는 표준 라이브러리·Django·키트 코어만 import 한다(extras 는 어댑터 모듈 안에서만). 벡터 [`vectors/core/ext/`](../vectors/core/ext/)(`registry.json`·`slot.json`), 이전 전 동작 [`vectors/core/compat/notify-channel/`](../vectors/core/compat/notify-channel/)·[`vectors/core/compat/ai-provider/`](../vectors/core/compat/ai-provider/).
+바깥 구현(알림 채널 등)을 꽂는 자리. `sandcorp_kit.core.ext` 는 표준 라이브러리·Django·키트 코어만 import 한다(extras 는 어댑터 모듈 안에서만). 벡터 [`vectors/core/ext/`](../vectors/core/ext/)(`registry.json`·`registries.json`·`slot.json`), 이전 전 동작 [`vectors/core/compat/notify-channel/`](../vectors/core/compat/notify-channel/)·[`vectors/core/compat/ai-provider/`](../vectors/core/compat/ai-provider/)·[`vectors/core/compat/registry/`](../vectors/core/compat/registry/).
 
 ### 선언
 
@@ -617,7 +617,28 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 - `register(key, value, replace=False)`: `identity` 가 같으면 갱신(순서 유지, 모듈 재적재), 다르면 `RegistryConflict`(`ValueError` 도). `validate` 는 `register`·`replace`·`override` 가 모두 지난다.
 - 봉인: 모든 앱 `ready` 뒤 등록·새 Registry 는 `ImproperlyConfigured`.
 - `override(entries, clear=False)`: `TESTING` 일 때만, 들어간 반대 순서로만 닫힌다.
-- 시험 도구 `core.ext.testing`: `isolated()`(초기 탐색 상태로 되돌림 — 키트 conftest autouse), `unsealed()`(시험이 자기 Slot·Registry 를 만들 때).
+- 봉인 뒤라도 활성 `override` 층이 있으면(`TESTING`) 등록은 맨 위 층으로 들어가고 층이 닫히면 사라진다 — 시험 모듈이 import 때 하는 선언용.
+- 값은 읽기 전용 `Mapping`(`in`·`[]`·`get`·`items()`). 순서는 등록 순서.
+- 시험 도구 `core.ext.testing`: `isolated()`(초기 탐색 상태로 되돌림 — 키트 conftest autouse), `unsealed()`(시험이 자기 Slot·Registry 를 만들 때), `for_this_test(cm)`(`override` 를 그 시험 끝까지 유지 — `isolated()` 가 닫는다). 시험은 등록부 내부(`_handlers` 등)를 `monkeypatch` 하지 않는다.
+- `code_identity(func) = (__module__, __qualname__)` — 모듈을 다시 적재해 생긴 새 함수 객체는 겹침이 아니다.
+
+키트 등록부(각 앱 `ready` 가 등록 모듈을 import 한 뒤 봉인). 벡터 `registries.json`, 이전 전 조회 동작 `compat/registry/lookup.json`.
+
+| 이름 | 키 | identity(같으면 갱신) | validate | 선언 |
+|---|---|---|---|---|
+| `mcp.tools` | 도구 이름 | (이름, 처리 함수) | 키=이름, 이름 형식, 예약 인자 `confirm_token`, 구체 스코프, `approval` | `@tool` |
+| `ai.actions` | action 키 | (키, `execute`) | 키 일치, 구체 스코프 | `@action` |
+| `ai.operators` | 연산자 이름 | 함수 | 빈 이름·호출 불가 거부 | `@operator` |
+| `core.outbox.handlers` | topic | 처리기 클래스 | 빈 topic, `send`·`lookup`·`failed` 메서드 | `outbox.register` |
+| `jobs.jobs` | 작업 키 | 본문 함수 | 키 일치, `missed`·`scope` 값, `timeout` ≥ 1초, `retries` ≥ 0 — `JobDeclarationError`(`KitConfigError`·`ValueError`) | `@periodic` |
+| `sheets.sheets` | 시트 키 | (키, 모델) | 키 일치, `save_row`, upsert 의 `UniqueConstraint(tenant, *key_fields)` | `sheets.spec.register` |
+| `core.transitions.machines` | (모델 라벨, 열) | (모델 라벨, 열) | 열거형 대조·끝 상태 간선·`initial` | `StateMachine` 선언 |
+| `core.ops` | 설정 이름 | (이름, 모듈) | 이름 형식·비밀 이름 금지·`scope`·기본값 형식 | `ops_setting` |
+| `core.events.subscribers` | (이벤트 이름, 그룹) | (이름, 그룹, 함수) | 그룹 형식, 위치 `subscribers.py`(시험 모듈 허용) | `@subscriber` |
+
+`kit_slots list` 는 자리 표 뒤에 이 이름과 항목 수(그리고 각 자리의 어댑터 이름표 `slot:<자리>`)를 낸다.
+
+입구: 앱 적재(`ready` → 선언 → 봉인, 틀린 선언·겹침은 기동 실패), 시험 `override`·`for_this_test`, 관리 명령 `kit_slots list`. HTTP·워커는 읽기만 — 해당 없음.
 
 ### 자리 `ai.provider`
 
