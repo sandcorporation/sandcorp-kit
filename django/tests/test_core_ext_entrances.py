@@ -65,7 +65,15 @@ RULES: dict[str, tuple[dict[str, Any], bool, type[Exception], str]] = {  # Any: 
 # 통과하는 설정: 공개 데모(전부 fake) / 운영(email smtp, 나머지 기본)
 GOOD: dict[str, dict[str, Any]] = {  # Any: 설정
     "demo_fake": {"DEMO_MODE": True, "SLOTS": {"notify.channel": FAKE_ALL}},
-    "live_smtp": {"TESTING": False, "SLOTS": {"notify.channel": {"email": "smtp"}}},
+    "live_smtp": {
+        "TESTING": False,
+        "SLOTS": {"notify.channel": {"email": "smtp"}, "storage.backend": "local"},
+        "ADAPTERS": {
+            "storage.backend": {
+                "local": {"default": {"ID": "files", "OPTIONS": {"ROOT": "/srv/files"}}}
+            }
+        },
+    },
 }
 
 
