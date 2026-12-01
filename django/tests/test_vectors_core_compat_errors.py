@@ -321,6 +321,18 @@ def observe_direct(case: Case) -> dict[str, object]:
         response = _middleware(op)
     elif op == "bearer_malformed":
         response = Client().get("/api/bookings", headers={"Authorization": "Bearer junk"})
+    elif op.startswith("mcp_"):
+        headers = {"Authorization": "Bearer junk", "MCP-Protocol-Version": "2025-11-25"}
+        if op == "mcp_origin_forbidden":
+            headers = {"Origin": "https://evil.test", "MCP-Protocol-Version": "2025-11-25"}
+        else:
+            assert op == "mcp_bearer_malformed", op
+        response = Client().post(
+            "/mcp",
+            {"jsonrpc": "2.0", "id": 1, "method": "ping"},
+            "application/json",
+            headers=headers,
+        )
     else:
         if op == "readyz_ready":
             worker.beat("w1")
@@ -333,7 +345,7 @@ def observe_direct(case: Case) -> dict[str, object]:
         "body": json.loads(response.content),
         "audit_actions": [event.action for event in new],
     }
-    if op.startswith("bearer_"):
+    if op.startswith(("bearer_", "mcp_")):
         seen["headers"] = {k: v for k, v in response.items() if k.lower() == "www-authenticate"}
     return seen
 

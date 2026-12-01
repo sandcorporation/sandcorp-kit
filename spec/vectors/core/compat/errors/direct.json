@@ -1,7 +1,7 @@
 {
   "vector": "core/compat/errors/direct",
   "spec": "spec/modules/core.md#오류-계약표",
-  "description": "키트가 KitError 없이 직접 내는 오류 응답 중 다른 벡터에 없는 것. op 마다 상태·본문·보안 기록 action. Y01·Y02 가 옮기기 전 코드에서 찍었다",
+  "description": "키트가 KitError 없이 직접 내는 오류 응답 중 다른 벡터에 없는 것. op 마다 상태·본문·보안 기록 action. Y01–Y03 이 옮기기 전 코드에서 찍었다",
   "fixtures": {},
   "cases": [
     {
@@ -149,6 +149,40 @@
         "headers": {
           "WWW-Authenticate": "Bearer error=\"invalid_token\", resource_metadata=\"https://api.academy.test/.well-known/oauth-protected-resource/api\""
         }
+      }
+    },
+    {
+      "name": "mcp_bearer_malformed",
+      "op": "mcp_bearer_malformed",
+      "expect": {
+        "status": 401,
+        "body": {
+          "error": "invalid_token",
+          "message": "토큰을 받을 수 없다",
+          "fields": {}
+        },
+        "audit_actions": [
+          "auth.token.rejected"
+        ],
+        "headers": {
+          "WWW-Authenticate": "Bearer error=\"invalid_token\", resource_metadata=\"https://api.academy.test/.well-known/oauth-protected-resource/mcp\""
+        }
+      }
+    },
+    {
+      "name": "mcp_origin_forbidden",
+      "op": "mcp_origin_forbidden",
+      "expect": {
+        "status": 403,
+        "body": {
+          "error": "origin_forbidden",
+          "message": "허용되지 않은 Origin",
+          "fields": {}
+        },
+        "audit_actions": [
+          "mcp.origin"
+        ],
+        "headers": {}
       }
     }
   ]

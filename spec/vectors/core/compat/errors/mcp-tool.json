@@ -1,7 +1,7 @@
 {
   "vector": "core/compat/errors/mcp-tool",
   "spec": "spec/modules/core.md#오류-계약표",
-  "description": "도구 처리기가 낸 예외마다 지금 tools/call 결과와 감사 기록(outcome·error)·감사 행 action 목록. Y01 이 옮기기 전 코드에서 찍었다",
+  "description": "도구 처리기가 낸 예외마다 지금 tools/call 결과와 감사 기록(outcome·error)·감사 행 action 목록. Y01·Y03 이 옮기기 전 코드에서 찍었다",
   "fixtures": {},
   "cases": [
     {
@@ -236,6 +236,130 @@
         "class": "django.core.exceptions.ImproperlyConfigured",
         "args": [
           "secret config"
+        ]
+      },
+      "expect": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "도구 실행 중 오류가 났다"
+            }
+          ],
+          "structuredContent": {
+            "error": "internal_error",
+            "message": "도구 실행 중 오류가 났다"
+          },
+          "isError": true
+        },
+        "audit": {
+          "outcome": "tool_error",
+          "error": "internal_error"
+        },
+        "audit_actions": [
+          "mcp.tool.called"
+        ]
+      }
+    },
+    {
+      "name": "kit_not_permitted_subclass",
+      "raise": {
+        "class": "sandcorp_kit.perm.roles.RoleProtected",
+        "args": [
+          "보호된 역할"
+        ]
+      },
+      "expect": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "보호된 역할"
+            }
+          ],
+          "structuredContent": {
+            "error": "role_protected",
+            "message": "보호된 역할"
+          },
+          "isError": true
+        },
+        "audit": {
+          "outcome": "tool_error",
+          "error": "role_protected"
+        },
+        "audit_actions": [
+          "mcp.tool.called"
+        ]
+      }
+    },
+    {
+      "name": "kit_unauthenticated",
+      "raise": {
+        "class": "sandcorp_kit.core.errors.Unauthenticated",
+        "args": [
+          "로그인 필요"
+        ]
+      },
+      "expect": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "로그인 필요"
+            }
+          ],
+          "structuredContent": {
+            "error": "unauthenticated",
+            "message": "로그인 필요"
+          },
+          "isError": true
+        },
+        "audit": {
+          "outcome": "tool_error",
+          "error": "unauthenticated"
+        },
+        "audit_actions": [
+          "mcp.tool.called"
+        ]
+      }
+    },
+    {
+      "name": "kit_transient",
+      "raise": {
+        "class": "sandcorp_kit.ai.service.AiUnavailable",
+        "args": [
+          "잠시 뒤"
+        ]
+      },
+      "expect": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "잠시 뒤"
+            }
+          ],
+          "structuredContent": {
+            "error": "ai_unavailable",
+            "message": "잠시 뒤"
+          },
+          "isError": true
+        },
+        "audit": {
+          "outcome": "tool_error",
+          "error": "ai_unavailable"
+        },
+        "audit_actions": [
+          "mcp.tool.called"
+        ]
+      }
+    },
+    {
+      "name": "kit_config_error",
+      "raise": {
+        "class": "sandcorp_kit.core.errors.KitConfigError",
+        "args": [
+          "secret kit config"
         ]
       },
       "expect": {
