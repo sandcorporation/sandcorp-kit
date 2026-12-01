@@ -50,13 +50,32 @@ line-length = 100
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "UP", "B", "SIM", "DJ", "RUF"]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "DJ", "RUF", "TID251"]
 # 한국어 주석·문자열의 전각 문장부호를 허용한다.
 ignore = ["RUF001", "RUF002", "RUF003"]
 
 [tool.ruff.lint.per-file-ignores]
 # 생성된 마이그레이션.
-"**/migrations/*.py" = ["RUF012", "E501"]
+"**/migrations/*.py" = ["RUF012", "E501", "TID251"]
+# 시각·난수 직접 사용 금지는 키트 코드만. 허용 자리는 clock·ids 모듈뿐(spec/modules/core.md 「시각」).
+"!src/sandcorp_kit/**" = ["TID251"]
+"src/sandcorp_kit/core/clock.py" = ["TID251"]
+"src/sandcorp_kit/core/ids.py" = ["TID251"]
+
+# 키트 코드의 시각은 `core.clock.now()`, 식별자·난수는 `core.ids`(#65).
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"django.utils.timezone.now".msg = "sandcorp_kit.core.clock.now() 를 쓴다"
+"datetime.datetime.now".msg = "sandcorp_kit.core.clock.now() 를 쓴다"
+"datetime.datetime.utcnow".msg = "sandcorp_kit.core.clock.now() 를 쓴다"
+"datetime.datetime.today".msg = "sandcorp_kit.core.clock.now() 를 쓴다"
+"datetime.date.today".msg = "sandcorp_kit.core.clock.now() 를 쓴다"
+"time.time".msg = "sandcorp_kit.core.clock.now() 를 쓴다(경과 시간은 time.monotonic)"
+"time.time_ns".msg = "sandcorp_kit.core.clock.now() 를 쓴다(경과 시간은 time.monotonic)"
+"uuid.uuid1".msg = "sandcorp_kit.core.ids 를 쓴다"
+"uuid.uuid4".msg = "sandcorp_kit.core.ids 를 쓴다"
+"secrets".msg = "sandcorp_kit.core.ids 를 쓴다"
+"random".msg = "sandcorp_kit.core.ids 를 쓴다"
+"os.urandom".msg = "sandcorp_kit.core.ids 를 쓴다"
 
 [tool.mypy]
 python_version = "3.12"

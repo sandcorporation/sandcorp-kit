@@ -10,7 +10,6 @@
 
 from __future__ import annotations
 
-import secrets
 import urllib.parse
 from collections.abc import Sequence
 from datetime import timedelta
@@ -39,6 +38,7 @@ from sandcorp_kit.auth.tokens import (
     register_check,
     register_issuer,
 )
+from sandcorp_kit.core import ids
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.models import Membership, Tenant
 
@@ -156,7 +156,7 @@ def mint_access_token(
         "scope": scope,
         "client_id": client.client_id,
         "tenant": tenant.slug,
-        "jti": secrets.token_urlsafe(16),
+        "jti": ids.token_urlsafe(16),
         "iat": issued,
         "exp": issued + ACCESS_TTL,
         "gv": grant_version,

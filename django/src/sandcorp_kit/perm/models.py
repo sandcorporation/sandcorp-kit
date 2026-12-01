@@ -8,8 +8,8 @@ from __future__ import annotations
 
 from django.conf import settings
 from django.db import models
-from django.utils import timezone
 
+from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.models import Membership, Tenant
 
 
@@ -44,7 +44,7 @@ class RoleAssignment(models.Model):
     granted_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )
-    granted_at = models.DateTimeField(default=timezone.now)
+    granted_at = models.DateTimeField(default=now)
 
     class Meta:
         constraints = [  # noqa: RUF012 — Django Meta

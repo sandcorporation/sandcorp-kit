@@ -10,6 +10,8 @@ SANDCORP_KIT = {
     "TENANCY": "single",          # single | multi. 다른 값은 시스템 점검 오류 kit_core.E003
     "TENANT_RESOLVERS": [...],    # 생략하면 token → header → subdomain
     "TENANT_DOMAIN": "academy.test",  # 서브도메인 해석의 바탕. 없으면 서브도메인 해석 끔
+    "CLOCK": "sandcorp_kit.core.clock.SystemClock",  # 「시각」
+    "IDS": "sandcorp_kit.core.ids.SystemIds",        # 「식별자·난수」
 }
 ```
 
@@ -220,6 +222,19 @@ MCP 쪽(K11·K12)은 같은 정의를 keyset `cursor` 로 감싸 정렬 키가 �
 키트 코드는 `sandcorp_kit.core.clock.now()` 로 시각을 읽는다. `SANDCORP_KIT["CLOCK"]` 은 인자 없이 만드는 `Clock`
 (`now() -> datetime`)의 경로(기본 `sandcorp_kit.core.clock.SystemClock`). 시험은 `use_clock(FixedClock(at))` 로 멈춘
 시계를 끼우고 `advance(초)` 로만 움직인다.
+
+모델의 시각 기본값(`AuditEvent.at`·`RoleAssignment.granted_at` 등)도 이 시계에서 온다. 경과 시간 재기만
+`time.monotonic()` 을 쓴다.
+
+## 식별자·난수
+
+키트 코드는 식별자·토큰·비밀 난수를 `sandcorp_kit.core.ids` 에서 얻는다 — `new_ulid()`(앞 48비트는 키트 시계의
+밀리초, 뒤 80비트는 난수), `token_bytes(n)`·`token_hex(n)`·`token_urlsafe(n)`(`secrets` 와 같은 모양).
+`SANDCORP_KIT["IDS"]` 는 인자 없이 만드는 `Ids`(`token_bytes(n) -> bytes`)의 경로(기본
+`sandcorp_kit.core.ids.SystemIds`, `secrets` 사용). 시험은 `use_ids(SeededIds(씨앗))` 로 정해진 바이트를 끼운다.
+
+`sandcorp_kit/` 안에서 `timezone.now`·`datetime.now`·`time.time`·`uuid4`·`secrets`·`random` 직접 사용은
+ruff `TID251`(`django/pyproject.toml` 의 banned-api)이 막는다. 허용 자리는 `core/clock.py`·`core/ids.py` 뿐이다.
 
 ## 오류 형식
 

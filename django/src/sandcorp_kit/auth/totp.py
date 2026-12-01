@@ -5,17 +5,18 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
-import secrets
 import struct
 from datetime import datetime
 from urllib.parse import quote, urlencode
+
+from sandcorp_kit.core import ids
 
 STEP = 30
 DIGITS = 6
 
 
 def new_totp_secret() -> str:
-    return base64.b32encode(secrets.token_bytes(20)).decode().rstrip("=")
+    return base64.b32encode(ids.token_bytes(20)).decode().rstrip("=")
 
 
 def _key(secret: str) -> bytes:

@@ -11,17 +11,17 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
-import secrets
 
 from cryptography.fernet import Fernet, InvalidToken
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 
 from sandcorp_kit.auth.conf import auth_settings
+from sandcorp_kit.core import ids
 
 
 def new_secret(nbytes: int = 32) -> str:
-    return secrets.token_urlsafe(nbytes)
+    return ids.token_urlsafe(nbytes)
 
 
 def hash_secret(value: str) -> str:
