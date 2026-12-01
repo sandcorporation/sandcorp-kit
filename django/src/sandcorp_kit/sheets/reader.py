@@ -22,6 +22,7 @@ from django.utils import timezone
 from openpyxl import load_workbook
 from openpyxl.utils.datetime import from_excel
 
+from sandcorp_kit.core import phone
 from sandcorp_kit.core.errors import Rejected
 from sandcorp_kit.sheets import cells
 from sandcorp_kit.sheets.spec import CellError, Column
@@ -32,7 +33,6 @@ MAX_ENTRIES = 10_000
 TRUE_WORDS = frozenset({cells.TRUE_TEXT, "Y", "y", "O", "true", "TRUE", "True", "1"})
 FALSE_WORDS = frozenset({cells.FALSE_TEXT, "N", "n", "X", "false", "FALSE", "False", "0"})
 _INT = re.compile(r"-?\d{1,3}(,\d{3})+|-?\d+")
-_PHONE_CHARS = re.compile(r"[\d\s()+-]+")
 _DATETIME_FORMATS = ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M")
 
 
@@ -288,17 +288,26 @@ def _datetime(value: object) -> datetime:
 
 
 def _phone(value: object) -> str:
-    if isinstance(value, int | float) and not isinstance(value, bool):
-        # 숫자 칸으로 저장돼 앞의 0 이 빠진 번호(1000001234 → 01000001234)
-        text = "0" + _text(value)
-    else:
-        text = _text(value)
-        if not _PHONE_CHARS.fullmatch(text):
-            raise CellError("invalid_type", "전화번호가 아니다")
-    shown = cells.format_phone(text)
-    if "-" not in shown:
-        raise CellError("invalid_type", "전화번호가 아니다")
-    return shown
+    """전화 칸(M0.2 ⑥) — `core.phone.parse` 로 읽어 `formatted()`(지금 저장 모양).
+
+    `PhoneNumberField` 로 저장하면 필드가 같은 값을 `canonical` 로 바꾼다.
+    """
+    try:
+        return phone.parse(_phone_text(value)).formatted()
+    except phone.InvalidPhone as error:
+        raise CellError("invalid_phone", str(error)) from error
+
+
+def _phone_text(value: object) -> str:
+    """엑셀 숫자 보정 — 정수 칸 9–10자리이고 앞이 1·2–6·70 이면 빠진 앞 0 을 붙인다."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return _text(value)
+    if isinstance(value, float) and not value.is_integer():
+        return str(value)
+    digits = str(int(value))
+    if len(digits) in (9, 10) and (digits[0] in "123456" or digits.startswith("70")):
+        return f"0{digits}"
+    return digits
 
 
 # --- 줄 ---

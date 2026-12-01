@@ -1,0 +1,840 @@
+{
+ "vector": "core/phone",
+ "spec": "spec/modules/core.md#전화번호",
+ "description": "core.phone(M0.2 ⑥) — parse 값과 거부 reason, 엑셀 숫자 보정(sheets reader), 저장 표현 from_canonical, 옛 값 RawPhone.masked. 왕복: 성공 사례마다 from_canonical(canonical)==parse(input), parse(formatted).canonical==canonical.",
+ "parse": [
+  {
+   "name": "mobile_hyphen",
+   "input": "010-1234-5678",
+   "expect": {
+    "canonical": "+821012345678",
+    "kind": "mobile",
+    "legacy": false,
+    "accept_kind": "mobile",
+    "national": "01012345678",
+    "formatted": "010-1234-5678",
+    "masked": "010-****-5678"
+   }
+  },
+  {
+   "name": "mobile_digits",
+   "input": "01012345678",
+   "expect": {
+    "canonical": "+821012345678",
+    "kind": "mobile",
+    "legacy": false,
+    "accept_kind": "mobile",
+    "national": "01012345678",
+    "formatted": "010-1234-5678",
+    "masked": "010-****-5678"
+   }
+  },
+  {
+   "name": "mobile_spaces",
+   "input": "010 1234 5678",
+   "expect": {
+    "canonical": "+821012345678",
+    "kind": "mobile",
+    "legacy": false,
+    "accept_kind": "mobile",
+    "national": "01012345678",
+    "formatted": "010-1234-5678",
+    "masked": "010-****-5678"
+   }
+  },
+  {
+   "name": "mobile_dots",
+   "input": "010.1234.5678",
+   "expect": {
+    "canonical": "+821012345678",
+    "kind": "mobile",
+    "legacy": false,
+    "accept_kind": "mobile",
+    "national": "01012345678",
+    "formatted": "010-1234-5678",
+    "masked": "010-****-5678"
+   }
+  },
+  {
+   "name": "mobile_10_digits",
+   "input": "010-123-4567",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "length"
+   }
+  },
+  {
+   "name": "mobile_12_digits",
+   "input": "010123456789",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "length"
+   }
+  },
+  {
+   "name": "legacy_011_10",
+   "input": "011-123-4567",
+   "expect": {
+    "canonical": "+82111234567",
+    "kind": "mobile",
+    "legacy": true,
+    "accept_kind": "mobile_legacy",
+    "national": "0111234567",
+    "formatted": "011-123-4567",
+    "masked": "011-***-4567"
+   }
+  },
+  {
+   "name": "legacy_019_11",
+   "input": "019-1234-5678",
+   "expect": {
+    "canonical": "+821912345678",
+    "kind": "mobile",
+    "legacy": true,
+    "accept_kind": "mobile_legacy",
+    "national": "01912345678",
+    "formatted": "019-1234-5678",
+    "masked": "019-****-5678"
+   }
+  },
+  {
+   "name": "seoul_9",
+   "input": "02-123-4567",
+   "expect": {
+    "canonical": "+8221234567",
+    "kind": "landline",
+    "legacy": false,
+    "accept_kind": "landline",
+    "national": "021234567",
+    "formatted": "02-123-4567",
+    "masked": "02-***-4567"
+   }
+  },
+  {
+   "name": "seoul_10",
+   "input": "02-1234-5678",
+   "expect": {
+    "canonical": "+82212345678",
+    "kind": "landline",
+    "legacy": false,
+    "accept_kind": "landline",
+    "national": "0212345678",
+    "formatted": "02-1234-5678",
+    "masked": "02-****-5678"
+   }
+  },
+  {
+   "name": "seoul_digits",
+   "input": "0212345678",
+   "expect": {
+    "canonical": "+82212345678",
+    "kind": "landline",
+    "legacy": false,
+    "accept_kind": "landline",
+    "national": "0212345678",
+    "formatted": "02-1234-5678",
+    "masked": "02-****-5678"
+   }
+  },
+  {
+   "name": "seoul_8",
+   "input": "02-12-4567",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "length"
+   }
+  },
+  {
+   "name": "region_031",
+   "input": "031-123-4567",
+   "expect": {
+    "canonical": "+82311234567",
+    "kind": "landline",
+    "legacy": false,
+    "accept_kind": "landline",
+    "national": "0311234567",
+    "formatted": "031-123-4567",
+    "masked": "031-***-4567"
+   }
+  },
+  {
+   "name": "region_064_11",
+   "input": "064-1234-5678",
+   "expect": {
+    "canonical": "+826412345678",
+    "kind": "landline",
+    "legacy": false,
+    "accept_kind": "landline",
+    "national": "06412345678",
+    "formatted": "064-1234-5678",
+    "masked": "064-****-5678"
+   }
+  },
+  {
+   "name": "region_unknown_036",
+   "input": "036-123-4567",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "prefix"
+   }
+  },
+  {
+   "name": "voip_070",
+   "input": "070-1234-5678",
+   "expect": {
+    "canonical": "+827012345678",
+    "kind": "voip",
+    "legacy": false,
+    "accept_kind": "voip",
+    "national": "07012345678",
+    "formatted": "070-1234-5678",
+    "masked": "070-****-5678"
+   }
+  },
+  {
+   "name": "voip_070_10",
+   "input": "070-123-4567",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "length"
+   }
+  },
+  {
+   "name": "representative_1588",
+   "input": "1588-1234",
+   "expect": {
+    "canonical": "tel:15881234;phone-context=+82",
+    "kind": "representative",
+    "legacy": false,
+    "accept_kind": "representative",
+    "national": "15881234",
+    "formatted": "1588-1234",
+    "masked": "****-1234"
+   }
+  },
+  {
+   "name": "representative_1644",
+   "input": "16441234",
+   "expect": {
+    "canonical": "tel:16441234;phone-context=+82",
+    "kind": "representative",
+    "legacy": false,
+    "accept_kind": "representative",
+    "national": "16441234",
+    "formatted": "1644-1234",
+    "masked": "****-1234"
+   }
+  },
+  {
+   "name": "representative_1800",
+   "input": "1800-1234",
+   "expect": {
+    "canonical": "tel:18001234;phone-context=+82",
+    "kind": "representative",
+    "legacy": false,
+    "accept_kind": "representative",
+    "national": "18001234",
+    "formatted": "1800-1234",
+    "masked": "****-1234"
+   }
+  },
+  {
+   "name": "representative_17xx",
+   "input": "1700-1234",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "prefix"
+   }
+  },
+  {
+   "name": "representative_9",
+   "input": "1588-12345",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "length"
+   }
+  },
+  {
+   "name": "safe_0505_11",
+   "input": "0505-123-4567",
+   "expect": {
+    "canonical": "+825051234567",
+    "kind": "safe",
+    "legacy": false,
+    "accept_kind": "safe",
+    "national": "05051234567",
+    "formatted": "0505-123-4567",
+    "masked": "0505-***-4567"
+   }
+  },
+  {
+   "name": "safe_0502_12",
+   "input": "0502-1234-5678",
+   "expect": {
+    "canonical": "+8250212345678",
+    "kind": "safe",
+    "legacy": false,
+    "accept_kind": "safe",
+    "national": "050212345678",
+    "formatted": "0502-1234-5678",
+    "masked": "0502-****-5678"
+   }
+  },
+  {
+   "name": "safe_0509",
+   "input": "0509-123-4567",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "prefix"
+   }
+  },
+  {
+   "name": "safe_10",
+   "input": "0505-12-3456",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "length"
+   }
+  },
+  {
+   "name": "paren_seoul",
+   "input": "(02) 123-4567",
+   "expect": {
+    "canonical": "+8221234567",
+    "kind": "landline",
+    "legacy": false,
+    "accept_kind": "landline",
+    "national": "021234567",
+    "formatted": "02-123-4567",
+    "masked": "02-***-4567"
+   }
+  },
+  {
+   "name": "paren_mobile",
+   "input": "(010)1234-5678",
+   "expect": {
+    "canonical": "+821012345678",
+    "kind": "mobile",
+    "legacy": false,
+    "accept_kind": "mobile",
+    "national": "01012345678",
+    "formatted": "010-1234-5678",
+    "masked": "010-****-5678"
+   }
+  },
+  {
+   "name": "paren_plus82",
+   "input": "+82 (10) 1234-5678",
+   "expect": {
+    "canonical": "+821012345678",
+    "kind": "mobile",
+    "legacy": false,
+    "accept_kind": "mobile",
+    "national": "01012345678",
+    "formatted": "010-1234-5678",
+    "masked": "010-****-5678"
+   }
+  },
+  {
+   "name": "paren_middle",
+   "input": "010-(1234)-5678",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "chars"
+   }
+  },
+  {
+   "name": "paren_unbalanced",
+   "input": "(02 123-4567",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "chars"
+   }
+  },
+  {
+   "name": "paren_empty",
+   "input": "() 02-123-4567",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "chars"
+   }
+  },
+  {
+   "name": "paren_two",
+   "input": "(02) (123) 4567",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "chars"
+   }
+  },
+  {
+   "name": "plus82",
+   "input": "+82 10-1234-5678",
+   "expect": {
+    "canonical": "+821012345678",
+    "kind": "mobile",
+    "legacy": false,
+    "accept_kind": "mobile",
+    "national": "01012345678",
+    "formatted": "010-1234-5678",
+    "masked": "010-****-5678"
+   }
+  },
+  {
+   "name": "plus82_zero",
+   "input": "+82 010-1234-5678",
+   "expect": {
+    "canonical": "+821012345678",
+    "kind": "mobile",
+    "legacy": false,
+    "accept_kind": "mobile",
+    "national": "01012345678",
+    "formatted": "010-1234-5678",
+    "masked": "010-****-5678"
+   }
+  },
+  {
+   "name": "plus82_digits",
+   "input": "+821012345678",
+   "expect": {
+    "canonical": "+821012345678",
+    "kind": "mobile",
+    "legacy": false,
+    "accept_kind": "mobile",
+    "national": "01012345678",
+    "formatted": "010-1234-5678",
+    "masked": "010-****-5678"
+   }
+  },
+  {
+   "name": "prefix_0082",
+   "input": "0082-10-1234-5678",
+   "expect": {
+    "canonical": "+821012345678",
+    "kind": "mobile",
+    "legacy": false,
+    "accept_kind": "mobile",
+    "national": "01012345678",
+    "formatted": "010-1234-5678",
+    "masked": "010-****-5678"
+   }
+  },
+  {
+   "name": "prefix_82",
+   "input": "82-10-1234-5678",
+   "expect": {
+    "canonical": "+821012345678",
+    "kind": "mobile",
+    "legacy": false,
+    "accept_kind": "mobile",
+    "national": "01012345678",
+    "formatted": "010-1234-5678",
+    "masked": "010-****-5678"
+   }
+  },
+  {
+   "name": "prefix_82_digits",
+   "input": "821012345678",
+   "expect": {
+    "canonical": "+821012345678",
+    "kind": "mobile",
+    "legacy": false,
+    "accept_kind": "mobile",
+    "national": "01012345678",
+    "formatted": "010-1234-5678",
+    "masked": "010-****-5678"
+   }
+  },
+  {
+   "name": "prefix_82_not_domestic",
+   "input": "82-1234",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "prefix"
+   }
+  },
+  {
+   "name": "international_us",
+   "input": "+1 202 555 0123",
+   "expect": {
+    "canonical": "+12025550123",
+    "kind": "international",
+    "legacy": false,
+    "accept_kind": "international",
+    "national": "+12025550123",
+    "formatted": "+1 2025550123",
+    "masked": "+1 ******0123"
+   }
+  },
+  {
+   "name": "international_jp",
+   "input": "+81 3-1234-5678",
+   "expect": {
+    "canonical": "+81312345678",
+    "kind": "international",
+    "legacy": false,
+    "accept_kind": "international",
+    "national": "+81312345678",
+    "formatted": "+81 312345678",
+    "masked": "+81 *****5678"
+   }
+  },
+  {
+   "name": "international_short",
+   "input": "+1 234 567",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "length"
+   }
+  },
+  {
+   "name": "international_long",
+   "input": "+1 2345678901234567",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "length"
+   }
+  },
+  {
+   "name": "international_zero_cc",
+   "input": "+0 123 456 789",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "prefix"
+   }
+  },
+  {
+   "name": "empty",
+   "input": "",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "empty"
+   }
+  },
+  {
+   "name": "blank",
+   "input": "   ",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "empty"
+   }
+  },
+  {
+   "name": "letters",
+   "input": "010-abcd-1234",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "chars"
+   }
+  },
+  {
+   "name": "nbsp",
+   "input": "010 1234 5678",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "chars"
+   }
+  },
+  {
+   "name": "fullwidth",
+   "input": "０１０-1234-5678",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "chars"
+   }
+  },
+  {
+   "name": "unicode_hyphen",
+   "input": "010‐1234‐5678",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "chars"
+   }
+  },
+  {
+   "name": "en_dash",
+   "input": "010–1234–5678",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "chars"
+   }
+  },
+  {
+   "name": "tilde",
+   "input": "010~1234~5678",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "chars"
+   }
+  },
+  {
+   "name": "wave_dash",
+   "input": "010〜1234〜5678",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "chars"
+   }
+  },
+  {
+   "name": "double_hyphen",
+   "input": "010--1234-5678",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "chars"
+   }
+  },
+  {
+   "name": "double_space",
+   "input": "010  1234 5678",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "chars"
+   }
+  },
+  {
+   "name": "leading_hyphen",
+   "input": "-010-1234-5678",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "chars"
+   }
+  },
+  {
+   "name": "trailing_hyphen",
+   "input": "010-1234-5678-",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "chars"
+   }
+  },
+  {
+   "name": "plus_twice",
+   "input": "++82 10 1234 5678",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "chars"
+   }
+  },
+  {
+   "name": "plus_middle",
+   "input": "010+1234-5678",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "chars"
+   }
+  },
+  {
+   "name": "tel_uri",
+   "input": "tel:+821012345678",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "chars"
+   }
+  },
+  {
+   "name": "multiple_space",
+   "input": "010-1111-2222 010-3333-4444",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "multiple"
+   }
+  },
+  {
+   "name": "multiple_comma",
+   "input": "010-1111-2222, 010-3333-4444",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "multiple"
+   }
+  },
+  {
+   "name": "multiple_semicolon",
+   "input": "010-1111-2222;010-3333-4444",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "multiple"
+   }
+  },
+  {
+   "name": "multiple_slash",
+   "input": "010-1111-2222/010-3333-4444",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "multiple"
+   }
+  },
+  {
+   "name": "multiple_newline",
+   "input": "010-1111-2222\n010-3333-4444",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "multiple"
+   }
+  },
+  {
+   "name": "multiple_digits",
+   "input": "01011112222 01033334444",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "multiple"
+   }
+  },
+  {
+   "name": "unknown_prefix",
+   "input": "090-1234-5678",
+   "expect": {
+    "error": "invalid_phone",
+    "reason": "prefix"
+   }
+  }
+ ],
+ "excel": [
+  {
+   "name": "int_mobile_lost_zero",
+   "raw": 1012345678,
+   "expect": {
+    "value": "010-1234-5678"
+   }
+  },
+  {
+   "name": "int_seoul_lost_zero",
+   "raw": 212345678,
+   "expect": {
+    "value": "02-1234-5678"
+   }
+  },
+  {
+   "name": "int_region_lost_zero",
+   "raw": 311234567,
+   "expect": {
+    "value": "031-123-4567"
+   }
+  },
+  {
+   "name": "int_voip_lost_zero",
+   "raw": 7012345678,
+   "expect": {
+    "value": "070-1234-5678"
+   }
+  },
+  {
+   "name": "int_representative_8",
+   "raw": 15881234,
+   "expect": {
+    "value": "1588-1234"
+   }
+  },
+  {
+   "name": "int_9_unknown_head",
+   "raw": 912345678,
+   "expect": {
+    "error": "invalid_phone"
+   }
+  },
+  {
+   "name": "int_mobile_10_digits",
+   "raw": 101234567,
+   "expect": {
+    "error": "invalid_phone"
+   }
+  },
+  {
+   "name": "float_integer",
+   "raw": 1012345678.0,
+   "expect": {
+    "value": "010-1234-5678"
+   }
+  },
+  {
+   "name": "float_fraction",
+   "raw": 1012345678.5,
+   "expect": {
+    "error": "invalid_phone"
+   }
+  },
+  {
+   "name": "text_not_corrected",
+   "raw": "1012345678",
+   "expect": {
+    "error": "invalid_phone"
+   }
+  },
+  {
+   "name": "text_exponent",
+   "raw": "1.012345678E9",
+   "expect": {
+    "error": "invalid_phone"
+   }
+  },
+  {
+   "name": "text_digits",
+   "raw": "01012345678",
+   "expect": {
+    "value": "010-1234-5678"
+   }
+  }
+ ],
+ "from_canonical": [
+  {
+   "name": "e164_mobile",
+   "stored": "+821012345678",
+   "expect": {
+    "formatted": "010-1234-5678"
+   }
+  },
+  {
+   "name": "e164_international",
+   "stored": "+12025550123",
+   "expect": {
+    "formatted": "+1 2025550123"
+   }
+  },
+  {
+   "name": "tel_representative",
+   "stored": "tel:15881234;phone-context=+82",
+   "expect": {
+    "formatted": "1588-1234"
+   }
+  },
+  {
+   "name": "hyphen_is_not_canonical",
+   "stored": "010-1234-5678",
+   "expect": {
+    "error": "invalid_phone"
+   }
+  },
+  {
+   "name": "tel_other_context",
+   "stored": "tel:15881234;phone-context=+1",
+   "expect": {
+    "error": "invalid_phone"
+   }
+  },
+  {
+   "name": "tel_with_plus",
+   "stored": "tel:+821012345678",
+   "expect": {
+    "error": "invalid_phone"
+   }
+  },
+  {
+   "name": "digits_only",
+   "stored": "01012345678",
+   "expect": {
+    "error": "invalid_phone"
+   }
+  }
+ ],
+ "raw_masked": [
+  {
+   "name": "old_two_numbers",
+   "raw": "010-1111-2222 010-3333-4444",
+   "expect": "***********************4444"
+  },
+  {
+   "name": "old_short",
+   "raw": "12",
+   "expect": "12"
+  }
+ ]
+}

@@ -124,7 +124,7 @@ HTTP(`path("kit/sheets/", include(import_urls(<요청 → 주체>)))`, 데모 `/
 | `datetime` | 일시 칸(벽시계 → 현재 시간대), 일련번호, `2026-03-05 18:00`(초 있어도 됨) | `invalid_type` |
 | `bool` | `예`·`아니오`(그리고 `Y`·`N`·`O`·`X`·`true`·`false`·`1`·`0`), 논리 칸 | `invalid_choice` |
 | `choice` | 표시값 또는 저장값 | `invalid_choice` |
-| `phone` | `01000001234`·`010-0000-1234`·`0212345678` → 하이픈 모양. 앞 0 이 빠진 수 칸(`1000001234`)도 | `invalid_type` |
+| `phone` | `core.phone.parse`(spec/modules/core.md 「전화번호」) → `formatted()`(`01000001234` → `010-0000-1234`, `+1 202 555 0123` → `+1 2025550123`). 정수 칸 9–10자리이고 앞이 `1`·`2`–`6`·`70` 이면 빠진 앞 0 을 붙인다(`1000001234`). 여러 번호·010 10자리·Unicode 구분자·전각 숫자는 거부 | `invalid_phone` |
 
 - **수식 칸은 계산하지 않고 `invalid_type`**. 문자열 칸의 `=1+1`·`@SUM(A1)` 은 그대로 글자다.
 - 다음 열의 `parse` 훅이 저장값을 만든다(참조 → `not_found`).

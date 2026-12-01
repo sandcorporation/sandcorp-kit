@@ -41,7 +41,11 @@
    "raw": 12345,
    "expect": {
     "error": "invalid_type"
-   }
+   },
+   "after": {
+    "error": "invalid_phone"
+   },
+   "change": "⑥ 입구 표 — 엑셀 가져오기 거부는 줄 오류 invalid_phone"
   },
   {
    "name": "hyphen",
@@ -69,63 +73,99 @@
    "raw": "12345",
    "expect": {
     "error": "invalid_type"
-   }
+   },
+   "after": {
+    "error": "invalid_phone"
+   },
+   "change": "⑥ 입구 표 — 엑셀 가져오기 거부는 줄 오류 invalid_phone"
   },
   {
    "name": "letters",
    "raw": "010-abcd-1234",
    "expect": {
     "error": "invalid_type"
-   }
+   },
+   "after": {
+    "error": "invalid_phone"
+   },
+   "change": "⑥ 입구 표 — 엑셀 가져오기 거부는 줄 오류 invalid_phone"
   },
   {
    "name": "mobile_10_digits",
    "raw": "0101234567",
    "expect": {
     "value": "010-123-4567"
-   }
+   },
+   "after": {
+    "error": "invalid_phone"
+   },
+   "change": "C7 — 여러 번호·010 10자리·Unicode 구분자 거부, + 국제 번호 받음"
   },
   {
    "name": "two_numbers_space",
    "raw": "010-1111-2222 010-3333-4444",
    "expect": {
     "value": "010-1111-2222 010-3333-4444"
-   }
+   },
+   "after": {
+    "error": "invalid_phone"
+   },
+   "change": "C7 — 여러 번호·010 10자리·Unicode 구분자 거부, + 국제 번호 받음"
   },
   {
    "name": "two_numbers_comma",
    "raw": "010-1111-2222, 010-3333-4444",
    "expect": {
     "error": "invalid_type"
-   }
+   },
+   "after": {
+    "error": "invalid_phone"
+   },
+   "change": "⑥ 입구 표 — 엑셀 가져오기 거부는 줄 오류 invalid_phone"
   },
   {
    "name": "nbsp",
    "raw": "010 1234 5678",
    "expect": {
     "value": "010-1234-5678"
-   }
+   },
+   "after": {
+    "error": "invalid_phone"
+   },
+   "change": "C7 — 여러 번호·010 10자리·Unicode 구분자 거부, + 국제 번호 받음"
   },
   {
    "name": "fullwidth",
    "raw": "０１０-1234-5678",
    "expect": {
     "value": "０１０-1234-5678"
-   }
+   },
+   "after": {
+    "error": "invalid_phone"
+   },
+   "change": "C7 — 여러 번호·010 10자리·Unicode 구분자 거부, + 국제 번호 받음"
   },
   {
    "name": "plus82",
    "raw": "+82 10-1234-5678",
    "expect": {
     "value": "+82 10-1234-5678"
-   }
+   },
+   "after": {
+    "value": "010-1234-5678"
+   },
+   "change": "C7 — 여러 번호·010 10자리·Unicode 구분자 거부, + 국제 번호 받음"
   },
   {
    "name": "international",
    "raw": "+1 202 555 0123",
    "expect": {
     "error": "invalid_type"
-   }
+   },
+   "after": {
+    "value": "+1 2025550123"
+   },
+   "change": "C7 — 여러 번호·010 10자리·Unicode 구분자 거부, + 국제 번호 받음"
   },
   {
    "name": "representative",
@@ -139,7 +179,11 @@
    "raw": "0505-123-4567",
    "expect": {
     "value": "050-5123-4567"
-   }
+   },
+   "after": {
+    "value": "0505-123-4567"
+   },
+   "change": "⑥ 입구 표 — formatted()(번호 계획대로 띄어 씀)"
   }
  ],
  "export": [
@@ -161,12 +205,16 @@
   {
    "name": "e164",
    "stored": "+821012345678",
-   "expect": "+821012345678"
+   "expect": "+821012345678",
+   "after": "010-1234-5678",
+   "change": "⑥ 입구 표 — 엑셀 내보내기는 formatted()"
   },
   {
    "name": "safe_0505",
    "stored": "0505-123-4567",
-   "expect": "050-5123-4567"
+   "expect": "050-5123-4567",
+   "after": "0505-123-4567",
+   "change": "⑥ 입구 표 — formatted()(번호 계획대로 띄어 씀)"
   },
   {
    "name": "old_text",
@@ -181,7 +229,16 @@
   {
    "name": "representative",
    "stored": "15881234",
-   "expect": "15881234"
+   "expect": "15881234",
+   "after": "1588-1234",
+   "change": "⑥ 입구 표 — formatted()(번호 계획대로 띄어 씀)"
+  },
+  {
+   "name": "canonical_tel",
+   "stored": "tel:15881234;phone-context=+82",
+   "expect": "tel:15881234;phone-context=+82",
+   "after": "1588-1234",
+   "change": "⑥ 저장 표현 — 국내 전용 canonical 도 formatted()"
   }
  ]
 }

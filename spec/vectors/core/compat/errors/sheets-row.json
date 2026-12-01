@@ -50,6 +50,30 @@
           "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
         }
       }
+    },
+    {
+      "name": "invalid_phone",
+      "cell": {
+        "code": "invalid_phone",
+        "message": "번호가 여럿이다"
+      },
+      "column": {
+        "header": "연락처",
+        "field": "phone",
+        "type": "phone"
+      },
+      "row": 4,
+      "value": "010-1111-2222, 010-3333-4444",
+      "expect": {
+        "code": "invalid_phone",
+        "row_error": {
+          "row": 4,
+          "column": "연락처",
+          "code": "invalid_phone",
+          "message": "번호가 여럿이다",
+          "value": "010-1111-2222, 010-3333-4444"
+        }
+      }
     }
   ]
 }

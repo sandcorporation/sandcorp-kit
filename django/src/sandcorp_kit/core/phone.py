@@ -174,6 +174,8 @@ def parse(value: str) -> PhoneNumber:
     if not _ALLOWED.fullmatch(text):
         raise InvalidPhone("chars", "전화번호에 쓸 수 없는 글자가 있다")
     plus = text.startswith("+")
+    if "+" in text[1:]:
+        raise InvalidPhone("chars", "+ 는 맨 앞에 하나만")
     chunks = _chunks(text[1:] if plus else text, plus=plus)
     if plus:
         if len(chunks) > 5:
