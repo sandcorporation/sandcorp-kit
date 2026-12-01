@@ -390,7 +390,9 @@ def test_callback_constant_is_registered(app: OAuthClient) -> None:
 # ── 동시성(서버 DB) ──────────────────────────────────────────────────────
 
 
-ROUNDS, THREADS = 3, 12  # 36회 — 시험 CPU 한도 안. PG 연결 수(기본 100)도 넘지 않는다.
+# 동시 다수는 PG 칸에서(#67-7). MySQL 은 요청마다 새 연결 비용이 커서
+# 36회면 CPU 한도를 넘는다 — 한 라운드만.
+THREADS = 12  # PG 연결 수(기본 100)를 넘지 않는다.
 
 
 @pytest.mark.skipif(connection.vendor == "sqlite", reason="행 잠금은 서버 DB 에서만 시험한다")
@@ -402,7 +404,7 @@ def test_concurrent_refresh_only_one_wins() -> None:
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
     owner = member(hanbit, "owner", "owner")
     oauth_client()
-    for _ in range(ROUNDS):
+    for _ in range(3 if connection.vendor == "postgresql" else 1):
         results = _race_refresh(issue(sign_in(owner.user_id))["refresh_token"])
         assert sorted(status for status, _ in results) == [200] + [400] * (THREADS - 1)
         rotated = next(new for status, new in results if status == 200)
