@@ -4,15 +4,18 @@
 
 전이표 대상 모델의 **보호 열**(상태 열)에 닿을 수 있는 쓰기를 기본 거부한다. 대상은 검사하는
 파일의 `StateMachine(<모델>, field=…)` 선언과 `core/transitions.py` 의 `UNMOVED`(아직 전이표로
-옮기지 않은 모델 — 옮길 때마다 빠진다)다. 대상 모델을 import 하는 모듈과 그 모델의 앱 모듈
-전부를 본다.
+옮기지 않은 모델 — 옮길 때마다 빠진다)다. 대상 모델을 이름으로 import 하거나 import 한 모듈의
+속성으로 닿거나(`models.Outbox`) `get_model` 을 부르는 모듈과 그 모델의 앱 모듈 전부를 본다.
 
   S000  표지 잘못 — 까닭 없음·`not-target` 에 대상 모델이나 모르는 모델을 적음.
-  S001  QuerySet 쓰기 — `update`·`scoped_update`·`scoped_bulk_*`·`_update`·`create`(initial 밖)·
+  S001  QuerySet 쓰기 — `update`(위치 인자·`QuerySet.update(qs, …)` 포함)·`scoped_update`·
+        `scoped_bulk_*`(import 별칭·모듈 속성·지역 대입 포함)·`_update`·`create`(initial 밖)·
         `get_or_create`/`update_or_create`(`defaults` 포함)·`bulk_update`·`bulk_create`.
   S002  속성 쓰기 — `obj.<보호 열> = …`·`setattr(obj, <이름>, …)`.
-  S003  `save()` — 보호 열을 뺀 `update_fields` 리터럴만 통과(없거나 변수면 거부).
-        `save(force_insert=True)` 는 같은 함수가 `check_initial` 을 부르면 통과(새 행).
+  S003  `save()` — 보호 열을 뺀 `update_fields` 리터럴만 통과(없거나 변수면 거부). 대상 모델의
+        위치 인자 `save(x)`·`<Model>.save(obj)` 도. `save(force_insert=True)` 는 그 앞에서 같은
+        함수가 **그 모델의 전이표**로 **그 객체**에 `check_initial(<상태>, <객체>)`(또는
+        `check_initial(<객체>.<상태 열>)`)을 불렀을 때만 통과(새 행).
   S004  우회 — `raw()`·`extra()`·`cursor()`·`RawSQL`.
   S005  관리 화면 — 대상 모델의 `ModelAdmin` 이 보호 열을 `readonly_fields` 에 두지 않음.
         열 전부가 보호 열(`*`)인 모델은 `ReadOnlyAdmin` 을 바탕으로 하지 않음.
@@ -58,7 +61,7 @@ _ALLOWED_FILES = (("core", "transitions.py"), ("core", "ops.py"), ("core", "scop
 _MODEL_BASES = frozenset({"Model", "TenantScoped"})
 _MARK = re.compile(r"#\s*transitions:\s*(?P<kind>[\w-]+)(?P<rest>.*)$")
 _REASON = re.compile(r"[—-]\s*\S")
-_MANAGERS = frozenset({"objects", "_default_manager"})
+_MANAGERS = frozenset({"objects", "_default_manager", "_base_manager"})
 _QS_METHODS = frozenset(
     {
         "all",
@@ -77,11 +80,14 @@ _QS_METHODS = frozenset(
         "none",
         "reverse",
         "unscoped",
+        "iterator",
     }
 )
 _INST_METHODS = frozenset({"get", "first", "last", "earliest", "latest", "create"})
 _PAIR_METHODS = frozenset({"get_or_create", "update_or_create"})
 _INST_FUNCS = frozenset({"get_scoped", "get_object_or_404"})
+_SCOPED_WRITES = frozenset({"scoped_update", "scoped_bulk_update", "scoped_bulk_create"})
+_QS_CLASSES = frozenset({"QuerySet", "Manager", "BaseManager"})
 # 무엇이든 될 수 있는 주석 — 해석 불가로 둔다.
 _OPAQUE = frozenset({"Any", "object", "Model", "TenantScoped", "Self"})
 
@@ -115,6 +121,7 @@ class Index:
     models: dict[str, Path] = field(default_factory=dict)  # 모델 이름 → 선언 파일
     targets: dict[str, frozenset[str]] = field(default_factory=dict)  # 대상 → 보호 열
     initial: dict[str, frozenset[str]] = field(default_factory=dict)  # 대상 → initial 상태
+    machines: dict[str, str] = field(default_factory=dict)  # 전이표 변수 이름 → 모델
     # 파일 → 함수 이름 → 반환 주석. 같은 파일 것을 먼저, 없으면 import 한 이름을 다른 파일에서.
     returns: dict[Path, dict[str, ast.expr]] = field(default_factory=dict)
 
@@ -207,11 +214,34 @@ def build_index(trees: dict[Path, ast.Module]) -> Index:
                 fld = kw.get("field")
                 column = fld.value if isinstance(fld, ast.Constant) else "status"
                 index.targets[model] = frozenset({str(column)})
+                for holder in _assigned_to(tree, node):
+                    index.machines[holder] = model
                 init = kw.get("initial")
                 index.initial[model] = frozenset(
                     _strings(init) or (_dict_keys(init) if isinstance(init, ast.Dict) else [])
                 )
     return index
+
+
+def _assigned_to(tree: ast.Module, call: ast.Call) -> list[str]:
+    """`NAME = <call>`·`NAME: T = <call>` 의 이름들."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and node.value is call:
+            return [t.id for t in node.targets if isinstance(t, ast.Name)]
+        if isinstance(node, ast.AnnAssign) and node.value is call and isinstance(node.target, ast.Name):
+            return [node.target.id]
+    return []
+
+
+def _module_names(tree: ast.Module) -> set[str]:
+    """import 로 묶인 이름 — `from a import models`·`import a.models as m`·`import a`."""
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found.update(alias.asname or alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            found.update(alias.asname or alias.name for alias in node.names)
+    return found
 
 
 def _dict_keys(node: ast.Dict) -> list[str]:
@@ -267,16 +297,6 @@ class _Binding:
 
 def _is_true(node: ast.expr | None) -> bool:
     return isinstance(node, ast.Constant) and node.value is True
-
-
-def _calls_check_initial(node: ast.AST) -> bool:
-    """함수 본문이 `<전이표>.check_initial(...)` 을 부르는가."""
-    return any(
-        isinstance(n, ast.Call)
-        and isinstance(n.func, ast.Attribute)
-        and n.func.attr == "check_initial"
-        for n in ast.walk(node)
-    )
 
 
 class _Scope:
@@ -380,6 +400,8 @@ class _Scope:
             if node.attr in _MANAGERS:
                 base = self.resolve(node.value, depth + 1)
                 return ("qs", base[1]) if base and base[0] == "cls" else None
+            if node.attr in checker.index.models and checker.is_module(node.value, self):
+                return ("cls", node.attr)  # `models.Outbox` — 모듈 속성으로 닿은 모델
             return None
         if not isinstance(node, ast.Call):
             return None
@@ -427,8 +449,36 @@ class _Module:
         aliases = _import_aliases(tree)
         self.aliases = {k: v for k, v in aliases.items() if v in index.models}
         self.imported = _imported_names(tree) | set(aliases)
+        self.all_aliases = aliases
+        self.modules = _module_names(tree)
         self.violations: list[Violation] = []
         self.scope_stack: list[_Scope] = []
+
+    def is_module(self, node: ast.expr, scope: _Scope) -> bool:
+        """`node` 가 import 로 묶인 이름(또는 그 속성 사슬)인가 — 지역에서 다시 묶이지 않음."""
+        while isinstance(node, ast.Attribute):
+            node = node.value
+        return (
+            isinstance(node, ast.Name)
+            and node.id in self.modules
+            and node.id not in scope.bindings
+            and self.model_name(node.id) is None
+        )
+
+    def callee(self, func: ast.expr, scope: _Scope, depth: int = 0) -> str | None:
+        """부르는 함수의 원래 이름 — import 별칭·모듈 속성(`scoped.scoped_update`)·지역 대입
+        (`su = scoped_update`)을 푼다."""
+        if isinstance(func, ast.Attribute):
+            return func.attr
+        if not isinstance(func, ast.Name) or depth > 5:
+            return None
+        values = [b.value for b in scope.bindings.get(func.id, []) if b.value is not None]
+        if values:
+            names = {self.callee(v, scope, depth + 1) for v in values}
+            return names.pop() if len(names) == 1 else None
+        if func.id not in scope.bindings and scope.parent is not None:
+            return self.callee(func, scope.parent, depth + 1)
+        return self.all_aliases.get(func.id, func.id)
 
     def model_name(self, name: str) -> str | None:
         name = self.aliases.get(name, name)
@@ -553,6 +603,9 @@ class _Module:
         kwargs = {k.arg: k.value for k in node.keywords if k.arg}
         dynamic = any(k.arg is None for k in node.keywords)
         names = frozenset(kwargs)
+        callee = self.callee(func, scope)
+        if callee in _SCOPED_WRITES:
+            func = ast.Name(id=callee, ctx=ast.Load())
         if isinstance(func, ast.Name):
             if func.id == "scoped_update" and node.args:
                 res = scope.resolve(node.args[0])
@@ -598,9 +651,15 @@ class _Module:
         }:
             return
         res = scope.resolve(func.value)
-        if method == "update":
+        if method == "update" and _name(func.value) in _QS_CLASSES and node.args:
+            # `QuerySet.update(qs, status=…)` — 첫 인자가 receiver
+            receiver = scope.resolve(node.args[0])
+            self._write(node, "S001", ".update()", receiver, None if dynamic else names, scope)
+        elif method == "update":
             if not node.args:  # dict.update(다른 사전) 같은 것은 QuerySet.update 가 아니다
                 self._write(node, "S001", ".update()", res, None if dynamic else names, scope)
+            elif self._target(res):  # 대상 QuerySet 의 위치 인자 쓰기
+                self._write(node, "S001", ".update()", res, None, scope)
         elif method == "_update":
             self._write(node, "S001", "._update()", res, None, scope)
         elif method == "create":
@@ -620,15 +679,62 @@ class _Module:
         elif method == "bulk_create":
             self._write(node, "S001", ".bulk_create()", res, None, scope)
         elif method == "save":
-            if node.args:  # Model.save() 는 위치 인자를 받지 않는다 — 다른 객체(통합 문서 등)
-                return
-            if _is_true(kwargs.get("force_insert")) and _calls_check_initial(scope.node):
-                return  # 새 행 — 첫 상태는 같은 함수의 `check_initial` 이 지킨다
+            receiver: ast.expr = func.value
+            args = list(node.args)
+            if res is not None and res[0] == "cls":  # `Outbox.save(row, …)` — 첫 인자가 receiver
+                if not args:
+                    return
+                receiver = args.pop(0)
+                res = ("inst", res[1])
             strings = _strings(kwargs.get("update_fields"))
             touched = frozenset(strings) if strings is not None else None
+            if args:
+                # Django 5.2 는 위치 인자(force_insert, force_update, using, update_fields)를
+                # 받는다. 대상 모델로 해석된 receiver 만 잡는다 — 그 밖(통합 문서 등)은 다른 객체.
+                if not self._target(res):
+                    return
+                touched = None
+            elif _is_true(kwargs.get("force_insert")) and self._initial_checked(
+                node, receiver, res, scope
+            ):
+                return  # 새 행 — 같은 객체·같은 표의 `check_initial` 이 앞에서 첫 상태를 지켰다
             self._write(node, "S003", ".save()", res, touched, scope)
         elif method in ("raw", "extra"):
             self._write(node, "S004", f".{method}()", res, None, scope)
+
+    def _target(self, res: Res) -> bool:
+        return res is not None and res[0] != "obj" and res[1] in self.index.targets
+
+    def _initial_checked(self, save: ast.Call, receiver: ast.expr, res: Res, scope: _Scope) -> bool:
+        """`save(force_insert=True)` 앞에서 같은 함수가 **그 객체**에 **그 모델의 전이표**
+        `check_initial` 을 불렀는가 — `<표>.check_initial(<상태>, <객체>)`(또는 `obj=`)나
+        `<표>.check_initial(<객체>.<상태 열>)`."""
+        if not isinstance(receiver, ast.Name) or res is None or res[0] != "inst":
+            return False
+        model = res[1]
+        columns = self.index.targets.get(model, frozenset())
+        for call in ast.walk(scope.node):
+            if not (
+                isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Attribute)
+                and call.func.attr == "check_initial"
+                and call.lineno < save.lineno
+                and self.index.machines.get(_name(call.func.value) or "") == model
+            ):
+                continue
+            obj = call.args[1] if len(call.args) > 1 else None
+            obj = obj or next((k.value for k in call.keywords if k.arg == "obj"), None)
+            if isinstance(obj, ast.Name) and obj.id == receiver.id:
+                return True
+            first = call.args[0] if call.args else None
+            if (
+                isinstance(first, ast.Attribute)
+                and isinstance(first.value, ast.Name)
+                and first.value.id == receiver.id
+                and first.attr in columns
+            ):
+                return True
+        return False
 
     def _past_initial(self, model: str, kwargs: dict[str, ast.expr]) -> frozenset[str]:
         """`create(status=<initial 안>)` 은 보호 열을 쓰지 않은 것으로 본다."""
@@ -738,10 +844,22 @@ def _scope_nodes(node: ast.AST) -> Iterator[ast.AST]:
 
 
 def _in_scope(path: Path, tree: ast.Module, index: Index) -> bool:
+    """대상 모델을 이름으로 import 하거나, import 한 모듈의 속성으로 대상 모델에 닿거나
+    (`models.Outbox`), `get_model` 을 부르는(이름이 리터럴이 아니어도) 파일과 대상의 앱 전부."""
     if path.parts[-2:] in _ALLOWED_FILES:
         return False
     if _imported_names(tree) & set(index.targets):
         return True
+    modules = _module_names(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr == "get_model":
+            return True
+        if isinstance(node, ast.Attribute) and node.attr in index.targets:
+            base: ast.expr = node.value
+            while isinstance(base, ast.Attribute):
+                base = base.value
+            if isinstance(base, ast.Name) and base.id in modules:
+                return True
     apps = {_app_dir(index.models[t]) for t in index.targets if t in index.models}
     return any(app in path.parents for app in apps)
 

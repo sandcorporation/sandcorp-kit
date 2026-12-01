@@ -125,17 +125,16 @@ def create_run(
     output: str = "",
 ) -> JobRun | None:
     """회차 행 하나를 `INSERT` 한다. 같은 `(key, run_slot, scheduled_for)` 가 있으면 None."""
-    RUNS.check_initial(status)
     run = JobRun(
         key=key,
         run_slot=run_slot,
         scheduled_for=scheduled_for,
         tenant=tenant,
         parent=parent,
-        status=status,
         output=output,
         finished_at=now() if status == Status.SKIPPED else None,
     )
+    RUNS.check_initial(status, run)  # 첫 상태를 검사하고 그 행에 채운다
     try:
         with transaction.atomic():
             run.save(force_insert=True)

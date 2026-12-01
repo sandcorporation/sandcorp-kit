@@ -185,7 +185,7 @@ def test_state_write_is_reported(tmp_path: Path, code: str, rule: str, model: st
         "Outbox.objects.create(key=1)",
         # 새 행 — 같은 함수가 첫 상태를 검사
         (
-            "def f():\n    row = Outbox(key=1)\n    OUTBOX.check_initial(row.status)\n"
+            "def f():\n    row = Ticket(note='x')\n    TICKET.check_initial(row.status)\n"
             "    row.save(force_insert=True)"
         ),
         # 다른 모델 — 같은 앱 비대상(Message·AiBudget)
@@ -331,3 +331,157 @@ def test_repo_state_writes_match_moves_list(
     """키트·데모의 상태 쓰기 = 「옮길 자리」 목록(납품 묶음엔 `tools/` 가 없어 여기서)."""
     monkeypatch.chdir(ROOT / "django")
     assert check_transitions.main(["src", "example"]) == 0, capsys.readouterr().out
+
+
+# --- 리뷰 6–9: 모듈 import·get_model 범위, scoped_* 별칭, 위치 인자, force_insert 의 check_initial ---
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "from app import models\ndef f():\n    models.Outbox.objects.update(status='x')\n",
+        "import app.models as m\ndef f():\n    m.Outbox.objects.update(status='x')\n",
+        "from app import models as mm\ndef f():\n    mm.Outbox.objects.update(status='x')\n",
+        (
+            "from django.apps import apps\ndef f():\n"
+            "    M = apps.get_model('kit_app', 'Outbox')\n    M.objects.update(status='x')\n"
+        ),
+        "from django.apps import apps\napps.get_model('kit_app.Outbox').objects.update(status='x')\n",
+    ],
+)
+def test_scope_includes_module_import_and_get_model(tmp_path: Path, code: str) -> None:
+    _tree(tmp_path)
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "user.py").write_text(code)
+    found = [(v.rule, v.model) for v in check_transitions.check_paths([tmp_path])]
+    assert found == [("S001", "Outbox")]
+
+
+def test_scope_includes_dynamic_get_model(tmp_path: Path) -> None:
+    """모델 이름이 리터럴이 아닌 `get_model` — 대상일 수 있으니 범위에 넣는다(기본 거부)."""
+    _tree(tmp_path)
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "user.py").write_text(
+        "from django.apps import apps\ndef f(name):\n"
+        "    M = apps.get_model('kit_app', name)\n    M.objects.update(status='x')\n"
+    )
+    found = [(v.rule, v.model) for v in check_transitions.check_paths([tmp_path])]
+    assert found == [("S001", "?")]
+
+
+@pytest.mark.parametrize(
+    ("code", "rule", "model"),
+    [
+        # scoped_* 별칭·모듈 속성
+        (
+            "from app.core.scoped import scoped_update as su\n"
+            "def f():\n    su(Outbox.objects.all(), status='x')",
+            "S001",
+            "Outbox",
+        ),
+        (
+            "from app.core import scoped\ndef f():\n"
+            "    scoped.scoped_update(Outbox.objects.all(), status='x')",
+            "S001",
+            "Outbox",
+        ),
+        (
+            "from app.core import scoped\ndef f(o):\n"
+            "    scoped.scoped_bulk_update(Ticket, o, ['status'])",
+            "S001",
+            "Ticket",
+        ),
+        (
+            "from app.core.scoped import scoped_bulk_update as sbu\ndef f(o):\n"
+            "    sbu(Ticket, o, ['status'])",
+            "S001",
+            "Ticket",
+        ),
+        (
+            "from app.core import scoped\ndef f(o):\n    scoped.scoped_bulk_create(Ticket, o)",
+            "S001",
+            "Ticket",
+        ),
+        (
+            "def f():\n    su = scoped_update\n    su(Outbox.objects.all(), status='x')",
+            "S001",
+            "Outbox",
+        ),
+        # 위치 인자 쓰기
+        ("def f(row: Outbox):\n    row.save(True)", "S003", "Outbox"),
+        ("def f(row: Outbox):\n    Outbox.save(row)", "S003", "Outbox"),
+        (
+            "def f(row: Outbox):\n    Outbox.save(row, update_fields=['status'])",
+            "S003",
+            "Outbox",
+        ),
+        ("Outbox.objects.update({'status': 'x'})", "S001", "Outbox"),
+        ("QuerySet.update(Outbox.objects.all(), status='x')", "S001", "Outbox"),
+        ("def f(qs):\n    QuerySet.update(qs, status='x')", "S001", "?"),
+        (
+            "def f():\n    for row in Outbox._base_manager.all().iterator():\n"
+            "        row.status = 'x'",
+            "S002",
+            "Outbox",
+        ),
+        # force_insert — 같은 객체·같은 표의 check_initial 만
+        (
+            "def f():\n    row = Ticket(note='x')\n    other = Ticket(note='y')\n"
+            "    TICKET.check_initial('pending', other)\n    row.save(force_insert=True)",
+            "S003",
+            "Ticket",
+        ),
+        (
+            "def f(m: Message):\n    row = Ticket(note='x')\n"
+            "    TICKET.check_initial(m.status)\n    row.save(force_insert=True)",
+            "S003",
+            "Ticket",
+        ),
+        (
+            "def f():\n    row = Ticket(note='x')\n"
+            "    OTHER.check_initial('pending', row)\n    row.save(force_insert=True)",
+            "S003",
+            "Ticket",
+        ),
+        (
+            "def f():\n    row = Ticket(note='x')\n    row.save(force_insert=True)\n"
+            "    TICKET.check_initial('pending', row)",
+            "S003",
+            "Ticket",
+        ),
+        (
+            "def f(status):\n    TICKET.check_initial(status)\n"
+            "    row = Ticket(status=status)\n    row.save(force_insert=True)",
+            "S003",
+            "Ticket",
+        ),
+    ],
+)
+def test_review_bypasses_are_reported(tmp_path: Path, code: str, rule: str, model: str) -> None:
+    assert (rule, model) in _found(tmp_path, code)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        (
+            "def f():\n    row = Ticket(note='x')\n"
+            "    TICKET.check_initial('pending', row)\n    row.save(force_insert=True)"
+        ),
+        (
+            "def f():\n    row = Ticket(note='x')\n"
+            "    TICKET.check_initial('pending', obj=row)\n    row.save(force_insert=True)"
+        ),
+        (
+            "def f():\n    row = Ticket(note='x')\n    TICKET.check_initial(row.status)\n"
+            "    row.save(force_insert=True)"
+        ),
+        "def f(m: Message):\n    Message.save(m)",
+        "def f(book):\n    book.save(buffer, True)",
+        "from app import models\ndef f():\n    models.Message.objects.update(status='x')",
+    ],
+)
+def test_review_allowed_writes(tmp_path: Path, code: str) -> None:
+    assert _found(tmp_path, code) == []
