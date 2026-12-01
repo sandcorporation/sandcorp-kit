@@ -7,43 +7,169 @@
     {
       "name": "port_8443",
       "url": "https://client.example:8443/oauth/metadata",
-      "document": {"client_id": "https://client.example:8443/oauth/metadata"},
-      "expect": {"accepted": true, "reason": null}
+      "document": {
+        "client_id": "https://client.example:8443/oauth/metadata"
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "url"
+      },
+      "was": {
+        "expect": {
+          "accepted": true,
+          "reason": null
+        },
+        "why": "Y12 — 관문 public 규약(design.md §4 M0.2 ③). C1–C10 밖 — PR 「명세와 다름」: 443 만"
+      }
     },
     {
       "name": "nat64_address",
-      "dns": {"client.example": ["64:ff9b::808:808"]},
-      "expect": {"accepted": true, "reason": null}
+      "dns": {
+        "client.example": [
+          "64:ff9b::808:808"
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "address"
+      },
+      "was": {
+        "expect": {
+          "accepted": true,
+          "reason": null
+        },
+        "why": "Y12 — 관문 public 규약(design.md §4 M0.2 ③). C1–C10 밖 — PR 「명세와 다름」: NAT64 전환 대역은 풀지 않고 거부"
+      }
     },
     {
       "name": "sixtofour_address",
-      "dns": {"client.example": ["2002:808:808::1"]},
-      "expect": {"accepted": false, "reason": "address"}
+      "dns": {
+        "client.example": [
+          "2002:808:808::1"
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "address"
+      }
     },
     {
       "name": "ipv4_mapped_public",
-      "dns": {"client.example": ["::ffff:8.8.8.8"]},
-      "expect": {"accepted": false, "reason": "address"}
+      "dns": {
+        "client.example": [
+          "::ffff:8.8.8.8"
+        ]
+      },
+      "expect": {
+        "accepted": true,
+        "reason": null
+      },
+      "was": {
+        "expect": {
+          "accepted": false,
+          "reason": "address"
+        },
+        "why": "Y12 — 관문 public 규약(design.md §4 M0.2 ③). C1–C10 밖 — PR 「명세와 다름」: IPv4 매핑은 IPv4 로 풀어 판정 — 사설 매핑은 아래 사례로 거부"
+      }
     },
     {
       "name": "gzip_content_encoding",
-      "replies": {"https://client.example/oauth/metadata": {"status": 200, "headers": {"Content-Encoding": "gzip"}}},
-      "expect": {"accepted": true, "reason": null}
+      "replies": {
+        "https://client.example/oauth/metadata": {
+          "status": 200,
+          "headers": {
+            "Content-Encoding": "gzip"
+          }
+        }
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "encoding"
+      },
+      "was": {
+        "expect": {
+          "accepted": true,
+          "reason": null
+        },
+        "why": "Y12 — 관문 public 규약(design.md §4 M0.2 ③). C1–C10 밖 — PR 「명세와 다름」: Accept-Encoding: identity 를 보내고 압축 응답은 거부(새 보안 기록 사유 encoding)"
+      }
     },
     {
       "name": "redirect_without_location",
-      "replies": {"https://client.example/oauth/metadata": {"status": 302}},
-      "expect": {"accepted": false, "reason": "status"}
+      "replies": {
+        "https://client.example/oauth/metadata": {
+          "status": 302
+        }
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "status"
+      }
     },
     {
       "name": "public_ipv6",
-      "dns": {"client.example": ["2606:2800:220:1:248:1893:25c8:1946"]},
-      "expect": {"accepted": true, "reason": null}
+      "dns": {
+        "client.example": [
+          "2606:2800:220:1:248:1893:25c8:1946"
+        ]
+      },
+      "expect": {
+        "accepted": true,
+        "reason": null
+      }
     },
     {
       "name": "empty_answer",
-      "dns": {"client.example": []},
-      "expect": {"accepted": false, "reason": "address"}
+      "dns": {
+        "client.example": []
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "dns"
+      },
+      "was": {
+        "expect": {
+          "accepted": false,
+          "reason": "address"
+        },
+        "why": "Y12 — 관문 public 규약(design.md §4 M0.2 ③). C1–C10 밖 — PR 「명세와 다름」: 빈 해석은 dns — getaddrinfo 는 빈 답을 내지 않아 가짜 해석기에서만 난다"
+      }
+    },
+    {
+      "name": "ipv4_mapped_private",
+      "dns": {
+        "client.example": [
+          "::ffff:10.0.0.1"
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "address"
+      }
+    },
+    {
+      "name": "ipv4_mapped_loopback",
+      "dns": {
+        "client.example": [
+          "::ffff:127.0.0.1"
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "address"
+      }
+    },
+    {
+      "name": "ipv4_mapped_metadata",
+      "dns": {
+        "client.example": [
+          "::ffff:169.254.169.254"
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "address"
+      }
     }
   ]
 }

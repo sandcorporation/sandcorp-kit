@@ -1,16 +1,14 @@
 """CIMD 받기의 전체 마감(§4 M2 「연결 3초·전체 5초」)과 클라이언트 행 상한.
 
-느리게 흘리는 가짜 TLS 서버는 이 프로세스의 루프백 소켓이다(실네트워크 없음).
+1바이트씩 흘리는 실소켓 마감은 관문 시험 `test_core_outbound_socket.py` 로 옮겼다.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import socket
-import ssl
 import threading
 import time
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -24,6 +22,7 @@ from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.auth import cimd
 from sandcorp_kit.auth.models import OAuthClient
 from sandcorp_kit.auth.testing import recorded_cimd
+from sandcorp_kit.core.outbound import Limits, Network, ResolverPool, public
 
 HOST = "cimd.test"
 CLAUDE = Path(__file__).resolve().parents[2] / "spec/vectors/auth/cimd/claude-ai.json"
@@ -56,51 +55,6 @@ def _certificate(directory: Path) -> tuple[Path, Path]:
         )
     )
     return cert_path, key_path
-
-
-@pytest.fixture
-def trickle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[int]:
-    """헤더를 내고 본문을 0.05초마다 1바이트씩 흘리는 TLS 서버. 포트를 낸다."""
-    cert, key = _certificate(tmp_path)
-    server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    server_context.load_cert_chain(cert, key)
-    monkeypatch.setattr(cimd, "tls_context", lambda: ssl.create_default_context(cafile=cert))
-    listener = socket.create_server(("127.0.0.1", 0))
-    stop = threading.Event()
-
-    def serve() -> None:
-        raw, _ = listener.accept()
-        with server_context.wrap_socket(raw, server_side=True) as conn:
-            conn.recv(4096)
-            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n")
-            while not stop.wait(0.05):
-                try:
-                    conn.sendall(b" ")
-                except OSError:
-                    return
-
-    thread = threading.Thread(target=serve, daemon=True)
-    thread.start()
-    yield listener.getsockname()[1]
-    stop.set()
-    listener.close()
-    thread.join(2)
-
-
-def test_trickling_server_hits_total_deadline(trickle: int) -> None:
-    started = time.monotonic()
-    call = cimd.Connect(
-        ip="127.0.0.1",
-        host=HOST,
-        port=trickle,
-        target="/meta",
-        timeout=3.0,
-        deadline=started + 0.4,
-        max_bytes=cimd.MAX_BYTES,
-    )
-    with pytest.raises(TimeoutError):
-        cimd.https_connector(call)
-    assert time.monotonic() - started < 1.0
 
 
 @pytest.mark.django_db
@@ -141,7 +95,8 @@ def test_slow_dns_counts_against_total_deadline() -> None:
     def clock() -> float:
         return next(ticks, cimd.TOTAL_TIMEOUT - 0.05)
 
-    fetch = cimd.SafeFetcher(resolver=stuck_resolver, monotonic=clock)
+    network = Network(resolver=stuck_resolver, monotonic=clock, pool=ResolverPool(1, 0))
+    fetch = cimd.SafeFetcher(public(Limits.METADATA, network=network))
     started = time.monotonic()
     try:
         with pytest.raises(cimd.CimdRejected) as rejected:
@@ -157,6 +112,7 @@ def test_dns_failure_inside_deadline_is_dns() -> None:
     def failing(host: str, port: int) -> list[str]:
         raise socket.gaierror("no such host")
 
+    fetch = cimd.SafeFetcher(public(network=Network(resolver=failing)))
     with pytest.raises(cimd.CimdRejected) as rejected:
-        cimd.SafeFetcher(resolver=failing)(f"https://{HOST}/meta")
+        fetch(f"https://{HOST}/meta")
     assert rejected.value.reason == "dns"

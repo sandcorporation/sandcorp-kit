@@ -165,10 +165,10 @@
       }
     },
     {
-      "name": "rejects_ipv4_mapped_ipv6",
+      "name": "rejects_ipv4_mapped_private",
       "dns": {
         "client.example": [
-          "::ffff:93.184.215.14"
+          "::ffff:10.0.0.1"
         ]
       },
       "expect": {
