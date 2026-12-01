@@ -195,6 +195,12 @@ MCP 쪽(K11·K12)은 같은 정의를 keyset `cursor` 로 감싸 정렬 키가 �
 
 벡터: `vectors/core/list-query.json`.
 
+## 시각
+
+키트 코드는 `sandcorp_kit.core.clock.now()` 로 시각을 읽는다. `SANDCORP_KIT["CLOCK"]` 은 인자 없이 만드는 `Clock`
+(`now() -> datetime`)의 경로(기본 `sandcorp_kit.core.clock.SystemClock`). 시험은 `use_clock(FixedClock(at))` 로 멈춘
+시계를 끼우고 `advance(초)` 로만 움직인다.
+
 ## 오류 형식
 
 ```json
@@ -224,3 +230,8 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `cross_tenant_reference` | 400 | 다른 테넌트 행을 가리키거나 덮어쓰려 했다 |
 | `tenant_forbidden` | 403 | 없는·정지된 테넌트, 또는 활성 멤버십 없음(보안 기록) |
 | `role_protected` | 403 | 역할 보호 규칙 위반(보안 기록, spec/modules/perm.md 「보호 규칙」) |
+| `invalid_credentials` | 401 | 아이디·비밀번호·TOTP 가 틀렸다(어느 것인지 말하지 않는다, 보안 기록) |
+| `reauth_required` | 401 | 최근 인증(10분)이 필요한 동작이다 |
+| `login_locked` | 429 | 실패가 많아 로그인이 잠겼다(보안 기록) |
+| `invalid_token` | 400 | 재설정 링크 토큰이 틀렸거나 지났거나 이미 쓰였다 |
+| `ambiguous_credentials` | 400 | 한 요청에 세션 쿠키와 Bearer 가 함께 왔다(보안 기록) |

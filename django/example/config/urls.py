@@ -1,6 +1,7 @@
 from django.urls import include, path
 
 from sandcorp_kit.audit.history import audit_urls
+from sandcorp_kit.auth.http import auth_urls
 from sandcorp_kit.perm.check import current_principal
 from sandcorp_kit.perm.http import perm_urls
 
@@ -8,5 +9,6 @@ urlpatterns = [
     path("", include("sandcorp_kit.core.urls")),
     path("", include("booking.urls")),
     path("kit/audit/", include(audit_urls(current_principal))),
+    path("kit/auth/", include(auth_urls())),
     path("kit/perm/", include(perm_urls(current_principal))),
 ]

@@ -9,6 +9,10 @@ description = "외주 업무 시스템 공통 키트 (Django)"
 requires-python = ">=3.12"
 dependencies = ["django>=5.2,<6.2"]
 
+[project.optional-dependencies]
+# docs/design.md §3 — 무거운 의존성은 모듈 extras.
+auth = ["pyjwt[crypto]>=2.10"]
+
 [dependency-groups]
 dev = [
     "django-stubs>=6.1",
@@ -17,6 +21,7 @@ dev = [
     "pytest-django>=4.14",
     "pytest-timeout>=2.4",
     "ruff>=0.17",
+    "sandcorp-kit[auth]",
 ]
 # 지원 행렬(docs/design.md §3). 셋은 서로 배타라 한 번에 하나만 설치한다.
 django52 = ["django>=5.2,<5.3"]

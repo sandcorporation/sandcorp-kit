@@ -1,0 +1,224 @@
+openapi: 3.1.0
+info:
+  title: sandcorp-kit auth — 세션 로그인
+  version: 0.1.0
+  description: >-
+    규약 본문은 spec/modules/auth.md. 데모(django/example)는 `/kit/auth/` 아래에 둔다.
+    세션 쿠키로 보내는 POST·DELETE 는 CSRF 토큰(`X-CSRFToken`)이 필요하다. 오류 형식은 core.yaml 과 같다.
+tags:
+  - name: auth-session
+paths:
+  /kit/auth/csrf/:
+    get:
+      tags: [auth-session]
+      operationId: csrfCookie
+      summary: "`csrftoken` 쿠키를 받는다"
+      responses:
+        "204": {description: 쿠키 설정}
+  /kit/auth/login/:
+    post:
+      tags: [auth-session]
+      operationId: login
+      summary: 비밀번호 단계. TOTP 가 켜진 사용자는 `totp_required`
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              additionalProperties: false
+              properties:
+                username: {type: string}
+                password: {type: string}
+      responses:
+        "200":
+          description: 로그인됨(세션 ID 재발급) 또는 TOTP 단계 대기
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string, enum: [ok, totp_required]}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
+  /kit/auth/login/totp/:
+    post:
+      tags: [auth-session]
+      operationId: loginTotp
+      summary: TOTP 단계(비밀번호 단계 뒤 300초 안)
+      requestBody: {$ref: "#/components/requestBodies/Code"}
+      responses:
+        "200":
+          description: 로그인됨
+          content:
+            application/json:
+              schema: {type: object, required: [status], properties: {status: {const: ok}}}
+        "401": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
+  /kit/auth/logout/:
+    post:
+      tags: [auth-session]
+      operationId: logout
+      summary: 세션 삭제. GET 은 405
+      responses:
+        "204": {description: 로그아웃}
+  /kit/auth/session/:
+    get:
+      tags: [auth-session]
+      operationId: currentSession
+      responses:
+        "200":
+          description: 지금 세션
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user, display, recent_auth, totp]
+                properties:
+                  user: {type: string}
+                  display: {type: string}
+                  recent_auth: {type: boolean}
+                  totp: {type: boolean}
+        "401": {$ref: "#/components/responses/Error"}
+  /kit/auth/reauth/:
+    post:
+      tags: [auth-session]
+      operationId: reauth
+      summary: 최근 인증 갱신(비밀번호 + TOTP 가 켜졌으면 코드)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              additionalProperties: false
+              properties:
+                password: {type: string}
+                code: {type: string}
+      responses:
+        "204": {description: 갱신}
+        "401": {$ref: "#/components/responses/Error"}
+  /kit/auth/password/:
+    post:
+      tags: [auth-session]
+      operationId: changePassword
+      summary: 비밀번호 변경(최근 인증). 다른 세션은 끊긴다
+      requestBody: {$ref: "#/components/requestBodies/Password"}
+      responses:
+        "204": {description: 바뀜}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+  /kit/auth/password/reset/:
+    post:
+      tags: [auth-session]
+      operationId: requestPasswordReset
+      summary: 재설정 메일. 계정 유무와 무관하게 같은 응답
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              additionalProperties: false
+              properties:
+                email: {type: string}
+      responses:
+        "202":
+          description: 접수
+          content:
+            application/json:
+              schema: {type: object, required: [status], properties: {status: {const: sent}}}
+  /kit/auth/password/reset/confirm/:
+    post:
+      tags: [auth-session]
+      operationId: confirmPasswordReset
+      summary: 링크 토큰(30분·1회)으로 새 비밀번호
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              additionalProperties: false
+              properties:
+                token: {type: string}
+                password: {type: string}
+      responses:
+        "204": {description: 바뀜 — 그 사용자의 모든 세션이 끊긴다}
+        "400": {$ref: "#/components/responses/Error"}
+  /kit/auth/totp/:
+    post:
+      tags: [auth-session]
+      operationId: setupTotp
+      summary: 새 공유 비밀(확인 전, 최근 인증)
+      responses:
+        "201":
+          description: 비밀과 otpauth URI
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [secret, uri]
+                properties:
+                  secret: {type: string}
+                  uri: {type: string}
+        "401": {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [auth-session]
+      operationId: disableTotp
+      summary: TOTP 끄기(최근 인증)
+      responses:
+        "204": {description: 꺼짐}
+        "401": {$ref: "#/components/responses/Error"}
+  /kit/auth/totp/confirm/:
+    post:
+      tags: [auth-session]
+      operationId: confirmTotp
+      requestBody: {$ref: "#/components/requestBodies/Code"}
+      responses:
+        "204": {description: 켜짐}
+        "400": {$ref: "#/components/responses/Error"}
+components:
+  requestBodies:
+    Code:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code]
+            additionalProperties: false
+            properties:
+              code: {type: string, pattern: "^[0-9]{6}$"}
+    Password:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [password]
+            additionalProperties: false
+            properties:
+              password: {type: string}
+  responses:
+    Error:
+      description: 오류 형식(core.yaml). 코드는 spec/modules/core.md 「오류 코드」
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+  schemas:
+    Error:
+      type: object
+      required: [error, message, fields]
+      properties:
+        error: {type: string}
+        message: {type: string}
+        fields:
+          type: object
+          additionalProperties: {type: array, items: {type: string}}
