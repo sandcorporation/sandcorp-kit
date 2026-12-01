@@ -248,17 +248,17 @@ def test_readyz(tenant: Tenant, effect: Effect, clock: FixedClock) -> None:
         response = client.get("/readyz")
         return response.status_code, response.json()["checks"]
 
-    assert ready() == (503, {"db": "ok", "outbox": "ok", "worker": "stale"})
+    assert ready() == (503, {"db": "ok", "outbox": "ok", "worker": "stale", "ops": "ok"})
     worker.beat("w1")
-    assert ready() == (200, {"db": "ok", "outbox": "ok", "worker": "ok"})
+    assert ready() == (200, {"db": "ok", "outbox": "ok", "worker": "ok", "ops": "ok"})
     _enqueue(tenant)
     clock.advance(90)
     assert ready()[0] == 200  # 90초째 박동은 받는다
     clock.advance(511)
-    assert ready() == (503, {"db": "ok", "outbox": "backlog:1", "worker": "stale"})
+    assert ready() == (503, {"db": "ok", "outbox": "backlog:1", "worker": "stale", "ops": "ok"})
     worker.beat("w1")
     worker.run_once("w1")
-    assert ready() == (200, {"db": "ok", "outbox": "ok", "worker": "ok"})
+    assert ready() == (200, {"db": "ok", "outbox": "ok", "worker": "ok", "ops": "ok"})
 
 
 @pytest.mark.parametrize(

@@ -9,6 +9,10 @@
 
 `kit_worker_denied` — Outbox 처리기·작업 본문이 `NotPermitted` 로 끝났다(워커 결과 표).
 인자: `error`(KitError), `source`(`outbox:<topic>`·`job:<key>`). 감사 모듈이 보안 기록에 남긴다.
+
+`kit_ops_setting_changed` — 운영 설정 값이 바뀌었다(`core.ops_setting.changed`).
+쓰기 트랜잭션 안에서 보낸다.
+인자: `tenant_id`(None 이면 전역), `changes`({이름: (before, after)}), `via`.
 """
 
 from django.dispatch import Signal
@@ -16,3 +20,4 @@ from django.dispatch import Signal
 kit_error_answered = Signal()
 kit_ops_alert = Signal()
 kit_worker_denied = Signal()
+kit_ops_setting_changed = Signal()

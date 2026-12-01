@@ -182,6 +182,54 @@
         "security": false,
         "signal": 1
       }
+    },
+    {
+      "name": "unknownsetting",
+      "class": "sandcorp_kit.core.ops.UnknownSetting",
+      "args": [
+        "등록부 밖 이름: nope.x"
+      ],
+      "kwargs": {
+        "fields": {
+          "nope.x": [
+            "unknown_setting"
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "unknown_setting",
+          "message": "등록부 밖 이름: nope.x",
+          "fields": {
+            "nope.x": [
+              "unknown_setting"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "opsnotmigrated",
+      "class": "sandcorp_kit.core.ops.OpsNotMigrated",
+      "args": [
+        "운영 설정 표가 없다 — kit_core 마이그레이션을 적용한다"
+      ],
+      "kwargs": {},
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "ops_not_migrated",
+          "message": "운영 설정 표가 없다 — kit_core 마이그레이션을 적용한다",
+          "fields": {}
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
     }
   ]
 }

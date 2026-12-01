@@ -15,6 +15,12 @@
         `save(force_insert=True)` 는 같은 함수가 `check_initial` 을 부르면 통과(새 행).
   S004  우회 — `raw()`·`extra()`·`cursor()`·`RawSQL`.
   S005  관리 화면 — 대상 모델의 `ModelAdmin` 이 보호 열을 `readonly_fields` 에 두지 않음.
+        열 전부가 보호 열(`*`)인 모델은 `ReadOnlyAdmin` 을 바탕으로 하지 않음.
+  S006  신뢰된 쓰기 진입점 — `trusted_entry()` 를 `management/commands/`·`migrations/` 밖에서,
+        `migrate_values()` 를 `migrations/` 밖에서 부름(운영 설정 쓰기 행렬의 `system` 줄).
+
+운영 설정 두 모델은 `core/ops.py` 의 `GUARDED`(`{"<앱>.<모델>": "*"}`)로 대상이 된다 — 열 전부가
+보호 열이라 어떤 쓰기든 잡는다(허용 자리 `core/ops.py` 와 마이그레이션 표지만 쓴다).
 
 receiver(쓰는 쪽) 판정: `<Model>.objects`·`_default_manager` 사슬, 한 번 대입한 지역 별칭,
 반환 주석이 `QuerySet[<Model>]`·`<Model>` 인 함수의 호출, `<Model>(…)` 생성, `get/first/…`
@@ -40,6 +46,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 MOVES = Path(__file__).with_name("check_transitions_moves.txt")
+ALL_COLUMNS = "*"
+_TARGET_TABLES = frozenset({"UNMOVED", "GUARDED"})
+# 신뢰된 쓰기 진입점 — 이름 → 부를 수 있는 폴더.
+_TRUSTED_CALLS = {
+    "trusted_entry": frozenset({"commands", "migrations"}),
+    "migrate_values": frozenset({"migrations"}),
+}
 # `core/scoped.py` 는 FK 를 검사하는 범용 쓰기 도구다 — 호출자를 `scoped_*` 규칙으로 본다.
 _ALLOWED_FILES = (("core", "transitions.py"), ("core", "ops.py"), ("core", "scoped.py"))
 _MODEL_BASES = frozenset({"Model", "TenantScoped"})
@@ -118,7 +131,11 @@ class Index:
 
     @property
     def protected(self) -> frozenset[str]:
-        return frozenset().union(*self.targets.values()) if self.targets else frozenset()
+        """해석하지 못한 receiver 에 견줄 열 — `*`(열 전부) 대상은 해석된 receiver 로만 잡는다."""
+        found: frozenset[str] = (
+            frozenset().union(*self.targets.values()) if self.targets else frozenset()
+        )
+        return found - {ALL_COLUMNS}
 
 
 def python_files(paths: Iterable[Path]) -> Iterator[Path]:
@@ -202,14 +219,14 @@ def _dict_keys(node: ast.Dict) -> list[str]:
 
 
 def _collect_unmoved(node: ast.AST, index: Index) -> None:
-    """`UNMOVED = {"<앱 라벨>.<모델>": "<열>", …}` — 아직 옮기지 않은 대상."""
+    """`UNMOVED = {"<앱 라벨>.<모델>": "<열>", …}`(아직 옮기지 않은 대상)·`GUARDED`(운영 설정)."""
     target: ast.expr | None = None
     value: ast.expr | None = None
     if isinstance(node, ast.Assign) and len(node.targets) == 1:
         target, value = node.targets[0], node.value
     elif isinstance(node, ast.AnnAssign):
         target, value = node.target, node.value
-    if not (isinstance(target, ast.Name) and target.id == "UNMOVED"):
+    if not (isinstance(target, ast.Name) and target.id in _TARGET_TABLES):
         return
     if not isinstance(value, ast.Dict):
         return
@@ -504,7 +521,7 @@ class _Module:
         """receiver `res` 에 열 `touched`(None 이면 동적)를 쓰는 자리를 판정한다."""
         if res is not None and res[0] != "obj" and res[1] in self.index.targets:
             columns = self.index.targets[res[1]]
-            if touched is None or touched & columns:
+            if touched is None or touched & columns or ALL_COLUMNS in columns:
                 self._report(node, rule, f"{res[1]} 상태 쓰기 {what} — 전이표를 거친다", scope, res)
             return
         if res is not None:  # 다른 모델·모델 아닌 객체
@@ -646,8 +663,17 @@ class _Module:
             n.name: n for n in self.tree.body if isinstance(n, ast.ClassDef)
         }
         module_scope = _Scope(self, ast.Module(body=[], type_ignores=[]), "<module>", None, None)
+        # `@admin.register(M)` 의 호출은 클래스 쪽에서 본다 — 아래 호출 꼴로 다시 보지 않는다.
+        decorators = {
+            id(d)
+            for n in ast.walk(self.tree)
+            if isinstance(n, ast.ClassDef)
+            for d in n.decorator_list
+        }
         for node in ast.walk(self.tree):
             pairs: list[tuple[ast.expr, ast.ClassDef | None, ast.AST]] = []
+            if id(node) in decorators:
+                continue
             if isinstance(node, ast.ClassDef):
                 for deco in node.decorator_list:
                     if isinstance(deco, ast.Call) and _name(deco.func) == "register":
@@ -665,6 +691,17 @@ class _Module:
             for model_node, admin_cls, at in pairs:
                 model = self.model_name(_name(model_node) or "")
                 if model is None or model not in self.index.targets:
+                    continue
+                if ALL_COLUMNS in self.index.targets[model]:
+                    bases = {_name(b) for b in admin_cls.bases} if admin_cls else set()
+                    if "ReadOnlyAdmin" not in bases:
+                        self._report(
+                            at,
+                            "S005",
+                            f"{model} 관리 화면은 ReadOnlyAdmin 으로만 등록한다",
+                            module_scope,
+                            ("cls", model),
+                        )
                     continue
                 readonly = set(_strings(_class_attr(admin_cls, "readonly_fields")) or [])
                 if not self.index.targets[model] <= readonly:
@@ -762,6 +799,7 @@ def check_paths(paths: Iterable[Path]) -> list[Violation]:
         lines = sources[path].splitlines()
         bad, not_target, migration = _marks(path, lines, index)
         violations.extend(bad)
+        violations.extend(_trusted_calls(path, tree))
         if not _in_scope(path, tree, index):
             continue
         for v in _Module(path, tree, sources[path], index).run():
@@ -771,6 +809,30 @@ def check_paths(paths: Iterable[Path]) -> list[Violation]:
                 continue
             violations.append(v)
     return sorted(violations)
+
+
+def _trusted_calls(path: Path, tree: ast.Module) -> list[Violation]:
+    """S006 — 신뢰된 쓰기 진입점을 허용 폴더 밖에서 부름. 정의한 `core/ops.py` 는 뺀다."""
+    if path.parts[-2:] == ("core", "ops.py"):
+        return []
+    found: list[Violation] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        name = _name(node.func)
+        folders = _TRUSTED_CALLS.get(name or "")
+        if folders is None or folders & set(path.parts[:-1]):
+            continue
+        where = "·".join(sorted(folders))
+        found.append(
+            Violation(
+                str(path),
+                node.lineno,
+                "S006",
+                f"{name}() 는 {where} 모듈에서만 부른다 — 신뢰된 쓰기 진입점",
+            )
+        )
+    return found
 
 
 def load_moves(path: Path) -> Counter[str]:

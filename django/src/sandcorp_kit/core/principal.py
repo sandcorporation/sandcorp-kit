@@ -4,7 +4,8 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 PrincipalKind = Literal["user", "client", "ai", "system", "job"]
-Via = Literal["web", "api", "mcp", "ai", "job", "import"]
+# `cli`·`migration` 은 관리 명령·데이터 마이그레이션의 `system` 주체(core.ops.system_principal).
+Via = Literal["web", "api", "mcp", "ai", "job", "import", "cli", "migration"]
 
 # 세션 로그인 주체의 iss. 토큰 주체는 발급자 URL 을 쓴다.
 SESSION_ISSUER = "kit:session"
