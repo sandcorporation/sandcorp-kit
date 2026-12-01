@@ -5,12 +5,14 @@ from contextlib import AbstractContextManager, nullcontext
 
 import pytest
 from booking.models import Booking, Course, Student
+from django.contrib.auth.models import User
 from django.db import models
 from django.test import override_settings
 
+from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.core.context import with_tenant
-from sandcorp_kit.core.errors import TenantError
-from sandcorp_kit.core.models import Tenant, TenantScoped
+from sandcorp_kit.core.errors import InvalidArgs, TenantError
+from sandcorp_kit.core.models import Membership, Tenant, TenantScoped
 from sandcorp_kit.core.scoped import (
     get_scoped,
     scoped_bulk_create,
@@ -35,6 +37,12 @@ class World:
         self.tenants = {
             n: Tenant.objects.create(slug=t["slug"], name=n) for n, t in fx["tenants"].items()
         }
+        self.members = {
+            n: Membership.objects.create(
+                tenant=self.tenants[m["tenant"]], user=User.objects.create(username=m["user"])
+            )
+            for n, m in fx["memberships"].items()
+        }
         self.rows: dict[str, TenantScoped] = {}
         self.names: dict[tuple[type[TenantScoped], object], str] = {}
         for model, key in ((Student, "students"), (Course, "courses"), (Booking, "bookings")):
@@ -51,7 +59,11 @@ class World:
         for key, value in values.items():
             field = model._meta.get_field(key)
             if isinstance(field, models.ForeignKey) and isinstance(value, str):
-                target = self.tenants[value] if field.name == "tenant" else self.rows[value]
+                target: models.Model = (
+                    self.tenants[value]
+                    if field.name == "tenant"
+                    else self.members.get(value) or self.rows[value]
+                )
                 out[key] = target.pk if key == field.attname else target
             else:
                 out[key] = value
@@ -108,6 +120,7 @@ def run(world: World, case: Case) -> dict[str, object]:
             "rows": scoped_bulk_update(model, [_forged(model, target, values)], list(values))
         },
         "scoped_bulk_create": lambda: {"rows": len(scoped_bulk_create(model, [model(**values)]))},
+        "unscoped": lambda: {"ids": world.ids(model.unscoped(reason=case["reason"]))},
         "save": lambda: _save(loaded()),
         "save_new": lambda: _save(model(**values)),
         "save_forged": lambda: _save(_forged(model, target, values)),
@@ -116,7 +129,7 @@ def run(world: World, case: Case) -> dict[str, object]:
         pytest.fail(f"벡터에 모르는 op: {case['op']}")
     try:
         return ops[case["op"]]()
-    except TenantError as error:
+    except (TenantError, InvalidArgs) as error:
         return {"error": error.code}
     except models.ObjectDoesNotExist:
         return {"error": "not_found"}
@@ -139,7 +152,10 @@ def _save(obj: TenantScoped) -> dict[str, object]:
 
 @pytest.mark.parametrize(
     "case",
-    cases(VECTOR, {"tenancy", "context", "op", "model", "target", "values", "relation", "filter"}),
+    cases(
+        VECTOR,
+        {"tenancy", "context", "op", "model", "target", "values", "relation", "filter", "reason"},
+    ),
 )
 def test_tenant_isolation_vector(case: Case) -> None:
     world = World()
@@ -152,6 +168,11 @@ def test_tenant_isolation_vector(case: Case) -> None:
         result = run(world, case)
 
     expect = dict(case["expect"])
+    audited = expect.pop("audited", None)
+    if audited is not None:
+        assert AuditEvent.objects.filter(action="core.unscoped").count() == audited
+        if audited:
+            assert AuditEvent.objects.get(action="core.unscoped").meta == {"reason": case["reason"]}
     changed = expect.pop("changed", [])
     created = expect.pop("created", 0)
     assert result == expect

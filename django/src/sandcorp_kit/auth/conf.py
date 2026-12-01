@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import cast
 
@@ -42,6 +42,22 @@ def auth_section() -> Mapping[str, object]:
     if not isinstance(value, Mapping):
         raise ImproperlyConfigured("SANDCORP_KIT['AUTH'] 는 dict 여야 한다")
     return cast(Mapping[str, object], value)
+
+
+MODES = frozenset({"session", "authorization_server", "resource_server"})
+DEFAULT_MODES = ("session",)
+
+
+def modes() -> frozenset[str]:
+    """켜진 모드. `session`=세션 로그인 HTTP, `authorization_server`=인가 서버,
+    `resource_server`=외부 issuer(`TRUSTED_ISSUERS`) 토큰 검증. 잘못된 값은 설정 오류."""
+    value = auth_section().get("MODES", DEFAULT_MODES)
+    if isinstance(value, str) or not isinstance(value, Sequence):
+        raise ImproperlyConfigured("SANDCORP_KIT['AUTH']['MODES'] 는 목록이어야 한다")
+    unknown = sorted(str(v) for v in value if v not in MODES)
+    if unknown:
+        raise ImproperlyConfigured(f"SANDCORP_KIT['AUTH']['MODES'] 에 모르는 값: {unknown}")
+    return frozenset(cast(Sequence[str], value))
 
 
 def auth_settings() -> AuthSettings:

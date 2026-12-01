@@ -66,7 +66,7 @@ def test_resource_token(case: Case) -> None:
         tenant_claim=fixture["tenant_claim"],
     )
     clear_jwks_caches()
-    settings = {"AUTH": {"TRUSTED_ISSUERS": [fixture]}}
+    settings = {"AUTH": {"MODES": ["resource_server"], "TRUSTED_ISSUERS": [fixture]}}
     clock = FixedClock(datetime(2026, 3, 1, 9, 0, tzinfo=UTC))
     with override_settings(SANDCORP_KIT=settings), use_transport(issuer), use_clock(clock):
         validate_access_token(issuer.token("warmup"))

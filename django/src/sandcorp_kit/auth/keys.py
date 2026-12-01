@@ -9,7 +9,6 @@
 
 from __future__ import annotations
 
-import secrets
 from typing import Literal, cast
 
 import jwt
@@ -20,6 +19,7 @@ from django.db import transaction
 from sandcorp_kit.audit.record import record_change
 from sandcorp_kit.auth.crypto import decrypt, encrypt
 from sandcorp_kit.auth.models import SigningKey
+from sandcorp_kit.core import ids
 from sandcorp_kit.core.clock import now
 
 type Alg = Literal["EdDSA", "RS256"]
@@ -50,7 +50,7 @@ def _load(pem: bytes, alg: Alg) -> PrivateKey:
 def install(alg: Alg, pem: bytes, kid: str | None = None) -> SigningKey:
     """PEM 개인키를 새 활성 키로 넣는다(옛 활성 키는 `retired`). 시험은 고정 키를 넣는다."""
     key = _load(pem, alg)
-    kid = kid or secrets.token_urlsafe(12)
+    kid = kid or ids.token_urlsafe(12)
     with transaction.atomic():
         SigningKey.objects.filter(alg=alg, status=SigningKey.Status.ACTIVE).update(
             status=SigningKey.Status.RETIRED

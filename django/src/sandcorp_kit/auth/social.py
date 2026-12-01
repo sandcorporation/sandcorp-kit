@@ -13,7 +13,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
-import secrets
 import urllib.parse
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -39,6 +38,7 @@ from sandcorp_kit.auth.errors import (
 from sandcorp_kit.auth.jwks import jwks_cache
 from sandcorp_kit.auth.models import ExternalIdentity
 from sandcorp_kit.auth.outbound import Outbound, OutboundFailed, send_json
+from sandcorp_kit.core import ids
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.errors import NotFound
 
@@ -206,9 +206,9 @@ def start(request: HttpRequest, name: str, intent: Intent = "login", next_url: s
         "provider": name,
         "intent": intent,
         "next": next_url,
-        "state": secrets.token_urlsafe(32),
-        "verifier": secrets.token_urlsafe(64) if caps.pkce else "",
-        "nonce": secrets.token_urlsafe(32) if caps.nonce else "",
+        "state": ids.token_urlsafe(32),
+        "verifier": ids.token_urlsafe(64) if caps.pkce else "",
+        "nonce": ids.token_urlsafe(32) if caps.nonce else "",
         "started_at": int(now().timestamp()),
     }
     request.session[_ATTEMPT] = attempt

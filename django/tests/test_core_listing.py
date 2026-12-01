@@ -116,3 +116,15 @@ def test_feature_unavailable_names_module() -> None:
         "fields": {},
         "module": "sheets",
     }
+
+
+@pytest.mark.django_db
+def test_default_sort_on_unreadable_field_orders_http_list() -> None:
+    """읽지 못하는 필드의 기본 정렬은 빠진다 — 순서로 비공개 값의 대소가 새지 않는다(#67-1)."""
+    tenant = Tenant.objects.create(slug="a", name="a")
+    spec = ListSpec(Student, fields=["name"], sorts=["phone"], default_sort=["phone"])
+    with with_tenant(tenant):
+        first = Student.objects.create(name="가", phone="010-0000-0009")
+        second = Student.objects.create(name="나", phone="010-0000-0001")
+        page = spec.run(NOBODY, {})
+    assert [row["id"] for row in page["items"]] == [first.pk, second.pk]  # type: ignore[typeddict-item]

@@ -19,7 +19,7 @@ from sandcorp_kit.core.context import (
 )
 from sandcorp_kit.core.errors import NoTenantContext
 from sandcorp_kit.core.ids import new_ulid
-from sandcorp_kit.core.models import Tenant, TenantScoped
+from sandcorp_kit.core.models import Tenant, TenantManager, TenantScoped
 
 
 def test_ulid_shape_and_order() -> None:
@@ -80,4 +80,18 @@ def test_unfiltered_default_manager_is_a_system_check_error() -> None:
             base_manager_name = "objects"
 
     errors = check_models([Loose, Filtered])
-    assert sorted(str(e.id) for e in errors) == ["kit_core.E001", "kit_core.E002"]
+    assert sorted(str(e.id) for e in errors) == ["kit_core.E001", "kit_core.E002", "kit_core.E004"]
+
+
+@isolate_apps("booking")
+def test_second_plain_manager_passes_system_check() -> None:
+    """#62 리뷰어 재현 — 기본 매니저 뒤 두 번째 평범한 매니저가 거르지 않는 길을 연다."""
+
+    class Leaky(TenantScoped):
+        objects = TenantManager()
+        everything = models.Manager()
+
+        class Meta:
+            app_label = "booking"
+
+    assert [str(e.id) for e in check_models([Leaky])] == ["kit_core.E004"]

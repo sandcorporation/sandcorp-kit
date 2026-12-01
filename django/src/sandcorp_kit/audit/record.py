@@ -8,11 +8,11 @@ from collections.abc import Mapping
 from decimal import Decimal
 
 from django.db import DEFAULT_DB_ALIAS
-from django.utils import timezone
 
 from sandcorp_kit.audit import chain
 from sandcorp_kit.audit.context import current_actor, current_audit_context
 from sandcorp_kit.audit.models import AuditEvent
+from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import current_tenant_or_none
 from sandcorp_kit.core.logs import redact
 
@@ -51,7 +51,7 @@ def build(
     return AuditEvent(
         kind=kind,
         tenant_id=tenant_id,
-        at=timezone.now(),
+        at=now(),
         actor_sub=actor.sub,
         actor_kind=actor.kind,
         actor_display=actor.display,

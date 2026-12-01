@@ -49,7 +49,7 @@ class Migration(migrations.Migration):
                         auto_created=True, primary_key=True, serialize=False, verbose_name="ID"
                     ),
                 ),
-                ("granted_at", models.DateTimeField(default=django.utils.timezone.now)),
+                ("granted_at", models.DateTimeField(default=django.utils.timezone.now)),  # noqa: TID251 — 생성 당시 기록, 호출 기본값은 DB 에 안 들어가 바꿀 까닭이 없다
                 (
                     "granted_by",
                     models.ForeignKey(

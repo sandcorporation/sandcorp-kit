@@ -23,7 +23,7 @@ from sandcorp_kit.auth.resource import ACCESS_TOKEN_ATTR, reject, www_authentica
 from sandcorp_kit.auth.tokens import AccessToken
 from sandcorp_kit.core.clock import clock
 from sandcorp_kit.core.context import current_tenant_or_none
-from sandcorp_kit.core.errors import KitError
+from sandcorp_kit.core.errors import KitError, error_response
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.mcp import conf
 from sandcorp_kit.mcp.protocol import (
@@ -54,9 +54,7 @@ def _bad_request(text: str, code: int = INVALID_REQUEST) -> JsonResponse:
 
 def _unauthorized() -> HttpResponse:
     """토큰 없이 왔다 — 401 과 보호 자원 메타데이터 주소(클라이언트가 인가 서버를 찾는다)."""
-    response = _json(
-        {"error": "unauthenticated", "message": "Bearer 토큰이 필요하다", "fields": {}}, 401
-    )
+    response = error_response("unauthenticated", "Bearer 토큰이 필요하다", 401)
     response["WWW-Authenticate"] = www_authenticate(conf.resource())
     return response
 
@@ -91,9 +89,7 @@ def endpoint(request: HttpRequest) -> HttpResponse:
     origin = request.headers.get("Origin")
     if origin is not None and origin not in conf.allowed_origins():
         record_security("mcp.origin", "origin", meta={"origin": origin[:200]})
-        return _json(
-            {"error": "origin_forbidden", "message": "허용되지 않은 Origin", "fields": {}}, 403
-        )
+        return error_response("origin_forbidden", "허용되지 않은 Origin", 403)
     length = request.META.get("CONTENT_LENGTH") or "0"
     if (length.isdecimal() and int(length) > conf.MAX_BODY) or len(request.body) > conf.MAX_BODY:
         return HttpResponse(status=413)

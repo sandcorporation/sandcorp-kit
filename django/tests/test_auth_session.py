@@ -179,6 +179,20 @@ def test_password_reset_link(kim: User, clock: FixedClock) -> None:
         password_changed.disconnect(on_change)
 
 
+def test_totp_reset_over_confirmed_device_is_recorded(kim: User, clock: FixedClock) -> None:
+    """확인된 TOTP 위에 새로 설정하면 기존 것이 꺼진다 — `auth.totp.disabled` 로 남긴다(#67-4)."""
+    client = Client()
+    assert _login(client) == 200
+    assert _post(client, "/kit/auth/totp/", {})[0] == 201
+    assert not AuditEvent.objects.filter(action="auth.totp.disabled").exists()  # 확인 전 덮기
+    _, setup = _post(client, "/kit/auth/totp/", {})
+    code = code_at(str(setup["secret"]), step_of(clock.now()))
+    assert _post(client, "/kit/auth/totp/confirm/", {"code": code})[0] == 204
+    assert _post(client, "/kit/auth/totp/", {})[0] == 201
+    reset = AuditEvent.objects.get(action="auth.totp.disabled")
+    assert (reset.target_id, reset.meta.get("reason")) == (str(kim.pk), "reset")
+
+
 def test_totp_window_rules() -> None:
     secret = "JBSWY3DPEHPK3PXP"
     at = datetime(2026, 3, 1, tzinfo=UTC)

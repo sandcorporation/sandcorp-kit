@@ -59,8 +59,8 @@ def test_link_then_sign_in_and_list(kim: User, fakes: FakeProviders, clock: Fixe
     assert social_login(fresh, fakes, "google", "g-1").json()["status"] == "ok"
     me = fresh.get("/kit/auth/session/").json()
     assert (me["display"], me["recent_auth"]) == ("kim", True)
-    login = AuditEvent.objects.filter(action="auth.login.succeeded").latest("at")
-    assert login.meta["method"] == "social:google"
+    logins = AuditEvent.objects.filter(action="auth.login.succeeded")  # 같은 FixedClock 시각
+    assert sorted(e.meta["method"] for e in logins) == ["password", "social:google"]
 
 
 def test_link_needs_recent_auth(kim: User, fakes: FakeProviders, clock: FixedClock) -> None:

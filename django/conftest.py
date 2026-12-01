@@ -61,7 +61,8 @@ def _forget_security_log(django_db_blocker: DjangoDbBlocker) -> None:
     앞 시험이 남긴 것을 이 시험 전에 지운다. 별도 연결 쓰기가 없었으면 아무것도 하지 않는다.
     """
     global _security_writes_seen
-    from sandcorp_kit.audit.security import forget_committed_security_log, separate_writes
+    from sandcorp_kit.audit.security import separate_writes
+    from sandcorp_kit.audit.testing import forget_committed_security_log
 
     if separate_writes() == _security_writes_seen:
         return

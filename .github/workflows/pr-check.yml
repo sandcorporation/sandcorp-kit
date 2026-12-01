@@ -104,14 +104,39 @@ jobs:
       - run: uv run --no-sync python ../tools/check_tenancy.py src example
       - run: uv run --no-sync pytest -rs
 
+  # extras 조합마다 그 조합만 깔고 앱 켜기·import·시스템 점검(tools/check_extras.py).
+  extras:
+    name: extras ${{ matrix.combo }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { combo: none, extras: "" }
+          - { combo: auth, extras: "--extra auth" }
+          - { combo: mcp, extras: "--extra mcp" }
+          - { combo: auth+mcp, extras: "--extra auth --extra mcp" }
+    defaults:
+      run:
+        working-directory: django
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --locked --no-default-groups ${{ matrix.extras }}
+      - run: uv run --no-sync python ../tools/check_extras.py ${{ matrix.combo }}
+
   # 행렬 전체의 결과를 모은 필수 검사 하나.
   pr-check:
     name: pr-check
     if: always()
-    needs: [postgres, mysql]
+    needs: [postgres, mysql, extras]
     runs-on: ubuntu-24.04
     steps:
-      - run: test "$POSTGRES" = success && test "$MYSQL" = success
+      - run: test "$POSTGRES" = success && test "$MYSQL" = success && test "$EXTRAS" = success
         env:
           POSTGRES: ${{ needs.postgres.result }}
           MYSQL: ${{ needs.mysql.result }}
+          EXTRAS: ${{ needs.extras.result }}

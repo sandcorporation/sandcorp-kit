@@ -90,7 +90,7 @@ flow 운영에서 나온 관찰을 규약에 반영: 자기 요청 승인 금지
 | M0 | 코어(테넌트·주체·목록·대기열) | `sandcorp_kit.core` (`kit_core`) | 바탕 | — |
 | M1 | 권한 | `sandcorp_kit.perm` (`kit_perm`) | 핵심 | — |
 | M2 | 인증 | `sandcorp_kit.auth` (`kit_auth`) | 핵심 | `[auth]` authlib, pyjwt[crypto] |
-| M3 | MCP 래퍼 | `sandcorp_kit.mcp` (`kit_mcp`) | 핵심 | `[mcp]` pydantic |
+| M3 | MCP 래퍼 | `sandcorp_kit.mcp` (`kit_mcp`) | 핵심 | `[mcp]` pydantic, pyjwt[crypto](자원 서버 검증 — authlib 없이) |
 | M4 | 감사 로그·변경 이력 | `sandcorp_kit.audit` (`kit_audit`) | 1차 | — |
 | M5 | AI 실행·승인 큐 | `sandcorp_kit.ai` (`kit_ai`) | 1차 | `[ai]` httpx (SDK 없이 HTTP) |
 | M6 | 알림 발송 | `sandcorp_kit.notify` (`kit_notify`) | 1차 | `[notify]` httpx |
@@ -203,7 +203,7 @@ SANDCORP_KIT = {
 
 **Django**: `kit_auth`. 설정 `SANDCORP_KIT["AUTH"] = {"MODES": [...], "ISSUER": "https://<고객 도메인>", "PROVIDERS": {"kakao": {"client_id": ..., "client_secret": ...}, ...}}`. 인가 서버는 authlib. 확장 지점 — `on_first_social_login(identity) -> user`(가입 정책), `extra_claims(user, client)`, `consent_template`. `manage.py kit_clients add|allow-scope`, `kit_keys rotate`.
 **Spring**: `kit-auth` — Spring Authorization Server + Spring Security OAuth2 Client(카카오·네이버 등록 프리셋).
-**시험 기준**: 가짜 제공자 셋으로 첫 로그인·연결·해제(마지막 신원 해제 거부) — 가짜 네이버는 ID 토큰 없이 프로필 API만 / 같은 `sub`, 다른 `iss` 두 토큰이 서로 다른 사용자로 매핑, 허용 목록 밖 issuer 거부 / PKCE 없는 요청·다른 redirect_uri·코드 재사용 거부 / `resource` 벡터: authorize와 token의 `resource`가 다르면 `invalid_target`, 자원 A용 토큰으로 자원 B(MCP) 호출 401 / ID 토큰: `openid` 없으면 미발급, RS256 서명·필수 클레임·nonce 그대로, 액세스 토큰을 ID 토큰 자리에 내면 거부 / 리프레시 재사용 → 패밀리 폐기, 같은 리프레시로 동시 요청 2건 → 하나만 성공하고 다른 하나는 재사용 감지 / 동의 철회·멤버십 정지 → 키트 내부 자원 서버에서 다음 요청 401, `FixedClock` 같은 시각에 발급 → 회수 → 그 토큰 거부, 발급·회수 동시 실행 100회에서 회수 뒤 살아남는 토큰 0 / 키 회전 뒤 옛 토큰 만료까지 검증, `revoke`한 kid 토큰은 즉시 거부, JWKS 조회 실패 중에는 캐시된 키로 계속 검증(authkit 규칙) / CIMD fetcher: 사설·IPv6 ULA·169.254 주소, 공개→사설로 리다이렉트, 64KB 초과, 5초 초과를 모두 거부 / 로그아웃 GET 거부, CSRF 없는 세션 POST 403, 비밀번호 재설정 뒤 다른 세션 끊김 / 로그·오류 응답에 토큰 문자열 없음 / claude.ai CIMD 클라이언트 고정본(claude.ai 공개 메타데이터 문서를 `spec/vectors/auth/cimd/claude-ai.json`으로 저장, fake fetcher가 제공)으로 authorize→token→MCP 호출 자동 시험 — 실제 claude.ai 커넥터 수동 시험은 공개 주소가 생긴 뒤 L05 / authkit 검증 벡터 통과.
+**시험 기준**: 가짜 제공자 셋으로 첫 로그인·연결·해제(마지막 신원 해제 거부) — 가짜 네이버는 ID 토큰 없이 프로필 API만 / 같은 `sub`, 다른 `iss` 두 토큰이 서로 다른 사용자로 매핑, 허용 목록 밖 issuer 거부 / PKCE 없는 요청·다른 redirect_uri·코드 재사용 거부 / `resource` 벡터: authorize와 token의 `resource`가 다르면 `invalid_target`, 자원 A용 토큰으로 자원 B(MCP) 호출 401 / ID 토큰: `openid` 없으면 미발급, RS256 서명·필수 클레임·nonce 그대로, 액세스 토큰을 ID 토큰 자리에 내면 거부 / 리프레시 재사용 → 패밀리 폐기, 같은 리프레시로 동시 요청 2건 → 하나만 성공하고 다른 하나는 재사용 감지 / 동의 철회·멤버십 정지 → 키트 내부 자원 서버에서 다음 요청 401, `FixedClock` 같은 시각에 발급 → 회수 → 그 토큰 거부, 발급·회수 동시 실행(PostgreSQL 3라운드×12스레드=36회, MySQL 1라운드×12회)에서 회수 뒤 살아남는 토큰 0 / 키 회전 뒤 옛 토큰 만료까지 검증, `revoke`한 kid 토큰은 즉시 거부, JWKS 조회 실패 중에는 캐시된 키로 계속 검증(authkit 규칙) / CIMD fetcher: 사설·IPv6 ULA·169.254 주소, 공개→사설로 리다이렉트, 64KB 초과, 5초 초과를 모두 거부 / 로그아웃 GET 거부, CSRF 없는 세션 POST 403, 비밀번호 재설정 뒤 다른 세션 끊김 / 로그·오류 응답에 토큰 문자열 없음 / claude.ai CIMD 클라이언트 고정본(claude.ai 공개 메타데이터 문서를 `spec/vectors/auth/cimd/claude-ai.json`으로 저장, fake fetcher가 제공)으로 authorize→token→MCP 호출 자동 시험 — 실제 claude.ai 커넥터 수동 시험은 공개 주소가 생긴 뒤 L05 / authkit 검증 벡터 통과.
 **범위 밖**: 동적 클라이언트 등록(DCR), SAML, 패스키, 애플 로그인(확장 지점으로 제공자 추가는 가능), 본인인증(PASS).
 
 ### M3 MCP 래퍼
@@ -236,7 +236,7 @@ SANDCORP_KIT = {
 |---|---|
 | `AuditEvent` | `id`(ULID), `tenant`, `at`, `actor_sub`, `actor_kind`, `actor_display`, `via`, `action`(`<자원>.<동작>`), `target_type`, `target_id`, `changes`(`{필드: [이전,이후]}`), `meta`(JSON), `request_id`, `ip`(privacy 정책으로 마스킹), `result`(ok·denied·error) |
 | 성질 | 추가만(수정·삭제 API 없음). 보관 기간 정리는 정책으로만. 행마다 앞 행 해시를 잇는 선택 기능(`HASH_CHAIN`) — 전자서명 증적에 쓴다. |
-| 추적 | `track(model, fields=[...], exclude=[...], label=...)` 선언 → 저장·삭제 때 diff 자동 기록. 대량 `update()`는 서비스 함수가 명시 기록. |
+| 추적 | `track(model, fields=[...], exclude=[...], label=...)` 선언 → 저장·삭제 때 diff 자동 기록. 기본 거부: `fields`로 선언한 열만 남기고, `fields`가 없으면 시작 오류, `exclude`는 선언한 필드 안에서만. 대량 `update()`는 서비스 함수가 명시 기록. |
 | 조회 | `history(obj)` → 타임라인 항목 `{at, actor, via, action, changes, ai_draft}`. HTTP `GET /kit/audit/<type>/<id>/`. 목록 규약으로 전체 검색. |
 | 두 저장 경로 | ① 업무 변경 감사(`result=ok`, diff): 업무와 **같은 트랜잭션** — 롤백되면 같이 없다. ② 보안 기록 `SecurityEvent`(권한 거부·인증 실패·확인 토큰 거부·`tenant_mismatch`·원문 열람 거부): 업무 트랜잭션과 **별도 DB 연결(autocommit)**로 즉시 쓴다 — 업무가 롤백돼도 남는다. 같은 요청 안의 같은 거부(`request_id`·`action`·`reason`)는 1건으로 합친다. 같은 표 구조, `kind` 열로 구분. |
 | 이벤트 | 없음(감사가 이벤트의 끝) |
@@ -726,7 +726,7 @@ ui ←─ spec/openapi (core 목록·audit·ai·sheets·storage)
 | B3 | 검증과 복사 사이 업로드 교체 | 반영 — M11: 임시 키를 한 번 스트리밍으로 읽으며 해시와 불변 키 쓰기를 동시에(경합 창 없음). 선택 `STORAGE_SERVER_COPY`는 고정 VersionId 또는 `x-amz-copy-source-if-match` 조건부 CopyObject 뒤 재해시(S3 CopyObject 문서로 확인). 경합 시험(K25) |
 | B4 | 복원 뒤 파기 재적용 정보 없음 | 반영 — M13 `PurgeLedger`를 DB 밖 `_purge-ledger/<날짜>.jsonl`에 파기 커밋 전에 기록, 복원 뒤 `PURGE_REPLAY_PENDING`이면 `/readyz` 503, `kit_privacy reapply-purges`로 해제. M14 `restore-check.sh`가 순서 강제(K31·K32) |
 | F1 | `_base_manager` 거름은 Django 주의사항과 충돌 | 반영(Django 문서 「Base managers」로 확인 — 행을 거르지 말 것, 정방향 FK 접근에 쓰임) — base 매니저는 거르지 않고 「교차 테넌트 FK가 생기지 않는다」를 경계로: `scoped_update`·`scoped_bulk_*`·`get_scoped`, `raw()`·`extra()`·`RawSQL` 금지, AST 검사기 + 시스템 점검, 워커는 `with_tenant`, PostgreSQL 선택 복합 FK. 교차 FK 시험(K02) |
-| F2 | 회수·발급 같은 시각이면 회수 안 됨 | 반영 — 시각 비교를 버리고 `GrantVersion` 번호 + 토큰 `gv` 클레임, 발급·회수를 `FOR UPDATE`로 직렬화. FixedClock 같은 초 시험·동시 100회 시험(K10) |
+| F2 | 회수·발급 같은 시각이면 회수 안 됨 | 반영 — 시각 비교를 버리고 `GrantVersion` 번호 + 토큰 `gv` 클레임, 발급·회수를 `FOR UPDATE`로 직렬화. FixedClock 같은 초 시험·동시 시험(K10, 실제 PostgreSQL 3라운드×12스레드=36회·MySQL 1라운드×12회 — #67-7) |
 | F3 | 옛 키 폐기가 백업을 무시 | 반영 — `retire`는 키를 `KIT_RECOVERY_KEYS`로 옮기고 `destroy <kid>`는 백업 보관 기간이 지난 뒤에만. 백업은 재암호화하지 않음, 복원 절차 명시. 복구 키·장부는 백업과 따로 보관(K31·K32) |
 | F4 | `JobRun`에 테넌트 실행 단위 없음 | 반영 — `periodic(scope="tenant" 또는 "global")`, `JobRun.tenant`·`parent`, 테넌트별 하위 실행, 유일 `(key, tenant, scheduled_for)` + tenant null 부분 유일 색인, 멱등 키 `job:<key>:<tenant>:<scheduled_for>`(K15) |
 | F5 | MCP 2025-03-26은 배치 수신 필수 | 반영(MCP 2025-03-26 Transports 「MUST support receiving batches」, 2025-06-18부터 배치 제거로 확인) — 판 헤더 없음·2025-03-26이면 배치 처리, 2025-06-18·2025-11-25이면 400, 배치 안 `initialize`는 400(K11) |

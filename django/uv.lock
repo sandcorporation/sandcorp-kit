@@ -891,6 +891,7 @@ auth = [
 ]
 mcp = [
     { name = "pydantic" },
+    { name = "pyjwt", extra = ["crypto"] },
 ]
 
 [package.dev-dependencies]
@@ -925,6 +926,7 @@ requires-dist = [
     { name = "django", specifier = ">=5.2,<6.2" },
     { name = "pydantic", marker = "extra == 'mcp'", specifier = ">=2.10" },
     { name = "pyjwt", extras = ["crypto"], marker = "extra == 'auth'", specifier = ">=2.10" },
+    { name = "pyjwt", extras = ["crypto"], marker = "extra == 'mcp'", specifier = ">=2.10" },
 ]
 provides-extras = ["auth", "mcp"]
 

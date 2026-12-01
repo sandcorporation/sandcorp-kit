@@ -1,6 +1,6 @@
 # mcp — MCP 서버
 
-의존: core, audit, perm, auth(자원 서버). 명세 원본은 `docs/design.md` §4 M3. extras `[mcp]`(pydantic).
+의존: core, audit, perm, auth(자원 서버). 명세 원본은 `docs/design.md` §4 M3. extras `[mcp]`(pydantic, pyjwt[crypto] — auth 의 자원 서버 검증. 인가 서버(authlib)는 `[auth]`).
 
 ## 설정
 
@@ -148,7 +148,7 @@ ModelToolset(
     Booking,
     BOOKINGS,                                    # core.listing.ListSpec — 모델이 같아야 한다
     scopes={"read": "booking.read", "write": "booking.update"},
-    write_fields=["memo", "starts_at"],          # 기본 () → 쓰기 도구 없음
+    write_fields=["memo", "starts_at"],          # 기본 () → 쓰기 도구 없음. secret 필드는 등록 오류
     service=services,                            # update(principal, pk, changes)·create(principal, values)
     confirm=["update"],                          # "update"·"create"
     actions=[ModelAction("cancel", "booking.cancel", services.cancel, args=CancelArgs, destructive=True)],
@@ -160,7 +160,7 @@ ModelToolset(
 |---|---|---|
 | `list_<복수>` | `q`(100자까지), `filter`(경로 → 값 객체), `sort`, `page_size`(1–50, 기본 20), `cursor` | core.md 「keyset cursor」의 `{items, total, next_cursor}`. 허용 목록·필드 공개는 목록 정의 그대로 |
 | `get_<단수>` | `id` | 목록과 같은 필드 공개의 한 행. 없거나 다른 테넌트면 `not_found` |
-| `update_<단수>` | `id` + `write_fields` 중 보낸 것만 | `service.update(principal, id, changes)` 뒤 한 행. 보낸 값이 없으면 `invalid_args`. 미리보기 `{"id", "changes": {<필드>: {"from", "to"}}}` |
+| `update_<단수>` | `id` + `write_fields` 중 보낸 것만 | `service.update(principal, id, changes)` 뒤 한 행. 보낸 값이 없으면 `invalid_args`. 미리보기 `{"id", "changes": {<필드>: {"from", "to"}}}` — `from` 은 `get_`·목록과 같은 공개(`ListSpec` 출력 필드 중 주체가 읽을 수 있는 것, `read_scope`)일 때만 낸다. 그 밖의 필드는 `{"to"}` 만(기본 거부) |
 | `create_<단수>` | `write_fields` | `service.create(principal, values)` 뒤 한 행. 서비스에 `create` 가 없으면 도구가 없다 |
 | `<동작>_<단수>` | `id` + 동작 인자 모델 | `run(principal, id, args)` 뒤 한 행 |
 

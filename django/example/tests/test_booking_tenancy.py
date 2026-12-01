@@ -6,7 +6,9 @@ import pytest
 from booking.models import Booking, Course, Student
 from django.test import Client, override_settings
 
+from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.core.context import default_tenant, with_tenant
+from sandcorp_kit.core.errors import InvalidArgs
 from sandcorp_kit.core.models import Membership, Tenant
 from tests.people import login, member
 
@@ -36,8 +38,9 @@ def world() -> tuple[Academy, Academy, Client]:
     hanbit, other = _academy("hanbit"), _academy("byeol")
     membership = member(hanbit.tenant, "staff", "staff")
     with with_tenant(hanbit.tenant):
-        hanbit.course.instructor = membership
-        hanbit.course.save(update_fields=["instructor"])
+        for course in (hanbit.course, hanbit.other_course):  # 옮기기는 두 수업 다 담당이어야
+            course.instructor = membership
+            course.save(update_fields=["instructor"])
     return hanbit, other, login(membership)
 
 
@@ -141,3 +144,20 @@ def test_single_academy_needs_no_tenant_header() -> None:
 
     assert response.status_code == 200
     assert booking.tenant.slug == "default"
+
+
+def test_operator_counts_all_academies_with_unscoped_reason(
+    world: tuple[Academy, Academy, Client],
+) -> None:
+    """운영자 월말 집계는 `unscoped(reason=…)` 로만 두 학원을 함께 본다 — 감사에 까닭(#63)."""
+    hanbit, other, _ = world
+    with pytest.raises(InvalidArgs):
+        Booking.unscoped(reason=" ")
+    assert not AuditEvent.objects.filter(action="core.unscoped").exists()
+
+    every = Booking.unscoped(reason="월말 운영 집계")
+    assert set(every.values_list("pk", flat=True)) == {hanbit.booking.pk, other.booking.pk}
+    event = AuditEvent.objects.get(action="core.unscoped")
+    assert (event.target_type, event.meta) == ("booking.booking", {"reason": "월말 운영 집계"})
+    with with_tenant(hanbit.tenant):  # 평소 길은 그대로 한 학원
+        assert list(Booking.objects.values_list("pk", flat=True)) == [hanbit.booking.pk]
