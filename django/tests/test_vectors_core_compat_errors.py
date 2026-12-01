@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from django.http import HttpResponse
 from django.test import Client, RequestFactory
 from pydantic import BaseModel
 
@@ -29,6 +30,8 @@ from sandcorp_kit.jobs import registry, runner
 from sandcorp_kit.jobs.models import JobRun
 from sandcorp_kit.jobs.registry import JobContext
 from sandcorp_kit.mcp.registry import Tool, ToolContext, registered
+from sandcorp_kit.notify.solapi import webhook_signature
+from sandcorp_kit.notify.webhooks import register_endpoint
 from sandcorp_kit.perm.models import Role, RoleAssignment
 from tests.mcp import kit_token, post, rpc
 from tests.oauth import oauth_client
@@ -246,3 +249,54 @@ def observe_worker(case: Case) -> dict[str, object]:
 def test_worker(case: Case, clock: FixedClock, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(registry, "_jobs", {})
     assert observe_worker(case) == case["expect"]
+
+
+# --- direct(웹훅·readyz) ---
+
+DIRECT = load("core/compat/errors/direct.json")
+
+
+def _webhook(op: str) -> HttpResponse:
+    tenant = Tenant.objects.create(slug="hanbit", name="한빛")
+    with with_tenant(tenant):
+        endpoint = register_endpoint()
+    url = f"/kit/notify/webhooks/solapi/{endpoint.pk}/"
+    body = b'{"not": "a list"}'
+    t = str(int(START.timestamp()))
+    if op == "webhook_unknown_endpoint":
+        url, signature = "/kit/notify/webhooks/solapi/nope/", ""
+    elif op == "webhook_malformed_signature":
+        signature = "t=²,v1=abc"
+    elif op == "webhook_bad_signature":
+        signature = f"t={t},v1={'0' * 64}"
+    else:
+        assert op == "webhook_body_not_array", op
+        signature = f"t={t},v1={webhook_signature(endpoint.secret, t, body)}"
+    return Client().post(
+        url, body, content_type="application/json", HTTP_X_SOLAPI_SIGNATURE=signature
+    )
+
+
+def observe_direct(case: Case) -> dict[str, object]:
+    op = case["op"]
+    before = set(AuditEvent.objects.values_list("pk", flat=True))
+    if op.startswith("webhook_"):
+        response = _webhook(op)
+    else:
+        if op == "readyz_ready":
+            worker.beat("w1")
+        else:
+            assert op == "readyz_worker_stale", op
+        response = Client().get("/readyz")
+    new = AuditEvent.objects.exclude(pk__in=before).order_by("action")
+    return {
+        "status": response.status_code,
+        "body": json.loads(response.content),
+        "audit_actions": [event.action for event in new],
+    }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("case", cases(DIRECT, {"op"}))
+def test_direct(case: Case, clock: FixedClock) -> None:
+    assert observe_direct(case) == case["expect"]

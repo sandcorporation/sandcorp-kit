@@ -1,0 +1,96 @@
+{
+  "vector": "core/compat/errors/direct",
+  "spec": "docs/design.md ① 「오류 규칙의 입구」 — 옮기기 전 직접 응답(웹훅·readyz)",
+  "description": "키트가 KitError 없이 직접 내는 오류 응답 중 다른 벡터에 없는 것. op 마다 상태·본문·보안 기록 action. Y01 이 옮기기 전 코드에서 찍었다",
+  "fixtures": {},
+  "cases": [
+    {
+      "name": "webhook_unknown_endpoint",
+      "op": "webhook_unknown_endpoint",
+      "expect": {
+        "status": 404,
+        "body": {
+          "error": "not_found",
+          "message": "없는 웹훅 주소",
+          "fields": {}
+        },
+        "audit_actions": []
+      }
+    },
+    {
+      "name": "webhook_malformed_signature",
+      "op": "webhook_malformed_signature",
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "invalid_args",
+          "message": "서명 머리 모양이 틀렸다",
+          "fields": {}
+        },
+        "audit_actions": [
+          "notify.webhook"
+        ]
+      }
+    },
+    {
+      "name": "webhook_body_not_array",
+      "op": "webhook_body_not_array",
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "invalid_args",
+          "message": "본문은 이벤트 배열이다",
+          "fields": {}
+        },
+        "audit_actions": []
+      }
+    },
+    {
+      "name": "webhook_bad_signature",
+      "op": "webhook_bad_signature",
+      "expect": {
+        "status": 401,
+        "body": {
+          "error": "invalid_signature",
+          "message": "웹훅 서명을 받지 않았다",
+          "fields": {}
+        },
+        "audit_actions": [
+          "notify.webhook"
+        ]
+      }
+    },
+    {
+      "name": "readyz_ready",
+      "op": "readyz_ready",
+      "expect": {
+        "status": 200,
+        "body": {
+          "status": "ok",
+          "checks": {
+            "db": "ok",
+            "outbox": "ok",
+            "worker": "ok"
+          }
+        },
+        "audit_actions": []
+      }
+    },
+    {
+      "name": "readyz_worker_stale",
+      "op": "readyz_worker_stale",
+      "expect": {
+        "status": 503,
+        "body": {
+          "status": "unavailable",
+          "checks": {
+            "db": "ok",
+            "outbox": "ok",
+            "worker": "stale"
+          }
+        },
+        "audit_actions": []
+      }
+    }
+  ]
+}
