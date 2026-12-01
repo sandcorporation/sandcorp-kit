@@ -9,16 +9,17 @@ from django.http import HttpRequest, JsonResponse
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from booking import services
-from booking.access import demo_principal
 from booking.lists import BOOKINGS
-from booking.models import Booking, Course
+from booking.models import READ_BOOKING, Booking, Course
 from sandcorp_kit.core.errors import InvalidArgs, NotFound
 from sandcorp_kit.core.listing import list_response
+from sandcorp_kit.perm.check import current_principal, require_scope
 
 
 @require_GET
+@require_scope(READ_BOOKING)
 def booking_list(request: HttpRequest) -> JsonResponse:
-    return list_response(BOOKINGS, request, demo_principal(request))
+    return list_response(BOOKINGS, request, current_principal(request))
 
 
 def _booking_json(booking: Booking, scopes: frozenset[str]) -> JsonResponse:
@@ -34,7 +35,7 @@ def _booking_json(booking: Booking, scopes: frozenset[str]) -> JsonResponse:
 
 @require_http_methods(["GET", "PATCH"])
 def booking_detail(request: HttpRequest, booking_id: int) -> JsonResponse:
-    principal = demo_principal(request)
+    principal = current_principal(request)
     try:
         if request.method == "PATCH":
             memo, status = _patch_args(request)
@@ -67,7 +68,7 @@ def _patch_args(request: HttpRequest) -> tuple[str | None, str | None]:
 
 @require_POST
 def booking_change_course(request: HttpRequest, booking_id: int) -> JsonResponse:
-    principal = demo_principal(request)
+    principal = current_principal(request)
     try:
         course_id = int(json.loads(request.body)["course_id"])
     except (ValueError, KeyError, TypeError) as error:

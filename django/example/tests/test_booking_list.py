@@ -1,17 +1,17 @@
 """데모 시나리오 — 학원 직원이 예약 목록을 찾고 거른다.
 
-학생 연락처는 `read_contact` 권한이 있을 때만 보이고 검색·필터·정렬에도 쓰인다.
+학생 연락처는 `student.read_contact` 스코프(원장 역할)가 있을 때만 보이고 검색·필터·정렬에도 쓰인다.
 """
 
 from dataclasses import dataclass
 
 import pytest
 from booking.models import Booking, Course, Student
-from django.contrib.auth.models import Permission, User
 from django.test import Client
 
 from sandcorp_kit.core.context import with_tenant
-from sandcorp_kit.core.models import Membership, Tenant
+from sandcorp_kit.core.models import Tenant
+from tests.people import staff
 
 pytestmark = pytest.mark.django_db
 
@@ -26,16 +26,6 @@ class World:
     other_academy: Booking
     teacher: Client
     manager: Client
-
-
-def _staff(tenant: Tenant, username: str, *, contact: bool) -> Client:
-    user = User.objects.create(username=username)
-    Membership.objects.create(tenant=tenant, user=user, status="active")
-    if contact:
-        user.user_permissions.add(Permission.objects.get(codename="read_contact"))
-    client = Client()
-    client.force_login(user)
-    return client
 
 
 @pytest.fixture
@@ -57,8 +47,8 @@ def world() -> World:
         kim_bk,
         lee_bk,
         other,
-        teacher=_staff(hanbit, "teacher", contact=False),
-        manager=_staff(hanbit, "manager", contact=True),
+        teacher=staff(hanbit, "teacher", "staff"),
+        manager=staff(hanbit, "manager", "admin"),
     )
 
 

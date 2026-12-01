@@ -76,12 +76,30 @@ def record_security(
         return save(event, alias)
 
 
-def deny(scope: str, *, target: models.Model | None = None, message: str = "") -> InsufficientScope:
-    """스코프 거부를 보안 기록에 남기고 올릴 오류를 돌려준다: `raise deny("booking.confirm")`."""
-    record_security(scope, "scope", target=target)
-    error = InsufficientScope(message or f"{scope} 스코프가 없다")
-    setattr(error, _KEY_ATTR, (scope, "scope"))
+def refuse[E: KitError](
+    error: E,
+    action: str,
+    reason: str,
+    *,
+    target: models.Model | None = None,
+    meta: Mapping[str, object] | None = None,
+) -> E:
+    """거부를 보안 기록에 남기고 `error` 를 돌려준다(응답 때 다시 남기지 않게 표시한다)."""
+    record_security(action, reason, target=target, meta=meta)
+    setattr(error, _KEY_ATTR, (action, reason))
     return error
+
+
+def deny(
+    scope: str, *, target: models.Model | None = None, message: str = "", reason: str = "scope"
+) -> InsufficientScope:
+    """스코프 거부를 보안 기록에 남기고 올릴 오류를 돌려준다: `raise deny("booking.confirm")`.
+
+    `reason` 은 `check` 의 거부 까닭(`scope`·`tenant`·`rule`)이다.
+    """
+    return refuse(
+        InsufficientScope(message or f"{scope} 스코프가 없다"), scope, reason, target=target
+    )
 
 
 def forget_committed_security_log() -> None:

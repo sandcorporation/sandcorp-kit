@@ -2,18 +2,20 @@
 
 from django.db import transaction
 
-from booking.models import CONFIRM_BOOKING, Booking, Course
-from sandcorp_kit.audit.security import deny
+from booking.models import CONFIRM_BOOKING, READ_BOOKING, UPDATE_BOOKING, Booking, Course
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.scoped import get_scoped
+from sandcorp_kit.perm.check import require
 
 
 def get_booking(principal: Principal, booking_id: int) -> Booking:
+    require(principal, READ_BOOKING)
     return get_scoped(Booking, booking_id)
 
 
 def change_course(principal: Principal, booking_id: int, course_id: int) -> Booking:
     """예약을 다른 수업으로 옮긴다. 다른 학원의 수업이면 `Course.DoesNotExist`."""
+    require(principal, UPDATE_BOOKING)
     booking = get_scoped(Booking, booking_id)
     booking.course = get_scoped(Course, course_id)
     booking.save(update_fields=["course"])
@@ -25,17 +27,18 @@ def update_booking(
 ) -> Booking:
     """메모를 고치고 상태를 바꾼다. 한 트랜잭션 — 상태 바꾸기가 거부되면 메모도 그대로다.
 
-    `confirmed` 로 바꾸려면 `booking.confirm` 스코프가 필요하다. 거부는 롤백 뒤에도
-    보안 기록에 남는다(`deny`).
+    `booking.update` 가 필요하고, `confirmed` 로 바꾸려면 `booking.confirm` 도 필요하다.
+    거부는 롤백 뒤에도 보안 기록에 남는다(`require`).
     """
+    require(principal, UPDATE_BOOKING)
     with transaction.atomic():
         booking = get_scoped(Booking, booking_id)
         if memo is not None:
             booking.memo = memo
             booking.save(update_fields=["memo"])
         if status is not None and status != booking.status:
-            if status == Booking.Status.CONFIRMED and CONFIRM_BOOKING not in principal.scopes:
-                raise deny(CONFIRM_BOOKING, target=booking)
+            if status == Booking.Status.CONFIRMED:
+                require(principal, CONFIRM_BOOKING, booking)
             booking.status = status
             booking.save(update_fields=["status"])
         return booking
