@@ -162,7 +162,7 @@ export function ImportWizard({
           <input
             type="file"
             aria-label={s.file}
-            accept=".xlsx,.csv"
+            accept=".xlsx"
             onChange={(e) => setFile(e.target.files?.[0] ?? null)}
             className="min-w-0 flex-1"
           />

@@ -154,7 +154,9 @@ function TreeNav({
             <Link href={item.href} className={cls(active, "justify-between")} {...current(active)}>
               <span className="truncate">{item.label}</span>
               {n !== undefined && (
-                <kbd className="rounded-kit border border-kit-line px-1 text-xs text-kit-muted">
+                <kbd
+                  className={`rounded-kit border border-kit-line px-1 text-xs ${active ? "" : "text-kit-muted"}`}
+                >
                   Alt+{n}
                 </kbd>
               )}

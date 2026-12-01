@@ -386,17 +386,19 @@ export function RunLog({
       {shown.length === 0 ? (
         <p className="p-4 text-kit-muted">{s.empty}</p>
       ) : (
-        <ul role="tabpanel" aria-label={s.tabs[tab]}>
-          {shown.map((item) => (
-            <RunRow
-              key={`${item.id}:${item.version}`}
-              item={item}
-              s={s}
-              {...(onApprove ? { onApprove } : {})}
-              {...(onReject ? { onReject } : {})}
-            />
-          ))}
-        </ul>
+        <div role="tabpanel" aria-label={s.tabs[tab]}>
+          <ul>
+            {shown.map((item) => (
+              <RunRow
+                key={`${item.id}:${item.version}`}
+                item={item}
+                s={s}
+                {...(onApprove ? { onApprove } : {})}
+                {...(onReject ? { onReject } : {})}
+              />
+            ))}
+          </ul>
+        </div>
       )}
     </section>
   );

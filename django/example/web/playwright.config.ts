@@ -9,22 +9,36 @@ const origins = THEMES.map((_, i) => `http://localhost:${port(i)}`).join(",");
 export default defineConfig({
   testDir: "e2e",
   timeout: 30_000,
-  expect: { timeout: 5_000 },
   fullyParallel: false,
   workers: 1,
   forbidOnly: !!process.env.CI,
   retries: 0,
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   use: { trace: "retain-on-failure", locale: "ko-KR", timezoneId: "Asia/Seoul" },
-  projects: THEMES.map((theme, i) => ({
-    name: theme,
-    use: {
+  // 시각 기준선(M8 판정 ①, `ui/visual/baseline/<타입>-<화면>.png`). 씨앗 그대로일 때 찍도록
+  // 캡처 프로젝트를 먼저 돌리고, 자료를 바꾸는 시나리오 프로젝트는 그 뒤에 돈다.
+  snapshotPathTemplate: "../../../ui/visual/baseline/{arg}{ext}",
+  expect: {
+    timeout: 5_000,
+    toHaveScreenshot: { maxDiffPixelRatio: 0.005, animations: "disabled" },
+  },
+  projects: THEMES.flatMap((theme, i) => {
+    const use = {
       ...(theme === "t5-mobile"
         ? { ...devices["Desktop Chrome"], viewport: { width: 390, height: 844 }, hasTouch: true }
         : { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } }),
       baseURL: `http://localhost:${port(i)}`,
-    },
-  })),
+    };
+    return [
+      { name: `visual-${theme}`, testMatch: "visual.spec.ts", use },
+      {
+        name: theme,
+        testIgnore: "visual.spec.ts",
+        dependencies: THEMES.map((t) => `visual-${t}`),
+        use,
+      },
+    ];
+  }),
   webServer: [
     {
       command: "./e2e/serve-django.sh",

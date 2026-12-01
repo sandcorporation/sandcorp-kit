@@ -72,3 +72,19 @@ test("로그인 next 는 같은 출처 길만 따른다", async ({ page, baseURL
   await signIn(page, "viewer", "//evil.example/x");
   expect(page.url()).toBe(`${baseURL}/`);
 });
+
+test("원장: 기간 칸과 AI 검색은 서버 조건으로 바뀐다", async ({ page }) => {
+  await signIn(page, "director", "/bookings");
+  const table = page.getByRole("table", { name: "예약 목록" });
+  await page.getByLabel("시작일").fill("2026-11-04");
+  await page.getByLabel("종료일").fill("2026-11-05");
+  await expect(table.getByRole("row")).toHaveCount(4);
+  await page.getByLabel("시작일").fill("");
+  await page.getByLabel("종료일").fill("");
+
+  // fake AI 는 조건을 못 읽으니 서버가 글자 검색(`q`)으로 돌린다.
+  await page.getByRole("textbox", { name: "AI 검색" }).fill("가상 학생 정");
+  await page.getByRole("button", { name: "AI 검색" }).click();
+  await expect(page.getByRole("searchbox", { name: "검색" })).toHaveValue("가상 학생 정");
+  await expect(table.getByRole("row")).toHaveCount(2);
+});

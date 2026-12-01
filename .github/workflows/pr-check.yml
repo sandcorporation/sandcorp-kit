@@ -181,7 +181,10 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: playwright-report
-          path: django/example/web/playwright-report
+          # 시각 기준선이 어긋나면 test-results 의 *-actual.png 로 기준선을 바꾼다(대표 승인).
+          path: |
+            django/example/web/playwright-report
+            django/example/web/test-results
           retention-days: 7
 
   # 행렬 전체의 결과를 모은 필수 검사 하나.

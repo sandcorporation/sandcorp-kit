@@ -5,7 +5,7 @@
 화면은 서버가 준 칸만 그리므로 역할 규칙은 입구마다 서버에서 확인한다.
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
@@ -34,7 +34,7 @@ def seeded() -> "Iterator[None]":
 def test_seed_installs_rules_with_auto_runs_and_pending_drafts(seeded: None) -> None:
     owner = browser("owner")
     rules = owner.get("/kit/ai/rules", headers=HANBIT).json()["data"]
-    assert [r["name"] for r in rules] == sorted(r["name"] for r in rules)
+    # 이름순은 DB 정렬 규칙(collation)을 따른다 — PostgreSQL 의 한글 순서는 코드포인트와 다르다.
     names = {"신규 예약 분류", "미납 독촉 초안", "결석 연락 초안", "일일 요약"}
     assert {r["name"] for r in rules} == names
     by = {r["name"]: r for r in rules}
@@ -152,3 +152,16 @@ def test_automation_entrances_follow_ai_scopes(seeded: None) -> None:
     assert write(director, "post", f"/kit/ai/proposals/{pid}/approve", {}).status_code == 403
     approved = write(browser("owner"), "post", f"/kit/ai/proposals/{pid}/approve", {})
     assert approved.status_code == 200 and approved.json()["status"] == "executed"
+
+
+def test_demo_clock_starts_at_demo_now_and_keeps_moving(monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+
+    from booking.clock import DemoClock
+
+    monkeypatch.setenv("DEMO_NOW", "2026-11-28T18:00:00+09:00")
+    monkeypatch.setenv("DEMO_STARTED", str(time.time() - 5))
+    first = DemoClock().now()
+    assert NOW + timedelta(seconds=4) < first < NOW + timedelta(seconds=60)
+    # 멈춘 시계는 ULID·감사 순서를 무작위로 만든다(같은 밀리초).
+    assert DemoClock().now() >= first

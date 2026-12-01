@@ -23,7 +23,7 @@ export function StatusBadge({ label, tone = "none" }: { label: string; tone?: To
 
 export function AiBadge({ label = "AI 초안" }: { label?: string }) {
   return (
-    <span className="inline-flex items-center rounded-kit border border-kit-line bg-kit-accent-soft px-1.5 py-0.5 text-xs text-kit-accent">
+    <span className="inline-flex items-center rounded-kit border border-kit-accent bg-kit-surface px-1.5 py-0.5 text-xs text-kit-accent">
       {label}
     </span>
   );

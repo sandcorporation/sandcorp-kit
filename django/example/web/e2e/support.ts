@@ -1,4 +1,5 @@
-import { expect, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 export const PASSWORD = "demo-pass-1234";
 
@@ -30,4 +31,50 @@ export function collectConsoleErrors(page: Page): string[] {
   });
   page.on("pageerror", (error) => errors.push(error.message));
   return errors;
+}
+
+/** 프로젝트 이름에서 타입 이름(`visual-t1-classic` → `t1-classic`). */
+export const themeOf = (projectName: string): string => projectName.replace(/^visual-/, "");
+
+/** 필수 요소가 모두 보이고 뷰포트 가로 안이며(M8 ②), 서로 겹치지 않는다(④). */
+export async function expectLaidOut(page: Page, required: readonly Locator[]): Promise<void> {
+  const viewport = page.viewportSize();
+  const boxes: { name: string; x: number; y: number; w: number; h: number }[] = [];
+  for (const locator of required) {
+    await expect(locator).toBeVisible();
+    const box = await locator.boundingBox();
+    expect(box).not.toBeNull();
+    if (!box || !viewport) continue;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(viewport.width + 0.5);
+    expect(box.y).toBeLessThan(viewport.height);
+    boxes.push({ name: String(locator), x: box.x, y: box.y, w: box.width, h: box.height });
+  }
+  const overlaps: string[] = [];
+  boxes.forEach((a, i) => {
+    for (const b of boxes.slice(i + 1)) {
+      const dx = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+      const dy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+      const inside = (p: typeof a, q: typeof a) =>
+        p.x >= q.x - 0.5 &&
+        p.y >= q.y - 0.5 &&
+        p.x + p.w <= q.x + q.w + 0.5 &&
+        p.y + p.h <= q.y + q.h + 0.5;
+      // 감싸는 요소 안의 요소(카드 안 스위치)는 겹침이 아니다.
+      if (dx > 0.5 && dy > 0.5 && !inside(a, b) && !inside(b, a))
+        overlaps.push(`${a.name} × ${b.name}`);
+    }
+  });
+  expect(overlaps).toEqual([]);
+}
+
+/** 접근성 심각(serious·critical) 위반 0(M8 ⑤). */
+export async function expectNoSeriousA11y(page: Page): Promise<void> {
+  const result = await new AxeBuilder({ page }).analyze();
+  const serious = result.violations
+    .filter((v) => v.impact === "serious" || v.impact === "critical")
+    .flatMap((v) =>
+      v.nodes.map((n) => `${v.id}: ${n.target.join(" ")} — ${n.any[0]?.message ?? ""}`),
+    );
+  expect(serious).toEqual([]);
 }

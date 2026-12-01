@@ -94,7 +94,7 @@ export function FilterBar({
   return (
     <div className="flex flex-wrap items-center gap-3">
       {/* biome-ignore lint/a11y/useSemanticElements: <search> 요소는 아직 브라우저·보조기기 지원이 고르지 않다 */}
-      <form role="search" onSubmit={submit} className="flex min-w-0 flex-1 gap-2">
+      <form role="search" onSubmit={submit} className="flex min-w-0 flex-[1_1_15rem] gap-2">
         <input
           type="search"
           aria-label={s.search}
@@ -107,7 +107,7 @@ export function FilterBar({
         </button>
       </form>
       {onAiSearch ? (
-        <form onSubmit={askAi} className="flex min-w-0 flex-1 gap-2">
+        <form onSubmit={askAi} className="flex min-w-0 flex-[1_1_15rem] gap-2">
           <input
             type="text"
             aria-label={s.ai}

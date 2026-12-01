@@ -106,7 +106,8 @@ export function TrendChart({
               key={i}
               x={x(i)}
               y={H - 6}
-              textAnchor="middle"
+              // 양 끝 날짜는 안쪽으로 붙여 그림 밖으로 잘리지 않게 한다.
+              textAnchor={i === 0 ? "start" : i === points.length - 1 ? "end" : "middle"}
               className="fill-kit-muted"
               fontSize={11}
             >

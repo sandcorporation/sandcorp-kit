@@ -1,6 +1,7 @@
 /** Tailwind 3.4 프리셋 — 색·모서리·줄 높이를 `--kit-*` 변수에 묶는다. 값은 테마 CSS 가 정한다. */
 const line = "color-mix(in srgb, var(--kit-fg) 14%, transparent)";
-const muted = "color-mix(in srgb, var(--kit-fg) 64%, var(--kit-surface))";
+// 70%: 바탕(`--kit-bg`) 위에서도 WCAG AA 4.5:1(64% 는 t1·t4 바탕에서 4.26).
+const muted = "color-mix(in srgb, var(--kit-fg) 70%, var(--kit-surface))";
 
 export const preset = {
   theme: {

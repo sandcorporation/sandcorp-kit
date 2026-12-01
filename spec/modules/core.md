@@ -174,7 +174,7 @@ class Student(TenantScoped):
 | `model` | 목록의 모델. 테넌트 모델이면 기본 매니저(문맥 테넌트)에서 시작한다 |
 | `fields` | 출력 필드 경로. `id` 는 언제나 첫 키로 나간다 |
 | `search` | `q` 대상 경로. 글자 필드만 |
-| `filters` | 경로 → 허용 조회(`exact`·`in`) |
+| `filters` | 경로 → 허용 조회(`exact`·`in`·`gte`·`lte`) |
 | `sorts` | 정렬 가능 경로 |
 | `group_by` | 집계 가능 경로 |
 | `default_sort` | `sort` 가 없을 때의 정렬(`sorts` 안). 생략하면 `id` 만 |

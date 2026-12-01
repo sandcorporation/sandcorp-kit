@@ -290,3 +290,20 @@ AI 주체가 메일(템플릿 `inquiry.reply`, 멱등 키 `proposal:<id>`)을 �
 
 approve 규칙의 초안은 원장 본인이 승인하지 못하고 다른 원장이 승인해야 메일이 나간다. 시나리오 시험
 `example/tests/test_automation_rules.py`.
+
+관리자 UI(`@sandcorp-kit/ui`, 데모 `example/web`)가 쓰는 JSON(`spec/openapi/core.yaml` 태그 `demo`):
+
+| 입구 | 스코프 | 규칙 |
+|---|---|---|
+| `GET /api/dashboard` | `booking.read` | 숫자 넷·이달 추이·할 일·오늘 요약. 할 일 `ai.pending` 은 `ai.approve`, `ai.failed` 는 `ai.read` 보유자에게만 싣는다 |
+| `POST /api/dashboard/summary` | `booking.read` | `summary.daily` 실행 → 201 `{text, ai_run, created_at}` |
+| `POST /api/bookings/search` | `booking.read` | `search.booking` 출력에서 허용 칸(`status`·`course__name`·`starts_at__gte/lte`) 중 읽을 수 있는 것만 목록 조건으로. 없으면 `q` |
+| `GET /api/bookings/{id}/next` | `booking.read` | 후보 `remind_unpaid` — 미확정·`booking.remind` 보유·열린 제안 없음 |
+| `POST /api/bookings/{id}/next/{key}` | `booking.remind` | 후보 조건을 다시 건 뒤 `remind.unpaid` 초안을 승인 대기 제안으로(201). 후보가 아니면 404 |
+
+자동화 화면은 `GET /kit/ai/rules`·`/kit/ai/connections`(`ai.read`), 규칙 켜고 끄기 `PATCH /kit/ai/rules/{id}`
+(`ai.manage`), 실행 기록·승인·반려 `/kit/ai/proposals…`(`ai.approve`, 최근 인증 — 401 `reauth_required` 면
+`POST /kit/auth/reauth/` 뒤 다시)만 부른다. 화면은 서버가 내준 칸·권한만 그리고 권한이 없으면 버튼을 만들지
+않는다 — 막는 것은 언제나 서버다. 데모 시각은 `DEMO_NOW` 에서 출발해 흐른다(`booking/clock.py`, 멈추면 ULID·
+감사 순서가 흔들린다). 시나리오 시험 `example/tests/test_ui_dashboard_automation.py`, 브라우저 시험
+`example/web/e2e/{dashboard,automation,import,visual}.spec.ts`.

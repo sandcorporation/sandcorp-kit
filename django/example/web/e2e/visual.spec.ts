@@ -1,0 +1,81 @@
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import {
+  collectConsoleErrors,
+  expectLaidOut,
+  expectNoHorizontalOverflow,
+  expectNoSeriousA11y,
+  signIn,
+  themeOf,
+} from "./support";
+
+// M8 판정 — 화면 넷 × 타입 다섯. 씨앗 그대로(고정 시각 `DEMO_NOW`)인 자료를 원장으로 찍는다.
+// 기준선은 `ui/visual/baseline/<타입>-<화면>.png`. 처음 한 번 대표가 시안과 대조해 승인한다.
+
+async function capture(page: Page, name: string, required: readonly Locator[]): Promise<void> {
+  const theme = themeOf(test.info().project.name);
+  await page.evaluate(() => document.fonts.ready);
+  await expectLaidOut(page, [page.getByRole("navigation", { name: "주 메뉴" }), ...required]);
+  await expectNoHorizontalOverflow(page);
+  await expectNoSeriousA11y(page);
+  await expect(page).toHaveScreenshot(`${theme}-${name}.png`, { fullPage: true });
+}
+
+test("대시보드", async ({ page }) => {
+  const errors = collectConsoleErrors(page);
+  await signIn(page, "director");
+  await expect(page.getByRole("region", { name: "확정 대기" })).toBeVisible();
+  await capture(page, "dashboard", [
+    page.getByRole("heading", { name: "대시보드", level: 1 }),
+    page.getByRole("heading", { name: "AI 요약" }),
+    page.getByRole("button", { name: "요약 만들기" }),
+    page.getByRole("region", { name: "확정 대기" }),
+  ]);
+  expect(errors).toEqual([]);
+});
+
+test("예약 목록", async ({ page }) => {
+  const errors = collectConsoleErrors(page);
+  await signIn(page, "director", "/bookings");
+  const table = page.getByRole("table", { name: "예약 목록" });
+  await expect(table.getByRole("link", { name: "가상 학생 김" })).toBeVisible();
+  await capture(page, "list", [
+    page.getByRole("heading", { name: "예약", level: 1 }),
+    page.getByRole("searchbox", { name: "검색" }),
+    page.getByRole("button", { name: "검색", exact: true }),
+    page.getByLabel("시작일"),
+    page.getByRole("textbox", { name: "AI 검색" }),
+    page.getByRole("button", { name: "만료" }),
+    page.getByRole("button", { name: "엑셀 내보내기" }),
+    table.getByRole("columnheader", { name: /학생/ }),
+  ]);
+  expect(errors).toEqual([]);
+});
+
+test("예약 상세", async ({ page }) => {
+  const errors = collectConsoleErrors(page);
+  await signIn(page, "director", "/bookings");
+  await page
+    .getByRole("table", { name: "예약 목록" })
+    .getByRole("link", { name: "가상 학생 김" })
+    .click();
+  await expect(page.getByRole("list", { name: "처리 이력" })).toBeVisible();
+  await capture(page, "detail", [
+    page.getByRole("heading", { name: /^예약 \d+$/, level: 1 }),
+    page.getByLabel("메모"),
+    page.getByRole("button", { name: "저장" }),
+  ]);
+  expect(errors).toEqual([]);
+});
+
+test("자동화", async ({ page }) => {
+  const errors = collectConsoleErrors(page);
+  await signIn(page, "director", "/automation");
+  const tabs = page.getByRole("tablist", { name: "실행 기록" });
+  await expect(tabs.getByRole("tab", { name: "승인 대기 3" })).toBeVisible();
+  await capture(page, "automation", [
+    page.getByRole("heading", { name: "AI 자동화", level: 1 }),
+    page.getByRole("article", { name: "신규 예약 분류" }),
+    page.getByRole("switch", { name: "신규 예약 분류 켜기" }),
+  ]);
+  expect(errors).toEqual([]);
+});

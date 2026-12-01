@@ -80,7 +80,7 @@ export const THEMES: Readonly<Record<ThemeName, Theme>> = {
       "--kit-shadow": "none",
       "--kit-accent-soft": "#f0f3f2",
       "--kit-nav-bg": "#ffffff",
-      "--kit-nav-fg": "#8a8f98",
+      "--kit-nav-fg": "#6b7079",
       "--kit-ok": "#4f7a5a",
       "--kit-warn": "#a0702e",
       "--kit-bad": "#a54a44",

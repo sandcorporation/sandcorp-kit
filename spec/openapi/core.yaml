@@ -81,6 +81,179 @@ paths:
           $ref: "#/components/responses/Error"
         "403":
           $ref: "#/components/responses/Error"
+  /api/dashboard:
+    get:
+      tags: [demo]
+      operationId: getDashboard
+      summary: 대시보드 — 숫자 넷·이달 1일~오늘 추이·할 일·오늘 AI 요약
+      description: >-
+        스코프 `booking.read`. 할 일 `ai.pending` 은 `ai.approve`, `ai.failed` 는 `ai.read` 가 있을
+        때만 싣는다(화면이 가리는 것이 아니라 서버가 뺀다). 시각은 키트 시계(데모 `DEMO_NOW`).
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+      responses:
+        "200":
+          description: 대시보드
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [date, stats, trend, tasks, summary]
+                properties:
+                  date: {type: string, format: date}
+                  stats:
+                    type: array
+                    items:
+                      type: object
+                      required: [key, label, value]
+                      properties:
+                        key: {type: string}
+                        label: {type: string}
+                        value: {type: number}
+                        unit: {type: string}
+                  trend:
+                    type: array
+                    items:
+                      type: object
+                      required: [date, value]
+                      properties:
+                        date: {type: string, format: date}
+                        value: {type: integer}
+                  tasks:
+                    type: array
+                    items:
+                      type: object
+                      required: [key, label, href]
+                      properties:
+                        key: {type: string, enum: [bookings.requested, ai.pending, ai.failed]}
+                        label: {type: string}
+                        href: {type: string}
+                        tone: {type: string}
+                  summary:
+                    oneOf:
+                      - $ref: "#/components/schemas/DemoSummary"
+                      - type: "null"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+  /api/dashboard/summary:
+    post:
+      tags: [demo]
+      operationId: createDashboardSummary
+      summary: 오늘 AI 요약 만들기(`summary.daily`, 데모는 fake)
+      description: 스코프 `booking.read`. 월 한도를 넘으면 429 `ai_budget_exceeded`.
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+      responses:
+        "201":
+          description: 만든 요약
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DemoSummary"}
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+  /api/bookings/search:
+    post:
+      tags: [demo]
+      operationId: searchBookingsNaturalLanguage
+      summary: 자연어 검색 → 목록 조건
+      description: >-
+        스코프 `booking.read`. AI 용도 `search.booking` 의 JSON 출력에서 `status`·`course__name`·
+        `starts_at__gte`·`starts_at__lte` 가운데 부른 사람이 읽을 수 있는 칸만 남긴다. 남는 것이 없으면
+        `{"q": text}`. 목록 규칙(허용 조회·읽기 권한)은 이 조건으로 `GET /api/bookings` 를 부를 때 다시 건다.
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: {type: string, minLength: 1, maxLength: 200}
+      responses:
+        "200":
+          description: 목록 조건
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [query]
+                properties:
+                  query:
+                    type: object
+                    properties:
+                      q: {type: string}
+                      filter:
+                        type: object
+                        additionalProperties: {type: string}
+              examples:
+                filter: {value: {query: {filter: {status: requested}}}}
+                fallback: {value: {query: {q: 가상 학생 김}}}
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+  /api/bookings/{id}/next:
+    get:
+      tags: [demo]
+      operationId: listBookingNextActions
+      summary: 예약의 AI 추천 다음 행동
+      description: >-
+        스코프 `booking.read`. 후보 `remind_unpaid` 는 미확정 예약·부른 사람에게 `booking.remind`·열린
+        제안 없음일 때만. 권한 없는 사람에게는 빈 목록.
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      responses:
+        "200":
+          description: 후보
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [key, label]
+                      properties:
+                        key: {type: string, enum: [remind_unpaid]}
+                        label: {type: string}
+                        reason: {type: string}
+        "404":
+          $ref: "#/components/responses/Error"
+  /api/bookings/{id}/next/{key}:
+    post:
+      tags: [demo]
+      operationId: proposeBookingNextAction
+      summary: 다음 행동을 승인 대기 제안으로 올리기
+      description: >-
+        GET 의 후보 조건을 다시 건다 — `booking.remind` 없으면 403, 지금 후보가 아닌 `key`(모르는 것·열린
+        제안이 있음·미확정 아님)는 404. 만든 제안은 `ai.md` 승인 큐를 따른다(자기 승인 금지).
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - {name: id, in: path, required: true, schema: {type: integer}}
+        - {name: key, in: path, required: true, schema: {type: string}}
+      responses:
+        "201":
+          description: 만든 제안(`status = pending`, `ai_draft = true`). 모양은 `ai.yaml` Proposal
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
 components:
   parameters:
     X-Tenant:
@@ -104,7 +277,8 @@ components:
       style: deepObject
       explode: true
       description: >-
-        `filter[<경로>]=<값>` 또는 `filter[<경로>__in]=a,b`. 허용 목록 밖·읽을 수 없는·없는 경로는
+        `filter[<경로>]=<값>`, `filter[<경로>__in]=a,b`, `filter[<경로>__gte]`·`filter[<경로>__lte]`(이상·이하,
+        날짜시각 필드에 날짜만 주면 그날 0시). 허용 목록 밖·읽을 수 없는·없는 경로는
         모두 같은 400 `invalid_filter`.
       schema:
         type: object
@@ -132,6 +306,13 @@ components:
       required: false
       schema: {type: integer, minimum: 1, maximum: 200, default: 50}
   schemas:
+    DemoSummary:
+      type: object
+      required: [text, ai_run, created_at]
+      properties:
+        text: {type: string}
+        ai_run: {type: string, description: AiRun id}
+        created_at: {type: string, format: date-time}
     Ready:
       type: object
       required: [status, checks]
