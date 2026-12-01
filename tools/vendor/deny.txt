@@ -1,0 +1,6 @@
+# 납품 묶음에 들어가면 안 되는 이 저장소 고유의 내부 이름(정규식, 한 줄에 하나).
+# 이 파일은 소스 묶음(vendor/src)에서 빠진다. 실제 호스트 이름은 여기 적지 않고 --deny-file 로 준다.
+sandcorporation
+sandcorp-auth
+sandcorp-flow
+business/kmong

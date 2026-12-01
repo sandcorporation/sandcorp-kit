@@ -1,10 +1,12 @@
-import { defineConfig, devices } from "@playwright/test";
+import { defineConfig, devices, type Project } from "@playwright/test";
 
 // 타입 다섯 × Next 서버 하나씩(`KIT_THEME` 는 요청 때 읽는다). Django 는 하나를 같이 쓴다.
 const THEMES = ["t1-classic", "t2-minimal", "t3-dark", "t4-dense", "t5-mobile"] as const;
 const DJANGO_PORT = 8765;
 const port = (i: number) => 3101 + i;
 const origins = THEMES.map((_, i) => `http://localhost:${port(i)}`).join(",");
+// 시각 기준선은 키트 저장소 안에서만 잰다. 납품 묶음 시험(고객 저장소 꼴)은 `KIT_VISUAL=0`.
+const visual = process.env.KIT_VISUAL !== "0";
 
 export default defineConfig({
   testDir: "e2e",
@@ -22,21 +24,18 @@ export default defineConfig({
     timeout: 5_000,
     toHaveScreenshot: { maxDiffPixelRatio: 0.005, animations: "disabled" },
   },
-  projects: THEMES.flatMap((theme, i) => {
+  projects: THEMES.flatMap((theme, i): Project[] => {
     const use = {
       ...(theme === "t5-mobile"
         ? { ...devices["Desktop Chrome"], viewport: { width: 390, height: 844 }, hasTouch: true }
         : { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } }),
       baseURL: `http://localhost:${port(i)}`,
     };
+    const scenario = { name: theme, testIgnore: "visual.spec.ts", use };
+    if (!visual) return [scenario];
     return [
       { name: `visual-${theme}`, testMatch: "visual.spec.ts", use },
-      {
-        name: theme,
-        testIgnore: "visual.spec.ts",
-        dependencies: THEMES.map((t) => `visual-${t}`),
-        use,
-      },
+      { ...scenario, dependencies: THEMES.map((t) => `visual-${t}`) },
     ];
   }),
   webServer: [

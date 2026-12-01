@@ -1,0 +1,318 @@
+"""`tools/kit_vendor.py` — 납품 묶음의 해시·내부 이름·출처·라이선스 검사(K24, spec/vendor.md).
+
+묶음 전체를 만들고 두 컨테이너에서 빌드·시험하는 판정은 CI `vendor` 잡(`tools/vendor-check.sh`).
+이 파일도 소스 묶음에 들어가 검사받으므로 내부 이름은 글자 그대로 적지 않고 이어 붙인다.
+"""
+
+import importlib.util
+import io
+import json
+import sys
+import tarfile
+import zipfile
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _load() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("kit_vendor", ROOT / "tools/kit_vendor.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclass 가 모듈을 찾는다
+    spec.loader.exec_module(module)
+    return module
+
+
+kv = _load()
+
+SSH = "ssh:" + "//build@internal.example/kit.git"
+ORG = "sandcorp" + "oration"
+GHP = "npm.pkg." + "github.com"
+
+
+def _tgz(members: dict[str, str]) -> bytes:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for name, text in members.items():
+            data = text.encode()
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+def _zip(members: dict[str, str]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, text in members.items():
+            archive.writestr(name, text)
+    return buffer.getvalue()
+
+
+def _write(path: Path, data: bytes | str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(data, str):
+        path.write_text(data, encoding="utf-8")
+    else:
+        path.write_bytes(data)
+
+
+def _vendor(tmp_path: Path) -> Path:
+    vendor = tmp_path / "vendor"
+    _write(vendor / "LICENSE.md", "사용권")
+    _write(vendor / "NOTICE.md", "고지")
+    _write(vendor / "python/sandcorp_kit-0.1.0-py3-none-any.whl", _zip({"a/b.py": "x = 1\n"}))
+    _write(vendor / "npm/sandcorp-kit-ui-0.1.0.tgz", _tgz({"package/index.js": "export {}\n"}))
+    return vendor
+
+
+# ── SHA256SUMS ─────────────────────────────────────────────────────────────────
+
+
+def test_sums_round_trip_and_every_kind_of_drift(tmp_path: Path) -> None:
+    vendor = _vendor(tmp_path)
+    kv.write_sums(vendor)
+    lines = (vendor / "SHA256SUMS").read_text().splitlines()
+    assert [line.split("  ")[1] for line in lines] == sorted(
+        ["LICENSE.md", "NOTICE.md", "npm/sandcorp-kit-ui-0.1.0.tgz",
+         "python/sandcorp_kit-0.1.0-py3-none-any.whl"]
+    )  # fmt: skip
+    assert kv.verify_sums(vendor) == []
+
+    (vendor / "NOTICE.md").write_text("바뀜")
+    (vendor / "LICENSE.md").unlink()
+    _write(vendor / "extra.txt", "더함")
+    assert kv.verify_sums(vendor) == [
+        "빠짐: LICENSE.md",
+        "목록에 없음: extra.txt",
+        "해시 다름: NOTICE.md",
+    ]
+
+
+def test_sums_missing_file(tmp_path: Path) -> None:
+    assert kv.verify_sums(_vendor(tmp_path)) == ["SHA256SUMS 없음"]
+
+
+# ── 내부 이름 ──────────────────────────────────────────────────────────────────
+
+
+def test_internal_names_found_inside_every_kit_artifact(tmp_path: Path) -> None:
+    vendor = _vendor(tmp_path)
+    _write(vendor / "python/sandcorp_kit-0.1.0-py3-none-any.whl", _zip({"k/x.py": f"# {SSH}\n"}))
+    _write(vendor / "python/sandcorp_kit-0.1.0.tar.gz", _tgz({"k/PKG-INFO": f"Home: {ORG}\n"}))
+    _write(vendor / "npm/sandcorp-kit-ui-0.1.0.tgz", _tgz({"package/.npmrc": "x"}))
+    _write(
+        vendor / "npm/sandcorp-kit-ui-0.1.0.tgz",
+        _tgz({"package/package.json": json.dumps({"publishConfig": f"https://{GHP}"})}),
+    )
+    _write(
+        vendor / "src/sandcorp-kit-0.1.0.tar.gz",
+        _tgz({"sandcorp-kit-0.1.0/a.md": "kit.ts" + ".net"}),
+    )
+    _write(vendor / "README.md", "git@" + "example.com:team/kit.git")
+
+    hits = kv.scan_internal(vendor, kv.deny_patterns(None))
+    assert sorted(h.split("!")[0].split(":")[0] for h in hits) == [
+        "README.md",
+        "npm/sandcorp-kit-ui-0.1.0.tgz",
+        "python/sandcorp_kit-0.1.0-py3-none-any.whl",
+        "python/sandcorp_kit-0.1.0.tar.gz",
+        "src/sandcorp-kit-0.1.0.tar.gz",
+    ]
+
+
+def test_repo_deny_list_and_extra_deny_file(tmp_path: Path) -> None:
+    extra = tmp_path / "deny.txt"
+    extra.write_text("# 주석\nbuild-box-\\d+\\.corp\n")
+    deny = kv.deny_patterns(extra)
+    assert deny.search("pip install " + "sandcorp" + "-auth" + "kit")
+    assert deny.search("https://build-box-7.corp/simple")
+    assert not deny.search("https://pypi.org/simple · demo.sandcorp.co.kr · @sandcorp-kit/ui")
+
+
+def test_missing_extra_deny_file_is_an_error(tmp_path: Path) -> None:
+    with pytest.raises(kv.VendorError):
+        kv.deny_patterns(tmp_path / "없음.txt")
+
+
+def test_third_party_contents_are_not_scanned_but_names_and_cache_index_are(
+    tmp_path: Path,
+) -> None:
+    vendor = _vendor(tmp_path)
+    # 제3자 휠 본문의 ssh 주소는 그쪽 사정 — 출처는 잠금 검사가 본다.
+    _write(vendor / "wheelhouse/thirdparty-1.0-py3-none-any.whl", _zip({"t/README": SSH}))
+    _write(vendor / "npm-cache/_cacache/content-v2/sha512/aa/bb", _tgz({"package/x": SSH}))
+    clean = kv.scan_internal(vendor, kv.deny_patterns(None))
+    assert clean == []
+
+    _write(vendor / f"wheelhouse/{ORG}_tool-1.0-py3-none-any.whl", _zip({}))
+    _write(vendor / "npm-cache/_cacache/index-v5/aa/bb", f"https://{GHP}/x.tgz")
+    hits = kv.scan_internal(vendor, kv.deny_patterns(None))
+    assert len(hits) == 2
+
+
+def test_harness_files_in_source_bundle_are_exempt_only_there(tmp_path: Path) -> None:
+    vendor = _vendor(tmp_path)
+    line = f"--add-host {GHP}:127.0.0.1"
+    _write(
+        vendor / "src/sandcorp-kit-0.1.0.tar.gz",
+        _tgz({"sandcorp-kit-0.1.0/tools/vendor-check.sh": line, "sandcorp-kit-0.1.0/x.sh": line}),
+    )
+    hits = kv.scan_internal(vendor, kv.deny_patterns(None))
+    assert [h.split(": ")[0] for h in hits] == [
+        "src/sandcorp-kit-0.1.0.tar.gz!sandcorp-kit-0.1.0/x.sh"
+    ]
+
+
+# ── 출처 ───────────────────────────────────────────────────────────────────────
+
+
+def test_uv_lock_only_pypi_and_vendor_paths(tmp_path: Path) -> None:
+    lock = tmp_path / "uv.lock"
+    lock.write_text(
+        """
+[[package]]
+name = "django"
+source = { registry = "https://pypi.org/simple" }
+
+[[package]]
+name = "sandcorp-kit"
+source = { path = "vendor/python/sandcorp_kit-0.1.0-py3-none-any.whl" }
+
+[[package]]
+name = "private"
+source = { registry = "https://pkgs.example.com/simple" }
+
+[[package]]
+name = "fork"
+source = { git = "https://example.com/fork.git?rev=1" }
+"""
+    )
+    problems = kv.check_uv_lock(lock)
+    assert [p.split(":")[1].split()[0] for p in problems] == ["private", "fork"]
+
+
+def test_npm_lock_only_npmjs_and_file(tmp_path: Path) -> None:
+    lock = tmp_path / "package-lock.json"
+    lock.write_text(
+        json.dumps(
+            {
+                "packages": {
+                    "": {"name": "web"},
+                    "node_modules/zod": {
+                        "resolved": "https://registry.npmjs.org/zod/-/zod-3.25.76.tgz"
+                    },
+                    "node_modules/@sandcorp-kit/ui": {"resolved": "file:../vendor/npm/x.tgz"},
+                    "node_modules/linked": {"resolved": "../ui", "link": True},
+                    "node_modules/@acme/x": {"resolved": "https://npm.example.com/x.tgz"},
+                }
+            }
+        )
+    )
+    assert kv.check_npm_lock(lock) == [
+        "package-lock.json: node_modules/@acme/x 출처 https://npm.example.com/x.tgz"
+    ]
+
+
+def test_npmrc_registry_must_be_npmjs(tmp_path: Path) -> None:
+    (tmp_path / ".npmrc").write_text(
+        "install-links=true\nregistry=https://registry.npmjs.org\n@acme:registry=https://npm.example.com/\n"
+    )
+    assert kv.check_npmrc(tmp_path) == [".npmrc: @acme:registry=https://npm.example.com/"]
+
+
+# ── 라이선스 ───────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("text", "gpl"),
+    [
+        ("License-Expression: GPL-3.0-only", True),
+        ("License: AGPL-3.0-or-later", True),
+        ("Classifier: License :: OSI Approved :: GNU General Public License v3 (GPLv3)", True),
+        ("Classifier: License :: OSI Approved :: GNU Affero General Public License v3", True),
+        ("License-Expression: LGPL-2.1-or-later", False),
+        (
+            "Classifier: License :: OSI Approved :: GNU Lesser General Public License v3 (LGPLv3)",
+            False,
+        ),
+        ("License-Expression: Apache-2.0 OR BSD-3-Clause", False),
+        ("MIT", False),
+    ],
+)
+def test_gpl_detection(text: str, gpl: bool) -> None:
+    assert kv.is_gpl(text) is gpl
+
+
+def test_license_check_reads_wheel_metadata_and_npm_lock(tmp_path: Path) -> None:
+    wheelhouse = tmp_path / "wheelhouse"
+    meta = "Metadata-Version: 2.4\nName: {n}\nLicense-Expression: {lic}\n\nbody GPL mention\n"
+    for name, lic in (("ok", "MIT"), ("bad", "GPL-2.0-only")):
+        _write(
+            wheelhouse / f"{name}-1.0-py3-none-any.whl",
+            _zip({f"{name}-1.0.dist-info/METADATA": meta.format(n=name, lic=lic)}),
+        )
+    lock = tmp_path / "package-lock.json"
+    lock.write_text(
+        json.dumps(
+            {
+                "packages": {
+                    "node_modules/a": {"license": "MIT"},
+                    "node_modules/b": {"license": "AGPL-3.0"},
+                }
+            }
+        )
+    )
+    assert kv.check_licenses(wheelhouse, lock) == [
+        "bad-1.0-py3-none-any.whl: License-Expression: GPL-2.0-only",
+        "node_modules/b: AGPL-3.0",
+    ]
+
+
+# ── npm 캐시 플랫폼 ────────────────────────────────────────────────────────────
+
+
+def test_npm_cache_keeps_only_packages_for_the_target_platform() -> None:
+    url = "https://registry.npmjs.org/{}/-/x.tgz"
+    lock = {
+        "packages": {
+            "": {},
+            "node_modules/a": {"resolved": url.format("a")},
+            "node_modules/swc-linux-gnu": {
+                "resolved": url.format("swc-linux-gnu"), "os": ["linux"], "cpu": ["x64"],
+                "libc": ["glibc"],
+            },
+            "node_modules/swc-linux-musl": {
+                "resolved": url.format("swc-linux-musl"), "os": ["linux"], "cpu": ["x64"],
+                "libc": ["musl"],
+            },
+            "node_modules/swc-darwin": {"resolved": url.format("swc-darwin"), "os": ["darwin"]},
+            "node_modules/not-arm": {"resolved": url.format("not-arm"), "cpu": ["!arm64"]},
+            "node_modules/kit": {"resolved": "file:../vendor/npm/x.tgz"},
+        }
+    }  # fmt: skip
+    target = kv.Platform(os="linux", cpu="x64", libc="glibc")
+    assert kv.npm_urls(lock, target) == [url.format(n) for n in ("a", "not-arm", "swc-linux-gnu")]
+    arm = kv.Platform(os="linux", cpu="arm64", libc="glibc")
+    assert url.format("not-arm") not in kv.npm_urls(lock, arm)
+
+
+# ── 검사 묶음(CLI) ─────────────────────────────────────────────────────────────
+
+
+def test_check_command_reports_contract_text_and_exit_code(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    vendor = _vendor(tmp_path)
+    (vendor / "NOTICE.md").unlink()
+    kv.write_sums(vendor)
+    assert kv.main(["check", str(tmp_path)]) == 1
+    assert "계약 문구 — vendor/NOTICE.md 없음" in capsys.readouterr().err
+
+    _write(vendor / "NOTICE.md", "고지")
+    kv.write_sums(vendor)
+    assert kv.main(["check", str(tmp_path)]) == 0

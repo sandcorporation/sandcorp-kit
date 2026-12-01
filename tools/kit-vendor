@@ -1,0 +1,3 @@
+#!/usr/bin/env sh
+# 납품 묶음 — tools/kit_vendor.py (spec/vendor.md).
+exec python3 "$(dirname "$0")/kit_vendor.py" "$@"

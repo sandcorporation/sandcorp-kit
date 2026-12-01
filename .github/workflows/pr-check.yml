@@ -187,19 +187,36 @@ jobs:
             django/example/web/test-results
           retention-days: 7
 
+  # 납품 묶음(K24, spec/vendor.md): 데모를 고객 저장소 꼴로 묶어 ① 공개 레지스트리만 ② 완전 차단에서 빌드·시험.
+  vendor:
+    name: 납품 묶음 (공개 레지스트리·완전 차단)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: "22"
+      - run: tools/kit-vendor demo "$RUNNER_TEMP/demo" --with-deps
+      - run: tools/vendor-check.sh "$RUNNER_TEMP/demo" online offline
+
   # 행렬 전체의 결과를 모은 필수 검사 하나.
   pr-check:
     name: pr-check
     if: always()
-    needs: [postgres, mysql, extras, ui, web]
+    needs: [postgres, mysql, extras, ui, web, vendor]
     runs-on: ubuntu-24.04
     steps:
       - run: >-
           test "$POSTGRES" = success && test "$MYSQL" = success && test "$EXTRAS" = success
-          && test "$UI" = success && test "$WEB" = success
+          && test "$UI" = success && test "$WEB" = success && test "$VENDOR" = success
         env:
           POSTGRES: ${{ needs.postgres.result }}
           MYSQL: ${{ needs.mysql.result }}
           EXTRAS: ${{ needs.extras.result }}
           UI: ${{ needs.ui.result }}
           WEB: ${{ needs.web.result }}
+          VENDOR: ${{ needs.vendor.result }}
