@@ -55,10 +55,6 @@ class Membership(models.Model):
 _S = TypeVar("_S", bound="TenantScoped")
 
 
-class TenantQuerySet(models.QuerySet[_S]):
-    pass
-
-
 class TenantManager(models.Manager[_S]):
     """기본 매니저. 문맥 테넌트로 거른다(문맥이 없으면 `NoTenantContext`).
 

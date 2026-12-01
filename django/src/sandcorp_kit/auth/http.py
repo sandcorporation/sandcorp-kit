@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import functools
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import Concatenate
 
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect, JsonResponse
@@ -31,9 +31,10 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from sandcorp_kit.auth import session, social
-from sandcorp_kit.auth.conf import modes
+from sandcorp_kit.auth.conf import SESSION, modes
 from sandcorp_kit.auth.models import ExternalIdentity, TotpDevice
 from sandcorp_kit.core.errors import InvalidArgs, NotFound
+from sandcorp_kit.core.responses import json_response
 
 
 def _body(
@@ -57,10 +58,6 @@ def _body(
     return {k: v for k, v in body.items()}
 
 
-def _json(data: Mapping[str, object], status: int = 200) -> JsonResponse:
-    return JsonResponse(data, status=status, json_dumps_params={"ensure_ascii": False})
-
-
 def _signed_in(request: HttpRequest) -> None:
     session.signed_in_user(request)
 
@@ -74,13 +71,15 @@ def csrf(request: HttpRequest) -> HttpResponse:
 @require_POST
 def login(request: HttpRequest) -> JsonResponse:
     body = _body(request, {"username", "password"})
-    return _json({"status": session.login_password(request, body["username"], body["password"])})
+    return json_response(
+        {"status": session.login_password(request, body["username"], body["password"])}
+    )
 
 
 @require_POST
 def login_totp(request: HttpRequest) -> JsonResponse:
     session.login_totp(request, _body(request, {"code"})["code"])
-    return _json({"status": "ok"})
+    return json_response({"status": "ok"})
 
 
 @require_POST
@@ -92,7 +91,7 @@ def logout(request: HttpRequest) -> HttpResponse:
 @require_GET
 def current(request: HttpRequest) -> JsonResponse:
     user = session.signed_in_user(request)
-    return _json(
+    return json_response(
         {
             "user": str(user.pk),
             "display": user.get_username(),
@@ -120,7 +119,7 @@ def password(request: HttpRequest) -> HttpResponse:
 @require_POST
 def password_reset(request: HttpRequest) -> JsonResponse:
     session.request_password_reset(_body(request, {"email"})["email"])
-    return _json({"status": "sent"}, status=202)
+    return json_response({"status": "sent"}, status=202)
 
 
 @require_POST
@@ -136,7 +135,7 @@ def totp(request: HttpRequest) -> HttpResponse:
     if request.method == "DELETE":
         session.totp_disable(request)
         return HttpResponse(status=204)
-    return _json(session.totp_setup(request), status=201)
+    return json_response(session.totp_setup(request), status=201)
 
 
 @require_POST
@@ -169,7 +168,7 @@ def social_callback(request: HttpRequest, provider: str) -> HttpResponse:
         status = social.sign_in(request, result.profile)
     if result.next_url and status != "totp_required":
         return HttpResponseRedirect(result.next_url)
-    return _json({"status": status, "provider": provider})
+    return json_response({"status": status, "provider": provider})
 
 
 @require_GET
@@ -186,7 +185,7 @@ def social_identities(request: HttpRequest) -> JsonResponse:
         }
         for row in rows
     ]
-    return _json({"items": items})
+    return json_response({"items": items})
 
 
 @require_http_methods(["DELETE"])
@@ -202,7 +201,7 @@ def _session_mode[**P](
 
     @functools.wraps(view)
     def gated(request: HttpRequest, /, *args: P.args, **kwargs: P.kwargs) -> HttpResponse:
-        if "session" not in modes():
+        if SESSION not in modes():
             raise NotFound("세션 로그인이 꺼져 있다")
         return view(request, *args, **kwargs)
 
@@ -223,31 +222,11 @@ def auth_urls() -> list[URLPattern]:
         _route("reauth/", reauth, "kit-auth-reauth"),
         _route("password/", password, "kit-auth-password"),
         _route("password/reset/", password_reset, "kit-auth-password-reset"),
-        path(
-            "password/reset/confirm/",
-            _session_mode(password_reset_confirm),
-            name="kit-auth-reset-confirm",
-        ),
+        _route("password/reset/confirm/", password_reset_confirm, "kit-auth-reset-confirm"),
         _route("totp/", totp, "kit-auth-totp"),
         _route("totp/confirm/", totp_confirm, "kit-auth-totp-confirm"),
-        path(
-            "social/identities/",
-            _session_mode(social_identities),
-            name="kit-auth-social-identities",
-        ),
-        path(
-            "social/identities/<int:identity_id>/",
-            _session_mode(social_unlink),
-            name="kit-auth-social-unlink",
-        ),
-        path(
-            "social/<str:provider>/start/",
-            _session_mode(social_start),
-            name="kit-auth-social-start",
-        ),
-        path(
-            "social/<str:provider>/callback/",
-            _session_mode(social_callback),
-            name="kit-auth-social-callback",
-        ),
+        _route("social/identities/", social_identities, "kit-auth-social-identities"),
+        _route("social/identities/<int:identity_id>/", social_unlink, "kit-auth-social-unlink"),
+        _route("social/<str:provider>/start/", social_start, "kit-auth-social-start"),
+        _route("social/<str:provider>/callback/", social_callback, "kit-auth-social-callback"),
     ]

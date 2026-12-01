@@ -6,8 +6,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager
 from datetime import UTC, datetime, timedelta
 from typing import Protocol, cast
 
@@ -15,6 +14,7 @@ from django.utils import timezone
 from django.utils.module_loading import import_string
 
 from sandcorp_kit.core.conf import kit_settings
+from sandcorp_kit.core.override import Override
 
 
 class Clock(Protocol):
@@ -39,12 +39,12 @@ class FixedClock:
         self.at += timedelta(seconds=seconds)
 
 
-_overrides: list[Clock] = []
+_override: Override[Clock] = Override()
 
 
 def clock() -> Clock:
-    if _overrides:
-        return _overrides[-1]
+    if (value := _override.current()) is not None:
+        return value
     path = kit_settings().get("CLOCK", "sandcorp_kit.core.clock.SystemClock")
     return cast(Clock, import_string(str(path))())
 
@@ -53,10 +53,5 @@ def now() -> datetime:
     return clock().now()
 
 
-@contextmanager
-def use_clock(value: Clock) -> Iterator[Clock]:
-    _overrides.append(value)
-    try:
-        yield value
-    finally:
-        _overrides.remove(value)
+def use_clock(value: Clock) -> AbstractContextManager[Clock]:
+    return _override.use(value)

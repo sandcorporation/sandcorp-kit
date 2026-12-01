@@ -11,7 +11,7 @@ from sandcorp_kit.core import phone
 from sandcorp_kit.core.errors import InvalidArgs, KitConfigError
 from sandcorp_kit.core.fields import FieldRule, FieldRules
 from sandcorp_kit.core.ids import new_ulid
-from sandcorp_kit.core.models import Tenant, TenantManager, TenantQuerySet, TenantScoped
+from sandcorp_kit.core.models import Tenant, TenantManager, TenantScoped
 
 
 class ChannelKind(models.TextChoices):
@@ -137,7 +137,7 @@ def _with_key(values: dict[str, Any]) -> dict[str, Any]:  # Any: ORM 키워드 �
 _NORMALIZED: ContextVar[bool] = ContextVar("kit_notify_optout_normalized", default=False)
 
 
-class OptOutQuerySet(TenantQuerySet["OptOut"]):
+class OptOutQuerySet(models.QuerySet["OptOut"]):
     """기본 매니저로 가는 쓰기 길마다 `recipient` 를 `opt_out_key` 로 — `create`·`get_or_create`·
     `update_or_create`(조회 키도)·`bulk_create`·`bulk_update`·`update`. `_base_manager`·raw SQL 은
     거치지 않는다(이전·시험의 옛 모양 행 만들기에만 쓴다)."""

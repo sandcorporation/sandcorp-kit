@@ -31,6 +31,7 @@ from sandcorp_kit.ai.models import AiBudget, AiRun, Proposal, Rule, RuleRun
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.errors import InvalidArgs
 from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
+from sandcorp_kit.core.responses import json_response
 from sandcorp_kit.perm.check import require
 
 PrincipalOf = Callable[[HttpRequest], Principal]
@@ -141,10 +142,6 @@ def rule_run_json(run: RuleRun) -> dict[str, object]:
     }
 
 
-def _json(data: Mapping[str, object]) -> JsonResponse:
-    return JsonResponse(data, json_dumps_params={"ensure_ascii": False})
-
-
 def _body(request: HttpRequest, allowed: set[str]) -> Mapping[str, object]:
     try:
         body = json.loads(request.body or b"{}")
@@ -196,14 +193,14 @@ def ai_urls(principal_of: PrincipalOf) -> list[URLPattern]:
             found = found.filter(purpose=purpose)
         if status := request.GET.get("status"):
             found = found.filter(status=status)
-        return _json({"data": [run_json(run) for run in found[:50]]})
+        return json_response({"data": [run_json(run) for run in found[:50]]})
 
     @require_GET
     def month_budget(request: HttpRequest) -> JsonResponse:
         require(principal_of(request), READ_SCOPE)
         month = budget.month_of(now())
         row = AiBudget.objects.filter(month=month).first()
-        return _json(
+        return json_response(
             {
                 "month": month,
                 "limit_krw": str(budget.monthly_limit()),
@@ -220,7 +217,7 @@ def ai_urls(principal_of: PrincipalOf) -> list[URLPattern]:
             if status not in Proposal.Status.values:
                 raise InvalidArgs("모르는 상태", fields={"filter[status]": ["invalid"]})
             found = found.filter(status=status)
-        return _json({"data": [proposal_json(p) for p in found[:50]]})
+        return json_response({"data": [proposal_json(p) for p in found[:50]]})
 
     @require_POST
     def approve(request: HttpRequest, proposal_id: str) -> JsonResponse:
@@ -233,14 +230,14 @@ def ai_urls(principal_of: PrincipalOf) -> list[URLPattern]:
             version=_version(body),
             note=_text(body, "note") or "",
         )
-        return _json(proposal_json(done))
+        return json_response(proposal_json(done))
 
     @require_POST
     def reject(request: HttpRequest, proposal_id: str) -> JsonResponse:
         principal = _decider(request, principal_of)
         body = _body(request, {"note", "version"})
         note = _text(body, "note", required=True) or ""
-        return _json(
+        return json_response(
             proposal_json(queue.reject(principal, proposal_id, note=note, version=_version(body)))
         )
 
@@ -248,7 +245,7 @@ def ai_urls(principal_of: PrincipalOf) -> list[URLPattern]:
     def rule_list(request: HttpRequest) -> JsonResponse:
         require(principal_of(request), READ_SCOPE)
         found = Rule.objects.order_by("name", "pk")
-        return _json({"data": [rule_json(r, s) for r, s in rules.with_stats(found)]})
+        return json_response({"data": [rule_json(r, s) for r, s in rules.with_stats(found)]})
 
     @require_http_methods(["PATCH"])
     def rule_detail(request: HttpRequest, rule_id: int) -> JsonResponse:
@@ -266,19 +263,19 @@ def ai_urls(principal_of: PrincipalOf) -> list[URLPattern]:
             principal, rule_id, enabled=enabled, mode=mode, version=_version(body)
         )
         [(rule, stats)] = rules.with_stats(Rule.objects.filter(pk=rule.pk))
-        return _json(rule_json(rule, stats))
+        return json_response(rule_json(rule, stats))
 
     @require_GET
     def rule_runs(request: HttpRequest, rule_id: int) -> JsonResponse:
         require(principal_of(request), READ_SCOPE)
         rule = rules.load(rule_id)
         found = RuleRun.objects.filter(rule=rule).order_by("-created_at", "-pk")
-        return _json({"data": [rule_run_json(r) for r in found[:50]]})
+        return json_response({"data": [rule_run_json(r) for r in found[:50]]})
 
     @require_GET
     def connections(request: HttpRequest) -> JsonResponse:
         require(principal_of(request), READ_SCOPE)
-        return _json({"data": list_connections()})
+        return json_response({"data": list_connections()})
 
     return [
         path("runs", runs, name="kit-ai-runs"),

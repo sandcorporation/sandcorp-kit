@@ -16,7 +16,7 @@ import copy
 import hashlib
 import json
 import urllib.parse
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -115,6 +115,25 @@ class _Grant:
 def _reply(status: int, body: object) -> FakeReply:
     encoded = json.dumps(body, ensure_ascii=False).encode()
     return FakeReply(status, {"Content-Type": "application/json"}, encoded)
+
+
+def _kakao_me(body: dict[str, object], grant: _Grant) -> None:
+    body["id"] = int(grant.sub)
+    account = cast(dict[str, object], body["kakao_account"])
+    account["email"] = grant.email
+    cast(dict[str, object], account["profile"])["nickname"] = grant.name
+
+
+def _naver_me(body: dict[str, object], grant: _Grant) -> None:
+    response = cast(dict[str, object], body["response"])
+    response.update(id=grant.sub, email=grant.email, nickname=grant.name)
+
+
+# OIDC 가 아닌 제공자의 녹화 사용자 정보 파일과, 그 본문에 발급 사용자를 넣는 함수.
+_USERINFO: dict[str, tuple[str, Callable[[dict[str, object], _Grant], None]]] = {
+    "kakao": ("user_me.json", _kakao_me),
+    "naver": ("nid_me.json", _naver_me),
+}
 
 
 def _serve(net: FakeNetwork, url: str, handler: Handler) -> None:
@@ -308,16 +327,9 @@ class FakeProviders:
             return _reply(401, {"msg": "this access token does not exist", "code": -401})
         if "userinfo_body" in self.tamper:
             return _reply(200, self.tamper.pop("userinfo_body"))
-        file = "user_me.json" if provider.name == "kakao" else "nid_me.json"
+        file, fill = _USERINFO[provider.name]
         body = copy.deepcopy(cast(dict[str, object], self.recorded[provider.name][file]["body"]))
-        if provider.name == "kakao":
-            body["id"] = int(grant.sub)
-            account = cast(dict[str, object], body["kakao_account"])
-            account["email"] = grant.email
-            cast(dict[str, object], account["profile"])["nickname"] = grant.name
-        else:
-            response = cast(dict[str, object], body["response"])
-            response.update(id=grant.sub, email=grant.email, nickname=grant.name)
+        fill(body, grant)
         return _reply(200, body)
 
 
