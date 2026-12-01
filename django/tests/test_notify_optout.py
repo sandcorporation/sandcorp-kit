@@ -235,8 +235,9 @@ def test_get_or_create_with_typed_number_finds_canonical_row(tenant: Tenant) -> 
 def test_bulk_create_and_bulk_update_store_canonical(tenant: Tenant) -> None:
     from sandcorp_kit.core.scoped import scoped_bulk_create, scoped_bulk_update
 
-    rows = scoped_bulk_create(OptOut, [OptOut(recipient="010-0000-0001")])
+    scoped_bulk_create(OptOut, [OptOut(recipient="010-0000-0001")])
     assert OptOut.objects.get().recipient == "+821000000001"
+    rows = list(OptOut.objects.all())  # MySQL 의 bulk_create 는 pk 를 채우지 않는다
     rows[0].recipient = "010-0000-0002"
     scoped_bulk_update(OptOut, rows, ["recipient"])
     assert OptOut.objects.get().recipient == "+821000000002"
