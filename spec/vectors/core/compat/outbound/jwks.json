@@ -1,0 +1,204 @@
+{
+  "vector": "core/compat/outbound/jwks",
+  "spec": "core.md 「안전한 외부 HTTP」 「관문의 입구」 자원 서버 JWKS",
+  "description": "자원 서버 JWKS 받기(TRUSTED_ISSUERS 의 jwks_uri)를 관문(core.outbound)으로 옮기기 전 지금 동작. 받기 실패는 토큰 거부 `unknown_kid`(가진 키가 없을 때) 또는 옛 키 유지다. 바뀐 사례는 `expect` 에 새 결과, `was` 에 옮기기 전 결과와 까닭을 둔다.",
+  "runner": "가짜 IdP(auth.testing.FakeIssuer, Ed25519)를 `iss`·`jwks_uri`(없으면 fixtures)로 세우고 TRUSTED_ISSUERS 에 하나만 둔다. `replies` 는 그 주소의 응답을 통째로 바꾼다 — status(기본 200)·json·text·size·headers·fail(연결 실패)·`keys: true`(그 IdP 의 JWKS). `dns` 는 이름 → 주소, `allow` 는 OUTBOUND.ALLOW(관문만 본다). `prime` 이면 먼저 바꾸지 않은 JWKS 로 한 번 검증하고 601초 뒤에 `replies` 를 건다. 그 IdP 가 서명한 토큰 하나를 validate_access_token 에 넣는다.",
+  "fixtures": {
+    "iss": "https://idp.academy.test",
+    "jwks_uri": "https://idp.academy.test/.well-known/jwks.json",
+    "audience": "https://api.academy.test/api"
+  },
+  "cases": [
+    {
+      "name": "same_origin_ok",
+      "expect": {
+        "accepted": true,
+        "reason": null
+      }
+    },
+    {
+      "name": "other_origin_ok",
+      "jwks_uri": "https://keys.idp-cdn.test/jwks",
+      "expect": {
+        "accepted": true,
+        "reason": null
+      }
+    },
+    {
+      "name": "status_500",
+      "replies": {
+        "https://idp.academy.test/.well-known/jwks.json": {
+          "status": 500,
+          "json": {
+            "error": "down"
+          }
+        }
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "unknown_kid"
+      }
+    },
+    {
+      "name": "not_json",
+      "replies": {
+        "https://idp.academy.test/.well-known/jwks.json": {
+          "text": "<html></html>"
+        }
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "unknown_kid"
+      }
+    },
+    {
+      "name": "not_jwk_set",
+      "replies": {
+        "https://idp.academy.test/.well-known/jwks.json": {
+          "json": {
+            "keys": "x"
+          }
+        }
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "unknown_kid"
+      }
+    },
+    {
+      "name": "too_large",
+      "replies": {
+        "https://idp.academy.test/.well-known/jwks.json": {
+          "size": 70000
+        }
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "unknown_kid"
+      }
+    },
+    {
+      "name": "connect_fails",
+      "replies": {
+        "https://idp.academy.test/.well-known/jwks.json": {
+          "fail": "connect"
+        }
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "unknown_kid"
+      }
+    },
+    {
+      "name": "keeps_old_keys_on_failure",
+      "prime": true,
+      "replies": {
+        "https://idp.academy.test/.well-known/jwks.json": {
+          "fail": "connect"
+        }
+      },
+      "expect": {
+        "accepted": true,
+        "reason": null
+      }
+    },
+    {
+      "name": "redirect_same_origin",
+      "replies": {
+        "https://idp.academy.test/.well-known/jwks.json": {
+          "status": 302,
+          "headers": {
+            "Location": "https://idp.academy.test/keys"
+          }
+        },
+        "https://idp.academy.test/keys": {
+          "keys": true
+        }
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "unknown_kid"
+      }
+    },
+    {
+      "name": "redirect_other_origin",
+      "jwks_uri": "https://keys.idp-cdn.test/jwks",
+      "replies": {
+        "https://keys.idp-cdn.test/jwks": {
+          "status": 302,
+          "headers": {
+            "Location": "https://keys2.idp-cdn.test/jwks"
+          }
+        },
+        "https://keys2.idp-cdn.test/jwks": {
+          "keys": true
+        }
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "unknown_kid"
+      }
+    },
+    {
+      "name": "http_jwks",
+      "jwks_uri": "http://idp.academy.test/jwks",
+      "expect": {
+        "accepted": true,
+        "reason": null
+      }
+    },
+    {
+      "name": "http_jwks_allowed",
+      "jwks_uri": "http://idp.academy.test/jwks",
+      "allow": [
+        "http://idp.academy.test"
+      ],
+      "expect": {
+        "accepted": true,
+        "reason": null
+      }
+    },
+    {
+      "name": "private_address",
+      "dns": {
+        "idp.academy.test": [
+          "10.0.0.7"
+        ]
+      },
+      "expect": {
+        "accepted": true,
+        "reason": null
+      }
+    },
+    {
+      "name": "private_address_allowed",
+      "dns": {
+        "idp.academy.test": [
+          "10.0.0.7"
+        ]
+      },
+      "allow": [
+        "https://idp.academy.test"
+      ],
+      "expect": {
+        "accepted": true,
+        "reason": null
+      }
+    },
+    {
+      "name": "gzip_content_encoding",
+      "replies": {
+        "https://idp.academy.test/.well-known/jwks.json": {
+          "keys": true,
+          "headers": {
+            "Content-Encoding": "gzip"
+          }
+        }
+      },
+      "expect": {
+        "accepted": true,
+        "reason": null
+      }
+    }
+  ]
+}
