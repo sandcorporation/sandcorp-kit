@@ -111,7 +111,7 @@ tools/                납품 묶음 스크립트(kit-vendor)
 | 6.0 | 14+ | 8.0.11+ | 10.6+ | Py 3.13 × PG 16 |
 | 6.1 | 15+ | 8.4+ | 10.11+ | Py 3.14 × PG 17, Py 3.14 × MySQL 8.4 |
 
-PostgreSQL 우선, SQLite는 단위 시험만(`SKIP LOCKED`·잠금 시험은 PG에서). MariaDB는 지원표에만 있고 CI는 고객 요구 시 더한다. API 층은 첫 판에 django-ninja(원본 키트·사내 업무 앱과 같음) 어댑터 하나만 둔다. DRF 어댑터는 DRF를 쓰는 고객 납품이 생길 때 더한다 — 핵심 로직은 프레임워크 중립 서비스 함수라 어댑터만 늘면 된다.
+PostgreSQL 우선, SQLite는 단위 시험만(`SKIP LOCKED`·잠금 시험은 PG에서 — 단 M0.2 전이 경합 시험(두 연결 같은 행 → 하나만)은 PostgreSQL·MySQL 두 백엔드에서 돈다). MariaDB는 지원표에만 있고 CI는 고객 요구 시 더한다. API 층은 첫 판에 django-ninja(원본 키트·사내 업무 앱과 같음) 어댑터 하나만 둔다. DRF 어댑터는 DRF를 쓰는 고객 납품이 생길 때 더한다 — 핵심 로직은 프레임워크 중립 서비스 함수라 어댑터만 늘면 된다.
 
 설정은 하나:
 
@@ -303,7 +303,7 @@ SANDCORP_KIT = {
 | jobs `JOBS` | 함수 `(__module__, __qualname__)` | 갱신 | `all_jobs()` 키순, `get` 없으면 `None` |
 | sheets `SHEETS` | 시트 키 + 모델 | 새 정의 반영(지금처럼) | `registered(key)` 없으면 `None` |
 | 전이표 `MACHINES`(M0.2 ②) | (모델 라벨, 상태 필드) | 갱신 | `machine_for(model)` 없으면 `None`, `validate` = 열거형 대조·끝 상태 간선·`initial` |
-| 운영 설정 `OPS`(M0.2 ④) | 이름 + 선언 위치 `(__module__)` | 갱신 | `ops_setting` 조회 없으면 `Rejected(unknown_setting)`(지금처럼), `validate` = 형식·기본값 범위·비밀 금지 |
+| 운영 설정 `OPS`(M0.2 ④) | 이름 + 선언 위치 `(__module__)` | 갱신 | 선언 `ops_setting(...)`(이름 겹침은 설정 오류)과 조회·갱신을 가른다 — 갱신 `update_ops_settings`에서 등록부 밖 이름이면 `Rejected(unknown_setting)`(M0.2 ④ 「바꾸기」), `validate` = 형식·기본값 범위·비밀 금지 |
 | 구독자 `SUBSCRIBERS`(M0.2 ⑤) | (이벤트, 그룹) + 함수 `(__module__, __qualname__)` | 갱신 | `subscribers_for(event)` 그룹순, `validate` = `events.md` 이름·`subscribers.py` 위치 |
 
 **옮길 것** (출시 전이라 호환층은 두지 않는다 — 옛 이름은 지운다)
@@ -525,7 +525,7 @@ IMPORT = StateMachine(
 | 규약 | 내용 |
 |---|---|
 | 분류 `kinds` | 상태마다 하나: `OPEN`(기다림)·`LEASED`(임대 중 처리)·`DONE`(정상 끝 — 성공·취소·건너뜀)·`FAILED`(실패 끝 — 오류·만료)·`NEEDS_HUMAN`(사람 확인 대기). **빠짐없이** — `set(kinds) == set(Model.Status)`가 아니면 시작 검사 오류. 끝 상태(`DONE`·`FAILED`·`NEEDS_HUMAN`)에서 나가는 간선은 `manual=True`(관리 명령만 쓰는 간선, Outbox `requeue`)가 아니면 선언 오류 — `from_=ANY` 간선은 이 검사에서 「출발 상태를 정하지 않음」으로 보고 따로 표시한다(`as_table`의 `"from": "*"`) |
-| 간선 `Edge(from_, to, *, where=None, manual=False)` | 이름이 있고 **도착 상태는 하나**다 — 여러 도착 상태로 끝나는 쓰기는 도착 상태마다 간선을 둔다(`JobRun` `close_ok`·`close_failed`, `AiRun` `settle_ok`·`settle_refused`·`settle_error`). `from_`은 그 열거형 값의 집합이거나 `ANY` — `ANY`는 상태 조건을 넣지 않는다(지금 코드가 PK만으로 저장하는 자리를 그대로 옮길 때만: `ImportJob` `finish`·`revert`·`fail`·`expire`(E3 #82), `AiRun` `settle_*`(지금 조건은 `settled_at IS NULL`뿐)). `where`는 상태 밖 적격 조건(`Q`, 시각은 자리표시 `NOW`) — **지금 코드의 식 그대로**(같은 시각·NULL 경계 벡터로 고정). 지금 코드보다 엄격한 조건을 더하지 않는다(더하면 동작 변경 — 기존 결함 이슈에서 한다). 임대 길이·주인 표지는 간선에 없다(헬퍼 소유) |
+| 간선 `Edge(from_, to, *, where=None, manual=False)` | 이름이 있고 **도착 상태는 하나**다 — 여러 도착 상태로 끝나는 쓰기는 도착 상태마다 간선을 둔다(`JobRun` `close_ok`·`close_failed`, `AiRun` `settle_ok`·`settle_refused`·`settle_error`). `from_`은 그 열거형 값의 집합이거나 `ANY` — `ANY`는 **출발 상태 조건만** 생략하고 지금 코드의 비상태 조건(`where`·`guard` — `AiRun` 정산의 `settled_at IS NULL` 등)은 그대로 둔다(지금 코드가 상태 조건 없이 저장하는 자리를 그대로 옮길 때만: `ImportJob` `finish`·`revert`·`fail`·`expire`(E3 #82), `AiRun` `settle_*`(지금 조건은 `settled_at IS NULL`뿐)). `where`는 상태 밖 적격 조건(`Q`, 시각은 자리표시 `NOW`) — **지금 코드의 식 그대로**(같은 시각·NULL 경계 벡터로 고정). 지금 코드보다 엄격한 조건을 더하지 않는다(더하면 동작 변경 — 기존 결함 이슈에서 한다). 임대 길이·주인 표지는 간선에 없다(헬퍼 소유) |
 | 생성 시작 상태 `initial` | `StateMachine(…, initial={...})` — `create()`·`save(force_insert=True)`가 쓸 수 있는 상태. 지금 코드가 만드는 상태 그대로: `ImportJob` validated(`upload`), `JobRun` pending·skipped, `AiRun` pending·budget_exceeded(`reserve`), `Outbox` pending. 그 밖의 상태로 만들면 검사기·실행 중 거부 |
 | `can(current, edge)` / `check(current, edge)` | 순수(DB 없음). `check`는 안 되면 `error`(기본 `IllegalTransition(Conflict)`, `extra={current, edge}`) |
 | `transition(qs, pk, edge, *, guard=None, **fields) -> int` | 조건부 `UPDATE … SET <field>=to, **fields WHERE pk [AND <field> IN from_] AND where AND guard`(`ANY`면 괄호 안 조건 없음) → **바뀐 행 수만** 돌려준다. `guard`는 부른 헬퍼가 지금 쓰는 조건 그대로(`Outbox`·`JobRun` `_mine` = `status=<임대 상태> AND attempts=<집을 때 값>`, `AiRun` 정산 = `settled_at IS NULL`) — 전이표는 주인 조건을 만들거나 바꾸지 않는다. `fields`는 상태 칸 밖(`locked_until`·`due_at`·`finished_at`·`last_error`·`error`·`output`·`settled_at` 등) — 지금 헬퍼가 함께 쓰던 칸 그대로. 테넌트 행은 `scoped_update`(M0 쓰기 검증). `transition_or_raise`는 0행이면 다시 읽어 `NotFound`·`error`를 올린다 |
@@ -605,7 +605,7 @@ public = outbound.public(limits=Limits.METADATA)                         # 바�
 
 | 규약 | 내용 |
 |---|---|
-| 전송기 | 호출은 문자열 `trust`가 아니라 **전송기 객체**로 한다. `outbound.public(limits)` — 주소가 바깥 입력에서 온다(CIMD `client_id`, 소셜 discovery가 알려 준 다음 주소, 앞으로 고객이 등록하는 웹훅 주소): https·443·공인 주소만, 자격증명 머리를 붙일 수 없다. `outbound.configured(name, origins, limits, credentials)` — 배포 설정에서 발급: 어댑터 `__init__(options, *, account, transport=None)`(M0.1)이 `transport`가 없으면 계정 옵션으로 만든다. `origins`는 정확한 `scheme://host:port` 집합이고 그 밖 URL은 `OutboundRefused(reason=origin)`. 사설 주소·http는 `SANDCORP_KIT["OUTBOUND"]["ALLOW"]`에 **그 출처**가 있을 때만(같은 compose 안 issuer, 사내 LLM). 허용 목록·출처는 설정에만 있고 DB·테넌트 입력·응답 본문에서 오지 않는다 |
+| 전송기 | 호출은 문자열 `trust`가 아니라 **전송기 객체**로 한다. `outbound.public(limits)` — 주소가 바깥 입력에서 온다(CIMD `client_id`, 소셜 discovery가 알려 준 다음 주소, 앞으로 고객이 등록하는 웹훅 주소): https·443·공인 주소만, 자격증명 머리를 붙일 수 없다. `outbound.configured(name, origins, limits, credentials)` — 배포 설정에서 발급: 어댑터 `__init__(options, *, account, transport=None)`(M0.1)이 `transport`가 없으면 계정 옵션으로 만든다. `origins`는 정확한 `scheme://host:port` 집합이고 그 밖 URL은 아래 자격증명 판정(비밀이 필요한 요청 → `reason=credentials`)을 먼저 한 뒤 `OutboundRefused(reason=origin)`. 사설 주소·http는 `SANDCORP_KIT["OUTBOUND"]["ALLOW"]`에 **그 출처**가 있을 때만(같은 compose 안 issuer, 사내 LLM). 허용 목록·출처는 설정에만 있고 DB·테넌트 입력·응답 본문에서 오지 않는다 |
 | 자격증명(비밀마다 대상 요청) | 비밀 하나하나가 **정확한 대상** `to=Target(origin, method, path)`(또는 `Target`들의 집합)을 갖는다 — `origin`은 `origins` 안의 하나, `path`는 정확한 경로(접두어 아님, 쿼리 제외). 전송기는 요청의 (출처, 메서드, 경로)가 그 비밀의 대상과 맞을 때만 그 비밀을 넣는다 — 같은 전송기를 쓰는 다른 요청에는 넣지 않는다(소셜: `client_secret`은 토큰 요청에만, 사용자 정보 요청에는 bearer만). 넣는 자리는 셋: ① 머리(`Header("x-api-key", 값)`), ② 폼·본문 칸(`FormField("client_secret", 값)` — 소셜 `_exchange`의 토큰 교환처럼 비밀이 본문에 들어가는 요청), ③ 요청마다 다른 서명(`Signer(fn)` — `fn(method, path, body) -> 머리`; 솔라피 `_call`의 HMAC처럼 시각·nonce가 들어가는 서명은 전송기가 보낼 때 부른다). 런타임에 얻은 사용자 토큰(소셜 `_fetch_profile`의 액세스 토큰)은 배포 비밀이 아니므로 `fetch(…, bearer=token)` 인자로 넘기되, 전송기가 미리 선언한 **bearer 대상** `configured(…, bearer_to={Target(...)})`(소셜: 제공자 설정의 사용자 정보 끝점 하나 — 토큰을 발급한 그 제공자)에만 실린다. 대상 밖 요청에 `bearer=`를 주면 `OutboundRefused(reason=credentials)`. 부른 쪽이 `headers=`·본문으로 `Authorization`·`Cookie`·선언된 머리·폼 칸 이름을 직접 넣으면 거부(`reason=credentials`). **교차 출처 판정을 먼저 한다**: 요청이 비밀(`credentials`나 `bearer`)을 필요로 하는데 대상 출처가 `origins` 밖이면(discovery가 다른 출처의 `userinfo_endpoint`를 알려 준 경우) 비밀 없이 보내지 않고 `OutboundRefused(reason=credentials)`. 비밀이 필요 없는 요청(JWKS·discovery 문서)만 `public` 전송기로 넘어간다 |
 | 주소 정규화(홉마다, 한 번) | URL 호스트 문법: DNS 이름(IDNA, 소문자) · 표준 점 십진 IPv4(`a.b.c.d`, 각 0–255, 앞 0 없음) · 괄호 IPv6만. 비표준 리터럴(`2130706433`·`0177.0.0.1`·`0x7f.1`·`127.1`·zone id `%`)은 `reason=host`. 사용자 정보(`user@`) 거부. 이름을 해석기로 **한 번** 해석 → 주소마다 `ipaddress` 객체로 만들고 IPv4 매핑(`::ffff:0:0/96`)은 IPv4로 풀어 판정 → **모두** 허용 계열이어야 한다(혼합 DNS — 하나라도 아니면 전부 거부) |
 | 허용 계열 | IPv4 `is_global`이고 멀티캐스트·예약 아님. IPv6는 `2000::/3` 안 `is_global`이고 다음 전환 대역이 아님: NAT64 `64:ff9b::/96`·`64:ff9b:1::/48`, 6to4 `2002::/16`, Teredo `2001::/32`, IPv4 호환 `::/96` — **풀어 다시 판정하지 않고 거부**한다(런타임마다 다른 풀이를 믿지 않는다). 허용 목록 출처만 예외 |
@@ -1633,6 +1633,7 @@ D6 세부 결정(2026-12-01) — 대장: ① 대체 발송 사슬은 keyed Slot�
 | Y08 | E3 회귀 | Y08 행 — PostgreSQL, 늦은 첫 확정의 줄 쓰기·최종 상태·동기 신호가 지금과 같음 |
 | Y11 | OptOut | Y11 행 — 가장 이른 일자·병합 이력·모든 광고 채널 같은 거부 |
 | Y14 | AI 미확정 | Y14 행 — `FakeNetwork` 끊김을 실행 경계까지, 호출 1·정산 1·`provider_uncertain`·503 |
+| 닫힘 확인 | 새 모순 4 → 고침 | :114 총칙에 전이 경합 시험은 PostgreSQL·MySQL 두 백엔드, :528 `ANY`는 출발 상태 조건만 생략·비상태 조건(`settled_at IS NULL` 등) 유지, :608 자격증명 우선 판정 뒤 일반 출처 거부, :306 선언 `ops_setting`과 조회·갱신을 가르고 `unknown_setting`은 갱신 입구 |
 
 **후속(범위 밖)**: 최초 수신 시각 표(:705) — 키·동시 최초 수신·보관을 정하려면 새 영속 표가 필요해 이번 범위(새 표 넷)를 넓힌다.
 
