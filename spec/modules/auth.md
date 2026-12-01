@@ -136,6 +136,7 @@ authkit `login` 이식. 제공자마다 기능을 선언한다(`ProviderCaps(oid
 | 필수 클레임 `iss sub aud exp iat jti client_id`, 타입(`scope` 는 공백 구분 문자열, 테넌트 클레임은 문자열) | `claims` |
 | `aud` 가 issuer 의 `audience`(또는 인자 `audience`)와 문자열로 정확히 같음(목록 `aud` 거부) | `audience` |
 | `exp` + 30초 여유 | `expired` |
+| `nbf` 가 있으면 정수이고(아니면 `claims`) 지금 + 30초 여유 ≥ `nbf` | `not_yet_valid` |
 | 등록 검사 `register_check(fn)`(K10 회수 키 등) | 검사가 정한다 |
 
 `sub` = `client_id` 면 사람 없는 클라이언트 토큰이다(`client_credentials`).
