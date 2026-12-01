@@ -134,3 +134,52 @@ def test_jobrun_late_worker_skips_tail_run_reclaimed_by_other(
     # 고정 시계라 어느 쪽이 앞인지는 무작위다.
     assert sorted(Counter(gate.effects).values()) == [1, 2]
     assert set(JobRun.objects.values_list("status", flat=True)) == {"ok"}
+
+
+class _FlakyLookup:
+    """첫 조회는 일시 실패, 그 뒤로는 「이미 닿음」 — 앞 시도가 실제로 닿았던 행."""
+
+    def __init__(self) -> None:
+        self.lookups = 0
+        self.sends = 0
+
+    def send(self, row: Outbox) -> None:
+        self.sends += 1
+
+    def lookup(self, row: Outbox) -> outbox.Seen:
+        self.lookups += 1
+        if self.lookups == 1:
+            raise RuntimeError("조회 실패")
+        return outbox.Seen.DONE
+
+    def failed(self, row: Outbox, error: str) -> None:
+        pass
+
+
+def test_outbox_lookup_failure_then_other_worker_looks_up_first(clock: FixedClock) -> None:
+    """E1(#80) — 재집기 뒤 조회가 일시 실패한 행을 다른 워커(다른 연결)가 집어도
+    lookup 부터 한다."""
+    handler = _FlakyLookup()
+    outbox.register(TOPIC, handler)
+    try:
+        row = Outbox.objects.create(
+            topic=TOPIC,
+            idempotency_key="k",
+            payload={},
+            created_at=START,
+            due_at=START,
+            status=Outbox.Status.SENDING,
+            attempts=1,
+            locked_until=START,
+        )
+        clock.advance(1)
+        assert worker.run_once("w1").retried == 1
+        clock.advance(3600)
+        thread = _in_thread(lambda: worker.run_once("w2"))
+        thread.join(WAIT)
+        assert not thread.is_alive()
+    finally:
+        outbox._handlers.pop(TOPIC, None)
+
+    row.refresh_from_db()
+    assert (row.status, handler.lookups, handler.sends) == ("done", 2, 0)

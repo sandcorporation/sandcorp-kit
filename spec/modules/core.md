@@ -260,6 +260,7 @@ MCP 쪽(K11·K12)은 같은 정의를 keyset `cursor` 로 감싸 정렬 키가 �
 | `due_at` | 이 시각 전에는 집지 않는다 |
 | `attempts` / `max_attempts` | 집힐 때마다 1 늘어난다 / 기본 8 |
 | `locked_until` | 임대 끝(집을 때 `now + 5분`) |
+| `lookup_first` | 앞 시도의 결과를 아직 모른다 — 다음 시도는 `lookup` 부터(재집기 뒤 조회가 일시 실패한 행) |
 | `status` | `pending`·`sending`·`done`·`dead`·`unknown` |
 | `last_error`, `created_at`, `finished_at` | |
 
@@ -287,7 +288,7 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 
 - 결과는 **지금 임대 주인일 때만** 쓴다(`status=sending AND attempts=<집을 때 값> AND locked_until >= now` 조건부 갱신, `now` 는 쓰는 순간 다시 얻는다). 임대가 끝났으면 — 다른 워커가 다시 집었든 아니든 — 늦게 끝난 워커는 아무것도 바꾸지 않고 `failed` 도 부르지 않는다. 그 행은 만료 회수가 `lookup` 으로 결과를 정한다. 정각(`locked_until = now`)은 아직 주인 몫이다(다시 집기는 `locked_until < now`).
 
-- 임대가 끝난 `sending` 행 = 앞 워커가 보내다 죽었다. 다시 집은 워커는 보내기 **전에** `lookup` 을 부른다: `done`(이미 닿음 → 보내지 않고 `done`) · `not_found`(다시 보낸다) · `unknown`(재조회할 수 없는 처리기 → 보내지 않고 `unknown`, 사람 확인 대기).
+- 임대가 끝난 `sending` 행 = 앞 워커가 보내다 죽었다. 다시 집은 워커는 보내기 **전에** `lookup` 을 부른다: `done`(이미 닿음 → 보내지 않고 `done`) · `not_found`(다시 보낸다) · `unknown`(재조회할 수 없는 처리기 → 보내지 않고 `unknown`, 사람 확인 대기). `lookup` 이 예외(일시 조회 실패)를 내면 `lookup_first` 를 켠 채 재시도 대기(`pending`)로 돌린다 — 다음 집기도 보내기 전에 `lookup` 부터 한다(E1 #80). 재조회가 `not_found` 로 끝난 뒤의 보내기 실패는 표지를 지운다.
 - `dead`·`unknown` 으로 끝나면 `failed` 를 불러 업무 쪽 상태를 맞춘다.
 - 외부에 `idempotency_key` 를 같이 보낼 수 있으면 보낸다. 받는 쪽 처리기도 이 키로 중복을 버린다.
 

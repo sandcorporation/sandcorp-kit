@@ -72,7 +72,8 @@ def claim(worker_id: str, limit: int = BATCH) -> list[tuple[Outbox, bool]]:
         )
         claimed = []
         for row in rows:
-            reclaimed = row.status == Outbox.Status.SENDING
+            # 임대가 끝난 sending, 또는 앞 재조회가 실패해 재시도 대기 중인 행 — lookup 부터.
+            reclaimed = row.status == Outbox.Status.SENDING or row.lookup_first
             fields = {"locked_until": at + outbox.LEASE, "attempts": row.attempts + 1}
             guard = Q(status=row.status, attempts=row.attempts)
             if OUTBOX.transition(Outbox.objects, row.pk, "pick", guard=guard, **fields):
@@ -126,7 +127,17 @@ def _process(row: Outbox, reclaimed: bool, tally: Tally) -> None:
                 tally.dead += 1
             return
         if reclaimed:
-            seen = handler.lookup(row)
+            try:
+                seen = handler.lookup(row)
+            except Exception as error:  # 일시 조회 실패 — 다음 시도도 lookup 부터(E1 #80)
+                log.warning(
+                    "Outbox %s: 재조회 실패 — 다음 시도도 lookup 부터", row.pk, exc_info=error
+                )
+                retried = _retry(
+                    row, handler, f"{type(error).__name__}: {error}", lookup_first=True
+                )
+                _count(tally, retried)
+                return
             if seen is outbox.Seen.DONE:
                 if _finish(row, handler, Outbox.Status.DONE, ""):
                     tally.done += 1
@@ -187,9 +198,12 @@ def _count(tally: Tally, retried: bool | None) -> None:
         tally.dead += 1
 
 
-def _retry(row: Outbox, handler: outbox.Handler | None, error: str) -> bool | None:
+def _retry(
+    row: Outbox, handler: outbox.Handler | None, error: str, *, lookup_first: bool = False
+) -> bool | None:
     """다시 대기로(참) 또는 횟수를 다 써 dead(거짓). 임대를 잃었으면 아무것도 바꾸지 않는다(None) —
-    새 주인의 상태를 덮지 않는다."""
+    새 주인의 상태를 덮지 않는다. `lookup_first` — 앞 시도의 결과를 아직 모른다(다음 집기가
+    `lookup` 부터). 거짓이면 표지를 지운다(재조회가 `not_found` 로 끝난 뒤의 보내기 실패 등)."""
     failures = row.attempts
     if len(outbox.RETRY_MINUTES) < failures < row.max_attempts:
         # 운영 재큐(`requeue`)로 몫이 늘어난 행 — 간격표를 처음부터 다시 돈다.
@@ -207,6 +221,7 @@ def _retry(row: Outbox, handler: outbox.Handler | None, error: str) -> bool | No
         guard=_mine(row),
         due_at=now() + delay,
         locked_until=None,
+        lookup_first=lookup_first,
         last_error=error[:2000],
     )
     return True if written else None
