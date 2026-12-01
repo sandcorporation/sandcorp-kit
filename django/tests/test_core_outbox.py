@@ -278,3 +278,40 @@ def test_retry_vector(tenant: Tenant, effect: Effect, clock: FixedClock, case: C
     assert {"waits_minutes": waits, "status": row.status, "attempts": row.attempts} == case[
         "expect"
     ]
+
+
+@pytest.mark.parametrize("late", [outbox.Retry("늦은 실패"), outbox.GiveUp("늦은 포기")])
+def test_late_worker_cannot_overwrite_final_state(
+    tenant: Tenant, effect: Effect, clock: FixedClock, late: Exception
+) -> None:
+    """임대를 넘긴 늦은 워커는 새 주인이 쓴 끝 상태를 덮지 못한다."""
+    _enqueue(tenant)
+    normal = effect.send
+
+    def slow(row: Outbox) -> None:
+        clock.advance(outbox.LEASE.total_seconds() + 1)
+        effect.send = normal  # type: ignore[method-assign]
+        assert worker.run_once("w2").done == 1  # 새 주인이 다시 집어 끝낸다
+        raise late
+
+    effect.send = slow  # type: ignore[method-assign]
+    tally = worker.run_once("w1")
+    row = _row()
+    assert (row.status, row.attempts, row.last_error) == ("done", 2, "")
+    assert effect.sent == ["k1"] and effect.failures == []
+    assert tally.retried == 0 and tally.dead == 0
+
+
+def test_unexpected_error_is_retried_per_row(
+    tenant: Tenant, effect: Effect, clock: FixedClock
+) -> None:
+    """처리기의 예상 밖 예외는 그 행만 재시도로 — 묶음의 다른 행은 그대로 보낸다."""
+    _enqueue(tenant, "k1")
+    _enqueue(tenant, "k2")
+    effect.fail = [ValueError("boom")]
+    tally = worker.run_once("w1")
+    assert (tally.retried, tally.done) == (1, 1)
+    rows = {r.idempotency_key: r for r in Outbox.objects.filter(topic=TOPIC)}
+    [failed] = [r for r in rows.values() if r.status == "pending"]
+    assert "ValueError" in failed.last_error
+    assert effect.sent == [k for k, r in rows.items() if r.status == "done"]

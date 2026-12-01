@@ -251,6 +251,9 @@ topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 | 정상 반환 | `done` |
 | `Retry`(일시 오류) | `pending`, `due_at` 을 재시도 간격만큼 뒤로. 횟수가 다 찼으면 `dead` |
 | `GiveUp`(영구 오류 — 번호·주소 오류) | 곧바로 `dead` |
+| 그 밖의 예외(처리기 버그 등) | `Retry` 와 같다(`last_error` 에 예외 이름). 그 행만 — 같은 바퀴의 다른 행은 그대로 처리한다 |
+
+- 결과는 **지금 임대 주인일 때만** 쓴다(`status=sending AND attempts=<집을 때 값>` 조건부 갱신). 임대가 끝나 다른 워커가 다시 집은 뒤에 늦게 끝난 워커는 아무것도 바꾸지 않고 `failed` 도 부르지 않는다.
 
 - 임대가 끝난 `sending` 행 = 앞 워커가 보내다 죽었다. 다시 집은 워커는 보내기 **전에** `lookup` 을 부른다: `done`(이미 닿음 → 보내지 않고 `done`) · `not_found`(다시 보낸다) · `unknown`(재조회할 수 없는 처리기 → 보내지 않고 `unknown`, 사람 확인 대기).
 - `dead`·`unknown` 으로 끝나면 `failed` 를 불러 업무 쪽 상태를 맞춘다.

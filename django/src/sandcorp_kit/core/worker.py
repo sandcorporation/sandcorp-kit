@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 
 from sandcorp_kit.core import outbox
 from sandcorp_kit.core.clock import now
@@ -83,7 +83,15 @@ def run_once(worker_id: str | None = None) -> Tally:
     tally = Tally()
     for row, reclaimed in claim(worker_id):
         tally.rows.append(row.pk)
-        _process(row, reclaimed, tally)
+        try:
+            _process(row, reclaimed, tally)
+        except Exception as error:  # 처리기의 예상 밖 예외 — 그 행만 재시도, 묶음은 계속
+            log.exception("Outbox %s(%s): 처리기 예외", row.pk, row.topic)
+            with _scope(row):
+                retried = _retry(
+                    row, outbox.handler_for(row.topic), f"{type(error).__name__}: {error}"
+                )
+                _count(tally, retried)
     for step in list(_extra_steps):
         tally.steps += step(worker_id)
     return tally
@@ -97,60 +105,77 @@ def _process(row: Outbox, reclaimed: bool, tally: Tally) -> None:
     handler = outbox.handler_for(row.topic)
     with _scope(row):
         if handler is None:
-            _finish(row, None, Outbox.Status.DEAD, f"처리기 없음: {row.topic}")
-            tally.dead += 1
+            if _finish(row, None, Outbox.Status.DEAD, f"처리기 없음: {row.topic}"):
+                tally.dead += 1
             return
         if reclaimed:
             seen = handler.lookup(row)
             if seen is outbox.Seen.DONE:
-                _finish(row, handler, Outbox.Status.DONE, "")
-                tally.done += 1
+                if _finish(row, handler, Outbox.Status.DONE, ""):
+                    tally.done += 1
                 return
             if seen is outbox.Seen.UNKNOWN:
                 log.warning("Outbox %s: 앞 시도 결과를 알 수 없다 — unknown", row.pk)
-                _finish(row, handler, Outbox.Status.UNKNOWN, "재조회 불가: 사람 확인 필요")
-                tally.unknown += 1
+                if _finish(row, handler, Outbox.Status.UNKNOWN, "재조회 불가: 사람 확인 필요"):
+                    tally.unknown += 1
                 return
         try:
             handler.send(row)
         except outbox.Uncertain as error:
-            _finish(row, handler, Outbox.Status.UNKNOWN, str(error) or type(error).__name__)
-            tally.unknown += 1
+            if _finish(row, handler, Outbox.Status.UNKNOWN, str(error) or type(error).__name__):
+                tally.unknown += 1
             return
         except outbox.GiveUp as error:
-            _finish(row, handler, Outbox.Status.DEAD, str(error) or type(error).__name__)
-            tally.dead += 1
-            return
-        except outbox.Retry as error:
-            if _retry(row, handler, str(error) or type(error).__name__):
-                tally.retried += 1
-            else:
+            if _finish(row, handler, Outbox.Status.DEAD, str(error) or type(error).__name__):
                 tally.dead += 1
             return
-        _finish(row, handler, Outbox.Status.DONE, "")
-        tally.done += 1
+        except outbox.Retry as error:
+            _count(tally, _retry(row, handler, str(error) or type(error).__name__))
+            return
+        if _finish(row, handler, Outbox.Status.DONE, ""):
+            tally.done += 1
 
 
-def _retry(row: Outbox, handler: outbox.Handler, error: str) -> bool:
+def _mine(row: Outbox) -> QuerySet[Outbox]:
+    """내가 집은 그대로인 행 — 임대가 끝나 다른 워커가 다시 집었으면(`attempts` 증가) 비어 있다."""
+    return Outbox.objects.filter(pk=row.pk, status=Outbox.Status.SENDING, attempts=row.attempts)
+
+
+def _count(tally: Tally, retried: bool | None) -> None:
+    if retried is True:
+        tally.retried += 1
+    elif retried is False:
+        tally.dead += 1
+
+
+def _retry(row: Outbox, handler: outbox.Handler | None, error: str) -> bool | None:
+    """다시 대기로(참) 또는 횟수를 다 써 dead(거짓). 임대를 잃었으면 아무것도 바꾸지 않는다(None) —
+    새 주인의 상태를 덮지 않는다."""
     delay = outbox.retry_delay(row.attempts)
     if delay is None or row.attempts >= row.max_attempts:
-        _finish(row, handler, Outbox.Status.DEAD, error)
-        return False
-    row.status = Outbox.Status.PENDING
-    row.due_at = now() + delay
-    row.locked_until = None
-    row.last_error = error[:2000]
-    row.save(update_fields=["status", "due_at", "locked_until", "last_error"])
-    return True
+        return False if _finish(row, handler, Outbox.Status.DEAD, error) else None
+    written = _mine(row).update(
+        status=Outbox.Status.PENDING,
+        due_at=now() + delay,
+        locked_until=None,
+        last_error=error[:2000],
+    )
+    return True if written else None
 
 
-def _finish(row: Outbox, handler: outbox.Handler | None, status: str, error: str) -> None:
+def _finish(row: Outbox, handler: outbox.Handler | None, status: str, error: str) -> bool:
+    """끝 상태를 쓴다 — 지금 임대 주인일 때만. 못 썼으면 거짓(처리기 `failed` 도 부르지 않는다)."""
     with transaction.atomic():
-        row.status = status
-        row.locked_until = None
-        row.finished_at = now()
-        if error:
-            row.last_error = error[:2000]
-        row.save(update_fields=["status", "locked_until", "finished_at", "last_error"])
+        written = _mine(row).update(
+            status=status,
+            locked_until=None,
+            finished_at=now(),
+            last_error=error[:2000] if error else row.last_error,
+        )
+        if written == 0:
+            log.warning("Outbox %s: 임대를 잃어 끝 상태 %s 를 쓰지 않았다", row.pk, status)
+            return False
+        row.refresh_from_db()
         if handler is not None and status in (Outbox.Status.DEAD, Outbox.Status.UNKNOWN):
             handler.failed(row, row.last_error)
+    return True
