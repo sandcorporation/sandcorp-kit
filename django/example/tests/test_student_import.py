@@ -220,12 +220,43 @@ def test_rows_forbidden_and_error_file_access(world: World) -> None:
     sheet = load_workbook(io.BytesIO(own.content)).active
     assert sheet is not None
     rows = list(sheet.iter_rows(values_only=True))
-    assert rows[0] == (*HEADERS, "오류")
-    assert rows[1][-1] == "연락처: 권한이 없다"
+    # 올린 사람에게도 지금 읽을 수 없는 열(연락처·이메일 — student.read_contact)은 빠진다
+    assert rows[0] == ("이름", "수업", "오류")
+    assert rows[1] == ("가상 학생 9", None, "연락처: 권한이 없다")
     assert world.director.get(url, headers=HANBIT).status_code == 200
     denied = world.viewer.get(url, headers=HANBIT)
     assert (denied.status_code, denied.json()["error"]) == (403, "insufficient_scope")
     assert world.viewer.get(f"/kit/sheets/imports/{job['id']}", headers=HANBIT).status_code == 403
+
+
+def test_review_teacher_reads_director_upload(world: World) -> None:
+    """원장이 올린 파일을 `sheets.import` 만 가진 강사가 읽으면 — 값은 숨기고 오류 파일은 403.
+
+    가져오기 출구(작업 JSON·미리보기·오류 파일)는 내보내기와 같은 필드 공개를 따르고, 올린 사람이
+    아니면 대상 쓰기 권한(`write_scope`)이 있어야 줄 값을 본다."""
+    job = _upload(
+        world.director, _xlsx([["가상 학생 9", "010-0000-0009", "not-mail", "없는 수업"]])
+    ).json()
+    assert {(e["column"], e["value"]) for e in job["errors"]} == {
+        ("이메일", "not-mail"),
+        ("수업", "없는 수업"),
+    }
+    url = f"/kit/sheets/imports/{job['id']}"
+    seen = world.teacher.get(url, headers=HANBIT)
+    assert seen.status_code == 200
+    assert {(e["column"], e["value"]) for e in seen.json()["errors"]} == {
+        ("이메일", ""),
+        ("수업", ""),
+    }
+    denied = world.teacher.get(f"{url}/errors.xlsx", headers=HANBIT)
+    assert (denied.status_code, denied.json()["error"]) == (403, "insufficient_scope")
+    assert world.director.get(f"{url}/errors.xlsx", headers=HANBIT).status_code == 200
+
+
+def test_own_upload_hides_columns_the_uploader_cannot_read(world: World) -> None:
+    job = _upload(world.teacher, _xlsx([["가상 학생 9", "010-0000-0009", "not-mail", None]]))
+    values = {(e["column"], e["value"]) for e in job.json()["errors"]}
+    assert ("이메일", "") in values and all(v != "not-mail" for _, v in values)
 
 
 def test_error_file_keeps_formulas_as_text(world: World) -> None:

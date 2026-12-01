@@ -5,7 +5,9 @@
 | `POST specs/<key>/imports` | 올리기(multipart `file`) → 201 작업(미리보기) |
 | `GET imports/<id>` | 작업 |
 | `POST imports/<id>/commit` | 확정 `{"mode": "all_or_nothing"(기본)·"valid_only"}` |
-| `GET imports/<id>/errors.xlsx` | 오류 파일(올린 사람·`sheets.import` 보유자) |
+| `GET imports/<id>/errors.xlsx` | 오류 파일(올린 사람, 또는 `sheets.import`+대상 쓰기 권한) |
+
+작업 JSON·오류 파일은 보는 사람의 필드 공개(`visible_columns`)를 따른다(`importing.job_errors`).
 """
 
 from __future__ import annotations
@@ -29,7 +31,7 @@ from sandcorp_kit.sheets.spec import SheetSpec, registered
 PrincipalOf = Callable[[HttpRequest], Principal]
 
 
-def job_json(job: ImportJob) -> dict[str, object]:
+def job_json(principal: Principal, job: ImportJob) -> dict[str, object]:
     return {
         "id": job.pk,
         "spec": job.spec_key,
@@ -38,15 +40,17 @@ def job_json(job: ImportJob) -> dict[str, object]:
         "total": job.total,
         "valid": job.valid,
         "invalid": job.invalid,
-        "errors": job.errors,
+        "errors": importing.job_errors(principal, _spec(job.spec_key), job),
         "commit_mode": job.commit_mode or None,
         "created_at": job.created_at.isoformat(),
         "committed_at": None if job.committed_at is None else job.committed_at.isoformat(),
     }
 
 
-def _answer(job: ImportJob, status: int = 200) -> JsonResponse:
-    return JsonResponse(job_json(job), status=status, json_dumps_params={"ensure_ascii": False})
+def _answer(principal: Principal, job: ImportJob, status: int = 200) -> JsonResponse:
+    return JsonResponse(
+        job_json(principal, job), status=status, json_dumps_params={"ensure_ascii": False}
+    )
 
 
 def _spec(key: str) -> SheetSpec:
@@ -67,11 +71,12 @@ def import_urls(principal_of: PrincipalOf) -> list[URLPattern]:
         if sent.size is not None and sent.size > MAX_BYTES:
             raise FileTooLarge("파일은 10MB 까지")  # 읽기 전에 거부
         job = importing.upload(principal, spec, sent.name or "", sent.read(MAX_BYTES + 1))
-        return _answer(job, 201)
+        return _answer(principal, job, 201)
 
     @require_GET
     def detail(request: HttpRequest, job_id: str) -> JsonResponse:
-        return _answer(importing.get_job(principal_of(request), job_id))
+        principal = principal_of(request)
+        return _answer(principal, importing.get_job(principal, job_id))
 
     @require_POST
     def commit(request: HttpRequest, job_id: str) -> JsonResponse:
@@ -84,7 +89,7 @@ def import_urls(principal_of: PrincipalOf) -> list[URLPattern]:
         if mode not in importing.COMMIT_MODES:
             raise InvalidArgs("mode 가 틀렸다", fields={"mode": ["invalid_choice"]})
         job = importing.get_job(principal, job_id)
-        return _answer(importing.commit(principal, _spec(job.spec_key), job_id, mode))
+        return _answer(principal, importing.commit(principal, _spec(job.spec_key), job_id, mode))
 
     @require_GET
     def errors(request: HttpRequest, job_id: str) -> HttpResponse:

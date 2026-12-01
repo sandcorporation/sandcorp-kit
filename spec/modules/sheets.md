@@ -92,7 +92,9 @@ HTTP(`path("kit/sheets/", include(import_urls(<요청 → 주체>)))`, 데모 `/
 | `POST imports/<id>/commit` | 확정 `{"mode": "all_or_nothing"(기본)·"valid_only"}` → 200 작업(`committed`) |
 | `GET imports/<id>/errors.xlsx` | 오류 파일 |
 
-- 올리기·확정은 `sheets.import` 스코프. 작업·오류 파일은 **올린 사람** 또는 `sheets.import` 보유자만(그 밖 403 `insufficient_scope`, 보안 기록). 다른 테넌트의 작업은 404.
+- 올리기·확정은 `sheets.import` 스코프. 작업은 **올린 사람** 또는 `sheets.import` 보유자만(그 밖 403 `insufficient_scope`, 보안 기록). 다른 테넌트의 작업은 404.
+- 가져오기 출구(작업 본문 = 미리보기 `errors[]`, 오류 파일)는 내보내기와 같은 필드 공개(`visible_columns`)를 따른다 — 보는 사람이 읽을 수 없는 열의 `errors[].value` 는 `""`, 오류 파일에서는 그 열을 뺀다.
+- 올린 사람이 아니면 대상 쓰기 권한(`write_scope`, 없으면 `sheets.import` 만)도 있어야 줄 값을 본다 — 없으면 `errors[].value` 는 모두 `""`, 오류 파일은 403 `insufficient_scope`(보안 기록). 원본 내려받기 길은 없다.
 - 작업 본문: `id`·`spec`·`file_name`·`status`·`total`·`valid`·`invalid`·`errors[]`·`commit_mode`·`created_at`·`committed_at`.
 
 ### 자원 제한
@@ -173,7 +175,7 @@ HTTP(`path("kit/sheets/", include(import_urls(<요청 → 주체>)))`, 데모 `/
 
 ### 오류 파일
 
-`GET imports/<id>/errors.xlsx` — 원본 제목 + 「오류」 열(`<열>: <메시지>` 를 `; ` 로 이음), 원본의 모든 줄. 글자는 문자열 칸(원본의 수식 칸도 글자로 — 수식 방지). 권한은 올린 사람·`sheets.import` 보유자. 서명 주소(300초)는 storage 모듈 뒤 — 지금은 권한을 확인한 직접 내려받기.
+`GET imports/<id>/errors.xlsx` — 원본 제목 + 「오류」 열(`<열>: <메시지>` 를 `; ` 로 이음), 원본의 모든 줄. 글자는 문자열 칸(원본의 수식 칸도 글자로 — 수식 방지). 권한은 올린 사람, 또는 `sheets.import`+대상 쓰기 권한 보유자. 보는 사람이 읽을 수 없는 열과 시트 밖 열은 뺀다. 서명 주소(300초)는 storage 모듈 뒤 — 지금은 권한을 확인한 직접 내려받기.
 
 ### 보관
 
@@ -181,4 +183,4 @@ HTTP(`path("kit/sheets/", include(import_urls(<요청 → 주체>)))`, 데모 `/
 
 ### 데모 — 수강생 일괄 등록
 
-`booking/sheets.py` `STUDENT_SHEET`: 이름(필수)·연락처(phone, 필수, key)·이메일·수업(수업 이름 → 지금 학원의 수업, `not_found`), upsert, `write_scope=student.update`, `save_row = services.import_student`(바뀐 필드만 저장). 내보내기 `GET /api/students/export`, 양식 `GET /api/students/template.xlsx`. 원장은 등록, 강사는 올릴 수 있지만 줄마다 `forbidden`, 열람자는 올리기·남의 오류 파일 403.
+`booking/sheets.py` `STUDENT_SHEET`: 이름(필수)·연락처(phone, 필수, key)·이메일·수업(수업 이름 → 지금 학원의 수업, `not_found`), upsert, `write_scope=student.update`, `save_row = services.import_student`(바뀐 필드만 저장). 내보내기 `GET /api/students/export`, 양식 `GET /api/students/template.xlsx`. 원장은 등록, 강사는 올릴 수 있지만 줄마다 `forbidden`, 열람자는 올리기·남의 오류 파일 403, 강사는 원장이 올린 작업의 값을 못 보고(`value: ""`) 그 오류 파일은 403, 자기 오류 파일에서도 연락처·이메일 열은 빠진다.

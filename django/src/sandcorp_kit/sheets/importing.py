@@ -304,15 +304,45 @@ def _release(job: ImportJob, status: str) -> None:
     )
 
 
+# --- 출구(작업 JSON·미리보기·오류 파일)의 필드 공개 ---
+
+
+def _sees_values(principal: Principal, spec: SheetSpec, job: ImportJob) -> bool:
+    """줄 값을 볼 수 있나 — 올린 사람, 또는 대상 쓰기 권한(`write_scope`) 보유자."""
+    if job.created_by == _who(principal) or not spec.write_scope:
+        return True
+    return bool(check(principal, spec.write_scope, None))
+
+
+def job_errors(principal: Principal, spec: SheetSpec, job: ImportJob) -> list[dict[str, object]]:
+    """보는 사람 몫의 `errors` — 읽을 수 없는 열(내보내기 `visible_columns` 와 같은 필드 공개)과
+    줄 값을 볼 수 없는 사람에게는 `value` 를 비운다."""
+    visible = {c.header for c in spec.visible_columns(principal.scopes)}
+    values = _sees_values(principal, spec, job)
+    shown: list[dict[str, object]] = []
+    for error in job.errors:
+        if isinstance(error, dict):
+            item = dict(error)
+            if not values or item.get("column") not in visible:
+                item["value"] = ""
+            shown.append(item)
+    return shown
+
+
 # --- 오류 파일·보관 ---
 
 
 def error_file(principal: Principal, spec: SheetSpec, job_id: str) -> bytes:
-    """원본 + 「오류」 열 xlsx. 올린 사람과 `sheets.import` 보유자만(그 밖 403)."""
+    """원본 + 「오류」 열 xlsx. 올린 사람, 또는 `sheets.import` 와 대상 쓰기 권한을 함께 가진 사람만
+    (그 밖 403). 보는 사람이 읽을 수 없는 열(필드 공개)과 시트 밖 열은 뺀다."""
     job = get_job(principal, job_id)
+    if not _sees_values(principal, spec, job):
+        raise deny(spec.write_scope, target=job)
     if job.purged_at is not None:
         raise NotFound("보관 기간이 지나 파일을 지웠다")
     sheet = reader.read(bytes(job.content), max_rows=spec.max_rows, max_columns=spec.max_columns)
+    visible = {c.header for c in spec.visible_columns(principal.scopes)}
+    keep = [i for i, h in enumerate(sheet.headers) if h in visible]
     by_row: dict[int, list[str]] = {}
     for error in job.errors:
         if isinstance(error, dict):
@@ -330,11 +360,12 @@ def error_file(principal: Principal, spec: SheetSpec, job_id: str) -> bytes:
             return made
         return WriteOnlyCell(out, value=value)  # type: ignore[arg-type]  # 수·날짜
 
-    out.append([cell(h) for h in [*sheet.headers, ERROR_HEADER]])
+    out.append([cell(h) for h in [*(sheet.headers[i] for i in keep), ERROR_HEADER]])
     for number, raws in sheet.rows:
         values = [r.value for r in raws[:width]] + [None] * (width - len(raws))
         values = [str(v) if r_formula else v for v, r_formula in _with_formula(values, raws)]
-        out.append([cell(v) for v in [*values, "; ".join(by_row.get(number, []))]])
+        kept = [values[i] for i in keep]
+        out.append([cell(v) for v in [*kept, "; ".join(by_row.get(number, []))]])
     buffer = io.BytesIO()
     book.save(buffer)
     return buffer.getvalue()
