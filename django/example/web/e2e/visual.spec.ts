@@ -21,7 +21,8 @@ async function capture(page: Page, name: string, required: readonly Locator[]): 
     // 전체 페이지 캡처는 고정 탭바를 첫 화면 높이에 박는다 — 창을 문서 높이로 늘려 맨 아래에 둔다.
     const height = await page.evaluate(() => document.documentElement.scrollHeight);
     await page.setViewportSize({ width: 390, height });
-    await expect(page).toHaveScreenshot(`${theme}-${name}.png`);
+    // 배율 2(기기 화소)로 저장한다 — 폭 780px.
+    await expect(page).toHaveScreenshot(`${theme}-${name}.png`, { scale: "device" });
     return;
   }
   await expect(page).toHaveScreenshot(`${theme}-${name}.png`, { fullPage: true });
