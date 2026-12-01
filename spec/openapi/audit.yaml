@@ -51,6 +51,11 @@ paths:
                     changes: {memo: ["", 창가 자리]}
                     ai_draft: null
         "401": {$ref: "#/components/responses/Error"}
+        "403":
+          description: "`audit.read` 스코프 없음(`insufficient_scope`, 보안 기록)"
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
         "404": {$ref: "#/components/responses/Error"}
   /api/bookings/{id}:
     patch:

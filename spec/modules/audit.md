@@ -77,6 +77,7 @@ from sandcorp_kit.audit.security import deny
 
 if "booking.confirm" not in principal.scopes:
     raise deny("booking.confirm", target=booking)   # 기록하고 403 insufficient_scope 를 돌려준다
+# 다른 오류로 거부할 때: raise refuse(error, action, reason) — 기록하고 error 를 돌려준다(perm 보호 규칙)
 ```
 
 코어 미들웨어가 `KitError` 를 응답으로 바꿀 때 신호 `kit_error_answered` 를 보내고, 감사가 `security = True`
@@ -107,7 +108,7 @@ track(Booking, fields=["course", "student", "status", "memo"], exclude=[], label
 
 - 문맥 테넌트의 `kind=change` 행만. 다른 테넌트 객체는 빈 목록(존재를 드러내지 않는다).
 - 보는 주체가 읽을 수 없는 필드(`read_scope` 미보유)는 `changes` 에서 키째 빠진다. `secret` 은 저장 때 이미 `***`.
-- `<type>` 이 `track` label 이 아니면 404 `not_found`, 로그인이 없으면 401 `unauthenticated`.
+- `<type>` 이 `track` label 이 아니면 404 `not_found`, 로그인이 없으면 401 `unauthenticated`, `audit.read` 스코프가 없으면 403 `insufficient_scope`(보안 기록).
 - Django: `path("kit/audit/", include(audit_urls(<요청 → Principal>)))` — 주체 함수는 스코프를 채운 주체를 낸다.
 
 ## 해시 사슬
@@ -149,5 +150,5 @@ BROKEN change:01JC… #2: 칸 번호가 3 — 앞 행이 빠졌다
 
 ## 데모
 
-- `PATCH /api/bookings/<id>` `{"memo"?, "status"?}` — 한 트랜잭션. `status=confirmed` 는 `booking.confirm` 스코프(K05 전까지 Django 권한 `booking.confirm_booking`)가 필요하고, 없으면 403 `insufficient_scope` · 같이 보낸 메모도 롤백 · 보안 기록 1건.
+- `PATCH /api/bookings/<id>` `{"memo"?, "status"?}` — 한 트랜잭션. `status=confirmed` 는 `booking.confirm` 스코프(perm 역할, spec/modules/perm.md 「데모」)가 필요하고, 없으면 403 `insufficient_scope` · 같이 보낸 메모도 롤백 · 보안 기록 1건.
 - `GET /kit/audit/booking/<id>/` 타임라인. 예약·학생을 추적하고(학생 `access_code_hash` 는 `***`, `phone` 은 `student.read_contact` 가 있을 때만 보인다), `HASH_CHAIN` 을 켠다.
