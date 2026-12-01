@@ -5,19 +5,18 @@ from __future__ import annotations
 import logging
 from datetime import timedelta
 
+from django.core.exceptions import ImproperlyConfigured
 from django.db import IntegrityError, transaction
 
 from sandcorp_kit.core import outbox
 from sandcorp_kit.core.clock import now
+from sandcorp_kit.core.errors import Rejected, Transient
 from sandcorp_kit.core.models import Outbox
 from sandcorp_kit.core.scoped import get_scoped
 from sandcorp_kit.notify import signals
 from sandcorp_kit.notify.channels import (
     Delivery,
-    PermanentError,
     SendResult,
-    TemporaryError,
-    UncertainError,
     channel_for,
 )
 from sandcorp_kit.notify.models import ChannelKind, Message, OptOut, Template
@@ -62,14 +61,15 @@ def schedule_status(message: Message, step: int) -> None:
     )
 
 
-def _fail(message: Message, status: str, error: str) -> None:
+def _fail(message: Message, status: str, error: str, *, fall: bool = True) -> None:
     with transaction.atomic():
         message.status = status
         message.error = error[:2000]
         message.save(update_fields=["status", "error"])
         if status == Message.Status.FAILED:
             signals.message_failed.send(sender=Message, message=message, error=error)
-            fall_back(message)
+            if fall:
+                fall_back(message)
 
 
 def fall_back(message: Message) -> Message | None:
@@ -115,16 +115,18 @@ class SendHandler:
         message.save(update_fields=["status", "attempts"])
         try:
             result = channel_for(message.channel).send(message)
-        except TemporaryError as error:
+        except Transient as error:
             message.status = Message.Status.QUEUED
             message.error = str(error)[:2000]
             message.save(update_fields=["status", "error"])
-            raise outbox.Retry(str(error)) from error
-        except PermanentError as error:
+            raise
+        except Rejected as error:
             _fail(message, Message.Status.FAILED, str(error))
-            raise outbox.GiveUp(str(error)) from error
-        except UncertainError as error:
-            raise outbox.Uncertain(str(error)) from error
+            raise
+        except ImproperlyConfigured as error:  # 설정 오류 — failed, 대체 발송 금지(C2)
+            _fail(message, Message.Status.FAILED, f"설정 오류({type(error).__name__})", fall=False)
+            raise
+        # NeedsHuman(보냈는지 모름)은 그대로 올린다 — 워커가 unknown, `failed()` 가 Message unknown.
         _accept(message, result)
 
     def lookup(self, row: Outbox) -> outbox.Seen:
@@ -159,10 +161,7 @@ class StatusHandler:
         message = _message(row)
         if message.status != Message.Status.ACCEPTED:
             return  # 이미 최종이거나 취소 — 남은 조회는 할 일 없이 끝난다
-        try:
-            result = channel_for(message.channel).status(message.provider_id)
-        except TemporaryError as error:
-            raise outbox.Retry(str(error)) from error
+        result = channel_for(message.channel).status(message.provider_id)  # Transient → 재시도
         if result is Delivery.DELIVERED:
             with transaction.atomic():
                 message.status = Message.Status.DELIVERED

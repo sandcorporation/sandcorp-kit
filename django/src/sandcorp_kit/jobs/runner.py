@@ -24,6 +24,7 @@ from django.db.models import Max, Q, QuerySet
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.conf import tenancy
 from sandcorp_kit.core.context import default_tenant, with_tenant
+from sandcorp_kit.core.errors import worker_outcome, worker_report
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.jobs import registry
 from sandcorp_kit.jobs.models import WHOLE, JobRun, tenant_slot
@@ -152,12 +153,13 @@ def process(run: JobRun, reclaimed: bool) -> None:
         with _scope(run):
             result = job.func(context)
     except Exception as error:  # 본문 오류는 무엇이든 기록한다(워커는 계속 돈다)
-        text = f"{type(error).__name__}: {error}"
-        log.warning("작업 %s 실패(%d/%d): %s", run, run.attempts, job.max_attempts, text)
-        if run.attempts < job.max_attempts:
-            _again(run, text)
+        outcome = worker_outcome(error, phase="run")
+        log.warning("작업 %s 실패(%d/%d): %s", run, run.attempts, job.max_attempts, outcome.error)
+        worker_report(error, outcome, source=f"job:{run.key}")
+        if outcome.action == "retry" and run.attempts < job.max_attempts:
+            _again(run, outcome.error)
         else:
-            _finish(run, Status.FAILED, error=text)
+            _finish(run, Status.FAILED, error=outcome.error)
         return
     elapsed = now() - started
     output = "" if result is None else str(result)

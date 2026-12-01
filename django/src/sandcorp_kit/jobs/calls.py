@@ -17,7 +17,7 @@ from django.db import transaction
 from sandcorp_kit.core import outbox
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import current_tenant_or_none
-from sandcorp_kit.core.errors import Conflict
+from sandcorp_kit.core.errors import Conflict, Rejected
 from sandcorp_kit.core.ids import new_ulid
 from sandcorp_kit.core.models import Outbox
 
@@ -110,19 +110,17 @@ def reschedule(row: Outbox, at: datetime) -> Outbox:
 
 
 class CallHandler:
-    """topic `jobs.call` 처리기. 함수 오류는 재시도(Outbox 간격), 등록 없는 함수는 dead."""
+    """topic `jobs.call` 처리기. 함수 오류는 워커 결과 표대로(재시도는 Outbox 간격), 등록 없는
+    함수는 dead."""
 
     def send(self, row: Outbox) -> None:
         func = _tasks.get(str(row.payload.get("func", "")))
         if func is None:
-            raise outbox.GiveUp(f"등록되지 않은 함수: {row.payload.get('func')}")
+            raise Rejected(f"등록되지 않은 함수: {row.payload.get('func')}")
         args = row.payload.get("args") or {}
         if not isinstance(args, dict):
-            raise outbox.GiveUp("args 는 객체여야 한다")
-        try:
-            func(**args)
-        except Exception as error:  # 함수 오류는 무엇이든 재시도 대상(dead 까지)
-            raise outbox.Retry(f"{type(error).__name__}: {error}") from error
+            raise Rejected("args 는 객체여야 한다")
+        func(**args)  # 함수 오류는 워커 결과 표대로(버그·Transient 재시도, Rejected 등 곧바로 dead)
 
     def lookup(self, row: Outbox) -> outbox.Seen:
         return outbox.Seen.NOT_FOUND

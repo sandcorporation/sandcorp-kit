@@ -552,10 +552,16 @@ def test_worker_outcome_table(
     assert (outcome.action, outcome.alert, outcome.security) == (action, alert, security)
 
 
-def test_worker_outcome_needs_human_text_and_lookup_phase_refused() -> None:
-    assert worker_outcome(NeedsHuman("x", code="sent_maybe"), phase="send").error == (
+def test_worker_outcome_text_and_lookup_phase_refused() -> None:
+    # run 단계 NeedsHuman 은 needs_human:<code>. send 단계는 지금 Outbox 행에 남던 글 그대로 —
+    # 옛 Retry·GiveUp·Uncertain 자리(갈래 클래스 자체)는 메시지만, 그 밖은 `클래스: 메시지`.
+    assert worker_outcome(NeedsHuman("x", code="sent_maybe"), phase="run").error == (
         "needs_human:sent_maybe"
     )
+    assert worker_outcome(NeedsHuman("응답 없음"), phase="send").error == "응답 없음"
+    assert worker_outcome(Transient("일시"), phase="send").error == "일시"
+    assert worker_outcome(Transient("일시"), phase="run").error == "Transient: 일시"
+    assert worker_outcome(NotFound("없음"), phase="send").error == "NotFound: 없음"
     with pytest.raises(ValueError, match="phase"):
         worker_outcome(RuntimeError(), phase="lookup")  # type: ignore[arg-type]
 

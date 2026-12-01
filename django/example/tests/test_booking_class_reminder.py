@@ -18,6 +18,7 @@ from django.test import Client
 from sandcorp_kit.core import worker
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
+from sandcorp_kit.core.errors import NeedsHuman, Rejected
 from sandcorp_kit.core.models import Membership, Outbox, Tenant
 from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
 from sandcorp_kit.jobs import calls
@@ -174,3 +175,23 @@ def test_failed_alimtalk_falls_back_to_sms_once(world: World) -> None:
     assert [s.body for s in sms] == ["가상 학생 김 님, 내일 18:00 수업이 있습니다."]
     _run_at(world, sent_at + timedelta(days=2))
     assert len([s for s in world.kakao.sent if s.channel == "sms"]) == 1
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "sms"),
+    [
+        (NeedsHuman("응답 없음"), "unknown", 0),  # 보냈는지 모름 — 사람 확인, 대체 문자 없음
+        (Rejected("없는 번호"), "failed", 1),  # 최종 실패 — 대체 문자 한 번
+    ],
+)
+def test_reminder_send_error_decides_fallback(
+    world: World, error: Exception, status: str, sms: int
+) -> None:
+    assert _patch(world, "confirmed") == 200
+    world.kakao.fail.append(error)
+    _run_at(world, CLASS - timedelta(days=1))  # 예약 호출 → 알림 쌓임
+    _run_at(world, CLASS - timedelta(days=1))  # 알림톡 보내기 → 오류
+    _run_at(world, CLASS - timedelta(hours=23))  # 대체 문자(있으면)
+    (reminder,) = [m for m in _reminders(world) if m.fallback_of_id is None]
+    assert reminder.status == status
+    assert [s.channel for s in world.kakao.sent] == ["sms"] * sms

@@ -113,3 +113,8 @@ def on_kit_error(
         action = "tenant.resolve" if isinstance(error, TenantError) else "request.denied"
         key = (action, error.code)
     record_security(key[0], key[1], meta={"path": request.path, "method": request.method})
+
+
+def on_worker_denied(sender: type[KitError], error: KitError, source: str, **_: object) -> None:
+    """`kit_worker_denied` 받는 쪽 — 워커 일거리가 `NotPermitted` 로 끝났다."""
+    record_security("worker.denied", error.code, meta={"source": source})

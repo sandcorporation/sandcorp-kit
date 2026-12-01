@@ -262,12 +262,20 @@ MCP 쪽(K11·K12)은 같은 정의를 keyset `cursor` 로 감싸 정렬 키가 �
 
 topic 마다 하나. `send(row)` · `lookup(row)` · `failed(row, error)`.
 
-| `send` 결과 | 행 |
-|---|---|
-| 정상 반환 | `done` |
-| `Retry`(일시 오류) | `pending`, `due_at` 을 재시도 간격만큼 뒤로. 횟수가 다 찼으면 `dead` |
-| `GiveUp`(영구 오류 — 번호·주소 오류) | 곧바로 `dead` |
-| 그 밖의 예외(처리기 버그 등) | `Retry` 와 같다(`last_error` 에 예외 이름). 그 행만 — 같은 바퀴의 다른 행은 그대로 처리한다 |
+처리기는 오류를 갈래로 올리고, 워커가 `core.errors.worker_outcome(exc, phase="send")` 로 행 결과를 정한다.
+
+| `send` 결과 | 행 | `failed` 콜백 | 곁가지 |
+|---|---|---|---|
+| 정상 반환 | `done` | — | — |
+| `Transient`(일시 오류) | `pending`, `due_at` 을 재시도 간격만큼 뒤로. 횟수가 다 찼으면 `dead` | 다 찼을 때만 | 다 차면 운영 알림 |
+| 그 밖의 예외(처리기 버그 등) | `Transient` 와 같다(`last_error` 에 예외 이름). 그 행만 — 같은 바퀴의 다른 행은 그대로 처리한다 | 다 찼을 때만 | 다 차면 운영 알림 |
+| `Rejected`·`NotFound`·`Conflict`·`NotPermitted`(다시 해도 같은 결과) | 곧바로 `dead` | 1 | `NotPermitted` 면 보안 기록 `worker.denied`(`meta.source` = `outbox:<topic>`) |
+| `NeedsHuman`(보냈는지 모름) | `unknown` — 다시 보내지 않는다 | 1 | 운영 알림 |
+| 설정 오류(`KitConfigError`·`ImproperlyConfigured`) | 곧바로 `dead` | 1 | 운영 로그·알림 |
+
+- `last_error`·콜백 글: `Transient`·`Rejected`·`NeedsHuman` 클래스 자체는 메시지만, 그 밖은 `클래스: 메시지`.
+- `failed` 콜백이 예외를 내면 행 상태는 위 표대로 두고 예외를 운영 로그에 남긴다(재시도하지 않는다).
+- `lookup` 이 예외를 내면 처리기 버그와 같은 길(재시도)이다 — `pending` 으로 돌아간 행은 다음 집기에서 `lookup` 없이 `send` 한다(기존 결함 E1 #80, 벡터 `compat/errors/worker.json#outbox_e1_*`).
 
 - 결과는 **지금 임대 주인일 때만** 쓴다(`status=sending AND attempts=<집을 때 값>` 조건부 갱신). 임대가 끝나 다른 워커가 다시 집은 뒤에 늦게 끝난 워커는 아무것도 바꾸지 않고 `failed` 도 부르지 않는다.
 
@@ -512,7 +520,9 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | 키트 관리 명령 | `cli` | `test_core_error_entrances.py::test_cli_success_passes_through` | `core/config-errors.json#cli_*` |
 | MCP 도구 실행(`tools/call` handler) | `mcp-tool` | `test_mcp_tool_success_passes_through` | `compat/errors/mcp-tool.json`(갈래·설정 오류·그 밖 예외), `test_mcp_tool_conflict_is_tool_result`·`test_mcp_tool_config_error_alerts_and_hides` |
 | MCP 전송·인자 파싱 | `mcp-transport` | `mcp/2025-11-25/transport.json` | `compat/errors/direct.json#mcp_bearer_malformed`·`#mcp_origin_forbidden` |
-| Outbox·`kit_jobs`·구독 배달 | `worker` | 해당 없음 — Y04 | 해당 없음 — Y04 |
+| Outbox 처리기 `send` | `worker` | `test_core_worker_entrances.py::test_outbox_success_done_without_side_effects`·`compat/errors/worker.json#outbox_send_ok` | `compat/errors/worker.json#outbox_send_*`(갈래·설정 오류·버그), `test_core_worker_entrances.py::test_outbox_*`(재시도 0·보안 기록·알림·콜백 예외), Message 는 `compat/notify-message/message.json` |
+| `kit_jobs` 작업 본문 | `worker` | `test_core_worker_entrances.py::test_jobrun_success_ok`·`compat/errors/worker.json#jobrun_ok` | `compat/errors/worker.json#jobrun_*`, `test_core_worker_entrances.py::test_jobrun_*` |
+| 구독 배달 | `worker` | 해당 없음 — Y17 | 해당 없음 — Y17 |
 
 ### 공유 허용
 

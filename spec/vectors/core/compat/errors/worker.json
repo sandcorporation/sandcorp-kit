@@ -1,7 +1,7 @@
 {
   "vector": "core/compat/errors/worker",
   "spec": "spec/modules/core.md#오류-계약표",
-  "description": "Outbox 처리기 send·lookup 예외와 JobRun 본문 예외마다 지금 행 결과·콜백. Y01 이 옮기기 전 코드에서 찍었다. C1·C2(Y04)·E1(#80)이 바꿀 자리는 그때 고친다",
+  "description": "Outbox 처리기 send·lookup 예외와 JobRun 본문 예외마다 행 결과·콜백. Y01 이 옮기기 전 코드에서 찍었고, Y04 가 C1(Rejected·NotFound·Conflict·NotPermitted → 곧바로 dead/failed)·C2(설정 오류 → 곧바로 dead/failed) 자리만 고쳤다. 옛 Retry·GiveUp·Uncertain 은 Transient·Rejected·NeedsHuman. E1(#80)이 바꿀 자리는 그때 고친다",
   "fixtures": {},
   "cases": [
     {
@@ -18,7 +18,7 @@
         "lookup_calls": 0
       },
       "send_raises": {
-        "class": "sandcorp_kit.core.outbox.Retry",
+        "class": "sandcorp_kit.core.errors.Transient",
         "args": [
           "일시"
         ]
@@ -40,7 +40,7 @@
         "lookup_calls": 0
       },
       "send_raises": {
-        "class": "sandcorp_kit.core.outbox.GiveUp",
+        "class": "sandcorp_kit.core.errors.Rejected",
         "args": [
           "번호 오류"
         ]
@@ -62,7 +62,7 @@
         "lookup_calls": 0
       },
       "send_raises": {
-        "class": "sandcorp_kit.core.outbox.Uncertain",
+        "class": "sandcorp_kit.core.errors.NeedsHuman",
         "args": [
           "응답 없음"
         ]
@@ -93,11 +93,13 @@
       "target": "outbox",
       "start": "new",
       "expect": {
-        "status": "pending",
+        "status": "dead",
         "attempts": 1,
         "last_error": "ProposalConflict: 이미 결정됐다",
-        "due_in_minutes": 1,
-        "failed": [],
+        "due_in_minutes": 0,
+        "failed": [
+          "dead:ProposalConflict: 이미 결정됐다"
+        ],
         "send_calls": 1,
         "lookup_calls": 0
       },
@@ -113,11 +115,13 @@
       "target": "outbox",
       "start": "new",
       "expect": {
-        "status": "pending",
+        "status": "dead",
         "attempts": 1,
         "last_error": "NotFound: 없는 행",
-        "due_in_minutes": 1,
-        "failed": [],
+        "due_in_minutes": 0,
+        "failed": [
+          "dead:NotFound: 없는 행"
+        ],
         "send_calls": 1,
         "lookup_calls": 0
       },
@@ -133,11 +137,13 @@
       "target": "outbox",
       "start": "new",
       "expect": {
-        "status": "pending",
+        "status": "dead",
         "attempts": 1,
         "last_error": "ImproperlyConfigured: 설정 틀림",
-        "due_in_minutes": 1,
-        "failed": [],
+        "due_in_minutes": 0,
+        "failed": [
+          "dead:ImproperlyConfigured: 설정 틀림"
+        ],
         "send_calls": 1,
         "lookup_calls": 0
       },
@@ -164,7 +170,7 @@
         "lookup_calls": 0
       },
       "send_raises": {
-        "class": "sandcorp_kit.core.outbox.Retry",
+        "class": "sandcorp_kit.core.errors.Transient",
         "args": [
           "일시"
         ]
@@ -348,7 +354,7 @@
       "target": "jobrun",
       "retries": 1,
       "expect": {
-        "status": "pending",
+        "status": "failed",
         "attempts": 1,
         "error": "ProposalConflict: 이미 결정됐다",
         "calls": 1
@@ -382,7 +388,7 @@
       "target": "jobrun",
       "retries": 1,
       "expect": {
-        "status": "pending",
+        "status": "failed",
         "attempts": 1,
         "error": "ImproperlyConfigured: 설정 틀림",
         "calls": 1

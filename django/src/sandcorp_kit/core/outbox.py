@@ -2,6 +2,8 @@
 
 - `enqueue` 는 업무 변경과 **같은 트랜잭션**에서 행을 쓴다. 롤백되면 행도 없다.
 - 워커(`worker.run_once`)가 행을 집어 임대를 걸고 `sending` 으로 커밋한 뒤 처리기를 부른다.
+- 처리기 오류는 갈래로 올린다(`Transient`·`Rejected`·`NeedsHuman` …). 워커가
+  `core.errors.worker_outcome` 으로 행 결과를 정한다.
 - 보낸 뒤 완료 기록 전에 죽으면 임대가 끝난 행을 다시 집고, 처리기 `lookup` 으로 이미
   보냈는지 먼저 본다. 알 수 없는 처리기면 `unknown`(사람 확인 대기).
 """
@@ -28,18 +30,6 @@ LEASE = timedelta(minutes=5)
 Payload = Mapping[str, object]
 
 
-class Retry(Exception):
-    """일시 오류. 재시도 간격대로 다시 보낸다."""
-
-
-class GiveUp(Exception):
-    """다시 보내도 소용없는 오류(번호 오류 등). 곧바로 dead."""
-
-
-class Uncertain(Exception):
-    """보냈는지 알 수 없다(요청은 갔는데 응답을 못 받음). 다시 보내지 않고 `unknown`."""
-
-
 class Seen(Enum):
     """`lookup` 결과 — 앞 시도가 외부에 닿았는가."""
 
@@ -52,7 +42,9 @@ class Handler(Protocol):
     """topic 하나의 처리기. 테넌트 행이면 그 테넌트 문맥 안에서 불린다."""
 
     def send(self, row: Outbox) -> None:
-        """보낸다. 일시 오류는 `Retry`, 영구 오류는 `GiveUp`."""
+        """보낸다. 오류는 갈래로 올린다(워커 결과 표 — `core.errors.worker_outcome`): 일시 오류는
+        `Transient`(재시도), 다시 해도 같은 결과는 `Rejected`·`NotFound`·`Conflict`·`NotPermitted`
+        (곧바로 dead), 보냈는지 알 수 없으면 `NeedsHuman`(unknown — 다시 보내지 않는다)."""
 
     def lookup(self, row: Outbox) -> Seen:
         """임대가 끝난 `sending` 행을 다시 집었을 때, 보내기 전에 부른다."""

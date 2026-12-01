@@ -15,8 +15,8 @@ from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.core import worker
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
-from sandcorp_kit.core.errors import InvalidArgs
-from sandcorp_kit.core.models import Tenant
+from sandcorp_kit.core.errors import InvalidArgs, KitConfigError, NeedsHuman, NotFound, Rejected
+from sandcorp_kit.core.models import Outbox, Tenant
 from sandcorp_kit.notify import service
 from sandcorp_kit.notify.channels import Delivery, FakeChannel, use_channels
 from sandcorp_kit.notify.checks import check_sender
@@ -227,6 +227,35 @@ def test_alimtalk_failure_falls_back_to_sms_once(
     clock.advance(86400 * 2)
     worker.run_once("w")
     assert Message.objects.filter(fallback_of__isnull=False).count() == 1
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "outbox", "fallbacks"),
+    [
+        (NeedsHuman("응답 없음"), "unknown", "unknown", 0),  # 보냈는지 모름 — 대체 발송 금지
+        (KitConfigError("키 없음"), "failed", "dead", 0),  # C2 — 설정 오류, 대체 발송 금지
+        (Rejected("없는 번호"), "failed", "dead", 1),  # 최종 실패 — 대체 발송
+        (NotFound("없는 템플릿"), "failed", "dead", 1),  # C1 — 곧바로 최종 실패
+    ],
+)
+def test_alimtalk_send_error_settles_message_and_fallback(
+    tenant: Tenant,
+    fake: FakeChannel,
+    clock: FixedClock,
+    error: Exception,
+    status: str,
+    outbox: str,
+    fallbacks: int,
+) -> None:
+    fake.fail.append(error)
+    message = _remind()
+    worker.run_once("w")
+    clock.advance(86400)
+    worker.run_once("w")
+    message.refresh_from_db()
+    row = Outbox.objects.get(topic="notify.send", idempotency_key=f"message:{message.pk}")
+    assert (message.status, row.status, row.attempts) == (status, outbox, 1)
+    assert Message.objects.filter(fallback_of=message).count() == fallbacks
 
 
 def test_accepted_then_delivered_by_polling_without_jobs(

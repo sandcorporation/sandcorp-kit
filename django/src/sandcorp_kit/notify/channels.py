@@ -19,6 +19,7 @@ from django.core.mail import EmailMessage
 from django.utils.module_loading import import_string
 
 from sandcorp_kit.core.conf import kit_settings
+from sandcorp_kit.core.errors import Rejected, Transient
 
 if TYPE_CHECKING:
     from sandcorp_kit.notify.models import Message
@@ -30,18 +31,6 @@ DEFAULT_CHANNELS: Mapping[str, str] = {
     "lms": _SOLAPI,
     "alimtalk": _SOLAPI,
 }
-
-
-class TemporaryError(Exception):
-    """일시 오류(연결 끊김·4xx). 재시도한다."""
-
-
-class PermanentError(Exception):
-    """다시 보내도 안 되는 오류(번호·주소 오류·5xx). 곧바로 failed."""
-
-
-class UncertainError(Exception):
-    """요청은 갔는데 응답을 못 받았다. 재조회할 수 없으면 다시 보내지 않는다(unknown)."""
 
 
 class Delivery(StrEnum):
@@ -191,10 +180,10 @@ class SmtpChannel:
         except smtplib.SMTPRecipientsRefused as error:
             codes = [code for code, _ in error.recipients.values()]
             temporary = bool(codes) and all(400 <= c < 500 for c in codes)
-            raise (TemporaryError if temporary else PermanentError)(str(error)) from error
+            raise (Transient if temporary else Rejected)(str(error)) from error
         except (smtplib.SMTPException, OSError) as error:
             # 연결 끊김·시간 초과 등 — 서버가 받았다는 응답이 없었다.
-            raise TemporaryError(f"{type(error).__name__}: {error}") from error
+            raise Transient(f"{type(error).__name__}: {error}") from error
         return SendResult(mid)
 
     def lookup(self, idempotency_key: str) -> SendResult | None:
@@ -205,4 +194,4 @@ class SmtpChannel:
 
 
 def _by_code(code: int, text: str) -> Exception:
-    return TemporaryError(text) if 400 <= code < 500 else PermanentError(text)
+    return Transient(text) if 400 <= code < 500 else Rejected(text)

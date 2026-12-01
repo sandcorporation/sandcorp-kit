@@ -20,9 +20,11 @@ from django.db.models import Q, QuerySet
 from sandcorp_kit.core import outbox
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import with_tenant
+from sandcorp_kit.core.errors import worker_gave_up, worker_outcome, worker_report
 from sandcorp_kit.core.models import Outbox, WorkerHeartbeat
 
 log = logging.getLogger("sandcorp_kit.worker")
+ops = logging.getLogger("sandcorp_kit.ops")
 
 HEARTBEAT_EVERY = timedelta(seconds=30)
 BATCH = 20
@@ -121,19 +123,27 @@ def _process(row: Outbox, reclaimed: bool, tally: Tally) -> None:
                 return
         try:
             handler.send(row)
-        except outbox.Uncertain as error:
-            if _finish(row, handler, Outbox.Status.UNKNOWN, str(error) or type(error).__name__):
-                tally.unknown += 1
-            return
-        except outbox.GiveUp as error:
-            if _finish(row, handler, Outbox.Status.DEAD, str(error) or type(error).__name__):
-                tally.dead += 1
-            return
-        except outbox.Retry as error:
-            _count(tally, _retry(row, handler, str(error) or type(error).__name__))
+        except Exception as error:  # 갈래로 결과를 정한다(워커 결과 표)
+            _settle(row, handler, error, tally)
             return
         if _finish(row, handler, Outbox.Status.DONE, ""):
             tally.done += 1
+
+
+def _settle(row: Outbox, handler: outbox.Handler, error: Exception, tally: Tally) -> None:
+    """`send` 단계 예외 → `worker_outcome`. 재시도·곧바로 dead·unknown(사람 확인)."""
+    outcome = worker_outcome(error, phase="send")
+    log.warning(
+        "Outbox %s(%s): %s → %s", row.pk, row.topic, outcome.error, outcome.action, exc_info=error
+    )
+    worker_report(error, outcome, source=f"outbox:{row.topic}")
+    if outcome.action == "retry":
+        _count(tally, _retry(row, handler, outcome.error))
+    elif outcome.action == "unknown":
+        if _finish(row, handler, Outbox.Status.UNKNOWN, outcome.error):
+            tally.unknown += 1
+    elif _finish(row, handler, Outbox.Status.DEAD, outcome.error):
+        tally.dead += 1
 
 
 def _mine(row: Outbox) -> QuerySet[Outbox]:
@@ -153,7 +163,10 @@ def _retry(row: Outbox, handler: outbox.Handler | None, error: str) -> bool | No
     새 주인의 상태를 덮지 않는다."""
     delay = outbox.retry_delay(row.attempts)
     if delay is None or row.attempts >= row.max_attempts:
-        return False if _finish(row, handler, Outbox.Status.DEAD, error) else None
+        if not _finish(row, handler, Outbox.Status.DEAD, error):
+            return None
+        worker_gave_up(error, source=f"outbox:{row.topic}")
+        return False
     written = _mine(row).update(
         status=Outbox.Status.PENDING,
         due_at=now() + delay,
@@ -177,5 +190,17 @@ def _finish(row: Outbox, handler: outbox.Handler | None, status: str, error: str
             return False
         row.refresh_from_db()
         if handler is not None and status in (Outbox.Status.DEAD, Outbox.Status.UNKNOWN):
-            handler.failed(row, row.last_error)
+            _call_failed(row, handler)
     return True
+
+
+def _call_failed(row: Outbox, handler: outbox.Handler) -> None:
+    """처리기 `failed` 콜백. 콜백이 예외를 내도 행 상태는 그대로 두고 운영 로그에 남긴다 —
+    콜백 실패가 재시도를 부르지 않는다(워커 결과 표)."""
+    try:
+        with transaction.atomic():
+            handler.failed(row, row.last_error)
+    except Exception:
+        ops.exception(
+            "Outbox %s(%s): failed 콜백 예외 — 행 상태 %s 는 그대로", row.pk, row.topic, row.status
+        )

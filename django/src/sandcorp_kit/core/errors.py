@@ -21,7 +21,7 @@ from django.core.exceptions import PermissionDenied as _DjangoPermissionDenied  
 from django.core.management import CommandError
 from django.http import Http404, JsonResponse  # noqa: TID251 — 변환 자리
 
-from sandcorp_kit.core.signals import kit_error_answered, kit_ops_alert
+from sandcorp_kit.core.signals import kit_error_answered, kit_ops_alert, kit_worker_denied
 
 if TYPE_CHECKING:
     from django.http import HttpRequest
@@ -383,22 +383,51 @@ class Outcome:
 
 
 def worker_outcome(exc: BaseException, *, phase: Phase) -> Outcome:
-    """워커 결과 표(spec/modules/core.md 「오류 계약표」). `lookup` 단계 예외는 다루지 않는다 —
-    지금 동작(처리기 예외 길)을 그대로 둔다(기존 결함 E1 #80)."""
+    """워커 결과 표(spec/modules/core.md 「워커 결과」). `lookup` 단계 예외는 다루지 않는다 —
+    지금 동작(처리기 예외 길)을 그대로 둔다(기존 결함 E1 #80).
+
+    남길 글: `send` 단계에서 갈래 클래스 `Transient`·`Rejected`·`NeedsHuman` 자체(옛 Outbox
+    `Retry`·`GiveUp`·`Uncertain` 자리)는 메시지만, 그 밖은 `클래스: 메시지`(지금 행에 남던 글
+    그대로 — 호환 벡터). `run` 단계 `NeedsHuman` 은 `needs_human:<code>`."""
     if phase not in ("send", "run"):
         raise ValueError(f"worker_outcome: phase 는 send·run 이다({phase!r})")
-    text = f"{type(exc).__name__}: {exc}"
+    text = _worker_text(exc, phase)
     if is_config_error(exc):
-        return Outcome("fail", text, alert=True)
+        return Outcome("fail", text, alert=True)  # C2
     if not isinstance(exc, KitError):
         return Outcome("retry", text)  # 버그·예상 밖 예외 — 지금처럼 재시도
     branch = branch_of(exc)
     if branch is NeedsHuman:
-        error = f"needs_human:{exc.code}"
-        return Outcome("unknown" if phase == "send" else "fail", error, alert=True)
+        if phase == "send":
+            return Outcome("unknown", text, alert=True)
+        return Outcome("fail", f"needs_human:{exc.code}", alert=True)
     if branch in (Rejected, NotFound, Conflict, NotPermitted):
-        return Outcome("fail", text, security=branch is NotPermitted)
-    return Outcome("retry", text)  # Transient·갈래 밖(아직 옮기지 않은 클래스)
+        return Outcome("fail", text, security=branch is NotPermitted)  # C1
+    return Outcome("retry", text)  # Transient
+
+
+def _worker_text(exc: BaseException, phase: Phase) -> str:
+    if phase == "send" and type(exc) in (Transient, Rejected, NeedsHuman):
+        return str(exc) or type(exc).__name__
+    return f"{type(exc).__name__}: {exc}"
+
+
+def worker_report(exc: BaseException, outcome: Outcome, *, source: str) -> None:
+    """워커 결과의 곁가지 — 운영 알림(`alert`)·보안 기록 신호(`security`). `source` 는
+    `outbox:<topic>`·`job:<key>` 처럼 어느 일거리인지(비밀 없음)."""
+    if isinstance(exc, ImproperlyConfigured):
+        config_failure(f"worker {source}", exc)
+    elif outcome.alert:
+        ops_log.error("워커 %s 사람 확인 필요 — %s", source, outcome.error)
+        kit_ops_alert.send(sender=type(exc), boundary=f"worker {source}", error=exc)
+    if outcome.security and isinstance(exc, KitError):
+        kit_worker_denied.send(sender=type(exc), error=exc, source=source)
+
+
+def worker_gave_up(error: str, *, source: str) -> None:
+    """재시도를 다 써서 끝났다 — 운영 로그·알림(워커 결과 표 「다 차면」)."""
+    ops_log.error("워커 %s 재시도 소진: %s", source, error)
+    kit_ops_alert.send(sender=None, boundary=f"worker {source}", error=error)
 
 
 def cli_exit(exc: KitError | ImproperlyConfigured) -> CommandError:

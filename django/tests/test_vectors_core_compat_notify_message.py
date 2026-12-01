@@ -16,14 +16,12 @@ from django.test import override_settings
 from sandcorp_kit.core import worker
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
+from sandcorp_kit.core.errors import NeedsHuman, Rejected, Transient
 from sandcorp_kit.core.models import Outbox, Tenant
 from sandcorp_kit.notify import service, signals
 from sandcorp_kit.notify.channels import (
     FakeChannel,
-    PermanentError,
     Sent,
-    TemporaryError,
-    UncertainError,
     use_channels,
 )
 from sandcorp_kit.notify.models import Message, Template
@@ -41,9 +39,9 @@ NOTIFY = {
 
 # 벡터의 채널 오류 이름 → 지금 클래스.
 RAISES: dict[str, Exception] = {
-    "temporary": TemporaryError("잠시 바쁨"),
-    "permanent": PermanentError("없는 번호"),
-    "uncertain": UncertainError("응답 없음"),
+    "temporary": Transient("잠시 바쁨"),
+    "permanent": Rejected("없는 번호"),
+    "uncertain": NeedsHuman("응답 없음"),
 }
 
 

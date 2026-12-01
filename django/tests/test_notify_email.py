@@ -13,15 +13,13 @@ from django.db import transaction
 from sandcorp_kit.core import worker
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
-from sandcorp_kit.core.errors import InvalidArgs, NotFound
+from sandcorp_kit.core.errors import InvalidArgs, NotFound, Rejected, Transient
 from sandcorp_kit.core.models import Outbox, Tenant
 from sandcorp_kit.notify import service, signals
 from sandcorp_kit.notify.channels import (
     FakeChannel,
-    PermanentError,
     SimulatedCrash,
     SmtpChannel,
-    TemporaryError,
     message_id,
     use_channels,
 )
@@ -125,7 +123,7 @@ def test_due_at_holds_message(tenant: Tenant, fake: FakeChannel, clock: FixedClo
 def test_temporary_error_retries_then_accepts(
     tenant: Tenant, fake: FakeChannel, clock: FixedClock
 ) -> None:
-    fake.fail = [TemporaryError("421 바쁨")]
+    fake.fail = [Transient("421 바쁨")]
     message = _send()
     assert worker.run_once("w").retried == 1
     message.refresh_from_db()
@@ -143,7 +141,7 @@ def test_permanent_error_fails_at_once(
     signals.message_failed.connect(
         lambda error, **_: failed.append(error), weak=False, dispatch_uid="t"
     )
-    fake.fail = [PermanentError("550 없는 주소")]
+    fake.fail = [Rejected("550 없는 주소")]
     try:
         message = _send()
         assert worker.run_once("w").dead == 1

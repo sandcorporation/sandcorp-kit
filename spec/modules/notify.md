@@ -95,9 +95,11 @@ SMS·LMS 길이는 EUC-KR 바이트로 센다(한글 2, ASCII 1). 90바이트 �
 | 채널 결과 | Message | Outbox 행 | 이벤트 |
 |---|---|---|---|
 | 접수 | `accepted`, `provider_id`, `accepted_at` | `done` | `notify.message.sent` |
-| `TemporaryError` | `queued`, `error` | 재시도(1·5·15·…분), 8번째에 `dead` → `failed` | (dead 때) `notify.message.failed` |
-| `PermanentError` | `failed`, `error` | `dead` | `notify.message.failed` |
-| `UncertainError`(응답 없이 끊김) | `unknown` | `unknown` | — |
+| `Transient` | `queued`, `error` | 재시도(1·5·15·…분), 8번째에 `dead` → `failed` | (dead 때) `notify.message.failed` |
+| `Rejected` | `failed`, `error` | `dead` | `notify.message.failed` |
+| `NotFound`·`Conflict`·`NotPermitted` | `failed`(`failed()` 콜백) | `dead` | `notify.message.failed` |
+| `NeedsHuman`(응답 없이 끊김) | `unknown` — 대체 발송 없음 | `unknown` | — |
+| 설정 오류(`KitConfigError`·`ImproperlyConfigured`) | `failed` — 대체 발송 없음 | `dead` | `notify.message.failed` |
 | (이미 `cancelled`·끝난 메시지) | 그대로 | `done` | — |
 
 - 보낸 뒤 완료 기록 전에 워커가 죽으면, 임대가 끝나 다시 집은 워커가 채널 `lookup(idempotency_key)` 로 먼저 본다: 접수돼 있으면 `accepted`(다시 보내지 않음), 없으면 다시 보낸다. 재조회할 수 없는 채널(`can_lookup=False`)이면 `unknown` — 다시 보내지 않고 사람 확인 대기.
@@ -134,7 +136,7 @@ SMS·LMS 길이는 EUC-KR 바이트로 센다(한글 2, ASCII 1). 90바이트 �
 
 `Channel`: `can_lookup`, `tracks_delivery`, `send(message) -> SendResult(provider_id, accepted)`, `lookup(idempotency_key) -> SendResult | None`, `status(provider_id) -> delivered|pending|failed`.
 
-오류: `TemporaryError`(재시도), `PermanentError`(실패), `UncertainError`(보냈는지 모름 → `unknown`).
+오류는 코어 갈래로 올린다: `Transient`(재시도), `Rejected`(실패), `NeedsHuman`(보냈는지 모름 → `unknown`). 위 「발송」 표, 보존 계약 벡터 `core/compat/notify-message/`.
 
 | 어댑터 | 내용 |
 |---|---|
