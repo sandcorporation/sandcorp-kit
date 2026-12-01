@@ -14,7 +14,9 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
-from django.test import Client, RequestFactory
+from django.contrib.auth.models import AnonymousUser
+from django.http import HttpResponse
+from django.test import Client, RequestFactory, override_settings
 from pydantic import BaseModel
 
 from sandcorp_kit.audit.models import AuditEvent
@@ -23,7 +25,7 @@ from sandcorp_kit.core import outbox, worker
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import KitError
-from sandcorp_kit.core.middleware import answer
+from sandcorp_kit.core.middleware import TenantMiddleware, answer
 from sandcorp_kit.core.models import Outbox, Tenant
 from sandcorp_kit.core.signals import kit_error_answered
 from sandcorp_kit.jobs import registry, runner
@@ -33,6 +35,8 @@ from sandcorp_kit.mcp.registry import Tool, ToolContext, registered
 from sandcorp_kit.notify.solapi import webhook_signature
 from sandcorp_kit.notify.webhooks import register_endpoint
 from sandcorp_kit.perm.models import Role, RoleAssignment
+from sandcorp_kit.sheets.reader import row_error
+from sandcorp_kit.sheets.spec import CellError, Column
 from tests.mcp import kit_token, post, rpc
 from tests.oauth import oauth_client
 from tests.people import member
@@ -278,6 +282,9 @@ def _webhook(op: str) -> Response:
         signature = "t=²,v1=abc"
     elif op == "webhook_bad_signature":
         signature = f"t={t},v1={'0' * 64}"
+    elif op == "webhook_ok":
+        body = b"[]"
+        signature = f"t={t},v1={webhook_signature(endpoint.secret, t, body)}"
     else:
         assert op == "webhook_body_not_array", op
         signature = f"t={t},v1={webhook_signature(endpoint.secret, t, body)}"
@@ -286,12 +293,34 @@ def _webhook(op: str) -> Response:
     )
 
 
+def _middleware(op: str) -> HttpResponse:
+    """`TenantMiddleware` 자체 거부 — 헤더·서브도메인 후보로."""
+    Tenant.objects.create(slug="a", name="a")
+    Tenant.objects.create(slug="b", name="b")
+    domain = "academy.test"
+    host = "testserver"
+    if op == "middleware_tenant_mismatch":
+        headers, host = {"X-Tenant": "a"}, f"b.{domain}"
+    else:
+        assert op == "middleware_tenant_forbidden", op
+        headers = {"X-Tenant": "missing"}
+    request = RequestFactory().get("/x", headers=headers, HTTP_HOST=host)
+    request.user = AnonymousUser()
+    kit = {"TENANCY": "multi", "TENANT_DOMAIN": domain}
+    with override_settings(SANDCORP_KIT=kit, ALLOWED_HOSTS=["testserver", f".{domain}"]):
+        return TenantMiddleware(lambda _: HttpResponse("ok"))(request)
+
+
 def observe_direct(case: Case) -> dict[str, object]:
     op = case["op"]
     before = set(AuditEvent.objects.values_list("pk", flat=True))
-    response: Response
+    response: Response | HttpResponse
     if op.startswith("webhook_"):
         response = _webhook(op)
+    elif op.startswith("middleware_"):
+        response = _middleware(op)
+    elif op == "bearer_malformed":
+        response = Client().get("/api/bookings", headers={"Authorization": "Bearer junk"})
     else:
         if op == "readyz_ready":
             worker.beat("w1")
@@ -299,14 +328,30 @@ def observe_direct(case: Case) -> dict[str, object]:
             assert op == "readyz_worker_stale", op
         response = Client().get("/readyz")
     new = AuditEvent.objects.exclude(pk__in=before).order_by("action")
-    return {
+    seen: dict[str, object] = {
         "status": response.status_code,
         "body": json.loads(response.content),
         "audit_actions": [event.action for event in new],
     }
+    if op.startswith("bearer_"):
+        seen["headers"] = {k: v for k, v in response.items() if k.lower() == "www-authenticate"}
+    return seen
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("case", cases(DIRECT, {"op"}))
 def test_direct(case: Case, clock: FixedClock) -> None:
     assert observe_direct(case) == case["expect"]
+
+
+# --- sheets-row(줄 오류) ---
+
+SHEETS_ROW = load("core/compat/errors/sheets-row.json")
+
+
+@pytest.mark.parametrize("case", cases(SHEETS_ROW, {"cell", "column", "row", "value"}))
+def test_sheets_row(case: Case) -> None:
+    column = Column(case["column"]["header"], case["column"]["field"], case["column"]["type"])
+    error = CellError(case["cell"]["code"], case["cell"].get("message", ""))
+    found = row_error(case["row"], column, error, case["value"])
+    assert {"code": error.code, "row_error": found.as_dict()} == case["expect"]

@@ -1,7 +1,7 @@
 {
   "vector": "core/compat/errors/direct",
   "spec": "spec/modules/core.md#오류-계약표",
-  "description": "키트가 KitError 없이 직접 내는 오류 응답 중 다른 벡터에 없는 것. op 마다 상태·본문·보안 기록 action. Y01 이 옮기기 전 코드에서 찍었다",
+  "description": "키트가 KitError 없이 직접 내는 오류 응답 중 다른 벡터에 없는 것. op 마다 상태·본문·보안 기록 action. Y01·Y02 가 옮기기 전 코드에서 찍었다",
   "fixtures": {},
   "cases": [
     {
@@ -90,6 +90,65 @@
           }
         },
         "audit_actions": []
+      }
+    },
+    {
+      "name": "middleware_tenant_mismatch",
+      "op": "middleware_tenant_mismatch",
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "tenant_mismatch",
+          "message": "테넌트 후보가 서로 다르다: header=a, subdomain=b",
+          "fields": {}
+        },
+        "audit_actions": [
+          "tenant.resolve"
+        ]
+      }
+    },
+    {
+      "name": "middleware_tenant_forbidden",
+      "op": "middleware_tenant_forbidden",
+      "expect": {
+        "status": 403,
+        "body": {
+          "error": "tenant_forbidden",
+          "message": "테넌트를 쓸 수 없다",
+          "fields": {}
+        },
+        "audit_actions": [
+          "tenant.resolve"
+        ]
+      }
+    },
+    {
+      "name": "webhook_ok",
+      "op": "webhook_ok",
+      "expect": {
+        "status": 200,
+        "body": {
+          "status": "ok"
+        },
+        "audit_actions": []
+      }
+    },
+    {
+      "name": "bearer_malformed",
+      "op": "bearer_malformed",
+      "expect": {
+        "status": 401,
+        "body": {
+          "error": "invalid_token",
+          "message": "토큰을 받을 수 없다",
+          "fields": {}
+        },
+        "audit_actions": [
+          "auth.token.rejected"
+        ],
+        "headers": {
+          "WWW-Authenticate": "Bearer error=\"invalid_token\", resource_metadata=\"https://api.academy.test/.well-known/oauth-protected-resource/api\""
+        }
       }
     }
   ]
