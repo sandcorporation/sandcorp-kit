@@ -539,7 +539,27 @@ def _require_migrated(using: str) -> None:
     if not {OpsSettings._meta.db_table, OpsSettingChange._meta.db_table} <= tables:
         raise OpsNotMigrated("운영 설정 표가 없다 — kit_core 마이그레이션을 적용한다")
     if not OpsSettings.objects.using(using).filter(scope_key=GLOBAL_SCOPE).exists():
-        raise OpsNotMigrated("운영 설정 전역 행이 없다 — kit_core 마이그레이션을 적용한다")
+        raise OpsNotMigrated(
+            "운영 설정 전역 행이 없다 — kit_core 마이그레이션을 적용한다"
+            "(적용 뒤 사라졌으면 kit_ops restore-global)"
+        )
+
+
+def restore_global_row(using: str = DEFAULT_DB_ALIAS) -> bool:
+    """사라진 전역 행을 빈 값·`version=0` 으로 다시 만든다(`kit_ops restore-global`). 만들었으면 참.
+
+    `0003_ops_settings` 가 이미 적용됐으면 `migrate` 를 다시 돌려도 전역 행은 생기지 않는다 —
+    이것이 복구 길이다(`kit_core.W132`). 표가 없으면 `OpsNotMigrated`(먼저 `migrate`).
+    """
+    tables = set(connections[using].introspection.table_names())
+    if OpsSettings._meta.db_table not in tables:
+        raise OpsNotMigrated("운영 설정 표가 없다 — kit_core 마이그레이션을 적용한다")
+    _, created = OpsSettings.objects.using(using).get_or_create(
+        scope_key=GLOBAL_SCOPE, defaults={"tenant": None, "values": {}, "version": 0}
+    )
+    if created:
+        logger.warning("운영 설정 전역 행을 다시 만들었다(%s)", using)
+    return created
 
 
 def _ensure_row(scope_key: str, tenant: Tenant, using: str) -> None:

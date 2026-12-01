@@ -5,6 +5,7 @@
   (`24`·`true`·`"1.5"`), JSON 이 아니면 글 그대로다.
 - `kit_ops list [--tenant <slug> | --global]` — 값·출처. 빼면 단일 모드는 기본 테넌트, 다중 모드는
   전역. 운영자 셸이라 `read_scope` 로 숨기지 않는다.
+- `kit_ops restore-global` — 적용 뒤 사라진 전역 행을 다시 만든다(`kit_core.W132` 의 복구 길).
 """
 
 import json
@@ -36,10 +37,13 @@ def _value(text: str) -> object:
 
 
 class Command(KitCommand):
-    help = "운영 설정: set <이름>=<값>… (--tenant <slug> | --global) --reason <까닭> | list"
+    help = (
+        "운영 설정: set <이름>=<값>… (--tenant <slug> | --global) --reason <까닭> | list"
+        " | restore-global"
+    )
 
     def add_arguments(self, parser: ArgumentParser) -> None:
-        parser.add_argument("action", choices=["set", "list"])
+        parser.add_argument("action", choices=["set", "list", "restore-global"])
         parser.add_argument("pairs", nargs="*", metavar="이름=값")
         where = parser.add_mutually_exclusive_group()
         where.add_argument("--tenant", metavar="slug")
@@ -49,6 +53,12 @@ class Command(KitCommand):
     def handle(self, *args: object, **options: object) -> None:
         if options["action"] == "list":
             self._list(options)
+            return
+        if options["action"] == "restore-global":
+            if options["pairs"] or options["tenant"] is not None or options["reason"] is not None:
+                raise CommandError("restore-global: 다른 인자를 받지 않는다")
+            created = ops.restore_global_row()
+            self.stdout.write("* 전역 행을 다시 만들었다" if created else "* 전역 행이 이미 있다")
             return
         if not options["pairs"]:
             raise CommandError("set: <이름>=<값> 이 하나 이상 필요하다")

@@ -211,11 +211,13 @@ def phone_field_warnings(models: Iterable[type[Model]]) -> list[CheckMessage]:
 def check_ops_settings_migrated(
     app_configs: Sequence[AppConfig] | None = None, **kwargs: object
 ) -> list[CheckMessage]:
-    """운영 설정 표·전역 행(`kit_core.E131`) — `manage.py check --database default` 로 배포 뒤 돈다.
+    """운영 설정 표·전역 행 — `manage.py check --database default` 로 배포 뒤 돈다.
 
-    `migrate` 도 적용 전에 이 점검을 DB 와 함께 돌린다. 그래서 `kit_core` 마이그레이션이 남아
-    있으면 막지 않고 경고(`kit_core.W131`)만 낸다 — 마이그레이션을 다 적용했는데 전역 행이
-    없을 때만 오류다.
+    `migrate` 도 적용 전에 이 점검을 DB 와 함께 돌리므로 DB 를 본 결과로는 막지 않는다
+    (design.md 「check·migrate 전 점검에서는 DB 를 보지 않는다」 — 강제는 `/readyz`·쓰기 409).
+    `kit_core` 마이그레이션이 남았으면 `kit_core.W131`, 다 적용했는데 전역 행이 없으면
+    `kit_core.W132`(복구는 `kit_ops restore-global` — `migrate` 를 다시 돌려도 행이 안 생긴다),
+    DB 에 닿지 못하면 `kit_core.W133`. 배포 점검을 실패로 끝내려면 `--fail-level WARNING`.
     """
     from django.db import connections
     from django.db.migrations.recorder import MigrationRecorder
@@ -237,9 +239,9 @@ def check_ops_settings_migrated(
                 OpsSettings._meta.db_table in connection.introspection.table_names()
                 and OpsSettings.objects.using(alias).filter(scope_key=GLOBAL_SCOPE).exists()
             )
-        except Exception as error:  # DB 에 닿지 못함 — 점검 실패로 알린다
+        except Exception as error:  # DB 에 닿지 못함 — 알리되 migrate 를 막지 않는다
             errors.append(
-                Error(f"{alias}: 운영 설정 표를 읽지 못했다({error})", id="kit_core.E131")
+                Warning(f"{alias}: 운영 설정 표를 읽지 못했다({error})", id="kit_core.W133")
             )
             continue
         if pending:
@@ -252,10 +254,11 @@ def check_ops_settings_migrated(
             )
         elif not ok:
             errors.append(
-                Error(
-                    f"{alias}: 운영 설정 전역 행이 없다",
-                    hint="migrate kit_core 를 적용한다(0003_ops_settings 가 전역 행을 만든다).",
-                    id="kit_core.E131",
+                Warning(
+                    f"{alias}: 운영 설정 전역 행이 없다 — readyz 503, 운영 설정 쓰기 409",
+                    hint="manage.py kit_ops restore-global 로 다시 만든다"
+                    "(0003_ops_settings 가 이미 적용돼 migrate 로는 생기지 않는다).",
+                    id="kit_core.W132",
                 )
             )
     return errors

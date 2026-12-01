@@ -490,7 +490,7 @@ def test_migrate_values_uses_fixed_declaration() -> None:
         ops.migrate_values(state.apps, {"x.y": 1}, reason="", declared={})
 
 
-# --- 마이그레이션 되돌림·준비 상태·E131 ---
+# --- 마이그레이션 되돌림·준비 상태·W131·W132 ---
 
 
 @pytest.mark.django_db(transaction=True)
@@ -513,11 +513,38 @@ def test_migration_rollback_then_forward() -> None:
                 entry=ops.trusted_entry("cli"),
             )
     finally:
-        # 실제 `migrate` — 사전 점검(`databases` 와 함께 도는 E131/W131)이 막지 않아야 한다
+        # 실제 `migrate` — 사전 점검(`databases` 와 함께 도는 W131·W132)이 막지 않아야 한다
         call_command("migrate", "kit_core", verbosity=0, skip_checks=False)
     assert OpsSettings.objects.filter(scope_key="*").count() == 1
     assert check_ops_settings_migrated(databases=["default"]) == []
     OpsSettings.objects.filter(scope_key="*").delete()  # 다 적용했는데 전역 행이 없다
-    assert [e.id for e in check_ops_settings_migrated(databases=["default"])] == ["kit_core.E131"]
-    OpsSettings.objects.create(scope_key="*")
+    assert [e.id for e in check_ops_settings_migrated(databases=["default"])] == ["kit_core.W132"]
+    call_command("kit_ops", "restore-global", stdout=StringIO())
     assert Client().get("/readyz").json()["checks"]["ops"] == "ok"
+
+
+@pytest.mark.django_db
+def test_lost_global_row_does_not_block_migrate_and_kit_ops_restores_it() -> None:
+    """적용 뒤 전역 행이 사라져도 `migrate` 사전 점검이 막지 않고(경고 W132), 복구 길은
+    `kit_ops restore-global` 이다 — migrate 를 다시 돌려도 0003 은 이미 적용돼 행이 안 생긴다."""
+    OpsSettings.objects.filter(scope_key="*").delete()
+    (warning,) = check_ops_settings_migrated(databases=["default"])
+    assert (warning.id, warning.is_serious()) == ("kit_core.W132", False)
+    assert warning.hint is not None and "kit_ops restore-global" in warning.hint
+    call_command("migrate", verbosity=0, skip_checks=False)  # 막히지 않는다
+    assert Client().get("/readyz").status_code == 503
+    with pytest.raises(CommandError, match="ops_not_migrated: .*kit_ops restore-global"):
+        call_command("kit_ops", "set", "testapp.maintenance=true", "--global", "--reason", "r")
+    out = StringIO()
+    call_command("kit_ops", "restore-global", stdout=out)
+    assert out.getvalue().strip() == "* 전역 행을 다시 만들었다"
+    row = OpsSettings.objects.get(scope_key="*")
+    assert (row.tenant_id, row.values, row.version) == (None, {}, 0)
+    assert check_ops_settings_migrated(databases=["default"]) == []
+    out = StringIO()
+    call_command("kit_ops", "restore-global", stdout=out)  # 있으면 그대로
+    assert out.getvalue().strip() == "* 전역 행이 이미 있다"
+    call_command(
+        "kit_ops", "set", "testapp.maintenance=true", "--global", "--reason", "r", stdout=StringIO()
+    )
+    assert OpsSettings.objects.get(scope_key="*").values == {"testapp.maintenance": True}
