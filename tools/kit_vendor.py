@@ -435,7 +435,8 @@ def contract_problems(text: str) -> list[str]:
 
 # 고지 표에 반드시 있어야 하는 행(패키지 이름 → 라이선스)과 동봉해야 하는 원문.
 NOTICE_ROWS = {"tailwindcss": "MIT", "Pretendard": "SIL OFL 1.1"}
-FONT_LICENSE = ROOT / "django" / "example" / "web" / "app" / "fonts" / "Pretendard-LICENSE.txt"
+# 원문은 키트 쪽 자리(`tools/vendor/`)에 둔다 — 데모 글꼴 폴더에 기대지 않는다.
+FONT_LICENSE = TEMPLATES / "Pretendard-LICENSE.txt"
 
 
 def notice_problems(vendor: Path) -> list[str]:

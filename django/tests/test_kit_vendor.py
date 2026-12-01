@@ -366,6 +366,23 @@ def test_check_requires_notice_rows_and_font_license(tmp_path: Path) -> None:
     assert "NOTICE.md Pretendard 행에 SIL OFL 1.1 없음" in kv.notice_problems(vendor)
 
 
+def test_font_license_text_lives_with_the_kit() -> None:
+    assert kv.FONT_LICENSE.parent == ROOT / "tools/vendor"
+    text = kv.FONT_LICENSE.read_text(encoding="utf-8")
+    assert "SIL OPEN FONT LICENSE Version 1.1" in text
+    assert "Pretendard" in text
+
+
+def test_build_kit_ships_font_license_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """build_kit 이 원문을 묶음에 그대로 복사한다(외부 명령은 돌리지 않는다)."""
+    monkeypatch.setattr(kv, "run", lambda *a, **k: "")
+    vendor = tmp_path / "vendor"
+    kv.build_kit(vendor)
+    shipped = vendor / kv.FONT_LICENSE.name
+    assert shipped.read_bytes() == kv.FONT_LICENSE.read_bytes()
+    assert kv.notice_problems(vendor) == []
+
+
 def test_ui_license_names_seller_by_trade_name() -> None:
     text = (ROOT / "ui/LICENSE.md").read_text(encoding="utf-8")
     assert "Copyright © 2026 샌드코프(Sandcorp)." in text
@@ -400,7 +417,12 @@ def test_contract_clauses_must_match_word_for_word(tmp_path: Path) -> None:
     [
         ("①", "그 안의 원래 부분은 샌드코프 키트로 본다"),  # L1
         ("③", "대금을 모두 지급한 때부터 영구적이고 철회할 수 없다"),  # L2
-        ("③", "도급인 자신(계열사 제외)의 업무용 소프트웨어"),  # L3
+        (
+            "③",
+            "도급인이 자기 내부 업무에만 쓰는 소프트웨어"
+            "(계열사를 포함한 제3자에게 제공·판매하는 것은 제외)",
+        ),  # L3
+        ("④", "또는 결과물이 아닌 소프트웨어의 구성요소로"),  # L3
         ("③", "도급인을 위한 일 밖에서 샌드코프 키트를 쓰거나 반출하지 않도록"),  # L4
         ("③", "합병·분할·영업양도로 이전하면"),  # L5
         ("④", "누구나 받을 수 있는 곳에 소스를 공개할 수 없다"),  # L6
