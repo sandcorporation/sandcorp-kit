@@ -26,13 +26,14 @@ from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.clock import clock as current_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import KitError
+from sandcorp_kit.core.ext.testing import for_this_test
 from sandcorp_kit.core.middleware import TenantMiddleware, answer
 from sandcorp_kit.core.models import Outbox, Tenant
 from sandcorp_kit.core.signals import kit_error_answered
 from sandcorp_kit.jobs import registry, runner
 from sandcorp_kit.jobs.models import JobRun
 from sandcorp_kit.jobs.registry import JobContext
-from sandcorp_kit.mcp.registry import Tool, ToolContext, registered
+from sandcorp_kit.mcp.registry import TOOLS, Tool, ToolContext
 from sandcorp_kit.notify.solapi import webhook_signature
 from sandcorp_kit.notify.webhooks import register_endpoint
 from sandcorp_kit.perm.models import Role, RoleAssignment
@@ -129,7 +130,7 @@ def observe_mcp_tool(case: Case, token: str) -> dict[str, object]:
 
     tool = Tool(name="t_compat", description="c", scope="thing.read", args=_NoArgs, handler=handler)
     before = set(AuditEvent.objects.values_list("pk", flat=True))
-    with registered(tool):
+    with TOOLS.override({tool.name: tool}):
         body = post(
             Client(),
             rpc("tools/call", {"name": "t_compat", "arguments": {}}),
@@ -203,30 +204,27 @@ def _outbox(case: Case) -> dict[str, object]:
         send_raises=build(case["send_raises"]) if "send_raises" in case else None,
         lookup=case.get("lookup"),
     )
-    outbox.register(TOPIC, _Adapter(handler))
-    try:
-        with with_tenant(tenant):
-            row = outbox.enqueue(TOPIC, {"n": 1}, idempotency_key="k1")
-        start = case["start"]
-        rows = Outbox.objects.filter(pk=row.pk)
-        if start == "last_attempt":
-            rows.update(attempts=row.max_attempts - 1)
-        elif start == "reclaimed":
-            rows.update(
-                status=Outbox.Status.SENDING, attempts=1, locked_until=START - timedelta(seconds=1)
-            )
-        elif start == "retry_wait":
-            rows.update(status=Outbox.Status.PENDING, attempts=1, last_error="일시")
-        else:
-            assert start == "new", start
+    for_this_test(outbox.HANDLERS.override({TOPIC: _Adapter(handler)}))
+    with with_tenant(tenant):
+        row = outbox.enqueue(TOPIC, {"n": 1}, idempotency_key="k1")
+    start = case["start"]
+    rows = Outbox.objects.filter(pk=row.pk)
+    if start == "last_attempt":
+        rows.update(attempts=row.max_attempts - 1)
+    elif start == "reclaimed":
+        rows.update(
+            status=Outbox.Status.SENDING, attempts=1, locked_until=START - timedelta(seconds=1)
+        )
+    elif start == "retry_wait":
+        rows.update(status=Outbox.Status.PENDING, attempts=1, last_error="일시")
+    else:
+        assert start == "new", start
+    worker.run_once("w1")
+    if "rerun_after_minutes" in case:  # 다음 집기(E1 #80 — 재시도 대기 행은 lookup 없이 send)
+        current = current_clock()
+        assert isinstance(current, FixedClock)
+        current.advance(case["rerun_after_minutes"] * 60)
         worker.run_once("w1")
-        if "rerun_after_minutes" in case:  # 다음 집기(E1 #80 — 재시도 대기 행은 lookup 없이 send)
-            current = current_clock()
-            assert isinstance(current, FixedClock)
-            current.advance(case["rerun_after_minutes"] * 60)
-            worker.run_once("w1")
-    finally:
-        outbox._handlers.pop(TOPIC, None)
     row.refresh_from_db()
     return {
         "status": row.status,
@@ -277,7 +275,7 @@ def observe_worker(case: Case) -> dict[str, object]:
     ),
 )
 def test_worker(case: Case, clock: FixedClock, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(registry, "_jobs", {})
+    for_this_test(registry.JOBS.override({}, clear=True))
     assert observe_worker(case) == case["expect"]
 
 

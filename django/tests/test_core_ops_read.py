@@ -22,6 +22,7 @@ from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.commands import KitCommand
 from sandcorp_kit.core.context import current_tenant, with_tenant
 from sandcorp_kit.core.errors import NotFound
+from sandcorp_kit.core.ext.testing import for_this_test
 from sandcorp_kit.core.middleware import TenantMiddleware
 from sandcorp_kit.core.models import OpsSettings, Outbox, Tenant
 from sandcorp_kit.core.ops_http import ops_urls
@@ -263,9 +264,8 @@ def probe_topic() -> Iterator[list[tuple[str, int, object]]]:
     def send(row: Outbox) -> None:
         seen.append((current_tenant().slug, LIMIT.get(), ops._scope.get()))
 
-    outbox.register("t.ops_probe", outbox.FunctionHandler(send))
+    for_this_test(outbox.HANDLERS.override({"t.ops_probe": outbox.FunctionHandler(send)}))
     yield seen
-    outbox._handlers.pop("t.ops_probe", None)
 
 
 def test_worker_opens_scope_per_outbox_row(
@@ -287,7 +287,7 @@ def test_worker_opens_scope_per_outbox_row(
 def test_kit_jobs_tenant_sub_runs_each_open_scope(
     hanbit: Tenant, dasan: Tenant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(registry, "_jobs", {})
+    for_this_test(registry.JOBS.override({}, clear=True))
     _set({"testapp.limit": 7}, hanbit)
     seen: list[tuple[str, int, object]] = []
 

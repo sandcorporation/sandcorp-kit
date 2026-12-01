@@ -17,12 +17,14 @@ from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any, Final, Protocol, cast
 
+from django.core.exceptions import ImproperlyConfigured
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import current_tenant_or_none
 from sandcorp_kit.core.errors import KitConfigError, NotFound
+from sandcorp_kit.core.ext.registry import Registry, code_identity
 from sandcorp_kit.core.models import Outbox, Tenant
 from sandcorp_kit.core.transitions import (
     DONE,
@@ -100,15 +102,29 @@ class Handler(Protocol):
         """행이 dead·unknown 으로 끝났다(업무 쪽 상태를 맞춘다)."""
 
 
-_handlers: dict[str, Handler] = {}
+def _validate_handler(topic: str, handler: Handler) -> None:
+    """처리기 형식 — topic 은 빈 글이 아니고, 처리기는 `send`·`lookup`·`failed` 를 갖는다."""
+    if not isinstance(topic, str) or not topic:
+        raise ImproperlyConfigured(f"Outbox topic 이 틀렸다: {topic!r}")
+    missing = [m for m in ("send", "lookup", "failed") if not callable(getattr(handler, m, None))]
+    if missing:
+        raise ImproperlyConfigured(f"Outbox 처리기 {topic}: {missing} 가 없다")
+
+
+# topic → 처리기. 같은 topic 에 다른 처리기 클래스면 겹침(`RegistryConflict`).
+HANDLERS: Registry[str, Handler] = Registry(
+    "core.outbox.handlers",
+    identity=lambda handler: code_identity(type(handler)),
+    validate=_validate_handler,
+)
 
 
 def register(topic: str, handler: Handler) -> None:
-    _handlers[topic] = handler
+    HANDLERS.register(topic, handler)
 
 
 def handler_for(topic: str) -> Handler | None:
-    return _handlers.get(topic)
+    return HANDLERS.get(topic)
 
 
 @dataclass(frozen=True, slots=True)

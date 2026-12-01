@@ -17,6 +17,7 @@ from django.core.management.base import CommandError
 from sandcorp_kit.core import outbox, worker
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.errors import KitConfigError, NotFound, Rejected, Transient
+from sandcorp_kit.core.ext.testing import for_this_test
 from sandcorp_kit.core.models import Outbox
 from sandcorp_kit.core.outbox import OUTBOX
 from sandcorp_kit.core.transitions import IllegalTransition
@@ -63,9 +64,8 @@ class _Handler:
 @pytest.fixture
 def handler() -> Iterator[_Handler]:
     found = _Handler()
-    outbox.register(TOPIC, found)
+    for_this_test(outbox.HANDLERS.override({TOPIC: found}))
     yield found
-    outbox._handlers.pop(TOPIC, None)
     outbox._requeue_checks.pop(TOPIC, None)
 
 
@@ -273,7 +273,7 @@ def test_kit_outbox_requeue_command(clock: FixedClock, handler: _Handler) -> Non
 
 @pytest.fixture
 def jobs(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(registry, "_jobs", {})
+    for_this_test(registry.JOBS.override({}, clear=True))
 
 
 def _run(key: str = "t.job", **fields: object) -> JobRun:

@@ -27,6 +27,7 @@ from django.db import models
 
 from sandcorp_kit.ai.providers import JSON
 from sandcorp_kit.core.context import current_tenant
+from sandcorp_kit.core.ext.registry import Registry, code_identity
 from sandcorp_kit.core.models import Tenant, TenantScoped
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.scoped import get_scoped
@@ -72,17 +73,23 @@ class Action:
         return payload if self.preview is None else self.preview(payload)
 
 
-_actions: dict[str, Action] = {}
+def _validate(key: str, entry: Action) -> None:
+    if key != entry.key:
+        raise ImproperlyConfigured(f"action 키 {key!r} 와 {entry.key!r} 가 다르다")
+    if not is_scope(entry.scope):
+        raise ImproperlyConfigured(f"action {entry.key}: 구체 스코프가 아니다 {entry.scope!r}")
+
+
+# 동작 키 → 동작. 같은 키·같은 실행 함수(모듈 재적재)면 갱신, 다르면 겹침.
+ACTIONS: Registry[str, Action] = Registry(
+    "ai.actions",
+    identity=lambda entry: (entry.key, code_identity(entry.execute)),
+    validate=_validate,
+)
 
 
 def register(entry: Action) -> Action:
-    if not is_scope(entry.scope):
-        raise ImproperlyConfigured(f"action {entry.key}: 구체 스코프가 아니다 {entry.scope!r}")
-    known = _actions.get(entry.key)
-    if known is not None and known.execute is not entry.execute:
-        raise ImproperlyConfigured(f"action 키가 겹친다: {entry.key}")
-    _actions[entry.key] = entry
-    return entry
+    return ACTIONS.register(entry.key, entry)
 
 
 def action(
@@ -117,19 +124,14 @@ class UnknownAction(LookupError):
 
 
 def find(key: str) -> Action:
-    found = _actions.get(key)
+    found = ACTIONS.get(key)
     if found is None:
         raise UnknownAction(key)
     return found
 
 
 def all_actions() -> list[Action]:
-    return sorted(_actions.values(), key=lambda a: a.key)
-
-
-def unregister(key: str) -> None:
-    """시험 전용."""
-    _actions.pop(key, None)
+    return sorted(ACTIONS.values(), key=lambda a: a.key)
 
 
 def fetch_target[M: models.Model](model: type[M], pk: object) -> M | None:

@@ -377,9 +377,11 @@ def _booking(payload: Payload) -> Booking:
 
 @pytest.fixture
 def memo_action() -> Iterator[None]:
-    actions.register(actions.Action("test.booking_memo", "booking.update", _memo, target=_booking))
-    yield
-    actions.unregister("test.booking_memo")
+    with actions.ACTIONS.override({}):
+        actions.register(
+            actions.Action("test.booking_memo", "booking.update", _memo, target=_booking)
+        )
+        yield
 
 
 def test_object_rule_judged_on_requester(world: World, memo_action: None) -> None:

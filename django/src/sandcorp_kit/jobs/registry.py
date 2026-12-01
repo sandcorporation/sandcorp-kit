@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Literal
 
+from sandcorp_kit.core.errors import KitConfigError
+from sandcorp_kit.core.ext.registry import Registry, code_identity
 from sandcorp_kit.jobs.cron import Cron, parse
 
 if TYPE_CHECKING:
@@ -52,7 +54,27 @@ class Job:
         return self.retries + 1
 
 
-_jobs: dict[str, Job] = {}
+def _validate(key: str, job: Job) -> None:
+    """값 검사 — `register`·`replace`·`override` 가 모두 지난다. 틀리면 `ValueError` 이면서
+    설정 오류(`KitConfigError`)."""
+    if key != job.key:
+        raise JobDeclarationError(f"작업 key {key!r} 와 {job.key!r} 가 다르다")
+    if job.missed not in ("run_once", "skip") or job.scope not in ("tenant", "global"):
+        raise JobDeclarationError(f"periodic({key}): missed·scope 값이 틀렸다")
+    if job.timeout < timedelta(seconds=1) or job.retries < 0:
+        raise JobDeclarationError(f"periodic({key}): timeout ≥ 1, retries ≥ 0")
+    if not callable(job.func):
+        raise JobDeclarationError(f"periodic({key}): 본문이 함수가 아니다")
+
+
+class JobDeclarationError(KitConfigError, ValueError):
+    """틀린 작업 선언. 지금 `ValueError` 를 잡는 호출이 그대로."""
+
+
+# 작업 key → 작업. 같은 key·같은 함수(모듈 재적재)면 갱신, 다르면 겹침.
+JOBS: Registry[str, Job] = Registry(
+    "jobs.jobs", identity=lambda job: code_identity(job.func), validate=_validate
+)
 
 
 def periodic(
@@ -70,25 +92,24 @@ def periodic(
     같은 `key` 를 다른 함수로 다시 등록하면 `ValueError`(같은 함수면 그대로 — 모듈 재적재).
     """
     if missed not in ("run_once", "skip") or scope not in ("tenant", "global"):
-        raise ValueError(f"periodic({key}): missed·scope 값이 틀렸다")
+        raise JobDeclarationError(f"periodic({key}): missed·scope 값이 틀렸다")
     if timeout < 1 or retries < 0:
-        raise ValueError(f"periodic({key}): timeout ≥ 1, retries ≥ 0")
+        raise JobDeclarationError(f"periodic({key}): timeout ≥ 1, retries ≥ 0")
     parsed = parse(cron, tz)
 
     def register(func: Body) -> Body:
-        found = _jobs.get(key)
-        if found is not None and found.func is not func:
-            name = getattr(func, "__qualname__", func)
-            raise ValueError(f"작업 key 가 겹친다: {key} ({name})")
-        _jobs[key] = Job(
-            key=key,
-            cron=parsed,
-            cron_text=cron,
-            func=func,
-            missed=missed,
-            timeout=timedelta(seconds=timeout),
-            scope=scope,
-            retries=retries,
+        JOBS.register(
+            key,
+            Job(
+                key=key,
+                cron=parsed,
+                cron_text=cron,
+                func=func,
+                missed=missed,
+                timeout=timedelta(seconds=timeout),
+                scope=scope,
+                retries=retries,
+            ),
         )
         return func
 
@@ -96,13 +117,8 @@ def periodic(
 
 
 def get(key: str) -> Job | None:
-    return _jobs.get(key)
+    return JOBS.get(key)
 
 
 def all_jobs() -> list[Job]:
-    return sorted(_jobs.values(), key=lambda job: job.key)
-
-
-def unregister(key: str) -> None:
-    """시험용 — 등록을 지운다."""
-    _jobs.pop(key, None)
+    return sorted(JOBS.values(), key=lambda job: job.key)

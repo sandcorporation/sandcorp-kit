@@ -19,6 +19,7 @@ from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import KitConfigError
 from sandcorp_kit.core.events import EventEnvelope, emit, event_key, subscriber
+from sandcorp_kit.core.ext.testing import for_this_test
 from sandcorp_kit.core.integrity import is_violation
 from sandcorp_kit.core.models import Outbox, ProcessedEvent, Tenant
 
@@ -47,7 +48,7 @@ class Calls:
 @pytest.fixture
 def calls(monkeypatch: pytest.MonkeyPatch) -> Iterator[Calls]:
     """이 시험의 구독자만 둔다(데모 구독자를 뺀다)."""
-    monkeypatch.setattr(events, "SUBSCRIBERS", {})
+    for_this_test(events.SUBSCRIBERS.override({}, clear=True))
     found = Calls()
     subscriber(NAME, group="t.first")(found.handler("t.first"))
     yield found
@@ -282,7 +283,7 @@ def test_subscriber_exception_rolls_back_record_and_retry_calls_once(
 def test_other_integrity_error_in_subscriber_is_not_swallowed(
     hanbit: Tenant, clock: FixedClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(events, "SUBSCRIBERS", {})
+    for_this_test(events.SUBSCRIBERS.override({}, clear=True))
 
     @subscriber(NAME, group="t.dup")
     def duplicate(envelope: EventEnvelope) -> None:

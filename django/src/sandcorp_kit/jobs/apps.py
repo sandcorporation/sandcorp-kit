@@ -10,7 +10,7 @@ class JobsConfig(AppConfig):
         from django.utils.module_loading import autodiscover_modules
 
         from sandcorp_kit.core import outbox, worker
-        from sandcorp_kit.jobs import calls, runner
+        from sandcorp_kit.jobs import calls, registry, runner  # noqa: F401 — registry: 등록부
 
         outbox.register(calls.TOPIC, calls.CallHandler())
         worker.add_step(runner.step)

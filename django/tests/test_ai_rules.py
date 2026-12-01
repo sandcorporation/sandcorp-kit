@@ -35,7 +35,7 @@ from sandcorp_kit.auth.session import AUTH_AT
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import InsufficientScope, InvalidArgs, KitError
-from sandcorp_kit.core.ext.testing import isolated, unsealed
+from sandcorp_kit.core.ext.testing import for_this_test, isolated, unsealed
 from sandcorp_kit.core.models import Membership, Tenant
 from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
 from sandcorp_kit.core.signals import kit_ops_alert
@@ -69,6 +69,7 @@ def test_actions() -> Iterator[None]:
         authored.mark(booking, "memo", ai_run=ctx.proposal.ai_run, proposal=ctx.proposal)
         return {"memo": booking.memo}
 
+    for_this_test(actions.ACTIONS.override({}))
     actions.register(
         actions.Action(
             "test.rule_memo", "booking.update", memo, target=_booking, draft_field="memo"
@@ -86,8 +87,6 @@ def test_actions() -> Iterator[None]:
     )
     effects.clear()
     yield
-    actions.unregister("test.rule_memo")
-    actions.unregister("test.rule_human")
 
 
 @dataclass
@@ -260,6 +259,8 @@ def test_condition_operators() -> None:
     assert rules.matches(ok, fields)
     assert not rules.matches([{"field": "count", "op": "gt", "value": "3"}], fields)  # 섞인 종류
     assert not rules.matches([{"field": "status", "op": "ne", "value": "requested"}], fields)
+
+    for_this_test(rules.OPERATORS.override({}))
 
     @rules.operator("test.startswith")
     def startswith(left: JSON, right: JSON) -> bool:
@@ -565,15 +566,12 @@ def test_rule_chain_stops_at_max_depth(world: World) -> None:
         return {}
 
     actions.register(actions.Action("test.rule_chain", "booking.update", chain, target=_booking))
-    try:
-        make_rule(world, action="test.rule_chain")
-        world.fake.script(*[answer("x") for _ in range(5)])
-        fire(world)
-        for _ in range(8):
-            rules.process_due()
-            queue.sweep()
-    finally:
-        actions.unregister("test.rule_chain")
+    make_rule(world, action="test.rule_chain")
+    world.fake.script(*[answer("x") for _ in range(5)])
+    fire(world)
+    for _ in range(8):
+        rules.process_due()
+        queue.sweep()
     assert len(effects) == 4  # 깊이 0·1·2·3
     stopped = RuleRun.objects.get(failure="chain_too_deep")
     assert (stopped.status, stopped.depth) == ("skipped", 4)

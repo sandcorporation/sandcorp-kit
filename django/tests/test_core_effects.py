@@ -32,6 +32,7 @@ from sandcorp_kit.core.effects import (
 )
 from sandcorp_kit.core.errors import KitConfigError
 from sandcorp_kit.core.events import EventEnvelope, emit, subscriber
+from sandcorp_kit.core.ext.testing import for_this_test
 from sandcorp_kit.core.mail import GUARDED_BACKEND, GuardedBackend
 from sandcorp_kit.core.models import Outbox, ProcessedEvent, Tenant
 from sandcorp_kit.core.outbound.testing import FakeNetwork
@@ -67,7 +68,7 @@ class World:
 
 @pytest.fixture
 def world(monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
-    monkeypatch.setattr(events, "SUBSCRIBERS", {})
+    for_this_test(events.SUBSCRIBERS.override({}, clear=True))
     net = FakeNetwork({"api.vendor.example": ["93.184.215.14"]})
     net.reply(helpers.URL, json={"ok": True})
     found = World(net, FakeChannel(), FakeProvider())

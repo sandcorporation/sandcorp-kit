@@ -26,7 +26,7 @@ from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.scoped import get_scoped
 from sandcorp_kit.mcp import confirm
 from sandcorp_kit.mcp.models import UsedConfirmToken
-from sandcorp_kit.mcp.registry import registered
+from sandcorp_kit.mcp.registry import TOOLS
 from sandcorp_kit.mcp.toolset import ModelAction, ModelToolset
 from sandcorp_kit.perm.check import require
 from tests.mcp import kit_token, post, rpc
@@ -133,7 +133,7 @@ def test_create_with_confirm_and_action_over_mcp() -> None:
         result: dict[str, Any] = body.json()["result"]
         return result
 
-    with registered(*_toolset().tools()):
+    with TOOLS.override({t.name: t for t in _toolset().tools()}):
         asked = call("create_slot", memo="새 예약")["structuredContent"]
         assert asked["status"] == "confirm_required"
         assert asked["preview"] == {"memo": "새 예약", "starts_at": None}

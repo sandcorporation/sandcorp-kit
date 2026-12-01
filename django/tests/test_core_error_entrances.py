@@ -22,7 +22,7 @@ from sandcorp_kit.core.commands import KitCommand
 from sandcorp_kit.core.errors import Conflict, KitConfigError
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.signals import kit_ops_alert
-from sandcorp_kit.mcp.registry import Tool, ToolContext, registered
+from sandcorp_kit.mcp.registry import TOOLS, Tool, ToolContext
 from sandcorp_kit.perm.models import Role, RoleAssignment
 from tests.mcp import kit_token, post, rpc
 from tests.oauth import oauth_client
@@ -189,7 +189,7 @@ def _mcp_call(token: str, error: BaseException | None) -> dict[str, object]:
     tool = Tool(
         name="t_entrance", description="e", scope="thing.read", args=_NoArgs, handler=handler
     )
-    with registered(tool):
+    with TOOLS.override({tool.name: tool}):
         body = post(
             Client(),
             rpc("tools/call", {"name": "t_entrance", "arguments": {}}),

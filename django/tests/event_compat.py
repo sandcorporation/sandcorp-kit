@@ -81,9 +81,11 @@ def envelope_shape(envelope: EventEnvelope) -> dict[str, Any]:
 @contextmanager
 def recording(*names: str) -> Iterator[list[dict[str, Any]]]:
     seen: list[dict[str, Any]] = []
-    added = [n for n in names if (n, GROUP) not in events.SUBSCRIBERS]
-    for name in added:
-        events.subscriber(name, group=GROUP)(_ignore)
+    layer = events.SUBSCRIBERS.override({})
+    layer.__enter__()
+    for name in names:
+        if (name, GROUP) not in events.SUBSCRIBERS:
+            events.subscriber(name, group=GROUP)(_ignore)
     enqueue = outbox.enqueue
 
     def spy(topic: str, payload: Any, **kwargs: Any) -> Any:
@@ -116,8 +118,7 @@ def recording(*names: str) -> Iterator[list[dict[str, Any]]]:
         outbox.enqueue = enqueue
         for signal, name in hooks:
             signal.disconnect(dispatch_uid=f"compat:{name}")
-        for name in added:
-            del events.SUBSCRIBERS[(name, GROUP)]
+        layer.__exit__(None, None, None)
 
 
 def _path(name: str) -> Path:

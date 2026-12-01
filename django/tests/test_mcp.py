@@ -17,7 +17,7 @@ from pydantic import BaseModel, SecretStr
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.auth.testing import install_test_keys
 from sandcorp_kit.core.models import Tenant
-from sandcorp_kit.mcp.registry import Tool, ToolContext, registered
+from sandcorp_kit.mcp.registry import TOOLS, Tool, ToolContext
 from sandcorp_kit.perm.check import require
 from sandcorp_kit.perm.models import Role, RoleAssignment
 from tests.mcp import kit_token, post, rpc
@@ -82,7 +82,10 @@ def _write_via_create(ctx: ToolContext, args: _Args) -> None:
 @pytest.mark.parametrize("handler", [_write_via_save, _write_via_create])
 def test_write_tool_must_go_through_service(handler: object) -> None:
     entry = Tool(name="w", description="w", scope="thing.write", args=_Args, handler=handler)  # type: ignore[arg-type]
-    with pytest.raises(ImproperlyConfigured, match="서비스 함수"), registered(entry):
+    with (
+        pytest.raises(ImproperlyConfigured, match="서비스 함수"),
+        TOOLS.override({entry.name: entry}),
+    ):
         pass
 
 
@@ -91,12 +94,12 @@ def test_write_tool_must_go_through_service(handler: object) -> None:
 )
 def test_register_rejects_bad_name_and_scope(name: str, scope: str) -> None:
     entry = Tool(name=name, description="x", scope=scope, args=_Args, handler=_read, read_only=True)
-    with pytest.raises(ImproperlyConfigured), registered(entry):
+    with pytest.raises(ImproperlyConfigured), TOOLS.override({entry.name: entry}):
         pass
 
 
 def test_tools_list_shape(token: str) -> None:
-    with registered(READ):
+    with TOOLS.override({READ.name: READ}):
         listed = _post(token, rpc("tools/list")).json()
     entry = next(t for t in listed["result"]["tools"] if t["name"] == "t_read")
     assert entry["inputSchema"]["type"] == "object"
@@ -111,7 +114,7 @@ def test_tools_list_shape(token: str) -> None:
 
 def test_call_writes_one_audit_event_without_secret(token: str) -> None:
     args = {"title": "메모", "password": "hunter2-secret"}
-    with registered(READ):
+    with TOOLS.override({READ.name: READ}):
         body = _post(token, rpc("tools/call", {"name": "t_read", "arguments": args})).json()
     assert body["result"]["structuredContent"] == {"title": "메모", "who": "mcp"}
     event = AuditEvent.objects.get(action="mcp.tool.called")
@@ -126,7 +129,7 @@ def test_call_writes_one_audit_event_without_secret(token: str) -> None:
 
 def test_invalid_args_audited_by_key_only(token: str) -> None:
     call = rpc("tools/call", {"name": "t_read", "arguments": {"title": 5, "password": "pw-123"}})
-    with registered(READ):
+    with TOOLS.override({READ.name: READ}):
         body = _post(token, call).json()
     assert body["error"]["data"] == {"error": "invalid_args", "fields": {"title": ["invalid_args"]}}
     event = AuditEvent.objects.get(action="mcp.tool.called")
@@ -135,7 +138,7 @@ def test_invalid_args_audited_by_key_only(token: str) -> None:
 
 
 def test_handler_crash_is_tool_error_without_detail(token: str) -> None:
-    with registered(BOOM):
+    with TOOLS.override({BOOM.name: BOOM}):
         body = _post(token, rpc("tools/call", {"name": "t_boom", "arguments": {}})).json()
     result = body["result"]
     assert result["isError"] is True
@@ -149,7 +152,7 @@ def test_handler_crash_is_tool_error_without_detail(token: str) -> None:
 
 def test_scope_denial_is_security_record(token: str) -> None:
     other = Tool(name="t_write", description="w", scope="thing.write", args=_Args, handler=_read)
-    with registered(other):
+    with TOOLS.override({other.name: other}):
         response = _post(token, rpc("tools/call", {"name": "t_write", "arguments": {}}))
     assert response.status_code == 403
     denied = AuditEvent.objects.get(kind=AuditEvent.Kind.SECURITY, action="thing.write")
@@ -172,7 +175,7 @@ def wrap_result(value: object) -> object:
 def test_result_serializer_hook(token: str) -> None:
     kit = copy.deepcopy(settings.SANDCORP_KIT)
     cast(dict[str, object], kit["MCP"])["RESULT_SERIALIZER"] = "tests.test_mcp.wrap_result"
-    with override_settings(SANDCORP_KIT=kit), registered(READ):
+    with override_settings(SANDCORP_KIT=kit), TOOLS.override({READ.name: READ}):
         call = rpc("tools/call", {"name": "t_read", "arguments": {"title": "a"}})
         result = _post(token, call).json()["result"]
     assert result["structuredContent"] == {"wrapped": {"title": "a", "who": "mcp"}}
@@ -185,7 +188,7 @@ def test_kit_mcp_tools_table_and_check() -> None:
     unregistered = Tool(
         name="t_odd", description="x", scope="odd.read", args=_Args, handler=_read, read_only=True
     )
-    with registered(unregistered):
+    with TOOLS.override({unregistered.name: unregistered}):
         out = io.StringIO()
         call_command("kit_mcp_tools", stdout=out)
         assert "t_odd odd.read read unregistered" in out.getvalue()
@@ -203,7 +206,7 @@ def test_denial_inside_service_keeps_security_record(token: str) -> None:
     guarded = Tool(
         name="t_guarded", description="g", scope="thing.read", args=_Args, handler=_guarded
     )
-    with registered(guarded):
+    with TOOLS.override({guarded.name: guarded}):
         body = _post(token, rpc("tools/call", {"name": "t_guarded", "arguments": {}})).json()
     assert body["result"]["structuredContent"]["error"] == "insufficient_scope"
     assert AuditEvent.objects.filter(kind=AuditEvent.Kind.SECURITY, action="thing.other").exists()

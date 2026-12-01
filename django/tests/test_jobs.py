@@ -17,6 +17,7 @@ from django.test import override_settings
 from sandcorp_kit.core import worker
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import current_tenant, with_tenant
+from sandcorp_kit.core.ext.testing import for_this_test
 from sandcorp_kit.core.models import Outbox, Tenant
 from sandcorp_kit.jobs import calls, registry, runner
 from sandcorp_kit.jobs.models import WHOLE, JobRun, tenant_slot
@@ -52,7 +53,7 @@ class Calls:
 @pytest.fixture
 def jobs(monkeypatch: pytest.MonkeyPatch) -> Iterator[Calls]:
     """데모·MCP 작업을 빼고 이 시험의 작업만 등록한다."""
-    monkeypatch.setattr(registry, "_jobs", {})
+    for_this_test(registry.JOBS.override({}, clear=True))
     yield Calls()
 
 

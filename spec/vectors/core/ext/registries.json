@@ -1,0 +1,776 @@
+{
+ "vector": "core/ext/registries",
+ "spec": "spec/modules/core.md#확장",
+ "description": "키트 등록부 아홉(tools·actions·operators·handlers·jobs·sheets·machines·ops·subscribers)의 identity·validate·봉인(X03). 각 사례는 앱 적재 때 등록된 항목 하나(표본)를 잡고 돈다. op: reload = 같은 identity 의 새 값(모듈 재적재 흉내 — 새 함수 객체·같은 `(__module__, __qualname__)`, 메타데이터만 바뀜) 을 register → 갱신·순서 유지 / other = identity 가 다른 값을 같은 키에 register → RegistryConflict(ValueError 도), 원래 값 그대로 / replace_other = 같은 것을 replace=True → 바뀜 / invalid = 등록부 validate 를 어기는 값(`invalid` 갈래)을 `via`(register·replace·override)로 → 거부(ImproperlyConfigured 하위), 원래 값 그대로 / late = 봉인 뒤 override 밖에서 표본 키를 다시 register(지연 import 로 다시 실행된 선언) → ImproperlyConfigured(「등록은 앱 적재 때」), RegistryConflict 아님. 전이표(machines)는 identity 가 키 (모델 라벨, 필드) 자체라 other·replace_other 가 없다. invalid 갈래 — tools: reserved_arg(인자 confirm_token)·vague_scope(와일드카드 스코프)·direct_write(쓰기 도구 본문의 모델 직접 저장), actions: vague_scope, operators: not_callable, handlers: no_send(send·lookup·failed 없음), jobs: negative_retries, sheets: no_save_row·upsert_without_unique(key_fields 에 맞는 UniqueConstraint 없음), machines: terminal_edge(끝 상태에서 나가는 수동 아닌 간선), ops: default_out_of_range·secret_name, subscribers: unknown_event(events.md 에 없음)·outside_subscribers_py(subscribers.py·시험 모듈 밖 함수)",
+ "fixtures": {},
+ "cases": [
+  {
+   "name": "tools_reload_updates",
+   "registry": "tools",
+   "op": "reload",
+   "expect": {
+    "updated": true,
+    "order_kept": true
+   }
+  },
+  {
+   "name": "tools_other_conflicts",
+   "registry": "tools",
+   "op": "other",
+   "expect": {
+    "error": "RegistryConflict",
+    "also": "ValueError",
+    "kept": true
+   }
+  },
+  {
+   "name": "tools_replace_changes",
+   "registry": "tools",
+   "op": "replace_other",
+   "expect": {
+    "replaced": true
+   }
+  },
+  {
+   "name": "tools_reserved_arg_register",
+   "registry": "tools",
+   "op": "invalid",
+   "invalid": "reserved_arg",
+   "via": "register",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "tools_reserved_arg_replace",
+   "registry": "tools",
+   "op": "invalid",
+   "invalid": "reserved_arg",
+   "via": "replace",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "tools_reserved_arg_override",
+   "registry": "tools",
+   "op": "invalid",
+   "invalid": "reserved_arg",
+   "via": "override",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "tools_vague_scope_register",
+   "registry": "tools",
+   "op": "invalid",
+   "invalid": "vague_scope",
+   "via": "register",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "tools_vague_scope_replace",
+   "registry": "tools",
+   "op": "invalid",
+   "invalid": "vague_scope",
+   "via": "replace",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "tools_vague_scope_override",
+   "registry": "tools",
+   "op": "invalid",
+   "invalid": "vague_scope",
+   "via": "override",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "tools_direct_write_register",
+   "registry": "tools",
+   "op": "invalid",
+   "invalid": "direct_write",
+   "via": "register",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "tools_direct_write_replace",
+   "registry": "tools",
+   "op": "invalid",
+   "invalid": "direct_write",
+   "via": "replace",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "tools_direct_write_override",
+   "registry": "tools",
+   "op": "invalid",
+   "invalid": "direct_write",
+   "via": "override",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "tools_late_register",
+   "registry": "tools",
+   "op": "late",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "not": "RegistryConflict"
+   }
+  },
+  {
+   "name": "actions_reload_updates",
+   "registry": "actions",
+   "op": "reload",
+   "expect": {
+    "updated": true,
+    "order_kept": true
+   }
+  },
+  {
+   "name": "actions_other_conflicts",
+   "registry": "actions",
+   "op": "other",
+   "expect": {
+    "error": "RegistryConflict",
+    "also": "ValueError",
+    "kept": true
+   }
+  },
+  {
+   "name": "actions_replace_changes",
+   "registry": "actions",
+   "op": "replace_other",
+   "expect": {
+    "replaced": true
+   }
+  },
+  {
+   "name": "actions_vague_scope_register",
+   "registry": "actions",
+   "op": "invalid",
+   "invalid": "vague_scope",
+   "via": "register",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "actions_vague_scope_replace",
+   "registry": "actions",
+   "op": "invalid",
+   "invalid": "vague_scope",
+   "via": "replace",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "actions_vague_scope_override",
+   "registry": "actions",
+   "op": "invalid",
+   "invalid": "vague_scope",
+   "via": "override",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "actions_late_register",
+   "registry": "actions",
+   "op": "late",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "not": "RegistryConflict"
+   }
+  },
+  {
+   "name": "operators_reload_updates",
+   "registry": "operators",
+   "op": "reload",
+   "expect": {
+    "updated": true,
+    "order_kept": true
+   }
+  },
+  {
+   "name": "operators_other_conflicts",
+   "registry": "operators",
+   "op": "other",
+   "expect": {
+    "error": "RegistryConflict",
+    "also": "ValueError",
+    "kept": true
+   }
+  },
+  {
+   "name": "operators_replace_changes",
+   "registry": "operators",
+   "op": "replace_other",
+   "expect": {
+    "replaced": true
+   }
+  },
+  {
+   "name": "operators_not_callable_register",
+   "registry": "operators",
+   "op": "invalid",
+   "invalid": "not_callable",
+   "via": "register",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "operators_not_callable_replace",
+   "registry": "operators",
+   "op": "invalid",
+   "invalid": "not_callable",
+   "via": "replace",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "operators_not_callable_override",
+   "registry": "operators",
+   "op": "invalid",
+   "invalid": "not_callable",
+   "via": "override",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "operators_late_register",
+   "registry": "operators",
+   "op": "late",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "not": "RegistryConflict"
+   }
+  },
+  {
+   "name": "handlers_reload_updates",
+   "registry": "handlers",
+   "op": "reload",
+   "expect": {
+    "updated": true,
+    "order_kept": true
+   }
+  },
+  {
+   "name": "handlers_other_conflicts",
+   "registry": "handlers",
+   "op": "other",
+   "expect": {
+    "error": "RegistryConflict",
+    "also": "ValueError",
+    "kept": true
+   }
+  },
+  {
+   "name": "handlers_replace_changes",
+   "registry": "handlers",
+   "op": "replace_other",
+   "expect": {
+    "replaced": true
+   }
+  },
+  {
+   "name": "handlers_no_send_register",
+   "registry": "handlers",
+   "op": "invalid",
+   "invalid": "no_send",
+   "via": "register",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "handlers_no_send_replace",
+   "registry": "handlers",
+   "op": "invalid",
+   "invalid": "no_send",
+   "via": "replace",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "handlers_no_send_override",
+   "registry": "handlers",
+   "op": "invalid",
+   "invalid": "no_send",
+   "via": "override",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "handlers_late_register",
+   "registry": "handlers",
+   "op": "late",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "not": "RegistryConflict"
+   }
+  },
+  {
+   "name": "jobs_reload_updates",
+   "registry": "jobs",
+   "op": "reload",
+   "expect": {
+    "updated": true,
+    "order_kept": true
+   }
+  },
+  {
+   "name": "jobs_other_conflicts",
+   "registry": "jobs",
+   "op": "other",
+   "expect": {
+    "error": "RegistryConflict",
+    "also": "ValueError",
+    "kept": true
+   }
+  },
+  {
+   "name": "jobs_replace_changes",
+   "registry": "jobs",
+   "op": "replace_other",
+   "expect": {
+    "replaced": true
+   }
+  },
+  {
+   "name": "jobs_negative_retries_register",
+   "registry": "jobs",
+   "op": "invalid",
+   "invalid": "negative_retries",
+   "via": "register",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "jobs_negative_retries_replace",
+   "registry": "jobs",
+   "op": "invalid",
+   "invalid": "negative_retries",
+   "via": "replace",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "jobs_negative_retries_override",
+   "registry": "jobs",
+   "op": "invalid",
+   "invalid": "negative_retries",
+   "via": "override",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "jobs_late_register",
+   "registry": "jobs",
+   "op": "late",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "not": "RegistryConflict"
+   }
+  },
+  {
+   "name": "sheets_reload_updates",
+   "registry": "sheets",
+   "op": "reload",
+   "expect": {
+    "updated": true,
+    "order_kept": true
+   }
+  },
+  {
+   "name": "sheets_other_conflicts",
+   "registry": "sheets",
+   "op": "other",
+   "expect": {
+    "error": "RegistryConflict",
+    "also": "ValueError",
+    "kept": true
+   }
+  },
+  {
+   "name": "sheets_replace_changes",
+   "registry": "sheets",
+   "op": "replace_other",
+   "expect": {
+    "replaced": true
+   }
+  },
+  {
+   "name": "sheets_no_save_row_register",
+   "registry": "sheets",
+   "op": "invalid",
+   "invalid": "no_save_row",
+   "via": "register",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "sheets_no_save_row_replace",
+   "registry": "sheets",
+   "op": "invalid",
+   "invalid": "no_save_row",
+   "via": "replace",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "sheets_no_save_row_override",
+   "registry": "sheets",
+   "op": "invalid",
+   "invalid": "no_save_row",
+   "via": "override",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "sheets_upsert_without_unique_register",
+   "registry": "sheets",
+   "op": "invalid",
+   "invalid": "upsert_without_unique",
+   "via": "register",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "sheets_upsert_without_unique_replace",
+   "registry": "sheets",
+   "op": "invalid",
+   "invalid": "upsert_without_unique",
+   "via": "replace",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "sheets_upsert_without_unique_override",
+   "registry": "sheets",
+   "op": "invalid",
+   "invalid": "upsert_without_unique",
+   "via": "override",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "sheets_late_register",
+   "registry": "sheets",
+   "op": "late",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "not": "RegistryConflict"
+   }
+  },
+  {
+   "name": "machines_reload_updates",
+   "registry": "machines",
+   "op": "reload",
+   "expect": {
+    "updated": true,
+    "order_kept": true
+   }
+  },
+  {
+   "name": "machines_terminal_edge_register",
+   "registry": "machines",
+   "op": "invalid",
+   "invalid": "terminal_edge",
+   "via": "register",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "machines_terminal_edge_replace",
+   "registry": "machines",
+   "op": "invalid",
+   "invalid": "terminal_edge",
+   "via": "replace",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "machines_terminal_edge_override",
+   "registry": "machines",
+   "op": "invalid",
+   "invalid": "terminal_edge",
+   "via": "override",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "machines_late_register",
+   "registry": "machines",
+   "op": "late",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "not": "RegistryConflict"
+   }
+  },
+  {
+   "name": "ops_reload_updates",
+   "registry": "ops",
+   "op": "reload",
+   "expect": {
+    "updated": true,
+    "order_kept": true
+   }
+  },
+  {
+   "name": "ops_other_conflicts",
+   "registry": "ops",
+   "op": "other",
+   "expect": {
+    "error": "RegistryConflict",
+    "also": "ValueError",
+    "kept": true
+   }
+  },
+  {
+   "name": "ops_replace_changes",
+   "registry": "ops",
+   "op": "replace_other",
+   "expect": {
+    "replaced": true
+   }
+  },
+  {
+   "name": "ops_default_out_of_range_register",
+   "registry": "ops",
+   "op": "invalid",
+   "invalid": "default_out_of_range",
+   "via": "register",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "ops_default_out_of_range_replace",
+   "registry": "ops",
+   "op": "invalid",
+   "invalid": "default_out_of_range",
+   "via": "replace",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "ops_default_out_of_range_override",
+   "registry": "ops",
+   "op": "invalid",
+   "invalid": "default_out_of_range",
+   "via": "override",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "ops_secret_name_register",
+   "registry": "ops",
+   "op": "invalid",
+   "invalid": "secret_name",
+   "via": "register",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "ops_secret_name_replace",
+   "registry": "ops",
+   "op": "invalid",
+   "invalid": "secret_name",
+   "via": "replace",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "ops_secret_name_override",
+   "registry": "ops",
+   "op": "invalid",
+   "invalid": "secret_name",
+   "via": "override",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "ops_late_register",
+   "registry": "ops",
+   "op": "late",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "not": "RegistryConflict"
+   }
+  },
+  {
+   "name": "subscribers_reload_updates",
+   "registry": "subscribers",
+   "op": "reload",
+   "expect": {
+    "updated": true,
+    "order_kept": true
+   }
+  },
+  {
+   "name": "subscribers_other_conflicts",
+   "registry": "subscribers",
+   "op": "other",
+   "expect": {
+    "error": "RegistryConflict",
+    "also": "ValueError",
+    "kept": true
+   }
+  },
+  {
+   "name": "subscribers_replace_changes",
+   "registry": "subscribers",
+   "op": "replace_other",
+   "expect": {
+    "replaced": true
+   }
+  },
+  {
+   "name": "subscribers_unknown_event_register",
+   "registry": "subscribers",
+   "op": "invalid",
+   "invalid": "unknown_event",
+   "via": "register",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "subscribers_unknown_event_replace",
+   "registry": "subscribers",
+   "op": "invalid",
+   "invalid": "unknown_event",
+   "via": "replace",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "subscribers_unknown_event_override",
+   "registry": "subscribers",
+   "op": "invalid",
+   "invalid": "unknown_event",
+   "via": "override",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "subscribers_outside_subscribers_py_register",
+   "registry": "subscribers",
+   "op": "invalid",
+   "invalid": "outside_subscribers_py",
+   "via": "register",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "subscribers_outside_subscribers_py_replace",
+   "registry": "subscribers",
+   "op": "invalid",
+   "invalid": "outside_subscribers_py",
+   "via": "replace",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "subscribers_outside_subscribers_py_override",
+   "registry": "subscribers",
+   "op": "invalid",
+   "invalid": "outside_subscribers_py",
+   "via": "override",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "kept": true
+   }
+  },
+  {
+   "name": "subscribers_late_register",
+   "registry": "subscribers",
+   "op": "late",
+   "expect": {
+    "error": "ImproperlyConfigured",
+    "not": "RegistryConflict"
+   }
+  }
+ ]
+}

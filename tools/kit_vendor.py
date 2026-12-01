@@ -522,6 +522,8 @@ DEMO_TEST_HELPERS = (
     "smtp.py",
     "fake_http.py",
     "event_compat.py",
+    "dup_mcp_tools.py",
+    "late_job.py",
 )
 
 
