@@ -6,7 +6,7 @@
 
 ```python
 SANDCORP_KIT["AUTH"] = {
-    "MODES": ["session"],                 # session · authorization_server · resource_server
+    "MODES": ["session"],                 # 기본. session · authorization_server · resource_server
     "LOCK_FAILURES": 5, "LOCK_WINDOW": 900,   # 실패 잠금(회/초)
     "RECENT_AUTH": 600,                   # 최근 인증(초)
     "RESET_TTL": 1800,                    # 재설정 링크(초)
@@ -36,6 +36,11 @@ SANDCORP_KIT["AUTH"] = {
     "CIMD_MAX_CLIENTS": 1000,             # CIMD 클라이언트 행 상한
 }
 ```
+
+`MODES` 는 켜는 것을 정한다. `session` 이 없으면 세션 HTTP(`auth_urls()`) 전부 404, `authorization_server` 가
+없으면 인가 서버 끝점 404·키트 자신의 토큰 불신, `resource_server` 가 없으면 `TRUSTED_ISSUERS` 를 무시한다.
+모르는 값·목록 아닌 값은 시스템 점검 오류 `kit_auth.E001`, `resource_server` 없이 `TRUSTED_ISSUERS` 만 있으면
+경고 `kit_auth.W006`.
 
 ## 비밀 저장
 

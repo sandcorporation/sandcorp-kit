@@ -12,7 +12,8 @@ dependencies = ["django>=5.2,<6.2"]
 [project.optional-dependencies]
 # docs/design.md §3 — 무거운 의존성은 모듈 extras.
 auth = ["pyjwt[crypto]>=2.10", "authlib>=1.6"]
-mcp = ["pydantic>=2.10"]
+# mcp 는 auth 의 자원 서버 검증(pyjwt)을 쓴다. authlib(인가 서버)은 [auth] 에만.
+mcp = ["pydantic>=2.10", "pyjwt[crypto]>=2.10"]
 
 [dependency-groups]
 dev = [

@@ -99,6 +99,7 @@ def test_same_sub_from_other_issuer_is_not_the_same_user(
     other = FakeIssuer("https://idp.other.test", "https://idp.other.test/jwks", audience=AUD)
     settings = {
         "AUTH": {
+            "MODES": ["resource_server"],
             "TRUSTED_ISSUERS": [
                 {"iss": ISS, "jwks_uri": JWKS, "audience": AUD, "tenant_claim": "academy"},
                 {"iss": other.iss, "jwks_uri": other.jwks_uri, "audience": AUD},
@@ -138,6 +139,7 @@ def make_user(access: AccessToken) -> User | None:
 def test_first_federated_login_hook(idp: FakeIssuer, hanbit: Tenant) -> None:
     hooked = {
         "AUTH": {
+            "MODES": ["resource_server"],
             "TRUSTED_ISSUERS": [
                 {"iss": ISS, "jwks_uri": JWKS, "audience": AUD, "tenant_claim": "academy"}
             ],

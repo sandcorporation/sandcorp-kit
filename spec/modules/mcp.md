@@ -1,6 +1,6 @@
 # mcp — MCP 서버
 
-의존: core, audit, perm, auth(자원 서버). 명세 원본은 `docs/design.md` §4 M3. extras `[mcp]`(pydantic).
+의존: core, audit, perm, auth(자원 서버). 명세 원본은 `docs/design.md` §4 M3. extras `[mcp]`(pydantic, pyjwt[crypto] — auth 의 자원 서버 검증. 인가 서버(authlib)는 `[auth]`).
 
 ## 설정
 

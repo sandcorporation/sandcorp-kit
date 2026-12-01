@@ -1,0 +1,124 @@
+"""extras 경계 검사(docs/design.md §0 「무거운 의존성은 extras」, §3).
+
+extras 조합 하나만 깔린 환경에서 그 조합이 약속한 앱을 켜고 모듈을 import 한 뒤 시스템 점검을 돈다.
+CI `extras` 잡이 조합마다 `uv sync --locked --no-default-groups [--extra …]` 뒤에 부른다.
+
+    python tools/check_extras.py none|auth|mcp|auth+mcp
+"""
+
+from __future__ import annotations
+
+import importlib
+import importlib.util
+import sys
+from dataclasses import dataclass
+
+BASE_APPS = (
+    "django.contrib.auth",
+    "django.contrib.contenttypes",
+    "django.contrib.sessions",
+    "sandcorp_kit.core",
+    "sandcorp_kit.audit",
+    "sandcorp_kit.perm",
+)
+BASE_MODULES = (
+    "sandcorp_kit.core.listing",
+    "sandcorp_kit.core.middleware",
+    "sandcorp_kit.audit.middleware",
+    "sandcorp_kit.audit.record",
+    "sandcorp_kit.perm.check",
+    "sandcorp_kit.perm.effective",
+)
+AUTH_MODULES = (
+    "sandcorp_kit.auth.http",
+    "sandcorp_kit.auth.resource",
+    "sandcorp_kit.auth.session",
+)
+
+
+@dataclass(frozen=True)
+class Combo:
+    apps: tuple[str, ...]
+    modes: tuple[str, ...]
+    modules: tuple[str, ...]
+    absent: tuple[str, ...]  # 이 조합에 깔리지 않아야 하는 배포물(검사 자체의 전제)
+
+
+COMBOS = {
+    "none": Combo(BASE_APPS, (), BASE_MODULES, ("jwt", "authlib", "pydantic")),
+    "auth": Combo(
+        (*BASE_APPS, "sandcorp_kit.auth"),
+        ("session", "authorization_server", "resource_server"),
+        (*BASE_MODULES, *AUTH_MODULES, "sandcorp_kit.auth.server"),
+        ("pydantic",),
+    ),
+    # MCP 는 자원 서버로만 토큰을 검증한다 — 인가 서버(authlib) 없이 돈다.
+    "mcp": Combo(
+        (*BASE_APPS, "sandcorp_kit.auth", "sandcorp_kit.mcp"),
+        ("session", "resource_server"),
+        (*BASE_MODULES, *AUTH_MODULES, "sandcorp_kit.mcp.http", "sandcorp_kit.mcp.toolset"),
+        ("authlib",),
+    ),
+    "auth+mcp": Combo(
+        (*BASE_APPS, "sandcorp_kit.auth", "sandcorp_kit.mcp"),
+        ("session", "authorization_server", "resource_server"),
+        (
+            *BASE_MODULES,
+            *AUTH_MODULES,
+            "sandcorp_kit.auth.server",
+            "sandcorp_kit.mcp.http",
+            "sandcorp_kit.mcp.toolset",
+        ),
+        (),
+    ),
+}
+
+
+def run(name: str) -> None:
+    combo = COMBOS[name]
+    present = [pkg for pkg in combo.absent if importlib.util.find_spec(pkg) is not None]
+    if present:
+        raise SystemExit(f"{name}: 깔리지 않아야 할 배포물이 있다 {present}")
+
+    import django
+    from django.conf import settings
+    from django.core.management import call_command
+
+    kit: dict[str, object] = {"TENANCY": "single"}
+    if "sandcorp_kit.auth" in combo.apps:
+        kit["AUTH"] = {
+            "MODES": list(combo.modes),
+            "ISSUER": "https://api.example.test",
+            "RESOURCES": ["https://api.example.test/mcp"],
+            "KEY_ENCRYPTION_KEY": "extras-check",
+        }
+    boundary = ["sandcorp_kit.auth.middleware.CredentialBoundary"] if "AUTH" in kit else []
+    settings.configure(
+        INSTALLED_APPS=list(combo.apps),
+        MIDDLEWARE=[
+            *boundary,
+            "django.contrib.sessions.middleware.SessionMiddleware",
+            "django.middleware.csrf.CsrfViewMiddleware",
+            "django.contrib.auth.middleware.AuthenticationMiddleware",
+        ],
+        SESSION_COOKIE_SECURE=True,
+        DATABASES={"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}},
+        DEFAULT_AUTO_FIELD="django.db.models.BigAutoField",
+        USE_TZ=True,
+        SECRET_KEY="extras-check",
+        ROOT_URLCONF=__name__,
+        SANDCORP_KIT=kit,
+    )
+    django.setup()
+    for module in combo.modules:
+        importlib.import_module(module)
+    call_command("check", fail_level="WARNING")
+    print(f"{name}: 앱 {len(combo.apps)}개·모듈 {len(combo.modules)}개 통과")
+
+
+urlpatterns: list[object] = []
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2 or sys.argv[1] not in COMBOS:
+        raise SystemExit(f"사용: check_extras.py {'|'.join(COMBOS)}")
+    run(sys.argv[1])

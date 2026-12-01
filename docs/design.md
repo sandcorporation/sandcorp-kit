@@ -90,7 +90,7 @@ flow 운영에서 나온 관찰을 규약에 반영: 자기 요청 승인 금지
 | M0 | 코어(테넌트·주체·목록·대기열) | `sandcorp_kit.core` (`kit_core`) | 바탕 | — |
 | M1 | 권한 | `sandcorp_kit.perm` (`kit_perm`) | 핵심 | — |
 | M2 | 인증 | `sandcorp_kit.auth` (`kit_auth`) | 핵심 | `[auth]` authlib, pyjwt[crypto] |
-| M3 | MCP 래퍼 | `sandcorp_kit.mcp` (`kit_mcp`) | 핵심 | `[mcp]` pydantic |
+| M3 | MCP 래퍼 | `sandcorp_kit.mcp` (`kit_mcp`) | 핵심 | `[mcp]` pydantic, pyjwt[crypto](자원 서버 검증 — authlib 없이) |
 | M4 | 감사 로그·변경 이력 | `sandcorp_kit.audit` (`kit_audit`) | 1차 | — |
 | M5 | AI 실행·승인 큐 | `sandcorp_kit.ai` (`kit_ai`) | 1차 | `[ai]` httpx (SDK 없이 HTTP) |
 | M6 | 알림 발송 | `sandcorp_kit.notify` (`kit_notify`) | 1차 | `[notify]` httpx |
