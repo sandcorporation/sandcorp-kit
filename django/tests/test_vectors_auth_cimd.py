@@ -3,6 +3,7 @@
 실네트워크 없이 `FakeNetwork` 의 `public` 전송기를 꽂은 `SafeFetcher` 로 돈다.
 """
 
+import ipaddress
 import json
 import urllib.parse
 from typing import Any
@@ -63,5 +64,6 @@ def run_case(case: Case) -> None:
     good = {"93.184.215.14", "93.184.215.15"}
     if expect["accepted"]:  # 받아들인 사례의 주소는 그 사례가 준 해석 결과다
         good |= {ip for found in case.get("dns", {}).values() for ip in found or []}
+    allowed = {ipaddress.ip_address(ip) for ip in good}  # 매핑 표기는 판마다 다르다(3.12)
     for ip in net.connections:  # 막힌 주소로는 연결 자체를 하지 않는다
-        assert ip in good
+        assert ipaddress.ip_address(ip) in allowed
