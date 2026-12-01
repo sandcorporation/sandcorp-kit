@@ -97,11 +97,12 @@ FK 대상 검사는 대상 행의 테넌트를 DB 에서 다시 읽어 비교한
 | 규칙 | 막는 것 |
 |---|---|
 | T000 | 까닭 없는 `# check_tenancy: allow`(`—`/`-` 뒤 글자가 없음) |
-| T001 | `raw()`·`extra()`·`RawSQL`(`import RawSQL as <별칭>` 포함)·`.cursor()` |
+| T001 | `raw()`·`extra()`·`RawSQL`(`import RawSQL as <별칭>` 포함)·`.cursor()`·`query.add_extra()`·`Func`/`Aggregate`/`Transform`(과 검사하는 파일의 하위 클래스)의 `template`(인자·클래스 속성)·DB-API 연결 `connection.connection`·`connections[…].connection` |
 | T002 | `_base_manager`·`_meta.base_manager` 직접 사용 |
 | T003 | `update(<FK>=…)`·`update(<FK>_id=…)`·`update(tenant=…)`·`update(**값)`·`bulk_update()`·`bulk_create()` |
 | T004 | `.objects.get(pk=|id=)`·`get_object_or_404()` |
 
+T001–T003 의 금지 이름(`RawSQL`·`raw`·`extra`·`cursor`·`add_extra`·`_base_manager`·`base_manager`·`bulk_update`·`bulk_create`)은 문자열 상수로 꺼내도(`getattr(x, "<이름>")`·`attrgetter`·`methodcaller`) 잡는다.
 `tests` 폴더와 `test_*.py` 는 건너뛴다. 꼭 필요한 줄은 끝에 `# check_tenancy: allow — <까닭>`.
 
 ### 시스템 점검

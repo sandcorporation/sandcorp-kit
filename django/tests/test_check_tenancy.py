@@ -56,6 +56,19 @@ def _rules(tmp_path: Path, code: str) -> list[str]:
         ("Booking._meta.base_manager.all()", "T002"),
         ("connection.cursor().execute('select 1')", "T001"),
         ("from django.db.models.expressions import RawSQL as R", "T001"),
+        # #62 2차 리뷰 — 문자열 getattr·Func template·query 내부·DB-API 연결
+        ("getattr(Booking, '_base_manager').all()", "T002"),
+        ("getattr(Booking._meta, 'base_manager').all()", "T002"),
+        ("getattr(expressions, 'RawSQL')('1', [])", "T001"),
+        ("getattr(Booking.objects, 'raw')('select 1')", "T001"),
+        ("attrgetter('_base_manager')(Booking)", "T002"),
+        ("Booking.objects.annotate(x=Func(template='(select 1)'))", "T001"),
+        ("Booking.objects.annotate(x=Aggregate(F('id'), template='(select 1)'))", "T001"),
+        ("class Sneak(Func):\n    template = '(select 1)'", "T001"),
+        ("class Base(Func):\n    pass\nclass Sneak(Base):\n    template = '(select 1)'", "T001"),
+        ("qs.query.add_extra(None, None, ['1=1'], None, None, None)", "T001"),
+        ("connection.connection.execute('select 1')", "T001"),
+        ("connections['default'].connection.execute('select 1')", "T001"),
     ],
 )
 def test_forbidden_path_is_reported(tmp_path: Path, code: str, rule: str) -> None:
@@ -70,6 +83,10 @@ def test_forbidden_path_is_reported(tmp_path: Path, code: str, rule: str) -> Non
         "get_scoped(Booking, 1)",
         "Booking.objects.get(student_name='x')",
         "Booking._base_manager.all()  # check_tenancy: allow — 시험",
+        "Booking.objects.annotate(x=Func(F('name'), function='LOWER'))",
+        "class Lower(Func):\n    function = 'LOWER'",
+        "getattr(Booking, 'objects').filter(status='x')",
+        "connection.vendor",
     ],
 )
 def test_allowed_path_is_not_reported(tmp_path: Path, code: str) -> None:
