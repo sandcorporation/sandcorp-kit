@@ -36,8 +36,9 @@ def world() -> tuple[Academy, Academy, Client]:
     hanbit, other = _academy("hanbit"), _academy("byeol")
     membership = member(hanbit.tenant, "staff", "staff")
     with with_tenant(hanbit.tenant):
-        hanbit.course.instructor = membership
-        hanbit.course.save(update_fields=["instructor"])
+        for course in (hanbit.course, hanbit.other_course):  # 옮기기는 두 수업 다 담당이어야
+            course.instructor = membership
+            course.save(update_fields=["instructor"])
     return hanbit, other, login(membership)
 
 
