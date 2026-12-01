@@ -257,7 +257,7 @@ SANDCORP_KIT = {
 | `LlmProvider` | `complete(LlmRequest) -> LlmResponse`. 요청: `model`, `system`, `messages`, `tools`, `max_tokens`, `temperature`, `response_schema`(JSON 출력). 응답: `text`, `json`, `tool_calls`, `usage(in, out, cached)`, `model`, `latency_ms`. 어댑터 anthropic·openai·fake(HTTP만, SDK 없음). |
 | 용도 경로 | `ROUTES = {"summary": "anthropic:claude-…", "classify": ...}` — 코드는 용도 이름만 부르고 모델은 설정에서 바꾼다. 실패 시 대체 모델 목록. |
 | `PromptVersion` | `key`, `version`, `system`, `template`(변수 `{{ }}`), `params`, `output_schema`, `active`, `created_by`. 판은 바꾸지 않고 새로 더한다. 실행이 판을 기록한다. |
-| `AiRun` | `id`, `tenant`, `purpose`, `prompt_version`, `provider`, `model`, `input_ref`(대상), `input_digest`, `output`, `usage`, `cost_krw`, `latency_ms`, `status`(ok·error·refused·budget_exceeded), `principal` |
+| `AiRun` | `id`, `tenant`, `purpose`, `prompt_version`, `provider`, `model`, `input_ref`(대상), `input_digest`, `output`, `usage`, `cost_krw`, `latency_ms`, `status`(pending·ok·error·refused·budget_exceeded — `pending`은 예약됨·호출 중), `principal` |
 | 비용 | 모델별 단가 표(설정, 원화 환산율 포함) × usage. 한도는 테넌트별 월(`Asia/Seoul` 달력 월, 설정으로 바꿈). 호출 전 **예약**: 최대 비용 = 입력 토큰 추정 × 입력 단가 + `max_tokens` × 출력 단가를 `AiBudget(tenant, month)` 행을 `SELECT … FOR UPDATE`로 잠그고 `reserved`에 더한다 — `spent + reserved + 이번 최대 > 한도`면 `budget_exceeded`로 호출 안 함. 끝나면 실제 usage로 정산(`reserved` 빼고 `spent` 더함). 실패해도 제공자가 과금한 usage가 있으면 그만큼 정산, 응답 없이 끊기면 최대 비용으로 정산. 대체 모델로 넘어가면 새로 예약. 월 경계를 넘긴 호출은 예약한 달에 정산. 15분 넘게 정산 안 된 예약은 워커가 최대 비용으로 확정. |
 | 개인정보 | 보내기 전 privacy 마스킹 훅(용도별 켜기). 입력 원문 저장은 설정(기본 해시만). |
 
@@ -267,7 +267,8 @@ SANDCORP_KIT = {
 |---|---|
 | `Action` | 코드로 등록하는 실행 단위: `key`, `scope`, `preview(payload) -> 표시용`, `execute(principal, payload) -> 결과`. 예: `notify.send`, `booking.update_status`. |
 | `Proposal` | `id`, `tenant`, `action_key`, `target`, `target_version`(만들 때 대상의 판 번호·`updated_at`), `payload`, `draft_text`(AI가 쓴 문장), `reason`(AI 판단 근거 3줄 이내), `ai_run`(null 가능), `rule`(null 가능 — K18에서는 항상 null, K19가 FK를 더한다), `origin`(rule·mcp·manual), `requested_by_user`(사람 요청자 `user_id`, 규칙발이면 null), `requested_via`(web·api·mcp), `requested_scopes`(요청 당시 위임 상한), `rule_owner_user`(규칙발이면 규칙 owner), `decision_kind`(human·auto), `executor_principal`(AI·system 주체 표시), `status`(pending·approved·rejected·executing·executed·failed·expired), `version`(낙관적 잠금), `decided_by_user`, `decided_at`, `decision_note`, `edited`(사람이 고쳤나), `expires_at`, `execution_key`(멱등 키 = `proposal.id`) |
-| `Rule` | `name`, `trigger`(이벤트 이름 또는 주기), `condition`(필드 비교 목록, 코드 없음), `purpose`(프롬프트 키), `action_key`, `mode`(auto·approve), `scopes`(AI 주체에 줄 스코프), `enabled`, `owner`, 집계 `runs_7d`·`auto_7d`·`pending`·`failed_7d` |
+| `Rule` | `name`, `trigger`(이벤트 이름 또는 주기), `condition`(필드 비교 목록, 코드 없음), `purpose`(프롬프트 키), `action_key`, `mode`(auto·approve), `scopes`(AI 주체에 줄 스코프), `enabled`, `owner`, 집계 `runs_7d`·`auto_7d`·`pending`·`failed_7d`. 만들기·켜기/끄기·mode 바꾸기는 `ai.manage` 스코프(auto 로 올리기는 웹 세션만) |
+| `RuleRun` | 규칙이 한 번 걸린 기록: `rule`, `event`, `dedupe_key`, `fields`, `status`(pending·running·done·failed·skipped), `lease_until`, `attempts`, `ai_run`, `proposal`, `failure`, `depth`(규칙 연쇄 깊이). 이벤트를 쏜 트랜잭션에서 쌓이고 워커가 처리한다. `(rule, dedupe_key)` 유일 — 같은 회차·대상은 한 번. `GET /kit/ai/rules/{id}/runs` |
 | 흐름 | 트리거 → 조건 → AiRun → `Proposal` → mode가 auto면 바로 execute, approve면 대기 → 사람이 승인(초안 수정 가능)/반려 → execute → 결과 기록. 실행 주체는 AI 주체, 승인자는 감사에 함께. `approval="human"` 액션은 규칙 mode가 auto여도 approve로 취급. |
 | auto 경로 | 자동 실행 자격: `origin=rule` + 규칙 `mode=auto` + 액션이 `approval="human"` 아님 — 셋 다일 때만. mcp·manual 제안과 `approval="human"` 액션은 언제나 `pending`으로 가고 사람 승인 없이는 실행되지 않는다. 자격이 있으면 제안을 `status=approved`, `decision_kind=auto`, `decided_by_user=null`로 만들고 사람 승인과 같은 `approved → executing` 조건부 전이를 탄다. 실행 직전 검사에서 승인자 검사 자리는 「자동 자격 재확인」이 대신한다: 규칙이 여전히 `enabled`·`mode=auto`이고 액션이 `approval="human"`이 아닐 것(아니면 `failed: auto_revoked` — 승인으로 넘기지 않고 다시 제안). 근원(규칙 owner) 검사·객체 규칙·`target_version` 검사는 사람 승인 경로와 같다. `decision_kind`(human·auto)는 `Proposal` 필드, 감사에 승인자 대신 `auto(rule=<id>)`. |
 | 실행 권한 | 승인 큐는 권한을 늘리지 못한다 — 실행은 「권한의 근원」과 승인자 **둘 다** 그 동작을 그 대상에 할 수 있을 때만. 근원(origin별): `rule` → 규칙 owner(실효 스코프 = 규칙 스코프 ∩ owner 실행 시점 스코프), `mcp`·`manual` → 요청자(실효 스코프 = 요청 당시 위임 상한(토큰 스코프 ∩ 역할, `Proposal.requested_scopes`에 저장) ∩ 요청자의 실행 시점 역할 스코프). 실행 주체 `executor_principal`(kind=ai 또는 system)의 `scopes`는 이 근원 실효 스코프로 만들고, 객체 규칙은 근원 사용자의 신원으로 판정한다(예: 담당 강사 규칙은 요청자가 담당인지). 실행 직전 `check(근원, action.scope, target)`와 `check(승인자, action.scope, target)`(auto 경로는 승인자 검사 대신 「자동 자격 재확인」)가 모두 허가여야 한다 — 하나라도 거부면 `failed: forbidden`(보안 기록). 근원 사용자가 비활성·멤버십 정지면 실행 안 함. |
@@ -275,7 +276,7 @@ SANDCORP_KIT = {
 | 「AI 초안」 표시 | AI가 쓴 텍스트를 저장하는 필드는 `AiAuthored` 메타(작성 run, 사람이 고쳤나)를 같이 남긴다 → UI 배지. 감사 타임라인 `ai_draft: true`. |
 | 금지 | 자기 승인 금지: 결정자 `user_id`가 `requested_by_user` 또는 `rule_owner_user`와 같으면 거부(`self_approval`) — 세션·OAuth·MCP 어느 경로로 바꿔 와도 `user_id`로 비교. 결정은 웹 세션에서만(Bearer 토큰 결정 거부). 만료된 제안 실행 금지. 규칙 스코프가 owner보다 넓으면 저장 거부. |
 | 이벤트 | `ai.run.completed`, `ai.proposal.created`, `ai.proposal.decided`, `ai.proposal.executed`, `ai.rule.toggled` |
-| HTTP | `GET /kit/ai/proposals?filter[status]=pending`, `POST …/{id}/approve {draft_text?}`, `POST …/{id}/reject {note}`, `GET /kit/ai/rules`, `PATCH /kit/ai/rules/{id} {enabled}`, `GET /kit/ai/runs`, `GET /kit/ai/connections`(MCP 연결·외부 어댑터 상태와 권한 범위) |
+| HTTP | `GET /kit/ai/proposals?filter[status]=pending`, `POST …/{id}/approve {draft_text?}`, `POST …/{id}/reject {note}`, `GET /kit/ai/rules`, `PATCH /kit/ai/rules/{id} {enabled, mode}`(`ai.manage`), `GET /kit/ai/rules/{id}/runs`, `GET /kit/ai/runs`, `GET /kit/ai/connections`(MCP 연결·외부 어댑터 상태와 권한 범위) |
 
 **Django**: `kit_ai`. 확장 지점 — `@action`, 제공자 어댑터, 조건 연산자, 대시보드 요약 용도(`summary.daily`)·분류(`classify.<자원>`)·다음 행동(`next_action.<자원>`) 기본 프롬프트.
 **Spring**: `kit-ai` — Spring AI `ChatClient`를 제공자 어댑터로 감싸고 같은 표.
@@ -309,14 +310,14 @@ SANDCORP_KIT = {
 | 규약 | 내용 |
 |---|---|
 | `SheetSpec` | `columns[]`: `header`(한글 제목), `field`, `type`(text·int·decimal·date·datetime·bool·choice·phone·email·money), `required`, `choices`(표시값↔저장값), `parse`/`format` 훅, `example`. `key_fields`(갱신 기준), `mode`(create·upsert). |
-| 내보내기 | 목록 규약(M0)의 쿼리 그대로 → xlsx 스트리밍(또는 CSV UTF-8 BOM/CP949). 첫 줄 제목, 형식 지정 셀(날짜·금액). 10만 줄 넘으면 jobs 작업으로 돌려 storage 서명 주소(jobs·storage 둘 중 하나라도 없으면 501 `feature_unavailable`). 출력 필드는 M0 「필드 공개」, privacy가 있으면 마스킹 추가. |
+| 내보내기 | 목록 규약(M0)의 쿼리 그대로 → xlsx 스트리밍(또는 CSV UTF-8 BOM/CP949). 첫 줄 제목, 형식 지정 셀(날짜·금액). 10만 줄 넘으면 jobs 작업으로 돌려 storage 서명 주소(jobs·storage 둘 중 하나라도 없으면 501 `feature_unavailable` — storage(M11) 전까지는 늘 501). 출력 필드는 M0 「필드 공개」, privacy가 있으면 마스킹 추가. |
 | 수식 방지 | 사용자 값 문자열은 xlsx에 항상 문자열 셀(`data_type='s'`)로 쓰고 수식 셀을 만들지 않는다. CSV는 `=`·`+`·`-`·`@`·탭·CR로 시작하는 값 앞에 `'`를 붙인다(숫자형 열의 음수는 숫자로 쓰므로 해당 없음). 오류 파일도 같은 규칙. 가져오기 때 수식 셀은 계산하지 않고 `invalid_type`. |
 | 자원 제한 | 올리기 파일 10MB, xlsx 압축 해제 합계 100MB·항목 수 1만(zip 폭탄), 시트 1개, 행 5만·열 100(spec별 덮어쓰기). 넘으면 파싱 전에 거부(`file_too_large`·`too_many_rows`). 파싱은 openpyxl `read_only=True`. |
 | 양식 | `GET …/template.xlsx` — 제목 줄 + 예시 줄 + 선택지 드롭다운(데이터 유효성). |
 | `ImportJob` | `id`, `tenant`, `spec_key`, `file`, `status`(uploaded·validated·committing·committed·failed·expired — `committing`은 확정 트랜잭션 진행 중, 임대 만료 시 `validated`로 되돌림), `total`, `valid`, `invalid`, `errors[]`, `created_by`, `committed_at` |
 | 오류 | 줄마다 `{row, column, code, message, value}`. 코드: `required`, `invalid_type`, `invalid_choice`, `duplicate_in_file`, `not_found`(참조), `exists`(create 모드), `forbidden`(객체 권한). |
 | 확정 | `all_or_nothing`(기본) 또는 `valid_only`. 한 트랜잭션 안에서 **전부 다시 검증**한다(미리보기 뒤 바뀐 데이터·권한·참조 반영 — 미리보기와 결과가 다르면 `valid`/`invalid` 수를 다시 내고 all_or_nothing이면 확정 거부 `revalidation_failed`). 확정 시 `ImportJob` 행을 `FOR UPDATE`로 잠가 같은 작업 동시 확정을 막고(`uploaded/validated → committing` 조건부 전이), upsert는 `(tenant, key_fields)` 유일 제약 + `select_for_update`로 동시 가져오기 경합 시 한쪽이 `exists`/재시도. 줄 저장은 `SheetSpec.save_row` = 업무 서비스 함수(기본 제공 없음 — 모델 직접 저장 기본값을 두지 않는다). 줄마다 감사(`via=import`, `meta.import_job`). 같은 (테넌트, 파일 해시) 재확정 금지(유일 제약). |
-| 오류 파일 | 원본에 「오류」 열을 더한 xlsx 내려받기 — 고쳐서 다시 올린다. 올린 사람과 `sheets.import` 스코프 보유자만, 서명 주소 300초, 원본·오류 파일은 7일 뒤 삭제(설정). |
+| 오류 파일 | 원본에 「오류」 열을 더한 xlsx 내려받기 — 고쳐서 다시 올린다. 올린 사람과 `sheets.import` 스코프 보유자만. 원본·오류 파일은 DB(`BinaryField`)에 보관하고, 내려받기는 서명 주소 대신 요청마다 권한을 확인한 뒤 응답 본문으로 직접 준다. 7일 뒤 삭제(설정). |
 | 이벤트 | `sheets.import.committed` |
 
 **Django**: `kit_sheets`. 확장 지점 — `SheetSpec` 등록, 열 타입 추가, 줄 저장 함수(`save_row`, 필수 — 업무 서비스 함수).
@@ -414,7 +415,7 @@ SANDCORP_KIT = {
 | 규약 | 내용 |
 |---|---|
 | 선언 | `periodic(key, cron="0 2 * * *", tz="Asia/Seoul", missed="run_once"·"skip", timeout=600, scope="tenant"·"global")`. 기본 `tenant`: 테넌트마다 따로 돈다. `global`은 테넌트 문맥 없이 한 번(예: 감시·키 재암호화). `single` 테넌시에서는 기본 테넌트 하나. |
-| `JobRun` | `key`, `tenant`(global이면 null), `run_slot`(NULL 없는 실행 구분 키: 하위 실행은 `t:<tenant_id>`, 부모·global은 `*` — 문자열, NOT NULL), `parent`(테넌트 하위 실행이면 부모 회차), `scheduled_for`, `started_at`, `finished_at`, `status`(running·ok·failed·timeout·skipped), `error`, `output`(요약) |
+| `JobRun` | `key`, `tenant`(global이면 null), `run_slot`(NULL 없는 실행 구분 키: 하위 실행은 `t:<tenant_id>`, 부모·global은 `*` — 문자열, NOT NULL), `parent`(테넌트 하위 실행이면 부모 회차), `scheduled_for`, `started_at`, `finished_at`, `status`(pending·running·ok·failed·timeout·skipped — `pending`은 회차 행을 만들고 임대 전), `error`, `output`(요약) |
 | 실행 | 코어 워커가 돈다. `scope=tenant` 작업은 회차마다 부모 `JobRun(tenant=null)` 하나가 그 시점 `active` 테넌트마다 하위 `JobRun`을 만들고, 하위 실행은 `with_tenant`로 돈다(한 테넌트 실패가 다른 테넌트를 막지 않음, 부모 상태는 하위 집계). 유일 제약: 조건 없는 일반 유일 제약 하나 `(key, run_slot, scheduled_for)` — `run_slot`에 NULL이 없으므로 부모·global·하위 모두 같은 제약으로 막힌다. 부분(조건부) 유일 인덱스는 쓰지 않는다 — Django `UniqueConstraint.condition`은 MySQL·MariaDB에서 지원되지 않아 무시되므로 3절 지원 DB 전부에서 성립하지 않는다. 행 생성은 `INSERT`(유일 위반이면 이미 다른 워커가 만든 것으로 보고 넘어감). 실행은 임대(`locked_until`, timeout + 여유)로 집는다 — 임대가 끝난 `running`은 죽은 것으로 보고 다시 집는다. 그래서 작업 본문은 다시 돌아도 같은 결과여야 한다(멱등 의무, 외부 효과는 M0 「외부 효과」 — 멱등 키 `job:<key>:<tenant>:<scheduled_for>`). 실패 재시도 횟수 설정. |
 | 일회성 | `schedule_at(func_path, at, args)` — 리마인더(예약 하루 전 알림). Outbox 위에 얹는다(같은 트랜잭션에 행을 쓴다). |
 | 운영 | `manage.py kit_jobs list|run <key>|history`. 실패는 notify로 운영자에게(M14). |
