@@ -49,6 +49,7 @@ def test_create_update_delete_record_only_changed_fields(hanbit: Tenant) -> None
             "student": [None, kim.pk],
             "status": [None, "requested"],
             "memo": [None, "첫 메모"],
+            "starts_at": [None, None],
         }
     ]
     assert _changes("booking.updated") == [{"memo": ["첫 메모", "둘째 메모"]}]

@@ -1,0 +1,279 @@
+"""자원 서버 모드(spec/modules/auth.md 「자원 서버」) — authkit `resource`·`django` 이식.
+
+`BearerMiddleware` 를 `AuthenticationMiddleware` 뒤, `TenantMiddleware` **앞**에 둔다.
+
+- `Authorization: Bearer` 가 오면 `validate_access_token` → 실패는 401 `invalid_token`
+  (`WWW-Authenticate: Bearer error="invalid_token", resource_metadata="…"`, 보안 기록).
+- 사람 토큰: `FederatedSubject(iss, sub)` → 사용자(없으면 `ON_FIRST_FEDERATED_LOGIN`, 기본 거부).
+  실효 스코프 = 토큰 스코프 ∩ 그 사용자의 문맥 테넌트 역할 스코프.
+- 클라이언트 토큰(`sub` = `client_id`): `FederatedClient(iss, client_id)` → 그 테넌트의
+  `ClientRoleAssignment` 역할 스코프 ∩ 토큰 스코프. 배정이 없으면 빈 집합.
+- 토큰의 테넌트 클레임(issuer 설정 `tenant_claim`)은 테넌트 후보다(헤더와 다르면 `tenant_mismatch`).
+"""
+
+from __future__ import annotations
+
+import urllib.parse
+from collections.abc import Callable
+from typing import TYPE_CHECKING, cast
+
+from django.http import HttpRequest, HttpResponse, JsonResponse
+from django.urls import URLPattern, path
+from django.utils.module_loading import import_string
+from django.views.decorators.http import require_GET
+
+from sandcorp_kit.audit.security import refuse
+from sandcorp_kit.auth.conf import auth_section
+from sandcorp_kit.auth.middleware import bearer_token
+from sandcorp_kit.auth.models import ClientRoleAssignment, FederatedClient, FederatedSubject
+from sandcorp_kit.auth.tokens import (
+    AccessToken,
+    TokenRejected,
+    trusted_issuers,
+    validate_access_token,
+)
+from sandcorp_kit.core.conf import tenancy
+from sandcorp_kit.core.context import current_tenant_or_none
+from sandcorp_kit.core.errors import KitError, NotFound, TenantForbidden
+from sandcorp_kit.core.middleware import answer
+from sandcorp_kit.core.models import Membership
+from sandcorp_kit.core.principal import Principal
+from sandcorp_kit.core.scopes import intersect, normalize
+from sandcorp_kit.core.tenancy import TOKEN_CLAIM, TOKEN_CLAIMS_ATTR, TOKEN_PRINCIPAL_ATTR
+from sandcorp_kit.perm.effective import delegated_scopes
+
+if TYPE_CHECKING:
+    from django.contrib.auth.models import User as AbstractBaseUser
+
+ACCESS_TOKEN_ATTR = "kit_access_token"
+WELL_KNOWN = "/.well-known/oauth-protected-resource"
+
+
+def metadata_url(resource: str) -> str:
+    """RFC 9728 3.1: 호스트와 경로 사이에 well-known 을 끼운다."""
+    parts = urllib.parse.urlsplit(resource)
+    tail = "" if parts.path in ("", "/") else parts.path
+    return f"{parts.scheme}://{parts.netloc}{WELL_KNOWN}{tail}"
+
+
+def www_authenticate(resource: str, error: str | None = None) -> str:
+    fields = ([f'error="{error}"'] if error else []) + [
+        f'resource_metadata="{metadata_url(resource)}"'
+    ]
+    return "Bearer " + ", ".join(fields)
+
+
+class InvalidToken(KitError):
+    """Bearer 토큰을 받지 않았다(RFC 6750 `invalid_token`). 까닭은 보안 기록에만."""
+
+    code = "invalid_token"
+    status = 401
+
+    def __init__(self, message: str = "", *, resource: str = "") -> None:
+        super().__init__(message)
+        self.resource = resource
+
+    def response(self) -> JsonResponse:
+        response = super().response()
+        if self.resource:
+            response["WWW-Authenticate"] = www_authenticate(self.resource, self.code)
+        return response
+
+
+def _default_resource() -> str:
+    issuers = trusted_issuers()
+    return issuers[0].audience if issuers else ""
+
+
+def reject(reason: str, resource: str = "") -> InvalidToken:
+    return refuse(
+        InvalidToken("토큰을 받을 수 없다", resource=resource or _default_resource()),
+        "auth.token.rejected",
+        reason,
+    )
+
+
+def _first_federated_hook() -> Callable[[AccessToken], AbstractBaseUser | None] | None:
+    hook = auth_section().get("ON_FIRST_FEDERATED_LOGIN")
+    if not hook:
+        return None
+    return cast(Callable[[AccessToken], "AbstractBaseUser | None"], import_string(str(hook)))
+
+
+def federated_user(access: AccessToken) -> AbstractBaseUser:
+    """`(iss, sub)` 로 사용자. 없으면 가입 정책에 묻고, 그것도 없으면 `unmapped_subject`.
+
+    키트 자신이 발급한 토큰은 `sub` 가 사용자 pk 다."""
+    if access.issuer.local:
+        from django.contrib.auth import get_user_model
+
+        local = (
+            get_user_model().objects.filter(pk=access.sub).first() if access.sub.isdigit() else None
+        )
+        if local is None or not local.is_active:
+            raise reject("inactive_user", access.issuer.audience)
+        return local
+    row = (
+        FederatedSubject.objects.select_related("user")
+        .filter(iss=access.issuer.iss, sub=access.sub)
+        .first()
+    )
+    if row is not None:
+        user = row.user
+    else:
+        hook = _first_federated_hook()
+        created = hook(access) if hook is not None else None
+        if created is None:
+            raise reject("unmapped_subject", access.issuer.audience)
+        from sandcorp_kit.core.clock import now
+
+        FederatedSubject.objects.create(
+            iss=access.issuer.iss, sub=access.sub, user=created, created_at=now()
+        )
+        user = created
+    if not user.is_active:
+        raise reject("inactive_user", access.issuer.audience)
+    return user
+
+
+def federated_client(access: AccessToken) -> FederatedClient:
+    client = FederatedClient.objects.filter(
+        iss=access.issuer.iss, client_id=access.client_id, active=True
+    ).first()
+    if client is None:
+        raise reject("unknown_client", access.issuer.audience)
+    return client
+
+
+def client_scopes(client: FederatedClient, tenant_id: str) -> frozenset[str]:
+    rows = ClientRoleAssignment.objects.filter(client=client, tenant_id=tenant_id).values_list(
+        "role__scopes", flat=True
+    )
+    return normalize(scope for scopes in rows for scope in scopes)
+
+
+def _user_principal(access: AccessToken, user: AbstractBaseUser) -> Principal:
+    tenant = current_tenant_or_none()
+    base = Principal(
+        iss=access.issuer.iss,
+        sub=access.sub,
+        kind="user",
+        via="api",
+        user_id=str(user.pk),
+        client_id=access.client_id,
+        display=user.get_username(),
+    )
+    if tenant is None:
+        return base
+    membership = Membership.objects.filter(tenant=tenant, user_id=user.pk).first()
+    if membership is not None and membership.status != Membership.Status.ACTIVE:
+        raise TenantForbidden("멤버십이 활성 상태가 아니다")
+    if membership is None and tenancy() == "multi":
+        raise TenantForbidden("이 테넌트의 멤버십이 없다")
+    from dataclasses import replace
+
+    return replace(
+        base,
+        tenant_id=tenant.pk,
+        membership_id=None if membership is None else membership.pk,
+        scopes=frozenset()
+        if membership is None
+        else delegated_scopes(access.scopes, membership.pk),
+    )
+
+
+def _client_principal(access: AccessToken, client: FederatedClient) -> Principal:
+    tenant = current_tenant_or_none()
+    return Principal(
+        iss=access.issuer.iss,
+        sub=access.sub,
+        kind="client",
+        via="api",
+        client_id=access.client_id,
+        tenant_id=None if tenant is None else tenant.pk,
+        scopes=frozenset()
+        if tenant is None
+        else intersect(access.scopes, client_scopes(client, tenant.pk)),
+        display=client.name or client.client_id,
+    )
+
+
+def authenticate(request: HttpRequest, access: AccessToken) -> None:
+    """검증한 토큰을 요청에 붙인다 — 테넌트 후보와, 문맥이 정해진 뒤 주체를 만드는 함수."""
+    setattr(request, ACCESS_TOKEN_ATTR, access)
+    if access.tenant:
+        setattr(request, TOKEN_CLAIMS_ATTR, {TOKEN_CLAIM: access.tenant})
+    if access.is_client:
+        client = federated_client(access)
+        setattr(request, TOKEN_PRINCIPAL_ATTR, lambda: _client_principal(access, client))
+    else:
+        user = federated_user(access)
+        setattr(request, TOKEN_PRINCIPAL_ATTR, lambda: _user_principal(access, user))
+
+
+# 인가 서버 엔드포인트는 자원이 아니다 — 토큰은 그 뷰가 스스로 본다(userinfo).
+_NOT_RESOURCES = ("/oauth/", "/.well-known/")
+
+
+def audience_for(path: str) -> str | None:
+    """요청 경로의 자기 자원 URI(`AUTH["RESOURCES"]`). 없으면 issuer 설정의 `audience`."""
+    from sandcorp_kit.auth.issuer import resource_for_path
+
+    return resource_for_path(path)
+
+
+class BearerMiddleware:
+    def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
+        self.get_response = get_response
+
+    def __call__(self, request: HttpRequest) -> HttpResponse:
+        token = bearer_token(request)
+        if token is not None and not request.path.startswith(_NOT_RESOURCES):
+            audience = audience_for(request.path)
+            try:
+                try:
+                    access = validate_access_token(token, audience=audience)
+                except TokenRejected as error:
+                    raise reject(error.reason, audience or "") from error
+                authenticate(request, access)
+            except KitError as error:
+                return answer(request, error)
+        return self.get_response(request)
+
+
+@require_GET
+def protected_resource_metadata(request: HttpRequest, rest: str = "") -> JsonResponse:
+    """RFC 9728 보호 자원 메타데이터. 자원은 `TRUSTED_ISSUERS[*].audience` 와 자기 `RESOURCES`."""
+    from sandcorp_kit.auth.issuer import resources
+
+    wanted = ("/" + rest if rest else "").rstrip("/")
+    pairs = [(i.audience, i.iss) for i in trusted_issuers() if not i.local]
+    local = next((i for i in trusted_issuers() if i.local), None)
+    if local is not None:
+        pairs += [(uri, local.iss) for uri in resources()]
+    found = [
+        (uri, iss)
+        for uri, iss in pairs
+        if (urllib.parse.urlsplit(uri).path.rstrip("/") or "") == wanted
+    ]
+    if not found:
+        raise NotFound("보호 자원이 없다")
+    return JsonResponse(
+        {
+            "resource": found[0][0],
+            "authorization_servers": sorted({iss for _, iss in found}),
+            "bearer_methods_supported": ["header"],
+        }
+    )
+
+
+def resource_urls() -> list[URLPattern]:
+    """`path("", include(resource_urls()))` — 사이트 뿌리에 둔다."""
+    return [
+        path(WELL_KNOWN.lstrip("/"), protected_resource_metadata, name="kit-protected-resource"),
+        path(
+            WELL_KNOWN.lstrip("/") + "/<path:rest>",
+            protected_resource_metadata,
+            name="kit-protected-resource-path",
+        ),
+    ]

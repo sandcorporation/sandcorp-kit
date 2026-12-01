@@ -13,7 +13,7 @@ from django.test import Client
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
-from tests.people import staff
+from tests.people import login, member, staff
 
 HANBIT = {"X-Tenant": "hanbit"}
 
@@ -31,15 +31,16 @@ class World:
 def world() -> World:
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
     byeol = Tenant.objects.create(slug="byeol", name="별 수학학원")
+    teacher = member(hanbit, "teacher", "staff")
     with with_tenant(hanbit):
         booking = Booking.objects.create(
-            course=Course.objects.create(name="수학 1반"),
+            course=Course.objects.create(name="수학 1반", instructor=teacher),
             student=Student.objects.create(name="가상 학생 김", phone="010-0000-1234"),
         )
     return World(
         hanbit,
         booking,
-        teacher=staff(hanbit, "teacher", "staff"),
+        teacher=login(teacher),
         manager=staff(hanbit, "manager", "admin"),
         outsider=staff(byeol, "outsider", "staff"),
     )

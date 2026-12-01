@@ -1,0 +1,216 @@
+# mcp — MCP 서버
+
+의존: core, audit, perm, auth(자원 서버). 명세 원본은 `docs/design.md` §4 M3. extras `[mcp]`(pydantic).
+
+## 설정
+
+```python
+SANDCORP_KIT["MCP"] = {
+    "RESOURCE": "https://<고객 도메인>/mcp",   # 정규 URI — 토큰 `aud` 가 정확히 이것. AUTH["RESOURCES"] 에도 넣는다
+    "ALLOWED_ORIGINS": ["https://claude.ai"],  # Origin 헤더가 있으면 이 목록 안이어야 한다
+    "SERVER_NAME": "<서비스 이름>",            # initialize serverInfo
+    "SERVER_VERSION": "0.1.0",
+    "INSTRUCTIONS": "(선택) initialize instructions",
+    "RESULT_SERIALIZER": "(선택) 도구 반환값 → JSON 값 함수 경로",
+}
+```
+
+`RESOURCE` 가 없으면 요청 때 `ImproperlyConfigured`. 설정은 부를 때마다 읽는다.
+
+Django: 앱 `sandcorp_kit.mcp`(라벨 `kit_mcp`), 주소 `path("", include(mcp_urls()))` → `/mcp`.
+앱 준비 때 설치된 앱마다 `mcp_tools` 모듈을 읽어 도구를 등록한다.
+
+## 전송
+
+Streamable HTTP 한 엔드포인트. POST 한 번에 JSON 한 답 — SSE·세션 ID(`Mcp-Session-Id`)를 쓰지 않는 무상태 서버.
+
+| 판 | 지원 | 배치 |
+|---|---|---|
+| `2025-11-25` | 최신 — `initialize` 가 모르는 판을 내면 이 판으로 답한다 | 400 |
+| `2025-06-18` | 예 | 400 |
+| `2025-03-26` | 예. `MCP-Protocol-Version` 헤더가 없으면 이 판 | 받는다 |
+
+검사 순서(앞에서 걸리면 거기서 끝):
+
+| 순서 | 조건 | 답 |
+|---|---|---|
+| 1 | POST 가 아님(GET·DELETE 등) | 405 빈 본문, `Allow: POST` |
+| 2 | `Origin` 헤더가 있고 `ALLOWED_ORIGINS` 밖 | 403 `origin_forbidden`(core 오류 형식), 보안 기록 `mcp.origin` |
+| 3 | 본문 1MB(1,048,576 바이트) 초과 | 413 빈 본문 |
+| 4 | `MCP-Protocol-Version` 이 지원 목록 밖 | 400 JSON-RPC `-32600` |
+| 5 | Bearer 토큰 없음 | 401 `unauthenticated`, `WWW-Authenticate: Bearer resource_metadata="<보호 자원 메타데이터>"` |
+| 5 | 토큰 거부(서명·만료·회수 등, auth.md 「토큰 검증」) 또는 `aud` ≠ `RESOURCE` | 401 `invalid_token`, `WWW-Authenticate: Bearer error="invalid_token", …` |
+| 6 | JSON 이 아님 | 400 JSON-RPC `-32700` |
+| 7 | 배열인데 배치를 받지 않는 판 / 빈 배열 / 배열 안에 `initialize` | 400 JSON-RPC `-32600` |
+| 8 | 단일 메시지가 JSON-RPC 2.0 모양이 아님 | 400 JSON-RPC `-32600` |
+
+그 뒤:
+
+- 알림(`id` 없음)·응답만 담긴 POST → 202 빈 본문. 배치에 알림만 있어도 202.
+- 요청 → 200 JSON-RPC 답. 배치는 요청마다의 답을 배열로(알림 자리는 빠진다).
+- JSON-RPC 오류도 HTTP 200 + `error`. 예외: 단일 요청의 스코프 밖 도구 호출(「스코프」).
+- 무상태라 `notifications/initialized` 전에 온 요청도 받는다.
+- 받은 토큰을 다른 상류 API 로 넘기지 않는다.
+
+## 프로토콜
+
+| 메서드 | 답 |
+|---|---|
+| `initialize` | `protocolVersion`(낸 판이 지원 목록에 있으면 그대로, 아니면 `2025-11-25`), `capabilities: {"tools": {"listChanged": false}}`, `serverInfo: {name, version}`, `instructions`(설정이 있을 때) |
+| `ping` | `{}` |
+| `tools/list` | 실효 스코프로 부를 수 있는 도구만. 쪽 넘김 없음 |
+| `tools/call` | 「도구 호출」 |
+| 그 밖 | `-32601` |
+
+`params` 가 객체가 아니면 `-32602`.
+
+### 도구 호출
+
+`params`: `name`(문자열), `arguments`(객체, 없으면 `{}`). 검사 순서:
+
+| 조건 | 답 | 감사 |
+|---|---|---|
+| `name`·`arguments` 모양이 틀림 | `-32602` | 없음 |
+| 모르는 도구 | `-32602`, `data.error = "unknown_tool"` | 없음 |
+| 도구 스코프가 실효 스코프에 없음 | 「스코프」 | 보안 기록만 |
+| 인자 모델 밖 키, 타입·범위 위반(`confirm_token` 이 문자열이 아님 포함) | `-32602` `invalid_args`, `data = {"error": "invalid_args", "fields": {<필드>: ["invalid_args"]}}` | `invalid_args` |
+| 확인 도구인데 `confirm_token` 없음 | 「재확인」의 미리보기 답(`isError: false`), handler 는 돌지 않는다 | `confirm_issued` |
+| `confirm_token` 을 받지 않음 | 도구 오류 `invalid_confirm_token`, 보안 기록 `mcp.confirm` | `denied` |
+| handler 가 `ToolError(code, message)` | `result.isError = true`, `structuredContent = {"error": code, "message": message}` | `tool_error` |
+| handler 안 객체 규칙 거부(`InsufficientScope`) | 같은 모양, `error = "insufficient_scope"` | `denied` |
+| handler 안 다른 `KitError` | 같은 모양, `error = <코드>` | `tool_error` |
+| handler 안 그 밖 예외 | 같은 모양, `error = "internal_error"`(예외 문장은 내보내지 않는다) | `tool_error` |
+| 성공 | `content: [{"type": "text", "text": <JSON 문자열>}]`, 반환값이 객체면 `structuredContent` 도, `isError: false` | `ok` |
+
+인자 모델 밖의 키는 조용히 버리지 않고 거부한다. 프로토콜은 handler 를 트랜잭션으로 감싸지 않는다 — 원자성은 업무 서비스 함수가 맡는다
+(SQLite 처럼 보안 기록이 같은 연결을 쓰는 DB 에서 바깥 롤백이 거부 기록까지 지우지 않게).
+`RESULT_SERIALIZER` 가 있으면 반환값을 그 함수에 거친 뒤 직렬화한다.
+
+### 스코프
+
+`tools/list` 와 `tools/call` 모두 실효 스코프(토큰 스코프 ∩ 역할, perm.md)로 본다. 스코프 밖 도구를 부르면:
+
+- 단일 요청: HTTP **403**, `WWW-Authenticate: Bearer error="insufficient_scope", scope="<도구 스코프>", resource_metadata="…"`
+  (MCP 2025-11-25 「Scope Challenge」), 본문은 JSON-RPC 오류 `-32003`, `data = {"error": "insufficient_scope", "scope": …}`.
+- 배치 안: 그 자리에 같은 JSON-RPC 오류(배치 전체는 200).
+- 보안 기록: 동작 이름 = 도구 스코프, 사유 `scope`, `meta = {tool, via: "mcp", outcome: "denied"}`.
+
+## 도구
+
+```python
+class ListArgs(BaseModel):
+    q: str = Field("", max_length=100)
+
+@tool(name="list_bookings", scope="booking.read", args=ListArgs, read_only=True)
+def list_bookings(ctx: ToolContext, args: ListArgs) -> dict[str, object]:
+    """학원 예약 목록을 검색한다."""     # description 이 없으면 docstring
+```
+
+| 필드 | 규칙 |
+|---|---|
+| `name` | `[A-Za-z0-9_-]{1,64}`, 겹치면 등록 오류 |
+| `scope` | 구체 스코프(`<자원>.<동작>`, 패턴 불가) |
+| `args` | pydantic 모델. `inputSchema` 는 그 JSON Schema + `additionalProperties: false` |
+| `read_only`·`destructive`·`idempotent` | `annotations` 의 `readOnlyHint`·`destructiveHint`·`idempotentHint`. `openWorldHint` 는 늘 false |
+| `title` | (선택) |
+| handler | `(ctx, args) -> 반환값`. `ToolContext = (principal, tenant, clock, request_id)`, `principal.via = "mcp"` |
+
+쓰기 도구(`read_only=False`)의 handler 는 업무 서비스 함수를 불러야 한다. handler 본문에 `.save(`·`.objects.create(`·`.delete(`·`.update(` 가 있으면 등록 오류(`ImproperlyConfigured`).
+
+`manage.py kit_mcp_tools [--check]`: 줄마다 `<이름> <스코프> <read|write> <ok|unregistered>`.
+`unregistered` 는 스코프가 `AUTH["SCOPES"]`(인가 서버가 내주는 스코프)에 없다는 뜻. `--check` 면 그런 도구가 있을 때 실패.
+
+## 재확인
+
+`@tool(confirm=True, preview=<함수>)`(또는 `ModelToolset(confirm=[…])`) 도구는 두 번 부른다.
+
+1. `confirm_token` 없이 → 실행하지 않고
+   `{"status": "confirm_required", "preview": …, "confirm_token": "<토큰>", "expires_at": "<ISO 8601>", "next": "<안내>"}`.
+   `preview` 는 `preview(ctx, args)` 의 반환값, 없으면 감사용으로 가린 인자.
+2. 같은 인자 + `confirm_token` → 토큰을 쓴 것으로 남기고 handler 를 돈다.
+
+| 토큰 | 규칙 |
+|---|---|
+| 모양 | base64url(JSON 본문, 2048자까지) `.` base64url(HMAC-SHA256, `SECRET_KEY`·솔트 `sandcorp_kit.mcp.confirm`) |
+| 본문 | `tool`, `tenant`, `holder`(`user_id`, 클라이언트 자격이면 `client:<id>`), `args`(검사를 지난 인자의 정규 JSON SHA-256, 키 순서 무관), `exp`(초), `jti` |
+| 수명 | 300초. `exp` 를 넘으면(초 단위, 300초째는 받는다) 거부 |
+| 한 번 | `jti` 를 `kit_mcp.UsedConfirmToken` 에 넣는다. 이미 있으면 거부. **실행 전에** 넣는다 — 실행이 실패해도 그 토큰은 다시 못 쓴다. 만료가 지난 기록은 `confirm.purge_used()` 로 지운다(주기 작업이 생기면 거기서) |
+
+거부 사유(보안 기록 `mcp.confirm` 의 사유, 답에는 내보내지 않는다): `malformed`·`signature`·`tool`·`holder`·`args`·`expired`·`reused`.
+`confirm_token` 인자 이름은 예약어다 — 인자 모델에 같은 이름의 필드가 있으면 등록 오류. 확인 도구의 `inputSchema` 에는 선택 문자열 `confirm_token` 이 더해진다.
+
+이것은 같은 클라이언트가 곧바로 다시 부를 수 있는 **재확인**이다. 사람 승인 증거는 K19 `approval="human"`.
+
+## 모델 도구
+
+```python
+ModelToolset(
+    Booking,
+    BOOKINGS,                                    # core.listing.ListSpec — 모델이 같아야 한다
+    scopes={"read": "booking.read", "write": "booking.update"},
+    write_fields=["memo", "starts_at"],          # 기본 () → 쓰기 도구 없음
+    service=services,                            # update(principal, pk, changes)·create(principal, values)
+    confirm=["update"],                          # "update"·"create"
+    actions=[ModelAction("cancel", "booking.cancel", services.cancel, args=CancelArgs, destructive=True)],
+    singular="", plural="",                      # 기본 model_name, model_name + "s"
+).register()
+```
+
+| 도구 | 인자 | 답 |
+|---|---|---|
+| `list_<복수>` | `q`(100자까지), `filter`(경로 → 값 객체), `sort`, `page_size`(1–50, 기본 20), `cursor` | core.md 「keyset cursor」의 `{items, total, next_cursor}`. 허용 목록·필드 공개는 목록 정의 그대로 |
+| `get_<단수>` | `id` | 목록과 같은 필드 공개의 한 행. 없거나 다른 테넌트면 `not_found` |
+| `update_<단수>` | `id` + `write_fields` 중 보낸 것만 | `service.update(principal, id, changes)` 뒤 한 행. 보낸 값이 없으면 `invalid_args`. 미리보기 `{"id", "changes": {<필드>: {"from", "to"}}}` |
+| `create_<단수>` | `write_fields` | `service.create(principal, values)` 뒤 한 행. 서비스에 `create` 가 없으면 도구가 없다 |
+| `<동작>_<단수>` | `id` + 동작 인자 모델 | `run(principal, id, args)` 뒤 한 행 |
+
+- 쓰기 필드: 구체 컬럼만. FK·기본 키·편집 불가·없는 필드는 등록 오류(`ImproperlyConfigured`). 상태·금액 같은 값은 `actions` 로.
+- 필드 타입은 모델에서: 문자열(`max_length`), 정수, 실수, 소수(Decimal), 참거짓, 날짜·시각·시간(ISO 8601), UUID. 그 밖의 형은 등록 오류, `choices` 는 그 값들. `null=True` 면 `null` 도 받는다.
+- 인자 모델은 모두 `extra="forbid"` — 허용 목록 밖 키(`status` 등)는 `invalid_args`.
+- 서비스·동작이 `ObjectDoesNotExist` 를 내면 `not_found`.
+- 읽기 도구는 `readOnlyHint`·`idempotentHint`, `update_` 는 `idempotentHint`, 동작은 `destructive` 를 `destructiveHint` 로.
+
+## 감사
+
+도구 호출마다(스코프 거부 제외) 감사 1건, 업무 트랜잭션 밖에 쓴다 — 도구가 실패해도 남는다.
+
+| 필드 | 값 |
+|---|---|
+| `kind` | `change` |
+| `action` | `mcp.tool.called` |
+| `result` | `ok` 면 `ok`, 아니면 `error` |
+| `target_type`·`target_id` | `kit_mcp.tool`, 도구 이름 |
+| `via` | `mcp` |
+| `meta` | `tool`, `args`, `outcome`(`ok`·`invalid_args`·`tool_error`·`denied`·`confirm_issued`), `ms`(정수), `error`(실패 코드) |
+
+`args` 는 검사를 지난 인자(pydantic `SecretStr` 은 가린 값)에서 `secret` 필드 이름·`password` 의 값을 `***` 로 바꾼 것(core.md 「필드 공개」).
+검사에 떨어진 호출은 키만 남기고 값은 모두 `***`.
+
+| 보안 기록 동작 | 사유 | `meta` |
+|---|---|---|
+| `<도구 스코프>` | `scope` | `tool`, `via`, `outcome` |
+| `mcp.origin` | `origin` | `origin`(200자까지) |
+| `mcp.confirm` | 「재확인」의 거부 사유 | `tool` |
+| `auth.token.rejected` | auth.md 「토큰 검증」, `aud` 가 다르면 `audience` | |
+
+## 데모
+
+`django/example/booking/mcp_tools.py` — 예약 `ModelToolset`: `list_bookings`·`get_booking`(스코프 `booking.read`),
+`update_booking`(스코프 `booking.update`, 쓰기 필드 `memo`·`starts_at`, 재확인). 서비스는 `booking.services.update`(담당 강사 객체 규칙).
+상태·수업·금액은 MCP 로 바꾸지 않는다 — `invalid_args`. HTTP 목록과 같은 목록 정의(`booking.lists.BOOKINGS`)라 필드 공개·검색 규칙이 같다.
+
+시나리오 시험(`example/tests/test_mcp_demo.py`): claude.ai CIMD 고정본 클라이언트가 원장 동의로 `resource=…/mcp` 토큰을 받아 initialize → tools/list → `list_bookings`.
+`/api` 용 토큰은 `/mcp` 에서 401, `/mcp` 용 토큰은 `/api` 에서 401.
+이어서 cursor 로 두 쪽 넘기기·위조 cursor·다른 학원 예약 `not_found`·허용 목록 밖 필드 거부, 메모·시간 고치기를 미리보기 → 확인 토큰 → 실행,
+인자 바꿔치기·재사용·301초 뒤 만료 거부.
+
+벡터: `spec/vectors/mcp/2025-11-25/transport.json`(전송), `model-tools.json`(모델 도구·cursor·재확인).
+
+## 시험 도구
+
+`tests/mcp.py`(저장소 시험): `mcp_settings(mcp, resources)`, `kit_token(user, client, tenant, scope=, resource=)`(동의 화면 없이 키트 발급 토큰), `rpc(method, params)`, `post(client, body, token=)`.
+`sandcorp_kit.mcp.registry.registered(*tools)` 는 도구를 잠깐 더한다(시험 전용).
+
+## 범위 밖(이 판)
+
+resources·prompts·sampling, stdio, SSE, 세션 ID. `approval="human"`(사람 승인)은 K19.

@@ -18,17 +18,22 @@ page = BOOKINGS.run(principal, {"q": "김", "sort": "-status", "page": "1"})
 `filter[…]`·`sort`·`group_by` 에 쓰면 허용 목록 밖 필드와 같은 400 `invalid_filter` 다.
 """
 
+import hashlib
+import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal, TypedDict, final
 
+from django.core import signing
 from django.core.exceptions import FieldDoesNotExist, ImproperlyConfigured, ValidationError
+from django.core.serializers.json import DjangoJSONEncoder
 from django.db import models
-from django.db.models import Count, Q, QuerySet
+from django.db.models import Count, F, Q, QuerySet
+from django.db.models.expressions import OrderBy
 from django.http import HttpRequest, JsonResponse
 
-from sandcorp_kit.core.errors import InvalidFilter
+from sandcorp_kit.core.errors import InvalidCursor, InvalidFilter
 from sandcorp_kit.core.fields import can_read, is_secret
 from sandcorp_kit.core.principal import Principal
 
@@ -52,6 +57,13 @@ class ListPage(TypedDict):
     total: int
     page: int
     page_size: int
+
+
+@final
+class CursorPage(TypedDict):
+    items: list[Row]
+    total: int
+    next_cursor: str | None
 
 
 @final
@@ -163,61 +175,155 @@ class ListSpec:
         queryset: QuerySet[models.Model] | None = None,
     ) -> ListPage | GroupPage:
         """쿼리 값을 검사하고 목록 또는 집계를 낸다. 틀리면 `InvalidFilter`(모은 `fields`)."""
+        query = self._parse(principal, params, paging=True)
+        qs = self._filtered(principal, query, queryset)
+        if query.group_keys:
+            return self._groups(qs, query.group_keys)
+        return self._page(
+            qs,
+            query.sort_keys or list(self.default_sort),
+            query.page,
+            query.page_size,
+            principal.scopes,
+        )
+
+    def run_keyset(
+        self,
+        principal: Principal,
+        params: Mapping[str, str],
+        *,
+        cursor: str | None,
+        limit: int,
+        queryset: QuerySet[models.Model] | None = None,
+    ) -> CursorPage:
+        """keyset 쪽 넘김(MCP). `params` 는 `q`·`filter[…]`·`sort` 만.
+
+        `cursor` 는 앞 쪽의 `next_cursor` — 서명한 (쿼리 지문, 마지막 행의 정렬 키 값).
+        위조했거나 다른 쿼리의 cursor 는 `InvalidCursor`.
+        정렬 키는 `sort`(읽을 수 있는 것만 허용) 또는 `default_sort` 중 읽을 수 있는 것, 끝에 `id`.
+        """
+        if not 0 < limit <= MAX_PAGE_SIZE:
+            raise InvalidFilter(INVALID_QUERY_MESSAGE, fields={"limit": ["invalid_filter"]})
+        query = self._parse(principal, params, paging=False)
+        scopes = principal.scopes
+        sorts = query.sort_keys or [
+            s for s in self.default_sort if self.readable(s.removeprefix("-"), scopes)
+        ]
+        keys = self._keyset_keys(sorts)
+        fingerprint = _fingerprint(params)
+        qs = self._filtered(principal, query, queryset)
+        total = qs.count()
+        if cursor is not None:
+            qs = qs.filter(_after(keys, self._cursor_values(cursor, fingerprint, keys)))
+        order = [_order(path, desc) for path, desc, _ in keys]
+        paths = [path for path, _, _ in keys]
+        shown = self.output_fields(scopes)
+        rows = list(qs.order_by(*order).values(*dict.fromkeys([*shown, *paths]))[: limit + 1])
+        more = len(rows) > limit
+        rows = rows[:limit]
+        next_cursor = None
+        if more:
+            last = rows[-1]
+            next_cursor = signing.dumps(
+                {"q": fingerprint, "v": [last[p] for p in paths]},
+                salt=_CURSOR_SALT,
+                serializer=_CursorSerializer,
+            )
+        return {
+            "items": [{k: row[k] for k in shown} for row in rows],
+            "total": total,
+            "next_cursor": next_cursor,
+        }
+
+    def _parse(self, principal: Principal, params: Mapping[str, str], *, paging: bool) -> "_Query":
         scopes = principal.scopes
         errors: dict[str, list[str]] = {}
 
         def reject(param: str) -> None:
             errors[param] = ["invalid_filter"]
 
-        conditions = Q()
-        sort_keys: list[str] = []
-        group_keys: list[str] = []
-        page, page_size = 1, DEFAULT_PAGE_SIZE
-        search = ""
-
+        query = _Query()
         for param, value in params.items():
             if param == "q":
-                search = value.strip()
-            elif param == "page":
-                page = _positive_int(value) or 0
-                if not page:
+                query.search = value.strip()
+            elif param == "page" and paging:
+                query.page = _positive_int(value) or 0
+                if not query.page:
                     reject(param)
-            elif param == "page_size":
-                page_size = _positive_int(value) or 0
-                if not 0 < page_size <= MAX_PAGE_SIZE:
+            elif param == "page_size" and paging:
+                query.page_size = _positive_int(value) or 0
+                if not 0 < query.page_size <= MAX_PAGE_SIZE:
                     reject(param)
             elif param == "sort":
-                sort_keys = [s.strip() for s in value.split(",")]
-                if not all(self._may_sort(s, scopes) for s in sort_keys):
+                query.sort_keys = [s.strip() for s in value.split(",")]
+                if not all(self._may_sort(s, scopes) for s in query.sort_keys):
                     reject(param)
-            elif param == "group_by":
-                group_keys = [g.strip() for g in value.split(",")]
+            elif param == "group_by" and paging:
+                query.group_keys = [g.strip() for g in value.split(",")]
                 if not all(
-                    g in self.group_by and self.readable(g, scopes) for g in group_keys
-                ) or len(set(group_keys)) != len(group_keys):
+                    g in self.group_by and self.readable(g, scopes) for g in query.group_keys
+                ) or len(set(query.group_keys)) != len(query.group_keys):
                     reject(param)
             elif match := _FILTER_KEY.match(param):
                 condition = self._filter(match.group(1), value, scopes)
                 if condition is None:
                     reject(param)
                 else:
-                    conditions &= condition
+                    query.conditions &= condition
             else:
                 reject(param)
-        if group_keys and "sort" in params:
+        if query.group_keys and "sort" in params:
             reject("sort")
         if errors:
             raise InvalidFilter(INVALID_QUERY_MESSAGE, fields=errors)
+        return query
 
+    def _filtered(
+        self,
+        principal: Principal,
+        query: "_Query",
+        queryset: QuerySet[models.Model] | None,
+    ) -> QuerySet[models.Model]:
         qs: QuerySet[models.Model] = (
             self.model._default_manager.all() if queryset is None else queryset
         )
-        qs = qs.filter(conditions)
-        if search:
-            qs = self._search(qs, search, scopes)
-        if group_keys:
-            return self._groups(qs, group_keys)
-        return self._page(qs, sort_keys or list(self.default_sort), page, page_size, scopes)
+        qs = qs.filter(query.conditions)
+        if query.search:
+            qs = self._search(qs, query.search, principal.scopes)
+        return qs
+
+    def _keyset_keys(self, sorts: Sequence[str]) -> list[tuple[str, bool, bool]]:
+        """(경로, 내림차순, NULL 가능). 끝에 pk 오름차순."""
+        pk = self.model._meta.pk
+        assert pk is not None
+        keys: list[tuple[str, bool, bool]] = []
+        for sort in sorts:
+            path = sort.removeprefix("-")
+            nullable = any(m._meta.get_field(n).null for m, n in _resolve(self.model, path))
+            keys.append((path, sort.startswith("-"), nullable))
+        if not any(path == pk.name for path, _, _ in keys):
+            keys.append((pk.name, False, False))
+        return keys
+
+    def _cursor_values(
+        self, cursor: str, fingerprint: str, keys: Sequence[tuple[str, bool, bool]]
+    ) -> list[object]:
+        try:
+            data = signing.loads(cursor, salt=_CURSOR_SALT, serializer=_CursorSerializer)
+        except signing.BadSignature as error:
+            raise InvalidCursor("cursor 가 올바르지 않다") from error
+        if not isinstance(data, dict):
+            raise InvalidCursor("cursor 가 올바르지 않다")
+        values = data.get("v")
+        if data.get("q") != fingerprint or not isinstance(values, list) or len(values) != len(keys):
+            raise InvalidCursor("cursor 가 이 목록 쿼리의 것이 아니다")
+        try:
+            return [
+                None if raw is None else _end_field(self.model, path).to_python(raw)
+                for (path, _, _), raw in zip(keys, values, strict=True)
+            ]
+        except ValidationError as error:
+            raise InvalidCursor("cursor 가 올바르지 않다") from error
 
     def _may_sort(self, key: str, scopes: frozenset[str]) -> bool:
         path = key.removeprefix("-")
@@ -284,6 +390,54 @@ class ListSpec:
             groups.append({"key": dict(row), "count": count})
             total += count
         return {"groups": groups, "total": total}
+
+
+@dataclass
+class _Query:
+    conditions: Q = field(default_factory=Q)
+    search: str = ""
+    sort_keys: list[str] = field(default_factory=list)
+    group_keys: list[str] = field(default_factory=list)
+    page: int = 1
+    page_size: int = DEFAULT_PAGE_SIZE
+
+
+_CURSOR_SALT = "sandcorp_kit.listing.cursor"
+
+
+class _CursorSerializer:
+    def dumps(self, obj: object) -> bytes:
+        return json.dumps(obj, separators=(",", ":"), cls=DjangoJSONEncoder).encode("latin-1")
+
+    def loads(self, data: bytes) -> object:
+        return json.loads(data.decode("latin-1"))
+
+
+def _fingerprint(params: Mapping[str, str]) -> str:
+    text = json.dumps(sorted(params.items()), ensure_ascii=False)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def _order(path: str, desc: bool) -> OrderBy:
+    """NULL 은 오름·내림 모두 뒤에(DB 마다 기본이 달라 못 박는다)."""
+    return F(path).desc(nulls_last=True) if desc else F(path).asc(nulls_last=True)
+
+
+def _after(keys: Sequence[tuple[str, bool, bool]], values: Sequence[object]) -> Q:
+    """정렬 순서에서 `values` 행보다 뒤인 행. NULL 은 맨 뒤."""
+    condition = Q(pk__in=[])
+    prefix = Q()
+    for (path, desc, nullable), value in zip(keys, values, strict=True):
+        if value is None:
+            equal = Q(**{f"{path}__isnull": True})
+        else:
+            strict = Q(**{f"{path}__lt" if desc else f"{path}__gt": value})
+            if nullable:
+                strict |= Q(**{f"{path}__isnull": True})
+            condition |= prefix & strict
+            equal = Q(**{path: value})
+        prefix &= equal
+    return condition
 
 
 def _positive_int(value: str) -> int | None:

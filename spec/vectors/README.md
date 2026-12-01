@@ -41,6 +41,13 @@
 | `audit/hash-chain.json` | 감사 해시 사슬의 해시 입력(정규 JSON)과 `row_hash` | `django/tests/test_audit_chain.py` |
 | `perm/scopes.json` | 스코프 문법·보유·덮음·교집합 | `django/tests/test_vectors_perm_scopes.py` |
 | `perm/roles.json` | 역할 배정·복제·고치기·보호 규칙과 보안 기록 | `django/tests/test_vectors_perm_roles.py` |
+| `auth/totp.json` | TOTP 코드(RFC 6238 값)와 칸 받기·재생 거부 | `django/tests/test_vectors_auth_totp.py` |
+| `auth/social.json` | 소셜 로그인 콜백 — 제공자 셋 성공과 단계별 거부 | `django/tests/test_vectors_auth_social.py` |
+| `auth/resource-token.json` | 자원 서버 액세스 토큰 검증 — 받음과 거부 사유 | `django/tests/test_vectors_auth_resource.py` |
+| `auth/authorization.json` | 인가 서버 authorize·token·refresh — PKCE·`resource` 결속·코드/리프레시 재사용 | `django/tests/test_vectors_auth_authorization.py` |
+| `auth/cimd-fetch.json` | CIMD 문서 받기 — SSRF 방어와 문서 검사 사유 | `django/tests/test_vectors_auth_cimd.py` |
+| `mcp/2025-11-25/transport.json` | MCP 전송 — 판 협상·202·405·배치·판 헤더·Origin·`aud`·413, 도구 목록 거르기·호출 | `django/tests/test_vectors_mcp.py` |
+| `mcp/2025-11-25/model-tools.json` | 모델 도구 — keyset cursor(NULL 끝·위조·다른 쿼리)·쓰기 허용 목록·테넌트 격리·`confirm_token`(인자·사용자 결속, 300초, 1회) | `django/tests/test_vectors_mcp_model_tools.py` |
 
 ### `core/tenant-isolation.json`
 
@@ -118,3 +125,60 @@
 
 `expect`: `status`, 성공이면 동작에 맞는 결과 — `list` 는 `keys`, 배정·해제는 `roles`, `disable` 은 `membership_status`, `update`·`clone` 은 `role` — 실패면 `error`,
 그리고 `security` — 그 요청의 보안 기록 `{action, reason}` 또는 `null`. 실패한 사례 뒤 역할·배정·멤버십 상태는 사례 전과 같아야 한다.
+
+### `auth/social.json`
+
+`fixtures`: `users`(이름 → `email`), `identities`(제공자 → 사용자 이름 → 연결된 `provider_sub`), `subs`(제공자 → `as` 이름 → 제공자가 내주는 `sub`).
+사례 입력: `provider`, `as`(로그인하는 사람), `tamper`. 녹화 고정본 `auth/recorded/<제공자>/` 를 재생하는 가짜 제공자로 시작 → authorize → 콜백.
+
+| `tamper` 키 | 하는 일 |
+|---|---|
+| `callback_state` | 콜백 `state` 를 이 값으로 |
+| `drop_attempt` | 세션의 시도를 지운다 |
+| `advance` | 콜백 전에 시계를 초만큼 |
+| `deny` | 사람이 동의하지 않음(`error=access_denied`) |
+| `drop_code` | 콜백에서 `code` 를 뺀다 |
+| `replay_code` | 다른 브라우저에서 이미 쓴 코드를 새 시도의 맞는 `state` 로 낸다 |
+| `session_verifier` | 세션의 PKCE 검증자를 이 값으로 |
+| `fake` | 가짜 제공자의 다음 응답 조작: `token_status`·`token_body`·`id_token`(클레임, `null` 은 지움)·`id_token_alg`·`id_token_exp_offset`·`userinfo_status`·`userinfo_body`·`network_down` |
+
+`expect`: `status`(HTTP), `error`(오류 코드 또는 `null`), `reason`(`social_login_failed` 의 단계 또는 `null`), `signed_in`(콜백 뒤 세션이 로그인 상태인가).
+
+### `auth/resource-token.json`
+
+`fixtures`: `issuer`(`TRUSTED_ISSUERS` 한 항목), `token`(기본 클레임과 `lifetime`). `expect`: `accepted`, `reason`(거부 사유 또는 `null`).
+사례 입력과 실행 순서는 파일의 `runner` 가 정한다: `claims`(덮어쓰기, `null` 은 지움), `typ`(`null` 이면 헤더 없음), `sign`, `audience`, `advance`, `rotate_after_warmup`, `jwks_down_after_warmup`.
+
+### `auth/authorization.json`
+
+`fixtures`: `resources`(→ `RESOURCES`), `clients`(`OAuthClient` 행), `verifier`(PKCE), `authorize`·`token`(기본 요청 인자). 사례마다 테넌트 `hanbit` 의 원장이 로그인한 브라우저로 돈다.
+사례 입력: `authorize`·`token`·`refresh`(기본 인자 덮어쓰기, `null` 은 뺌), `repeat_token`(같은 코드로 두 번 교환), `reuse_refresh`(먼저 한 번 쓴 리프레시 토큰을 다시 냄).
+
+`expect`: `stage`(`authorize`·`token`·`refresh` — 어느 단계의 응답을 보나), `status`(HTTP), `error`(OAuth `error` 또는 `null`), `redirect`(오류가 `redirect_uri` 로 돌아가나).
+
+### `auth/cimd-fetch.json`
+
+`fixtures`: `url`, `dns`(호스트 → IP 목록), `headers`, `document`. 사례 입력은 파일의 `runner` 가 정한다: `url`, `dns`(덮어쓰기, `null` 은 해석 실패), `replies`(주소 → `status`·`headers`·`seconds`·`timeout`·`pad_bytes`), `document`(덮어쓰기).
+실행기는 가짜 해석기·연결기·시계를 꽂은 `SafeFetcher` 로 `fetch_metadata(url)` 을 부른다. 막힌 주소로는 연결하지 않아야 한다.
+
+`expect`: `accepted`, `reason`(auth.md 「CIMD」 표의 사유 또는 `null`).
+
+### `mcp/2025-11-25/transport.json`
+
+MCP 벡터는 규격 판 폴더(`mcp/<판>/`) 아래에 둔다 — `vector` 값도 `mcp/2025-11-25/transport`.
+`fixtures`: `server`(`resource`·`allowed_origins`·`name`·`version`), `other_resource`, `tokens`(이름 → `aud`·`scope`, 키트 인가 서버가 서명),
+`role_scopes`(호출 사용자 역할의 스코프), `tools`(`read_thing`·`write_thing` — 인자 `n` 정수 기본 1, 반환 `{"n": n}`, `read_thing` 은 `n > 10` 이면 도구 오류 `too_big`).
+사례 입력은 파일의 `runner` 가 정한다: `method`, `headers`, `token`(이름 또는 `null`), `body`, `raw`, `pad_bytes`.
+
+`expect`: `status`, `empty`(본문이 비어야 함), `kit_error`(core 오류 형식의 `error`), `www_authenticate`(헤더에 들어 있어야 할 조각),
+`jsonrpc`(답 하나 또는 배열). 답 하나는 `id` 와 다음 중 하나: `result`(그대로 같음), `error_code`, `tool_names`(`tools/list` 이름 순서),
+`structured`·`is_error`(`tools/call` 의 `structuredContent`·`isError`). `null` 인 키는 보지 않는다.
+
+### `mcp/2025-11-25/model-tools.json`
+
+`fixtures`: `tenants`, `members`(테넌트·역할·…), `courses`(`instructor` 는 멤버 이름), `bookings`(`course`·`student`·`starts_at` 또는 `null`, 만든 순서 = id 순서),
+`tokens`(이름 → `member`·`scope`, `aud` 는 데모 MCP 자원), `tools`(데모 예약 `ModelToolset`).
+사례는 `steps`(차례로 부르는 `tools/call`) — 걸음 키는 파일의 `runner` 가 정한다. 한 사례 안에서 DB·시계(초 단위 고정 시계)는 이어진다.
+
+걸음의 `expect`: `error_code`·`fields`(JSON-RPC 오류와 `data.fields`), `tool_error`(`isError: true` 의 `error`),
+`ids`·`next`(목록 항목의 예약 이름 순서, `next_cursor` 가 있는지), `structured`(`structuredContent` 에 들어 있어야 할 부분). `null` 인 키는 보지 않는다.

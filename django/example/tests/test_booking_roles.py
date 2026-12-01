@@ -33,16 +33,17 @@ class Academy:
 @pytest.fixture
 def academy() -> Academy:
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
+    teacher = member(hanbit, "teacher", "staff")
     with with_tenant(hanbit):
         booking = Booking.objects.create(
-            course=Course.objects.create(name="수학 1반"),
+            course=Course.objects.create(name="수학 1반", instructor=teacher),
             student=Student.objects.create(name="가상 학생 김", phone="010-0000-1234"),
         )
     return Academy(
         booking,
         owner=member(hanbit, "owner", "owner"),
         director=member(hanbit, "director", "admin"),
-        teacher=member(hanbit, "teacher", "staff"),
+        teacher=teacher,
         viewer=member(hanbit, "viewer", "viewer"),
     )
 

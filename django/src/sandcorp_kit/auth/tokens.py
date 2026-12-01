@@ -1,0 +1,193 @@
+"""액세스 토큰 검증 — authkit `validate_access_token`(T1–T10) 이식(spec/modules/auth.md).
+
+authkit 과 다른 점: issuer 가 하나가 아니라 설정의 허용 목록(`TRUSTED_ISSUERS`)이고, 샌드코프 계정
+규칙(`acct`·`amr`)을 모른다. 검증 순서: 헤더(`typ`·`alg`·`kid`) → issuer 허용 목록(서명 전, 서명
+안 된 `iss` 로 JWKS 를 고르기만 한다) → JWKS 키로 서명 → 필수 클레임·타입 → `iss`·`aud` 정확히 같음
+→ `exp`(30초 여유) → 확장 검사(`checks`, K10 `gv`·회수 키 등).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import cast
+
+import jwt
+
+from sandcorp_kit.auth.conf import auth_section
+from sandcorp_kit.auth.jwks import jwks_cache
+from sandcorp_kit.core.clock import now
+
+EXP_LEEWAY_SECONDS = 30
+ACCESS_TOKEN_TYP = "at+jwt"
+REQUIRED_CLAIMS = ("iss", "sub", "aud", "exp", "iat", "jti", "client_id")
+
+
+class TokenRejected(Exception):
+    """401 `invalid_token`. `reason` 은 보안 기록용 짧은 이름(토큰 값을 담지 않는다)."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+@dataclass(frozen=True, slots=True)
+class TrustedIssuer:
+    iss: str
+    jwks_uri: str
+    audience: str
+    tenant_claim: str = "tenant"
+    algorithms: tuple[str, ...] = ("EdDSA", "RS256")
+    # 빈 문자열이면 `typ` 헤더를 보지 않는다(RFC 9068 을 따르지 않는 IdP).
+    typ: str = ACCESS_TOKEN_TYP
+    # 키트 자신의 인가 서버: JWKS 를 HTTP 로 받지 않고 키 표에서 바로 읽는다(회수 유예 0).
+    key_source: Callable[[str], jwt.PyJWK | None] | None = field(default=None, compare=False)
+
+    @property
+    def local(self) -> bool:
+        return self.key_source is not None
+
+
+@dataclass(frozen=True, slots=True)
+class AccessToken:
+    issuer: TrustedIssuer
+    sub: str
+    client_id: str
+    scopes: frozenset[str]
+    jti: str
+    iat: int
+    exp: int
+    kid: str
+    tenant: str | None
+    claims: Mapping[str, object] = field(repr=False)
+
+    @property
+    def is_client(self) -> bool:
+        """사람 없는 클라이언트 토큰(`client_credentials`, RFC 9068 `sub` = `client_id`)."""
+        return self.sub == self.client_id
+
+
+type TokenCheck = Callable[[AccessToken], None]
+"""검증을 통과한 토큰에 더 거는 검사. 거부는 `TokenRejected`."""
+
+_checks: list[TokenCheck] = []
+
+
+def register_check(check: TokenCheck) -> TokenCheck:
+    """확장 검사 등록(K10 인가 서버가 자기 토큰의 `gv`·회수 키를 본다)."""
+    if check not in _checks:
+        _checks.append(check)
+    return check
+
+
+def trusted_issuers() -> list[TrustedIssuer]:
+    raw = auth_section().get("TRUSTED_ISSUERS", [])
+    issuers = []
+    for entry in cast(Sequence[Mapping[str, object]], raw):
+        algorithms = entry.get("algorithms", ("EdDSA", "RS256"))
+        issuers.append(
+            TrustedIssuer(
+                iss=str(entry["iss"]),
+                jwks_uri=str(entry["jwks_uri"]),
+                audience=str(entry["audience"]),
+                tenant_claim=str(entry.get("tenant_claim", "tenant")),
+                algorithms=tuple(cast(Sequence[str], algorithms)),
+                typ=str(entry.get("typ", ACCESS_TOKEN_TYP)),
+            )
+        )
+    extra = (issuer() for issuer in _extra_issuers)
+    return issuers + [issuer for issuer in extra if issuer is not None]
+
+
+_extra_issuers: list[Callable[[], TrustedIssuer | None]] = []
+
+
+def register_issuer(source: Callable[[], TrustedIssuer | None]) -> None:
+    """설정 밖의 issuer(키트 자신의 인가 서버). `source` 가 None 을 내면 그 issuer 는 없다."""
+    if source not in _extra_issuers:
+        _extra_issuers.append(source)
+
+
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def validate_access_token(token: str, *, audience: str | None = None) -> AccessToken:
+    """검증한 토큰 또는 `TokenRejected`. `audience` 를 주면 issuer 설정의 값 대신 그것과 비교한다
+    (MCP 처럼 자원마다 `aud` 가 다를 때)."""
+    try:
+        header = jwt.get_unverified_header(token)
+        unverified = jwt.decode(token, options={"verify_signature": False})
+    except jwt.PyJWTError as error:
+        raise TokenRejected("malformed") from error
+    issuer = next((i for i in trusted_issuers() if i.iss == unverified.get("iss")), None)
+    if issuer is None:
+        raise TokenRejected("untrusted_issuer")
+    typ = header.get("typ")
+    if issuer.typ and (
+        not isinstance(typ, str) or typ.lower().removeprefix("application/") != issuer.typ
+    ):
+        raise TokenRejected("typ")
+    kid, alg = header.get("kid"), header.get("alg")
+    if alg not in issuer.algorithms or not isinstance(kid, str):
+        raise TokenRejected("alg")
+    if issuer.key_source is not None:
+        key = issuer.key_source(kid)
+    else:
+        key = jwks_cache(issuer.jwks_uri).key_for(kid)
+    if key is None or key.algorithm_name != alg:
+        raise TokenRejected("unknown_kid")
+    try:
+        claims: dict[str, object] = jwt.decode(
+            token,
+            key,
+            algorithms=[str(alg)],
+            options={
+                "require": list(REQUIRED_CLAIMS),
+                "verify_aud": False,
+                "verify_iss": False,
+                "verify_exp": False,
+                "verify_iat": False,
+                "verify_nbf": False,
+            },
+        )
+    except jwt.MissingRequiredClaimError as error:
+        raise TokenRejected("claims") from error
+    except jwt.PyJWTError as error:
+        raise TokenRejected("signature") from error
+    sub, client_id, jti = claims["sub"], claims["client_id"], claims["jti"]
+    scope = claims.get("scope", "")
+    iat, exp = claims["iat"], claims["exp"]
+    tenant = claims.get(issuer.tenant_claim)
+    if not (
+        isinstance(sub, str)
+        and sub
+        and isinstance(client_id, str)
+        and isinstance(jti, str)
+        and isinstance(scope, str)
+        and _is_int(iat)
+        and _is_int(exp)
+        and (tenant is None or isinstance(tenant, str))
+    ):
+        raise TokenRejected("claims")
+    if claims["iss"] != issuer.iss:
+        raise TokenRejected("issuer")
+    if claims["aud"] != (audience or issuer.audience):  # 문자열로 정확히 같아야 한다
+        raise TokenRejected("audience")
+    if now().timestamp() > cast(int, exp) + EXP_LEEWAY_SECONDS:
+        raise TokenRejected("expired")
+    access = AccessToken(
+        issuer=issuer,
+        sub=sub,
+        client_id=client_id,
+        scopes=frozenset(scope.split()),
+        jti=jti,
+        iat=cast(int, iat),
+        exp=cast(int, exp),
+        kid=kid,
+        tenant=tenant,
+        claims=claims,
+    )
+    for check in _checks:
+        check(access)
+    return access

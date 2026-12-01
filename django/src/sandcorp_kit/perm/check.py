@@ -1,6 +1,6 @@
 """허가 판단 — `check`·`require`·`@require_scope`(spec/modules/perm.md 「판단」).
 
-판단 순서는 역할(실효 스코프) → 스코프 → (K06 객체 규칙) → 테넌트. `check` 는 판단만 하고
+판단 순서는 역할(실효 스코프) → 스코프 → 객체 규칙(`perm.rules`) → 테넌트. `check` 는 판단만 하고
 기록하지 않는다(화면의 버튼 표시 등). 막는 쪽은 `require`·`@require_scope` 이며 거부마다
 보안 기록 1건을 남긴다(업무 롤백과 무관).
 """
@@ -21,6 +21,7 @@ from sandcorp_kit.core.errors import Unauthenticated
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.scopes import has_scope, is_scope
 from sandcorp_kit.core.tenancy import request_principal
+from sandcorp_kit.perm.rules import rules_for
 
 DeniedReason = Literal["tenant", "scope", "rule"]
 
@@ -46,10 +47,29 @@ def check(principal: Principal, scope: str, obj: models.Model | None = None) -> 
     """`principal` 이 `obj`(없으면 자원 전체)에 `scope` 를 할 수 있나."""
     if not has_scope(principal.scopes, scope):
         return Denied("scope")
+    if obj is not None and not all(r.test(principal, obj) for r in rules_for(scope, type(obj))):
+        return Denied("rule")
     tenant_id = getattr(obj, "tenant_id", None)
     if tenant_id is not None and tenant_id != principal.tenant_id:
         return Denied("tenant")
     return ALLOWED
+
+
+def filter[M: models.Model](
+    principal: Principal, scope: str, qs: models.QuerySet[M]
+) -> models.QuerySet[M]:
+    """`check(principal, scope, obj)` 이 허가하는 행만 남긴 쿼리셋(같은 순서의 판단).
+
+    스코프가 없으면 빈 쿼리셋, 객체 규칙의 쿼리 필터를 모두 걸고, 모델에 `tenant` 가 있으면
+    주체의 테넌트 행만. 기록하지 않는다(목록에서 안 보이는 것은 거부가 아니다).
+    """
+    if not has_scope(principal.scopes, scope):
+        return qs.none()
+    for found in rules_for(scope, qs.model):
+        qs = found.filter(principal, qs)
+    if any(f.name == "tenant" for f in qs.model._meta.concrete_fields):
+        qs = qs.filter(tenant_id=principal.tenant_id)
+    return qs
 
 
 def require(principal: Principal, scope: str, obj: models.Model | None = None) -> None:

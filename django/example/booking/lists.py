@@ -1,4 +1,4 @@
-"""데모 목록 정의. HTTP·(뒤 티켓의) MCP·엑셀이 같은 정의를 쓴다."""
+"""데모 목록 정의. HTTP·MCP(`list_bookings`)·엑셀이 같은 정의를 쓴다."""
 
 from booking.models import Booking
 from sandcorp_kit.core.listing import ListSpec
@@ -8,6 +8,7 @@ BOOKINGS = ListSpec(
     fields=[
         "status",
         "memo",
+        "starts_at",
         "course",
         "course__name",
         "student",
@@ -22,6 +23,6 @@ BOOKINGS = ListSpec(
         "student__name": ["exact"],
         "student__phone": ["exact"],
     },
-    sorts=["status", "course__name", "student__name", "student__phone"],
+    sorts=["status", "starts_at", "course__name", "student__name", "student__phone"],
     group_by=["status", "course"],
 )

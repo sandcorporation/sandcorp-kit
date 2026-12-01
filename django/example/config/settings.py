@@ -3,6 +3,8 @@
 import os
 import secrets
 
+import django
+
 # 커밋된 비밀값을 두지 않는다. 환경변수가 없으면 프로세스마다 새로 만든다.
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY") or secrets.token_urlsafe(48)
 DEBUG = False
@@ -15,17 +17,29 @@ INSTALLED_APPS = [
     "sandcorp_kit.core",
     "sandcorp_kit.audit",
     "sandcorp_kit.perm",
+    "sandcorp_kit.auth",
+    "sandcorp_kit.mcp",
     "booking",
 ]
 MIDDLEWARE = [
+    "sandcorp_kit.auth.middleware.CredentialBoundary",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "sandcorp_kit.audit.middleware.AuditMiddleware",
+    "sandcorp_kit.auth.resource.BearerMiddleware",
     "sandcorp_kit.core.middleware.TenantMiddleware",
     "sandcorp_kit.perm.effective.ScopeMiddleware",
 ]
 ROOT_URLCONF = "config.urls"
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "APP_DIRS": True,
+        "OPTIONS": {"context_processors": ["django.template.context_processors.request"]},
+    }
+]
 WSGI_APPLICATION = "config.wsgi.application"
 
 
@@ -56,6 +70,45 @@ SANDCORP_KIT = {
     "TENANT_DOMAIN": "academy.test",
     # 감사 행마다 앞 행 해시를 잇는다(spec/modules/audit.md 「해시 사슬」).
     "AUDIT": {"HASH_CHAIN": True},
+    # 관리자 로그인(spec/modules/auth.md). 재설정 메일은 콘솔로 나간다.
+    "AUTH": {
+        "MODES": ["session", "authorization_server"],
+        "RESET_URL": "https://admin.academy.test/password/reset",
+        "TOTP_ISSUER": "booking-settlement",
+        "KEY_ENCRYPTION_KEY": os.environ.get("KIT_KEY_ENCRYPTION_KEY") or secrets.token_urlsafe(32),
+        # 소셜 로그인. 시험은 가짜 제공자(`sandcorp_kit.auth.testing.FakeProviders`)로 돈다.
+        "PROVIDERS": {
+            name: {
+                "client_id": os.environ.get(f"KIT_{name.upper()}_CLIENT_ID", f"demo-{name}"),
+                "client_secret": os.environ.get(f"KIT_{name.upper()}_CLIENT_SECRET", "demo"),
+            }
+            for name in ("google", "kakao", "naver")
+        },
+        # 인가 서버(spec/modules/auth.md 「인가 서버」): 학원 앱·MCP 커넥터가 토큰을 받는다.
+        "ISSUER": "https://api.academy.test",
+        "RESOURCES": ["https://api.academy.test/api", "https://api.academy.test/mcp"],
+        "SCOPES": ["booking.read", "booking.update"],
+        "LOGIN_URL": "/kit/auth/login/",
+        # claude.ai 처럼 메타데이터 문서 주소를 client_id 로 쓰는 공개 클라이언트.
+        "CIMD": True,
+        "CIMD_SCOPES": ["booking.read", "booking.update"],
+        # 자원 서버: 학원 본사 IdP(가상)의 토큰으로 예약 API 를 부른다. 시험은 가짜 IdP.
+        "TRUSTED_ISSUERS": [
+            {
+                "iss": "https://idp.academy.test",
+                "jwks_uri": "https://idp.academy.test/.well-known/jwks.json",
+                "audience": "https://api.academy.test/api",
+                "tenant_claim": "academy",
+            }
+        ],
+    },
+    # MCP 서버(spec/modules/mcp.md). claude.ai 커넥터가 K10 토큰으로 부른다.
+    "MCP": {
+        "RESOURCE": "https://api.academy.test/mcp",
+        "ALLOWED_ORIGINS": ["https://claude.ai"],
+        "SERVER_NAME": "booking-settlement",
+        "SERVER_VERSION": "0.1.0",
+    },
     # 학원 역할(spec/modules/perm.md 「데모」). owner 는 `*`.
     "PERM": {
         "ROLES": {
@@ -78,6 +131,18 @@ SANDCORP_KIT = {
         }
     },
 }
+
+# 세션 쿠키 경계(spec/modules/auth.md 「세션 경계」).
+SESSION_COOKIE_SECURE = True
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = "Lax"
+CSRF_COOKIE_SECURE = True
+# Django 6.1 부터 메일 설정은 MAILERS(EMAIL_BACKEND 는 사용 중단 경고 → 시험에서 오류).
+if django.VERSION >= (6, 1):
+    MAILERS = {"default": {"BACKEND": "django.core.mail.backends.console.EmailBackend"}}
+else:
+    EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+DEFAULT_FROM_EMAIL = "no-reply@academy.test"
 
 # `secret` 필드(학생 `access_code_hash` 등)는 로그에서 지운다.
 LOGGING = {

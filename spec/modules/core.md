@@ -188,12 +188,33 @@ FK 로 끝나는 경로(`course`)의 값은 대상 행의 `id` 다.
 
 집계는 키 경로 오름차순이다. `total` 은 거른 뒤 행 수(집계는 `count` 의 합)다.
 
+### keyset cursor(`ListSpec.run_keyset`)
+
+MCP 목록 도구가 쓴다. 입력은 `q`·`filter[…]`·`sort`(HTTP 와 같은 허용 목록·필드 권한) + `cursor` + `limit`(1–200).
+
+```json
+{"items": [{"id": 1, "starts_at": "2026-03-01T01:00:00Z"}], "total": 3, "next_cursor": "eyJxIjoi…"}
+```
+
+- 정렬 키: `sort`, 없으면 `default_sort` 중 읽을 수 있는 것. 끝에 늘 `id`(같은 방향 없이 오름차순)로 동점을 가른다.
+- NULL 은 오름·내림차순 모두 **끝**(`nulls_last`).
+- `cursor` = `django.core.signing` 으로 서명한 `{"q": <쿼리 지문>, "v": <마지막 행의 정렬 키 값>}`(솔트 `sandcorp_kit.listing.cursor`).
+  쿼리 지문은 `q`·`filter`·`sort` 의 정규 해시다. 사용자·테넌트는 묶지 않는다 — 값은 같은 쿼리로 읽을 수 있는 것뿐이고, 행은 늘 지금 주체의 범위로 다시 거른다.
+- 다음 쪽이 없으면 `next_cursor = null`. `total` 은 cursor 와 무관한 거른 뒤 행 수.
+- 서명이 틀렸거나(위조·변조) 다른 쿼리의 cursor, 정렬 키 수가 다른 cursor → `invalid_cursor`(400).
+
 ### 동시 변경
 
 HTTP 쪽은 offset 쪽 넘김이라 넘기는 사이에 행이 더해지거나 빠지면 **중복·누락이 날 수 있다**.
 MCP 쪽(K11·K12)은 같은 정의를 keyset `cursor` 로 감싸 정렬 키가 바뀐 행만 빠지거나 다시 보일 수 있다.
 
-벡터: `vectors/core/list-query.json`.
+벡터: `vectors/core/list-query.json`, keyset cursor 는 `vectors/mcp/2025-11-25/model-tools.json`.
+
+## 시각
+
+키트 코드는 `sandcorp_kit.core.clock.now()` 로 시각을 읽는다. `SANDCORP_KIT["CLOCK"]` 은 인자 없이 만드는 `Clock`
+(`now() -> datetime`)의 경로(기본 `sandcorp_kit.core.clock.SystemClock`). 시험은 `use_clock(FixedClock(at))` 로 멈춘
+시계를 끼우고 `advance(초)` 로만 움직인다.
 
 ## 오류 형식
 
@@ -224,3 +245,14 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `cross_tenant_reference` | 400 | 다른 테넌트 행을 가리키거나 덮어쓰려 했다 |
 | `tenant_forbidden` | 403 | 없는·정지된 테넌트, 또는 활성 멤버십 없음(보안 기록) |
 | `role_protected` | 403 | 역할 보호 규칙 위반(보안 기록, spec/modules/perm.md 「보호 규칙」) |
+| `invalid_credentials` | 401 | 아이디·비밀번호·TOTP 가 틀렸다(어느 것인지 말하지 않는다, 보안 기록) |
+| `reauth_required` | 401 | 최근 인증(10분)이 필요한 동작이다 |
+| `login_locked` | 429 | 실패가 많아 로그인이 잠겼다(보안 기록) |
+| `invalid_token` | 400 | 재설정 링크 토큰이 틀렸거나 지났거나 이미 쓰였다 |
+| `invalid_token` | 401 | Bearer 액세스 토큰을 받지 않았다(RFC 6750, `WWW-Authenticate` 동봉, 보안 기록) — 같은 코드, 상태로 구분 |
+| `ambiguous_credentials` | 400 | 한 요청에 세션 쿠키와 Bearer 가 함께 왔다(보안 기록) |
+| `unknown_provider` | 404 | 설정에 없는 소셜 제공자 |
+| `social_login_failed` | 400 | 소셜 로그인 콜백 거부 — `reason` 에 단계 이름(보안 기록) |
+| `identity_not_linked` | 401 | 연결된 사용자가 없는 외부 신원(보안 기록) |
+| `identity_in_use` | 409 | 다른 사용자에 연결된 외부 신원 |
+| `last_identity` | 409 | 비밀번호 없는 사용자의 마지막 외부 신원은 끊지 못한다 |
