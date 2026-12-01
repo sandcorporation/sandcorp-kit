@@ -13,14 +13,14 @@ from __future__ import annotations
 import base64
 import hashlib
 import secrets
-from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager
 from typing import Protocol, cast
 
 from django.utils.module_loading import import_string
 
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.conf import kit_settings
+from sandcorp_kit.core.override import Override
 
 _ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
@@ -51,23 +51,18 @@ class SeededIds:
         return out[:nbytes]
 
 
-_overrides: list[Ids] = []
+_override: Override[Ids] = Override()
 
 
 def ids() -> Ids:
-    if _overrides:
-        return _overrides[-1]
+    if (value := _override.current()) is not None:
+        return value
     path = kit_settings().get("IDS", "sandcorp_kit.core.ids.SystemIds")
     return cast(Ids, import_string(str(path))())
 
 
-@contextmanager
-def use_ids(value: Ids) -> Iterator[Ids]:
-    _overrides.append(value)
-    try:
-        yield value
-    finally:
-        _overrides.remove(value)
+def use_ids(value: Ids) -> AbstractContextManager[Ids]:
+    return _override.use(value)
 
 
 def token_bytes(nbytes: int) -> bytes:

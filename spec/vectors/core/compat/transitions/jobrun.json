@@ -1,5 +1,5 @@
 {
-  "description": "JobRun 임대·집기 — 전이표로 옮기기 전 지금 동작(M0.2 ② 임대 표). 시각은 집는 순간 기준 ms 차이.",
+  "description": "JobRun 임대·집기 — 전이표로 옮기기 전 지금 동작(M0.2 ② 임대 표). 시각은 집는 순간 기준 ms 차이. late_finish·batch_overrun 은 E2(#81) 고침 뒤 동작(Outbox 와 같은 주인 조건·차례마다 연장).",
   "lease_margin_ms": 60000,
   "claim": [
     {"name": "pending_no_lease", "status": "pending", "locked_ms": null, "attempts": 0,
@@ -22,5 +22,26 @@
     {"name": "tenant_child_body", "scope": "tenant", "slot": "tenant", "timeout_s": 30, "expect_ms": 90000},
     {"name": "tenant_parent", "scope": "tenant", "slot": "whole", "timeout_s": 30, "expect_ms": 60000},
     {"name": "unregistered", "scope": null, "slot": "whole", "timeout_s": null, "expect_ms": 60000}
-  ]
+  ],
+  "late_finish": [
+    {"name": "lease_ends_now_still_mine", "timeout_s": 30, "advance_ms": 90000,
+     "expect": {"written": 1, "status": "ok"}},
+    {"name": "lease_over_nobody_reclaimed", "timeout_s": 30, "advance_ms": 90001,
+     "expect": {"written": 0, "status": "running"}}
+  ],
+  "batch_overrun": {
+    "name": "tail_run_lease_over_is_skipped",
+    "keys": ["t.a", "t.b"],
+    "timeout_s": 30,
+    "advance_ms_in_first_body": 90001,
+    "expect": {"ran_count": 1, "status": ["running", "running"]}
+  },
+  "batch_slow_bodies": {
+    "name": "four_bodies_each_within_own_lease",
+    "keys": ["t.a", "t.b", "t.c", "t.d"],
+    "timeout_s": 60,
+    "advance_ms_each_body": 50000,
+    "other_worker_claims_in_body": 3,
+    "expect": {"ran_each_once": true, "other_claimed": 0, "status": "ok"}
+  }
 }

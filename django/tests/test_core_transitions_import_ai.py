@@ -131,13 +131,31 @@ def test_import_commit_edge(tenant: Tenant, clock: FixedClock) -> None:
         IMPORT.check(S.FAILED, "commit")
 
 
-@pytest.mark.parametrize("edge", ["finish", "revert", "fail", "expire"])
-def test_import_pk_edges_have_no_state_condition(tenant: Tenant, edge: str) -> None:
-    """확정 끝·재검증 실패·이미 확정 복귀·확정 실패·만료 — 지금 PK 저장 그대로(E3 #82)."""
-    job = _job(S.COMMITTED)
-    assert IMPORT.can(S.EXPIRED, edge)
+@pytest.mark.parametrize(
+    ("edge", "start"),
+    [
+        ("finish", S.COMMITTING),
+        ("revert", S.COMMITTING),
+        ("fail", S.COMMITTING),
+        ("expire", S.VALIDATED),
+    ],
+)
+def test_import_edges_need_start_state(tenant: Tenant, edge: str, start: str) -> None:
+    """확정 끝·되돌림·실패는 committing 에서만, 만료는 uploaded·validated 에서만(E3 #82)."""
+    done = _job(S.COMMITTED)
+    assert not IMPORT.can(S.COMMITTED, edge)
+    assert IMPORT.transition(ImportJob.objects, done.pk, edge) == 0
+    job = _job(start)
     assert IMPORT.transition(ImportJob.objects, job.pk, edge) == 1
-    assert IMPORT.transition(ImportJob.objects, "없는-id", edge) == 0
+
+
+def test_import_claim_raises_owner_mark(tenant: Tenant, clock: FixedClock) -> None:
+    """잡을 때마다 `claims` 가 1 오른다 — 앞 주인의 끝 쓰기는 0행(E3 #82)."""
+    job = _job(S.COMMITTING, locked_until=START)
+    late = ImportJob.objects.get(pk=job.pk)
+    assert importing._claim(job.pk).claims == job.claims + 1
+    late.locked_until = LEASE  # 마감은 맞아도 표지가 다르다
+    assert IMPORT.transition(ImportJob.objects, job.pk, "finish", guard=importing._mine(late)) == 0
 
 
 def test_import_purge_uses_expire_only_for_open(tenant: Tenant, clock: FixedClock) -> None:

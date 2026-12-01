@@ -134,7 +134,7 @@ def reply(ctx: ActionContext, payload) -> JSON: ...   # ctx.principal · ctx.exe
 |---|---|
 | `pending` | `approved`(승인)·`rejected`(반려)·`expired`(시한) |
 | `approved` | `executing`(실행이 잡음)·`expired` |
-| `executing` | `executed`·`failed`. 임대(`EXECUTE_LEASE_SECONDS`, 기본 300)가 끝나면 워커가 다시 잡는다 |
+| `executing` | `executed`·`failed`. 임대(`EXECUTE_LEASE_SECONDS`, 기본 300)가 끝나면 워커가 다시 잡는다. 끝 쓰기는 잡은 시도(`attempts`)이고 임대가 살아 있을 때만(E2 #81) |
 
 모든 전이는 조건부 갱신(`WHERE status=… AND version=… AND expires_at > now`)이다. 영향 0 이면
 409 `proposal_conflict` — 동시 승인 2건, 승인과 반려 동시에서 하나만 이긴다.
@@ -230,8 +230,9 @@ membership_id=근원 멤버십)` 로 `execute(ctx, payload)`. 감사 문맥 `met
    이벤트 필드. ok 가 아니면 `failed: ai_<상태>`(예: `ai_budget_exceeded`, 제안 0). 프롬프트 오류는
    `failed: <오류 코드>`.
 3. 제안 payload = 이벤트 필드 + AI JSON 출력(객체면 덮어씀) + 동작 `draft_field` ← AI 글(JSON 에 없으면).
-4. `queue.propose_rule` 과 걸림 `done`(제안 id)을 한 트랜잭션에. 끝 상태는 잡은 회차(`attempts`)일
-   때만 쓴다 — 임대가 끝나 다른 워커가 끝냈으면 이쪽 제안을 되돌린다(제안 중복 0). 근원이 그 동작을
+4. `queue.propose_rule` 과 걸림 `done`(제안 id)을 한 트랜잭션에. 끝 상태는 잡은 회차(`attempts`)이고
+   임대가 살아 있을 때(`lease_until >= now`)만 쓴다 — 임대가 끝났으면(다른 워커가 끝냈든 아직
+   아무도 다시 잡지 않았든) 이쪽 제안을 되돌린다(제안 중복 0, E2 #81). 근원이 그 동작을
    그 대상에 못 하면 `failed: insufficient_scope`(보안 기록, 제안 0).
 5. 제안이 auto(approved)면 커밋 뒤 바로 `execute`. 실패해도 `ai.proposals` 워커가 이어 실행한다.
 
