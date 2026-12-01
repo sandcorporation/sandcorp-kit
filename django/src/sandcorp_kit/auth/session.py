@@ -267,18 +267,32 @@ def confirm_password_reset(token: str, password: str) -> None:
 
 
 def totp_setup(request: HttpRequest) -> dict[str, str]:
-    """새 공유 비밀(확인 전). 최근 인증 필요. 확인(`totp_confirm`)해야 로그인에 쓰인다."""
+    """새 공유 비밀(확인 전). 최근 인증 필요. 확인(`totp_confirm`)해야 로그인에 쓰인다.
+
+    확인된 기기를 덮으면 그 순간 TOTP 가 꺼지므로 `auth.totp.disabled`(reason=reset)로 남긴다.
+    """
     require_recent_auth(request)
     user = signed_in_user(request)
     secret = new_totp_secret()
-    TotpDevice.objects.update_or_create(
-        user_id=user.pk,
-        defaults={
-            "secret_encrypted": encrypt(secret.encode()),
-            "confirmed": False,
-            "last_step": -1,
-        },
-    )
+    with transaction.atomic():
+        old = TotpDevice.objects.select_for_update().filter(user_id=user.pk).first()
+        was_confirmed = old is not None and old.confirmed
+        TotpDevice.objects.update_or_create(
+            user_id=user.pk,
+            defaults={
+                "secret_encrypted": encrypt(secret.encode()),
+                "confirmed": False,
+                "last_step": -1,
+            },
+        )
+        if was_confirmed:
+            record_change(
+                "auth.totp.disabled",
+                target_type="user",
+                target_id=user.pk,
+                changes={},
+                meta={"reason": "reset"},
+            )
     uri = provisioning_uri(secret, user.get_username(), auth_settings().totp_issuer)
     return {"secret": secret, "uri": uri}
 

@@ -66,7 +66,7 @@ SANDCORP_KIT["AUTH"] = {
 
 RFC 6238: HMAC-SHA-1, 30초 칸, 6자리. 공유 비밀은 20바이트 base32(채움 `=` 없음). 지금 칸과 앞뒤 한 칸까지 받고,
 받은 칸 번호를 `last_step` 에 두어 **같은 칸 이하의 코드는 다시 받지 않는다**(재생 방지). 켜기는 최근 인증 뒤
-`POST totp/`(비밀·`otpauth://` URI, 확인 전) → `POST totp/confirm/` 코드로 확인. 끄기(`DELETE totp/`)는 최근 인증.
+`POST totp/`(비밀·`otpauth://` URI, 확인 전) → `POST totp/confirm/` 코드로 확인. 끄기(`DELETE totp/`)는 최근 인증. 설정도 최근 인증이며, 확인된 TOTP 위에 다시 설정하면 확인 전까지 꺼지므로 `auth.totp.disabled`(`meta.reason = "reset"`)를 남긴다.
 벡터 `spec/vectors/auth/totp.json`.
 
 ## 최근 인증
