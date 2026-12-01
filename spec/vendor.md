@@ -1,6 +1,6 @@
 # 납품 묶음 (`vendor/`)
 
-docs/design.md §8 「납품」·§9, K24. 만드는 도구는 `tools/kit-vendor`(`tools/kit_vendor.py`).
+만드는 도구는 `tools/kit-vendor`(`tools/kit_vendor.py`).
 
 ## 자리
 

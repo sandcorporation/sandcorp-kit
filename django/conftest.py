@@ -73,7 +73,7 @@ def _forget_security_log(django_db_blocker: DjangoDbBlocker) -> None:
 
 @pytest.fixture(autouse=True)
 def _fast_password_hasher() -> Generator[None, None, None]:
-    """시험에서만 빠른 해시(CLAUDE.md 「시험 시간 한도」). 운영 설정은 Django 기본을 쓴다."""
+    """시험에서만 빠른 해시. 운영 설정은 Django 기본을 쓴다."""
     from django.test import override_settings
 
     with override_settings(PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"]):

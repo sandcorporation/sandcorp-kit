@@ -1,6 +1,6 @@
 # audit — 감사 로그·변경 이력
 
-설계: [`docs/design.md`](../../docs/design.md) M4. 벡터: [`vectors/audit/`](../vectors/audit/).
+벡터: [`vectors/audit/`](../vectors/audit/).
 HTTP 규약: [`openapi/audit.yaml`](../openapi/audit.yaml). 이벤트: 없음(감사가 이벤트의 끝).
 
 ## 설정

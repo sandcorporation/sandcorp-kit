@@ -1,4 +1,4 @@
-/** 타입 다섯의 토큰. CSS 변수 이름은 `docs/design.md` M8 「토큰」 그대로. */
+/** 타입 다섯의 토큰. CSS 변수 이름은 spec/modules/ui.md 「토큰」. */
 
 export const THEME_NAMES = [
   "t1-classic",

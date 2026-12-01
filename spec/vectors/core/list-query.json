@@ -64,31 +64,36 @@
         "tenant": "a",
         "course": "a_math",
         "student": "kim",
-        "status": "requested"
+        "status": "requested",
+        "starts_at": "2026-11-04T09:00:00+09:00"
       },
       "bk2": {
         "tenant": "a",
         "course": "a_math",
         "student": "lee",
-        "status": "confirmed"
+        "status": "confirmed",
+        "starts_at": "2026-11-04T18:00:00+09:00"
       },
       "bk3": {
         "tenant": "a",
         "course": "a_eng",
         "student": "park",
-        "status": "requested"
+        "status": "requested",
+        "starts_at": "2026-11-05T10:00:00+09:00"
       },
       "bk4": {
         "tenant": "a",
         "course": "a_eng",
         "student": "kim",
-        "status": "cancelled"
+        "status": "cancelled",
+        "starts_at": "2026-11-06T10:00:00+09:00"
       },
       "b_bk": {
         "tenant": "b",
         "course": "b_math",
         "student": "b_kim",
-        "status": "requested"
+        "status": "requested",
+        "starts_at": "2026-11-04T10:00:00+09:00"
       }
     },
     "lists": {
@@ -123,6 +128,10 @@
           ],
           "student__phone": [
             "exact"
+          ],
+          "starts_at": [
+            "gte",
+            "lte"
           ]
         },
         "sorts": [
@@ -646,6 +655,238 @@
         "error": "invalid_filter",
         "fields": {
           "filter[status": [
+            "invalid_filter"
+          ]
+        }
+      }
+    },
+    {
+      "name": "filter_gte_includes_bound",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "filter[starts_at__gte]": "2026-11-05T10:00:00+09:00"
+      },
+      "expect": {
+        "status": 200,
+        "items": [
+          "bk3",
+          "bk4"
+        ],
+        "total": 2,
+        "page": 1,
+        "page_size": 50,
+        "keys": [
+          "course",
+          "course__name",
+          "id",
+          "memo",
+          "status",
+          "student",
+          "student__name"
+        ]
+      }
+    },
+    {
+      "name": "filter_lte_includes_bound",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "filter[starts_at__lte]": "2026-11-04T18:00:00+09:00"
+      },
+      "expect": {
+        "status": 200,
+        "items": [
+          "bk1",
+          "bk2"
+        ],
+        "total": 2,
+        "page": 1,
+        "page_size": 50,
+        "keys": [
+          "course",
+          "course__name",
+          "id",
+          "memo",
+          "status",
+          "student",
+          "student__name"
+        ]
+      }
+    },
+    {
+      "name": "filter_gte_lte_together_other_tenant_absent",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "filter[starts_at__gte]": "2026-11-04T10:00:00+09:00",
+        "filter[starts_at__lte]": "2026-11-05T23:59:59+09:00"
+      },
+      "expect": {
+        "status": 200,
+        "items": [
+          "bk2",
+          "bk3"
+        ],
+        "total": 2,
+        "page": 1,
+        "page_size": 50,
+        "keys": [
+          "course",
+          "course__name",
+          "id",
+          "memo",
+          "status",
+          "student",
+          "student__name"
+        ]
+      }
+    },
+    {
+      "name": "filter_gte_other_offset_is_same_instant",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "filter[starts_at__gte]": "2026-11-04T00:00:01Z"
+      },
+      "expect": {
+        "status": 200,
+        "items": [
+          "bk2",
+          "bk3",
+          "bk4"
+        ],
+        "total": 3,
+        "page": 1,
+        "page_size": 50,
+        "keys": [
+          "course",
+          "course__name",
+          "id",
+          "memo",
+          "status",
+          "student",
+          "student__name"
+        ]
+      }
+    },
+    {
+      "name": "filter_date_only_is_midnight_server_zone",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "filter[starts_at__gte]": "2026-11-05",
+        "filter[starts_at__lte]": "2026-11-06"
+      },
+      "expect": {
+        "status": 200,
+        "items": [
+          "bk3"
+        ],
+        "total": 1,
+        "page": 1,
+        "page_size": 50,
+        "keys": [
+          "course",
+          "course__name",
+          "id",
+          "memo",
+          "status",
+          "student",
+          "student__name"
+        ]
+      }
+    },
+    {
+      "name": "filter_gte_malformed_rejected",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "filter[starts_at__gte]": "어제"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_filter",
+        "fields": {
+          "filter[starts_at__gte]": [
+            "invalid_filter"
+          ]
+        }
+      }
+    },
+    {
+      "name": "filter_lte_impossible_date_rejected",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "filter[starts_at__lte]": "2026-13-01"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_filter",
+        "fields": {
+          "filter[starts_at__lte]": [
+            "invalid_filter"
+          ]
+        }
+      }
+    },
+    {
+      "name": "filter_gte_empty_rejected",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "filter[starts_at__gte]": ""
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_filter",
+        "fields": {
+          "filter[starts_at__gte]": [
+            "invalid_filter"
+          ]
+        }
+      }
+    },
+    {
+      "name": "filter_range_lookup_outside_allowlist_rejected",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "filter[status__gte]": "confirmed"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_filter",
+        "fields": {
+          "filter[status__gte]": [
+            "invalid_filter"
+          ]
+        }
+      }
+    },
+    {
+      "name": "filter_exact_on_range_only_field_rejected",
+      "context": "a",
+      "scopes": [],
+      "list": "bookings",
+      "query": {
+        "filter[starts_at]": "2026-11-04T09:00:00+09:00"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_filter",
+        "fields": {
+          "filter[starts_at]": [
             "invalid_filter"
           ]
         }

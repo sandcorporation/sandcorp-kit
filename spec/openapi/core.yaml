@@ -184,7 +184,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [query]
+                required: [query, ai_run]
                 properties:
                   query:
                     type: object
@@ -193,9 +193,12 @@ paths:
                       filter:
                         type: object
                         additionalProperties: {type: string}
+                  ai_run:
+                    type: string
+                    description: 이 검색의 AI 실행 기록 id(`AiRun`, 비용·감사 추적).
               examples:
-                filter: {value: {query: {filter: {status: requested}}}}
-                fallback: {value: {query: {q: 가상 학생 김}}}
+                filter: {value: {query: {filter: {status: requested}}, ai_run: 01JD0000000000000000000000}}
+                fallback: {value: {query: {q: 가상 학생 김}, ai_run: 01JD0000000000000000000001}}
         "400":
           $ref: "#/components/responses/Error"
         "401":

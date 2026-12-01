@@ -1,4 +1,4 @@
-"""데모 자료 — 가상 학원 「한빛수학학원」과 직원 계정(`docs/design.md` §7).
+"""데모 자료 — 가상 학원 「한빛수학학원」과 직원 계정.
 
     python manage.py demo_seed [--password <비밀번호>]
 

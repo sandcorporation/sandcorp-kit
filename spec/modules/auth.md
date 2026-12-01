@@ -1,6 +1,6 @@
 # auth — 로그인·소셜·토큰
 
-의존: core, audit, perm. 명세 원본은 `docs/design.md` §4 M2. extras `[auth]`(pyjwt[crypto], authlib — 인가 서버).
+의존: core, audit, perm. extras `[auth]`(pyjwt[crypto], authlib — 인가 서버).
 
 ## 설정
 

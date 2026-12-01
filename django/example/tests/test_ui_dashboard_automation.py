@@ -88,6 +88,7 @@ def test_natural_language_search_keeps_only_allowed_filters(seeded: None) -> Non
     fallback = write(director, "post", "/api/bookings/search", {"text": "가상 학생 김"})
     assert fallback.status_code == 200
     assert fallback.json()["query"] == {"q": "가상 학생 김"}
+    assert set(fallback.json()) == {"query", "ai_run"}  # spec/openapi/core.yaml 200 응답
 
     scripted = FakeProvider().script(
         LlmResponse(

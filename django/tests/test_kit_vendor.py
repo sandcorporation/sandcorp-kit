@@ -63,7 +63,7 @@ def _write(path: Path, data: bytes | str) -> None:
 
 def _vendor(tmp_path: Path) -> Path:
     vendor = tmp_path / "vendor"
-    _write(vendor / "LICENSE.md", "사용권")
+    _write(vendor / "LICENSE.md", (ROOT / "tools/vendor/LICENSE.md").read_text(encoding="utf-8"))
     _write(vendor / "NOTICE.md", "고지")
     _write(vendor / "python/sandcorp_kit-0.1.0-py3-none-any.whl", _zip({"a/b.py": "x = 1\n"}))
     _write(vendor / "npm/sandcorp-kit-ui-0.1.0.tgz", _tgz({"package/index.js": "export {}\n"}))
@@ -107,7 +107,7 @@ def test_internal_names_found_inside_every_kit_artifact(tmp_path: Path) -> None:
     _write(vendor / "npm/sandcorp-kit-ui-0.1.0.tgz", _tgz({"package/.npmrc": "x"}))
     _write(
         vendor / "npm/sandcorp-kit-ui-0.1.0.tgz",
-        _tgz({"package/package.json": json.dumps({"publishConfig": f"https://{GHP}"})}),
+        _tgz({"package/package.json": json.dumps({"dependencies": {"x": f"https://{GHP}/x"}})}),
     )
     _write(
         vendor / "src/sandcorp-kit-0.1.0.tar.gz",
@@ -121,6 +121,36 @@ def test_internal_names_found_inside_every_kit_artifact(tmp_path: Path) -> None:
         "npm/sandcorp-kit-ui-0.1.0.tgz",
         "python/sandcorp_kit-0.1.0-py3-none-any.whl",
         "python/sandcorp_kit-0.1.0.tar.gz",
+        "src/sandcorp-kit-0.1.0.tar.gz",
+    ]
+
+
+def test_publish_config_is_not_an_install_path(tmp_path: Path) -> None:
+    """올리기 전용 `publishConfig` 만 보지 않는다 — 같은 주소가 다른 키에 있으면 잡는다."""
+    vendor = _vendor(tmp_path)
+    manifest = {"name": "@sandcorp-kit/ui", "publishConfig": {"registry": f"https://{GHP}"}}
+    npm = vendor / "npm/sandcorp-kit-ui-0.1.0.tgz"
+    _write(npm, _tgz({"package/package.json": json.dumps(manifest)}))
+    src = {"sandcorp-kit-0.1.0/ui/package.json": json.dumps(manifest)}
+    _write(vendor / "src/sandcorp-kit-0.1.0.tar.gz", _tgz(src))
+    assert kv.scan_internal(vendor, kv.deny_patterns(None)) == []
+    leaked = {**manifest, "repository": f"https://{GHP}/x"}
+    _write(npm, _tgz({"package/package.json": json.dumps(leaked)}))
+    assert len(kv.scan_internal(vendor, kv.deny_patterns(None))) == 1
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["설계: " + "docs/" + "design.md §9", "명령은 " + "CLAUDE" + ".md", "# 고침(" + "PR #" + "71)"],
+)
+def test_kit_repo_references_do_not_ship(tmp_path: Path, text: str) -> None:
+    """묶음에 없는 키트 저장소 문서·리뷰 번호를 가리키는 글은 내부 참조로 잡는다."""
+    vendor = _vendor(tmp_path)
+    _write(vendor / "src/sandcorp-kit-0.1.0.tar.gz", _tgz({"sandcorp-kit-0.1.0/a.py": text}))
+    _write(vendor / "npm/sandcorp-kit-ui-0.1.0.tgz", _tgz({"package/LICENSE.md": text}))
+    hits = kv.scan_internal(vendor, kv.deny_patterns(None))
+    assert [h.split("!")[0] for h in hits] == [
+        "npm/sandcorp-kit-ui-0.1.0.tgz",
         "src/sandcorp-kit-0.1.0.tar.gz",
     ]
 
@@ -316,3 +346,35 @@ def test_check_command_reports_contract_text_and_exit_code(
     _write(vendor / "NOTICE.md", "고지")
     kv.write_sums(vendor)
     assert kv.main(["check", str(tmp_path)]) == 0
+
+
+# ── 계약 문구 본문 ─────────────────────────────────────────────────────────────
+
+
+def test_contract_clauses_must_match_word_for_word(tmp_path: Path) -> None:
+    template = (ROOT / "tools/vendor/LICENSE.md").read_text(encoding="utf-8")
+    assert kv.contract_problems(template) == []
+    assert sorted(kv.contract_clauses(template)) == list("①②③④⑤")
+    changed = template.replace("이 밖의 제한은 두지 않는다.", "이 밖의 제한은 따로 정한다.")
+    assert kv.contract_problems(changed) == ["LICENSE.md ④ 조항이 계약 문구와 다름"]
+    dropped = "\n\n".join(p for p in template.split("\n\n") if not p.startswith("⑤"))
+    assert kv.contract_problems(dropped) == ["LICENSE.md 에 ⑤ 조항 없음"]
+    assert kv.contract_problems("사용권") == [f"LICENSE.md 에 {m} 조항 없음" for m in "①②③④⑤"]
+
+    vendor = _vendor(tmp_path)
+    _write(vendor / "LICENSE.md", changed)
+    kv.write_sums(vendor)
+    assert "계약 문구 — LICENSE.md ④ 조항이 계약 문구와 다름" in kv.check(
+        tmp_path, kv.Projects(None, None), kv.deny_patterns(None)
+    )
+
+
+def test_contract_template_matches_design_section_9() -> None:
+    """키트 저장소에서만: 묶음 문구가 설계 명세 §9 인용과 같다(명세는 묶음에 없다)."""
+    design = ROOT / "docs" / ("design" + ".md")
+    if not design.is_file():
+        pytest.skip("설계 명세가 없는 소스 묶음")
+    text = design.read_text(encoding="utf-8")
+    section = text.split("\n## 9.", 1)[1].split("\n## 10.", 1)[0]
+    template = (ROOT / "tools/vendor/LICENSE.md").read_text(encoding="utf-8")
+    assert kv.contract_clauses(template) == kv.contract_clauses(section)

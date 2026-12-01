@@ -4,6 +4,10 @@
   "description": "sandcorp-kit 관리자 UI — 토큰·뼈대·목록·상세·대시보드·자동화·가져오기",
   "license": "SEE LICENSE IN LICENSE.md",
   "private": false,
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com",
+    "access": "restricted"
+  },
   "type": "module",
   "sideEffects": [
     "*.css"
@@ -11,6 +15,9 @@
   "files": [
     "dist",
     "src",
+    "!dist/**/fixtures.*",
+    "!src/**/fixtures.ts",
+    "!src/**/*.stories.tsx",
     "README.md",
     "LICENSE.md",
     "CHANGELOG.md"

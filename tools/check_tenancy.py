@@ -1,4 +1,4 @@
-"""테넌트 격리 AST 검사기(docs/design.md M0 `TenantScoped` 규칙 ①–③).
+"""테넌트 격리 AST 검사기(`TenantScoped` 규칙 ①–③, spec/modules/core.md).
 
     python tools/check_tenancy.py <경로>...
 

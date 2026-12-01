@@ -1,6 +1,6 @@
 # core — 테넌트·주체·목록·오류
 
-설계: [`docs/design.md`](../../docs/design.md) M0. 벡터: [`vectors/core/`](../vectors/core/).
+벡터: [`vectors/core/`](../vectors/core/).
 Outbox·워커는 「Outbox·워커」 절. HTTP 규약: [`openapi/core.yaml`](../openapi/core.yaml).
 
 ## 설정

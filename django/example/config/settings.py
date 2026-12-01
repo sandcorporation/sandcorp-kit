@@ -47,13 +47,17 @@ TEMPLATES = [
 WSGI_APPLICATION = "config.wsgi.application"
 
 
-def _database() -> dict[str, str]:
+def _database() -> dict[str, object]:
     engine = os.environ.get("DB_ENGINE", "sqlite")
     if engine == "sqlite":
         # 데모 서버(`runserver`)는 `DB_NAME=<파일>` 로 파일 DB 를 쓴다. 단위 시험은 메모리.
+        # 트랜잭션을 IMMEDIATE 로 연다. DEFERRED 면 「읽은 뒤 쓰기」(감사 사슬 머리 등)가
+        # 동시 요청에서 쓰기 잠금으로 올릴 때 SQLITE_BUSY 를 기다림 없이 받아 500 이 난다.
+        # 시작부터 쓰기 잠금을 잡으면 다른 요청은 `timeout` 초까지 기다린다(Django 5.1+).
         return {
             "ENGINE": "django.db.backends.sqlite3",
             "NAME": os.environ.get("DB_NAME", ":memory:"),
+            "OPTIONS": {"transaction_mode": "IMMEDIATE", "timeout": 20},
         }
     backend = {"postgres": "postgresql", "mysql": "mysql"}[engine]
     return {

@@ -1,4 +1,4 @@
-"""납품 묶음 — 고객 저장소 `vendor/` 에 키트 산출물을 넣고 검사한다(docs/design.md §8, K24).
+"""납품 묶음 — 고객 저장소 `vendor/` 에 키트 산출물을 넣고 검사한다(spec/vendor.md).
 
     kit-vendor build <고객 저장소> [--with-deps --python-project P --npm-project N]
     kit-vendor check <고객 저장소> [--python-project P --npm-project N]
@@ -45,6 +45,10 @@ DENY = (
     r"git\+ssh:/{2}",
     r"ssh:/{2}",
     r"\.ts\.net\b",
+    # 키트 저장소 안에만 있는 문서·리뷰 번호(묶음에는 없다 — 가리키면 끊긴 참조가 된다).
+    r"docs/design\.md",
+    r"\bCLAUDE\.md\b",
+    r"\bPR #\d+",
 )
 DENY_FILE = TEMPLATES / "deny.txt"
 # 소스 묶음 중 막을 호스트를 이름으로 적어야 하는 납품 시험 도구(공개 이미지·차단 목록).
@@ -185,6 +189,24 @@ def _exempt(name: str) -> bool:
     return inner.partition("/")[2] in SCAN_EXEMPT
 
 
+def _without_publish_config(name: str, text: str) -> str:
+    """`package.json` 의 `publishConfig` 는 올릴 때만 쓰는 값이라 보지 않는다.
+
+    `@sandcorp-kit/ui` 는 조직 비공개 레지스트리로만 올라가야 해서 그 주소를 적어 둔다(공개 npm
+    유출 막기). 설치 경로(의존성·`resolved`·`.npmrc`)는 그대로 검사한다.
+    """
+    if not name.endswith("package.json"):
+        return text
+    try:
+        manifest = json.loads(text)
+    except json.JSONDecodeError:
+        return text
+    if not isinstance(manifest, dict) or "publishConfig" not in manifest:
+        return text
+    manifest.pop("publishConfig")
+    return json.dumps(manifest, ensure_ascii=False)
+
+
 def scan_internal(vendor: Path, deny: re.Pattern[str]) -> list[str]:
     """키트 산출물(압축 안까지)·npm 캐시 색인·휠하우스 파일 이름에서 내부 이름을 찾는다.
 
@@ -202,7 +224,7 @@ def scan_internal(vendor: Path, deny: re.Pattern[str]) -> list[str]:
         for name, data in sources:
             if _exempt(name):
                 continue
-            text = data.decode("utf-8", errors="replace")
+            text = _without_publish_config(name, data.decode("utf-8", errors="replace"))
             for match in deny.finditer(name + "\n" + text):
                 hits.append(f"{name}: {match.group(0)}")
     return hits
@@ -384,6 +406,32 @@ def build_npm_cache(vendor: Path, npm_project: Path, target: Platform) -> None:
     shutil.rmtree(cache / "_logs", ignore_errors=True)
 
 
+CLAUSE_MARKS = "①②③④⑤"
+
+
+def contract_clauses(text: str) -> dict[str, str]:
+    """①–⑤ 조항 본문(번호로 시작하는 문단, 줄바꿈·공백·인용 `>` 는 하나로 맞춘다)."""
+    clauses: dict[str, str] = {}
+    for paragraph in re.split(r"\n\s*>?\s*\n", text):
+        flat = " ".join(line.lstrip("> ").strip() for line in paragraph.splitlines()).strip()
+        if flat[:1] in CLAUSE_MARKS:
+            clauses[flat[0]] = re.sub(r"\s+", " ", flat)
+    return clauses
+
+
+def contract_problems(text: str) -> list[str]:
+    """`vendor/LICENSE.md` 의 ①–⑤ 가 계약 문구(`tools/vendor/LICENSE.md`)와 글자까지 같은지."""
+    expected = contract_clauses((TEMPLATES / "LICENSE.md").read_text(encoding="utf-8"))
+    found = contract_clauses(text)
+    problems = []
+    for mark in CLAUSE_MARKS:
+        if mark not in found:
+            problems.append(f"LICENSE.md 에 {mark} 조항 없음")
+        elif found[mark] != expected.get(mark):
+            problems.append(f"LICENSE.md {mark} 조항이 계약 문구와 다름")
+    return problems
+
+
 @dataclass(frozen=True)
 class Projects:
     python: Path | None
@@ -397,6 +445,9 @@ def check(repo: Path, projects: Projects, deny: re.Pattern[str]) -> list[str]:
     for name in ("LICENSE.md", "NOTICE.md"):
         if not (vendor / name).is_file():
             problems.append(f"계약 문구 — vendor/{name} 없음")
+    if (vendor / "LICENSE.md").is_file():
+        text = (vendor / "LICENSE.md").read_text(encoding="utf-8")
+        problems += [f"계약 문구 — {p}" for p in contract_problems(text)]
     npm_lock = None
     if projects.python is not None and (projects.python / "uv.lock").is_file():
         problems += [f"출처 — {p}" for p in check_uv_lock(projects.python / "uv.lock")]

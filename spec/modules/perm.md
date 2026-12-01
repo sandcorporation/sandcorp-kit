@@ -1,6 +1,6 @@
 # perm — 권한 스코프·역할
 
-설계: [`docs/design.md`](../../docs/design.md) M1. 벡터: [`vectors/perm/`](../vectors/perm/).
+벡터: [`vectors/perm/`](../vectors/perm/).
 HTTP 규약: [`openapi/perm.yaml`](../openapi/perm.yaml). 이벤트: `perm.role.changed`([`events.md`](../events.md)).
 의존: core, audit. 클라이언트 서비스 역할(`ClientRoleAssignment`)은 K09.
 
