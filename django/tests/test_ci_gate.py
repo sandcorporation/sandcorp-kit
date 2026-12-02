@@ -195,4 +195,37 @@ def test_workflow_container_start_output_is_kept() -> None:
 
     assert ">/dev/null 2>&1 &)" not in text
     assert text.count('>"$RUNNER_TEMP/ci-db.log" 2>&1 &)') == 2
-    assert text.count('>"$RUNNER_TEMP/ci-browser.log" 2>&1 &)') == 1
+
+
+def test_workflow_web_runs_the_browser_on_the_runner_with_pinned_fonts() -> None:
+    """Playwright 이미지 받기를 없앴다(#161) — 브라우저는 러너, 글꼴은 그 이미지와 같은 판."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+
+    assert "mcr.microsoft.com/playwright" not in text.split("\n  vendor:")[0]
+    assert "PW_TEST_CONNECT_WS_ENDPOINT" not in text
+    assert "npx playwright install --only-shell chromium" in text
+    assert "tools/pw-fonts.sh ~/.cache/kit-pw-fonts" in text
+    assert 'echo "FONTCONFIG_FILE=' in text
+    assert "key: pw-fonts-${{ hashFiles('tools/pw-fonts.sh') }}" in text
+
+
+def test_workflow_db_cells_use_a_socket_and_stop_before_the_job_limit() -> None:
+    """DB 칸은 유닉스 소켓으로 붙고, 시험 마감(KIT_TEST_DEADLINE)은 작업 한도(3분)보다 앞이다."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+
+    # 마감은 칸의 한도(분 × 60) - 20초 — 임시 예외 칸(4분, #161)은 220초, 나머지는 160초.
+    pg = "matrix.db == '14' && {} || matrix.db == '16' && {} || {}"
+    assert f"timeout-minutes: ${{{{ {pg.format(4, 4, 3)} }}}}" in text
+    deadline = f"$(( $(date +%s) + ${{{{ {pg.format(220, 220, 160)} }}}} ))"
+    assert f'echo "KIT_TEST_DEADLINE={deadline}" >> "$GITHUB_ENV"' in text
+    assert "timeout-minutes: ${{ matrix.db == '8.0' && 4 || 3 }}" in text
+    deadline = "$(( $(date +%s) + ${{ matrix.db == '8.0' && 220 || 160 }} ))"
+    assert f'echo "KIT_TEST_DEADLINE={deadline}" >> "$GITHUB_ENV"' in text
+    assert '-v "$RUNNER_TEMP/dbsock:/var/run/postgresql"' in text
+    assert '-v "$RUNNER_TEMP/dbsock:/var/run/mysqld"' in text
+    assert text.count('echo "DB_HOST=$RUNNER_TEMP/dbsock') == 2
+    assert text.count("KIT_TEST_WAIT_DB: 127.0.0.1:${{ env.DB_PORT }}") == 2
+    assert "DB 준비 기다리기" not in text
+    # 문서 렌더러의 글꼴 부분집합을 HarfBuzz 로(없으면 fontTools — 렌더링마다 0.5초).
+    assert text.count("libharfbuzz-subset0") >= 2
+    assert text.count("      - run: ../tools/ci-wait-apt.sh\n") == 2

@@ -20,9 +20,11 @@ RUN uv export --frozen --format requirements-txt --no-emit-project --no-dev --gr
        fi
 
 FROM python:3.12-slim
-# 문서 PDF(WeasyPrint)가 쓰는 글꼴·라이브러리. 비루트 사용자로 돈다.
+# 문서 PDF(WeasyPrint)가 쓰는 글꼴·라이브러리. libharfbuzz-subset0 이 있으면 글꼴 부분집합을 HarfBuzz 로
+# 만든다(없으면 fontTools — 렌더링 한 번 약 0.5초가 더 든다). 비루트 사용자로 돈다.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 fonts-nanum \
+    && apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 \
+       fonts-nanum \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --create-home kit \
     && mkdir -p /data/storage /data/ledger /state \
