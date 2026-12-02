@@ -139,6 +139,16 @@ def _isolated_ext(_kit_testing: None) -> Generator[None]:
         yield
 
 
+@pytest.fixture(autouse=True)
+def _fresh_purge_ledger() -> Generator[None]:
+    """가짜 파기 원장은 모듈 전역이다 — 롤백된 DB 워터마크와 어긋나지 않게 시험마다 비운다."""
+    from sandcorp_kit.privacy import ledger_fake
+
+    ledger_fake.LINES.clear()
+    yield
+    ledger_fake.LINES.clear()
+
+
 def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
     """`mcp_entry` 를 받는 시험은 MCP 의 모든 입구(동기·비동기 엔드포인트)로 돈다."""
     if "mcp_entry" in metafunc.fixturenames:

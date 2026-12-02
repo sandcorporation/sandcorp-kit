@@ -1,0 +1,9 @@
+[Unit]
+Description=sandcorp-kit 백업(매일 03:00)
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,21 @@
+# 시험 겹침 파일: 메일 포획기(MailHog)로 알림을 받고 감시 주기를 줄인다. 운영에는 쓰지 않는다.
+x-mail: &mail
+  EMAIL_HOST: mailhog
+  EMAIL_PORT: "1025"
+  EMAIL_USE_TLS: "0"
+  KIT_WATCHDOG_INTERVAL: "60"
+
+services:
+  mailhog:
+    image: mailhog/mailhog
+    restart: always
+    ports:
+      - "127.0.0.1:${KIT_MAIL_PORT:-18025}:8025"
+  migrate:
+    environment: *mail
+  app:
+    environment: *mail
+  worker:
+    environment: *mail
+  watchdog:
+    environment: *mail

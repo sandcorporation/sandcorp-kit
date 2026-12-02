@@ -63,6 +63,7 @@ class Slot[T]:
         fallback: Mapping[str, str] | None = None,
         per_tenant: bool = False,
         used_keys: Callable[[], Iterable[str]] | None = None,
+        active: Callable[[], bool] | None = None,
     ) -> None:
         module, _, place = name.partition(".")
         if not module or not place:
@@ -84,6 +85,8 @@ class Slot[T]:
         self.per_tenant = per_tenant
         # 열린 keyed 에서 모듈 설정이 부르는 키(AI 경로의 제공자 이름) — 점검·기동·health 가 본다
         self.used_keys = used_keys
+        # 쓰지 않는 설치에서 점검·health 가 건너뛰는 단수 자리(설정에 이름을 적으면 늘 본다)
+        self.active = active
         self.adapters: Registry[str, str] = Registry(f"slot:{name}", validate=_dotted)
         for adapter, path in adapters.items():
             self.adapters.register(adapter, path)

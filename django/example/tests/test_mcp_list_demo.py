@@ -35,7 +35,13 @@ def test_read_only_token_sees_every_tool_but_cannot_call_writes() -> None:
 
     assert names() == ["get_booking", "list_bookings"]  # 기본 — 쓰기 스코프가 없으면 숨는다
     with mcp_settings({**base_mcp(), "LIST": "all"}, [MCP]):
-        assert names() == ["get_booking", "list_bookings", "reply_inquiry", "update_booking"]
+        assert names() == [
+            "get_booking",
+            "list_bookings",
+            "refund_payment",
+            "reply_inquiry",
+            "update_booking",
+        ]
         denied = post(claude, update, token=token)
     assert denied.status_code == 403
     assert denied.json()["error"]["data"] == {

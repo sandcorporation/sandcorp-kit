@@ -1,0 +1,39 @@
+# syntax=docker/dockerfile:1
+# 고객 저장소 루트를 문맥으로 빌드한다: docker compose -f ops/django/compose.yml build
+# 키트는 vendor/ 의 휠로만 깐다(vendor/wheelhouse 가 있으면 인터넷 없이 — 폐쇄망).
+# 앱은 pyproject.toml 의 dependency group `ops`(gunicorn·psycopg)를 쓴다.
+
+FROM python:3.12-slim AS build
+ARG UV_VERSION=0.12.9
+ENV UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
+RUN pip install --no-cache-dir "uv==${UV_VERSION}"
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+COPY vendor ./vendor
+RUN uv export --frozen --format requirements-txt --no-emit-project --no-dev --group ops -q -o /tmp/requirements.txt \
+    && uv venv -q /opt/venv \
+    && if [ -d vendor/wheelhouse ]; then \
+         uv pip sync --python /opt/venv/bin/python --offline --no-index \
+           --find-links vendor/wheelhouse /tmp/requirements.txt; \
+       else \
+         uv pip sync --python /opt/venv/bin/python /tmp/requirements.txt; \
+       fi
+
+FROM python:3.12-slim
+# 문서 PDF(WeasyPrint)가 쓰는 글꼴·라이브러리. 비루트 사용자로 돈다.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 fonts-nanum \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 10001 --create-home kit \
+    && mkdir -p /data/storage /data/ledger /state \
+    && chown -R kit /data /state
+COPY --from=build /opt/venv /opt/venv
+ENV PATH=/opt/venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
+    DJANGO_SETTINGS_MODULE=config.settings
+WORKDIR /app
+COPY --chown=kit . /app
+RUN rm -rf /app/vendor/wheelhouse
+USER kit
+EXPOSE 8000
+# 기동 검사가 켜진 진입점(`sandcorp_kit.core.wsgi`)을 settings 가 가리키는 `config.wsgi` 가 부른다.
+CMD ["gunicorn", "--bind", "0.0.0.0:8000", "--workers", "3", "--access-logfile", "-", "config.wsgi:application"]

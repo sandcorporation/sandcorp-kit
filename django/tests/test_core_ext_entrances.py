@@ -26,7 +26,7 @@ from django.http import HttpRequest, HttpResponse
 from django.test import Client, override_settings
 from django.urls import path
 
-from sandcorp_kit.core import worker
+from sandcorp_kit.core import crypto, worker
 from sandcorp_kit.core.checks import check_slots
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import KitConfigError
@@ -65,7 +65,44 @@ RULES: dict[str, tuple[dict[str, Any], bool, type[Exception], str]] = {  # Any: 
 # 통과하는 설정: 공개 데모(전부 fake) / 운영(email smtp, 나머지 기본)
 GOOD: dict[str, dict[str, Any]] = {  # Any: 설정
     "demo_fake": {"DEMO_MODE": True, "SLOTS": {"notify.channel": FAKE_ALL}},
-    "live_smtp": {"TESTING": False, "SLOTS": {"notify.channel": {"email": "smtp"}}},
+    "live_smtp": {
+        "TESTING": False,
+        # 데모의 보관 정책(학생 파기)이 있으니 운영은 원장 바인딩·암호화 키가 있어야 한다
+        "CRYPTO": {"KEYS": f"k1:{crypto.new_key()}", "INDEX_KEY": f"i1:{crypto.new_key()}"},
+        "SLOTS": {
+            "notify.channel": {"email": "smtp"},
+            "privacy.ledger": "local",
+            "storage.backend": "local",
+            "payments.gateway": {"toss": "toss", "portone": "portone"},
+        },
+        "ADAPTERS": {
+            "privacy.ledger": {
+                "local": {"default": {"ID": "ledger", "OPTIONS": {"ROOT": "/srv/ledger"}}}
+            },
+            "storage.backend": {
+                "local": {"default": {"ID": "files", "OPTIONS": {"ROOT": "/srv/files"}}}
+            },
+            "payments.gateway": {
+                "toss": {
+                    "default": {
+                        "ID": "toss-live",
+                        "OPTIONS": {"SECRET_KEY": "sk", "CLIENT_KEY": "ck", "MERCHANT_ID": "mid"},
+                    }
+                },
+                "portone": {
+                    "default": {
+                        "ID": "portone-live",
+                        "OPTIONS": {
+                            "API_SECRET": "ps",
+                            "STORE_ID": "store-1",
+                            "CHANNEL_KEY": "ck",
+                            "WEBHOOK_SECRET": "whsec_cG9ydG9uZQ==",
+                        },
+                    }
+                },
+            },
+        },
+    },
 }
 
 

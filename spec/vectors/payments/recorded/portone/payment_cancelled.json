@@ -1,0 +1,78 @@
+{
+  "status": "CANCELLED",
+  "id": "01JPORTONEORDER00000000001",
+  "transactionId": "01924a3c-0000-7000-8000-00000000aaaa",
+  "merchantId": "merchant-test-0001",
+  "storeId": "store-test-0001",
+  "method": {
+    "type": "PaymentMethodCard",
+    "card": {
+      "publisher": "SHINHAN",
+      "issuer": "SHINHAN",
+      "brand": "VISA",
+      "type": "CREDIT",
+      "ownerType": "PERSONAL",
+      "bin": "123456",
+      "number": "123456******7890"
+    }
+  },
+  "channel": {
+    "type": "LIVE",
+    "id": "channel-id-0001",
+    "key": "channel-key-0001",
+    "name": "테스트 채널",
+    "pgProvider": "TOSSPAYMENTS",
+    "pgMerchantId": "tvivarepublica"
+  },
+  "version": "V2",
+  "requestedAt": "2026-03-02T01:00:00.000Z",
+  "updatedAt": "2026-03-02T01:00:07.000Z",
+  "statusChangedAt": "2026-03-02T01:00:07.000Z",
+  "orderName": "수학 심화반 수강료",
+  "amount": {
+    "total": 15000,
+    "taxFree": 0,
+    "vat": 1364,
+    "supply": 13636,
+    "discount": 0,
+    "paid": 15000,
+    "cancelled": 15000,
+    "cancelledTaxFree": 0
+  },
+  "currency": "KRW",
+  "customer": {
+    "id": "customer-1",
+    "name": "홍길동",
+    "email": "customer@example.com",
+    "phoneNumber": "01000000000"
+  },
+  "paidAt": "2026-03-02T01:00:07.000Z",
+  "pgTxId": "pg-tx-0001",
+  "pgResponse": "{\"secret\":\"raw-pg-body\"}",
+  "receiptUrl": "https://example.com/receipt/0001",
+  "cancels": [
+    {
+      "status": "SUCCEEDED",
+      "id": "cancel-0001",
+      "pgCancellationId": "pgc-cancel-0001",
+      "totalAmount": 5000,
+      "taxFreeAmount": 0,
+      "vatAmount": 0,
+      "reason": "고객 요청",
+      "cancelledAt": "2026-03-03T02:00:00.000Z",
+      "requestedAt": "2026-03-03T02:00:00.000Z"
+    },
+    {
+      "status": "SUCCEEDED",
+      "id": "cancel-0002",
+      "pgCancellationId": "pgc-cancel-0002",
+      "totalAmount": 10000,
+      "taxFreeAmount": 0,
+      "vatAmount": 0,
+      "reason": "고객 요청",
+      "cancelledAt": "2026-03-04T02:00:00.000Z",
+      "requestedAt": "2026-03-04T02:00:00.000Z"
+    }
+  ],
+  "cancelledAt": "2026-03-04T02:00:00.000Z"
+}

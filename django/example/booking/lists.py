@@ -30,8 +30,9 @@ BOOKINGS = ListSpec(
 
 STUDENTS = ListSpec(
     Student,
-    fields=["name", "phone", "email", "course", "course__name"],
-    search=["name", "phone"],
-    filters={"course": ["exact"]},
+    fields=["name", "phone", "email", "guardian_phone", "course", "course__name"],
+    search=["name", "phone", "guardian_phone"],
+    # 보호자 연락처는 봉인한 열 — 정확히 일치만(블라인드 인덱스), 정렬·부분 일치는 없다.
+    filters={"course": ["exact"], "guardian_phone": ["exact"]},
     sorts=["name", "phone"],
 )

@@ -11,21 +11,26 @@ test("원장: 예약 목록 — 연락처 열·검색·상태 칩·엑셀 내보
   await page.getByRole("searchbox", { name: "검색" }).fill("0105");
   await page.getByRole("button", { name: "검색", exact: true }).click();
   await expect(table.getByRole("row")).toHaveCount(2);
-  await expect(table.getByRole("link", { name: "가상 학생 정" })).toBeVisible();
+  await expect(table.getByRole("link", { name: "가*****정" })).toBeVisible();
 
   await page.getByRole("searchbox", { name: "검색" }).fill("");
   await page.getByRole("button", { name: "검색", exact: true }).click();
   await page.getByRole("button", { name: "만료" }).click();
   await expect(page.getByRole("button", { name: "만료" })).toHaveAttribute("aria-pressed", "true");
-  await expect(table.getByRole("link", { name: "가상 학생 조" })).toBeVisible();
+  await expect(table.getByRole("link", { name: "가*****조" })).toBeVisible();
   await expect(table.getByRole("row")).toHaveCount(2);
 
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "엑셀 내보내기" }).click();
+  // 개인정보 열이 든 목록이라 서버가 사유를 묻는다.
+  await page.getByRole("textbox", { name: "내보내기 사유" }).fill("월말 정산");
+  await page.getByRole("button", { name: "내려받기" }).click();
   expect((await download).suggestedFilename()).toMatch(/\.xlsx$/);
 
   await expectNoHorizontalOverflow(page);
-  expect(errors).toEqual([]);
+  // 사유 없는 첫 요청의 400 한 건만 있다(서버가 사유를 묻는 응답).
+  expect(errors.filter((text) => !/status of 400/.test(text))).toEqual([]);
+  expect(errors.filter((text) => /status of 400/.test(text))).toHaveLength(1);
 });
 
 test("강사: 연락처 없는 목록 → 상세 메모 고치기 → 이력, 확정은 서버가 거부", async ({
@@ -37,7 +42,7 @@ test("강사: 연락처 없는 목록 → 상세 메모 고치기 → 이력, �
   await expect(table.getByRole("columnheader", { name: "연락처" })).toHaveCount(0);
   await expect(page.getByText("010-0000-")).toHaveCount(0);
 
-  await table.getByRole("link", { name: "가상 학생 김" }).click();
+  await table.getByRole("link", { name: "가*****김" }).click();
   await expect(page.getByRole("heading", { name: /^예약 \d+$/ })).toBeVisible();
   await expect(page.getByText("연락처")).toHaveCount(0);
 
@@ -130,7 +135,7 @@ test("원장: 서버 fields 오류는 그 칸에 표시된다(M8 ⑤)", async ({
 test("원장: 늦게 온 AI 검색 답은 그 뒤 손으로 바꾼 조건을 덮지 않는다", async ({ page }) => {
   await signIn(page, "director", "/bookings");
   const table = page.getByRole("table", { name: "예약 목록" });
-  await expect(table.getByRole("link", { name: "가상 학생 김" })).toBeVisible();
+  await expect(table.getByRole("link", { name: "가*****김" })).toBeVisible();
   let release: () => void = () => {};
   const held = new Promise<void>((resolve) => {
     release = resolve;
@@ -151,7 +156,7 @@ test("원장: 늦게 온 AI 검색 답은 그 뒤 손으로 바꾼 조건을 덮
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
   await expect(page.getByRole("searchbox", { name: "검색" })).toHaveValue("가상 학생 정");
   await expect(table.getByRole("row")).toHaveCount(2);
-  await expect(table.getByRole("link", { name: "가상 학생 정" })).toBeVisible();
+  await expect(table.getByRole("link", { name: "가*****정" })).toBeVisible();
 });
 
 test("원장: 기간 칸과 AI 검색은 서버 조건으로 바뀐다", async ({ page }) => {

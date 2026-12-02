@@ -38,3 +38,33 @@
 | `ai.proposal.executed` | `ai/queue.py` `_finish` | `Proposal` · `proposal` | `proposal`=`proposal.pk` · `kit_ai.Proposal` | 끝 상태 `executed`·`failed` 를 쓴 트랜잭션 안 | 문맥 · 없음 |
 | `ai.rule.toggled` | `ai/rules.py` `set_rule` | `Rule` · `rule`, `by` | `rule`=`rule.pk`, `by`=`principal.user_id` 또는 `sub` · `kit_ai.Rule` | 켜기/끄기·mode 를 바꾼 트랜잭션 안, 감사 `rule.toggled` 뒤 | 문맥 · 바꾼 주체 |
 | `sheets.import.committed` | `sheets/importing.py` `commit` | `ImportJob` · `job`, `spec`, `principal` | `job`=`job.pk` · `kit_sheets.ImportJob` | 확정(`finish` 전이) 뒤, 확정 트랜잭션 안 | 문맥 · 가져온 주체(via=import) |
+
+## 저장소 사건 — `declare_event` 로 선언
+
+위 표의 11개와 달리 동기 신호가 없다(처음부터 `emit`). 구독 그룹마다 Outbox `core.event` 행 하나를 쓰고, 구독자는 커밋 뒤에만 배달받는다. `payload` 는 id·purpose 만 — 파일 이름·키·서명 주소는 봉투에 넣지 않는다.
+
+- `storage.file.ready` — `file`(`StoredFile` pk), `purpose`. `complete` 가 `pending → ready` 를 쓴 트랜잭션 안. aggregate `kit_storage.StoredFile`, actor 는 올린 주체(spec/modules/storage.md 「올리기」).
+- `storage.file.deleted` — `file`, `purpose`. `delete_file`·`kit_storage_sweep` 이 `deleted` 를 쓴 트랜잭션 안. 정리(sweep)는 actor 없음.
+
+## 결제 사건 — `declare_event` 로 선언
+
+처음부터 `emit` 이다. `payload` 는 id·금액만 — PG 거래 id·영수증 주소·카드 정보는 넣지 않는다(spec/modules/payments.md).
+
+- `payments.payment.paid` — `payment`(`Payment` pk), `order_ref`, `amount`, `currency`, `cancelled_amount`. 결제가 `paid` 로 쓰인 트랜잭션 안. aggregate `kit_payments.Payment`, `event_id = <결제>:paid:<판>` 이라 같은 사건은 한 번만 배달된다. actor 는 쓴 쪽의 주체(승인 요청이면 결제한 주체, 웹훅·주기 재조회가 쓰면 없음).
+- `payments.payment.cancelled` — 같은 칸. 결제가 `cancelled`(전액 취소)로 쓰인 트랜잭션 안. `event_id = <결제>:cancelled:<판>`.
+- `payments.refund.completed` — `refund`(`Refund` pk), `payment`, `amount`. 환불이 `completed` 로 쓰인 트랜잭션 안. aggregate `kit_payments.Refund`.
+- `payments.settlement.closed` — `period`(`SettlementPeriod` pk), `key`, `lines`(정규 줄 수), `gross`·`refunded`·`fee`·`payout`(정규 줄 합계, 원). 기간이 `closed` 로 쓰인 트랜잭션 안. aggregate `kit_payments.SettlementPeriod`, `event_id = <기간>:closed` 라 한 번만 배달된다.
+
+## 문서 사건 — `declare_event` 로 선언
+
+처음부터 `emit` 이다. `payload` 는 id·번호·종류·해시만 — 데이터 스냅숏(금액·이름)과 PDF 주소는 넣지 않는다(spec/modules/documents.md).
+
+- `documents.document.issued` — `document`(`Document` pk), `type`, `number`, `sha256`. 문서가 `issued` 로 쓰인 트랜잭션 안(조건부 UPDATE 가 실제로 행을 바꾼 한 번만). aggregate `kit_documents.Document`, actor 는 발행한 주체(재시도 일꾼이 끝내면 없음).
+- `documents.document.voided` — `document`, `type`, `number`. 문서가 `void` 로 쓰인 트랜잭션 안. aggregate `kit_documents.Document`, actor 는 무효로 만든 주체.
+- `documents.document.reissued` — `document`, `type`, `number`, `sha256`(새 판), `revision`. 서명 전 문서가 새 판으로 다시 발행된 트랜잭션 안. aggregate `kit_documents.Document`, actor 는 재발행한 주체.
+- `documents.sign.completed` — `request`(`SignRequest` pk), `document`, `number`, `document_sha256`, `completed_sha256`. 완료본이 만들어져 문서가 `signed` 로 쓰인 트랜잭션 안(한 번만). aggregate `kit_documents.SignRequest`, actor 없음(서명자는 계정이 없다). 이름·연락처·서명 이미지·내려받기 주소는 싣지 않는다.
+
+## 개인정보 사건 — `declare_event` 로 선언
+
+- `privacy.data.revealed` — 단건: `model`(`app.Model`), `fields`(필드 이름), `id`(내부 기본 키). 묶음(내보내기 원문 `reveal=1`): `model`, `fields`, `count`(`id` 없음). 접속기록·감사 행과 한 트랜잭션 안. 단건은 aggregate 가 대상 행, actor 는 열람한 주체. 원문·사유는 싣지 않는다. 이름은 `<모듈>.<대상>.<과거형>` 규칙 때문에 설계의 `privacy.revealed` 를 세 마디로 늘렸다.
+- `privacy.data.purged` — `policy`(보관 정책 이름, 법정 보관 만료분은 `legal_hold.expired`), `model`(`app.Model`, 만료분은 `*`), `count`. 정책별 파기 한 배치의 DB 트랜잭션 안. 정보주체 식별자·값은 싣지 않는다(원장에만 내부 키가 있다).

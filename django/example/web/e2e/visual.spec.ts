@@ -61,7 +61,7 @@ test("예약 목록", async ({ page }) => {
   const errors = collectConsoleErrors(page);
   await signIn(page, "director", "/bookings");
   const table = page.getByRole("table", { name: "예약 목록" });
-  await expect(table.getByRole("link", { name: "가상 학생 김" })).toBeVisible();
+  await expect(table.getByRole("link", { name: "가*****김" })).toBeVisible();
   await capture(page, "list", [
     page.getByRole("heading", { name: "예약", level: 1 }),
     page.getByRole("searchbox", { name: "검색" }),
@@ -86,7 +86,7 @@ test("예약 상세", async ({ page }) => {
   await signIn(page, "director", "/bookings");
   await page
     .getByRole("table", { name: "예약 목록" })
-    .getByRole("link", { name: "가상 학생 김" })
+    .getByRole("link", { name: "가*****김" })
     .click();
   await expect(page.getByRole("list", { name: "처리 이력" })).toBeVisible();
   await capture(page, "detail", [

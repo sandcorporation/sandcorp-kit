@@ -1,0 +1,106 @@
+{
+  "model": "kit_payments.Payment",
+  "field": "status",
+  "kinds": {
+    "cancelled": "done",
+    "expired": "failed",
+    "failed": "failed",
+    "paid": "open",
+    "partial_cancelled": "open",
+    "pending": "open",
+    "ready": "open",
+    "unknown": "open",
+    "waiting_deposit": "open"
+  },
+  "initial": [
+    "ready"
+  ],
+  "edges": {
+    "to_cancelled": {
+      "from": [
+        "paid",
+        "partial_cancelled",
+        "pending",
+        "ready",
+        "unknown",
+        "waiting_deposit"
+      ],
+      "to": "cancelled",
+      "manual": false
+    },
+    "to_expired": {
+      "from": [
+        "pending",
+        "ready",
+        "unknown",
+        "waiting_deposit"
+      ],
+      "to": "expired",
+      "manual": false
+    },
+    "to_failed": {
+      "from": [
+        "pending",
+        "ready",
+        "unknown",
+        "waiting_deposit"
+      ],
+      "to": "failed",
+      "manual": false
+    },
+    "to_paid": {
+      "from": [
+        "pending",
+        "ready",
+        "unknown",
+        "waiting_deposit"
+      ],
+      "to": "paid",
+      "manual": false
+    },
+    "to_partial_cancelled": {
+      "from": [
+        "paid",
+        "partial_cancelled",
+        "unknown"
+      ],
+      "to": "partial_cancelled",
+      "manual": false
+    },
+    "to_pending": {
+      "from": [
+        "pending",
+        "ready",
+        "unknown"
+      ],
+      "to": "pending",
+      "manual": false
+    },
+    "to_ready": {
+      "from": [
+        "unknown"
+      ],
+      "to": "ready",
+      "manual": false
+    },
+    "to_unknown": {
+      "from": [
+        "pending",
+        "ready",
+        "waiting_deposit"
+      ],
+      "to": "unknown",
+      "manual": false
+    },
+    "to_waiting_deposit": {
+      "from": [
+        "pending",
+        "ready",
+        "unknown",
+        "waiting_deposit"
+      ],
+      "to": "waiting_deposit",
+      "manual": false
+    }
+  }
+}

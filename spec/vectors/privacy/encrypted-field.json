@@ -1,0 +1,45 @@
+{
+ "vector": "privacy/encrypted-field",
+ "spec": "spec/modules/privacy.md#암호화--encryptedfieldblindindexfield-m13",
+ "description": "필드 암호화 — 고정 키·고정 nonce 로 봉인한 값(seal)이 그대로 나오고 풀린다(open). 다른 열의 AAD 로는 열리지 않는다(reject_aad). 블라인드 인덱스 값(blind). 시험용 키라 운영에 쓰지 않는다.",
+ "fixtures": {
+  "operating": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "index": "i1:ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1-f4CBgoM",
+  "nonce_hex": "0102030405060708090a0b0c"
+ },
+ "cases": [
+  {
+   "name": "ascii",
+   "aad": "booking.student.guardian_phone",
+   "plain": "hello",
+   "expect": "enc1:k1:AQIDBAUGBwgJCgsMbY82uYOCA1pV2fsSbnJkv4DXGDPr"
+  },
+  {
+   "name": "korean",
+   "aad": "booking.student.guardian_phone",
+   "plain": "홍길동 010-1234-5678",
+   "expect": "enc1:k1:AQIDBAUGBwgJCgsM6HPXP1QsGwnVglN2ID7bGnF3zMuhWmhmETwnRPBjD9ejPPvfcHjG"
+  },
+  {
+   "name": "other_column",
+   "aad": "booking.student.email",
+   "plain": "hello",
+   "expect": "enc1:k1:AQIDBAUGBwgJCgsMbY82uYPOVzmTXu90-7yWvs6YOJNy"
+  }
+ ],
+ "reject_aad": [
+  {
+   "name": "moved_to_other_column",
+   "sealed": "enc1:k1:AQIDBAUGBwgJCgsMbY82uYOCA1pV2fsSbnJkv4DXGDPr",
+   "aad": "booking.student.email"
+  }
+ ],
+ "blind": [
+  {
+   "name": "digits",
+   "aad": "booking.student.guardian_phone",
+   "normalized": "01011112222",
+   "expect": "i1:2129739a03f35a24001ad3c116e138067dd5d904ff35188436567b8cd61d7501"
+  }
+ ]
+}

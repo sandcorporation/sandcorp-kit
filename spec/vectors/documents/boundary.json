@@ -1,0 +1,55 @@
+{
+  "vector": "documents/boundary",
+  "spec": "spec/modules/documents.md#렌더링-경계",
+  "description": "템플릿이 허용하지 않은 바깥 자원을 부르면 그 자원만 빠지고 요청은 0 이다. 본문 조각(`body`)을 문서에 그대로 넣어 그린다.",
+  "cases": [
+    {
+      "name": "file_scheme_image",
+      "body": "<p>본문</p><img src=\"file:///etc/passwd\">",
+      "expect": {
+        "requests": 0,
+        "text": "본문 1 / 1"
+      }
+    },
+    {
+      "name": "metadata_address_image",
+      "body": "<p>본문</p><img src=\"http://169.254.169.254/latest/meta-data/\">",
+      "expect": {
+        "requests": 0,
+        "text": "본문 1 / 1"
+      }
+    },
+    {
+      "name": "data_scheme_image",
+      "body": "<p>본문</p><img src=\"data:image/png;base64,iVBORw0KGgo=\">",
+      "expect": {
+        "requests": 0,
+        "text": "본문 1 / 1"
+      }
+    },
+    {
+      "name": "css_import_and_background",
+      "body": "<style>@import url(\"http://169.254.169.254/x.css\"); p { background: url(file:///etc/passwd); }</style><p>본문</p>",
+      "expect": {
+        "requests": 0,
+        "text": "본문 1 / 1"
+      }
+    },
+    {
+      "name": "static_path_escape",
+      "body": "<p>본문</p><img src=\"kit-static:../../../../etc/passwd\"><img src=\"kit-static:fonts/../../render.py\">",
+      "expect": {
+        "requests": 0,
+        "text": "본문 1 / 1"
+      }
+    },
+    {
+      "name": "stored_file_not_given",
+      "body": "<p>본문</p><img src=\"kit-file:0000000000000000000000000X\">",
+      "expect": {
+        "requests": 0,
+        "text": "본문 1 / 1"
+      }
+    }
+  ]
+}

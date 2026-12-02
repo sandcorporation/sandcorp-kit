@@ -12,3 +12,7 @@
 | [`ai.yaml`](ai.yaml) | AI 실행·한도·승인 큐(제안 결정)·자동화 규칙·연결 목록 `/kit/ai/…` |
 | [`sheets.yaml`](sheets.yaml) | 엑셀 가져오기 올리기·작업·확정·오류 파일 `/kit/sheets/…` |
 | [`notify.yaml`](notify.yaml) | Solapi 결과 웹훅 `/kit/notify/webhooks/solapi/{endpoint_id}/` |
+| [`storage.yaml`](storage.yaml) | 파일 저장소 올리기·완료·내려받기·서명 끝점 `/kit/storage/…` |
+| [`payments.yaml`](payments.yaml) | 결제 시작·승인·수동 승인·조회·PG 웹훅 `/kit/payments/…` |
+| [`privacy.yaml`](privacy.yaml) | 접속기록 목록·점검 보고서 `/kit/privacy/…`, 데모 수강생 원문 열람 `GET /api/students/{id}` |
+| [`documents.yaml`](documents.yaml) | 문서 PDF 발행·목록·상세·내려받기·다시 그리기·무효, 전자서명 요청·서명자 길 `/kit/documents/…` |

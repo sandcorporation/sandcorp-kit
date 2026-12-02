@@ -1,0 +1,19 @@
+{% if data.logo %}<img class="logo" src="{{ data.logo|kit_file }}" alt="">{% endif %}
+<h1>견적서</h1>
+<p class="no">번호 {{ doc.number }} · 발행일 {{ doc.date }}</p>
+<table class="meta">
+  <tr><th>수신</th><td>{{ data.customer }}</td></tr>
+  <tr><th>발신</th><td>{{ data.issuer }}</td></tr>
+  {% if data.valid_until %}<tr><th>유효 기간</th><td>{{ data.valid_until }}까지</td></tr>{% endif %}
+</table>
+<h2>견적 내역</h2>
+<table>
+  <thead><tr><th>품목</th><th class="num">수량</th><th class="num">단가</th><th class="num">금액</th></tr></thead>
+  <tbody>
+    {% for item in data.lines %}
+    <tr><td>{{ item.name }}</td><td class="num">{{ item.qty|count }}</td><td class="num">{{ item.unit_price|won }}</td><td class="num">{{ item|line_total|won }}</td></tr>
+    {% endfor %}
+    <tr class="total"><td colspan="3">합계</td><td class="num">{{ data.lines|lines_total|won }}</td></tr>
+  </tbody>
+</table>
+{% if data.note %}<p class="note">{{ data.note }}</p>{% endif %}

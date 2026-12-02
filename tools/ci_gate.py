@@ -44,6 +44,8 @@ EXTRAS = (
     {"combo": "auth", "extras": "--extra auth", "light": False},
     {"combo": "mcp", "extras": "--extra mcp", "light": False},
     {"combo": "auth+mcp", "extras": "--extra auth --extra mcp", "light": False},
+    {"combo": "documents", "extras": "--extra documents", "light": False},
+    {"combo": "privacy", "extras": "--extra privacy", "light": False},
 )
 
 ALWAYS = ("plan", "postgres", "mysql", "extras", "ui")
@@ -63,6 +65,18 @@ PATH_JOBS: Mapping[str, tuple[str, ...]] = {
         "**/package.json",
         "package-lock.json",
         "**/package-lock.json",
+        ".github/workflows/**",
+    ),
+    # 운영 묶음(K32): 이미지를 만들어 올리고 점검·백업·복원·알림까지.
+    "ops": (
+        "ops/**",
+        "django/src/sandcorp_kit/core/deploy.py",
+        "django/src/sandcorp_kit/core/watchdog.py",
+        "django/src/sandcorp_kit/core/management/commands/kit_check.py",
+        "django/src/sandcorp_kit/core/management/commands/kit_watchdog.py",
+        "django/example/config/**",
+        "tools/vendor/**",
+        "tools/kit_vendor.py",
         ".github/workflows/**",
     ),
 }

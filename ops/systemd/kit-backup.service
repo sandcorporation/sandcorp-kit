@@ -1,0 +1,9 @@
+[Unit]
+Description=sandcorp-kit 백업
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/kit
+EnvironmentFile=/opt/kit/ops/django/.env
+ExecStart=/opt/kit/ops/backup.sh

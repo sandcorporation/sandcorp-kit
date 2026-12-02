@@ -34,6 +34,8 @@ TENANT_NAME = "한빛수학학원"
 STAFF = {"owner": "owner", "director": "admin", "teacher": "staff", "viewer": "viewer"}
 # 수업 이름 → 담당 강사(사용자 이름). 비면 원장만 고친다.
 COURSES = {"수학 1반": "teacher", "수학 2반": None, "심화 수학": None}
+# 수강료(원) — 견적·결제(가짜 토스)를 데모에서 해 볼 수 있게 한다.
+FEE = 150_000
 # (학생, 연락처, 수업, 상태, 시작 KST) — 가상 이름·010-0000-xxxx(§7).
 BOOKINGS = [
     ("가상 학생 김", "010-0000-0101", "수학 1반", "requested", "2026-11-03T16:00"),
@@ -59,35 +61,38 @@ class Command(BaseCommand):
         parser.add_argument("--password", default=os.environ.get("DEMO_PASSWORD", "demo-pass-1234"))
 
     def handle(self, *args: Any, **options: Any) -> None:
-        password: str = options["password"]
-        with transaction.atomic():
-            tenant, _ = Tenant.objects.get_or_create(
-                slug=TENANT_SLUG, defaults={"name": TENANT_NAME}
-            )
-            for username, role_key in STAFF.items():
-                user, created = User.objects.get_or_create(username=username)
-                if created:
-                    user.set_password(password)
-                    user.save(update_fields=["password"])
-                membership, _ = Membership.objects.update_or_create(
-                    tenant=tenant, user=user, defaults={"status": "active"}
-                )
-                role = Role.objects.get(key=role_key, tenant__isnull=True)
-                RoleAssignment.objects.get_or_create(membership=membership, role=role)
-            with with_tenant(tenant):
-                fresh = not Course.objects.exists()
-                if fresh:
-                    # 규칙을 먼저 깔아 예약 저장 때 「신규 예약 분류」가 걸리게 한다.
-                    install_templates()
-                    automation.install_rules(_web(tenant, "director"))
-                    _seed_bookings(tenant)
-        if fresh:
-            with with_tenant(tenant):
-                rules.process_due()
-                automation.fire_unpaid(now())
-                rules.process_due()
-                _seed_summary(tenant)
+        seed(TENANT_SLUG, TENANT_NAME, options["password"])
         self.stdout.write(f"demo_seed: {TENANT_SLUG} 직원 {len(STAFF)}명, 예약 {len(BOOKINGS)}건")
+
+
+def seed(slug: str, name: str, password: str) -> Tenant:
+    """테넌트 하나를 시드로 채운다 — 공개 데모(K33)가 방문자 임시 테넌트를 만들 때도 쓴다."""
+    with transaction.atomic():
+        tenant, _ = Tenant.objects.get_or_create(slug=slug, defaults={"name": name})
+        for username, role_key in STAFF.items():
+            user, created = User.objects.get_or_create(username=username)
+            if created:
+                user.set_password(password)
+                user.save(update_fields=["password"])
+            membership, _ = Membership.objects.update_or_create(
+                tenant=tenant, user=user, defaults={"status": "active"}
+            )
+            role = Role.objects.get(key=role_key, tenant__isnull=True)
+            RoleAssignment.objects.get_or_create(membership=membership, role=role)
+        with with_tenant(tenant):
+            fresh = not Course.objects.exists()
+            if fresh:
+                # 규칙을 먼저 깔아 예약 저장 때 「신규 예약 분류」가 걸리게 한다.
+                install_templates()
+                automation.install_rules(_web(tenant, "director"))
+                _seed_bookings(tenant)
+    if fresh:
+        with with_tenant(tenant):
+            rules.process_due()
+            automation.fire_unpaid(now())
+            rules.process_due()
+            _seed_summary(tenant)
+    return tenant
 
 
 def _seed_bookings(tenant: Tenant) -> None:
@@ -97,7 +102,7 @@ def _seed_bookings(tenant: Tenant) -> None:
         teacher = (
             Membership.objects.get(tenant=tenant, user__username=instructor) if instructor else None
         )
-        courses[name] = Course.objects.create(name=name, instructor=teacher)
+        courses[name] = Course.objects.create(name=name, instructor=teacher, fee=FEE)
     for student_name, phone, course, status, starts in BOOKINGS:
         student = Student.objects.create(
             name=student_name,

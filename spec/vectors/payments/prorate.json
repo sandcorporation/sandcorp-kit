@@ -1,0 +1,528 @@
+{
+ "version": 1,
+ "rule": "used = round(amount × spent ÷ span, unit, mode) clamped to amount; refundable = amount − used. days: 양끝 포함, effective_at 은 서비스가 끝나는 날(그 날 전까지가 쓴 날).",
+ "cases": [
+  {
+   "name": "month-middle-30days",
+   "note": "15일 쓰고 16일 해지 — 정확히 절반",
+   "input": {
+    "amount": 90000,
+    "basis": "days",
+    "period_start": "2026-04-01",
+    "period_end": "2026-04-30",
+    "effective_at": "2026-04-16",
+    "rounding": {
+     "unit": 1,
+     "mode": "floor"
+    }
+   },
+   "expect": {
+    "used": 45000,
+    "refundable": 45000
+   }
+  },
+  {
+   "name": "month-31days-floor-10",
+   "note": "10/31 = 32258.06",
+   "input": {
+    "amount": 100000,
+    "basis": "days",
+    "period_start": "2026-03-01",
+    "period_end": "2026-03-31",
+    "effective_at": "2026-03-11",
+    "rounding": {
+     "unit": 10,
+     "mode": "floor"
+    }
+   },
+   "expect": {
+    "used": 32250,
+    "refundable": 67750
+   }
+  },
+  {
+   "name": "month-31days-ceil-10",
+   "note": "",
+   "input": {
+    "amount": 100000,
+    "basis": "days",
+    "period_start": "2026-03-01",
+    "period_end": "2026-03-31",
+    "effective_at": "2026-03-11",
+    "rounding": {
+     "unit": 10,
+     "mode": "ceil"
+    }
+   },
+   "expect": {
+    "used": 32260,
+    "refundable": 67740
+   }
+  },
+  {
+   "name": "month-31days-half-up-1",
+   "note": "",
+   "input": {
+    "amount": 100000,
+    "basis": "days",
+    "period_start": "2026-03-01",
+    "period_end": "2026-03-31",
+    "effective_at": "2026-03-11",
+    "rounding": {
+     "unit": 1,
+     "mode": "half_up"
+    }
+   },
+   "expect": {
+    "used": 32258,
+    "refundable": 67742
+   }
+  },
+  {
+   "name": "month-31days-floor-100",
+   "note": "",
+   "input": {
+    "amount": 100000,
+    "basis": "days",
+    "period_start": "2026-03-01",
+    "period_end": "2026-03-31",
+    "effective_at": "2026-03-11",
+    "rounding": {
+     "unit": 100,
+     "mode": "floor"
+    }
+   },
+   "expect": {
+    "used": 32200,
+    "refundable": 67800
+   }
+  },
+  {
+   "name": "cancel-on-start-day",
+   "note": "시작일 해지 — 쓴 날 0",
+   "input": {
+    "amount": 90000,
+    "basis": "days",
+    "period_start": "2026-04-01",
+    "period_end": "2026-04-30",
+    "effective_at": "2026-04-01",
+    "rounding": {
+     "unit": 1,
+     "mode": "floor"
+    }
+   },
+   "expect": {
+    "used": 0,
+    "refundable": 90000
+   }
+  },
+  {
+   "name": "cancel-before-start",
+   "note": "시작 전 해지 — 전액",
+   "input": {
+    "amount": 90000,
+    "basis": "days",
+    "period_start": "2026-04-01",
+    "period_end": "2026-04-30",
+    "effective_at": "2026-03-20",
+    "rounding": {
+     "unit": 1,
+     "mode": "floor"
+    }
+   },
+   "expect": {
+    "used": 0,
+    "refundable": 90000
+   }
+  },
+  {
+   "name": "cancel-on-last-day",
+   "note": "마지막 날 해지 — 29일 사용",
+   "input": {
+    "amount": 90000,
+    "basis": "days",
+    "period_start": "2026-04-01",
+    "period_end": "2026-04-30",
+    "effective_at": "2026-04-30",
+    "rounding": {
+     "unit": 1,
+     "mode": "floor"
+    }
+   },
+   "expect": {
+    "used": 87000,
+    "refundable": 3000
+   }
+  },
+  {
+   "name": "cancel-after-end",
+   "note": "끝난 뒤 — 전부 사용",
+   "input": {
+    "amount": 90000,
+    "basis": "days",
+    "period_start": "2026-04-01",
+    "period_end": "2026-04-30",
+    "effective_at": "2026-05-02",
+    "rounding": {
+     "unit": 1,
+     "mode": "floor"
+    }
+   },
+   "expect": {
+    "used": 90000,
+    "refundable": 0
+   }
+  },
+  {
+   "name": "leap-february",
+   "note": "윤년 2월 29일, 14일 사용",
+   "input": {
+    "amount": 29000,
+    "basis": "days",
+    "period_start": "2028-02-01",
+    "period_end": "2028-02-29",
+    "effective_at": "2028-02-15",
+    "rounding": {
+     "unit": 1,
+     "mode": "floor"
+    }
+   },
+   "expect": {
+    "used": 14000,
+    "refundable": 15000
+   }
+  },
+  {
+   "name": "single-day-period",
+   "note": "하루짜리 기간, 그 날 해지",
+   "input": {
+    "amount": 5000,
+    "basis": "days",
+    "period_start": "2026-04-01",
+    "period_end": "2026-04-01",
+    "effective_at": "2026-04-01",
+    "rounding": {
+     "unit": 1,
+     "mode": "floor"
+    }
+   },
+   "expect": {
+    "used": 0,
+    "refundable": 5000
+   }
+  },
+  {
+   "name": "multi-month-quarter",
+   "note": "3개월 90일 중 45일",
+   "input": {
+    "amount": 300000,
+    "basis": "days",
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "effective_at": "2026-02-15",
+    "rounding": {
+     "unit": 1,
+     "mode": "floor"
+    }
+   },
+   "expect": {
+    "used": 150000,
+    "refundable": 150000
+   }
+  },
+  {
+   "name": "ceil-never-exceeds-amount",
+   "note": "올림이 금액을 넘지 않는다",
+   "input": {
+    "amount": 5,
+    "basis": "days",
+    "period_start": "2026-04-01",
+    "period_end": "2026-04-30",
+    "effective_at": "2026-04-30",
+    "rounding": {
+     "unit": 10,
+     "mode": "ceil"
+    }
+   },
+   "expect": {
+    "used": 5,
+    "refundable": 0
+   }
+  },
+  {
+   "name": "zero-amount",
+   "note": "",
+   "input": {
+    "amount": 0,
+    "basis": "days",
+    "period_start": "2026-04-01",
+    "period_end": "2026-04-30",
+    "effective_at": "2026-04-16",
+    "rounding": {
+     "unit": 10,
+     "mode": "ceil"
+    }
+   },
+   "expect": {
+    "used": 0,
+    "refundable": 0
+   }
+  },
+  {
+   "name": "sessions-5-of-12",
+   "note": "회당 20000",
+   "input": {
+    "amount": 240000,
+    "basis": "used_sessions",
+    "used": 5,
+    "total": 12,
+    "rounding": {
+     "unit": 1,
+     "mode": "floor"
+    }
+   },
+   "expect": {
+    "used": 100000,
+    "refundable": 140000
+   }
+  },
+  {
+   "name": "sessions-7-of-12-floor-10",
+   "note": "58333.33",
+   "input": {
+    "amount": 100000,
+    "basis": "used_sessions",
+    "used": 7,
+    "total": 12,
+    "rounding": {
+     "unit": 10,
+     "mode": "floor"
+    }
+   },
+   "expect": {
+    "used": 58330,
+    "refundable": 41670
+   }
+  },
+  {
+   "name": "sessions-7-of-12-ceil-10",
+   "note": "",
+   "input": {
+    "amount": 100000,
+    "basis": "used_sessions",
+    "used": 7,
+    "total": 12,
+    "rounding": {
+     "unit": 10,
+     "mode": "ceil"
+    }
+   },
+   "expect": {
+    "used": 58340,
+    "refundable": 41660
+   }
+  },
+  {
+   "name": "sessions-half-up-tie",
+   "note": "2.5 → 3",
+   "input": {
+    "amount": 5,
+    "basis": "used_sessions",
+    "used": 1,
+    "total": 2,
+    "rounding": {
+     "unit": 1,
+     "mode": "half_up"
+    }
+   },
+   "expect": {
+    "used": 3,
+    "refundable": 2
+   }
+  },
+  {
+   "name": "sessions-floor-tie",
+   "note": "",
+   "input": {
+    "amount": 5,
+    "basis": "used_sessions",
+    "used": 1,
+    "total": 2,
+    "rounding": {
+     "unit": 1,
+     "mode": "floor"
+    }
+   },
+   "expect": {
+    "used": 2,
+    "refundable": 3
+   }
+  },
+  {
+   "name": "sessions-none-used",
+   "note": "",
+   "input": {
+    "amount": 240000,
+    "basis": "used_sessions",
+    "used": 0,
+    "total": 12,
+    "rounding": {
+     "unit": 10,
+     "mode": "ceil"
+    }
+   },
+   "expect": {
+    "used": 0,
+    "refundable": 240000
+   }
+  },
+  {
+   "name": "sessions-all-used",
+   "note": "",
+   "input": {
+    "amount": 240000,
+    "basis": "used_sessions",
+    "used": 12,
+    "total": 12,
+    "rounding": {
+     "unit": 10,
+     "mode": "floor"
+    }
+   },
+   "expect": {
+    "used": 240000,
+    "refundable": 0
+   }
+  }
+ ],
+ "errors": [
+  {
+   "name": "end-before-start",
+   "input": {
+    "amount": 1000,
+    "basis": "days",
+    "period_start": "2026-04-30",
+    "period_end": "2026-04-01",
+    "effective_at": "2026-04-10",
+    "rounding": {
+     "unit": 1,
+     "mode": "floor"
+    }
+   }
+  },
+  {
+   "name": "sessions-used-over-total",
+   "input": {
+    "amount": 1000,
+    "basis": "used_sessions",
+    "used": 13,
+    "total": 12,
+    "rounding": {
+     "unit": 1,
+     "mode": "floor"
+    }
+   }
+  },
+  {
+   "name": "sessions-zero-total",
+   "input": {
+    "amount": 1000,
+    "basis": "used_sessions",
+    "used": 0,
+    "total": 0,
+    "rounding": {
+     "unit": 1,
+     "mode": "floor"
+    }
+   }
+  },
+  {
+   "name": "sessions-missing-used",
+   "input": {
+    "amount": 1000,
+    "basis": "used_sessions",
+    "total": 12,
+    "rounding": {
+     "unit": 1,
+     "mode": "floor"
+    }
+   }
+  },
+  {
+   "name": "days-with-sessions",
+   "input": {
+    "amount": 1000,
+    "basis": "days",
+    "period_start": "2026-04-01",
+    "period_end": "2026-04-30",
+    "effective_at": "2026-04-10",
+    "used": 1,
+    "total": 2,
+    "rounding": {
+     "unit": 1,
+     "mode": "floor"
+    }
+   }
+  },
+  {
+   "name": "negative-amount",
+   "input": {
+    "amount": -1,
+    "basis": "days",
+    "period_start": "2026-04-01",
+    "period_end": "2026-04-30",
+    "effective_at": "2026-04-10",
+    "rounding": {
+     "unit": 1,
+     "mode": "floor"
+    }
+   }
+  },
+  {
+   "name": "unknown-basis",
+   "input": {
+    "amount": 1000,
+    "basis": "hours",
+    "rounding": {
+     "unit": 1,
+     "mode": "floor"
+    }
+   }
+  },
+  {
+   "name": "zero-unit",
+   "input": {
+    "amount": 1000,
+    "basis": "used_sessions",
+    "used": 1,
+    "total": 2,
+    "rounding": {
+     "unit": 0,
+     "mode": "floor"
+    }
+   }
+  },
+  {
+   "name": "unknown-mode",
+   "input": {
+    "amount": 1000,
+    "basis": "used_sessions",
+    "used": 1,
+    "total": 2,
+    "rounding": {
+     "unit": 1,
+     "mode": "banker"
+    }
+   }
+  },
+  {
+   "name": "missing-rounding",
+   "input": {
+    "amount": 1000,
+    "basis": "used_sessions",
+    "used": 1,
+    "total": 2
+   }
+  }
+ ]
+}

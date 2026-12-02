@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>전자서명</title>
+<style>
+:root { --fg: #111; --bg: #fff; --line: #bbb; --accent: #1b4fd8; --err: #b00020; }
+@media (prefers-color-scheme: dark) { :root { --fg: #eee; --bg: #161616; --line: #555; --accent: #7aa2ff; --err: #ff8a9b; } }
+body { margin: 0; padding: 16px; font: 16px/1.5 system-ui, sans-serif; color: var(--fg); background: var(--bg); }
+main { max-width: 760px; margin: 0 auto; }
+section { margin: 0 0 20px; padding: 14px; border: 1px solid var(--line); border-radius: 8px; }
+section[hidden] { display: none; }
+h1 { font-size: 20px; margin: 0 0 12px; }
+label { display: block; margin: 8px 0; }
+input[type=text] { width: 100%; box-sizing: border-box; padding: 8px; font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 6px; }
+button { padding: 8px 14px; font: inherit; color: #fff; background: var(--accent); border: 0; border-radius: 6px; cursor: pointer; }
+button.sub { color: var(--fg); background: transparent; border: 1px solid var(--line); }
+button:disabled { opacity: .45; cursor: default; }
+iframe { width: 100%; height: 480px; border: 1px solid var(--line); }
+canvas { width: 100%; height: 160px; border: 1px solid var(--line); touch-action: none; background: #fff; }
+#err { color: var(--err); min-height: 1.4em; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+</style>
+</head>
+<body>
+<main>
+<h1 id="title">전자서명</h1>
+<p id="err" role="alert"></p>
+
+<section id="s-code" hidden>
+  <p id="hint"></p>
+  <div class="row"><button id="send" type="button">코드 받기</button></div>
+  <label>확인 코드 <input id="code" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label>
+  <button id="verify" type="button">확인</button>
+</section>
+
+<section id="s-doc" hidden>
+  <iframe id="pdf" title="서명할 문서"></iframe>
+  <label><input id="read" type="checkbox"> 문서를 끝까지 확인했습니다</label>
+</section>
+
+<section id="s-sign" hidden>
+  <p id="consent"></p>
+  <label><input id="agree" type="checkbox"> 위 내용에 동의합니다</label>
+  <label><input name="m" type="radio" value="typed" checked> 이름 입력</label>
+  <label><input name="m" type="radio" value="draw"> 직접 그리기</label>
+  <input id="typed" type="text" maxlength="100" placeholder="이름">
+  <canvas id="pad" hidden width="600" height="160"></canvas>
+  <div class="row">
+    <button id="sign" type="button" disabled>서명</button>
+    <button id="decline" type="button" class="sub">거절</button>
+  </div>
+</section>
+
+<section id="s-done" hidden>
+  <p id="done"></p>
+</section>
+</main>
+<script>
+(function () {
+  var base = location.pathname.replace(/\/page$/, "");
+  var access = "", version = "", drawn = false;
+  var $ = function (id) { return document.getElementById(id); };
+  function show(ids) { ["s-code", "s-doc", "s-sign", "s-done"].forEach(function (s) { $(s).hidden = ids.indexOf(s) < 0; }); }
+  function fail(r, body) { $("err").textContent = (body && body.message) || "처리하지 못했습니다"; }
+  function call(method, tail, body, raw) {
+    var headers = {"Content-Type": "application/json"};
+    if (access) headers["X-Sign-Access"] = access;
+    return fetch(base + tail, {method: method, headers: headers, body: body ? JSON.stringify(body) : undefined})
+      .then(function (r) {
+        if (raw && r.ok) return r.blob();
+        return r.json().then(function (j) { if (!r.ok) { fail(r, j); throw j; } return j; });
+      });
+  }
+  $("err").textContent = "";
+  call("GET", "").then(function (i) {
+    version = i.consent_version;
+    $("title").textContent = i.number + " 서명";
+    $("hint").textContent = i.contact_hint + " 로 코드를 보냅니다";
+    $("consent").textContent = i.consent_text;
+    show(["s-code"]);
+  }).catch(function () {});
+  $("send").onclick = function () { $("err").textContent = ""; call("POST", "/code", {}).catch(function () {}); };
+  $("verify").onclick = function () {
+    $("err").textContent = "";
+    call("POST", "/verify", {code: $("code").value}).then(function (g) {
+      access = g.access;
+      return call("GET", "/document", null, true);
+    }).then(function (blob) {
+      $("pdf").src = URL.createObjectURL(blob);
+      show(["s-doc", "s-sign"]);
+    }).catch(function () {});
+  };
+  function ready() { $("sign").disabled = !($("read").checked && $("agree").checked); }
+  $("read").onchange = ready; $("agree").onchange = ready;
+  Array.prototype.forEach.call(document.getElementsByName("m"), function (r) {
+    r.onchange = function () {
+      var draw = document.querySelector("input[name=m]:checked").value === "draw";
+      $("typed").hidden = draw; $("pad").hidden = !draw;
+    };
+  });
+  var pad = $("pad"), g = pad.getContext("2d"), down = false;
+  function at(e) { var b = pad.getBoundingClientRect(); return [(e.clientX - b.left) * pad.width / b.width, (e.clientY - b.top) * pad.height / b.height]; }
+  pad.onpointerdown = function (e) { down = true; var p = at(e); g.beginPath(); g.moveTo(p[0], p[1]); };
+  pad.onpointermove = function (e) { if (!down) return; var p = at(e); g.lineWidth = 3; g.lineTo(p[0], p[1]); g.stroke(); drawn = true; };
+  pad.onpointerup = function () { down = false; };
+  $("sign").onclick = function () {
+    $("err").textContent = "";
+    var draw = document.querySelector("input[name=m]:checked").value === "draw";
+    var body = {method: draw ? "draw" : "typed", consent: $("agree").checked, consent_version: version};
+    if (draw) { if (!drawn) { $("err").textContent = "서명을 그려 주세요"; return; } body.image = pad.toDataURL("image/png").split(",")[1]; }
+    else body.typed_name = $("typed").value;
+    call("POST", "/sign", body).then(function (d) {
+      $("done").textContent = "서명했습니다. 완료본은 메시지로 보내 드립니다.";
+      show(["s-done"]);
+    }).catch(function () {});
+  };
+  $("decline").onclick = function () {
+    call("POST", "/decline", {}).then(function () { $("done").textContent = "거절했습니다."; show(["s-done"]); }).catch(function () {});
+  };
+})();
+</script>
+</body>
+</html>

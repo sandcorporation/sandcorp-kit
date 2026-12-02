@@ -18,8 +18,26 @@ urlpatterns = [
     path("api/bookings/export", views.booking_export, name="booking-export"),
     path("api/bookings/template.xlsx", views.booking_template, name="booking-template"),
     path("api/students/export", views.student_export, name="student-export"),
+    path("api/students/<int:student_id>", views.student_detail, name="student-detail"),
     path("api/students/template.xlsx", views.student_template, name="student-template"),
+    path(
+        "api/students/<int:student_id>/attachments",
+        views.student_attachments,
+        name="student-attachments",
+    ),
+    path(
+        "api/students/<int:student_id>/attachments/<int:attachment_id>",
+        views.student_attachment,
+        name="student-attachment",
+    ),
     path("api/inquiries/<int:inquiry_id>/draft", views.inquiry_draft, name="inquiry-draft"),
+    path("api/bookings/<int:booking_id>/quote", views.booking_quote, name="booking-quote"),
+    path("api/bookings/<int:booking_id>/contract", views.booking_contract, name="booking-contract"),
+    path(
+        "api/settlements/<str:period_id>/document",
+        views.settlement_document,
+        name="settlement-document",
+    ),
     path("api/bookings/<int:booking_id>", views.booking_detail, name="booking-detail"),
     path(
         "api/bookings/<int:booking_id>/course",

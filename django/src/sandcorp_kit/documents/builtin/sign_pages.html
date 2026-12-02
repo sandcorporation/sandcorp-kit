@@ -1,0 +1,42 @@
+<div class="sign-page">
+<h1>서명</h1>
+<p class="no">문서 {{ doc.number }} · {{ doc.title }}</p>
+<table class="meta">
+  <tr><th>서명자</th><td>{{ signer.name }}</td></tr>
+  <tr><th>서명 방식</th><td>{{ sig.method }}</td></tr>
+  <tr><th>서명 시각</th><td>{{ sig.signed_at }}</td></tr>
+</table>
+<div class="sign-box">
+  {% if sig.image %}<img class="sign-img" src="{{ sig.image|kit_file }}" alt="">{% else %}<p class="sign-typed">{{ sig.typed_name }}</p>{% endif %}
+</div>
+</div>
+<div class="sign-page evidence">
+<h1>전자서명 증적</h1>
+<table class="meta">
+  <tr><th>문서 번호</th><td>{{ doc.number }}</td></tr>
+  <tr><th>문서 해시(SHA-256)</th><td class="hash">{{ doc.sha256 }}</td></tr>
+  <tr><th>서명자</th><td>{{ signer.name }}</td></tr>
+  <tr><th>확인한 연락처</th><td>{{ contact.kind }} {{ contact.hint }}</td></tr>
+  {% if ip %}<tr><th>접속 주소</th><td>{{ ip }}</td></tr>{% endif %}
+</table>
+<h2>진행 기록</h2>
+<table>
+  <tbody>
+    {% for label, at in events %}
+    <tr><td>{{ label }}</td><td>{{ at }}</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+<h2>동의한 서명 방식</h2>
+<p class="note">{{ sig.consent_text }}</p>
+<h2>이 증적의 한계</h2>
+<p class="note">{{ limits }}</p>
+</div>
+<style>
+.sign-page { page-break-before: always; }
+.sign-page:first-child { page-break-before: auto; }
+.sign-box { margin-top: 10mm; padding: 6mm; border: 0.4mm solid #888888; height: 40mm; }
+.sign-img { max-height: 36mm; max-width: 100%; }
+.sign-typed { font-size: 20pt; margin: 8mm 0 0; }
+.hash { font-size: 8pt; word-break: break-all; }
+</style>

@@ -1,0 +1,4 @@
+{
+  "code": "UNAUTHORIZED_KEY",
+  "message": "인증되지 않은 시크릿 키 혹은 클라이언트 키 입니다."
+}

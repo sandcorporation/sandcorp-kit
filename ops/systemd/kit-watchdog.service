@@ -1,0 +1,8 @@
+[Unit]
+Description=sandcorp-kit 감시 한 번(컨테이너 감시를 쓰지 않는 호스트용)
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/kit
+ExecStart=/usr/bin/docker compose -f /opt/kit/ops/django/compose.yml run --rm --no-deps watchdog python manage.py kit_watchdog --once

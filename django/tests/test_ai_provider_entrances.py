@@ -31,6 +31,7 @@ from sandcorp_kit.ai.models import AiRun
 from sandcorp_kit.ai.prompts import _defaults, default_prompt
 from sandcorp_kit.ai.providers import AnthropicProvider, FakeProvider, OpenAIProvider
 from sandcorp_kit.ai.slots import llm_provider
+from sandcorp_kit.core import crypto
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import KitConfigError
 from sandcorp_kit.core.ext import (
@@ -81,19 +82,56 @@ RULES: dict[str, tuple[dict[str, Any], bool, type[Exception], str]] = {  # Any: 
         "kit_core.E151",
     ),
 }
+# 운영 설정은 저장소·결제도 묶는다(`storage.backend`·`payments.gateway` 는 기본이 없어 묶지
+# 않으면 E152)
+LIVE_STORAGE_SLOT: dict[str, Any] = {  # Any: 설정
+    "privacy.ledger": "local",
+    "storage.backend": "local",
+    "payments.gateway": {"toss": "toss", "portone": "portone"},
+}
+LIVE_STORAGE: dict[str, Any] = {  # Any: 설정
+    "privacy.ledger": {"local": {"default": {"ID": "ledger", "OPTIONS": {"ROOT": "/srv/ledger"}}}},
+    "storage.backend": {"local": {"default": {"ID": "files", "OPTIONS": {"ROOT": "/srv/files"}}}},
+    "payments.gateway": {
+        "toss": {
+            "default": {
+                "ID": "toss-live",
+                "OPTIONS": {"SECRET_KEY": "sk", "CLIENT_KEY": "ck", "MERCHANT_ID": "mid"},
+            }
+        },
+        "portone": {
+            "default": {
+                "ID": "portone-live",
+                "OPTIONS": {
+                    "API_SECRET": "ps",
+                    "STORE_ID": "store-1",
+                    "CHANNEL_KEY": "ck",
+                    "WEBHOOK_SECRET": "whsec_cG9ydG9uZQ==",
+                },
+            }
+        },
+    },
+}
+# 데모의 보관 정책(학생 파기)이 있어 운영은 원장 바인딩(위)과 암호화 키가 있어야 한다
+LIVE_CRYPTO = {"KEYS": f"k1:{crypto.new_key()}", "INDEX_KEY": f"i1:{crypto.new_key()}"}
 # 통과: 공개 데모(fake) / 운영(anthropic 계정) / 운영(별칭 이름 `mine` 을 openai 의 `main` 계정에)
 GOOD: dict[str, dict[str, Any]] = {  # Any: 설정
     "demo_fake": {"DEMO_MODE": True, "SLOTS": FAKE_NOTIFY, "AI": ai("fake")},
     "live_remote": {
         "TESTING": False,
+        "CRYPTO": LIVE_CRYPTO,
         "AI": ai("anthropic"),
-        "ADAPTERS": accounts("ai.provider", {"anthropic": {"API_KEY": "k-a"}}),
+        "SLOTS": LIVE_STORAGE_SLOT,
+        "ADAPTERS": accounts("ai.provider", {"anthropic": {"API_KEY": "k-a"}}) | LIVE_STORAGE,
     },
     "live_alias": {
         "TESTING": False,
+        "CRYPTO": LIVE_CRYPTO,
         "AI": ai("mine"),
-        "SLOTS": {"ai.provider": {"mine": {"adapter": "openai", "account": "main"}}},
-        "ADAPTERS": {"ai.provider": {"openai": {"main": {"ID": "org-main", "OPTIONS": {}}}}},
+        "SLOTS": {"ai.provider": {"mine": {"adapter": "openai", "account": "main"}}}
+        | LIVE_STORAGE_SLOT,
+        "ADAPTERS": {"ai.provider": {"openai": {"main": {"ID": "org-main", "OPTIONS": {}}}}}
+        | LIVE_STORAGE,
     },
 }
 

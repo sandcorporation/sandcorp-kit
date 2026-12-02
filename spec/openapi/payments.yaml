@@ -1,0 +1,368 @@
+openapi: 3.1.0
+info:
+  title: sandcorp-kit payments — 결제·정산
+  version: 0.1.0
+  description: >-
+    규약 본문은 spec/modules/payments.md. 데모(django/example)는 `/kit/payments/` 아래에 둔다.
+    시작·승인·수동 승인은 스코프 `payments.pay`, 조회는 `payments.read`. 다른 테넌트의 결제는
+    404. 금액은 서버가 주문에서 다시 계산하므로 요청 본문의 금액은 받지 않는다. 오류 형식은
+    core.yaml 과 같다. 환불은 사람 승인 동작이라 이 문서의 HTTP 입구가 아니다(ai.yaml 승인 큐). 정산 조회는
+    `payments.settle_read`, 닫기·조정은 `payments.settle`(없으면 403).
+tags:
+  - name: payments
+paths:
+  /kit/payments/prepare:
+    post:
+      tags: [payments]
+      operationId: preparePayment
+      summary: 결제 시작 — 주문을 해석해 결제 행(ready)과 결제창 값을 만든다
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Prepare"}
+      responses:
+        "201":
+          description: 만들어진 결제와 결제창 값
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Prepared"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409":
+          description: 이미 진행 중이거나 결제된 주문(`order_not_payable`)이거나 주문 해석기가 거절
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /kit/payments/payments/{id}/complete:
+    post:
+      tags: [payments]
+      operationId: completePayment
+      summary: 승인 — 결제창 결과를 서버 값과 대조하고 PG 에서 확정한다
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/PaymentId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 결제창이 돌려준 값(토스 `paymentKey`·`orderId`·`amount`). 값은 문자열이나 정수.
+              additionalProperties: {type: [string, integer]}
+              example: {paymentKey: tgen_xxx, orderId: 01J0000000000000000000000, amount: "15000"}
+      responses:
+        "200":
+          description: 확정된 결제(`paid`·`waiting_deposit`·…)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Payment"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409":
+          description: 결과가 서버 값과 다르다(`payment_mismatch`, PG 호출 없음)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "500":
+          description: 응답을 잃었고 재조회로도 못 정했다(`payment_uncertain`) — 사람이 본다
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /kit/payments/payments/{id}/confirm:
+    post:
+      tags: [payments]
+      operationId: confirmPayment
+      summary: 수동 승인 — `manual_confirm` 능력 어댑터에서 승인을 따로 호출한다
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/PaymentId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [payment_token]
+              properties:
+                payment_token: {type: string}
+      responses:
+        "200":
+          description: 확정된 결제
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Payment"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /kit/payments/payments/{id}:
+    get:
+      tags: [payments]
+      operationId: getPayment
+      summary: 결제 조회(공개 모양 — PG 거래 id·원본 응답은 없다)
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/PaymentId"
+      responses:
+        "200":
+          description: 결제
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Payment"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /kit/payments/settlements:
+    get:
+      tags: [payments]
+      operationId: listSettlements
+      summary: 정산 기간 목록
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+      responses:
+        "200":
+          description: 기간(최근 순)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [periods]
+                properties:
+                  periods:
+                    type: array
+                    items: {$ref: "#/components/schemas/SettlementPeriod"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /kit/payments/settlements/{id}:
+    get:
+      tags: [payments]
+      operationId: getSettlement
+      summary: 정산 기간 하나와 줄(정규 + 조정)
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/PaymentId"
+      responses:
+        "200":
+          description: 기간과 줄
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SettlementDetail"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /kit/payments/settlements/{id}/close:
+    post:
+      tags: [payments]
+      operationId: closeSettlement
+      summary: 정산 기간 닫기(멱등 — 이미 닫혔으면 그대로)
+      description: 끝나지 않은 기간은 409(`settlement_conflict`, `reason=state`).
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/PaymentId"
+      responses:
+        "200":
+          description: 닫힌 기간
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SettlementPeriod"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /kit/payments/settlements/{id}/adjustments:
+    post:
+      tags: [payments]
+      operationId: adjustSettlement
+      summary: 조정 줄 더하기(마감한 기간만)
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/PaymentId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Adjustment"}
+      responses:
+        "201":
+          description: 더한 줄
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SettlementLine"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /kit/payments/webhooks/{gateway}/{token}/:
+    post:
+      tags: [payments]
+      operationId: receivePaymentWebhook
+      summary: 결제 대행사 웹훅 — 본문은 재조회 신호일 뿐, 상태는 PG 재조회로만 정한다
+      description: >-
+        주소 토큰(`<엔드포인트 id>.<비밀>`)이 테넌트·어댑터·계정을 정한다. 서명은 어댑터마다
+        다르다(fake `X-Fake-Signature` = HMAC-SHA256 본문, 토스는 계정에 `WEBHOOK_SECRET` 이
+        있을 때 `tosspayments-webhook-signature`). 본문 최대 64 KiB(넘으면 400).
+      security: []
+      parameters:
+        - name: gateway
+          in: path
+          required: true
+          schema: {type: string, example: toss}
+        - name: token
+          in: path
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: true}
+      responses:
+        "200":
+          description: >-
+            처리함. `status`: `ok`(재조회해 반영·변화 없음 포함)·`duplicate`(이미 처리한 eventId, 재조회 없음)·`ignored`
+            (결제와 무관한 사건)·`unknown_payment`(이 계정에 없는 결제 id)·`mismatch`(결속 불일치 —
+            표시·운영 알림, 재전송으로 풀리지 않아 200)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string}
+        "400": {$ref: "#/components/responses/Error"}
+        "401":
+          description: 서명 불일치(`invalid_signature`, 보안 기록)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "404":
+          description: 주소 토큰이 틀림 — 엔드포인트가 있는지도 알리지 않는다
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: PG 재조회 실패 — PG 가 다시 보낸다
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+components:
+  parameters:
+    X-Tenant:
+      name: X-Tenant
+      in: header
+      required: false
+      description: 다중 테넌트에서 테넌트 slug(spec/modules/core.md 「요청 해석」)
+      schema: {type: string}
+    PaymentId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, description: ULID}
+  responses:
+    Error:
+      description: 오류 형식(core.yaml)
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+          example: {error: order_not_payable, message: 이 주문은 지금 결제할 수 없다, fields: {}}
+  schemas:
+    Error:
+      type: object
+      required: [error, message, fields]
+      properties:
+        error: {type: string}
+        message: {type: string}
+        fields:
+          type: object
+          additionalProperties: {type: array, items: {type: string}}
+    SettlementPeriod:
+      type: object
+      required: [id, key, starts_at, ends_at, status, closed_at]
+      properties:
+        id: {type: string}
+        key: {type: string, example: "2026-11"}
+        starts_at: {type: string, format: date-time}
+        ends_at: {type: string, format: date-time, description: 열린 구간의 끝(이 시각은 포함하지 않는다)}
+        status: {type: string, enum: [open, closing, closed]}
+        closed_at: {type: [string, "null"], format: date-time}
+    SettlementLine:
+      type: object
+      required: [id, kind, seq, target, payment_count, gross, refunded, fee, payout, note]
+      properties:
+        id: {type: string}
+        kind: {type: string, enum: [regular, adjustment]}
+        seq: {type: integer}
+        target: {type: string}
+        payment_count: {type: integer}
+        gross: {type: integer}
+        refunded: {type: integer}
+        fee: {type: integer}
+        payout: {type: integer, description: "gross − refunded − fee (부호 있음)"}
+        note: {type: string}
+    SettlementDetail:
+      allOf:
+        - $ref: "#/components/schemas/SettlementPeriod"
+        - type: object
+          required: [lines]
+          properties:
+            lines:
+              type: array
+              items: {$ref: "#/components/schemas/SettlementLine"}
+    Adjustment:
+      type: object
+      required: [target, note]
+      properties:
+        target: {type: string}
+        gross: {type: integer, default: 0}
+        refunded: {type: integer, default: 0}
+        fee: {type: integer, default: 0}
+        note: {type: string}
+    Prepare:
+      type: object
+      required: [order_ref, gateway]
+      properties:
+        order_ref: {type: string, example: "booking:12", description: "`<종류>:<id>` — 고객 앱의 주문 해석기가 정한다"}
+        gateway: {type: string, example: toss}
+    Payment:
+      type: object
+      required: [id, order_ref, amount, currency, status, gateway, needs_review, created_at]
+      properties:
+        id: {type: string, description: ULID — PG 에 넘기는 orderId}
+        order_ref: {type: string}
+        amount: {type: integer}
+        currency: {type: string, example: KRW}
+        status:
+          type: string
+          enum: [ready, pending, waiting_deposit, paid, partial_cancelled, cancelled, failed, expired, unknown]
+        gateway: {type: string}
+        method: {type: string}
+        paid_at: {type: [string, "null"], format: date-time}
+        receipt_url: {type: string}
+        cancelled_amount: {type: integer}
+        needs_review: {type: boolean, description: 결속 불일치로 사람이 봐야 한다(사유 원문은 내보내지 않는다)}
+        created_at: {type: string, format: date-time}
+    Checkout:
+      type: object
+      required: [payment_id, amount, currency, name]
+      properties:
+        payment_id: {type: string}
+        amount: {type: integer}
+        currency: {type: string}
+        name: {type: string}
+        store_id: {type: string}
+        client_key: {type: string}
+    Prepared:
+      type: object
+      required: [payment, checkout]
+      properties:
+        payment: {$ref: "#/components/schemas/Payment"}
+        checkout: {$ref: "#/components/schemas/Checkout"}

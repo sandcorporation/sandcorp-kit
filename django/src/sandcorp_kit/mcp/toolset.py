@@ -181,7 +181,7 @@ class ModelToolset:
         row = self.model._default_manager.filter(pk=pk).values(*shown).first()
         if row is None:
             raise NotFound("없다")
-        return dict(row)
+        return self.list_spec.present(principal, [dict(row)], shown)[0]
 
     def _list_tool(self) -> Tool:
         spec = self.list_spec
@@ -275,6 +275,9 @@ class ModelToolset:
             # 지금 값은 `_row` 와 같은 공개(ListSpec 출력 필드 ∩ 읽기 스코프)로만 낸다 — M0 기본
             # 거부. 바꿀 값(to)은 주체가 보낸 것이다.
             readable = set(self.list_spec.output_fields(ctx.principal.scopes))
+            current = self.list_spec.present(
+                ctx.principal, [current], [n for n in wanted if n in readable]
+            )[0]
             return {
                 "id": values.id,
                 "changes": {

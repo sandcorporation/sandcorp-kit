@@ -5,8 +5,10 @@ from typing import ClassVar
 from django.db import models
 
 from sandcorp_kit.core.clock import now
+from sandcorp_kit.core.encfields import BlindIndexField, EncryptedField
 from sandcorp_kit.core.fields import FieldRule, FieldRules
 from sandcorp_kit.core.models import Membership, TenantScoped
+from sandcorp_kit.storage.fields import KitFileField
 
 # 학생 연락처를 읽는 스코프(spec/modules/core.md 「필드 공개」의 예).
 READ_CONTACT = "student.read_contact"
@@ -34,14 +36,21 @@ class Student(TenantScoped):
     email = models.EmailField(blank=True, default="")
     # 출석 체크 코드의 해시. 어떤 출력에도 나가지 않는다.
     access_code_hash = models.CharField(max_length=128, default="")
+    # 수강 종료일 — 보관 정책(`booking.student_ended`)의 기준.
+    ended_on = models.DateField(null=True, blank=True)
+    # 보호자 연락처 — 봉인해 저장하고, 정확히 일치 검색은 블라인드 인덱스로.
+    guardian_phone = EncryptedField(blank=True, default="", db_default="")
+    guardian_phone_idx = BlindIndexField("guardian_phone", normalizer="digits")
     # 등록 수업(엑셀 일괄 등록의 참조 열).
     course = models.ForeignKey(
         "Course", on_delete=models.SET_NULL, null=True, blank=True, related_name="students"
     )
 
     kit_fields: ClassVar[FieldRules] = {
-        "phone": FieldRule(read_scope=READ_CONTACT),
-        "email": FieldRule(read_scope=READ_CONTACT),
+        "name": FieldRule(pii="name"),
+        "phone": FieldRule(read_scope=READ_CONTACT, pii="phone"),
+        "guardian_phone": FieldRule(read_scope=READ_CONTACT, pii="phone"),
+        "email": FieldRule(read_scope=READ_CONTACT, pii="email"),
         "access_code_hash": FieldRule(secret=True),
     }
     # 이력의 FK 표시값(spec/modules/audit.md 「FK 표시값」).
@@ -57,12 +66,28 @@ class Student(TenantScoped):
         return self.name
 
 
+class StudentAttachment(TenantScoped):
+    """수강생 첨부 파일(동의서·안내문 PDF·사진) — 바이트는 저장소 모듈, 이 행은 연결만."""
+
+    student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name="attachments")
+    # 같은 파일은 한 번만 붙는다(유일 제약) — purpose 가 같고 ready 인 파일만(`KitFileField`).
+    file = KitFileField("student_attachment")
+    created_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(fields=["file"], name="booking_attachment_file")
+        ]
+
+
 class Course(TenantScoped):
     name = models.CharField(max_length=200)
     # 담당 강사(멤버십). 비어 있으면 원장만 이 수업의 예약을 고친다.
     instructor = models.ForeignKey(
         Membership, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
+    # 수강료(원). 0 이면 무료 — 결제 주문이 되지 않는다(`booking.payments`).
+    fee = models.PositiveIntegerField("수강료", default=0, db_default=0)
     kit_display: ClassVar[str] = "name"
 
     def __str__(self) -> str:

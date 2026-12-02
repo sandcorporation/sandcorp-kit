@@ -36,6 +36,7 @@ SANDCORP_KIT["AUTH"] = {
     "CIMD": True,                         # client_id 가 https 주소인 공개 클라이언트 허용
     "CIMD_SCOPES": ["booking.read"],      # CIMD 클라이언트가 청할 수 있는 스코프
     "CIMD_MAX_CLIENTS": 1000,             # CIMD 클라이언트 행 상한
+    "CIMD_ALLOW": ["https://claude.ai/..."],  # (선택) 허용 client_id 목록 — 있으면 목록 밖은 가져오기 전에 거부
 }
 ```
 

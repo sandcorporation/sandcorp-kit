@@ -17,6 +17,9 @@
 - 코어 도메인 도구(Y01–Y18, #110): 오류 갈래(`core.errors`)와 경계별 이전, 상태 전이표(`core.transitions`), `PhoneNumber`, `OptOut` 정규화, AI·솔라피 바깥 호출의 관문 이전, 운영 설정(`core.ops`·`OpsSettings`), 이벤트 구독(`core.events`·`ProcessedEvent`).
 - 기존 결함 고침(사슬 E, #115): 임대 마감 확인(#81), 재집기 뒤 lookup 대기 영속화(#80, `Outbox.lookup_first`), 가져오기 주인 조건(#82·#70).
 - 라이선스·고지 정리(W01–W06, #109): `LICENSE` 조항, `NOTICE`, 처리 이력·자동화 화면의 표시값.
+- 공개 데모(K33): `kit_check --demo`(fake 아닌 어댑터·실 키·실 수신 번호 검사), 인증 설정 `AUTH.CIMD_ALLOW`(허용 client_id 목록, 목록 밖은 가져오기 전에 거부), 데모 앱 `public`(체험 계정·방문자 임시 테넌트·IP 한도·매일 04:00 초기화·`/api/demo/status`·robots), 운영 겹침 `ops/django/compose.public.yml`.
+- 운영 묶음(K32): `kit_check --deploy`(옵트인, DEBUG·SECRET_KEY·서명·암호화 키·TLS·백업 설정), `kit_watchdog`(워커·디스크·백업·Outbox·작업·미확정·어댑터 health 를 운영자 메일·문자로, 같은 문제는 한 번), `ops/`(Dockerfile·compose·백업·복원 점검·systemd·종단 시험). 데모 의존성 그룹 `ops`(gunicorn·psycopg).
+- 개인정보 리뷰 고침(K30·K31, #119): 만료 파기 줄 재적용 오류·복원 뒤 법정 보관 표지 복원(원장 `holds`), 못 지운 파일 상태(`PendingFile`·`/readyz` `files_pending`, `kit_privacy.0003`), 보관 중 결제는 `privacy.reveal` 로만 조회(`PiiPolicy.check_held`), 수강생 파기가 알림·문의·AI 기록·제안·견적서까지, 마스킹한 상세 조회 접속기록, 접속기록 NUL 치환, 로그·감사 메타의 `name` 마스킹(`pii_names()` 인자 제거).
 
 ### 올릴 때
 
@@ -66,3 +69,22 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 
 - **동작 변화**: SQLite·MySQL 은 NUL 을 저장할 수 있어서 이전 판에서는 NUL 이 든 제안 `payload`·`draft_text`·`reason`(과 결정 `note`)이 저장되고 승인 뒤 실행까지 됐다. 이제 모든 DB 에서 `invalid_args` 로 거부한다 — NUL 을 보내던 앱·에이전트는 NUL 을 빼고 보낸다(PostgreSQL 에서는 전에도 500 이었다).
 - 설정·마이그레이션 변경 없음. SQLite·MySQL 은 NUL 을 저장했으므로 그 DB 의 감사 행은 이전 판에서 NUL 이 든 채 남아 있을 수 있다 — 바꾸지 않는다.
+
+## 미출시
+
+사슬 D 영역 B 리뷰 고침(#25 #28 #29) — 저장소·문서·서명. 설정·마이그레이션 변경 없음.
+
+- 고침: 저장소 `complete` 가 행 잠금 안에서 검증·전이·원본 삭제를 한다. 같은 파일을 동시에 완료한 경합에서 진 쪽이 이긴 쪽이 쓴 객체를 지우지 못한다(PostgreSQL·MySQL 에서 시험, SQLite 는 행 잠금이 없어 건너뛴다).
+- 고침: 저장소는 파일 행에 기록된 어댑터·계정으로 읽고(`read_bytes`·`download_url`)·완료하고·지운다. 새 업로드만 현재 바인딩을 따른다. 기록된 계정이 사라졌으면 다른 계정으로 대신하지 않고 `RecordedAccountMissing` 으로 멈춘다.
+- 고침: 파일 삭제는 상태 전이·이벤트·바이트 삭제를 한 트랜잭션으로 한다. 바이트 삭제가 실패하면 모두 되돌아 행이 그대로 남아 다시 지울 수 있다. `sweep` 은 행마다 실패를 잡고 끝까지 돈 뒤 첫 오류를 올린다. 데모 `booking.attachments.remove` 도 연결 삭제와 파일 삭제를 한 트랜잭션으로 묶는다.
+- 고침: 서명 요청이 교체·재발급·무효·형제 서명으로 만료될 때도 요청마다 감사 행(`documents.sign.expire`)을 남기고 메시지를 지운다(`_close` 한 길).
+- 고침: 발급자 응답의 `signer_name` 은 가린 이름(김서명 → 김*명)이다. 원문은 나가지 않는다.
+- 바뀐 점: 서명 요청은 `HASH_CHAIN` 이 꺼져 있으면 `FeatureUnavailable` 로 거부된다(W004 문구를 맞춤).
+- 고침: 파기한 정보주체의 파일을 다시 지우다 실패한 로그는 예외 종류 이름만 남긴다(원문·traceback 없음).
+- 고침: PG 재조회가 「기록 없음」이라 `unknown` → `ready` 로 돌리는 결제 전이도 업무 감사(`payments.payment.ready`)를 남긴다. 결제 전이는 전부 감사된다.
+- 고침: 공개 데모의 PDF 입구(견적·계약·정산서·문서 재시도)가 현재 사용량에 만들어질 PDF 의 예약분(`PDF_RESERVE_BYTES`, 기본 1MiB)을 더해 상한을 본다. 넘으면 만들기·저장 전에 503 `demo_full`.
+- 고침(시험): `kit_core` 0004 되돌림 시험이 끝에 되돌린 앱 전부(`kit_notify` 0005~0007 포함)를 원래 끝점으로 되돌려 뒤 시험의 DB 가 어긋나지 않는다. `kit_core` 0002 되돌림 시험(`test_core_ops`)도 같은 꼴로 고쳤다 — 조상 상태로 되돌려 CPU 1.09s → 0.57s.
+
+### 올릴 때
+
+- **동작 변화**: 발급자 응답의 `signer_name` 을 그대로 쓰던 앱은 가린 값을 받는다 — 원문이 필요하면 앱이 따로 보관한다.

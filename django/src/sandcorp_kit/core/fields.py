@@ -15,14 +15,21 @@ class Student(TenantScoped):
 ```
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, Protocol
 
+from django.core.exceptions import FieldDoesNotExist
 from django.db import models
 
 from sandcorp_kit.core.scopes import has_scope
 
+if TYPE_CHECKING:
+    from sandcorp_kit.core.principal import Principal
+
 KIT_FIELDS_ATTR = "kit_fields"
+# 개인정보 표시 종류(M13). 마스킹 규칙은 privacy 앱이 가진다.
+PII_KINDS: tuple[str, ...] = ("name", "phone", "email", "address", "birth", "account", "rrn")
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,10 +38,18 @@ class FieldRule:
     read_scope: str | None = None
     # 누구에게도 내보내지 않는다. 목록 정의에 넣으면 정의 오류다.
     secret: bool = False
+    # 개인정보 종류(`PII_KINDS`). privacy 앱이 켜져 있으면 출력·감사·로그·AI 입력에서 마스킹한다.
+    pii: str | None = None
+    # 주민등록번호(`rrn`)를 저장할 수 있는 법령 근거(법령명·조문). 없으면 시스템 점검 오류.
+    legal_basis: str | None = None
 
     def __post_init__(self) -> None:
         if self.secret and self.read_scope:
             raise ValueError("secret 필드에는 read_scope 를 두지 않는다(누구도 읽지 못한다)")
+        if self.pii is not None and self.pii not in PII_KINDS:
+            raise ValueError(f"모르는 pii 종류 {self.pii!r} — {', '.join(PII_KINDS)}")
+        if self.legal_basis is not None and self.pii != "rrn":
+            raise ValueError('legal_basis 는 pii="rrn" 에만 둔다')
 
 
 FieldRules = Mapping[str, FieldRule]
@@ -57,3 +72,70 @@ def can_read(model: type[models.Model], name: str, scopes: Iterable[str]) -> boo
     if rule.secret:
         return False
     return rule.read_scope is None or has_scope(scopes, rule.read_scope)
+
+
+def pii_kind(model: type[models.Model], name: str) -> str | None:
+    """`model.name` 의 개인정보 종류. `kit_fields` 의 `pii` 가 먼저, 없으면 필드의 `pii` 속성
+    (`PhoneNumberField`). 표시가 없으면 None."""
+    kind = field_rule(model, name).pii
+    if kind is not None:
+        return kind
+    try:
+        field = model._meta.get_field(name)
+    except FieldDoesNotExist:
+        return None
+    found = getattr(field, "pii", None)
+    return found if found in PII_KINDS else None
+
+
+class PiiPolicy(Protocol):
+    """privacy 앱이 설치하는 개인정보 정책. 앱이 없으면 설치되지 않고 표시는 아무 일도 안 한다."""
+
+    def mask(self, kind: str, value: object) -> object: ...
+
+    def scrub_input(self, value: object) -> object:
+        """AI 입력 변수 — 개인정보(표시된 키·번호·메일·주민번호 꼴)를 마스킹한 사본."""
+        ...
+
+    def is_masked(self, value: object) -> bool:
+        """마스킹한 값을 되올린 것으로 보이나 — 가져오기가 그런 칸을 거부한다."""
+        ...
+
+    def on_read(
+        self, principal: "Principal", model: type[models.Model], fields: Sequence[str], count: int
+    ) -> None:
+        """개인정보 필드가 든 목록을 읽었다 — 접속기록(조회)."""
+        ...
+
+    def on_export(
+        self,
+        principal: "Principal",
+        model: type[models.Model],
+        *,
+        count: int,
+        fields: Sequence[str],
+        reveal: bool,
+        reason: str | None,
+        action: str,
+    ) -> None:
+        """개인정보 열이 든 내보내기·다운로드·가져오기 — 사유·원문 요청 확인과 접속기록.
+        `reason=None` 은 사유를 묻지 않는 길(마스킹된 오류 파일·가져오기). 막히면 오류를 올린다
+        (아무 것도 나가기 전에)."""
+        ...
+
+    def check_held(self, principal: "Principal", instance: models.Model) -> None:
+        """법정 보관 중인 행(정보주체는 파기됐고 기록만 남은 것)을 일반 조회 입구가 읽는다 —
+        `privacy.reveal` 이 없으면 막고, 읽으면 접속기록. 보관 중이 아니면 아무 일도 없다."""
+        ...
+
+
+_policy: PiiPolicy | None = None
+
+
+def install_pii_policy(policy: PiiPolicy | None) -> None:
+    global _policy
+    _policy = policy
+
+
+def pii_policy() -> PiiPolicy | None:
+    return _policy

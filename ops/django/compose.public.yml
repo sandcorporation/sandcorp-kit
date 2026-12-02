@@ -1,0 +1,29 @@
+# 공개 데모 겹침 파일(K33): 가짜 데이터만·방문자 임시 테넌트·IP 한도·매일 04:00 KST 초기화.
+#   docker compose -f ops/django/compose.yml -f ops/django/compose.public.yml up -d --build --wait
+# 가짜 저장소는 프로세스 안 메모리라 앱은 프로세스 하나로 돈다. `.env` 에 DEMO_PASSWORD(공개 체험 비밀번호)를 둔다.
+x-public: &public
+  DEMO_PUBLIC: "1"
+  DEMO_PASSWORD: ${DEMO_PASSWORD:-demo-pass-1234}
+  # 앞단 프록시(Caddy) 주소 — 이 주소가 보낸 X-Forwarded-For 만 방문자 IP 로 본다.
+  KIT_TRUSTED_PROXIES: ${KIT_TRUSTED_PROXIES:-}
+  # 공개 데모는 가짜 데이터·가짜 저장소만 — 운영 겹침 파일·`.env` 의 저장소 폴더·실제 암호화 키를 비운다
+  # (`kit_check --demo` 는 local 어댑터와 실제 키를 거부한다). 암호화는 개발 키(`DJANGO_SECRET_KEY` 에서 파생).
+  KIT_STORAGE_ROOT: ""
+  KIT_PURGE_LEDGER_ROOT: ""
+  KIT_ENCRYPTION_KEYS: ""
+  KIT_BLIND_INDEX_KEY: ""
+
+services:
+  migrate:
+    environment: *public
+    # 설정 점검 뒤 시드(이미 있으면 그대로)와 데모 점검 — 실 키·실 번호가 있으면 여기서 멈춘다.
+    command: >-
+      sh -c "python manage.py migrate --noinput && python manage.py demo_seed
+      && python manage.py kit_check --deploy && python manage.py kit_check --demo"
+  app:
+    environment: *public
+    command: gunicorn --bind 0.0.0.0:8000 --workers 1 --access-logfile - config.wsgi:application
+  worker:
+    environment: *public
+  watchdog:
+    environment: *public

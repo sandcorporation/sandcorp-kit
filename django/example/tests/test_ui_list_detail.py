@@ -69,11 +69,16 @@ def test_director_list_with_chips_sort_and_export(seeded: None) -> None:
     starts = [i["starts_at"] for i in page["items"]]
     assert starts == sorted(starts, reverse=True)
     found = director.get("/api/bookings", {"q": "0105"}, headers=HANBIT).json()
-    assert [i["student__name"] for i in found["items"]] == ["가상 학생 정"]
+    assert [i["student__name"] for i in found["items"]] == ["가*****정"]
 
     export = director.get(
         "/api/bookings/export",
-        {"filter[status__in]": "requested,confirmed", "format": "csv"},
+        {
+            "filter[status__in]": "requested,confirmed",
+            "format": "csv",
+            "reveal": "1",
+            "reason": "월말 정산",
+        },
         headers=HANBIT,
     )
     assert export.status_code == 200

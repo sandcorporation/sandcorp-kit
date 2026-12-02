@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -11,6 +12,7 @@ from django.core.exceptions import ImproperlyConfigured
 
 from sandcorp_kit.core.clock import FixedClock
 from sandcorp_kit.core.context import with_tenant
+from sandcorp_kit.core.fields import install_pii_policy, pii_policy
 from sandcorp_kit.core.listing import ListSpec
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.principal import Principal
@@ -22,6 +24,15 @@ VECTOR = load("mcp/2025-11-25/model-tools-fields.json")
 SCOPES = {"read": "student.read", "write": "student.update"}
 
 pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture(autouse=True)
+def _without_privacy() -> Iterator[None]:
+    """이 벡터는 M0 필드 공개만 본다 — 개인정보 마스킹(privacy)은 `tests/test_privacy_*` 가 본다."""
+    previous = pii_policy()
+    install_pii_policy(None)
+    yield
+    install_pii_policy(previous)
 
 
 def _toolset(list_fields: list[str], write_fields: list[str]) -> ModelToolset:

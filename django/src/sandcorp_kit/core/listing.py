@@ -35,8 +35,9 @@ from django.db.models.expressions import OrderBy
 from django.http import HttpRequest, JsonResponse
 from django.utils import timezone
 
+from sandcorp_kit.core.encfields import EncryptedField, blind_field, blind_q
 from sandcorp_kit.core.errors import InvalidCursor, InvalidFilter
-from sandcorp_kit.core.fields import can_read, is_secret
+from sandcorp_kit.core.fields import can_read, is_secret, pii_kind, pii_policy
 from sandcorp_kit.core.principal import Principal
 
 Lookup = Literal["exact", "in", "gte", "lte"]
@@ -114,6 +115,18 @@ def _end_field(model: type[models.Model], path: str) -> "models.Field[object, ob
     return found
 
 
+def _is_sealed(target: "models.Field[object, object]") -> bool:
+    return isinstance(target, EncryptedField)
+
+
+def _sealed_match(target: "models.Field[object, object]", path: str, value: str) -> Q | None:
+    """봉인한 열의 정확히 일치 조건 — 짝 블라인드 인덱스가 없으면 `None`(조회 불가)."""
+    if blind_field(target.model, target.name) is None:
+        return None
+    head, _, _ = path.rpartition("__")
+    return blind_q(target.model, target.name, value, f"{head}__" if head else "")
+
+
 @dataclass(frozen=True)
 class ListSpec:
     """목록 정의. 허용 목록 밖은 모두 거부(기본 거부)한다. 출력은 언제나 `id` 를 포함한다."""
@@ -156,6 +169,25 @@ class ListSpec:
         for sort in self.default_sort:
             if sort.removeprefix("-") not in self.sorts:
                 raise ImproperlyConfigured(f"{self.model.__name__}: sorts 밖 기본 정렬 {sort!r}")
+        self._check_sealed()
+
+    def _check_sealed(self) -> None:
+        """봉인한 열은 순서·부분 일치가 없다 — 정확히 일치(짝 블라인드 인덱스)만."""
+        name = self.model.__name__
+        for path in (*self.sorts, *(s.removeprefix("-") for s in self.default_sort)):
+            if _is_sealed(_end_field(self.model, path)):
+                raise ImproperlyConfigured(f"{name}: 봉인한 열은 정렬할 수 없다 {path!r}")
+        for path, lookups in self.filters.items():
+            end = _end_field(self.model, path)
+            if not _is_sealed(end):
+                continue
+            if set(lookups) != {"exact"} or blind_field(end.model, end.name) is None:
+                raise ImproperlyConfigured(
+                    f"{name}: 봉인한 열은 블라인드 인덱스 짝이 있을 때 exact 만 걸 수 있다 {path!r}"
+                )
+        for path in self.group_by:
+            if _is_sealed(_end_field(self.model, path)):
+                raise ImproperlyConfigured(f"{name}: 봉인한 열은 묶을 수 없다 {path!r}")
 
     # 필드 권한 --------------------------------------------------------------
 
@@ -185,13 +217,13 @@ class ListSpec:
         query = self._parse(principal, params, paging=True)
         qs = self._filtered(principal, query, queryset)
         if query.group_keys:
-            return self._groups(qs, query.group_keys)
+            return self._groups(qs, query.group_keys, principal)
         return self._page(
             qs,
             query.sort_keys or self._default_sorts(principal.scopes),
             query.page,
             query.page_size,
-            principal.scopes,
+            principal,
         )
 
     def run_keyset(
@@ -215,6 +247,9 @@ class ListSpec:
         scopes = principal.scopes
         sorts = query.sort_keys or self._default_sorts(scopes)
         keys = self._keyset_keys(sorts)
+        if self.pii_paths(path for path, _, _ in keys):
+            # cursor 는 서명만 하고 암호화하지 않는다 — 개인정보 정렬 키 원문이 들어가면 샌다.
+            raise InvalidFilter(INVALID_QUERY_MESSAGE, fields={"sort": ["invalid_filter"]})
         fingerprint = _fingerprint(params)
         qs = self._filtered(principal, query, queryset)
         total = qs.count()
@@ -226,6 +261,7 @@ class ListSpec:
         rows = list(qs.order_by(*order).values(*dict.fromkeys([*shown, *paths]))[: limit + 1])
         more = len(rows) > limit
         rows = rows[:limit]
+        shown_rows = self.present(principal, [{k: row[k] for k in shown} for row in rows], shown)
         next_cursor = None
         if more:
             last = rows[-1]
@@ -234,11 +270,7 @@ class ListSpec:
                 salt=_CURSOR_SALT,
                 serializer=_CursorSerializer,
             )
-        return {
-            "items": [{k: row[k] for k in shown} for row in rows],
-            "total": total,
-            "next_cursor": next_cursor,
-        }
+        return {"items": shown_rows, "total": total, "next_cursor": next_cursor}
 
     def export_query(
         self,
@@ -347,7 +379,9 @@ class ListSpec:
 
     def _may_sort(self, key: str, scopes: frozenset[str]) -> bool:
         path = key.removeprefix("-")
-        return path in self.sorts and self.readable(path, scopes)
+        if path not in self.sorts or not self.readable(path, scopes):
+            return False
+        return not _is_sealed(_end_field(self.model, path))  # 봉인한 값은 순서가 없다
 
     def _filter(self, key: str, raw: str, scopes: frozenset[str]) -> Q | None:
         """`filter[<key>]` 하나의 조건. 허용 밖·읽을 수 없음·값 오류는 모두 `None`."""
@@ -359,6 +393,8 @@ class ListSpec:
         if lookup not in self.filters.get(path, ()) or not self.readable(path, scopes):
             return None
         target = _end_field(self.model, path)
+        if _is_sealed(target):  # 봉인한 열은 짝 블라인드 인덱스로 정확히 일치만
+            return _sealed_match(target, path, raw) if lookup == "exact" else None
         try:
             if lookup == "in":
                 values = [target.to_python(v) for v in raw.split(",")]
@@ -377,12 +413,16 @@ class ListSpec:
     ) -> QuerySet[models.Model]:
         """읽을 수 있는 검색 필드만 본다. 하나도 없으면 맞는 행이 없다."""
         paths = [p for p in self.search if self.readable(p, scopes)]
-        if not paths:
-            return qs.none()
-        condition = Q()
+        condition = Q(pk__in=[])
         for path in paths:
-            condition |= Q(**{f"{path}__icontains": term})
-        return qs.filter(condition)
+            end = _end_field(self.model, path)
+            if not _is_sealed(end):
+                condition |= Q(**{f"{path}__icontains": term})
+            else:  # 봉인한 열은 정확히 일치(블라인드 인덱스)만 — 부분 일치는 못 한다
+                found = _sealed_match(end, path, term)
+                if found is not None:
+                    condition |= found
+        return qs.filter(condition) if paths else qs.none()
 
     def _page(
         self,
@@ -390,7 +430,7 @@ class ListSpec:
         sort_keys: list[str],
         page: int,
         page_size: int,
-        scopes: frozenset[str],
+        principal: Principal,
     ) -> ListPage:
         pk = self.model._meta.pk
         assert pk is not None
@@ -398,17 +438,41 @@ class ListSpec:
             sort_keys = [*sort_keys, pk.name]
         total = qs.count()
         start = (page - 1) * page_size
-        rows = qs.order_by(*sort_keys).values(*self.output_fields(scopes))[
-            start : start + page_size
-        ]
+        shown = self.output_fields(principal.scopes)
+        rows = qs.order_by(*sort_keys).values(*shown)[start : start + page_size]
         return {
-            "items": [dict(row) for row in rows],
+            "items": self.present(principal, [dict(row) for row in rows], shown),
             "total": total,
             "page": page,
             "page_size": page_size,
         }
 
-    def _groups(self, qs: QuerySet[models.Model], keys: list[str]) -> GroupPage:
+    def pii_paths(self, paths: Iterable[str]) -> dict[str, str]:
+        """경로 → 개인정보 종류(끝 필드 기준). privacy 앱이 없으면 비어 있다."""
+        if pii_policy() is None:
+            return {}
+        found: dict[str, str] = {}
+        for path in paths:
+            last_model, name = _resolve(self.model, path)[-1]
+            if (kind := pii_kind(last_model, name)) is not None:
+                found[path] = kind
+        return found
+
+    def present(self, principal: Principal, rows: list[Row], shown: Sequence[str]) -> list[Row]:
+        """개인정보 표시 필드를 마스킹하고 접속기록(조회)을 남긴다. privacy 앱이 없으면 그대로."""
+        policy = pii_policy()
+        kinds = self.pii_paths(shown)
+        if policy is None or not kinds:
+            return rows
+        for row in rows:
+            for path, kind in kinds.items():
+                row[path] = policy.mask(kind, row[path])
+        policy.on_read(principal, self.model, list(kinds), len(rows))
+        return rows
+
+    def _groups(
+        self, qs: QuerySet[models.Model], keys: list[str], principal: Principal
+    ) -> GroupPage:
         counted = qs.order_by().values(*keys).annotate(_kit_count=Count("pk")).order_by(*keys)
         groups: list[Group] = []
         total = 0
@@ -416,6 +480,14 @@ class ListSpec:
             count = int(row.pop("_kit_count"))
             groups.append({"key": dict(row), "count": count})
             total += count
+        # 집계 키도 출력이다 — 개인정보 필드로 묶으면 키가 원문이 된다.
+        kinds = self.pii_paths(keys)
+        policy = pii_policy()
+        if policy is not None and kinds:
+            for group in groups:
+                for path, kind in kinds.items():
+                    group["key"][path] = policy.mask(kind, group["key"][path])
+            policy.on_read(principal, self.model, list(kinds), len(groups))
         return {"groups": groups, "total": total}
 
 

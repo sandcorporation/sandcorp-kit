@@ -22,6 +22,7 @@ from openpyxl.worksheet._write_only import WriteOnlyWorksheet
 from openpyxl.worksheet.datavalidation import DataValidation
 
 from sandcorp_kit.core.errors import FeatureUnavailable, InvalidFilter
+from sandcorp_kit.core.fields import PiiPolicy, pii_policy
 from sandcorp_kit.core.listing import INVALID_QUERY_MESSAGE, query_params
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.sheets import cells
@@ -52,6 +53,23 @@ def _rows(
     queryset: QuerySet[models.Model], columns: Sequence[Column]
 ) -> Iterator[tuple[object, ...]]:
     return queryset.values_list(*[c.field for c in columns]).iterator(chunk_size=CHUNK)
+
+
+def _masked(
+    rows: Iterator[tuple[object, ...]],
+    columns: Sequence[Column],
+    kinds: Mapping[str, str],
+    policy: PiiPolicy,
+) -> Iterator[tuple[object, ...]]:
+    """개인정보 열의 값을 종류 규칙으로 마스킹해 흘린다(원문 열람 `reveal=1` 이 아닐 때)."""
+    kind_by_index = {i: kinds[c.field] for i, c in enumerate(columns) if c.field in kinds}
+    if not kind_by_index:
+        yield from rows
+        return
+    for row in rows:
+        yield tuple(
+            policy.mask(kind_by_index[i], v) if i in kind_by_index else v for i, v in enumerate(row)
+        )
 
 
 def _query(
@@ -114,16 +132,34 @@ def export_response(
     encoding = ENCODINGS.get(params.pop("encoding", "utf-8"))
     if fmt not in ("xlsx", "csv") or encoding is None:
         raise InvalidFilter(INVALID_QUERY_MESSAGE, fields={"format": ["invalid_filter"]})
+    reveal = params.pop("reveal", "") in ("1", "true")
+    reason = params.pop("reason", "")
     columns, qs = _query(spec, principal, params, queryset)
+    rows = _rows(qs, columns)
+    policy = pii_policy()
+    kinds = spec.list_spec.pii_paths(c.field for c in columns) if policy is not None else {}
+    if policy is not None and kinds:
+        # 나가기 전에 — 사유·권한이 모자라면 여기서 막힌다(아무 것도 나가지 않는다).
+        policy.on_export(
+            principal,
+            spec.model,
+            count=qs.count(),
+            fields=list(kinds),
+            reveal=reveal,
+            reason=reason,
+            action="export",
+        )
+        if not reveal:
+            rows = _masked(rows, columns, kinds, policy)
     if fmt == "csv":
         response = StreamingHttpResponse(
-            csv_lines(columns, _rows(qs, columns), encoding),
+            csv_lines(columns, rows, encoding),
             content_type=f"text/csv; charset={encoding.removesuffix('-sig')}",
         )
         response["Content-Disposition"] = f'attachment; filename="{spec.key}.csv"'
         return response
     out = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)  # noqa: SIM115 — 응답이 닫는다
-    write_xlsx(spec, columns, _rows(qs, columns), out)
+    write_xlsx(spec, columns, rows, out)
     out.seek(0)
     return FileResponse(out, as_attachment=True, filename=f"{spec.key}.xlsx", content_type=XLSX)
 

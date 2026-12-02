@@ -1,0 +1,466 @@
+"""문서 렌더링 경계 — 감독자(시간·메모리·출력·글꼴)·바깥 자원 정책·실제 WeasyPrint 결과.
+
+design.md M10 「시험 기준」: 같은 데이터·판이면 같은 내용(글자 추출이 기준 텍스트와 같고
+모든 글꼴이 내장·허용 계열·쪽 수 같음) / `file:///etc/passwd`·
+`http://169.254.169.254/` → 결과에 그 내용 없음·요청 0 / 거대 표 → 시간 한도에 `render_failed`.
+
+실제 렌더링은 자식 프로세스가 WeasyPrint 를 적재하는 데만 CPU 0.5초라 시험 본문에서 돌리지 않고
+세션 fixture(시험 시작 전)에서 한 번씩 돌린다. 본문은 그 결과를 본다.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import socket
+import subprocess
+import sys
+import textwrap
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+from django.conf import settings
+from django.test import override_settings
+
+from sandcorp_kit.core.errors import FeatureUnavailable
+from sandcorp_kit.core.ext.errors import TestingOnly
+from sandcorp_kit.documents import render, render_child
+from sandcorp_kit.documents.errors import RenderFailed
+from sandcorp_kit.documents.render import FileInput
+from sandcorp_kit.documents.templates import build_html, find, wrap_html
+from tests.documents_helpers import ECHO_COMMAND, PNG
+from tests.vectors import load
+
+weasyprint = pytest.importorskip("weasyprint")
+from pypdf import PdfReader  # noqa: E402 — weasyprint 가 있어야 시험이 의미 있다
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="자식 프로세스 규칙은 POSIX")
+
+STATIC = render.STATIC_ROOT
+
+
+def with_documents(**options: object) -> Any:  # Any: override_settings 컨텍스트
+    return override_settings(
+        SANDCORP_KIT={
+            **settings.SANDCORP_KIT,
+            "DOCUMENTS": {
+                **cast(dict[str, object], settings.SANDCORP_KIT.get("DOCUMENTS", {})),
+                **options,
+            },
+        }
+    )
+
+
+def pdf_text(pdf: bytes) -> str:
+    """쪽마다 공백을 한 칸으로 모아 줄바꿈으로 잇는다(벡터의 판정 기준)."""
+    reader = PdfReader(io.BytesIO(pdf))
+    return "\n".join(" ".join(page.extract_text().split()) for page in reader.pages)
+
+
+# --- 감독자: 가짜 자식으로 시간·메모리·출력 규칙 ---
+
+
+@pytest.fixture
+def echo() -> Iterator[None]:
+    with render.use_command(ECHO_COMMAND):
+        yield
+
+
+def attempt(body: str, files: dict[str, FileInput] | None = None) -> render.Rendered:
+    return render.render(wrap_html(f"<p>{body}</p>", title="t"), files or {})
+
+
+def test_supervisor_returns_pdf_pages_fonts(echo: None) -> None:
+    done = attempt("정상")
+    assert done.pdf.startswith(b"%PDF-") and "정상" in done.pdf.decode()
+    assert (done.pages, done.fonts, dict(done.refused)) == (1, ("Pretendard",), {})
+
+
+@pytest.mark.parametrize(
+    ("mode", "reason"),
+    [
+        ("crash", "crashed"),
+        ("fail", "render_error"),
+        ("junk", "output"),
+        ("notpdf", "output"),
+        ("huge", "output"),
+        ("fonts", "font_fallback"),
+        ("nofonts", "font_fallback"),
+    ],
+)
+def test_supervisor_maps_every_failure_to_render_failed(echo: None, mode: str, reason: str) -> None:
+    with pytest.raises(RenderFailed) as failed:
+        attempt(f"MODE:{mode} 고객 비밀")
+    assert failed.value.code == "render_failed" and failed.value.extra == {"reason": reason}
+    assert "고객 비밀" not in str(failed.value)  # 내용을 싣지 않는다
+
+
+def test_supervisor_memory_limit_is_passed_to_the_child(echo: None) -> None:
+    with with_documents(RENDER_MEMORY_MB=96), pytest.raises(RenderFailed) as failed:
+        attempt("MODE:memory")
+    assert failed.value.reason == "memory"
+
+
+def alive(pid: int) -> bool:
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except OSError:
+        return False
+    return state != "Z"  # 죽었지만 거두지 않은 프로세스는 산 것이 아니다
+
+
+@pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="/proc 이 필요하다")
+def test_supervisor_kills_the_whole_process_group_on_timeout(echo: None, tmp_path: Path) -> None:
+    pidfile = tmp_path / "grandchild.pid"
+    with with_documents(RENDER_TIMEOUT=1), pytest.raises(RenderFailed) as failed:
+        attempt(f"MODE:sleep PIDFILE:{pidfile}")
+    assert failed.value.reason == "timeout"
+    assert not alive(int(pidfile.read_text()))  # 자식이 낳은 프로세스도 같이 죽는다
+
+
+def test_supervisor_without_command_is_unavailable() -> None:
+    with render.use_command(["/nonexistent/renderer"]), pytest.raises(RenderFailed) as failed:
+        attempt("x")
+    assert failed.value.reason == "unavailable"
+
+
+def test_child_gets_no_secrets_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DJANGO_SECRET_KEY", "s3cr3t")
+    monkeypatch.setenv("KIT_KEY_ENCRYPTION_KEY", "s3cr3t")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "s3cr3t")
+    env = render._env()
+    assert "s3cr3t" not in " ".join(env.values()) and "PATH" in env
+
+
+def test_use_command_is_testing_only() -> None:
+    with (
+        override_settings(SANDCORP_KIT={**settings.SANDCORP_KIT, "TESTING": False}),
+        pytest.raises(TestingOnly),
+        render.use_command(ECHO_COMMAND),
+    ):
+        pass
+
+
+def test_limits_default_and_configured() -> None:
+    assert (render.limits().timeout, render.limits().memory_mb) == (30.0, 512)
+    with with_documents(RENDER_TIMEOUT=5, RENDER_MEMORY_MB=64, ALLOWED_FONTS=["Noto Sans KR"]):
+        got = render.limits()
+    assert (got.timeout, got.memory_mb, got.allowed_fonts) == (5.0, 64, ("Noto Sans KR",))
+
+
+@pytest.mark.parametrize(
+    ("family", "ok"),
+    [
+        ("Pretendard", True),
+        ("Pretendard Variable", True),
+        ("Noto Sans KR", True),
+        ("NotoSansKR-Bold", True),
+        ("Arial", False),
+        ("DejaVu Sans", False),
+        ("", False),
+    ],
+)
+def test_font_allowlist(family: str, ok: bool) -> None:
+    assert render.font_allowed(family, render.DEFAULT_ALLOWED_FONTS) is ok
+
+
+def test_require_renderer_reports_missing_weasyprint(monkeypatch: pytest.MonkeyPatch) -> None:
+    render.require_renderer()  # 이 환경에는 있다
+    real = subprocess.run
+    monkeypatch.setattr(
+        "sandcorp_kit.documents.render.subprocess.run",
+        lambda argv, **kw: real([sys.executable, "-I", "-c", "import no_such_module"], **kw),
+    )
+    with pytest.raises(FeatureUnavailable):
+        render.require_renderer()
+
+
+# --- 바깥 자원 정책(자식의 순수 함수) ---
+
+
+@pytest.fixture
+def static_root(tmp_path: Path) -> Path:
+    root = tmp_path / "static"
+    (root / "fonts").mkdir(parents=True)
+    (root / "fonts" / "a.otf").write_bytes(b"font")
+    (root / "logo.png").write_bytes(PNG)
+    (root / "note.txt").write_text("text")
+    outside = tmp_path / "secret.png"
+    outside.write_bytes(PNG)
+    (root / "link.png").symlink_to(outside)
+    (root / "dir.png").mkdir()
+    return root
+
+
+@pytest.mark.parametrize(
+    ("url", "type_"),
+    [
+        ("kit-static:fonts/a.otf", "font/otf"),
+        ("kit-static:/fonts/a.otf", "font/otf"),
+        ("kit-static:fonts/../logo.png", "image/png"),
+        ("kit-static:fonts/%61.otf", "font/otf"),
+    ],
+)
+def test_static_allows_files_inside_the_static_folder(
+    static_root: Path, url: str, type_: str
+) -> None:
+    path, got = render_child.static_file(url, str(static_root))
+    assert (
+        got == type_ and Path(path).is_file() and Path(path).is_relative_to(static_root.resolve())
+    )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "kit-static:",
+        "kit-static:../secret.png",
+        "kit-static:fonts/../../secret.png",
+        "kit-static:%2e%2e/secret.png",
+        "kit-static:..%2fsecret.png",
+        "kit-static:fonts\\..\\..\\secret.png",
+        "kit-static:link.png",  # 폴더 밖을 가리키는 심볼릭 링크
+        "kit-static:dir.png",  # 파일이 아님
+        "kit-static:note.txt",  # 허용 형식 아님
+        "kit-static:missing.png",
+        "kit-static:fonts/a.otf\x00.png",
+        "kit-static:/etc/passwd",
+    ],
+)
+def test_static_refuses_escapes_and_other_kinds(static_root: Path, url: str) -> None:
+    with pytest.raises(render_child.Refusal) as refused:
+        render_child.static_file(url, str(static_root))
+    assert refused.value.reason == "static"
+
+
+FILE_ID = "01HZX3K9M2Q4R5S6T7V8W9XYZ0"
+GIVEN = {
+    FILE_ID: {"content_type": "image/png", "b64": "iVBORw0KGgo="},
+    "0" * 26: {"content_type": "application/pdf", "b64": "JVBERg=="},
+    "1" * 26: {"content_type": "image/png", "b64": "!!not base64!!"},
+}
+
+
+def test_stored_file_gives_only_what_the_parent_handed_over() -> None:
+    assert render_child.stored_file(f"kit-file:{FILE_ID}", GIVEN) == (
+        b"\x89PNG\r\n\x1a\n",
+        "image/png",
+    )
+    for ident in ("Z" * 26, "0" * 26, "1" * 26, "short", FILE_ID.lower(), f"{FILE_ID}/../x"):
+        with pytest.raises(render_child.Refusal) as refused:
+            render_child.stored_file(f"kit-file:{ident}", GIVEN)
+        assert refused.value.reason == "file"
+
+
+@pytest.mark.parametrize(
+    ("url", "reason"),
+    [
+        ("file:///etc/passwd", "file"),
+        ("FILE:///etc/passwd", "file"),
+        ("http://169.254.169.254/latest/meta-data/", "http"),
+        ("https://example.com/a.png", "https"),
+        ("//example.com/a.png", "relative"),
+        ("data:image/png;base64,iVBORw0KGgo=", "data"),
+        ("ftp://example.com/a.png", "ftp"),
+        ("gopher://example.com/", "gopher"),
+        ("javascript:alert(1)", "javascript"),
+        ("a.png", "relative"),
+        ("../a.png", "relative"),
+        ("", "relative"),
+    ],
+)
+def test_resolve_refuses_every_other_scheme(url: str, reason: str) -> None:
+    with pytest.raises(render_child.Refusal) as refused:
+        render_child.resolve(url, str(STATIC), GIVEN)
+    assert refused.value.reason == reason
+
+
+def test_resolve_allows_the_two_schemes(static_root: Path) -> None:
+    assert render_child.resolve("kit-static:logo.png", str(static_root), {})[1] == "image/png"
+    assert render_child.resolve("KIT-FILE:" + FILE_ID, str(static_root), GIVEN)[1] == "image/png"
+
+
+def test_builtin_fonts_are_in_the_static_folder() -> None:
+    for name in ("Pretendard-Regular.otf", "Pretendard-Bold.otf"):
+        assert render_child.static_file(f"kit-static:fonts/{name}", str(STATIC))[1] == "font/otf"
+
+
+def test_set_limits_stops_allocation_and_blocks_sockets() -> None:
+    """한도는 자식 프로세스에서만 건다 — 이 시험 프로세스를 묶지 않도록 따로 띄운다."""
+    code = textwrap.dedent(
+        """
+        import json, sys
+        from sandcorp_kit.documents import render_child as c
+        c.set_limits(200, 5)
+        c.block_network()
+        out = {}
+        try:
+            bytearray(600 * 1024 * 1024)
+        except MemoryError:
+            out["memory"] = True
+        import socket
+        for call in (lambda: socket.socket(), lambda: socket.create_connection(("127.0.0.1", 9)),
+                     lambda: socket.getaddrinfo("example.com", 80)):
+            try:
+                call()
+            except OSError:
+                out["net"] = out.get("net", 0) + 1
+        print(json.dumps(out))
+        """
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=20,
+        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+    )  # fmt: skip
+    assert json.loads(done.stdout) == {"memory": True, "net": 3}
+
+
+# --- 실제 렌더링(세션 fixture 에서 한 번씩) ---
+
+
+def vector_case(name: str, file: str = "documents/render.json") -> dict[str, Any]:
+    return next(c for c in load(file)["cases"] if c["name"] == name)
+
+
+def draw(case: dict[str, Any]) -> render.Rendered:
+    html = build_html(
+        find(case["template"]),
+        case["data"],
+        number=case["number"],
+        issued=date.fromisoformat(case["date"]),
+    )
+    return render.render(html, {})
+
+
+RENDER_CASES = [c["name"] for c in load("documents/render.json")["cases"]]
+
+
+@pytest.fixture(scope="session")
+def drawn() -> dict[str, render.Rendered]:
+    """벡터 사례마다 한 번씩(시험 본문의 CPU 한도에 들지 않는다)."""
+    return {name: draw(vector_case(name)) for name in RENDER_CASES}
+
+
+@pytest.mark.parametrize("name", RENDER_CASES)
+def test_vector_text_pages_and_fonts(name: str, drawn: dict[str, render.Rendered]) -> None:
+    expect = vector_case(name)["expect"]
+    got = drawn[name]
+    assert pdf_text(got.pdf) == expect["text"]
+    assert (got.pages, list(got.fonts)) == (expect["pages"], expect["fonts"])
+    assert dict(got.refused) == {}
+
+
+@pytest.mark.parametrize("name", RENDER_CASES)
+def test_every_font_is_embedded_and_allowed(name: str, drawn: dict[str, render.Rendered]) -> None:
+    """`pdffonts` 대신 pypdf 로: 쪽 자원의 모든 글꼴에 파일이 들어 있고 이름이 허용 계열이다."""
+    reader = PdfReader(io.BytesIO(drawn[name].pdf))
+    seen: set[str] = set()
+    for page in reader.pages:
+        fonts = cast(Any, page["/Resources"]).get("/Font", {})
+        for ref in fonts.values():
+            font = ref.get_object()
+            base = str(font["/BaseFont"]).lstrip("/")
+            descriptor = (
+                font["/DescendantFonts"][0].get_object()["/FontDescriptor"].get_object()
+                if "/DescendantFonts" in font
+                else font["/FontDescriptor"].get_object()
+            )
+            assert {"/FontFile", "/FontFile2", "/FontFile3"} & set(descriptor), base  # 내장
+            assert render.font_allowed(base.split("+", 1)[-1], render.DEFAULT_ALLOWED_FONTS), base
+            seen.add(base)
+    assert seen
+
+
+BOUNDARY = load("documents/boundary.json")
+BOUNDARY_NAMES = [c["name"] for c in BOUNDARY["cases"]]
+
+
+@pytest.fixture(scope="session")
+def boundary() -> dict[str, render.Rendered]:
+    out: dict[str, render.Rendered] = {}
+    for case in BOUNDARY["cases"]:
+        out[case["name"]] = render.render(wrap_html(case["body"], title="t"), {})
+    return out
+
+
+@pytest.mark.parametrize("name", BOUNDARY_NAMES)
+def test_hostile_resources_are_dropped_and_counted(
+    name: str, boundary: dict[str, render.Rendered]
+) -> None:
+    expect = next(c for c in BOUNDARY["cases"] if c["name"] == name)["expect"]
+    got = boundary[name]
+    assert pdf_text(got.pdf) == expect["text"]  # 본문만 — 그 자원의 내용은 없다
+    assert sum(got.refused.values()) >= 1  # 자식의 fetcher 가 거부했다(요청은 나가지 않는다)
+    assert b"root:" not in got.pdf
+
+
+@dataclass
+class Probed:
+    rendered: render.Rendered
+    connections: int
+
+
+@pytest.fixture(scope="session")
+def probed() -> Probed:
+    """로컬 서버 주소를 이미지로 건 문서 — 서버가 받은 연결 수를 센다."""
+    with socket.socket() as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen(5)
+        server.settimeout(0.3)
+        port = server.getsockname()[1]
+        body = (
+            f'<p>본문</p><img src="http://127.0.0.1:{port}/a.png">'
+            f"<style>p {{ background: url(http://127.0.0.1:{port}/b.png); }}</style>"
+        )
+        done = render.render(wrap_html(body, title="t"), {})
+        count = 0
+        try:
+            while True:
+                server.accept()[0].close()
+                count += 1
+        except TimeoutError:
+            pass
+    return Probed(done, count)
+
+
+def test_no_request_reaches_the_network(probed: Probed) -> None:
+    assert probed.connections == 0
+    assert sum(probed.rendered.refused.values()) == 2 and probed.rendered.refused["http"] == 2
+
+
+@pytest.fixture(scope="session")
+def with_files() -> render.Rendered:
+    """`kit-file:` — 준 이미지는 들어가고, 안 준 것·PDF 는 빠진다. 허용 글꼴은 그대로."""
+    body = (
+        f'<p>그림</p><img src="kit-file:{FILE_ID}" width="40" height="40">'
+        f'<img src="kit-file:{"0" * 26}"><img src="kit-file:{"Z" * 26}">'
+    )
+    files = {FILE_ID: FileInput("image/png", PNG), "0" * 26: FileInput("application/pdf", b"%PDF-")}
+    return render.render(wrap_html(body, title="t"), files)
+
+
+def test_given_image_is_embedded_and_others_are_dropped(with_files: render.Rendered) -> None:
+    reader = PdfReader(io.BytesIO(with_files.pdf))
+    assert len(reader.pages[0].images) == 1
+    assert dict(with_files.refused) == {"file": 2}
+
+
+@pytest.fixture(scope="session")
+def giant_table() -> BaseException | None:
+    """거대 표 — 시간 한도 안에 끝나지 않으면 자식을 죽이고 `render_failed`."""
+    rows = "<tr><td>가</td><td>나</td><td>다</td></tr>" * 150_000
+    with with_documents(RENDER_TIMEOUT=0.7):
+        try:
+            render.render(wrap_html(f"<table>{rows}</table>", title="t"), {})
+        except RenderFailed as failed:
+            return failed
+    return None
+
+
+def test_giant_table_is_killed_at_the_time_limit(giant_table: BaseException | None) -> None:
+    assert isinstance(giant_table, RenderFailed) and giant_table.reason == "timeout"

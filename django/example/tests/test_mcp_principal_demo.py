@@ -50,7 +50,9 @@ def test_staff_session_calls_mcp_without_oauth_token() -> None:
         assert "list_bookings" in {t["name"] for t in listed}
         result = post(staff, call, token=None).json()["result"]
         names = [item["student__name"] for item in result["structuredContent"]["items"]]
-        assert names == ["한빛 학생"]  # 테넌트 격리 — 다솜 학생은 안 보인다
+        assert names == [
+            "한***생"
+        ]  # 테넌트 격리 — 다솜 학생은 안 보인다. 이름은 마스킹(원문 열람 스코프 없음)
         event = AuditEvent.objects.get(action="mcp.tool.called")
         assert (event.via, event.actor_sub) == ("mcp", str(director.user_id))
         # 다른 테넌트로 바꿔 부르면 멤버십이 없어 거부된다

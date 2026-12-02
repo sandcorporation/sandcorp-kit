@@ -26,7 +26,12 @@ INSTALLED_APPS = [
     "sandcorp_kit.jobs",
     "sandcorp_kit.sheets",
     "sandcorp_kit.ai",
+    "sandcorp_kit.storage",
+    "sandcorp_kit.payments",
+    "sandcorp_kit.documents",
+    "sandcorp_kit.privacy",
     "booking",
+    "public",
 ]
 
 # 시험 전용 앱(`django/tests/kit_testapp` — 전이표 등 키트 도구의 시험 모델). pytest 가 `django/` 를
@@ -41,6 +46,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "public.middleware.PublicDemoMiddleware",
     "sandcorp_kit.audit.middleware.AuditMiddleware",
     "sandcorp_kit.auth.resource.BearerMiddleware",
     "sandcorp_kit.core.middleware.TenantMiddleware",
@@ -87,14 +93,35 @@ TIME_ZONE = "Asia/Seoul"
 LANGUAGE_CODE = "ko-kr"
 
 # 공개 데모 모드 — 환경 변수를 옮기는 것은 프로젝트 settings 다(키트는 환경 변수를 읽지 않는다).
-DEMO_MODE = os.environ.get("DEMO_MODE") == "1"
+# 공개 데모(K33): `DEMO_PUBLIC=1` 이면 체험 계정·IP 한도·방문자 임시 테넌트·끈 입구가 켜지고
+# `DEMO_MODE` 도 함께 켜진다(fake 만).
+DEMO_PUBLIC = os.environ.get("DEMO_PUBLIC") == "1"
+DEMO_MODE = DEMO_PUBLIC or os.environ.get("DEMO_MODE") == "1"
+CLAUDE_CLIENT = "https://claude.ai/oauth/mcp-oauth-client-metadata"
+STORAGE_ROOT = os.environ.get("KIT_STORAGE_ROOT", "")
+# 파기 원장 폴더 — 백업 경로·운영 DB 와 따로 둔다. 없으면 암묵 fake(데모·시험).
+PURGE_LEDGER_ROOT = os.environ.get("KIT_PURGE_LEDGER_ROOT", "")
 
 # 데모는 학원 여럿을 한 서버에 둔다. `TENANT_DOMAIN` 은 예약 도메인(.test)만 쓴다.
 SANDCORP_KIT = {
     "TENANCY": os.environ.get("KIT_TENANCY", "multi"),
     "TENANT_DOMAIN": "academy.test",
     # 감사 행마다 앞 행 해시를 잇는다(spec/modules/audit.md 「해시 사슬」).
-    "AUDIT": {"HASH_CHAIN": True},
+    "AUDIT": {
+        "HASH_CHAIN": True,
+        # 프록시(Next·Caddy) 뒤에서 방문자 IP 를 읽는다 — 신뢰할 프록시 CIDR(쉼표).
+        **(
+            {"TRUSTED_PROXIES": os.environ["KIT_TRUSTED_PROXIES"].split(",")}
+            if os.environ.get("KIT_TRUSTED_PROXIES")
+            else {}
+        ),
+    },
+    # 서명 링크의 바깥 주소 — `documents_urls` 를 붙인 곳(placeholder, 실제 주소는 배포가 정한다).
+    "DOCUMENTS": {"SIGN_BASE_URL": "https://demo.example.com/kit/documents"},
+    # 개인정보 접속기록(spec/modules/privacy.md) — 보관 1년, 내보내기엔 사유를 받는다.
+    # 백업 보관 기간은 키 폐기(`kit_privacy destroy`)의 대기 기간. 키는 환경 변수
+    # `KIT_ENCRYPTION_KEYS`·`KIT_BLIND_INDEX_KEY` — 없으면 데모·시험에서만 개발 키.
+    "PRIVACY": {"ACCESS_LOG_RETENTION": "1y", "REQUIRE_REASON": True, "BACKUP_RETENTION": "6m"},
     "EMAIL_BACKEND": "django.core.mail.backends.console.EmailBackend",
     # 관리자 로그인(spec/modules/auth.md). 재설정 메일은 콘솔로 나간다.
     "AUTH": {
@@ -103,21 +130,34 @@ SANDCORP_KIT = {
         "TOTP_ISSUER": "booking-settlement",
         "KEY_ENCRYPTION_KEY": os.environ.get("KIT_KEY_ENCRYPTION_KEY") or secrets.token_urlsafe(32),
         # 소셜 로그인. 시험은 가짜 제공자(`sandcorp_kit.auth.testing.FakeProviders`)로 돈다.
-        "PROVIDERS": {
-            name: {
-                "client_id": os.environ.get(f"KIT_{name.upper()}_CLIENT_ID", f"demo-{name}"),
-                "client_secret": os.environ.get(f"KIT_{name.upper()}_CLIENT_SECRET", "demo"),
+        # 공개 데모는 소셜 로그인을 끈다(공용 체험 계정만).
+        "PROVIDERS": (
+            {}
+            if DEMO_PUBLIC
+            else {
+                name: {
+                    "client_id": os.environ.get(f"KIT_{name.upper()}_CLIENT_ID", f"demo-{name}"),
+                    "client_secret": os.environ.get(f"KIT_{name.upper()}_CLIENT_SECRET", "demo"),
+                }
+                for name in ("google", "kakao", "naver")
             }
-            for name in ("google", "kakao", "naver")
-        },
+        ),
         # 인가 서버(spec/modules/auth.md 「인가 서버」): 학원 앱·MCP 커넥터가 토큰을 받는다.
         "ISSUER": "https://api.academy.test",
         "RESOURCES": ["https://api.academy.test/api", "https://api.academy.test/mcp"],
-        "SCOPES": ["booking.read", "booking.update", "inquiry.read", "inquiry.reply"],
+        "SCOPES": [
+            "booking.read",
+            "booking.update",
+            "inquiry.read",
+            "inquiry.reply",
+            "payments.refund",
+        ],
         "LOGIN_URL": "/kit/auth/login/",
         # claude.ai 처럼 메타데이터 문서 주소를 client_id 로 쓰는 공개 클라이언트.
         "CIMD": True,
         "CIMD_SCOPES": ["booking.read", "booking.update", "inquiry.read", "inquiry.reply"],
+        # 공개 데모는 claude.ai 의 고정 클라이언트만 받는다(그 밖의 주소는 조회하지 않는다).
+        **({"CIMD_ALLOW": [CLAUDE_CLIENT]} if DEMO_PUBLIC else {}),
         # 자원 서버: 학원 본사 IdP(가상)의 토큰으로 예약 API 를 부른다. 시험은 가짜 IdP.
         "TRUSTED_ISSUERS": [
             {
@@ -172,17 +212,57 @@ SANDCORP_KIT = {
             "booking.update": "예약 고치기",
             "inquiry.read": "문의 보기",
             "inquiry.reply": "문의 답장 보내기",
+            "payments.refund": "결제 환불 요청(직원 승인 필요)",
         },
     },
     # 바깥 구현 자리(M0.1). 공개 데모는 `DEMO_MODE=1` — 모든 알림 채널이 fake 이고 fake 아닌
     # 바인딩은 기동·해석에서 거부된다. 개발 중 fake 를 쓰려면 `KIT_ALLOW_FAKE=1`.
     "DEMO_MODE": DEMO_MODE,
+    **(
+        {
+            # 공개 데모(K33): 요청은 서명한 방문자 쿠키의 임시 테넌트로만 해석한다.
+            "TENANT_RESOLVERS": [
+                "sandcorp_kit.core.tenancy.from_token_claim",
+                "public.resolver.from_visitor",
+            ],
+            "DEMO_PUBLIC": {"PASSWORD": os.environ.get("DEMO_PASSWORD", "demo-pass-1234")},
+        }
+        if DEMO_PUBLIC
+        else {}
+    ),
     "ALLOW_FAKE": os.environ.get("KIT_ALLOW_FAKE") == "1",
     "SLOTS": {
         "notify.channel": (
             dict.fromkeys(("email", "sms", "lms", "alimtalk"), "fake")
             if DEMO_MODE
             else {"email": "smtp"}
+        ),
+        # 파일 저장소(M11): `KIT_STORAGE_ROOT` 가 있으면 그 폴더(local), 없으면 암묵 fake.
+        **({"storage.backend": "local"} if STORAGE_ROOT and not DEMO_MODE else {}),
+        **({"privacy.ledger": "local"} if PURGE_LEDGER_ROOT and not DEMO_MODE else {}),
+    },
+    # 공개 데모(DEMO_MODE)는 저장소·원장 폴더 환경 변수가 와도 local 계정을 만들지 않는다 —
+    # `kit_check --demo` 가 fake 아닌 어댑터를 거부한다(SLOTS 와 같은 조건).
+    "ADAPTERS": {
+        **(
+            {
+                "storage.backend": {
+                    "local": {"default": {"ID": "local-demo", "OPTIONS": {"ROOT": STORAGE_ROOT}}}
+                }
+            }
+            if STORAGE_ROOT and not DEMO_MODE
+            else {}
+        ),
+        **(
+            {
+                "privacy.ledger": {
+                    "local": {
+                        "default": {"ID": "ledger-demo", "OPTIONS": {"ROOT": PURGE_LEDGER_ROOT}}
+                    }
+                }
+            }
+            if PURGE_LEDGER_ROOT and not DEMO_MODE
+            else {}
         ),
     },
     # 학원 역할(spec/modules/perm.md 「데모」). owner 는 `*`.
@@ -202,13 +282,30 @@ SANDCORP_KIT = {
                     "ai.approve",
                     "ai.manage",
                     "inquiry.*",
+                    "payments.*",
+                    "documents.*",
+                    "privacy.reveal",
+                    "privacy.read",
                 ],
             },
             "staff": {
                 "name": "강사",
-                "scopes": ["booking.read", "booking.update", "audit.read"],
+                "scopes": [
+                    "booking.read",
+                    "booking.update",
+                    "audit.read",
+                    "payments.pay",
+                    "payments.read",
+                    "documents.issue",
+                    "documents.read",
+                ],
             },
             "viewer": {"name": "열람자", "scopes": ["booking.read"]},
+            # 수강생 정보를 고치고 연락처는 마스킹으로만 본다 — `privacy.reveal`(원문)은 없다.
+            "registrar": {
+                "name": "교무",
+                "scopes": ["booking.read", "student.update", "student.read_contact"],
+            },
             # 문의 답장 — AI 초안을 올리고 다른 상담 직원의 초안을 승인한다(spec/modules/ai.md).
             "counselor": {
                 "name": "상담",
@@ -244,6 +341,31 @@ LOGGING = {
     "root": {"handlers": ["console"], "level": "WARNING"},
 }
 ALLOWED_HOSTS += [".academy.test"]
+ALLOWED_HOSTS += [h for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "").split(",") if h]
+
+# 운영 배포(ops/django/compose.yml) — 환경 변수가 있을 때만 켠다. 시험·개발은 그대로.
+if os.environ.get("DJANGO_BEHIND_PROXY") == "1":  # TLS 는 앞단 프록시(caddy)가 끝낸다
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+SECURE_HSTS_SECONDS = int(os.environ.get("DJANGO_HSTS_SECONDS", "0"))
+if os.environ.get("EMAIL_HOST"):  # 알림·감시 메일 — 시험용 SMTP 포획기(MailHog)도 이 길로 받는다
+    SANDCORP_KIT["EMAIL_BACKEND"] = "django.core.mail.backends.smtp.EmailBackend"
+    EMAIL_HOST = os.environ["EMAIL_HOST"]
+    EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "25"))
+    EMAIL_TIMEOUT = int(os.environ.get("EMAIL_TIMEOUT", "10"))
+    EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS") == "1"
+if os.environ.get("KIT_BACKUP_STATUS_FILE"):
+    SANDCORP_KIT["BACKUP"] = {
+        "STATUS_FILE": os.environ["KIT_BACKUP_STATUS_FILE"],
+        "DESTINATION": os.environ.get("KIT_BACKUP_DESTINATION", "/backup"),
+    }
+if os.environ.get("KIT_WATCHDOG_EMAIL"):
+    SANDCORP_KIT["WATCHDOG"] = {
+        "EMAIL": [a for a in os.environ["KIT_WATCHDOG_EMAIL"].split(",") if a],
+        "TENANT": os.environ.get("KIT_WATCHDOG_TENANT", ""),
+        "STATE_FILE": os.environ.get("KIT_WATCHDOG_STATE", "/state/watchdog.json"),
+        "INTERVAL": int(os.environ.get("KIT_WATCHDOG_INTERVAL", "300")),
+        "DISK": {"PATHS": [p for p in os.environ.get("KIT_WATCHDOG_DISK", "/").split(",") if p]},
+    }
 
 # 데모 프런트(`example/web`, Next.js)가 `/kit/*`·`/api/*` 를 이 서버로 넘긴다.
 # 브라우저 Origin 은 프런트 주소다(쉼표로 여럿).

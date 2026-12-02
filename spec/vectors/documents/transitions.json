@@ -1,0 +1,44 @@
+{
+  "model": "kit_documents.Document",
+  "field": "status",
+  "kinds": {
+    "draft": "open",
+    "issued": "open",
+    "signed": "done",
+    "void": "done"
+  },
+  "initial": [
+    "draft"
+  ],
+  "edges": {
+    "issue": {
+      "from": [
+        "draft"
+      ],
+      "to": "issued",
+      "manual": false
+    },
+    "reissue": {
+      "from": [
+        "issued"
+      ],
+      "to": "issued",
+      "manual": false
+    },
+    "sign": {
+      "from": [
+        "issued"
+      ],
+      "to": "signed",
+      "manual": false
+    },
+    "void": {
+      "from": [
+        "draft",
+        "issued"
+      ],
+      "to": "void",
+      "manual": false
+    }
+  }
+}

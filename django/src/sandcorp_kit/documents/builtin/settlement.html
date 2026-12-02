@@ -1,0 +1,18 @@
+{% if data.logo %}<img class="logo" src="{{ data.logo|kit_file }}" alt="">{% endif %}
+<h1>정산서</h1>
+<p class="no">번호 {{ doc.number }} · 발행일 {{ doc.date }}</p>
+<table class="meta">
+  <tr><th>정산 기간</th><td>{{ data.period }}</td></tr>
+  <tr><th>발행처</th><td>{{ data.issuer }}</td></tr>
+</table>
+<h2>대상별 정산</h2>
+<table>
+  <thead><tr><th>대상</th><th class="num">건수</th><th class="num">매출</th><th class="num">환불</th><th class="num">수수료</th><th class="num">정산액</th></tr></thead>
+  <tbody>
+    {% for line in data.lines %}
+    <tr><td>{{ line.target }}</td><td class="num">{{ line.payment_count|count }}</td><td class="num">{{ line.gross|won }}</td><td class="num">{{ line.refunded|won }}</td><td class="num">{{ line.fee|won }}</td><td class="num">{{ line.payout|won }}</td></tr>
+    {% endfor %}
+    <tr class="total"><td>합계</td><td class="num">{{ data.lines|sum_of:"payment_count"|count }}</td><td class="num">{{ data.lines|sum_of:"gross"|won }}</td><td class="num">{{ data.lines|sum_of:"refunded"|won }}</td><td class="num">{{ data.lines|sum_of:"fee"|won }}</td><td class="num">{{ data.lines|sum_of:"payout"|won }}</td></tr>
+  </tbody>
+</table>
+{% if data.note %}<p class="note">{{ data.note }}</p>{% endif %}

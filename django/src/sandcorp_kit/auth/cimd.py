@@ -135,6 +135,12 @@ def enabled() -> bool:
     return bool(auth_section().get("CIMD", False))
 
 
+def allowed(url: str) -> bool:
+    """`CIMD_ALLOW`(주소 목록)가 있으면 그 주소만 — 목록 밖은 조회하지 않는다(공개 데모 K33)."""
+    allow = auth_section().get("CIMD_ALLOW")
+    return allow is None or url in cast(Sequence[str], allow)
+
+
 def is_metadata_url(client_id: str) -> bool:
     return client_id.startswith("https://")
 
@@ -191,6 +197,9 @@ def _room_for_new_client(at: datetime) -> bool:
 def client_from_metadata(url: str) -> OAuthClient | None:
     """주소의 메타데이터 문서로 정한 공개 클라이언트. CIMD 가 꺼졌거나 문서를 못 받으면 None."""
     if not enabled() or len(url) > 512:
+        return None
+    if not allowed(url):
+        record_security("auth.cimd.rejected", "not_allowed", meta={"client_id": url})
         return None
     row = OAuthClient.objects.filter(client_id=url).first()
     if row is not None and not row.active:

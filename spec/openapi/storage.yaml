@@ -1,0 +1,208 @@
+openapi: 3.1.0
+info:
+  title: sandcorp-kit storage — 파일 저장소
+  version: 0.1.0
+  description: >-
+    규약 본문은 spec/modules/storage.md. 데모(django/example)는 `/kit/storage/` 아래에 둔다.
+    권한은 purpose 의 `write_scope`(올리기·지우기)·`read_scope`(조회·내려받기). 다른 테넌트의
+    파일·지운 파일은 404. 오류 형식은 core.yaml 과 같다.
+tags:
+  - name: storage
+paths:
+  /kit/storage/uploads:
+    post:
+      tags: [storage]
+      operationId: beginUpload
+      summary: 올리기 시작 — 임시 키에 서명된 PUT 주소
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BeginUpload"}
+      responses:
+        "201":
+          description: pending 파일과 서명된 PUT(300초)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Upload"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /kit/storage/files/{id}/complete:
+    post:
+      tags: [storage]
+      operationId: completeUpload
+      summary: 임시 객체를 검증해 불변 키로 옮기고 ready(멱등)
+      description: 선언과 다르면 409 `upload_mismatch`(`reason` ∈ missing·size·sha256·content_type·changed).
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/FileId"
+      responses:
+        "200":
+          description: ready 파일
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/File"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /kit/storage/files/{id}:
+    get:
+      tags: [storage]
+      operationId: getFile
+      summary: 파일
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/FileId"
+      responses:
+        "200":
+          description: 파일
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/File"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [storage]
+      operationId: deleteFile
+      summary: 지우기(상태 deleted, 객체 삭제)
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/FileId"
+      responses:
+        "204": {description: 지움}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /kit/storage/files/{id}/download:
+    get:
+      tags: [storage]
+      operationId: downloadUrl
+      summary: 서명된 GET 주소(ready 만)
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/FileId"
+      responses:
+        "200":
+          description: 300초짜리 주소
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url, expires_in]
+                properties:
+                  url: {type: string}
+                  expires_in: {type: integer, example: 300}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /kit/storage/o/{key}:
+    get:
+      tags: [storage]
+      operationId: signedGet
+      summary: local·fake 어댑터의 서명 GET 끝점 — 서명만 본다(세션·토큰 없음)
+      description: 서명이 틀리거나 만료면 403 `bad_signature`. `attachment`·`nosniff`·`no-store` 로 내려보낸다.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Key"
+      responses:
+        "200":
+          description: 바이트
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+    put:
+      tags: [storage]
+      operationId: signedPut
+      summary: local·fake 어댑터의 서명 PUT 끝점 — 임시 키에만
+      description: 본문 형식·길이가 서명과 다르면 403 `bad_signature`.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Key"
+      requestBody:
+        required: true
+        content:
+          "*/*":
+            schema: {type: string, format: binary}
+      responses:
+        "200": {description: 저장됨}
+        "403": {$ref: "#/components/responses/Error"}
+components:
+  parameters:
+    X-Tenant:
+      name: X-Tenant
+      in: header
+      required: false
+      description: 다중 테넌트에서 테넌트 slug(spec/modules/core.md 「요청 해석」)
+      schema: {type: string}
+    FileId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, description: ULID}
+    Key:
+      name: key
+      in: path
+      required: true
+      schema: {type: string}
+  responses:
+    Error:
+      description: 오류 형식(core.yaml)
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+          example: {error: upload_rejected, message: 올릴 수 없는 파일, fields: {size: [too_large]}}
+  schemas:
+    Error:
+      type: object
+      required: [error, message, fields]
+      properties:
+        error: {type: string}
+        message: {type: string}
+        fields:
+          type: object
+          additionalProperties: {type: array, items: {type: string}}
+    BeginUpload:
+      type: object
+      required: [purpose, name, size, content_type, sha256]
+      properties:
+        purpose: {type: string, example: student_attachment}
+        name: {type: string, maxLength: 255, example: 안내문.pdf}
+        size: {type: integer, minimum: 1}
+        content_type: {type: string, example: application/pdf}
+        sha256: {type: string, pattern: "^[0-9a-f]{64}$"}
+        related: {type: string}
+    File:
+      type: object
+      required: [id, name, size, content_type, sha256, purpose, related, status, created_at, ready_at]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        size: {type: integer}
+        content_type: {type: string}
+        sha256: {type: string}
+        purpose: {type: string}
+        related: {type: string}
+        status: {type: string, enum: [pending, ready, deleted]}
+        created_at: {type: string, format: date-time}
+        ready_at: {type: [string, "null"], format: date-time}
+    Upload:
+      type: object
+      required: [file, upload]
+      properties:
+        file: {$ref: "#/components/schemas/File"}
+        upload:
+          type: object
+          required: [url, method, headers]
+          properties:
+            url: {type: string, description: 임시 키에만 쓰는 서명된 PUT 주소(300초)}
+            method: {type: string, enum: [PUT]}
+            headers:
+              type: object
+              additionalProperties: {type: string}

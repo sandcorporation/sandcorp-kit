@@ -25,7 +25,7 @@ Mode = Literal["create", "upsert"]
 SaveRow = Callable[[Principal, Mapping[str, object], models.Model | None], object]
 ROW_CODES = frozenset(
     {"required", "invalid_type", "invalid_choice", "duplicate_in_file", "not_found", "exists"}
-    | {"forbidden", "invalid_phone"}
+    | {"forbidden", "invalid_phone", "masked_value"}
 )
 
 

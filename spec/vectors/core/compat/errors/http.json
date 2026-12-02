@@ -1437,6 +1437,441 @@
         "security": false,
         "signal": 1
       }
+    },
+    {
+      "name": "storage_signing_BadSignature",
+      "class": "sandcorp_kit.storage.signing.BadSignature",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 403,
+        "body": {
+          "error": "bad_signature",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": true,
+        "signal": 1
+      }
+    },
+    {
+      "name": "storage_errors_UploadRejected",
+      "class": "sandcorp_kit.storage.errors.UploadRejected",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "upload_rejected",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "storage_errors_UploadMismatch",
+      "class": "sandcorp_kit.storage.errors.UploadMismatch",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        },
+        "extra": {
+          "reason": "sha256"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "upload_mismatch",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          },
+          "reason": "sha256"
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "payments_errors_PaymentMismatch",
+      "class": "sandcorp_kit.payments.errors.PaymentMismatch",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        },
+        "extra": {
+          "reasons": "amount"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "payment_mismatch",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          },
+          "reasons": "amount"
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "payments_errors_RefundNotAllowed",
+      "class": "sandcorp_kit.payments.errors.RefundNotAllowed",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        },
+        "extra": {
+          "reason": "exceeds"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "refund_not_allowed",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          },
+          "reason": "exceeds"
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "payments_errors_OrderNotPayable",
+      "class": "sandcorp_kit.payments.errors.OrderNotPayable",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        },
+        "extra": {
+          "status": "paid"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "order_not_payable",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          },
+          "status": "paid"
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "payments_errors_SettlementConflict",
+      "class": "sandcorp_kit.payments.errors.SettlementConflict",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        },
+        "extra": {
+          "reason": "overlap"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "settlement_conflict",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          },
+          "reason": "overlap"
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "payments_errors_PeriodClosed",
+      "class": "sandcorp_kit.payments.errors.PeriodClosed",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "settlement_period_closed",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "payments_errors_Uncertain",
+      "class": "sandcorp_kit.payments.errors.Uncertain",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 500,
+        "body": {
+          "error": "payment_uncertain",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "payments_errors_GatewayRejected",
+      "class": "sandcorp_kit.payments.errors.GatewayRejected",
+      "args": [
+        "REJECT_CARD_COMPANY",
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "payment_rejected",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          },
+          "pg_code": "REJECT_CARD_COMPANY"
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "payments_errors_WebhookRejected",
+      "class": "sandcorp_kit.payments.errors.WebhookRejected",
+      "args": [
+        "signature_invalid",
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": {
+          "error": "invalid_signature",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "documents_errors_RenderFailed",
+      "class": "sandcorp_kit.documents.errors.RenderFailed",
+      "args": [
+        "timeout",
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 500,
+        "body": {
+          "error": "render_failed",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          },
+          "reason": "timeout"
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "documents_errors_UnknownTemplate",
+      "class": "sandcorp_kit.documents.errors.UnknownTemplate",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "unknown_template",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "documents_errors_DocumentConflict",
+      "class": "sandcorp_kit.documents.errors.DocumentConflict",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        },
+        "extra": {
+          "reason": "state"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "document_conflict",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          },
+          "reason": "state"
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
     }
   ]
 }

@@ -62,8 +62,13 @@ def _body(response: object) -> bytes:
     return b"".join(response.streaming_content)  # type: ignore[arg-type]
 
 
-def _sheet(client: Client, query: str = "") -> list[list[object]]:
-    response = client.get(f"{URL}?{query}", headers=HANBIT)
+REASON = "reason=%EC%9B%94%EB%A7%90+%EC%A0%95%EC%82%B0"  # 월말 정산
+
+
+def _sheet(client: Client, query: str = "", *, reveal: bool = False) -> list[list[object]]:
+    """개인정보 열이 든 내보내기는 사유가 필요하고, 원문은 `reveal=1`(+ `privacy.reveal`)로만."""
+    extra = f"&{REASON}" + ("&reveal=1" if reveal else "")
+    response = client.get(f"{URL}?{query}{extra}", headers=HANBIT)
     assert response.status_code == 200, response.content
     assert response["Content-Disposition"] == 'attachment; filename="bookings.xlsx"'
     book = load_workbook(BytesIO(_body(response)))
@@ -76,7 +81,9 @@ def _sheet(client: Client, query: str = "") -> list[list[object]]:
 
 
 def test_director_exports_filtered_list_as_xlsx(world: World) -> None:
-    rows = _sheet(world.director, "filter[status__in]=confirmed,requested&sort=student__name")
+    rows = _sheet(
+        world.director, "filter[status__in]=confirmed,requested&sort=student__name", reveal=True
+    )
     assert rows[0] == ["번호", "상태", "수업 시작", "수업", "학생", "연락처", "메모"]
     assert [r[1:] for r in rows[1:]] == [
         ["확정", datetime(2026, 3, 5, 18, 0), "수학 1반", "가상 학생 김", "010-0000-1234", "=1+1"],
@@ -90,7 +97,9 @@ def test_phone_column_is_formatted_and_old_values_stay_as_typed(world: World) ->
     with with_tenant(hanbit):
         Student.objects.filter(name="가상 학생 김").update(phone="+821000001234")
         Student.objects.filter(name="가상 학생 이").update(phone="옛 값 0000")
-    rows = _sheet(world.director, "filter[status__in]=confirmed,requested&sort=student__name")
+    rows = _sheet(
+        world.director, "filter[status__in]=confirmed,requested&sort=student__name", reveal=True
+    )
     assert [r[5] for r in rows[1:]] == ["010-0000-1234", "옛 값 0000"]
 
 
@@ -103,7 +112,9 @@ def test_instructor_gets_no_contact_column(world: World) -> None:
 
 
 def test_csv_prefixes_formula_like_values(world: World) -> None:
-    response = world.director.get(f"{URL}?format=csv&sort=-status", headers=HANBIT)
+    response = world.director.get(
+        f"{URL}?format=csv&sort=-status&{REASON}&reveal=1", headers=HANBIT
+    )
     assert response["Content-Type"] == "text/csv; charset=utf-8"
     body = _body(response)
     assert body.startswith(b"\xef\xbb\xbf")
@@ -117,7 +128,7 @@ def test_csv_prefixes_formula_like_values(world: World) -> None:
 
 
 def test_csv_cp949(world: World) -> None:
-    response = world.director.get(f"{URL}?format=csv&encoding=cp949", headers=HANBIT)
+    response = world.director.get(f"{URL}?format=csv&encoding=cp949&{REASON}", headers=HANBIT)
     assert response["Content-Type"] == "text/csv; charset=cp949"
     assert _body(response).decode("cp949").startswith("번호,상태")
 
@@ -133,7 +144,7 @@ def test_bad_query_is_rejected(world: World, query: str) -> None:
 
 def test_huge_export_needs_storage(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(export, "EXPORT_MAX_ROWS", 2)
-    response = world.director.get(URL, headers=HANBIT)
+    response = world.director.get(f"{URL}?{REASON}", headers=HANBIT)
     assert response.status_code == 501
     assert response.json()["module"] == "storage"
 

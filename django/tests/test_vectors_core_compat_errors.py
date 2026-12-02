@@ -287,6 +287,7 @@ def test_worker(case: Case, clock: FixedClock, monkeypatch: pytest.MonkeyPatch) 
 # --- direct(웹훅·readyz) ---
 
 DIRECT = load("core/compat/errors/direct.json")
+CORE_READY_CHECKS = frozenset({"db", "outbox", "worker", "ops"})
 
 
 def _webhook(op: str) -> Response:
@@ -360,9 +361,12 @@ def observe_direct(case: Case) -> dict[str, object]:
             assert op == "readyz_worker_stale", op
         response = Client().get("/readyz")
     new = AuditEvent.objects.exclude(pk__in=before).order_by("action")
+    body = json.loads(response.content)
+    if op.startswith("readyz_"):  # 설치한 모듈이 더하는 항목(privacy)은 이 벡터 밖이다
+        body["checks"] = {k: v for k, v in body["checks"].items() if k in CORE_READY_CHECKS}
     seen: dict[str, object] = {
         "status": response.status_code,
-        "body": json.loads(response.content),
+        "body": body,
         "audit_actions": [event.action for event in new],
     }
     if op.startswith(("bearer_", "mcp_")):

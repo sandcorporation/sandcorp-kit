@@ -1,0 +1,55 @@
+{
+  "model": "kit_documents.SignRequest",
+  "field": "status",
+  "kinds": {
+    "declined": "done",
+    "expired": "done",
+    "locked": "done",
+    "sent": "open",
+    "signed": "done",
+    "viewed": "open"
+  },
+  "initial": [
+    "sent"
+  ],
+  "edges": {
+    "decline": {
+      "from": [
+        "sent",
+        "viewed"
+      ],
+      "to": "declined",
+      "manual": false
+    },
+    "expire": {
+      "from": [
+        "sent",
+        "viewed"
+      ],
+      "to": "expired",
+      "manual": false
+    },
+    "lock": {
+      "from": [
+        "sent",
+        "viewed"
+      ],
+      "to": "locked",
+      "manual": false
+    },
+    "sign": {
+      "from": [
+        "viewed"
+      ],
+      "to": "signed",
+      "manual": false
+    },
+    "view": {
+      "from": [
+        "sent"
+      ],
+      "to": "viewed",
+      "manual": false
+    }
+  }
+}

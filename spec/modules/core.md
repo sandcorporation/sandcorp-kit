@@ -142,6 +142,9 @@ T001–T003 의 금지 이름(`RawSQL`·`raw`·`extra`·`cursor`·`add_extra`·`
 | `kit_core.E004` | `TenantManager` 가 아닌 매니저가 하나라도 있다(두 번째 `models.Manager()` 포함) |
 | `kit_core.E003` | `TENANCY` 값이 `single`·`multi` 가 아니다 |
 | `kit_core.E161` | MySQL 8.0.17 미만에 연결돼 있다(`Tags.database` — `check --database`·`migrate`). 외부 식별자 열(`kit_auth.0006`)의 NO PAD 이진 collation 이 없다. MariaDB·PostgreSQL·SQLite 는 해당 없음 |
+| `kit_core.E171` | `BlindIndexField` 의 원본 열이 `EncryptedField` 가 아니다 |
+| `kit_core.E172` | `EncryptedField` 를 쓰는 모델이 있는데 `cryptography` 가 없다(extras `privacy`) |
+| `kit_core.E173` | 암호화 키 묶음 설정이 틀렸다(키 없음·형식·묶음 id 겹침). 키 값은 메시지에 없다 |
 | `kit_core.E141` | 기본 메일 연결(5.2–6.0 `EMAIL_BACKEND`, 6.1 `MAILERS` 의 모든 별칭)이 `sandcorp_kit.core.mail.GuardedBackend` 가 아니다, 또는 `SANDCORP_KIT["EMAIL_BACKEND"]` 가 `GuardedBackend` 자신이다(「구독」). 설정만 읽는다 — 빈 DB 의 `migrate` 를 막지 않는다 |
 
 벡터: `vectors/core/tenant-isolation.json`.
@@ -149,12 +152,13 @@ T001–T003 의 금지 이름(`RawSQL`·`raw`·`extra`·`cursor`·`add_extra`·`
 ## 필드 공개
 
 규칙은 **모델 필드**에 붙는다. 목록·(뒤 티켓의) MCP 모델 도구·엑셀·감사 직렬화가 같은 규칙을 읽는다.
-privacy 의 마스킹은 이 위에 얹는 추가 층이다.
+privacy 의 마스킹은 이 위에 얹는 추가 층이다 — 규칙 `FieldRule.pii`(종류), 코어 훅 `PiiPolicy`, 규약은 spec/modules/privacy.md. 읽기 스코프가 먼저 걸리고, 읽을 수 있는 필드만 마스킹이 걸린다. 설치하지 않으면 표시는 아무 일도 하지 않는다.
 
 | 규칙 | 뜻 |
 |---|---|
 | 허용 목록 | 출력·검색·필터·정렬·집계는 목록 정의에 적은 필드만(기본 거부) |
 | `read_scope` | 주체가 이 스코프를 **가지지**(와일드카드 포함, spec/modules/perm.md 「스코프 문법」) 않으면 필드를 **읽을 수 없다** |
+| `legal_basis` | 법령명·조문. `pii="rrn"` 은 이것이 있어야 선언된다(spec/modules/privacy.md) |
 | `secret` | 누구도 읽을 수 없다. 목록 정의에 넣으면 정의 오류. `read_scope` 와 같이 두지 않는다 |
 
 `secret` 필드는 로그에서도 지운다. 로그 필터 `sandcorp_kit.core.logs.RedactSecrets` 가 로그 레코드의
@@ -333,7 +337,7 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 | 경로 | 200 | 503 |
 |---|---|---|
 | `GET /healthz` | 프로세스가 요청을 받는다(바깥 상태를 보지 않음) | — |
-| `GET /readyz` | `{"status": "ok", "checks": {"db": "ok", "outbox": "ok", "worker": "ok", "ops": "ok"}}` | DB 실패(`db: down`), `OUTBOX_MAX_LAG` 보다 오래 밀린 `pending` 행(`outbox: backlog:<건수>`), 90초 안 박동 없음(`worker: stale`), 적용 안 된 `kit_core` 마이그레이션·운영 설정 전역 행 없음(`ops: not_migrated`) 중 하나라도. 본문 `status` 는 `unavailable` |
+| `GET /readyz` | `{"status": "ok", "checks": {"db": "ok", "outbox": "ok", "worker": "ok", "ops": "ok"}}`(설치한 모듈이 항목을 더한다 — `privacy`) | DB 실패(`db: down`), `OUTBOX_MAX_LAG` 보다 오래 밀린 `pending` 행(`outbox: backlog:<건수>`), 90초 안 박동 없음(`worker: stale`), 적용 안 된 `kit_core` 마이그레이션·운영 설정 전역 행 없음(`ops: not_migrated`) 중 하나라도. 본문 `status` 는 `unavailable` |
 
 워커 박동 감시는 워커 밖에서 한다(납품 운영 템플릿).
 
@@ -675,7 +679,7 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 
 ### 관리 명령
 
-`manage.py kit_check [--health]` — 기본: 모든 자리의 ①–⑤ 문제, DB `SlotBinding` 전부의 ①–⑤·②(`<id> <자리> [<테넌트>]: …`), 미확정 기록이 가리키는 계정 `ID` 가 설정에 없음(E151)을 `kit_core.E151`(구조)·`E152`(정책·`TENANTS` 밖) 줄로 내고 있으면 종료 1(네트워크 없음). system check 는 DB 를 읽지 않으므로 바인딩 행은 `kit_check`·해석만 본다. `--health`: 그 위에 health 표(slot·adapter·account·status·detail) — `down` 은 실패(종료 1), `degraded`·`unknown` 은 경고.
+`manage.py kit_check [--health] [--deploy]` — `--deploy` 는 배포 점검 [ops.md](ops.md). 기본: 모든 자리의 ①–⑤ 문제, DB `SlotBinding` 전부의 ①–⑤·②(`<id> <자리> [<테넌트>]: …`), 미확정 기록이 가리키는 계정 `ID` 가 설정에 없음(E151)을 `kit_core.E151`(구조)·`E152`(정책·`TENANTS` 밖) 줄로 내고 있으면 종료 1(네트워크 없음). system check 는 DB 를 읽지 않으므로 바인딩 행은 `kit_check`·해석만 본다. `--health`: 그 위에 health 표(slot·adapter·account·status·detail) — `down` 은 실패(종료 1), `degraded`·`unknown` 은 경고.
 
 `manage.py kit_slots list` — 열: slot·key·adapter·account·source·fake·capabilities·problem, 이어 Registry 이름·항목 수. 어댑터를 만들지 않고 비밀을 내지 않는다. 키마다 ①–⑤를 돌아 문제를 그 줄에 적고, 하나라도 있으면 표를 다 낸 뒤 종료 1.
 
@@ -740,7 +744,7 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 | `OptOut` 대조(광고 sms·lms·email·알림톡 대체 발송) | `compat/notify-optout/match.json`(18사례), `test_notify_optout.py::test_match_is_channel_free`·`test_unparsed_old_opt_out_still_matches_as_typed` | 거부하지 않는다 — 못 읽는 옛 거부는 원문 대조 |
 | `OptOut` 병합 이전(`kit_notify.0004_optout_merge`, 비가역) | `test_merge_keeps_canonical_row_with_earliest_date`·`test_merge_without_canonical_row_keeps_earliest`·`test_merge_renames_single_row_and_keeps_unparsed_and_email`·`test_merge_stays_inside_each_tenant` | 되돌림 `IrreversibleError` — `test_merge_migration_is_irreversible` |
 | 목록 필터 `filter[<전화>]`·`__in` | `test_notify_phone.py::test_list_filter_compares_canonical` | `test_list_filter_rejects_any_bad_value`(하나라도 못 읽으면 `invalid_filter`) |
-| 마스킹 `pii="phone"`(K30) | 규칙 `phone.mask` — `test_notify_phone.py::test_mask_rule`, 적용은 해당 없음 — K30 | 거부하지 않는다 — 못 읽는 값은 끝 4자리만 |
+| 마스킹 `pii="phone"`(K30) | 규칙 `phone.mask` — `test_notify_phone.py::test_mask_rule`, 적용은 `vectors/privacy/masking.json`(`test_vectors_privacy_masking.py`)·`example/tests/test_privacy_demo.py` | 거부하지 않는다 — 못 읽는 값은 끝 4자리만 |
 | 전자서명 연락처(M10)·데모 실번호 검사(K33) | 해당 없음 — M10·K33 | 해당 없음 — M10·K33 |
 
 ## 안전한 외부 HTTP
@@ -829,6 +833,19 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `already_imported` | 409 | 같은 테넌트에서 같은 파일을 이미 확정했다(sheets) |
 | `revalidation_failed` | 409 | 확정 때 다시 검증한 결과가 미리보기와 달라 all_or_nothing 확정을 거부했다(sheets) |
 | `import_invalid` | 400 | 오류 줄이 있어 all_or_nothing 확정을 거부했다(sheets) |
+| `upload_rejected` | 400 | 올리기 시작 인자가 purpose 정책 밖이다(`fields` 에 size·content_type·sha256·name·purpose·file)(storage) |
+| `upload_mismatch` | 409 | 올린 바이트가 선언과 다르다 — `reason` ∈ missing·size·sha256·content_type·changed(storage) |
+| `bad_signature` | 403 | 서명 주소가 맞지 않거나 만료됐다(보안 기록)(storage) |
+| `payment_mismatch` | 409 | PG 응답·결제창 결과가 키트 결제와 맞지 않는다 — `reasons` 는 어긋난 칸 이름(쉼표)(payments) |
+| `refund_not_allowed` | 409 | 환불할 수 없다 — `reason` ∈ state·exceeds·partial·idempotency(payments) |
+| `order_not_payable` | 409 | 이 주문은 지금 결제를 시작할 수 없다(진행 중·결제됨)(payments) |
+| `settlement_conflict` | 409 | 정산 기간을 이 상태·값으로 다룰 수 없다 — `reason` ∈ overlap·bounds·state(payments) |
+| `settlement_period_closed` | 409 | 마감한 정산 기간의 정규 줄은 바꿀 수 없다 — 조정 줄로 더한다(payments) |
+| `payment_rejected` | 400 | PG 가 요청을 확정적으로 거절했다 — `pg_code`(payments) |
+| `payment_uncertain` | 500 | 요청이 나간 뒤 결과를 모른다 — 재조회로 확정한다(payments) |
+| `render_failed` | 500 | PDF 를 만들지 못했다 — `reason` ∈ timeout·memory·crashed·render_error·output·font_fallback·file·unavailable. 문서는 번호를 가진 draft 로 남는다(documents) |
+| `unknown_template` | 400 | 등록하지 않은 문서 템플릿 key·판이다(documents) |
+| `document_conflict` | 409 | 문서를 이 상태·값으로 다룰 수 없다 — `reason` ∈ state·void·key·number·closed·expired·stale·locked·rate_limited·no_code·not_viewed·tampered(documents) |
 | `ai_budget_exceeded` | 429 | 이번 달 AI 한도를 넘어 호출하지 않았다. `run` 은 실행 id(ai) |
 | `ai_refused` | 422 | 모델이 답을 거절했다(ai) |
 | `ai_unavailable` | 503 | 용도 경로의 모든 모델이 실패했다(ai) |
@@ -944,6 +961,20 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | http | `role_protected` | 403 | `perm.roles.RoleProtected` |  | `security` |  | `core/compat/errors/http.json#perm_roles_RoleProtected` |
 | http | `already_imported` | 409 | `sheets.importing.AlreadyImported` |  |  |  | `core/compat/errors/http.json#sheets_importing_AlreadyImported` |
 | http | `import_invalid` | 400 | `sheets.importing.ImportInvalid` |  |  |  | `core/compat/errors/http.json#sheets_importing_ImportInvalid` |
+| http | `upload_rejected` | 400 | `storage.errors.UploadRejected` |  |  |  | `core/compat/errors/http.json#storage_errors_UploadRejected` |
+| http | `upload_mismatch` | 409 | `storage.errors.UploadMismatch` |  |  | `reason` | `core/compat/errors/http.json#storage_errors_UploadMismatch` |
+| http | `bad_signature` | 403 | `storage.signing.BadSignature` |  | `security` |  | `core/compat/errors/http.json#storage_signing_BadSignature` |
+| http | `payment_mismatch` | 409 | `payments.errors.PaymentMismatch` |  |  | `reasons` | `core/compat/errors/http.json#payments_errors_PaymentMismatch` |
+| http | `refund_not_allowed` | 409 | `payments.errors.RefundNotAllowed` |  |  | `reason` | `core/compat/errors/http.json#payments_errors_RefundNotAllowed` |
+| http | `order_not_payable` | 409 | `payments.errors.OrderNotPayable` |  |  | `status` | `core/compat/errors/http.json#payments_errors_OrderNotPayable` |
+| http | `settlement_conflict` | 409 | `payments.errors.SettlementConflict` |  |  | `reason` | `core/compat/errors/http.json#payments_errors_SettlementConflict` |
+| http | `settlement_period_closed` | 409 | `payments.errors.PeriodClosed` |  |  |  | `core/compat/errors/http.json#payments_errors_PeriodClosed` |
+| http | `payment_rejected` | 400 | `payments.errors.GatewayRejected` |  |  | `pg_code` | `core/compat/errors/http.json#payments_errors_GatewayRejected` |
+| http | `payment_uncertain` | 500 | `payments.errors.Uncertain` |  |  |  | `core/compat/errors/http.json#payments_errors_Uncertain` |
+| http | `render_failed` | 500 | `documents.errors.RenderFailed` |  |  | `reason` | `core/compat/errors/http.json#documents_errors_RenderFailed` |
+| http | `unknown_template` | 400 | `documents.errors.UnknownTemplate` |  |  |  | `core/compat/errors/http.json#documents_errors_UnknownTemplate` |
+| http | `document_conflict` | 409 | `documents.errors.DocumentConflict` |  |  | `reason` | `core/compat/errors/http.json#documents_errors_DocumentConflict` |
+| http | `invalid_signature` | 401 | `payments.errors.WebhookRejected` |  | 보안 기록 `payments.webhook` |  | `core/compat/errors/http.json#payments_errors_WebhookRejected` |
 | http | `import_state` | 409 | `sheets.importing.ImportState` |  |  |  | `core/compat/errors/http.json#sheets_importing_ImportState` |
 | http | `revalidation_failed` | 409 | `sheets.importing.RevalidationFailed` |  |  |  | `core/compat/errors/http.json#sheets_importing_RevalidationFailed` |
 | http | `file_too_large` | 413 | `sheets.reader.FileTooLarge` |  |  |  | `core/compat/errors/http.json#sheets_reader_FileTooLarge` |

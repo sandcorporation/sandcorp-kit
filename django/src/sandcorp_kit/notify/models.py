@@ -8,6 +8,7 @@ from typing import Any, ClassVar
 from django.db import models
 
 from sandcorp_kit.core import phone
+from sandcorp_kit.core.encfields import EncryptedField
 from sandcorp_kit.core.errors import InvalidArgs, KitConfigError
 from sandcorp_kit.core.fields import FieldRule, FieldRules
 from sandcorp_kit.core.ids import new_ulid
@@ -259,8 +260,8 @@ class WebhookEndpoint(models.Model):
     # 이 주소가 묶인 `notify.channel` 어댑터·계정 ID — 본문 id 는 이 계정의 기록에서만 찾는다.
     adapter = models.CharField(max_length=64, blank=True, default="", db_default="")
     account_id = models.CharField(max_length=200, blank=True, default="", db_default="")
-    # 등록 때 키트가 무작위로 만든다. 어떤 출력에도 나가지 않는다.
-    secret = models.CharField(max_length=128)
+    # 등록 때 키트가 무작위로 만든다. 어떤 출력에도 나가지 않고, 저장은 봉인한다(`EncryptedField`).
+    secret = EncryptedField()
 
     kit_fields: ClassVar[FieldRules] = {"secret": FieldRule(secret=True)}
 
