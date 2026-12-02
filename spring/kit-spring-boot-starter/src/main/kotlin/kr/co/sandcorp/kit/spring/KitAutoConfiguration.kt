@@ -32,7 +32,22 @@ import org.springframework.context.ApplicationContext
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.context.annotation.Bean
 import org.springframework.transaction.PlatformTransactionManager
+import kr.co.sandcorp.kit.audit.AuditHistory
+import kr.co.sandcorp.kit.audit.AuditProperties
+import kr.co.sandcorp.kit.audit.AuditRecorder
+import kr.co.sandcorp.kit.audit.AuditRuntime
+import kr.co.sandcorp.kit.audit.AuditTracking
+import kr.co.sandcorp.kit.audit.AuditVerifier
+import kr.co.sandcorp.kit.core.errors.KitErrorAnswered
+import kr.co.sandcorp.kit.core.errors.KitWorkerDenied
 import kr.co.sandcorp.kit.core.schema.KitSchemaMigrator
+import kr.co.sandcorp.kit.perm.EffectiveScopes
+import kr.co.sandcorp.kit.perm.Perm
+import kr.co.sandcorp.kit.perm.PermProperties
+import kr.co.sandcorp.kit.perm.PermRules
+import kr.co.sandcorp.kit.perm.Roles
+import kr.co.sandcorp.kit.perm.declaredRoles
+import org.springframework.context.event.EventListener
 import kr.co.sandcorp.kit.core.tenancy.Scoped
 import kr.co.sandcorp.kit.core.tenancy.TenantGuard
 import kr.co.sandcorp.kit.core.tenancy.TenantModelCheck
@@ -48,7 +63,7 @@ import javax.sql.DataSource
 /** 키트 코어를 앱에 조립한다. 앱이 같은 형식의 빈을 내면 앱의 것이 이긴다. */
 @AutoConfiguration(afterName = ["org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration"])
 @AutoConfigurationPackage(basePackages = ["kr.co.sandcorp.kit.core", "kr.co.sandcorp.kit.audit", "kr.co.sandcorp.kit.perm"]) // 키트 엔티티를 JPA 가 읽게 한다
-@EnableConfigurationProperties(KitProperties::class)
+@EnableConfigurationProperties(KitProperties::class, AuditProperties::class, PermProperties::class)
 class KitAutoConfiguration {
     // --- 키트 표(Flyway) ---
 
@@ -56,6 +71,66 @@ class KitAutoConfiguration {
     @ConditionalOnMissingBean
     @ConditionalOnProperty(prefix = "sandcorp.kit.schema", name = ["enabled"], havingValue = "true", matchIfMissing = true)
     fun kitSchemaMigrator(dataSource: DataSource): KitSchemaMigrator = KitSchemaMigrator(dataSource)
+
+    // --- 감사 ---
+
+    @Bean
+    @ConditionalOnMissingBean
+    fun auditRecorder(dataSource: DataSource, props: AuditProperties): AuditRecorder = AuditRecorder(dataSource, props).also { AuditRuntime.recorder = it }
+
+    @Bean
+    @ConditionalOnMissingBean
+    fun auditTracking(em: EntityManager): AuditTracking = AuditTracking(em).also { AuditRuntime.tracking = it }
+
+    @Bean
+    @ConditionalOnMissingBean
+    fun auditHistory(em: EntityManager, tracking: AuditTracking): AuditHistory = AuditHistory(em, tracking)
+
+    @Bean
+    @ConditionalOnMissingBean
+    fun auditVerifier(em: EntityManager): AuditVerifier = AuditVerifier(em)
+
+    /** 우회 조회(`Scoped.unscoped`)마다 감사 `core.unscoped` 1건. */
+    @Bean
+    @ConditionalOnMissingBean
+    fun unscopedAudit(recorder: AuditRecorder): UnscopedAudit = UnscopedAudit { entity, reason -> recorder.recordChange("core.unscoped", entity, "", meta = mapOf("reason" to reason)) }
+
+    /** 슬롯 해석 거부(`core.slot.denied`)를 보안 기록으로 — 비밀 없음. */
+    @Bean
+    @ConditionalOnMissingBean
+    fun slotDenialRecorder(recorder: AuditRecorder, tenants: TenantService): SlotDenialRecorder = SlotDenialRecorder { reason, ref, tenantSlug, entrance ->
+        recorder.recordSecurity(
+            "core.slot.denied", reason,
+            meta = mapOf("slot" to ref.slot, "adapter" to ref.adapter, "account" to ref.alias, "account_id" to ref.id, "entrance" to entrance),
+            tenantId = tenantSlug?.let { tenants.bySlug(it)?.id },
+        )
+    }
+
+    @Bean
+    fun auditEventListeners(recorder: AuditRecorder, requestInfo: ObjectProvider<RequestInfo>): AuditEventListeners = AuditEventListeners(recorder, requestInfo.getIfAvailable { RequestInfo { null } })
+
+    // --- 권한 ---
+
+    @Bean
+    @ConditionalOnMissingBean
+    fun permRules(): PermRules = PermRules()
+
+    @Bean
+    @ConditionalOnMissingBean
+    fun perm(rules: PermRules, recorder: AuditRecorder): Perm = Perm(rules, recorder)
+
+    @Bean
+    @ConditionalOnMissingBean
+    fun effectiveScopes(em: EntityManager): EffectiveScopes = EffectiveScopes(em)
+
+    @Bean
+    @ConditionalOnMissingBean
+    fun roles(em: EntityManager, transactions: PlatformTransactionManager, recorder: AuditRecorder, perm: Perm, events: ApplicationEventPublisher): Roles =
+        Roles(em, transactions, recorder, perm, events)
+
+    /** 선언한 전역 역할을 DB 로 옮긴다(시작 때). */
+    @Bean
+    fun kitRoleSync(roles: Roles, props: PermProperties): SmartInitializingSingleton = SmartInitializingSingleton { roles.syncGlobal(declaredRoles(props.roles)) }
 
     // --- 테넌트 ---
 
@@ -169,4 +244,21 @@ class OutboundGate(private val props: KitProperties, private val network: Networ
         credentials: List<Credential> = emptyList(),
         bearerTo: Collection<Target> = emptyList(),
     ): Transmitter = configuredTransmitter(name, origins, limits, credentials, bearerTo, network, ::allow)
+}
+
+/** 요청 정보(경로·메서드) — 보안 기록의 `meta` 에 붙는다. 웹이 아니면 없다. */
+fun interface RequestInfo {
+    fun current(): Pair<String, String>?
+}
+
+/** 오류 경계·워커가 낸 사건을 감사의 보안 기록으로 잇는다. */
+class AuditEventListeners(private val recorder: AuditRecorder, private val requestInfo: RequestInfo) {
+    @EventListener
+    fun answered(event: KitErrorAnswered) {
+        val (path, method) = requestInfo.current() ?: ("" to "")
+        recorder.onErrorAnswered(event.error, path, method)
+    }
+
+    @EventListener
+    fun denied(event: KitWorkerDenied) = recorder.onWorkerDenied(event.error, event.source)
 }

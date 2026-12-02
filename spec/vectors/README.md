@@ -75,6 +75,19 @@
 | `mcp/2025-11-25/transport.json` | MCP 전송 — 판 협상·202·405·배치·판 헤더·Origin·`aud`·413, 도구 목록 거르기·호출 | `django/tests/test_vectors_mcp.py` |
 | `mcp/2025-11-25/model-tools.json` | 모델 도구 — keyset cursor(NULL 끝·위조·다른 쿼리)·쓰기 허용 목록·테넌트 격리·`confirm_token`(인자·사용자 결속, 300초, 1회) | `django/tests/test_vectors_mcp_model_tools.py` |
 
+### Spring 실행기
+
+`spring/` 의 JUnit 동적 시험이 같은 파일을 읽는다(`conformance` 의 `Vectors`). 모르는 `op`·키는 시험 실패다.
+
+| 파일 | 실행기 |
+|---|---|
+| `core/tenant-isolation.json` | `spring/kit-core/src/test/.../TenantIsolationVectorsTest.kt` |
+| `core/tenant-resolution.json` | `.../TenantResolutionVectorsTest.kt` |
+| `core/list-query.json` | `.../ListQueryVectorsTest.kt` |
+| `audit/hash-chain.json`·`audit/nul-replace.json` | `spring/kit-audit/src/test/.../AuditVectorsTest.kt` |
+| `perm/scopes.json` | `spring/kit-perm/src/test/.../ScopesVectorsTest.kt` |
+| `perm/roles.json` | `.../RolesVectorsTest.kt` |
+
 ### `core/tenant-isolation.json`
 
 `fixtures`: `tenants`(이름 → `slug`), `students`·`courses`·`bookings`(이름 → `tenant`·필드, FK 값은 픽스처 이름).

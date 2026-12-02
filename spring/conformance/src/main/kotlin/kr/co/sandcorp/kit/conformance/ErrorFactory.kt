@@ -19,7 +19,7 @@ object ErrorFactory {
     val OUT_OF_SCOPE = setOf("jobs", "storage", "payments", "documents", "privacy")
 
     /** 이 사슬의 뒤 티켓이 더하는 모듈 — 그 티켓이 이 목록에서 뺀다. */
-    val LATER_MODULES = setOf("ai", "auth", "mcp", "notify", "sheets", "perm", "audit")
+    val LATER_MODULES = setOf("ai", "auth", "mcp", "notify", "sheets")
 
     /** 벡터의 갈래 이름(`expect.error`·`also`)이 이 오류의 클래스·상위 클래스·표지 인터페이스 이름인가. */
     fun isA(error: Throwable, name: String): Boolean {

@@ -5,6 +5,7 @@
 ```sh
 ./gradlew build                    # 빌드·시험·벡터 (JDK 21 toolchain)
 ./gradlew :kit-core:test --tests '*PhoneVectorsTest*'
+./gradlew :example:test --tests '*BookingScenarioTest*'   # 담당 강사 수정 → 감사 타임라인, 다른 강사 거부 + 보안 기록
 ./gradlew :example:bootRun         # 예제 앱(H2 메모리)
 ./gradlew kitVendor                # 납품 묶음 → build/vendor/{maven,src,SHA256SUMS}
 tools/vendor-check.sh              # 묶음만으로(샌드코프 저장소 없이) 고객 저장소 표본이 빌드·시험되는지
@@ -16,7 +17,7 @@ tools/vendor-check.sh              # 묶음만으로(샌드코프 저장소 없�
 | `kit-core` | 오류·전이표·Slot/Adapter/Registry·바깥 HTTP 관문·운영 설정·이벤트 구독·전화번호·테넌트 문맥·목록 쿼리·키트 표 이전(Flyway) |
 | `kit-perm` | 스코프·역할·객체 규칙·`@RequireScope`·`PermissionEvaluator` |
 | `kit-audit` | 감사 로그·보안 기록·해시 사슬·이력 타임라인 |
-| `kit-spring-boot-starter` | 자동 구성(`KitAutoConfiguration`·`KitWebAutoConfiguration`) |
+| `kit-spring-boot-starter` | 자동 구성(`KitAutoConfiguration`·`KitWebAutoConfiguration`) — 요청 필터(요청 id·테넌트 문맥·실효 스코프)·`/kit/audit`·`/kit/perm` |
 | `conformance` | `spec/vectors/` 읽기·실행 도우미(시험 전용, 납품 안 함) |
 | `example` | 예제 앱 — 데모 백엔드, 시나리오 시험 `ScenarioTest` |
 | `vendor-check` | 고객 저장소 꼴 표본(잠금·검증 해시) |

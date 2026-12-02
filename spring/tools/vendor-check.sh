@@ -14,7 +14,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$(pwd)"
 work="${1:-$(mktemp -d)}"
-./gradlew --no-daemon -q kitVendor
+./gradlew -q kitVendor
 rm -rf "$work/customer" && mkdir -p "$work/customer"
 cp -R vendor-check/. "$work/customer/"
 mkdir -p "$work/customer/vendor" && cp -R build/vendor/. "$work/customer/vendor/"

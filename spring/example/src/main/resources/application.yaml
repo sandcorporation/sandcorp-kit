@@ -14,5 +14,20 @@ spring:
 
 sandcorp:
   kit:
-    tenancy: single
+    tenancy: multi
+    tenant-domain: academy.test
     allow-fake: true
+    demo-mode: true
+    audit:
+      hash-chain: true
+    perm:
+      roles:
+        admin:
+          name: 원장
+          scopes: [role.*, member.manage, audit.read, booking.*, student.*, course.*]
+        staff:
+          name: 강사
+          scopes: [booking.read, booking.update, audit.read]
+        viewer:
+          name: 열람자
+          scopes: [booking.read]

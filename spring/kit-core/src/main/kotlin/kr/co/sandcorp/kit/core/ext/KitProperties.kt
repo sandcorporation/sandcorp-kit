@@ -43,6 +43,9 @@ class KitProperties {
     var events: EventsProperties = EventsProperties()
     var schema: SchemaProperties = SchemaProperties()
 
+    /** 서브도메인으로 테넌트를 고르는 기준 도메인(`<테넌트>.<기준>`). 비면 서브도메인을 보지 않는다. */
+    var tenantDomain: String = ""
+
     val multiTenant: Boolean get() = tenancy == "multi"
 }
 

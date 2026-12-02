@@ -14,6 +14,7 @@ import jakarta.persistence.criteria.CriteriaQuery
 import jakarta.persistence.criteria.Predicate
 import jakarta.persistence.criteria.Root
 import kr.co.sandcorp.kit.audit.AuditRecorder
+import kr.co.sandcorp.kit.core.errors.FieldErrors
 import kr.co.sandcorp.kit.core.errors.KitConfigError
 import kr.co.sandcorp.kit.core.errors.NotPermitted
 import kr.co.sandcorp.kit.core.errors.Unauthenticated
@@ -214,7 +215,9 @@ class EffectiveScopes(private val em: EntityManager) {
 /** 시험·도구용 — 지금 시각. */
 internal fun now(): Instant = KitClock.now()
 
-/** `NotPermitted` 를 쓰는 곳이 import 를 잃지 않게 — 역할 보호 규칙 위반은 [RoleProtected]. */
-class RoleProtected(message: String = "") : NotPermitted(message, code = "role_protected") {
+/** 역할 보호 규칙 위반(권한 상승 경계) — 403 `role_protected`, 보안 기록에 남는다. */
+class RoleProtected(message: String = "", code: String? = null, fields: FieldErrors = emptyMap(), extra: Map<String, String> = emptyMap()) :
+    NotPermitted(message, code, fields, extra) {
+    override val defaultCode: String get() = "role_protected"
     override val security: Boolean get() = true
 }

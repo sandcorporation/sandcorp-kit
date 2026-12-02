@@ -304,7 +304,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.spring == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 3
     defaults:
       run:
         working-directory: spring
@@ -320,7 +320,7 @@ jobs:
             spring/gradle/wrapper/gradle-wrapper.properties
             spring/gradle/libs.versions.toml
       - name: 빌드·시험·벡터
-        run: ./gradlew --no-daemon build
+        run: ./gradlew build
       - name: 납품 묶음(공개 저장소만 + vendor/maven, 잠금·검증 해시 strict, 오프라인 재시험)
         run: tools/vendor-check.sh "$RUNNER_TEMP/spring-vendor"
 

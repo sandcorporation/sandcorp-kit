@@ -219,7 +219,12 @@ class ListSpec<T : Any>(
     private fun reader(path: String, attribute: Attribute<*, *>): ((String) -> Any?)? {
         if (attribute.isAssociation) {
             val idType = idTypeOf(attribute.javaType)
-            return if (idType == String::class.java) { s -> s.takeIf(Ulid::isValid) } else null
+            return when (wrap(idType)) {
+                String::class.java -> { s -> s.takeIf(Ulid::isValid) }
+                Long::class.javaObjectType -> { s -> s.toLongOrNull() }
+                Int::class.javaObjectType -> { s -> s.toIntOrNull() }
+                else -> null
+            }
         }
         return when (wrap(attribute.javaType)) {
             String::class.java -> { s -> s }
