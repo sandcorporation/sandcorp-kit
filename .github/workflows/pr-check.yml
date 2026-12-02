@@ -89,6 +89,17 @@ jobs:
           -v "$RUNNER_TEMP/dbsock:/var/run/postgresql" -e POSTGRES_HOST_AUTH_METHOD=trust postgres:${{ matrix.db }} \
           -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c jit=off \
           >"$RUNNER_TEMP/ci-db.log" 2>&1 &)
+      # 문서 렌더러의 글꼴 부분집합 — WeasyPrint 는 libharfbuzz-subset 이 있으면 HarfBuzz 로, 없으면 fontTools
+      # 로 만든다(렌더링 한 번 0.03 대 0.5초, #161). 러너에는 없어 백그라운드로 깔고 시험 앞에서 기다린다.
+      - name: apt 설치(백그라운드)
+        working-directory: .
+        run: |
+          (
+            (sudo apt-get install -yq --no-install-recommends libharfbuzz-subset0 \
+              || (sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends libharfbuzz-subset0)) \
+              > "$RUNNER_TEMP/apt.log" 2>&1
+            echo $? > "$RUNNER_TEMP/apt.status"
+          ) > /dev/null 2>&1 &
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.0
         with:
@@ -112,6 +123,7 @@ jobs:
       # 느린 시험 30 개(--durations)와 칸별 시험 수·본문 CPU 상위(junit)를 로그·요약에 남긴다(#150).
       # DB 준비는 따로 기다리지 않는다 — conftest 가 시험 DB 를 만들기 직전에 TCP 포트를 기다려(초기화
       # 중의 임시 서버는 TCP 를 열지 않는다) pytest 기동·수집과 DB 기동이 겹친다(KIT_TEST_WAIT_DB).
+      - run: ../tools/ci-wait-apt.sh
       - run: uv run --no-sync pytest -rs --durations=30 --junitxml=junit.xml
         env:
           KIT_TEST_WAIT_DB: 127.0.0.1:${{ env.DB_PORT }}
@@ -159,15 +171,16 @@ jobs:
           --skip-log-bin --performance-schema=OFF --innodb-flush-log-at-trx-commit=0 \
           --innodb-doublewrite=OFF --skip-name-resolve \
           >"$RUNNER_TEMP/ci-db.log" 2>&1 &)
-      # mysqlclient 를 빌드할 헤더 — 러너 이미지의 패키지 목록으로 먼저 깔고, 안 되면 목록을 새로 받아 다시
-      # 깐다. 체크아웃·uv 설치와 겹쳐 백그라운드로 돈다(휠을 빌드할 때만 기다린다).
+      # mysqlclient 를 빌드할 헤더와 문서 렌더러의 HarfBuzz 부분집합 라이브러리(아래 PostgreSQL 칸과 같은
+      # 까닭) — 러너 이미지의 패키지 목록으로 먼저 깔고, 안 되면 목록을 새로 받아 다시 깐다. 체크아웃·uv
+      # 설치와 겹쳐 백그라운드로 돈다(uv 가 휠을 빌드할 때와 시험 앞에서 기다린다).
       - name: apt 설치(백그라운드)
         working-directory: .
         run: |
+          pkgs="pkg-config default-libmysqlclient-dev libharfbuzz-subset0"
           (
-            (sudo apt-get install -yq --no-install-recommends pkg-config default-libmysqlclient-dev \
-              || (sudo apt-get update -q \
-                && sudo apt-get install -yq --no-install-recommends pkg-config default-libmysqlclient-dev)) \
+            (sudo apt-get install -yq --no-install-recommends $pkgs \
+              || (sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends $pkgs)) \
               > "$RUNNER_TEMP/apt.log" 2>&1
             echo $? > "$RUNNER_TEMP/apt.status"
           ) > /dev/null 2>&1 &  # 단계가 하위 셸의 출력을 기다리지 않게(그대로 두면 6초를 막았다)
@@ -181,12 +194,7 @@ jobs:
         run: |
           sync() { uv sync --locked --no-default-groups --group dev --group ${{ matrix.group }} --group mysql; }
           sync && exit 0
-          for _ in $(seq 240); do
-            [ -f "$RUNNER_TEMP/apt.status" ] && break
-            sleep 0.5
-          done
-          cat "$RUNNER_TEMP/apt.log"
-          [ "$(cat "$RUNNER_TEMP/apt.status")" = 0 ] && sync
+          ../tools/ci-wait-apt.sh && sync
       # mypy 증분 캐시 — 바뀐 파일만 다시 검사한다(캐시가 없으면 전부). 저장은 검사 직후에 해서 시험이
       # 실패·시간 초과여도 남는다.
       - id: mypy
@@ -205,6 +213,7 @@ jobs:
       # 느린 시험 30 개(--durations)와 칸별 시험 수·본문 CPU 상위(junit)를 로그·요약에 남긴다(#150).
       # DB 준비는 따로 기다리지 않는다 — conftest 가 시험 DB 를 만들기 직전에 TCP 포트를 기다려(초기화
       # 중의 임시 서버는 TCP 를 열지 않는다) pytest 기동·수집과 DB 기동이 겹친다(KIT_TEST_WAIT_DB).
+      - run: ../tools/ci-wait-apt.sh
       - run: uv run --no-sync pytest -rs --durations=30 --junitxml=junit.xml
         env:
           KIT_TEST_WAIT_DB: 127.0.0.1:${{ env.DB_PORT }}

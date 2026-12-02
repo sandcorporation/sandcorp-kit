@@ -223,3 +223,6 @@ def test_workflow_db_cells_use_a_socket_and_stop_before_the_job_limit() -> None:
     assert text.count('echo "DB_HOST=$RUNNER_TEMP/dbsock') == 2
     assert text.count("KIT_TEST_WAIT_DB: 127.0.0.1:${{ env.DB_PORT }}") == 2
     assert "DB 준비 기다리기" not in text
+    # 문서 렌더러의 글꼴 부분집합을 HarfBuzz 로(없으면 fontTools — 렌더링마다 0.5초).
+    assert text.count("libharfbuzz-subset0") >= 2
+    assert text.count("      - run: ../tools/ci-wait-apt.sh\n") == 2

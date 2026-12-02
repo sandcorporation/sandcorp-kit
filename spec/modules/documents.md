@@ -10,9 +10,11 @@ PDF 는 부모가 자식(`python -I render_child.py`)에 stdin JSON `{html, file
 
 | 미리 띄운 렌더러의 비용(측정, Python 3.14·WeasyPrint) | 값 |
 |---|---|
-| 기동 | CPU 약 0.4초, 처음 렌더링 한 번에 붙는다 |
-| 상주 메모리 | RSS 약 59MB(PSS 45MB) — 렌더링하는 프로세스(웹 워커·일꾼)마다 하나 |
+| 기동 | CPU 약 0.5초(WeasyPrint import + 고정 문서 렌더 한 번), 처음 렌더링 한 번에 붙는다 |
+| 상주 메모리 | RSS 약 60~76MB — 렌더링하는 프로세스(웹 워커·일꾼)마다 하나 |
 | 그 밖 | 렌더러만의 fontconfig 캐시 폴더(임시 폴더, 0700, 렌더러가 끝날 때 지운다) |
+
+글꼴 부분집합은 WeasyPrint 가 `libharfbuzz-subset`(Debian·Ubuntu `libharfbuzz-subset0`)이 있으면 HarfBuzz 로, 없으면 fontTools 로 만든다. 내장 글꼴(Pretendard CFF)에서 렌더링 한 번이 약 0.03초 대 0.5초라 운영 이미지(`ops/django/Dockerfile`)와 CI 는 그 라이브러리를 깐다. PDF 의 글자·쪽·글꼴 이름은 같다.
 
 | 한도 | 값 |
 |---|---|
