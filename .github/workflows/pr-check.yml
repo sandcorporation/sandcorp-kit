@@ -145,7 +145,11 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: ${{ matrix.python }}
-      - run: sudo apt-get update -q && sudo apt-get install -yq pkg-config default-libmysqlclient-dev
+      # 러너 이미지의 패키지 목록으로 먼저 깔고, 안 되면 목록을 새로 받아 다시(update 5초를 보통은 건너뛴다).
+      - run: >-
+          sudo apt-get install -yq --no-install-recommends pkg-config default-libmysqlclient-dev
+          || (sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends
+          pkg-config default-libmysqlclient-dev)
       - run: uv sync --locked --no-default-groups --group dev --group ${{ matrix.group }} --group mysql
       - run: uv run --no-sync ruff check . ../tools
       - run: uv run --no-sync ruff format --check . ../tools
@@ -232,12 +236,19 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: "22"
-      - run: uv sync --locked
-        working-directory: django
-      - run: npm ci && npm run build
-        working-directory: ui
-      - run: npm ci
-        working-directory: django/example/web
+          cache: npm
+          cache-dependency-path: |
+            ui/package-lock.json
+            django/example/web/package-lock.json
+      # 서로 기다릴 일이 없는 설치 셋을 한꺼번에 — 키트 UI 설치·빌드, 데모 프런트 설치, Python 설치.
+      - name: 설치(UI 빌드·데모 프런트·Python 을 겹쳐)
+        run: |
+          (cd django && uv sync --locked) &
+          sync=$!
+          (cd django/example/web && npm ci) &
+          web=$!
+          (cd ui && npm ci && npm run build)
+          wait "$sync" "$web"
       - run: npm run lint && npm run typecheck
         working-directory: django/example/web
       - run: npm run build
@@ -269,20 +280,28 @@ jobs:
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@v7.0.1
+      # 시험 이미지(Playwright 판, 이미지 받기가 길다)는 체크아웃 직후 백그라운드로 시작해 설치·묶음 만들기와
+      # 겹친다. 두 모드(공개 레지스트리·완전 차단)도 컨테이너가 따로라 한 번에 돈다.
+      - name: 시험 이미지 만들기(백그라운드)
+        run: >-
+          (tools/vendor-check.sh --image > "$RUNNER_TEMP/image.log" 2>&1;
+          echo $? > "$RUNNER_TEMP/image.status") &
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: "3.12"
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: "22"
-      # 시험 이미지(Playwright 판, 이미지 받기가 길다)와 묶음 만들기는 서로 기다릴 일이 없다.
-      # 두 모드(공개 레지스트리·완전 차단)도 컨테이너가 따로라 한 번에 돈다.
-      - name: 시험 이미지·묶음 만들기
+      - name: 묶음 만들기
+        run: tools/kit-vendor demo "$RUNNER_TEMP/demo" --with-deps
+      - name: 시험 이미지 기다리기
         run: |
-          tools/vendor-check.sh --image &
-          image=$!
-          tools/kit-vendor demo "$RUNNER_TEMP/demo" --with-deps
-          wait "$image"
+          for _ in $(seq 240); do
+            [ -f "$RUNNER_TEMP/image.status" ] && break
+            sleep 0.5
+          done
+          cat "$RUNNER_TEMP/image.log"
+          [ "$(cat "$RUNNER_TEMP/image.status")" = 0 ]
       - run: tools/vendor-check.sh "$RUNNER_TEMP/demo" online offline
 
   # 운영 묶음(K32, spec/modules/ops.md): 납품 묶음에 든 ops/ 로 이미지를 만들고 compose 로 올려
