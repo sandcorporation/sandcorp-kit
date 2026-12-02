@@ -32,6 +32,7 @@
 ## 백업·복원
 
 - 매일: `ops/backup.sh`(systemd `kit-backup.timer` 가 부른다). 백업 폴더는 지나가기만 열리고(711) 덤프는 소유자만 읽는다. 결과는 `$KIT_BACKUP_DIR/status.json` 에 남고 감시가 읽는다.
+  보관은 일 7·주 4·월 6(그날·그 주·그 달의 가장 늦은 백업, `KIT_BACKUP_KEEP_DAILY|WEEKLY|MONTHLY`). 정리는 새 백업이 성공한 뒤에만 한다.
 - 복원 점검: `ops/restore-check.sh run <db 덤프> <storage 묶음> --ledger <파기 원장 폴더>`
   순서는 고정이다 — 키 → 복원 → 파기 재적용 → 재암호화 → 기동. 앞 단계를 건너뛰면 종료 코드 2.
   복원 직후부터 파기 재적용이 끝날 때까지 `/readyz` 는 503 이다.

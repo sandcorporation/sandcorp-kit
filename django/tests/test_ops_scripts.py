@@ -4,6 +4,8 @@ import json
 import os
 import stat
 import subprocess
+import tarfile
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -48,6 +50,16 @@ def _run(script: str, env: dict[str, str], *args: str) -> subprocess.CompletedPr
     return subprocess.run(
         ["bash", str(OPS / script), *args], env=env, capture_output=True, text=True, check=False
     )
+
+
+def _storage_tar(path: Path) -> Path:
+    """`backup.sh` 가 만드는 모양 — `storage/` 아래에 파일이 든 tar."""
+    source = path.parent / "pack" / "storage" / "t1"
+    source.mkdir(parents=True, exist_ok=True)
+    (source / "file.bin").write_bytes(b"restored-bytes")
+    with tarfile.open(path, "w") as archive:
+        archive.add(path.parent / "pack" / "storage", arcname="storage")
+    return path
 
 
 def _status(env: dict[str, str]) -> dict[str, object]:
@@ -113,7 +125,7 @@ def test_restore_run_goes_through_every_step_in_order(stub: dict[str, str], tmp_
     ledger.mkdir()
     dump, storage = tmp_path / "db.dump", tmp_path / "storage.tar"
     dump.write_bytes(b"x")
-    storage.write_bytes(b"x")
+    _storage_tar(storage)
 
     result = _run("restore-check.sh", stub, "run", str(dump), str(storage), "--ledger", str(ledger))
 
@@ -144,7 +156,7 @@ def test_restore_marks_replay_pending_until_reapply(stub: dict[str, str], tmp_pa
     ledger.mkdir()
     dump, storage = tmp_path / "db.dump", tmp_path / "storage.tar"
     dump.write_bytes(b"x")
-    storage.write_bytes(b"x")
+    _storage_tar(storage)
 
     assert _run("restore-check.sh", stub, "step", "keys").returncode == 0
     result = _run("restore-check.sh", stub, "step", "restore", str(dump), str(storage))
@@ -158,3 +170,112 @@ def test_restore_requires_a_ledger_for_reapply(stub: dict[str, str]) -> None:
 
     assert result.returncode == 64
     assert "--ledger" in result.stderr
+
+
+def test_restore_unpacks_the_storage_bundle_and_runs_against_it(
+    stub: dict[str, str], tmp_path: Path
+) -> None:
+    ledger = tmp_path / "ledger"
+    ledger.mkdir()
+    dump, storage = tmp_path / "db.dump", tmp_path / "storage.tar"
+    dump.write_bytes(b"x")
+    _storage_tar(storage)
+
+    result = _run("restore-check.sh", stub, "run", str(dump), str(storage), "--ledger", str(ledger))
+
+    assert result.returncode == 0, result.stderr
+    restored = tmp_path / "state" / "restored" / "storage"
+    assert (restored / "t1" / "file.bin").read_bytes() == b"restored-bytes"
+    log = Path(stub["STUB_LOG"]).read_text(encoding="utf-8").splitlines()
+    manage_calls = [line for line in log if "manage.py" in line and "kit_privacy keys" not in line]
+    assert len(manage_calls) == 3  # reapply·rotate·kit_check — 모두 복원본 위에서
+    assert all(f"{restored}:/data/storage" in line for line in manage_calls)
+
+
+@pytest.mark.parametrize("bundle", ["garbage", "no-storage-dir"])
+def test_restore_rejects_a_storage_bundle_that_is_not_a_backup(
+    stub: dict[str, str], tmp_path: Path, bundle: str
+) -> None:
+    ledger = tmp_path / "ledger"
+    ledger.mkdir()
+    dump, storage = tmp_path / "db.dump", tmp_path / "storage.tar"
+    dump.write_bytes(b"x")
+    if bundle == "garbage":
+        storage.write_bytes(b"x")
+    else:
+        (tmp_path / "other").mkdir()
+        (tmp_path / "other" / "f").write_text("x", encoding="utf-8")
+        with tarfile.open(storage, "w") as archive:
+            archive.add(tmp_path / "other", arcname="other")
+
+    result = _run("restore-check.sh", stub, "run", str(dump), str(storage), "--ledger", str(ledger))
+
+    assert result.returncode != 0
+    assert "복원 점검 통과" not in result.stdout
+    assert not (tmp_path / "state" / "restore.ok").exists()
+
+
+def _old_backup(folder: Path, at: datetime) -> str:
+    stamp = at.strftime("%Y%m%dT%H%M%SZ")
+    for name in (f"db-{stamp}.dump", f"storage-{stamp}.tar", f"SHA256SUMS-{stamp}"):
+        (folder / name).write_bytes(b"old")
+    return stamp
+
+
+def _expected_kept(stamps: list[str]) -> set[str]:
+    """일 7·주 4·월 6 — 그날·그 주·그 달의 가장 늦은 백업만, 최근 것부터 센다."""
+    kept: set[str] = set()
+    for key, limit in (
+        (lambda d: d.date(), 7),
+        (lambda d: d.isocalendar()[:2], 4),
+        (lambda d: (d.year, d.month), 6),
+    ):
+        seen: list[object] = []
+        for stamp in sorted(stamps, reverse=True):
+            moment = datetime.strptime(stamp, "%Y%m%dT%H%M%SZ")
+            k = key(moment)
+            if k not in seen:
+                seen.append(k)
+                if len(seen) <= limit:
+                    kept.add(stamp)
+    return kept
+
+
+def test_backup_keeps_seven_daily_four_weekly_six_monthly(
+    stub: dict[str, str], tmp_path: Path
+) -> None:
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    today = datetime.now(UTC).replace(hour=3, minute=0, second=0, microsecond=0)
+    # 최근 열흘은 하루에 두 번(03시·15시), 그 뒤 8개월은 닷새마다 한 번.
+    moments = [today - timedelta(days=d, hours=-12 * h) for d in range(1, 11) for h in (0, 1)]
+    moments += [today - timedelta(days=d) for d in range(15, 250, 5)]
+    stamps = [_old_backup(folder, moment) for moment in moments]
+
+    result = _run("backup.sh", stub)
+
+    assert result.returncode == 0, result.stderr
+    new = {p.name.removeprefix("db-").removesuffix(".dump") for p in folder.glob("db-*.dump")}
+    fresh = new - set(stamps)
+    assert len(fresh) == 1
+    expected = _expected_kept([*stamps, *fresh])
+    assert new == expected
+    assert 7 <= len(new) <= 7 + 4 + 6
+    # 묶음의 세 파일은 함께 남거나 함께 사라진다.
+    for stamp in expected:
+        assert (folder / f"storage-{stamp}.tar").exists()
+        assert (folder / f"SHA256SUMS-{stamp}").exists()
+    assert len(list(folder.glob("storage-*.tar"))) == len(new)
+    assert len(list(folder.glob("SHA256SUMS-*"))) == len(new)
+
+
+def test_backup_failure_does_not_prune_older_backups(stub: dict[str, str], tmp_path: Path) -> None:
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    old = datetime.now(UTC) - timedelta(days=300)
+    stamp = _old_backup(folder, old)
+
+    result = _run("backup.sh", {**stub, "STUB_FAIL": "pg_dump"})
+
+    assert result.returncode == 1
+    assert (folder / f"db-{stamp}.dump").exists()
