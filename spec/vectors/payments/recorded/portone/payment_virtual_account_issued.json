@@ -1,0 +1,46 @@
+{
+  "status": "VIRTUAL_ACCOUNT_ISSUED",
+  "id": "01JPORTONEORDER00000000001",
+  "transactionId": "01924a3c-0000-7000-8000-00000000aaaa",
+  "merchantId": "merchant-test-0001",
+  "storeId": "store-test-0001",
+  "method": {
+    "type": "PaymentMethodVirtualAccount",
+    "bank": "SHINHAN",
+    "accountNumber": "110000000000",
+    "remittanceType": "NORMAL"
+  },
+  "channel": {
+    "type": "LIVE",
+    "id": "channel-id-0001",
+    "key": "channel-key-0001",
+    "name": "테스트 채널",
+    "pgProvider": "TOSSPAYMENTS",
+    "pgMerchantId": "tvivarepublica"
+  },
+  "version": "V2",
+  "requestedAt": "2026-03-02T01:00:00.000Z",
+  "updatedAt": "2026-03-02T01:00:07.000Z",
+  "statusChangedAt": "2026-03-02T01:00:07.000Z",
+  "orderName": "수학 심화반 수강료",
+  "amount": {
+    "total": 15000,
+    "taxFree": 0,
+    "vat": 1364,
+    "supply": 13636,
+    "discount": 0,
+    "paid": 15000,
+    "cancelled": 0,
+    "cancelledTaxFree": 0
+  },
+  "currency": "KRW",
+  "customer": {
+    "id": "customer-1",
+    "name": "홍길동",
+    "email": "customer@example.com",
+    "phoneNumber": "01000000000"
+  },
+  "pgTxId": "pg-tx-0001",
+  "pgResponse": "{\"secret\":\"raw-pg-body\"}",
+  "receiptUrl": "https://example.com/receipt/0001"
+}

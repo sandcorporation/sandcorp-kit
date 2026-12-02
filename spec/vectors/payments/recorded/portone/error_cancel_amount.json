@@ -1,0 +1,4 @@
+{
+  "type": "CANCEL_AMOUNT_EXCEEDS_CANCELLABLE_AMOUNT",
+  "message": "취소 금액이 취소 가능 금액을 초과했습니다."
+}

@@ -1,0 +1,4 @@
+{
+  "type": "PAYMENT_NOT_FOUND",
+  "message": "결제 건이 존재하지 않습니다."
+}

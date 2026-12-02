@@ -14,10 +14,11 @@ gateway: Slot[Gateway] = Slot(
     "payments.gateway",
     Gateway,
     cardinality="keyed",
-    keys=("toss",),
+    keys=("toss", "portone"),
     fake="fake",
     adapters={
         "toss": "sandcorp_kit.payments.toss.TossGateway",
+        "portone": "sandcorp_kit.payments.portone.PortoneGateway",
         "fake": "sandcorp_kit.payments.fake.FakeGateway",
     },
     capabilities=(MANUAL_CONFIRM, PARTIAL_CANCEL, VIRTUAL_ACCOUNT),

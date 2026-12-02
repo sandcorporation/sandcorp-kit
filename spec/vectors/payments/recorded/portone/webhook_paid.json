@@ -1,0 +1,9 @@
+{
+  "type": "Transaction.Paid",
+  "timestamp": "2026-03-02T01:00:08.000Z",
+  "data": {
+    "storeId": "store-test-0001",
+    "paymentId": "01JPORTONEORDER00000000001",
+    "transactionId": "01924a3c-0000-7000-8000-00000000aaaa"
+  }
+}
