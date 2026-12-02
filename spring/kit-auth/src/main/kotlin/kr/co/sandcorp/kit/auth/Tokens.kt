@@ -4,6 +4,8 @@ import kr.co.sandcorp.kit.core.clock.KitClock
 import kr.co.sandcorp.kit.core.errors.KitConfigError
 import kr.co.sandcorp.kit.core.scopes.Scopes
 
+private fun normalizeTyp(typ: String): String = typ.lowercase().removePrefix("application/")
+
 /** 401 `invalid_token`. [reason] 은 보안 기록용 짧은 이름(토큰 값을 담지 않는다). */
 class TokenRejected(val reason: String) : RuntimeException(reason)
 
@@ -27,6 +29,14 @@ class TrustedIssuer(
     val keySource: ((String) -> JwkKey?)? = null,
 ) {
     val local: Boolean get() = keySource != null
+
+    private val typSet: Set<String> = typs.map(::normalizeTyp).toSet()
+
+    /** `typ` 을 보는가 — 허용 값이 없거나 빈 문자열이 있으면 보지 않는다(RFC 9068 을 따르지 않는 IdP 의 마지막 수단). */
+    val checksTyp: Boolean get() = typSet.isNotEmpty() && "" !in typSet
+
+    /** 헤더 `typ`(없으면 거부)이 허용 값 중 하나인가 — 대소문자를 무시하고 `application/` 접두를 뗀 꼴로 견준다. */
+    fun typAllowed(typ: Any?): Boolean = typ is String && normalizeTyp(typ) in typSet
 
     init {
         for ((key, values) in scopeMap) {
@@ -87,7 +97,7 @@ class AccessTokenValidator(
         }
         val issuer = issuers().firstOrNull { it.iss == jwt.claims["iss"] } ?: throw TokenRejected("untrusted_issuer")
         val typ = jwt.header["typ"]
-        if (issuer.typs.isNotEmpty() && (typ !is String || typ.lowercase().removePrefix("application/") !in issuer.typs)) throw TokenRejected("typ")
+        if (issuer.checksTyp && !issuer.typAllowed(typ)) throw TokenRejected("typ")
         val kid = jwt.header["kid"]
         val alg = jwt.header["alg"]
         if (alg !in issuer.algorithms || kid !is String || alg !is String) throw TokenRejected("alg")

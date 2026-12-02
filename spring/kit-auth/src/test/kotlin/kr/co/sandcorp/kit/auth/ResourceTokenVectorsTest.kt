@@ -17,12 +17,18 @@ class ResourceTokenVectorsTest {
     private val start = Instant.ofEpochSecond(1772355600)
 
     @TestFactory
-    fun cases() = vector.tests(setOf("claims", "audience", "advance", "typ", "sign", "rotate_after_warmup", "jwks_down_after_warmup", "scope_map")) { c ->
+    fun cases() = vector.tests(setOf("claims", "audience", "advance", "typ", "sign", "rotate_after_warmup", "jwks_down_after_warmup", "scope_map", "issuer_config")) { c ->
         KitClock.fixed(start) { clock ->
             val idp = FakeIssuer(issuerFx.get("iss").asString(), issuerFx.get("jwks_uri").asString(), issuerFx.get("audience").asString(), issuerFx.get("tenant_claim").asString())
             @Suppress("UNCHECKED_CAST")
             val scopeMap = (Vectors.plain(c["scope_map"]) as Map<String, Any>?)?.mapValues { (_, v) -> if (v is String) listOf(v) else (v as List<*>).map { it as String } } ?: emptyMap()
-            val validator = AccessTokenValidator({ listOf(idp.trusted(scopeMap = scopeMap)) }, idp.gate)
+            val config = Vectors.plain(c["issuer_config"]) as Map<*, *>? ?: emptyMap<String, Any?>()
+            val typs = when (val typ = config["typ"]) {
+                null -> listOf("at+jwt")
+                is String -> listOf(typ)
+                else -> (typ as List<*>).map { it as String }
+            }
+            val validator = AccessTokenValidator({ listOf(idp.trusted(scopeMap = scopeMap, typs = typs, checkNbf = config["check_nbf"] as Boolean? ?: true)) }, idp.gate)
             fun issue(typ: String? = "at+jwt", sign: String? = null, claims: Map<String, Any?> = emptyMap()): String {
                 val base = idp.token(
                     sub = tokenFx.get("sub").asString(), scope = tokenFx.get("scope").asString(), clientId = tokenFx.get("client_id").asString(),
@@ -55,7 +61,7 @@ class ResourceTokenVectorsTest {
                     else -> error("모르는 sign $sign")
                 }
             }
-            validator.validate(issue()) // 미리 받기(warmup)
+            validator.validate(issue(typ = typs.firstOrNull { it.isNotEmpty() } ?: "at+jwt")) // 미리 받기(warmup) — 그 issuer 가 받는 typ 으로
             if (c["rotate_after_warmup"]?.asBoolean() == true) idp.rotate()
             if (c["jwks_down_after_warmup"]?.asBoolean() == true) {
                 idp.serving = false

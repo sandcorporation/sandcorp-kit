@@ -94,6 +94,31 @@ class OAuthBehaviorTest {
         assertFalse(jwks.any { (it as Map<*, *>)["kid"] == oldKid })
     }
 
+    private fun refresh(token: String): TokenOutcome = harness.server.token(
+        mapOf("grant_type" to listOf("refresh_token"), "refresh_token" to listOf(token), "client_id" to listOf("web"), "resource" to listOf(resource)),
+    )
+
+    @Test
+    fun `회전 유예 안의 재전송은 새 행 없이 같은 후속 토큰을 돌려주고 후속 토큰은 그대로 쓸 수 있다`() = at {
+        harness.current = harness.current.copy(refreshReuseGrace = 30)
+        val old = issue()["refresh_token"] as String
+        val rotated = (refresh(old) as TokenOutcome.Issued).body["refresh_token"] as String
+        val rows = harness.jdbc.queryForObject("SELECT COUNT(*) FROM kit_auth_refreshtoken", Long::class.java)
+        assertEquals(rotated, (refresh(old) as TokenOutcome.Issued).body["refresh_token"]) // 같은 후속 토큰
+        assertEquals(rows, harness.jdbc.queryForObject("SELECT COUNT(*) FROM kit_auth_refreshtoken", Long::class.java)) // 새 행 없음
+        assertTrue(refresh(rotated) is TokenOutcome.Issued)
+    }
+
+    @Test
+    fun `유예 0 이면 재전송은 곧바로 재사용이고 유예 설정은 0 에서 300 까지`() = at {
+        val old = issue()["refresh_token"] as String
+        assertTrue(refresh(old) is TokenOutcome.Issued)
+        assertEquals("invalid_grant", (refresh(old) as TokenOutcome.Failed).error.error)
+        assertThrows(kr.co.sandcorp.kit.core.errors.KitConfigError::class.java) { harness.current.copy(refreshReuseGrace = 301) }
+        assertThrows(kr.co.sandcorp.kit.core.errors.KitConfigError::class.java) { harness.current.copy(refreshReuseGrace = -1) }
+        assertEquals(300, harness.current.copy(refreshReuseGrace = 300).refreshReuseGrace)
+    }
+
     @Test
     fun `같은 리프레시 토큰을 동시에 두 번 내면 하나만 새 토큰을 받고 패밀리가 끊긴다`() = at {
         val first = issue()

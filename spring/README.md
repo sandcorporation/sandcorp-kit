@@ -48,6 +48,8 @@ spring.flyway.baseline-version: "0"
 - `UserDirectory` 빈 — 앱의 사용자 표를 키트 로그인에 보이는 창구(`byId`·`byUsername`·`byEmail`·`checkPassword`·`setPassword` …). 예: `example` 의 `ExampleUsers`.
 - (선택) `SocialFirstLogin`·`FederatedFirstLogin`(가입 정책, 후자는 멱등), `ResetMailer`(재설정 링크 메일), `KitSessionUser`(키트 세션이 아닌 로그인 길).
 
+`sandcorp.kit.auth.refresh-reuse-grace`(0~300초)가 양수면 리프레시 회전 직후 같은 옛 토큰의 재전송을 재사용으로 보지 않고 같은 후속 토큰을 돌려준다(네트워크 재시도 대비). 외부 발급자(`trusted-issuers[i]`)마다 `typs`(받을 `typ` 값 목록)·`check-nbf` 를 줄 수 있다.
+
 토큰은 Spring Authorization Server 필터 체인이 아니라 키트 도메인 코드가 서명·검증한다(벡터가 정한 규칙을 그대로 구현하려고 — 서명·검증은 JCA 의 Ed25519·RS256 만). 세션 로그인은 `HttpSession` 위에 얹고, 쓰기 요청은 쿠키 `csrftoken` ↔ 헤더 `X-CSRFToken` 이 같아야 한다(Bearer 요청은 면제).
 
 ## MCP(`kit-mcp`)

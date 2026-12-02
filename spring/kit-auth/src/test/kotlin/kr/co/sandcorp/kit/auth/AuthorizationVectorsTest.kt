@@ -4,6 +4,10 @@ import kr.co.sandcorp.kit.auth.testing.TestKeys
 import kr.co.sandcorp.kit.conformance.Vectors
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.TestFactory
+import kr.co.sandcorp.kit.conformance.VectorCase
+import kr.co.sandcorp.kit.core.clock.FixedClock
+import kr.co.sandcorp.kit.core.clock.KitClock
+import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 
 class AuthorizationVectorsTest {
@@ -30,8 +34,15 @@ class AuthorizationVectorsTest {
 
     private fun query(location: String): Map<String, String> = java.net.URI(location).rawQuery.split('&').associate { it.substringBefore('=') to java.net.URLDecoder.decode(it.substringAfter('='), Charsets.UTF_8) }
 
+    private val defaults = harness.current
+
     @TestFactory
-    fun cases() = vector.tests(setOf("authorize", "token", "repeat_token", "refresh", "reuse_refresh")) { c ->
+    fun cases() = vector.tests(setOf("authorize", "token", "repeat_token", "refresh", "reuse_refresh", "reuse_after", "settings")) { c ->
+        harness.current = defaults.copy(refreshReuseGrace = (Vectors.plain(c["settings"]) as Map<*, *>?)?.get("REFRESH_REUSE_GRACE")?.let { (it as Number).toLong() } ?: 0)
+        KitClock.fixed(Instant.parse("2026-03-01T09:00:00Z")) { clock -> run(c, clock) }
+    }
+
+    private fun run(c: VectorCase, clock: FixedClock) {
         val user = "u" + users.incrementAndGet()
         val expect = c.expect
         val stage = expect.get("stage").asString()
@@ -54,7 +65,7 @@ class AuthorizationVectorsTest {
                 else -> error("모르는 결과 $outcome")
             }
             if (outcome is AuthorizeOutcome.Redirect) assertEquals(expect.get("status").asInt(), 302)
-            return@tests
+            return
         }
         val redirect = outcome as? AuthorizeOutcome.Redirect ?: error("authorize 가 막혔다: $outcome")
         val tokenReq = params(fx.get("token"), c["token"])
@@ -64,15 +75,33 @@ class AuthorizationVectorsTest {
         if (c["repeat_token"]?.asBoolean() == true) result = harness.server.token(tokenReq)
         if (stage == "refresh") {
             val first = (result as TokenOutcome.Issued).body
-            val refreshReq = params(fx.get("token"), c["refresh"]).also {
+            fun refreshRequest(over: tools.jackson.databind.JsonNode?, token: String) = params(fx.get("token"), over).also {
                 it.remove("code"); it.remove("redirect_uri"); it.remove("code_verifier")
                 it["grant_type"] = listOf("refresh_token")
-                it["refresh_token"] = listOf(first["refresh_token"] as String)
+                it["refresh_token"] = listOf(token)
             }
-            // fixtures.token 의 resource·client_id 위에 refresh 덮어쓰기(null 은 지움)
-            c["refresh"]?.properties()?.forEach { if (it.value.isNull) refreshReq.remove(it.key) }
+            val reuse = c["reuse_refresh"]?.asBoolean() == true
+            // 재사용 사례는 첫 회전을 기본 요청으로 하고 refresh 덮어쓰기(자원·클라이언트)는 다시 내는 요청에 건다
+            val refreshReq = refreshRequest(if (reuse) null else c["refresh"], first["refresh_token"] as String)
             result = harness.server.token(refreshReq)
-            if (c["reuse_refresh"]?.asBoolean() == true) result = harness.server.token(refreshReq) // 옛 토큰을 다시 낸다
+            if (reuse) {
+                val rotated = (result as TokenOutcome.Issued).body["refresh_token"]
+                clock.advance(c["reuse_after"]?.asLong() ?: 0)
+                result = harness.server.token(refreshRequest(c["refresh"], first["refresh_token"] as String)) // 옛 토큰을 다시 낸다
+                if (expect.get("same_successor")?.asBoolean() == true) assertEquals(rotated, (result as TokenOutcome.Issued).body["refresh_token"], "같은 후속 토큰")
+                expect.get("successor_after")?.takeIf { !it.isNull }?.let { after ->
+                    // 첫 회전이 준 후속 토큰을 이제 낸다 — 원래 클라이언트·자원으로
+                    val next = params(fx.get("token"), null).also {
+                        it.remove("code"); it.remove("redirect_uri"); it.remove("code_verifier")
+                        it["grant_type"] = listOf("refresh_token")
+                        it["refresh_token"] = listOf(rotated as String)
+                    }
+                    when (val later = harness.server.token(next)) {
+                        is TokenOutcome.Issued -> assertEquals("ok", after.asString(), "후속 토큰")
+                        is TokenOutcome.Failed -> assertEquals(after.asString(), later.error.error, "후속 토큰")
+                    }
+                }
+            }
         }
         when (result) {
             is TokenOutcome.Issued -> {

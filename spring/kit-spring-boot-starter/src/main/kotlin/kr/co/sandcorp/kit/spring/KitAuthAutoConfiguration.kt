@@ -96,6 +96,9 @@ class KitAuthProperties {
     var resetUrl: String = ""
     var loginUrl: String = "/kit/auth/login/"
 
+    /** 리프레시 회전 직후 재전송 유예(초, 0~300). 0 이면 유예 없음. */
+    var refreshReuseGrace: Long = 0
+
     /** 해시·서명에 쓰는 서버 비밀(환경 변수로 준다). */
     var serverSecret: String = ""
 
@@ -123,7 +126,7 @@ class KitAuthProperties {
     fun toSettings() = AuthSettings(
         modes, issuer, resources, scopes,
         trustedIssuers.map { TrustedIssuer(it.iss, it.jwksUri, it.audience, it.tenantClaim, it.algorithms, it.typs, it.checkNbf, it.scopeMap) },
-        protectedPaths, cimd, cimdScopes, cimdMaxClients, cimdAllow, lockFailures, lockWindow, recentAuth, totpPendingTtl, resetTtl, loginIdInAudit, totpIssuer, resetUrl, loginUrl,
+        protectedPaths, cimd, cimdScopes, cimdMaxClients, cimdAllow, lockFailures, lockWindow, recentAuth, totpPendingTtl, resetTtl, loginIdInAudit, totpIssuer, resetUrl, loginUrl, refreshReuseGrace,
     )
 }
 

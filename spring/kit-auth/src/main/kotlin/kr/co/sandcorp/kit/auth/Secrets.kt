@@ -22,6 +22,12 @@ class AuthSecrets(serverSecret: String, private val keyEncryptionKey: String? = 
         doFinal(value.toByteArray()).joinToString("") { "%02x".format(it) }
     }
 
+    /** 유예가 켜진 발급자의 후속 리프레시 토큰 — 옛 토큰에서 서버 비밀(HMAC)로 정해져 같은 값을 다시 줄 수 있다(저장은 해시만). */
+    fun successorRefresh(previous: String): String = Mac.getInstance("HmacSHA256").run {
+        init(SecretKeySpec(hashKey, "HmacSHA256"))
+        Jwt.b64(doFinal("refresh-successor:$previous".toByteArray()))
+    }
+
     fun newSecret(bytes: Int = 32): String = ByteArray(bytes).also(random::nextBytes).let { Jwt.b64(it) }
 
     private fun fernetKey(): ByteArray {

@@ -244,9 +244,9 @@ class OAuthServer(
         return client
     }
 
-    /** `resource` 는 authorize 때와 같아야 한다(코드·리프레시 모두 필수). */
-    private fun checkResource(requested: String?, bound: String) {
-        if (requested != bound) throw OAuthError(400, "invalid_target", "resource does not match the authorization request")
+    /** `resource` 는 선택(RFC 8707) — 없으면 authorize 때 묶인 자원을 쓴다. 주면 정확히 하나이고 authorize 때와 같아야 한다(코드·리프레시 모두, 등록 안 된 값도 다른 값이다). */
+    private fun checkResource(requested: List<String>?, bound: String) {
+        if (requested != null && (requested.size != 1 || requested[0] != bound)) throw OAuthError(400, "invalid_target", "resource does not match the authorization request")
     }
 
     private class CodeRow(
@@ -275,7 +275,7 @@ class OAuthServer(
         if (verifier.length !in 43..128 || !verifier.all { it.isLetterOrDigit() || it in "-._~" }) throw OAuthError(400, "invalid_request", "invalid code_verifier")
         val challenge = Jwt.b64(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII)))
         if (!MessageDigest.isEqual(challenge.toByteArray(), row.challenge.toByteArray())) throw OAuthError(400, "invalid_grant", "code_verifier does not match")
-        checkResource(p.first("resource"), row.resource)
+        checkResource(p["resource"], row.resource)
         if (!users.isActive(row.userId)) throw OAuthError(400, "invalid_grant", "user is inactive")
         val version = grants.lock(row.userId, client.id, row.tenantId)
         if (version != row.grantVersion) throw OAuthError(400, "invalid_grant", "grant was revoked")
@@ -289,7 +289,7 @@ class OAuthServer(
         return body
     }
 
-    private class RefreshRow(val id: Long, val familyId: Long, val used: Boolean, val expiresAt: Instant)
+    private class RefreshRow(val id: Long, val familyId: Long, val usedAt: Instant?, val expiresAt: Instant)
 
     private class FamilyRow(val clientPk: Long, val userId: String, val tenantId: String, val scope: String, val resource: String, val revoked: Boolean)
 
@@ -297,7 +297,7 @@ class OAuthServer(
         val value = p.first("refresh_token") ?: throw OAuthError(400, "invalid_request", "refresh_token is required")
         val token = jdbc.query(
             "SELECT id, family_id, used_at, expires_at FROM kit_auth_refreshtoken WHERE token_hash = ? FOR UPDATE",
-            { rs, _ -> RefreshRow(rs.getLong(1), rs.getLong(2), rs.getObject(3) != null, rs.getObject(4, OffsetDateTime::class.java).toInstant()) },
+            { rs, _ -> RefreshRow(rs.getLong(1), rs.getLong(2), rs.getObject(3, OffsetDateTime::class.java)?.toInstant(), rs.getObject(4, OffsetDateTime::class.java).toInstant()) },
             secrets.hash("refresh:$value"),
         ).firstOrNull() ?: throw OAuthError(400, "invalid_grant", "invalid refresh_token")
         val family = jdbc.query(
@@ -305,30 +305,53 @@ class OAuthServer(
             { rs, _ -> FamilyRow(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getObject(6) != null) }, token.familyId,
         ).first()
         if (family.revoked) throw OAuthError(400, "invalid_grant", "invalid refresh_token")
-        if (token.used) { // 이미 쓴 토큰을 다시 냈다 — 패밀리 전체 폐기(gv 는 그대로)
-            jdbc.update("UPDATE kit_auth_refreshtokenfamily SET revoked_at = ?, revoke_reason = 'reuse' WHERE id = ?", at(now()), token.familyId)
-            AuditRuntime.recorder?.recordSecurity("auth.token.reuse_detected", "refresh_reuse", meta = mapOf("client_id" to client.clientId, "family" to token.familyId), tenantId = family.tenantId)
-            throw OAuthError(400, "invalid_grant", "invalid refresh_token")
+        var replay: String? = null
+        if (token.usedAt != null) { // 이미 쓴 토큰을 다시 냈다 — 유예 안의 재시도가 아니면 패밀리 전체 폐기(gv 는 그대로)
+            replay = graceReplay(value, token, family, client)
+            if (replay == null) {
+                jdbc.update("UPDATE kit_auth_refreshtokenfamily SET revoked_at = ?, revoke_reason = 'reuse' WHERE id = ?", at(now()), token.familyId)
+                AuditRuntime.recorder?.recordSecurity("auth.token.reuse_detected", "refresh_reuse", meta = mapOf("client_id" to client.clientId, "family" to token.familyId), tenantId = family.tenantId)
+                throw OAuthError(400, "invalid_grant", "invalid refresh_token")
+            }
         }
         if (!token.expiresAt.isAfter(now()) || family.clientPk != client.id) throw OAuthError(400, "invalid_grant", "invalid refresh_token")
         p.first("scope")?.let { asked ->
             val held = family.scope.split(' ').toSet()
             if (!asked.split(' ').filter { it.isNotEmpty() }.all { it in held }) throw OAuthError(400, "invalid_scope", "scope exceeds the original grant")
         }
-        checkResource(p.first("resource"), family.resource)
+        checkResource(p["resource"], family.resource)
         if (!users.isActive(family.userId)) throw OAuthError(400, "invalid_grant", "user is inactive")
         val version = grants.lock(family.userId, client.id, family.tenantId)
-        jdbc.update("UPDATE kit_auth_refreshtoken SET used_at = ? WHERE id = ?", at(now()), token.id)
-        return tokenResponse(family.userId, client, family.tenantId, family.scope, family.resource, version, token.familyId)
+        if (replay == null) jdbc.update("UPDATE kit_auth_refreshtoken SET used_at = ? WHERE id = ?", at(now()), token.id)
+        return tokenResponse(family.userId, client, family.tenantId, family.scope, family.resource, version, token.familyId, rotatedFrom = value, replay = replay)
     }
 
-    private fun tokenResponse(userId: String, client: OAuthClientRow, tenantId: String, scope: String, resource: String, version: Long, familyId: Long): MutableMap<String, Any?> {
+    /**
+     * 회전 유예(`REFRESH_REUSE_GRACE`) — 회전한 시각부터 유예 초 이내(경계 포함)에 그 패밀리의 클라이언트가 같은 옛 토큰을 다시 냈고 후속 토큰이 아직 쓰이지 않았으면
+     * 재사용이 아니라 재시도다. 후속 토큰은 옛 토큰에서 정해지므로 같은 값을 돌려준다(없으면 `null` — 재사용).
+     */
+    private fun graceReplay(previous: String, token: RefreshRow, family: FamilyRow, client: OAuthClientRow): String? {
+        val grace = settings().refreshReuseGrace
+        if (grace <= 0 || family.clientPk != client.id || token.usedAt!!.plusSeconds(grace).isBefore(now())) return null
+        val successor = secrets.successorRefresh(previous)
+        val unused = jdbc.query(
+            "SELECT used_at FROM kit_auth_refreshtoken WHERE token_hash = ? AND family_id = ?", { rs, _ -> rs.getObject(1) == null }, secrets.hash("refresh:$successor"), token.familyId,
+        ).firstOrNull()
+        return if (unused == true) successor else null
+    }
+
+    /** [replay] 가 있으면 유예 안의 재전송 — 후속 토큰을 새로 만들지 않고 그 값을 돌려준다. 유예가 켜져 있으면 회전의 후속 토큰은 [rotatedFrom] 에서 정해진다. */
+    private fun tokenResponse(
+        userId: String, client: OAuthClientRow, tenantId: String, scope: String, resource: String, version: Long, familyId: Long, rotatedFrom: String? = null, replay: String? = null,
+    ): MutableMap<String, Any?> {
         val slug = jdbc.queryForObject("SELECT slug FROM kit_core_tenant WHERE id = ?", String::class.java, tenantId)!!
-        val refresh = secrets.newSecret()
-        jdbc.update(
-            "INSERT INTO kit_auth_refreshtoken (family_id, token_hash, expires_at) VALUES (?, ?, ?)",
-            familyId, secrets.hash("refresh:$refresh"), at(now().plusSeconds(REFRESH_TTL)),
-        )
+        val refresh = replay ?: if (rotatedFrom != null && settings().refreshReuseGrace > 0) secrets.successorRefresh(rotatedFrom) else secrets.newSecret()
+        if (replay == null) {
+            jdbc.update(
+                "INSERT INTO kit_auth_refreshtoken (family_id, token_hash, expires_at) VALUES (?, ?, ?)",
+                familyId, secrets.hash("refresh:$refresh"), at(now().plusSeconds(REFRESH_TTL)),
+            )
+        }
         return linkedMapOf(
             "token_type" to "Bearer",
             "access_token" to mintAccess(userId, client, slug, scope, resource, version),
