@@ -145,6 +145,8 @@ def _first_connection(access: AccessToken) -> AbstractBaseUser:
             )
     except IntegrityError:
         # 잠금 읽기는 MySQL REPEATABLE READ 에서도 이긴 쪽의 커밋을 본다(일반 읽기는 옛 스냅숏).
+        # PostgreSQL 은 바깥 트랜잭션이 REPEATABLE READ 면 잠금 읽기도 옛 스냅숏이라 행이 안 보여
+        # 아래 `raise` 로 IntegrityError 가 올라간다(기본 READ COMMITTED 는 안전).
         with transaction.atomic():
             winner = (
                 FederatedSubject.objects.select_for_update()

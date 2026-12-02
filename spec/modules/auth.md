@@ -43,7 +43,7 @@ SANDCORP_KIT["AUTH"] = {
 없으면 인가 서버 끝점 404·키트 자신의 토큰 불신, `resource_server` 가 없으면 `TRUSTED_ISSUERS` 를 무시한다.
 모르는 값·목록 아닌 값은 시스템 점검 오류 `kit_auth.E001`, `resource_server` 없이 `TRUSTED_ISSUERS` 만 있으면
 경고 `kit_auth.W006`. `scope_map` 의 값이 스코프 패턴이 아니면 시스템 점검 오류 `kit_auth.E004`(기동 시).
-`PROTECTED_PATHS` 가 접두 목록이 아니면(문자열 하나, `/` 로 시작하지 않는 값) `kit_auth.E003`, `RESOURCES`·MCP `RESOURCE` 의 경로가 접두 밖이면 경고 `kit_auth.W007`(그 자원은 Bearer 를 받지 못한다).
+`PROTECTED_PATHS` 가 접두 목록이 아니면(문자열 하나, `/` 로 시작하지 않는 값) `kit_auth.E003`, `RESOURCES`·MCP `RESOURCE`·`TRUSTED_ISSUERS[i].audience`(절대 URI 일 때, `resource_server` 모드에서) 의 경로가 접두 밖이면 경고 `kit_auth.W007`(그 자원은 Bearer 를 받지 못한다).
 `LOGIN_ID_IN_AUDIT` 이 `raw`·`hash`·`omit` 이 아니면 기동 때 오류 `kit_auth.E002`
 (조회 시점이 아니다 — 검사를 건너뛰고 잘못된 값이 와도 원문은 남기지 않는다, 곧 `omit` 처럼 닫힌다).
 `AUTH` 절이 dict 가 아닌 것도 같은 `kit_auth.E002` 이고, 검사를 건너뛴 런타임에서도 아이디 칸은 `omit` 이다.
@@ -174,7 +174,7 @@ MCP 도구·`require_scope`·`check()` 는 `<자원>.<동작>` 스코프만 받�
   - 보호 경로 밖의 MCP 엔드포인트는 토큰이 없는 요청과 똑같이 401(`WWW-Authenticate` 포함)을 낸다. `protected_resource_metadata` 는 설정과 무관하게 공개다.
 - 거부는 401 `invalid_token` + `WWW-Authenticate: Bearer error="invalid_token", resource_metadata="<보호 자원 메타데이터 주소>"`, 보안 기록 `auth.token.rejected`(`meta.reason`). 토큰 값은 기록·응답에 남기지 않는다.
 - 사람 토큰: `FederatedSubject(iss, sub)` → 사용자. 다른 issuer 의 같은 `sub` 는 다른 사람. 매핑이 없으면 `ON_FIRST_FEDERATED_LOGIN(access)`(없거나 `None` 이면 `unmapped_subject`), 비활성 사용자는 `inactive_user`.
-  - **첫 연결 경합.** 같은 `(iss, sub)` 의 첫 요청 둘이 동시에 오면(워커 둘 이상) 훅은 **잠금 밖에서 둘 다 돌 수 있다** — 그래서 `ON_FIRST_FEDERATED_LOGIN` 은 **멱등**이어야 한다(같은 `access` 에 같은 사용자를 돌려준다. 호출마다 새 사용자를 만들면 경합에서 진 쪽의 사용자는 쓰이지 못하고 남는다). 행 만들기는 `transaction.atomic()` 안에서 하고, 유일 제약 위반(`IntegrityError`)이면 `(iss, sub)` 를 **다시 읽는다**(잠금 읽기 — `REPEATABLE READ` 의 옛 스냅숏에 가리지 않게). 이긴 행의 사용자가 이 요청의 훅 사용자와 **같으면 그 사용자를 쓰고** 둘 다 성공한다(`FederatedSubject` 는 1행), **다르면** `unmapped_subject` 로 거절한다(401, 이긴 쪽 사용자로 처리하지 않는다). 다시 읽어도 행이 없으면(다른 까닭의 위반) 오류를 그대로 올린다. 비활성 사용자·훅이 `None` 은 위 규칙 그대로.
+  - **첫 연결 경합.** 같은 `(iss, sub)` 의 첫 요청 둘이 동시에 오면(워커 둘 이상) 훅은 **잠금 밖에서 둘 다 돌 수 있다** — 그래서 `ON_FIRST_FEDERATED_LOGIN` 은 **멱등**이어야 한다(같은 `access` 에 같은 사용자를 돌려준다. 호출마다 새 사용자를 만들면 경합에서 진 쪽의 사용자는 쓰이지 못하고 남는다). 행 만들기는 `transaction.atomic()` 안에서 하고, 유일 제약 위반(`IntegrityError`)이면 `(iss, sub)` 를 **다시 읽는다**(잠금 읽기 — **MySQL** `REPEATABLE READ` 의 옛 스냅숏에 가리지 않게. **PostgreSQL** 은 바깥 트랜잭션이 `REPEATABLE READ` 이면 다시 읽기가 옛 스냅숏이라 행이 안 보이고 `IntegrityError` 가 그대로 올라간다 — 기본 `READ COMMITTED` 에서는 안전하니 요청 바깥에서 격리 수준을 올리지 않는다). 이긴 행의 사용자가 이 요청의 훅 사용자와 **같으면 그 사용자를 쓰고** 둘 다 성공한다(`FederatedSubject` 는 1행), **다르면** `unmapped_subject` 로 거절한다(401, 이긴 쪽 사용자로 처리하지 않는다). 다시 읽어도 행이 없으면(다른 까닭의 위반) 오류를 그대로 올린다. 비활성 사용자·훅이 `None` 은 위 규칙 그대로.
   주체는 `iss`·`sub` 그대로, `kind=user`, `via=api`, 실효 스코프 = 토큰 스코프 ∩ 문맥 테넌트 역할(`delegated_scopes`). 멤버십이 없거나 활성이 아니면 403 `tenant_forbidden`.
 - 클라이언트 토큰: `FederatedClient(iss, client_id, active)` → `kind=client`, 실효 스코프 = 토큰 스코프 ∩ 그 테넌트의 `ClientRoleAssignment` 역할 스코프(배정 없으면 빈 집합). 등록 안 됐거나 꺼진 클라이언트는 `unknown_client`.
 - 테넌트 클레임(issuer 의 `tenant_claim`)은 해석기 `from_token_claim` 의 후보다. 헤더·서브도메인과 다르면 core 「테넌트 해석」대로 400.

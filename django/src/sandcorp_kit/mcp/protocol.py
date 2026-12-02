@@ -177,6 +177,7 @@ def _call(message_id: object, params: Mapping[str, object], session: Session) ->
             {"error": "insufficient_scope", "scope": entry.scope},
         )
         raise ScopeChallenge(entry.scope, response)
+    policy = _audit_policy()  # 핸들러 전에 읽는다 — 쓰기가 실행된 뒤 설정 오류로 감사를 잃지 않는다
     started = time.monotonic()
     arguments = dict(cast(Mapping[str, object], arguments))
     token = arguments.pop(CONFIRM_ARG, None) if entry.confirm else None
@@ -185,7 +186,7 @@ def _call(message_id: object, params: Mapping[str, object], session: Session) ->
         parsed = {CONFIRM_ARG: ["invalid_args"]}
     if not isinstance(parsed, BaseModel):
         hidden = dict.fromkeys(arguments, MASK)  # 검사 전 값은 남기지 않는다
-        _audit(entry, hidden, "invalid_args", started, "invalid_args", unchecked=True)
+        _audit(entry, hidden, "invalid_args", started, "invalid_args", policy, unchecked=True)
         return _invalid_args(message_id, parsed)
     shown = parsed.model_dump(mode="json")  # SecretStr 등은 가려진 값으로
     # 호출마다 새 `state`(배치의 다른 호출과 나누지 않는다). 핸들러·미리보기·제안이 같은 값을 본다.
@@ -207,18 +208,18 @@ def _call(message_id: object, params: Mapping[str, object], session: Session) ->
             outcome = "ok"
     except confirm.ConfirmRejected as failure:
         confirm.record_rejection(entry.name, failure)
-        return _failed(message_id, entry, shown, started, failure)
+        return _failed(message_id, entry, shown, started, failure, policy)
     except KitError as failure:  # 객체 규칙 거부(InsufficientScope)의 보안 기록은 이미 남았다
-        return _failed(message_id, entry, shown, started, failure)
+        return _failed(message_id, entry, shown, started, failure, policy)
     except ImproperlyConfigured as failure:  # 설정 오류 — 내용을 지우고 운영 로그·알림
         config_failure("mcp-tool", failure)
-        _audit(entry, shown, "tool_error", started, "internal_error")
+        _audit(entry, shown, "tool_error", started, "internal_error", policy)
         return _result(message_id, _internal_error())
     except Exception:
         log.exception("MCP 도구 %s 실패", name)
-        _audit(entry, shown, "tool_error", started, "internal_error")
+        _audit(entry, shown, "tool_error", started, "internal_error", policy)
         return _result(message_id, _internal_error())
-    _audit(entry, shown, outcome, started, None)
+    _audit(entry, shown, outcome, started, None, policy)
     return _result(message_id, _tool_result(value))
 
 
@@ -269,11 +270,16 @@ def _tool_result(value: object) -> dict[str, object]:
 
 
 def _failed(
-    message_id: object, entry: Tool, shown: Mapping[str, object], started: float, error: KitError
+    message_id: object,
+    entry: Tool,
+    shown: Mapping[str, object],
+    started: float,
+    error: KitError,
+    policy: _AuditPolicy,
 ) -> Message:
     """키트 오류의 `isError` 결과(`errors.tool_result`)와 감사(클래스의 `audit`)."""
     failure = tool_result(error)
-    _audit(entry, shown, failure.audit, started, failure.code)
+    _audit(entry, shown, failure.audit, started, failure.code, policy)
     return _result(message_id, failure.result)
 
 
@@ -294,11 +300,44 @@ def _size(value: object) -> int:
     return 0
 
 
-def _audited_args(entry: Tool, args: Mapping[str, object]) -> dict[str, object]:
+@dataclass(frozen=True)
+class _AuditPolicy:
+    """한 호출의 감사 설정 — 핸들러 전에 한 번 읽는다. 틀린 값은 가장 좁게 닫는다(검사를 건너뛴
+    런타임에서도): `AUDIT_ARGS` 가 틀리면 모든 인자 키를 `{"len": n}` 으로, `AUDIT_READ_TOOLS` 가
+    틀리면 읽기 도구 감사를 전부 남긴다. 어느 쪽이든 운영 알림을 낸다 — 감사는 빠지지 않는다."""
+
+    limits: Mapping[str, tuple[str, ...]] | None = None
+    narrow_all: bool = False
+    read_ratio: float = 1.0
+
+
+def _audit_policy() -> _AuditPolicy:
+    limits: Mapping[str, tuple[str, ...]] | None = None
+    narrow_all = False
+    read_ratio = 1.0
+    try:
+        limits = conf.audit_args()
+    except ImproperlyConfigured as failure:
+        narrow_all = True
+        config_failure("mcp-tool", failure)
+    try:
+        read_ratio = conf.audit_read_tools()
+    except ImproperlyConfigured as failure:
+        config_failure("mcp-tool", failure)
+    return _AuditPolicy(limits, narrow_all, read_ratio)
+
+
+def _audited_args(
+    entry: Tool, args: Mapping[str, object], policy: _AuditPolicy
+) -> dict[str, object]:
     """감사 `meta.args`. `MCP["AUDIT_ARGS"]` 에 이 도구(없으면 `"*"`)의 항목이 있으면 목록의 키만
-    값을 남기고(그래도 `secret` 은 가린다) 나머지는 `{"len": n}`. 항목이 없으면 지금처럼 전체."""
-    limits = conf.audit_args()
-    keep = None if limits is None else limits.get(entry.name, limits.get(conf.AUDIT_ALL_ARGS))
+    값을 남기고(그래도 `secret` 은 가린다) 나머지는 `{"len": n}`. 항목이 없으면 지금처럼 전체.
+    설정이 틀렸으면 모든 키를 `{"len": n}` 으로."""
+    limits = policy.limits
+    if policy.narrow_all:
+        keep: tuple[str, ...] | None = ()
+    else:
+        keep = None if limits is None else limits.get(entry.name, limits.get(conf.AUDIT_ALL_ARGS))
     if keep is None:
         return cast(dict[str, object], redact(dict(args)))
     return {
@@ -315,6 +354,7 @@ def _audit(
     outcome: str,
     started: float,
     code: str | None,
+    policy: _AuditPolicy,
     *,
     unchecked: bool = False,
 ) -> None:
@@ -322,11 +362,11 @@ def _audit(
 
     `unchecked` 는 검사에 떨어진 인자(값은 이미 `***`) — 감사 인자 제한을 거치지 않는다.
     읽기 도구의 성공 호출만 `MCP["AUDIT_READ_TOOLS"]` 로 줄인다(실패·인자 거부는 늘 남긴다)."""
-    if outcome == "ok" and entry.read_only and not conf.sampled(conf.audit_read_tools()):
+    if outcome == "ok" and entry.read_only and not conf.sampled(policy.read_ratio):
         return
     meta: dict[str, object] = {
         "tool": entry.name,
-        "args": redact(dict(args)) if unchecked else _audited_args(entry, args),
+        "args": redact(dict(args)) if unchecked else _audited_args(entry, args, policy),
         "outcome": outcome,
         "ms": int((time.monotonic() - started) * 1000),
     }

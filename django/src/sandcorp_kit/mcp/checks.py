@@ -1,14 +1,16 @@
-"""시스템 검사 — `MCP["AUDIT_ARGS"]`·`MCP["AUDIT_READ_TOOLS"]` 의 값(mcp.md 「감사」)."""
+"""시스템 검사 — `MCP["AUDIT_ARGS"]`·`MCP["AUDIT_READ_TOOLS"]` 의 값과
+`AUDIT_ARGS` 의 모르는 도구 이름(mcp.md 「감사」)."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
 from django.apps import AppConfig
-from django.core.checks import CheckMessage, Error, register
+from django.core.checks import CheckMessage, Error, Warning, register
 from django.core.exceptions import ImproperlyConfigured
 
 from sandcorp_kit.mcp import conf
+from sandcorp_kit.mcp.registry import all_tools
 
 
 @register()
@@ -17,9 +19,14 @@ def check_audit_settings(
 ) -> list[CheckMessage]:
     found: list[CheckMessage] = []
     try:
-        conf.audit_args()
+        limits = conf.audit_args()
     except ImproperlyConfigured as exc:
         found.append(Error(str(exc), id="kit_mcp.E001"))
+    else:
+        known = {tool.name for tool in all_tools()}
+        for name in sorted(set(limits or ()) - known - {conf.AUDIT_ALL_ARGS}):
+            msg = f"AUDIT_ARGS 의 도구 {name!r} 가 등록부에 없다 — 오타면 제한 없이 전체가 남는다"
+            found.append(Warning(msg, id="kit_mcp.W001"))
     try:
         conf.audit_read_tools()
     except ImproperlyConfigured as exc:

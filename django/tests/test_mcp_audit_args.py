@@ -22,6 +22,7 @@ from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.auth.testing import install_test_keys
 from sandcorp_kit.core.errors import NotFound
 from sandcorp_kit.core.models import Tenant
+from sandcorp_kit.core.signals import kit_ops_alert
 from sandcorp_kit.mcp import conf
 from sandcorp_kit.mcp.registry import TOOLS, Tool, ToolContext
 from sandcorp_kit.perm.models import Role, RoleAssignment
@@ -64,6 +65,14 @@ def _kit_error(ctx: ToolContext, args: _Args) -> dict[str, object]:
     raise NotFound("없다")
 
 
+EFFECTS: list[str] = []
+
+
+def _effect(ctx: ToolContext, args: _Args) -> dict[str, object]:
+    EFFECTS.append(args.title)  # 부작용 — 실행됐는지 센다
+    return {"title": args.title}
+
+
 def _tool(
     name: str,
     handler: Callable[[ToolContext, _Args], dict[str, object]],
@@ -83,6 +92,7 @@ def _tool(
 
 
 WRITE = _tool("t_write", _ok)
+WRITE_EFFECT = _tool("t_effect", _effect)
 WRITE_CRASH = _tool("t_write_crash", _crash)
 WRITE_MISCONFIG = _tool("t_write_misconfig", _misconfigured)
 WRITE_KIT_ERROR = _tool("t_write_kit_error", _kit_error)
@@ -92,6 +102,7 @@ READ_CRASH = _tool("t_read_crash", _crash, read_only=True)
 READ_KIT_ERROR = _tool("t_read_kit_error", _kit_error, read_only=True)
 ALL_TOOLS = [
     WRITE,
+    WRITE_EFFECT,
     WRITE_CRASH,
     WRITE_MISCONFIG,
     WRITE_KIT_ERROR,
@@ -123,8 +134,21 @@ def token() -> str:
 
 @pytest.fixture(autouse=True)
 def _tools() -> Iterator[None]:
+    EFFECTS.clear()
     with TOOLS.override({t.name: t for t in [*ALL_TOOLS, ADMIN]}):
         yield
+
+
+@pytest.fixture
+def alerts() -> Iterator[list[str]]:
+    seen: list[str] = []
+
+    def receiver(sender: object, boundary: str, **_: object) -> None:
+        seen.append(boundary)
+
+    kit_ops_alert.connect(receiver, weak=False)
+    yield seen
+    kit_ops_alert.disconnect(receiver)
 
 
 def _mcp(**section: object) -> override_settings:
@@ -334,6 +358,77 @@ def test_audit_rows_stay_in_their_tenant(token: str) -> None:
     assert str(event.tenant_id) == str(hanbit.pk)
 
 
+# ── 검사를 건너뛴 런타임에서 값이 틀렸을 때 — 핸들러 전에 읽고 가장 좁게 닫는다 ──────────────
+
+BAD_AUDIT_ARGS = {"t_effect": "title"}  # 문자열 하나(글자가 키로 읽힌다)
+BAD_READ_TOOLS = "some"
+
+
+def _narrow(title: str = "제목") -> dict[str, object]:
+    return {"title": {"len": len(title)}, "password": "***"}
+
+
+@pytest.mark.parametrize(
+    "section",
+    [{"AUDIT_ARGS": BAD_AUDIT_ARGS}, {"AUDIT_READ_TOOLS": BAD_READ_TOOLS}],
+    ids=["audit_args", "audit_read_tools"],
+)
+def test_bad_audit_setting_still_runs_audits_and_alerts_once(
+    token: str, alerts: list[str], section: dict[str, object]
+) -> None:
+    with _mcp(**section):
+        response = _post(token, _call("t_effect", {"title": "제목", "password": "hunter2"}))
+    assert response.status_code == 200
+    result = response.json()["result"]
+    assert result["isError"] is False and result["structuredContent"] == {"title": "제목"}
+    assert EFFECTS == ["제목"]  # 쓰기는 한 번 실행됐다
+    (event,) = _events("t_effect")  # 감사는 빠지지 않는다
+    assert event.meta["outcome"] == "ok"
+    assert alerts == ["mcp-tool"]
+    assert "hunter2" not in _everything_stored()
+
+
+def test_bad_audit_args_narrows_every_key_to_its_size(token: str, alerts: list[str]) -> None:
+    with _mcp(AUDIT_ARGS=BAD_AUDIT_ARGS):
+        _post(token, _call("t_effect", {"title": "제목", "body": SECRET_BODY, "tags": ["a"]}))
+    (event,) = _events("t_effect")
+    assert event.meta["args"]["title"] == {"len": 2}  # 목록에 있었어도 값은 안 남긴다
+    assert event.meta["args"]["body"] == {"len": len(SECRET_BODY)}
+    assert event.meta["args"]["tags"] == {"len": 1}
+    assert SECRET_BODY not in _everything_stored()
+    assert alerts == ["mcp-tool"]
+
+
+def test_bad_audit_read_tools_records_every_read_call(token: str, alerts: list[str]) -> None:
+    with _mcp(AUDIT_READ_TOOLS=BAD_READ_TOOLS):
+        response = _post(token, _call("t_read", {"title": "제목"}))
+    assert response.json()["result"]["isError"] is False
+    (event,) = _events("t_read")  # 줄이지 않고 전부 남긴다
+    assert event.meta["outcome"] == "ok"
+    assert alerts == ["mcp-tool"]
+
+
+def test_bad_audit_setting_in_a_batch_keeps_earlier_results_and_audits(
+    token: str, alerts: list[str]
+) -> None:
+    calls = [_call("t_effect", {"title": "하나"}, 1), _call("t_effect", {"title": "둘"}, 2)]
+    with _mcp(AUDIT_ARGS=BAD_AUDIT_ARGS, AUDIT_READ_TOOLS=BAD_READ_TOOLS):
+        response = _post(token, calls, **BATCH)
+    assert response.status_code == 200
+    body = {item["id"]: item["result"] for item in response.json()}
+    assert body[1]["structuredContent"] == {"title": "하나"}
+    assert body[2]["structuredContent"] == {"title": "둘"}
+    assert EFFECTS == ["하나", "둘"]
+    assert len(_events("t_effect")) == 2
+    assert alerts == ["mcp-tool"] * 4  # 호출마다, 틀린 설정마다 1건
+
+
+def test_good_settings_send_no_audit_alert(token: str, alerts: list[str]) -> None:
+    with _mcp(AUDIT_ARGS={"t_effect": ["title"]}, AUDIT_READ_TOOLS="all"):
+        _post(token, _call("t_effect", {"title": "제목"}))
+    assert alerts == []
+
+
 # ── 설정 검사 ──────────────────────────────────────────────────────────────────
 
 
@@ -360,6 +455,22 @@ def test_bad_audit_read_tools_is_a_check_error(bad: object) -> None:
     assert "kit_mcp.E002" in _ids(**section)
     with _mcp(**section), pytest.raises(ImproperlyConfigured):
         conf.audit_read_tools()
+
+
+def test_audit_args_tool_name_missing_from_the_registry_warns() -> None:
+    with _mcp(AUDIT_ARGS={"t_write": ["title"], "t_wrtie": ["title"], "*": []}):
+        warnings = [
+            m for m in run_checks(include_deployment_checks=False) if m.id == "kit_mcp.W001"
+        ]
+    (warning,) = warnings  # `*` 와 등록된 이름은 경고 아님
+    assert "t_wrtie" in warning.msg
+    assert "kit_mcp.W001" not in _ids(AUDIT_ARGS={"t_write": ["title"], "*": ["a"]})
+    assert "kit_mcp.W001" not in _ids()
+
+
+def test_bad_audit_args_gives_only_the_error_not_the_name_warning() -> None:
+    found = _ids(AUDIT_ARGS="t_nothing")
+    assert "kit_mcp.E001" in found and "kit_mcp.W001" not in found
 
 
 def test_good_settings_pass_the_checks() -> None:

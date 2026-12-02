@@ -77,12 +77,32 @@ def check_scope_maps(
     return found
 
 
+def _issuer_audiences() -> list[str]:
+    """믿는 발급자의 `audience` 중 절대 URI 인 것 — 경로가 없는 식별자는 경로로 풀 수 없어 뺀다.
+    `resource_server` 모드가 꺼져 있으면 쓰이지 않는 설정이라(W006) 보지 않는다."""
+    try:
+        if RESOURCE_SERVER not in modes():
+            return []
+    except ImproperlyConfigured:
+        return []  # E001 이 따로 낸다
+    issuers = auth_section().get("TRUSTED_ISSUERS") or []
+    if not isinstance(issuers, Sequence) or isinstance(issuers, str):
+        return []
+    found: list[str] = []
+    for entry in issuers:
+        audience = entry.get("audience") if isinstance(entry, Mapping) else None
+        if isinstance(audience, str) and urllib.parse.urlsplit(audience).netloc:
+            found.append(audience)
+    return found
+
+
 @register()
 def check_protected_paths(
     app_configs: Sequence[AppConfig] | None = None, **_: object
 ) -> list[CheckMessage]:
     """`AUTH["PROTECTED_PATHS"]` 는 `/` 로 시작하는 접두 목록(E003). 자원(`RESOURCES`·MCP
-    `RESOURCE`)의 경로가 접두 밖이면 그 자원은 Bearer 를 받지 못한다(W007)."""
+    `RESOURCE`)과 `TRUSTED_ISSUERS[i].audience`(절대 URI 일 때)의 경로가 접두 밖이면 그 자원은
+    Bearer 를 받지 못한다(W007)."""
     try:
         prefixes = protected_paths()
     except ImproperlyConfigured as exc:
@@ -93,6 +113,7 @@ def check_protected_paths(
     mcp = kit_settings().get("MCP")
     if isinstance(mcp, Mapping) and mcp.get("RESOURCE"):
         resources.append(str(mcp["RESOURCE"]))
+    resources.extend(_issuer_audiences())
     found: list[CheckMessage] = []
     for uri in sorted(set(resources)):
         path = urllib.parse.urlsplit(uri).path or "/"

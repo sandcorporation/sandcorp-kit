@@ -13,7 +13,7 @@ from typing import cast
 
 import pytest
 from django.conf import settings
-from django.core.checks import run_checks
+from django.core.checks import CheckMessage, run_checks
 from django.core.exceptions import ImproperlyConfigured
 from django.http import HttpRequest, HttpResponse
 from django.test import Client, RequestFactory, override_settings
@@ -257,6 +257,32 @@ def test_good_paths_pass_and_uncovered_resources_warn() -> None:
     assert not {"kit_auth.E003", "kit_auth.W007"} & _ids([])
     assert "kit_auth.W007" in _ids(["/api"])  # /mcp 자원이 접두 밖
     assert "kit_auth.W007" not in _ids(["/"])
+
+
+def _audience_w007(
+    paths: object, audience: str, *, modes: tuple[str, ...] = ("session", "resource_server")
+) -> list[CheckMessage]:
+    """자원 목록 없이 발급자의 `audience` 만 있는 설정."""
+    kit = _kit(paths)
+    auth = cast(dict[str, object], kit["AUTH"])
+    auth.pop("RESOURCES", None)
+    auth["MODES"] = list(modes)
+    auth["TRUSTED_ISSUERS"] = [{"iss": ISS, "jwks_uri": JWKS, "audience": audience}]
+    cast(dict[str, object], kit["MCP"]).pop("RESOURCE", None)
+    with override_settings(SANDCORP_KIT=kit):
+        return [m for m in run_checks(include_deployment_checks=False) if m.id == "kit_auth.W007"]
+
+
+def test_issuer_audience_outside_the_paths_warns() -> None:
+    (warning,) = _audience_w007(["/mcp"], AUD)
+    assert AUD in warning.msg
+    assert not _audience_w007(["/api"], AUD)
+    assert not _audience_w007(["/api", "/mcp"], AUD)
+
+
+def test_issuer_audience_is_ignored_when_it_is_not_a_uri_or_the_mode_is_off() -> None:
+    assert not _audience_w007(["/mcp"], "api")  # 경로가 없는 식별자 — 경로로 풀 수 없다
+    assert not _audience_w007(["/mcp"], AUD, modes=("session",))  # W006 의 몫
 
 
 def test_federated_subject_untouched_outside_the_paths(idp: FakeIssuer) -> None:
