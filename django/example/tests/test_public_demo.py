@@ -481,8 +481,16 @@ def test_reset_job_does_nothing_outside_public_mode(settings: Any) -> None:
 
 
 # --- 공개 compose 설정이 데모 점검(kit_check --demo)을 통과한다 ---
-OPS = Path(__file__).resolve().parents[3] / "ops" / "django"
-EXAMPLE = Path(__file__).resolve().parents[1]
+def _up(*parts: str) -> Path:
+    """이 파일의 위쪽 폴더 중 `parts` 가 있는 첫 곳(저장소와 납품 묶음의 폴더 깊이가 다르다)."""
+    for parent in Path(__file__).resolve().parents:
+        if parent.joinpath(*parts).exists():
+            return parent.joinpath(*parts)
+    return Path(__file__).resolve().parent / "없음" / Path(*parts)
+
+
+OPS = _up("ops", "django")
+SETTINGS = _up("config", "settings.py")
 
 
 def _compose_block(text: str, header: str) -> dict[str, str]:
@@ -501,7 +509,7 @@ def _compose_block(text: str, header: str) -> dict[str, str]:
     return found
 
 
-@pytest.mark.skipif(not OPS.is_dir(), reason="ops/ 가 없는 묶음")
+@pytest.mark.skipif(not (OPS / "compose.public.yml").is_file(), reason="ops/ 가 없는 묶음")
 def test_the_public_compose_environment_passes_the_demo_adapter_and_key_check(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -520,7 +528,7 @@ def test_the_public_compose_environment_passes_the_demo_adapter_and_key_check(
         monkeypatch.delenv(name, raising=False)
     for name, value in env.items():
         monkeypatch.setenv(name, value)
-    loaded = runpy.run_path(str(EXAMPLE / "config" / "settings.py"))
+    loaded = runpy.run_path(str(SETTINGS))
 
     from django.test import override_settings
 
