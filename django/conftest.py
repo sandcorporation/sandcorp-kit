@@ -160,17 +160,27 @@ def _kit_testing(django_test_environment: None) -> None:
     setting_changed.connect(_keep_testing, dispatch_uid="sandcorp-kit-testing")
 
 
+# 워커 한 바퀴에 jobs 단계(등록 작업 계획·집기·실행)가 필요한 시험 — 파일 이름 또는 `파일::시험`.
+# 납품 묶음(고객 저장소 꼴)은 이 conftest 를 싣지 않고 `example/tests` 를 그대로 가져가므로
+# 표지(marker)가 아니라 이 목록으로 가린다(묶음의 pytest 가 모르는 표지는 수집 오류다).
+_JOBS_STEP_TESTS = (
+    "test_jobs.py",
+    "test_booking_expiry.py",
+    "test_core_ops_read.py::test_kit_jobs_tenant_sub_runs_each_open_scope",
+)
+
+
 @pytest.fixture(autouse=True)
 def _worker_without_jobs_step(request: pytest.FixtureRequest) -> Generator[None]:
     """워커 한 바퀴의 jobs 몫(`jobs.runner.step`)은 시험마다 빈 DB 에서 등록 작업 17 개를
     계획·집기·실행해 질의 200 개·0.2초를 쓴다 — 워커를 outbox 때문에 부르는 시험(수백 건)이
-    전부 치렀고 전체 시험 시간의 약 30% 였다. 작업(jobs)을 다루는 시험만
-    `@pytest.mark.jobs_step` 으로 켠다. 계획·집기·실행은 `jobs.runner` 를 직접 부르는 시험이
-    그대로 본다."""
+    전부 치렀고 전체 시험 시간의 약 30% 였다. 작업(jobs)을 다루는 시험(`_JOBS_STEP_TESTS`)만
+    켠다. 계획·집기·실행은 `jobs.runner` 를 직접 부르는 시험이 그대로 본다."""
     from sandcorp_kit.core import worker
     from sandcorp_kit.jobs import runner
 
-    if request.node.get_closest_marker("jobs_step") is not None:
+    node = request.node.nodeid.rsplit("/", 1)[-1]
+    if any(node.startswith(name) for name in _JOBS_STEP_TESTS):
         yield
         return
     # 목록 객체를 잡아 둔다 — 시험이 `monkeypatch` 로 속성을 바꿨다면 해제 순서상 그 전에 닿는다.
