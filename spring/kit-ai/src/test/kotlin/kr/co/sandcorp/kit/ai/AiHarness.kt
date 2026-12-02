@@ -18,6 +18,11 @@ import kr.co.sandcorp.kit.core.tenancy.TenantRef
 import kr.co.sandcorp.kit.core.tenancy.TenantRuntime
 import kr.co.sandcorp.kit.core.tenancy.TenantService
 import kr.co.sandcorp.kit.core.tenancy.Via
+import kr.co.sandcorp.kit.perm.EffectiveScopes
+import kr.co.sandcorp.kit.perm.Perm
+import kr.co.sandcorp.kit.perm.PermRules
+import kr.co.sandcorp.kit.perm.Role
+import kr.co.sandcorp.kit.perm.RoleAssignment
 import org.junit.jupiter.api.AfterEach
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.transaction.PlatformTransactionManager
@@ -53,6 +58,50 @@ abstract class AiHarness {
         val service = AiService(ledger, prompts, resolver, { settings })
         val provider = FakeProvider(emptyMap(), AccountRef(AiSlots.NAME, "fake", "default", "default"))
         lateinit var tenant: TenantRef
+        val perm = Perm(PermRules(), audit)
+        val effective = EffectiveScopes(em)
+        val actions = ActionRegistry()
+        val targets = TargetStore(em)
+        val authored = Authored(em, targets)
+        val proposals = Proposals(em, transactions, perm, audit, effective, actions, targets, { settings }) { name, id -> events += "$name:$id" }
+        val rules = Rules(em, transactions, perm, audit, proposals, service, actions, { settings }) { name, id -> events += "$name:$id" }
+
+        /** 문의에 답하는 동작 — 같은 멱등 키로 다시 불려도 효과는 한 번. */
+        val replies = mutableListOf<String>()
+        val inquiryReply = actions.register(
+            Action(
+                "inquiry.reply", "inquiry.reply",
+                execute = { ctx, payload ->
+                    val inquiry = em.find(TestInquiry::class.java, (payload["inquiry"] as Number).toLong())!!
+                    if (ctx.executionKey !in replies) {
+                        replies += ctx.executionKey
+                        inquiry.body = payload["body"].toString()
+                        inquiry.status = "answered"
+                        inquiry.version += 1
+                    }
+                    mapOf("inquiry" to inquiry.id, "by" to ctx.principal.sub)
+                },
+                target = { payload -> em.find(TestInquiry::class.java, (payload["inquiry"] as Number).toLong()) },
+                preview = { payload -> mapOf("body" to payload["body"]) },
+                draftField = "body",
+                description = "문의 답장",
+            ),
+        )
+
+        /** 직원 한 명 — 멤버십·역할(스코프)을 만들고 세션 주체(실효 스코프)를 돌려준다. */
+        fun staff(user: String, vararg scopes: String): Principal {
+            val membership = tenants.addMembership(tenant.id, user)
+            val role = Role(tenantId = tenant.id, key = "r-$user-${System.nanoTime()}", name = user, scopes = scopes.toList().sorted())
+            em.persist(role)
+            em.flush()
+            em.persist(RoleAssignment(membershipId = membership.id!!, roleId = role.id!!, grantedAt = KitClock.now()))
+            em.flush()
+            return Principal("kit:session", user, PrincipalKind.USER, Via.WEB, userId = user, tenantId = tenant.id, membershipId = membership.id, scopes = scopes.toSet(), display = user)
+        }
+
+        fun inquiry(subject: String = "수업 문의"): TestInquiry = TestInquiry(subject = subject, body = "").also { em.persist(it); em.flush() }
+
+        fun reload(proposal: Proposal): Proposal = proposals.load(proposal.id).also { em.refresh(it) }
 
         /** `fake` 제공자 하나를 슬롯에 건다(시험 전용 override). */
         fun use(vararg names: String = arrayOf("fake")): AutoCloseable = AiSlots.PROVIDER.override(names.associateWith { provider }, resolver)

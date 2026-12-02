@@ -20,6 +20,8 @@ import kr.co.sandcorp.kit.core.transitions.Edge
 import kr.co.sandcorp.kit.core.transitions.Kind
 import kr.co.sandcorp.kit.core.transitions.StateMachine
 import kr.co.sandcorp.kit.core.transitions.wire
+import org.hibernate.annotations.Mutability
+import org.hibernate.type.descriptor.java.ImmutableMutabilityPlan
 import java.math.BigDecimal
 import java.time.Instant
 
@@ -72,8 +74,8 @@ class PromptVersion(
     @Column(nullable = false) var version: Int = 1,
     @Column(name = "`system`", nullable = false, columnDefinition = "text") var system: String = "",
     @Column(nullable = false, columnDefinition = "text") var template: String = "",
-    @Column(nullable = false, columnDefinition = "text") @Convert(converter = JsonMapConverter::class) var params: Map<String, Any?> = emptyMap(),
-    @Column(name = "output_schema", columnDefinition = "text") @Convert(converter = NullableJsonMapConverter::class) var outputSchema: Map<String, Any?>? = null,
+    @Column(nullable = false, columnDefinition = "text") @Mutability(ImmutableMutabilityPlan::class) @Convert(converter = JsonMapConverter::class) var params: Map<String, Any?> = emptyMap(),
+    @Column(name = "output_schema", columnDefinition = "text") @Mutability(ImmutableMutabilityPlan::class) @Convert(converter = NullableJsonMapConverter::class) var outputSchema: Map<String, Any?>? = null,
     @Column(nullable = false) var active: Boolean = true,
     @Column(name = "created_by", length = 300, nullable = false) var createdBy: String = "",
     @Column(name = "created_at", nullable = false) var createdAt: Instant = Instant.EPOCH,
@@ -101,8 +103,8 @@ class AiRun(
     @Column(name = "input_ref", length = 200, nullable = false) var inputRef: String = "",
     @Column(name = "input_digest", length = 64, nullable = false) var inputDigest: String = "",
     @Column(name = "input_text", nullable = false, columnDefinition = "text") var inputText: String = "",
-    @Column(columnDefinition = "text") @Convert(converter = NullableJsonMapConverter::class) var output: Map<String, Any?>? = null,
-    @Column(name = "`usage`", nullable = false, columnDefinition = "text") @Convert(converter = JsonMapConverter::class) var usage: Map<String, Any?> = emptyMap(),
+    @Column(columnDefinition = "text") @Mutability(ImmutableMutabilityPlan::class) @Convert(converter = NullableJsonMapConverter::class) var output: Map<String, Any?>? = null,
+    @Column(name = "`usage`", nullable = false, columnDefinition = "text") @Mutability(ImmutableMutabilityPlan::class) @Convert(converter = JsonMapConverter::class) var usage: Map<String, Any?> = emptyMap(),
     @Column(name = "cost_krw", nullable = false, precision = 14, scale = 4) var costKrw: BigDecimal = BigDecimal.ZERO,
     @Column(name = "reserved_krw", nullable = false, precision = 14, scale = 4) var reservedKrw: BigDecimal = BigDecimal.ZERO,
     @Column(name = "`month`", length = 7, nullable = false) var month: String = "",
@@ -182,12 +184,12 @@ class Rule(
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY) var id: Long? = null,
     @Column(length = 200, nullable = false) var name: String = "",
     @Column(name = "`trigger`", length = 100, nullable = false) var trigger: String = "",
-    @Column(name = "`condition`", nullable = false, columnDefinition = "text") @Convert(converter = JsonListConverter::class) var condition: List<Any?> = emptyList(),
+    @Column(name = "`condition`", nullable = false, columnDefinition = "text") @Mutability(ImmutableMutabilityPlan::class) @Convert(converter = JsonListConverter::class) var condition: List<Any?> = emptyList(),
     @Column(length = 100, nullable = false) var purpose: String = "",
     @Column(name = "prompt_key", length = 100, nullable = false) var promptKey: String = "",
     @Column(name = "action_key", length = 100, nullable = false) var actionKey: String = "",
     @Column(length = 8, nullable = false) var mode: String = RuleMode.APPROVE,
-    @Column(nullable = false, columnDefinition = "text") @Convert(converter = JsonListConverter::class) var scopes: List<Any?> = emptyList(),
+    @Column(nullable = false, columnDefinition = "text") @Mutability(ImmutableMutabilityPlan::class) @Convert(converter = JsonListConverter::class) var scopes: List<Any?> = emptyList(),
     @Column(nullable = false) var enabled: Boolean = true,
     @Column(length = 64, nullable = false) var owner: String = "",
     @Column(nullable = false) var version: Int = 1,
@@ -209,7 +211,7 @@ class Proposal(
     @Column(name = "target_type", length = 100, nullable = false) var targetType: String = "",
     @Column(name = "target_id", length = 64, nullable = false) var targetId: String = "",
     @Column(name = "target_version", length = 64, nullable = false) var targetVersion: String = "",
-    @Column(nullable = false, columnDefinition = "text") @Convert(converter = JsonMapConverter::class) var payload: Map<String, Any?> = emptyMap(),
+    @Column(nullable = false, columnDefinition = "text") @Mutability(ImmutableMutabilityPlan::class) @Convert(converter = JsonMapConverter::class) var payload: Map<String, Any?> = emptyMap(),
     @Column(name = "draft_text", nullable = false, columnDefinition = "text") var draftText: String = "",
     @Column(nullable = false, columnDefinition = "text") var reason: String = "",
     @ManyToOne(fetch = FetchType.LAZY) @JoinColumn(name = "ai_run_id") var aiRun: AiRun? = null,
@@ -217,7 +219,7 @@ class Proposal(
     @Column(length = 8, nullable = false) var origin: String = Origin.MANUAL,
     @Column(name = "requested_by_user", length = 64, nullable = false) var requestedByUser: String = "",
     @Column(name = "requested_via", length = 8, nullable = false) var requestedVia: String = "",
-    @Column(name = "requested_scopes", nullable = false, columnDefinition = "text") @Convert(converter = JsonListConverter::class) var requestedScopes: List<Any?> = emptyList(),
+    @Column(name = "requested_scopes", nullable = false, columnDefinition = "text") @Mutability(ImmutableMutabilityPlan::class) @Convert(converter = JsonListConverter::class) var requestedScopes: List<Any?> = emptyList(),
     @Column(name = "rule_owner_user", length = 64, nullable = false) var ruleOwnerUser: String = "",
     @Column(name = "decision_kind", length = 8, nullable = false) var decisionKind: String = "",
     @Column(name = "executor_principal", length = 100, nullable = false) var executorPrincipal: String = "",
@@ -231,7 +233,7 @@ class Proposal(
     @Column(name = "execution_key", length = 26, nullable = false) var executionKey: String = "",
     @Column(name = "lease_until") var leaseUntil: Instant? = null,
     @Column(nullable = false) var attempts: Int = 0,
-    @Column(columnDefinition = "text") @Convert(converter = NullableJsonMapConverter::class) var result: Map<String, Any?>? = null,
+    @Column(columnDefinition = "text") @Mutability(ImmutableMutabilityPlan::class) @Convert(converter = NullableJsonMapConverter::class) var result: Map<String, Any?>? = null,
     @Column(length = 64, nullable = false) var failure: String = "",
     @Column(name = "created_at", nullable = false) var createdAt: Instant = Instant.EPOCH,
     @Column(name = "executed_at") var executedAt: Instant? = null,
@@ -251,7 +253,7 @@ class RuleRun(
     @ManyToOne(fetch = FetchType.EAGER, optional = false) @JoinColumn(name = "rule_id", nullable = false) var rule: Rule? = null,
     @Column(length = 100, nullable = false) var event: String = "",
     @Column(name = "dedupe_key", length = 200, nullable = false) var dedupeKey: String = "",
-    @Column(name = "`fields`", nullable = false, columnDefinition = "text") @Convert(converter = JsonMapConverter::class) var fields: Map<String, Any?> = emptyMap(),
+    @Column(name = "fields", nullable = false, columnDefinition = "text") @Mutability(ImmutableMutabilityPlan::class) @Convert(converter = JsonMapConverter::class) var fields: Map<String, Any?> = emptyMap(),
     @Column(length = 8, nullable = false) var status: String = RunStatus.PENDING,
     @Column(name = "lease_until") var leaseUntil: Instant? = null,
     @Column(nullable = false) var attempts: Int = 0,
