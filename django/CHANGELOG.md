@@ -70,9 +70,31 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 - **동작 변화**: SQLite·MySQL 은 NUL 을 저장할 수 있어서 이전 판에서는 NUL 이 든 제안 `payload`·`draft_text`·`reason`(과 결정 `note`)이 저장되고 승인 뒤 실행까지 됐다. 이제 모든 DB 에서 `invalid_args` 로 거부한다 — NUL 을 보내던 앱·에이전트는 NUL 을 빼고 보낸다(PostgreSQL 에서는 전에도 500 이었다).
 - 설정·마이그레이션 변경 없음. SQLite·MySQL 은 NUL 을 저장했으므로 그 DB 의 감사 행은 이전 판에서 NUL 이 든 채 남아 있을 수 있다 — 바꾸지 않는다.
 
-## 미출시
+## 0.4.0
 
-사슬 D 영역 B 리뷰 고침(#25 #28 #29) — 저장소·문서·서명. 설정·마이그레이션 변경 없음.
+앱 적용 선행 마무리(사슬 R, #120) + 2차 모듈·데모 공개(사슬 D, #119) + 리뷰 정리(사슬 T, #146). 새 설정은 모두 없으면 지금 동작 그대로다. **0.3.1 에서 올리면 마이그레이션이 있다.**
+
+### 올릴 때
+
+- **마이그레이션**: `manage.py migrate` — 새 앱 `kit_storage` 0001, `kit_documents` 0001–0002, `kit_payments` 0001–0002, `kit_privacy` 0001–0003, 그리고 기존 앱 `kit_notify` 0007(`WebhookEndpoint.secret` 이 암호화 필드로 바뀐다 — 기존 비밀은 그 자리에서 봉인된다). 새 앱은 `INSTALLED_APPS` 에 넣을 때만 필요하다(안 넣으면 마이그레이션도 없다).
+- **의존성(extras)**: 새 extras `s3`(boto3)·`documents`(weasyprint·pypdf)·`privacy`(cryptography). 쓰는 모듈의 것만 깐다.
+- **동작 변화 — 시스템 점검 `kit_auth.W001`**(세션 쿠키 `Secure` 경고)은 이제 **`check --deploy` 에서만** 난다. 일반 `check --fail-level WARNING` 이 이 경고에 기대 있었다면(드물다) CI 에 `--deploy` 를 더한다. HTTP 로 개발하는 앱은 W001 억제 한 줄을 지워도 된다. W002–W005 는 일반 점검 그대로다.
+- **동작 변화 — 사슬 D 고침**: 발급자 응답의 `signer_name` 은 가린 이름이다(원문이 필요하면 앱이 따로 보관). 서명 요청은 `HASH_CHAIN` 이 꺼져 있으면 `FeatureUnavailable`.
+- **동작 변화 — 사슬 T**: 재조회가 `Seen.UNKNOWN` 으로 끝난 Outbox 행도 운영 알림(`kit_ops_alert`)을 보낸다(워커가 한 번). `FunctionHandler` 를 같은 topic 에 다른 함수로 거는 것은 `RegistryConflict`. 0.2.0 이전에서 올리는 곳은 `kit_notify` 0005 가 큰 `Message` 표에서 오래 걸릴 수 있어 점검 시간에 올리고 `manage.py kit_slots unassigned` 로 빈 행을 확인한다.
+- **새 점검**: `kit_auth.E005`(`AUTH["ON_BEARER_REJECTED"]` 를 함수로 불러올 수 없음), `kit_core.W181`(읽지 않는 옛 설정 키).
+- 공개 API 추가(앱이 쓸 수 있다): 설정 `AUTH["ON_BEARER_REJECTED"]`, 함수 `sandcorp_kit.auth.resource.notify_bearer_rejected`·상수 `BEARER_REJECTION_REASONS`, `sandcorp_kit.core.asgi.application`, 새 모듈 `kit_storage`·`kit_documents`·`kit_payments`·`kit_privacy`.
+
+### 사슬 R — 앱 적용 선행(#142 #133 #148)
+
+- 추가(#142): `AUTH["ON_BEARER_REJECTED"]` = `모듈.함수(request, reason)` — Bearer 401 을 내기 직전에 입구마다 한 번 부른다(HTTP `BearerMiddleware`, MCP 동기·async 엔드포인트, `PROTECTED_PATHS` 밖 Bearer 를 받은 MCP). 사유는 닫힌 목록: 토큰 검증 사유(`malformed`·`untrusted_issuer`·`typ`·`alg`·`unknown_kid`·`claims`·`signature`·`issuer`·`audience`·`expired`·`not_yet_valid`), `unmapped_subject`·`inactive_user`·`unknown_client`, MCP 입구의 `missing`·`outside_protected_paths`·`unverified`. 토큰 원문·클레임 값은 넘기지 않는다. **응답 본문·헤더는 그대로**이고 설정이 없으면 이전 동작이다. 훅이 던져도 응답은 바뀌지 않는다(`sandcorp_kit.auth` 로거에 예외 클래스 이름만). `MCP["PRINCIPAL_RESOLVER"]` 가 켜져 있으면 인증은 앱 몫이라 불리지 않는다.
+- 바뀐 점(#133): `kit_auth.W001` 을 `check --deploy` 전용으로(`check_session_cookie_secure`, `deploy=True`). W002–W005 는 일반 점검 그대로.
+- 정리(#148, 시험): CPU 한도 근처로 흔들리던 시험 셋의 비용을 줄였다(한도는 그대로). 저장소를 훑는 검사기 `tools/check_adapters.py`·`check_tenancy.py` 는 트리마다 `ast.walk` 를 한 번만 돌고 `parse_paths`/`check_parsed` 로 나뉜다(`check_paths` 는 그대로).
+
+### 사슬 D — 2차 모듈·데모 공개(K25–K33, #119)
+
+- 새 모듈: 파일 저장소 `kit_storage`(K25, 슬롯 `storage.backend` — fake·local·s3, 서명 주소, `KitFileField`), 문서 PDF `kit_documents`(K26–K27, 번호·스냅숏·서명 요청, WeasyPrint 자식 프로세스), 결제 `kit_payments`(K28, 토스·포트원·fake, 일할·월 정산), 개인정보 노출 통제 `kit_privacy`(K29–K31, `pii` 마스킹·`reveal`·접속기록·보관·파기·암호화 필드 `EncryptedField`), 운영 묶음(K32, `kit_check --deploy`·`kit_watchdog`·`ops/`), 공개 데모(K33, `kit_check --demo`·`AUTH["CIMD_ALLOW"]`·데모 앱 `public`). 규약은 `spec/modules/{storage,documents,payments,privacy,ops}.md`. K30–K33 의 요약은 0.1.0 절 끝에도 적혀 있다(그때 잘못 들어간 자리).
+
+#### 사슬 D 영역 B 리뷰 고침(#25 #28 #29) — 저장소·문서·서명
 
 - 고침: 저장소 `complete` 가 행 잠금 안에서 검증·전이·원본 삭제를 한다. 같은 파일을 동시에 완료한 경합에서 진 쪽이 이긴 쪽이 쓴 객체를 지우지 못한다(PostgreSQL·MySQL 에서 시험, SQLite 는 행 잠금이 없어 건너뛴다).
 - 고침: 저장소는 파일 행에 기록된 어댑터·계정으로 읽고(`read_bytes`·`download_url`)·완료하고·지운다. 새 업로드만 현재 바인딩을 따른다. 기록된 계정이 사라졌으면 다른 계정으로 대신하지 않고 `RecordedAccountMissing` 으로 멈춘다.
@@ -85,9 +107,7 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 - 고침: 공개 데모의 PDF 입구(견적·계약·정산서·문서 재시도)가 현재 사용량에 만들어질 PDF 의 예약분(`PDF_RESERVE_BYTES`, 기본 1MiB)을 더해 상한을 본다. 넘으면 만들기·저장 전에 503 `demo_full`.
 - 고침(시험): `kit_core` 0004 되돌림 시험이 끝에 되돌린 앱 전부(`kit_notify` 0005~0007 포함)를 원래 끝점으로 되돌려 뒤 시험의 DB 가 어긋나지 않는다. `kit_core` 0002 되돌림 시험(`test_core_ops`)도 같은 꼴로 고쳤다 — 조상 상태로 되돌려 CPU 1.09s → 0.57s.
 
-### 올릴 때
-
-- **동작 변화**: 발급자 응답의 `signer_name` 을 그대로 쓰던 앱은 가린 값을 받는다 — 원문이 필요하면 앱이 따로 보관한다.
+- 올릴 때: 발급자 응답의 `signer_name` 을 그대로 쓰던 앱은 가린 값을 받는다 — 원문이 필요하면 앱이 따로 보관한다.
 
 ### 사슬 T — 리뷰 남은 사소·스멜 정리(#146)
 
