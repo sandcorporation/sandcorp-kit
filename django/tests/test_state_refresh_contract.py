@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import time
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -62,7 +63,14 @@ def world() -> World:
     )
 
 
-def _open(store: RefreshTokenStore, world: World, token: str, *, at: datetime = T0) -> str:
+def _open(
+    store: RefreshTokenStore,
+    world: World,
+    token: str,
+    *,
+    at: datetime = T0,
+    ttl: timedelta = TTL,
+) -> str:
     """패밀리 하나와 첫 토큰 → 패밀리 id."""
     family = store.start_family(
         FamilySpec(
@@ -75,7 +83,7 @@ def _open(store: RefreshTokenStore, world: World, token: str, *, at: datetime = 
             created_at=at,
         ),
         token_hash=token,
-        expires_at=at + TTL,
+        expires_at=at + ttl,
     )
     return family.id
 
@@ -101,6 +109,14 @@ def _rotate(
 
 
 pytestmark = pytest.mark.django_db
+
+SHORT = timedelta(milliseconds=200)  # redis 의 키 TTL 은 실시간이라 첫 토큰만 짧게 둔다
+
+
+def _pass_real_ttl(backend: str) -> None:
+    """redis 의 실시간 TTL 이 `SHORT` 를 넘기게 기다린다(db·memory 는 `at` 뿐이라 안 기다린다)."""
+    if backend == "redis":
+        time.sleep(SHORT.total_seconds() * 2)
 
 
 # ── 발급·회전·재사용 ──────────────────────────────────────────────────────
@@ -260,6 +276,86 @@ def test_revoke_matching_filters_and_counts(store: RefreshTokenStore, world: Wor
     assert store.revoke_matching(reason="y", at=T0, user_pk=world.user, tenant_pk=world.tenant) == 1
     assert store.revoke_matching(reason="y", at=T0, user_pk=world.user) == 0  # 이미 폐기됨
     assert store.client_pks_with_families() == {world.client, world.other_client}
+
+
+def test_revoke_matching_finds_a_family_rotated_past_its_first_ttl(
+    backend: str, store: RefreshTokenStore, world: World
+) -> None:
+    """회전으로 30일을 넘겨 사는 패밀리는 첫 토큰의 수명이 지난 뒤에도 사용자·클라이언트·테넌트
+    조건으로 폐기된다(비밀번호 변경·비활성·grant 회수). 조건마다 다른 패밀리를 쓴다."""
+    other_user = str(User.objects.create(username="other").pk)
+    other_tenant = str(Tenant.objects.create(slug="second", name="둘째 학원").pk)
+    by_user = (world.client, world.user, world.tenant)
+    by_client = (world.other_client, other_user, world.tenant)
+    by_tenant = (world.client, other_user, other_tenant)
+    for index, (client, user, tenant) in enumerate((by_user, by_client, by_tenant)):
+        store.start_family(
+            FamilySpec(client, user, tenant, "booking.read", "r", 0, T0),
+            token_hash=f"a{index}",
+            expires_at=T0 + SHORT,
+        )
+        rotated = store.rotate(
+            f"a{index}",
+            client_pk=client,
+            at=T0 + SHORT / 4,
+            successor_hash=f"b{index}",
+            successor_expires_at=T0 + TTL,
+        )
+        assert rotated.outcome is Outcome.OK
+    _pass_real_ttl(backend)
+    later = T0 + timedelta(seconds=1)
+    assert store.client_pks_with_families() == {world.client, world.other_client}
+    assert store.revoke_matching(reason="x", at=later, user_pk=world.user) == 1
+    assert store.revoke_matching(reason="y", at=later, client_pk=world.other_client) == 1
+    assert store.revoke_matching(reason="z", at=later, tenant_pk=other_tenant) == 1
+    for index, (client, _, _) in enumerate((by_user, by_client, by_tenant)):
+        assert store.find(f"b{index}", client_pk=client, at=later).outcome is Outcome.INVALID
+
+
+def test_reuse_of_a_used_token_after_its_own_expiry_still_revokes_the_family(
+    backend: str, store: RefreshTokenStore, world: World
+) -> None:
+    """쓴 토큰은 그 자신의 만료가 지나도 패밀리가 사는 동안 「쓴 토큰」으로 남는다(재사용 감지)."""
+    family_id = _open(store, world, "t1", ttl=SHORT)
+    assert _rotate(store, world, "t1", "t2", at=T0 + SHORT / 4) is Outcome.OK
+    _pass_real_ttl(backend)
+    later = T0 + timedelta(seconds=1)
+    assert _rotate(store, world, "t1", "x", at=later) is Outcome.REUSED
+    looked = store.lookup("t2")
+    assert looked is not None and looked.id == family_id
+    assert looked.revoked and looked.revoke_reason == "reuse"
+
+
+# ── 회전 되돌리기(응답을 못 낸 회전) ──────────────────────────────────────
+
+
+@pytest.mark.parametrize("grace", [0, GRACE])
+def test_undo_rotation_makes_the_old_token_usable_again(
+    store: RefreshTokenStore, world: World, grace: int
+) -> None:
+    _open(store, world, "t1")
+    assert _rotate(store, world, "t1", "t2", grace=grace) is Outcome.OK
+    assert store.undo_rotation("t1", successor_hash="t2")
+    # 옛 토큰은 쓰이지 않은 것으로 돌아왔고, 못 낸 후속 토큰은 없다
+    assert store.lookup("t2") is None
+    assert _rotate(store, world, "t1", "t3", at=T0 + timedelta(seconds=1), grace=grace) is (
+        Outcome.OK
+    )
+    assert store.find("t3", client_pk=world.client, at=T0).outcome is Outcome.OK
+    looked = store.lookup("t3")
+    assert looked is not None and not looked.revoked
+
+
+def test_undo_rotation_does_nothing_once_the_successor_was_used_or_never_issued(
+    store: RefreshTokenStore, world: World
+) -> None:
+    _open(store, world, "t1")
+    assert not store.undo_rotation("t1", successor_hash="t2")  # 회전한 적 없다
+    assert _rotate(store, world, "t1", "t2") is Outcome.OK
+    assert _rotate(store, world, "t2", "t3") is Outcome.OK  # 후속이 이미 쓰였다
+    assert not store.undo_rotation("t1", successor_hash="t2")
+    assert not store.undo_rotation("nope", successor_hash="t2")
+    assert store.find("t3", client_pk=world.client, at=T0).outcome is Outcome.OK
 
 
 # ── 동시성(실제 스레드·장벽) ──────────────────────────────────────────────

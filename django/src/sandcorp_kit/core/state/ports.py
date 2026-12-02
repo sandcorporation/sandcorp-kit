@@ -99,6 +99,12 @@ class RefreshTokenStore(Protocol):
         `grace_seconds`>0 이면 `successor_hash` 가 곧 유예 재전송의 후속 해시다."""
         ...
 
+    def undo_rotation(self, token_hash: str, *, successor_hash: str) -> bool:
+        """방금 한 회전을 되돌린다 — 응답을 못 냈을 때(redis·memory 는 DB 트랜잭션 밖에서 회전이
+        바로 반영된다). 옛 토큰을 쓰이지 않은 것으로 되돌리고 못 낸 후속 토큰을 지운다. 후속이
+        이미 쓰였거나 회전한 적이 없으면 아무것도 하지 않고 False."""
+        ...
+
     def revoke_family(self, family_id: str, *, reason: str, at: datetime) -> bool:
         """이미 폐기된 패밀리는 그대로 두고 False."""
         ...

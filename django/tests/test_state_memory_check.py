@@ -55,6 +55,12 @@ def test_other_backends_are_never_rejected_for_process_reasons(backend: str) -> 
         ({"GUNICORN_CMD_ARGS": "--workers=3 --bind 0:8000"}, ["pytest"]),
         ({}, ["/usr/bin/gunicorn", "app.wsgi", "-w", "2"]),
         ({}, ["uvicorn", "app.asgi:application", "--workers", "4"]),
+        ({}, ["gunicorn", "app.wsgi", "-w4"]),  # 붙여 쓴 꼴
+        ({}, ["gunicorn", "app.wsgi", "--workers=4"]),
+        # `python -m <서버>` 는 argv[0] 이 그 패키지의 __main__.py 다
+        ({}, ["/venv/lib/site-packages/gunicorn/__main__.py", "app.wsgi", "-w", "4"]),
+        ({}, ["/venv/lib/site-packages/uvicorn/__main__.py", "app:app", "--workers", "4"]),
+        ({}, ["/venv/lib/site-packages/hypercorn/__main__.py", "app:app", "-w", "2"]),
     ],
 )
 @override_settings(DEBUG=True, KIT_STATE_BACKEND="memory")
@@ -74,6 +80,10 @@ def test_multiple_processes_are_detected_and_rejected(
         ({"WEB_CONCURRENCY": "1"}, ["pytest"]),
         ({"WEB_CONCURRENCY": "x"}, ["pytest"]),
         ({}, ["gunicorn", "app.wsgi", "-w", "1"]),
+        ({}, ["gunicorn", "app.wsgi", "-w1"]),
+        ({}, ["gunicorn", "app.wsgi", "--worker-class", "gthread", "--threads", "8"]),
+        ({}, ["/venv/lib/site-packages/gunicorn/__main__.py", "app.wsgi"]),
+        ({}, ["/home/me/gunicorn-notes/run.py", "-w", "4"]),  # 서버 이름만 닮은 경로
         ({}, ["manage.py", "runserver", "--workers", "9"]),  # 서버 실행 파일이 아니다
     ],
 )

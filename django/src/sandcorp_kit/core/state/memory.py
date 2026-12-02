@@ -136,6 +136,22 @@ class MemoryRefreshTokenStore:
             and successor.expires_at > at
         )
 
+    def undo_rotation(self, token_hash: str, *, successor_hash: str) -> bool:
+        with self._lock:
+            token = self._tokens.get(token_hash)
+            successor = self._tokens.get(successor_hash)
+            if (
+                token is None
+                or token.used_at is None
+                or successor is None
+                or successor.used_at is not None
+                or successor.family_id != token.family_id
+            ):
+                return False
+            token.used_at = None
+            del self._tokens[successor_hash]
+            return True
+
     def revoke_family(self, family_id: str, *, reason: str, at: datetime) -> bool:
         with self._lock:
             family = self._families.get(family_id)

@@ -6,12 +6,18 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
 
 from django.db import transaction
 from django.db.models import Q
 
-from sandcorp_kit.auth.models import RefreshToken, RefreshTokenFamily
 from sandcorp_kit.core.state.ports import FamilyInfo, FamilySpec, Outcome, Presentation
+
+if TYPE_CHECKING:
+    from sandcorp_kit.auth.models import RefreshToken, RefreshTokenFamily
+
+# `kit_auth` 모델은 쓸 때 import 한다 — 앱을 켜지 않은 환경(extras 없음)에서도 이 모듈은 import 된다
+# (`core.checks` 가 키트 모듈을 모두 import 하고, redis·memory 백엔드는 `kit_auth` 가 필요 없다).
 
 
 def _info(family: RefreshTokenFamily) -> FamilyInfo:
@@ -32,6 +38,7 @@ class DbRefreshTokenStore:
     def start_family(
         self, spec: FamilySpec, *, token_hash: str, expires_at: datetime
     ) -> FamilyInfo:
+        from sandcorp_kit.auth.models import RefreshToken, RefreshTokenFamily
 
         family = RefreshTokenFamily.objects.create(
             client_id=spec.client_pk,
@@ -46,6 +53,7 @@ class DbRefreshTokenStore:
         return _info(family)
 
     def lookup(self, token_hash: str) -> FamilyInfo | None:
+        from sandcorp_kit.auth.models import RefreshToken
 
         row = RefreshToken.objects.select_related("family").filter(token_hash=token_hash).first()
         return None if row is None else _info(row.family)
@@ -73,6 +81,7 @@ class DbRefreshTokenStore:
         successor_expires_at: datetime,
         grace_seconds: int = 0,
     ) -> Presentation:
+        from sandcorp_kit.auth.models import RefreshToken
 
         with transaction.atomic():
             replay_hash = successor_hash if grace_seconds else None
@@ -87,6 +96,25 @@ class DbRefreshTokenStore:
                 )
             return presentation
 
+    def undo_rotation(self, token_hash: str, *, successor_hash: str) -> bool:
+        from sandcorp_kit.auth.models import RefreshToken
+
+        with transaction.atomic():
+            row = RefreshToken.objects.select_for_update().filter(token_hash=token_hash).first()
+            successor = (
+                None
+                if row is None
+                else RefreshToken.objects.select_for_update()
+                .filter(token_hash=successor_hash, family_id=row.family_id, used_at__isnull=True)
+                .first()
+            )
+            if row is None or row.used_at is None or successor is None:
+                return False
+            successor.delete()
+            row.used_at = None
+            row.save(update_fields=["used_at"])
+            return True
+
     def _evaluate(
         self,
         token_hash: str,
@@ -95,10 +123,15 @@ class DbRefreshTokenStore:
         replay_hash: str | None,
         grace_seconds: int,
     ) -> tuple[Presentation, RefreshToken | None]:
+        from sandcorp_kit.auth.models import RefreshToken
 
+        # 토큰·패밀리·클라이언트·사용자·테넌트 다섯 행을 한 번에 잠근다(포트로 옮기기 전
+        # `find_refresh_token` 과 같다). 사용자·클라이언트 행을 잠가야 비활성·정지(사용자 행 →
+        # GrantVersion → 패밀리 행)와 리프레시(토큰·패밀리 → GrantVersion)의 잠금 순서가 정해져
+        # 교착하지 않는다. `_info` 가 안 읽어도 `select_related` 를 지우지 않는다.
         row = (
             RefreshToken.objects.select_for_update()
-            .select_related("family")
+            .select_related("family", "family__client", "family__user", "family__tenant")
             .filter(token_hash=token_hash)
             .first()
         )
@@ -122,6 +155,7 @@ class DbRefreshTokenStore:
     def _graced_replay(
         self, row: RefreshToken, at: datetime, replay_hash: str | None, grace_seconds: int
     ) -> bool:
+        from sandcorp_kit.auth.models import RefreshToken
 
         if not grace_seconds or replay_hash is None or row.used_at is None:
             return False
@@ -139,6 +173,7 @@ class DbRefreshTokenStore:
         )
 
     def revoke_family(self, family_id: str, *, reason: str, at: datetime) -> bool:
+        from sandcorp_kit.auth.models import RefreshTokenFamily
 
         return bool(
             RefreshTokenFamily.objects.filter(pk=family_id, revoked_at__isnull=True).update(
@@ -155,6 +190,7 @@ class DbRefreshTokenStore:
         client_pk: str | None = None,
         tenant_pk: str | None = None,
     ) -> int:
+        from sandcorp_kit.auth.models import RefreshTokenFamily
 
         where = Q(revoked_at__isnull=True)
         if user_pk is not None:
@@ -166,6 +202,7 @@ class DbRefreshTokenStore:
         return RefreshTokenFamily.objects.filter(where).update(revoked_at=at, revoke_reason=reason)
 
     def client_pks_with_families(self) -> set[str]:
+        from sandcorp_kit.auth.models import RefreshTokenFamily
 
         return {
             str(pk)
@@ -173,6 +210,7 @@ class DbRefreshTokenStore:
         }
 
     def purge_expired(self, *, at: datetime) -> int:
+        from sandcorp_kit.auth.models import RefreshToken, RefreshTokenFamily
 
         with transaction.atomic():
             deleted, _ = RefreshToken.objects.filter(expires_at__lte=at).delete()

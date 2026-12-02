@@ -7,6 +7,7 @@ import os
 import re
 import sys
 from collections.abc import Sequence
+from pathlib import PurePath
 
 from django.apps import AppConfig
 from django.conf import settings
@@ -23,8 +24,17 @@ def check_state_backend(
     return [Error(message, id=code) for code, message in conf.problems()]
 
 
-_WORKER_COUNT = re.compile(r"(?:^|\s)(?:-w|--workers|--processes)(?:=|\s+)(\d+)")
+# `-w 4`·`-w4`·`--workers 4`·`--workers=4`·`--processes 4`
+_WORKER_COUNT = re.compile(r"(?:^|\s)(?:-w\s*|(?:--workers|--processes)(?:=|\s+))(\d+)")
 _SERVERS = ("gunicorn", "uvicorn", "hypercorn", "daphne", "granian", "uwsgi")
+
+
+def _is_server_process(argv0: str) -> bool:
+    """실행 파일이 서버(`gunicorn …`)거나 `python -m 서버`(argv[0] 이 그 패키지의 `__main__.py`)."""
+    path = PurePath(argv0)
+    if any(server in path.name for server in _SERVERS):
+        return True
+    return path.name == "__main__.py" and path.parent.name in _SERVERS
 
 
 def multi_process_hint() -> str | None:
@@ -41,7 +51,7 @@ def multi_process_hint() -> str | None:
     found = _WORKER_COUNT.search(env.get("GUNICORN_CMD_ARGS", ""))
     if found and int(found.group(1)) > 1:
         return f"GUNICORN_CMD_ARGS 의 워커 {found.group(1)}"
-    if any(server in os.path.basename(sys.argv[0]) for server in _SERVERS):
+    if _is_server_process(sys.argv[0]):
         found = _WORKER_COUNT.search(" ".join(sys.argv[1:]))
         if found and int(found.group(1)) > 1:
             return f"실행 인자의 워커 {found.group(1)}"

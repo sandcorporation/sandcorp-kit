@@ -720,22 +720,24 @@ Django 설정 이름이며 `SANDCORP_KIT` 안이 아니다. Django `CACHES` 는 
 
 | 포트 | 하는 일 | 호출 |
 |---|---|---|
-| `RefreshTokenStore` | 발급·회전·재사용 감지·패밀리 폐기·만료 정리 | `start_family`·`lookup`·`find`·`rotate`·`revoke_family`·`revoke_matching`·`client_pks_with_families`·`purge_expired` |
+| `RefreshTokenStore` | 발급·회전·재사용 감지·패밀리 폐기·만료 정리 | `start_family`·`lookup`·`find`·`rotate`·`undo_rotation`·`revoke_family`·`revoke_matching`·`client_pks_with_families`·`purge_expired` |
 | `DistributedLock` | 이름 붙은 잠금, 소유자만 해제, 만료 | `acquire(name, ttl)`(기다리지 않는다)·`release(handle)`·`held(name, ttl, wait)` |
 | `KitCache` | 키트의 휘발 상태 — 값·TTL·원자 증가 | `get`·`set`·`add`(없을 때만)·`delete`·`incr`(고정 창 카운터) |
 
 - 토큰은 원문이 아니라 해시(`auth.crypto.hash_secret`)로만 포트를 지난다. 어느 백엔드도 원문을 받지 않고, 로그·예외·감사 `meta` 에도 원문이 없다.
 - 시각은 부르는 쪽이 `at` 으로 넘긴다(코어 `now()`). 잠금·캐시의 TTL 은 백엔드의 실시간이다.
 - 회전(`rotate`)은 조회·사용 표시·후속 발급이 한 번에 원자적이다. 같은 토큰으로 동시에 오면 하나만 성공한다. 유예(`REFRESH_REUSE_GRACE`)의 재생은 그 패밀리의 클라이언트가 낼 때만 같은 후속 토큰을 돌려준다(0.5.0 계약). 그 밖의 재사용은 패밀리를 폐기하고 보안 기록 `auth.token.reuse_detected` 는 호출 쪽(`auth/issuer.py`)이 남긴다.
+- 쓴 토큰은 자기 만료가 지나도 패밀리가 사는 동안 「쓴 토큰」으로 남는다 — 만료 뒤에 다시 내도 재사용으로 보아 패밀리를 폐기한다(세 백엔드 같다).
+- `undo_rotation(token_hash, successor_hash)` 는 방금 한 회전을 되돌린다(옛 토큰을 쓰이지 않은 것으로, 못 낸 후속 토큰은 지움). 후속이 이미 쓰였거나 회전한 적이 없으면 아무것도 하지 않고 False. 아래 「회전과 DB 트랜잭션」이 쓴다.
 
 ### 백엔드별 차이
 
 | | db(기본) | redis | memory |
 |---|---|---|---|
 | 리프레시 저장 | `kit_auth` 표(`RefreshTokenFamily`·`RefreshToken`) — 새 마이그레이션 없음 | `HASH` 키(패밀리·토큰)와 사용자·클라이언트·테넌트 색인 `SET` | 프로세스 사전 |
-| 회전의 직렬화 | 토큰 행 `SELECT … FOR UPDATE` | Lua 스크립트 하나(조회·사용 표시·후속 발급) | 프로세스 잠금 |
-| 만료 정리 | `purge_expired` 가 지운다 | 키 TTL 이 지운다(`purge_expired` 는 0) | `purge_expired` 가 지운다 |
-| 잠금 | 행이 있으면 그 행의 `select_for_update`(도메인 코드가 직접). 행이 없으면 PostgreSQL `pg_try_advisory_lock`·MySQL `GET_LOCK`(잠금마다 연결 하나가 수명 — 타이머가 `ttl` 에 닫는다). SQLite 는 프로세스 잠금 | `SET NX PX` 와 소유자 토큰을 대조하는 Lua 해제. Redlock 이 아니다 — 서버 하나를 가정 | 프로세스 잠금 |
+| 회전의 직렬화 | 토큰·패밀리·클라이언트·사용자·테넌트 다섯 행 `SELECT … FOR UPDATE`(옛 `find_refresh_token` 과 같은 범위 — 사용자 비활성·클라이언트 정지와 잠금 순서가 정해져 교착하지 않는다) | Lua 스크립트 하나(조회·사용 표시·후속 발급) | 프로세스 잠금 |
+| 만료 정리 | `purge_expired` 가 지운다 | 키 TTL 이 지운다(`purge_expired` 는 0). 회전은 쓴 토큰·패밀리·색인 `SET` 의 TTL 을 후속 토큰 수명까지 늘린다 | `purge_expired` 가 지운다 |
+| 잠금 | 행이 있으면 그 행의 `select_for_update`(도메인 코드가 직접). 행이 없으면 PostgreSQL `pg_try_advisory_lock`·MySQL `GET_LOCK`(잠금마다 연결 하나가 수명 — 타이머가 `ttl` 에 닫는다. 아래 「행 없는 잠금과 연결 풀링」). SQLite 는 프로세스 잠금 | `SET NX PX` 와 소유자 토큰을 대조하는 Lua 해제. Redlock 이 아니다 — 서버 하나를 가정 | 프로세스 잠금 |
 | 캐시 | 프로세스 안(새 표를 만들지 않는다) | `SET PX`·Lua 증가 — 프로세스가 나눈다 | 프로세스 안 |
 | 프로세스 둘 이상 | 된다(리프레시·잠금은 DB 가 나눈다. 캐시는 프로세스마다) | 된다 | 안 된다 — 시작 때 거절 |
 | 용도 | 기본·운영 | 프로세스·서버가 여럿이고 캐시도 나눌 때 | 시험·단일 프로세스 개발 |
@@ -744,12 +746,28 @@ Django 설정 이름이며 `SANDCORP_KIT` 안이 아니다. Django `CACHES` 는 
 - 재발송 한도(`documents` 의 `code_sends`)와 로그인 잠금(`LoginFailure`)은 행 갱신과 한 트랜잭션이라 DB 열에 둔다(포트로 옮기지 않는다). JWKS 캐시(`auth/jwks.py`)가 `KitCache` 를 쓴다.
 - redis 에서 `revoke_matching`(비밀번호 변경·grant 회수)은 DB 트랜잭션 안에서 불리지만 Redis 쓰기는 그 트랜잭션과 함께 되돌려지지 않는다 — DB 가 롤백돼도 폐기된 패밀리는 폐기된 채다(안전한 쪽).
 - Redis Cluster·Sentinel 전용 처리는 하지 않는다. 기존 DB 데이터를 redis 로 옮기는 도구는 없다.
+- 프로세스 점검 결과(`core.ext.health` 의 어댑터 health 메모 `_memo`)는 포트로 옮기지 않았다 — 프로세스마다 자기 어댑터를 따로 점검하는 값이고 나눌 상태가 아니다.
+
+### 회전과 DB 트랜잭션
+
+db 의 회전은 토큰 요청의 DB 트랜잭션 안에서 일어나 응답을 못 내면 함께 롤백된다. redis·memory 의 회전은 그 트랜잭션 밖에서 바로 반영된다. 그래서 인가 서버(`auth/server.py` `token`)는 요청을 `issuer.rotation_guard()` 로 감싼다 — 응답 생성이나 커밋이 예외로 끝나거나 오류 응답으로 끝나면 그 요청이 한 회전을 `undo_rotation` 으로 되돌려, 사용자가 같은 리프레시 토큰으로 다시 시도할 수 있다(되돌리지 않으면 재사용으로 보아 패밀리가 폐기된다).
+되돌리기 자체가 실패하면(백엔드 장애) 원래 실패를 가리지 않고 기록만 한다. 한계: 같은 유예(`REFRESH_REUSE_GRACE`) 안에 다른 요청이 그 후속 토큰을 재생으로 이미 받아 갔다면 되돌릴 수 없고(후속이 쓰였을 때와 달리 재생은 표시되지 않는다) 그 요청은 지워진 후속 토큰을 받는다 — 같은 순간에 같은 토큰을 두 요청이 내고 한쪽이 실패한 경우뿐이다.
+redis 에서 `revoke_matching` 도 같은 성질이다(위): 되돌려지지 않는다.
+
+### 행 없는 잠금과 연결 풀링
+
+행이 없는 잠금(PostgreSQL `pg_try_advisory_lock`·MySQL `GET_LOCK`)은 세션 수준이라 잠금마다 따로 연 연결 하나를 `ttl` 동안 쓴다 — 잠금 하나가 DB 연결 하나다(`max_connections` 를 셀 때 동시에 잡힐 잠금 수를 더한다). 정상 경로는 해제 SQL 을 먼저 부르고 연결을 닫아 Django 5.2 PostgreSQL `pool` 옵션에서도 새지 않는다.
+PgBouncer 의 트랜잭션 풀링(transaction pooling)에서는 잡기와 풀기가 다른 서버 연결로 가서 잠금이 새거나 풀리지 않을 수 있다 — 그 환경에서는 이 잠금을 쓰지 말고 `KIT_STATE_BACKENDS = {"lock": "redis"}` 로 둔다(PgBouncer 재현은 하지 않았다).
+
+### redis 신뢰 경계
+
+redis 를 고르면 리프레시 패밀리(`rt:` 키)와 외부 발급자의 서명 키 캐시(JWKS, `cache:` 키)가 그 Redis 에 놓인다. 그 Redis 에 쓸 수 있는 쪽은 패밀리를 위조(다른 사용자·클라이언트의 패밀리 만들기·폐기 해제)하고 JWKS 를 바꿔 서명 키를 주입해 토큰을 위조할 수 있다 — Redis 는 키트의 비밀 저장소와 같은 신뢰 수준으로 다룬다: 인증(`requirepass`·ACL)과 TLS(`rediss://`), 키트 전용 인스턴스 또는 접두·ACL 로 다른 앱과 분리, 네트워크 격리. 토큰 원문은 Redis 에 없다(해시뿐) — 읽을 수 있는 쪽이 토큰을 낼 수는 없다.
 
 ### memory 거절과 한계
 
 `memory` 를 고른 포트가 있으면 시작 때 시스템 점검이 거절한다 — `DEBUG` 가 아니면 `kit_core.E203`, 다중 프로세스가 감지되면 `E204`. 감지는 이 프로세스가 볼 수 있는 단서뿐이다:
-환경 변수 `WEB_CONCURRENCY`·`UWSGI_PROCESSES`·`UWSGI_WORKERS`, `GUNICORN_CMD_ARGS` 의 `-w`/`--workers`, 서버 실행 인자(`gunicorn`·`uvicorn`·`hypercorn`·`daphne`·`granian`·`uwsgi`)의
-`-w`/`--workers`/`--processes`, uwsgi 모듈의 `numproc`. 컨테이너·서버를 따로 여럿 띄우거나 외부 프로세스 관리자(systemd 인스턴스·쿠버네티스 복제)가 나누는 것은 알 수 없다 —
+환경 변수 `WEB_CONCURRENCY`·`UWSGI_PROCESSES`·`UWSGI_WORKERS`, `GUNICORN_CMD_ARGS` 의 `-w`/`--workers`, 서버 실행 인자(`gunicorn`·`uvicorn`·`hypercorn`·`daphne`·`granian`·`uwsgi`, `python -m <서버>` 포함)의
+`-w 4`·`-w4`·`--workers 4`·`--workers=4`·`--processes`, uwsgi 모듈의 `numproc`. 컨테이너·서버를 따로 여럿 띄우거나 외부 프로세스 관리자(systemd 인스턴스·쿠버네티스 복제)가 나누는 것은 알 수 없다 —
 그래서 `DEBUG` 가 아니면 이 단서와 상관없이 거절한다. `DEBUG` 를 켠 채 외부에서 프로세스를 늘리는 것은 막지 못한다.
 
 ### 계약 시험
@@ -758,11 +776,11 @@ Django 설정 이름이며 `SANDCORP_KIT` 안이 아니다. Django `CACHES` 는 
 
 | 영역 | 항목 |
 |---|---|
-| `RefreshTokenStore` | 재사용 감지 → 패밀리 폐기 · 다른 클라이언트의 refresh 거부(남의 재생은 유예 안에서도 재사용) · 만료 · 동시 회전 둘 중 하나만 성공 · 유예 재생은 같은 후속 토큰 · 유예 밖 재사용은 패밀리 폐기 · 폐기 조건(`revoke_matching`) |
+| `RefreshTokenStore` | 재사용 감지 → 패밀리 폐기 · 다른 클라이언트의 refresh 거부(남의 재생은 유예 안에서도 재사용) · 만료 · 동시 회전 둘 중 하나만 성공 · 유예 재생은 같은 후속 토큰 · 유예 밖 재사용은 패밀리 폐기 · 폐기 조건(`revoke_matching`) · 회전으로 첫 토큰의 수명을 넘겨 사는 패밀리도 `revoke_matching`·`client_pks_with_families` 가 찾는다 · 만료 뒤 쓴 토큰의 재사용은 패밀리 폐기 · `undo_rotation` |
 | `DistributedLock` | 상호 배제 · 만료 뒤 새 주인 · 옛 핸들·남의 핸들 해제 불가 · 동시 잡기에 주인 하나 · `held` 대기 |
 | `KitCache` | 값·삭제 · `add` · TTL · 고정 창 카운터(창이 밀리지 않는다) · 동시 증가에 손실 없음 · 동시 `add` 에 하나 |
 
-인가 벡터(`spec/vectors/auth/`)는 db 로 그대로 초록이다. 리프레시 흐름을 HTTP 입구에서 memory·redis 로 돌리는 시험(`test_state_refresh_http.py`)이 회전·재사용·유예·회수(RFC 7009)·비밀번호 변경·grant 회수를 본다.
+db 회전의 행 잠금 범위는 PostgreSQL·MySQL 에서 실제 스레드로 회전과 사용자 비활성·클라이언트 정지를 겨뤄 교착이 없음을 본다(`test_state_refresh_locking.py`). 인가 벡터(`spec/vectors/auth/`)는 db 로 그대로 초록이다. 리프레시 흐름을 HTTP 입구에서 memory·redis 로 돌리는 시험(`test_state_refresh_http.py`)이 회전·재사용·유예·회수(RFC 7009)·비밀번호 변경·grant 회수와, 회전 뒤 응답 생성·커밋 실패를 주입해도 같은 토큰으로 다시 시도할 수 있음을 본다.
 
 ## 시각
 

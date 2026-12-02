@@ -188,6 +188,9 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 - **새 점검** `kit_core.E201`~`E206`(설정 값·`memory` 의 DEBUG·다중 프로세스·redis 패키지·주소). `memory` 는 `DEBUG` 가 아니거나 다중 프로세스가 감지되면 시작 때 거절한다.
 - **동작 변화 없음(db)**: 리프레시 회전·재사용 감지·패밀리 폐기가 `auth/issuer.py` 에서 상태 백엔드 포트로 옮겨졌다. 같은 행·같은 `SELECT … FOR UPDATE`. 회전이 한 호출(`rotate`)이 되었다. 다른 클라이언트가 쓰지 않은 토큰을 내면 전에는 `check_client` 가, 이제는 포트가 거부한다(응답은 같은 400 `invalid_grant`).
 - **JWKS 캐시 상태**가 프로세스 변수에서 `KitCache` 로 옮겨졌다(시각은 코어 `now()`). db·memory 는 프로세스 안이라 지금과 같고, redis 는 프로세스가 나눈다. 시험이 `clear_jwks_caches()` 로 비우는 것은 공유 상태까지 지운다.
+- **회전 뒤 실패(redis·memory)**: 토큰 요청의 응답 생성·커밋이 실패하거나 오류 응답으로 끝나면 `issuer.rotation_guard()` 가 그 요청이 한 회전을 `RefreshTokenStore.undo_rotation` 으로 되돌린다 — 같은 리프레시 토큰으로 다시 시도할 수 있다. 포트 메서드가 하나 늘었다(새 백엔드 구현은 `undo_rotation` 이 필요하다).
+- redis 는 회전할 때 쓴 토큰·패밀리·색인 집합의 TTL 을 후속 토큰 수명까지 늘린다(30일을 넘겨 사는 패밀리도 비밀번호 변경·비활성·grant 회수가 폐기하고, 쓴 토큰은 자기 만료 뒤에도 재사용으로 본다).
+- `python -m gunicorn -w 4`·`-w4` 꼴도 memory 의 다중 프로세스 감지가 잡는다.
 - 공개 API 추가: `sandcorp_kit.core.state`(`refresh_store`·`distributed_lock`·`kit_cache`·`make_refresh_store`·`make_lock`·`make_cache`·`reset`)와 포트 타입(`RefreshTokenStore`·`DistributedLock`·`KitCache`·`FamilySpec`·`FamilyInfo`·`Presentation`·`Outcome`·`LockHandle`), `StateBackendUnavailable`, `auth.issuer.start_refresh_family`·`rotate_refresh_token`·`refresh_hash`(`new_refresh_token` 은 없어졌다).
 - 시험 도구: `tests/state_backends.py`(백엔드 매개변수·`race`). CI 의 `postgres` 작업 하나에 Redis 컨테이너가 붙었고 `KIT_TEST_REDIS_URL` 이 없으면 redis 시험은 건너뛴다.
 

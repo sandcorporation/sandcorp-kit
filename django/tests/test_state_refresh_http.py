@@ -10,9 +10,12 @@ import os
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 from django.contrib.auth.models import User
+from django.db import OperationalError
+from django.db.backends.base.base import BaseDatabaseWrapper
 from django.test import override_settings
 
 from sandcorp_kit.audit.models import AuditEvent
@@ -125,3 +128,49 @@ def test_grant_revocation_kills_the_refresh_token(owner: Membership) -> None:
     academy = OAuthClient.objects.get(client_id="academy-app")
     assert issuer.revoke_grants(reason="consent", user_id=owner.user_id, client=academy) == 1
     assert refresh(https(), tokens["refresh_token"]).status_code == 400
+
+
+# ── 회전 뒤 응답·커밋 실패 — 사용자가 갇히지 않는다 ─────────────────────────
+
+
+def test_a_failure_building_the_response_leaves_the_token_usable(
+    owner: Membership, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """redis·memory 의 회전은 DB 트랜잭션 밖에서 바로 반영된다 — 응답을 못 내면 되돌려 같은
+    토큰으로 다시 시도할 수 있다(되돌리지 않으면 재사용으로 보아 패밀리가 폐기된다)."""
+    tokens = issue(sign_in(owner.user_id))
+
+    def broken(**kwargs: object) -> str:
+        raise RuntimeError("서명 키를 읽지 못했다")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(issuer, "mint_access_token", broken)
+        with pytest.raises(RuntimeError):
+            refresh(https(), tokens["refresh_token"])
+    again = refresh(https(), tokens["refresh_token"])
+    assert again.status_code == 200
+    assert not AuditEvent.objects.filter(action="auth.token.reuse_detected").exists()
+    assert refresh(https(), again.json()["refresh_token"]).status_code == 200
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_commit_failure_leaves_the_token_usable(
+    owner: Membership, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tokens = issue(sign_in(owner.user_id))
+    armed = [True]
+    real = BaseDatabaseWrapper._commit  # type: ignore[attr-defined]
+
+    def failing_commit(self: BaseDatabaseWrapper) -> Any:
+        if armed[0]:
+            armed[0] = False
+            raise OperationalError("커밋 중 연결이 끊겼다")
+        return real(self)
+
+    monkeypatch.setattr(BaseDatabaseWrapper, "_commit", failing_commit, raising=False)
+    with pytest.raises(OperationalError):
+        refresh(https(), tokens["refresh_token"])
+    assert not armed[0]
+    again = refresh(https(), tokens["refresh_token"])
+    assert again.status_code == 200
+    assert not AuditEvent.objects.filter(action="auth.token.reuse_detected").exists()

@@ -11,8 +11,12 @@
 
 from __future__ import annotations
 
+import logging
 import urllib.parse
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import TYPE_CHECKING, cast
 
@@ -46,6 +50,8 @@ from sandcorp_kit.core.state import FamilyInfo, FamilySpec, Outcome
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import User as AbstractBaseUser
+
+_log = logging.getLogger(__name__)
 
 ACCESS_TTL = 600
 REFRESH_TTL = 30 * 24 * 3600
@@ -244,7 +250,47 @@ def rotate_refresh_token(value: str, client: OAuthClient) -> tuple[FamilyInfo, s
         grace_seconds=grace,
     )
     judged = _judge(presented)
-    return None if judged is None else (judged[0], successor)
+    if judged is None:
+        return None
+    guard = _guard.get()
+    if guard is not None and presented.outcome is Outcome.OK:
+        guard.rotations.append((refresh_hash(value), refresh_hash(successor)))
+    return judged[0], successor
+
+
+@dataclass(slots=True)
+class RotationGuard:
+    """토큰 요청 하나가 한 회전들. 응답을 못 냈으면 `undo` 로 되돌린다."""
+
+    rotations: list[tuple[str, str]] = field(default_factory=list)
+
+    def undo(self) -> None:
+        """되돌린다 — 못 되돌려도(백엔드 장애) 원래 실패를 가리지 않게 기록만 하고 넘어간다."""
+        pending, self.rotations = self.rotations, []
+        for old_hash, successor_hash in pending:
+            try:
+                state.refresh_store().undo_rotation(old_hash, successor_hash=successor_hash)
+            except Exception:
+                _log.exception("리프레시 회전을 되돌리지 못했다")
+
+
+_guard: ContextVar[RotationGuard | None] = ContextVar("kit_rotation_guard", default=None)
+
+
+@contextmanager
+def rotation_guard() -> Iterator[RotationGuard]:
+    """토큰 요청을 감싼다. redis·memory 의 회전은 DB 트랜잭션 밖에서 바로 반영되므로, 블록이
+    예외로 끝나면(응답 생성·커밋 실패) 이 안에서 한 회전을 되돌려 사용자가 같은 토큰으로 다시
+    시도할 수 있게 한다. 응답이 오류(HTTP 4xx·5xx)로 끝나면 부르는 쪽이 `undo()` 를 부른다."""
+    guard = RotationGuard()
+    reset = _guard.set(guard)
+    try:
+        yield guard
+    except BaseException:
+        guard.undo()
+        raise
+    finally:
+        _guard.reset(reset)
 
 
 def _judge(presented: state.Presentation) -> tuple[FamilyInfo, bool] | None:

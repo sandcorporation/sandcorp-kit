@@ -1,7 +1,8 @@
 """redis 백엔드 — 여러 프로세스·서버가 상태를 나눈다(`pip install 'sandcorp-kit[redis]'`).
 
 - 회전은 Lua 스크립트 하나다: 조회·사용 표시·후속 토큰 발급이 원자적이다(`_ROTATE`).
-- 토큰·패밀리는 HASH 키로 둔다. 키 TTL 이 보관 기한이라 `purge_expired` 는 할 일이 없다.
+- 토큰·패밀리는 HASH 키로 둔다. 키 TTL 이 보관 기한이라 `purge_expired` 는 할 일이 없다. 회전은
+  쓴 토큰·패밀리·색인 집합(사용자·클라이언트·테넌트)의 TTL 을 후속 토큰 수명까지 늘린다.
 - 시각은 부르는 쪽이 넘긴 `at`(코어 `now()`, 밀리초)을 Lua 인자로 쓴다 — 서버 시계는 안 읽는다.
 - Redis Cluster·Sentinel 전용 처리는 하지 않는다(스크립트가 키를 안에서 만들어 서버 하나를 가정).
 """
@@ -62,7 +63,7 @@ local tok = redis.call('HMGET', KEYS[1], 'fam', 'exp', 'used')
 local fam = tok[1]
 if not fam then return {'invalid', ''} end
 local fkey = ARGV[6] .. 'f:' .. fam
-local f = redis.call('HMGET', fkey, 'client', 'revoked')
+local f = redis.call('HMGET', fkey, 'client', 'revoked', 'user', 'tenant')
 if not f[1] or f[2] then return {'invalid', ''} end
 local now = tonumber(ARGV[3])
 local same = (f[1] == ARGV[2])
@@ -82,6 +83,20 @@ if ARGV[1] == 'rotate' then
   redis.call('HSET', skey, 'fam', fam, 'exp', ARGV[8])
   redis.call('PEXPIRE', skey, ARGV[9])
   redis.call('PEXPIRE', fkey, ARGV[9])
+  -- 쓴 토큰은 패밀리가 사는 동안 남는다 — 자기 만료 뒤의 재사용도 재사용이다(db 의 used_at).
+  redis.call('PEXPIRE', KEYS[1], ARGV[9])
+  -- 패밀리가 후속 토큰 수명만큼 더 살므로 색인 집합도 그만큼 산다(revoke_matching 이 찾는다).
+  -- 첫 토큰 TTL 에 걸려 이미 사라진 색인에도 이 패밀리를 다시 넣는다.
+  local ttl = tonumber(ARGV[9])
+  local indexes = {
+    ARGV[6] .. 'i:u:' .. f[3],
+    ARGV[6] .. 'i:c:' .. f[1],
+    ARGV[6] .. 'i:t:' .. f[4],
+  }
+  for _, ikey in ipairs(indexes) do
+    redis.call('SADD', ikey, fam)
+    if redis.call('PTTL', ikey) < ttl then redis.call('PEXPIRE', ikey, ttl) end
+  end
 end
 return {'ok', fam}
 """
@@ -94,6 +109,17 @@ redis.call('HSET', KEYS[1], 'revoked', ARGV[1], 'reason', ARGV[2])
 return 1
 """
 
+# 방금 한 회전을 되돌린다. KEYS[1]=옛 토큰 키, ARGV: prefix, successor_hash → 되돌렸으면 1.
+_UNDO = """
+local tok = redis.call('HMGET', KEYS[1], 'fam', 'used')
+local skey = ARGV[1] .. 't:' .. ARGV[2]
+local s = redis.call('HMGET', skey, 'fam', 'used')
+if not tok[1] or not tok[2] or s[1] ~= tok[1] or s[2] then return 0 end
+redis.call('HDEL', KEYS[1], 'used')
+redis.call('DEL', skey)
+return 1
+"""
+
 
 class RedisRefreshTokenStore:
     def __init__(self, client: redis.Redis, namespace: str = "kit") -> None:
@@ -101,6 +127,7 @@ class RedisRefreshTokenStore:
         self._p = f"{namespace}:rt:"
         self._rotate = client.register_script(_ROTATE)
         self._revoke = client.register_script(_REVOKE)
+        self._undo = client.register_script(_UNDO)
 
     # 키 이름
     def _f(self, family_id: str) -> str:
@@ -235,6 +262,9 @@ class RedisRefreshTokenStore:
         if outcome == "invalid":
             return Presentation(Outcome.INVALID)
         return Presentation(Outcome(outcome), self._info(family_id))
+
+    def undo_rotation(self, token_hash: str, *, successor_hash: str) -> bool:
+        return bool(self._undo(keys=[self._t(token_hash)], args=[self._p, successor_hash]))
 
     def revoke_family(self, family_id: str, *, reason: str, at: datetime) -> bool:
         return bool(self._revoke(keys=[self._f(family_id)], args=[_ms(at), reason]))

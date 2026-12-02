@@ -602,8 +602,11 @@ def authorize(request: HttpRequest) -> HttpResponse:
 @csrf_exempt
 @require_POST
 def token(request: HttpRequest) -> HttpResponse:
-    with transaction.atomic():
-        response = cast(HttpResponse, server.create_token_response(request))
+    with issuer.rotation_guard() as guard:
+        with transaction.atomic():
+            response = cast(HttpResponse, server.create_token_response(request))
+        if response.status_code >= 400:  # 오류 응답으로 끝났으면 낸 토큰이 없다 — 회전을 되돌린다
+            guard.undo()
     response["Cache-Control"] = "no-store"
     return response
 
