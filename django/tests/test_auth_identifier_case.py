@@ -8,6 +8,7 @@ MySQL 기본 collation(`utf8mb4_0900_ai_ci`)은 `alice` 와 `ALICE` 를 같다�
 from __future__ import annotations
 
 import copy
+import importlib
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import cast
@@ -15,6 +16,7 @@ from typing import cast
 import pytest
 from django.conf import settings
 from django.contrib.auth.models import User
+from django.core.exceptions import ImproperlyConfigured
 from django.db import IntegrityError, NotSupportedError, connection, transaction
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.test import Client, override_settings
@@ -261,7 +263,10 @@ def test_real_wrapper_parses_server_strings(
     server: str, mariadb: bool, version: tuple[int, int, int]
 ) -> None:
     """Django 의 판 파싱을 지난 값으로 — 문자열 비교가 아니라 정수 튜플이고 접미사는 뗀다."""
-    mysql_base = pytest.importorskip("django.db.backends.mysql.base")
+    try:
+        mysql_base = importlib.import_module("django.db.backends.mysql.base")
+    except ImproperlyConfigured:  # mysqlclient 를 깔지 않은 칸
+        pytest.skip("mysqlclient 없음")
     conn = mysql_base.DatabaseWrapper({"NAME": "x", "OPTIONS": {}})
     conn.__dict__["mysql_server_data"] = {"version": server}
     assert (conn.mysql_is_mariadb, conn.mysql_version) == (mariadb, version)
