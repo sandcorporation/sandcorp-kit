@@ -183,7 +183,10 @@ export function FilterBar({
   );
 }
 
-/** 목록과 같은 쿼리로 내려받는다(M7). 오류는 서버 `message` 를 글자로 보인다. */
+/**
+ * 목록과 같은 쿼리로 내려받는다(M7). 서버가 사유(`reason`)를 요구하면(개인정보 열) 사유 칸을 열고
+ * 입력한 사유로 다시 요청한다. 그 밖의 오류는 서버 `message` 를 글자로 보인다.
+ */
 export function ExportButton({
   client,
   path,
@@ -199,33 +202,68 @@ export function ExportButton({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const run = async () => {
+  const [asking, setAsking] = useState(false);
+  const [reason, setReason] = useState("");
+  const run = async (why?: string) => {
     setBusy(true);
     setError("");
     try {
-      const { blob, filename } = await client.download(path, query, { format });
+      const { blob, filename } = await client.download(
+        path,
+        query,
+        why ? { format, reason: why } : { format },
+      );
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
       a.download = filename;
       a.click();
       URL.revokeObjectURL(url);
+      setAsking(false);
+      setReason("");
     } catch (e) {
-      setError(e instanceof KitApiError ? e.message : String(e));
+      if (e instanceof KitApiError && e.fields.reason) {
+        setAsking(true);
+        if (why) setError(e.message);
+      } else {
+        setError(e instanceof KitApiError ? e.message : String(e));
+      }
     } finally {
       setBusy(false);
     }
+  };
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (reason.trim()) void run(reason.trim());
   };
   return (
     <span className="inline-flex items-center gap-2">
       <button
         type="button"
         disabled={busy}
-        onClick={run}
+        onClick={() => void run(asking && reason.trim() ? reason.trim() : undefined)}
         className="rounded-kit border border-kit-line bg-kit-surface px-3 py-1.5 disabled:opacity-50"
       >
         {label}
       </button>
+      {asking ? (
+        <form onSubmit={submit} className="inline-flex items-center gap-2">
+          <input
+            aria-label="내보내기 사유"
+            value={reason}
+            maxLength={500}
+            onChange={(e) => setReason(e.target.value)}
+            className="rounded-kit border border-kit-line bg-kit-surface px-3 py-1.5"
+          />
+          <button
+            type="submit"
+            disabled={busy || !reason.trim()}
+            className="rounded-kit border border-kit-line bg-kit-surface px-3 py-1.5 disabled:opacity-50"
+          >
+            내려받기
+          </button>
+        </form>
+      ) : null}
       {error ? (
         <span role="alert" className="text-kit-bad">
           {error}

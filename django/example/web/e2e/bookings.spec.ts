@@ -22,6 +22,9 @@ test("원장: 예약 목록 — 연락처 열·검색·상태 칩·엑셀 내보
 
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "엑셀 내보내기" }).click();
+  // 개인정보 열이 든 목록이라 서버가 사유를 묻는다.
+  await page.getByRole("textbox", { name: "내보내기 사유" }).fill("월말 정산");
+  await page.getByRole("button", { name: "내려받기" }).click();
   expect((await download).suggestedFilename()).toMatch(/\.xlsx$/);
 
   await expectNoHorizontalOverflow(page);

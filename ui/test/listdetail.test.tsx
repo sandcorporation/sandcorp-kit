@@ -223,6 +223,41 @@ describe("ExportButton", () => {
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("10만 줄을 넘는다"));
     expect(urls).toEqual(["/api/bookings/export?q=%EA%B9%80&format=xlsx"]);
   });
+
+  it("서버가 사유를 요구하면 사유 칸을 열고, 입력한 사유로 다시 요청한다", async () => {
+    const urls: string[] = [];
+    const fetcher = (async (url: string) => {
+      urls.push(url);
+      if (!url.includes("reason=")) {
+        return new Response(
+          JSON.stringify({
+            error: "invalid_args",
+            message: "사유가 필요하다",
+            fields: { reason: ["required"] },
+          }),
+          { status: 400 },
+        );
+      }
+      return new Response(new Blob(["x"]), { status: 200 });
+    }) as unknown as typeof fetch;
+    const created = vi.fn(() => "blob:x");
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, { createObjectURL: created, revokeObjectURL: vi.fn() }),
+    );
+    const client = createKitClient("", { kind: "session" }, fetcher);
+    render(<ExportButton client={client} path="/api/bookings/export" query={{}} />);
+    fireEvent.click(screen.getByRole("button", { name: "엑셀 내보내기" }));
+    const box = await screen.findByRole("textbox", { name: "내보내기 사유" });
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.change(box, { target: { value: "월말 정산" } });
+    fireEvent.click(screen.getByRole("button", { name: "내려받기" }));
+    await waitFor(() => expect(created).toHaveBeenCalled());
+    expect(urls.at(-1)).toContain("reason=%EC%9B%94%EB%A7%90+%EC%A0%95%EC%82%B0");
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
 });
 
 describe("Form", () => {

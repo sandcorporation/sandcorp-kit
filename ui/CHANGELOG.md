@@ -13,6 +13,7 @@
 - 시각 기준선 `ui/visual/baseline/<타입>-<화면>.png`(데모 화면 넷 × 타입 다섯, 차이 ≤ 0.5%).
 - 이동·응답 순서: `sameOriginPath`(바깥 이동 대상은 같은 출처의 길만 — `AppShell` 기본 이동·`TaskList` 링크),
   `latestGate`·`useLatestGate`(늦게 온 옛 응답 버리기).
+- `ExportButton`: 서버가 `reason` 을 요구하면(개인정보 열, K30) 사유 칸을 열어 그 사유로 다시 요청한다.
 - 패키지: `publishConfig` 를 조직 비공개 레지스트리(GitHub Packages, restricted)로, tgz 에서 stories·fixtures 를 뺀다.
 - 대시보드·모바일(W05): `TrendChart` 를 상자 폭에 맞춰 다시 그린다(축 글자 12px, 끝 날짜 안쪽).
   `DataTable` 은 `bottom-tabs` 안에서 카드 목록(`layout` 으로 바꿈), `useKitShell()`. 탭바 `h-16` 과 본문 아래 여백
