@@ -78,7 +78,9 @@ if [ "$fast" = 1 ]; then
   "${compose[@]}" exec -T app python manage.py shell -c 'from datetime import timedelta
 from django.utils import timezone
 from sandcorp_kit.core.models import WorkerHeartbeat
-print(WorkerHeartbeat.objects.update(at=timezone.now() - timedelta(minutes=10)))'
+rows = WorkerHeartbeat.objects.update(at=timezone.now() - timedelta(minutes=10))
+print("박동 기록", rows, "행")
+raise SystemExit(0 if rows >= 1 else 1)' || { dump; die "박동 기록을 돌린 행이 없다(워커가 박동을 한 번도 안 남겼다)"; }
 fi
 deadline=$((SECONDS + alert_wait))
 until [ "$(mails 워커)" -ge 1 ]; do

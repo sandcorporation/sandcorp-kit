@@ -39,6 +39,9 @@ jobs:
         with:
           fetch-depth: 2
       - id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
         run: |
           if [ "$EVENT_NAME" = pull_request ]; then
             git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed"
@@ -46,11 +49,9 @@ jobs:
             : > "$RUNNER_TEMP/changed"
           fi
           python3 tools/ci_gate.py plan < "$RUNNER_TEMP/changed"
-      # 모든 작업이 3분 안(timeout-minutes ≤ 3)이어야 한다 — 새 작업이 빠뜨리면 여기서 실패. 임시 예외 셋(4분)은 tools/check_timeouts.py(#161).
+      # 모든 작업이 3분 안(timeout-minutes ≤ 3)이어야 한다 — 새 작업이 빠뜨리면 여기서 실패.
+      # 임시 예외 셋(4분)은 tools/check_timeouts.py(#161). EVENT_NAME·DRAFT 는 위 plan 단계의 몫이다.
       - run: python3 tools/check_timeouts.py
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          DRAFT: ${{ github.event.pull_request.draft }}
 
   postgres:
     name: Py ${{ matrix.python }} / Django ${{ matrix.django }} / PostgreSQL ${{ matrix.db }}
@@ -82,7 +83,7 @@ jobs:
           (docker run -d --name ci-db --network host --tmpfs /var/lib/postgresql/data
           -e POSTGRES_HOST_AUTH_METHOD=trust postgres:${{ matrix.db }}
           -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c jit=off
-          >/dev/null 2>&1 &)
+          >"$RUNNER_TEMP/ci-db.log" 2>&1 &)
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.0
         with:
@@ -90,24 +91,26 @@ jobs:
       - run: uv sync --locked --no-default-groups --group dev --group ${{ matrix.group }} --group postgres
       # mypy 증분 캐시 — 바뀐 파일만 다시 검사한다(캐시가 없으면 전부). 저장은 검사 직후에 해서 시험이
       # 실패·시간 초과여도 남는다.
-      - uses: actions/cache/restore@v6.1.0
+      - id: mypy
+        uses: actions/cache/restore@v6.1.0
         with:
           path: django/.mypy_cache
-          key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ github.sha }}
+          key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ hashFiles('django/uv.lock') }}
           restore-keys: mypy-${{ matrix.python }}-${{ matrix.django }}-
       # 정적 검사 일곱(ruff·mypy·키트 AST 검사)을 서로 겹쳐 돈다. 시험과는 겹치지 않는다.
       - run: ../tools/ci-static.sh
-      - uses: actions/cache/save@v6.1.0
+      - if: steps.mypy.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
         with:
           path: django/.mypy_cache
-          key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ github.sha }}
+          key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ hashFiles('django/uv.lock') }}
       - name: DB 준비 기다리기
         run: |
           for _ in $(seq 120); do
             docker exec ci-db pg_isready -q -U postgres -h 127.0.0.1 && exit 0
             sleep 0.5
           done
-          docker logs ci-db | tail -20; exit 1
+          cat "$RUNNER_TEMP/ci-db.log"; docker ps -a; docker logs ci-db 2>&1 | tail -20; exit 1
       # 느린 시험 30 개(--durations)와 칸별 시험 수·본문 CPU 상위(junit)를 로그·요약에 남긴다(#150).
       - run: uv run --no-sync pytest -rs --durations=30 --junitxml=junit.xml
       - if: always()
@@ -146,7 +149,7 @@ jobs:
           -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -e MYSQL_DATABASE=sandcorp_kit mysql:${{ matrix.db }}
           --skip-log-bin --performance-schema=OFF --innodb-flush-log-at-trx-commit=0
           --innodb-doublewrite=OFF --skip-name-resolve
-          >/dev/null 2>&1 &)
+          >"$RUNNER_TEMP/ci-db.log" 2>&1 &)
       # mysqlclient 를 빌드할 헤더 — 러너 이미지의 패키지 목록으로 먼저 깔고, 안 되면 목록을 새로 받아 다시
       # 깐다. 체크아웃·uv 설치와 겹쳐 백그라운드로 돌고 `uv sync` 앞에서 기다린다.
       - name: apt 설치(백그라운드)
@@ -174,17 +177,19 @@ jobs:
       - run: uv sync --locked --no-default-groups --group dev --group ${{ matrix.group }} --group mysql
       # mypy 증분 캐시 — 바뀐 파일만 다시 검사한다(캐시가 없으면 전부). 저장은 검사 직후에 해서 시험이
       # 실패·시간 초과여도 남는다.
-      - uses: actions/cache/restore@v6.1.0
+      - id: mypy
+        uses: actions/cache/restore@v6.1.0
         with:
           path: django/.mypy_cache
-          key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ github.sha }}
+          key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ hashFiles('django/uv.lock') }}
           restore-keys: mypy-${{ matrix.python }}-${{ matrix.django }}-
       # 정적 검사 일곱(ruff·mypy·키트 AST 검사)을 서로 겹쳐 돈다. 시험과는 겹치지 않는다.
       - run: ../tools/ci-static.sh
-      - uses: actions/cache/save@v6.1.0
+      - if: steps.mypy.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
         with:
           path: django/.mypy_cache
-          key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ github.sha }}
+          key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ hashFiles('django/uv.lock') }}
       - name: DB 준비 기다리기
         run: |
           # TCP 로 확인한다. 초기화 중의 임시 서버는 TCP 를 열지 않는다.
@@ -192,7 +197,7 @@ jobs:
             docker exec ci-db mysqladmin ping -h 127.0.0.1 --silent && exit 0
             sleep 0.5
           done
-          docker logs ci-db | tail -20; exit 1
+          cat "$RUNNER_TEMP/ci-db.log"; docker ps -a; docker logs ci-db 2>&1 | tail -20; exit 1
       # 느린 시험 30 개(--durations)와 칸별 시험 수·본문 CPU 상위(junit)를 로그·요약에 남긴다(#150).
       - run: uv run --no-sync pytest -rs --durations=30 --junitxml=junit.xml
       - if: always()
@@ -269,7 +274,8 @@ jobs:
         run: >-
           (docker run -d --name ci-browser --network host --ipc=host --init --user pwuser --workdir /tmp
           mcr.microsoft.com/playwright:v1.65.0-noble
-          npx -y playwright@1.65.0 run-server --port 3333 --host 127.0.0.1 >/dev/null 2>&1 &)
+          npx -y playwright@1.65.0 run-server --port 3333 --host 127.0.0.1
+          >"$RUNNER_TEMP/ci-browser.log" 2>&1 &)
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.0
         with:
@@ -285,12 +291,15 @@ jobs:
             ~/.cache/node/corepack
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
       # 데모 프런트의 node_modules 를 통째로 캐시한다(잠금 파일이 같으면 npm ci 를 건너뛴다). 저장은 설치
-      # 직후에 해서 뒤 단계가 실패·시간 초과여도 남는다.
+      # 직후에 해서 뒤 단계가 실패·시간 초과여도 남는다. `.npmrc` 의 install-links=true 라서
+      # node_modules/@sandcorp-kit/ui 는 ui/ 의 복사본이다 — 키에 ui/ 의 내용 해시를 넣어, ui/ 만 바뀐 PR 이
+      # 옛 UI 로 도는 것을 막는다(그 PR 은 npm ci 약 17초를 낸다. 복사본만 따로 깔면 npm 이 ui/ 를 묶는
+      # 규칙(files·의존성)을 흉내 내야 해서 키 쪽이 안전하다).
       - id: nm
         uses: actions/cache/restore@v6.1.0
         with:
           path: django/example/web/node_modules
-          key: web-nm-node22-${{ hashFiles('django/example/web/package-lock.json') }}
+          key: web-nm-node22-${{ hashFiles('django/example/web/package-lock.json') }}-${{ hashFiles('ui/**', '!ui/node_modules/**', '!ui/dist/**', '!ui/test/**', '!ui/visual/**') }}
       - uses: actions/cache/restore@v6.1.0
         with:
           path: django/example/web/.next/cache
@@ -340,7 +349,8 @@ jobs:
             kill -0 "$(cat "$RUNNER_TEMP/django.pid")" 2>/dev/null || break
             sleep 0.5
           done
-          tail -40 "$RUNNER_TEMP/django.log"; docker logs ci-browser 2>&1 | tail -20; exit 1
+          tail -40 "$RUNNER_TEMP/django.log"; cat "$RUNNER_TEMP/ci-browser.log"; docker ps -a
+          docker logs ci-browser 2>&1 | tail -20; exit 1
       - run: npx playwright test
         working-directory: django/example/web
         env:

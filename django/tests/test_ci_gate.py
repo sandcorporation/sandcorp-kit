@@ -146,3 +146,53 @@ def test_workflow_gate_waits_for_every_planned_job() -> None:
     assert [s.strip() for s in needs.group(1).split(",")] == list(ci_gate.JOBS)
     for job in ci_gate.JOBS:
         assert f'{job}="$' in text
+
+
+def _plan_step() -> str:
+    """`plan` 작업의 `id: plan` 단계 본문(다음 단계 `      - ` 앞까지)."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    match = re.search(r"      - id: plan\n((?:        .*\n|\n)+)", text)
+    assert match is not None
+    return match.group(1)
+
+
+def test_workflow_plan_step_gets_event_and_draft_env() -> None:
+    """초안 PR 이 전체 행렬을 돌던 까닭: 두 값이 plan 이 아닌 다음 단계로 넘어가 있었다."""
+    step = _plan_step()
+
+    assert "EVENT_NAME: ${{ github.event_name }}" in step
+    assert "DRAFT: ${{ github.event.pull_request.draft }}" in step
+    assert "tools/ci_gate.py plan" in step
+
+
+def test_workflow_timeout_check_is_its_own_step() -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
+
+    assert "check_timeouts" not in _plan_step()
+    assert "      - run: python3 tools/check_timeouts.py\n" in text
+
+
+def test_workflow_node_modules_cache_key_tracks_ui_sources() -> None:
+    """install-links=true 라 node_modules 의 ui 는 ui/ 복사본 — 키가 ui/ 를 봐야 한다."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    match = re.search(r"key: (web-nm-node22-.*)\n", text)
+
+    assert match is not None
+    assert "hashFiles('ui/**'" in match.group(1)
+    assert "package-lock.json" in match.group(1)
+
+
+def test_workflow_mypy_cache_key_is_not_per_commit() -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    keys = re.findall(r"key: (mypy-.*)\n", text)
+
+    assert len(keys) == 4
+    assert all("github.sha" not in key and "uv.lock" in key for key in keys)
+
+
+def test_workflow_container_start_output_is_kept() -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
+
+    assert ">/dev/null 2>&1 &)" not in text
+    assert text.count('>"$RUNNER_TEMP/ci-db.log" 2>&1 &)') == 2
+    assert text.count('>"$RUNNER_TEMP/ci-browser.log" 2>&1 &)') == 1

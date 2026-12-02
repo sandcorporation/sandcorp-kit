@@ -26,7 +26,9 @@ done
 wait "${pids[@]}"
 failed=0
 for i in "${!cmds[@]}"; do
-  read -r code ms < "$out/${names[$i]}.status"
+  # 상태 파일이 없으면(하위 셸이 죽은 경우) 앞 칸의 값이 남지 않게 실패로 친다.
+  code=missing ms=0
+  [ -f "$out/${names[$i]}.status" ] && read -r code ms < "$out/${names[$i]}.status"
   echo "::group::${names[$i]} — 종료 ${code}, ${ms}ms: ${cmds[$i]}"
   cat "$out/${names[$i]}.log"
   echo "::endgroup::"

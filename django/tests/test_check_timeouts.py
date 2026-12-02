@@ -107,3 +107,34 @@ def test_whole_job_exception_allows_four_but_not_five() -> None:
 def test_matrix_job_is_not_exempt_as_a_whole() -> None:
     text = "jobs:\n  postgres:\n    timeout-minutes: 4\n    steps: []\n"
     assert _codes(text, "pr-check.yml") == ["postgres:T003"]
+
+
+def test_four_space_indent_is_read() -> None:
+    text = (
+        "jobs:\n    a:\n        runs-on: x\n        steps: []\n    b:\n        timeout-minutes: 9\n"
+    )
+    assert _codes(text) == ["a:T001", "b:T003"]
+
+
+def test_tab_free_two_level_flow_form_is_read() -> None:
+    text = (
+        "jobs:\n  a: {runs-on: x, timeout-minutes: 3}\n  b: {runs-on: x, timeout-minutes: 7}\n"
+        "  c: {runs-on: x, name: 'y, z'}\n"
+    )
+    assert _codes(text) == ["b:T003", "c:T001"]
+
+
+def test_multiline_flow_job_is_unreadable_not_passed() -> None:
+    text = "jobs:\n  a: {runs-on: x,\n    timeout-minutes: 3}\n"
+    assert _codes(text) == ["a:T004"]
+
+
+def test_workflow_without_any_job_fails() -> None:
+    assert _codes("on: push\n") == ["-:T000"]
+    assert _codes("jobs:\n") == ["-:T000"]
+    assert _codes("jobs: {}\n") == ["-:T000"]
+
+
+def test_main_exits_nonzero_when_a_folder_file_has_no_jobs(tmp_path: Path) -> None:
+    (tmp_path / "a.yml").write_text("on: push\n", encoding="utf-8")
+    assert check.main([str(tmp_path)]) == 1
