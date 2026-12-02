@@ -7,6 +7,7 @@ dependencies {
     api(project(":kit-auth"))
     api(project(":kit-mcp"))
     api(project(":kit-notify"))
+    api(project(":kit-sheets"))
     compileOnly("org.springframework.boot:spring-boot-starter-web")
 
     testImplementation("org.springframework.boot:spring-boot-starter-web")

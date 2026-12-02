@@ -21,7 +21,7 @@ import java.sql.Types
 class SchemaContractTest {
     /** 아직 Spring 판이 없는 표 — 그 모듈의 티켓이 이 표에서 뺀다. */
     private val pending = mapOf(
-        "kit_sheets_" to "S06", "kit_ai_" to "S07",
+        "kit_ai_" to "S07",
         "kit_documents_" to "범위 밖", "kit_jobs_" to "범위 밖", "kit_payments_" to "범위 밖", "kit_privacy_" to "범위 밖", "kit_storage_" to "범위 밖",
     )
 
@@ -99,6 +99,7 @@ class SchemaContractTest {
     private fun kind(type: Int, size: Int): String = when (type) {
         Types.VARCHAR -> if (size >= 1_000_000) "text" else "varchar($size)"
         Types.CLOB, Types.LONGVARCHAR -> "text"
+        Types.VARBINARY, Types.BINARY, Types.BLOB, Types.LONGVARBINARY -> "binary"
         Types.INTEGER -> "int"
         Types.BIGINT -> "bigint"
         Types.BOOLEAN, Types.BIT -> "bool"

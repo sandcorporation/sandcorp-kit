@@ -1,4 +1,9 @@
 spring:
+  servlet:
+    multipart:
+      # 키트의 올리기 한도는 10MB(넘으면 413 file_too_large) — 컨테이너 한도는 그보다 크게 둔다.
+      max-file-size: 11MB
+      max-request-size: 12MB
   application:
     name: booking-settlement-example
   datasource:
@@ -20,6 +25,8 @@ sandcorp:
     demo-mode: true
     audit:
       hash-chain: true
+    sheets:
+      enabled: true
     notify:
       enabled: true
       ad-opt-out: 무료수신거부 0800000000
@@ -33,10 +40,10 @@ sandcorp:
       roles:
         admin:
           name: 원장
-          scopes: [role.*, member.manage, audit.read, booking.*, student.*, course.*]
+          scopes: [role.*, member.manage, audit.read, booking.*, student.*, course.*, sheets.*]
         staff:
           name: 강사
-          scopes: [booking.read, booking.update, audit.read]
+          scopes: [booking.read, booking.update, audit.read, sheets.import]
         viewer:
           name: 열람자
           scopes: [booking.read]

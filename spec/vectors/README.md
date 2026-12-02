@@ -96,6 +96,8 @@
 | `notify/solapi-webhook.json` | `.../SolapiWebhookVectorsTest.kt` |
 | `core/compat/outbound/solapi.json`·`smtp-channel.json`(+`notify/recorded/solapi/`) | `.../ChannelCompatVectorsTest.kt` — 솔라피는 `FakeNetwork`, 메일은 `MailTransport` 대본 |
 | `core/compat/notify-message/message.json` | `.../NotifyMessageContractTest.kt` |
+| `sheets/export-cells.json`·`import-cells.json`·`import-files.json`·`transitions.json`·`core/compat/errors/sheets-row.json` | `spring/kit-sheets/src/test/.../SheetVectorsTest.kt` — 내보낸 xlsx 는 POI 로 다시 읽어 칸 종류·글자를 대조한다 |
+| `core/compat/transitions/importjob.json` | `spring/kit-sheets/src/test/.../ImportServiceTest.kt` — 확정 잡기·보관 만료·확정 한 번의 끝·늦은 확정은 고정 시계 + 되돌리는 트랜잭션, `e3_*` 두 스레드 사례는 PostgreSQL 이 필요해 Spring 판에서 뺀다 |
 
 ### `core/tenant-isolation.json`
 

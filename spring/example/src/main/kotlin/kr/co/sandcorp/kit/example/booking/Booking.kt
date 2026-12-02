@@ -46,12 +46,13 @@ const val UPDATE_ANY_BOOKING = "booking.update_any"
 const val CONFIRM_BOOKING = "booking.confirm"
 
 @Entity
-@Table(name = "booking_student")
+@Table(name = "booking_student", uniqueConstraints = [jakarta.persistence.UniqueConstraint(name = "booking_student_phone", columnNames = ["tenant_id", "phone"])])
 class Student(
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY) var id: Long? = null,
     @Column(length = 200, nullable = false) var name: String = "",
     @ReadScope("student.read_contact") @Column(length = 32, nullable = false) var phone: String = "",
     @ReadScope("student.read_contact") @Column(length = 254, nullable = false) var email: String = "",
+    @ManyToOne @JoinColumn(name = "course_id") var course: Course? = null,
 ) : TenantScoped()
 
 @Entity
@@ -194,5 +195,6 @@ class BookingController(private val service: BookingService, private val perm: P
 class BookingTracking(tracking: AuditTracking) {
     init {
         tracking.track(Booking::class.java, listOf("course", "student", "status", "memo", "starts_at"), label = "booking")
+        tracking.track(Student::class.java, listOf("name", "phone", "email", "course"), label = "student") // 엑셀 가져오기의 줄 저장이 via=import 로 남는다
     }
 }
