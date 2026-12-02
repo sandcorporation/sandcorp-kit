@@ -34,6 +34,7 @@ jobs:
       web: ${{ steps.plan.outputs.web }}
       vendor: ${{ steps.plan.outputs.vendor }}
       ops: ${{ steps.plan.outputs.ops }}
+      spring: ${{ steps.plan.outputs.spring }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -296,11 +297,38 @@ jobs:
           E2E_QUIET_WAIT: "150"
         run: ops/e2e.sh
 
+  # Spring(Kotlin) 판: 빌드·시험·적합성 벡터(`spec/vectors/` — Django 판과 같은 파일)와 납품 묶음(로컬 Maven 저장소, 잠금·검증 해시 strict, `--offline`).
+  # Spring 경로가 바뀐 PR 에서만 돈다(tools/ci_gate.py SCOPED). 시험 DB 는 H2(메모리) — DB 서버가 필요한 시험이 생기는 티켓이 칸을 더한다.
+  spring:
+    name: Spring (JDK 21 · 빌드·시험·벡터 · 납품 묶음)
+    needs: plan
+    if: needs.plan.outputs.spring == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: spring
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+          cache-dependency-path: |
+            spring/**/gradle.lockfile
+            spring/gradle/wrapper/gradle-wrapper.properties
+            spring/gradle/libs.versions.toml
+      - name: 빌드·시험·벡터
+        run: ./gradlew --no-daemon build
+      - name: 납품 묶음(공개 저장소만 + vendor/maven, 잠금·검증 해시 strict, 오프라인 재시험)
+        run: tools/vendor-check.sh "$RUNNER_TEMP/spring-vendor"
+
   # 행렬 전체의 결과를 모은 필수 검사 하나. 초안은 계획 밖 잡의 건너뜀을 허용, ready 는 불허.
   pr-check:
     name: pr-check
     if: always()
-    needs: [plan, postgres, mysql, extras, ui, web, vendor, ops]
+    needs: [plan, postgres, mysql, extras, ui, web, vendor, ops, spring]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -311,7 +339,7 @@ jobs:
       - run: >-
           python3 tools/ci_gate.py verdict --mode "$MODE" --selected "$SELECTED"
           plan="$PLAN" postgres="$POSTGRES" mysql="$MYSQL" extras="$EXTRAS"
-          ui="$UI" web="$WEB" vendor="$VENDOR" ops="$OPS"
+          ui="$UI" web="$WEB" vendor="$VENDOR" ops="$OPS" spring="$SPRING"
         env:
           MODE: ${{ needs.plan.outputs.mode || 'full' }}
           SELECTED: ${{ needs.plan.outputs.selected }}
@@ -323,3 +351,4 @@ jobs:
           WEB: ${{ needs.web.result }}
           VENDOR: ${{ needs.vendor.result }}
           OPS: ${{ needs.ops.result }}
+          SPRING: ${{ needs.spring.result }}

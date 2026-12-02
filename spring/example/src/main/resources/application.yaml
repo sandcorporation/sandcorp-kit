@@ -1,0 +1,14 @@
+spring:
+  application:
+    name: booking-settlement-example
+  datasource:
+    url: jdbc:h2:mem:example;DB_CLOSE_DELAY=-1
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+
+sandcorp:
+  kit:
+    tenancy: single
+    allow-fake: true

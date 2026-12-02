@@ -73,7 +73,11 @@ def test_draft_runs_light_cells_only() -> None:
         ("tools/vendor-check.sh", {"vendor"}),
         ("django/pyproject.toml", {"vendor"}),
         ("django/uv.lock", {"vendor"}),
-        (".github/workflows/pr-check.yml", {"vendor", "ops"}),
+        (".github/workflows/pr-check.yml", {"vendor", "ops", "spring"}),
+        ("spring/kit-core/build.gradle.kts", {"spring"}),
+        ("spring/vendor-check/gradle.lockfile", {"spring"}),
+        ("spec/vectors/core/phone.json", {"spring"}),
+        ("tools/ci_gate.py", {"spring"}),
         ("django/example/booking/models.py", set()),
         ("tools/check_tenancy.py", set()),
         ("docs/notes.md", set()),
@@ -85,14 +89,56 @@ def test_draft_path_jobs(path: str, jobs: set[str]) -> None:
     assert set(p.selected) - {"plan", "postgres", "mysql", "extras", "ui"} == jobs
 
 
+@pytest.mark.parametrize(
+    ("paths", "spring"),
+    [
+        (["django/src/sandcorp_kit/core/models.py"], False),
+        (["spring/kit-core/src/main/kotlin/A.kt"], True),
+        (["django/src/sandcorp_kit/core/models.py", "spec/vectors/core/phone.json"], True),
+        ([], True),  # 바뀐 파일을 모르면 전부
+    ],
+)
+def test_ready_pr_runs_spring_only_when_its_paths_changed(paths: list[str], spring: bool) -> None:
+    p = ci_gate.plan("pull_request", False, paths)
+
+    assert p.mode == "full"
+    assert ("spring" in p.selected) is spring
+    assert set(p.selected) - {"spring"} == set(ci_gate.JOBS) - {"spring"}
+    assert p.outputs()["spring"] == str(spring).lower()
+
+
+def test_main_push_runs_spring_without_paths() -> None:
+    assert "spring" in ci_gate.plan("push", False, []).selected
+
+
+def test_full_accepts_skipped_spring_only_when_not_planned() -> None:
+    selected = [job for job in ci_gate.JOBS if job != "spring"]
+    results = {**ALL_GREEN, "spring": "skipped"}
+
+    assert ci_gate.verdict("full", selected, results) == []
+    assert ci_gate.verdict("full", ci_gate.JOBS, results) == ["spring: skipped"]
+
+
 def test_light_allows_skipped_outside_plan() -> None:
-    results = {**ALL_GREEN, "web": "skipped", "vendor": "skipped", "ops": "skipped"}
+    results = {
+        **ALL_GREEN,
+        "web": "skipped",
+        "vendor": "skipped",
+        "ops": "skipped",
+        "spring": "skipped",
+    }
 
     assert ci_gate.verdict("light", ["plan", "postgres", "mysql", "extras", "ui"], results) == []
 
 
 def test_light_requires_path_job_it_selected() -> None:
-    results = {**ALL_GREEN, "web": "skipped", "vendor": "skipped", "ops": "skipped"}
+    results = {
+        **ALL_GREEN,
+        "web": "skipped",
+        "vendor": "skipped",
+        "ops": "skipped",
+        "spring": "skipped",
+    }
     selected = ["plan", "postgres", "mysql", "extras", "ui", "web"]
 
     assert ci_gate.verdict("light", selected, results) == ["web: skipped"]

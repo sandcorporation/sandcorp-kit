@@ -5,12 +5,13 @@
 
 계획(`plan`, 환경변수 `EVENT_NAME`·`DRAFT`):
   full   초안이 아닌 PR(opened·reopened·ready_for_review·synchronize), `main` push,
-         workflow_dispatch. 지원 행렬 전체와 web·vendor 를 돌린다.
+         workflow_dispatch. 지원 행렬 전체와 web·vendor 를 돌린다. 범위 잡(SCOPED — spring)은
+         PR 에서 바뀐 경로가 걸릴 때만 돈다(Django 만 바뀐 PR 에서 Spring 칸이 돌지 않는다).
   light  초안 PR. PostgreSQL 16 칸·MySQL 8.4 칸·`extras none`·`ui` 만, 그리고 바뀐 경로가 걸린
-         web(데모 웹 Playwright)·vendor(납품 묶음).
+         web(데모 웹 Playwright)·vendor(납품 묶음)·spring(Spring 빌드·시험·벡터·납품 묶음).
 
 판정(`verdict`, 필수 검사 `pr-check`):
-  full   모든 잡이 success. 건너뜀(skipped)도 실패.
+  full   모든 잡이 success. 건너뜀(skipped)도 실패 — 단 범위 잡이 계획에 없으면 건너뜀이 맞다.
   light  계획에 든 잡은 success, 들지 않은 잡은 success 또는 skipped.
 
 러너 기본 python3(3.12)로 돈다. 표준 라이브러리만 쓴다.
@@ -79,8 +80,12 @@ PATH_JOBS: Mapping[str, tuple[str, ...]] = {
         "tools/kit_vendor.py",
         ".github/workflows/**",
     ),
+    # Spring(Kotlin) 판: 소스·빌드, 두 구현이 함께 지키는 적합성 벡터, 이 검사 자체.
+    "spring": ("spring/**", "spec/vectors/**", "tools/ci_gate.py", ".github/workflows/**"),
 }
 JOBS = (*ALWAYS, *PATH_JOBS)
+# 두 모드 모두 바뀐 경로가 걸릴 때만 도는 잡(PR 한정 — main push·수동 실행은 전부).
+SCOPED = ("spring",)
 
 
 @dataclass(frozen=True)
@@ -114,10 +119,12 @@ def _matches(path: str, patterns: Iterable[str]) -> bool:
 
 
 def plan(event: str, draft: bool, changed: Iterable[str]) -> Plan:
-    if event != "pull_request" or not draft:
-        return Plan("full", JOBS)
     paths = [p.strip() for p in changed if p.strip()]
     hit = tuple(job for job, pats in PATH_JOBS.items() if any(_matches(p, pats) for p in paths))
+    if event != "pull_request" or not draft:
+        if event == "pull_request" and paths:  # 바뀐 파일을 알 때만 범위 잡을 거른다
+            return Plan("full", tuple(job for job in JOBS if job not in SCOPED or job in hit))
+        return Plan("full", JOBS)
     return Plan("light", (*ALWAYS, *hit))
 
 
@@ -128,11 +135,11 @@ def verdict(mode: Mode, selected: Iterable[str], results: Mapping[str, str]) -> 
     for job, result in results.items():
         if result == "success":
             continue
-        if mode == "light" and job not in chosen and result == "skipped":
+        if (mode == "light" or job in SCOPED) and job not in chosen and result == "skipped":
             continue
         errors.append(f"{job}: {result}")
     if mode == "full":
-        errors += [f"{job}: 계획에 없음" for job in JOBS if job not in chosen]
+        errors += [f"{job}: 계획에 없음" for job in JOBS if job not in chosen and job not in SCOPED]
     return errors
 
 

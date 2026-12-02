@@ -9,6 +9,16 @@ class AccountConfig(
     var tenants: Any? = null,
 )
 
+/** 바깥 HTTP 관문 설정(`sandcorp.kit.outbound.*`) — [allow] 는 사설 주소·http 를 허용할 정확한 출처들(설정에만). */
+class OutboundProperties(
+    var allow: List<String> = emptyList(),
+    var resolverThreads: Int = 8,
+    var resolverQueue: Int = 32,
+)
+
+/** 이벤트 구독 설정(`sandcorp.kit.events.*`) — [replayDays] 는 수신 기한. */
+class EventsProperties(var replayDays: Int = 400)
+
 /**
  * 키트 설정(`sandcorp.kit.*`) — Django 의 `SANDCORP_KIT` 에 해당한다.
  *
@@ -26,6 +36,8 @@ class KitProperties {
     var tenancy: String = "single"
     var slots: Map<String, Any?> = emptyMap()
     var adapters: Map<String, Map<String, Map<String, AccountConfig>>> = emptyMap()
+    var outbound: OutboundProperties = OutboundProperties()
+    var events: EventsProperties = EventsProperties()
 
     val multiTenant: Boolean get() = tenancy == "multi"
 }

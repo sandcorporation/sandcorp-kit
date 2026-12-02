@@ -50,6 +50,19 @@ dependencyLocking {
     lockAllConfigurations()
 }
 
+// 같은 소스는 같은 jar — 납품 묶음의 체크섬이 빌드 시각에 흔들리지 않는다.
+tasks.withType<org.gradle.api.tasks.bundling.AbstractArchiveTask>().configureEach {
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+}
+
+// `./gradlew resolveAndLockAll --write-locks` — 모든 모듈의 풀 수 있는 설정을 풀어 `gradle.lockfile` 을 쓴다.
+tasks.register("resolveAndLockAll") {
+    notCompatibleWithConfigurationCache("의존성을 풀어 잠금 파일을 쓴다")
+    doFirst { require(gradle.startParameter.isWriteDependencyLocks) { "--write-locks 와 함께 돌린다" } }
+    doLast { configurations.filter { it.isCanBeResolved }.forEach { it.resolve() } }
+}
+
 publishing {
     publications {
         create<MavenPublication>("maven") {

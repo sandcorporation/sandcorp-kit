@@ -4,4 +4,6 @@ dependencies {
     implementation(project(":kit-spring-boot-starter"))
     implementation("org.springframework.boot:spring-boot-starter-web")
     runtimeOnly("com.h2database:h2")
+
+    testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
 }
