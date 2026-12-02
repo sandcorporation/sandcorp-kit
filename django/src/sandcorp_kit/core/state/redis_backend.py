@@ -8,13 +8,22 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from typing import TYPE_CHECKING, cast
 
 from django.core.exceptions import ImproperlyConfigured
 
 from sandcorp_kit.core import ids
-from sandcorp_kit.core.state.ports import FamilyInfo, FamilySpec, Outcome, Presentation
+from sandcorp_kit.core.state.ports import (
+    FamilyInfo,
+    FamilySpec,
+    LockHandle,
+    Outcome,
+    Presentation,
+    acquire_within,
+)
 
 if TYPE_CHECKING:
     import redis
@@ -272,5 +281,43 @@ class RedisRefreshTokenStore:
 
     def flush(self) -> None:
         """이 이름공간의 키를 모두 지운다(시험 정리용)."""
+        for key in self._r.scan_iter(f"{self._p}*"):
+            self._r.delete(key)
+
+
+_RELEASE = """
+if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end
+return 0
+"""
+
+
+class RedisLock:
+    """`SET NX PX` 로 잡고 소유자 토큰을 대조하는 Lua 로 푼다. Redlock 이 아니다."""
+
+    def __init__(self, client: redis.Redis, namespace: str = "kit") -> None:
+        self._r = client
+        self._p = f"{namespace}:lock:"
+        self._release = client.register_script(_RELEASE)
+
+    def acquire(self, name: str, *, ttl: float) -> LockHandle | None:
+        token = ids.token_urlsafe(16)
+        if self._r.set(self._p + name, token, nx=True, px=max(int(ttl * 1000), 1)):
+            return LockHandle(name, token)
+        return None
+
+    def release(self, handle: LockHandle) -> bool:
+        return bool(self._release(keys=[self._p + handle.name], args=[handle.token]))
+
+    @contextmanager
+    def held(self, name: str, *, ttl: float, wait: float = 0.0) -> Iterator[LockHandle | None]:
+        handle = acquire_within(self, name, ttl=ttl, wait=wait)
+        try:
+            yield handle
+        finally:
+            if handle is not None:
+                self.release(handle)
+
+    def flush(self) -> None:
+        """이 이름공간의 잠금 키를 모두 지운다(시험 정리용)."""
         for key in self._r.scan_iter(f"{self._p}*"):
             self._r.delete(key)

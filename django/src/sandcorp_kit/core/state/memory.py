@@ -20,6 +20,7 @@ from sandcorp_kit.core.state.ports import (
     LockHandle,
     Outcome,
     Presentation,
+    acquire_within,
 )
 
 if TYPE_CHECKING:
@@ -207,8 +208,8 @@ class MemoryLock:
             return True
 
     @contextmanager
-    def held(self, name: str, *, ttl: float) -> Iterator[LockHandle | None]:
-        handle = self.acquire(name, ttl=ttl)
+    def held(self, name: str, *, ttl: float, wait: float = 0.0) -> Iterator[LockHandle | None]:
+        handle = acquire_within(self, name, ttl=ttl, wait=wait)
         try:
             yield handle
         finally:

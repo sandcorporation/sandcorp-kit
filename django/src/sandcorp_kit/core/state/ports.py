@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import enum
+import time
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
@@ -144,8 +145,10 @@ class DistributedLock(Protocol):
         """내 잠금이면 풀고 True. 만료됐거나 이미 풀렸으면 False(남의 잠금은 못 푼다)."""
         ...
 
-    def held(self, name: str, *, ttl: float) -> AbstractContextManager[LockHandle | None]:
-        """`acquire` 한 번 시도하고 빠질 때 `release`. 못 잡으면 None."""
+    def held(
+        self, name: str, *, ttl: float, wait: float = 0.0
+    ) -> AbstractContextManager[LockHandle | None]:
+        """`wait` 초까지 `acquire` 를 되풀이하고 빠질 때 `release`. 끝내 못 잡으면 None."""
         ...
 
 
@@ -168,3 +171,15 @@ class KitCache(Protocol):
     def incr(self, key: str, *, ttl: float) -> int:
         """원자 증가 → 증가한 값. 키가 새로 생길 때만 `ttl` 을 건다(고정 창 한도 카운터)."""
         ...
+
+
+def acquire_within(
+    lock: DistributedLock, name: str, *, ttl: float, wait: float = 0.0
+) -> LockHandle | None:
+    """`wait` 초 안에 잡히면 핸들, 아니면 None. 구현마다 `held` 가 이것을 쓴다."""
+    deadline = time.monotonic() + wait
+    while True:
+        handle = lock.acquire(name, ttl=ttl)
+        if handle is not None or time.monotonic() >= deadline:
+            return handle
+        time.sleep(0.01)

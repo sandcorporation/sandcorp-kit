@@ -11,12 +11,7 @@ from django.db import transaction
 from django.db.models import Q
 
 from sandcorp_kit.auth.models import RefreshToken, RefreshTokenFamily
-from sandcorp_kit.core.state.ports import (
-    FamilyInfo,
-    FamilySpec,
-    Outcome,
-    Presentation,
-)
+from sandcorp_kit.core.state.ports import FamilyInfo, FamilySpec, Outcome, Presentation
 
 
 def _info(family: RefreshTokenFamily) -> FamilyInfo:

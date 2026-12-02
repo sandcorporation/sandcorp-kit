@@ -69,6 +69,14 @@ def make_refresh_store(
 
 
 def make_lock(backend: str, *, redis_url: str = "", namespace: str = "kit") -> DistributedLock:
+    if backend == "db":
+        from sandcorp_kit.core.state.db_lock import DbLock
+
+        return DbLock()
+    if backend == "redis":
+        from sandcorp_kit.core.state.redis_backend import RedisLock, connect
+
+        return RedisLock(connect(redis_url), namespace)
     if backend == "memory":
         from sandcorp_kit.core.state.memory import MemoryLock
 
