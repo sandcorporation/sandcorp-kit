@@ -88,19 +88,19 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: uv sync --locked --no-default-groups --group dev --group ${{ matrix.group }} --group postgres
-      - run: uv run --no-sync ruff check . ../tools
-      - run: uv run --no-sync ruff format --check . ../tools
-      # mypy 증분 캐시 — 바뀐 파일만 다시 검사한다(캐시가 없으면 전부).
-      - uses: actions/cache@v6.1.0
+      # mypy 증분 캐시 — 바뀐 파일만 다시 검사한다(캐시가 없으면 전부). 저장은 검사 직후에 해서 시험이
+      # 실패·시간 초과여도 남는다.
+      - uses: actions/cache/restore@v6.1.0
         with:
           path: django/.mypy_cache
           key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ github.sha }}
           restore-keys: mypy-${{ matrix.python }}-${{ matrix.django }}-
-      - run: uv run --no-sync mypy
-      - run: uv run --no-sync python ../tools/check_tenancy.py src example
-      - run: uv run --no-sync python ../tools/check_transitions.py src example
-      - run: uv run --no-sync python ../tools/check_effects.py src example
-      - run: uv run --no-sync python ../tools/check_adapters.py src example
+      # 정적 검사 일곱(ruff·mypy·키트 AST 검사)을 서로 겹쳐 돈다. 시험과는 겹치지 않는다.
+      - run: ../tools/ci-static.sh
+      - uses: actions/cache/save@v6.1.0
+        with:
+          path: django/.mypy_cache
+          key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ github.sha }}
       - name: DB 준비 기다리기
         run: |
           for _ in $(seq 120); do
@@ -172,19 +172,19 @@ jobs:
           cat "$RUNNER_TEMP/apt.log"
           [ "$(cat "$RUNNER_TEMP/apt.status")" = 0 ]
       - run: uv sync --locked --no-default-groups --group dev --group ${{ matrix.group }} --group mysql
-      - run: uv run --no-sync ruff check . ../tools
-      - run: uv run --no-sync ruff format --check . ../tools
-      # mypy 증분 캐시 — 바뀐 파일만 다시 검사한다(캐시가 없으면 전부).
-      - uses: actions/cache@v6.1.0
+      # mypy 증분 캐시 — 바뀐 파일만 다시 검사한다(캐시가 없으면 전부). 저장은 검사 직후에 해서 시험이
+      # 실패·시간 초과여도 남는다.
+      - uses: actions/cache/restore@v6.1.0
         with:
           path: django/.mypy_cache
           key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ github.sha }}
           restore-keys: mypy-${{ matrix.python }}-${{ matrix.django }}-
-      - run: uv run --no-sync mypy
-      - run: uv run --no-sync python ../tools/check_tenancy.py src example
-      - run: uv run --no-sync python ../tools/check_transitions.py src example
-      - run: uv run --no-sync python ../tools/check_effects.py src example
-      - run: uv run --no-sync python ../tools/check_adapters.py src example
+      # 정적 검사 일곱(ruff·mypy·키트 AST 검사)을 서로 겹쳐 돈다. 시험과는 겹치지 않는다.
+      - run: ../tools/ci-static.sh
+      - uses: actions/cache/save@v6.1.0
+        with:
+          path: django/.mypy_cache
+          key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ github.sha }}
       - name: DB 준비 기다리기
         run: |
           # TCP 로 확인한다. 초기화 중의 임시 서버는 TCP 를 열지 않는다.

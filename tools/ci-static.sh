@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# DB 칸의 정적 검사(ruff·mypy·키트 AST 검사)를 서로 겹쳐 돌린다 — 모두 시험 전에 끝나며 시험과는 겹치지 않는다
+# (시험과 겹치면 코어 둘 러너에서 서로 느려졌다, #151). 하나라도 실패하면 실패. `django/` 에서 부른다.
+set -u
+out=$(mktemp -d)
+names=(ruff-check ruff-format mypy tenancy transitions effects adapters)
+cmds=(
+  "uv run --no-sync ruff check . ../tools"
+  "uv run --no-sync ruff format --check . ../tools"
+  "uv run --no-sync mypy"
+  "uv run --no-sync python ../tools/check_tenancy.py src example"
+  "uv run --no-sync python ../tools/check_transitions.py src example"
+  "uv run --no-sync python ../tools/check_effects.py src example"
+  "uv run --no-sync python ../tools/check_adapters.py src example"
+)
+pids=()
+for i in "${!cmds[@]}"; do
+  (
+    start=$(date +%s%N)
+    bash -c "${cmds[$i]}" > "$out/${names[$i]}.log" 2>&1
+    code=$?
+    echo "$code $(( ($(date +%s%N) - start) / 1000000 ))" > "$out/${names[$i]}.status"
+  ) &
+  pids+=($!)
+done
+wait "${pids[@]}"
+failed=0
+for i in "${!cmds[@]}"; do
+  read -r code ms < "$out/${names[$i]}.status"
+  echo "::group::${names[$i]} — 종료 ${code}, ${ms}ms: ${cmds[$i]}"
+  cat "$out/${names[$i]}.log"
+  echo "::endgroup::"
+  [ "$code" = 0 ] || { echo "::error::${names[$i]} 실패(종료 ${code})"; failed=1; }
+done
+exit "$failed"
