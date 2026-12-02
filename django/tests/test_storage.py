@@ -25,6 +25,7 @@ from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import InsufficientScope, NotFound, NotPermitted
 from sandcorp_kit.core.ext.adapter import AccountRef, make
+from sandcorp_kit.core.ext.errors import RecordedAccountMissing
 from sandcorp_kit.core.ext.testing import for_this_test
 from sandcorp_kit.core.models import Membership, Tenant
 from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
@@ -468,3 +469,152 @@ def test_attach_takes_only_ready_files_of_the_purpose(world: World) -> None:
             attach(web(world.director), "NOPE", "docs")
     with with_tenant(world.dasom), pytest.raises(NotFound):
         attach(web(world.director), ready.file.pk, "docs")  # 다른 테넌트 문맥
+
+
+# --- 병합 전 리뷰 고침(영역 B): complete 경합·기록 계정·삭제 실패 ---
+
+
+def test_complete_race_loser_keeps_winners_file(world: World) -> None:
+    """읽던 A 가 멈춘 사이 B 가 정상 바이트로 끝내도, 실패한 A 가 B 의 불변 객체를 지우지 않는다.
+
+    행이 ready 면 객체가 있어야 하고, 객체가 없으면 행도 ready 가 아니어야 한다."""
+    upload = _begin(world)
+    world.fake.write(upload.file.incoming_key, b"x" * len(BYTES))
+
+    def interleave(key: str, n: int) -> None:
+        if key != upload.file.incoming_key:
+            return
+        world.fake.on_chunk = None
+        world.fake.write(key, BYTES)
+        _complete(world, upload.file.pk)  # B 가 정상 바이트로 끝낸다
+
+    world.fake.on_chunk = interleave
+    with slots.backend.override(world.fake), pytest.raises(UploadMismatch):
+        _complete(world, upload.file.pk)
+    with with_tenant(world.hanbit):
+        status = StoredFile.objects.get(pk=upload.file.pk).status
+    assert (status == "ready") == (world.fake.read(upload.file.key) is not None)
+
+
+def _one_account_kit(**accounts: str) -> dict[str, object]:
+    return {
+        **_kit(),
+        "SLOTS": {"storage.backend": "fake"},
+        "ADAPTERS": {
+            "storage.backend": {
+                "fake": {alias: {"ID": account_id} for alias, account_id in accounts.items()}
+            }
+        },
+    }
+
+
+@pytest.fixture
+def unbound() -> World:
+    """바인딩 override 없이 설정으로만 어댑터를 푸는 세계(기록 계정 시험)."""
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
+    dasom = Tenant.objects.create(slug="dasom", name="다솜")
+    director = member(hanbit, "director", "admin")
+    viewer = member(hanbit, "viewer", "viewer")
+    for_this_test(PURPOSES.override({"docs": DOCS}))
+    return World(hanbit, dasom, director, viewer, FakeStorage())
+
+
+def _acct(account_id: str) -> FakeStorage:
+    return FakeStorage(account=AccountRef("storage.backend", "fake", "default", account_id))
+
+
+def test_storage_uses_the_recorded_account_not_the_new_binding(unbound: World) -> None:
+    """기록한 계정 A 의 바이트는 설정이 B 로 바뀌어도 A 에서 읽고·서명하고·지운다."""
+    world = unbound
+    with override_settings(SANDCORP_KIT=_one_account_kit(default="acct-a")):
+        upload = _begin(world)
+        _acct("acct-a").write(upload.file.incoming_key, BYTES)
+        stored = _complete(world, upload.file.pk)
+    assert (stored.adapter, stored.account_id) == ("fake", "acct-a")
+    other = _acct("acct-b")
+    other.write(stored.key, b"WRONG ACCOUNT CONTENT")
+    moved = _one_account_kit(default="acct-b", legacy="acct-a")  # default 는 이제 다른 계정
+    with override_settings(SANDCORP_KIT=moved), with_tenant(world.hanbit):
+        assert service.read_bytes(stored) == BYTES
+        url = service.download_url(web(world.viewer), stored.pk)
+        assert Client().get(url).status_code == 403  # 서명이 옛 계정 몫이라 지금 계정의 끝점은 거부
+        service.delete_file(web(world.director), stored.pk)
+    assert _acct("acct-a").read(stored.key) is None
+    assert other.read(stored.key) == b"WRONG ACCOUNT CONTENT"  # 다른 계정의 바이트는 그대로
+
+
+def test_recorded_account_gone_is_an_error_not_a_substitute(unbound: World) -> None:
+    world = unbound
+    with override_settings(SANDCORP_KIT=_one_account_kit(default="acct-a")):
+        upload = _begin(world)
+        _acct("acct-a").write(upload.file.incoming_key, BYTES)
+        stored = _complete(world, upload.file.pk)
+    _acct("acct-b").write(stored.key, b"WRONG ACCOUNT CONTENT")
+    with (
+        override_settings(SANDCORP_KIT=_one_account_kit(default="acct-b")),
+        with_tenant(world.hanbit),
+    ):
+        with pytest.raises(RecordedAccountMissing):
+            service.read_bytes(stored)
+        with pytest.raises(RecordedAccountMissing):
+            service.delete_file(web(world.director), stored.pk)
+        assert (
+            StoredFile.objects.get(pk=stored.pk).status == "ready"
+        )  # 지우지 못했으면 지운 것이 아니다
+
+
+class OutageStorage(FakeStorage):
+    """`down` 인 동안 delete 가 실패하는 fake(일시적 저장소 장애)."""
+
+    down = False
+
+    def delete(self, key: str) -> None:
+        if self.down:
+            raise OSError("temporary storage outage")
+        super().delete(key)
+
+
+def test_failed_byte_delete_keeps_the_file_retryable(world: World) -> None:
+    """바이트 삭제가 실패하면 삭제 전체가 되돌아가 다시 지울 수 있다."""
+    storage = OutageStorage()
+    with slots.backend.override(storage), with_tenant(world.hanbit):
+        upload = service.begin_upload(
+            web(world.director),
+            "docs",
+            name="a.txt",
+            size=len(BYTES),
+            content_type="text/plain",
+            sha256=SHA,
+        )
+        storage.write(upload.file.incoming_key, BYTES)
+        stored = service.complete(web(world.director), upload.file.pk)
+        storage.down = True
+        with pytest.raises(OSError, match="outage"):
+            service.delete_file(web(world.director), stored.pk)
+        assert StoredFile.objects.get(pk=stored.pk).status == "ready"  # 삭제로 확정하지 않았다
+        storage.down = False
+        service.delete_file(web(world.director), stored.pk)  # 재시도가 통한다
+        assert StoredFile.objects.get(pk=stored.pk).status == "deleted"
+    assert storage.read(stored.key) is None
+
+
+def test_sweep_retries_a_stale_upload_whose_delete_failed(world: World) -> None:
+    storage = OutageStorage()
+    clock = FixedClock()
+    with use_clock(clock), slots.backend.override(storage), with_tenant(world.hanbit):
+        upload = service.begin_upload(
+            web(world.director),
+            "docs",
+            name="a.txt",
+            size=len(BYTES),
+            content_type="text/plain",
+            sha256=SHA,
+        )
+        storage.write(upload.file.incoming_key, BYTES)
+        clock.advance(25 * 3600)
+        storage.down = True
+        with pytest.raises(OSError, match="outage"):
+            service.sweep()
+        storage.down = False
+        assert service.sweep() == 1
+    assert storage.read(upload.file.incoming_key) is None

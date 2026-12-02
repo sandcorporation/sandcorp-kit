@@ -527,7 +527,7 @@ components:
         document: {type: string}
         document_sha256: {type: string, description: 요청이 묶인 판의 PDF 해시}
         document_revision: {type: integer}
-        signer_name: {type: string}
+        signer_name: {type: string, description: 가린 이름(원문 없음 — 김서명은 김*명)}
         contact_kind: {type: string, enum: [email, phone]}
         contact_hint: {type: string, description: 가린 연락처(원문 없음)}
         status: {type: string, enum: [sent, viewed, signed, declined, expired, locked]}

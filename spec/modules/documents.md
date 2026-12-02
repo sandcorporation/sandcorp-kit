@@ -81,7 +81,7 @@ Pretendard(Regular·Bold OTF, SIL OFL)를 휠에 내장하고 `kit-static:` 으�
 
 ### 모델
 
-- `SignRequest`(`TenantScoped`): `document`·`document_sha256`·`document_revision`(요청이 묶인 판)·`signer_name`·`signer_contact`(정규화한 값, secret)·`contact_kind`(`email`·`phone`)·`token_hash`(유일)·`status`·`expires_at`·`code_hash`·`code_expires_at`·`code_failures`(누적 오류)·`code_sends`·`code_window_start`(시간당 재발송 계수)·`code_verified_at`·`access_hash`·`access_expires_at`(열람 증표)·`served_at`·`viewed_at`·`decided_at`·`completed_file`·`completed_sha256`·`completed_at`·`complete_attempts`·`download_hash`·`download_expires_at`·`delivery_message_id`·`delivered_at`(교부 기록)·`downloads`·`created_by`·`created_at`. 토큰·코드·열람 증표·내려받기 링크는 모두 해시로만 저장한다.
+- `SignRequest`(`TenantScoped`): `document`·`document_sha256`·`document_revision`(요청이 묶인 판)·`signer_name`(secret)·`signer_contact`(정규화한 값, secret)·`contact_kind`(`email`·`phone`)·`token_hash`(유일)·`status`·`expires_at`·`code_hash`·`code_expires_at`·`code_failures`(누적 오류)·`code_sends`·`code_window_start`(시간당 재발송 계수)·`code_verified_at`·`access_hash`·`access_expires_at`(열람 증표)·`served_at`·`viewed_at`·`decided_at`·`completed_file`·`completed_sha256`·`completed_at`·`complete_attempts`·`download_hash`·`download_expires_at`·`delivery_message_id`·`delivered_at`(교부 기록)·`downloads`·`created_by`·`created_at`. 토큰·코드·열람 증표·내려받기 링크는 모두 해시로만 저장한다.
 - `Signature`: `request`(1:1)·`method`(`draw`·`typed`)·`image`(`StoredFile`, `draw` 만)·`typed_name`·`ip`·`user_agent`·`signed_at`·`consent_text`·`consent_version`·`document_sha256`·`contact_verified_at`. 이미지는 purpose `document_signatures`(image/png, 200KB 이하, 쓰기 `documents.sign`, 읽기 `documents.read`, 보존 5년).
 
 ### 전이표 — `SignRequest`
@@ -103,7 +103,7 @@ Pretendard(Regular·Bold OTF, SIL OFL)를 휠에 내장하고 `kit-static:` 으�
 
 ### 감사 사슬
 
-요청·코드 확인·열람·서명·거절·만료·잠김·완료마다 `documents.sign.<행동>`(대상 `documents.signrequest`)이 감사 변경 기록으로 쌓인다. 값은 해시·시각·판 번호뿐이다(이름·연락처·코드·서명 이미지 없음). `HASH_CHAIN` 이 켜져 있으면 사슬로 이어진다.
+요청·코드 확인·열람·서명·거절·만료·잠김·완료마다 `documents.sign.<행동>`(대상 `documents.signrequest`)이 감사 변경 기록으로 쌓인다. 만료는 기한·낡음뿐 아니라 요청 교체·다시 발행·무효·형제 요청의 서명으로 닫힐 때도 요청마다 한 줄이다(같은 `_close` 한 길 — 링크·코드 알림 본문도 같이 비운다). 값은 해시·시각·판 번호뿐이다(이름·연락처·코드·서명 이미지 없음). 서명 요청은 `HASH_CHAIN` 이 켜져 있어야 만들 수 있고(꺼져 있으면 `FeatureUnavailable` — 증적을 사슬에 남길 수 없는 서명은 받지 않는다) 기록은 사슬로 이어진다.
 
 ### 만료·정리
 
@@ -138,7 +138,7 @@ Pretendard(Regular·Bold OTF, SIL OFL)를 휠에 내장하고 `kit-static:` 으�
 
 ## 설정 점검
 
-`kit_documents.E001`(storage·audit 앱이 없음)·`W001`(weasyprint 가 깔려 있지 않음 — 발행이 `unavailable` 로 실패한다)·`W002`(notify 앱이 없음 — 서명 링크를 보낼 수 없다)·`W003`(`SIGN_BASE_URL` 이 없거나 `https://` 가 아니거나 끝에 `/` 가 있음)·`W004`(감사 `HASH_CHAIN` 이 꺼져 있음 — 증거 검증의 사슬 항목이 비어 있다)·`W005`(pypdf 가 깔려 있지 않음 — 완료본을 만들 수 없다).
+`kit_documents.E001`(storage·audit 앱이 없음)·`W001`(weasyprint 가 깔려 있지 않음 — 발행이 `unavailable` 로 실패한다)·`W002`(notify 앱이 없음 — 서명 링크를 보낼 수 없다)·`W003`(`SIGN_BASE_URL` 이 없거나 `https://` 가 아니거나 끝에 `/` 가 있음)·`W004`(감사 `HASH_CHAIN` 이 꺼져 있음 — 서명 요청이 `FeatureUnavailable` 로 거부된다)·`W005`(pypdf 가 깔려 있지 않음 — 완료본을 만들 수 없다).
 
 ## 오류
 

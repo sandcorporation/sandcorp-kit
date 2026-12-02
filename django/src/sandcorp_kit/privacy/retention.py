@@ -322,14 +322,14 @@ def _drop_files(keys: Iterable[str]) -> None:
     from sandcorp_kit.storage import slots as storage_slots
     from sandcorp_kit.storage.models import StoredFile
 
-    backend = storage_slots.backend.resolve()
     for key in keys:
         stored = (
             StoredFile.objects.filter(key=key).exclude(status=StoredFile.Status.DELETED).first()
         )
         if stored is not None:
-            service.discard_file(stored)
-        backend.delete(key)
+            service.discard_file(stored)  # 기록한 계정에서 지운다(지금 바인딩이 아니다)
+        else:
+            storage_slots.backend.resolve().delete(key)  # 행이 없는 객체 — 지금 저장소에서 마저
 
 
 def purge_batch(policy: RetentionPolicy, subjects: list[models.Model], at: datetime) -> Purged:

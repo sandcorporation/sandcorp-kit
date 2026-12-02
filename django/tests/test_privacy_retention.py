@@ -56,7 +56,7 @@ def _file(tenant: Tenant) -> StoredFile:
         purpose="student_attachment",
         status=StoredFile.Status.READY,
         adapter="fake",
-        account_id="fake",
+        account_id="default",
         created_at=now(),
     )
 

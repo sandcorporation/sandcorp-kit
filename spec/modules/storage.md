@@ -36,7 +36,7 @@
 
 1. **시작** `begin_upload` — `write_scope` 검사(`require`) → 크기(`0 < size ≤ max_size`)·형식(`content_types` 안)·`sha256`(소문자 16진 64자)·`name`(1~255자, `/`·`\` 없음) 검사. 어긋나면 400 `upload_rejected`, `fields` 에 칸별 코드(`too_large`·`invalid`·`not_allowed`). `pending` 행을 만들고 임시 키에 **서명된 PUT**(300초, `Content-Type`·`Content-Length` 가 서명에 포함)을 낸다.
 2. **올리기** 클라이언트가 서명 주소로 임시 키에만 쓴다.
-3. **complete** — `write_scope` 검사. 임시 객체를 **한 번 읽으며** 크기·sha256·머리 바이트를 계산하는 동시에 같은 바이트를 불변 키로 올린다(같은 스트림이라 읽는 도중 임시 객체를 덮어써도 소용없다). 선언과 다르면 불변 키 객체를 지우고 409 `upload_mismatch`(`reason` ∈ `missing`·`size`·`sha256`·`content_type`·`changed`). 맞으면 `pending → ready`, `ready_at`·`retain_until` 기록, `storage.file.ready` 발행(같은 트랜잭션), 임시 객체 삭제. 이미 ready 면 그대로(멱등).
+3. **complete** — `write_scope` 검사. 임시 객체를 **한 번 읽으며** 크기·sha256·머리 바이트를 계산하는 동시에 같은 바이트를 불변 키로 올린다(같은 스트림이라 읽는 도중 임시 객체를 덮어써도 소용없다). 선언과 다르면 불변 키 객체를 지우고 409 `upload_mismatch`(`reason` ∈ `missing`·`size`·`sha256`·`content_type`·`changed`). 맞으면 `pending → ready`, `ready_at`·`retain_until` 기록, `storage.file.ready` 발행, 임시 객체 삭제 — 쓰기·검증·전이·임시 객체 삭제가 **파일 행 잠금 안의 한 트랜잭션**이다(같은 파일의 동시 complete 는 줄을 서므로, 틀린 바이트를 읽다 실패한 쪽이 먼저 끝낸 쪽의 불변 객체를 덮어쓰거나 지우지 못한다). 이미 ready 면 그대로(멱등).
 4. **형식 대조** 머리 바이트로 아는 형식(PNG·JPEG·GIF·PDF)은 선언과 같아야 하고, 선언이 아는 형식이면 머리도 그 형식이어야 한다(텍스트를 `image/png` 로 선언하면 거부). 모르는 형식은 대조하지 않는다.
 5. **서버 복사(선택)** 설정 `STORAGE.SERVER_COPY=True` 이고 어댑터 능력에 `server_copy` 가 있을 때만: 검증 전에 본 `etag` 를 조건으로 조건부 서버 복사 → 복사본을 다시 읽어 크기·해시 재확인. 조건 실패(`CopyRefused`)나 재확인 불일치는 `upload_mismatch(reason=changed)`.
 6. **불변 키** 에는 PUT 주소를 내지 않는다 — ready 뒤 덮어쓸 수 없다. 서명 발급은 모든 입구가 `service.sign` 한 곳을 쓴다: 키의 테넌트 접두어가 문맥 테넌트가 아니면, PUT 인데 임시 키가 아니면 403 `forbidden`.
@@ -46,7 +46,8 @@
 
 - `get_file` — 문맥 테넌트의 파일만. 다른 테넌트·지운 파일은 404(없는 것과 같다). 그다음 purpose 의 `read_scope`(쓰기 작업은 `write_scope`)를 파일 객체와 함께 `require` — 다른 사람의 파일이면 거부될 수 있다(`owner` 규칙은 perm 정책 몫).
 - `download_url` — ready 만. 서명된 GET(300초, 내려받을 이름 포함). 응답 `{url, expires_in}`.
-- `delete_file` — `write_scope`. `deleted` 로 옮기고 객체를 지운다. 이벤트 `storage.file.deleted`.
+- `delete_file` — `write_scope`. `deleted` 로 옮기고 객체를 지운다. 이벤트 `storage.file.deleted`. 전이·사건·바이트 삭제는 한 트랜잭션이라 바이트 삭제가 실패하면 모두 되돌아가 행은 그대로이고 다시 지울 수 있다(「deleted 인데 원본이 남은」 상태가 없다).
+- **기록 계정** 읽기(`read_bytes`)·서명(`download_url`)·complete·삭제는 모두 파일 행의 `adapter`·`account_id` 로 `resolve_recorded` 한다 — 지금 바인딩이 아니다(core.md 「기록 조회」). 그 계정이 설정에서 사라졌으면 `RecordedAccountMissing`(다른 계정으로 대신하지 않는다). 새 올리기(`begin_upload`·`put_bytes`)만 지금 바인딩을 쓰고 그 계정을 행에 적는다. 정리 `sweep` 도 같은 삭제 길이며 한 파일의 삭제 실패가 나머지를 막지 않는다(실패한 행은 pending 그대로).
 - local·fake 서명 끝점 `GET·PUT o/<key>` 는 서명(HMAC-SHA256: 어댑터 계정·메서드·키·만료·형식·길이·이름)만 본다 — 세션·토큰을 받지 않는다. 서명이 틀리거나 만료되면 403 `bad_signature`(보안 기록, 어느 쪽인지 말하지 않는다). PUT 은 본문 형식·길이가 서명과 같아야 한다. GET 은 `Content-Disposition: attachment`·`nosniff`·`Cache-Control: private, no-store`.
 - `kit/storage/` 입구(데모 `config/urls.py`): `POST uploads`·`POST files/<id>/complete`·`GET files/<id>`·`GET files/<id>/download`·`DELETE files/<id>`·`GET·PUT o/<key>`. 요청 → 주체 해석은 앱이 `storage_urls(principal_of)` 로 넣는다.
 

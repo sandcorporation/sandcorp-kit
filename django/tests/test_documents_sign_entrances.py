@@ -96,6 +96,24 @@ def test_issuer_creates_lists_reads_and_gets_the_completed_url(books: Books) -> 
     assert pending.status_code == 409 and pending.json()["reason"] == "state"
 
 
+def test_signer_name_is_masked_in_every_issuer_response(books: Books) -> None:
+    """이름도 연락처처럼 가린 힌트만 — 읽기만 되는 직원에게도 원문이 가지 않는다."""
+    admin = login(member(books.hanbit, "owner", "admin"))
+    reader = login(member(books.hanbit, "reader", "staff"))
+    doc = books.issue()
+    made = post(
+        admin,
+        f"{BASE}/documents/{doc.pk}/sign-requests",
+        {"signer_name": "김서명", "signer_contact": CONTACT},
+        **HANBIT,
+    ).json()  # type: ignore[attr-defined]
+    listed = reader.get(f"{BASE}/documents/{doc.pk}/sign-requests", headers=HANBIT).json()
+    one = reader.get(f"{BASE}/sign-requests/{made['id']}", headers=HANBIT).json()
+    for body in (made, one, *listed["sign_requests"]):
+        assert body["signer_name"] == "김*명"
+        assert "김서명" not in json.dumps(body, ensure_ascii=False)
+
+
 def test_issuer_denials(books: Books) -> None:
     doc = books.issue()
     path = f"{BASE}/documents/{doc.pk}/sign-requests"
