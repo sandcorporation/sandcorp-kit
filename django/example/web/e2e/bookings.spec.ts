@@ -28,7 +28,9 @@ test("원장: 예약 목록 — 연락처 열·검색·상태 칩·엑셀 내보
   expect((await download).suggestedFilename()).toMatch(/\.xlsx$/);
 
   await expectNoHorizontalOverflow(page);
-  expect(errors).toEqual([]);
+  // 사유 없는 첫 요청의 400 한 건만 있다(서버가 사유를 묻는 응답).
+  expect(errors.filter((text) => !/status of 400/.test(text))).toEqual([]);
+  expect(errors.filter((text) => /status of 400/.test(text))).toHaveLength(1);
 });
 
 test("강사: 연락처 없는 목록 → 상세 메모 고치기 → 이력, 확정은 서버가 거부", async ({
