@@ -26,6 +26,7 @@ from authlib.oauth2.rfc6749.errors import (
 from authlib.oauth2.rfc7009 import RevocationEndpoint
 from authlib.oauth2.rfc7636 import CodeChallenge
 from authlib.oidc.core.grants import OpenIDCode
+from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import check_password
 from django.contrib.auth.views import redirect_to_login
 from django.db import transaction
@@ -42,19 +43,16 @@ from sandcorp_kit.auth import cimd, issuer, keys
 from sandcorp_kit.auth.conf import auth_settings
 from sandcorp_kit.auth.crypto import hash_secret
 from sandcorp_kit.auth.middleware import bearer_token
-from sandcorp_kit.auth.models import (
-    AuthorizationCode,
-    Consent,
-    OAuthClient,
-    RefreshToken,
-)
+from sandcorp_kit.auth.models import AuthorizationCode, Consent, OAuthClient
 from sandcorp_kit.auth.tokens import TokenRejected, validate_access_token
+from sandcorp_kit.core import state
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.conf import tenancy
 from sandcorp_kit.core.context import current_tenant_or_none
 from sandcorp_kit.core.errors import NoTenantContext, NotFound, Unauthenticated
 from sandcorp_kit.core.models import Membership, Tenant
 from sandcorp_kit.core.scopes import normalize
+from sandcorp_kit.core.state import FamilyInfo
 
 if TYPE_CHECKING:
     from authlib.oauth2.rfc6749 import OAuth2Request
@@ -259,16 +257,13 @@ class _CodeGrant(grants.AuthorizationCodeGrant):
         include_refresh_token: bool = True,
     ) -> dict[str, object]:
         code = cast(_Code, self.request.authorization_code).row
-        from sandcorp_kit.auth.models import RefreshTokenFamily
-
-        family = RefreshTokenFamily.objects.create(
+        refresh_token = issuer.start_refresh_family(
+            user_pk=code.user_id,
             client=code.client,
-            user=code.user,
             tenant=code.tenant,
             scope=code.scope,
             resource=code.resource,
             auth_time=code.auth_time,
-            created_at=now(),
         )
         return _token_response(
             code.user,
@@ -276,7 +271,7 @@ class _CodeGrant(grants.AuthorizationCodeGrant):
             code.tenant,
             code.scope,
             code.resource,
-            issuer.new_refresh_token(family),
+            refresh_token,
             self.request,
         )
 
@@ -372,21 +367,40 @@ class _OpenID(OpenIDCode):
 
 @dataclass(frozen=True, slots=True)
 class _Refresh:
-    row: RefreshToken
+    family: FamilyInfo
     # 이 요청이 낸 토큰 문자열과, 회전 직후 유예 안에 다시 온 옛 토큰인지(`REFRESH_REUSE_GRACE`).
     value: str = ""
     replay: bool = False
 
     def check_client(self, client: KitClient) -> bool:
-        return self.row.family.client_id == client.row.pk
+        return self.family.client_pk == str(client.row.pk)
 
     def get_scope(self) -> str:
-        return self.row.family.scope
+        return self.family.scope
+
+
+@dataclass(frozen=True, slots=True)
+class _Parties:
+    user: AbstractBaseUser
+    client: OAuthClient
+    tenant: Tenant
+
+
+def _parties(family: FamilyInfo) -> _Parties | None:
+    """패밀리가 가리키는 사용자·클라이언트·테넌트. 하나라도 없으면 None(백엔드가 db 가 아니면
+    행이 지워진 뒤에도 패밀리가 남을 수 있다)."""
+    user = get_user_model().objects.filter(pk=family.user_pk).first()
+    client = OAuthClient.objects.filter(pk=family.client_pk).first()
+    tenant = Tenant.objects.filter(pk=family.tenant_pk).first()
+    if user is None or client is None or tenant is None:
+        return None
+    return _Parties(user, client, tenant)
 
 
 class _RefreshGrant(grants.RefreshTokenGrant):
     TOKEN_ENDPOINT_AUTH_METHODS: ClassVar[list[str]] = AUTH_METHODS
     INCLUDE_NEW_REFRESH_TOKEN = True
+    kit_parties: _Parties
 
     def authenticate_refresh_token(self, refresh_token: str) -> _Refresh | None:
         found = issuer.find_refresh_token(refresh_token, cast(KitClient, self.request.client).row)
@@ -394,24 +408,22 @@ class _RefreshGrant(grants.RefreshTokenGrant):
 
     def validate_token_request(self) -> None:
         super().validate_token_request()
-        family = cast(_Refresh, self.request.refresh_token).row.family
+        family = cast(_Refresh, self.request.refresh_token).family
         _check_token_resource(self.request, family.resource)
-        if not family.client.active:
+        parties = _parties(family)
+        if parties is None or not parties.client.active:
             raise InvalidGrantError()
+        self.kit_parties = parties
         self.request.kit_grant_version = issuer.lock_grant_version(
-            family.user_id, family.client, family.tenant
+            parties.user.pk, parties.client, parties.tenant
         )
 
     def authenticate_user(self, refresh_token: _Refresh) -> AbstractBaseUser | None:
-        user = refresh_token.row.family.user
+        user = self.kit_parties.user
         return user if user.is_active else None
 
     def revoke_old_credential(self, refresh_token: _Refresh) -> None:
-        if refresh_token.replay:  # 유예 재전송 — 처음 쓴 시각을 그대로 둔다
-            return
-        row = refresh_token.row
-        row.used_at = now()
-        row.save(update_fields=["used_at"])
+        return None  # 옛 토큰을 쓴 것으로 표시하는 일은 `generate_token` 의 회전 한 번이 한다
 
     def generate_token(
         self,
@@ -422,19 +434,19 @@ class _RefreshGrant(grants.RefreshTokenGrant):
         include_refresh_token: bool = True,
     ) -> dict[str, object]:
         presented = cast(_Refresh, self.request.refresh_token)
-        family = presented.row.family
-        successor = (
-            issuer.successor_of(presented.value)
-            if presented.replay
-            else issuer.new_refresh_token(family, rotated_from=presented.value)
-        )
+        rotated = issuer.rotate_refresh_token(presented.value, self.kit_parties.client)
+        if (
+            rotated is None
+        ):  # 확인과 회전 사이에 다른 요청이 먼저 썼다(재사용이면 패밀리는 폐기됐다)
+            raise InvalidGrantError()
+        parties = self.kit_parties
         return _token_response(
-            family.user,
-            family.client,
-            family.tenant,
-            scope or family.scope,
-            family.resource,
-            successor,
+            parties.user,
+            parties.client,
+            parties.tenant,
+            scope or presented.family.scope,
+            presented.family.resource,
+            rotated[1],
             self.request,
         )
 
@@ -446,19 +458,11 @@ class _Revocation(RevocationEndpoint):
     CLIENT_AUTH_METHODS: ClassVar[list[str]] = AUTH_METHODS
 
     def query_token(self, token_string: str, token_type_hint: str | None) -> _Refresh | None:
-        row = (
-            RefreshToken.objects.select_related("family")
-            .filter(token_hash=hash_secret("refresh:" + token_string))
-            .first()
-        )
-        return None if row is None else _Refresh(row)
+        family = state.refresh_store().lookup(issuer.refresh_hash(token_string))
+        return None if family is None else _Refresh(family)
 
     def revoke_token(self, token: _Refresh, request: OAuth2Request) -> None:
-        family = token.row.family
-        if family.revoked_at is None:
-            family.revoked_at = now()
-            family.revoke_reason = "revoked"
-            family.save(update_fields=["revoked_at", "revoke_reason"])
+        state.refresh_store().revoke_family(token.family.id, reason="revoked", at=now())
 
 
 # ── 서버 ──────────────────────────────────────────────────────────────────
