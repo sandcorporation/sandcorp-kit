@@ -4,3 +4,6 @@ kr.co.sandcorp.kit.spring.KitAuthWebAutoConfiguration
 kr.co.sandcorp.kit.spring.KitWebAutoConfiguration
 kr.co.sandcorp.kit.spring.KitMcpAutoConfiguration
 kr.co.sandcorp.kit.spring.KitMcpWebAutoConfiguration
+kr.co.sandcorp.kit.spring.KitOutboxAutoConfiguration
+kr.co.sandcorp.kit.spring.KitNotifyAutoConfiguration
+kr.co.sandcorp.kit.spring.KitNotifyWebAutoConfiguration

@@ -198,3 +198,24 @@ SMS·LMS 길이는 EUC-KR 바이트로 센다(한글 2, ASCII 1). 90바이트 �
 - 시나리오 시험 `example/tests/test_booking_confirm_mail.py`: 요청 프로세스가 커밋 직후 죽어도 다음 워커가 보냄, SMTP 일시 장애 → 1분 뒤 재처리로 1통.
 - 템플릿 `booking.reminder`(알림톡, 대체 SMS 문구 있음). 확정된 예약에 시작 시각이 있으면 **시작 24시간 전**으로 1통 예약(`booking.services.sync_reminder`, 같은 트랜잭션). 시작 시각을 옮기면 예약도 옮기고, 예약 취소·시간 지우기면 알림 취소. 이미 나간 뒤 시간을 바꾸면 새 시각으로 1통 더.
 - 시나리오 시험 `example/tests/test_booking_class_reminder.py`: 전날 발송, 시간 변경, 취소, 알림톡 실패 → SMS 1통.
+
+## Spring 판
+
+규약은 같다(같은 벡터). 모듈 `kit-notify`(패키지 `kr.co.sandcorp.kit.notify`), 표 `kit_notify_*` 는 Flyway `V7`(Django 표와 같은 열·제약, `SchemaContractTest`). 스타터 속성 `sandcorp.kit.notify.enabled=true`(켜는 스위치)·`ad-opt-out`·`accept-kinds`, 워커는 `sandcorp.kit.worker.enabled=true`(같은 프로세스 반복, 기본 끔 — 운영은 별도 프로세스).
+
+| 규약 | Spring |
+|---|---|
+| `notify.send` | `NotifyService.send(templateKey, to, vars, dueAt, related, idempotencyKey, consent)` — 호출한 쪽 트랜잭션 안. 대상 객체는 `Related("<앱>.<모델>", pk)` |
+| Slot `notify.channel` | `NotifySlots.CHANNEL`(keyed, 대체 사슬 `alimtalk → sms`). 어댑터 `SmtpChannel`·`SolapiChannel`·`FakeChannel` 은 `(options, account)` 생성자 고정이라 바깥 자원(허용 출처·네트워크·메일 전송기)은 `NotifyRuntime` 에서 얻는다 |
+| 메일 보내기 | `MailTransport`(`Mail` 한 통을 `deliver`, 실패는 `MailFailure`). 실제 SMTP 세션은 앱이 꽂는다 — 키트에는 JavaMail 의존이 없다. 분류는 규약 그대로(DATA 앞 끊김·4xx 일시, 5xx 영구, DATA 뒤 끊김 모름) |
+| Outbox 처리기 | `NotifyDelivery.sendHandler`(topic `notify.send`)·`statusHandler`(`notify.status`) |
+| 결과 웹훅 | `SolapiWebhook.handle(endpointId, headers, body)`(서블릿을 모른다) + 스타터의 `KitNotifyController` `POST /kit/notify/webhooks/solapi/{endpoint}/`. 엔드포인트는 `WebhookEndpoints.register()` |
+| 사건 | `NotifyEvents`(스타터는 `NotifyMessageEvent(name, messageId)` 를 Spring 이벤트로 낸다 — 상태를 쓴 트랜잭션 안) |
+
+차이(이 언어에서 뜻이 없거나 이번에 안 한 것):
+
+- 웹훅 엔드포인트의 `secret` 은 평문 저장이다(필드 봉인은 privacy 모듈의 몫 — Spring 판에 없다).
+- `OptOutMerge` 표는 만들되(표 계약) 쓰는 코드는 없다 — Django 이전 `0004` 의 흔적이고 새 DB 에는 합칠 옛 행이 없다.
+- 보안 기록 `notify.webhook` 의 `request_id` 는 요청 문맥이 있을 때만 붙는다.
+- 사건은 Outbox `core.event` 로 발행하지 않고 Spring 이벤트로만 낸다(`core.events` 발행 입구는 이 판에 아직 없다).
+

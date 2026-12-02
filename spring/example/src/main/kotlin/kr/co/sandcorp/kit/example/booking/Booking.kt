@@ -51,6 +51,7 @@ class Student(
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY) var id: Long? = null,
     @Column(length = 200, nullable = false) var name: String = "",
     @ReadScope("student.read_contact") @Column(length = 32, nullable = false) var phone: String = "",
+    @ReadScope("student.read_contact") @Column(length = 254, nullable = false) var email: String = "",
 ) : TenantScoped()
 
 @Entity
@@ -100,7 +101,13 @@ class OwnCourseOnly(rules: PermRules) {
 
 /** 예약 수정 — 한 트랜잭션, 거부는 롤백 뒤에도 보안 기록에 남는다. */
 @Service
-class BookingService(private val em: EntityManager, private val transactions: PlatformTransactionManager, private val perm: Perm, private val scoped: Scoped) {
+class BookingService(
+    private val em: EntityManager,
+    private val transactions: PlatformTransactionManager,
+    private val perm: Perm,
+    private val scoped: Scoped,
+    private val notifications: BookingNotifications,
+) {
     fun load(id: Long): Booking = TransactionTemplate(transactions).execute { scoped.getScoped(Booking::class.java, id).also { it.course?.name; it.student?.name } }
 
     internal fun updateChanges(principal: Principal, id: Long, changes: Map<String, Any?>): Booking {
@@ -112,6 +119,7 @@ class BookingService(private val em: EntityManager, private val transactions: Pl
             if ("memo" in changes) booking.memo = changes["memo"] as String
             if ("starts_at" in changes) booking.startsAt = changes["starts_at"] as Instant?
             em.flush()
+            if ("starts_at" in changes) notifications.syncReminder(booking)
             booking
         }
     }
@@ -130,6 +138,9 @@ class BookingService(private val em: EntityManager, private val transactions: Pl
             if (status != null && status != booking.status) {
                 if (status == BookingStatus.CONFIRMED) perm.require(principal, CONFIRM_BOOKING, booking, "booking", id)
                 booking.status = status
+                em.flush()
+                if (status == BookingStatus.CONFIRMED) notifications.confirmed(booking) // 확정과 같은 트랜잭션 — 롤백되면 메일도 없다
+                notifications.syncReminder(booking)
             }
             em.flush()
             booking

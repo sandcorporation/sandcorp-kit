@@ -20,6 +20,15 @@ sandcorp:
     demo-mode: true
     audit:
       hash-chain: true
+    notify:
+      enabled: true
+      ad-opt-out: 무료수신거부 0800000000
+    slots:
+      "[notify.channel]":
+        email: fake
+        sms: fake
+        lms: fake
+        alimtalk: fake
     perm:
       roles:
         admin:

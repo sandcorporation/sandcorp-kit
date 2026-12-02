@@ -91,6 +91,11 @@
 | `auth/social.json`(`recorded/` 고정본) | `.../SocialVectorsTest.kt` — 가짜 제공자 `FakeProviders`(HTTP 없이 `Social.start`·`finish`·`signIn`) |
 | `mcp/2025-11-25/transport.json`·`model-tools.json` | `spring/example/src/test/.../McpVectorsTest.kt` — 인가 서버가 서명한 Bearer 토큰으로 `/mcp` 를 MockMvc 로 부른다(데모 `list_bookings`·`update_booking`, 도구 `read_thing`·`write_thing` 은 시험 구성) |
 | `mcp/2025-11-25/model-tools-fields.json` | `spring/kit-mcp/src/test/.../ModelToolsFieldsVectorsTest.kt` |
+| `core/outbox-retry.json`·`core/outbox/transitions.json`·`core/compat/transitions/outbox.json`·`core/compat/errors/worker.json`(`outbox` 사례) | `spring/kit-core/src/test/.../OutboxWorkerTest.kt` — 한 시험 틀에서 처리기·워커·고정 시계로 돌린다(`start`·`raise` 같은 입력은 Python 클래스 이름을 같은 이름의 Kotlin 시험 클래스로 바꾼다) |
+| `notify/sms-length.json` | `spring/kit-notify/src/test/.../LengthVectorsTest.kt` |
+| `notify/solapi-webhook.json` | `.../SolapiWebhookVectorsTest.kt` |
+| `core/compat/outbound/solapi.json`·`smtp-channel.json`(+`notify/recorded/solapi/`) | `.../ChannelCompatVectorsTest.kt` — 솔라피는 `FakeNetwork`, 메일은 `MailTransport` 대본 |
+| `core/compat/notify-message/message.json` | `.../NotifyMessageContractTest.kt` |
 
 ### `core/tenant-isolation.json`
 
