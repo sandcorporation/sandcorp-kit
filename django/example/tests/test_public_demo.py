@@ -314,6 +314,44 @@ def test_pdf_rendering_is_limited_per_minute(public: dict[str, object]) -> None:
         )
 
 
+def test_sheets_import_shares_the_upload_size_and_day_limits(public: dict[str, object]) -> None:
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    public["UPLOADS_PER_DAY"] = 2
+    browser = _browser()
+    _login(browser)
+    url = "/kit/sheets/specs/students/imports"
+    big = SimpleUploadedFile("a.xlsx", b"x" * (conf.UPLOAD_MAX_BYTES + 1))
+    refused = browser.post(url, {"file": big})
+    assert refused.status_code == 400
+    assert _error(refused) == "upload_rejected"
+    small = SimpleUploadedFile("a.xlsx", b"x")
+    assert browser.post(url, {"file": small}).status_code != 429
+    third = browser.post(url, {"file": SimpleUploadedFile("a.xlsx", b"x")})
+    assert third.status_code == 429
+    assert _error(third) == "rate_limited"
+
+
+def test_document_retry_shares_the_pdf_limit(public: dict[str, object]) -> None:
+    public["PDF_PER_MINUTE"] = 2
+    browser = _browser()
+    _login(browser)
+    with use_clock(FixedClock(now().replace(second=5))):
+        for _ in range(2):
+            assert (
+                browser.post(
+                    "/kit/documents/documents/none/retry", {}, content_type=JSON
+                ).status_code
+                != 429
+            )
+        assert (
+            browser.post("/kit/documents/documents/none/retry", {}, content_type=JSON).status_code
+            == 429
+        )
+        # 견적서 렌더링과 같은 한도를 나눠 쓴다.
+        assert browser.post("/api/bookings/999999/quote", {}, content_type=JSON).status_code == 429
+
+
 # --- 매일 초기화 ---
 def test_daily_reset_leaves_the_seed_and_no_visitor_data(public: dict[str, object]) -> None:
     call_command("demo_seed", password=PASSWORD)

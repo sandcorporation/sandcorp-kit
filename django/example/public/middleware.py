@@ -21,8 +21,12 @@ WRITES = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 LOGIN = "/kit/auth/login/"
 UPLOADS = "/kit/storage/uploads"
 OBJECTS = "/kit/storage/o/"
+# 업로드 입구 — 파일을 받는 모든 길(저장소 업로드 시작·엑셀 가져오기)이 크기·일 한도를 나눠 쓴다.
+SHEET_UPLOADS = re.compile(r"^/kit/sheets/specs/[^/]+/imports$")
+# PDF 렌더링 입구 — 발행·재시도와 견적·계약·정산 문서가 분당 한도를 나눠 쓴다.
 PDF_PATHS = re.compile(
-    r"^/(api/bookings/\d+/(quote|contract)|api/settlements/[^/]+/document|kit/documents/documents)$"
+    r"^/(api/bookings/\d+/(quote|contract)|api/settlements/[^/]+/document"
+    r"|kit/documents/documents(/[^/]+/retry)?)$"
 )
 MINUTE = 60
 DAY = 24 * 60 * 60
@@ -68,7 +72,7 @@ class PublicDemoMiddleware:
                 raise RateLimited("요청이 너무 많다", retry_after=retry)
         if path == UPLOADS:
             _check_upload_size(request)
-        elif path.startswith(OBJECTS):
+        elif path.startswith(OBJECTS) or SHEET_UPLOADS.match(path):
             _check_body_length(request)
         if path == LOGIN:
             self._visitor(request)
@@ -85,7 +89,7 @@ def limits_for(request: HttpRequest) -> list[tuple[str, int, int]]:
     """이 요청에 걸 한도 — (이름, 창 초, 횟수)."""
     cfg = conf.limits()
     rules = [("write", MINUTE, cfg.write_per_minute)]
-    if request.path == UPLOADS:
+    if request.path == UPLOADS or SHEET_UPLOADS.match(request.path):
         rules.append(("upload", DAY, cfg.uploads_per_day))
     if request.method == "POST" and PDF_PATHS.match(request.path):
         rules.append(("pdf", MINUTE, cfg.pdf_per_minute))
