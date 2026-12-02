@@ -78,6 +78,8 @@ class Course(TenantScoped):
     instructor = models.ForeignKey(
         Membership, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
+    # 수강료(원). 0 이면 무료 — 결제 주문이 되지 않는다(`booking.payments`).
+    fee = models.PositiveIntegerField("수강료", default=0, db_default=0)
     kit_display: ClassVar[str] = "name"
 
     def __str__(self) -> str:

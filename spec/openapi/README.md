@@ -13,3 +13,4 @@
 | [`sheets.yaml`](sheets.yaml) | 엑셀 가져오기 올리기·작업·확정·오류 파일 `/kit/sheets/…` |
 | [`notify.yaml`](notify.yaml) | Solapi 결과 웹훅 `/kit/notify/webhooks/solapi/{endpoint_id}/` |
 | [`storage.yaml`](storage.yaml) | 파일 저장소 올리기·완료·내려받기·서명 끝점 `/kit/storage/…` |
+| [`payments.yaml`](payments.yaml) | 결제 시작·승인·수동 승인·조회·PG 웹훅 `/kit/payments/…` |

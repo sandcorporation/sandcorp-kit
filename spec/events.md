@@ -45,3 +45,11 @@
 
 - `storage.file.ready` — `file`(`StoredFile` pk), `purpose`. `complete` 가 `pending → ready` 를 쓴 트랜잭션 안. aggregate `kit_storage.StoredFile`, actor 는 올린 주체(spec/modules/storage.md 「올리기」).
 - `storage.file.deleted` — `file`, `purpose`. `delete_file`·`kit_storage_sweep` 이 `deleted` 를 쓴 트랜잭션 안. 정리(sweep)는 actor 없음.
+
+## 결제 사건 — `declare_event` 로 선언
+
+처음부터 `emit` 이다. `payload` 는 id·금액만 — PG 거래 id·영수증 주소·카드 정보는 넣지 않는다(spec/modules/payments.md).
+
+- `payments.payment.paid` — `payment`(`Payment` pk), `order_ref`, `amount`, `currency`, `cancelled_amount`. 결제가 `paid` 로 쓰인 트랜잭션 안. aggregate `kit_payments.Payment`, `event_id = <결제>:paid:<판>` 이라 같은 사건은 한 번만 배달된다. actor 는 쓴 쪽의 주체(승인 요청이면 결제한 주체, 웹훅·주기 재조회가 쓰면 없음).
+- `payments.payment.cancelled` — 같은 칸. 결제가 `cancelled`(전액 취소)로 쓰인 트랜잭션 안. `event_id = <결제>:cancelled:<판>`.
+- `payments.refund.completed` — `refund`(`Refund` pk), `payment`, `amount`. 환불이 `completed` 로 쓰인 트랜잭션 안. aggregate `kit_payments.Refund`.

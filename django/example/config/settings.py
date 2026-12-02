@@ -116,7 +116,13 @@ SANDCORP_KIT = {
         # 인가 서버(spec/modules/auth.md 「인가 서버」): 학원 앱·MCP 커넥터가 토큰을 받는다.
         "ISSUER": "https://api.academy.test",
         "RESOURCES": ["https://api.academy.test/api", "https://api.academy.test/mcp"],
-        "SCOPES": ["booking.read", "booking.update", "inquiry.read", "inquiry.reply"],
+        "SCOPES": [
+            "booking.read",
+            "booking.update",
+            "inquiry.read",
+            "inquiry.reply",
+            "payments.refund",
+        ],
         "LOGIN_URL": "/kit/auth/login/",
         # claude.ai 처럼 메타데이터 문서 주소를 client_id 로 쓰는 공개 클라이언트.
         "CIMD": True,
@@ -175,6 +181,7 @@ SANDCORP_KIT = {
             "booking.update": "예약 고치기",
             "inquiry.read": "문의 보기",
             "inquiry.reply": "문의 답장 보내기",
+            "payments.refund": "결제 환불 요청(직원 승인 필요)",
         },
     },
     # 바깥 구현 자리(M0.1). 공개 데모는 `DEMO_MODE=1` — 모든 알림 채널이 fake 이고 fake 아닌

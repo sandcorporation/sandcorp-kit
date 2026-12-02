@@ -1,0 +1,54 @@
+{
+  "model": "kit_payments.Refund",
+  "field": "status",
+  "kinds": {
+    "completed": "done",
+    "failed": "failed",
+    "requested": "open",
+    "reserved": "open",
+    "unknown": "open"
+  },
+  "initial": [
+    "reserved"
+  ],
+  "edges": {
+    "complete": {
+      "from": [
+        "requested",
+        "reserved",
+        "unknown"
+      ],
+      "to": "completed",
+      "manual": false
+    },
+    "fail": {
+      "from": [
+        "requested",
+        "unknown"
+      ],
+      "to": "failed",
+      "manual": false
+    },
+    "request": {
+      "from": [
+        "reserved"
+      ],
+      "to": "requested",
+      "manual": false
+    },
+    "to_unknown": {
+      "from": [
+        "requested"
+      ],
+      "to": "unknown",
+      "manual": false
+    },
+    "unsent": {
+      "from": [
+        "requested"
+      ],
+      "to": "reserved",
+      "manual": false
+    }
+  }
+}

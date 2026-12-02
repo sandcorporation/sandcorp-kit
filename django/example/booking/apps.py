@@ -6,10 +6,11 @@ class BookingConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"
 
     def ready(self) -> None:
-        from booking import (  # noqa: F401 — 객체 규칙·예약 이벤트·후속 처리기 등록
+        from booking import (  # noqa: F401 — 객체 규칙·예약 이벤트·후속 처리기·주문 해석기 등록
             attachments,
             automation,
             followups,
+            payments,
             rules,
         )
         from booking.models import Booking, Inquiry, Student
