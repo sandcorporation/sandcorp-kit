@@ -567,13 +567,24 @@ def _watch(act: Callable[[int], None], **options: object) -> Watched:
             time.sleep(0.005)
 
     reason: str | None = None
+    _t0 = time.monotonic()
     with with_documents(**options), ThreadPoolExecutor(max_workers=1) as pool:
         watcher = pool.submit(watch)
         try:
             render.render(wrap_html(GIANT, title="t"), {})
         except RenderFailed as failed:
             reason = failed.reason
+        _t1 = time.monotonic()
         watcher.result()
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("default")
+        warnings.warn(
+            f"DIAG {options} reason={reason} render={_t1 - _t0:.2f}"
+            f" watcher_wait={time.monotonic() - _t1:.2f} seen={bool(seen)}",
+            stacklevel=1,
+        )
     return Watched(reason, left=_children(render.forkserver_pid()), **seen)
 
 
