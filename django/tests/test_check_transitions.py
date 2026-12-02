@@ -1,5 +1,6 @@
 """`tools/check_transitions.py` — 상태 쓰기 기본 거부(M0.2 ②, core.md 「상태 쓰기 검사」)."""
 
+import ast
 import importlib.util
 import sys
 from pathlib import Path
@@ -326,11 +327,11 @@ def test_moves_list(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_repo_state_writes_match_moves_list(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    capsys: pytest.CaptureFixture[str],
+    transitions_parsed: tuple[dict[Path, str], dict[Path, ast.Module]],
 ) -> None:
     """키트·데모의 상태 쓰기 = 「옮길 자리」 목록(납품 묶음엔 `tools/` 가 없어 여기서)."""
-    monkeypatch.chdir(ROOT / "django")
-    assert check_transitions.main(["src", "example"]) == 0, capsys.readouterr().out
+    assert check_transitions.main([], transitions_parsed) == 0, capsys.readouterr().out
 
 
 # --- 리뷰 6–9: 모듈 import·get_model 범위, scoped_* 별칭, 위치 인자, force_insert ---

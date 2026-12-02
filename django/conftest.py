@@ -76,6 +76,29 @@ def kit_and_demo_parsed() -> dict[Path, tuple[str, ast.Module]]:
     return parsed
 
 
+@pytest.fixture(scope="session")
+def transitions_parsed() -> tuple[dict[Path, str], dict[Path, ast.Module]]:
+    """`check_transitions.py` 가 읽는 `src`·`example`(`django/` 기준 상대 경로) — 세션에 한 번만
+    읽고 파싱한다(시험 본문 CPU 한도에 들어가지 않는 준비)."""
+    root = Path(__file__).resolve().parent
+    spec = importlib.util.spec_from_file_location(
+        "check_transitions_shared", root.parent / "tools" / "check_transitions.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    here = Path.cwd()
+    os.chdir(root)
+    try:
+        parsed: tuple[dict[Path, str], dict[Path, ast.Module]] = module.parse_paths(
+            [Path("src"), Path("example")]
+        )
+    finally:
+        os.chdir(here)
+    return parsed
+
+
 @pytest.fixture(autouse=True)
 def _forget_security_log(django_db_blocker: DjangoDbBlocker) -> None:
     """보안 기록은 별도 연결로 커밋돼 시험 트랜잭션을 롤백해도 남는다(PostgreSQL·MySQL).
