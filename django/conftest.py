@@ -130,26 +130,64 @@ def transitions_parsed() -> tuple[dict[Path, str], dict[Path, ast.Module]]:
     return parsed
 
 
+@pytest.fixture(scope="session")
+def _security_forget_alias(django_db_setup: None) -> Generator[str]:
+    """보안 기록 지우기용 별도 연결의 별칭 — 세션 동안 한 번만 연다(건마다 새로 열면 몇 ms, #192).
+    시험 DB 를 지우기 전에 닫도록 `django_db_setup` 에 의존한다."""
+    from django.db import DEFAULT_DB_ALIAS, connections
+    from django.db.utils import load_backend
+
+    default = connections[DEFAULT_DB_ALIAS]
+    if default.vendor == "sqlite":
+        yield DEFAULT_DB_ALIAS
+        return
+    settings_dict = dict(default.settings_dict)
+    alias = "kit_forget_security"
+    wrapper = load_backend(settings_dict["ENGINE"]).DatabaseWrapper(settings_dict, alias)
+    connections[alias] = wrapper
+    try:
+        yield alias
+    finally:
+        wrapper.close()
+        del connections[alias]
+
+
 @pytest.fixture(autouse=True)
-def _forget_security_log(django_db_blocker: DjangoDbBlocker) -> None:
+def _forget_security_log(
+    request: pytest.FixtureRequest, django_db_blocker: DjangoDbBlocker
+) -> None:
     """보안 기록은 별도 연결로 커밋돼 시험 트랜잭션을 롤백해도 남는다(PostgreSQL·MySQL).
 
     앞 시험이 남긴 것을 이 시험 전에 지운다. 별도 연결 쓰기가 없었으면 아무것도 하지 않는다.
     """
     global _security_writes_seen
     from sandcorp_kit.audit.security import separate_writes
-    from sandcorp_kit.audit.testing import forget_committed_security_log
 
     if separate_writes() == _security_writes_seen:
         return
-    with django_db_blocker.unblock():
-        forget_committed_security_log()
+    from contextlib import contextmanager
+
+    from sandcorp_kit.audit import testing
+
+    alias = request.getfixturevalue("_security_forget_alias")
+
+    @contextmanager
+    def kept() -> Generator[str]:
+        yield alias
+
+    with django_db_blocker.unblock(), pytest.MonkeyPatch.context() as patch:
+        patch.setattr(testing, "security_connection", kept)
+        testing.forget_committed_security_log()
     _security_writes_seen = separate_writes()
 
 
-@pytest.fixture(autouse=True)
-def _fast_password_hasher() -> Generator[None, None, None]:
-    """시험에서만 빠른 해시. 운영 설정은 Django 기본을 쓴다."""
+@pytest.fixture(autouse=True, scope="session")
+def _fast_password_hasher(
+    django_test_environment: None, _guarded_locmem_mail: None, _kit_testing: None
+) -> Generator[None, None, None]:
+    """시험에서만 빠른 해시(세션에 한 번 — 시험마다 켜고 끄면 설정 신호가 두 번씩 돈다, #192).
+    운영 설정은 Django 기본을 쓴다. 다른 세션 설정 손질(메일 가드·`TESTING`)이 끝난 뒤에 겹쳐 올려
+    그 손질이 이 층에 얹히지 않게 한다."""
     from django.test import override_settings
 
     with override_settings(PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"]):

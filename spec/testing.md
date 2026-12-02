@@ -35,3 +35,8 @@
 - 비운 뒤 확인 질의 하나(표마다: 시작 때 빈 표는 행 없음, 행이 있던 표는 같은 행 수)가 어긋나면 — 추적이 놓친 쓰기 — 전체 flush 로 돌아간다.
 - `KIT_TEST_FULL_FLUSH=1` 이면 이 방식을 끈다(비교·진단용). 요약 줄 「transactional teardown — 쓴 표만 N · 전체 flush M」 이 칸마다 남는다.
 - 새 방식과 전체 flush 의 뒤 상태(표별 행 수)는 `django/tests/test_fast_flush.py` 가 대조한다. 한 가지 다른 점: 전체 flush 는 post_migrate 가 다시 안 만드는 마이그레이션 자료(`kit_core_opssettings` 한 행)를 지운다 — 새 방식은 쓰지 않은 그 행을 그대로 둔다.
+
+## 시험당 고정 비용·실시간 기다림
+
+- 모든 시험이 치르는 `autouse` fixture 는 시험당 0.1ms 안쪽이어야 한다(`pytest_probe` 의 「시험당 상시 고정 비용」으로 잰다). 세션에 한 번이면 되는 것(빠른 해시 설정)은 세션 fixture 로, 건마다 새로 열던 별도 연결(보안 기록 지우기)은 세션 동안 열어 둔다.
+- 만료·기다림을 시험하는 계약 시험은 고정 `sleep` 을 두지 않는다. 프로세스 안 백엔드(상태 캐시 `db`·`memory`, 잠금 `memory`)는 가짜 시계(`tests/state_backends.py` `ManualClock`·`manual_clock`·`pass_time`)로 시간을 돌려 기다리지 않고, 서버 시계를 쓰는 백엔드(Redis, `db` 잠금의 타이머)는 실제 시간을 사건(값이 사라짐·잡힘)으로 기다린다. 「기다리는 쪽이 아직 못 끝냈다」를 보일 때는 서버의 잠금 대기(`wait_blocked`)를 사건으로 삼는다.

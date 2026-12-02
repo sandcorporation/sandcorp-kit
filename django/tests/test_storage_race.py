@@ -18,6 +18,7 @@ from sandcorp_kit.storage import service, slots
 from sandcorp_kit.storage.errors import UploadMismatch
 from sandcorp_kit.storage.fake import FakeStorage
 from sandcorp_kit.storage.models import StoredFile
+from tests.state_backends import wait_blocked
 from tests.test_storage import BYTES, World, _begin, web, world
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -70,7 +71,8 @@ def test_loser_of_concurrent_complete_cannot_delete_the_winners_object(
     storage.write(upload.file.incoming_key, BYTES)  # 올린 사람이 정상 바이트로 바꾼다
     second = threading.Thread(target=run, args=("b",))
     second.start()
-    second.join(0.5)  # B 는 A 의 행 잠금 뒤에서 기다린다(잠금이 없으면 이 사이에 끝난다)
+    # B 는 A 의 행 잠금 뒤에서 기다린다(잠금이 없으면 서버가 잠금 대기를 보이기 전에 끝난다)
+    wait_blocked(lambda: not second.is_alive())
     resume.set()
     first.join(WAIT)
     second.join(WAIT)

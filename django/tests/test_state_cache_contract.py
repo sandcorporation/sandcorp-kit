@@ -6,36 +6,29 @@
 
 from __future__ import annotations
 
-import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 
 import pytest
 
 from sandcorp_kit.core.state import KitCache, make_cache
-from tests.state_backends import ALL_BACKENDS, race, redis_url, skip_reason
+from tests.state_backends import ALL_BACKENDS, manual_clock, pass_time, race, redis_url, skip_reason
 
 
 @pytest.fixture(params=ALL_BACKENDS)
-def cache(request: pytest.FixtureRequest) -> Iterator[KitCache]:
+def cache(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[KitCache]:
     backend = str(request.param)
     reason = skip_reason(backend)
     if reason:
         pytest.skip(reason)
     made = make_cache(backend, redis_url=redis_url(), namespace=f"t{uuid.uuid4().hex[:8]}")
-    yield made
+    # db·memory 는 같은 프로세스 안 캐시라 시계를 가짜로 돌린다(TTL 을 기다리지 않는다).
+    # Redis 는 서버 시계다.
+    with manual_clock(monkeypatch, made, fake=backend != "redis"):
+        yield made
     flush = getattr(made, "flush", None)
     if flush is not None:
         flush()
-
-
-def _until(check: Callable[[], bool], seconds: float = 5.0) -> bool:
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        if check():
-            return True
-        time.sleep(0.01)
-    return check()
 
 
 def test_set_get_delete(cache: KitCache) -> None:
@@ -57,7 +50,7 @@ def test_add_only_sets_when_absent(cache: KitCache) -> None:
 
 def test_a_value_expires_after_its_ttl_and_add_works_again(cache: KitCache) -> None:
     cache.set("k", "v", ttl=0.15)
-    assert _until(lambda: cache.get("k") is None)
+    assert pass_time(cache, 0.15, lambda: cache.get("k") is None)
     assert cache.add("k", "again", ttl=30) is True
     assert cache.get("k") == "again"
 
@@ -65,7 +58,7 @@ def test_a_value_expires_after_its_ttl_and_add_works_again(cache: KitCache) -> N
 def test_incr_counts_from_one_and_the_window_resets_after_ttl(cache: KitCache) -> None:
     assert [cache.incr("limit", ttl=0.3) for _ in range(3)] == [1, 2, 3]
     assert cache.get("limit") == "3"
-    assert _until(lambda: cache.get("limit") is None)
+    assert pass_time(cache, 0.3, lambda: cache.get("limit") is None)
     assert cache.incr("limit", ttl=30) == 1
 
 
@@ -74,7 +67,7 @@ def test_incr_does_not_extend_the_window(cache: KitCache) -> None:
     cache.incr("limit", ttl=0.3)
     for _ in range(3):
         cache.incr("limit", ttl=30)
-    assert _until(lambda: cache.get("limit") is None)
+    assert pass_time(cache, 0.3, lambda: cache.get("limit") is None)
 
 
 @pytest.mark.django_db(transaction=True)

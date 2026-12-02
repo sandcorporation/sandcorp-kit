@@ -18,6 +18,7 @@ from sandcorp_kit.payments import fake, service
 from sandcorp_kit.payments.errors import RefundNotAllowed
 from sandcorp_kit.payments.models import Payment, Refund
 from tests.payments_helpers import Shop, open_shop
+from tests.state_backends import wait_blocked
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -154,7 +155,7 @@ def test_reconcile_holds_payment_lock_until_completions_are_written(
     a.start()
     assert paused.wait(WAIT)
     b.start()
-    assert not b_done.wait(1)  # A 가 결제 행을 쥐고 있어 B 의 새 환불은 기다린다
+    assert wait_blocked(b_done.is_set)  # A 가 결제 행을 쥐고 있어 B 의 새 환불은 기다린다
     release.set()
     a.join(WAIT)
     b.join(WAIT)

@@ -8,8 +8,10 @@ from __future__ import annotations
 import os
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
+import pytest
 from django.db import DEFAULT_DB_ALIAS, connection, connections
 from django.db.utils import load_backend
 
@@ -20,6 +22,60 @@ REFRESH_BACKENDS = ALL_BACKENDS
 def redis_url() -> str:
     """시험용 Redis 주소(CI 서비스 컨테이너·로컬 컨테이너). 없으면 redis 시험은 건너뛴다."""
     return os.environ.get("KIT_TEST_REDIS_URL", "")
+
+
+class ManualClock:
+    """프로세스 안 백엔드(`memory`·`db` 캐시, `memory` 잠금)의 시계(`time` 모듈 자리) — 만료를
+    기다리지 않고 `advance` 로 시계를 돌린다. `sleep` 은 시계를 돌릴 뿐이라 `acquire_within` 의
+    기다림도 즉시 끝난다."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+_CLOCKS: dict[int, ManualClock] = {}
+
+
+@contextmanager
+def manual_clock(
+    monkeypatch: pytest.MonkeyPatch, target: object, *, fake: bool
+) -> Iterator[ManualClock | None]:
+    """`fake` 면 프로세스 안 백엔드의 시계를 가짜로 갈아 끼운다(Redis·DB 서버 시계는 실제 시간이다).
+    `target`(캐시·잠금 객체)을 `pass_time` 이 찾을 수 있게 묶어 둔다."""
+    if not fake:
+        yield None
+        return
+    from sandcorp_kit.core.state import memory, ports
+
+    clock = ManualClock()
+    monkeypatch.setattr(memory, "time", clock)
+    monkeypatch.setattr(ports, "time", clock)
+    _CLOCKS[id(target)] = clock
+    try:
+        yield clock
+    finally:
+        _CLOCKS.pop(id(target), None)
+
+
+def pass_time(
+    target: object, seconds: float, check: Callable[[], bool], *, limit: float = 5.0
+) -> bool:
+    """`seconds` 가 지나 `check` 가 참이 되길 본다. 가짜 시계면 시계를 돌려 바로 보고, 실제 시계
+    (Redis)면 `check` 가 참이 될 때까지 사건을 기다린다(고정 sleep 이 아니다)."""
+    clock = _CLOCKS.get(id(target))
+    if clock is not None:
+        clock.advance(seconds)
+        return check()
+    return wait_for(check, timeout=limit)
 
 
 def skip_reason(backend: str, *, concurrent: bool = False) -> str | None:
@@ -63,6 +119,18 @@ def wait_for(condition: Callable[[], bool], *, timeout: float = 5.0, every: floa
             return False
         time.sleep(every)
     return True
+
+
+def wait_blocked(is_done: Callable[[], bool], *, timeout: float = 10.0) -> bool:
+    """다른 스레드가 DB 행 잠금에서 기다리는 것을 사건으로 본다(고정 시간 기다림 대신): 서버가
+    잠금 대기를 보이면 True, 그 전에 끝나 버렸으면 False. 잠금 대기를 볼 수 없는 DB(SQLite)는
+    짧게만 기다린다."""
+    if connection.vendor not in ("postgresql", "mysql"):
+        wait_for(is_done, timeout=0.3)
+        return not is_done()
+    every = 0.15 if connection.vendor == "mysql" else 0.01
+    wait_for(lambda: is_done() or lock_waiters() > 0, timeout=timeout, every=every)
+    return not is_done()
 
 
 def lock_waiters() -> int:
