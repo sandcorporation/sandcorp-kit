@@ -59,8 +59,10 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 기존 결함 고침(#141) — 감사에 쓰는 문자열의 NUL.
 
 - 고침: MCP 도구 인자에 NUL(`\u0000`)이 있으면 PostgreSQL 이 감사 행을 `DataError` 로 못 써서(`text`·`jsonb` 는 NUL 을 저장하지 못한다) 호출이 HTTP 500 이 되고 키트 감사 행도, `CALL_AUDIT` 훅이 실패해 대신 남기는 행도 빠졌다. 감사 쓰기 한 곳(`audit.record.save`)이 쓰기 직전에 모든 문자열(키·값, 중첩 포함)의 NUL 을 `\u0000` 6글자 표지로 바꾼다. `record_change`·`record_security`·MCP 호출 감사를 지나는 모든 입구가 같다. 해시 사슬은 바꾼 값으로 계산한다. 도구 인자 자체는 거부하지 않는다. `CALL_AUDIT.begin` 에 가는 사본은 바뀌지 않는다(앱 훅이 자기 저장소에 맞게 처리한다).
-- 고침: `approval="human"` 도구(승인 큐 `queue.propose`·`propose_rule`)가 NUL 이 든 `payload`·`draft_text`·`reason` 에서 `DataError`(500)로 멈췄다. 이제 `invalid_args`(`fields` 는 `payload.<경로>`: `["nul"]`)로 거부하고 제안 행을 만들지 않는다. 승인 뒤 그대로 실행되는 인자라 다른 글자로 바꿔 두지 않는다.
+- 고침: `approval="human"` 도구(승인 큐 `queue.propose`·`propose_rule`)가 NUL 이 든 `payload`·`draft_text`·`reason` 에서 `DataError`(500)로 멈췄다. 이제 `invalid_args`(`fields` 는 `payload.<경로>`: `["nul"]`)로 거부하고 제안 행을 만들지 않는다. 승인 뒤 그대로 실행되는 인자라 다른 글자로 바꿔 두지 않는다. 같은 저장소에 쓰는 `approve(draft_text·note)`·`reject(note)` 도 NUL 이면 `invalid_args`(`fields`: `draft_text`·`note`)로 거부한다(제안은 `pending` 그대로). 검사는 권한 검사 **뒤**라 권한 없는 요청은 전과 같이 권한 거부와 보안 기록을 받는다.
+- 바뀐 점: 감사 객체의 키가 NUL 치환 뒤 같아지면 뒤의 것에 `#2`·`#3`… 을 붙여 둘 다 남긴다. 감사에서 진짜 NUL 이던 값과 글자 그대로 `\u0000` 이던 값은 구별되지 않는다.
 
 ### 올릴 때
 
+- **동작 변화**: SQLite·MySQL 은 NUL 을 저장할 수 있어서 이전 판에서는 NUL 이 든 제안 `payload`·`draft_text`·`reason`(과 결정 `note`)이 저장되고 승인 뒤 실행까지 됐다. 이제 모든 DB 에서 `invalid_args` 로 거부한다 — NUL 을 보내던 앱·에이전트는 NUL 을 빼고 보낸다(PostgreSQL 에서는 전에도 500 이었다).
 - 설정·마이그레이션 변경 없음. SQLite·MySQL 은 NUL 을 저장했으므로 그 DB 의 감사 행은 이전 판에서 NUL 이 든 채 남아 있을 수 있다 — 바꾸지 않는다.

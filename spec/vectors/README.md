@@ -58,6 +58,7 @@
 | `sheets/import-cells.json` | 가져오기 칸 읽기(전화·엑셀 일련번호·`1,000원`·수식 칸 거부) | `django/tests/test_vectors_sheets_import.py` |
 | `sheets/import-files.json` | 오류 좌표 — `import/*.xlsx` 마다 `[{row, column, code}]` 집합 | `django/tests/test_vectors_sheets_import.py` |
 | `audit/hash-chain.json` | 감사 해시 사슬의 해시 입력(정규 JSON)과 `row_hash` | `django/tests/test_audit_chain.py` |
+| `audit/nul-replace.json` | 감사 쓰기 직전 문자열(키·값, 중첩)의 NUL → `\u0000` 치환, 바꾼 뒤 같아지는 키의 `#2` 접미 | `django/tests/test_audit_chain.py` |
 | `perm/scopes.json` | 스코프 문법·보유·덮음·교집합 | `django/tests/test_vectors_perm_scopes.py` |
 | `perm/roles.json` | 역할 배정·복제·고치기·보호 규칙과 보안 기록 | `django/tests/test_vectors_perm_roles.py` |
 | `auth/totp.json` | TOTP 코드(RFC 6238 값)와 칸 받기·재생 거부 | `django/tests/test_vectors_auth_totp.py` |
@@ -124,6 +125,10 @@
 실행기는 `row` 로 감사 행을 만들고(`at` 은 시각으로 읽는다) 해시 입력을 다시 뽑아 `row` 와 같은지 본 뒤 해시를 낸다.
 
 `expect`: `row_hash`(소문자 16진 64자), 있으면 `canonical`(정규 JSON 문자열 — 키 순서·이스케이프 확인용).
+
+### `audit/nul-replace.json`
+
+`fixtures`: 없음. 사례 입력은 `input`(JSON 값) 또는 순서가 중요한 키 충돌 사례의 `input_pairs`(`[[키, 값], …]`, 객체를 앞에서부터 읽은 순서). `expect` 는 저장되는 값, 쌍 사례는 `{"pairs": [[키, 값], …]}`. 문자열의 NUL 은 6글자 표지(역슬래시·`u0000`)로, 바꾼 뒤 같아진 키는 뒤의 것에 `#2`·`#3`… 을 붙인다(spec/modules/audit.md 「문자열의 NUL」). 바꾼 값의 해시는 `audit/hash-chain.json` 의 `row_with_replaced_nul` 이 고정한다.
 
 ### `perm/scopes.json`
 

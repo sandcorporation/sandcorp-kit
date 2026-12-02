@@ -160,6 +160,41 @@ def test_propose_refuses_nul_the_payload_cannot_hold(world: World) -> None:
     assert caught.value.fields == {"payload.extra.0.k": ["nul"]}
 
 
+def test_nul_refusal_comes_after_the_permission_check(world: World) -> None:
+    """권한 없는 요청자는 NUL 이 있어도 권한 거부(보안 기록 1건)를 받는다.
+    `invalid_args` 가 먼저 가려 거부 기록이 안 남으면 안 된다(#141)."""
+    viewer = member(world.tenant, "viewer", "viewer")
+    with pytest.raises(InsufficientScope):
+        reply(world, body="x\x00", by=viewer)
+    assert security("scope") == 1 and not Proposal.objects.exists()
+    client_only = Principal(iss="https://auth.test", sub="c1", kind="client", via="mcp")
+    with pytest.raises(queue.SessionRequired):
+        queue.propose(
+            client_only, "inquiry.reply", payload={"inquiry": world.inquiry.pk, "body": "x\x00"}
+        )
+    assert security("requester") == 1 and not Proposal.objects.exists()
+
+
+def test_decision_text_with_nul_is_refused_not_stored(world: World) -> None:
+    """`approve(draft_text·note)`·`reject(note)` 도 같은 저장소에 쓴다 — 권한 뒤 `invalid_args`."""
+    p = reply(world)
+    with pytest.raises(InvalidArgs) as caught:
+        queue.approve(web(world.bob), p.pk, draft_text="고친\x00문장")
+    assert caught.value.fields == {"draft_text": ["nul"]}
+    with pytest.raises(InvalidArgs) as caught:
+        queue.approve(web(world.bob), p.pk, note="메모\x00")
+    assert caught.value.fields == {"note": ["nul"]}
+    with pytest.raises(InvalidArgs) as caught:
+        queue.reject(web(world.bob), p.pk, note="x\x00")
+    assert caught.value.fields == {"note": ["nul"]}
+    assert Proposal.objects.get(pk=p.pk).status == "pending" and mails() == []
+    # 권한이 없는 결정자는 NUL 이 있어도 권한 거부 — 보안 기록이 남는다.
+    viewer = member(world.tenant, "viewer", "viewer")
+    with pytest.raises(InsufficientScope):
+        queue.reject(web(viewer), p.pk, note="x\x00")
+    assert security("scope") == 1
+
+
 # ── 결정 ───────────────────────────────────────────────────────────────
 
 

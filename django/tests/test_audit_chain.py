@@ -13,6 +13,7 @@ from django.test import override_settings
 
 from sandcorp_kit.audit import chain
 from sandcorp_kit.audit.models import AuditChainHead, AuditEvent
+from sandcorp_kit.audit.record import without_nul
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
 from tests.vectors import Case, cases, load
@@ -32,6 +33,20 @@ def test_vector(case: Case) -> None:
     if "canonical" in expect:
         assert chain.canonical(row).decode("utf-8") == expect["canonical"]
     assert chain.row_hash(event) == expect["row_hash"]
+
+
+NUL_VECTOR = load("audit/nul-replace.json")
+
+
+@pytest.mark.parametrize("case", cases(NUL_VECTOR, {"input", "input_pairs"}))
+def test_nul_replace_vector(case: Case) -> None:
+    """NUL 치환 규칙(spec/vectors/audit/nul-replace.json) — 객체 키 순서는 쌍 목록으로 고정한다."""
+    if "input_pairs" in case:
+        replaced = without_nul(dict(map(tuple, case["input_pairs"])))
+        assert isinstance(replaced, dict)
+        assert [list(pair) for pair in replaced.items()] == case["expect"]["pairs"]
+    else:
+        assert without_nul(case["input"]) == case["expect"]
 
 
 def _verify(*args: str) -> str:

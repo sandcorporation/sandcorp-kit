@@ -256,6 +256,14 @@ def test_record_security_replaces_nul_in_meta() -> None:
     assert stored.meta == {"origin": f"https://x{NUL_MARK}", "reason": "origin"}
 
 
+def test_keys_that_collide_after_replacement_are_both_kept() -> None:
+    """NUL 이 든 키와 글자 그대로 `\\u0000` 인 키가 같아져도 하나가 말없이 빠지지 않는다."""
+    event = record_change(
+        "a", target_type="t", target_id="1", changes={}, meta={f"x{NUL}": 1, "x\\u0000": 2}
+    )
+    assert AuditEvent.objects.get(pk=event.pk).meta == {"x\\u0000": 1, "x\\u0000#2": 2}
+
+
 def test_text_without_nul_is_stored_as_is() -> None:
     event = record_change("a", target_type="t", target_id="1", changes={"f": ("가", None)})
     assert AuditEvent.objects.get(pk=event.pk).changes == {"f": ["가", None]}

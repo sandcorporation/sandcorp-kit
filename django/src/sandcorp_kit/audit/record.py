@@ -69,14 +69,30 @@ def build(
     )
 
 
+def _text(value: str) -> str:
+    return value.replace("\x00", NUL_MARK)
+
+
 def without_nul(value: JSONValue) -> JSONValue:
-    """문자열(키·값, 중첩 포함)의 NUL 을 `NUL_MARK` 로 바꾼 사본. NUL 이 없으면 같은 객체."""
+    """문자열(키·값, 중첩 포함)의 NUL 을 `NUL_MARK` 로 바꾼 사본. 목록·객체는 늘 새로 만든다.
+
+    객체의 키는 바꾼 뒤 같은 키가 둘이 되면(NUL 이 든 `"x\\x00"` 과 글자 그대로 `"x\\u0000"`)
+    앞에서부터 차례로, 뒤의 것에 `#2`·`#3`… 을 붙여 둘 다 남긴다 — 하나가 말없이 사라지지 않는다."""
     if isinstance(value, str):
-        return value.replace("\x00", NUL_MARK) if "\x00" in value else value
+        return _text(value)
     if isinstance(value, list):
         return [without_nul(item) for item in value]
     if isinstance(value, dict):
-        return {without_nul(key): without_nul(item) for key, item in value.items()}  # type: ignore[misc]
+        out: dict[str, JSONValue] = {}
+        for key, item in value.items():
+            name = _text(key)
+            if name in out:
+                n = 2
+                while f"{name}#{n}" in out:
+                    n += 1
+                name = f"{name}#{n}"
+            out[name] = without_nul(item)
+        return out
     return value
 
 
