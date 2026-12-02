@@ -179,4 +179,4 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 
 ## 미배포
 
-- 자원 서버 서비스 클라이언트 관리(#175): `sandcorp_kit.auth.clients`(`register_client`·`remove_role`·`disable_client`·`enable_client`·`list_clients`)와 `manage.py kit_clients federated add|remove-role|disable|enable|list`. 변경 기록 `auth.client.*`. 마이그레이션 없음.
+- 자원 서버 서비스 클라이언트 관리(#175): `sandcorp_kit.auth.clients`(`register_client`·`remove_role`·`disable_client`·`enable_client`·`list_clients`)와 `manage.py kit_clients federated add|remove-role|disable|enable|list`. 변경 기록 `auth.client.*`. 쓰기 함수는 `principal` 키워드 필수 — 테넌트 역할 배정·해제는 `assign_role` 과 같은 지킴(`perm.roles.authorize_client_role`), 전역 끄기·켜기는 운영자만. 정적 검사 `tools/check_clients.py`(`K001`)가 두 모델의 직접 쓰기를 막는다. `record_change(global_row=True)`. 마이그레이션 없음.

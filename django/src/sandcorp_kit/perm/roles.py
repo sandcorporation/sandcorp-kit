@@ -25,7 +25,7 @@ from django.db import transaction
 from django.db.models import Q
 
 from sandcorp_kit.audit.record import JSONValue, record_change
-from sandcorp_kit.audit.security import refuse
+from sandcorp_kit.audit.security import deny, refuse
 from sandcorp_kit.core.context import current_tenant
 from sandcorp_kit.core.errors import InvalidArgs, NotFound, NotPermitted
 from sandcorp_kit.core.events import JSON, emit
@@ -245,6 +245,27 @@ def assign_role(principal: Principal, membership_id: int, key: str) -> list[str]
             )
             _changed(membership.tenant, "assigned", role, membership)
         return after
+
+
+def authorize_client_role(
+    principal: Principal, tenant: Tenant, role: Role, *, assign: bool = True
+) -> None:
+    """멤버십 없는 배정 대상(서비스 클라이언트)의 배정·해제 지킴 — `assign_role` 과 같은 규칙.
+
+    `member.manage` 가 있고 주체의 테넌트가 `tenant` 일 것, owner 역할은 owner 만, 배정은 역할
+    스코프가 주체 스코프의 부분집합일 것(해제에는 상한이 없다). `system`·`job` 주체는 owner 로 본다.
+    거부는 보안 기록과 함께 403.
+    """
+    if _is_machine(principal):
+        return
+    if principal.tenant_id != tenant.pk:
+        raise deny(MEMBER_MANAGE, reason="tenant")
+    require(principal, MEMBER_MANAGE)
+    with _recorded(), transaction.atomic():
+        if _is_owner_role(role) and not _is_owner(principal):
+            raise _Violation("owner_only", MEMBER_MANAGE, role=role)
+        if assign and not covers_all(principal.scopes, role.scopes):
+            raise _Violation("delegation_ceiling", MEMBER_MANAGE, role=role)
 
 
 def unassign_role(principal: Principal, membership_id: int, key: str) -> list[str]:

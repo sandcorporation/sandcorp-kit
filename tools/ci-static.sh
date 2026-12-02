@@ -3,7 +3,7 @@
 # (시험과 겹치면 코어 둘 러너에서 서로 느려졌다, #151). 하나라도 실패하면 실패. `django/` 에서 부른다.
 set -u
 out=$(mktemp -d)
-names=(ruff-check ruff-format mypy tenancy transitions effects adapters)
+names=(ruff-check ruff-format mypy tenancy transitions effects adapters clients)
 cmds=(
   "uv run --no-sync ruff check . ../tools"
   "uv run --no-sync ruff format --check . ../tools"
@@ -12,6 +12,7 @@ cmds=(
   "uv run --no-sync python ../tools/check_transitions.py src example"
   "uv run --no-sync python ../tools/check_effects.py src example"
   "uv run --no-sync python ../tools/check_adapters.py src example"
+  "uv run --no-sync python ../tools/check_clients.py src example"
 )
 pids=()
 for i in "${!cmds[@]}"; do

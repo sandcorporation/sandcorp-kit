@@ -220,17 +220,24 @@ MCP 도구·`require_scope`·`check()` 는 `<자원>.<동작>` 스코프만 받�
 
 ### 서비스 클라이언트 관리
 
-`FederatedClient`·`ClientRoleAssignment` 행을 만들고 고치는 **유일한 입구**는 `sandcorp_kit.auth.clients` 의 서비스 함수다. 관리 명령 `kit_clients federated …` 와 앱 코드가 같은 함수를 부른다 — 규칙은 명령 쪽에 따로 없다.
+`FederatedClient`·`ClientRoleAssignment` 행을 만들고 고치는 **유일한 입구**는 `sandcorp_kit.auth.clients` 의 서비스 함수다. 관리 명령 `kit_clients federated …` 와 앱 코드가 같은 함수를 부른다 — 규칙은 명령 쪽에 따로 없다. 다른 곳의 쓰기는 정적 검사 `tools/check_clients.py`(`K001`)가 실패로 본다(허용: `auth/clients.py`·마이그레이션·시험, 줄 끝 `# check_clients: allow — <까닭>`).
 
 | 함수 | 하는 일 |
 |---|---|
-| `register_client(iss, client_id, role, *, tenant=None, name="")` | `(iss, client_id)` 가 없으면 켜진 채로 만들고, `tenant`(생략하면 문맥 테넌트)에 역할을 배정한다. 같은 호출은 멱등 |
-| `remove_role(iss, client_id, role, *, tenant=None)` | 역할 배정을 푼다. 없는 배정은 그대로. 클라이언트 행은 남는다 |
-| `disable_client(iss, client_id)` / `enable_client(iss, client_id)` | 끄기·켜기. 끄면 다음 요청부터 그 토큰은 `unknown_client`(401). 역할 배정은 그대로 남아 켜면 되살아난다. 이미 그 상태면 그대로 |
-| `list_clients(iss=None)` | `(iss, client_id)` 순 `ClientInfo(iss, client_id, name, active, roles=(ClientRole(tenant, role), …))` |
+| `register_client(iss, client_id, role, *, principal, tenant=None, name="")` | `(iss, client_id)` 가 없으면 켜진 채로 만들고, `tenant`(생략하면 문맥 테넌트)에 역할을 배정한다. 같은 호출은 멱등. 이미 있는 클라이언트를 다른 `name` 으로 다시 등록하면 `InvalidArgs`(이름 바꾸기는 없다 — `name` 을 비우면 묻지 않는다) |
+| `remove_role(iss, client_id, role, *, principal, tenant=None)` | 역할 배정을 푼다. 없는 배정은 그대로. 클라이언트 행은 남는다 |
+| `disable_client(iss, client_id, *, principal)` / `enable_client(…)` | 끄기·켜기. 끄면 다음 요청부터 그 토큰은 `unknown_client`(401). 역할 배정은 그대로 남아 켜면 되살아난다. 이미 그 상태면 그대로 |
+| `list_clients(iss=None)` | `(iss, client_id)` 순 `ClientInfo(iss, client_id, name, active, roles=(ClientRole(tenant, role), …), changed)` |
+
+쓰기 함수는 모두 `ClientInfo` 를 돌려주고, `changed` 는 이 호출이 무언가를 바꿨나(멱등 호출이면 거짓)다. 목록은 늘 거짓이다.
+
+- **주체**: 쓰기 함수(`register_client`·`remove_role`·`disable_client`·`enable_client`)는 `principal`(`core.principal.Principal`)을 **키워드 필수** 인자로 받는다 — 빠뜨리면 `TypeError`. 명령은 `ops.system_principal("cli:kit_clients", "cli")` 를 넘긴다.
+- **테넌트 역할 배정·해제**(`register_client`·`remove_role`)는 `perm.roles.authorize_client_role` — `assign_role`·`unassign_role` 과 같은 규칙 — 을 지난다: 주체에 `member.manage` 가 있고 주체의 테넌트가 대상 테넌트와 같을 것(아니면 403 `insufficient_scope`), `owner` 역할은 owner 만(403 `role_protected`, `owner_only`), 배정은 역할의 스코프가 주체 스코프의 부분집합일 것(`delegation_ceiling`; 해제에는 상한이 없다). `system`·`job` 주체는 owner 로 본다. 거부는 보안 기록과 함께, 그 호출의 어떤 행도 만들지 않는다.
+- **전역 끄기·켜기**(`disable_client`·`enable_client`)는 `FederatedClient` 가 테넌트에 속하지 않으므로 운영자(`kind=system`)만 한다. 테넌트 관리자·owner 라도 사용자 주체는 403 `forbidden`(보안 기록 `operator_only`).
 
 - **검사**(`register_client`): `iss` 는 `TRUSTED_ISSUERS` 에 있는 것만 — 아니면 `InvalidArgs`(400). `client_id` 는 비어 있지 않고 앞뒤 공백이 없어야 한다. `role` 은 그 테넌트에 보이는 역할(전역 + 그 테넌트의 `kit_perm.Role.key`)만 받는다 — 없으면 `InvalidArgs`. 거부한 호출은 클라이언트 행도 남기지 않는다. 등록되지 않은 `(iss, client_id)` 를 해제·끄기·켜기 하면 `NotFound`. 해제·끄기·켜기는 이미 있는 행만 다루므로 설정에서 빠진 발급자의 옛 행도 끌 수 있다.
-- **감사**: 바뀐 것마다 변경 기록 `auth.client.registered`(`active: [null, true]`)·`auth.client.role_assigned`·`auth.client.role_removed`(`roles: [전, 후]`, 그 테넌트의 역할 키 목록)·`auth.client.disabled`·`auth.client.enabled`(`active: [전, 후]`). `target_type` 은 `kit_auth.FederatedClient`, `meta` 에 `iss`·`client_id`(역할 기록은 `role`·`tenant` slug 도). 행위자는 감사 문맥의 주체(명령은 `system`). 바뀐 것이 없는 호출(멱등)은 기록도 없다. 토큰·비밀은 다루지 않아 기록에도 없다.
+- **감사**: 바뀐 것마다 변경 기록 `auth.client.registered`(`active: [null, true]`)·`auth.client.role_assigned`·`auth.client.role_removed`(`roles: [전, 후]`, 그 테넌트의 역할 키 목록)·`auth.client.disabled`·`auth.client.enabled`(`active: [전, 후]`). `target_type` 은 `kit_auth.FederatedClient`, `meta` 에 `iss`·`client_id`(역할 기록은 `role`·`tenant` slug 도). 행위자는 넘긴 `principal`(명령은 `system`·`cli:kit_clients`·via `cli`). 전역 행인 클라이언트 자체의 기록(`registered`·`disabled`·`enabled`)은 문맥 테넌트와 상관없이 테넌트가 없고, 역할 기록은 그 배정의 테넌트다. 바뀐 것이 없는 호출(멱등)은 기록도 없다. 토큰·비밀은 다루지 않아 기록에도 없다.
+- **동시 등록**: 같은 새 클라이언트의 동시 등록은 둘 다 성공한다. 진 쪽의 `get_or_create` 가 `IntegrityError` 를 올리면(MySQL REPEATABLE READ 는 일반 읽기로 그 행을 못 본다) 잠그는 읽기(`SELECT … FOR UPDATE`)로 다시 읽어 멱등을 지킨다. `registered`·`role_assigned` 기록은 만든 쪽만 남긴다.
 - 마이그레이션 없음 — 켜짐 상태는 기존 `FederatedClient.active`(기본 켜짐).
 
 ### 보호 자원 메타데이터
@@ -319,7 +326,7 @@ RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected
 `manage.py kit_clients list|add <client_id> --redirect-uri … [--scope …] [--confidential] [--first-party]|allow-scope <client_id> <scope>…|disable <client_id>`. 기밀 클라이언트 비밀은 `add` 때 한 번만 출력하고 해시로 저장한다.
 
 자원 서버의 서비스 클라이언트는 `federated` 하위 명령이다(「자원 서버 — 서비스 클라이언트 관리」의 서비스 함수를 그대로 부른다):
-`kit_clients federated add <iss> <client_id> <role> [--tenant <slug>] [--name <이름>]|remove-role <iss> <client_id> <role> [--tenant <slug>]|disable <iss> <client_id>|enable <iss> <client_id>|list [--iss <iss>]`. `--tenant` 를 생략하면 단일 테넌트 모드의 기본 테넌트이고 다중 모드에서는 오류다. 거부는 `CommandError`(종료 코드 1).
+`kit_clients federated add <iss> <client_id> <role> [--tenant <slug>] [--name <이름>]|remove-role <iss> <client_id> <role> [--tenant <slug>]|disable <iss> <client_id>|enable <iss> <client_id>|list [--iss <iss>]`. `--tenant` 를 생략하면 단일 테넌트 모드의 기본 테넌트이고 다중 모드에서는 오류다. 거부는 `CommandError`(종료 코드 1). 바뀐 것이 없는 호출은 `added`·`removed-role`·`disabled`·`enabled` 대신 `unchanged <iss> <client_id>[ <role>]` 를 찍는다.
 
 ### CIMD
 

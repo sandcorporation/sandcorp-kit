@@ -14,6 +14,7 @@
 - `federated list [--iss <iss>]`.
 
 `--tenant` 를 생략하면 단일 테넌트 모드의 기본 테넌트, 다중 모드면 오류다.
+행위자는 `system` 주체 `cli:kit_clients`(via `cli`)이고, 바뀐 것이 없으면 `unchanged …` 를 찍는다.
 """
 
 import argparse
@@ -27,6 +28,7 @@ from django.core.management.base import CommandError
 from sandcorp_kit.auth import clients
 from sandcorp_kit.auth.crypto import new_secret
 from sandcorp_kit.auth.models import OAuthClient
+from sandcorp_kit.core import ops
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.commands import KitCommand
 from sandcorp_kit.core.models import Tenant
@@ -110,19 +112,24 @@ class Command(KitCommand):
                 self.stdout.write(f"{state} {info.iss} {info.client_id} [{roles}]")
             return
         iss, client_id = str(options["iss"]), str(options["client_id"])
+        who = ops.system_principal("cli:kit_clients", "cli")
         if verb in ("disable", "enable"):
             toggle = clients.disable_client if verb == "disable" else clients.enable_client
-            toggle(iss, client_id)
-            self.stdout.write(f"{'disabled' if verb == 'disable' else 'enabled'} {iss} {client_id}")
+            done = toggle(iss, client_id, principal=who)
+            word = ("disabled" if verb == "disable" else "enabled") if done.changed else "unchanged"
+            self.stdout.write(f"{word} {iss} {client_id}")
             return
         tenant = self._tenant(str(options["tenant"]))
         role = str(options["role"])
         if verb == "add":
-            clients.register_client(iss, client_id, role, tenant=tenant, name=str(options["name"]))
-            self.stdout.write(f"added {iss} {client_id} {role}")
+            added = clients.register_client(
+                iss, client_id, role, tenant=tenant, name=str(options["name"]), principal=who
+            )
+            word = "added" if added.changed else "unchanged"
         else:
-            clients.remove_role(iss, client_id, role, tenant=tenant)
-            self.stdout.write(f"removed-role {iss} {client_id} {role}")
+            removed = clients.remove_role(iss, client_id, role, tenant=tenant, principal=who)
+            word = "removed-role" if removed.changed else "unchanged"
+        self.stdout.write(f"{word} {iss} {client_id} {role}")
 
     @staticmethod
     def _tenant(slug: str) -> Tenant | None:
