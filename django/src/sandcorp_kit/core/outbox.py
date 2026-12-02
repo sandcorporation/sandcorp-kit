@@ -158,6 +158,9 @@ def enqueue(
 ) -> Outbox:
     """행 하나를 쓴다. 바깥 트랜잭션 안에서 부른다(없으면 이 호출만 커밋된다).
 
+    `max_attempts` 는 총 시도 수다. 간격표(`RETRY_MINUTES`)보다 크면 표를 처음부터 다시 돈다 —
+    재큐(`requeue`)가 늘린 몫과 같은 규칙이다.
+
     같은 (`topic`, `idempotency_key`) 가 이미 있으면 그 행을 돌려준다(중복 0).
     테넌트는 지금 문맥(없으면 null — 전역 작업). `tenant` 를 주면 그것(None 이면 전역 —
     `core.events.emit` 이 사건의 테넌트로 쓴다).

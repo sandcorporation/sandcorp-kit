@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import smtplib
 from collections.abc import Buffer
 from typing import TYPE_CHECKING, ClassVar, Protocol
@@ -21,6 +22,8 @@ from sandcorp_kit.notify.channels import SendResult
 if TYPE_CHECKING:
     from sandcorp_kit.notify.channels import Delivery
     from sandcorp_kit.notify.models import Message
+
+log = logging.getLogger(__name__)
 
 
 def message_id(idempotency_key: str) -> str:
@@ -122,9 +125,21 @@ def _deliver(backend: BaseEmailBackend, email: EmailMessage) -> None:
         if smtp.connection is not None:
             _watch_data(smtp.connection)
         backend.send_messages([email])
-    finally:
+    except BaseException:
         if opened:
-            backend.close()
+            _close_quietly(backend)
+        raise
+    if opened:
+        _close_quietly(backend)
+
+
+def _close_quietly(backend: BaseEmailBackend) -> None:
+    """연결 닫기(QUIT)의 실패는 삼킨다. DATA 가 250 으로 접수된 뒤의 QUIT 시간 초과·소켓 오류가
+    `Transient`(재시도)가 되면 이미 받은 메일이 다시 나간다 — 닫기는 보낸 결과에 쓰지 않는다."""
+    try:
+        backend.close()
+    except (smtplib.SMTPException, OSError) as error:
+        log.warning("메일 연결 닫기 실패 — 보낸 결과와 무관: %s: %s", type(error).__name__, error)
 
 
 def _by_code(code: int, text: str) -> Exception:

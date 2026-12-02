@@ -33,6 +33,7 @@ from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import NeedsHuman, Rejected, Transient
 from sandcorp_kit.core.models import Outbox, Tenant
+from sandcorp_kit.core.signals import kit_ops_alert
 
 START = datetime(2026, 3, 2, 9, 0, tzinfo=UTC)
 TOPIC = "test.lookup-first"
@@ -288,6 +289,23 @@ def test_lookup_unknown_clears_mark_so_requeue_sends(clock: FixedClock, handler:
     outbox.requeue(row.pk, actor="ops")
     _next_turn(clock)
     assert (handler.lookup_calls, handler.send_calls) == (1, 1)
+
+
+def test_lookup_unknown_raises_ops_alert(clock: FixedClock, handler: _Handler) -> None:
+    """재조회 불가 `unknown` 도 `NeedsHuman` 처럼 운영 알림 — 사람이 확인할 행이다."""
+    seen: list[str] = []
+
+    def receiver(sender: object, boundary: str, **_: object) -> None:
+        seen.append(boundary)
+
+    kit_ops_alert.connect(receiver, weak=False)
+    try:
+        _enqueue(lookup_first=True)
+        handler.lookups = [outbox.Seen.UNKNOWN]
+        worker.run_once("w1")
+    finally:
+        kit_ops_alert.disconnect(receiver)
+    assert seen == ["worker outbox:test.lookup-first"]
 
 
 def test_send_needs_human_clears_mark(clock: FixedClock, handler: _Handler) -> None:

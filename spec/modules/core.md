@@ -145,6 +145,7 @@ T001–T003 의 금지 이름(`RawSQL`·`raw`·`extra`·`cursor`·`add_extra`·`
 | `kit_core.E171` | `BlindIndexField` 의 원본 열이 `EncryptedField` 가 아니다 |
 | `kit_core.E172` | `EncryptedField` 를 쓰는 모델이 있는데 `cryptography` 가 없다(extras `privacy`) |
 | `kit_core.E173` | 암호화 키 묶음 설정이 틀렸다(키 없음·형식·묶음 id 겹침). 키 값은 메시지에 없다 |
+| `kit_core.W181` | `SANDCORP_KIT` 에 지금은 읽지 않는 옛 키가 남아 있다(`AUTH.HTTP_TRANSPORT`·`AI.PROVIDERS`·`NOTIFY.CHANNELS`). 경고 없이 무시되던 것을 알린다. 설정만 읽는다 |
 | `kit_core.E141` | 기본 메일 연결(5.2–6.0 `EMAIL_BACKEND`, 6.1 `MAILERS` 의 모든 별칭)이 `sandcorp_kit.core.mail.GuardedBackend` 가 아니다, 또는 `SANDCORP_KIT["EMAIL_BACKEND"]` 가 `GuardedBackend` 자신이다(「구독」). 설정만 읽는다 — 빈 DB 의 `migrate` 를 막지 않는다 |
 
 벡터: `vectors/core/tenant-isolation.json`.
@@ -268,7 +269,7 @@ MCP 쪽(K11·K12)은 같은 정의를 keyset `cursor` 로 감싸 정렬 키가 �
 | `payload` | JSON |
 | `idempotency_key` | (`topic`, `idempotency_key`) 유일 — 같은 키로 또 쓰면 앞 행을 돌려준다 |
 | `due_at` | 이 시각 전에는 집지 않는다 |
-| `attempts` / `max_attempts` | 집힐 때마다 1 늘어난다 / 기본 8 |
+| `attempts` / `max_attempts` | 집힐 때마다 1 늘어난다 / 기본 8. 8 보다 크게 `enqueue` 해도 같다 — 총 시도 수이고 간격표는 모자라면 처음부터 다시 돈다(재큐와 같은 규칙) |
 | `locked_until` | 임대 끝(집을 때 `now + 5분`) |
 | `lookup_first` | 앞 시도의 결과를 아직 모른다 — 다음 시도는 `lookup` 부터(재집기 뒤 조회가 일시 실패한 행) |
 | `status` | `pending`·`sending`·`done`·`dead`·`unknown` |
@@ -289,7 +290,7 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 | `Transient`(일시 오류) | `pending`, `due_at` 을 재시도 간격만큼 뒤로. 횟수가 다 찼으면 `dead` | 다 찼을 때만 | 다 차면 운영 알림 |
 | 그 밖의 예외(처리기 버그 등) | `Transient` 와 같다(`last_error` 에 예외 이름). 그 행만 — 같은 바퀴의 다른 행은 그대로 처리한다 | 다 찼을 때만 | 다 차면 운영 알림 |
 | `Rejected`·`NotFound`·`Conflict`·`NotPermitted`(다시 해도 같은 결과) | 곧바로 `dead` | 1 | `NotPermitted` 면 보안 기록 `worker.denied`(`meta.source` = `outbox:<topic>`) |
-| `NeedsHuman`(보냈는지 모름) | `unknown` — 다시 보내지 않는다 | 1 | 운영 알림 |
+| `NeedsHuman`(보냈는지 모름)·재조회 `Seen.UNKNOWN`(앞 시도 결과를 못 알아냄) | `unknown` — 다시 보내지 않는다 | 1 | 운영 알림(`kit_ops_alert` boundary `worker outbox:<topic>`) |
 | 설정 오류(`KitConfigError`·`ImproperlyConfigured`) | 곧바로 `dead` | 1 | 운영 로그·알림 |
 
 - `last_error`·콜백 글: `Transient`·`Rejected`·`NeedsHuman` 클래스 자체는 메시지만, 그 밖은 `클래스: 메시지`.
@@ -782,7 +783,7 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 | 결제 PG | 해당 없음 — K26·K27 | 해당 없음 — K26·K27 |
 | 바깥 웹훅 발송 | 해당 없음 — 생기는 티켓 | 해당 없음 — 생기는 티켓 |
 | 관문 밖 — 비밀번호 재설정 메일 SMTP(요청 중 동기 `send_mail`, Outbox 행 없음 — 재시도·`unknown` 계약 없음) | `compat/outbound/password-reset.json#sent` | 메일 백엔드 연결 실패·시간 초과 → 지금 그대로 500(재설정 토큰 행은 남고 메일 0), 모르는 이메일은 202: `#smtp_connection_refused`·`#smtp_timeout`·`#unknown_email_with_smtp_down`. 호스트는 배포 설정 `EMAIL_HOST` 만. 시간 한도가 없으면 점검 `kit_notify.W001`, TLS(`EMAIL_USE_TLS`·`EMAIL_USE_SSL`, 6.1 `OPTIONS.use_tls`·`use_ssl`)가 꺼져 있으면 점검 경고 `kit_notify.W002`(아래 SMTP ① 과 같은 메일 백엔드) |
-| 관문 밖 — notify smtp 채널 SMTP ①(Outbox 경유, Django SMTP 메일 백엔드) | `compat/outbound/smtp-channel.json#sent` | DATA 앞 끊김·시간 초과·4xx → 일시(재시도), 5xx·수신자 거절 → 영구: `smtp-channel.json#connect_*`·`#*_before_data`·`#recipients_550`·`#reply_*_after_data`. DATA 를 보낸 뒤 끊김·시간 초과 → 받았는지 몰라 `unknown`(다시 보내지 않음): `#disconnected_after_data`·`#timeout_after_data`. 메일 백엔드가 SMTP 인데 시간 한도(`EMAIL_TIMEOUT`, 6.1 `MAILERS` 의 `OPTIONS.timeout`)가 없으면 점검 경고 `kit_notify.W001`: `test_notify_email.py::test_smtp_without_timeout_is_warned` · TLS 가 꺼져 있으면 점검 경고 `kit_notify.W002`, 켜면 Django SMTP 백엔드가 인증서·이름을 검증(`ssl.create_default_context`): `test_notify_email.py::test_smtp_without_tls_is_warned`·`::test_smtp_tls_verifies_certificate` |
+| 관문 밖 — notify smtp 채널 SMTP ①(Outbox 경유, Django SMTP 메일 백엔드) | `compat/outbound/smtp-channel.json#sent` | DATA 앞 끊김·시간 초과·4xx → 일시(재시도), 5xx·수신자 거절 → 영구: `smtp-channel.json#connect_*`·`#*_before_data`·`#recipients_550`·`#reply_*_after_data`. DATA 를 보낸 뒤 끊김·시간 초과 → 받았는지 몰라 `unknown`(다시 보내지 않음): `#disconnected_after_data`·`#timeout_after_data`. DATA 가 250 으로 접수된 뒤의 QUIT(연결 닫기) 실패는 결과에 쓰지 않는다 — 이미 받은 메일을 다시 보내지 않는다: `#timeout_at_quit_after_accepted`·`#disconnected_at_quit_after_accepted`. 메일 백엔드가 SMTP 인데 시간 한도(`EMAIL_TIMEOUT`, 6.1 `MAILERS` 의 `OPTIONS.timeout`)가 없으면 점검 경고 `kit_notify.W001`: `test_notify_email.py::test_smtp_without_timeout_is_warned` · TLS 가 꺼져 있으면 점검 경고 `kit_notify.W002`, 켜면 Django SMTP 백엔드가 인증서·이름을 검증(`ssl.create_default_context`): `test_notify_email.py::test_smtp_without_tls_is_warned`·`::test_smtp_tls_verifies_certificate` |
 | 관문 자체(전송기) | `test_core_outbound.py`(비밀 주입 셋·대상 요청만·리다이렉트·재결속), 실소켓 `test_core_outbound_socket.py` | 거부 벡터 `outbound-addresses.json`, 교차 출처·`bearer`·부른 쪽 비밀 이름 → `credentials`, 둘째 홉 거부 → `redirect`/`possible`, 흘림·압축·크기·느린 해석·해석 풀 포화 |
 
 ## 오류 형식

@@ -2,7 +2,7 @@
   "vector": "core/compat/outbound/smtp-channel",
   "spec": "core.md 「안전한 외부 HTTP」 「관문 밖」 SMTP ① notify smtp 채널",
   "description": "notify smtp 채널(Outbox 경유)의 SMTP 실패 분류를 경계 작업 전 지금 동작으로. 바뀐 사례는 `expect` 에 새 결과, `was` 에 옮기기 전 결과와 까닭을 둔다.",
-  "runner": "Django SMTP 메일 백엔드(5.2–6.0 EMAIL_BACKEND, 6.1 MAILERS)에 smtplib.SMTP 자리를 대본대로 실패하는 가짜로 바꾼다. 메일 메시지 하나를 큐에 넣고 Outbox 워커를 한 번 돌린다. `fail` 은 실패 자리(connect 연결·mail DATA 앞 MAIL/RCPT·data DATA 명령 뒤)와 `error`(refused·disconnected·timeout·reply <코드>·recipients <코드>). 기대: `tally`(done·retried·dead·unknown 중 1 인 것), `message`(Message 상태), `mails`(가짜 서버가 DATA 까지 받은 메일 수).",
+  "runner": "Django SMTP 메일 백엔드(5.2–6.0 EMAIL_BACKEND, 6.1 MAILERS)에 smtplib.SMTP 자리를 대본대로 실패하는 가짜로 바꾼다. 메일 메시지 하나를 큐에 넣고 Outbox 워커를 한 번 돌린다. `fail` 은 실패 자리(connect 연결·mail DATA 앞 MAIL/RCPT·data DATA 명령 뒤·quit DATA 250 응답 뒤 QUIT)와 `error`(refused·disconnected·timeout·reply <코드>·recipients <코드>). 기대: `tally`(done·retried·dead·unknown 중 1 인 것), `message`(Message 상태), `mails`(가짜 서버가 DATA 까지 받은 메일 수).",
   "cases": [
     {
       "name": "sent",
@@ -37,6 +37,16 @@
       "name": "recipients_550",
       "fail": {"at": "mail", "error": "recipients 550"},
       "expect": {"tally": "dead", "message": "failed", "mails": 0}
+    },
+    {
+      "name": "timeout_at_quit_after_accepted",
+      "fail": {"at": "quit", "error": "timeout"},
+      "expect": {"tally": "done", "message": "accepted", "mails": 1}
+    },
+    {
+      "name": "disconnected_at_quit_after_accepted",
+      "fail": {"at": "quit", "error": "disconnected"},
+      "expect": {"tally": "done", "message": "accepted", "mails": 1}
     },
     {
       "name": "reply_554_after_data",

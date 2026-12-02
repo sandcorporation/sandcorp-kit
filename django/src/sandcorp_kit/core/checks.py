@@ -80,6 +80,40 @@ def check_settings(
     ]
 
 
+# 지금은 읽지 않는 옛 설정 키 — 남아 있으면 경고 없이 무시되므로 점검이 알린다(`kit_core.W181`).
+# (구역, 키) → 지금 길. 키를 빼는 변경은 여기에 한 줄을 더한다.
+REMOVED_SETTINGS: Mapping[tuple[str, str], str] = {
+    ("AUTH", "HTTP_TRANSPORT"): (
+        "바깥 HTTP 는 관문 전송기(`core.outbound`)가 하고 시험은 `use_network(...)` 로 바꾼다"
+    ),
+    ("AI", "PROVIDERS"): "제공자 계정·키는 슬롯 `ai.provider` 바인딩(`manage.py kit_slots`)에 둔다",
+    (
+        "NOTIFY",
+        "CHANNELS",
+    ): "채널 어댑터는 슬롯 `notify.channel` 바인딩(`manage.py kit_slots`)에 둔다",
+}
+
+
+@register()
+def check_removed_settings(
+    app_configs: Sequence[AppConfig] | None = None, **kwargs: object
+) -> list[CheckMessage]:
+    """`SANDCORP_KIT` 에 남은 옛 설정 키(`kit_core.W181`). 설정만 읽는다."""
+    settings = kit_settings()
+    found: list[CheckMessage] = []
+    for (section, key), now_use in REMOVED_SETTINGS.items():
+        value = settings.get(section)
+        if isinstance(value, Mapping) and key in value:
+            found.append(
+                Warning(
+                    f"SANDCORP_KIT[{section!r}][{key!r}] 는 더 읽지 않는다 — 경고 없이 무시된다",
+                    hint=f"지우고 새 길로: {now_use}.",
+                    id="kit_core.W181",
+                )
+            )
+    return found
+
+
 @register()
 def check_error_codes(
     app_configs: Sequence[AppConfig] | None = None, **kwargs: object

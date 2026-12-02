@@ -4,7 +4,7 @@
         ...
     assert server.mails == []
 
-`at`: connect(연결)·mail(MAIL/RCPT — DATA 앞)·data(DATA 명령 뒤).
+`at`: connect(연결)·mail(MAIL/RCPT — DATA 앞)·data(DATA 명령 뒤)·quit(DATA 250 으로 접수된 뒤 QUIT).
 `error`: refused·disconnected·timeout·`reply <코드>`·`recipients <코드>`.
 """
 
@@ -76,7 +76,7 @@ def _fake(server: Server) -> type:
             return 250, b"ok"
 
         def quit(self) -> None:
-            return None
+            server.fail("quit")
 
         def close(self) -> None:
             return None

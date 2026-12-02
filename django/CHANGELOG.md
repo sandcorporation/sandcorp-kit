@@ -88,3 +88,12 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 ### 올릴 때
 
 - **동작 변화**: 발급자 응답의 `signer_name` 을 그대로 쓰던 앱은 가린 값을 받는다 — 원문이 필요하면 앱이 따로 보관한다.
+
+### 사슬 T — 리뷰 남은 사소·스멜 정리(#146)
+
+- 고침(#114): notify SMTP 채널 — DATA 250 으로 접수된 뒤 QUIT 의 시간 초과·소켓 오류가 `Transient`(재시도)가 되어 메일이 두 번 나가던 것을 고쳤다. 연결 닫기 실패는 운영 로그만 남긴다.
+- 바뀐 점(#114): 재조회가 `Seen.UNKNOWN` 으로 끝나 `unknown` 이 된 Outbox 행도 `NeedsHuman` 처럼 운영 알림(`kit_ops_alert`, boundary `worker outbox:<topic>`)을 보낸다.
+- 고침(#114): `GuardedBackend` 가 `BaseEmailBackend` 의 하위이고, `with` 로 열다 실패하면 닫는다.
+- 추가(#114): 시스템 점검 `kit_core.W181` — 지금은 읽지 않는 옛 설정 키(`AUTH.HTTP_TRANSPORT`·`AI.PROVIDERS`·`NOTIFY.CHANNELS`)가 남아 있으면 경고.
+- 정리(#114): 데모 설정(`config.settings`)이 시험 앱을 찾아 넣지 않는다. 시험은 `tests.settings`(pytest·mypy)가 더한다.
+- 문서(#114): `enqueue(max_attempts>8)` 도 재시도 간격표를 처음부터 다시 돈다 — 재큐와 같은 규칙으로 못 박고 벡터 `outbox-retry#higher_max_attempts_cycles_intervals` 를 더했다(동작 그대로).

@@ -20,7 +20,12 @@ from django.db.models import Q
 from sandcorp_kit.core import lease, outbox
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import with_tenant
-from sandcorp_kit.core.errors import worker_gave_up, worker_outcome, worker_report
+from sandcorp_kit.core.errors import (
+    worker_gave_up,
+    worker_needs_human,
+    worker_outcome,
+    worker_report,
+)
 from sandcorp_kit.core.models import Outbox, WorkerHeartbeat
 from sandcorp_kit.core.ops import ops_scope
 from sandcorp_kit.core.outbox import OUTBOX
@@ -164,6 +169,7 @@ def _process(row: Outbox, attempt: _Try, tally: Tally) -> None:
                 log.warning("Outbox %s: 앞 시도 결과를 알 수 없다 — unknown", row.pk)
                 if _finish(row, handler, Outbox.Status.UNKNOWN, "재조회 불가: 사람 확인 필요"):
                     tally.unknown += 1
+                    worker_needs_human("재조회 불가", source=f"outbox:{row.topic}")  # 상태 확정 뒤
                 return
         attempt.unsure = True  # 여기서부터 끝 쓰기 전까지 터지면 보냈는지 모른다
         try:
@@ -226,7 +232,7 @@ def _retry(
     `lookup` 부터 한다. 거짓이면 표지를 지운다(재조회가 `not_found` 로 끝난 뒤의 보내기 실패 등)."""
     failures = row.attempts
     if len(outbox.RETRY_MINUTES) < failures < row.max_attempts:
-        # 운영 재큐(`requeue`)로 몫이 늘어난 행 — 간격표를 처음부터 다시 돈다.
+        # 간격표보다 몫이 큰 행(운영 재큐·`enqueue(max_attempts>8)`) — 표를 처음부터 다시 돈다.
         failures = (failures - 1) % len(outbox.RETRY_MINUTES) + 1
     delay = outbox.retry_delay(failures)
     if delay is None or row.attempts >= row.max_attempts:
