@@ -110,6 +110,41 @@
       "expect": {
         "row_hash": "0864abc77653d1ca758bb2cf83b13c834370840cc89bfe9baedc56e0eef61572"
       }
+    },
+    {
+      "name": "row_with_replaced_nul",
+      "row": {
+        "chain": "change:01JB0000000000000000000000",
+        "kind": "change",
+        "tenant": "01JB0000000000000000000000",
+        "actor_sub": "7",
+        "actor_kind": "user",
+        "actor_display": "teacher",
+        "via": "mcp",
+        "target_type": "kit_mcp.tool",
+        "target_id": "update_booking",
+        "request_id": "req-1",
+        "ip": "192.0.2.10",
+        "result": "ok",
+        "id": "01JB0000000000000000000004",
+        "chain_seq": 3,
+        "at": "2026-12-01T00:00:02.000000Z",
+        "action": "mcp.tool.called",
+        "changes": {},
+        "meta": {
+          "args": {
+            "title": "a\\u0000b",
+            "ex\\u0000tra": "***"
+          },
+          "outcome": "ok",
+          "tool": "update_booking"
+        },
+        "prev_hash": "f3ca5623f96161ba176c41fd4d3de655cb1489fe15fd67bb673f2ed0e5299898"
+      },
+      "expect": {
+        "canonical": "{\"action\":\"mcp.tool.called\",\"actor_display\":\"teacher\",\"actor_kind\":\"user\",\"actor_sub\":\"7\",\"at\":\"2026-12-01T00:00:02.000000Z\",\"chain\":\"change:01JB0000000000000000000000\",\"chain_seq\":3,\"changes\":{},\"id\":\"01JB0000000000000000000004\",\"ip\":\"192.0.2.10\",\"kind\":\"change\",\"meta\":{\"args\":{\"ex\\\\u0000tra\":\"***\",\"title\":\"a\\\\u0000b\"},\"outcome\":\"ok\",\"tool\":\"update_booking\"},\"prev_hash\":\"f3ca5623f96161ba176c41fd4d3de655cb1489fe15fd67bb673f2ed0e5299898\",\"request_id\":\"req-1\",\"result\":\"ok\",\"target_id\":\"update_booking\",\"target_type\":\"kit_mcp.tool\",\"tenant\":\"01JB0000000000000000000000\",\"via\":\"mcp\"}",
+        "row_hash": "e68cf116c73194ed42f8c007bdd82da1f771085ce7b6d4022fc0d5010e756025"
+      }
     }
   ]
 }

@@ -120,6 +120,44 @@ def _changed(proposal: Proposal, action: str, before: str, after: str, **more: J
 # ── 제안 ──────────────────────────────────────────────────────────────────
 
 
+def _nul_path(value: object, path: str = "payload") -> str | None:
+    """NUL 이 든 첫 자리의 경로(`payload.body`·`payload.extra.0`). 없으면 None."""
+    if isinstance(value, str):
+        return path if "\x00" in value else None
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if isinstance(key, str) and "\x00" in key:
+                return f"{path}.{key.replace(chr(0), '')}"
+            if (found := _nul_path(item, f"{path}.{key}")) is not None:
+                return found
+    elif isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            if (found := _nul_path(item, f"{path}.{index}")) is not None:
+                return found
+    return None
+
+
+def _require_storable(
+    payload: Payload | None = None,
+    *,
+    draft_text: str | None = None,
+    reason: str = "",
+    note: str = "",
+) -> None:
+    """제안 저장소(`payload`·`draft_text`·`reason`·`decision_note`)에 쓰기 전 NUL 을 거부한다.
+
+    제안은 승인 뒤 그대로 실행되는 인자라 NUL 을 다른 글자로 바꿔 두지 않는다 — PostgreSQL 의
+    `text`·`jsonb` 는 NUL 을 저장하지 못한다(`DataError`·HTTP 500)(#141).
+    **권한 검사 뒤**에 부른다 —
+    권한 없는 요청이 `invalid_args` 로 가려져 거부 보안 기록을 잃지 않게."""
+    found = None if payload is None else _nul_path(payload)
+    for name, text in (("draft_text", draft_text), ("reason", reason), ("note", note)):
+        if found is None and text is not None and "\x00" in text:
+            found = name
+    if found is not None:
+        raise InvalidArgs("제안에 담을 수 없는 문자(NUL)가 있다", fields={found: ["nul"]})
+
+
 def propose(
     principal: Principal,
     action_key: str,
@@ -143,6 +181,7 @@ def propose(
             SessionRequired("사람 사용자만 제안할 수 있다"), act.scope, "requester", target=target
         )
     require(principal, act.scope, target)
+    _require_storable(payload, draft_text=draft_text, reason=reason)
     if draft_text is None and act.draft_field is not None:
         raw = payload.get(act.draft_field)
         draft_text = raw if isinstance(raw, str) else ""
@@ -213,6 +252,7 @@ def propose_rule(
         raise InvalidArgs("모르는 동작", fields={"action": ["unknown"]}) from error
     target = act.target_of(payload)
     require(origin, act.scope, target)
+    _require_storable(payload, draft_text=draft_text, reason=reason)
     if draft_text is None and act.draft_field is not None:
         raw = payload.get(act.draft_field)
         draft_text = raw if isinstance(raw, str) else ""
@@ -307,6 +347,7 @@ def approve(
     act = actions.find(proposal.action_key)
     target, _ = _target(proposal)
     require(principal, act.scope, target)
+    _require_storable(draft_text=draft_text, note=note)
     at = now()
     values: dict[str, object] = {
         "status": Proposal.Status.APPROVED,
@@ -351,6 +392,7 @@ def reject(
 ) -> Proposal:
     proposal = _load(proposal_id)
     _decider(principal, proposal)
+    _require_storable(note=note)
     with transaction.atomic():
         won = scoped_update(
             Proposal.objects.filter(

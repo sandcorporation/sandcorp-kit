@@ -151,6 +151,7 @@ def reply(ctx: ActionContext, payload) -> JSON: ...   # ctx.principal · ctx.exe
 
 - 요청자는 사람(`user_id`)이어야 하고 그때 `check(요청자, action.scope, target)` 이 허가여야 한다(거부·제안 0).
 - `draft_text` 를 안 주면 `payload[draft_field]`.
+- 요청자·스코프·객체 규칙 검사를 **모두 지난 뒤**(권한 없는 요청이 `invalid_args` 로 가려져 거부 보안 기록을 잃지 않게), `payload`(키·값, 중첩 포함)·`draft_text`·`reason` 에 NUL(`U+0000`)이 있으면 `invalid_args`(400, `fields` 는 `payload.<경로>`·`draft_text`·`reason` → `["nul"]`)로 거부하고 제안 행을 만들지 않는다. 승인 뒤 그대로 실행되는 인자라 다른 글자로 바꿔 저장하지 않는다(PostgreSQL 은 NUL 을 저장하지 못한다). 규칙 제안(`propose_rule`)도 같다.
 - `ai.proposal.created`.
 
 ### 결정
@@ -164,6 +165,7 @@ def reply(ctx: ActionContext, payload) -> JSON: ...   # ctx.principal · ctx.exe
 | 스코프 `ai.approve` | 403 `insufficient_scope` |
 | 결정자 `user_id` 가 `requested_by_user`·`rule_owner_user` 와 다르다(어느 경로로 요청했든) | 403 `self_approval`(보안 기록) |
 | 승인은 결정자도 그때 `check(결정자, action.scope, target)` | 403 `insufficient_scope` |
+| `draft_text`·`note` 에 NUL(`U+0000`) — 위 권한 검사를 **모두 지난 뒤**(권한 없는 요청이 `invalid_args` 로 가려져 거부 보안 기록을 잃지 않게). `reject` 는 `note` | 400 `invalid_args`(`fields`: `draft_text`·`note` → `["nul"]`), 제안은 그대로 `pending` |
 | 조건부 전이 | 409 `proposal_conflict` |
 
 승인에서 `draft_text` 가 다르면 `payload[draft_field]`·`draft_text` 를 바꾸고 `edited=true`. 승인 커밋 뒤
