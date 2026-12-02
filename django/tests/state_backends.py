@@ -10,7 +10,7 @@ from collections.abc import Callable
 
 from django.db import connection, connections
 
-REFRESH_BACKENDS = ["db"]
+REFRESH_BACKENDS = ["db", "memory"]
 
 
 def skip_reason(backend: str, *, concurrent: bool = False) -> str | None:

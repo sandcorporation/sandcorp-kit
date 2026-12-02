@@ -38,6 +38,8 @@ __all__ = [
     "RefreshTokenStore",
     "distributed_lock",
     "kit_cache",
+    "make_cache",
+    "make_lock",
     "make_refresh_store",
     "refresh_store",
     "reset",
@@ -53,6 +55,27 @@ def make_refresh_store(backend: str, *, redis_url: str = "") -> RefreshTokenStor
         from sandcorp_kit.core.state.db import DbRefreshTokenStore
 
         return DbRefreshTokenStore()
+    if backend == "memory":
+        from sandcorp_kit.core.state.memory import MemoryRefreshTokenStore
+
+        return MemoryRefreshTokenStore()
+    raise NotImplementedError(backend)
+
+
+def make_lock(backend: str, *, redis_url: str = "") -> DistributedLock:
+    if backend == "memory":
+        from sandcorp_kit.core.state.memory import MemoryLock
+
+        return MemoryLock()
+    raise NotImplementedError(backend)
+
+
+def make_cache(backend: str, *, redis_url: str = "") -> KitCache:
+    if backend in ("db", "memory"):
+        # db 백엔드는 새 표(마이그레이션)를 만들지 않는다 — 캐시는 지금처럼 프로세스 안에 둔다.
+        from sandcorp_kit.core.state.memory import MemoryCache
+
+        return MemoryCache()
     raise NotImplementedError(backend)
 
 
@@ -74,11 +97,13 @@ def refresh_store() -> RefreshTokenStore:
 
 
 def distributed_lock() -> DistributedLock:
-    raise NotImplementedError
+    backend = conf.backend_for("lock")
+    return _cached("lock", backend, lambda: make_lock(backend, redis_url=conf.redis_url()))
 
 
 def kit_cache() -> KitCache:
-    raise NotImplementedError
+    backend = conf.backend_for("cache")
+    return _cached("cache", backend, lambda: make_cache(backend, redis_url=conf.redis_url()))
 
 
 def reset() -> None:
