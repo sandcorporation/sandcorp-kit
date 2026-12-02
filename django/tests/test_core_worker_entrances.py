@@ -10,6 +10,7 @@ import logging
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from unittest.mock import patch
 
 import pytest
 from django.core.exceptions import ImproperlyConfigured
@@ -82,13 +83,24 @@ def tenant(db: None) -> Tenant:
     return Tenant.objects.create(slug="hanbit", name="한빛")
 
 
-def _outbox(tenant: Tenant, handler: _Handler, clock: FixedClock, picks: int = 1) -> Outbox:
+def _outbox(
+    tenant: Tenant,
+    handler: _Handler,
+    clock: FixedClock,
+    picks: int = 1,
+    *,
+    extra_steps: bool = True,
+) -> Outbox:
+    """`picks` 바퀴 돌린다. `extra_steps=False` 면 바퀴마다 얹히는 다른 단계(정기 작업 등)를 빼고
+    Outbox 만 돈다 — 시계가 하루씩 가면 그 단계마다 모든 정기 작업이 새로 돌아 시험 비용이 된다."""
     for_this_test(outbox.HANDLERS.override({TOPIC: handler}))
     with with_tenant(tenant):
         row = outbox.enqueue(TOPIC, {"n": 1}, idempotency_key="k1")
-    for _ in range(picks):
-        worker.run_once("w1")
-        clock.advance(24 * 3600)
+    steps = worker._extra_steps if extra_steps else []
+    with patch.object(worker, "_extra_steps", steps):
+        for _ in range(picks):
+            worker.run_once("w1")
+            clock.advance(24 * 3600)
     row.refresh_from_db()
     return row
 
@@ -162,7 +174,11 @@ def test_outbox_transient_retries_then_alerts_when_exhausted(
 ) -> None:
     handler = _Handler(raises=[Transient(f"끊김 {i}") for i in range(outbox.MAX_ATTEMPTS)])
     row = _outbox(tenant, handler, clock, picks=outbox.MAX_ATTEMPTS + 1)
-    assert (row.status, row.attempts, handler.sends) == ("dead", outbox.MAX_ATTEMPTS, 8)
+    assert (row.status, row.attempts, handler.sends) == (
+        "dead",
+        outbox.MAX_ATTEMPTS,
+        outbox.MAX_ATTEMPTS,
+    )
     assert handler.failed_calls == ["dead:끊김 7"]
     assert alerts == [f"worker outbox:{TOPIC}"]
 
@@ -289,9 +305,13 @@ def test_outbox_denied_receiver_exception_keeps_dead(
 def test_outbox_gave_up_receiver_exception_keeps_dead(
     tenant: Tenant, clock: FixedClock, broken_receivers: None
 ) -> None:
-    handler = _Handler(raises=[Transient("잠시")] * 20)
-    row = _outbox(tenant, handler, clock, picks=12)
-    assert row.status == "dead"
+    handler = _Handler(raises=[Transient("잠시")] * outbox.MAX_ATTEMPTS)
+    row = _outbox(tenant, handler, clock, picks=outbox.MAX_ATTEMPTS, extra_steps=False)
+    assert (row.status, row.attempts, handler.sends) == (
+        "dead",
+        outbox.MAX_ATTEMPTS,
+        outbox.MAX_ATTEMPTS,
+    )
 
 
 @pytest.mark.django_db

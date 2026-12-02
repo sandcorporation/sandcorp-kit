@@ -6,10 +6,14 @@
 - 넘으면 한도를 올리지 말고 원인을 줄인다.
 """
 
+import ast
+import importlib.util
 import os
 import resource
+import sys
 import time
 from collections.abc import Generator
+from pathlib import Path
 
 import pytest
 from pytest_django import DjangoDbBlocker
@@ -52,6 +56,24 @@ def pytest_runtest_makereport(
 
 
 _security_writes_seen = 0
+
+
+@pytest.fixture(scope="session")
+def kit_and_demo_parsed() -> dict[Path, tuple[str, ast.Module]]:
+    """`src`·`example` 의 파일 원문·구문 트리 — 저장소를 훑는 검사 시험(`tools/check_*.py`)이
+    나눠 쓴다. 세션에 한 번만 읽고 파싱한다(시험 본문 CPU 한도에 들어가지 않는 준비)."""
+    root = Path(__file__).resolve().parent
+    spec = importlib.util.spec_from_file_location(
+        "check_parse_shared", root.parent / "tools" / "check_tenancy.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    parsed: dict[Path, tuple[str, ast.Module]] = module.parse_paths(
+        [root / "src", root / "example"]
+    )
+    return parsed
 
 
 @pytest.fixture(autouse=True)
