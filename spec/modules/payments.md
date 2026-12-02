@@ -1,19 +1,28 @@
-# payments — 결제 공통·토스 (M9, `kit_payments`)
+# payments — 결제 공통·토스·포트원·일할·정산 (M9, `kit_payments`)
 
-결제 대행사(PG)로 승인·취소·환불을 하고 PG 를 **정본**으로 상태를 맞춘다. 첫 판의 어댑터는 `toss`(토스페이먼츠)와 시험·데모용 `fake` 이다. 포트원·일할 계산·정산은 이 판의 범위 밖이다(설계 §M9, 티켓 K27 이후). HTTP 규약: [`openapi/payments.yaml`](../openapi/payments.yaml). 이벤트: `payments.payment.paid`·`payments.payment.cancelled`·`payments.refund.completed`([`events.md`](../events.md)). 벡터: `spec/vectors/payments/`.
+결제 대행사(PG)로 승인·취소·환불을 하고 PG 를 **정본**으로 상태를 맞춘다. 어댑터는 `toss`(토스페이먼츠)·`portone`(포트원 V2)과 시험·데모용 `fake` 이다. 일할 계산(`prorate`)과 월 정산(`SettlementPeriod`)도 이 모듈에 있다. HTTP 규약: [`openapi/payments.yaml`](../openapi/payments.yaml). 이벤트: `payments.payment.paid`·`payments.payment.cancelled`·`payments.refund.completed`·`payments.settlement.closed`([`events.md`](../events.md)). 벡터: `spec/vectors/payments/`.
 
 ## 어댑터 — Slot `payments.gateway`
 
-키 있는 자리(`keyed`, 키 = PG 이름 `toss`), 테넌트마다 상점(`per_tenant` — 계정 옵션이 상점). 바인딩이 없으면 암묵 `fake` — `DEMO_MODE`·`ALLOW_FAKE`·`TESTING` 밖에서는 해석이 거부된다(E152). 능력(닫힌 집합): `manual_confirm`(승인을 키트가 따로 호출), `partial_cancel`, `virtual_account`.
+키 있는 자리(`keyed`, 키 = PG 이름 `toss`·`portone`), 테넌트마다 상점(`per_tenant` — 계정 옵션이 상점). 바인딩이 없으면 암묵 `fake` — `DEMO_MODE`·`ALLOW_FAKE`·`TESTING` 밖에서는 해석이 거부된다(E152). 능력(닫힌 집합): `manual_confirm`(승인을 키트가 따로 호출), `partial_cancel`, `virtual_account`.
 
 | 어댑터 | 옵션(계정) | 뜻 |
 |---|---|---|
 | `toss` | `SECRET_KEY`(비밀)·`CLIENT_KEY`·`MERCHANT_ID`·`BASE_URL`, 선택 `WEBHOOK_SECRET`(비밀) | 토스페이먼츠 결제 API(v1). 능력: `manual_confirm`·`partial_cancel`·`virtual_account` |
+| `portone` | `API_SECRET`(비밀)·`STORE_ID`·`CHANNEL_KEY`, 선택 `WEBHOOK_SECRET`(비밀, `whsec_<base64>`)·`BASE_URL` | 포트원 V2. 능력: `manual_confirm`·`partial_cancel`·`virtual_account` (아래 「포트원」) |
 | `fake` | 선택 `WEBHOOK_SECRET` | 프로세스 메모리 PG. 시험 고리(`PG.pay`·`set_status`·`fail(op, mode)`·`before_fetch`·`calls`·`cancel_effects`)를 가진다 |
 
 `Gateway`: `prepare(payment) → CheckoutParams`, `confirm(payment, client_result) → PgSnapshot`, `fetch(payment) → PgSnapshot`(`NOT_FOUND_PAYMENT` 면 없음), `cancel(payment, refund) → PgCancel`, `verify_webhook(request) → WebhookEvent`. 어댑터는 PG 응답을 `PgSnapshot`(정규화된 상태·금액·통화·주문 id·PG 거래 id·상점·취소 합계)으로 돌려줄 뿐 `Payment` 를 고치지 않는다 — 저장·결속 검사는 `service` 한 곳이다.
 
 외부 호출은 모두 `core.outbound` 관문의 `configured` 전송기로만 한다. 토스의 Basic 인증 머리는 **정확한 경로**에만 실리고(`Target` 은 접두어가 아니다) 경로가 결제마다 달라 호출마다 그 경로로 전송기를 만든다. 효과 갈래: 요청이 나가기 전 실패(`effect=none`)는 `Transient`, 쓰기 요청 뒤 응답을 잃으면(5xx·시간 초과) `Uncertain`(재조회로 확정), 4xx 는 `GatewayRejected(pg_code)`, 401·403 과 관문 거부는 설정 오류(`KitConfigError`)이다.
+
+### 포트원(`portone`)
+
+포트원 V2 에는 서버 「승인 API」가 없다 — 결제창(SDK)이 결제를 끝내고 서버는 `GET /payments/{paymentId}` 로 **조회해** 상점·결제 id·금액·통화·상태를 결속 검사한다(`complete` = 결과 확인, 클라이언트가 보낸 값은 믿지 않는다). 수동 승인 채널만 서버가 승인을 따로 부른다(`confirm_manual`, 능력 `manual_confirm`) — 그 응답도 믿지 않고 곧바로 조회로 확정한다. 인증 머리(`Authorization: PortOne <API_SECRET>`)는 **정확한 메서드·경로**에만 실린다.
+
+- 취소는 `currentCancellableAmount`(요청 시점의 취소 가능 잔액)를 실어 PG 가 한 번 더 막는다. 취소 응답을 받은 뒤 조회가 실패해도 `Uncertain` 이다 — 취소 효과가 이미 났으므로 「요청이 나가지 않음」으로 돌려 같은 환불을 다시 보내면 안 된다.
+- 웹훅은 Standard Webhooks: `webhook-id`(재전송에도 같은 안정 id)·`webhook-timestamp`·`webhook-signature`(`v1,<base64 HMAC-SHA256(<id>.<timestamp>.<본문>)>`). 서명이 없거나 틀리거나 시각이 5분을 벗어나면 `invalid_signature`. 본문은 믿지 않고 재조회 결과만 반영한다.
+- **운영(live) 설정은 키 있는 자리의 모든 키에 바인딩이 있어야 한다** — `portone` 을 쓰지 않아도 바인딩이 없으면 E152 다(`fake` 는 `DEMO_MODE`·`ALLOW_FAKE`·`TESTING` 밖에서 거부).
 
 ### 기록 고정(recorded resolution)
 
@@ -92,12 +101,39 @@
 
 주기 작업 `payments.refetch`(`*/10 * * * *`, `scope=tenant`, `kit_jobs` 가 깔려 있을 때 자동 등록)와 관리 명령 `manage.py kit_payments refetch [--tenant <slug>]`. 미확정 결제(`pending`·`waiting_deposit`·`unknown`)와 확정 못 한 환불을 PG 에서 다시 조회한다. 24시간(`STUCK_AFTER`) 넘게 풀리지 않으면 `stuck` 으로 세고 운영 알림을 낸다. `manage.py kit_payments webhook <gateway> --tenant <slug>` 는 웹훅 주소를 만든다(비밀은 한 번만 보인다).
 
+## 일할 계산 `prorate`
+
+순수 함수(`payments.prorate`, 벡터 `vectors/payments/prorate.json`) — `prorate(amount, period_start, period_end, effective_at, *, basis, used=None, total=None, rounding) → {used, refundable}`. 정수만 쓴다(부동소수 없음).
+
+- `basis="days"`: 기간은 **양끝 날짜를 포함**한다(전체 일수 = `end − start + 1`). `effective_at`(해지·중단 날짜)은 **서비스가 끝나는 날**이라 그 날 전까지가 쓴 날이다 — 시작일에 해지하면 쓴 날 0, 끝난 다음 날 이후면 전부 쓴 것. 날짜(`date`)만 받는다(시각을 넘기면 `TypeError`; 시간대로 날이 바뀌는 문제는 부르는 쪽이 푼다).
+- `basis="used_sessions"`: `used`·`total` 회차의 비율(`0 ≤ used ≤ total`, `total ≥ 1`).
+- `rounding=Rounding(unit, mode)` 는 **필수 인자**다. 반올림은 **쓴 금액**에 건다(`floor`·`ceil`·`half_up`, 절반은 올림, `unit` ≥ 1) — 그래서 `used + refundable == amount` 가 항상 성립하고 `used` 는 `amount` 를 넘지 않는다. 기본값이 없다: 반올림 단위·방향, 위약금, 학원법 환불 기준 같은 **업종 정책은 키트 밖**(고객 앱, 데모는 `example/policies.py`)이 정한다.
+
+## 정산 — `SettlementPeriod`·`SettlementLine`
+
+결제 매출과 환불을 월 단위로 모아 정산 대상(강사·지점 등)별 줄로 굳힌다.
+
+| 모델 | 칸 |
+|---|---|
+| `SettlementPeriod` | `id`, `tenant`, `key`(테넌트 안 유일, 예 `2026-11`), `starts_at`·`ends_at`(열린 구간 `[시작, 끝)`), `status`(`open`→`closing`→`closed`), `closing_at`, `closed_at`, `version`, `created_at` |
+| `SettlementLine` | `id`, `period`, `kind`(`regular`·`adjustment`), `seq`(대상 안 순번, 정규 0), `target`, `payment_count`, `gross`(매출), `refunded`(환불), `fee`(수수료), `payout`(= gross − refunded − fee, **부호 있음**), `note`, `created_by`, `created_at`. `(tenant, period, target, seq)` 유일 |
+
+- **집계**: 매출 = `paid_at` 이 기간에 든 결제(상태 `paid`·`partial_cancelled`·`cancelled`)의 금액, 환불 = `completed_at` 이 기간에 든 **완료된 `Refund`** 의 금액. 기간은 설정 `SETTLEMENT_TZ`(기본 `Asia/Seoul`)의 달력 월(`month_window`) — 끝은 열린 구간이라 다음 달 0시는 포함하지 않는다. `Refund` 행 없이 PG 에서 직접 취소한 것은 환불로 세지 않는다(조정 줄로 맞춘다).
+- **확장 지점**: `@fee_rule`(줄 초안 `LineDraft` → 수수료 정수 원, 기본 0)과 `@settlement_target`(결제 → 대상 이름, 기본 한 곳 `default`). 둘 다 키 `default` 하나만 둔다. 수수료는 음이 아닌 정수가 아니면(불리언 포함) 구성 오류다.
+- **기간 열기** `open_period(key, starts_at, ends_at)` — 멱등. 같은 key 에 다른 기간이면 `settlement_conflict`(`reason=bounds`), 다른 기간과 겹치면 `overlap`. 테넌트 행을 잠가 동시에 열어도 겹치지 않는다.
+- **닫기**는 두 걸음이다: ① `open → closing`(조건부 UPDATE, 한 트랜잭션) ② 기간 행을 잠그고 정규 줄을 다시 쓴 뒤 `closing → closed` 와 `payments.settlement.closed` 방출. 둘째 걸음이 죽어도 `closing` 이 남아 같은 호출·`sweep` 이 이어서 닫는다 — 줄은 항상 다시 쓰므로 두 번 닫아도 결과가 같다. 아직 끝나지 않은 기간은 닫을 수 없다(409).
+- **마감 불변**: 닫힌 기간의 정규 줄과 기간 행은 바꾸거나 지울 수 없다(`settlement_period_closed`) — 모델 `save`·`delete`, QuerySet `update`·`delete`·`bulk_update`·`bulk_create`, `unscoped()` 로도 막는다. 고칠 것은 **조정 줄**을 더한다(`adjust` — 닫힌 기간만, `seq = 대상 안 최대 + 1`, 줄은 추가만 된다).
+- **차이 보고** `drift(period)`: 닫은 뒤 기간 안으로 확정된 결제(늦게 온 웹훅·재조회)나 환불이 줄 합계와 다르면 대상별 차이를 돌려준다. 자동으로 고치지 않는다 — 사람이 조정 줄로 맞춘다.
+- **작업**: `payments.settlement.close`(매월 1일 03:00, 테넌트 범위, `missed=run_once`) — 지난달 기간을 열고 닫는다. `payments.settlement.sweep`(매시 30분, `missed=skip`) — 끝난 열린 기간을 닫고 `closing` 에 멈춘 기간을 잇는다.
+- **입구**: HTTP([`openapi/payments.yaml`](../openapi/payments.yaml))·관리 명령 `kit_payments settlement close|drift [--tenant] [--period]`·위 작업이 같은 서비스 함수를 지난다. 다른 테넌트의 기간은 404.
+
 ## 이벤트
 
 `declare_event` 선언(`core.events.emit`, 구독자는 커밋 뒤 배달). 본문(`payload`)은 id·금액만 — PG 거래 id·영수증 주소·카드 정보는 넣지 않는다. 자세한 칸은 [`events.md`](../events.md).
 
 - `payments.payment.paid` / `payments.payment.cancelled` — 상태 사건은 (결제, 새 상태, 새 판)마다 하나이고 `event_id = <결제>:<상태>:<판>` 이라 같은 사건은 한 번만 배달된다.
 - `payments.refund.completed` — 환불이 `completed` 로 쓰인 트랜잭션 안.
+- `payments.settlement.closed` — 정산 기간이 `closed` 로 쓰인 트랜잭션 안. `event_id = <기간>:closed`.
 
 ## 스코프·권한
 
@@ -106,6 +142,8 @@
 | `payments.pay` | `prepare`·`complete`·`confirm` |
 | `payments.read` | 결제 조회 |
 | `payments.refund` | `request_refund` |
+| `payments.settle` | 정산 닫기·조정 줄 더하기 |
+| `payments.settle_read` | 정산 기간·줄 조회 |
 
 모든 입구가 같은 서비스 함수를 지난다 — HTTP·웹훅·관리 명령·주기 작업. 결제·환불·웹훅 주소는 테넌트 격리 모델이고 다른 테넌트의 결제는 404 다. 웹훅 주소 토큰은 한 테넌트·한 계정에만 묶인다.
 
@@ -119,6 +157,8 @@
 | `refund_not_allowed` | 409 | `extra.reason`: `exceeds`·`state`·`partial`·`idempotency` |
 | `order_not_payable` | 409 | 이미 진행 중이거나 결제된 주문 |
 | `payment_rejected` | 400 | PG 가 거절(`extra.pg_code`) |
+| `settlement_conflict` | 409 | 정산 기간을 이 상태·값으로 다룰 수 없다 — `extra.reason`: `overlap`·`bounds`·`state` |
+| `settlement_period_closed` | 409 | 마감한 기간의 정규 줄·기간은 바꿀 수 없다 |
 | `payment_uncertain` | 500 | 응답을 잃었고 재조회로도 못 정했다 — 사람이 본다 |
 | `invalid_signature` | 401 | 웹훅 서명 불일치 |
 
@@ -129,6 +169,8 @@
 ## 시험·벡터
 
 - `vectors/payments/recorded/toss/*.json` — 토스 문서 예시를 옮긴 응답 고정본(실계정 녹화는 L01). 어댑터는 `FakeNetwork` 로 이것을 재생한다.
+- `vectors/payments/recorded/portone/*.json` — 포트원 V2 문서 예시를 옮긴 응답 고정본(조회·취소·오류·웹훅 본문, 실계정 녹화는 L01).
+- `vectors/payments/prorate.json` — 일할 계산 값과 오류 입력(`days`·`used_sessions`·반올림 모드).
 - `vectors/payments/transitions-payment.json`·`transitions-refund.json` — 전이표 `as_table()`.
 - 갱신 순서 시험: A 가 `paid` 를 조회한 뒤 멈추고 B(취소 웹훅)가 `cancelled` 를 저장하면 A 의 저장은 영향 행 0 → 재조회 → 최종 `cancelled`(되돌림 0). 환불 응답과 주기 재조회가 겹쳐도 쓰기는 한 번.
 
@@ -137,8 +179,9 @@
 - `Course.fee`(원, 기본 0) — 수강료 0 인 수업은 결제할 수 없다.
 - 주문 해석기 `booking:<예약 id>` — 신청(`requested`) 예약만, 금액은 수업 수강료.
 - 구독자 `demo.booking_paid` — `payments.payment.paid` → 예약 확정(확정 메일은 알림 큐에 쌓는다). 다시 배달돼도 한 번. 승인 뒤 만료된 예약도 확정, 취소된 예약은 두고 사람이 판단한다.
+- 중도 환불 정책 `example/policies.py` — `prorate` 에 쓴 금액 10원 단위 올림(`Rounding(10, "ceil")`)을 걸어 돌려줄 금액을 계산하고, 그 금액으로 환불한다. 정산 수수료 규칙은 (매출 − 환불)의 3% 원 단위 내림. 월 정산은 매월 1일 작업이 지난달을 닫는다(`payments.settle_read`·`payments.settle` 는 `admin` 역할의 `payments.*` 에 든다).
 - 환불: MCP 도구 `refund_payment`(`payments.refund`, `approval="human"`)는 제안만 만든다. 다른 직원이 웹 세션(최근 인증)에서 승인하면 동작 `payments.refund` 가 `request_refund(idempotency_key=<제안 id>)` 를 부른다. 같은 토큰으로 승인할 수 없고 자기 요청은 승인할 수 없다.
 
 ## 범위 밖
 
-포트원 어댑터, 일할 계산(`prorate`), 정산(`SettlementPeriod`·`SettlementLine`), 가상계좌 데모, 정기결제·빌링키, 현금영수증·세금계산서, 결제수단 관리 화면.
+가상계좌 데모, 정기결제·빌링키, 현금영수증·세금계산서, 결제수단 관리 화면.

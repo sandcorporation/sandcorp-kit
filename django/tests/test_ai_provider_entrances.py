@@ -85,7 +85,7 @@ RULES: dict[str, tuple[dict[str, Any], bool, type[Exception], str]] = {  # Any: 
 # 않으면 E152)
 LIVE_STORAGE_SLOT: dict[str, Any] = {  # Any: 설정
     "storage.backend": "local",
-    "payments.gateway": {"toss": "toss"},
+    "payments.gateway": {"toss": "toss", "portone": "portone"},
 }
 LIVE_STORAGE: dict[str, Any] = {  # Any: 설정
     "storage.backend": {"local": {"default": {"ID": "files", "OPTIONS": {"ROOT": "/srv/files"}}}},
@@ -95,7 +95,18 @@ LIVE_STORAGE: dict[str, Any] = {  # Any: 설정
                 "ID": "toss-live",
                 "OPTIONS": {"SECRET_KEY": "sk", "CLIENT_KEY": "ck", "MERCHANT_ID": "mid"},
             }
-        }
+        },
+        "portone": {
+            "default": {
+                "ID": "portone-live",
+                "OPTIONS": {
+                    "API_SECRET": "ps",
+                    "STORE_ID": "store-1",
+                    "CHANNEL_KEY": "ck",
+                    "WEBHOOK_SECRET": "whsec_cG9ydG9uZQ==",
+                },
+            }
+        },
     },
 }
 # 통과: 공개 데모(fake) / 운영(anthropic 계정) / 운영(별칭 이름 `mine` 을 openai 의 `main` 계정에)

@@ -1,12 +1,13 @@
 openapi: 3.1.0
 info:
-  title: sandcorp-kit payments — 결제 공통·토스
+  title: sandcorp-kit payments — 결제·정산
   version: 0.1.0
   description: >-
     규약 본문은 spec/modules/payments.md. 데모(django/example)는 `/kit/payments/` 아래에 둔다.
     시작·승인·수동 승인은 스코프 `payments.pay`, 조회는 `payments.read`. 다른 테넌트의 결제는
     404. 금액은 서버가 주문에서 다시 계산하므로 요청 본문의 금액은 받지 않는다. 오류 형식은
-    core.yaml 과 같다. 환불은 사람 승인 동작이라 이 문서의 HTTP 입구가 아니다(ai.yaml 승인 큐).
+    core.yaml 과 같다. 환불은 사람 승인 동작이라 이 문서의 HTTP 입구가 아니다(ai.yaml 승인 큐). 정산 조회는
+    `payments.settle_read`, 닫기·조정은 `payments.settle`(없으면 403).
 tags:
   - name: payments
 paths:
@@ -119,6 +120,87 @@ paths:
         "401": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
+  /kit/payments/settlements:
+    get:
+      tags: [payments]
+      operationId: listSettlements
+      summary: 정산 기간 목록
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+      responses:
+        "200":
+          description: 기간(최근 순)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [periods]
+                properties:
+                  periods:
+                    type: array
+                    items: {$ref: "#/components/schemas/SettlementPeriod"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /kit/payments/settlements/{id}:
+    get:
+      tags: [payments]
+      operationId: getSettlement
+      summary: 정산 기간 하나와 줄(정규 + 조정)
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/PaymentId"
+      responses:
+        "200":
+          description: 기간과 줄
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SettlementDetail"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /kit/payments/settlements/{id}/close:
+    post:
+      tags: [payments]
+      operationId: closeSettlement
+      summary: 정산 기간 닫기(멱등 — 이미 닫혔으면 그대로)
+      description: 끝나지 않은 기간은 409(`settlement_conflict`, `reason=state`).
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/PaymentId"
+      responses:
+        "200":
+          description: 닫힌 기간
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SettlementPeriod"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /kit/payments/settlements/{id}/adjustments:
+    post:
+      tags: [payments]
+      operationId: adjustSettlement
+      summary: 조정 줄 더하기(마감한 기간만)
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/PaymentId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Adjustment"}
+      responses:
+        "201":
+          description: 더한 줄
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SettlementLine"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
   /kit/payments/webhooks/{gateway}/{token}/:
     post:
       tags: [payments]
@@ -202,6 +284,48 @@ components:
         fields:
           type: object
           additionalProperties: {type: array, items: {type: string}}
+    SettlementPeriod:
+      type: object
+      required: [id, key, starts_at, ends_at, status, closed_at]
+      properties:
+        id: {type: string}
+        key: {type: string, example: "2026-11"}
+        starts_at: {type: string, format: date-time}
+        ends_at: {type: string, format: date-time, description: 열린 구간의 끝(이 시각은 포함하지 않는다)}
+        status: {type: string, enum: [open, closing, closed]}
+        closed_at: {type: [string, "null"], format: date-time}
+    SettlementLine:
+      type: object
+      required: [id, kind, seq, target, payment_count, gross, refunded, fee, payout, note]
+      properties:
+        id: {type: string}
+        kind: {type: string, enum: [regular, adjustment]}
+        seq: {type: integer}
+        target: {type: string}
+        payment_count: {type: integer}
+        gross: {type: integer}
+        refunded: {type: integer}
+        fee: {type: integer}
+        payout: {type: integer, description: "gross − refunded − fee (부호 있음)"}
+        note: {type: string}
+    SettlementDetail:
+      allOf:
+        - $ref: "#/components/schemas/SettlementPeriod"
+        - type: object
+          required: [lines]
+          properties:
+            lines:
+              type: array
+              items: {$ref: "#/components/schemas/SettlementLine"}
+    Adjustment:
+      type: object
+      required: [target, note]
+      properties:
+        target: {type: string}
+        gross: {type: integer, default: 0}
+        refunded: {type: integer, default: 0}
+        fee: {type: integer, default: 0}
+        note: {type: string}
     Prepare:
       type: object
       required: [order_ref, gateway]

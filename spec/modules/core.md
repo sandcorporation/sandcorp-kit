@@ -834,6 +834,8 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `payment_mismatch` | 409 | PG 응답·결제창 결과가 키트 결제와 맞지 않는다 — `reasons` 는 어긋난 칸 이름(쉼표)(payments) |
 | `refund_not_allowed` | 409 | 환불할 수 없다 — `reason` ∈ state·exceeds·partial·idempotency(payments) |
 | `order_not_payable` | 409 | 이 주문은 지금 결제를 시작할 수 없다(진행 중·결제됨)(payments) |
+| `settlement_conflict` | 409 | 정산 기간을 이 상태·값으로 다룰 수 없다 — `reason` ∈ overlap·bounds·state(payments) |
+| `settlement_period_closed` | 409 | 마감한 정산 기간의 정규 줄은 바꿀 수 없다 — 조정 줄로 더한다(payments) |
 | `payment_rejected` | 400 | PG 가 요청을 확정적으로 거절했다 — `pg_code`(payments) |
 | `payment_uncertain` | 500 | 요청이 나간 뒤 결과를 모른다 — 재조회로 확정한다(payments) |
 | `ai_budget_exceeded` | 429 | 이번 달 AI 한도를 넘어 호출하지 않았다. `run` 은 실행 id(ai) |
@@ -957,6 +959,8 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | http | `payment_mismatch` | 409 | `payments.errors.PaymentMismatch` |  |  | `reasons` | `core/compat/errors/http.json#payments_errors_PaymentMismatch` |
 | http | `refund_not_allowed` | 409 | `payments.errors.RefundNotAllowed` |  |  | `reason` | `core/compat/errors/http.json#payments_errors_RefundNotAllowed` |
 | http | `order_not_payable` | 409 | `payments.errors.OrderNotPayable` |  |  | `status` | `core/compat/errors/http.json#payments_errors_OrderNotPayable` |
+| http | `settlement_conflict` | 409 | `payments.errors.SettlementConflict` |  |  | `reason` | `core/compat/errors/http.json#payments_errors_SettlementConflict` |
+| http | `settlement_period_closed` | 409 | `payments.errors.PeriodClosed` |  |  |  | `core/compat/errors/http.json#payments_errors_PeriodClosed` |
 | http | `payment_rejected` | 400 | `payments.errors.GatewayRejected` |  |  | `pg_code` | `core/compat/errors/http.json#payments_errors_GatewayRejected` |
 | http | `payment_uncertain` | 500 | `payments.errors.Uncertain` |  |  |  | `core/compat/errors/http.json#payments_errors_Uncertain` |
 | http | `invalid_signature` | 401 | `payments.errors.WebhookRejected` |  | 보안 기록 `payments.webhook` |  | `core/compat/errors/http.json#payments_errors_WebhookRejected` |

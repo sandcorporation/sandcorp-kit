@@ -71,3 +71,16 @@ class OrderNotPayable(Conflict):
     마지막 결제 시도의 상태."""
 
     code = "order_not_payable"
+
+
+class SettlementConflict(Conflict):
+    """정산 기간을 이 상태·값으로 다룰 수 없다. `extra.reason` ∈ overlap(다른 기간과 겹침)·
+    bounds(같은 key 에 다른 기간)·state(조정은 마감한 기간에만)."""
+
+    code = "settlement_conflict"
+
+
+class PeriodClosed(Conflict):
+    """마감한 정산 기간의 정규 줄·기간은 바꿀 수 없다 — 고칠 것은 조정 줄(`adjustment`)로 더한다."""
+
+    code = "settlement_period_closed"

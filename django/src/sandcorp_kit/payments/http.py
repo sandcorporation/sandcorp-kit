@@ -7,6 +7,11 @@
 | `POST payments/<id>/confirm` | 결제 토큰 `{payment_token}` 승인(수동 승인 PG 만, 아니면 501) |
 | `GET payments/<id>` | 결제 하나 |
 
+| `GET settlements` | 정산 기간 목록(`payments.settle_read`) |
+| `GET settlements/<id>` | 기간 하나와 줄(정규 + 조정) |
+| `POST settlements/<id>/close` | 기간 닫기(`payments.settle`, 끝난 것만) |
+| `POST settlements/<id>/adjustments` | 조정 줄 더하기 `{target, gross, refunded, fee, note}`(201) |
+
 환불은 이 길에 없다 — 사람 승인(M3 `approval="human"`)을 거치는 앱 쪽 입구가
 `service.request_refund` 를 부른다. 웹훅은 `payments.webhooks`.
 """
@@ -22,9 +27,10 @@ from django.views.decorators.http import require_GET, require_POST
 
 from sandcorp_kit.core.errors import InvalidArgs
 from sandcorp_kit.core.principal import Principal
-from sandcorp_kit.payments import service
+from sandcorp_kit.payments import service, settlement
 from sandcorp_kit.payments.gateway import CheckoutParams
-from sandcorp_kit.payments.models import Payment
+from sandcorp_kit.payments.models import Payment, SettlementLine, SettlementPeriod
+from sandcorp_kit.perm.check import require
 
 PrincipalOf = Callable[[HttpRequest], Principal]
 _DUMPS = {"ensure_ascii": False}
@@ -45,6 +51,32 @@ def payment_json(payment: Payment) -> dict[str, object]:
         "cancelled_amount": payment.cancelled_amount,
         "needs_review": bool(payment.mismatch),
         "created_at": payment.created_at.isoformat(),
+    }
+
+
+def period_json(period: SettlementPeriod) -> dict[str, object]:
+    return {
+        "id": period.pk,
+        "key": period.key,
+        "starts_at": period.starts_at.isoformat(),
+        "ends_at": period.ends_at.isoformat(),
+        "status": period.status,
+        "closed_at": None if period.closed_at is None else period.closed_at.isoformat(),
+    }
+
+
+def line_json(line: SettlementLine) -> dict[str, object]:
+    return {
+        "id": line.pk,
+        "kind": line.kind,
+        "seq": line.seq,
+        "target": line.target,
+        "payment_count": line.payment_count,
+        "gross": line.gross,
+        "refunded": line.refunded,
+        "fee": line.fee,
+        "payout": line.payout,
+        "note": line.note,
     }
 
 
@@ -73,6 +105,14 @@ def _text(body: Mapping[str, object], name: str) -> str:
     value = body.get(name)
     if not isinstance(value, str) or not value:
         raise InvalidArgs(f"{name} 이 필요하다", fields={name: ["required"]})
+    return value
+
+
+def _integer(body: Mapping[str, object], name: str) -> int:
+    """정수 칸 — 없으면 0, 문자열·소수·불리언은 거부."""
+    value = body.get(name, 0)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise InvalidArgs(f"{name} 은 정수", fields={name: ["invalid"]})
     return value
 
 
@@ -116,7 +156,51 @@ def payments_urls(principal_of: PrincipalOf) -> list[URLPattern]:
         payment = service.get_payment(principal_of(request), payment_id)
         return JsonResponse(payment_json(payment), json_dumps_params=_DUMPS)
 
+    @require_GET
+    def settlements(request: HttpRequest) -> JsonResponse:
+        found = settlement.list_periods(principal_of(request))
+        return JsonResponse({"periods": [period_json(p) for p in found]}, json_dumps_params=_DUMPS)
+
+    @require_GET
+    def settlement_detail(request: HttpRequest, period_id: str) -> JsonResponse:
+        period, lines = settlement.lines_of(principal_of(request), period_id)
+        body = {**period_json(period), "lines": [line_json(line) for line in lines]}
+        return JsonResponse(body, json_dumps_params=_DUMPS)
+
+    @require_POST
+    def settlement_close(request: HttpRequest, period_id: str) -> JsonResponse:
+        period = settlement.close(principal_of(request), period_id)
+        return JsonResponse(period_json(period), json_dumps_params=_DUMPS)
+
+    @require_POST
+    def settlement_adjust(request: HttpRequest, period_id: str) -> JsonResponse:
+        who = principal_of(request)
+        require(
+            who, settlement.SCOPE_SETTLEMENT
+        )  # 본문보다 먼저 — 스코프 없는 요청은 본문과 무관하게 403
+        body = _body(request)
+        line = settlement.adjust(
+            who,
+            period_id,
+            target=_text(body, "target"),
+            gross=_integer(body, "gross"),
+            refunded=_integer(body, "refunded"),
+            fee=_integer(body, "fee"),
+            note=_text(body, "note"),
+        )
+        return JsonResponse(line_json(line), status=201, json_dumps_params=_DUMPS)
+
     return [
+        path("settlements", settlements, name="kit-payments-settlements"),
+        path(
+            "settlements/<str:period_id>/close", settlement_close, name="kit-payments-settle-close"
+        ),
+        path(
+            "settlements/<str:period_id>/adjustments",
+            settlement_adjust,
+            name="kit-payments-settle-adjust",
+        ),
+        path("settlements/<str:period_id>", settlement_detail, name="kit-payments-settlement"),
         path("prepare", prepare, name="kit-payments-prepare"),
         path("payments/<str:payment_id>/complete", complete, name="kit-payments-complete"),
         path("payments/<str:payment_id>/confirm", confirm, name="kit-payments-confirm"),

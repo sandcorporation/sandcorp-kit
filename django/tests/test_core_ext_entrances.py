@@ -70,7 +70,7 @@ GOOD: dict[str, dict[str, Any]] = {  # Any: 설정
         "SLOTS": {
             "notify.channel": {"email": "smtp"},
             "storage.backend": "local",
-            "payments.gateway": {"toss": "toss"},
+            "payments.gateway": {"toss": "toss", "portone": "portone"},
         },
         "ADAPTERS": {
             "storage.backend": {
@@ -82,7 +82,18 @@ GOOD: dict[str, dict[str, Any]] = {  # Any: 설정
                         "ID": "toss-live",
                         "OPTIONS": {"SECRET_KEY": "sk", "CLIENT_KEY": "ck", "MERCHANT_ID": "mid"},
                     }
-                }
+                },
+                "portone": {
+                    "default": {
+                        "ID": "portone-live",
+                        "OPTIONS": {
+                            "API_SECRET": "ps",
+                            "STORE_ID": "store-1",
+                            "CHANNEL_KEY": "ck",
+                            "WEBHOOK_SECRET": "whsec_cG9ydG9uZQ==",
+                        },
+                    }
+                },
             },
         },
     },

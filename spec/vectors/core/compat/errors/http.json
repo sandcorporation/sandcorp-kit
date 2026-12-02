@@ -1629,6 +1629,68 @@
       }
     },
     {
+      "name": "payments_errors_SettlementConflict",
+      "class": "sandcorp_kit.payments.errors.SettlementConflict",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        },
+        "extra": {
+          "reason": "overlap"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "settlement_conflict",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          },
+          "reason": "overlap"
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "payments_errors_PeriodClosed",
+      "class": "sandcorp_kit.payments.errors.PeriodClosed",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "settlement_period_closed",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
       "name": "payments_errors_Uncertain",
       "class": "sandcorp_kit.payments.errors.Uncertain",
       "args": [

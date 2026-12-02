@@ -49,6 +49,7 @@
 | `core/compat/transitions/jobrun.json` | 옮기기 전 JobRun 집기 경계(재시도 대기·만료·부모 무임대), 임대 길이(본문 `LEASE_MARGIN + timeout`·부모·미등록 `LEASE_MARGIN`) | `django/tests/test_vectors_core_compat_transitions.py` |
 | `core/outbox/transitions.json` | Outbox 전이표 `as_table()`(`requeue` 수동 간선 포함) | `django/tests/test_core_transitions_outbox_jobrun.py` |
 | `jobs/transitions.json` | JobRun 전이표 `as_table()` | `django/tests/test_core_transitions_outbox_jobrun.py` |
+| `payments/prorate.json` | 일할 계산 입력 → `{used, refundable}`, 오류 입력 | `django/tests/test_payments_prorate.py` |
 | `payments/transitions-payment.json`·`payments/transitions-refund.json` | Payment·Refund 전이표 `as_table()` | `django/tests/test_payments_transitions.py` |
 | `core/transitions/kit-testapp-ticket.json` | 전이표 `as_table()` 모양 — 시험 모델 Ticket(임대 만료 회수·ANY·manual) | `django/tests/test_core_transitions.py` |
 | `notify/sms-length.json` | SMS·LMS 길이(EUC-KR 바이트)·인코딩 불가 글자 위치 | `django/tests/test_vectors_notify_length.py` |
@@ -204,5 +205,7 @@ MCP 벡터는 규격 판 폴더(`mcp/<판>/`) 아래에 둔다 — `vector` 값�
 `ids`·`next`(목록 항목의 예약 이름 순서, `next_cursor` 가 있는지), `structured`(`structuredContent` 에 들어 있어야 할 부분). `null` 인 키는 보지 않는다.
 
 `notify/recorded/solapi/` 는 대행사 응답 고정본이다(문서 예시를 옮긴 것, 실계정 녹화는 L02).
+
+`payments/recorded/portone/` 는 포트원 V2 응답 고정본이다(문서 예시를 옮긴 것, 실계정 녹화는 L01). 결제 조회(준비·결제됨·부분 취소·취소됨·실패·가상계좌 발급·취소 진행), 취소 응답, 오류(`PAYMENT_NOT_FOUND`·`PAYMENT_ALREADY_CANCELLED`·`CANCEL_AMOUNT_EXCEEDS_CANCELLABLE_AMOUNT`·인증 실패), 웹훅 본문을 담고 `django/tests/test_payments_portone.py` 가 `FakeNetwork` 로 재생한다.
 
 `payments/recorded/toss/` 는 토스페이먼츠 응답 고정본이다(문서 예시를 옮긴 것, 실계정·샌드박스 녹화는 L01). 승인·재조회·취소 응답, 오류 코드(`ALREADY_PROCESSED_PAYMENT`·`NOT_FOUND_PAYMENT`·`EXCEED_CANCEL_AMOUNT`·인증 실패), 상태 웹훅 본문을 담고 `django/tests/test_payments_toss.py` 가 `FakeNetwork` 로 재생한다.
