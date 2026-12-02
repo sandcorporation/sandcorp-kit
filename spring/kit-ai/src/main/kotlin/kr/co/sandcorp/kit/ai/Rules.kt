@@ -239,7 +239,7 @@ class Rules(
     private fun fresh(id: String): RuleRun = tx.execute { em.createQuery("select r from RuleRun r where r.id = :id", RuleRun::class.java).setParameter("id", id).singleResult.also { em.refresh(it) } } // 워커는 트랜잭션 밖에서 부른다
 
     /** 끝 상태를 쓴다 — 내가 잡은 회차(`attempts`)이고 임대가 살아 있을 때만(E2 #81). 임대가 끝났으면 쓰지 않는다. */
-    private fun close(run: RuleRun, status: String, failure: String = "", aiRun: AiRun? = null, proposal: Proposal? = null): RuleRun {
+    private fun close(run: RuleRun, status: String, failure: String = "", aiRun: AiRun? = null, proposal: Proposal? = null): RuleRun = tx.execute { // 워커는 트랜잭션 밖에서 부른다 — 모든 마감 경로가 자기 트랜잭션을 연다(바깥이 있으면 합류)
         val now = KitClock.now()
         update(
             "update RuleRun r set r.status = :s, r.failure = :f, r.leaseUntil = null, r.finishedAt = :now" + (if (aiRun != null) ", r.aiRun = :ai" else "") + (if (proposal != null) ", r.proposal = :p" else "") +
@@ -247,7 +247,7 @@ class Rules(
             mutableMapOf<String, Any?>("s" to status, "f" to failure, "now" to now, "id" to run.id, "t" to tenantId(), "running" to RunStatus.RUNNING, "a" to run.attempts)
                 .also { if (aiRun != null) it["ai"] = aiRun; if (proposal != null) it["p"] = proposal },
         )
-        return fresh(run.id)
+        fresh(run.id)
     }
 
     private fun claim(id: String): RuleRun? {

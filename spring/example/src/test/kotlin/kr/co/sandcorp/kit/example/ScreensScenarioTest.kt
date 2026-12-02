@@ -387,4 +387,15 @@ class ScreensScenarioTest {
         assertEquals(0, runs().size)
         assertTrue(TenantRuntime.with(hanbit) { tx { !em.find(Rule::class.java, rule["id"].asLong()).enabled } })
     }
+
+    @Test
+    fun `꺼진 규칙의 걸림은 트랜잭션 밖에서도 skipped 로 마감된다`() {
+        val rule = install().first()
+        book()
+        http("manager", "PATCH", "/kit/ai/rules/${rule.id}", """{"enabled":false}""").andExpect(status().isOk)
+        assertEquals(1, processDue()["processed"])
+        val run = runs().single()
+        assertEquals(RunStatus.SKIPPED, run.status)
+        assertEquals("rule_disabled", run.failure)
+    }
 }
