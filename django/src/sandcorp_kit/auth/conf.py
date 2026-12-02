@@ -23,7 +23,11 @@ class AuthSettings:
     reset_url: str = ""
     # 서명 개인키·TOTP 비밀을 암호화하는 키(아무 길이 문자열). 쓸 때 없으면 설정 오류.
     key_encryption_key: str = ""
+    # 로그인 실패·잠금 감사에 입력한 아이디를 어떻게 남기나: raw · hash · omit.
+    login_id_in_audit: str = "raw"
 
+
+LOGIN_ID_IN_AUDIT_MODES = ("raw", "hash", "omit")
 
 _FIELDS = {
     "LOCK_FAILURES": "lock_failures",
@@ -34,6 +38,7 @@ _FIELDS = {
     "TOTP_ISSUER": "totp_issuer",
     "RESET_URL": "reset_url",
     "KEY_ENCRYPTION_KEY": "key_encryption_key",
+    "LOGIN_ID_IN_AUDIT": "login_id_in_audit",
 }
 
 
@@ -63,7 +68,52 @@ def modes() -> frozenset[str]:
     return frozenset(cast(Sequence[str], value))
 
 
+def login_id_in_audit() -> str:
+    """`LOGIN_ID_IN_AUDIT`(기본 `raw`). 모르는 값은 설정 오류 — 기동 때 검사가 잡는다."""
+    value = auth_section().get("LOGIN_ID_IN_AUDIT", "raw")
+    if value not in LOGIN_ID_IN_AUDIT_MODES:
+        raise ImproperlyConfigured(
+            f"SANDCORP_KIT['AUTH']['LOGIN_ID_IN_AUDIT'] 는 {'·'.join(LOGIN_ID_IN_AUDIT_MODES)}"
+            f" 중 하나: {value!r}"
+        )
+    return str(value)
+
+
 def auth_settings() -> AuthSettings:
     section = auth_section()
     values = {attr: section[key] for key, attr in _FIELDS.items() if key in section}
     return AuthSettings(**values)  # type: ignore[arg-type]
+
+
+def protected_paths() -> tuple[str, ...]:
+    """`AUTH["PROTECTED_PATHS"]` — Bearer 를 검증할 경로 접두. 없거나 비어 있으면 빈 튜플
+    (= 전 경로).
+
+    접두는 `/` 로 시작하는 문자열 목록이다. 문자열 하나·`/` 로 시작하지 않는 값은 설정 오류."""
+    value = auth_section().get("PROTECTED_PATHS")
+    if value is None:
+        return ()
+    if isinstance(value, str) or not isinstance(value, Sequence):
+        raise ImproperlyConfigured(
+            "SANDCORP_KIT['AUTH']['PROTECTED_PATHS'] 는 접두 목록이어야 한다"
+        )
+    bad = [v for v in value if not isinstance(v, str) or not v.startswith("/")]
+    if bad:
+        raise ImproperlyConfigured(
+            f"SANDCORP_KIT['AUTH']['PROTECTED_PATHS'] 는 '/' 로 시작하는 접두여야 한다: {bad!r}"
+        )
+    return tuple(cast(Sequence[str], value))
+
+
+def path_is_protected(path: str, prefixes: Sequence[str]) -> bool:
+    """`path` 가 접두의 경로 경계에 맞나(`/api` 는 `/api/x` 에 맞고 `/apiary` 에는 안 맞는다)."""
+    return any(
+        (root := prefix.rstrip("/")) == "" or path == root or path.startswith(root + "/")
+        for prefix in prefixes
+    )
+
+
+def bearer_applies(path: str) -> bool:
+    """이 경로에서 Bearer 를 읽는가. 설정이 없으면 전 경로(지금 동작)."""
+    prefixes = protected_paths()
+    return not prefixes or path_is_protected(path, prefixes)

@@ -9,6 +9,6 @@ class McpConfig(AppConfig):
     def ready(self) -> None:
         from django.utils.module_loading import autodiscover_modules
 
-        from sandcorp_kit.mcp import registry  # noqa: F401 — 등록부(봉인 전에)
+        from sandcorp_kit.mcp import checks, registry  # noqa: F401 — 점검·등록부(봉인 전에)
 
         autodiscover_modules("mcp_tools")  # 앱마다 `mcp_tools.py` 의 `@tool` 을 등록한다

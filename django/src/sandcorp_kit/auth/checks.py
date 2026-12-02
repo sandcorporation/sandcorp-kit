@@ -2,14 +2,25 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import urllib.parse
+from collections.abc import Mapping, Sequence
+from typing import cast
 
 from django.apps import AppConfig
 from django.conf import settings
 from django.core.checks import CheckMessage, Error, Tags, Warning, register
 from django.core.exceptions import ImproperlyConfigured
 
-from sandcorp_kit.auth.conf import RESOURCE_SERVER, auth_section, modes
+from sandcorp_kit.auth.conf import (
+    RESOURCE_SERVER,
+    auth_section,
+    login_id_in_audit,
+    modes,
+    path_is_protected,
+    protected_paths,
+)
+from sandcorp_kit.auth.tokens import parse_scope_map
+from sandcorp_kit.core.conf import kit_settings
 
 _CSRF = "django.middleware.csrf.CsrfViewMiddleware"
 _BOUNDARY = "sandcorp_kit.auth.middleware.CredentialBoundary"
@@ -44,4 +55,81 @@ def check_modes(app_configs: Sequence[AppConfig] | None = None, **_: object) -> 
     if auth_section().get("TRUSTED_ISSUERS") and RESOURCE_SERVER not in on:
         msg = "TRUSTED_ISSUERS 가 있지만 MODES 에 resource_server 가 없어 쓰이지 않는다"
         return [Warning(msg, id="kit_auth.W006")]
+    return []
+
+
+@register()
+def check_scope_maps(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """`TRUSTED_ISSUERS[i]["scope_map"]` 의 값은 스코프 패턴이어야 한다(키는 발급자 마음)."""
+    issuers = auth_section().get("TRUSTED_ISSUERS") or []
+    if not isinstance(issuers, Sequence) or isinstance(issuers, str):
+        return []
+    found: list[CheckMessage] = []
+    for index, entry in enumerate(issuers):
+        if not isinstance(entry, Mapping):
+            continue
+        try:
+            parse_scope_map(entry.get("scope_map"))
+        except ImproperlyConfigured as exc:
+            found.append(Error(f"TRUSTED_ISSUERS[{index}]: {exc}", id="kit_auth.E004"))
+    return found
+
+
+def _issuer_audiences() -> list[str]:
+    """믿는 발급자의 `audience` 중 절대 URI 인 것 — 경로가 없는 식별자는 경로로 풀 수 없어 뺀다.
+    `resource_server` 모드가 꺼져 있으면 쓰이지 않는 설정이라(W006) 보지 않는다."""
+    try:
+        if RESOURCE_SERVER not in modes():
+            return []
+    except ImproperlyConfigured:
+        return []  # E001 이 따로 낸다
+    issuers = auth_section().get("TRUSTED_ISSUERS") or []
+    if not isinstance(issuers, Sequence) or isinstance(issuers, str):
+        return []
+    found: list[str] = []
+    for entry in issuers:
+        audience = entry.get("audience") if isinstance(entry, Mapping) else None
+        if isinstance(audience, str) and urllib.parse.urlsplit(audience).netloc:
+            found.append(audience)
+    return found
+
+
+@register()
+def check_protected_paths(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """`AUTH["PROTECTED_PATHS"]` 는 `/` 로 시작하는 접두 목록(E003). 자원(`RESOURCES`·MCP
+    `RESOURCE`)과 `TRUSTED_ISSUERS[i].audience`(절대 URI 일 때)의 경로가 접두 밖이면 그 자원은
+    Bearer 를 받지 못한다(W007)."""
+    try:
+        prefixes = protected_paths()
+    except ImproperlyConfigured as exc:
+        return [Error(str(exc), id="kit_auth.E003")]
+    if not prefixes:
+        return []
+    resources = list(cast(Sequence[str], auth_section().get("RESOURCES") or []))
+    mcp = kit_settings().get("MCP")
+    if isinstance(mcp, Mapping) and mcp.get("RESOURCE"):
+        resources.append(str(mcp["RESOURCE"]))
+    resources.extend(_issuer_audiences())
+    found: list[CheckMessage] = []
+    for uri in sorted(set(resources)):
+        path = urllib.parse.urlsplit(uri).path or "/"
+        if not path_is_protected(path, prefixes):
+            msg = f"자원 {uri} 의 경로가 PROTECTED_PATHS 밖이라 그 자원은 Bearer 를 받지 못한다"
+            found.append(Warning(msg, id="kit_auth.W007"))
+    return found
+
+
+@register()
+def check_login_id_in_audit(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """`LOGIN_ID_IN_AUDIT` 값(spec/modules/auth.md 「설정」). 모르는 값은 기동 때 오류다."""
+    try:
+        login_id_in_audit()
+    except ImproperlyConfigured as exc:
+        return [Error(str(exc), id="kit_auth.E002")]
     return []

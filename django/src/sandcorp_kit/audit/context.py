@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
+from sandcorp_kit.audit.ip import store
 from sandcorp_kit.core.ids import new_ulid
 from sandcorp_kit.core.principal import Principal
 
@@ -50,12 +51,20 @@ def audit_context(
     *,
     request_id: str = "",
     ip: str = "",
+    inherit: AuditContext | None = None,
     meta: dict[str, object] | None = None,
 ) -> Iterator[AuditContext]:
-    """요청 밖에서(또는 요청 안에서 주체를 바꿔) 주체를 정한다. `request_id` 가 비면 새 ULID."""
+    """요청 밖에서(또는 요청 안에서 주체를 바꿔) 주체를 정한다. `request_id` 가 비면 새 ULID.
+
+    `ip` 는 **줄이기 전** 주소다 — `IP_STORAGE` 를 여기서 적용한다(요청 문맥과 같은 규칙).
+    바깥 문맥의 `request_id`·`ip` 를 이어받으려면 `inherit=` 를 쓴다: 그 `ip` 는 이미 줄어든
+    값이라 다시 줄이지 않는다(해시를 두 번 하면 같은 요청의 행이 서로 다른 값이 된다).
+    """
+    if inherit is not None:
+        request_id = request_id or inherit.request_id
     ctx = AuditContext(
         request_id=request_id or new_ulid(),
-        ip=ip,
+        ip=store(ip) if ip or inherit is None else inherit.ip,
         principal_of=lambda: principal,
         meta=dict(meta or {}),
     )

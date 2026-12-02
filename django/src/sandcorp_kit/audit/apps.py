@@ -7,7 +7,10 @@ class AuditConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"
 
     def ready(self) -> None:
-        from sandcorp_kit.audit import security
+        from sandcorp_kit.audit import (
+            checks,  # noqa: F401 — 시스템 검사 등록
+            security,
+        )
         from sandcorp_kit.core.signals import kit_error_answered, kit_worker_denied
 
         kit_error_answered.connect(security.on_kit_error, dispatch_uid="kit_audit.security")
