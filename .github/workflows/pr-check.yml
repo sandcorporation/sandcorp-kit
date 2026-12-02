@@ -297,6 +297,16 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: "22"
+      - run: corepack enable
+      - uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.local/share/pnpm/store
+            ~/.cache/node/corepack
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
       - run: bash -n ops/backup.sh ops/restore-check.sh ops/e2e.sh
       - run: tools/kit-vendor demo "$RUNNER_TEMP/demo" --with-deps
       - name: .env 만들기
