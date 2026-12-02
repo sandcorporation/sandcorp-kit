@@ -1,10 +1,23 @@
 import { defineConfig, devices, type Project } from "@playwright/test";
 
 // 타입 다섯 × Next 서버 하나씩(`KIT_THEME` 는 요청 때 읽는다). Django 는 하나를 같이 쓴다.
-const THEMES = ["t1-classic", "t2-minimal", "t3-dark", "t4-dense", "t5-mobile"] as const;
+const ALL_THEMES = ["t1-classic", "t2-minimal", "t3-dark", "t4-dense", "t5-mobile"] as const;
+type Theme = (typeof ALL_THEMES)[number];
+// `KIT_THEMES=t1-classic,t2-minimal` 이면 그 타입만 돈다(서버도 그것만 띄운다). 납품 묶음 시험이
+// 모드마다 타입을 나눠 돈다 — 타입 다섯 전부·시각 기준선은 키트 저장소 `web` 잡이 본다.
+const picked = (process.env.KIT_THEMES ?? "")
+  .split(",")
+  .map((t) => t.trim())
+  .filter(Boolean);
+const bad = picked.filter((t) => !(ALL_THEMES as readonly string[]).includes(t));
+if (bad.length > 0) throw new Error(`KIT_THEMES 에 없는 타입: ${bad.join(", ")}`);
+const THEMES: readonly Theme[] = picked.length
+  ? ALL_THEMES.filter((t) => picked.includes(t))
+  : ALL_THEMES;
 const DJANGO_PORT = 8765;
-const port = (i: number) => 3101 + i;
-const origins = THEMES.map((_, i) => `http://localhost:${port(i)}`).join(",");
+// 포트는 타입마다 고정이다(일부만 돌려도 같다).
+const port = (theme: Theme) => 3101 + ALL_THEMES.indexOf(theme);
+const origins = THEMES.map((theme) => `http://localhost:${port(theme)}`).join(",");
 // 시각 기준선은 키트 저장소 안에서만 잰다. 납품 묶음 시험(고객 저장소 꼴)은 `KIT_VISUAL=0`.
 const visual = process.env.KIT_VISUAL !== "0";
 
@@ -26,7 +39,7 @@ export default defineConfig({
     // Playwright 이미지(`mcr.microsoft.com/playwright:v<@playwright/test 판>-noble`)에서 찍는다.
     toHaveScreenshot: { maxDiffPixels: 30, threshold: 0.2, animations: "disabled" },
   },
-  projects: THEMES.flatMap((theme, i): Project[] => {
+  projects: THEMES.flatMap((theme): Project[] => {
     const use = {
       ...(theme === "t5-mobile"
         ? {
@@ -36,7 +49,7 @@ export default defineConfig({
             hasTouch: true,
           }
         : { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } }),
-      baseURL: `http://localhost:${port(i)}`,
+      baseURL: `http://localhost:${port(theme)}`,
     };
     const scenario = { name: theme, testIgnore: "visual.spec.ts", use };
     if (!visual) return [scenario];
@@ -53,9 +66,9 @@ export default defineConfig({
       timeout: 120_000,
       reuseExistingServer: false,
     },
-    ...THEMES.map((theme, i) => ({
-      command: `npx next start -p ${port(i)}`,
-      url: `http://localhost:${port(i)}/login`,
+    ...THEMES.map((theme) => ({
+      command: `npx next start -p ${port(theme)}`,
+      url: `http://localhost:${port(theme)}/login`,
       env: { KIT_THEME: theme, DJANGO_URL: `http://127.0.0.1:${DJANGO_PORT}` },
       timeout: 60_000,
       reuseExistingServer: false,

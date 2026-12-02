@@ -43,5 +43,8 @@ fi
 npm run lint
 npm run typecheck
 DJANGO_URL=http://127.0.0.1:8765 npm run build
-KIT_VISUAL=0 npx playwright test
+# 타입 다섯은 두 모드가 나눠 돈다 — 타입 사이의 차이는 설치 길과 무관하니 모드마다 모든 타입을 되풀이하지
+# 않는다(타입 다섯 전부·시각 기준선은 키트 저장소 `web` 잡). 모든 타입이 한 번씩은 고객 저장소 꼴로 돈다.
+if [ "$mode" = online ]; then themes=t1-classic,t2-minimal,t3-dark; else themes=t4-dense,t5-mobile; fi
+KIT_THEMES=$themes KIT_VISUAL=0 npx playwright test
 echo "== 프런트 빌드·브라우저 시험 통과($mode)"
