@@ -87,6 +87,8 @@
 | `audit/hash-chain.json`·`audit/nul-replace.json` | `spring/kit-audit/src/test/.../AuditVectorsTest.kt` |
 | `perm/scopes.json` | `spring/kit-perm/src/test/.../ScopesVectorsTest.kt` |
 | `perm/roles.json` | `.../RolesVectorsTest.kt` |
+| `auth/totp.json`·`auth/cimd-fetch.json`·`auth/resource-token.json`·`auth/authorization.json` | `spring/kit-auth/src/test/.../TotpVectorsTest.kt`·`CimdFetchVectorsTest.kt`·`ResourceTokenVectorsTest.kt`·`AuthorizationVectorsTest.kt` |
+| `auth/social.json`(`recorded/` 고정본) | `.../SocialVectorsTest.kt` — 가짜 제공자 `FakeProviders`(HTTP 없이 `Social.start`·`finish`·`signIn`) |
 
 ### `core/tenant-isolation.json`
 

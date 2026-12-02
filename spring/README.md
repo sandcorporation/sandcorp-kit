@@ -16,8 +16,9 @@ tools/vendor-check.sh              # 묶음만으로(샌드코프 저장소 없�
 |---|---|
 | `kit-core` | 오류·전이표·Slot/Adapter/Registry·바깥 HTTP 관문·운영 설정·이벤트 구독·전화번호·테넌트 문맥·테넌트 바인딩·목록 쿼리·키트 표 이전(Flyway) |
 | `kit-perm` | 스코프·역할·객체 규칙·`@RequireScope`·`PermissionEvaluator` |
+| `kit-auth` | 세션 로그인·소셜·인가 서버·자원 서버(키트 도메인 코드, JWT 는 JCA) — HTTP 는 스타터가 얹는다 |
 | `kit-audit` | 감사 로그·보안 기록·해시 사슬·이력 타임라인 |
-| `kit-spring-boot-starter` | 자동 구성(`KitAutoConfiguration`·`KitWebAutoConfiguration`) — 요청 필터(요청 id·테넌트 문맥·실효 스코프)·`/kit/audit`·`/kit/perm` |
+| `kit-spring-boot-starter` | 자동 구성(`KitAutoConfiguration`·`KitWebAutoConfiguration`·`KitAuthAutoConfiguration`) — 요청 필터(요청 id·테넌트 문맥·실효 스코프)·Bearer 경계·`/kit/audit`·`/kit/perm`·`/kit/auth`·`/oauth` |
 | `conformance` | `spec/vectors/` 읽기·실행 도우미(시험 전용, 납품 안 함) |
 | `example` | 예제 앱 — 데모 백엔드, 시나리오 시험 `ScenarioTest` |
 | `vendor-check` | 고객 저장소 꼴 표본(잠금·검증 해시) |
@@ -37,3 +38,13 @@ spring.flyway.baseline-version: "0"
 ```
 
 앱 이전 파일을 `db/migration/` 밖의 키트 위치와 겹치게 두지 않는다(Flyway 는 `db/migration` 의 하위 폴더까지 읽는다 — 키트 위치가 `db/migration` 밖인 까닭). 키트가 Flyway 를 못 쓰는 앱은 `sandcorp.kit.schema.enabled=false` 로 끄고 `src/main/resources/db/sandcorp-kit/*.sql` 을 자기 도구로 적용한다. PostgreSQL 은 `flyway-database-postgresql` 이 런타임에 들어 있다. 표·열·제약은 Django 판과 같고(`spec/schema/tables.json`), `SchemaContractTest` 가 이전 결과를 그 파일과 맞춘다.
+
+
+## 인증(`kit-auth`)
+
+`sandcorp.kit.auth.server-secret` 이 있으면 켜진다(`key-encryption-key`·`modes`·`issuer`·`resources`·`trusted-issuers`·`protected-paths`·`providers.<제공자>.client-id`·`client-secret` — 키는 `spec/modules/auth.md` 「설정」과 같다). 앱이 내는 것:
+
+- `UserDirectory` 빈 — 앱의 사용자 표를 키트 로그인에 보이는 창구(`byId`·`byUsername`·`byEmail`·`checkPassword`·`setPassword` …). 예: `example` 의 `ExampleUsers`.
+- (선택) `SocialFirstLogin`·`FederatedFirstLogin`(가입 정책, 후자는 멱등), `ResetMailer`(재설정 링크 메일), `KitSessionUser`(키트 세션이 아닌 로그인 길).
+
+토큰은 Spring Authorization Server 필터 체인이 아니라 키트 도메인 코드가 서명·검증한다(벡터가 정한 규칙을 그대로 구현하려고 — 서명·검증은 JCA 의 Ed25519·RS256 만). 세션 로그인은 `HttpSession` 위에 얹고, 쓰기 요청은 쿠키 `csrftoken` ↔ 헤더 `X-CSRFToken` 이 같아야 한다(Bearer 요청은 면제).
