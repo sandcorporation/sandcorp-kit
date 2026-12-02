@@ -10,7 +10,8 @@ import threading
 import time
 from collections.abc import Callable
 
-from django.db import connection, connections
+from django.db import DEFAULT_DB_ALIAS, connection, connections
+from django.db.utils import load_backend
 
 ALL_BACKENDS = ["db", "memory", "redis"]
 REFRESH_BACKENDS = ALL_BACKENDS
@@ -54,26 +55,36 @@ def race[T](count: int, work: Callable[[int], T]) -> list[T]:
     return [r for r in results if r is not None]
 
 
-def wait_for(condition: Callable[[], bool], *, timeout: float = 5.0) -> bool:
+def wait_for(condition: Callable[[], bool], *, timeout: float = 5.0, every: float = 0.01) -> bool:
     """`condition` 이 참이 될 때까지 짧게 되묻는다(사건 기다리기). 시한이 지나면 False."""
     deadline = time.monotonic() + timeout
     while not condition():
         if time.monotonic() >= deadline:
             return False
-        time.sleep(0.005)
+        time.sleep(every)
     return True
 
 
 def lock_waiters() -> int:
-    """지금 DB 에서 행 잠금을 기다리는 세션 수(PostgreSQL·MySQL). SQLite 는 0."""
+    """지금 DB 에서 행 잠금을 기다리는 세션 수(PostgreSQL·MySQL). SQLite 는 0.
+
+    새 연결로 묻는다 — 부른 쪽은 트랜잭션 안에서 잠금을 쥐고 있어 그 연결로 읽으면 처음 읽은
+    모습으로 굳는다(PostgreSQL `pg_stat_activity` 의 `stats_fetch_consistency`, MySQL InnoDB 시스템
+    뷰). CI 의 MySQL 은 `performance_schema` 를 꺼서(`--performance-schema=OFF`) `innodb_trx` 를
+    쓰는데, 그 캐시는 마지막 읽기 뒤 0.1초가 지나야 새로 고쳐지므로 `every=0.15` 로 묻는다.
+    """
+    default = connections[DEFAULT_DB_ALIAS]
     sql = {
-        # `pg_stat_activity` 는 트랜잭션 안에서 처음 읽은 모습으로 굳는다(`stats_fetch_consistency`)
-        "postgresql": "SELECT count(*) FROM (SELECT pg_stat_clear_snapshot()) AS fresh,"
-        " pg_stat_activity WHERE wait_event_type = 'Lock'",
-        "mysql": "SELECT count(*) FROM performance_schema.data_lock_waits",
-    }.get(connection.vendor)
+        "postgresql": "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'",
+        "mysql": "SELECT count(*) FROM information_schema.innodb_trx WHERE trx_state = 'LOCK WAIT'",
+    }.get(default.vendor)
     if sql is None:
         return 0
-    with connection.cursor() as cursor:
-        cursor.execute(sql)
-        return int(cursor.fetchone()[0])
+    settings_dict = dict(default.settings_dict)
+    probe = load_backend(settings_dict["ENGINE"]).DatabaseWrapper(settings_dict, "kit_lock_probe")
+    try:
+        with probe.cursor() as cursor:
+            cursor.execute(sql)
+            return int(cursor.fetchone()[0])
+    finally:
+        probe.close()

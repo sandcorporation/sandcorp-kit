@@ -27,6 +27,7 @@ from tests.state_backends import lock_waiters, wait_for
 pytestmark = pytest.mark.django_db(transaction=True)
 
 STEP = 5.0  # 한 단계를 기다리는 한도(초) — 멈춤 방지
+POLL = 0.15  # 잠금 대기를 되묻는 간격 — MySQL `innodb_trx` 캐시가 0.1초마다 새로 고쳐진다
 
 
 @pytest.fixture(autouse=True)
@@ -48,7 +49,9 @@ def _pause_refresh_before_grant_lock(
 
     def paused(*args: object, **kwargs: object) -> int:
         standing.set()
-        wait_for(lambda: other_reached_grant.is_set() or lock_waiters() > 0, timeout=STEP)
+        wait_for(
+            lambda: other_reached_grant.is_set() or lock_waiters() > 0, timeout=STEP, every=POLL
+        )
         return real(*args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(issuer, "lock_grant_version", paused)
@@ -158,7 +161,7 @@ def test_failed_request_does_not_undo_a_graced_replays_rotation(
             if len(calls) == 1:
                 # 요청 1: 회전 뒤 → 요청 2 가 토큰 행 잠금에서 막힐 때까지 기다렸다 실패
                 first_minting.set()
-                wait_for(lambda: lock_waiters() > 0, timeout=STEP)
+                wait_for(lambda: lock_waiters() > 0, timeout=STEP, every=POLL)
                 raise RuntimeError("서명 키를 읽지 못했다")
             return real(**kwargs)
 
