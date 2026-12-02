@@ -1,6 +1,8 @@
 """`manage.py kit_check [--health]` — 배포 뒤 점검(M0.1 「점검·기동」 — M14 가 항목을 더한다).
 
-기본: 공통 해석 경계 ①–⑤를 설정 바인딩 전부에(system check `kit_core.E151`·`E152` 와 같은 함수),
+기본: 배포 점검(`core.deploy` — DEBUG·SECRET·서명 키·암호화 키·TLS·백업 설정, 시험 settings
+(`TESTING`)에서는 `--deploy` 일 때만), 공통 해석 경계 ①–⑤를 설정 바인딩 전부에
+(system check `kit_core.E151`·`E152` 와 같은 함수),
 DB 테넌트 바인딩 전부(①–⑤·② — `bindings.binding_problems`)와 미확정 기록이 가리키는 계정 `ID`
 가 설정에 있는지, 앱의 준비 검사(`/readyz` 와 같은 것). 문제가 있으면 줄마다 쓰고 종료 1.
 네트워크를 부르지 않는다.
@@ -12,7 +14,9 @@ from argparse import ArgumentParser
 
 from django.core.management.base import CommandError
 
+from sandcorp_kit.core import deploy
 from sandcorp_kit.core.commands import KitCommand
+from sandcorp_kit.core.conf import kit_settings
 from sandcorp_kit.core.ext import bindings, boundary, health
 from sandcorp_kit.core.ext.adapter import HealthStatus
 from sandcorp_kit.core.readiness import readiness_checks
@@ -25,9 +29,14 @@ class Command(KitCommand):
 
     def add_arguments(self, parser: ArgumentParser) -> None:
         parser.add_argument("--health", action="store_true", help="어댑터 health 를 부른다")
+        parser.add_argument(
+            "--deploy", action="store_true", help="배포 점검을 시험 settings 에서도 돈다"
+        )
 
     def handle(self, *args: object, **options: object) -> None:
         failures: list[str] = []
+        if options.get("deploy") or not kit_settings().get("TESTING"):
+            failures.extend(self._deploy())
         for problem in boundary.problems():
             line = f"{IDS[problem.kind]} {problem.slot or '-'}: {problem.message}"
             failures.append(line)
@@ -42,6 +51,17 @@ class Command(KitCommand):
         if failures:
             raise CommandError(f"kit_check 실패 {len(failures)}건")
         self.stdout.write("kit_check: 문제 없음")
+
+    def _deploy(self) -> list[str]:
+        failures: list[str] = []
+        for found in deploy.findings():
+            line = f"배포 {found.name}: {found.message}"
+            if found.warning:
+                self.stderr.write(f"경고: {line}")
+            else:
+                failures.append(line)
+                self.stderr.write(line)
+        return failures
 
     def _readiness(self) -> list[str]:
         """앱이 `/readyz` 에 얹은 준비 검사 — 파기 재적용이 밀렸으면 배포를 막는다."""

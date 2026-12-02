@@ -306,6 +306,31 @@ LOGGING = {
     "root": {"handlers": ["console"], "level": "WARNING"},
 }
 ALLOWED_HOSTS += [".academy.test"]
+ALLOWED_HOSTS += [h for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "").split(",") if h]
+
+# 운영 배포(ops/django/compose.yml) — 환경 변수가 있을 때만 켠다. 시험·개발은 그대로.
+if os.environ.get("DJANGO_BEHIND_PROXY") == "1":  # TLS 는 앞단 프록시(caddy)가 끝낸다
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+SECURE_HSTS_SECONDS = int(os.environ.get("DJANGO_HSTS_SECONDS", "0"))
+if os.environ.get("EMAIL_HOST"):  # 알림·감시 메일 — 시험용 SMTP 포획기(MailHog)도 이 길로 받는다
+    SANDCORP_KIT["EMAIL_BACKEND"] = "django.core.mail.backends.smtp.EmailBackend"
+    EMAIL_HOST = os.environ["EMAIL_HOST"]
+    EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "25"))
+    EMAIL_TIMEOUT = int(os.environ.get("EMAIL_TIMEOUT", "10"))
+    EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS") == "1"
+if os.environ.get("KIT_BACKUP_STATUS_FILE"):
+    SANDCORP_KIT["BACKUP"] = {
+        "STATUS_FILE": os.environ["KIT_BACKUP_STATUS_FILE"],
+        "DESTINATION": os.environ.get("KIT_BACKUP_DESTINATION", "/backup"),
+    }
+if os.environ.get("KIT_WATCHDOG_EMAIL"):
+    SANDCORP_KIT["WATCHDOG"] = {
+        "EMAIL": [a for a in os.environ["KIT_WATCHDOG_EMAIL"].split(",") if a],
+        "TENANT": os.environ.get("KIT_WATCHDOG_TENANT", ""),
+        "STATE_FILE": os.environ.get("KIT_WATCHDOG_STATE", "/state/watchdog.json"),
+        "INTERVAL": int(os.environ.get("KIT_WATCHDOG_INTERVAL", "300")),
+        "DISK": {"PATHS": [p for p in os.environ.get("KIT_WATCHDOG_DISK", "/").split(",") if p]},
+    }
 
 # 데모 프런트(`example/web`, Next.js)가 `/kit/*`·`/api/*` 를 이 서버로 넘긴다.
 # 브라우저 Origin 은 프런트 주소다(쉼표로 여럿).

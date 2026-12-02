@@ -33,6 +33,7 @@ jobs:
       extras: ${{ steps.plan.outputs.extras }}
       web: ${{ steps.plan.outputs.web }}
       vendor: ${{ steps.plan.outputs.vendor }}
+      ops: ${{ steps.plan.outputs.ops }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -246,11 +247,49 @@ jobs:
       - run: tools/kit-vendor demo "$RUNNER_TEMP/demo" --with-deps
       - run: tools/vendor-check.sh "$RUNNER_TEMP/demo" online offline
 
+  # 운영 묶음(K32, spec/modules/ops.md): 납품 묶음에 든 ops/ 로 이미지를 만들고 compose 로 올려
+  # 설정 점검·시드·백업·복원 점검·워커 정지 알림(짧은 대기)을 돈다.
+  ops:
+    name: 운영 묶음 (compose·백업·복원·감시)
+    needs: plan
+    if: needs.plan.outputs.ops == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          python-version: "3.12"
+      - run: bash -n ops/backup.sh ops/restore-check.sh ops/e2e.sh
+      - run: tools/kit-vendor demo "$RUNNER_TEMP/demo" --with-deps
+      - name: .env 만들기
+        working-directory: ${{ runner.temp }}/demo
+        run: |
+          cp ops/django/.env.example ops/django/.env
+          {
+            echo "DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1"
+            echo "DJANGO_SECRET_KEY=$(openssl rand -base64 48 | tr -d '\n')"
+            echo "DB_PASSWORD=$(openssl rand -hex 16)"
+            echo "KIT_ALLOW_FAKE=1"
+            echo "KIT_ENCRYPTION_KEYS=k1:$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')"
+            echo "KIT_BLIND_INDEX_KEY=b1:$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')"
+            echo "KIT_WATCHDOG_EMAIL=ops@example.com"
+            echo "KIT_WATCHDOG_TENANT=hanbit"
+            echo "KIT_HTTP_PORT=18080"
+            echo "KIT_HTTPS_PORT=18443"
+          } >> ops/django/.env
+      - name: 종단 시험(짧은 대기)
+        working-directory: ${{ runner.temp }}/demo
+        env:
+          E2E_ALERT_WAIT: "420"
+          E2E_QUIET_WAIT: "150"
+        run: ops/e2e.sh
+
   # 행렬 전체의 결과를 모은 필수 검사 하나. 초안은 계획 밖 잡의 건너뜀을 허용, ready 는 불허.
   pr-check:
     name: pr-check
     if: always()
-    needs: [plan, postgres, mysql, extras, ui, web, vendor]
+    needs: [plan, postgres, mysql, extras, ui, web, vendor, ops]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -261,7 +300,7 @@ jobs:
       - run: >-
           python3 tools/ci_gate.py verdict --mode "$MODE" --selected "$SELECTED"
           plan="$PLAN" postgres="$POSTGRES" mysql="$MYSQL" extras="$EXTRAS"
-          ui="$UI" web="$WEB" vendor="$VENDOR"
+          ui="$UI" web="$WEB" vendor="$VENDOR" ops="$OPS"
         env:
           MODE: ${{ needs.plan.outputs.mode || 'full' }}
           SELECTED: ${{ needs.plan.outputs.selected }}
@@ -272,3 +311,4 @@ jobs:
           UI: ${{ needs.ui.result }}
           WEB: ${{ needs.web.result }}
           VENDOR: ${{ needs.vendor.result }}
+          OPS: ${{ needs.ops.result }}

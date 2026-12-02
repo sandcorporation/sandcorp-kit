@@ -572,6 +572,7 @@ def demo(out: Path, *, with_deps: bool, python: str) -> Projects:
         raise VendorError(f"{out} 가 비어 있지 않다")
     found = versions()
     _copy_tracked("django/example", out)
+    _copy_tracked("ops", out / "ops")  # 운영 템플릿(compose·백업·복원 점검)
     tests = out / "tests"
     for helper in DEMO_TEST_HELPERS:
         shutil.copy2(ROOT / "django" / "tests" / helper, tests / helper)

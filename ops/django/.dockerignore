@@ -1,0 +1,13 @@
+# 고객 저장소 루트에 복사해 쓴다(빌드 문맥 = 저장소 루트).
+.git
+.venv
+**/__pycache__
+**/node_modules
+web
+tests
+conftest.py
+vendor/npm
+vendor/npm-cache
+ops
+backups
+.env

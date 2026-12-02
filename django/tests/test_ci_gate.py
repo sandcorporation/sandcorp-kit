@@ -40,7 +40,7 @@ def test_ready_pr_main_push_and_dispatch_run_full_matrix(event: str, draft: bool
     assert [r["db"] for r in json.loads(out["postgres"])] == ["14", "16", "17"]
     assert [r["db"] for r in json.loads(out["mysql"])] == ["8.0", "8.4"]
     assert len(json.loads(out["extras"])) == 6
-    assert out["web"] == out["vendor"] == "true"
+    assert out["web"] == out["vendor"] == out["ops"] == "true"
 
 
 def test_draft_runs_light_cells_only() -> None:
@@ -54,7 +54,7 @@ def test_draft_runs_light_cells_only() -> None:
     ]
     assert [r["db"] for r in json.loads(out["mysql"])] == ["8.4"]
     assert json.loads(out["extras"]) == [{"combo": "none", "extras": ""}]
-    assert out["web"] == out["vendor"] == "false"
+    assert out["web"] == out["vendor"] == out["ops"] == "false"
 
 
 @pytest.mark.parametrize(
@@ -65,12 +65,15 @@ def test_draft_runs_light_cells_only() -> None:
         ("django/example/web/app/page.tsx", {"web"}),
         ("ui/package.json", {"web", "vendor"}),
         ("django/example/web/package-lock.json", {"web", "vendor"}),
-        ("tools/vendor/Dockerfile", {"vendor"}),
-        ("tools/kit_vendor.py", {"vendor"}),
+        ("tools/vendor/Dockerfile", {"vendor", "ops"}),
+        ("tools/kit_vendor.py", {"vendor", "ops"}),
+        ("ops/backup.sh", {"ops"}),
+        ("ops/django/compose.yml", {"ops"}),
+        ("django/src/sandcorp_kit/core/watchdog.py", {"ops"}),
         ("tools/vendor-check.sh", {"vendor"}),
         ("django/pyproject.toml", {"vendor"}),
         ("django/uv.lock", {"vendor"}),
-        (".github/workflows/pr-check.yml", {"vendor"}),
+        (".github/workflows/pr-check.yml", {"vendor", "ops"}),
         ("django/example/booking/models.py", set()),
         ("tools/check_tenancy.py", set()),
         ("docs/notes.md", set()),
@@ -83,13 +86,13 @@ def test_draft_path_jobs(path: str, jobs: set[str]) -> None:
 
 
 def test_light_allows_skipped_outside_plan() -> None:
-    results = {**ALL_GREEN, "web": "skipped", "vendor": "skipped"}
+    results = {**ALL_GREEN, "web": "skipped", "vendor": "skipped", "ops": "skipped"}
 
     assert ci_gate.verdict("light", ["plan", "postgres", "mysql", "extras", "ui"], results) == []
 
 
 def test_light_requires_path_job_it_selected() -> None:
-    results = {**ALL_GREEN, "web": "skipped", "vendor": "skipped"}
+    results = {**ALL_GREEN, "web": "skipped", "vendor": "skipped", "ops": "skipped"}
     selected = ["plan", "postgres", "mysql", "extras", "ui", "web"]
 
     assert ci_gate.verdict("light", selected, results) == ["web: skipped"]

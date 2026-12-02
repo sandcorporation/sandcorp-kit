@@ -1,0 +1,9 @@
+[Unit]
+Description=sandcorp-kit 감시(5분마다)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

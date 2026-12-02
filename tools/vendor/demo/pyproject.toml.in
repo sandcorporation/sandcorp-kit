@@ -7,6 +7,8 @@ dependencies = ["sandcorp-kit[auth,mcp,sheets,documents]"]
 
 [dependency-groups]
 dev = ["pytest", "pytest-django", "pytest-timeout"]
+# 운영 이미지(ops/django/Dockerfile)가 쓰는 서버·DB 드라이버.
+ops = ["gunicorn>=23", "psycopg[binary]>=3.3"]
 
 [tool.uv]
 package = false
