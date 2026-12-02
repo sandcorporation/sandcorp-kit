@@ -14,11 +14,18 @@ quiet_wait="${E2E_QUIET_WAIT:-1800}"
 backups="$(mktemp -d)"
 ledger="$(mktemp -d)"
 chmod 755 "$ledger"  # 컨테이너(비루트)가 읽는다
+chmod 711 "$backups"
 export KIT_BACKUP_DIR="$backups"
 
 step() { echo "== $*"; }
 die() { echo "e2e 실패: $*" >&2; exit 1; }
-mails() { curl -fsS "$mail/api/v2/messages" | python3 -c 'import json,sys; print(json.load(sys.stdin)["total"])'; }
+# 받은 메일 수. 인자가 있으면 본문에 그 글자가 든 것만(시작할 때 백업 기록이 아직 없다는 알림도 정상으로 온다).
+mails() {
+  curl -fsS "$mail/api/v2/messages" | python3 -c 'import json, sys
+word = sys.argv[1] if len(sys.argv) > 1 else ""
+items = json.load(sys.stdin)["items"]
+print(sum(1 for item in items if word in item["Content"]["Body"]))' "${1:-}"
+}
 # 앞단(caddy)은 http 를 https 로 돌리므로 앱 컨테이너 안에서 직접 부른다.
 code() {
   "${compose[@]}" exec -T app python -c 'import sys, urllib.error, urllib.request
@@ -56,18 +63,18 @@ step "백업 → 새 DB 복원 → 점검"
   --ledger "$ledger"
 
 step "워커 정지 → 알림 1통"
-before="$(mails)"
 "${compose[@]}" stop worker
 deadline=$((SECONDS + alert_wait))
-until [ "$(mails)" -gt "$before" ]; do
-  [ $SECONDS -lt $deadline ] || die "${alert_wait}초 안에 알림이 오지 않았다"
+until [ "$(mails 워커)" -ge 1 ]; do
+  [ $SECONDS -lt $deadline ] || { dump; die "${alert_wait}초 안에 워커 알림이 오지 않았다"; }
   sleep 10
 done
-[ "$(( $(mails) - before ))" = 1 ] || { dump; die "알림이 한 통이 아니다"; }
+[ "$(mails 워커)" = 1 ] || { dump; die "워커 알림이 한 통이 아니다"; }
 
 step "조용함 ${quiet_wait}초"
+total="$(mails)"
 sleep "$quiet_wait"
-[ "$(( $(mails) - before ))" = 1 ] || { dump; die "추가 알림이 왔다"; }
+[ "$(mails)" = "$total" ] || { dump; die "추가 알림이 왔다"; }
 
 step "감시 정지 — /readyz 는 그대로"
 ready_before="$(code /readyz)"

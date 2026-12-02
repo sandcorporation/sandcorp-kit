@@ -10,7 +10,10 @@ dir="${KIT_BACKUP_DIR:-./backups}"
 keep_days="${KIT_BACKUP_KEEP_DAYS:-14}"
 compose=(${KIT_COMPOSE:-docker compose} -f "$compose_file")
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+# 덤프·묶음은 소유자만(600). 폴더는 지나가기만 열어(711) 감시 컨테이너(비루트)가 status.json 만 읽는다.
+umask 077
 mkdir -p "$dir"
+chmod 711 "$dir"
 
 status() {  # status <ok:true|false> <단계> [파일…]
   local ok="$1" step="$2" files=""
@@ -18,6 +21,7 @@ status() {  # status <ok:true|false> <단계> [파일…]
   for f in "$@"; do files+="\"$(basename "$f")\","; done
   printf '{"ok": %s, "step": "%s", "finished_at": "%s", "files": [%s]}\n' \
     "$ok" "$step" "$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" "${files%,}" >"$dir/status.json.tmp"
+  chmod 644 "$dir/status.json.tmp"
   mv "$dir/status.json.tmp" "$dir/status.json"
 }
 
