@@ -99,6 +99,7 @@ def endpoint(request: HttpRequest) -> HttpResponse:
     principal = _principal(request)
     if isinstance(principal, HttpResponse):
         return principal
+    access = cast(AccessToken | None, getattr(request, ACCESS_TOKEN_ATTR, None))
     try:
         payload: object = json.loads(request.body)
     except ValueError:
@@ -109,6 +110,8 @@ def endpoint(request: HttpRequest) -> HttpResponse:
             tenant=current_tenant_or_none(),
             clock=clock(),
             request_id="" if (ctx := current_audit_context()) is None else ctx.request_id,
+            access=access,
+            request=request,
         ),
         version,
     )

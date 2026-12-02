@@ -23,9 +23,10 @@ import inspect
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from django.core.exceptions import ImproperlyConfigured
+from django.http import HttpRequest
 from pydantic import BaseModel
 
 from sandcorp_kit.core.clock import Clock
@@ -34,16 +35,29 @@ from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.scopes import has_scope, is_scope
 
+if TYPE_CHECKING:
+    from sandcorp_kit.auth.tokens import AccessToken
+
 _NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _DIRECT_WRITE = re.compile(r"\.save\(|\.objects\.create\(|\.delete\(|\.update\(")
 
 
 @dataclass(frozen=True, slots=True)
 class ToolContext:
+    """도구 호출 하나의 문맥. 앞 네 칸은 늘 있고, 뒤 셋은 기본값이 있어 네 칸만 줘도 만들어진다.
+
+    `access`·`request`·`state` 는 로그·`repr` 에 찍지 않는다(토큰 정보·요청 본문이 새지 않게)."""
+
     principal: Principal
     tenant: Tenant | None
     clock: Clock
     request_id: str
+    # 요청의 검증된 토큰(`request.kit_access_token`). 토큰 없이 주체가 정해졌으면 None.
+    access: AccessToken | None = field(default=None, compare=False, repr=False)
+    # 이 호출을 부른 요청. 요청 없는 입구(`handle` 직접 호출)는 None.
+    request: HttpRequest | None = field(default=None, compare=False, repr=False)
+    # 호출마다 새 dict — 배치 안 호출끼리도 공유하지 않는다. 도구·훅이 호출 하나의 결과를 적어 둔다.
+    state: dict[str, object] = field(default_factory=dict, compare=False, repr=False)
 
 
 type Handler = Callable[[ToolContext, Any], object]  # Any: 도구마다 다른 인자 모델

@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from typing import cast
 
 from django.core.exceptions import ImproperlyConfigured
 from django.utils.module_loading import import_string
 
+from sandcorp_kit.core import ids
 from sandcorp_kit.core.conf import kit_settings
+from sandcorp_kit.core.override import Override
 
 MAX_BODY = 1024 * 1024
 
@@ -47,3 +50,65 @@ def result_serializer() -> Callable[[object], object] | None:
     if not path:
         return None
     return cast(Callable[[object], object], import_string(str(path)))
+
+
+ALL_TOOLS = "all"
+NO_TOOLS = "off"
+AUDIT_ALL_ARGS = "*"
+
+
+def audit_args() -> Mapping[str, tuple[str, ...]] | None:
+    """`AUDIT_ARGS` — 도구 이름(또는 `"*"`) → 감사에 값을 남길 인자 키. 없으면 None(전체).
+
+    값은 키의 목록이다. 문자열 하나(글자가 키로 읽힌다)·목록 아닌 값·문자열 아닌 키는 설정 오류."""
+    value = mcp_section().get("AUDIT_ARGS")
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        raise ImproperlyConfigured("SANDCORP_KIT['MCP']['AUDIT_ARGS'] 는 dict 여야 한다")
+    parsed: dict[str, tuple[str, ...]] = {}
+    for tool_name, keys in value.items():
+        if not isinstance(tool_name, str) or not tool_name:
+            raise ImproperlyConfigured(
+                f"AUDIT_ARGS 의 키는 도구 이름 문자열이어야 한다: {tool_name!r}"
+            )
+        if isinstance(keys, str) or not isinstance(keys, Sequence):
+            raise ImproperlyConfigured(f"AUDIT_ARGS[{tool_name!r}] 는 인자 키 목록이어야 한다")
+        if not all(isinstance(key, str) for key in keys):
+            raise ImproperlyConfigured(f"AUDIT_ARGS[{tool_name!r}] 의 인자 키는 문자열이어야 한다")
+        parsed[tool_name] = tuple(cast(Sequence[str], keys))
+    return parsed
+
+
+def audit_read_tools() -> float:
+    """`AUDIT_READ_TOOLS` — 읽기 도구 성공 호출을 감사에 남길 비율. `"all"`(기본)=1, `"off"`=0,
+    0 과 1 사이 수는 그 비율(샘플링). 그 밖의 값은 설정 오류."""
+    value = mcp_section().get("AUDIT_READ_TOOLS", ALL_TOOLS)
+    if value is None or value == ALL_TOOLS:
+        return 1.0
+    if value == NO_TOOLS:
+        return 0.0
+    if isinstance(value, bool) or not isinstance(value, int | float) or not 0 <= value <= 1:
+        raise ImproperlyConfigured(
+            "SANDCORP_KIT['MCP']['AUDIT_READ_TOOLS'] 는 'all'·'off'·0 과 1 사이의 수여야 한다"
+        )
+    return float(value)
+
+
+_random: Override[Callable[[], float]] = Override()
+
+
+def use_random(source: Callable[[], float]) -> AbstractContextManager[Callable[[], float]]:
+    """시험이 샘플링 난수원(0 이상 1 미만)을 바꾼다 — 이 안에서만."""
+    return _random.use(source)
+
+
+def sampled(ratio: float) -> bool:
+    """`ratio` 비율로 참. 난수원은 `use_random` 으로 바꿀 수 있다."""
+    if ratio >= 1:
+        return True
+    if ratio <= 0:
+        return False
+    source = _random.current()
+    draw = source() if source is not None else int.from_bytes(ids.token_bytes(8)) / 2**64
+    return draw < ratio

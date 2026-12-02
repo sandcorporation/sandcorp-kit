@@ -12,6 +12,8 @@ SANDCORP_KIT["MCP"] = {
     "SERVER_VERSION": "0.1.0",
     "INSTRUCTIONS": "(선택) initialize instructions",
     "RESULT_SERIALIZER": "(선택) 도구 반환값 → JSON 값 함수 경로",
+    "AUDIT_ARGS": {"update_booking": ["id"], "*": []},  # (선택) 호출 감사에 값을 남길 인자 키 — 「감사」
+    "AUDIT_READ_TOOLS": "all",                 # (선택) "all"(기본) | "off" | 0~1 비율 — 읽기 도구 성공 호출의 감사
 }
 ```
 
@@ -113,9 +115,23 @@ def list_bookings(ctx: ToolContext, args: ListArgs) -> dict[str, object]:
 | `args` | pydantic 모델. `inputSchema` 는 그 JSON Schema + `additionalProperties: false` |
 | `read_only`·`destructive`·`idempotent` | `annotations` 의 `readOnlyHint`·`destructiveHint`·`idempotentHint`. `openWorldHint` 는 늘 false |
 | `title` | (선택) |
-| handler | `(ctx, args) -> 반환값`. `ToolContext = (principal, tenant, clock, request_id)`, `principal.via = "mcp"` |
+| handler | `(ctx, args) -> 반환값`. `ToolContext = (principal, tenant, clock, request_id, access, request, state)`, `principal.via = "mcp"`. 뒤 셋은 아래 「ToolContext」 |
 
 쓰기 도구(`read_only=False`)의 handler 는 업무 서비스 함수를 불러야 한다. handler 본문에 `.save(`·`.objects.create(`·`.delete(`·`.update(` 가 있으면 등록 오류(`ImproperlyConfigured`).
+
+### ToolContext
+
+frozen 데이터클래스. 앞 네 칸(`principal`·`tenant`·`clock`·`request_id`)은 늘 있고, 뒤 셋은 **기본값이 있어** 네 칸만 줘서 만들던 코드가 그대로 돈다.
+
+| 칸 | 값 |
+|---|---|
+| `access: AccessToken \| None` | 요청의 검증된 토큰(`request.kit_access_token`) — `exp`·`client_id`·`raw_scopes`·`claims`. 토큰 없이 주체가 정해졌으면 `None` |
+| `request: HttpRequest \| None` | 이 호출을 부른 요청. 요청 없는 입구(`handle` 직접 호출)는 `None` |
+| `state: dict[str, object]` | **호출마다 새 dict**. 같은 요청의 배치 안 호출끼리도 공유하지 않는다 |
+
+- **인가 판단은 `principal.scopes`(delegated)로 한다.** `ctx.access.scopes`·`raw_scopes` 는 테넌트 역할과 교집합을 내기 **전** 토큰 값이라 그 사용자가 실제로 가진 권한보다 넓다.
+- 채우는 곳은 전송(`mcp/http.py`)의 `Session` 생성 한 곳이고, `tools/call` 은 호출마다 `state` 만 새로 갈아 핸들러·확인 미리보기(`preview`)·승인 큐 제안이 같은 문맥을 본다. 앱은 ContextVar 대신 이 칸을 쓴다(`sync_to_async` 경계에서 ContextVar 값이 갈라진다).
+- `access`·`request`·`state` 는 `repr`·비교에서 빠진다(토큰 정보가 로그에 찍히지 않게). `state` 의 내용은 키트가 읽거나 저장하지 않는다.
 
 `manage.py kit_mcp_tools [--check]`: 줄마다 `<이름> <스코프> <read|write> <ok|unregistered>`.
 `unregistered` 는 스코프가 `AUTH["SCOPES"]`(인가 서버가 내주는 스코프)에 없다는 뜻. `--check` 면 그런 도구가 있을 때 실패.
@@ -184,7 +200,33 @@ ModelToolset(
 | `meta` | `tool`, `args`, `outcome`(`ok`·`invalid_args`·`tool_error`·`denied`·`confirm_issued`), `ms`(정수), `error`(실패 코드) |
 
 `args` 는 검사를 지난 인자(pydantic `SecretStr` 은 가린 값)에서 `secret` 필드 이름·`password` 의 값을 `***` 로 바꾼 것(core.md 「필드 공개」).
-검사에 떨어진 호출은 키만 남기고 값은 모두 `***`.
+검사에 떨어진 호출은 키만 남기고 값은 모두 `***`(아래 `AUDIT_ARGS` 와 무관하게 — 검사 전 값은 목록에 있어도 남기지 않는다).
+
+### 감사 인자 제한 `AUDIT_ARGS`
+
+본문·메모처럼 길고 개인정보가 섞이는 인자가 감사에 그대로 남지 않게, **도구마다 값을 남길 인자 키**를 정한다. 모델 필드를 `SecretStr` 로 바꾸는 것은 입력 스키마(`format: password`)를 바꿔 도구 스키마 불변을 깨므로 쓰지 않는다.
+
+- `MCP["AUDIT_ARGS"] = {"<도구 이름>": ["남길 키", …], "*": [...]}`. 그 도구의 항목이 있으면 그것, 없으면 `"*"` 항목, 둘 다 없으면 **지금처럼 전체**(위 `secret` 가림만 적용)다.
+- 항목이 적용되면 목록의 키만 값을 남기고(그 값에도 `secret` 가림은 그대로), **목록에 없는 인자는 값 대신 `{"len": n}`** 만 남긴다 — 문자열은 글자 수, 목록·사전은 항목 수, 크기를 잴 수 없는 값(수·불리언·`null`)은 `0`. 빈 목록 `[]` 은 모든 값을 `{"len": n}` 으로.
+- 이 규칙은 `mcp.tool.called` 의 `meta.args` 를 쓰는 **모든 길**에 걸린다: 성공, 도구 오류(일반 예외·설정 오류), 키트 오류와 확인 거부(`_failed`), 확인 발급, 승인 큐 제안(`pending_approval`). 승인 큐 제안은 감사 행에 인자를 담지 않는다(`proposal.created` 의 `meta` 는 동작 키뿐) — 제안 행(`Proposal.payload`)은 승인 뒤 실행에 쓰는 업무 데이터라 감사가 아니다.
+- 값이 `dict[str, list[str]]` 이 아니면(문자열 하나, 목록 아닌 값, 문자열 아닌 키·인자 키) 시스템 점검 오류 `kit_mcp.E001`.
+- 목록(`"*"` 제외)의 도구 이름이 등록부(`all_tools()`)에 없으면 경고 `kit_mcp.W001`(이름 오타 — 그 도구는 제한을 받지 못해 전체가 남는다).
+- **검사를 건너뛴 런타임에서 값이 틀려도 닫힌다.** 설정은 호출 머리(핸들러 전)에서 한 번 읽는다 — 핸들러가 쓰기를 한 뒤 읽다가 응답은 500·감사 행은 0 이 되지 않게. `AUDIT_ARGS` 가 틀리면 그 호출의 **모든 인자 키**를 `{"len": n}` 으로(`secret` 가림은 그대로), `AUDIT_READ_TOOLS` 가 틀리면 읽기 도구 성공 호출도 **전부** 남기고, 틀린 설정마다 `core.errors.config_failure("mcp-tool", …)` 로 운영 알림. 응답은 도구 결과 그대로다.
+- 호출자에게 가는 응답(확인 미리보기 등)은 바꾸지 않는다. 업무 모델 변경의 감사(`changes`, core.md 「필드 공개」 규칙)도 별개다.
+
+### 읽기 도구 감사 `AUDIT_READ_TOOLS`
+
+읽기 도구(`read_only=True`)는 호출이 잦아 감사 행이 불어난다. `MCP["AUDIT_READ_TOOLS"]`:
+
+| 값 | 읽기 도구 **성공** 호출 |
+|---|---|
+| `"all"`(기본, 지금) | 모두 남긴다 |
+| `"off"` | 남기지 않는다 |
+| `0`~`1` 의 수 | 그 비율로 남긴다(샘플링) — 호출마다 난수 한 번, `draw < 비율` 이면 남김. 난수원은 `mcp.conf.use_random(fn)` 으로 시험이 바꾼다 |
+
+- 대상은 `read_only=True` 도구의 `outcome=ok` 뿐이다. **실패·인자 거부·도구 오류는 읽기 도구라도 항상 남기고**, 쓰기 도구는 이 설정과 무관하다.
+- 스코프 거부의 보안 기록(`record_security`)은 이 설정과 무관하게 그대로 남는다.
+- 그 밖의 값(`"some"`, 범위 밖 수, 불리언)은 시스템 점검 오류 `kit_mcp.E002`. 검사를 건너뛴 런타임에서 틀려도 호출 머리에서 읽어 전부 남기고 운영 알림(위 「감사 인자 제한」 끝).
 
 | 보안 기록 동작 | 사유 | `meta` |
 |---|---|---|
