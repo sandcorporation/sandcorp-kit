@@ -10,6 +10,7 @@ from django.core.checks import CheckMessage, Error, Tags, Warning, register
 from django.db.models import Model
 
 from sandcorp_kit.core.conf import kit_settings
+from sandcorp_kit.core.dbfields import unsupported_mysql
 from sandcorp_kit.core.errors import kit_error_classes, shared_codes
 from sandcorp_kit.core.ext.registry import RegistrySealed
 from sandcorp_kit.core.models import TenantManager, TenantScoped
@@ -287,6 +288,42 @@ def check_ops_settings_migrated(
                 )
             )
     return errors
+
+
+@register(Tags.database)
+def check_mysql_supported(
+    app_configs: Sequence[AppConfig] | None = None, **kwargs: object
+) -> list[CheckMessage]:
+    """MySQL 8.0.17 미만은 지원하지 않는다(`kit_core.E161`).
+
+    외부 식별자 열의 NO PAD 이진 collation 이 없다. `check --database`·`migrate` 가 돌린다.
+    점검을 건너뛰어도 `kit_auth.0006` 이 같은 까닭으로 실패한다.
+    """
+    from django.db import connections
+
+    return mysql_support_errors(
+        {alias: connections[alias] for alias in cast(Iterable[str], kwargs.get("databases") or [])}
+    )
+
+
+def mysql_support_errors(connections: Mapping[str, Any]) -> list[CheckMessage]:
+    found: list[CheckMessage] = []
+    for alias, connection in sorted(connections.items()):
+        if connection.vendor != "mysql":
+            continue
+        try:
+            problem = unsupported_mysql(connection)
+        except Exception:  # DB 에 닿지 못함 — 닿는 쪽 오류가 따로 알린다(W133)
+            continue
+        if problem is not None:
+            found.append(
+                Error(
+                    f"{alias}: {problem}",
+                    hint="MySQL 8.0.17 이상 또는 MariaDB 10.5 이상으로 올린다.",
+                    id="kit_core.E161",
+                )
+            )
+    return found
 
 
 @register()

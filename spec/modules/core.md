@@ -141,6 +141,7 @@ T001–T003 의 금지 이름(`RawSQL`·`raw`·`extra`·`cursor`·`add_extra`·`
 | `kit_core.E002` | base 매니저가 거른다(`Meta.base_manager_name`) |
 | `kit_core.E004` | `TenantManager` 가 아닌 매니저가 하나라도 있다(두 번째 `models.Manager()` 포함) |
 | `kit_core.E003` | `TENANCY` 값이 `single`·`multi` 가 아니다 |
+| `kit_core.E161` | MySQL 8.0.17 미만에 연결돼 있다(`Tags.database` — `check --database`·`migrate`). 외부 식별자 열(`kit_auth.0006`)의 NO PAD 이진 collation 이 없다. MariaDB·PostgreSQL·SQLite 는 해당 없음 |
 | `kit_core.E141` | 기본 메일 연결(5.2–6.0 `EMAIL_BACKEND`, 6.1 `MAILERS` 의 모든 별칭)이 `sandcorp_kit.core.mail.GuardedBackend` 가 아니다, 또는 `SANDCORP_KIT["EMAIL_BACKEND"]` 가 `GuardedBackend` 자신이다(「구독」). 설정만 읽는다 — 빈 DB 의 `migrate` 를 막지 않는다 |
 
 벡터: `vectors/core/tenant-isolation.json`.
