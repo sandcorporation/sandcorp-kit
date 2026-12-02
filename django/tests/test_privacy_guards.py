@@ -183,3 +183,19 @@ def test_log_redaction_masks_name_keys_too() -> None:
         {"name": "김가람", "phone": "010-1111-2222", "nested": [{"name": "홍길동"}]}
     )
     assert shown == {"name": "김*람", "phone": "010-****-2222", "nested": [{"name": "홍*동"}]}
+
+
+def test_log_filter_keeps_record_attributes_and_masks_args_and_extra() -> None:
+    """`LogRecord.name`(로거 이름)은 그대로, 인자의 `name` 키·`extra` 의 개인정보 키는 가려진다."""
+    import logging
+
+    from sandcorp_kit.core.logs import RedactSecrets
+
+    record = logging.LogRecord(
+        "sandcorp_kit.ops", logging.INFO, "p", 1, "%s", ({"name": "김가람"},), None
+    )
+    record.__dict__["phone"] = "010-1111-2222"  # `extra={"phone": …}` 가 하는 일
+    assert RedactSecrets().filter(record)
+    assert record.name == "sandcorp_kit.ops" and record.levelname == "INFO"
+    assert record.args == {"name": "김*람"}  # 인자 하나가 사전이면 `args` 가 그 사전이다
+    assert record.__dict__["phone"] == "010-****-2222"
