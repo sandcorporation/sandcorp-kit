@@ -207,19 +207,28 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 - **`social_urls(link=False)`**: 로그인만 받는다. `intent=link` 시작은 400 `invalid_args`(`fields.intent`: `["invalid"]`)로 거부하고, 콜백이 `link` 시도를 받아도 거부한다 — 신원은 만들지 않고 보안 기록 `auth.identity.link_refused` `meta.reason` = `link_disabled`. 기본 `link=True` 는 지금 동작 그대로.
 - **새 감사 사유**: `auth.identity.link_refused` 의 `not_allowed`·`link_disabled`. 규약 정본은 `spec/modules/auth.md`(「설정 OIDC 제공자」 — 허용 훅·소셜 길만 붙이기)다.
 
-## 미배포
+## 0.7.0
 
-상태 백엔드(#168: #169 #170 #171 #172 #173 #174). 설정을 하나도 바꾸지 않으면 지금 동작 그대로다 — 새 마이그레이션 없음, 기존 인가 벡터·시험은 고치지 않았다.
+상태 백엔드(#168: #169 #170 #171 #172 #173 #174)를 더한 판. 리프레시 토큰 저장소·이름 붙은 잠금·휘발 캐시를 포트 셋으로 나누고 설정 하나(`KIT_STATE_BACKEND`)로 db·redis·memory 를 고른다. **설정을 하나도 바꾸지 않으면 동작이 그대로다**(기본 `db`) — 새 마이그레이션 없음, 기존 인가 벡터(`spec/vectors/auth/`)·시험은 고치지 않았다. 다만 db 에서도 아래 「동작 변화」 둘과 공개 이름 변경(`new_refresh_token` 없어짐 등)은 있다. Spring 판은 이 포트 계약만 `docs/design.md` M0.2 ⑦에 있고 구현은 없다.
 
-### 올릴 때
+### 올릴 때 — 업그레이드 주의
 
-- **새 설정(Django 설정 이름, 모두 기본 = 지금 동작)**: `KIT_STATE_BACKEND`(`db`·`redis`·`memory`, 기본 `db`), `KIT_STATE_BACKENDS`(`{"refresh"|"lock"|"cache": 백엔드}` 포트별 덮어쓰기), `KIT_STATE_REDIS_URL`, `KIT_STATE_REDIS_PREFIX`(기본 `kit`). Django `CACHES` 는 따르지 않는다.
-- **새 extras** `redis`(`pip install 'sandcorp-kit[redis]'`): redis 를 고른 포트가 있을 때만 필요하다.
-- **새 점검** `kit_core.E201`~`E206`(설정 값·`memory` 의 DEBUG·다중 프로세스·redis 패키지·주소). `memory` 는 `DEBUG` 가 아니거나 다중 프로세스가 감지되면 시작 때 거절한다.
-- **동작 변화 없음(db)**: 리프레시 회전·재사용 감지·패밀리 폐기가 `auth/issuer.py` 에서 상태 백엔드 포트로 옮겨졌다. 같은 행·같은 `SELECT … FOR UPDATE`. 회전이 한 호출(`rotate`)이 되었다. 다른 클라이언트가 쓰지 않은 토큰을 내면 전에는 `check_client` 가, 이제는 포트가 거부한다(응답은 같은 400 `invalid_grant`). 한 가지 더해졌다: 회전한 뒤 응답이 오류(4xx·5xx)로 끝나면 토큰 요청의 트랜잭션을 롤백으로 표시해 회전을 되돌린다(전에는 회전이 커밋된 채 남았다). 키트 코드에서는 닿지 않는 길이다 — 회전 뒤에는 액세스 토큰 서명뿐이고 클라이언트 잘못의 4xx 는 회전보다 앞에서 끝난다.
-- **JWKS 캐시 상태**가 프로세스 변수에서 `KitCache` 로 옮겨졌다(시각은 코어 `now()`). db·memory 는 프로세스 안이라 지금과 같고, redis 는 프로세스가 나눈다. 시험이 `clear_jwks_caches()` 로 비우는 것은 공유 상태까지 지운다.
-- **회전 뒤 실패**: 토큰 요청의 응답 생성·커밋이 실패하거나 회전한 뒤 오류 응답으로 끝나면 같은 리프레시 토큰으로 다시 시도할 수 있다. db 는 트랜잭션 롤백이, redis·memory 는 `issuer.rotation_guard()` 가 이 요청이 만든 회전만(`rotate` 가 주는 표식 `rotation_id` 대조) 아직 아무도 후속을 받아 가지 않았을 때 `RefreshTokenStore.undo_rotation` 으로 되돌리고 보안 기록 `auth.token.rotation_undone`(`meta.family`)을 남긴다. 유예 재생으로 받아 간 이가 있으면 되돌리지 않는다. 포트 메서드가 하나 늘었고 `Presentation.rotation_id` 가 더해졌다(새 백엔드 구현은 `undo_rotation` 이 필요하다).
-- redis 는 회전할 때 쓴 토큰·패밀리·색인 집합의 TTL 을 후속 토큰 수명까지 늘린다(30일을 넘겨 사는 패밀리도 비밀번호 변경·비활성·grant 회수가 폐기하고, 쓴 토큰은 자기 만료 뒤에도 재사용으로 본다).
-- `python -m gunicorn -w 4`·`-w4` 꼴도 memory 의 다중 프로세스 감지가 잡는다.
-- 공개 API 추가: `sandcorp_kit.core.state`(`refresh_store`·`distributed_lock`·`kit_cache`·`make_refresh_store`·`make_lock`·`make_cache`·`reset`)와 포트 타입(`RefreshTokenStore`·`DistributedLock`·`KitCache`·`FamilySpec`·`FamilyInfo`·`Presentation`·`Outcome`·`LockHandle`), `StateBackendUnavailable`, `auth.issuer.start_refresh_family`·`rotate_refresh_token`·`refresh_hash`(`new_refresh_token` 은 없어졌다).
-- 시험 도구: `tests/state_backends.py`(백엔드 매개변수·`race`). CI 의 `postgres` 작업 하나에 Redis 컨테이너가 붙었고 `KIT_TEST_REDIS_URL` 이 없으면 redis 시험은 건너뛴다.
+- **마이그레이션 없음.** 새 열·표가 없다. db 백엔드는 기존 `kit_auth` 표(`RefreshTokenFamily`·`RefreshToken`)를 그대로 쓴다. `kit_auth` 마이그레이션 최신은 0.6.0 의 `0007` 그대로다.
+- **새 설정(Django 설정 이름이다 — `SANDCORP_KIT` 안이 아니다. 모두 기본 = 지금 동작)**:
+  - `KIT_STATE_BACKEND` — `db`(기본)·`redis`·`memory`.
+  - `KIT_STATE_BACKENDS` — `{"refresh"|"lock"|"cache": 백엔드}` 포트별 덮어쓰기(선택).
+  - `KIT_STATE_REDIS_URL` — redis 를 고른 포트가 있을 때 필수.
+  - `KIT_STATE_REDIS_PREFIX` — redis 키 접두(기본 `kit`).
+  - Django `CACHES` 는 따르지 않는다. 기존 `SANDCORP_KIT["AUTH"]["REFRESH_REUSE_GRACE"]`(0~300초, 기본 0)는 그대로이고 세 백엔드가 같은 유예 계약(0.5.0)을 따른다.
+- **새 extras `redis`**(`pip install 'sandcorp-kit[redis]'`, `redis>=5.0`): redis 를 고른 포트가 있을 때만 필요하다. 처음 쓸 때 import 하므로 기본 설치·다른 extras 는 의존성이 늘지 않는다.
+- **새 기동 검사 `kit_core.E201`~`E206`**: E201 `KIT_STATE_BACKEND` 값 오류·E202 `KIT_STATE_BACKENDS` 형식·포트·백엔드 이름 오류·E203 `memory` 인데 `DEBUG` 꺼짐·E204 `memory` 인데 다중 프로세스 감지·E205 `redis` 인데 패키지 없음·E206 `redis` 인데 `KIT_STATE_REDIS_URL` 없음. 기본(db)에서는 걸리지 않는다. `memory` 는 `DEBUG` 가 아니거나 다중 프로세스(`WEB_CONCURRENCY`·`gunicorn -w 4`·`python -m gunicorn -w4` 등)가 감지되면 시작 때 거절한다.
+- **리프레시 회전·유예·회전 되돌림**:
+  - 회전(조회·사용 표시·후속 발급)이 포트의 한 호출 `rotate` 가 되었다. 같은 토큰으로 동시에 오면 하나만 성공하고, `REFRESH_REUSE_GRACE` 안의 재생은 그 패밀리의 클라이언트가 낼 때만 같은 후속 토큰을 받는다. 그 밖의 재사용은 패밀리를 폐기한다(`auth.token.reuse_detected`, 기록은 호출 쪽이 남긴다).
+  - **백엔드마다 다른 동작**: db 는 회전이 토큰 요청의 DB 트랜잭션 안(`SELECT … FOR UPDATE`, 토큰·패밀리·클라이언트·사용자·테넌트 다섯 행 — 전과 같은 범위·순서)이라 트랜잭션이 되돌린다. redis 는 Lua 한 번으로 원자 회전하고 쓴 토큰·패밀리·색인 집합의 TTL 을 후속 토큰 수명까지 늘린다(30일을 넘겨 사는 패밀리도 비밀번호 변경·비활성·grant 회수가 폐기한다). memory 는 프로세스 사전과 프로세스 잠금. redis·memory 의 회전은 DB 트랜잭션 밖에서 바로 반영되고, redis 의 `revoke_matching`(비밀번호 변경·grant 회수)은 DB 롤백과 함께 되돌려지지 않는다(안전한 쪽).
+  - **회전 되돌림과 4xx 정책**: 회전한 뒤 응답 생성·커밋이 실패하거나 오류 응답(4xx·5xx)으로 끝나면 같은 리프레시 토큰으로 다시 시도할 수 있다. db 는 요청 트랜잭션을 롤백으로 표시해, redis·memory 는 `issuer.rotation_guard()` 가 `RefreshTokenStore.undo_rotation(token_hash, successor_hash, rotation_id)` 로 되돌린다 — **이 요청이 만든 회전만**(`Presentation.rotation_id` 표식 대조), **아직 아무도 후속을 받아 가지 않았을 때만**. 다른 요청이 유예 재생으로 후속을 받아 갔으면 되돌리지 않는다. 클라이언트 잘못의 4xx(`invalid_scope`·`invalid_target`·알 수 없는 토큰·클라이언트 불일치 등)는 회전보다 앞에서 끝나 되돌릴 것이 없다 — 되돌림은 클라이언트가 만들 수 있는 입력으로 닿지 않는다. 되돌리기 자체가 실패하면 원래 실패를 가리지 않고 로그만 남는다.
+  - **새 보안 기록 `auth.token.rotation_undone`**: `meta.family`·`meta.reason`(`rotation_undone`)만 — 토큰 원문·해시는 없다. 감사·알림 규칙이 이벤트 종류를 열거하는 앱은 이 이름을 더한다(`spec/modules/auth.md` 이벤트 표).
+- **동작 변화(db 에서도)**: ① 다른 클라이언트가 쓰지 않은 토큰을 내면 전에는 `check_client` 가, 이제는 포트가 거부한다(응답은 같은 400 `invalid_grant`). ② 회전한 뒤 오류 응답이면 토큰 요청의 트랜잭션을 롤백으로 표시해 회전을 되돌린다(전에는 회전이 커밋된 채 남았다). 키트 코드에서는 닿지 않는 길이다 — 회전 뒤에는 액세스 토큰 서명뿐이다.
+- **공개 포트와 공개 API 추가**: 포트 타입 `RefreshTokenStore`(`start_family`·`lookup`·`find`·`rotate`·`undo_rotation`·`revoke_family`·`revoke_matching`·`client_pks_with_families`·`purge_expired`)·`DistributedLock`(`acquire`·`release`·`held`)·`KitCache`(`get`·`set`·`add`·`delete`·`incr`)와 값 타입 `FamilySpec`·`FamilyInfo`·`Presentation`·`Outcome`·`LockHandle`, 입구 함수 `sandcorp_kit.core.state.refresh_store()`·`distributed_lock()`·`kit_cache()`·`make_refresh_store`·`make_lock`·`make_cache`·`reset`, 오류 `StateBackendUnavailable`. 새 백엔드 구현은 `undo_rotation` 을 포함해 포트 메서드를 모두 가져야 한다. 앱이 이름 붙은 잠금이 필요하면 `distributed_lock()`(행이 있는 도메인 잠금은 지금처럼 `select_for_update`)을 쓴다.
+- **휘발 상태 이관으로 바뀐 공개 이름**(`sandcorp_kit.auth.issuer`): `new_refresh_token(family, *, rotated_from)` 은 **없어졌다** → `start_refresh_family(...)`(패밀리와 첫 토큰을 한 번에)·`rotate_refresh_token(value, client)`. `_refresh_hash` 는 공개 `refresh_hash` 가 되었다. `find_refresh_token(value, client=None)` → `find_refresh_token(value, client)` — **`client` 필수**, 돌려주는 값이 `(RefreshToken 행, 재전송인가)` 에서 `(FamilyInfo, 재전송인가)` 로 바뀌었다(행·모델이 아니라 값 타입). 키트 밖에서 이 함수나 `RefreshToken`·`RefreshTokenFamily` 를 직접 만지던 앱 코드는 포트를 거치도록 바꾼다(모든 입구 — 토큰·회수 엔드포인트·비밀번호 변경 신호·`revoke_grants`·CIMD 정리 — 가 같은 포트를 지난다). JWKS 캐시 상태는 프로세스 변수에서 `KitCache` 로 옮겨졌다(시각은 코어 `now()`): db·memory 는 프로세스 안이라 지금과 같고 redis 는 프로세스가 나눈다. 시험이 `clear_jwks_caches()` 로 비우는 것은 공유 상태까지 지운다.
+- **옮기지 않은 것**: 재발송 한도(`documents` 의 `code_sends`)·로그인 잠금(`LoginFailure`)은 행 갱신과 한 트랜잭션인 DB 열이라 그대로다. db 의 `KitCache` 는 새 표를 만들 수 없어 프로세스 안(memory 와 같은 구현)이다 — 프로세스가 나누는 캐시는 redis 뿐. 행 없는 잠금(PostgreSQL `pg_try_advisory_lock`·MySQL `GET_LOCK`)은 잠금마다 연결 하나를 쓰고 PgBouncer 트랜잭션 풀링에서는 쓸 수 없다(그때는 `{"lock": "redis"}`). redis 를 고르면 그 Redis 가 패밀리·JWKS 의 신뢰 경계다(인증·TLS·분리 — `spec/modules/core.md`). Redis Cluster·Sentinel 전용 처리와 기존 DB 데이터를 redis 로 옮기는 도구는 없다. 만료 정리(`purge_expired`)를 부르는 관리 명령은 여전히 없다.
+- 시험 도구: `tests/state_backends.py`(백엔드 매개변수·`race`). CI 의 `postgres` 작업 하나에 Redis 컨테이너가 붙었고 `KIT_TEST_REDIS_URL` 이 없으면 redis 시험은 건너뛴다. 규약 정본은 `spec/modules/core.md` 「상태 백엔드」·`auth.md`.
