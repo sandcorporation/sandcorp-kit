@@ -249,13 +249,19 @@ jobs:
     needs: plan
     if: needs.plan.outputs.web == 'true'
     runs-on: ubuntu-24.04
-    # 시각 기준선과 같은 환경(글꼴·렌더러)에서 찍는다. 판은 django/example/web 의 @playwright/test 와 같다.
-    # 기준선 갱신도 이 이미지에서: `npx playwright test --project='visual-*' --update-snapshots=all`.
-    container:
-      image: mcr.microsoft.com/playwright:v1.65.0-noble
-      options: --ipc=host
     timeout-minutes: 3
+    env:
+      PW_TEST_CONNECT_WS_ENDPOINT: ws://127.0.0.1:3333/
     steps:
+      # 브라우저는 시각 기준선과 같은 이미지(글꼴·렌더러)에서 돈다 — 판은 django/example/web 의
+      # @playwright/test 와 같다. job 컨테이너(이미지 받기 약 40초가 첫 단계를 막았다) 대신 첫 단계에서
+      # 백그라운드로 받아 `playwright run-server` 를 띄우고, 설치·빌드·시험은 러너에서 돌며 그 브라우저에 붙는다.
+      # 기준선 갱신도 이 이미지의 브라우저로: `npx playwright test --project='visual-*' --update-snapshots=all`.
+      - name: 브라우저 띄우기(백그라운드)
+        run: >-
+          (docker run -d --name ci-browser --network host --ipc=host --init --user pwuser --workdir /tmp
+          mcr.microsoft.com/playwright:v1.65.0-noble
+          npx -y playwright@1.65.0 run-server --port 3333 --host 127.0.0.1 >/dev/null 2>&1 &)
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.0
         with:
@@ -263,35 +269,75 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: |
-            ui/package-lock.json
-            django/example/web/package-lock.json
-      # 데모 프런트 설치는 UI 빌드(ui/dist)가 먼저 있어야 한다. Python 설치만 UI 설치·빌드와 겹친다.
-      - name: 설치(Python 을 UI 빌드와 겹쳐)
-        run: |
-          (cd django && uv sync --locked) &
-          sync=$!
-          (cd ui && npm ci && npm run build)
-          wait "$sync"
-      - run: npm ci
-        working-directory: django/example/web
-      - run: npm run lint && npm run typecheck
-        working-directory: django/example/web
-      - uses: actions/cache@v6.1.0
+      # node_modules 를 통째로 캐시한다(잠금 파일이 같으면 npm ci 를 건너뛴다). 저장은 설치 직후에 해서
+      # 뒤 단계가 실패·시간 초과여도 남는다.
+      - id: nm
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: |
+            ui/node_modules
+            django/example/web/node_modules
+          key: nm-node22-${{ hashFiles('ui/package-lock.json', 'django/example/web/package-lock.json') }}
+      - uses: actions/cache/restore@v6.1.0
         with:
           path: django/example/web/.next/cache
           key: next-${{ hashFiles('django/example/web/package-lock.json') }}-${{ github.sha }}
           restore-keys: next-${{ hashFiles('django/example/web/package-lock.json') }}-
-      - run: npm run build
+      # 시험용 Django(마이그레이션·씨앗)를 설치·빌드와 겹쳐 띄운다. 값은 playwright.config.ts 와 같다.
+      - name: 설치(Django 를 UI 설치·빌드와 겹쳐)
+        env:
+          NM_HIT: ${{ steps.nm.outputs.cache-hit }}
+        run: |
+          (cd django && uv sync --locked)
+          DJANGO_PORT=8765 \
+          DEMO_WEB_ORIGINS=http://localhost:3101,http://localhost:3102,http://localhost:3103,http://localhost:3104,http://localhost:3105 \
+          setsid django/example/web/e2e/serve-django.sh > "$RUNNER_TEMP/django.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/django.pid"
+          # 데모 프런트 설치는 UI 빌드(ui/dist)가 먼저 있어야 한다.
+          if [ "$NM_HIT" != true ]; then (cd ui && npm ci --no-audit --no-fund); fi
+          (cd ui && npm run build)
+          if [ "$NM_HIT" != true ]; then (cd django/example/web && npm ci --no-audit --no-fund); fi
+      - if: steps.nm.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: |
+            ui/node_modules
+            django/example/web/node_modules
+          key: ${{ steps.nm.outputs.cache-primary-key }}
+      - name: lint·타입·빌드
         working-directory: django/example/web
         env:
           DJANGO_URL: http://127.0.0.1:8765
+        run: |
+          (npm run lint && npm run typecheck) > "$RUNNER_TEMP/check.log" 2>&1 &
+          check=$!
+          npm run build
+          wait "$check" || { cat "$RUNNER_TEMP/check.log"; exit 1; }
+          cat "$RUNNER_TEMP/check.log"
+      - uses: actions/cache/save@v6.1.0
+        with:
+          path: django/example/web/.next/cache
+          key: next-${{ hashFiles('django/example/web/package-lock.json') }}-${{ github.sha }}
+      - name: Django·브라우저 준비 기다리기
+        run: |
+          for _ in $(seq 120); do
+            curl -sf -o /dev/null http://127.0.0.1:8765/healthz && curl -s -o /dev/null http://127.0.0.1:3333/ && exit 0
+            kill -0 "$(cat "$RUNNER_TEMP/django.pid")" 2>/dev/null || break
+            sleep 0.5
+          done
+          tail -40 "$RUNNER_TEMP/django.log"; docker logs ci-browser 2>&1 | tail -20; exit 1
       - run: npx playwright test
         working-directory: django/example/web
+        env:
+          KIT_E2E_DJANGO_UP: "1"
       # 공개 모드(K33 ④) — `DEMO_PUBLIC=1` Django 를 따로 띄워 같은 시나리오 일부와 쓰기 한도를 본다.
-      - run: npx playwright test -c playwright.public.config.ts
+      # 같은 포트(빌드에 박힌 넘길 곳)를 쓰므로 위 Django 를 먼저 내린다.
+      - run: |
+          kill -- -"$(cat "$RUNNER_TEMP/django.pid")"
+          npx playwright test -c playwright.public.config.ts
         working-directory: django/example/web
+      - if: failure()
+        run: tail -60 "$RUNNER_TEMP/django.log" || true
       - if: failure()
         uses: actions/upload-artifact@v7.0.2
         with:
