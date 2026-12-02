@@ -46,3 +46,13 @@
 ## 종단 시험
 
 `ops/e2e.sh` — 빈 VM 에서 올리기 → 점검 → 백업·복원 → 워커 정지 → 알림 1통(10분 안) → 30분 조용함 → 감시 정지에도 `/readyz` 불변.
+
+## 공개 데모(`demo.example.com`, K33)
+
+`docker compose -f ops/django/compose.yml -f ops/django/compose.public.yml up -d --build --wait`
+
+- 마이그레이션 컨테이너가 `demo_seed` 뒤 `kit_check --demo` 까지 돈다. 실 키·실 번호·fake 아닌 어댑터가 있으면 올라가지 않는다.
+- 로그인은 공용 체험 계정(`owner`·`director`·`teacher`·`viewer`)만이다. 가입·비밀번호 변경·소셜 로그인·클라이언트 등록은 닫혀 있다.
+- 매일 04:00 KST 에 워커의 `demo.public.reset` 이 방문자 테넌트·세션·카운터를 지우고 시드를 다시 넣는다. 가짜 저장소 바이트는 프로세스 메모리라 앱 컨테이너를 재시작해야 비워진다 — 04:05 에 `docker compose restart app` 을 크론으로 건다.
+- 앱 프로세스는 하나다(가짜 저장소가 프로세스 안). 앞단 프록시 주소를 `KIT_TRUSTED_PROXIES` 에 넣어야 IP 한도가 방문자별로 걸린다.
+- DNS·프록시·인증서·서버 자리는 이 저장소의 일이 아니다.

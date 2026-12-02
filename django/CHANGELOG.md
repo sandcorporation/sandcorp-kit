@@ -17,6 +17,7 @@
 - 코어 도메인 도구(Y01–Y18, #110): 오류 갈래(`core.errors`)와 경계별 이전, 상태 전이표(`core.transitions`), `PhoneNumber`, `OptOut` 정규화, AI·솔라피 바깥 호출의 관문 이전, 운영 설정(`core.ops`·`OpsSettings`), 이벤트 구독(`core.events`·`ProcessedEvent`).
 - 기존 결함 고침(사슬 E, #115): 임대 마감 확인(#81), 재집기 뒤 lookup 대기 영속화(#80, `Outbox.lookup_first`), 가져오기 주인 조건(#82·#70).
 - 라이선스·고지 정리(W01–W06, #109): `LICENSE` 조항, `NOTICE`, 처리 이력·자동화 화면의 표시값.
+- 공개 데모(K33): `kit_check --demo`(fake 아닌 어댑터·실 키·실 수신 번호 검사), 인증 설정 `AUTH.CIMD_ALLOW`(허용 client_id 목록, 목록 밖은 가져오기 전에 거부), 데모 앱 `public`(체험 계정·방문자 임시 테넌트·IP 한도·매일 04:00 초기화·`/api/demo/status`·robots), 운영 겹침 `ops/django/compose.public.yml`.
 - 운영 묶음(K32): `kit_check --deploy`(옵트인, DEBUG·SECRET_KEY·서명·암호화 키·TLS·백업 설정), `kit_watchdog`(워커·디스크·백업·Outbox·작업·미확정·어댑터 health 를 운영자 메일·문자로, 같은 문제는 한 번), `ops/`(Dockerfile·compose·백업·복원 점검·systemd·종단 시험). 데모 의존성 그룹 `ops`(gunicorn·psycopg).
 
 ### 올릴 때
