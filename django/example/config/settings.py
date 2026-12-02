@@ -241,6 +241,8 @@ SANDCORP_KIT = {
         **({"storage.backend": "local"} if STORAGE_ROOT and not DEMO_MODE else {}),
         **({"privacy.ledger": "local"} if PURGE_LEDGER_ROOT and not DEMO_MODE else {}),
     },
+    # 공개 데모(DEMO_MODE)는 저장소·원장 폴더 환경 변수가 와도 local 계정을 만들지 않는다 —
+    # `kit_check --demo` 가 fake 아닌 어댑터를 거부한다(SLOTS 와 같은 조건).
     "ADAPTERS": {
         **(
             {
@@ -248,7 +250,7 @@ SANDCORP_KIT = {
                     "local": {"default": {"ID": "local-demo", "OPTIONS": {"ROOT": STORAGE_ROOT}}}
                 }
             }
-            if STORAGE_ROOT
+            if STORAGE_ROOT and not DEMO_MODE
             else {}
         ),
         **(
@@ -259,7 +261,7 @@ SANDCORP_KIT = {
                     }
                 }
             }
-            if PURGE_LEDGER_ROOT
+            if PURGE_LEDGER_ROOT and not DEMO_MODE
             else {}
         ),
     },

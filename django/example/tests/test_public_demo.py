@@ -6,7 +6,10 @@ IP 쓰기 한도, 업로드 크기·일 한도, PDF 한도, 방문자별 임시 
 """
 
 import hashlib
+import re
+import runpy
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -383,3 +386,54 @@ def test_reset_job_does_nothing_outside_public_mode(settings: Any) -> None:
     call_command("demo_seed", password=PASSWORD)
     assert daily_reset(None) == "skipped=not_public"  # type: ignore[arg-type]
     assert Student._base_manager.count() == 7  # check_tenancy: allow
+
+
+# --- 공개 compose 설정이 데모 점검(kit_check --demo)을 통과한다 ---
+OPS = Path(__file__).resolve().parents[3] / "ops" / "django"
+EXAMPLE = Path(__file__).resolve().parents[1]
+
+
+def _compose_block(text: str, header: str) -> dict[str, str]:
+    """`header:` 아래 들여쓴 `KEY: value` 줄들(다음 같은/얕은 들여쓰기 전까지)."""
+    lines = text.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.strip().startswith(header))
+    base = len(lines[start]) - len(lines[start].lstrip())
+    found: dict[str, str] = {}
+    for line in lines[start + 1 :]:
+        if line.strip() and not line.strip().startswith("#"):
+            if len(line) - len(line.lstrip()) <= base:
+                break
+            key, _, value = line.strip().partition(":")
+            value = value.strip().strip('"')
+            found[key] = re.sub(r"\$\{[A-Z_]+:-([^}]*)\}", r"\1", value)
+    return found
+
+
+@pytest.mark.skipif(not OPS.is_dir(), reason="ops/ 가 없는 묶음")
+def test_the_public_compose_environment_passes_the_demo_adapter_and_key_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sandcorp_kit.core import deploy
+
+    base = _compose_block((OPS / "compose.yml").read_text(encoding="utf-8"), "environment: &env")
+    public = _compose_block((OPS / "compose.public.yml").read_text(encoding="utf-8"), "x-public:")
+    # `.env` 에는 운영처럼 실제 키·비밀이 있다 — compose 의 `environment` 가 `env_file` 을 덮는다.
+    dotenv = {
+        "DJANGO_SECRET_KEY": "s" * 50,
+        "KIT_ENCRYPTION_KEYS": "k1:" + "A" * 43,
+        "KIT_BLIND_INDEX_KEY": "b1:" + "A" * 43,
+    }
+    env = {**dotenv, **base, **public}
+    for name in ("KIT_ENCRYPTION_KEYS", "KIT_BLIND_INDEX_KEY", "KIT_STORAGE_ROOT"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    loaded = runpy.run_path(str(EXAMPLE / "config" / "settings.py"))
+
+    from django.test import override_settings
+
+    with override_settings(SANDCORP_KIT=loaded["SANDCORP_KIT"]):
+        assert [f.message for f in deploy._demo_adapters()] == []
+        assert [f.message for f in deploy._demo_ai_routes()] == []
+        assert [f.message for f in deploy._demo_keys()] == []
+        assert loaded["SANDCORP_KIT"]["DEMO_MODE"] is True

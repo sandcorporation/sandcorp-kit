@@ -6,6 +6,12 @@ x-public: &public
   DEMO_PASSWORD: ${DEMO_PASSWORD:-demo-pass-1234}
   # 앞단 프록시(Caddy) 주소 — 이 주소가 보낸 X-Forwarded-For 만 방문자 IP 로 본다.
   KIT_TRUSTED_PROXIES: ${KIT_TRUSTED_PROXIES:-}
+  # 공개 데모는 가짜 데이터·가짜 저장소만 — 운영 겹침 파일·`.env` 의 저장소 폴더·실제 암호화 키를 비운다
+  # (`kit_check --demo` 는 local 어댑터와 실제 키를 거부한다). 암호화는 개발 키(`DJANGO_SECRET_KEY` 에서 파생).
+  KIT_STORAGE_ROOT: ""
+  KIT_PURGE_LEDGER_ROOT: ""
+  KIT_ENCRYPTION_KEYS: ""
+  KIT_BLIND_INDEX_KEY: ""
 
 services:
   migrate:
