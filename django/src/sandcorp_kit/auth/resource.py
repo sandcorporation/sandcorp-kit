@@ -24,7 +24,7 @@ from django.utils.module_loading import import_string
 from django.views.decorators.http import require_GET
 
 from sandcorp_kit.audit.security import refuse
-from sandcorp_kit.auth.conf import auth_section
+from sandcorp_kit.auth.conf import auth_section, bearer_applies
 from sandcorp_kit.auth.middleware import bearer_token
 from sandcorp_kit.auth.models import ClientRoleAssignment, FederatedClient, FederatedSubject
 from sandcorp_kit.auth.tokens import (
@@ -250,7 +250,11 @@ class BearerMiddleware:
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
         token = bearer_token(request)
-        if token is not None and not request.path.startswith(_NOT_RESOURCES):
+        if (
+            token is not None
+            and not request.path.startswith(_NOT_RESOURCES)
+            and bearer_applies(request.path)  # 보호 경로 밖의 Bearer 는 읽지 않고 통과
+        ):
             audience = audience_for(request.path)
             try:
                 try:

@@ -24,6 +24,7 @@ SANDCORP_KIT["AUTH"] = {
          "scope_map": {"admin": ["booking.*"], "editor": "booking.update"}},  # (선택) 평면 스코프 → 키트 스코프
     ],
     "ON_FIRST_FEDERATED_LOGIN": "app.auth.first_federated",  # (선택) access -> user | None
+    "PROTECTED_PATHS": ["/api", "/mcp"],  # (선택) Bearer 를 검증할 경로 접두. 없거나 비면 전 경로
     # 인가 서버(MODES 에 authorization_server)
     "ISSUER": "https://<고객 도메인>",       # iss·메타데이터 주소의 바탕
     "RESOURCES": ["https://<고객 도메인>/api", "https://<고객 도메인>/mcp"],  # RFC 8707 자원 = aud
@@ -41,6 +42,7 @@ SANDCORP_KIT["AUTH"] = {
 없으면 인가 서버 끝점 404·키트 자신의 토큰 불신, `resource_server` 가 없으면 `TRUSTED_ISSUERS` 를 무시한다.
 모르는 값·목록 아닌 값은 시스템 점검 오류 `kit_auth.E001`, `resource_server` 없이 `TRUSTED_ISSUERS` 만 있으면
 경고 `kit_auth.W006`. `scope_map` 의 값이 스코프 패턴이 아니면 시스템 점검 오류 `kit_auth.E002`(기동 시).
+`PROTECTED_PATHS` 가 접두 목록이 아니면(문자열 하나, `/` 로 시작하지 않는 값) `kit_auth.E003`, `RESOURCES`·MCP `RESOURCE` 의 경로가 접두 밖이면 경고 `kit_auth.W007`(그 자원은 Bearer 를 받지 못한다).
 
 ## 비밀 저장
 
@@ -162,6 +164,9 @@ MCP 도구·`require_scope`·`check()` 는 `<자원>.<동작>` 스코프만 받�
 
 `BearerMiddleware` 를 `AuthenticationMiddleware` 뒤, `TenantMiddleware` 앞에 둔다. `Authorization: Bearer` 가 없으면 아무것도 하지 않는다.
 
+- **보호 경로.** `AUTH["PROTECTED_PATHS"]`(접두 목록)가 없거나 비어 있으면 지금처럼 전 경로에서 Bearer 를 검증한다. 있으면 **접두의 경로 경계에 맞는 경로**(`/api` 는 `/api`·`/api/x` 에 맞고 `/apiary` 에는 안 맞는다, 끝 `/` 는 무시, `/` 는 전부)에서만 검증·연결하고, **그 밖 경로의 Bearer 는 읽지 않고 통과**시킨다 — 거절·보안 기록·토큰 속성(`kit_access_token`)·연합 주체 생성이 모두 없다. `/oauth/`·`/.well-known/` 제외는 접두와 무관하게 먼저다.
+  - `CredentialBoundary`(「세션 경계」)도 같은 규칙이다: 보호 밖 경로의 Bearer 는 없는 것과 같아서 세션과 함께 와도 400 이 아니고 CSRF 도 면제하지 않는다.
+  - 보호 경로 밖의 MCP 엔드포인트는 토큰이 없는 요청과 똑같이 401(`WWW-Authenticate` 포함)을 낸다. `protected_resource_metadata` 는 설정과 무관하게 공개다.
 - 거부는 401 `invalid_token` + `WWW-Authenticate: Bearer error="invalid_token", resource_metadata="<보호 자원 메타데이터 주소>"`, 보안 기록 `auth.token.rejected`(`meta.reason`). 토큰 값은 기록·응답에 남기지 않는다.
 - 사람 토큰: `FederatedSubject(iss, sub)` → 사용자. 다른 issuer 의 같은 `sub` 는 다른 사람. 매핑이 없으면 `ON_FIRST_FEDERATED_LOGIN(access)`(없거나 `None` 이면 `unmapped_subject`), 비활성 사용자는 `inactive_user`.
   - **첫 연결 경합.** 같은 `(iss, sub)` 의 첫 요청 둘이 동시에 오면(워커 둘 이상) 훅은 **잠금 밖에서 둘 다 돌 수 있다** — 그래서 `ON_FIRST_FEDERATED_LOGIN` 은 **멱등**이어야 한다(같은 `access` 에 같은 사용자를 돌려준다. 호출마다 새 사용자를 만들면 경합에서 진 쪽의 사용자는 쓰이지 못하고 남는다). 행 만들기는 `transaction.atomic()` 안에서 하고, 유일 제약 위반(`IntegrityError`)이면 `(iss, sub)` 를 **다시 읽는다**(잠금 읽기 — `REPEATABLE READ` 의 옛 스냅숏에 가리지 않게). 이긴 행의 사용자가 이 요청의 훅 사용자와 **같으면 그 사용자를 쓰고** 둘 다 성공한다(`FederatedSubject` 는 1행), **다르면** `unmapped_subject` 로 거절한다(401, 이긴 쪽 사용자로 처리하지 않는다). 다시 읽어도 행이 없으면(다른 까닭의 위반) 오류를 그대로 올린다. 비활성 사용자·훅이 `None` 은 위 규칙 그대로.
@@ -302,6 +307,7 @@ OAuth Client ID Metadata Document. `CIMD: True` 면 `client_id` 가 `https://` �
 - 세션 쿠키 기반 쓰기(POST·PUT·PATCH·DELETE)는 Django CSRF 필수. `GET csrf/` 가 `csrftoken` 쿠키를 준다.
 - `Authorization: Bearer` 만 온 요청은 CSRF 면제. 세션 쿠키와 Bearer 가 함께 오면 400 `ambiguous_credentials`(보안 기록).
   미들웨어 `sandcorp_kit.auth.middleware.CredentialBoundary` 를 `SessionMiddleware`·`CsrfViewMiddleware` 앞에 둔다.
+  `AUTH["PROTECTED_PATHS"]` 가 있으면 이 두 규칙(CSRF 면제·400)은 보호 경로에서만 건다 — 밖의 Bearer 는 읽지 않으므로 없는 것과 같다(「자원 서버」 보호 경로).
 - 쿠키 `Secure`·`HttpOnly`·`SameSite=Lax`. 시스템 검사 `kit_auth.W001`–`W005` 가 쿠키·CSRF·미들웨어 순서를 본다.
 
 ## 이벤트
