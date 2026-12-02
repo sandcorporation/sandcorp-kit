@@ -35,6 +35,7 @@ org.awaitility:awaitility:4.3.0=testCompileClasspath,testRuntimeClasspath
 org.eclipse.angus:angus-activation:2.0.3=runtimeClasspath,testRuntimeClasspath
 org.flywaydb:flyway-core:12.4.0=compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
 org.flywaydb:flyway-database-postgresql:12.4.0=runtimeClasspath,testRuntimeClasspath
+org.flywaydb:flyway-mysql:12.4.0=runtimeClasspath,testRuntimeClasspath
 org.glassfish.jaxb:jaxb-core:4.0.9=runtimeClasspath,testRuntimeClasspath
 org.glassfish.jaxb:jaxb-runtime:4.0.9=runtimeClasspath,testRuntimeClasspath
 org.glassfish.jaxb:txw2:4.0.9=runtimeClasspath,testRuntimeClasspath

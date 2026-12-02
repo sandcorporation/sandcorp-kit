@@ -45,6 +45,8 @@ tasks.withType<Test>().configureEach {
     useJUnitPlatform()
     // 시험 하나 CPU 한도는 CI 가 1.5초(로컬 1.0초). 벽시계 멈춤 방지는 JUnit 쪽에서.
     systemProperty("junit.jupiter.execution.timeout.default", "10 s")
+    // 표 계약 시험(SchemaContractTest)이 환경 변수로 실제 DB 를 고른다 — 바뀌면 시험을 다시 돈다(최신 판정으로 건너뛰지 않는다).
+    listOf("KIT_TEST_DB", "KIT_TEST_DB_URL", "KIT_TEST_DB_RESET").forEach { inputs.property(it, providers.environmentVariable(it).orElse("")) }
     testLogging {
         events("failed", "skipped")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

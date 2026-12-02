@@ -7,6 +7,7 @@ dependencies {
     api("org.jetbrains.kotlin:kotlin-reflect")
     api("org.flywaydb:flyway-core")
     runtimeOnly("org.flywaydb:flyway-database-postgresql")
+    runtimeOnly("org.flywaydb:flyway-mysql")
     compileOnly("org.springframework.boot:spring-boot-starter-web")
 
     testImplementation(project(":conformance"))

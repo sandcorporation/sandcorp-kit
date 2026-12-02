@@ -50,6 +50,7 @@
           "tenant_id"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -113,6 +114,7 @@
           "tenant_id"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -225,6 +227,7 @@
         "id"
       ],
       "unique": [],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -317,6 +320,7 @@
           "version"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [],
       "indexes": []
     },
@@ -455,6 +459,7 @@
         "id"
       ],
       "unique": [],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -563,6 +568,7 @@
         "id"
       ],
       "unique": [],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -654,6 +660,7 @@
           "rule_id"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -722,6 +729,7 @@
         "chain"
       ],
       "unique": [],
+      "unique_expressions": [],
       "foreign_keys": [],
       "indexes": []
     },
@@ -817,6 +825,7 @@
           "chain_seq"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [],
       "indexes": [
         [
@@ -897,6 +906,7 @@
           "code_hash"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -952,6 +962,7 @@
           "tenant_id"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -1024,6 +1035,7 @@
           "user_id"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -1090,6 +1102,7 @@
           "provider_sub"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [],
       "indexes": []
     },
@@ -1125,6 +1138,7 @@
           "iss"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [],
       "indexes": []
     },
@@ -1160,6 +1174,7 @@
           "sub"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [],
       "indexes": []
     },
@@ -1196,6 +1211,7 @@
           "user_id"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -1237,6 +1253,7 @@
         "id"
       ],
       "unique": [],
+      "unique_expressions": [],
       "foreign_keys": [],
       "indexes": []
     },
@@ -1303,6 +1320,7 @@
           "client_id"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [],
       "indexes": []
     },
@@ -1337,6 +1355,7 @@
           "token_hash"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [],
       "indexes": []
     },
@@ -1371,6 +1390,7 @@
           "token_hash"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -1431,6 +1451,7 @@
         "id"
       ],
       "unique": [],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -1496,6 +1517,7 @@
           "kid"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [],
       "indexes": []
     },
@@ -1530,6 +1552,7 @@
           "user_id"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [],
       "indexes": []
     },
@@ -1561,6 +1584,7 @@
           "user_id"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -1625,6 +1649,7 @@
         "id"
       ],
       "unique": [],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -1674,6 +1699,7 @@
           "scope_key"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -1755,6 +1781,7 @@
           "topic"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -1816,6 +1843,7 @@
           "event_key"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -1870,6 +1898,7 @@
           "tenant_id"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -1914,6 +1943,7 @@
           "slug"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [],
       "indexes": []
     },
@@ -1932,6 +1962,7 @@
         "worker_id"
       ],
       "unique": [],
+      "unique_expressions": [],
       "foreign_keys": [],
       "indexes": []
     },
@@ -2046,6 +2077,7 @@
           "year"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -2142,6 +2174,7 @@
           "request_id"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -2316,6 +2349,7 @@
           "token_hash"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -2423,6 +2457,7 @@
           "scheduled_for"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -2469,6 +2504,7 @@
         "jti"
       ],
       "unique": [],
+      "unique_expressions": [],
       "foreign_keys": [],
       "indexes": []
     },
@@ -2583,6 +2619,17 @@
           "tenant_id"
         ]
       ],
+      "unique_expressions": [
+        {
+          "name": "kit_notify_message_provider_id",
+          "columns": [
+            "tenant_id",
+            "adapter",
+            "account_id"
+          ],
+          "expressions": 1
+        }
+      ],
       "foreign_keys": [
         {
           "columns": [
@@ -2642,6 +2689,7 @@
           "tenant_id"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -2694,6 +2742,7 @@
         "id"
       ],
       "unique": [],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -2763,6 +2812,7 @@
           "tenant_id"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -2807,6 +2857,7 @@
         "id"
       ],
       "unique": [],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -2921,6 +2972,7 @@
           "tenant_id"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -2982,6 +3034,7 @@
           "tenant_id"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -3064,6 +3117,7 @@
           "tenant_id"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -3162,6 +3216,7 @@
           "tenant_id"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -3236,6 +3291,7 @@
           "tenant_id"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -3284,6 +3340,7 @@
         "id"
       ],
       "unique": [],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -3333,6 +3390,7 @@
           "tenant_id"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -3378,6 +3436,7 @@
           "role_id"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -3427,6 +3486,7 @@
         "chain"
       ],
       "unique": [],
+      "unique_expressions": [],
       "foreign_keys": [],
       "indexes": []
     },
@@ -3510,6 +3570,7 @@
           "tenant_id"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -3578,6 +3639,7 @@
           "tenant_id"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -3615,6 +3677,7 @@
         "kid"
       ],
       "unique": [],
+      "unique_expressions": [],
       "foreign_keys": [],
       "indexes": []
     },
@@ -3637,6 +3700,7 @@
         "key"
       ],
       "unique": [],
+      "unique_expressions": [],
       "foreign_keys": [],
       "indexes": []
     },
@@ -3679,6 +3743,7 @@
         "id"
       ],
       "unique": [],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -3716,6 +3781,7 @@
         "name"
       ],
       "unique": [],
+      "unique_expressions": [],
       "foreign_keys": [],
       "indexes": []
     },
@@ -3760,6 +3826,7 @@
           "tenant_id"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -3808,6 +3875,7 @@
         "id"
       ],
       "unique": [],
+      "unique_expressions": [],
       "foreign_keys": [],
       "indexes": []
     },
@@ -3903,6 +3971,7 @@
           "tenant_id"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [
@@ -4003,6 +4072,7 @@
           "key"
         ]
       ],
+      "unique_expressions": [],
       "foreign_keys": [
         {
           "columns": [

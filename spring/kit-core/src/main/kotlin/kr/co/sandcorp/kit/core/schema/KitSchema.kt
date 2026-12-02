@@ -7,8 +7,18 @@ import org.springframework.beans.factory.config.BeanFactoryPostProcessor
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import javax.sql.DataSource
 
-/** 키트 이전 파일 위치 — 고객 앱의 이전과 섞이지 않는다 — Flyway 기본 위치 `db/migration` 은 하위 폴더까지 읽으므로 그 밖에 둔다. */
+/** 키트 이전 파일 뿌리 — 고객 앱의 이전과 섞이지 않는다 — Flyway 기본 위치 `db/migration` 은 하위 폴더까지 읽으므로 그 밖에 둔다. */
 const val KIT_MIGRATION_LOCATION = "classpath:db/sandcorp-kit"
+
+/**
+ * DB 별 이전 위치 — H2·PostgreSQL 은 `standard`(같은 SQL), PostgreSQL 은 `postgresql`(식 색인 등 그 DB 만의 것)을 더하고, MySQL·MariaDB 는 `mysql`(AUTO_INCREMENT·DATETIME(6)·백틱)이다.
+ * 모듈 jar 마다 자기 파일을 이 아래에 낸다.
+ */
+fun kitMigrationLocations(product: String): List<String> = when {
+    product.contains("mysql", ignoreCase = true) || product.contains("mariadb", ignoreCase = true) -> listOf("$KIT_MIGRATION_LOCATION/mysql")
+    product.contains("postgres", ignoreCase = true) -> listOf("$KIT_MIGRATION_LOCATION/standard", "$KIT_MIGRATION_LOCATION/postgresql")
+    else -> listOf("$KIT_MIGRATION_LOCATION/standard")
+}
 
 /** 키트 전용 이력 표 — 고객 앱의 `flyway_schema_history` 와 따로다. */
 const val KIT_HISTORY_TABLE = "kit_flyway_schema_history"
@@ -21,12 +31,14 @@ const val KIT_HISTORY_TABLE = "kit_flyway_schema_history"
  */
 class KitSchemaMigrator(
     private val dataSource: DataSource,
-    private val locations: List<String> = listOf(KIT_MIGRATION_LOCATION),
+    private val locations: List<String>? = null,
     private val historyTable: String = KIT_HISTORY_TABLE,
 ) : InitializingBean {
+    private fun locations(): List<String> = locations ?: kitMigrationLocations(dataSource.connection.use { it.metaData.databaseProductName })
+
     fun flyway(): Flyway = Flyway.configure()
         .dataSource(dataSource)
-        .locations(*locations.toTypedArray())
+        .locations(*locations().toTypedArray())
         .table(historyTable)
         .baselineOnMigrate(true)
         .baselineVersion("0")
