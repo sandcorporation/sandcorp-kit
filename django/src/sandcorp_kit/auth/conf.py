@@ -54,6 +54,8 @@ class AuthSettings:
     # Bearer 401 의 사유를 받는 훅 `(request, reason)` — 응답은 바꾸지 못한다.
     on_bearer_rejected: object = None
     on_first_social_login: object = None
+    # 소셜 로그인마다 부르는 판정 `(profile) -> bool`.
+    allow_social_login: object = None
     extra_claims: object = None
     login_url: object = ""
     consent_template: object = "kit_auth/consent.html"
@@ -86,6 +88,7 @@ _FIELDS = {
     "ON_FIRST_FEDERATED_LOGIN": "on_first_federated_login",
     "ON_BEARER_REJECTED": "on_bearer_rejected",
     "ON_FIRST_SOCIAL_LOGIN": "on_first_social_login",
+    "ALLOW_SOCIAL_LOGIN": "allow_social_login",
     "EXTRA_CLAIMS": "extra_claims",
     "LOGIN_URL": "login_url",
     "CONSENT_TEMPLATE": "consent_template",

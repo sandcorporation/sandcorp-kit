@@ -179,6 +179,8 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 
 ## 미배포
 
+- 자원 서버 서비스 클라이언트 관리(#175): `sandcorp_kit.auth.clients`(`register_client`·`remove_role`·`disable_client`·`enable_client`·`list_clients`)와 `manage.py kit_clients federated add|remove-role|disable|enable|list`. 변경 기록 `auth.client.*`. 쓰기 함수는 `principal` 키워드 필수 — 테넌트 역할 배정·해제는 `assign_role` 과 같은 지킴(`perm.roles.authorize_client_role`), 전역 끄기·켜기는 운영자만. 정적 검사 `tools/check_clients.py`(`K001`)가 두 모델의 직접 쓰기를 막는다. `record_change(global_row=True)`. 마이그레이션 없음.
+
 상태 백엔드(#168: #169 #170 #171 #172 #173 #174). 설정을 하나도 바꾸지 않으면 지금 동작 그대로다 — 새 마이그레이션 없음, 기존 인가 벡터·시험은 고치지 않았다.
 
 ### 올릴 때
@@ -193,4 +195,3 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 - `python -m gunicorn -w 4`·`-w4` 꼴도 memory 의 다중 프로세스 감지가 잡는다.
 - 공개 API 추가: `sandcorp_kit.core.state`(`refresh_store`·`distributed_lock`·`kit_cache`·`make_refresh_store`·`make_lock`·`make_cache`·`reset`)와 포트 타입(`RefreshTokenStore`·`DistributedLock`·`KitCache`·`FamilySpec`·`FamilyInfo`·`Presentation`·`Outcome`·`LockHandle`), `StateBackendUnavailable`, `auth.issuer.start_refresh_family`·`rotate_refresh_token`·`refresh_hash`(`new_refresh_token` 은 없어졌다).
 - 시험 도구: `tests/state_backends.py`(백엔드 매개변수·`race`). CI 의 `postgres` 작업 하나에 Redis 컨테이너가 붙었고 `KIT_TEST_REDIS_URL` 이 없으면 redis 시험은 건너뛴다.
-

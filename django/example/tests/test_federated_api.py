@@ -4,22 +4,28 @@
 """
 
 from datetime import UTC, datetime
+from io import StringIO
 
 import pytest
 from booking.models import Booking, Course, Student
+from django.core.management import call_command
 from django.test import Client
 
+from sandcorp_kit.auth import clients
 from sandcorp_kit.auth.jwks import clear_jwks_caches
-from sandcorp_kit.auth.models import ClientRoleAssignment, FederatedClient, FederatedSubject
+from sandcorp_kit.auth.models import FederatedSubject
 from sandcorp_kit.auth.outbound import use_network
 from sandcorp_kit.auth.testing import FakeIssuer
+from sandcorp_kit.core import ops
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
-from sandcorp_kit.perm.models import Role
 from tests.people import member
 
 pytestmark = pytest.mark.django_db
+
+ISS = "https://idp.academy.test"
+CLI = ops.system_principal("cli:example", "cli")
 
 
 def test_teacher_app_and_settlement_bot_call_the_api() -> None:
@@ -34,9 +40,10 @@ def test_teacher_app_and_settlement_bot_call_the_api() -> None:
     FederatedSubject.objects.create(
         iss="https://idp.academy.test", sub="hq-7", user=teacher.user, created_at=datetime.now(UTC)
     )
-    bot = FederatedClient.objects.create(
-        iss="https://idp.academy.test", client_id="settlement-bot", name="정산 봇"
+    clients.register_client(
+        ISS, "settlement-bot", "viewer", tenant=hanbit, name="정산 봇", principal=CLI
     )
+    clients.remove_role(ISS, "settlement-bot", "viewer", tenant=hanbit, principal=CLI)
     idp = FakeIssuer(
         "https://idp.academy.test",
         "https://idp.academy.test/.well-known/jwks.json",
@@ -64,12 +71,7 @@ def test_teacher_app_and_settlement_bot_call_the_api() -> None:
         )
         robot = {"Authorization": f"Bearer {bot_token}"}
         assert api.get("/api/bookings", headers=robot).status_code == 403
-        ClientRoleAssignment.objects.create(
-            client=bot,
-            tenant=hanbit,
-            role=Role.objects.get(key="viewer", tenant__isnull=True),
-            granted_at=datetime.now(UTC),
-        )
+        clients.register_client(ISS, "settlement-bot", "viewer", tenant=hanbit, principal=CLI)
         assert api.get("/api/bookings", headers=robot).status_code == 200
 
         expired = idp.token("hq-7", scope="booking.read", tenant="hanbit", lifetime=-60)
@@ -103,4 +105,40 @@ def test_hq_token_waits_for_its_not_before() -> None:
         assert "resource_metadata=" in early["WWW-Authenticate"]
         clock.advance(600)
         assert Client().get("/api/bookings", headers=app).status_code == 200
+    clear_jwks_caches()
+
+
+def test_operator_manages_a_service_client_with_the_command() -> None:
+    """운영자가 `kit_clients federated` 로 정산 봇을 등록·끄기·켜기·역할 해제한다."""
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
+    with with_tenant(hanbit):
+        Course.objects.create(name="수학 1반")
+    idp = FakeIssuer(
+        ISS,
+        "https://idp.academy.test/.well-known/jwks.json",
+        audience="https://api.academy.test/api",
+        tenant_claim="academy",
+    )
+    clear_jwks_caches()
+    bot = {
+        "Authorization": "Bearer "
+        + idp.token("report-bot", client_id="report-bot", scope="booking.read", tenant="hanbit")
+    }
+
+    def kit(*args: str) -> str:
+        out = StringIO()
+        call_command("kit_clients", "federated", *args, stdout=out)
+        return out.getvalue().strip()
+
+    api = Client()
+    with use_network(idp.network):
+        assert api.get("/api/bookings", headers=bot).status_code == 401  # 등록 전
+        assert kit("add", ISS, "report-bot", "viewer", "--tenant", "hanbit", "--name", "보고서 봇")
+        assert api.get("/api/bookings", headers=bot).status_code == 200
+        kit("disable", ISS, "report-bot")
+        assert api.get("/api/bookings", headers=bot).status_code == 401
+        kit("enable", ISS, "report-bot")
+        assert api.get("/api/bookings", headers=bot).status_code == 200
+        kit("remove-role", ISS, "report-bot", "viewer", "--tenant", "hanbit")
+        assert api.get("/api/bookings", headers=bot).status_code == 403
     clear_jwks_caches()

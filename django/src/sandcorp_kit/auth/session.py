@@ -67,6 +67,20 @@ def _audit_meta(username: str) -> dict[str, object]:
     return {}
 
 
+def audit_identifier(field: str, value: str) -> dict[str, object]:
+    """감사 `meta` 의 외부 식별자 칸 — 아이디 칸과 같이 `LOGIN_ID_IN_AUDIT` 을 따른다: `raw` 는
+    `{field: 원문}`, `hash` 는 `{field_hash: 해시}`(같은 값은 같은 해시), 그 밖엔 없음."""
+    try:
+        mode = login_id_in_audit()
+    except ImproperlyConfigured:
+        return {}
+    if mode == "raw":
+        return {field: value[:255]}
+    if mode == "hash":
+        return {f"{field}_hash": hash_secret(f"audit-{field}:" + value)}
+    return {}
+
+
 def _failed(username: str, reason: str) -> InvalidCredentials:
     LoginFailure.objects.create(key=_lock_key(username), at=now())
     return refuse(

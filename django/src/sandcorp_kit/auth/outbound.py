@@ -52,6 +52,18 @@ def jwks_transmitter(url: str, issuer: str) -> Transmitter:
     return public(Limits.METADATA, network=network())
 
 
+def discovery_transmitter(url: str, issuer: str) -> Transmitter:
+    """OIDC 발견 문서 받기 — issuer 출처 `configured`(자격증명 없음), 한도 `Limits.METADATA`.
+    발견 문서는 issuer 와 같은 출처에서만 받는다(출처가 다르면 관문이 거부)."""
+    origin = _origin(issuer)
+    return configured(
+        f"auth.discovery/{origin}",
+        origins=[origin] if origin is not None else [],
+        limits=Limits.METADATA,
+        network=network(),
+    )
+
+
 def read_json(reply: Reply) -> dict[str, object]:
     """200 과 JSON 객체만 받는다. 상태·모양이 틀리면 `ValueError`, JSON 형식 오류는 관문의
     `OutboundFailed(decode)`."""
