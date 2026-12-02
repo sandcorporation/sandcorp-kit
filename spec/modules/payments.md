@@ -20,6 +20,7 @@
 
 포트원 V2 에는 서버 「승인 API」가 없다 — 결제창(SDK)이 결제를 끝내고 서버는 `GET /payments/{paymentId}` 로 **조회해** 상점·결제 id·금액·통화·상태를 결속 검사한다(`complete` = 결과 확인, 클라이언트가 보낸 값은 믿지 않는다). 수동 승인 채널만 서버가 승인을 따로 부른다(`confirm_manual`, 능력 `manual_confirm`) — 그 응답도 믿지 않고 곧바로 조회로 확정한다. 인증 머리(`Authorization: PortOne <API_SECRET>`)는 **정확한 메서드·경로**에만 실린다.
 
+- 쓰기 호출(수동 승인·취소)은 `Idempotency-Key` 머리를 싣는다 — 값은 (종류, 결제 id, 환불 멱등 키 또는 결제 토큰)의 SHA-256 으로 만든 `"kit-<hex>"`(16–256자 ASCII, RFC 8941 문자열이라 큰따옴표로 감싼다). POST·PUT·PATCH·DELETE 에만 싣고(조회에는 없다) PG 는 3시간 동안 같은 키의 같은 결과를 보장한다 — 응답을 잃고 재시도해도 취소는 한 번이다. 같은 키가 처리 중이면 409(`IDEMPOTENCY_OUTSTANDING_REQUEST`)이고 거절로 오므로 재조회로 확정한다.
 - 취소는 `currentCancellableAmount`(요청 시점의 취소 가능 잔액)를 실어 PG 가 한 번 더 막는다. 취소 응답을 받은 뒤 조회가 실패해도 `Uncertain` 이다 — 취소 효과가 이미 났으므로 「요청이 나가지 않음」으로 돌려 같은 환불을 다시 보내면 안 된다.
 - 웹훅은 Standard Webhooks: `webhook-id`(재전송에도 같은 안정 id)·`webhook-timestamp`·`webhook-signature`(`v1,<base64 HMAC-SHA256(<id>.<timestamp>.<본문>)>`). 서명이 없거나 틀리거나 시각이 5분을 벗어나면 `invalid_signature`. 본문은 믿지 않고 재조회 결과만 반영한다.
 - **운영(live) 설정은 키 있는 자리의 모든 키에 바인딩이 있어야 한다** — `portone` 을 쓰지 않아도 바인딩이 없으면 E152 다(`fake` 는 `DEMO_MODE`·`ALLOW_FAKE`·`TESTING` 밖에서 거부).
@@ -69,7 +70,8 @@
 
 1. `prepare(principal, order_ref, gateway=)` — 스코프 `payments.pay`. 고객 앱의 **주문 해석기**(`@order_resolver("<종류>")`, `order_ref = <종류>:<id>`)가 금액·이름을 돌려준다. 해석기는 주체가 그 주문을 결제할 수 있는지(소유·상태)를 스스로 판단해 `NotFound`·`NotPermitted`·`Conflict` 로 거절한다. 0 이하 금액은 설정 오류. **클라이언트가 보낸 금액은 받지 않는다.** 결제 행(`ready`)을 만들고 결제창 값(`payment_id`·금액·상점·클라이언트 키)을 돌려준다.
 2. 고객이 결제창에서 결제한다.
-3. `complete(principal, payment_id, client_result)` — 결과의 `orderId`·금액이 서버 값과 다르면 PG 호출 없이 거절한다(`payment_mismatch`). 아니면 PG 승인 API(토스: `paymentKey` 로 `confirm`)를 부르고, 응답을 **그대로 믿지 않고** PG 재조회(`fetch`)로 확정한 뒤 저장한다. 응답을 잃었으면(`Uncertain`) 재조회로 정한다 — PG 에 기록이 없으면 `ready` 로 돌린다.
+3. `complete(principal, payment_id, client_result)` — 결과의 `orderId`·금액이 서버 값과 다르면 PG 호출 없이 거절한다(`payment_mismatch`). 아니면 PG 승인 API(토스: `paymentKey` 로 `confirm`)를 부르고, 응답을 **그대로 믿지 않고** PG 재조회(`fetch`)로 확정한 뒤 저장한다(토스·포트원 모두 승인·취소 쓰기 응답 뒤에 재조회한다 — 재조회가 실패하면 `Uncertain`). 응답을 잃었으면(`Uncertain`) 재조회로 정한다 — PG 에 기록이 없으면 `ready` 로 돌린다.
+3-1. 같은 주문의 `ready` 결제의 금액·PG 가 달라져 새 시도를 만들 때는 **먼저 PG 를 조회**한다 — PG 에 이미 결제가 있으면(결제창에서 결제하고 웹훅·`complete` 가 오기 전) 만료시키지 않고 PG 가 말한 대로 저장한 뒤 `OrderNotPayable`(409). 기록이 없을 때만 만료·새 시도, 조회가 실패하면(`Transient`) 만료하지 않는다.
 4. 가상계좌는 `waiting_deposit` 으로 받는다(첫 판 데모 범위 밖).
 
 저장 전 **결속 비교**: (상점·`payment_id`·주문 id·금액·통화·PG 거래 id)가 `Payment` 와 모두 맞아야 반영한다. 하나라도 다르면 상태를 바꾸지 않고 `mismatch`(사유 목록)만 표시하고 운영 알림을 낸다. `pg_tid` 는 처음 한 번 정해지면 바뀌지 않는다.
@@ -92,6 +94,8 @@
 2. `Refund(reserved)` 를 만들고 커밋한다 — 예약이 가능액을 줄인다.
 3. 커밋 뒤 PG 취소를 부른다(멱등 키 = 환불 id). 결과: 완료 → `completed`(결제는 `partial_cancelled`/`cancelled`, 사건 `payments.refund.completed`), 거절 → `failed`(예약 해제), 요청이 안 나감 → `reserved` 로 되돌림, 응답을 잃음 → `unknown` 으로 **예약을 쥔 채** 남는다.
 4. `unknown` 환불은 PG 취소 목록 합계로 대조해 확정한다(`reconcile_refunds`) — 주기 재조회가 맡는다.
+5. 환불을 `completed` 로 쓰기 전에 PG 응답(취소 응답이든 대조 조회든)을 결제와 **결속 비교**한다. 맞지 않으면 어느 환불도 완료하지 않는다 — 직접 요청은 환불이 `unknown`(예약을 쥔 채)으로 남고 `mismatch` 표시·운영 알림, 대조는 `PaymentMismatch`.
+6. 대조의 「완료 합 읽기 → 대기 환불 완료」와 환불 완료 쓰기는 결제 행 잠금 아래서 한다 — 같은 PG 취소액이 두 환불에 귀속되지 않는다. 환불 전이는 읽은 판(`version`) 조건부라 겹쳐도 한쪽만 쓴다.
 
 같은 `idempotency_key` 는 먼저 만든 환불을 그대로 돌려준다(PG 취소 1번, 동시 요청도). 같은 키로 결제·금액이 다르면 `refund_not_allowed`(`reason=idempotency`). 동시에 서로 다른 키로 전액 환불을 요청하면 결제 행 잠금이 가능액 계산을 직렬화해 한 쪽만 예약된다.
 
@@ -99,11 +103,11 @@
 
 ## 재조회
 
-주기 작업 `payments.refetch`(`*/10 * * * *`, `scope=tenant`, `kit_jobs` 가 깔려 있을 때 자동 등록)와 관리 명령 `manage.py kit_payments refetch [--tenant <slug>]`. 미확정 결제(`pending`·`waiting_deposit`·`unknown`)와 확정 못 한 환불을 PG 에서 다시 조회한다. 24시간(`STUCK_AFTER`) 넘게 풀리지 않으면 `stuck` 으로 세고 운영 알림을 낸다. `manage.py kit_payments webhook <gateway> --tenant <slug>` 는 웹훅 주소를 만든다(비밀은 한 번만 보인다).
+주기 작업 `payments.refetch`(`*/10 * * * *`, `scope=tenant`, `kit_jobs` 가 깔려 있을 때 자동 등록)와 관리 명령 `manage.py kit_payments refetch [--tenant <slug>]`. 미확정 결제(`pending`·`waiting_deposit`·`unknown`)와 확정 못 한 환불을 PG 에서 다시 조회한다. 예약에 머문 환불(`reserved`, 요청이 PG 에 닿기 전 실패했거나 호출한 쪽이 죽었다)은 2분(`RESERVED_GRACE`) 지난 뒤 같은 멱등 키로 다시 보낸다 — 계정 점검의 미확정 목록(`pending`)에도 든다. 24시간(`STUCK_AFTER`) 넘게 풀리지 않으면 `stuck` 으로 세고 운영 알림을 낸다. `manage.py kit_payments webhook <gateway> --tenant <slug>` 는 웹훅 주소를 만든다(비밀은 한 번만 보인다).
 
 ## 일할 계산 `prorate`
 
-순수 함수(`payments.prorate`, 벡터 `vectors/payments/prorate.json`) — `prorate(amount, period_start, period_end, effective_at, *, basis, used=None, total=None, rounding) → {used, refundable}`. 정수만 쓴다(부동소수 없음).
+순수 함수(`payments.prorate`, 벡터 `vectors/payments/prorate.json`) — `prorate(amount, period_start, period_end, effective_at, *, basis, used=None, total=None, rounding) → {used, refundable}`. 정수만 쓴다(부동소수 없음) — `used`·`total`·`Rounding.unit` 도 정수가 아니면(실수·불리언) `ValueError`.
 
 - `basis="days"`: 기간은 **양끝 날짜를 포함**한다(전체 일수 = `end − start + 1`). `effective_at`(해지·중단 날짜)은 **서비스가 끝나는 날**이라 그 날 전까지가 쓴 날이다 — 시작일에 해지하면 쓴 날 0, 끝난 다음 날 이후면 전부 쓴 것. 날짜(`date`)만 받는다(시각을 넘기면 `TypeError`; 시간대로 날이 바뀌는 문제는 부르는 쪽이 푼다).
 - `basis="used_sessions"`: `used`·`total` 회차의 비율(`0 ≤ used ≤ total`, `total ≥ 1`).
@@ -134,6 +138,18 @@
 - `payments.payment.paid` / `payments.payment.cancelled` — 상태 사건은 (결제, 새 상태, 새 판)마다 하나이고 `event_id = <결제>:<상태>:<판>` 이라 같은 사건은 한 번만 배달된다.
 - `payments.refund.completed` — 환불이 `completed` 로 쓰인 트랜잭션 안.
 - `payments.settlement.closed` — 정산 기간이 `closed` 로 쓰인 트랜잭션 안. `event_id = <기간>:closed`.
+
+## 업무 감사
+
+결제·환불·정산의 상태 변화는 업무 쓰기와 **같은 트랜잭션**에서 감사 기록(`audit.record_change`)을 남긴다(`audit` 앱이 깔려 있을 때). 입구(HTTP·MCP·웹훅·주기 작업·관리 명령)가 달라도 같은 서비스 함수가 쓰므로 같은 기록이다. 행위자는 감사 문맥이 정한다(요청 밖은 `system`), 사람이 시작한 일은 `meta.by` 에 요청자 id 도 남긴다.
+
+| 행동 | 대상 |
+|---|---|
+| `payments.payment.<상태>` (`ready`·`paid`·`partial_cancelled`·`cancelled`·`failed`·`expired`·`unknown` …) | `payment` |
+| `payments.refund.reserved`·`completed`·`failed`·`unknown` | `refund` |
+| `payments.settlement.opened`·`closed`·`adjusted` | `settlement_period` |
+
+PG 거래 id·영수증·환불 사유 원문은 넣지 않는다. 금액·상태·주문 ref·정산 합계만.
 
 ## 스코프·권한
 

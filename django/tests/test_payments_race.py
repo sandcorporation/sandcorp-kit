@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Iterator
+from typing import Any
 
 import pytest
 from django.db import connection
@@ -15,7 +16,7 @@ from django.db import connection
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.payments import fake, service
 from sandcorp_kit.payments.errors import RefundNotAllowed
-from sandcorp_kit.payments.models import Refund
+from sandcorp_kit.payments.models import Payment, Refund
 from tests.payments_helpers import Shop, open_shop
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -95,4 +96,70 @@ def test_same_key_concurrently_cancels_once(shop: Shop) -> None:
     refunds = [r for r in results if isinstance(r, Refund)]
     assert len(refunds) == 3, results
     assert {r.pk for r in refunds} == {refunds[0].pk}
+    assert fake.PG.cancel_effects == 1
+
+
+def test_reconcile_holds_payment_lock_until_completions_are_written(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """대조(`reconcile_refunds`)가 완료 합을 읽고 환불을 완료하는 사이 다른 쪽의 새 환불이
+    끼지 못한다 — 끼면 같은 PG 취소 5,000원이 두 환불에 귀속된다(리뷰 영역 A)."""
+    from django.db.models.query import QuerySet
+
+    payment = shop.paid("o1")
+    with with_tenant(shop.hanbit):
+        fake.PG.fail("cancel", "lost")
+        fake.PG.fail("fetch", "transient")
+        first = service.request_refund(
+            shop.admin(), payment.pk, amount=5000, reason="하나", idempotency_key="one"
+        )
+        assert first.status == "unknown"  # PG 취소 5,000원은 났고 우리는 모른다
+
+    a_name = "reconcile-a"
+    paused, release, b_done = threading.Event(), threading.Event(), threading.Event()
+    original = QuerySet.aggregate
+
+    def pausing(
+        qs: QuerySet[Refund], *args: Any, **kwargs: Any
+    ) -> dict[str, Any]:  # Any: aggregate 인자·결과 그대로
+        found = original(qs, *args, **kwargs)
+        if qs.model is Refund and threading.current_thread().name == a_name:
+            paused.set()  # 완료 합을 읽었다 — 여기서 멈춘다
+            assert release.wait(WAIT)
+        return found
+
+    monkeypatch.setattr(QuerySet, "aggregate", pausing)
+
+    def reconcile() -> None:
+        try:
+            with with_tenant(shop.hanbit):
+                service.reconcile_refunds(Payment.objects.get(pk=payment.pk))
+        finally:
+            connection.close()
+
+    def second_refund() -> None:
+        try:
+            with with_tenant(shop.hanbit):
+                fake.PG.fail("cancel", "uncertain")
+                fake.PG.fail("fetch", "transient")
+                service.request_refund(
+                    shop.admin(), payment.pk, amount=5000, reason="둘", idempotency_key="two"
+                )
+        finally:
+            b_done.set()
+            connection.close()
+
+    a = threading.Thread(target=reconcile, name=a_name)
+    b = threading.Thread(target=second_refund, name="refund-b")
+    a.start()
+    assert paused.wait(WAIT)
+    b.start()
+    assert not b_done.wait(1)  # A 가 결제 행을 쥐고 있어 B 의 새 환불은 기다린다
+    release.set()
+    a.join(WAIT)
+    b.join(WAIT)
+    assert not a.is_alive() and not b.is_alive()
+    with with_tenant(shop.hanbit):
+        statuses = sorted(Refund.objects.values_list("idempotency_key", "status"))
+    assert statuses == [("one", "completed"), ("two", "unknown")]
     assert fake.PG.cancel_effects == 1

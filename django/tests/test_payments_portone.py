@@ -201,6 +201,8 @@ def test_confirm_manual_confirms_then_looks_up_instead_of_trusting_the_answer() 
     assert json.loads(confirm.body) == {"storeId": "store-test-0001", "paymentToken": "ptoken-1"}
     assert (lookup.method, lookup.url) == ("GET", LOOKUP)
     assert confirm.headers["Authorization"] == lookup.headers["Authorization"] == AUTH
+    assert confirm.headers["Idempotency-Key"].startswith('"kit-')
+    assert "Idempotency-Key" not in lookup.headers  # 조회(GET)에는 싣지 않는다
 
 
 def test_confirm_manual_without_a_token_never_calls_pg() -> None:
@@ -235,7 +237,23 @@ def test_cancel_sends_amount_reason_and_the_cancellable_balance() -> None:
         "amount": 5000,
         "currentCancellableAmount": 15000,
     }
-    assert "Idempotency-Key" not in cancel.headers  # 포트원 V2 에는 멱등 머리가 없다
+    key = cancel.headers["Idempotency-Key"]
+    assert key.startswith('"kit-') and key.endswith('"') and 16 <= len(key) - 2 <= 256  # RFC 8941
+    assert "refund-1" not in key  # 환불 멱등 키 원문이 아니라 해시다
+
+
+def test_cancel_idempotency_key_is_stable_per_refund_and_differs_between_refunds() -> None:
+    gateway, http = portone(
+        [recorded("cancel_succeeded.json"), recorded("payment_partial_cancelled.json")] * 3,
+        CANCEL,
+        LOOKUP,
+    )
+    gateway.cancel(payment(pg_tid=TX), 5000, "고객 요청", "refund-1")
+    gateway.cancel(payment(pg_tid=TX), 5000, "고객 요청", "refund-1")  # 같은 환불의 재전송
+    gateway.cancel(payment(pg_tid=TX), 5000, "고객 요청", "refund-2")
+    cancels = [r for r in http.requests if r.method == "POST"]
+    keys = [r.headers["Idempotency-Key"] for r in cancels]
+    assert keys[0] == keys[1] != keys[2]
 
 
 def test_cancellable_balance_subtracts_what_was_already_cancelled() -> None:

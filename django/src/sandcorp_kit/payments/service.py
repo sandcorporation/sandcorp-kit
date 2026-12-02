@@ -15,7 +15,7 @@ import hashlib
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q, Sum
@@ -37,7 +37,7 @@ from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.scoped import get_scoped, scoped_update
 from sandcorp_kit.core.transitions import DONE, FAILED, OPEN, Edge, StateMachine
-from sandcorp_kit.payments import slots
+from sandcorp_kit.payments import slots, trail
 from sandcorp_kit.payments.errors import (
     GatewayRejected,
     OrderNotPayable,
@@ -72,6 +72,10 @@ ALREADY_CANCELED = "ALREADY_CANCELED_PAYMENT"
 NOT_FOUND = "NOT_FOUND_PAYMENT"
 # 이 시간이 지나도 확정되지 못한 결제·환불은 운영 알림(주기 재조회)
 STUCK_AFTER = timedelta(hours=24)
+# 예약만 된 환불(`reserved`)이 이 시간을 넘으면 주기 작업이 다시 보낸다 — 요청 전 실패로
+# 되돌아왔거나
+# 예약 직후 프로세스가 멈춘 환불이다(이보다 어린 것은 호출한 쪽이 지금 보내는 중일 수 있다)
+RESERVED_GRACE = timedelta(minutes=2)
 
 _P = Payment.Status
 _R = Refund.Status
@@ -203,8 +207,10 @@ class Checkout:
 def prepare(principal: Principal, order_ref: str, *, gateway: str) -> Checkout:
     """주문의 결제를 시작한다 — 금액은 서버가 주문에서 다시 계산하고 결제 행(`ready`)을 만든다.
 
-    같은 주문의 열린 결제(`ready`)가 같은 금액이면 다시 쓰고, 금액이 달라졌으면 만료시키고 새로
-    만든다. 진행 중·결제됨이면 `OrderNotPayable`(409)."""
+    같은 주문의 열린 결제(`ready`)가 같은 금액이면 다시 쓴다. 금액·PG 가 달라졌으면 **PG 에 이미
+    결제가 있는지 먼저 조회**한다(결제창에서 결제하고 웹훅·`complete` 가 오기 전에 만료시키면 과금된
+    결제를 버린다). 기록이 없을 때만 만료시키고 새로 만든다. 진행 중·결제됨이면
+    `OrderNotPayable`(409), PG 를 조회하지 못하면 `Transient`(만료하지 않는다)."""
     require(principal, SCOPE_PAY)
     order = resolve_order(principal, order_ref)
     latest = Payment.objects.filter(order_ref=order_ref).order_by("-attempt").first()
@@ -218,6 +224,8 @@ def prepare(principal: Principal, order_ref: str, *, gateway: str) -> Checkout:
                 gateway,
             ):
                 return Checkout(latest, _gateway(latest).prepare(latest))
+            latest = _settle_before_expire(latest)
+        if latest.status == _P.READY:
             _expire(latest)
         elif latest.status not in (_P.CANCELLED, _P.FAILED, _P.EXPIRED):
             raise OrderNotPayable(
@@ -241,21 +249,65 @@ def prepare(principal: Principal, order_ref: str, *, gateway: str) -> Checkout:
     try:
         with transaction.atomic():
             payment.save(force_insert=True)
+            _audit_payment(payment, ("", 0), by=principal)
     except IntegrityError:
         # 같은 주문의 동시 시작 — 먼저 만든 쪽이 이긴다
         raise OrderNotPayable("이 주문은 지금 결제를 시작할 수 없다") from None
     return Checkout(payment, params)
 
 
-def _expire(payment: Payment) -> None:
-    PAYMENTS.transition(
-        Payment.objects,
-        payment.pk,
-        "to_expired",
-        guard=Q(version=payment.version),
-        version=payment.version + 1,
-        last_event_at=now(),
+def _settle_before_expire(payment: Payment) -> Payment:
+    """`ready` 결제를 만료시키기 전 PG 가 말하는 상태를 저장한다 — PG 에 기록이 없으면(결제창을
+    열지 않았다) 그대로 돌려준다. 조회 실패(`Transient`·`Uncertain`)는 올린다 — 확인 못 하면
+    만료시키지 않는다."""
+    try:
+        snap = _gateway(payment).fetch(payment)
+    except GatewayRejected as error:
+        if error.pg_code != NOT_FOUND:
+            raise
+        return payment
+    return _settle(payment, snap)
+
+
+def _audit_payment(
+    payment: Payment, before: tuple[str, int], *, by: Principal | None = None
+) -> None:
+    """결제 상태 변화 한 건의 업무 감사 — 전이와 같은 트랜잭션에서 부른다. PG 거래 id 는 넣지
+    않는다."""
+    trail.record(
+        f"payments.payment.{payment.status}",
+        target_type="payment",
+        target_id=payment.pk,
+        changes={
+            "status": (before[0], payment.status),
+            "cancelled_amount": (before[1], payment.cancelled_amount),
+        },
+        meta={
+            "order_ref": payment.order_ref,
+            "attempt": payment.attempt,
+            "gateway": payment.gateway,
+            "amount": payment.amount,
+            **(trail.by(by) if by is not None else {}),
+        },
     )
+
+
+def _expire(payment: Payment) -> None:
+    before = (payment.status, payment.cancelled_amount)
+    with transaction.atomic():
+        changed = PAYMENTS.transition(
+            Payment.objects,
+            payment.pk,
+            "to_expired",
+            guard=Q(version=payment.version),
+            version=payment.version + 1,
+            last_event_at=now(),
+        )
+        if changed:
+            PAYMENTS.mirror(payment, "to_expired", version=payment.version + 1)
+            _audit_payment(payment, before)
+    if not changed:  # 그 사이 다른 쪽이 이 결제를 움직였다 — 새 시도를 만들지 않는다
+        raise OrderNotPayable("이 주문은 지금 결제를 시작할 수 없다")
 
 
 # --- 결속 검사 ---
@@ -331,6 +383,7 @@ def _apply(payment: Payment, snap: PgSnapshot) -> Payment | None:
         "paid_at": snap.paid_at or payment.paid_at,
         "store_id": snap.store_id or payment.store_id,
     }
+    before = (payment.status, payment.cancelled_amount)
     with transaction.atomic():
         changed = PAYMENTS.transition(
             Payment.objects, payment.pk, edge, guard=Q(version=payment.version), **fields
@@ -338,6 +391,7 @@ def _apply(payment: Payment, snap: PgSnapshot) -> Payment | None:
         if not changed:
             return None
         PAYMENTS.mirror(payment, edge, **fields)
+        _audit_payment(payment, before)
         _emit_state(payment)
     return payment
 
@@ -399,14 +453,19 @@ def _settle(payment: Payment, snap: PgSnapshot) -> Payment:
 
 
 def _mark_unknown(payment: Payment) -> None:
-    PAYMENTS.transition(
-        Payment.objects,
-        payment.pk,
-        "to_unknown",
-        guard=Q(version=payment.version),
-        version=payment.version + 1,
-        last_event_at=now(),
-    )
+    before = (payment.status, payment.cancelled_amount)
+    with transaction.atomic():
+        changed = PAYMENTS.transition(
+            Payment.objects,
+            payment.pk,
+            "to_unknown",
+            guard=Q(version=payment.version),
+            version=payment.version + 1,
+            last_event_at=now(),
+        )
+        if changed:
+            PAYMENTS.mirror(payment, "to_unknown", version=payment.version + 1)
+            _audit_payment(payment, before)
 
 
 def _reconcile(payment: Payment) -> Payment:
@@ -457,14 +516,19 @@ def _after_uncertain(payment: Payment) -> Payment:
 
 def _reject(payment: Payment, error: GatewayRejected) -> None:
     """PG 가 승인을 확정적으로 거절했다 — 결제는 실패(같은 주문은 새 시도로 다시 시작한다)."""
-    PAYMENTS.transition(
-        Payment.objects,
-        payment.pk,
-        "to_failed",
-        guard=Q(version=payment.version),
-        version=payment.version + 1,
-        last_event_at=now(),
-    )
+    before = (payment.status, payment.cancelled_amount)
+    with transaction.atomic():
+        changed = PAYMENTS.transition(
+            Payment.objects,
+            payment.pk,
+            "to_failed",
+            guard=Q(version=payment.version),
+            version=payment.version + 1,
+            last_event_at=now(),
+        )
+        if changed:
+            PAYMENTS.mirror(payment, "to_failed", version=payment.version + 1)
+            _audit_payment(payment, before)
     log.info("결제 %s: PG 거절(%s)", payment.pk, error.pg_code)
 
 
@@ -652,6 +716,7 @@ def request_refund(
             )
             REFUNDS.check_initial(_R.RESERVED, refund)
             refund.save(force_insert=True)
+            _audit_refund(refund, "", by=principal)
             created = refund
     if created is None:
         return _resume_refund(refund)
@@ -668,20 +733,63 @@ def _resume_refund(refund: Refund) -> Refund:
     return refund
 
 
+def _move_refund(refund: Refund, edge: str, **fields: object) -> bool:
+    """환불 전이 하나 — 읽은 판(`version`)과 지금 상태(간선의 출발 상태)가 같을 때만 쓰고 메모리의
+    행에도 옮긴다. 0행이면 다른 쪽이 먼저 움직였다(False)."""
+    before = refund.status
+    with transaction.atomic():
+        changed = REFUNDS.transition(
+            Refund.objects,
+            refund.pk,
+            edge,
+            guard=Q(version=refund.version),
+            version=refund.version + 1,
+            **fields,
+        )
+        if changed:
+            REFUNDS.mirror(refund, edge, version=refund.version + 1, **fields)
+            if refund.status in _AUDITED_REFUND:
+                _audit_refund(refund, before)
+    return bool(changed)
+
+
+_AUDITED_REFUND = (_R.COMPLETED, _R.FAILED, _R.UNKNOWN)  # requested·reserved 복귀는 재시도 소음
+
+
+def _audit_refund(refund: Refund, before: str, *, by: Principal | None = None) -> None:
+    """환불 상태 변화 한 건의 업무 감사. 사유 원문·PG 취소 id 는 넣지 않는다 — 요청자는 meta 의
+    `by`."""
+    trail.record(
+        f"payments.refund.{refund.status}",
+        target_type="refund",
+        target_id=refund.pk,
+        changes={"status": (before, refund.status)},
+        meta={
+            "payment": refund.payment_id,
+            "amount": refund.amount,
+            **(trail.by(by) if by is not None else {}),
+        },
+    )
+
+
+def _lock_payment(payment_id: str) -> None:
+    """결제 행 잠금 — 환불 완료의 귀속(완료 합 읽기 → 대기 환불 완료)을 한 줄로 세운다."""
+    Payment.objects.select_for_update().filter(pk=payment_id).first()
+
+
 def execute_refund(refund: Refund) -> Refund:
     """예약된 환불을 PG 에 보낸다 — 결과로 completed·failed·unknown 이 된다."""
     payment = refund.payment
-    moved = REFUNDS.transition(Refund.objects, refund.pk, "request", version=refund.version + 1)
-    if not moved:  # 다른 쪽이 이미 보냈다 — 같은 멱등 키라 PG 취소는 한 번
+    if not _move_refund(
+        refund, "request"
+    ):  # 다른 쪽이 이미 보냈다 — 같은 멱등 키라 PG 취소는 한 번
         return get_scoped(Refund, refund.pk)
-    refund.version += 1
-    REFUNDS.mirror(refund, "request")
     read = _fresh(payment)
     try:
         snap = _gateway(read).cancel(read, refund.amount, refund.reason, refund.idempotency_key)
     except Transient:
         # 요청이 나가지 않았다 — 예약으로 되돌려 다시 보낼 수 있게 한다
-        REFUNDS.transition(Refund.objects, refund.pk, "unsent", version=refund.version + 1)
+        _move_refund(refund, "unsent")
         raise
     except Uncertain:
         _refund_unknown(refund)
@@ -694,39 +802,38 @@ def execute_refund(refund: Refund) -> Refund:
             return get_scoped(Refund, refund.pk)
         _refund_failed(refund)
         raise
+    reasons = _compare(read, snap)
+    if reasons:
+        # PG 응답이 이 결제의 것이 아니다 — 환불을 완료로 쓰지 않고(정산 환불액에 들어간다)
+        # 예약을 쥔 채 `unknown` 으로 둔다. 표시·운영 알림을 남기고, 확인한 뒤 재조회가 확정한다
+        _refund_unknown(refund)
+        _flag_mismatch(read, reasons)
+        return get_scoped(Refund, refund.pk)
     _refund_completed(refund, snap)
-    # 환불은 PG 에서 끝났다 — 결속 불일치는 표시·운영 알림만 남기고 환불 결과를 돌려준다
     with contextlib.suppress(PaymentMismatch):
         _settle(read, snap)
     return get_scoped(Refund, refund.pk)
 
 
 def _refund_unknown(refund: Refund) -> None:
-    REFUNDS.transition(Refund.objects, refund.pk, "to_unknown", version=refund.version + 1)
-    ops.error("환불 %s: 응답을 받지 못했다 — 재조회로 확정한다", refund.pk)
+    if _move_refund(refund, "to_unknown"):
+        ops.error("환불 %s: 응답을 받지 못했다 — 재조회로 확정한다", refund.pk)
 
 
 def _refund_failed(refund: Refund) -> None:
-    REFUNDS.transition(Refund.objects, refund.pk, "fail", version=refund.version + 1)
+    _move_refund(refund, "fail")
 
 
-def _refund_completed(refund: Refund, snap: PgSnapshot, *, cancel_id: str = "") -> None:
-    """환불 완료 저장 + 사건. `snap` 의 취소 중 이 환불 금액에 맞는 것을 PG 취소 id 로 쓴다."""
+def _refund_completed(refund: Refund, snap: PgSnapshot, *, cancel_id: str = "") -> bool:
+    """환불 완료 저장 + 사건. `snap` 의 취소 중 이 환불 금액에 맞는 것을 PG 취소 id 로 쓴다.
+    결제 행을 잠그고 쓴다 — 대조(`reconcile_refunds`)가 읽은 완료 합과 어긋나지 않는다."""
     pg_cancel = cancel_id or next(
         (c.id for c in reversed(snap.cancels) if c.amount == refund.amount), ""
     )
-    at = now()
     with transaction.atomic():
-        changed = REFUNDS.transition(
-            Refund.objects,
-            refund.pk,
-            "complete",
-            version=refund.version + 1,
-            pg_cancel_id=pg_cancel,
-            completed_at=at,
-        )
-        if not changed:
-            return
+        _lock_payment(refund.payment_id)
+        if not _move_refund(refund, "complete", pg_cancel_id=pg_cancel, completed_at=now()):
+            return False
         emit(
             REFUND_COMPLETED,
             payload={
@@ -737,13 +844,15 @@ def _refund_completed(refund: Refund, snap: PgSnapshot, *, cancel_id: str = "") 
             aggregate=refund,
             event_id=f"{refund.pk}:completed",
         )
+    return True
 
 
 def reconcile_refunds(payment: Payment) -> Payment:
     """확정 못 한 환불(`requested`·`unknown`)을 PG 취소 합계로 확정하고 결제를 저장한다.
 
     PG 가 말하는 취소 합계에서 이미 완료한 환불 합을 뺀 만큼을, 오래된 환불부터 금액이 맞는 대로
-    완료로 옮긴다. 남은 환불은 아직 PG 에 없다 — 그대로 둔다(24시간 뒤 운영 알림)."""
+    완료로 옮긴다. 남은 환불은 아직 PG 에 없다 — 그대로 둔다(24시간 뒤 운영 알림). 응답이 이 결제와
+    맞지 않으면(결속 불일치) 어느 환불도 완료하지 않고 `PaymentMismatch` 를 올린다."""
     current = _fresh(payment)
     try:
         snap = _fetch(current)
@@ -751,18 +860,26 @@ def reconcile_refunds(payment: Payment) -> Payment:
         return current
     if snap is None:
         return current
-    done = int(
-        Refund.objects.filter(payment=current, status=_R.COMPLETED).aggregate(n=Sum("amount"))["n"]
-        or 0
-    )
-    surplus = snap.cancelled - done
-    waiting = Refund.objects.filter(
-        payment=current, status__in=(_R.REQUESTED, _R.UNKNOWN)
-    ).order_by("created_at", "pk")
-    for refund in waiting:
-        if refund.amount <= surplus:
-            _refund_completed(refund, snap)
-            surplus -= refund.amount
+    reasons = _compare(current, snap)
+    if reasons:
+        raise _flag_mismatch(current, reasons)
+    with transaction.atomic():
+        # 완료 합과 대기 목록을 결제 행 잠금 아래서 읽는다 — 같은 PG 취소액을 두 환불에 못 쓰게
+        _lock_payment(current.pk)
+        done = int(
+            Refund.objects.filter(payment=current, status=_R.COMPLETED).aggregate(n=Sum("amount"))[
+                "n"
+            ]
+            or 0
+        )
+        surplus = snap.cancelled - done
+        waiting = Refund.objects.filter(
+            payment=current, status__in=(_R.REQUESTED, _R.UNKNOWN)
+        ).order_by("created_at", "pk")
+        for refund in waiting:
+            if refund.amount <= surplus:
+                _refund_completed(refund, snap)
+                surplus -= refund.amount
     return _settle(current, snap)
 
 
@@ -777,9 +894,12 @@ class RefetchReport:
 
 
 def refetch_open(*, limit: int = 200) -> RefetchReport:
-    """문맥 테넌트의 미확정 결제(pending·waiting_deposit·unknown)와 확정 못 한 환불이 있는 결제를
-    PG 에서 다시 조회해 저장한다. 24시간 넘게 미확정이면 운영 알림."""
-    cutoff = now() - STUCK_AFTER
+    """문맥 테넌트의 미확정 결제(pending·waiting_deposit·unknown)와 확정 못 한
+    환불(requested·unknown)이
+    있는 결제를 PG 에서 다시 조회해 저장하고, 오래 예약에 머문 환불(`reserved`)은 다시 보낸다.
+    24시간 넘게 미확정이면 운영 알림."""
+    at = now()
+    cutoff = at - STUCK_AFTER
     open_refunds = Refund.objects.filter(status__in=(_R.REQUESTED, _R.UNKNOWN)).values("payment")
     rows = Payment.objects.filter(Q(status__in=UNSETTLED) | Q(pk__in=open_refunds)).order_by(
         "created_at", "pk"
@@ -799,6 +919,31 @@ def refetch_open(*, limit: int = 200) -> RefetchReport:
         if result.status in UNSETTLED and result.created_at < cutoff:
             stuck += 1
             ops.error("결제 %s: 24시간 넘게 확정되지 않았다(%s)", result.pk, result.status)
+    sent = _resend_reserved(at, limit)
+    return RefetchReport(checked + sent.checked, changed + sent.changed, stuck + sent.stuck)
+
+
+def _resend_reserved(at: datetime, limit: int) -> RefetchReport:
+    """예약에 머문 환불을 PG 에 다시 보낸다 — 같은 멱등 키라 PG 취소는 한 번이고,
+    `reserved→requested`
+    전이가 조건부라 호출한 쪽과 겹쳐도 한쪽만 보낸다. 못 보내면(`Transient`) 예약으로 남는다."""
+    due = (
+        Refund.objects.filter(status=_R.RESERVED, created_at__lte=at - RESERVED_GRACE)
+        .select_related("payment")
+        .order_by("created_at", "pk")[:limit]
+    )
+    checked = changed = stuck = 0
+    for refund in due:
+        checked += 1
+        try:
+            result = execute_refund(refund)
+        except (Transient, GatewayRejected):
+            result = refund
+        if result.status != _R.RESERVED:
+            changed += 1
+        elif refund.created_at < at - STUCK_AFTER:
+            stuck += 1
+            ops.error("환불 %s: 24시간 넘게 PG 에 보내지 못했다", refund.pk)
     return RefetchReport(checked, changed, stuck)
 
 
@@ -830,7 +975,7 @@ def _pending() -> list[Pending]:
     ]
     every_refund = Refund._base_manager  # check_tenancy: allow — 점검은 모든 테넌트
     refunds = (
-        every_refund.filter(status__in=(_R.REQUESTED, _R.UNKNOWN))
+        every_refund.filter(status__in=(_R.RESERVED, _R.REQUESTED, _R.UNKNOWN))
         .values("tenant_id", "payment__adapter", "payment__account_id")
         .annotate(n=Count("pk"))
         .order_by("tenant_id", "payment__adapter", "payment__account_id")

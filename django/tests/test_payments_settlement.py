@@ -18,6 +18,7 @@ from django.core.management import call_command
 from django.db import IntegrityError
 from django.test import Client, override_settings
 
+from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import Conflict, InvalidArgs, KitConfigError, NotFound, NotPermitted
@@ -587,6 +588,9 @@ def test_command_close_and_drift_per_tenant(shop: Shop) -> None:
     out = StringIO()
     call_command("kit_payments", "settlement", "close", "--tenant", "hanbit", stdout=out)
     assert "hanbit: 열림 1 닫힘 1 재개 0" in out.getvalue()
+    with with_tenant(shop.hanbit):  # 관리 명령 입구도 같은 감사 — 행위자는 system
+        closed_rows = AuditEvent.objects.filter(action="payments.settlement.closed")
+        assert [e.actor_kind for e in closed_rows] == ["system"]
     assert not SettlementPeriod._base_manager.filter(
         tenant=shop.dasom
     ).exists()  # check_tenancy: allow
@@ -640,6 +644,14 @@ def test_http_list_detail_close_adjust_flow(shop: Shop, boss: Client) -> None:
         ("adjustment", -1000),
     ]
     assert len(closed_events()) == 1
+    with with_tenant(shop.hanbit):  # HTTP 입구 — 요청한 사람이 감사에 남는다
+        audited = {e.action: e for e in AuditEvent.objects.filter(action__startswith="payments.")}
+    assert audited["payments.settlement.closed"].via == "web"
+    assert audited["payments.settlement.closed"].meta["by"]
+    assert (
+        audited["payments.settlement.adjusted"].meta["by"]
+        == (audited["payments.settlement.closed"].meta["by"])
+    )
 
 
 def test_http_requires_login_scope_and_tenant(shop: Shop, boss: Client) -> None:

@@ -31,6 +31,7 @@ from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.scoped import get_scoped, scoped_bulk_create
 from sandcorp_kit.core.transitions import DONE, OPEN, Edge, StateMachine
+from sandcorp_kit.payments import trail
 from sandcorp_kit.payments.errors import SettlementConflict
 from sandcorp_kit.payments.models import Payment, Refund, SettlementLine, SettlementPeriod
 from sandcorp_kit.perm.check import require
@@ -157,6 +158,17 @@ def open_period(key: str, starts_at: datetime, ends_at: datetime) -> SettlementP
         period = SettlementPeriod(key=key, starts_at=starts_at, ends_at=ends_at, created_at=now())
         PERIODS.check_initial(_S.OPEN, period)
         period.save(force_insert=True)
+        trail.record(
+            "payments.settlement.opened",
+            target_type="settlement_period",
+            target_id=period.pk,
+            changes={"status": ("", period.status)},
+            meta={
+                "key": key,
+                "starts_at": starts_at.isoformat(),
+                "ends_at": ends_at.isoformat(),
+            },
+        )
         return period
 
 
@@ -248,8 +260,9 @@ def _begin_closing(period: SettlementPeriod) -> SettlementPeriod | None:
         return row
 
 
-def close_period(period: SettlementPeriod) -> SettlementPeriod:
-    """기간을 닫는다 — 이미 닫혔으면 그대로(멱등). 입구마다 권한은 호출 쪽 몫."""
+def close_period(period: SettlementPeriod, *, by: Principal | None = None) -> SettlementPeriod:
+    """기간을 닫는다 — 이미 닫혔으면 그대로(멱등). 입구마다 권한은 호출 쪽 몫. `by` 는 사람이 연
+    마감의 요청자(감사 meta) — 작업은 비운다(행위자는 감사 문맥의 `system`)."""
     if _begin_closing(period) is None:
         period.refresh_from_db()
         return period
@@ -286,6 +299,21 @@ def close_period(period: SettlementPeriod) -> SettlementPeriod:
             version=row.version + 1,
             closed_at=at,
         )
+        trail.record(
+            "payments.settlement.closed",
+            target_type="settlement_period",
+            target_id=row.pk,
+            changes={"status": (row.status, _S.CLOSED)},
+            meta={
+                "key": row.key,
+                "lines": len(lines),
+                "gross": sum(line.gross for line in lines),
+                "refunded": sum(line.refunded for line in lines),
+                "fee": sum(line.fee for line in lines),
+                "payout": sum(line.payout for line in lines),
+                **(trail.by(by) if by is not None else {}),
+            },
+        )
         emit(
             SETTLEMENT_CLOSED,
             payload={
@@ -309,7 +337,7 @@ def close(principal: Principal, period_id: str) -> SettlementPeriod:
     period = get_period(principal, period_id, scope=SCOPE_SETTLEMENT)
     if period.ends_at > now():
         raise SettlementConflict("기간이 아직 끝나지 않았다", extra={"reason": "state"})
-    return close_period(period)
+    return close_period(period, by=principal)
 
 
 def close_due() -> CloseReport:
@@ -384,6 +412,20 @@ def adjust(
             created_at=now(),
         )
         line.save()
+        trail.record(
+            "payments.settlement.adjusted",
+            target_type="settlement_period",
+            target_id=row.pk,
+            changes={"payout": (0, line.payout)},
+            meta={
+                "target": target,
+                "seq": line.seq,
+                "gross": gross,
+                "refunded": refunded,
+                "fee": fee,
+                **trail.by(principal),
+            },
+        )
     return line
 
 
