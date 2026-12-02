@@ -34,15 +34,15 @@ def secret_names() -> frozenset[str]:
 
 
 @cache
-def pii_names(with_names: bool = False) -> Mapping[str, str]:
-    """개인정보 표시 필드 이름 → 종류. 종류 `name` 은 너무 흔한 키라 기본으로 뺀다(로그·감사
-    메타의 다른 `name` 까지 가리지 않게) — AI 입력만 `with_names=True`. 같은 이름이 다른
-    종류로 표시됐으면 `***`(종류 없음)로 둔다."""
+def pii_names() -> Mapping[str, str]:
+    """개인정보 표시 필드 이름 → 종류. 종류 `name` 도 뺀다 — 이름은 로그·감사 메타·AI 입력 어디서나
+    가린다(`name` 키가 흔해 개인정보 아닌 값까지 가려지는 것은 받아들이고, 개인정보 아닌 이름은
+    `title`·`label` 같은 다른 키로 남긴다). 같은 이름이 다른 종류로 표시됐으면 `***`(종류 없음)."""
     found: dict[str, str | None] = {}
     for model in apps.get_models():
         for field in model._meta.concrete_fields:
             kind = pii_kind(model, field.name)
-            if kind is None or (kind == "name" and not with_names):
+            if kind is None:
                 continue
             found[field.name] = kind if found.get(field.name, kind) == kind else None
     return {name: kind or "" for name, kind in found.items()}

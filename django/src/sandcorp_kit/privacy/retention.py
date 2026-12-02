@@ -17,6 +17,7 @@ register(RetentionPolicy(
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -42,10 +43,13 @@ from sandcorp_kit.core.scoped import scoped_update
 from sandcorp_kit.privacy import access, ledger, slots
 from sandcorp_kit.privacy.models import (
     HeldRecord,
+    PendingFile,
     PurgedSubject,
     PurgeLog,
     PurgeWatermark,
 )
+
+logger = logging.getLogger(__name__)
 
 PURGED = declare_event("privacy.data.purged")
 AUDIT_ACTION = "privacy.purged"
@@ -169,11 +173,19 @@ def _values(policy: RetentionPolicy, obj: models.Model) -> dict[str, object]:
     return {k: (v(obj) if callable(v) else v) for k, v in policy.anonymize.items()}
 
 
+def _json_value(value: object) -> object:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, Mapping):
+        return {str(k): _json_value(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_value(v) for v in value]
+    return str(value)
+
+
 def _json_safe(values: Mapping[str, object]) -> dict[str, object]:
-    return {
-        k: (v if v is None or isinstance(v, (str, int, float, bool)) else str(v))
-        for k, v in values.items()
-    }
+    """원장에 적을 수 있는 값(JSON 으로 그대로 직렬화되는 값)으로 — 그 밖은 글자로."""
+    return {k: _json_value(v) for k, v in values.items()}
 
 
 def _plan(policy: RetentionPolicy, obj: models.Model, tenant_id: str, at: datetime) -> ledger.Entry:
@@ -208,7 +220,21 @@ def _plan(policy: RetentionPolicy, obj: models.Model, tenant_id: str, at: dateti
         files=tuple(dict.fromkeys(files)),
         links=tuple(links),
         values=_json_safe(_values(policy, obj)) if policy.action == "anonymize" else {},
+        holds=_plan_holds(policy, obj),
     )
+
+
+def _plan_holds(policy: RetentionPolicy, obj: models.Model) -> tuple[ledger.Hold, ...]:
+    """법정 보관 표지 — 지우기 전에 읽어 원장에 적는다(복원 뒤 같은 표지를 되살린다)."""
+    holds: list[ledger.Hold] = []
+    for spec in policy.legal_hold:
+        span = parse_period(spec.period)
+        for row in spec.select(obj):
+            until = getattr(row, spec.since_field) + span
+            holds.append(
+                ledger.Hold(spec.model._meta.label, str(row.pk), spec.basis, until.isoformat())
+            )
+    return tuple(holds)
 
 
 def _scrub(model: type[models.Model], pk: str, values: Mapping[str, object]) -> bool:
@@ -243,11 +269,11 @@ def _apply_links(entry: ledger.Entry) -> bool:
 
 
 def _apply_subject(policy: RetentionPolicy, entry: ledger.Entry) -> bool:
-    """정보주체 행을 적용. 바뀐 것이 없으면(이미 파기) False."""
+    """정보주체 행을 적용(줄의 `action` 대로). 바뀐 것이 없으면(이미 파기) False."""
     found = policy.model._default_manager.filter(pk=entry.pk).first()
     if found is None:
         return False
-    if policy.action == "anonymize":
+    if entry.action == "anonymize":
         columns = dict(entry.values)
         for companion in policy.model._meta.concrete_fields:
             if isinstance(companion, BlindIndexField) and companion.source in columns:
@@ -262,24 +288,32 @@ def _apply_subject(policy: RetentionPolicy, entry: ledger.Entry) -> bool:
             update_fields=list(columns)
         )  # transitions: not-target KeyRecord — 정책이 고른 개인정보 열, 상태 열이 아니다
     else:
-        if policy.action == "archive" and policy.archive is not None:
+        if entry.action == "archive" and policy.archive is not None:
             policy.archive(found)
         found.delete()
     return True
 
 
-def _hold(policy: RetentionPolicy, obj: models.Model) -> int:
+def _hold(entry: ledger.Entry, *, only_existing: bool = False) -> int:
+    """원장 줄의 법정 보관 표지를 `HeldRecord` 로. 새로 만든 수. `only_existing`(복원 뒤 재적용)이면
+    보관 대상 행이 DB 에 있을 때만 — 이미 만료 파기된 행의 표지를 되살리지 않는다."""
     held = 0
-    for spec in policy.legal_hold:
-        span = parse_period(spec.period)
-        for row in spec.select(obj):
-            since = getattr(row, spec.since_field)
-            _, made = HeldRecord.objects.get_or_create(
-                model_label=spec.model._meta.label,
-                object_id=str(row.pk),
-                defaults={"policy": policy.name, "basis": spec.basis, "hold_until": since + span},
-            )
-            held += made
+    for hold in entry.holds:
+        if (
+            only_existing
+            and not apps.get_model(hold.model)._default_manager.filter(pk=hold.pk).exists()
+        ):
+            continue
+        _, made = HeldRecord.objects.get_or_create(
+            model_label=hold.model,
+            object_id=hold.pk,
+            defaults={
+                "policy": entry.policy,
+                "basis": hold.basis,
+                "hold_until": datetime.fromisoformat(hold.until),
+            },
+        )
+        held += made
     return held
 
 
@@ -317,19 +351,39 @@ def bump_watermark(entry_id: str) -> None:
 
 
 def _drop_files(keys: Iterable[str]) -> None:
-    """저장소 파일 — `StoredFile` 상태를 deleted 로, 바이트 삭제. 이미 없으면 건너뛴다."""
+    """저장소 파일 — `StoredFile` 상태를 deleted 로, 바이트 삭제. 이미 없으면 건너뛴다.
+
+    지운 키는 `PendingFile` 에서 뺀다. 하나가 실패해도 나머지는 지우고, 끝에 첫 오류를 올린다 —
+    못 지운 키는 `PendingFile` 에 남아 `replay_state` 가 `files_pending` 이 된다."""
     from sandcorp_kit.storage import service
     from sandcorp_kit.storage import slots as storage_slots
     from sandcorp_kit.storage.models import StoredFile
 
     backend = storage_slots.backend.resolve()
-    for key in keys:
-        stored = (
-            StoredFile.objects.filter(key=key).exclude(status=StoredFile.Status.DELETED).first()
-        )
-        if stored is not None:
-            service.discard_file(stored)
-        backend.delete(key)
+    first: Exception | None = None
+    for key in dict.fromkeys(keys):
+        try:
+            stored = (
+                StoredFile.objects.filter(key=key).exclude(status=StoredFile.Status.DELETED).first()
+            )
+            if stored is not None:
+                service.discard_file(stored)
+            backend.delete(key)
+        except Exception as error:
+            first = first or error
+            continue
+        PendingFile.objects.filter(key=key).delete()
+    if first is not None:
+        raise first
+
+
+def retry_pending_files() -> int:
+    """문맥 테넌트의 못 지운 파일을 다시 지운다. 남은 수는 `PendingFile` 이 말한다."""
+    keys = list(
+        PendingFile.objects.filter(tenant_id=current_tenant().pk).values_list("key", flat=True)
+    )
+    _drop_files(keys)
+    return len(keys)
 
 
 def purge_batch(policy: RetentionPolicy, subjects: list[models.Model], at: datetime) -> Purged:
@@ -341,8 +395,8 @@ def purge_batch(policy: RetentionPolicy, subjects: list[models.Model], at: datet
     slots.ledger.resolve().append(entries)
     held = 0
     with transaction.atomic():
-        for obj, entry in zip(subjects, entries, strict=True):
-            held += _hold(policy, obj)
+        for entry in entries:
+            held += _hold(entry)
             _apply_links(entry)
             _apply_subject(policy, entry)
             PurgedSubject.objects.get_or_create(
@@ -351,12 +405,19 @@ def purge_batch(policy: RetentionPolicy, subjects: list[models.Model], at: datet
                 defaults={"policy": policy.name, "action": policy.action},
             )
         _record(entries, policy, len(entries), replay=False)
+        _pend(entries, tenant_id)
         emit(
             PURGED,
             payload={"policy": policy.name, "model": policy.label, "count": len(entries)},
         )
     _drop_files(k for e in entries for k in e.files)
     return Purged(len(entries), held)
+
+
+def _pend(entries: Iterable[ledger.Entry], tenant_id: str) -> None:
+    """지울 파일을 같은 트랜잭션에 적어 둔다 — 커밋 뒤 삭제가 실패해도 못 지운 것이 남는다."""
+    for key in dict.fromkeys(k for e in entries for k in e.files):
+        PendingFile.objects.get_or_create(key=key, defaults={"tenant_id": tenant_id})
 
 
 def due(policy: RetentionPolicy, at: datetime) -> Q:
@@ -368,8 +429,18 @@ def due(policy: RetentionPolicy, at: datetime) -> Q:
 def run_policy(
     policy: RetentionPolicy, at: datetime | None = None, *, dry_run: bool = False
 ) -> int:
-    """문맥 테넌트의 기한 지난 정보주체를 파기한다(이미 파기한 행은 건너뛴다). 건수를 돌려준다."""
+    """문맥 테넌트의 기한 지난 정보주체를 파기한다(이미 파기한 행은 건너뛴다). 건수를 돌려준다.
+
+    지난 실행에서 못 지운 파일이 있으면 먼저 다시 지운다(`dry_run` 은 안 한다). 다시 지우기가 또
+    실패해도 새 파기는 멈추지 않는다 — 못 지운 파일은 `replay_state`(`files_pending`)가 알린다."""
     at = at or now()
+    if not dry_run:
+        try:
+            retry_pending_files()
+        except Exception:
+            logger.warning(
+                "파기한 정보주체의 파일을 다시 지우지 못했다 — files_pending", exc_info=True
+            )
     done = {
         pk
         for pk in PurgedSubject.objects.filter(model_label=policy.label).values_list(
@@ -421,6 +492,27 @@ def release_holds(at: datetime | None = None) -> int:
     return len(expired)
 
 
+def check_held(principal: Principal, instance: models.Model) -> None:
+    """법정 보관 중인 행을 일반 조회 입구가 읽을 때 부른다 — `privacy.reveal` 이 있어야 하고(없으면
+    403) 읽으면 접속기록 한 줄. 보관 중이 아닌 행은 아무 일도 안 한다."""
+    if not HeldRecord.objects.filter(
+        model_label=instance._meta.label, object_id=str(instance.pk)
+    ).exists():
+        return
+    from sandcorp_kit.perm.check import require
+    from sandcorp_kit.privacy.models import AccessLog
+    from sandcorp_kit.privacy.reveal import SCOPE_REVEAL
+
+    require(principal, SCOPE_REVEAL)
+    access.record(
+        AccessLog.Action.VIEW,
+        target_type=instance._meta.label,
+        target_id=instance.pk,
+        detail={"held": True},
+        principal=principal,
+    )
+
+
 def read_held(principal: Principal, model: type[models.Model]) -> models.QuerySet[models.Model]:
     """법정 보관 중인 행 — `privacy.reveal` 스코프가 있어야 읽는다(접속기록 한 줄)."""
     from sandcorp_kit.perm.check import require
@@ -446,7 +538,10 @@ def read_held(principal: Principal, model: type[models.Model]) -> models.QuerySe
 
 
 def _policy_for(entry: ledger.Entry) -> RetentionPolicy | None:
-    return _policies.get(entry.policy)
+    """줄을 쓴 정보주체 정책 — 줄의 모델이 정책의 모델일 때만. 만료 파기 줄(`release_holds`)은
+    정책 이름이 학생 정책 그대로여도 모델이 보관 행(결제)이라 정책 없는 줄과 같이 모델로 지운다."""
+    policy = _policies.get(entry.policy)
+    return policy if policy is not None and policy.label == entry.model else None
 
 
 def reapply_entry(entry: ledger.Entry) -> bool:
@@ -466,16 +561,20 @@ def reapply_entry(entry: ledger.Entry) -> bool:
         else:
             model = apps.get_model(entry.model)
             changed |= bool(model._default_manager.filter(pk=entry.pk).delete()[0])
-        held = HeldRecord.objects.filter(model_label=entry.model, object_id=entry.pk)
-        held.delete()
-        PurgedSubject.objects.get_or_create(
-            model_label=entry.model,
-            object_id=entry.pk,
-            defaults={"policy": entry.policy, "action": entry.action},
-        )
+        # 법정 보관 표지 — 이 줄이 보관 행의 만료 파기면 그 표지를 걷고, 정보주체 파기면 줄에 적힌
+        # 표지를 되살린다(복원한 DB 에는 없다). 나중 줄의 만료 파기가 다시 걷는다.
+        HeldRecord.objects.filter(model_label=entry.model, object_id=entry.pk).delete()
+        _hold(entry, only_existing=True)
+        if policy is not None:
+            PurgedSubject.objects.get_or_create(
+                model_label=entry.model,
+                object_id=entry.pk,
+                defaults={"policy": entry.policy, "action": entry.action},
+            )
         PurgeLog.objects.create(
             policy=entry.policy, model_label=entry.model, action=entry.action, count=1, replay=True
         )
+        _pend([entry], entry.tenant)
     _drop_files(entry.files)
     return changed
 
@@ -509,7 +608,8 @@ def replay_state() -> str:
 
     ① 복원 스크립트의 표지 파일이 있으면 `pending`. ② 보관 정책이 있고 원장이 DB 의 워터마크보다
     더 나가 있으면(백업 복원으로 DB 가 뒤로 갔다) `pending`. 원장을 못 읽으면 `ledger_unavailable`
-    (파기가 되돌아왔는지 알 수 없으니 준비 안 됨)."""
+    (파기가 되돌아왔는지 알 수 없으니 준비 안 됨). ③ 파기는 커밋됐는데 못 지운 파일이 남아 있으면
+    `files_pending`(다음 파기 실행·`reapply-purges` 가 다시 지운다)."""
     marker = replay_marker()
     if marker is not None and marker.exists():
         return "pending"
@@ -520,7 +620,9 @@ def replay_state() -> str:
     except Exception:
         return "ledger_unavailable"
     mark = PurgeWatermark.objects.filter(name=WATERMARK).first()
-    return "ok" if tail <= (mark.entry_id if mark else "") else "pending"
+    if tail > (mark.entry_id if mark else ""):
+        return "pending"
+    return "files_pending" if PendingFile.objects.exists() else "ok"
 
 
 def iter_ledger(since: datetime | None) -> Iterator[ledger.Entry]:
@@ -533,6 +635,7 @@ __all__ = [
     "LegalHold",
     "RetentionPolicy",
     "ScrubRows",
+    "check_held",
     "due",
     "iter_ledger",
     "parse_period",
@@ -544,5 +647,6 @@ __all__ = [
     "register",
     "release_holds",
     "replay_state",
+    "retry_pending_files",
     "run_policy",
 ]

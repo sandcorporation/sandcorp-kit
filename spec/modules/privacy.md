@@ -15,7 +15,7 @@
 | MCP 도구 한 건·수정 미리보기 | 목록과 같은 마스킹(`from` 값도) |
 | 엑셀·CSV 내보내기 | 마스킹이 기본. [내보내기](#내보내기·다운로드·가져오기) 참고 |
 | 감사 행 | 변경 전·후 값에 마스킹한 값만 저장 — 감사에 원문이 없다 |
-| 로그 | `RedactSecrets` 가 `secret` 이름은 `***`, 개인정보 필드 이름의 값은 종류 규칙으로 마스킹. `name` 종류는 키 이름(`name` 등)이 너무 흔해 로그·감사 메타의 키 마스킹에서 뺀다(필드 표시로 이미 마스킹) |
+| 로그 | `RedactSecrets` 가 `secret` 이름은 `***`, 개인정보 필드 이름의 값은 종류 규칙으로 마스킹. `name` 종류도 키 이름(`name`)으로 가린다 — 키가 흔해 개인정보 아닌 `name` 값도 가려지는 것은 받아들이고, 개인정보 아닌 이름은 `title`·`label` 같은 다른 키로 남긴다 |
 | AI 입력 | `ai.run` 이 변수를 `scrub_input` 으로 거른 사본으로 렌더한다 — 표시된 필드 이름의 키는 종류 규칙으로, 나머지 글 속 주민번호·전화·메일 꼴은 `scrub_text`. 모델 호출·`input_text` 저장에 원문이 없다 |
 
 알려진 한계: 개인정보 필드의 **검색·필터·정렬**은 마스킹과 별개로 열려 있다(읽기 스코프만 걸림) — 값을 짐작해 맞혀 보는 길을 막으려면 블라인드 인덱스(#31)로 정확 일치만 두거나 스코프를 건다.
@@ -58,6 +58,8 @@
 | `chain_seq`·`prev_hash`·`row_hash` | 테넌트마다 한 줄 해시 사슬 |
 
 - **원문 없음**: 어떤 열에도 개인정보 원문을 넣지 않는다. `repr`·`str` 에는 사유·상세도 싣지 않는다.
+- **NUL**: 사유·대상·세부의 NUL(`\x00`)은 해시를 내기 전에 `\u0000`(6글자)로 바꿔 쓴다 — PostgreSQL `text`·`jsonb` 가 저장하지 못한다. 감사 기록(`audit.record.save`)과 같은 치환이고, 저장하는 값과 해시가 같다.
+- **마스킹한 상세도 조회**: 마스킹한 개인정보를 내보내는 입구(목록·상세·MCP·내보내기)는 모두 조회 한 줄을 남긴다. 단건 상세는 `PiiPolicy.on_read(principal, model, fields, 1)` 로 목록(`present`)과 같다.
 - **추가만**: 저장된 행을 다시 `save`·`delete` 하거나 질의 집합의 `update`·`delete`·`bulk_update`·`update_or_create` 를 부르면 `AccessLogImmutable`(코드 오류, HTTP 로 나가지 않는다).
 - **해시 사슬**: 감사의 `HASH_CHAIN` 설정과 무관하게 **늘** 켜져 있다. 입력은 감사와 같은 정규 JSON(`audit.chain.canonical`) + 열 목록 `id·tenant·at·user_id·actor_kind·actor_display·ip·action·target_type·target_id·count·reason·detail·request_id·chain_seq·prev_hash`. 쓰기는 사슬 머리(`AccessChainHead`, 키 `access:<테넌트>`)를 잠가 줄을 세운다.
 - **검증**: `access.verify()` / `kit_privacy verify` — 닻부터 끝까지 칸 번호·`prev_hash`·`row_hash`·머리의 끝 행을 본다. 고친 행·중간·끝 행 삭제를 찾는다.
@@ -142,7 +144,8 @@ register(RetentionPolicy(
 
 - 주기 작업 `privacy.retention.purge`(매일 03:40, 테넌트마다)가 기한 지난 정보주체를 파기한다. 주기 작업(`kit_jobs`)이 없으면 등록이 `KitConfigError`. 같은 이름을 다시 등록하면 덮어쓴다(멱등).
 - 한 정보주체의 파기 순서(어느 단계에서 죽어도 이어서 끝낼 수 있게): ① **원장에 먼저 적는다**(실패하면 아무것도 지우지 않고 그 배치를 중단) → ② DB 한 트랜잭션: 법정 보관 대상은 `HeldRecord` 로 옮겨 두고, 딸린 것(`subject_links`)·정보주체 행을 지우거나 익명화, `PurgedSubject`·`PurgeLog`·워터마크·감사 행·사건 → ③ 파일은 마지막에(실패해도 원장 줄이 남아 재적용이 지운다).
-- 법정 보관 `LegalHold`: 정보주체가 파기돼도 `period` 가 끝날 때까지 `HeldRecord` 로 남고, 끝난 뒤 `release_holds` 가 파기한다. 보관 중 읽기는 `read_held`(`privacy.reveal` 스코프)로만. 원장의 정책 이름은 처음 파기한 정책 그대로.
+- 법정 보관 `LegalHold`: 정보주체가 파기돼도 `period` 가 끝날 때까지 `HeldRecord` 로 남고, 끝난 뒤 `release_holds` 가 파기한다. **보관 중 읽기는 `privacy.reveal` 스코프가 있어야** 한다 — 목록으로 읽는 `read_held` 와, 단건 조회 입구가 부르는 `PiiPolicy.check_held`(예: `payments.service.get_payment` — 스코프가 없으면 403, 읽으면 `detail={"held": true}` 접속기록 한 줄). 원장의 정책 이름은 처음 파기한 정책 그대로.
+- 못 지운 파일: ③ 의 파일 삭제가 실패하면(저장소 오류) 파기 트랜잭션은 이미 커밋돼 있다. 지울 키는 같은 트랜잭션에 `PendingFile` 로 적어 두고, 지우면 뺀다. 행이 남아 있으면 `replay_state` 가 `files_pending` → `/readyz`·`kit_check` 가 막힌다. 다음 `run_policy`(주기 작업·`kit_privacy purge`)가 먼저 다시 지운다.
 - `kit_privacy purge [--dry-run]` 은 같은 일을 지금 돌린다(`--dry-run` 은 건수만).
 
 ### 파기 원장 `privacy.ledger`
@@ -153,14 +156,15 @@ DB 밖 추가 전용 기록. 백업에서 DB 를 복원해도 원장은 그대�
 {"id": "<ULID>", "tenant": "<테넌트 id>", "model": "app.Model", "pk": "<기본 키>",
  "policy": "<정책 이름>", "action": "delete|anonymize|archive", "purged_at": "<ISO>",
  "files": ["<저장소 키>"], "values": {"열": "묘비 값"},
- "links": [{"model": "app.Model", "pk": "<기본 키>", "action": "delete|scrub", "values": {}}]}
+ "links": [{"model": "app.Model", "pk": "<기본 키>", "action": "delete|scrub", "values": {}}],
+ "holds": [{"model": "app.Model", "pk": "<기본 키>", "basis": "<근거>", "until": "<ISO>"}]}
 ```
 
-`links`·`values` 는 설계의 줄 모양에 더한 열이다(명세와 다름) — 복원 뒤 같은 변경을 그대로 되풀이하려면 어느 행의 어떤 열을 무엇으로 바꿨는지 알아야 한다.
+`links`·`values`·`holds` 는 설계의 줄 모양에 더한 열이다(명세와 다름) — 복원 뒤 같은 변경을 그대로 되풀이하려면 어느 행의 어떤 열을 무엇으로 바꿨는지, 어느 행을 언제까지 법정 보관으로 남겼는지 알아야 한다. `release_holds` 가 쓰는 만료 파기 줄은 `model`·`pk` 가 보관 행(예: 결제)이고 `policy` 는 처음 파기한 정책 그대로라, 재적용은 줄의 `model` 이 정책의 모델일 때만 정책을 쓴다(아니면 `model` 로 지운다).
 
 - 어댑터 인터페이스 `Ledger`: `append(entries)`(실패하면 예외 — 파기를 시작하지 않는다)·`read(since)`·`tail()`. 바인딩 `privacy.ledger`: `local`(계정 옵션 `ROOT` 폴더 아래 `_purge-ledger/<날짜>.jsonl`, `O_APPEND` 한 번+`fsync`)·`fake`(메모리, 시험용). 바인딩이 없으면 암묵 fake 라서 `DEMO_MODE`·`ALLOW_FAKE`·`TESTING` 밖에서는 보관 정책이 파기를 시작하지 못한다. 보관 정책을 하나도 등록하지 않은 설치는 이 자리를 점검하지 않는다.
-- 복원 뒤 재적용 `kit_privacy reapply-purges --ledger <폴더> [--since YYYY-MM-DD]` — 원장을 순서대로 읽어 같은 파기를 다시 한다(이미 된 줄은 건너뛴다, 멱등). 끝나면 표지 파일을 지운다.
-- 복원을 알아채는 길: DB 의 워터마크(`PurgeWatermark`, 마지막으로 적용한 원장 줄 id)가 원장 끝보다 뒤처졌으면 `pending`, 원장을 못 읽으면 `ledger_unavailable`, 복원 스크립트가 `PRIVACY.PURGE_REPLAY_MARKER`(또는 `KIT_PURGE_REPLAY_MARKER`) 파일을 세워 두었으면 `marker`. 셋 다 `/readyz` 의 `privacy` 항목을 `purge_replay_<상태>` 로 503 으로 만들고, `kit_check` 도 실패한다 — 재적용 전에는 트래픽을 받지 않는다.
+- 복원 뒤 재적용 `kit_privacy reapply-purges --ledger <폴더> [--since YYYY-MM-DD]` — 원장을 순서대로 읽어 같은 파기를 다시 한다(이미 된 줄은 건너뛴다, 멱등). 끝나면 표지 파일을 지운다. 정보주체 줄은 `holds` 의 표지(`HeldRecord`)를 보관 행이 DB 에 있을 때 되살린다 — 파기 전 백업을 복원해도 보관 중인 결제가 만료 파기에서 빠지지 않는다.
+- 복원을 알아채는 길: DB 의 워터마크(`PurgeWatermark`, 마지막으로 적용한 원장 줄 id)가 원장 끝보다 뒤처졌으면 `pending`, 원장을 못 읽으면 `ledger_unavailable`, 복원 스크립트가 `PRIVACY.PURGE_REPLAY_MARKER`(또는 `KIT_PURGE_REPLAY_MARKER`) 파일을 세워 두었으면 `marker`, 파기는 커밋됐는데 못 지운 파일이 남아 있으면 `files_pending`. 넷 다 `/readyz` 의 `privacy` 항목을 `purge_replay_<상태>` 로 503 으로 만들고, `kit_check` 도 실패한다 — 재적용 전에는 트래픽을 받지 않는다.
 - 설정 `PRIVACY.BACKUP_RETENTION`(기본 `6m`), `PRIVACY.PURGE_REPLAY_MARKER`(기본 없음).
 
 ## 설정
@@ -194,6 +198,11 @@ SANDCORP_KIT = {
 - 사건 `privacy.data.revealed`(`model`, `id`·`count`, `fields`) — 원문 없음. 이름은 `<모듈>.<대상>.<과거형>` 규칙 때문에 설계의 `privacy.revealed` 를 세 마디로 늘렸다(명세와 다름). 감사 행의 `action` 은 설계 그대로 `privacy.revealed`.
 - 사건 `privacy.data.purged`(`policy`, `model`, `count`) — 정책별 파기 한 배치마다 파기 트랜잭션 안. 법정 보관이 끝나 파기한 묶음은 `policy="legal_hold.expired"`, `model="*"`. 정보주체 식별자·값은 싣지 않는다. 감사 행 `action="privacy.purged"`(`meta.policy`·`meta.count`).
 - 스코프: `privacy.reveal`(원문), `privacy.read`(접속기록 조회·점검). 데모 `admin` 역할이 둘 다 갖고, `registrar`(교무)는 연락처 읽기(`student.read_contact`)만 있어 마스킹으로만 본다.
+
+## 남은 것
+
+- 데모 수강생 정책이 건드리지 않는 것: 서명한 계약서(`Document` contract·`SignRequest`·`Signature`) — 계약 기록이라 법정 보관 대상인데, `Document` 는 `SignRequest`(PROTECT)가 매달려 있어 만료 때 `release_holds` 의 단순 삭제로는 못 지운다. 딸림 행까지 지우는 만료 파기는 후속.
+- 정보주체에 묶이지 않는 `ImportJob` 원본·오류 파일(여러 사람이 한 파일에 든다)은 정책이 수강생별로 고르지 못한다 — 가져오기 파일의 보관 기간으로 따로 정한다(후속).
 
 ## 시험 기준
 

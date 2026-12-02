@@ -18,7 +18,7 @@ class Policy:
         return masking.mask(kind, value)
 
     def scrub_input(self, value: object) -> object:
-        return masking.scrub(value, pii_names(with_names=True))
+        return masking.scrub(value, pii_names())
 
     def is_masked(self, value: object) -> bool:
         return masking.looks_masked(value)
@@ -45,6 +45,11 @@ class Policy:
             reason=reason,
             action=action,
         )
+
+    def check_held(self, principal: Principal, instance: models.Model) -> None:
+        from sandcorp_kit.privacy import retention
+
+        retention.check_held(principal, instance)
 
     def on_read(
         self, principal: Principal, model: type[models.Model], fields: Sequence[str], count: int

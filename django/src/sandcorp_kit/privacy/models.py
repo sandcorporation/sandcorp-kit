@@ -180,6 +180,23 @@ class PurgeWatermark(models.Model):
         return f"{self.name}@{self.entry_id}"
 
 
+class PendingFile(models.Model):
+    """파기 트랜잭션은 커밋됐는데 아직 못 지운 저장소 파일. 지우면 행도 지운다.
+
+    행이 하나라도 남아 있으면 파기가 끝나지 않은 것이다(`replay_state` 가 `files_pending`) —
+    다음 파기 실행(`run_policy`)이 먼저 다시 지운다. 테넌트 열은 문맥 없이 읽는 점검용 값이다."""
+
+    key = models.CharField(primary_key=True, max_length=500)
+    tenant_id = models.CharField(max_length=26)
+    since = models.DateTimeField(default=now)
+
+    class Meta:
+        db_table = "kit_privacy_pending_file"
+
+    def __str__(self) -> str:
+        return self.key
+
+
 class PurgedSubject(TenantScoped):
     """파기한 정보주체 행 — 익명화·보관 행이 정책에 다시 걸리지 않게 한다(원문 없음)."""
 

@@ -341,3 +341,128 @@ def test_purge_command_runs_per_tenant(world: World) -> None:
         out = io.StringIO()
         call_command("kit_privacy", "purge", stdout=out)
     assert f"hanbit: {NAME} 파기 1" in out.getvalue() and f"dasom: {NAME} 파기 1" in out.getvalue()
+
+
+# ── 리뷰 고침(영역 C) — 만료 파기 재적용·보관 표지 복원·파일 미완료·보관 중 접근 ─────────────────
+
+
+def _recreate_payment(world: World) -> None:
+    with with_tenant(world.hanbit):
+        Payment.objects.create(
+            pk=world.payment.pk,
+            order_ref=world.payment.order_ref,
+            amount=1000,
+            gateway="fake",
+            adapter="fake",
+            account_id="fake",
+            created_at=world.payment.created_at,
+        )
+
+
+def test_expired_payment_replay(world: World) -> None:
+    """`release_holds` 의 줄(모델 = 결제, 정책 = 학생 정책)도 복원 뒤 다시 적용된다."""
+    with with_tenant(world.hanbit):
+        retention.run_policy(POLICY, TODAY)
+        assert retention.release_holds(datetime(2034, 1, 2, tzinfo=UTC)) == 1
+    released = ledger_fake.LINES[-1]
+    assert (released.model, released.policy) == ("kit_payments.Payment", NAME)
+    _recreate_payment(world)  # 백업 복원 — 만료된 결제가 되돌아온다
+    with with_tenant(world.hanbit):
+        assert retention.reapply_entry(released) is True
+        assert not Payment.objects.filter(pk=world.payment.pk).exists()
+        assert not HeldRecord.objects.exists()
+        assert retention.reapply_entry(released) is False  # 멱등
+
+
+def test_replay_preserves_legal_hold(world: World) -> None:
+    """파기 전 백업을 복원하고 학생 파기를 다시 적용해도 결제 보관 표지가 되살아난다."""
+    with with_tenant(world.hanbit):
+        retention.run_policy(POLICY, TODAY)
+        before = HeldRecord.objects.get()
+        HeldRecord.objects.all().delete()  # 파기 전 백업에는 보관 표지가 없다
+        retention.reapply_entry(ledger_fake.LINES[0])
+        again = HeldRecord.objects.get()
+        assert (again.model_label, again.object_id) == (before.model_label, before.object_id)
+        assert (again.policy, again.basis, again.hold_until) == (
+            before.policy,
+            before.basis,
+            before.hold_until,
+        )
+        assert retention.release_holds(datetime(2034, 1, 2, tzinfo=UTC)) == 1  # 만료 파기 가능
+
+
+def test_file_failure_is_pending(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """파일 삭제가 실패하면 준비 상태가 정상이 아니고, 다음 실행이 파일을 다시 지운다."""
+    from sandcorp_kit.storage import service as storage_service
+
+    real = storage_service.discard_file
+
+    def boom(stored: StoredFile) -> None:
+        raise OSError("disk")
+
+    monkeypatch.setattr(storage_service, "discard_file", boom)
+    with with_tenant(world.hanbit), pytest.raises(OSError):
+        retention.run_policy(POLICY, TODAY)
+    assert retention.replay_state() == "files_pending"
+    assert _readiness() == (503, "purge_replay_files_pending")
+    assert StoredFile.objects.get(pk=world.attachment.file_id).status == "ready"
+
+    monkeypatch.setattr(storage_service, "discard_file", real)
+    with with_tenant(world.hanbit):
+        assert retention.run_policy(POLICY, TODAY) == 0  # 학생은 이미 파기됐다
+    assert StoredFile.objects.get(pk=world.attachment.file_id).status == "deleted"
+    assert retention.replay_state() == "ok"
+
+
+def test_held_payment_requires_reveal(world: World) -> None:
+    """보관 중인 결제는 일반 조회(`get_payment`)도 `privacy.reveal` 이 있어야 읽고 기록이 남는다."""
+    from sandcorp_kit.payments import service as payments_service
+    from sandcorp_kit.privacy.models import AccessLog
+
+    reader = Principal(
+        iss="kit",
+        sub="u3",
+        kind="user",
+        via="web",
+        user_id="3",
+        tenant_id=world.hanbit.pk,
+        scopes=frozenset({"payments.read"}),
+    )
+    revealer = Principal(
+        iss="kit",
+        sub="u4",
+        kind="user",
+        via="web",
+        user_id="4",
+        tenant_id=world.hanbit.pk,
+        scopes=frozenset({"payments.read", "privacy.reveal"}),
+    )
+    with with_tenant(world.hanbit):
+        assert payments_service.get_payment(reader, world.payment.pk).pk == world.payment.pk
+        retention.run_policy(POLICY, TODAY)
+        with pytest.raises(NotPermitted):
+            payments_service.get_payment(reader, world.payment.pk)
+        assert payments_service.get_payment(revealer, world.payment.pk).pk == world.payment.pk
+        row = AccessLog.objects.get(target_type="kit_payments.Payment")
+        assert row.detail == {"held": True} and row.target_id == world.payment.pk
+
+
+def test_ledger_line_round_trips_holds_and_reads_old_lines() -> None:
+    entry = ledger.Entry(
+        id="01A",
+        tenant="t",
+        model="booking.Student",
+        pk="1",
+        policy="p",
+        action="anonymize",
+        purged_at="2030-06-01T03:00:00+00:00",
+        holds=(
+            ledger.Hold("kit_payments.Payment", "P1", "전자상거래법", "2034-12-31T00:00:00+00:00"),
+        ),
+    )
+    assert ledger.Entry.loads(entry.dumps()) == entry
+    old = (
+        '{"id":"01A","tenant":"t","model":"m.M","pk":"1",'
+        '"policy":"p","action":"delete","purged_at":"x"}'
+    )
+    assert ledger.Entry.loads(old).holds == ()
