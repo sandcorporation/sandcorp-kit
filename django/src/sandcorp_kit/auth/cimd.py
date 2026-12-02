@@ -179,11 +179,12 @@ def _room_for_new_client(at: datetime) -> bool:
     cimd_rows = OAuthClient.objects.exclude(metadata_url="")
     if cimd_rows.count() < limit:
         return True
-    from sandcorp_kit.auth.models import AuthorizationCode, Consent, RefreshTokenFamily
+    from sandcorp_kit.auth.models import AuthorizationCode, Consent
+    from sandcorp_kit.core import state
 
     cimd_rows.filter(metadata_expires_at__lte=at).exclude(
         pk__in=Consent.objects.values("client_id")
-    ).exclude(pk__in=RefreshTokenFamily.objects.values("client_id")).exclude(
+    ).exclude(pk__in=state.refresh_store().client_pks_with_families()).exclude(
         pk__in=AuthorizationCode.objects.values("client_id")
     ).delete()
     return cimd_rows.count() < limit

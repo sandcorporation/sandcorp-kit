@@ -781,6 +781,22 @@ emit("sheets.import.committed", aggregate=job, payload={"job": job.pk}, signal_k
 
 정적 검사 대신 입구 시험으로 막는다 — 번호는 `str`로 오가므로 이름만으로 가를 정적 규칙이 없다. `format_phone`을 지우고(번호를 다루는 함수는 `core/phone.py` 하나), 시스템 점검이 `pii="phone"`인데 `PhoneNumberField`가 아닌 필드를 경고(`kit_core.W201`)한다. 벡터 `spec/vectors/core/phone.json`: 종류별 국내(010 10자리 거부·옛 휴대·02·지역·070·대표·`17xx` 거부·`050x`), `+82`·`0082`·`82` 모양, 국제, 문법(Unicode 구분자·물결표·연속 구분자·전각), 여러 번호(공백·콤마), 엑셀 숫자 보정, 마스킹.
 
+#### ⑦ 상태 백엔드 — 포트 셋
+
+키트가 프로세스 메모리나 DB 에 두던 상태를 포트 셋으로 나누고 설정 하나(`KIT_STATE_BACKEND` — db·redis·memory, 포트별 덮어쓰기 `KIT_STATE_BACKENDS`)로 백엔드를 고른다. 키트 코드는 포트만 거친다 — HTTP·관리 명령·워커가 같은 포트를 지난다. 계약의 정본은 `spec/modules/core.md` 「상태 백엔드」와 세 백엔드가 같은 묶음으로 통과하는 계약 시험이다. 토큰 원문은 어느 백엔드에도 저장하지 않는다(해시).
+
+| 포트 | 계약(언어 중립) |
+|---|---|
+| `RefreshTokenStore` | `startFamily(spec, tokenHash, expiresAt)`·`lookup(tokenHash)`·`find(tokenHash, client, at, replayHash?, graceSeconds)`·`rotate(tokenHash, client, at, successorHash, successorExpiresAt, graceSeconds)`·`undoRotation(tokenHash, successorHash, rotationId)`(`rotate` 가 OK 일 때 주는 표식이 맞고 후속을 아무도 받아 가지 않았을 때만 되돌린다 — 회전이 DB 트랜잭션 안인 db 는 항상 하지 않음)·`revokeFamily(id, reason, at)`·`revokeMatching(reason, at, user?, client?, tenant?)`·`clientPksWithFamilies()`·`purgeExpired(at)`. 결과 `Outcome` ∈ OK·REPLAY·REUSED·INVALID. 회전은 조회·사용 표시·후속 발급이 **원자적**이고 같은 토큰으로 동시에 오면 하나만 OK. 쓴 토큰의 재전송은 유예 안·같은 클라이언트·후속 토큰이 아직 안 쓰였을 때만 REPLAY(같은 후속 토큰), 그 밖은 REUSED — 패밀리 폐기 |
+| `DistributedLock` | `acquire(name, ttl)`(기다리지 않는다, 못 잡으면 없음)·`release(handle)`·`held(name, ttl, wait)`. 소유자 표지(`token`)가 맞을 때만 해제, 만료되면 저절로 풀리고 옛 핸들은 새 주인의 잠금을 못 푼다 |
+| `KitCache` | `get`·`set(key, value, ttl)`·`add`(없을 때만)·`delete`·`incr(key, ttl)`(원자 증가, 키가 새로 생길 때만 TTL — 고정 창 카운터). 값은 문자열 |
+
+백엔드별: **db**(기본)는 지금 동작 그대로 — 회전은 토큰 행 `SELECT … FOR UPDATE`, 행 없는 잠금은 PostgreSQL `pg_try_advisory_lock`·MySQL `GET_LOCK`, 새 표·마이그레이션 없음(캐시는 프로세스 안). **redis**는 회전을 Lua 스크립트 하나로, 잠금을 `SET NX PX` + 소유자 토큰을 대조하는 Lua 해제로(Redlock 아님, 서버 하나 가정). **memory**는 시험·단일 프로세스용이고 `DEBUG` 가 아니거나 프로세스가 둘 이상으로 감지되면 시작 때 시스템 점검 Error 로 거절한다.
+
+**Spring**(구현은 하지 않는다 — Spring 판 보류, #167): 같은 이름의 인터페이스 셋(`RefreshTokenStore`·`DistributedLock`·`KitCache`)을 두고, `@ConditionalOnProperty` 로 백엔드 구현을 고르는 자리를 비워 둔다(설정 키는 `kit.state.backend`·`kit.state.backends.<port>`·`kit.state.redis.url`). Spring 판이 만족해야 할 것은 위 계약 시험 묶음(백엔드 매개변수, 동시성 셋 — 같은 토큰의 동시 회전은 하나만 성공·유예 재생은 같은 후속 토큰·유예 밖 재사용은 패밀리 폐기)과 `spec/vectors/auth/` 의 인가 벡터다.
+
+**범위 밖**: 기존 DB 데이터를 redis 로 옮기는 도구, Redis Cluster·Sentinel 전용 처리. 재발송 한도·로그인 잠금은 행 갱신과 한 트랜잭션이라 DB 열에 둔다.
+
 #### 공통
 
 **등록 표** — 이 절의 선언 셋은 처음에 모듈 수준 사전(`MACHINES`·`OPS`·`SUBSCRIBERS`)으로 두고, 앱 적재 때 모아 겹침을 설정 오류로 본다. X03(M0.1)이 셋을 `Registry`로 옮긴다: `MACHINES`(identity = (모델 라벨, 필드), validate = 열거형 대조·끝 상태 간선), `OPS`(identity = 이름 + 선언 위치, validate = 형식·기본값 범위·비밀 금지), `SUBSCRIBERS`(identity = (이벤트, 그룹) + 함수 `(__module__, __qualname__)`, validate = events.md 이름·`subscribers.py` 위치).

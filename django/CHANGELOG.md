@@ -195,3 +195,31 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 - **공개 API 추가**: `sandcorp_kit.auth.social.SocialProfile.issuer`(기본 `""`), `sandcorp_kit.auth.discovery`(`discover`), `sandcorp_kit.auth.session.audit_identifier`, `sandcorp_kit.auth.clients`(위 함수들·`ClientInfo.changed`), `sandcorp_kit.perm.roles.authorize_client_role`, `sandcorp_kit.audit.record.record_change(global_row=False)`(`True` 면 전역 행의 변경을 문맥 테넌트에 넣지 않는다 — 기존 호출은 그대로). 시험 도구 `sandcorp_kit.auth.testing.FakeOidcIssuer`.
 - **저장소 검사**: `tools/check_clients.py`(`K001`)가 `FederatedClient`·`ClientRoleAssignment` 의 직접 쓰기를 막는다(허용: `auth/clients.py`·마이그레이션·시험·줄 끝 `# check_clients: allow — <까닭>`). 소비 앱이 이 모델을 직접 쓰고 있다면 서비스 함수로 옮긴다. 납품 묶음의 데모 시험 도우미에 `oidc_hooks.py` 가 더해졌다.
 - 규약 정본은 `spec/modules/auth.md`(「설정 OIDC 제공자」·「서비스 클라이언트 관리」)다. 신원 모델(`ExternalIdentity`)에는 `issuer` 칸이 이번에 더해졌다.
+
+## 0.6.1
+
+소셜 연결(link)이 `ALLOW_SOCIAL_LOGIN` 훅을 건너뛰던 빈 곳을 막고(#182), 소셜 길만 붙이는 공개 함수를 더한 패치 판(#181). 마이그레이션·새 설정 키 없음.
+
+### 올릴 때
+
+- **동작 변화 — link 도 `ALLOW_SOCIAL_LOGIN` 을 부른다(#182)**: `intent=link` 콜백(`social.link()`)이 로그인과 같은 `AUTH["ALLOW_SOCIAL_LOGIN"](profile)` 를 부른다(최근 인증 확인 뒤, 연결 행을 찾기 전). 훅이 `True` 가 아니면(거부·예외·그 밖의 값) `ExternalIdentity` 행을 만들지 않고 401 `identity_not_linked`, 보안 기록 `auth.identity.link_refused` `meta.reason` = `not_allowed`(`meta` 는 로그인 거부와 같다 — `provider`·`issuer`·`sub`(`LOGIN_ID_IN_AUDIT`)). 훅을 설정하지 않았으면 부르지 않아 지금 동작 그대로다. 훅이 sub 허용 목록이던 앱은 로그인에서 거부되던 sub 가 link 로는 이어지던 길이 닫힌다 — 이미 이어진 행은 건드리지 않는다. 훅이 있는 앱은 link 하는 sub 도 훅이 들이는지 확인한다.
+- **공개 API 추가 — `sandcorp_kit.auth.http.social_urls(*, link=True)`(#181)**: 소셜 `start/`·`callback/` 두 길만 돌려준다 — `path("kit/auth/", include(social_urls()))`. 비밀번호 로그인·재설정·TOTP·연결 해제·`social/identities/` 는 붙지 않는다. route 이름은 `auth_urls()` 와 같고(`kit-auth-social-start`·`kit-auth-social-callback`) `auth_urls()` 는 그대로다(내부에서 `social_urls()` 를 쓴다). 앱이 `[r for r in auth_urls() if r.name in …]` 로 거르던 코드는 이 함수로 바꾼다.
+- **`social_urls(link=False)`**: 로그인만 받는다. `intent=link` 시작은 400 `invalid_args`(`fields.intent`: `["invalid"]`)로 거부하고, 콜백이 `link` 시도를 받아도 거부한다 — 신원은 만들지 않고 보안 기록 `auth.identity.link_refused` `meta.reason` = `link_disabled`. 기본 `link=True` 는 지금 동작 그대로.
+- **새 감사 사유**: `auth.identity.link_refused` 의 `not_allowed`·`link_disabled`. 규약 정본은 `spec/modules/auth.md`(「설정 OIDC 제공자」 — 허용 훅·소셜 길만 붙이기)다.
+
+## 미배포
+
+상태 백엔드(#168: #169 #170 #171 #172 #173 #174). 설정을 하나도 바꾸지 않으면 지금 동작 그대로다 — 새 마이그레이션 없음, 기존 인가 벡터·시험은 고치지 않았다.
+
+### 올릴 때
+
+- **새 설정(Django 설정 이름, 모두 기본 = 지금 동작)**: `KIT_STATE_BACKEND`(`db`·`redis`·`memory`, 기본 `db`), `KIT_STATE_BACKENDS`(`{"refresh"|"lock"|"cache": 백엔드}` 포트별 덮어쓰기), `KIT_STATE_REDIS_URL`, `KIT_STATE_REDIS_PREFIX`(기본 `kit`). Django `CACHES` 는 따르지 않는다.
+- **새 extras** `redis`(`pip install 'sandcorp-kit[redis]'`): redis 를 고른 포트가 있을 때만 필요하다.
+- **새 점검** `kit_core.E201`~`E206`(설정 값·`memory` 의 DEBUG·다중 프로세스·redis 패키지·주소). `memory` 는 `DEBUG` 가 아니거나 다중 프로세스가 감지되면 시작 때 거절한다.
+- **동작 변화 없음(db)**: 리프레시 회전·재사용 감지·패밀리 폐기가 `auth/issuer.py` 에서 상태 백엔드 포트로 옮겨졌다. 같은 행·같은 `SELECT … FOR UPDATE`. 회전이 한 호출(`rotate`)이 되었다. 다른 클라이언트가 쓰지 않은 토큰을 내면 전에는 `check_client` 가, 이제는 포트가 거부한다(응답은 같은 400 `invalid_grant`). 한 가지 더해졌다: 회전한 뒤 응답이 오류(4xx·5xx)로 끝나면 토큰 요청의 트랜잭션을 롤백으로 표시해 회전을 되돌린다(전에는 회전이 커밋된 채 남았다). 키트 코드에서는 닿지 않는 길이다 — 회전 뒤에는 액세스 토큰 서명뿐이고 클라이언트 잘못의 4xx 는 회전보다 앞에서 끝난다.
+- **JWKS 캐시 상태**가 프로세스 변수에서 `KitCache` 로 옮겨졌다(시각은 코어 `now()`). db·memory 는 프로세스 안이라 지금과 같고, redis 는 프로세스가 나눈다. 시험이 `clear_jwks_caches()` 로 비우는 것은 공유 상태까지 지운다.
+- **회전 뒤 실패**: 토큰 요청의 응답 생성·커밋이 실패하거나 회전한 뒤 오류 응답으로 끝나면 같은 리프레시 토큰으로 다시 시도할 수 있다. db 는 트랜잭션 롤백이, redis·memory 는 `issuer.rotation_guard()` 가 이 요청이 만든 회전만(`rotate` 가 주는 표식 `rotation_id` 대조) 아직 아무도 후속을 받아 가지 않았을 때 `RefreshTokenStore.undo_rotation` 으로 되돌리고 보안 기록 `auth.token.rotation_undone`(`meta.family`)을 남긴다. 유예 재생으로 받아 간 이가 있으면 되돌리지 않는다. 포트 메서드가 하나 늘었고 `Presentation.rotation_id` 가 더해졌다(새 백엔드 구현은 `undo_rotation` 이 필요하다).
+- redis 는 회전할 때 쓴 토큰·패밀리·색인 집합의 TTL 을 후속 토큰 수명까지 늘린다(30일을 넘겨 사는 패밀리도 비밀번호 변경·비활성·grant 회수가 폐기하고, 쓴 토큰은 자기 만료 뒤에도 재사용으로 본다).
+- `python -m gunicorn -w 4`·`-w4` 꼴도 memory 의 다중 프로세스 감지가 잡는다.
+- 공개 API 추가: `sandcorp_kit.core.state`(`refresh_store`·`distributed_lock`·`kit_cache`·`make_refresh_store`·`make_lock`·`make_cache`·`reset`)와 포트 타입(`RefreshTokenStore`·`DistributedLock`·`KitCache`·`FamilySpec`·`FamilyInfo`·`Presentation`·`Outcome`·`LockHandle`), `StateBackendUnavailable`, `auth.issuer.start_refresh_family`·`rotate_refresh_token`·`refresh_hash`(`new_refresh_token` 은 없어졌다).
+- 시험 도구: `tests/state_backends.py`(백엔드 매개변수·`race`). CI 의 `postgres` 작업 하나에 Redis 컨테이너가 붙었고 `KIT_TEST_REDIS_URL` 이 없으면 redis 시험은 건너뛴다.

@@ -1236,6 +1236,15 @@ wheels = [
 ]
 
 [[package]]
+name = "redis"
+version = "8.2.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/10/8a/408dd829367bb62972bd5d91bd8cc283c24c8344f80a880d4b3901ce43fd/redis-8.2.0.tar.gz", hash = "sha256:58b1493d83ba8f0e3ffe6bd781194ca5c01c91267ae03d29c1087b0b3c7d79c9", size = 5809579, upload-time = "2026-11-23T08:31:56.692Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ea/8f/98458650cca985032598a59caca0641e7889cf4d536dc12dc032bef7df47/redis-8.2.0-py3-none-any.whl", hash = "sha256:4ff649f10fae5e7e97798fb2a84e84a0a66e98310d75cad2b5a572ce0f9f15a7", size = 732892, upload-time = "2026-11-23T08:31:55.011Z" },
+]
+
+[[package]]
 name = "ruff"
 version = "0.17.6"
 source = { registry = "https://pypi.org/simple" }
@@ -1274,7 +1283,7 @@ wheels = [
 
 [[package]]
 name = "sandcorp-kit"
-version = "0.6.0"
+version = "0.6.1"
 source = { editable = "." }
 dependencies = [
     { name = "django", version = "5.2.19", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-12-sandcorp-kit-django52' or (extra == 'group-12-sandcorp-kit-django60' and extra == 'group-12-sandcorp-kit-django61')" },
@@ -1298,6 +1307,9 @@ mcp = [
 privacy = [
     { name = "cryptography" },
 ]
+redis = [
+    { name = "redis" },
+]
 s3 = [
     { name = "boto3" },
 ]
@@ -1315,7 +1327,7 @@ dev = [
     { name = "pytest-django" },
     { name = "pytest-timeout" },
     { name = "ruff" },
-    { name = "sandcorp-kit", extra = ["auth", "documents", "mcp", "privacy", "s3", "sheets"] },
+    { name = "sandcorp-kit", extra = ["auth", "documents", "mcp", "privacy", "redis", "s3", "sheets"] },
     { name = "types-openpyxl" },
 ]
 django52 = [
@@ -1345,9 +1357,10 @@ requires-dist = [
     { name = "pyjwt", extras = ["crypto"], marker = "extra == 'auth'", specifier = ">=2.10" },
     { name = "pyjwt", extras = ["crypto"], marker = "extra == 'mcp'", specifier = ">=2.10" },
     { name = "pypdf", marker = "extra == 'documents'", specifier = ">=6" },
+    { name = "redis", marker = "extra == 'redis'", specifier = ">=5.0" },
     { name = "weasyprint", marker = "extra == 'documents'", specifier = ">=70,<71" },
 ]
-provides-extras = ["auth", "mcp", "sheets", "s3", "documents", "privacy"]
+provides-extras = ["auth", "mcp", "sheets", "s3", "documents", "privacy", "redis"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -1359,7 +1372,7 @@ dev = [
     { name = "pytest-django", specifier = ">=4.14" },
     { name = "pytest-timeout", specifier = ">=2.4" },
     { name = "ruff", specifier = ">=0.17" },
-    { name = "sandcorp-kit", extras = ["auth", "mcp", "sheets", "s3", "documents", "privacy"] },
+    { name = "sandcorp-kit", extras = ["auth", "mcp", "sheets", "s3", "documents", "privacy", "redis"] },
     { name = "types-openpyxl", specifier = ">=3.1" },
 ]
 django52 = [{ name = "django", specifier = ">=5.2,<5.3" }]
