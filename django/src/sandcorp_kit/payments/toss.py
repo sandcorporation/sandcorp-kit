@@ -8,7 +8,8 @@
 호출은 관문(`core.outbound`) `configured` 전송기로만 한다. 비밀(Basic 인증)은 **정확한 경로**에만
 실리는데(`Target` 은 접두어가 아니다) 토스 경로가 결제마다 다르므로 호출마다 그 경로로 전송기를
 만든다. 효과 갈래: 요청 전 실패(`effect=none`)는 `Transient`, 쓰기 요청 뒤 응답을 잃으면(5xx·시간
-초과) `Uncertain` — 재조회로 확정한다. 4xx 는 `GatewayRejected(pg_code)`, 인증 실패(401·403)와 관문
+초과) `Uncertain` — 재조회로 확정한다. 승인·취소는 응답을 믿지 않고 곧바로 재조회(`fetch`)해 그
+결과를 돌려준다(포트원과 같다). 4xx 는 `GatewayRejected(pg_code)`, 인증 실패(401·403)와 관문
 거부는 설정 오류.
 
 웹훅: 토스 결제 상태 웹훅(`PAYMENT_STATUS_CHANGED`)에는 서명 머리가 없다. 주소의 비밀(`webhooks`)이
@@ -266,11 +267,8 @@ class TossGateway(Adapter):
                 "클라이언트 결과가 결제와 맞지 않는다", extra={"reasons": ",".join(reasons)}
             )
         body: JSONObject = {"paymentKey": key, "orderId": payment.pk, "amount": payment.amount}
-        return snapshot(
-            self._call(
-                "POST", "/v1/payments/confirm", body, key=f"confirm-{payment.pk}", write=True
-            )
-        )
+        self._call("POST", "/v1/payments/confirm", body, key=f"confirm-{payment.pk}", write=True)
+        return self._after_write(payment)
 
     def confirm_manual(self, payment: Payment, payment_token: str) -> PgSnapshot:
         raise FeatureUnavailable("payments", "토스는 수동 승인을 쓰지 않는다")
@@ -281,14 +279,23 @@ class TossGateway(Adapter):
         if not payment.pg_tid:
             raise GatewayRejected("NO_PG_TID", "PG 거래가 없는 결제는 취소할 수 없다")
         body: JSONObject = {"cancelReason": reason or "환불", "cancelAmount": amount}
-        found = self._call(
+        self._call(
             "POST",
             f"/v1/payments/{payment.pg_tid}/cancel",
             body,
             key=idempotency_key,
             write=True,
         )
-        return snapshot(found)
+        return self._after_write(payment)
+
+    def _after_write(self, payment: Payment) -> PgSnapshot:
+        """쓰기 응답을 믿지 않고 곧바로 재조회해 확정한다(명세 「시작 → 승인」 3). 쓰기는 닿았는데
+        조회가 안 되면 `Uncertain` — 승인·취소는 이미 났을 수 있어 「요청이 나가지 않음」으로 돌리지
+        않는다."""
+        try:
+            return self.fetch(payment)
+        except Transient as error:
+            raise Uncertain("쓰기는 닿았으나 결과 조회를 못 했다 — 재조회로 확정한다") from error
 
     def fetch(self, payment: Payment) -> PgSnapshot:
         return snapshot(self._call("GET", f"/v1/payments/orders/{payment.pk}"))

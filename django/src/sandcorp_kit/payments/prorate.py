@@ -35,7 +35,7 @@ class Rounding:
     mode: Mode
 
     def __post_init__(self) -> None:
-        if self.unit < 1:
+        if _whole("반올림 단위", self.unit) < 1:
             raise ValueError("반올림 단위는 1 이상")
         if self.mode not in _MODES:
             raise ValueError(f"반올림 방식은 {_MODES} 중 하나")
@@ -59,6 +59,13 @@ class Prorated:
 
     def as_dict(self) -> dict[str, int]:
         return {"used": self.used, "refundable": self.refundable}
+
+
+def _whole(name: str, value: object) -> int:
+    """정수만 — 실수·불리언은 계산을 실수로 오염시키므로(`used=0.5`) 받지 않는다."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{name} 은 정수")
+    return value
 
 
 def _day(name: str, value: date) -> date:
@@ -94,10 +101,13 @@ def prorate(
     elif basis == "used_sessions":
         if used is None or total is None:
             raise ValueError("used_sessions 기준은 used·total 이 필요하다")
+        _whole("used", used)
+        _whole("total", total)
         if total < 1 or not 0 <= used <= total:
             raise ValueError("회차는 0 ≤ used ≤ total, total ≥ 1")
         span, spent = total, used
     else:
         raise ValueError(f"모르는 기준: {basis!r}")
+    _whole("반올림 단위", rounding.unit)  # Rounding 을 우회해 만든 값도 걸러낸다
     kept = min(rounding.apply(amount * spent, span), amount)
     return Prorated(used=kept, refundable=amount - kept)

@@ -7,12 +7,14 @@
 부른다(`confirm_manual`, 능력 `manual_confirm`) — 그 응답도 믿지 않고 곧바로 조회로 확정한다.
 
 호출은 관문(`core.outbound`) `configured` 전송기로만 한다. 인증 머리(`Authorization: PortOne
-<API_SECRET>`)는 **정확한 메서드·경로**에만 실린다. 효과 갈래는 토스와 같다: 요청 전 실패
+<API_SECRET>`)는 **정확한 메서드·경로**에만 실린다. 쓰기(승인·취소)에는 `Idempotency-Key`(RFC 8941
+문자열 — 공식 V2 는 3시간 동안 같은 키의 재요청에 기존 응답을 돌려준다)를 싣는다. 효과 갈래는
+토스와 같다: 요청 전 실패
 (`effect=none`)는 `Transient`, 쓰기 요청 뒤 응답을 잃으면 `Uncertain`, 4xx 는
 `GatewayRejected(pg_code)`, 401·403 과 관문 거부는 설정 오류. **취소는 응답을 받은 뒤 조회가
 실패해도 `Uncertain`** 이다 — 취소 효과가 이미 났으므로 「요청이 나가지 않음(Transient)」으로
 돌려 같은 환불을 다시 보내게 하면 안 된다. 취소 요청은 `currentCancellableAmount`(요청 시점의
-취소 가능 잔액)를 실어 PG 가 한 번 더 막는다.
+취소 가능 잔액)도 실어 PG 가 한 번 더 막는다.
 
 웹훅(Standard Webhooks): `webhook-id`(재전송에도 같은 안정 id)·`webhook-timestamp`·
 `webhook-signature`(`v1,<base64 HMAC-SHA256(<id>.<timestamp>.<본문>)>`, 비밀은 `whsec_<base64>`).
@@ -164,6 +166,14 @@ def _secret_bytes(secret: str) -> bytes:
         raise KitConfigError("포트원 WEBHOOK_SECRET 형식이 틀리다(whsec_<base64>)") from error
 
 
+def idem_header(*parts: str) -> str:
+    """포트원 `Idempotency-Key` 값 — 같은 요청이면 같은 값(해시)이고, RFC 8941 문자열이라 쌍따옴표로
+    감싼다. 공식은 16~256자 ASCII 를 받는다(환불 멱등 키는 짧거나 한글일 수 있어 그대로 쓰지
+    않는다)."""
+    digest = hashlib.sha256("\0".join(parts).encode()).hexdigest()
+    return f'"kit-{digest}"'
+
+
 def sign(secret: str, webhook_id: str, timestamp: str, body: bytes) -> str:
     """Standard Webhooks 서명 `v1,<base64>` — 시험·가짜 송신기가 같은 식을 쓴다."""
     signed = f"{webhook_id}.{timestamp}.".encode() + body
@@ -219,12 +229,16 @@ class PortoneGateway(Adapter):
         path: str,
         body: JSONObject | None = None,
         *,
+        key: str = "",
         write: bool = False,
     ) -> Mapping[str, object]:
-        """포트원 호출 하나 — 2xx 본문을 돌려주고 나머지는 오류 갈래로 바꾼다."""
+        """포트원 호출 하나 — 2xx 본문을 돌려주고 나머지는 오류 갈래로 바꾼다. `key` 는
+        `Idempotency-Key`(쓰기마다 — 응답을 잃고 같은 요청을 다시 보내도 PG 가 한 번만 처리한다)."""
         guard_effect("결제 대행사 호출")
         data = None if body is None else json.dumps(body, ensure_ascii=False).encode()
         headers: dict[str, str] = {} if data is None else {"Content-Type": "application/json"}
+        if key:
+            headers["Idempotency-Key"] = key
         try:
             sender, url = self._transmitter(method, path)
             reply = sender.fetch(url, method=method, headers=headers, body=data)
@@ -329,21 +343,30 @@ class PortoneGateway(Adapter):
         }
         if payment.pg_tid:
             body["txId"] = payment.pg_tid
-        self._call("POST", f"/payments/{quote(payment.pk, safe='')}/confirm", body, write=True)
+        key = idem_header("confirm", payment.pk, payment_token)
+        self._call(
+            "POST", f"/payments/{quote(payment.pk, safe='')}/confirm", body, key=key, write=True
+        )
         return self._after_write(payment)
 
     def cancel(
         self, payment: Payment, amount: int, reason: str, idempotency_key: str
     ) -> PgSnapshot:
-        """취소. 포트원에는 멱등 머리가 없다 — 요청 시점의 취소 가능 잔액을 실어 중복을 PG 가 막게
-        하고, 응답을 받은 뒤의 조회 실패는 `Uncertain`(취소는 이미 났을 수 있다)이다."""
+        """취소. `Idempotency-Key`(환불의 멱등 키에서 만든 값)로 같은 환불의 재전송을 PG 가 한 번만
+        처리하게 하고(공식 V2: 같은 키는 3시간 동안 기존 응답을 돌려준다), 요청 시점의 취소 가능
+        잔액도
+        실어 한 번 더 막는다. 응답을 받은 뒤의 조회 실패는 `Uncertain`(취소는 이미 났을 수
+        있다)이다."""
         body: JSONObject = {
             "storeId": self.option("STORE_ID"),
             "reason": reason or "환불",
             "amount": amount,
             "currentCancellableAmount": payment.amount - payment.cancelled_amount,
         }
-        self._call("POST", f"/payments/{quote(payment.pk, safe='')}/cancel", body, write=True)
+        key = idem_header("cancel", payment.pk, idempotency_key)
+        self._call(
+            "POST", f"/payments/{quote(payment.pk, safe='')}/cancel", body, key=key, write=True
+        )
         return self._after_write(payment)
 
     def _after_write(self, payment: Payment) -> PgSnapshot:

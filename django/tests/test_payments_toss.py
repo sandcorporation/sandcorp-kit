@@ -77,22 +77,27 @@ def client_result(**fields: str) -> dict[str, str]:
 
 
 def test_complete_confirms_and_normalizes() -> None:
-    gateway, http = toss([recorded("payment_done.json")], CONFIRM)
+    gateway, http = toss(
+        [recorded("payment_done.json"), recorded("payment_done.json")], CONFIRM, ORDER_URL
+    )
     snap = gateway.complete(payment(), client_result())
     assert (snap.status, snap.amount, snap.pg_tid, snap.payment_id) == ("paid", 15000, KEY, ORDER)
     assert snap.store_id == "tvivarepublica"
     assert snap.method == "카드"
     assert snap.paid_at == datetime.fromisoformat("2026-03-02T10:00:05+09:00")
     assert snap.provider_status == "DONE"
-    [seen] = http.requests
+    seen, looked = http.requests
     assert (seen.method, seen.url) == ("POST", CONFIRM)
     assert json.loads(seen.body) == {"paymentKey": KEY, "orderId": ORDER, "amount": 15000}
     assert seen.headers["Authorization"] == BASIC
     assert seen.headers["Idempotency-Key"] == f"confirm-{ORDER}"
+    assert (looked.method, looked.url) == ("GET", ORDER_URL)  # 승인 응답을 믿지 않고 재조회로 확정
 
 
 def test_snapshot_raw_masks_card_number_and_secret() -> None:
-    gateway, _ = toss([recorded("payment_done.json")], CONFIRM)
+    gateway, _ = toss(
+        [recorded("payment_done.json"), recorded("payment_done.json")], CONFIRM, ORDER_URL
+    )
     snap = gateway.complete(payment(), client_result())
     text = json.dumps(dict(snap.raw), ensure_ascii=False)
     for forbidden in ("43301234", "ps_FAKE_SECRET", "approveNo", "orderName", "수강료"):
@@ -124,6 +129,23 @@ def test_complete_checks_client_result_before_calling_pg(
         gateway.complete(payment(), client_result(**override))
     assert caught.value.extra["reasons"].split(",") == reasons
     assert http.requests == []  # 어긋난 결과로는 PG 를 부르지 않는다
+
+
+def test_complete_trusts_the_refetch_not_the_write_response() -> None:
+    """승인 응답이 done 이어도 곧바로 한 재조회가 취소됨이면 취소됨이 확정이다(PG 가 정본)."""
+    gateway, http = toss(
+        [recorded("payment_done.json"), recorded("payment_cancelled.json")], CONFIRM, ORDER_URL
+    )
+    snap = gateway.complete(payment(), client_result())
+    assert (snap.status, snap.cancelled) == ("cancelled", 15000)
+    assert [s.method for s in http.requests] == ["POST", "GET"]
+
+
+def test_complete_refetch_failure_after_the_write_is_uncertain_not_transient() -> None:
+    """승인은 이미 났을 수 있다 — 재조회만 실패했다고 「요청이 안 나감」으로 돌리면 안 된다."""
+    gateway, _ = toss([recorded("payment_done.json"), Answer(503)], CONFIRM, ORDER_URL)
+    with pytest.raises(Uncertain):
+        gateway.complete(payment(), client_result())
 
 
 def test_complete_already_processed_is_rejected_with_code() -> None:
@@ -175,14 +197,25 @@ def test_fetch_not_found_is_rejected_with_code() -> None:
 
 
 def test_cancel_sends_amount_reason_and_idempotency_key() -> None:
-    gateway, http = toss([recorded("payment_partial_cancelled.json")], CANCEL)
+    gateway, http = toss(
+        [recorded("payment_partial_cancelled.json"), recorded("payment_partial_cancelled.json")],
+        CANCEL,
+        ORDER_URL,
+    )
     snap = gateway.cancel(payment(pg_tid=KEY), 5000, "고객 요청", "refund-key-1")
     assert (snap.status, snap.cancelled) == ("partial_cancelled", 5000)
-    [seen] = http.requests
+    seen, looked = http.requests
+    assert (looked.method, looked.url) == ("GET", ORDER_URL)  # 취소 응답도 재조회로 확정
     assert (seen.method, seen.url) == ("POST", CANCEL)
     assert json.loads(seen.body) == {"cancelReason": "고객 요청", "cancelAmount": 5000}
     assert seen.headers["Idempotency-Key"] == "refund-key-1"
     assert seen.headers["Authorization"] == BASIC
+
+
+def test_cancel_refetch_failure_after_the_write_is_uncertain_not_transient() -> None:
+    gateway, _ = toss([recorded("payment_partial_cancelled.json"), Answer(503)], CANCEL, ORDER_URL)
+    with pytest.raises(Uncertain):
+        gateway.cancel(payment(pg_tid=KEY), 5000, "x", "refund-key-1")
 
 
 def test_cancel_without_pg_tid_never_calls_pg() -> None:
@@ -234,11 +267,11 @@ def test_rate_limit_is_transient() -> None:
 
 def test_secret_key_only_travels_to_its_exact_path() -> None:
     """Basic 인증은 호출 하나의 정확한 (메서드, 경로)에만 실린다 — 호출마다 새 전송기."""
-    done: list[Step] = [recorded("payment_done.json")] * 2
+    done: list[Step] = [recorded("payment_done.json")] * 3
     gateway, http = toss(done, CONFIRM, ORDER_URL)
-    gateway.complete(payment(), client_result())
+    gateway.complete(payment(), client_result())  # 승인 → 재조회
     gateway.fetch(payment())
-    assert [s.url for s in http.requests] == [CONFIRM, ORDER_URL]
+    assert [s.url for s in http.requests] == [CONFIRM, ORDER_URL, ORDER_URL]
     assert all(s.headers["Authorization"] == BASIC for s in http.requests)
 
 
