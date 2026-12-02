@@ -213,7 +213,11 @@ def test_workflow_db_cells_use_a_socket_and_stop_before_the_job_limit() -> None:
     """DB 칸은 유닉스 소켓으로 붙고, 시험 마감(KIT_TEST_DEADLINE)은 작업 한도(3분)보다 앞이다."""
     text = WORKFLOW.read_text(encoding="utf-8")
 
-    assert text.count('echo "KIT_TEST_DEADLINE=$(( $(date +%s) + 160 ))" >> "$GITHUB_ENV"') == 2
+    # 마감은 칸의 한도(분 × 60) - 20초 — 임시 예외 칸(4분, #161)은 220초, 나머지는 160초.
+    for db in ("14", "8.0"):
+        assert f"timeout-minutes: ${{{{ matrix.db == '{db}' && 4 || 3 }}}}" in text
+        deadline = f"$(( $(date +%s) + ${{{{ matrix.db == '{db}' && 220 || 160 }}}} ))"
+        assert f'echo "KIT_TEST_DEADLINE={deadline}" >> "$GITHUB_ENV"' in text
     assert '-v "$RUNNER_TEMP/dbsock:/var/run/postgresql"' in text
     assert '-v "$RUNNER_TEMP/dbsock:/var/run/mysqld"' in text
     assert text.count('echo "DB_HOST=$RUNNER_TEMP/dbsock') == 2

@@ -82,7 +82,7 @@ jobs:
       - name: DB 띄우기(백그라운드)
         working-directory: .
         run: |
-          echo "KIT_TEST_DEADLINE=$(( $(date +%s) + 160 ))" >> "$GITHUB_ENV"
+          echo "KIT_TEST_DEADLINE=$(( $(date +%s) + ${{ matrix.db == '14' && 220 || 160 }} ))" >> "$GITHUB_ENV"  # 한도 - 20초
           mkdir -m 777 "$RUNNER_TEMP/dbsock"
           echo "DB_HOST=$RUNNER_TEMP/dbsock" >> "$GITHUB_ENV"
           (docker run -d --name ci-db --network host --tmpfs /var/lib/postgresql/data \
@@ -150,7 +150,7 @@ jobs:
       - name: DB 띄우기(백그라운드)
         working-directory: .
         run: |
-          echo "KIT_TEST_DEADLINE=$(( $(date +%s) + 160 ))" >> "$GITHUB_ENV"
+          echo "KIT_TEST_DEADLINE=$(( $(date +%s) + ${{ matrix.db == '8.0' && 220 || 160 }} ))" >> "$GITHUB_ENV"  # 한도 - 20초
           mkdir -m 777 "$RUNNER_TEMP/dbsock"
           echo "DB_HOST=$RUNNER_TEMP/dbsock/mysqld.sock" >> "$GITHUB_ENV"
           (docker run -d --name ci-db --network host --tmpfs /var/lib/mysql \
