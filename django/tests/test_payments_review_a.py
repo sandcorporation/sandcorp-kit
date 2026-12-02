@@ -21,7 +21,7 @@ from sandcorp_kit.payments.errors import GatewayRejected, OrderNotPayable, Payme
 from sandcorp_kit.payments.gateway import PgSnapshot
 from sandcorp_kit.payments.models import Payment, Refund
 from sandcorp_kit.payments.prorate import Rounding, prorate
-from tests.payments_helpers import GATEWAY, Shop, open_shop, principal
+from tests.payments_helpers import GATEWAY, Shop, open_shop, principal, result
 
 pytestmark = pytest.mark.django_db
 
@@ -271,6 +271,18 @@ def test_audit_rows_carry_no_pg_ids_or_refund_reason(shop: Shop) -> None:
     assert "개인 사정" not in text
     assert pg_id and pg_id not in text
     assert "pg_cancel" not in text
+
+
+def test_unknown_back_to_ready_is_audited(shop: Shop) -> None:
+    """요청이 PG 에 닿지 않은 `unknown` 이 재조회로 `ready` 로 돌아오는 전이도 감사 행을 남긴다."""
+    payment = shop.start("o1")
+    PG.fail("confirm", "uncertain")  # 효과 없음 — PG 에 기록이 없다
+    with with_tenant(shop.hanbit):
+        done = service.complete(shop.payer(), payment.pk, result(payment))
+    assert done.status == "ready"
+    assert _actions(shop).count("payments.payment.unknown") == 1
+    ready = [e.changes["status"] for e in _audit(shop) if e.action == "payments.payment.ready"]
+    assert ready == [["", "ready"], ["unknown", "ready"]]  # 처음 만듦, 그리고 돌아옴
 
 
 def test_failed_refund_and_expired_payment_are_audited(shop: Shop) -> None:

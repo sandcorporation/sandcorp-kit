@@ -315,6 +315,26 @@ def test_pdf_rendering_is_limited_per_minute(public: dict[str, object]) -> None:
         )
 
 
+def test_pdf_rendering_is_refused_before_the_fake_store_would_overflow(
+    public: dict[str, object],
+) -> None:
+    """PDF 입구는 사용량에 만들어질 PDF 의 예약분을 더해 상한을 본다 — 넘으면 만들기 전에 503."""
+    _fake_bytes()
+    public["MAX_STORE_BYTES"] = 100
+    public["PDF_RESERVE_BYTES"] = 109
+    browser = _browser()
+    _login(browser)
+    for path in ("/api/bookings/999999/quote", "/api/settlements/2026-11/document"):
+        full = browser.post(path, {}, content_type=JSON)
+        assert (full.status_code, _error(full)) == (503, "demo_full"), path
+    public["PDF_RESERVE_BYTES"] = 50  # 들어갈 자리가 있으면 보통대로 간다(없는 예약은 404·400)
+    assert browser.post("/api/bookings/999999/quote", {}, content_type=JSON).status_code in (
+        400,
+        404,
+    )
+    _fake_bytes()
+
+
 def test_sheets_import_shares_the_upload_size_and_day_limits(public: dict[str, object]) -> None:
     from django.core.files.uploadedfile import SimpleUploadedFile
 

@@ -442,6 +442,8 @@ def test_processed_events_migration_rollback_then_forward() -> None:
     executor = MigrationExecutor(connection)
     plan = executor.migration_plan([("kit_core", "0003_ops_settings")])
     assert ("kit_core", "0004_processed_events") in {(m.app_label, m.name) for m, _ in plan}
+    # 되돌리는 것은 kit_core 뿐 아니라 그것에 기대는 앱(kit_notify 0005~)도 있다 — 끝에 전부
+    # 원래 끝점으로 되돌려 뒤 시험의 DB 를 어질러 두지 않는다.
     for migration, backwards in plan:
         assert backwards
         before = executor.loader.project_state((migration.app_label, migration.name), at_end=False)
@@ -449,8 +451,11 @@ def test_processed_events_migration_rollback_then_forward() -> None:
     try:
         assert table not in connection.introspection.table_names()
     finally:
-        call_command("migrate", "kit_core", verbosity=0, skip_checks=False)
+        call_command("migrate", verbosity=0, skip_checks=False)  # 되돌린 앱 전부 — 각자 끝점으로
     assert table in connection.introspection.table_names()
+    applied = MigrationExecutor(connection).loader.applied_migrations
+    missing = [(m.app_label, m.name) for m, _ in plan if (m.app_label, m.name) not in applied]
+    assert missing == []  # 되돌렸던 앱의 마이그레이션이 하나도 빠지지 않고 적용돼 있다
     values = {
         "source": "kit",
         "name": NAME,

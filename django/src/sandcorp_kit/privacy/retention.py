@@ -437,9 +437,10 @@ def run_policy(
     if not dry_run:
         try:
             retry_pending_files()
-        except Exception:
+        except Exception as error:
             logger.warning(
-                "파기한 정보주체의 파일을 다시 지우지 못했다 — files_pending", exc_info=True
+                "파기한 정보주체의 파일을 다시 지우지 못했다 — files_pending: %s",
+                type(error).__name__,  # 종류 이름만 — 원문·traceback 에 개인정보·접근 비밀이 든다
             )
     done = {
         pk
