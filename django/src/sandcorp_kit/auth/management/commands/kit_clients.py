@@ -4,8 +4,19 @@
   기밀 클라이언트의 비밀은 이때 **한 번만** 출력하고 해시로만 저장한다.
 - `allow-scope <client_id> <scope>…`: 청할 수 있는 스코프를 더한다.
 - `disable <client_id>`: 클라이언트를 끄고 그 토큰을 즉시 회수한다.
+
+자원 서버 쪽(바깥 발급자의 서비스 클라이언트 `FederatedClient`)은 `federated` 하위 명령이다.
+모두 `sandcorp_kit.auth.clients` 의 서비스 함수를 부를 뿐 규칙은 거기에만 있다.
+
+- `federated add <iss> <client_id> <role> [--tenant <slug>] [--name <표시 이름>]`: 등록·역할 배정.
+- `federated remove-role <iss> <client_id> <role> [--tenant <slug>]`: 역할 해제.
+- `federated disable|enable <iss> <client_id>`: 끄기·켜기.
+- `federated list [--iss <iss>]`.
+
+`--tenant` 를 생략하면 단일 테넌트 모드의 기본 테넌트, 다중 모드면 오류다.
 """
 
+import argparse
 from argparse import ArgumentParser
 from collections.abc import Sequence
 from typing import cast
@@ -13,10 +24,12 @@ from typing import cast
 from django.contrib.auth.hashers import make_password
 from django.core.management.base import CommandError
 
+from sandcorp_kit.auth import clients
 from sandcorp_kit.auth.crypto import new_secret
 from sandcorp_kit.auth.models import OAuthClient
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.commands import KitCommand
+from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.scopes import normalize
 
 
@@ -38,9 +51,32 @@ class Command(KitCommand):
         allow.add_argument("scopes", nargs="+")
         disable = sub.add_parser("disable")
         disable.add_argument("client_id")
+        self._add_federated(sub)
+
+    @staticmethod
+    def _add_federated(sub: "argparse._SubParsersAction[ArgumentParser]") -> None:
+        federated = sub.add_parser("federated", help="자원 서버의 서비스 클라이언트")
+        verbs = federated.add_subparsers(dest="verb", required=True)
+        add = verbs.add_parser("add")
+        remove = verbs.add_parser("remove-role")
+        for parser_ in (add, remove):
+            parser_.add_argument("iss")
+            parser_.add_argument("client_id")
+            parser_.add_argument("role")
+            parser_.add_argument("--tenant", default="", help="테넌트 slug")
+        add.add_argument("--name", default="")
+        for verb in ("disable", "enable"):
+            toggle = verbs.add_parser(verb)
+            toggle.add_argument("iss")
+            toggle.add_argument("client_id")
+        listing = verbs.add_parser("list")
+        listing.add_argument("--iss", default="")
 
     def handle(self, *args: object, **options: object) -> None:
         action = options["action"]
+        if action == "federated":
+            self._federated(options)
+            return
         if action == "list":
             for row in OAuthClient.objects.order_by("client_id"):
                 state = "active" if row.active else "disabled"
@@ -64,6 +100,38 @@ class Command(KitCommand):
             row.active = False
             row.save()  # post_save 가 grant 를 회수한다
             self.stdout.write(f"disabled {row.client_id}")
+
+    def _federated(self, options: dict[str, object]) -> None:
+        verb = options["verb"]
+        if verb == "list":
+            for info in clients.list_clients(str(options["iss"]) or None):
+                state = "active" if info.active else "disabled"
+                roles = " ".join(f"{r.tenant}:{r.role}" for r in info.roles)
+                self.stdout.write(f"{state} {info.iss} {info.client_id} [{roles}]")
+            return
+        iss, client_id = str(options["iss"]), str(options["client_id"])
+        if verb in ("disable", "enable"):
+            toggle = clients.disable_client if verb == "disable" else clients.enable_client
+            toggle(iss, client_id)
+            self.stdout.write(f"{'disabled' if verb == 'disable' else 'enabled'} {iss} {client_id}")
+            return
+        tenant = self._tenant(str(options["tenant"]))
+        role = str(options["role"])
+        if verb == "add":
+            clients.register_client(iss, client_id, role, tenant=tenant, name=str(options["name"]))
+            self.stdout.write(f"added {iss} {client_id} {role}")
+        else:
+            clients.remove_role(iss, client_id, role, tenant=tenant)
+            self.stdout.write(f"removed-role {iss} {client_id} {role}")
+
+    @staticmethod
+    def _tenant(slug: str) -> Tenant | None:
+        if not slug:
+            return None
+        found = Tenant.objects.filter(slug=slug).first()
+        if found is None:
+            raise CommandError(f"없는 테넌트: {slug}")
+        return found
 
     def _add(self, client_id: str, options: dict[str, object]) -> None:
         if OAuthClient.objects.filter(client_id=client_id).exists():
