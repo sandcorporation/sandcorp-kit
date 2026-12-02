@@ -266,8 +266,7 @@ def _as_import(principal: Principal, job: ImportJob) -> Iterator[Principal]:
     ctx = current_audit_context()
     with audit_context(
         importer,
-        request_id="" if ctx is None else ctx.request_id,
-        ip="" if ctx is None else ctx.ip,
+        inherit=ctx,
         meta={"import_job": job.pk},
     ):
         yield importer
