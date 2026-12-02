@@ -234,7 +234,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.vendor == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.0
@@ -243,7 +243,14 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: "22"
-      - run: tools/kit-vendor demo "$RUNNER_TEMP/demo" --with-deps
+      # 시험 이미지(Playwright 판, 이미지 받기가 길다)와 묶음 만들기는 서로 기다릴 일이 없다.
+      # 두 모드(공개 레지스트리·완전 차단)도 컨테이너가 따로라 한 번에 돈다.
+      - name: 시험 이미지·묶음 만들기
+        run: |
+          tools/vendor-check.sh --image &
+          image=$!
+          tools/kit-vendor demo "$RUNNER_TEMP/demo" --with-deps
+          wait "$image"
       - run: tools/vendor-check.sh "$RUNNER_TEMP/demo" online offline
 
   # 행렬 전체의 결과를 모은 필수 검사 하나. 초안은 계획 밖 잡의 건너뜀을 허용, ready 는 불허.
