@@ -12,6 +12,7 @@ import importlib.util
 import os
 import resource
 import sys
+import threading
 import time
 from collections.abc import Generator
 from pathlib import Path
@@ -221,18 +222,76 @@ def _worker_without_jobs_step(request: pytest.FixtureRequest) -> Generator[None]
         steps[:] = saved
 
 
+# 문서 렌더러의 HarfBuzz 부분집합 라이브러리(apt, CI 가 백그라운드로 설치)를 기다리는 문.
+# WeasyPrint 는 import 때 이 라이브러리를 찾으니 렌더러 자식을 띄우기 전에만 끝나 있으면 된다 —
+# 시험 시작 앞이 아니라 첫 자식을 띄우는 자리(`render._env()`, 세 곳이 모두 부른다)에서
+# 기다려 그 사이 다른 시험이 먼저 돈다(#192). `KIT_TEST_APT_STATUS=<상태 파일>` 이 있을 때만
+# 기다린다(CI: `$RUNNER_TEMP/apt.status`). 설치가 실패했으면 그 자리의 시험이 실패한다(조용히 느린
+# 길로 넘어가지 않는다).
+_APT_WAIT_SECONDS = 120
+_apt_lock = threading.Lock()
+_apt_outcome: str | None = None  # None: 아직, "": 설치됨, 그 밖: 실패 사유
+
+
+def _await_documents_runtime() -> None:
+    global _apt_outcome
+    target = os.environ.get("KIT_TEST_APT_STATUS")
+    if not target:
+        return
+    with _apt_lock:
+        if _apt_outcome is None:
+            status = Path(target)
+            deadline = time.monotonic() + _APT_WAIT_SECONDS
+            while not status.exists() and time.monotonic() < deadline:
+                time.sleep(0.1)
+            code = status.read_text().strip() if status.exists() else ""
+            if code == "0":
+                _apt_outcome = ""
+            elif not code:
+                _apt_outcome = f"apt 설치가 {_APT_WAIT_SECONDS}초 안에 끝나지 않았다"
+            else:
+                log = status.with_name("apt.log")
+                tail = log.read_text(errors="replace")[-2000:] if log.exists() else ""
+                _apt_outcome = f"apt 설치가 실패했다(종료 {code}): {tail}"
+    if _apt_outcome:
+        raise RuntimeError(_apt_outcome)
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _prestarted_renderer(_kit_testing: None) -> Generator[None]:
     """문서 렌더러(미리 띄운 forkserver)는 WeasyPrint 를 적재하느라 첫 렌더링이 1~1.5초(CI) 걸린다.
     시험 시작에 띄워 두면 다른 프로세스에서 일이 먼저 끝나 있다(시험이 죽이거나 내려도 다음 렌더링이
-    새로 띄운다).
+    새로 띄운다). apt 설치를 기다려야 하면(`_await_documents_runtime`) 띄우는 일을 뒷 스레드에 맡겨
+    시험이 그동안 돈다 — 문서를 렌더링하는 시험이 먼저 오면 같은 문에서 같이 기다린다.
     """
     from sandcorp_kit.documents import render
 
-    if render._use_forkserver():
-        render._get_forkserver()
-    yield
-    render.stop_forkserver()
+    original_env = render._env
+
+    def gated_env() -> dict[str, str]:
+        _await_documents_runtime()
+        return original_env()
+
+    failure: list[BaseException] = []
+
+    def prestart() -> None:
+        try:
+            if render._use_forkserver():
+                render._get_forkserver()
+        except BaseException as exc:  # 시험 끝에서 알린다
+            failure.append(exc)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(render, "_env", gated_env)
+        starter = threading.Thread(target=prestart, name="prestart-renderer", daemon=True)
+        starter.start()
+        try:
+            yield
+        finally:
+            starter.join(_APT_WAIT_SECONDS + 10)
+            render.stop_forkserver()
+    if failure:
+        raise failure[0]
 
 
 @pytest.fixture(autouse=True, scope="session")

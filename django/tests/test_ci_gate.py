@@ -236,4 +236,8 @@ def test_workflow_db_cells_use_a_socket_and_stop_before_the_job_limit() -> None:
     assert "DB 준비 기다리기" not in text
     # 문서 렌더러의 글꼴 부분집합을 HarfBuzz 로(없으면 fontTools — 렌더링마다 0.5초).
     assert text.count("libharfbuzz-subset0") >= 2
-    assert text.count("      - run: ../tools/ci-wait-apt.sh\n") == 2
+    # 시험 앞에서 apt 설치를 기다리지 않는다 — conftest 가 렌더러 자식을 띄우는 자리에서 기다린다.
+    # MySQL 의 uv sync 가 휠을 빌드할 때만 스크립트를 쓴다.
+    assert "      - run: ../tools/ci-wait-apt.sh\n" not in text
+    assert text.count("../tools/ci-wait-apt.sh") == 1
+    assert text.count("KIT_TEST_APT_STATUS: ${{ runner.temp }}/apt.status") == 2
