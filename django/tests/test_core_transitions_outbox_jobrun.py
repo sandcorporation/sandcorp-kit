@@ -220,7 +220,12 @@ def test_requeue_old_attempts_write_is_zero_rows(clock: FixedClock, handler: _Ha
     assert (old.status, old.attempts) == (S.SENDING, 2)
 
 
-def test_requeue_gives_max_attempts_more_tries(clock: FixedClock, handler: _Handler) -> None:
+def test_requeue_gives_max_attempts_more_tries(
+    clock: FixedClock, handler: _Handler, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 바퀴마다 jobs 의 계획·실행(등록된 주기 작업 전부 — 시험 전체를 모으면 더 늘어난다)이 따라
+    # 돌면 CPU 가 대부분 거기 든다. 이 시험이 보는 것은 아웃박스 재시도뿐이다.
+    monkeypatch.setattr(worker, "_extra_steps", [])
     row = _row(status=S.DEAD, attempts=8)
     outbox.requeue(row.pk, actor="test")
     handler.error = Transient("잠깐")
