@@ -17,10 +17,13 @@ def check_audit_ip(
 ) -> list[CheckMessage]:
     found: list[CheckMessage] = []
     try:
+        section = audit_section()
+    except ImproperlyConfigured as exc:
+        return [Error(str(exc), id="kit_audit.E003")]
+    try:
         ip_storage()
     except ImproperlyConfigured as exc:
         found.append(Error(str(exc), id="kit_audit.E001"))
-    section = audit_section()
     if "TRUSTED_PROXIES" in section:
         try:
             parse_proxies(section["TRUSTED_PROXIES"])

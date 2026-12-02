@@ -309,3 +309,25 @@ def test_unknown_value_at_runtime_stores_nothing(settings: Any, user: User) -> N
         _fail("direct", PASTED)
     (row,) = _rows()
     assert row.meta == {"reason": "bad_password"}
+
+
+# 설정 형식 오류(`AUTH` 가 dict 가 아님) -------------------------------------------------
+
+BAD_AUTH: list[object] = [[{"LOGIN_ID_IN_AUDIT": "omit"}], "omit", 5, None]
+
+
+@pytest.mark.parametrize("bad", BAD_AUTH)
+def test_check_rejects_a_non_mapping_auth_section(settings: Any, bad: object) -> None:
+    with override_settings(SANDCORP_KIT={**settings.SANDCORP_KIT, "AUTH": bad}):
+        (error,) = check_login_id_in_audit()
+    assert isinstance(error, Error)
+    assert error.id == "kit_auth.E002"
+
+
+@pytest.mark.parametrize("bad", BAD_AUTH)
+def test_non_mapping_auth_section_at_runtime_never_leaves_the_raw_id(
+    settings: Any, bad: object
+) -> None:
+    """검사를 건너뛴 기동에서 `AUTH` 형식이 틀려도 아이디 칸은 omit 으로 닫힌다."""
+    with override_settings(SANDCORP_KIT={**settings.SANDCORP_KIT, "AUTH": bad}):
+        assert session._audit_meta(PASTED) == {}

@@ -14,14 +14,14 @@ from typing import TYPE_CHECKING, Literal
 from django.contrib import auth as django_auth
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
-from django.core.exceptions import ValidationError
+from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.mail import send_mail
 from django.db import transaction
 from django.http import HttpRequest
 
 from sandcorp_kit.audit.record import record_change
 from sandcorp_kit.audit.security import refuse
-from sandcorp_kit.auth.conf import auth_settings
+from sandcorp_kit.auth.conf import auth_settings, login_id_in_audit
 from sandcorp_kit.auth.crypto import decrypt, encrypt, hash_secret, new_secret
 from sandcorp_kit.auth.errors import (
     InvalidCredentials,
@@ -53,9 +53,13 @@ def _audit_meta(username: str) -> dict[str, object]:
 
     `hash` 는 잠금 키와 다른 용도 접두로 해시해, 감사의 값으로 잠금 표(`LoginFailure.key`)를
     거슬러 찾을 수 없다. 같은 아이디는 같은 값이라 반복 시도는 묶인다.
-    모르는 값은 시스템 검사(`kit_auth.E002`)가 기동 때 막는다. 그래도 오면 적게 남기는 쪽(없음).
+    모르는 값·`AUTH` 형식 오류는 시스템 검사(`kit_auth.E002`)가 기동 때 막는다.
+    그래도 오면 적게 남기는 쪽(없음).
     """
-    mode = auth_settings().login_id_in_audit
+    try:
+        mode = login_id_in_audit()
+    except ImproperlyConfigured:
+        return {}
     if mode == "raw":
         return {"username": username[:150]}
     if mode == "hash":

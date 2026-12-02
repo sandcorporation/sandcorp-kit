@@ -352,3 +352,77 @@ def test_check_rejects_bad_proxy_list_at_startup(bad: object) -> None:
         (error,) = check_audit_ip()
     assert isinstance(error, Error)
     assert error.id == "kit_audit.E002"
+
+
+# 설정 형식 오류(`AUDIT` 가 dict 가 아님) — 부재와 다르다 --------------------------------
+
+BAD_SECTIONS: list[object] = [[{"IP_STORAGE": "omit"}], "omit", 5, None, ("IP_STORAGE",)]
+
+
+def _kit_with(audit: object) -> Any:  # Any: override_settings 문맥
+    kit: dict[str, Any] = copy.deepcopy(django_settings.SANDCORP_KIT)  # Any: 설정 JSON 모양
+    kit["AUDIT"] = audit
+    return override_settings(SANDCORP_KIT=kit)
+
+
+def test_absent_audit_section_is_the_default_not_an_error() -> None:
+    kit: dict[str, Any] = copy.deepcopy(django_settings.SANDCORP_KIT)  # Any: 설정 JSON 모양
+    kit.pop("AUDIT", None)
+    with override_settings(SANDCORP_KIT=kit):
+        assert check_audit_ip() == []
+        assert store(CLIENT) == CLIENT
+
+
+@pytest.mark.parametrize("bad", BAD_SECTIONS)
+def test_check_rejects_a_non_mapping_audit_section(bad: object) -> None:
+    with _kit_with(bad):
+        (error,) = check_audit_ip()
+    assert isinstance(error, Error)
+    assert error.id == "kit_audit.E003"
+
+
+@pytest.mark.parametrize("bad", BAD_SECTIONS)
+def test_non_mapping_audit_section_at_runtime_stores_nothing(bad: object) -> None:
+    """검사를 건너뛴 기동에서도 원문 IP 는 저장되지 않는다(omit 으로 닫힌다)."""
+    with _kit_with(bad):
+        assert store(CLIENT) == ""
+        assert client_ip(_request(PROXY, CLIENT)) == PROXY  # 읽기도 신뢰 프록시 없음으로 닫힌다
+        _through_middleware(_request(PROXY, CLIENT, rid="req-bad"))
+    ips = set(AuditEvent.objects.filter(request_id="req-bad").values_list("ip", flat=True))
+    assert ips == {""}
+
+
+# 매핑 IPv6 — 망도 주소와 같은 규칙으로 IPv4 로 본다 ---------------------------------------
+
+PEERS = [PROXY, f"::ffff:{PROXY}"]
+NETS = ["10.0.0.0/8", "::ffff:10.0.0.0/104", "::ffff:a00:0/104", "10.1.2.3", f"::ffff:{PROXY}"]
+
+
+@pytest.mark.parametrize("peer", PEERS)
+@pytest.mark.parametrize("net", NETS)
+def test_peer_and_proxy_list_match_whatever_form_each_is_written_in(peer: str, net: str) -> None:
+    with _audit(TRUSTED_PROXIES=[net]):
+        assert check_audit_ip() == []
+        assert client_ip(_request(peer, CLIENT)) == CLIENT
+
+
+@pytest.mark.parametrize("peer", PEERS)
+@pytest.mark.parametrize("net", ["11.0.0.0/8", "::ffff:11.0.0.0/104"])
+def test_a_mapped_net_that_does_not_contain_the_peer_trusts_nothing(peer: str, net: str) -> None:
+    with _audit(TRUSTED_PROXIES=[net]):
+        assert client_ip(_request(peer, CLIENT)) == peer
+
+
+def test_mapped_proxy_inside_xff_is_skipped_like_its_v4_form() -> None:
+    with _audit(TRUSTED_PROXIES=["::ffff:10.0.0.0/104"]):
+        assert client_ip(_request(PROXY, f"{CLIENT}, ::ffff:10.9.9.9")) == CLIENT
+
+
+@pytest.mark.parametrize("net", ["::ffff:10.0.0.0/64", "::ffff:10.0.0.0/95", "::ffff:0:0/80"])
+def test_check_rejects_a_mapped_cidr_it_cannot_normalize(net: str) -> None:
+    with _audit(TRUSTED_PROXIES=[net]):
+        (error,) = check_audit_ip()
+        assert client_ip(_request(PROXY, CLIENT)) == PROXY  # 검사를 건너뛰어도 믿지 않는다
+    assert isinstance(error, Error)
+    assert error.id == "kit_audit.E002"
+    assert "96" in error.msg

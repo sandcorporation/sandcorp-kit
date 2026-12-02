@@ -19,10 +19,13 @@ from ipaddress import (
     IPv4Address,
     IPv4Network,
     IPv6Address,
+    IPv6Interface,
     IPv6Network,
     ip_address,
+    ip_interface,
     ip_network,
 )
+from typing import cast
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
@@ -41,8 +44,14 @@ _V6_KEEP = 48
 
 
 def audit_section() -> Mapping[str, object]:
-    value = kit_settings().get("AUDIT", {})
-    return value if isinstance(value, Mapping) else {}
+    """`AUDIT` 절. 키가 없으면 빈 절(기본값), dict 가 아니면 설정 오류 — 부재와 오류는 다르다."""
+    settings_ = kit_settings()
+    if "AUDIT" not in settings_:
+        return {}
+    value = settings_["AUDIT"]
+    if not isinstance(value, Mapping):
+        raise ImproperlyConfigured("SANDCORP_KIT['AUDIT'] 는 dict 여야 한다")
+    return cast(Mapping[str, object], value)
 
 
 def ip_storage() -> str:
@@ -56,6 +65,24 @@ def ip_storage() -> str:
     return value
 
 
+_MAPPED_PREFIX = 96  # `::ffff:0:0/96` — 앞 96비트가 매핑 접두
+
+
+def _network(item: str) -> Network:
+    """CIDR 문자열 → 망. 주소(`_parse`)와 같은 규칙으로 IPv4 매핑 IPv6 망은 IPv4 망으로 본다
+    (`::ffff:a.b.c.d/n` → `a.b.c.d/(n-96)`). 접두가 96 보다 짧은 매핑 CIDR 는 IPv4 망으로 옮길 수
+    없어 ValueError."""
+    text = item.strip()
+    interface = ip_interface(text)
+    if isinstance(interface, IPv6Interface) and interface.ip.ipv4_mapped is not None:
+        if interface.network.prefixlen < _MAPPED_PREFIX:
+            raise ValueError(f"IPv4 매핑 CIDR 의 접두 길이는 {_MAPPED_PREFIX} 이상이어야 한다")
+        return IPv4Network(
+            (interface.ip.ipv4_mapped, interface.network.prefixlen - _MAPPED_PREFIX), strict=False
+        )
+    return ip_network(text, strict=False)
+
+
 def parse_proxies(value: object) -> tuple[Network, ...]:
     """`TRUSTED_PROXIES` 값을 망 목록으로. 목록이 아니거나 잘못된 CIDR 가 있으면 설정 오류."""
     if isinstance(value, str) or not isinstance(value, Sequence):
@@ -67,10 +94,11 @@ def parse_proxies(value: object) -> tuple[Network, ...]:
         try:
             if not isinstance(item, str):
                 raise ValueError(item)
-            found.append(ip_network(item.strip(), strict=False))
-        except ValueError:
+            found.append(_network(item))
+        except ValueError as exc:
+            reason = str(exc) if "매핑" in str(exc) else "CIDR 가 아닌 값"
             raise ImproperlyConfigured(
-                f"SANDCORP_KIT['AUDIT']['TRUSTED_PROXIES'] 에 CIDR 가 아닌 값: {item!r}"
+                f"SANDCORP_KIT['AUDIT']['TRUSTED_PROXIES'] 의 {item!r}: {reason}"
             ) from None
     return tuple(found)
 
@@ -80,7 +108,7 @@ def _lenient_proxies(raw: tuple[str, ...]) -> tuple[Network, ...]:
     found: list[Network] = []
     for item in raw:
         try:
-            found.append(ip_network(item.strip(), strict=False))
+            found.append(_network(item))
         except ValueError:
             continue  # 못 읽는 값은 믿지 않는다(검사가 기동 때 오류로 잡는다)
     return tuple(found)
@@ -88,7 +116,10 @@ def _lenient_proxies(raw: tuple[str, ...]) -> tuple[Network, ...]:
 
 def trusted_proxies() -> tuple[Network, ...]:
     """읽을 수 있는 신뢰 프록시만. 잘못된 항목은 건너뛴다(덜 믿는 쪽)."""
-    value = audit_section().get("TRUSTED_PROXIES", ())
+    try:
+        value = audit_section().get("TRUSTED_PROXIES", ())
+    except ImproperlyConfigured:
+        return ()  # `AUDIT` 형식 오류 — 아무도 믿지 않는다(검사가 기동 때 `kit_audit.E003`)
     if isinstance(value, str) or not isinstance(value, Sequence):
         return ()
     return _lenient_proxies(tuple(item for item in value if isinstance(item, str)))
@@ -151,7 +182,8 @@ def _digest(text: str) -> str:
 def store(raw: str) -> str:
     """`IP_STORAGE` 에 따라 저장할 값. 빈 값은 모든 형식에서 빈 값 — 요청 밖 문맥은 IP 가 없다.
 
-    모르는 형식은 시스템 검사가 기동 때 막는다. 그래도 오면 적게 남기는 쪽(`omit`)으로 닫는다.
+    모르는 형식·`AUDIT` 형식 오류는 시스템 검사가 기동 때 막는다.
+    그래도 오면 적게 남기는 쪽(`omit`)으로 닫는다.
     """
     if not raw:
         return ""
