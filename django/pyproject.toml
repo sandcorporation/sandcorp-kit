@@ -18,7 +18,7 @@ sheets = ["openpyxl>=3.1"]
 # 파일 저장소 S3 호환 어댑터(boto3 는 storage/s3.py 안에서만 import).
 s3 = ["boto3>=1.35"]
 # 문서 PDF 렌더러(weasyprint 는 documents/render_child.py 안에서만 import).
-documents = ["weasyprint>=70,<71"]
+documents = ["weasyprint>=70,<71", "pypdf>=6"]
 
 [dependency-groups]
 dev = [

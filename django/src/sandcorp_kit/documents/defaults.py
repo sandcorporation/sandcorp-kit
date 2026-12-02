@@ -1,4 +1,4 @@
-"""내장 템플릿 — 견적서(`quote`)·정산서(`settlement`).
+"""내장 템플릿 — 견적서(`quote`)·정산서(`settlement`)·계약서(`contract`).
 
 앱이 같은 key 로 더 높은 판을 등록해 바꾼다.
 """
@@ -31,6 +31,17 @@ SETTLEMENT = template(
         number_prefix="S",
         html=_read("settlement.html"),
         required=("period", "issuer", "lines"),
+        file_fields=("logo",),
+    )
+)
+CONTRACT = template(
+    DocumentTemplate(
+        key="contract",
+        version=1,
+        title="계약서",
+        number_prefix="C",
+        html=_read("contract.html"),
+        required=("title", "customer", "issuer", "clauses"),
         file_fields=("logo",),
     )
 )

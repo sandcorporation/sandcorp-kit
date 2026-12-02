@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 
 from django.db import IntegrityError, transaction
-from django.db.models import F, Max
+from django.db.models import F, Max, Q
 from django.utils import timezone
 
 from sandcorp_kit.core.clock import now
@@ -54,6 +54,7 @@ ops = logging.getLogger("sandcorp_kit.ops")
 
 DOCUMENT_ISSUED = declare_event("documents.document.issued")
 DOCUMENT_VOIDED = declare_event("documents.document.voided")
+DOCUMENT_REISSUED = declare_event("documents.document.reissued")
 
 SCOPE_ISSUE = "documents.issue"
 SCOPE_READ = "documents.read"
@@ -69,10 +70,13 @@ _D = Document.Status
 
 DOCUMENTS = StateMachine(
     Document,
-    kinds={_D.DRAFT: OPEN, _D.ISSUED: OPEN, _D.VOID: DONE},
+    kinds={_D.DRAFT: OPEN, _D.ISSUED: OPEN, _D.SIGNED: DONE, _D.VOID: DONE},
     initial={_D.DRAFT},
     edges={
         "issue": Edge({_D.DRAFT}, _D.ISSUED),
+        # 같은 스냅숏을 다시 그려 새 판(해시·revision)으로 — 서명 전까지만. 옛 판의 서명 요청은 무효
+        "reissue": Edge({_D.ISSUED}, _D.ISSUED),
+        "sign": Edge({_D.ISSUED}, _D.SIGNED),
         "void": Edge({_D.DRAFT, _D.ISSUED}, _D.VOID),
     },
 )
@@ -353,6 +357,68 @@ def retry_pending(*, force: bool = False, limit: int = 20) -> RetryReport:
     return RetryReport(checked, issued, failed, stuck)
 
 
+# --- 다시 발행 ---
+
+
+def reissue(principal: Principal, document_id: str) -> Document:
+    """서명 전 발행 문서를 같은 데이터·템플릿 판으로 다시 그려 새 판으로 바꾼다. 번호는 그대로이고
+    `revision` 이 1 오르며 `sha256`·`file` 이 새 PDF 가 된다. 옛 판에 묶인 서명 요청은 모두 무효가
+    된다(`signing.expire_open`). 서명을 마친 문서는 다시 발행하지 않는다(`DocumentConflict(state)`).
+    렌더가 실패하면 `RenderFailed` 이고 문서는 옛 판 그대로다."""
+    require(principal, SCOPE_ISSUE)
+    doc = get_document(principal, document_id, scope=SCOPE_ISSUE)
+    if doc.status != _D.ISSUED:
+        raise DocumentConflict("다시 발행할 수 없는 문서다", extra={"reason": "state"})
+    tpl = _template_of(doc)
+    files = _read_files(tpl, doc.data, principal)
+    html = build_html(tpl, doc.data, number=doc.number, issued=_issued_date(doc))
+    rendered = render.render(html, files)
+    revision = doc.revision + 1
+    stored = storage.put_bytes(
+        principal,
+        PURPOSE,
+        name=f"{doc.number}-r{revision}.pdf",
+        data=rendered.pdf,
+        content_type="application/pdf",
+        related=f"document:{doc.pk}",
+    )
+    sha = hashlib.sha256(rendered.pdf).hexdigest()
+    with transaction.atomic():
+        changed = DOCUMENTS.transition(
+            Document.objects,
+            doc.pk,
+            "reissue",
+            guard=Q(sha256=doc.sha256, revision=doc.revision),
+            file=stored,
+            sha256=sha,
+            pages=rendered.pages,
+            revision=revision,
+        )
+        if changed:
+            DOCUMENTS.mirror(
+                doc, "reissue", file=stored, sha256=sha, pages=rendered.pages, revision=revision
+            )
+            from sandcorp_kit.documents import signing
+
+            signing.expire_open(doc.pk)
+            emit(
+                DOCUMENT_REISSUED,
+                payload={
+                    "document": doc.pk,
+                    "type": doc.type,
+                    "number": doc.number,
+                    "sha256": sha,
+                    "revision": revision,
+                },
+                aggregate=doc,
+                actor=principal,
+            )
+    if not changed:  # 그 사이 다른 일꾼이 다시 발행했거나 서명·무효가 됐다
+        storage.discard_file(stored)
+        raise DocumentConflict("그 사이 문서 상태가 바뀌었다", extra={"reason": "state"})
+    return doc
+
+
 # --- 무효 ---
 
 
@@ -370,6 +436,9 @@ def void(principal: Principal, document_id: str, reason: str) -> Document:
             Document.objects, doc.pk, "void", void_at=at, void_reason=reason
         )
         DOCUMENTS.mirror(doc, "void", void_at=at, void_reason=reason)
+        from sandcorp_kit.documents import signing
+
+        signing.expire_open(doc.pk)
         emit(
             DOCUMENT_VOIDED,
             payload={"document": doc.pk, "type": doc.type, "number": doc.number},

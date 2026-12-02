@@ -38,6 +38,9 @@ class UnknownTemplate(Rejected):
 
 class DocumentConflict(Conflict):
     """문서를 이 상태·값으로 다룰 수 없다. `extra.reason` ∈ state(전이 불가)·void(무효 문서의
-    멱등 키)·key(같은 멱등 키에 다른 종류)·number(번호 겹침 — 일어나면 안 된다)."""
+    멱등 키)·key(같은 멱등 키에 다른 종류)·number(번호 겹침 — 일어나면 안 된다). 서명 요청에서는
+    closed(이미 끝난 요청)·expired(만료)·stale(문서가 다시 발행·무효 처리됨)·locked(코드 5회 틀림)·
+    rate_limited(코드 재발송 한도)·no_code(받은 코드가 없거나 만료)·not_viewed(문서를 아직 안 봄)·
+    tampered(원본 PDF 가 요청에 묶인 해시와 다름)."""
 
     code = "document_conflict"

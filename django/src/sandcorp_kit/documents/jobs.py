@@ -3,7 +3,7 @@
 (spec/modules/documents.md 「다시 그리기」)
 """
 
-from sandcorp_kit.documents import service
+from sandcorp_kit.documents import service, signing
 from sandcorp_kit.jobs.registry import JobContext, periodic
 
 
@@ -15,5 +15,18 @@ def retry_render(run: JobContext) -> dict[str, int]:
         "checked": report.checked,
         "issued": report.issued,
         "failed": report.failed,
+        "stuck": report.stuck,
+    }
+
+
+@periodic("documents.sign.sweep", cron="*/10 * * * *", scope="tenant", missed="skip")
+def sweep_signing(run: JobContext) -> dict[str, int]:
+    """서명 뒷정리 — 만료 처리, 완료본 이어 만들기·교부, 끝난 요청의 알림 본문 비우기."""
+    report = signing.sweep()
+    return {
+        "expired": report.expired,
+        "completed": report.completed,
+        "delivered": report.delivered,
+        "scrubbed": report.scrubbed,
         "stuck": report.stuck,
     }

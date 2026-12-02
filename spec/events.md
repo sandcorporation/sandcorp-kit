@@ -61,3 +61,5 @@
 
 - `documents.document.issued` — `document`(`Document` pk), `type`, `number`, `sha256`. 문서가 `issued` 로 쓰인 트랜잭션 안(조건부 UPDATE 가 실제로 행을 바꾼 한 번만). aggregate `kit_documents.Document`, actor 는 발행한 주체(재시도 일꾼이 끝내면 없음).
 - `documents.document.voided` — `document`, `type`, `number`. 문서가 `void` 로 쓰인 트랜잭션 안. aggregate `kit_documents.Document`, actor 는 무효로 만든 주체.
+- `documents.document.reissued` — `document`, `type`, `number`, `sha256`(새 판), `revision`. 서명 전 문서가 새 판으로 다시 발행된 트랜잭션 안. aggregate `kit_documents.Document`, actor 는 재발행한 주체.
+- `documents.sign.completed` — `request`(`SignRequest` pk), `document`, `number`, `document_sha256`, `completed_sha256`. 완료본이 만들어져 문서가 `signed` 로 쓰인 트랜잭션 안(한 번만). aggregate `kit_documents.SignRequest`, actor 없음(서명자는 계정이 없다). 이름·연락처·서명 이미지·내려받기 주소는 싣지 않는다.

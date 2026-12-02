@@ -22,6 +22,27 @@ mode = (re.search(r"MODE:(\w+)", html) or [None, ""])[1]
 out = sys.stdout.buffer
 
 
+def minimal_pdf(content: bytes) -> bytes:
+    """한 쪽짜리 읽을 수 있는 PDF — 쪽 내용 스트림이 `content`(HTML 흉내)다. 완료본 합치기(pypdf)가
+    이 바이트를 읽을 수 있어야 한다."""
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R >>",
+        b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
+    ]
+    data = b"%PDF-1.4\n"
+    offsets = []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(data))
+        data += b"%d 0 obj\n" % number + body + b"\nendobj\n"
+    xref = len(data)
+    data += b"xref\n0 5\n0000000000 65535 f \n"
+    data += b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+    data += b"trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % xref
+    return data
+
+
 def answer(header: object, body: bytes = b"") -> None:
     out.write(json.dumps(header).encode() + b"\n" + body)
     out.flush()
@@ -52,7 +73,7 @@ elif mode == "junk":
     out.flush()
     sys.exit(0)
 fonts = {"fonts": ["Arial"]} if mode == "fonts" else {"fonts": []} if mode == "nofonts" else {}
-body = b"%PDF-1.4\n" + html.encode() + b"\nFILES:" + ",".join(sorted(payload["files"])).encode()
+body = minimal_pdf(html.encode()) + b"\nFILES:" + ",".join(sorted(payload["files"])).encode()
 if mode == "notpdf":
     body = b"<html>"
 if mode == "huge":

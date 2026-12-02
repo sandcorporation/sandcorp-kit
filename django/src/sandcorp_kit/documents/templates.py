@@ -176,6 +176,12 @@ def build_html(
     return wrap_html(body, title=tpl.title or tpl.key, css=tpl.css)
 
 
+def build_sheet(source: str, context: Mapping[str, object], *, title: str) -> str:
+    """키트의 조각 템플릿(서명 쪽·증적 쪽)을 같은 엔진·기본 CSS 로 그린다. 값은 자동 이스케이프."""
+    body = _ENGINE.from_string(source).render(Context(dict(context)))
+    return wrap_html(body, title=title)
+
+
 def wrap_html(body: str, *, title: str, css: str = "") -> str:
     """본문 조각을 문서로 감싼다(글꼴 선언·기본 CSS·`css`). 제목은 이스케이프한다."""
     sheet = f"{FONT_FACE}\n{_BASE_CSS}\n{css}"

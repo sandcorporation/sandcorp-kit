@@ -31,6 +31,7 @@ urlpatterns = [
     ),
     path("api/inquiries/<int:inquiry_id>/draft", views.inquiry_draft, name="inquiry-draft"),
     path("api/bookings/<int:booking_id>/quote", views.booking_quote, name="booking-quote"),
+    path("api/bookings/<int:booking_id>/contract", views.booking_contract, name="booking-contract"),
     path(
         "api/settlements/<str:period_id>/document",
         views.settlement_document,

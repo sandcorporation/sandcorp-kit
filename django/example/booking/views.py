@@ -29,6 +29,7 @@ from sandcorp_kit.ai.http import proposal_json
 from sandcorp_kit.core.errors import InvalidArgs, NotFound
 from sandcorp_kit.core.listing import list_response
 from sandcorp_kit.documents.http import document_json
+from sandcorp_kit.documents.sign_http import request_json
 from sandcorp_kit.perm.check import current_principal, require_scope
 from sandcorp_kit.sheets.export import export_response, template_response
 
@@ -193,6 +194,14 @@ def booking_quote(request: HttpRequest, booking_id: int) -> JsonResponse:
     """예약의 수강료 견적서 PDF 를 발행한다(예약마다 한 장 — 되풀이하면 같은 문서)."""
     doc = documents.issue_quote(current_principal(request), booking_id)
     return JsonResponse(document_json(doc), status=201)
+
+
+@require_POST
+def booking_contract(request: HttpRequest, booking_id: int) -> JsonResponse:
+    """예약의 수강 계약서를 발행하고 수강생에게 서명을 요청한다(링크는 수강생에게만 간다)."""
+    doc, req = documents.request_contract(current_principal(request), booking_id)
+    body = {"document": document_json(doc), "sign_request": request_json(req)}
+    return JsonResponse(body, status=201, json_dumps_params={"ensure_ascii": False})
 
 
 @require_POST

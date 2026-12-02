@@ -228,8 +228,12 @@ def test_check_warns_without_weasyprint_and_errors_without_storage(
 ) -> None:
     assert [m.id for m in checks.check_documents()] == []
     monkeypatch.setattr("importlib.util.find_spec", lambda name: None)
-    assert [m.id for m in checks.check_documents()] == ["kit_documents.W001"]
+    assert [m.id for m in checks.check_documents()] == ["kit_documents.W001", "kit_documents.W005"]
     monkeypatch.setattr(
         "django.apps.apps.is_installed", lambda name: name != "sandcorp_kit.storage"
     )
-    assert [m.id for m in checks.check_documents()] == ["kit_documents.E001", "kit_documents.W001"]
+    assert [m.id for m in checks.check_documents()] == [
+        "kit_documents.E001",
+        "kit_documents.W001",
+        "kit_documents.W005",
+    ]

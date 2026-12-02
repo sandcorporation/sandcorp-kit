@@ -840,7 +840,7 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `payment_uncertain` | 500 | 요청이 나간 뒤 결과를 모른다 — 재조회로 확정한다(payments) |
 | `render_failed` | 500 | PDF 를 만들지 못했다 — `reason` ∈ timeout·memory·crashed·render_error·output·font_fallback·file·unavailable. 문서는 번호를 가진 draft 로 남는다(documents) |
 | `unknown_template` | 400 | 등록하지 않은 문서 템플릿 key·판이다(documents) |
-| `document_conflict` | 409 | 문서를 이 상태·값으로 다룰 수 없다 — `reason` ∈ state·void·key·number(documents) |
+| `document_conflict` | 409 | 문서를 이 상태·값으로 다룰 수 없다 — `reason` ∈ state·void·key·number·closed·expired·stale·locked·rate_limited·no_code·not_viewed·tampered(documents) |
 | `ai_budget_exceeded` | 429 | 이번 달 AI 한도를 넘어 호출하지 않았다. `run` 은 실행 id(ai) |
 | `ai_refused` | 422 | 모델이 답을 거절했다(ai) |
 | `ai_unavailable` | 503 | 용도 경로의 모든 모델이 실패했다(ai) |

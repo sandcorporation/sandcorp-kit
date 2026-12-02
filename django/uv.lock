@@ -1288,6 +1288,7 @@ auth = [
     { name = "pyjwt", extra = ["crypto"] },
 ]
 documents = [
+    { name = "pypdf" },
     { name = "weasyprint" },
 ]
 mcp = [
@@ -1339,6 +1340,7 @@ requires-dist = [
     { name = "pydantic", marker = "extra == 'mcp'", specifier = ">=2.10" },
     { name = "pyjwt", extras = ["crypto"], marker = "extra == 'auth'", specifier = ">=2.10" },
     { name = "pyjwt", extras = ["crypto"], marker = "extra == 'mcp'", specifier = ">=2.10" },
+    { name = "pypdf", marker = "extra == 'documents'", specifier = ">=6" },
     { name = "weasyprint", marker = "extra == 'documents'", specifier = ">=70,<71" },
 ]
 provides-extras = ["auth", "mcp", "sheets", "s3", "documents"]

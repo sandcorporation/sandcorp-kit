@@ -26,6 +26,7 @@ from sandcorp_kit.core.errors import InvalidArgs
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.documents import service
 from sandcorp_kit.documents.models import Document
+from sandcorp_kit.documents.sign_http import sign_urls
 from sandcorp_kit.perm.check import require
 
 PrincipalOf = Callable[[HttpRequest], Principal]
@@ -121,6 +122,7 @@ def documents_urls(principal_of: PrincipalOf) -> list[URLPattern]:
         path("documents/<str:document_id>/retry", retry, name="kit-documents-retry"),
         path("documents/<str:document_id>/void", void, name="kit-documents-void"),
         path("documents/<str:document_id>", detail, name="kit-documents-detail"),
+        *sign_urls(principal_of),
     ]
 
 

@@ -1,0 +1,12 @@
+{% if data.logo %}<img class="logo" src="{{ data.logo|kit_file }}" alt="">{% endif %}
+<h1>{{ data.title }}</h1>
+<p class="no">번호 {{ doc.number }} · 발행일 {{ doc.date }}</p>
+<table class="meta">
+  <tr><th>계약 상대</th><td>{{ data.customer }}</td></tr>
+  <tr><th>발신</th><td>{{ data.issuer }}</td></tr>
+  {% if data.period %}<tr><th>기간</th><td>{{ data.period }}</td></tr>{% endif %}
+  {% if data.amount %}<tr><th>금액</th><td>{{ data.amount|won }}</td></tr>{% endif %}
+</table>
+<h2>계약 내용</h2>
+{% for clause in data.clauses %}<p class="clause">제{{ forloop.counter }}조 {{ clause }}</p>{% endfor %}
+{% if data.note %}<p class="note">{{ data.note }}</p>{% endif %}

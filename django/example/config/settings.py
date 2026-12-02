@@ -99,6 +99,8 @@ SANDCORP_KIT = {
     "TENANT_DOMAIN": "academy.test",
     # 감사 행마다 앞 행 해시를 잇는다(spec/modules/audit.md 「해시 사슬」).
     "AUDIT": {"HASH_CHAIN": True},
+    # 서명 링크의 바깥 주소 — `documents_urls` 를 붙인 곳(placeholder, 실제 주소는 배포가 정한다).
+    "DOCUMENTS": {"SIGN_BASE_URL": "https://demo.example.com/kit/documents"},
     "EMAIL_BACKEND": "django.core.mail.backends.console.EmailBackend",
     # 관리자 로그인(spec/modules/auth.md). 재설정 메일은 콘솔로 나간다.
     "AUTH": {

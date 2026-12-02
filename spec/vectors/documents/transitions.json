@@ -4,6 +4,7 @@
   "kinds": {
     "draft": "open",
     "issued": "open",
+    "signed": "done",
     "void": "done"
   },
   "initial": [
@@ -15,6 +16,20 @@
         "draft"
       ],
       "to": "issued",
+      "manual": false
+    },
+    "reissue": {
+      "from": [
+        "issued"
+      ],
+      "to": "issued",
+      "manual": false
+    },
+    "sign": {
+      "from": [
+        "issued"
+      ],
+      "to": "signed",
       "manual": false
     },
     "void": {
