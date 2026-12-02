@@ -30,6 +30,7 @@ import kotlin.reflect.full.memberProperties
 
 const val DEFAULT_PAGE_SIZE = 50
 const val MAX_PAGE_SIZE = 200
+const val EXPORT_CHUNK = 2_000
 const val INVALID_QUERY_MESSAGE = "목록 쿼리가 올바르지 않다"
 
 private val FILTER_KEY = Regex("^filter\\[([a-z0-9_]+)]$")
@@ -58,7 +59,7 @@ sealed interface ListResult {
  */
 class ListSpec<T : Any>(
     private val em: EntityManager,
-    private val type: Class<T>,
+    val type: Class<T>,
     fields: List<String>,
     private val search: List<String> = emptyList(),
     private val filters: Map<String, List<String>> = emptyMap(),
@@ -306,6 +307,45 @@ class ListSpec<T : Any>(
         cq.orderBy(sortKeys.map { order(ctx, it) })
         val rows = em.createQuery(cq).setFirstResult((query.page - 1) * query.pageSize).setMaxResults(query.pageSize).resultList
         return ListPage(rows.map { row -> shown.associateWith { row.get(it) } }, total, query.page, query.pageSize)
+    }
+
+    // --- 내보내기(sheets) ---
+
+    /** 내보내기 한 건 — [total] 은 걸러낸 전체 줄 수, [rows] 는 [export] 에 준 경로 순서대로의 값(조각씩 읽어 흘린다). */
+    class ExportRows(val total: Long, val rows: Sequence<List<Any?>>)
+
+    /**
+     * 쪽 없이 걸러낸 모든 행(spec/modules/sheets.md 「내보내기」). [params] 는 `q`·`filter[…]`·`sort` 만 받는다(`page`·`group_by` 등은
+     * `invalid_filter`). 정렬은 `sort` 또는 목록의 기본 정렬, 끝에 늘 id. [paths] 는 읽을 수 있는 필드만 — 호출한 쪽이 거른다.
+     */
+    fun export(scopes: Set<String>, params: Map<String, String>, paths: List<String>, chunk: Int = EXPORT_CHUNK): ExportRows {
+        val stray = params.keys.filter { it != "q" && it != "sort" && !FILTER_KEY.matches(it) }
+        if (stray.isNotEmpty()) throw InvalidFilter(INVALID_QUERY_MESSAGE, fields = stray.associateWith { listOf("invalid_filter") })
+        val query = parse(scopes, params)
+        val cb = em.criteriaBuilder
+        val total = run {
+            val count = cb.createQuery(Long::class.javaObjectType)
+            val root = count.from(type)
+            count.select(cb.count(root)).where(*conditions(Ctx(cb, root, this), scopes, query).toTypedArray())
+            em.createQuery(count).singleResult
+        }
+        val sortKeys = query.sortKeys.ifEmpty { defaultSorts(scopes) }.let { keys -> if (keys.any { it.removePrefix("-") == idName }) keys else keys + idName }
+        val rows = sequence {
+            var offset = 0
+            while (offset < total) {
+                val cq = cb.createTupleQuery()
+                val root = cq.from(type)
+                val ctx = Ctx(cb, root, this@ListSpec)
+                cq.select(cb.tuple(paths.mapIndexed { i, path -> ctx.path(path).alias("c$i") }))
+                cq.where(*conditions(ctx, scopes, query).toTypedArray())
+                cq.orderBy(sortKeys.map { order(ctx, it) })
+                val batch = em.createQuery(cq).setFirstResult(offset).setMaxResults(chunk).resultList
+                if (batch.isEmpty()) break
+                for (row in batch) yield(paths.indices.map { row.get("c$it") })
+                offset += batch.size
+            }
+        }
+        return ExportRows(total, rows)
     }
 
     // --- keyset 쪽 넘김(MCP) ---
