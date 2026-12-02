@@ -67,6 +67,8 @@ sandcorp-kit = { path = "vendor/python/sandcorp_kit-<판>-py3-none-any.whl" }
 
 두 번 모두: `sha256sum -c` → 백엔드 설치 → 데모 pytest 전체 → `npm ci` → lint·타입 → `next build` → Playwright 시나리오(타입 다섯, `KIT_VISUAL=0` — 시각 기준선은 키트 저장소 `web` 잡에서만).
 
+두 컨테이너는 서로 아무것도 나누지 않고(캐시 없음 — 설치는 매번 빈 캐시에서 레지스트리·`vendor/` 로만) 한 러너에서 동시에 돈다. 시험 이미지 만들기는 묶음 만들기와 겹쳐 돈다. 브라우저 시나리오의 Django 는 비밀번호 해시만 싼 `config.settings_e2e` 로 뜬다(시나리오마다 로그인한다 — 운영 설정은 그대로).
+
 ## 태그 빌드
 
 `django-v*`·`ui-v*` 태그를 push 하면 `.github/workflows/release.yml` 이 `kit-vendor build` 로 기본 묶음을 만들어 Actions artifact 로 남긴다. 레지스트리에 공개하지 않는다.

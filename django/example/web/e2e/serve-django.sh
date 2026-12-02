@@ -6,6 +6,8 @@ mkdir -p web/.e2e
 rm -f web/.e2e/db.sqlite3
 export DB_NAME="$PWD/web/.e2e/db.sqlite3"
 export DJANGO_SECRET_KEY=e2e-only-not-secret
+# 비밀번호 해시만 싼 e2e 설정(settings_e2e.py) — 로그인마다 PBKDF2 를 돌리지 않는다.
+export DJANGO_SETTINGS_MODULE=config.settings_e2e
 export KIT_ALLOW_FAKE=1  # AI 경로·알림이 fake — 「fake 허용」(M0.1 경계 ⑤)
 export DEMO_PASSWORD=demo-pass-1234
 export DEMO_NOW="${DEMO_NOW:-2026-11-28T18:00:00+09:00}"
