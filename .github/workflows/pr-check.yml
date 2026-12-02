@@ -222,7 +222,8 @@ jobs:
       - run: uv sync --locked --no-default-groups ${{ matrix.extras }}
       - run: uv run --no-sync python ../tools/check_extras.py ${{ matrix.combo }}
 
-  # 관리자 UI 키트(npm @sandcorp-kit/ui) — 잠금 그대로 설치(npm ci).
+  # 관리자 UI 키트(npm @sandcorp-kit/ui) — pnpm 잠금 그대로 설치. 판은 ui/package.json 의 packageManager(corepack).
+  # 패키지 저장소(store)는 pnpm-lock.yaml 해시를 키로 캐시한다(setup-node 의 cache: pnpm 은 잠금 판 밖 pnpm 의 store 경로를 잡아 쓰지 않는다).
   ui:
     name: ui (lint·타입·단위·Storybook)
     needs: plan
@@ -236,12 +237,19 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: "22"
-      - run: npm ci
-      - run: npm run lint
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run build
-      - run: npm run build-storybook
+      - run: corepack enable
+      - uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.local/share/pnpm/store
+            ~/.cache/node/corepack
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+      - run: pnpm build-storybook
 
   # 데모 프런트(django/example/web, Next.js) + 데모 Django 로 브라우저 시나리오(타입 다섯).
   web:
@@ -269,15 +277,20 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: "22"
-      # node_modules 를 통째로 캐시한다(잠금 파일이 같으면 npm ci 를 건너뛴다). 저장은 설치 직후에 해서
-      # 뒤 단계가 실패·시간 초과여도 남는다.
+      - run: corepack enable
+      - uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.local/share/pnpm/store
+            ~/.cache/node/corepack
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
+      # 데모 프런트의 node_modules 를 통째로 캐시한다(잠금 파일이 같으면 npm ci 를 건너뛴다). 저장은 설치
+      # 직후에 해서 뒤 단계가 실패·시간 초과여도 남는다.
       - id: nm
         uses: actions/cache/restore@v6.1.0
         with:
-          path: |
-            ui/node_modules
-            django/example/web/node_modules
-          key: nm-node22-${{ hashFiles('ui/package-lock.json', 'django/example/web/package-lock.json') }}
+          path: django/example/web/node_modules
+          key: web-nm-node22-${{ hashFiles('django/example/web/package-lock.json') }}
       - uses: actions/cache/restore@v6.1.0
         with:
           path: django/example/web/.next/cache
@@ -294,15 +307,12 @@ jobs:
           setsid django/example/web/e2e/serve-django.sh > "$RUNNER_TEMP/django.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/django.pid"
           # 데모 프런트 설치는 UI 빌드(ui/dist)가 먼저 있어야 한다.
-          if [ "$NM_HIT" != true ]; then (cd ui && npm ci --no-audit --no-fund); fi
-          (cd ui && npm run build)
+          (cd ui && pnpm install --frozen-lockfile && pnpm build)
           if [ "$NM_HIT" != true ]; then (cd django/example/web && npm ci --no-audit --no-fund); fi
       - if: steps.nm.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0
         with:
-          path: |
-            ui/node_modules
-            django/example/web/node_modules
+          path: django/example/web/node_modules
           key: ${{ steps.nm.outputs.cache-primary-key }}
       - name: lint·타입·빌드
         working-directory: django/example/web
@@ -370,6 +380,13 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: "22"
+      - run: corepack enable
+      - uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.local/share/pnpm/store
+            ~/.cache/node/corepack
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
       - name: 묶음 만들기
         run: tools/kit-vendor demo "$RUNNER_TEMP/demo" --with-deps
       - name: 시험 이미지 기다리기
@@ -395,6 +412,16 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: "22"
+      - run: corepack enable
+      - uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.local/share/pnpm/store
+            ~/.cache/node/corepack
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
       - run: bash -n ops/backup.sh ops/restore-check.sh ops/e2e.sh
       - run: tools/kit-vendor demo "$RUNNER_TEMP/demo" --with-deps
       - name: .env 만들기

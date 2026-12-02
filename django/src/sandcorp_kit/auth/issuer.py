@@ -22,8 +22,13 @@ from django.db.models.signals import post_save
 
 from sandcorp_kit.audit.security import record_security
 from sandcorp_kit.auth import keys
-from sandcorp_kit.auth.conf import AUTHORIZATION_SERVER, auth_settings, modes
-from sandcorp_kit.auth.crypto import hash_secret, new_secret
+from sandcorp_kit.auth.conf import (
+    AUTHORIZATION_SERVER,
+    auth_settings,
+    modes,
+    refresh_reuse_grace,
+)
+from sandcorp_kit.auth.crypto import derive_secret, hash_secret, new_secret
 from sandcorp_kit.auth.models import (
     GrantVersion,
     OAuthClient,
@@ -168,22 +173,38 @@ def mint_access_token(
     )
 
 
-def new_refresh_token(family: RefreshTokenFamily) -> str:
-    value = new_secret()
+def _refresh_hash(value: str) -> str:
+    return hash_secret("refresh:" + value)
+
+
+def successor_of(value: str) -> str:
+    """유예를 켠 발급자에서 `value` 다음 리프레시 토큰의 문자열 — 옛 토큰만 알면 다시 정해진다."""
+    return derive_secret("refresh-next", value)
+
+
+def new_refresh_token(family: RefreshTokenFamily, *, rotated_from: str | None = None) -> str:
+    """새 리프레시 토큰. `rotated_from`(회전으로 쓴 옛 토큰)이 있고 유예가 켜져 있으면 그 옛
+    토큰에서 정해지는 값을 쓴다 — 유예 안에 옛 토큰이 다시 오면 같은 값을 돌려주기 위해서다."""
+    grace = refresh_reuse_grace()
+    value = successor_of(rotated_from) if grace and rotated_from else new_secret()
     RefreshToken.objects.create(
         family=family,
-        token_hash=hash_secret("refresh:" + value),
+        token_hash=_refresh_hash(value),
         expires_at=now() + timedelta(seconds=REFRESH_TTL),
     )
     return value
 
 
-def find_refresh_token(value: str) -> RefreshToken | None:
-    """리프레시 토큰 행을 잠가 찾는다. 이미 쓴 토큰이면 재사용 — 패밀리를 폐기하고 None."""
+def find_refresh_token(
+    value: str, client: OAuthClient | None = None
+) -> tuple[RefreshToken, bool] | None:
+    """리프레시 토큰 행을 잠가 찾는다 → `(행, 유예 재전송인가)`. 이미 쓴 토큰이면 재사용 — 유예
+    안이고 후속 토큰이 아직 안 쓰였고 낸 쪽이 그 패밀리의 클라이언트(`client`)면 재전송(후속
+    토큰을 그대로), 아니면 패밀리 폐기 + None."""
     row = (
         RefreshToken.objects.select_for_update()
         .select_related("family", "family__client", "family__user", "family__tenant")
-        .filter(token_hash=hash_secret("refresh:" + value))
+        .filter(token_hash=_refresh_hash(value))
         .first()
     )
     if row is None:
@@ -192,6 +213,8 @@ def find_refresh_token(value: str) -> RefreshToken | None:
     if family.revoked_at is not None:
         return None
     if row.used_at is not None:
+        if client is not None and family.client_id == client.pk and _is_graced_replay(row, value):
+            return row, True
         family.revoked_at = now()
         family.revoke_reason = "reuse"
         family.save(update_fields=["revoked_at", "revoke_reason"])
@@ -203,7 +226,19 @@ def find_refresh_token(value: str) -> RefreshToken | None:
         return None
     if row.expires_at <= now():
         return None
-    return row
+    return row, False
+
+
+def _is_graced_replay(row: RefreshToken, value: str) -> bool:
+    grace = refresh_reuse_grace()
+    if not grace or row.used_at is None:
+        return False
+    if now() - row.used_at > timedelta(seconds=grace):
+        return False
+    successor = RefreshToken.objects.select_for_update().filter(
+        family=row.family, token_hash=_refresh_hash(successor_of(value))
+    )
+    return successor.filter(used_at__isnull=True, expires_at__gt=now()).exists()
 
 
 def check_grant_version(access: AccessToken) -> None:

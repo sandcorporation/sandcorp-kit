@@ -999,7 +999,7 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | oauth | `invalid_request` | 400 | `authlib` |  |  |  | `auth/authorization.json#token_missing_verifier` |
 | oauth | `invalid_client` | 400 | `authlib` |  |  |  | `auth/authorization.json#authorize_unknown_client` |
 | oauth | `invalid_grant` | 400 | `authlib` |  |  |  | `auth/authorization.json#token_wrong_verifier` |
-| oauth | `invalid_target` | 400 | `authlib` |  |  |  | `auth/authorization.json#token_without_resource` |
+| oauth | `invalid_target` | 400 | `authlib` |  |  |  | `auth/authorization.json#token_resource_differs` |
 | oauth-redirect | `invalid_request` | 400 | `authlib` |  |  |  | `auth/authorization.json#authorize_unknown_redirect_uri` |
 | oauth-redirect | `invalid_request` | 302 | `authlib` | `Location`(`error`·`state`) |  |  | `auth/authorization.json#authorize_without_pkce` |
 | oauth-redirect | `invalid_target` | 302 | `authlib` | `Location`(`error`·`state`) |  |  | `auth/authorization.json#authorize_without_resource` |

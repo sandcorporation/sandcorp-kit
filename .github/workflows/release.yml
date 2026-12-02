@@ -20,6 +20,13 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: "22"
+      - run: corepack enable
+      - uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.local/share/pnpm/store
+            ~/.cache/node/corepack
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
       - run: tools/kit-vendor build "$RUNNER_TEMP/out"
       - uses: actions/upload-artifact@v7.0.2
         with:

@@ -64,6 +64,7 @@ def test_draft_runs_light_cells_only() -> None:
         ("ui/visual/baseline/booking-list.png", {"web"}),
         ("django/example/web/app/page.tsx", {"web"}),
         ("ui/package.json", {"web", "vendor"}),
+        ("ui/pnpm-lock.yaml", {"web", "vendor"}),
         ("django/example/web/package-lock.json", {"web", "vendor"}),
         ("tools/vendor/Dockerfile", {"vendor", "ops"}),
         ("tools/kit_vendor.py", {"vendor", "ops"}),

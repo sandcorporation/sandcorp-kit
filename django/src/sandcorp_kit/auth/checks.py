@@ -19,8 +19,9 @@ from sandcorp_kit.auth.conf import (
     modes,
     path_is_protected,
     protected_paths,
+    refresh_reuse_grace,
 )
-from sandcorp_kit.auth.tokens import parse_scope_map
+from sandcorp_kit.auth.tokens import parse_check_nbf, parse_scope_map, parse_typ
 from sandcorp_kit.core.conf import kit_settings
 
 _CSRF = "django.middleware.csrf.CsrfViewMiddleware"
@@ -84,6 +85,44 @@ def check_scope_maps(
             parse_scope_map(entry.get("scope_map"))
         except ImproperlyConfigured as exc:
             found.append(Error(f"TRUSTED_ISSUERS[{index}]: {exc}", id="kit_auth.E004"))
+    return found
+
+
+@register()
+def check_issuer_check_nbf(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """`TRUSTED_ISSUERS[i]["check_nbf"]` 는 불리언이다(E008)."""
+    issuers = auth_settings().trusted_issuers or []
+    if not isinstance(issuers, Sequence) or isinstance(issuers, str):
+        return []
+    found: list[CheckMessage] = []
+    for index, entry in enumerate(issuers):
+        if not isinstance(entry, Mapping):
+            continue
+        try:
+            parse_check_nbf(entry.get("check_nbf"))
+        except ImproperlyConfigured as exc:
+            found.append(Error(f"TRUSTED_ISSUERS[{index}]: {exc}", id="kit_auth.E008"))
+    return found
+
+
+@register()
+def check_issuer_typ(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """`TRUSTED_ISSUERS[i]["typ"]` 는 문자열 또는 비어 있지 않은 문자열 목록이다(E007)."""
+    issuers = auth_settings().trusted_issuers or []
+    if not isinstance(issuers, Sequence) or isinstance(issuers, str):
+        return []
+    found: list[CheckMessage] = []
+    for index, entry in enumerate(issuers):
+        if not isinstance(entry, Mapping):
+            continue
+        try:
+            parse_typ(entry.get("typ"))
+        except ImproperlyConfigured as exc:
+            found.append(Error(f"TRUSTED_ISSUERS[{index}]: {exc}", id="kit_auth.E007"))
     return found
 
 
@@ -161,4 +200,16 @@ def check_on_bearer_rejected(
     if not callable(hook):
         msg = f"SANDCORP_KIT['AUTH']['ON_BEARER_REJECTED'] 를 함수로 불러올 수 없다: {path!r}"
         return [Error(msg, id="kit_auth.E005")]
+    return []
+
+
+@register()
+def check_refresh_reuse_grace(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """`AUTH["REFRESH_REUSE_GRACE"]` 는 0~300 초의 정수다(E006)."""
+    try:
+        refresh_reuse_grace()
+    except ImproperlyConfigured as exc:
+        return [Error(str(exc), id="kit_auth.E006")]
     return []

@@ -65,6 +65,8 @@ PATH_JOBS: Mapping[str, tuple[str, ...]] = {
         "**/package.json",
         "package-lock.json",
         "**/package-lock.json",
+        "pnpm-lock.yaml",
+        "**/pnpm-lock.yaml",
         ".github/workflows/**",
     ),
     # 운영 묶음(K32): 이미지를 만들어 올리고 점검·백업·복원·알림까지.

@@ -3,10 +3,11 @@
 규약: [`spec/modules/ui.md`](../spec/modules/ui.md).
 
 ```sh
-npm ci
-npm run lint && npm run typecheck && npm test
-npm run build            # dist/ (ESM + d.ts + styles.css)
-npm run storybook        # http://localhost:6006
+corepack enable          # packageManager 에 적힌 pnpm 판(없으면 brew·npm 등으로 같은 판)
+pnpm install --frozen-lockfile
+pnpm lint && pnpm typecheck && pnpm test
+pnpm build               # dist/ (ESM + d.ts + styles.css)
+pnpm storybook           # http://localhost:6006
 ```
 
 ```tsx
