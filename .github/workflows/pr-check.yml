@@ -219,6 +219,9 @@ jobs:
           DJANGO_URL: http://127.0.0.1:8765
       - run: npx playwright test
         working-directory: django/example/web
+      # 공개 모드(K33 ④) — `DEMO_PUBLIC=1` Django 를 따로 띄워 같은 시나리오 일부와 쓰기 한도를 본다.
+      - run: npx playwright test -c playwright.public.config.ts
+        working-directory: django/example/web
       - if: failure()
         uses: actions/upload-artifact@v7.0.2
         with:
@@ -226,6 +229,7 @@ jobs:
           # 시각 기준선이 어긋나면 test-results 의 *-actual.png 로 기준선을 바꾼다(대표 승인).
           path: |
             django/example/web/playwright-report
+            django/example/web/playwright-report-public
             django/example/web/test-results
           retention-days: 7
 

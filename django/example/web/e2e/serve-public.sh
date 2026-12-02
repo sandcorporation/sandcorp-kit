@@ -1,0 +1,17 @@
+#!/usr/bin/env sh
+# 공개 모드(`DEMO_PUBLIC=1`, K33) Django — 파일 DB 를 새로 만들고 데모 자료를 넣은 뒤 띄운다. 외부 연동은 모두 fake.
+# 가짜 저장소가 프로세스 안 메모리라 프로세스 하나(`--noreload`)로만 돈다.
+set -eu
+cd "$(dirname "$0")/../.."
+mkdir -p web/.e2e
+rm -f web/.e2e/public.sqlite3
+export DB_NAME="$PWD/web/.e2e/public.sqlite3"
+export DJANGO_SECRET_KEY=e2e-only-not-secret
+export DEMO_PUBLIC=1
+export DEMO_PASSWORD=demo-pass-1234
+export DEMO_NOW="${DEMO_NOW:-2026-11-28T18:00:00+09:00}"
+export DEMO_STARTED="${DEMO_STARTED:-$(date +%s)}"
+uv run --no-sync python manage.py migrate --no-input -v 0
+uv run --no-sync python manage.py demo_seed
+uv run --no-sync python manage.py kit_check --demo
+exec uv run --no-sync python manage.py runserver "127.0.0.1:${DJANGO_PORT:-8000}" --noreload
