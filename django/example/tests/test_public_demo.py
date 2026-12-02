@@ -16,13 +16,14 @@ import pytest
 from booking.models import Booking, Student
 from django.core.management import call_command
 from django.test import Client
-from public import conf, reset
+from public import conf, memory, reset
 from public.models import Counter, VisitorTenant
 
 from sandcorp_kit.core.clock import FixedClock, now, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.jobs import registry
+from sandcorp_kit.storage.fake import STORE, FakeStorage
 from sandcorp_kit.storage.models import StoredFile
 
 pytestmark = pytest.mark.django_db
@@ -350,6 +351,59 @@ def test_document_retry_shares_the_pdf_limit(public: dict[str, object]) -> None:
         )
         # 견적서 렌더링과 같은 한도를 나눠 쓴다.
         assert browser.post("/api/bookings/999999/quote", {}, content_type=JSON).status_code == 429
+
+
+# --- 가짜 저장소 바이트(프로세스 메모리) ---
+def _fake_bytes() -> None:
+    STORE.clear()
+
+
+def test_orphan_fake_bytes_are_reclaimed_by_the_app_process(public: dict[str, object]) -> None:
+    _fake_bytes()
+    browser = _browser()
+    _login(browser)
+    begun = _begin(browser, 10)
+    assert begun.status_code == 201
+    stored = StoredFile._base_manager.get()  # check_tenancy: allow
+    backend = FakeStorage()
+    backend.write(stored.incoming_key, b"live-bytes")
+    backend.write("gone/tenant/orphan", b"orphan-bytes")
+
+    assert memory.reclaim() == 1
+    assert backend.read(stored.incoming_key) == b"live-bytes"
+    assert backend.read("gone/tenant/orphan") is None
+
+    # 워커가 초기화로 파일 행을 지우면, 앱 프로세스의 바이트도 다음 정리에서 사라진다.
+    StoredFile._base_manager.all()._raw_delete(StoredFile._base_manager.db)  # check_tenancy: allow
+    assert memory.reclaim() == 1
+    assert not STORE
+
+
+def test_the_app_reclaims_orphan_bytes_while_serving_requests(public: dict[str, object]) -> None:
+    _fake_bytes()
+    backend = FakeStorage()
+    backend.write("gone/tenant/orphan", b"orphan-bytes")
+    memory.forget_last_run()
+    assert _browser().get("/healthz").status_code == 200
+    assert backend.read("gone/tenant/orphan") is None
+
+
+def test_uploads_are_refused_when_the_fake_store_is_full(public: dict[str, object]) -> None:
+    _fake_bytes()
+    public["MAX_STORE_BYTES"] = 100
+    browser = _browser()
+    _login(browser)
+    assert _begin(browser, 10).status_code == 201
+    stored = StoredFile._base_manager.get()  # check_tenancy: allow
+    FakeStorage().write(stored.incoming_key, b"x" * 100)
+    full = _begin(browser, 10)
+    assert full.status_code == 503
+    assert _error(full) == "demo_full"
+    put = browser.put(
+        f"/kit/storage/o/{stored.incoming_key}", data=b"y", content_type="application/pdf"
+    )
+    assert put.status_code == 503
+    _fake_bytes()
 
 
 # --- 매일 초기화 ---

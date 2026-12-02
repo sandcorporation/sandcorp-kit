@@ -134,7 +134,7 @@ def _discard_files(ids: list[str] | None) -> int:
 
 
 def wipe(tenant_ids: list[str] | None) -> None:
-    """`tenant_ids`(None 이면 모두 — 시험·도구용)의 데이터를 지운다. `Tenant` 행은 부르는 쪽이 정리한다."""
+    """`tenant_ids`(None 이면 모두)의 데이터를 지운다. `Tenant` 행은 부르는 쪽이 정리한다."""
     order = _wiped()
     wiped = set(order)
     _discard_files(tenant_ids)

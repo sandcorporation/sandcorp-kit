@@ -15,6 +15,7 @@ UPLOADS_PER_DAY = 20
 PDF_PER_MINUTE = 5
 VISITOR_TTL_SECONDS = 2 * 60 * 60
 MAX_VISITORS = 200
+MAX_STORE_BYTES = 256 * 1024 * 1024  # 가짜 저장소(프로세스 메모리)가 가질 수 있는 총 바이트
 RESET_CRON = "0 4 * * *"
 RESET_TZ = "Asia/Seoul"
 COOKIE = "demo_visitor"
@@ -44,6 +45,7 @@ class Limits:
     pdf_per_minute: int
     visitor_ttl: int
     max_visitors: int
+    max_store_bytes: int
     password: str
 
 
@@ -69,5 +71,6 @@ def limits() -> Limits:
         pdf_per_minute=number("PDF_PER_MINUTE", PDF_PER_MINUTE),
         visitor_ttl=number("VISITOR_TTL_SECONDS", VISITOR_TTL_SECONDS),
         max_visitors=number("MAX_VISITORS", MAX_VISITORS),
+        max_store_bytes=number("MAX_STORE_BYTES", MAX_STORE_BYTES),
         password=str(raw.get("PASSWORD", "demo-pass-1234")),
     )
