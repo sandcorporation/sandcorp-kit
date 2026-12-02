@@ -213,3 +213,54 @@ def check_refresh_reuse_grace(
     except ImproperlyConfigured as exc:
         return [Error(str(exc), id="kit_auth.E006")]
     return []
+
+
+@register()
+def check_allow_social_login(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """`AUTH["ALLOW_SOCIAL_LOGIN"]` 는 불러올 수 있는 `모듈.함수` 경로다(E009). 못 불러오면
+    로그인이 요청마다 실패한다 — 기동 때 잡는다."""
+    path = auth_settings().allow_social_login
+    if not path:
+        return []
+    try:
+        hook = import_string(str(path))
+    except ImportError:
+        hook = None
+    if not callable(hook):
+        msg = f"SANDCORP_KIT['AUTH']['ALLOW_SOCIAL_LOGIN'] 를 함수로 불러올 수 없다: {path!r}"
+        return [Error(msg, id="kit_auth.E009")]
+    return []
+
+
+@register()
+def check_oidc_providers(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """`AUTH["PROVIDERS"][이름]` 의 `type: "oidc"` 설정(E010): 프리셋 이름이 아니고, `issuer` 는
+    https 주소, `id_token_alg` 는 허용 목록(RS256·EdDSA), `scope` 에 `openid`."""
+    from sandcorp_kit.auth.social import OIDC_ID_TOKEN_ALGS, PRESETS
+
+    providers = auth_settings().providers
+    if not isinstance(providers, Mapping):
+        return []
+    found: list[CheckMessage] = []
+    for name, config in providers.items():
+        if not isinstance(config, Mapping) or "type" not in config:
+            continue
+        problems = []
+        if config.get("type") != "oidc" or name in PRESETS:
+            problems.append("type 은 프리셋이 아닌 이름의 'oidc' 만")
+        issuer = config.get("issuer")
+        if not isinstance(issuer, str) or not issuer.startswith("https://"):
+            problems.append("issuer 는 https 주소")
+        if config.get("id_token_alg", "RS256") not in OIDC_ID_TOKEN_ALGS:
+            problems.append(f"id_token_alg 는 {'·'.join(OIDC_ID_TOKEN_ALGS)} 중 하나")
+        scope = config.get("scope", "openid")
+        if not isinstance(scope, str) or "openid" not in scope.split():
+            problems.append("scope 에 openid")
+        if problems:
+            msg = f"AUTH['PROVIDERS'][{name!r}]: {', '.join(problems)} 여야 한다"
+            found.append(Error(msg, id="kit_auth.E010"))
+    return found

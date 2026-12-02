@@ -56,6 +56,9 @@ class ExternalIdentity(models.Model):
     provider = models.CharField(max_length=32)
     # 카카오 회원번호, 네이버 `response.id`, 구글 `sub`.
     provider_sub = ExactCharField(max_length=255)
+    # 설정 OIDC 제공자만: 연결할 때 검증한 ID 토큰의 `iss`. 같은 이름 아래 발급자를 바꿔도 옛 연결을
+    # 새 발급자의 같은 `sub` 가 물려받지 못하게 한다. 프리셋(구글·카카오·네이버)은 빈 값.
+    issuer = models.CharField(max_length=512, blank=True, default="", db_default="")
     email = models.CharField(max_length=254, blank=True)
     email_verified = models.BooleanField(default=False)
     display_name = models.CharField(max_length=255, blank=True)

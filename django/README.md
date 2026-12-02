@@ -24,3 +24,14 @@ DATABASES = {
 ```
 
 키트에는 읽은 뒤 쓰는 자리(감사 사슬 머리 `audit.chain._lock_head`, `get_or_create`, 멱등 키 확인 뒤 저장 등)가 있다. 기본 DEFERRED 트랜잭션에서는 동시 요청이 읽기 잠금을 쓰기 잠금으로 올릴 때 `database is locked`(SQLITE_BUSY)를 `timeout` 을 기다리지 않고 바로 받아 500 이 난다. IMMEDIATE 는 트랜잭션 시작에서 쓰기 잠금을 잡으므로 다른 요청은 `timeout` 초까지 기다린다.
+
+## 소셜 로그인 설정 (`SANDCORP_KIT["AUTH"]`)
+
+| 키 | 값 |
+|---|---|
+| `PROVIDERS["google" \| "kakao" \| "naver"]` | `{"client_id", "client_secret", "redirect_uri"(선택)}` |
+| `PROVIDERS[<이름>]` (OIDC) | `{"type": "oidc", "issuer", "client_id", "client_secret", "authorize_url"·"token_url"·"jwks_uri"(선택 — 없으면 발견 문서), "scope"(기본 `openid`), "id_token_alg"(`RS256`·`EdDSA`), "redirect_uri"(선택)}` |
+| `ON_FIRST_SOCIAL_LOGIN` | `profile -> user \| None` — 연결이 없을 때 가입 정책 |
+| `ALLOW_SOCIAL_LOGIN` | `profile -> bool` — 로그인마다. `profile.issuer`·`profile.sub` 로 판정, `True` 만 들인다 |
+
+시작 주소는 `GET /<마운트>/social/<이름>/start/?next=…`. 자세한 규약은 `spec/modules/auth.md`.
