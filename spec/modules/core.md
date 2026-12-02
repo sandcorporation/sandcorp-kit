@@ -679,7 +679,7 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 
 ### 관리 명령
 
-`manage.py kit_check [--health] [--deploy]` — `--deploy`(`TESTING` 밖에서는 기본)는 배포 점검 [ops.md](ops.md). 기본: 모든 자리의 ①–⑤ 문제, DB `SlotBinding` 전부의 ①–⑤·②(`<id> <자리> [<테넌트>]: …`), 미확정 기록이 가리키는 계정 `ID` 가 설정에 없음(E151)을 `kit_core.E151`(구조)·`E152`(정책·`TENANTS` 밖) 줄로 내고 있으면 종료 1(네트워크 없음). system check 는 DB 를 읽지 않으므로 바인딩 행은 `kit_check`·해석만 본다. `--health`: 그 위에 health 표(slot·adapter·account·status·detail) — `down` 은 실패(종료 1), `degraded`·`unknown` 은 경고.
+`manage.py kit_check [--health] [--deploy]` — `--deploy` 는 배포 점검 [ops.md](ops.md). 기본: 모든 자리의 ①–⑤ 문제, DB `SlotBinding` 전부의 ①–⑤·②(`<id> <자리> [<테넌트>]: …`), 미확정 기록이 가리키는 계정 `ID` 가 설정에 없음(E151)을 `kit_core.E151`(구조)·`E152`(정책·`TENANTS` 밖) 줄로 내고 있으면 종료 1(네트워크 없음). system check 는 DB 를 읽지 않으므로 바인딩 행은 `kit_check`·해석만 본다. `--health`: 그 위에 health 표(slot·adapter·account·status·detail) — `down` 은 실패(종료 1), `degraded`·`unknown` 은 경고.
 
 `manage.py kit_slots list` — 열: slot·key·adapter·account·source·fake·capabilities·problem, 이어 Registry 이름·항목 수. 어댑터를 만들지 않고 비밀을 내지 않는다. 키마다 ①–⑤를 돌아 문제를 그 줄에 적고, 하나라도 있으면 표를 다 낸 뒤 종료 1.
 

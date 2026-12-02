@@ -2,7 +2,7 @@
 
 DEBUG·`SECRET_KEY`·서명 키·암호화 키·TLS·백업 설정을 본다. 구성만 보고 네트워크를 부르지 않는다.
 설정은 `SANDCORP_KIT["BACKUP"]`(`STATUS_FILE`·`DESTINATION`)와 어댑터 계정의 `SIGNING_KEY`.
-`TESTING`(시험 settings)에서는 `kit_check` 가 기본으로 건너뛴다(`--deploy` 로 강제).
+`kit_check --deploy` 로만 돈다.
 """
 
 from __future__ import annotations

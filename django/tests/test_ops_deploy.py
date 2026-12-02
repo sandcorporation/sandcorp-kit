@@ -172,22 +172,12 @@ def test_kit_check_deploy_flag_fails_on_a_weak_setup(db: None) -> None:
     assert "배포 backup:" in err.getvalue()  # 시험 settings 에는 백업 설정이 없다
 
 
-def test_kit_check_skips_deploy_checks_under_testing_unless_forced(
-    db: None, production: None
-) -> None:
-    with override_settings(DEBUG=True):
-        call_command("kit_check", stdout=io.StringIO(), stderr=io.StringIO())  # TESTING 은 건너뜀
-        with pytest.raises(CommandError):
-            call_command("kit_check", "--deploy", stdout=io.StringIO(), stderr=io.StringIO())
-
-
-def test_kit_check_runs_deploy_checks_by_default_outside_testing(
-    db: None, production: None
-) -> None:
-    kit = {**settings.SANDCORP_KIT, "TESTING": False}
+def test_kit_check_leaves_deploy_checks_to_the_flag(db: None, production: None) -> None:
     err = io.StringIO()
-    with override_settings(SANDCORP_KIT=kit, DEBUG=True), pytest.raises(CommandError):
-        call_command("kit_check", stdout=io.StringIO(), stderr=err)
+    with override_settings(DEBUG=True):
+        call_command("kit_check", stdout=io.StringIO(), stderr=io.StringIO())
+        with pytest.raises(CommandError):
+            call_command("kit_check", "--deploy", stdout=io.StringIO(), stderr=err)
     assert "배포 debug:" in err.getvalue()
 
 

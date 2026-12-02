@@ -33,7 +33,7 @@ step "올리기"
 "${compose[@]}" up -d --build --wait
 
 step "설정 점검"
-"${compose[@]}" exec -T app python manage.py kit_check
+"${compose[@]}" exec -T app python manage.py kit_check --deploy
 
 step "시드"
 "${compose[@]}" exec -T app python manage.py demo_seed

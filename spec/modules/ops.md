@@ -5,7 +5,7 @@
 ## 설정 점검 — `manage.py kit_check [--health] [--deploy]`
 
 기본(시작 점검)은 [core.md](core.md) 「kit_check」. 이 문서가 더하는 것은 **배포 점검**이다.
-`TESTING` 이 켜진 설정(시험)에서는 기본으로 건너뛰고 `--deploy` 로 강제한다. 구성만 보고 네트워크를 부르지 않는다.
+`--deploy` 를 줄 때만 돈다(기본 점검에는 섞지 않는다). 구성만 보고 네트워크를 부르지 않는다.
 실패는 `배포 <이름>: <메시지>`(종료 1), 경고는 `경고: 배포 <이름>: <메시지>`(종료 코드 그대로).
 
 | 이름 | 실패 | 경고 |
@@ -69,18 +69,18 @@ SANDCORP_KIT = {
 
 - `backup.sh`: DB 덤프(`pg_dump -Fc`)와 파일 저장소 묶음을 `KIT_BACKUP_DIR` 에 쓰고 `status.json`(`{ok, step, finished_at, files}`)을 원자적으로 갱신한다. 실패하면 `ok: false` 와 실패 단계. **파기 원장·복구 키는 넣지 않는다.**
 - `restore-check.sh`: 새 DB 에 복원해 확인한다. 순서 **keys → restore → reapply → reencrypt → boot** 는 고정이고, 앞 표식이 없으면 종료 코드 2 로 멈춘다.
-  `restore` 는 파기 재적용 표식(`KIT_PURGE_REPLAY_MARKER`)을 걸어 `reapply`(`kit_privacy reapply-purges --ledger <폴더>`)가 끝날 때까지 `/readyz` 를 503 으로 둔다. `reencrypt` 는 `kit_privacy rotate`, `boot` 는 복원 DB 로 `kit_check`.
+  `restore` 는 파기 재적용 표식(`KIT_PURGE_REPLAY_MARKER`)을 걸어 `reapply`(`kit_privacy reapply-purges --ledger <폴더>`)가 끝날 때까지 `/readyz` 를 503 으로 둔다. `reencrypt` 는 `kit_privacy rotate`, `boot` 는 복원 DB 로 `kit_check --deploy`.
 
 ## 템플릿 — `ops/`
 
 | 파일 | 내용 |
 |---|---|
 | `django/Dockerfile` | 고객 저장소 루트를 문맥으로. 키트는 `vendor/` 에서만(휠하우스가 있으면 인터넷 없이), 서버는 `ops` 의존성 그룹(gunicorn·psycopg), 비루트 |
-| `django/compose.yml` | `db`·`migrate`(마이그레이션 뒤 `kit_check`)·`app`·`worker`·`watchdog`·`caddy`, `--profile minio` |
+| `django/compose.yml` | `db`·`migrate`(마이그레이션 뒤 `kit_check --deploy`)·`app`·`worker`·`watchdog`·`caddy`, `--profile minio` |
 | `django/compose.e2e.yml` | MailHog 겹침 파일(시험 전용) |
 | `django/.env.example` | 환경 변수 목록(값 비움) |
 | `backup.sh`·`restore-check.sh`·`e2e.sh` | 위 절 |
 | `systemd/` | 백업 타이머, 컨테이너 감시를 쓰지 않는 호스트용 감시 타이머 |
 | `HANDOVER.md` | 인수인계 순서 |
 
-종단 시험(`ops/e2e.sh`): 빈 VM → 올리기 → `kit_check` → `demo_seed` → 백업 → 복원 점검 → 워커 정지 후 10분 안에 운영자 메일 1통(MailHog), 30분 동안 추가 0통 → 감시 정지에도 `/readyz` 불변.
+종단 시험(`ops/e2e.sh`): 빈 VM → 올리기 → `kit_check --deploy` → `demo_seed` → 백업 → 복원 점검 → 워커 정지 후 10분 안에 운영자 메일 1통(MailHog), 30분 동안 추가 0통 → 감시 정지에도 `/readyz` 불변.

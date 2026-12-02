@@ -38,7 +38,7 @@ services:
   migrate:
     <<: *kit
     environment: *env
-    command: sh -c "python manage.py migrate --noinput && python manage.py kit_check"
+    command: sh -c "python manage.py migrate --noinput && python manage.py kit_check --deploy"
     restart: "no"
     depends_on:
       db: {condition: service_healthy}

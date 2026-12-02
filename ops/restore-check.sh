@@ -9,7 +9,7 @@
 #   restore   새 DB 에 덤프를 되돌리고 파기 재적용 표식을 건다(재적용 전에는 /readyz 가 503)
 #   reapply   파기 원장을 다시 적용한다(복원이 되살린 파기 대상을 지운다)
 #   reencrypt 옛 키로 봉인된 값을 쓰기 키로 다시 봉인한다(rotate)
-#   boot      복원한 DB 로 설정 점검을 돌린다
+#   boot      복원한 DB 로 배포 점검(kit_check --deploy)을 돌린다
 # 앞 단계의 표식이 없으면 종료 코드 2 로 멈춘다.
 set -euo pipefail
 
@@ -80,7 +80,7 @@ step_reencrypt() {
 
 step_boot() {
   require_before boot
-  manage kit_check
+  manage kit_check --deploy
   done_step boot
 }
 
