@@ -15,10 +15,12 @@ from typing import cast
 import pytest
 from django.conf import settings
 from django.contrib.auth.models import User
-from django.db import IntegrityError, connection, transaction
+from django.db import IntegrityError, NotSupportedError, connection, transaction
 from django.db.backends.base.base import BaseDatabaseWrapper
-from django.test import override_settings
+from django.test import Client, override_settings
 
+from sandcorp_kit.auth import cimd
+from sandcorp_kit.auth.cimd import CimdRejected, Fetched
 from sandcorp_kit.auth.jwks import clear_jwks_caches
 from sandcorp_kit.auth.models import (
     ExternalIdentity,
@@ -28,12 +30,20 @@ from sandcorp_kit.auth.models import (
 )
 from sandcorp_kit.auth.outbound import use_network
 from sandcorp_kit.auth.resource import federated_client, federated_user
-from sandcorp_kit.auth.testing import FakeIssuer
+from sandcorp_kit.auth.server import find_client
+from sandcorp_kit.auth.testing import FakeIssuer, FakeProviders
 from sandcorp_kit.auth.tokens import validate_access_token
+from sandcorp_kit.core.checks import mysql_support_errors
 from sandcorp_kit.core.clock import FixedClock, use_clock
-from sandcorp_kit.core.dbfields import mysql_exact_collation
+from sandcorp_kit.core.dbfields import (
+    MARIADB_EXACT,
+    MYSQL_EXACT,
+    mysql_exact_collation,
+    unsupported_mysql,
+)
 from sandcorp_kit.core.errors import KitError
 from tests.federated_hook import hook
+from tests.social import fake_providers, social_login
 
 ISS = "https://idp.academy.test"
 JWKS = "https://idp.academy.test/.well-known/jwks.json"
@@ -172,6 +182,7 @@ def test_mysql_columns_are_binary_after_migrate() -> None:
     """마이그레이션이 끝난 실제 열 — 모델 정의가 아니라 information_schema 로 본다."""
     if connection.vendor != "mysql":
         pytest.skip("MySQL 전용")
+    expected = mysql_exact_collation(connection)
     with connection.cursor() as cursor:
         for model, name in EXACT_COLUMNS:
             cursor.execute(
@@ -181,23 +192,169 @@ def test_mysql_columns_are_binary_after_migrate() -> None:
             )
             row = cursor.fetchone()
             assert row is not None
-            assert row[0] in {"utf8mb4_0900_bin", "utf8mb4_bin"}, (model.__name__, name, row[0])
+            assert row[0] == expected, (model.__name__, name, row[0])
+
+
+# ── 서버 판 ──────────────────────────────────────────────────────────────
+
+
+class _Conn:
+    """`connection.mysql_version`(정수 튜플)·`mysql_is_mariadb` 만 가진 연결."""
+
+    vendor = "mysql"
+
+    def __init__(self, mariadb: bool, version: tuple[int, int, int]) -> None:
+        self.mysql_is_mariadb = mariadb
+        self.mysql_version = version
+
+
+def _conn(mariadb: bool, version: tuple[int, int, int]) -> BaseDatabaseWrapper:
+    return cast(BaseDatabaseWrapper, _Conn(mariadb, version))
 
 
 @pytest.mark.parametrize(
     ("mariadb", "version", "expected"),
     [
-        (False, (8, 4, 0), "utf8mb4_0900_bin"),
-        (False, (8, 0, 17), "utf8mb4_0900_bin"),
-        (False, (8, 0, 16), "utf8mb4_bin"),
-        (True, (11, 4, 0), "utf8mb4_bin"),
+        (False, (26, 10, 0), MYSQL_EXACT),  # 새 판 번호 체계('26.10.0-cloud')
+        (False, (9, 1, 0), MYSQL_EXACT),
+        (False, (8, 4, 13), MYSQL_EXACT),
+        (False, (8, 0, 17), MYSQL_EXACT),
+        (True, (10, 5, 0), MARIADB_EXACT),
+        (True, (10, 11, 8), MARIADB_EXACT),
+        (True, (11, 4, 2), MARIADB_EXACT),
     ],
 )
 def test_mysql_collation_by_server(
     mariadb: bool, version: tuple[int, int, int], expected: str
 ) -> None:
-    class Conn:
-        mysql_is_mariadb = mariadb
-        mysql_version = version
+    conn = _conn(mariadb, version)
+    assert mysql_exact_collation(conn) == expected
+    assert unsupported_mysql(conn) is None
+    assert mysql_support_errors({"default": conn}) == []
 
-    assert mysql_exact_collation(cast(BaseDatabaseWrapper, Conn())) == expected
+
+@pytest.mark.parametrize("version", [(8, 0, 16), (8, 0, 11), (5, 7, 44)])
+def test_old_mysql_is_refused_not_padded(version: tuple[int, int, int]) -> None:
+    """8.0.17 미만은 PAD SPACE `utf8mb4_bin` 으로 가지 않는다 — 열 정의 때 멈추고 점검이 알린다."""
+    conn = _conn(False, version)
+    with pytest.raises(NotSupportedError, match=r"8\.0\.17"):
+        mysql_exact_collation(conn)
+    (error,) = mysql_support_errors({"default": conn, "other": _conn(False, (8, 4, 0))})
+    assert error.id == "kit_core.E161"
+    assert error.msg.startswith("default: ")
+
+
+@pytest.mark.parametrize(
+    ("server", "mariadb", "version"),
+    [
+        ("26.10.0-cloud", False, (26, 10, 0)),  # MySQL Enterprise - Cloud
+        ("9.1.0", False, (9, 1, 0)),
+        ("8.4.13", False, (8, 4, 13)),
+        ("8.0.17", False, (8, 0, 17)),
+        ("8.0.16", False, (8, 0, 16)),
+        ("8.0.11", False, (8, 0, 11)),
+        ("10.11.8-MariaDB", True, (10, 11, 8)),
+        ("11.4.2-MariaDB-ubu2404", True, (11, 4, 2)),
+    ],
+)
+def test_real_wrapper_parses_server_strings(
+    server: str, mariadb: bool, version: tuple[int, int, int]
+) -> None:
+    """Django 의 판 파싱을 지난 값으로 — 문자열 비교가 아니라 정수 튜플이고 접미사는 뗀다."""
+    mysql_base = pytest.importorskip("django.db.backends.mysql.base")
+    conn = mysql_base.DatabaseWrapper({"NAME": "x", "OPTIONS": {}})
+    conn.__dict__["mysql_server_data"] = {"version": server}
+    assert (conn.mysql_is_mariadb, conn.mysql_version) == (mariadb, version)
+    refused = not mariadb and version < (8, 0, 17)
+    assert (unsupported_mysql(conn) is not None) is refused
+    assert (len(mysql_support_errors({"default": conn})) == 1) is refused
+    field = FederatedSubject._meta.get_field("sub")
+    if refused:
+        with pytest.raises(NotSupportedError):
+            field.db_parameters(conn)
+    else:
+        expected = MARIADB_EXACT if mariadb else MYSQL_EXACT
+        assert field.db_parameters(conn)["collation"] == expected
+
+
+def test_other_vendors_are_not_checked() -> None:
+    class Other:
+        vendor = "postgresql"
+
+    assert mysql_support_errors({"default": Other()}) == []
+    assert unsupported_mysql(cast(BaseDatabaseWrapper, Other())) is None
+
+
+# ── 입구: 클라이언트 조회·CIMD·소셜 ─────────────────────────────────────────
+
+
+def _cimd_fetcher(url: str) -> Fetched:
+    return Fetched({"client_id": url, "redirect_uris": ["https://app.test/cb"]}, 60)
+
+
+def _refusing_fetcher(url: str) -> Fetched:
+    raise CimdRejected("dns")
+
+
+@pytest.mark.django_db
+def test_find_client_does_not_resolve_case_variant_to_registered_client() -> None:
+    """등록된 `Meta` 의 소문자 주소는 그 행이 아니다(server.find_client)."""
+    OAuthClient.objects.create(client_id="https://app.test/Meta", created_at=NOW)
+    OAuthClient.objects.create(client_id="AppX", created_at=NOW)
+    with cimd.use_fetcher(_refusing_fetcher):
+        assert find_client("https://app.test/meta") is None
+        assert find_client("appx") is None
+        found = find_client("https://app.test/Meta")
+        assert found is not None and found.client_id == "https://app.test/Meta"
+        assert find_client("AppX") is not None
+
+
+@pytest.mark.django_db
+def test_cimd_case_variant_url_is_its_own_client() -> None:
+    """캐시가 살아 있는 `Meta` 문서 행이 `meta` 주소의 클라이언트가 아니다(client_from_metadata)."""
+    with use_clock(FixedClock(NOW)), cimd.use_fetcher(_cimd_fetcher):
+        upper = cimd.client_from_metadata("https://app.test/Meta")
+        lower = cimd.client_from_metadata("https://app.test/meta")
+        assert upper is not None and lower is not None
+        assert upper.pk != lower.pk
+        assert (upper.client_id, lower.client_id) == (
+            "https://app.test/Meta",
+            "https://app.test/meta",
+        )
+        assert OAuthClient.objects.count() == 2
+
+
+@pytest.fixture
+def providers() -> Iterator[FakeProviders]:
+    with use_clock(FixedClock(NOW)), fake_providers() as fakes:
+        yield fakes
+
+
+@pytest.mark.django_db
+def test_social_link_case_variant_sub_is_another_identity(providers: FakeProviders) -> None:
+    """`AbC` 가 `lee` 에 묶여 있어도 `abc` 연결은 `identity_in_use` 가 아니다(social.link)."""
+    lee, kim = _user("lee"), _user("kim")
+    kim.set_password("pw-kim-12345")
+    kim.save()
+    ExternalIdentity.objects.create(user=lee, provider="naver", provider_sub="AbC", linked_at=NOW)
+    client = Client()
+    client.post(
+        "/kit/auth/login/", {"username": "kim", "password": "pw-kim-12345"}, "application/json"
+    )
+    response = social_login(client, providers, "naver", "abc", intent="link")
+    assert (response.status_code, response.json()) == (
+        200,
+        {"status": "linked", "provider": "naver"},
+    )
+    assert ExternalIdentity.objects.get(provider="naver", provider_sub="AbC").user == lee
+    assert ExternalIdentity.objects.get(provider="naver", provider_sub="abc").user == kim
+
+
+@pytest.mark.django_db
+def test_social_sign_in_case_variant_sub_is_not_the_linked_user(providers: FakeProviders) -> None:
+    """`AbC` 로 묶인 사용자는 `abc` 로 로그인하지 못한다(social.sign_in)."""
+    lee = _user("lee")
+    ExternalIdentity.objects.create(user=lee, provider="naver", provider_sub="AbC", linked_at=NOW)
+    response = social_login(Client(), providers, "naver", "abc")
+    assert (response.status_code, response.json()["error"]) == (401, "identity_not_linked")
+    assert social_login(Client(), providers, "naver", "AbC").json()["status"] == "ok"
