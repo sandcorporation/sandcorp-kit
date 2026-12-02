@@ -15,6 +15,7 @@ data class AuthSettings(
     val lockFailures: Int = 5,
     val lockWindow: Long = 900,
     val recentAuth: Long = 600,
+    val totpPendingTtl: Long = 300,
     val resetTtl: Long = 1800,
     val loginIdInAudit: String = "raw",
     val totpIssuer: String = "",
