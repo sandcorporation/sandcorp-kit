@@ -49,6 +49,12 @@ class TrustedIssuer:
     # 발급자 스코프 문자열 → 키트 스코프 패턴(평면 스코프를 `<자원>.<동작>` 으로). 이 발급자에만.
     scope_map: Mapping[str, tuple[str, ...]] = field(default_factory=dict, compare=False)
 
+    def __post_init__(self) -> None:
+        # 예전 모양(`typ="at+jwt"`)이나 대소문자 섞인 값이 와도 `in` 이 부분 문자열 검사로 빠지지
+        # 않게 설정과 같은 규칙(`parse_typ`)으로 읽는다. 빈 튜플은 `typ` 을 안 본다는 뜻 그대로.
+        if self.typ != ():
+            object.__setattr__(self, "typ", parse_typ(self.typ))
+
     def accepts_typ(self, header_typ: object) -> bool:
         """헤더 `typ` 이 허용 값 중 하나인가(대소문자 무시, `application/` 접두 허용)."""
         if not self.typ:
