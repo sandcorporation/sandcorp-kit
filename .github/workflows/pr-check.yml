@@ -50,14 +50,14 @@ jobs:
           fi
           python3 tools/ci_gate.py plan < "$RUNNER_TEMP/changed"
       # 모든 작업이 3분 안(timeout-minutes ≤ 3)이어야 한다 — 새 작업이 빠뜨리면 여기서 실패.
-      # 임시 예외 셋(4분)은 tools/check_timeouts.py(#161). EVENT_NAME·DRAFT 는 위 plan 단계의 몫이다.
+      # 임시 예외 넷(4분)은 tools/check_timeouts.py(#161). EVENT_NAME·DRAFT 는 위 plan 단계의 몫이다.
       - run: python3 tools/check_timeouts.py
 
   postgres:
     name: Py ${{ matrix.python }} / Django ${{ matrix.django }} / PostgreSQL ${{ matrix.db }}
     needs: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.db == '14' && 4 || 3 }} # 임시 예외 PostgreSQL 14 (#161)
+    timeout-minutes: ${{ matrix.db == '14' && 4 || matrix.db == '16' && 4 || 3 }} # 임시 예외 PostgreSQL 14·16 (#161)
     strategy:
       fail-fast: false
       matrix:
@@ -76,14 +76,30 @@ jobs:
     steps:
       # DB 는 서비스 컨테이너 대신 첫 단계에서 백그라운드로 띄워 설치·정적 검사와 겹친다(이미지 받기·기동
       # 10초가 사라진다). 자료 폴더는 tmpfs·fsync 끔 — 트랜잭션 시험의 teardown(flush 의 TRUNCATE)이
-      # 1초 → 0.1초, 시험 DB 만들기 6초 → 2.4초(로컬 실측). 호스트 네트워크라 docker-proxy 를 거치지 않는다.
+      # 1초 → 0.1초, 시험 DB 만들기 6초 → 2.4초(로컬 실측). 시험은 유닉스 소켓으로 붙는다(질의마다 TCP 보다
+      # 짧다, #161). 시험 마감(KIT_TEST_DEADLINE, conftest)은 작업 한도 3분보다 20초 앞 — 잘리기 전에 멈춰
+      # 느린 시험 목록·junit 을 남긴다.
       - name: DB 띄우기(백그라운드)
         working-directory: .
-        run: >-
-          (docker run -d --name ci-db --network host --tmpfs /var/lib/postgresql/data
-          -e POSTGRES_HOST_AUTH_METHOD=trust postgres:${{ matrix.db }}
-          -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c jit=off
+        run: |
+          echo "KIT_TEST_DEADLINE=$(( $(date +%s) + ${{ matrix.db == '14' && 220 || matrix.db == '16' && 220 || 160 }} ))" >> "$GITHUB_ENV"  # 한도 - 20초
+          mkdir -m 777 "$RUNNER_TEMP/dbsock"
+          echo "DB_HOST=$RUNNER_TEMP/dbsock" >> "$GITHUB_ENV"
+          (docker run -d --name ci-db --network host --tmpfs /var/lib/postgresql/data \
+          -v "$RUNNER_TEMP/dbsock:/var/run/postgresql" -e POSTGRES_HOST_AUTH_METHOD=trust postgres:${{ matrix.db }} \
+          -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c jit=off \
           >"$RUNNER_TEMP/ci-db.log" 2>&1 &)
+      # 문서 렌더러의 글꼴 부분집합 — WeasyPrint 는 libharfbuzz-subset 이 있으면 HarfBuzz 로, 없으면 fontTools
+      # 로 만든다(렌더링 한 번 0.03 대 0.5초, #161). 러너에는 없어 백그라운드로 깔고 시험 앞에서 기다린다.
+      - name: apt 설치(백그라운드)
+        working-directory: .
+        run: |
+          (
+            (sudo apt-get install -yq --no-install-recommends libharfbuzz-subset0 \
+              || (sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends libharfbuzz-subset0)) \
+              > "$RUNNER_TEMP/apt.log" 2>&1
+            echo $? > "$RUNNER_TEMP/apt.status"
+          ) > /dev/null 2>&1 &
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.0
         with:
@@ -104,15 +120,15 @@ jobs:
         with:
           path: django/.mypy_cache
           key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ hashFiles('django/uv.lock') }}
-      - name: DB 준비 기다리기
-        run: |
-          for _ in $(seq 120); do
-            docker exec ci-db pg_isready -q -U postgres -h 127.0.0.1 && exit 0
-            sleep 0.5
-          done
-          cat "$RUNNER_TEMP/ci-db.log"; docker ps -a; docker logs ci-db 2>&1 | tail -20; exit 1
       # 느린 시험 30 개(--durations)와 칸별 시험 수·본문 CPU 상위(junit)를 로그·요약에 남긴다(#150).
+      # DB 준비는 따로 기다리지 않는다 — conftest 가 시험 DB 를 만들기 직전에 TCP 포트를 기다려(초기화
+      # 중의 임시 서버는 TCP 를 열지 않는다) pytest 기동·수집과 DB 기동이 겹친다(KIT_TEST_WAIT_DB).
+      - run: ../tools/ci-wait-apt.sh
       - run: uv run --no-sync pytest -rs --durations=30 --junitxml=junit.xml
+        env:
+          KIT_TEST_WAIT_DB: 127.0.0.1:${{ env.DB_PORT }}
+      - if: failure()
+        run: cat "$RUNNER_TEMP/ci-db.log"; docker ps -a; docker logs ci-db 2>&1 | tail -20
       - if: always()
         run: >-
           python3 ../tools/junit_report.py junit.xml --top 10 --watch
@@ -142,39 +158,43 @@ jobs:
       # DB 는 첫 단계에서 백그라운드로 띄운다(PostgreSQL 칸과 같은 까닭). 자료 폴더 tmpfs — 8.0 의 원자 DDL 이
       # 문장마다 디스크 동기화를 해 시험 DB migrate 가 10초(pytest-timeout) 근처였다(work 에서 디스크 11초 ·
       # tmpfs 2.8초). 이진 로그·performance_schema 를 끄고 로그 쓰기를 미룬다(시험 DB 라 내구성이 필요 없다).
+      # 시험은 유닉스 소켓으로 붙고, 시험 마감은 PostgreSQL 칸과 같다.
       - name: DB 띄우기(백그라운드)
         working-directory: .
-        run: >-
-          (docker run -d --name ci-db --network host --tmpfs /var/lib/mysql
-          -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -e MYSQL_DATABASE=sandcorp_kit mysql:${{ matrix.db }}
-          --skip-log-bin --performance-schema=OFF --innodb-flush-log-at-trx-commit=0
-          --innodb-doublewrite=OFF --skip-name-resolve
+        run: |
+          echo "KIT_TEST_DEADLINE=$(( $(date +%s) + ${{ matrix.db == '8.0' && 220 || 160 }} ))" >> "$GITHUB_ENV"  # 한도 - 20초
+          mkdir -m 777 "$RUNNER_TEMP/dbsock"
+          echo "DB_HOST=$RUNNER_TEMP/dbsock/mysqld.sock" >> "$GITHUB_ENV"
+          (docker run -d --name ci-db --network host --tmpfs /var/lib/mysql \
+          -v "$RUNNER_TEMP/dbsock:/var/run/mysqld" \
+          -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -e MYSQL_DATABASE=sandcorp_kit mysql:${{ matrix.db }} \
+          --skip-log-bin --performance-schema=OFF --innodb-flush-log-at-trx-commit=0 \
+          --innodb-doublewrite=OFF --skip-name-resolve \
           >"$RUNNER_TEMP/ci-db.log" 2>&1 &)
-      # mysqlclient 를 빌드할 헤더 — 러너 이미지의 패키지 목록으로 먼저 깔고, 안 되면 목록을 새로 받아 다시
-      # 깐다. 체크아웃·uv 설치와 겹쳐 백그라운드로 돌고 `uv sync` 앞에서 기다린다.
+      # mysqlclient 를 빌드할 헤더와 문서 렌더러의 HarfBuzz 부분집합 라이브러리(아래 PostgreSQL 칸과 같은
+      # 까닭) — 러너 이미지의 패키지 목록으로 먼저 깔고, 안 되면 목록을 새로 받아 다시 깐다. 체크아웃·uv
+      # 설치와 겹쳐 백그라운드로 돈다(uv 가 휠을 빌드할 때와 시험 앞에서 기다린다).
       - name: apt 설치(백그라운드)
         working-directory: .
         run: |
+          pkgs="pkg-config default-libmysqlclient-dev libharfbuzz-subset0"
           (
-            (sudo apt-get install -yq --no-install-recommends pkg-config default-libmysqlclient-dev \
-              || (sudo apt-get update -q \
-                && sudo apt-get install -yq --no-install-recommends pkg-config default-libmysqlclient-dev)) \
+            (sudo apt-get install -yq --no-install-recommends $pkgs \
+              || (sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends $pkgs)) \
               > "$RUNNER_TEMP/apt.log" 2>&1
             echo $? > "$RUNNER_TEMP/apt.status"
-          ) &
+          ) > /dev/null 2>&1 &  # 단계가 하위 셸의 출력을 기다리지 않게(그대로 두면 6초를 막았다)
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: ${{ matrix.python }}
-      - name: 설치 기다리기(apt)
+      # mysqlclient 휠이 uv 캐시에 있으면 헤더 없이 깔린다(러너에 libmysqlclient.so.21 이 있다). 새로 빌드해야
+      # 해서 실패할 때만 apt 를 기다려 다시 한다.
+      - name: uv sync(apt 는 휠을 빌드할 때만 기다린다)
         run: |
-          for _ in $(seq 240); do
-            [ -f "$RUNNER_TEMP/apt.status" ] && break
-            sleep 0.5
-          done
-          cat "$RUNNER_TEMP/apt.log"
-          [ "$(cat "$RUNNER_TEMP/apt.status")" = 0 ]
-      - run: uv sync --locked --no-default-groups --group dev --group ${{ matrix.group }} --group mysql
+          sync() { uv sync --locked --no-default-groups --group dev --group ${{ matrix.group }} --group mysql; }
+          sync && exit 0
+          ../tools/ci-wait-apt.sh && sync
       # mypy 증분 캐시 — 바뀐 파일만 다시 검사한다(캐시가 없으면 전부). 저장은 검사 직후에 해서 시험이
       # 실패·시간 초과여도 남는다.
       - id: mypy
@@ -190,16 +210,15 @@ jobs:
         with:
           path: django/.mypy_cache
           key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ hashFiles('django/uv.lock') }}
-      - name: DB 준비 기다리기
-        run: |
-          # TCP 로 확인한다. 초기화 중의 임시 서버는 TCP 를 열지 않는다.
-          for _ in $(seq 240); do
-            docker exec ci-db mysqladmin ping -h 127.0.0.1 --silent && exit 0
-            sleep 0.5
-          done
-          cat "$RUNNER_TEMP/ci-db.log"; docker ps -a; docker logs ci-db 2>&1 | tail -20; exit 1
       # 느린 시험 30 개(--durations)와 칸별 시험 수·본문 CPU 상위(junit)를 로그·요약에 남긴다(#150).
+      # DB 준비는 따로 기다리지 않는다 — conftest 가 시험 DB 를 만들기 직전에 TCP 포트를 기다려(초기화
+      # 중의 임시 서버는 TCP 를 열지 않는다) pytest 기동·수집과 DB 기동이 겹친다(KIT_TEST_WAIT_DB).
+      - run: ../tools/ci-wait-apt.sh
       - run: uv run --no-sync pytest -rs --durations=30 --junitxml=junit.xml
+        env:
+          KIT_TEST_WAIT_DB: 127.0.0.1:${{ env.DB_PORT }}
+      - if: failure()
+        run: cat "$RUNNER_TEMP/ci-db.log"; docker ps -a; docker logs ci-db 2>&1 | tail -20
       - if: always()
         run: >-
           python3 ../tools/junit_report.py junit.xml --top 10 --watch
@@ -263,19 +282,7 @@ jobs:
     if: needs.plan.outputs.web == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 4 # 임시 예외 (#161)
-    env:
-      PW_TEST_CONNECT_WS_ENDPOINT: ws://127.0.0.1:3333/
     steps:
-      # 브라우저는 시각 기준선과 같은 이미지(글꼴·렌더러)에서 돈다 — 판은 django/example/web 의
-      # @playwright/test 와 같다. job 컨테이너(이미지 받기 약 40초가 첫 단계를 막았다) 대신 첫 단계에서
-      # 백그라운드로 받아 `playwright run-server` 를 띄우고, 설치·빌드·시험은 러너에서 돌며 그 브라우저에 붙는다.
-      # 기준선 갱신도 이 이미지의 브라우저로: `npx playwright test --project='visual-*' --update-snapshots=all`.
-      - name: 브라우저 띄우기(백그라운드)
-        run: >-
-          (docker run -d --name ci-browser --network host --ipc=host --init --user pwuser --workdir /tmp
-          mcr.microsoft.com/playwright:v1.65.0-noble
-          npx -y playwright@1.65.0 run-server --port 3333 --host 127.0.0.1
-          >"$RUNNER_TEMP/ci-browser.log" 2>&1 &)
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.0
         with:
@@ -290,6 +297,18 @@ jobs:
             ~/.local/share/pnpm/store
             ~/.cache/node/corepack
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
+      # 브라우저는 러너에서 직접 띄운다(Playwright 이미지 받기 40~57초가 없다, #161): @playwright/test 판의
+      # chromium headless shell + 시각 기준선 글꼴(`tools/pw-fonts.sh` — 그 판 Playwright 이미지와 같은 글꼴
+      # 패키지·fontconfig 설정만 보인다). 둘 다 판 고정이라 캐시한다. 기준선 갱신도 같은 브라우저·글꼴로:
+      # `FONTCONFIG_FILE=$(tools/pw-fonts.sh ~/.cache/kit-pw-fonts) npx playwright test --project='visual-*' --update-snapshots=all`.
+      - uses: actions/cache@v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-browsers-${{ hashFiles('django/example/web/package-lock.json') }}
+      - uses: actions/cache@v6.1.0
+        with:
+          path: ~/.cache/kit-pw-fonts
+          key: pw-fonts-${{ hashFiles('tools/pw-fonts.sh') }}
       # 데모 프런트의 node_modules 를 통째로 캐시한다(잠금 파일이 같으면 npm ci 를 건너뛴다). 저장은 설치
       # 직후에 해서 뒤 단계가 실패·시간 초과여도 남는다. `.npmrc` 의 install-links=true 라서
       # node_modules/@sandcorp-kit/ui 는 ui/ 의 복사본이다 — 키에 ui/ 의 내용 해시를 넣어, ui/ 만 바뀐 PR 이
@@ -320,9 +339,16 @@ jobs:
           echo $! > "$RUNNER_TEMP/django.pid"
           (KIT_E2E_PUBLIC=prepare django/example/web/e2e/serve-public.sh > "$RUNNER_TEMP/public.log" 2>&1;
             echo $? > "$RUNNER_TEMP/public.status") &
+          (tools/pw-fonts.sh ~/.cache/kit-pw-fonts > "$RUNNER_TEMP/fonts.out" 2> "$RUNNER_TEMP/fonts.log";
+            echo $? > "$RUNNER_TEMP/fonts.status") &
+          fonts=$!
           # 데모 프런트 설치는 UI 빌드(ui/dist)가 먼저 있어야 한다.
           (cd ui && pnpm install --frozen-lockfile && pnpm build)
           if [ "$NM_HIT" != true ]; then (cd django/example/web && npm ci --no-audit --no-fund); fi
+          (cd django/example/web && npx playwright install --only-shell chromium)
+          wait "$fonts"
+          [ "$(cat "$RUNNER_TEMP/fonts.status")" = 0 ] || { cat "$RUNNER_TEMP/fonts.log"; exit 1; }
+          echo "FONTCONFIG_FILE=$(cat "$RUNNER_TEMP/fonts.out")" >> "$GITHUB_ENV"
       - if: steps.nm.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0
         with:
@@ -342,15 +368,14 @@ jobs:
         with:
           path: django/example/web/.next/cache
           key: next-${{ hashFiles('django/example/web/package-lock.json') }}-${{ github.sha }}
-      - name: Django·브라우저 준비 기다리기
+      - name: Django 준비 기다리기
         run: |
           for _ in $(seq 120); do
-            curl -sf -o /dev/null http://127.0.0.1:8765/healthz && curl -s -o /dev/null http://127.0.0.1:3333/ && exit 0
+            curl -sf -o /dev/null http://127.0.0.1:8765/healthz && exit 0
             kill -0 "$(cat "$RUNNER_TEMP/django.pid")" 2>/dev/null || break
             sleep 0.5
           done
-          tail -40 "$RUNNER_TEMP/django.log"; cat "$RUNNER_TEMP/ci-browser.log"; docker ps -a
-          docker logs ci-browser 2>&1 | tail -20; exit 1
+          tail -40 "$RUNNER_TEMP/django.log"; exit 1
       - run: npx playwright test
         working-directory: django/example/web
         env:
