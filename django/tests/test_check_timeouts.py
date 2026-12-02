@@ -138,3 +138,12 @@ def test_workflow_without_any_job_fails() -> None:
 def test_main_exits_nonzero_when_a_folder_file_has_no_jobs(tmp_path: Path) -> None:
     (tmp_path / "a.yml").write_text("on: push\n", encoding="utf-8")
     assert check.main([str(tmp_path)]) == 1
+
+
+def test_cache_key_with_github_sha_is_flagged() -> None:
+    text = (
+        "on: push\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 3\n    steps:\n"
+        "      - uses: actions/cache@v6\n        with:\n          key: x-${{ github.sha }}\n"
+    )
+    assert _codes(text) == ["9행:T005"]
+    assert _codes(text.replace("github.sha", "hashFiles('a')")) == []

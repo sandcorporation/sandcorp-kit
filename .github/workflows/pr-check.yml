@@ -304,7 +304,7 @@ jobs:
       - uses: actions/cache/restore@v6.1.0
         with:
           path: django/example/web/.next/cache
-          key: next-${{ hashFiles('django/example/web/package-lock.json') }}-${{ github.sha }}
+          key: next-${{ hashFiles('django/example/web/package-lock.json') }}-${{ hashFiles('django/example/web/app/**', 'django/example/web/lib/**', 'django/example/web/*.mjs', 'django/example/web/*.ts') }}
           restore-keys: next-${{ hashFiles('django/example/web/package-lock.json') }}-
       # 시험용 Django(마이그레이션·씨앗)를 설치·빌드와 겹쳐 띄우고, 공개 모드 Django 의 파일 DB(씨앗·점검)도
       # 미리 만들어 둔다. 값은 playwright.config.ts 와 같다. 씨앗과 서버는 데모 시각 기준점(DEMO_STARTED)을 나눠 쓴다.
@@ -342,7 +342,7 @@ jobs:
       - uses: actions/cache/save@v6.1.0
         with:
           path: django/example/web/.next/cache
-          key: next-${{ hashFiles('django/example/web/package-lock.json') }}-${{ github.sha }}
+          key: next-${{ hashFiles('django/example/web/package-lock.json') }}-${{ hashFiles('django/example/web/app/**', 'django/example/web/lib/**', 'django/example/web/*.mjs', 'django/example/web/*.ts') }}
       - name: Django·브라우저 준비 기다리기
         run: |
           for _ in $(seq 120); do
@@ -487,16 +487,15 @@ jobs:
           distribution: temurin
           java-version: "21"
       # 의존성·래퍼·빌드 캐시(`org.gradle.caching`). setup-java 의 `cache: gradle` 은 잡이 실패하면 저장하지 않아, 콜드 첫 실행이 3분을 넘기면 캐시가 영영 안 생긴다 —
-      # 복원·저장을 나눠 저장은 `always()`. 키에 커밋을 넣어 소스가 바뀐 뒤의 빌드 산출물도 다음 실행이 받는다.
+      # 복원·저장을 나눠 저장은 `always()`. 키는 의존성·래퍼·빌드 스크립트 해시(커밋마다 새 항목을 만들지 않는다) — 정확히 맞으면 저장하지 않는다.
       - id: gradle-cache
         uses: actions/cache/restore@v6.1.0
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('spring/**/gradle.lockfile', 'spring/gradle/wrapper/gradle-wrapper.properties', 'spring/gradle/libs.versions.toml') }}-${{ github.sha }}
-          restore-keys: |
-            gradle-${{ runner.os }}-${{ hashFiles('spring/**/gradle.lockfile', 'spring/gradle/wrapper/gradle-wrapper.properties', 'spring/gradle/libs.versions.toml') }}-
+          key: gradle-${{ runner.os }}-${{ hashFiles('spring/**/gradle.lockfile', 'spring/gradle/wrapper/gradle-wrapper.properties', 'spring/gradle/libs.versions.toml', 'spring/**/*.gradle.kts') }}
+          restore-keys: gradle-${{ runner.os }}-
       - name: 빌드·시험·벡터
         timeout-minutes: 2
         run: ./gradlew build
@@ -509,7 +508,7 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('spring/**/gradle.lockfile', 'spring/gradle/wrapper/gradle-wrapper.properties', 'spring/gradle/libs.versions.toml') }}-${{ github.sha }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('spring/**/gradle.lockfile', 'spring/gradle/wrapper/gradle-wrapper.properties', 'spring/gradle/libs.versions.toml', 'spring/**/*.gradle.kts') }}
 
   # 행렬 전체의 결과를 모은 필수 검사 하나. 초안은 계획 밖 잡의 건너뜀을 허용, ready 는 불허.
   pr-check:
