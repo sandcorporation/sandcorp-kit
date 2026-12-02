@@ -417,6 +417,188 @@ class FakeIssuer:
         return _reply(200, self.jwks())
 
 
+class FakeOidcIssuer:
+    """가짜 설정 OIDC 발급자(`type: "oidc"` 제공자 시험) — 발견 문서·authorize 사람 쪽·토큰
+    끝점·JWKS 를 관문 `FakeNetwork` 위에서 낸다. RSA 시험 고정 키로 RS256 ID 토큰을 서명한다.
+
+    `config(**덮기)` 가 `AUTH["PROVIDERS"][이름]` 에 넣을 dict 다(`discover=True` 면 끝점
+    주소는 뺀다 — 발견 문서에서 읽게). 코드 1회·클라이언트·`client_secret`·`redirect_uri`·
+    PKCE S256 을 실제 발급자처럼 검사한다.
+
+    한 번만 쓰는 조작(`tamper`) — 다음 응답 하나를 바꾼다: `discovery`(문서 키 → 값, `None` 은
+    지움), `id_token`(클레임, `None` 은 지움), `id_token_alg`(`HS256`·`none`·`EdDSA`),
+    `bad_signature`(참이면 서명 첫 글자를 바꾼다), `id_token_exp_offset`(초),
+    `network_down`(연결 실패).
+    """
+
+    def __init__(
+        self,
+        issuer: str,
+        client_id: str,
+        client_secret: str,
+        *,
+        net: FakeNetwork | None = None,
+    ) -> None:
+        self.issuer, self.client_id, self.client_secret = issuer, client_id, client_secret
+        self.base = issuer.rstrip("/")
+        self.authorize_url = f"{self.base}/oauth/authorize"
+        self.token_url = f"{self.base}/oauth/token"
+        self.jwks_uri = f"{self.base}/jwks.json"
+        self.discovery_url = f"{self.base}/.well-known/openid-configuration"
+        self.net = net or FakeNetwork()
+        self.key = fixed_rsa_key()
+        self.codes: dict[str, _Grant] = {}
+        self.tamper: dict[str, object] = {}
+        _serve(self.net, self.discovery_url, self._discovery_handler)
+        _serve(self.net, self.token_url, self._token_handler)
+        _serve(self.net, self.jwks_uri, self._jwks_handler)
+
+    @property
+    def network(self) -> Network:
+        return self.net.network
+
+    @property
+    def calls(self) -> list[Request]:
+        return self.net.calls
+
+    def config(self, *, discover: bool = False, **extra: object) -> dict[str, object]:
+        provider: dict[str, object] = {
+            "type": "oidc",
+            "client_id": self.client_id,
+            "client_secret": self.client_secret,
+            "issuer": self.issuer,
+        }
+        if not discover:
+            provider |= {
+                "authorize_url": self.authorize_url,
+                "token_url": self.token_url,
+                "jwks_uri": self.jwks_uri,
+            }
+        return provider | extra
+
+    def authorize(
+        self, url: str, *, sub: str, email: str = "", name: str = "", deny: bool = False
+    ) -> dict[str, str]:
+        """authorize 주소를 받아 콜백 질의(`code`·`state` 또는 `error`)를 돌려준다."""
+        query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+        state = query.get("state", "")
+        challenge = query.get("code_challenge", "")
+        if (
+            not url.startswith(self.authorize_url + "?")
+            or query.get("client_id") != self.client_id
+            or query.get("response_type") != "code"
+            or "openid" not in query.get("scope", "").split()
+            or not challenge
+            or query.get("code_challenge_method") != "S256"
+        ):
+            return {"error": "invalid_request", "state": state}
+        if deny:
+            return {"error": "access_denied", "state": state}
+        code = ids.token_urlsafe(16)
+        self.codes[code] = _Grant(
+            "oidc",
+            self.client_id,
+            query.get("redirect_uri", ""),
+            challenge,
+            query.get("nonce", ""),
+            sub,
+            email,
+            name,
+        )
+        return {"code": code, "state": state}
+
+    # ── 서버 쪽(FakeNetwork 경로) ──
+
+    def _down(self) -> bool:
+        return bool(self.tamper.pop("network_down", False))
+
+    def _discovery_handler(self, request: Request) -> FakeReply:
+        if self._down():
+            return FakeReply(fail="connect")
+        document: dict[str, object] = {
+            "issuer": self.issuer,
+            "authorization_endpoint": self.authorize_url,
+            "token_endpoint": self.token_url,
+            "jwks_uri": self.jwks_uri,
+            "response_types_supported": ["code"],
+            "id_token_signing_alg_values_supported": ["RS256"],
+        }
+        for key, value in cast(Mapping[str, object], self.tamper.pop("discovery", {})).items():
+            if value is None:
+                document.pop(key, None)
+            else:
+                document[key] = value
+        return _reply(200, document)
+
+    def _jwks_handler(self, request: Request) -> FakeReply:
+        if self._down():
+            return FakeReply(fail="connect")
+        return _reply(200, {"keys": [rsa_public_jwk(self.key, TEST_RSA_KID)]})
+
+    def _token_handler(self, request: Request) -> FakeReply:
+        if self._down():
+            return FakeReply(fail="connect")
+        form = dict(urllib.parse.parse_qsl(request.body.decode()))
+        grant = self.codes.pop(form.get("code", ""), None)
+        if (
+            form.get("client_id") != self.client_id
+            or form.get("client_secret") != self.client_secret
+        ):
+            return _reply(401, {"error": "invalid_client"})
+        if (
+            grant is None
+            or form.get("redirect_uri") != grant.redirect_uri
+            or form.get("grant_type") != "authorization_code"
+        ):
+            return _reply(400, {"error": "invalid_grant"})
+        digest = hashlib.sha256(form.get("code_verifier", "").encode()).digest()
+        if base64.urlsafe_b64encode(digest).rstrip(b"=").decode() != grant.challenge:
+            return _reply(400, {"error": "invalid_grant"})
+        body = {
+            "access_token": ids.token_urlsafe(24),
+            "token_type": "Bearer",
+            "expires_in": 600,
+            "id_token": self._id_token(grant),
+        }
+        return _reply(200, body)
+
+    def _id_token(self, grant: _Grant) -> str:
+        at = int(now().timestamp())
+        offset = self.tamper.pop("id_token_exp_offset", 3600)
+        claims: dict[str, object] = {
+            "iss": self.issuer,
+            "aud": grant.client_id,
+            "sub": grant.sub,
+            "email": grant.email,
+            "name": grant.name,
+            "nonce": grant.nonce,
+            "iat": at,
+            "exp": at + cast(int, offset),
+        }
+        for key, value in cast(Mapping[str, object], self.tamper.pop("id_token", {})).items():
+            if value is None:
+                claims.pop(key, None)
+            else:
+                claims[key] = value
+        headers = {"kid": TEST_RSA_KID}
+        alg = self.tamper.pop("id_token_alg", "RS256")
+        if alg == "HS256":  # 공개키(JWK `n`)를 HMAC 비밀로 쓴 알고리즘 혼동
+            secret = rsa_public_jwk(self.key, TEST_RSA_KID)["n"]
+            return jwt.encode(claims, secret, algorithm="HS256", headers=headers)
+        if alg == "none":
+            return jwt.encode(claims, "", algorithm="none", headers=headers)
+        if alg == "EdDSA":
+            return jwt.encode(
+                claims, Ed25519PrivateKey.generate(), algorithm="EdDSA", headers=headers
+            )
+        token = jwt.encode(claims, self.key, algorithm="RS256", headers=headers)
+        if self.tamper.pop("bad_signature", False):
+            head, _, signature = token.rpartition(".")
+            flipped = "A" if signature[0] != "A" else "B"
+            return f"{head}.{flipped}{signature[1:]}"
+        return token
+
+
 # ── 인가 서버 시험 도구(spec/modules/auth.md 「시험 도구(인가 서버)」) ─────────────
 
 TEST_ED25519_KID = "kit-test-ed25519-1"

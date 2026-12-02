@@ -16,10 +16,13 @@ SANDCORP_KIT["AUTH"] = {
     "RESET_URL": "https://<관리자 주소>/password/reset",
     "TOTP_ISSUER": "<서비스 이름>",
     "KEY_ENCRYPTION_KEY": "<환경변수에서>",  # TOTP 비밀·서명 개인키 암호화
-    "PROVIDERS": {                        # 소셜 — google·kakao·naver
+    "PROVIDERS": {                        # 소셜 — google·kakao·naver, 또는 type "oidc"(「설정 OIDC 제공자」)
         "kakao": {"client_id": "...", "client_secret": "...", "redirect_uri": "(선택)"},
+        "company": {"type": "oidc", "issuer": "https://idp.example.test",
+                    "client_id": "...", "client_secret": "..."},
     },
     "ON_FIRST_SOCIAL_LOGIN": "app.auth.first_login",  # (선택) profile -> user | None
+    "ALLOW_SOCIAL_LOGIN": "app.auth.allow_login",     # (선택) 로그인마다 profile -> bool. True 만 들인다
     "TRUSTED_ISSUERS": [                  # 자원 서버 — 받는 외부 issuer 허용 목록
         {"iss": "https://idp.example", "jwks_uri": "https://idp.example/jwks.json",
          "audience": "https://api.example/api", "tenant_claim": "tenant",
@@ -50,6 +53,7 @@ SANDCORP_KIT["AUTH"] = {
 경고 `kit_auth.W006`. `scope_map` 의 값이 스코프 패턴이 아니면 시스템 점검 오류 `kit_auth.E004`(기동 시).
 `PROTECTED_PATHS` 가 접두 목록이 아니면(문자열 하나, `/` 로 시작하지 않는 값) `kit_auth.E003`, `RESOURCES`·MCP `RESOURCE`·`TRUSTED_ISSUERS[i].audience`(절대 URI 일 때, `resource_server` 모드에서) 의 경로가 접두 밖이면 경고 `kit_auth.W007`(그 자원은 Bearer 를 받지 못한다).
 `ON_BEARER_REJECTED` 가 불러올 수 있는 함수 경로가 아니면 `kit_auth.E005`. `REFRESH_REUSE_GRACE` 가 0~300 의 정수가 아니면 `kit_auth.E006`. `TRUSTED_ISSUERS[i].typ` 이 문자열도 비어 있지 않은 문자열 목록도 아니면 `kit_auth.E007`, `TRUSTED_ISSUERS[i].check_nbf` 가 불리언이 아니면 `kit_auth.E008`.
+`ALLOW_SOCIAL_LOGIN` 이 불러올 수 있는 함수 경로가 아니면 `kit_auth.E009`. `PROVIDERS[이름]` 에 `type` 이 있는데 `"oidc"` 가 아니거나 프리셋 이름이거나, `issuer` 가 https 주소가 아니거나, `id_token_alg` 가 `RS256`·`EdDSA` 가 아니거나, `scope` 에 `openid` 가 없으면 `kit_auth.E010`.
 `LOGIN_ID_IN_AUDIT` 이 `raw`·`hash`·`omit` 이 아니면 기동 때 오류 `kit_auth.E002`
 (조회 시점이 아니다 — 검사를 건너뛰고 잘못된 값이 와도 원문은 남기지 않는다, 곧 `omit` 처럼 닫힌다).
 `AUTH` 절이 dict 가 아닌 것도 같은 `kit_auth.E002` 이고, 검사를 건너뛴 런타임에서도 아이디 칸은 `omit` 이다.
@@ -114,9 +118,29 @@ authkit `login` 이식. 제공자마다 기능을 선언한다(`ProviderCaps(oid
 
 - 시작: 새 `state`(·PKCE 검증자·`nonce`)를 세션에 한 칸 둔다(새 시도가 옛 시도를 지운다). 연결(`intent=link`)은 로그인·최근 인증이 먼저.
 - 콜백 순서: 시도를 꺼낸다(뒤가 실패해도 사라진다) → 제공자·`state` → 600초 → `error` → `code` → 토큰 교환(`client_secret_post`, 200·JSON·`access_token`·`token_type` Bearer, 64KB·5초) → ID 토큰 또는 프로필 API.
-- 거부는 400 `social_login_failed`, `reason` 은 단계 이름(`config`·`state`·`expired`·`denied`·`exchange`·`token`·`profile`). 보안 기록 `auth.login.failed`, `meta.reason` = `social_<단계>`.
+- 거부는 400 `social_login_failed`, `reason` 은 단계 이름(`config`·`discovery`·`state`·`expired`·`denied`·`exchange`·`token`·`profile`). 보안 기록 `auth.login.failed`, `meta.reason` = `social_<단계>`.
 - 로그인: `(provider, provider_sub)` 로 연결된 사용자 → 세션 로그인과 같은 길(TOTP 가 켜졌으면 그 단계, `auth.login.succeeded` `meta.method` = `social:<제공자>`). 연결이 없으면 `ON_FIRST_SOCIAL_LOGIN(profile)` — 없거나 `None` 이면 401 `identity_not_linked`(보안 기록 `not_linked`, 같은 이메일 사용자가 있으면 `same_email`). 자동 병합 없음. 비활성 사용자는 `inactive`.
 - `next`: 같은 호스트 상대 주소만 받고 콜백 뒤 302. 아니면 JSON.
+
+### 설정 OIDC 제공자
+
+`PROVIDERS[<이름>]` 에 `"type": "oidc"` 를 두면 코드 수정 없이 OIDC 발급자 하나를 소셜 제공자로 더한다(프리셋 이름 `google`·`kakao`·`naver` 는 쓰지 못한다). `type` 이 없으면 지금 동작 그대로다 — 프리셋만 받고 나머지 이름은 404 `unknown_provider`.
+
+| 키 | 뜻 |
+|---|---|
+| `type` | `"oidc"`(필수) |
+| `issuer` | 발급자 식별자(필수, https). `iss` 와 글자 그대로 비교한다 — 끝 슬래시·대소문자 정규화 없음 |
+| `client_id`·`client_secret`·`redirect_uri` | 프리셋과 같다(`redirect_uri` 기본은 이 키트의 콜백 주소) |
+| `authorize_url`·`token_url`·`jwks_uri` | (선택) 직접 주는 끝점. 셋을 다 주면 발견 문서를 받지 않는다. 일부만 주면 나머지를 발견 문서에서 읽는다(준 값이 이긴다) |
+| `scope` | 기본 `openid`. `openid` 가 들어 있어야 한다 |
+| `id_token_alg` | `RS256`(기본) 또는 `EdDSA`. 이 밖의 값(`none`·HS 계열 포함)은 설정 오류 |
+
+- 발견: `GET <issuer 끝 슬래시 뗀 것>/.well-known/openid-configuration`(관문 `configured` 전송기, issuer 와 같은 출처, 한도 `METADATA`). 문서의 `issuer` 는 설정의 `issuer` 와 글자 그대로 같아야 하고 `authorization_endpoint`·`token_endpoint`·`jwks_uri` 가 있어야 한다. 성공은 600초 캐시, 받기·모양·issuer 실패는 로그인을 닫는다(400 `social_login_failed`, 사유 `discovery`). 실패 뒤 60초는 다시 받지 않는다.
+- 시작: `GET social/<이름>/start/?next=` — 위 「소셜 로그인」 시작과 같다. state·PKCE S256·`nonce` 를 모두 쓰고 `scope`·`code_challenge_method=S256` 을 싣는다. `next` 는 같은 호스트 상대 주소만(열린 리다이렉트 금지).
+- 콜백: 위 「소셜 로그인」 콜백 순서 그대로. ID 토큰은 구글과 같은 한 길(`social._verify_id_token`)로 검증한다 — 헤더 `alg` 가 `id_token_alg` 와 같고, `kid` 의 JWKS 키(RS256·EdDSA 키만, 같은 알고리즘)로 서명 → `iss` = 설정 `issuer`(글자 그대로) → `aud` 에 `client_id`(여럿이면 `azp` 도) → `exp`(30초 여유) → `nonce`(상수 시간). 서명 틀림·`alg: none`·HS 혼동·발견 문서와 토큰의 `iss` 불일치는 모두 거부(`token`). 신원은 `(이름, sub)`, `SocialProfile.issuer` 에 검증한 `iss` 가 실린다.
+- 허용 훅 `ALLOW_SOCIAL_LOGIN(profile) -> bool`: 모든 소셜 **로그인**(`intent=login`)마다, 연결 조회·`ON_FIRST_SOCIAL_LOGIN` 보다 먼저 부른다(`ON_FIRST_SOCIAL_LOGIN` 은 연결이 없을 때 한 번 가입 정책을 묻는다). `profile.provider`·`profile.issuer`·`profile.sub` 로 판정한다. `True` 만 들인다 — `False`·그 밖의 값·예외는 거부해 세션을 만들지 않고 401 `identity_not_linked`, 보안 기록 `auth.login.failed` `meta.reason` = `not_allowed`(`meta` 에 `provider`·`issuer`·`sub` 만 — 코드·토큰 원문은 남기지 않는다). 훅이 없으면 부르지 않는다(지금 동작).
+- 이메일이 같다고 기존 계정에 묶지 않는다(위 「소셜 로그인」 — 사유 `same_email`).
+- 시험: `testing.FakeOidcIssuer(issuer, client_id, client_secret, net=)` — 발견 문서·authorize·토큰 끝점·JWKS 를 시험 고정 RSA 키로 낸다. `config(discover=)` 가 제공자 설정 dict, `tamper`(`discovery`·`id_token`·`id_token_alg`(`HS256`·`none`·`EdDSA`)·`bad_signature`·`id_token_exp_offset`·`network_down`)로 다음 응답 하나를 바꾼다.
 
 ### 외부 신원
 

@@ -31,6 +31,7 @@ from sandcorp_kit.audit.record import record_change
 from sandcorp_kit.audit.security import refuse
 from sandcorp_kit.auth import session
 from sandcorp_kit.auth.conf import auth_settings
+from sandcorp_kit.auth.discovery import DiscoveryFailed, discover
 from sandcorp_kit.auth.errors import (
     IdentityInUse,
     IdentityNotLinked,
@@ -63,7 +64,13 @@ EXP_LEEWAY_SECONDS = 30
 _ATTEMPT = "kit_auth.social"
 
 type Intent = Literal["login", "link"]
-type RejectReason = Literal["config", "state", "expired", "denied", "exchange", "token", "profile"]
+type RejectReason = Literal[
+    "config", "discovery", "state", "expired", "denied", "exchange", "token", "profile"
+]
+
+# 설정 OIDC 제공자의 ID 토큰 알고리즘 허용 목록 — JWKS 가 받는 키 종류(`jwks._KEY_ALGS`)와 같다.
+# `none`·HS 계열은 여기 없으므로 설정으로도 켤 수 없다.
+OIDC_ID_TOKEN_ALGS = ("RS256", "EdDSA")
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +87,8 @@ class SocialProfile:
     email: str = ""
     email_verified: bool = False
     display_name: str = ""
+    # OIDC 제공자만: 검증한 ID 토큰의 `iss`. 앱의 허용 훅이 (발급자, sub) 로 판정한다.
+    issuer: str = ""
 
 
 type ProfileParser = Callable[[Mapping[str, object]], SocialProfile]
@@ -178,14 +187,52 @@ class Client:
 def client_for(request: HttpRequest, name: str) -> Client:
     providers = _mapping(auth_settings().providers)
     config = _mapping(providers.get(name))
-    preset = PRESETS.get(name)
-    if preset is None or not config:
+    if not config:
         raise UnknownProvider(f"소셜 제공자 {name!r} 가 설정에 없다")
+    if "type" in config:
+        provider = _oidc_provider(name, config)
+    else:
+        preset = PRESETS.get(name)
+        if preset is None:
+            raise UnknownProvider(f"소셜 제공자 {name!r} 가 설정에 없다")
+        provider = preset
     redirect = _str(config.get("redirect_uri")) or request.build_absolute_uri(
         reverse("kit-auth-social-callback", args=[name])
     )
     return Client(
-        preset, _str(config.get("client_id")), _str(config.get("client_secret")), redirect
+        provider, _str(config.get("client_id")), _str(config.get("client_secret")), redirect
+    )
+
+
+def _oidc_provider(name: str, config: Mapping[str, object]) -> Provider:
+    """설정 `{"type": "oidc", "issuer", ...}` 로 선언한 OIDC 제공자. `authorize_url`·`token_url`·
+    `jwks_uri` 중 빠진 것은 발견 문서(`<issuer>/.well-known/openid-configuration`)에서 읽는다 —
+    발견이 실패하면 닫힌다(`discovery`). 검증은 구글과 같은 `_verify_id_token` 한 길이다."""
+    if config.get("type") != "oidc" or name in PRESETS:
+        raise UnknownProvider(f"소셜 제공자 {name!r} 의 type 을 모른다")
+    issuer = _str(config.get("issuer"))
+    alg = _str(config.get("id_token_alg")) or "RS256"
+    scope = _str(config.get("scope")) or "openid"
+    if not issuer or alg not in OIDC_ID_TOKEN_ALGS or "openid" not in scope.split():
+        raise _reject("config", name)
+    urls = {k: _str(config.get(k)) for k in ("authorize_url", "token_url", "jwks_uri")}
+    if not all(urls.values()):
+        try:
+            found = discover(issuer)
+        except DiscoveryFailed as error:
+            raise _reject("discovery", name) from error
+        urls["authorize_url"] = urls["authorize_url"] or found.authorization_endpoint
+        urls["token_url"] = urls["token_url"] or found.token_endpoint
+        urls["jwks_uri"] = urls["jwks_uri"] or found.jwks_uri
+    return Provider(
+        name,
+        ProviderCaps(oidc=True, pkce=True, nonce=True),
+        authorize_url=urls["authorize_url"],
+        token_url=urls["token_url"],
+        scope=scope,
+        issuers=(issuer,),
+        jwks_uri=urls["jwks_uri"],
+        id_token_alg=alg,
     )
 
 
@@ -278,8 +325,8 @@ class Callback:
 def finish(request: HttpRequest, name: str, query: Mapping[str, str]) -> Callback:
     """콜백을 끝까지 검사한다. 순서: 시도를 꺼낸다(뒤가 실패해도 사라진다) → 제공자·state(상수
     시간) → 600초 → `error` → `code` → 토큰 교환 → ID 토큰(OIDC) 또는 프로필 API."""
-    client = client_for(request, name)
     raw = request.session.pop(_ATTEMPT, None)
+    client = client_for(request, name)
     attempt = _mapping(raw)
     state = _str(attempt.get("state"))
     given = query.get("state", "")
@@ -394,6 +441,7 @@ def _verify_id_token(client: Client, tokens: Mapping[str, str], nonce: str) -> S
         _str(claims.get("email")),
         claims.get("email_verified") is True,
         _str(claims.get("name")),
+        cast(str, claims["iss"]),
     )
 
 
@@ -419,10 +467,38 @@ def _first_login_hook() -> Callable[[SocialProfile], AbstractBaseUser | None] | 
     return cast(Callable[[SocialProfile], "AbstractBaseUser | None"], import_string(str(path)))
 
 
+def _allow_hook() -> Callable[[SocialProfile], bool] | None:
+    path = auth_settings().allow_social_login
+    if not path:
+        return None
+    return cast(Callable[[SocialProfile], bool], import_string(str(path)))
+
+
+def _gate(profile: SocialProfile) -> None:
+    """`ALLOW_SOCIAL_LOGIN(profile) -> bool` — 로그인마다 부른다. `True` 만 들이고(예외·그 밖의
+    값은 거부) 거부하면 세션을 만들기 전에 보안 기록(`not_allowed`)을 남긴다. 기록에는 제공자·
+    발급자·`sub` 만 — 토큰·코드는 이 줄까지 오지 않는다."""
+    hook = _allow_hook()
+    if hook is None:
+        return
+    try:
+        allowed = hook(profile) is True
+    except Exception:  # 앱 훅이 터지면 닫는다
+        allowed = False
+    if not allowed:
+        raise refuse(
+            IdentityNotLinked("이 외부 신원은 로그인이 허용되지 않았다"),
+            "auth.login.failed",
+            "not_allowed",
+            meta={"provider": profile.provider, "issuer": profile.issuer, "sub": profile.sub},
+        )
+
+
 def sign_in(request: HttpRequest, profile: SocialProfile) -> session.LoginStep:
-    """연결된 사용자로 로그인한다(TOTP 가 켜졌으면 그 단계로). 연결이 없으면 가입 정책
-    `ON_FIRST_SOCIAL_LOGIN(profile) -> user | None` 에 묻는다 — 기본은 거부. 같은 이메일의
-    사용자가 있어도 자동으로 합치지 않는다(보안 기록 사유 `same_email`)."""
+    """연결된 사용자로 로그인한다(TOTP 가 켜졌으면 그 단계로). 먼저 `ALLOW_SOCIAL_LOGIN` 이 들인
+    신원만 본다. 연결이 없으면 가입 정책 `ON_FIRST_SOCIAL_LOGIN(profile) -> user | None` 에 묻는다
+    — 기본은 거부. 같은 이메일의 사용자가 있어도 자동으로 합치지 않는다(사유 `same_email`)."""
+    _gate(profile)
     identity = (
         ExternalIdentity.objects.select_related("user")
         .filter(provider=profile.provider, provider_sub=profile.sub)
