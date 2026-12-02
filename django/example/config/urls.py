@@ -20,6 +20,7 @@ from sandcorp_kit.storage.http import storage_urls
 urlpatterns = [
     path("", include("sandcorp_kit.core.urls")),
     path("", include("booking.urls")),
+    path("", include("public.urls")),
     path("kit/ai/", include(ai_urls(current_principal))),
     path("kit/audit/", include(audit_urls(current_principal))),
     path("kit/auth/", include(auth_urls())),

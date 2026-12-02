@@ -59,35 +59,38 @@ class Command(BaseCommand):
         parser.add_argument("--password", default=os.environ.get("DEMO_PASSWORD", "demo-pass-1234"))
 
     def handle(self, *args: Any, **options: Any) -> None:
-        password: str = options["password"]
-        with transaction.atomic():
-            tenant, _ = Tenant.objects.get_or_create(
-                slug=TENANT_SLUG, defaults={"name": TENANT_NAME}
-            )
-            for username, role_key in STAFF.items():
-                user, created = User.objects.get_or_create(username=username)
-                if created:
-                    user.set_password(password)
-                    user.save(update_fields=["password"])
-                membership, _ = Membership.objects.update_or_create(
-                    tenant=tenant, user=user, defaults={"status": "active"}
-                )
-                role = Role.objects.get(key=role_key, tenant__isnull=True)
-                RoleAssignment.objects.get_or_create(membership=membership, role=role)
-            with with_tenant(tenant):
-                fresh = not Course.objects.exists()
-                if fresh:
-                    # 규칙을 먼저 깔아 예약 저장 때 「신규 예약 분류」가 걸리게 한다.
-                    install_templates()
-                    automation.install_rules(_web(tenant, "director"))
-                    _seed_bookings(tenant)
-        if fresh:
-            with with_tenant(tenant):
-                rules.process_due()
-                automation.fire_unpaid(now())
-                rules.process_due()
-                _seed_summary(tenant)
+        seed(TENANT_SLUG, TENANT_NAME, options["password"])
         self.stdout.write(f"demo_seed: {TENANT_SLUG} 직원 {len(STAFF)}명, 예약 {len(BOOKINGS)}건")
+
+
+def seed(slug: str, name: str, password: str) -> Tenant:
+    """테넌트 하나를 시드로 채운다 — 공개 데모(K33)가 방문자 임시 테넌트를 만들 때도 쓴다."""
+    with transaction.atomic():
+        tenant, _ = Tenant.objects.get_or_create(slug=slug, defaults={"name": name})
+        for username, role_key in STAFF.items():
+            user, created = User.objects.get_or_create(username=username)
+            if created:
+                user.set_password(password)
+                user.save(update_fields=["password"])
+            membership, _ = Membership.objects.update_or_create(
+                tenant=tenant, user=user, defaults={"status": "active"}
+            )
+            role = Role.objects.get(key=role_key, tenant__isnull=True)
+            RoleAssignment.objects.get_or_create(membership=membership, role=role)
+        with with_tenant(tenant):
+            fresh = not Course.objects.exists()
+            if fresh:
+                # 규칙을 먼저 깔아 예약 저장 때 「신규 예약 분류」가 걸리게 한다.
+                install_templates()
+                automation.install_rules(_web(tenant, "director"))
+                _seed_bookings(tenant)
+    if fresh:
+        with with_tenant(tenant):
+            rules.process_due()
+            automation.fire_unpaid(now())
+            rules.process_due()
+            _seed_summary(tenant)
+    return tenant
 
 
 def _seed_bookings(tenant: Tenant) -> None:
