@@ -1,7 +1,8 @@
 """인가 서버의 발급·회수(spec/modules/auth.md 「인가 서버」).
 
 - 액세스 토큰: EdDSA at+jwt 10분. `aud` 는 요청한 `resource` 하나, `gv` 는 발급 때의 grant 판.
-- 리프레시 토큰: 불투명 30일, 쓸 때마다 회전, 쓴 토큰을 다시 내면 패밀리 폐기.
+- 리프레시 토큰: 불투명 30일, 쓸 때마다 회전, 쓴 토큰을 다시 내면 패밀리 폐기. 저장은 상태 백엔드
+  (`core.state.refresh_store()` — db·redis·memory) 포트 하나다. 여기는 해시·유예·감사만 쥔다.
 - 회수: `revoke_grants` 가 `GrantVersion.version += 1` 과 리프레시 패밀리 폐기를 한 트랜잭션에서.
   발급(`lock_grant_version`)과 회수는 같은 행을 `FOR UPDATE` 로 잠가 직렬화한다.
 - 키트 자신은 `TrustedIssuer(key_source=keys.public_key)` 로 자원 서버 검증에 들어가고,
@@ -10,8 +11,12 @@
 
 from __future__ import annotations
 
+import logging
 import urllib.parse
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import TYPE_CHECKING, cast
 
@@ -29,12 +34,7 @@ from sandcorp_kit.auth.conf import (
     refresh_reuse_grace,
 )
 from sandcorp_kit.auth.crypto import derive_secret, hash_secret, new_secret
-from sandcorp_kit.auth.models import (
-    GrantVersion,
-    OAuthClient,
-    RefreshToken,
-    RefreshTokenFamily,
-)
+from sandcorp_kit.auth.models import GrantVersion, OAuthClient
 from sandcorp_kit.auth.tokens import (
     ACCESS_TOKEN_TYP,
     AccessToken,
@@ -43,12 +43,15 @@ from sandcorp_kit.auth.tokens import (
     register_check,
     register_issuer,
 )
-from sandcorp_kit.core import ids
+from sandcorp_kit.core import ids, state
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.models import Membership, Tenant
+from sandcorp_kit.core.state import FamilyInfo, FamilySpec, Outcome
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import User as AbstractBaseUser
+
+_log = logging.getLogger(__name__)
 
 ACCESS_TTL = 600
 REFRESH_TTL = 30 * 24 * 3600
@@ -136,8 +139,12 @@ def revoke_grants(
             .values_list("pk", flat=True)
         )
         GrantVersion.objects.filter(pk__in=ids).update(version=F("version") + 1)
-        RefreshTokenFamily.objects.filter(where, revoked_at__isnull=True).update(
-            revoked_at=now(), revoke_reason=reason
+        state.refresh_store().revoke_matching(
+            reason=reason,
+            at=now(),
+            user_pk=None if user_id is None else str(user_id),
+            client_pk=None if client is None else str(client.pk),
+            tenant_pk=None if tenant_id is None else str(tenant_id),
         )
     return len(ids)
 
@@ -173,7 +180,7 @@ def mint_access_token(
     )
 
 
-def _refresh_hash(value: str) -> str:
+def refresh_hash(value: str) -> str:
     return hash_secret("refresh:" + value)
 
 
@@ -182,63 +189,150 @@ def successor_of(value: str) -> str:
     return derive_secret("refresh-next", value)
 
 
-def new_refresh_token(family: RefreshTokenFamily, *, rotated_from: str | None = None) -> str:
-    """새 리프레시 토큰. `rotated_from`(회전으로 쓴 옛 토큰)이 있고 유예가 켜져 있으면 그 옛
-    토큰에서 정해지는 값을 쓴다 — 유예 안에 옛 토큰이 다시 오면 같은 값을 돌려주기 위해서다."""
-    grace = refresh_reuse_grace()
-    value = successor_of(rotated_from) if grace and rotated_from else new_secret()
-    RefreshToken.objects.create(
-        family=family,
-        token_hash=_refresh_hash(value),
-        expires_at=now() + timedelta(seconds=REFRESH_TTL),
+def start_refresh_family(
+    *,
+    user_pk: int | str,
+    client: OAuthClient,
+    tenant: Tenant,
+    scope: str,
+    resource: str,
+    auth_time: int,
+) -> str:
+    """새 패밀리와 첫 리프레시 토큰 → 토큰 문자열."""
+    value = new_secret()
+    at = now()
+    state.refresh_store().start_family(
+        FamilySpec(
+            client_pk=str(client.pk),
+            user_pk=str(user_pk),
+            tenant_pk=str(tenant.pk),
+            scope=scope,
+            resource=resource,
+            auth_time=auth_time,
+            created_at=at,
+        ),
+        token_hash=refresh_hash(value),
+        expires_at=at + timedelta(seconds=REFRESH_TTL),
     )
     return value
 
 
-def find_refresh_token(
-    value: str, client: OAuthClient | None = None
-) -> tuple[RefreshToken, bool] | None:
-    """리프레시 토큰 행을 잠가 찾는다 → `(행, 유예 재전송인가)`. 이미 쓴 토큰이면 재사용 — 유예
-    안이고 후속 토큰이 아직 안 쓰였고 낸 쪽이 그 패밀리의 클라이언트(`client`)면 재전송(후속
-    토큰을 그대로), 아니면 패밀리 폐기 + None."""
-    row = (
-        RefreshToken.objects.select_for_update()
-        .select_related("family", "family__client", "family__user", "family__tenant")
-        .filter(token_hash=_refresh_hash(value))
-        .first()
+def _replay_hash(value: str) -> str | None:
+    return refresh_hash(successor_of(value)) if refresh_reuse_grace() else None
+
+
+def find_refresh_token(value: str, client: OAuthClient) -> tuple[FamilyInfo, bool] | None:
+    """쓸 수 있는 리프레시 토큰의 패밀리 → `(패밀리, 유예 재전송인가)`. 쓴 토큰이면 재사용 — 유예
+    안이고 후속 토큰이 아직 안 쓰였고 낸 쪽이 그 패밀리의 클라이언트면 재전송(후속 토큰을 그대로),
+    아니면 패밀리 폐기(백엔드가) + 보안 기록 + None."""
+    presented = state.refresh_store().find(
+        refresh_hash(value),
+        client_pk=str(client.pk),
+        at=now(),
+        replay_hash=_replay_hash(value),
+        grace_seconds=refresh_reuse_grace(),
     )
-    if row is None:
+    return _judge(presented)
+
+
+def rotate_refresh_token(value: str, client: OAuthClient) -> tuple[FamilyInfo, str] | None:
+    """회전 — 옛 토큰을 쓴 것으로 표시하고 후속 토큰을 낸다 → `(패밀리, 후속 토큰 문자열)`.
+    유예를 켠 발급자의 후속 토큰은 옛 토큰에서 정해지는 값이라 유예 안 재전송도 같은 값을 받는다."""
+    grace = refresh_reuse_grace()
+    successor = successor_of(value) if grace else new_secret()
+    at = now()
+    presented = state.refresh_store().rotate(
+        refresh_hash(value),
+        client_pk=str(client.pk),
+        at=at,
+        successor_hash=refresh_hash(successor),
+        successor_expires_at=at + timedelta(seconds=REFRESH_TTL),
+        grace_seconds=grace,
+    )
+    judged = _judge(presented)
+    if judged is None:
         return None
-    family = row.family
-    if family.revoked_at is not None:
-        return None
-    if row.used_at is not None:
-        if client is not None and family.client_id == client.pk and _is_graced_replay(row, value):
-            return row, True
-        family.revoked_at = now()
-        family.revoke_reason = "reuse"
-        family.save(update_fields=["revoked_at", "revoke_reason"])
+    guard = _guard.get()
+    if guard is not None and presented.outcome is Outcome.OK and presented.rotation_id:
+        guard.rotations.append(
+            _Rotation(
+                refresh_hash(value), refresh_hash(successor), presented.rotation_id, judged[0].id
+            )
+        )
+    return judged[0], successor
+
+
+@dataclass(frozen=True, slots=True)
+class _Rotation:
+    token_hash: str
+    successor_hash: str
+    rotation_id: str
+    family_id: str
+
+
+@dataclass(slots=True)
+class RotationGuard:
+    """토큰 요청 하나가 한 회전들. 응답을 못 냈으면 `undo` 로 되돌린다."""
+
+    rotations: list[_Rotation] = field(default_factory=list)
+
+    def undo(self) -> None:
+        """되돌린다 — 이 요청이 만든 회전만(표식), 후속을 받아 간 이가 없을 때만(백엔드가 본다).
+        되돌렸으면 보안 기록을 남긴다(패밀리 id·이유만). 못 되돌려도(백엔드 장애) 원래 실패를
+        가리지 않게 기록만 하고 넘어간다."""
+        pending, self.rotations = self.rotations, []
+        for rotation in pending:
+            try:
+                undone = state.refresh_store().undo_rotation(
+                    rotation.token_hash,
+                    successor_hash=rotation.successor_hash,
+                    rotation_id=rotation.rotation_id,
+                )
+                if undone:
+                    record_security(
+                        "auth.token.rotation_undone",
+                        "rotation_undone",
+                        meta={"family": rotation.family_id},
+                    )
+            except Exception:
+                _log.exception("리프레시 회전을 되돌리지 못했다")
+
+
+_guard: ContextVar[RotationGuard | None] = ContextVar("kit_rotation_guard", default=None)
+
+
+@contextmanager
+def rotation_guard() -> Iterator[RotationGuard]:
+    """토큰 요청을 감싼다. redis·memory 의 회전은 DB 트랜잭션 밖에서 바로 반영되므로, 블록이
+    예외로 끝나면(응답 생성·커밋 실패) 이 안에서 한 회전을 되돌려 사용자가 같은 토큰으로 다시
+    시도할 수 있게 한다. 응답이 오류(HTTP 4xx·5xx)로 끝나면 부르는 쪽이 `undo()` 를 부른다."""
+    guard = RotationGuard()
+    reset = _guard.set(guard)
+    try:
+        yield guard
+    except BaseException:
+        guard.undo()
+        raise
+    finally:
+        _guard.reset(reset)
+
+
+def _judge(presented: state.Presentation) -> tuple[FamilyInfo, bool] | None:
+    if presented.outcome is Outcome.REUSED and presented.family is not None:
+        owner = (
+            OAuthClient.objects.filter(pk=presented.family.client_pk)
+            .values_list("client_id", flat=True)
+            .first()
+        )
         record_security(
             "auth.token.reuse_detected",
             "refresh_reuse",
-            meta={"client_id": family.client.client_id, "family": family.pk},
+            meta={"client_id": owner, "family": presented.family.id},
         )
         return None
-    if row.expires_at <= now():
+    if presented.family is None or presented.outcome is Outcome.INVALID:
         return None
-    return row, False
-
-
-def _is_graced_replay(row: RefreshToken, value: str) -> bool:
-    grace = refresh_reuse_grace()
-    if not grace or row.used_at is None:
-        return False
-    if now() - row.used_at > timedelta(seconds=grace):
-        return False
-    successor = RefreshToken.objects.select_for_update().filter(
-        family=row.family, token_hash=_refresh_hash(successor_of(value))
-    )
-    return successor.filter(used_at__isnull=True, expires_at__gt=now()).exists()
+    return presented.family, presented.outcome is Outcome.REPLAY
 
 
 def check_grant_version(access: AccessToken) -> None:

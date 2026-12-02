@@ -57,7 +57,13 @@ _TRUSTED_CALLS = {
     "migrate_values": frozenset({"migrations"}),
 }
 # `core/scoped.py` 는 FK 를 검사하는 범용 쓰기 도구다 — 호출자를 `scoped_*` 규칙으로 본다.
-_ALLOWED_FILES = (("core", "transitions.py"), ("core", "ops.py"), ("core", "scoped.py"))
+# 이름 붙은 DB 잠금 SQL(`SELECT pg_try_advisory_lock` 등)만 쓰는 파일 — 상태 열을 쓰지 않는다.
+_ALLOWED_FILES = (
+    ("core", "transitions.py"),
+    ("core", "ops.py"),
+    ("core", "scoped.py"),
+    ("state", "db_lock.py"),
+)
 _MODEL_BASES = frozenset({"Model", "TenantScoped"})
 _MARK = re.compile(r"#\s*transitions:\s*(?P<kind>[\w-]+)(?P<rest>.*)$")
 _REASON = re.compile(r"[—-]\s*\S")

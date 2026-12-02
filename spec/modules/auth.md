@@ -156,7 +156,7 @@ authkit `login` 이식. 제공자마다 기능을 선언한다(`ProviderCaps(oid
 바깥 HTTP 는 모두 관문 전송기(core.md 「안전한 외부 HTTP」)를 거친다 — 사설 주소·http·설정 밖 출처는 거부(설정 출처 전송기 `configured` — issuer 와 같은 출처의 JWKS 등 — 에서만 `SANDCORP_KIT["OUTBOUND"]["ALLOW"]` 의 출처 예외. CIMD·issuer 와 다른 출처의 JWKS 같은 `public` 은 예외 없음), 환경 변수 프록시를 따르지 않고 응답 압축을 받지 않는다.
 
 - 소셜: 제공자마다 `configured` 전송기 하나(`social.transmitter_for(client)`, 한도 `API`). 출처는 `token_url`·`userinfo_url`. `client_secret` 은 토큰 요청(POST 그 경로)의 폼 칸에만, 액세스 토큰은 사용자 정보 요청(GET 그 경로)에만 bearer 로. 리다이렉트를 따르지 않는다. 거부·실패·비200·JSON 아님·객체 아님 → `social_login_failed`(사유 `exchange`·`profile`).
-- JWKS: `jwks.JwksCache(url, issuer=)`(authkit J1–J5: TTL 600초, 모르는 `kid` 재조회 60초에 한 번, 실패 중 옛 키 유지, RS256·EdDSA 키만). `jwks_uri` 가 issuer 와 같은 출처면 그 출처 `configured`, 다르면 `public`(구글 `www.googleapis.com` 처럼) — 둘 다 한도 `METADATA`, 자격증명 없음.
+- JWKS: `jwks.JwksCache(url, issuer=)`(상태 — 받은 키·시각 — 는 상태 백엔드의 `KitCache` 에 둔다: redis 면 프로세스가 나누고 db·memory 면 프로세스 안. authkit J1–J5: TTL 600초, 모르는 `kid` 재조회 60초에 한 번, 실패 중 옛 키 유지, RS256·EdDSA 키만). `jwks_uri` 가 issuer 와 같은 출처면 그 출처 `configured`, 다르면 `public`(구글 `www.googleapis.com` 처럼) — 둘 다 한도 `METADATA`, 자격증명 없음.
 - `sandcorp_kit.auth.outbound` — `network()`·`use_network(net)`: auth 의 바깥 호출이 쓸 관문 `Network`(시험 이음매), `jwks_transmitter(url, issuer)`, `read_json(reply)`.
 
 ### 시험 도구
@@ -311,6 +311,7 @@ RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected
 - 액세스 토큰: `EdDSA` `at+jwt`, 10분. 클레임 `iss sub(사용자 pk) aud(resource 하나) scope client_id tenant(slug) jti iat exp gv`. 키트 안의 자원 서버는 `TrustedIssuer(key_source=keys.public_key)` 로 이것을 받는다(JWKS HTTP 없이 표에서 키를 읽는다).
 - ID 토큰(`openid` 를 청했을 때만): `RS256`(클라이언트 `id_token_signed_response_alg`), 헤더 `kid`·`typ: JWT`, 클레임 `iss sub aud(client_id) iat exp nonce at_hash auth_time` + `EXTRA_CLAIMS` 결과(예약 클레임은 덮지 못한다). ID 토큰은 `typ` 이 달라 API 에서 거부된다.
 - 리프레시 토큰: 불투명 30일, 쓸 때마다 회전. 이미 쓴 토큰을 다시 내면 패밀리 전체 폐기 + 보안 기록 `auth.token.reuse_detected`. 스코프는 처음 grant 와 같다.
+  - 저장은 상태 백엔드(core.md 「상태 백엔드」 — `KIT_STATE_BACKEND` db·redis·memory)의 `RefreshTokenStore` 하나다. 어느 백엔드든 같은 계약(재사용 감지·다른 클라이언트 거부·만료·동시 회전은 하나만 성공)이고 토큰 원문은 저장하지 않는다. db 가 기본이며 지금 동작 그대로다.
   - **회전 유예** `REFRESH_REUSE_GRACE`(초, 기본 0). 0 이면 쓴 토큰의 재전송은 곧바로 재사용이다. 양수면 **회전한 시각부터 그 초 이내(경계 포함)** 에 같은 옛 토큰이 다시 오고 후속 토큰이 아직 쓰이지 않았을 때(네트워크 재시도 대비)는 재사용이 아니다 — 새 액세스 토큰과 **같은 후속 리프레시 토큰**을 돌려주고, 보안 기록·패밀리 폐기는 없다. 그 밖(유예 밖, 후속 토큰이 이미 쓰임, **그 패밀리의 클라이언트가 아닌 쪽이 냄**)은 재사용이라 패밀리 전체 폐기 + 보안 기록이다(유예 0 과 같다). 유예 안 재전송도 `resource` 규칙은 그대로다 — 다른 값은 `invalid_target`(폐기 없음), 생략하면 같은 후속 토큰.
   - 유예가 켜진 발급자에서 후속 토큰의 값은 옛 토큰에서 서버 비밀(HMAC)로 정해진다(저장은 해시만이라 같은 값을 다시 줄 방법이 이것뿐이다). 유예를 켜기 전에 만든 후속 토큰은 정해진 값이 아니라 유예 재전송이 되지 않는다.
 
@@ -412,6 +413,7 @@ OAuth Client ID Metadata Document. `CIMD: True` 면 `client_id` 가 `https://` �
 | `auth.identity.link_refused` | 보안 기록, `meta.reason` = `in_use`·`issuer_changed`·`not_allowed`(`ALLOW_SOCIAL_LOGIN` 거부)·`link_disabled`(`social_urls(link=False)`) |
 | `auth.token.rejected` | 보안 기록, `meta.reason` = 「토큰 검증」 표의 사유, `unmapped_subject`·`inactive_user`·`unknown_client`·`revoked` |
 | `auth.token.reuse_detected` | 보안 기록, `meta.reason` = `refresh_reuse`(`meta.client_id`, `meta.family`) |
+| `auth.token.rotation_undone` | 보안 기록, `meta.reason` = `rotation_undone`(`meta.family`) — redis·memory 에서 응답을 못 낸 회전을 되돌렸다(「상태 백엔드」 「회전과 DB 트랜잭션」). 토큰·해시는 담지 않는다 |
 | `auth.consent.granted`·`auth.consent.revoked` | 변경 기록(대상 `consent`, `changes.scopes`, `meta.client_id`) |
 | `auth.key.revoked` | 변경 기록(대상 `signingkey` kid, `meta.alg`) |
 | `auth.cimd.rejected` | 보안 기록, `meta.reason` = 「CIMD」 표의 사유(`meta.client_id`) |

@@ -70,6 +70,8 @@ jobs:
       EXPECT_PYTHON: ${{ matrix.python }}
       EXPECT_DJANGO: ${{ matrix.django }}
       EXPECT_DB: postgresql:${{ matrix.db }}
+      # 상태 백엔드 redis 계약 시험(#168)은 이 작업에서만 돈다 — 아래 ci-redis 컨테이너.
+      KIT_TEST_REDIS_URL: redis://127.0.0.1:6379/0
     defaults:
       run:
         working-directory: django
@@ -89,6 +91,12 @@ jobs:
           -v "$RUNNER_TEMP/dbsock:/var/run/postgresql" -e POSTGRES_HOST_AUTH_METHOD=trust postgres:${{ matrix.db }} \
           -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c jit=off \
           >"$RUNNER_TEMP/ci-db.log" 2>&1 &)
+      # Redis 서비스 컨테이너(상태 백엔드 계약 시험용, 새 작업·칸 없음). 같은 방식으로 백그라운드에 띄운다.
+      - name: Redis 띄우기(백그라운드)
+        working-directory: .
+        run: >-
+          (docker run -d --name ci-redis --network host redis:7-alpine --save "" --appendonly no
+          >"$RUNNER_TEMP/ci-redis.log" 2>&1 &)
       # 문서 렌더러의 글꼴 부분집합 — WeasyPrint 는 libharfbuzz-subset 이 있으면 HarfBuzz 로, 없으면 fontTools
       # 로 만든다(렌더링 한 번 0.03 대 0.5초, #161). 러너에는 없어 백그라운드로 깔고 시험 앞에서 기다린다.
       - name: apt 설치(백그라운드)
@@ -120,6 +128,13 @@ jobs:
         with:
           path: django/.mypy_cache
           key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ hashFiles('django/uv.lock') }}
+      - name: Redis 준비 기다리기
+        run: |
+          for _ in $(seq 120); do
+            [ "$(docker exec ci-redis redis-cli ping 2>/dev/null)" = PONG ] && exit 0
+            sleep 0.5
+          done
+          cat "$RUNNER_TEMP/ci-redis.log"; docker ps -a; docker logs ci-redis 2>&1 | tail -20; exit 1
       # 느린 시험 30 개(--durations)와 칸별 시험 수·본문 CPU 상위(junit)를 로그·요약에 남긴다(#150).
       # DB 준비는 따로 기다리지 않는다 — conftest 가 시험 DB 를 만들기 직전에 TCP 포트를 기다려(초기화
       # 중의 임시 서버는 TCP 를 열지 않는다) pytest 기동·수집과 DB 기동이 겹친다(KIT_TEST_WAIT_DB).

@@ -51,11 +51,11 @@ def revoke_on_password_save(instance: AbstractBaseUser, **_: object) -> None:
 def revoke_refresh_families(user: AbstractBaseUser, **_: object) -> None:
     """그 사용자의 살아 있는 리프레시 패밀리를 모두 폐기하고 감사에 한 건 남긴다."""
     from sandcorp_kit.audit.record import record_change
-    from sandcorp_kit.auth.models import RefreshTokenFamily
+    from sandcorp_kit.core import state
     from sandcorp_kit.core.clock import now
 
-    count = RefreshTokenFamily.objects.filter(user_id=user.pk, revoked_at__isnull=True).update(
-        revoked_at=now(), revoke_reason="password_changed"
+    count = state.refresh_store().revoke_matching(
+        reason="password_changed", at=now(), user_pk=str(user.pk)
     )
     if count:
         record_change(
