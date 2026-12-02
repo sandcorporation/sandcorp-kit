@@ -27,13 +27,22 @@ _CSRF = "django.middleware.csrf.CsrfViewMiddleware"
 _BOUNDARY = "sandcorp_kit.auth.middleware.CredentialBoundary"
 
 
+@register(Tags.security, deploy=True)
+def check_session_cookie_secure(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """W001 — 배포 점검(`check --deploy`)에서만. HTTP 로 개발하는 앱이 일반 `check` 에서 매번
+    같은 억제를 달지 않게 한다."""
+    if settings.SESSION_COOKIE_SECURE:
+        return []
+    return [Warning("SESSION_COOKIE_SECURE 가 꺼져 있다", id="kit_auth.W001")]
+
+
 @register(Tags.security)
 def check_session_cookies(
     app_configs: Sequence[AppConfig] | None = None, **_: object
 ) -> list[CheckMessage]:
     found: list[CheckMessage] = []
-    if not settings.SESSION_COOKIE_SECURE:
-        found.append(Warning("SESSION_COOKIE_SECURE 가 꺼져 있다", id="kit_auth.W001"))
     if not settings.SESSION_COOKIE_HTTPONLY:
         found.append(Warning("SESSION_COOKIE_HTTPONLY 가 꺼져 있다", id="kit_auth.W002"))
     if settings.SESSION_COOKIE_SAMESITE not in ("Lax", "Strict"):

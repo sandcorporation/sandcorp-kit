@@ -331,7 +331,7 @@ OAuth Client ID Metadata Document. `CIMD: True` 면 `client_id` 가 `https://` �
 - `Authorization: Bearer` 만 온 요청은 CSRF 면제. 세션 쿠키와 Bearer 가 함께 오면 400 `ambiguous_credentials`(보안 기록).
   미들웨어 `sandcorp_kit.auth.middleware.CredentialBoundary` 를 `SessionMiddleware`·`CsrfViewMiddleware` 앞에 둔다.
   `AUTH["PROTECTED_PATHS"]` 가 있으면 이 두 규칙(CSRF 면제·400)은 보호 경로에서만 건다 — 밖의 Bearer 는 읽지 않으므로 없는 것과 같다(「자원 서버」 보호 경로).
-- 쿠키 `Secure`·`HttpOnly`·`SameSite=Lax`. 시스템 검사 `kit_auth.W001`–`W005` 가 쿠키·CSRF·미들웨어 순서를 본다.
+- 쿠키 `Secure`·`HttpOnly`·`SameSite=Lax`. 시스템 검사 `kit_auth.W002`–`W005` 가 쿠키(`HttpOnly`·`SameSite`)·CSRF·미들웨어 순서를 본다. 세션 쿠키 `Secure` 경고 `kit_auth.W001` 은 **배포 점검(`check --deploy`) 전용**이다 — HTTP 로 개발하는 앱의 일반 `check --fail-level WARNING` 은 이 경고로 실패하지 않는다. `SESSION_COOKIE_SECURE=True` 면 어느 쪽도 없다.
 
 ## 이벤트
 
