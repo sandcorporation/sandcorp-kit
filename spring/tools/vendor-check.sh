@@ -3,6 +3,13 @@
 #   1) 공개 저장소(mavenCentral)와 `vendor/maven` 만 쓰고, 잠금(`gradle.lockfile`)·검증 해시(`verification-metadata.xml`) strict 로 돈다.
 #   2) 의존성을 한 번 받은 뒤 `--offline` 으로 다시 돌려 네트워크 없이도 되는지 본다.
 # 사용: spring/tools/vendor-check.sh [작업 폴더]   (기본: 임시 폴더, 끝나면 남긴다)
+#
+# 의존성을 바꿨을 때 표본의 잠금·검증 해시를 다시 쓰는 순서(고객 저장소에서도 같다):
+#   ./gradlew kitVendor && cp -R vendor-check/. $W/ && cp -R build/vendor $W/vendor && cd $W
+#   rm -f gradle/verification-metadata.xml
+#   ./gradlew test dependencies --refresh-dependencies --rerun-tasks --write-locks --write-verification-metadata sha256 -PvendorDir=vendor
+#   검증 해시에서 `kr.co.sandcorp.kit` 컴포넌트를 지우고 `<trusted-artifacts><trust group="kr.co.sandcorp.kit"/></trusted-artifacts>` 를 넣는다
+#   (키트 산출물은 vendor/SHA256SUMS 로 검증한다). 결과 `gradle.lockfile`·`gradle/verification-metadata.xml` 을 `vendor-check/` 에 되돌린다.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$(pwd)"
