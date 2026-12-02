@@ -245,31 +245,47 @@ def _cached_pem_loading() -> Generator[None]:
         yield
 
 
-@pytest.fixture(scope="session")
-def django_db_modify_db_settings(
-    django_db_modify_db_settings: None, django_db_blocker: DjangoDbBlocker
-) -> None:
-    """`KIT_TEST_WAIT_DB=<호스트:포트>` 이면 시험 DB 를 만들기 전에 그 DB 가 뜨길 기다린다 — CI 는
-    DB 기동과 pytest 기동·수집을 겹친다(#161). TCP 포트로 본다: 초기화 중의 임시 서버는 소켓만 열고
-    TCP 를 열지 않는다(MySQL·PostgreSQL 공식 이미지). 포트가 열린 뒤 실제 연결이 될 때까지 다시
-    잰다."""
+_DB_WAIT_SECONDS = 120
+
+
+def _wait_db_port() -> float:
+    """`KIT_TEST_WAIT_DB=<호스트:포트>` 의 TCP 포트가 열릴 때까지 기다린다(없으면 바로 돌아온다).
+    초기화 중의 임시 서버는 소켓만 열고 TCP 를 열지 않는다(MySQL·PostgreSQL 공식 이미지) — 열렸으면
+    준비가 끝난 것이다. 마감(단조 시각)을 돌려준다."""
+    deadline = time.monotonic() + _DB_WAIT_SECONDS
     target = os.environ.get("KIT_TEST_WAIT_DB")
     if not target:
-        return
+        return deadline
     import socket
 
-    from django.db import connection
-
     host, port = target.rsplit(":", 1)
-    deadline = time.monotonic() + 120
     while True:
         try:
             with socket.create_connection((host, int(port)), timeout=1):
-                break
+                return deadline
         except OSError:
             if time.monotonic() > deadline:
                 raise RuntimeError(f"시험 DB 가 120초 안에 뜨지 않았다: {target}") from None
             time.sleep(0.2)
+
+
+def pytest_collection_finish(session: pytest.Session) -> None:
+    """DB 기동을 수집이 끝난 뒤 시험 밖에서 기다린다. 시험 DB 를 만드는 첫 시험의 준비에서 기다리면
+    시험 하나의 시간 한도(10초)에 걸린다 — 느린 러너의 MySQL 8.0 은 기동에 30초가 든다(#161)."""
+    _wait_db_port()
+
+
+@pytest.fixture(scope="session")
+def django_db_modify_db_settings(
+    django_db_modify_db_settings: None, django_db_blocker: DjangoDbBlocker
+) -> None:
+    """`KIT_TEST_WAIT_DB` 이면 시험 DB 를 만들기 전에 실제 연결이 될 때까지 다시 잰다(포트는 수집
+    뒤에 이미 열려 있다). CI 는 DB 기동과 pytest 기동·수집을 겹친다(#161)."""
+    if not os.environ.get("KIT_TEST_WAIT_DB"):
+        return
+    from django.db import connection
+
+    deadline = _wait_db_port()
     with django_db_blocker.unblock():
         while True:
             try:

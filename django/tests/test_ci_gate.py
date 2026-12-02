@@ -206,7 +206,14 @@ def test_workflow_web_runs_the_browser_on_the_runner_with_pinned_fonts() -> None
     assert "npx playwright install --only-shell chromium" in text
     assert "tools/pw-fonts.sh ~/.cache/kit-pw-fonts" in text
     assert 'echo "FONTCONFIG_FILE=' in text
-    assert "key: pw-fonts-${{ hashFiles('tools/pw-fonts.sh') }}" in text
+    # pnpm 저장소·브라우저·글꼴 캐시는 한 항목이다(캐시 단계마다 3~4초) — 키에 셋의 근거가 다 든다.
+    assert "~/.cache/ms-playwright" in text and "~/.cache/kit-pw-fonts" in text
+    for source in (
+        "ui/pnpm-lock.yaml",
+        "django/example/web/package-lock.json",
+        "tools/pw-fonts.sh",
+    ):
+        assert f"'{source}'" in text.split("key: web-tools-")[1].split("\n")[0]
 
 
 def test_workflow_db_cells_use_a_socket_and_stop_before_the_job_limit() -> None:
