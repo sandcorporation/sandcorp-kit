@@ -156,3 +156,16 @@ def test_workflow_without_any_job_fails() -> None:
 def test_main_exits_nonzero_when_a_folder_file_has_no_jobs(tmp_path: Path) -> None:
     (tmp_path / "a.yml").write_text("on: push\n", encoding="utf-8")
     assert check.main([str(tmp_path)]) == 1
+
+
+def test_exceptions_can_only_shrink() -> None:
+    """임시 4분 예외(#161)는 빼는 것만 된다 — 더하려면 이 시험의 목록을 고쳐야 하니 리뷰에 걸린다.
+    목록에 한 줄 더하고 워크플로를 4 로 바꾸면 검사(`check_timeouts.py`)만으로는 통과한다."""
+    allowed = {
+        ("pr-check.yml", "web", ""),
+        ("pr-check.yml", "postgres", "db=14"),
+        ("pr-check.yml", "postgres", "db=16"),
+        ("pr-check.yml", "postgres", "db=17"),
+        ("pr-check.yml", "vendor", ""),
+    }
+    assert set(check._EXCEPTIONS) <= allowed

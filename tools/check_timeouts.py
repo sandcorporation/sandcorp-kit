@@ -40,7 +40,6 @@ _EXCEPTIONS = frozenset(
         ("pr-check.yml", "postgres", "db=14"),  # #161
         ("pr-check.yml", "postgres", "db=16"),  # #161
         ("pr-check.yml", "postgres", "db=17"),  # #161
-        ("pr-check.yml", "mysql", "db=8.0"),  # #161
         ("pr-check.yml", "vendor", ""),  # #161
     }
 )

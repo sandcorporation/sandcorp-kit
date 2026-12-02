@@ -206,7 +206,14 @@ def test_workflow_web_runs_the_browser_on_the_runner_with_pinned_fonts() -> None
     assert "npx playwright install --only-shell chromium" in text
     assert "tools/pw-fonts.sh ~/.cache/kit-pw-fonts" in text
     assert 'echo "FONTCONFIG_FILE=' in text
-    assert "key: pw-fonts-${{ hashFiles('tools/pw-fonts.sh') }}" in text
+    # pnpm 저장소·브라우저·글꼴 캐시는 한 항목이다(캐시 단계마다 3~4초) — 키에 셋의 근거가 다 든다.
+    assert "~/.cache/ms-playwright" in text and "~/.cache/kit-pw-fonts" in text
+    for source in (
+        "ui/pnpm-lock.yaml",
+        "django/example/web/package-lock.json",
+        "tools/pw-fonts.sh",
+    ):
+        assert f"'{source}'" in text.split("key: web-tools-")[1].split("\n")[0]
 
 
 def test_workflow_db_cells_use_a_socket_and_stop_before_the_job_limit() -> None:
@@ -218,9 +225,10 @@ def test_workflow_db_cells_use_a_socket_and_stop_before_the_job_limit() -> None:
     assert f"timeout-minutes: ${{{{ {pg.format(4, 4, 4, 3)} }}}}" in text
     deadline = f"$(( $(date +%s) + ${{{{ {pg.format(220, 220, 220, 160)} }}}} ))"
     assert f'echo "KIT_TEST_DEADLINE={deadline}" >> "$GITHUB_ENV"' in text
-    assert "timeout-minutes: ${{ matrix.db == '8.0' && 4 || 3 }}" in text
-    deadline = "$(( $(date +%s) + ${{ matrix.db == '8.0' && 220 || 160 }} ))"
-    assert f'echo "KIT_TEST_DEADLINE={deadline}" >> "$GITHUB_ENV"' in text
+    # MySQL 칸은 예외가 없다(8.0 은 두 run 연속 3분 안이라 뺐다, #161): 한도 3분, 마감 160초.
+    mysql = text[text.index("\n  mysql:") : text.index("\n  extras:")]
+    assert "    timeout-minutes: 3\n" in mysql
+    assert 'echo "KIT_TEST_DEADLINE=$(( $(date +%s) + 160 ))" >> "$GITHUB_ENV"' in mysql
     assert '-v "$RUNNER_TEMP/dbsock:/var/run/postgresql"' in text
     assert '-v "$RUNNER_TEMP/dbsock:/var/run/mysqld"' in text
     assert text.count('echo "DB_HOST=$RUNNER_TEMP/dbsock') == 2
