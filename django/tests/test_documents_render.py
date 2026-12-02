@@ -17,9 +17,11 @@ import socket
 import subprocess
 import sys
 import textwrap
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -340,10 +342,24 @@ def draw(case: dict[str, Any]) -> render.Rendered:
 RENDER_CASES = [c["name"] for c in load("documents/render.json")["cases"]]
 
 
+def draw_body(body: str) -> render.Rendered:
+    return render.render(wrap_html(body, title="t"), {})
+
+
+def _concurrently(
+    jobs: dict[str, Callable[[], render.Rendered]],
+) -> dict[str, render.Rendered]:
+    """독립된 자식 렌더링(서브프로세스 — 시작·글꼴 읽기에 각각 1초 안팎)을 겹쳐 돌린다.
+    세션 준비물을 만드는 것뿐이라 시험 본문·판정은 그대로다."""
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = {name: pool.submit(job) for name, job in jobs.items()}
+        return {name: future.result() for name, future in futures.items()}
+
+
 @pytest.fixture(scope="session")
 def drawn() -> dict[str, render.Rendered]:
     """벡터 사례마다 한 번씩(시험 본문의 CPU 한도에 들지 않는다)."""
-    return {name: draw(vector_case(name)) for name in RENDER_CASES}
+    return _concurrently({name: partial(draw, vector_case(name)) for name in RENDER_CASES})
 
 
 @pytest.mark.parametrize("name", RENDER_CASES)
@@ -382,10 +398,9 @@ BOUNDARY_NAMES = [c["name"] for c in BOUNDARY["cases"]]
 
 @pytest.fixture(scope="session")
 def boundary() -> dict[str, render.Rendered]:
-    out: dict[str, render.Rendered] = {}
-    for case in BOUNDARY["cases"]:
-        out[case["name"]] = render.render(wrap_html(case["body"], title="t"), {})
-    return out
+    return _concurrently(
+        {case["name"]: partial(draw_body, case["body"]) for case in BOUNDARY["cases"]}
+    )
 
 
 @pytest.mark.parametrize("name", BOUNDARY_NAMES)

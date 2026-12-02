@@ -90,6 +90,12 @@ jobs:
       - run: uv sync --locked --no-default-groups --group dev --group ${{ matrix.group }} --group postgres
       - run: uv run --no-sync ruff check . ../tools
       - run: uv run --no-sync ruff format --check . ../tools
+      # mypy 증분 캐시 — 바뀐 파일만 다시 검사한다(캐시가 없으면 전부).
+      - uses: actions/cache@v6.1.0
+        with:
+          path: django/.mypy_cache
+          key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ github.sha }}
+          restore-keys: mypy-${{ matrix.python }}-${{ matrix.django }}-
       - run: uv run --no-sync mypy
       - run: uv run --no-sync python ../tools/check_tenancy.py src example
       - run: uv run --no-sync python ../tools/check_transitions.py src example
@@ -153,6 +159,12 @@ jobs:
       - run: uv sync --locked --no-default-groups --group dev --group ${{ matrix.group }} --group mysql
       - run: uv run --no-sync ruff check . ../tools
       - run: uv run --no-sync ruff format --check . ../tools
+      # mypy 증분 캐시 — 바뀐 파일만 다시 검사한다(캐시가 없으면 전부).
+      - uses: actions/cache@v6.1.0
+        with:
+          path: django/.mypy_cache
+          key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ github.sha }}
+          restore-keys: mypy-${{ matrix.python }}-${{ matrix.django }}-
       - run: uv run --no-sync mypy
       - run: uv run --no-sync python ../tools/check_tenancy.py src example
       - run: uv run --no-sync python ../tools/check_transitions.py src example
@@ -240,15 +252,15 @@ jobs:
           cache-dependency-path: |
             ui/package-lock.json
             django/example/web/package-lock.json
-      # 서로 기다릴 일이 없는 설치 셋을 한꺼번에 — 키트 UI 설치·빌드, 데모 프런트 설치, Python 설치.
-      - name: 설치(UI 빌드·데모 프런트·Python 을 겹쳐)
+      # 데모 프런트 설치는 UI 빌드(ui/dist)가 먼저 있어야 한다. Python 설치만 UI 설치·빌드와 겹친다.
+      - name: 설치(Python 을 UI 빌드와 겹쳐)
         run: |
           (cd django && uv sync --locked) &
           sync=$!
-          (cd django/example/web && npm ci) &
-          web=$!
           (cd ui && npm ci && npm run build)
-          wait "$sync" "$web"
+          wait "$sync"
+      - run: npm ci
+        working-directory: django/example/web
       - run: npm run lint && npm run typecheck
         working-directory: django/example/web
       - run: npm run build
