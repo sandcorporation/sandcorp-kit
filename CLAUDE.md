@@ -18,6 +18,16 @@ uv run python ../tools/check_tenancy.py src example   # 테넌트 격리 AST 검
 - 기본 DB 는 SQLite 메모리(단위 시험만). `SKIP LOCKED`·잠금 시험은 PostgreSQL 에서 돈다. `DB_ENGINE=postgres|mysql` 과 `DB_NAME`·`DB_USER`·`DB_PASSWORD`·`DB_HOST`·`DB_PORT` 로 바꾸고, 드라이버는 `uv sync --group postgres|mysql`.
 - 다른 Django 판: `uv sync --no-default-groups --group dev --group django61` 뒤 `uv run --no-sync …` (`django52`·`django60`·`django61` 은 서로 배타).
 
+## 명령 (`ui/` 에서)
+
+```sh
+pnpm install --frozen-lockfile           # pnpm 판은 package.json 의 packageManager(corepack enable)
+pnpm lint && pnpm typecheck && pnpm test
+```
+
+- 의존성 저장소는 기계마다 기본 하나(사용자 홈 아래)를 쓰고 워크트리는 거기서 링크·복제로 받는다. `store-dir`·`UV_CACHE_DIR` 를 저장소 안이나 워크트리별로 두지 않는다. 락파일은 `ui/pnpm-lock.yaml`(npm 락파일은 두지 않는다).
+- 데모 프런트(`django/example/web`)와 고객 쪽 설치는 npm 그대로다(납품 규약 `spec/vendor.md`).
+
 ## 시험 시간 한도
 
 - 시험 본문 CPU **1.0초**(`TEST_CPU_LIMIT`, CI 는 1.5, 0 이면 끔) — `django/conftest.py`. 조용한 기계의 목표는 0.5초.
