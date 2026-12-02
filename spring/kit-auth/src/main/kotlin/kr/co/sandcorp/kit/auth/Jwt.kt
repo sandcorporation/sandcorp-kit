@@ -122,8 +122,10 @@ object Jwt {
     private fun rsa(jwk: Map<*, *>): PublicKey =
         KeyFactory.getInstance("RSA").generatePublic(RSAPublicKeySpec(BigInteger(1, unb64(jwk["n"] as String)), BigInteger(1, unb64(jwk["e"] as String))))
 
-    private fun ed(jwk: Map<*, *>): PublicKey {
-        val raw = unb64(jwk["x"] as String)
+    private fun ed(jwk: Map<*, *>): PublicKey = ed25519Public(unb64(jwk["x"] as String))
+
+    /** 원시 32바이트(RFC 8032) 공개키. */
+    fun ed25519Public(raw: ByteArray): PublicKey {
         require(raw.size == 32)
         val odd = (raw[31].toInt() and 0x80) != 0
         val y = raw.copyOf().also { it[31] = (it[31].toInt() and 0x7f).toByte() }.reversedArray()
