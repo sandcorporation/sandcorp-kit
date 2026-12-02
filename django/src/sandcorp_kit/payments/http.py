@@ -89,10 +89,9 @@ def _strings(body: Mapping[str, object]) -> dict[str, str]:
 def payments_urls(principal_of: PrincipalOf) -> list[URLPattern]:
     @require_POST
     def prepare(request: HttpRequest) -> JsonResponse:
+        who = principal_of(request)  # 본문보다 먼저 — 로그인 안 한 요청은 본문과 무관하게 401
         body = _body(request)
-        checkout = service.prepare(
-            principal_of(request), _text(body, "order_ref"), gateway=_text(body, "gateway")
-        )
+        checkout = service.prepare(who, _text(body, "order_ref"), gateway=_text(body, "gateway"))
         return JsonResponse(
             {"payment": payment_json(checkout.payment), "checkout": checkout_json(checkout.params)},
             status=201,
@@ -101,13 +100,15 @@ def payments_urls(principal_of: PrincipalOf) -> list[URLPattern]:
 
     @require_POST
     def complete(request: HttpRequest, payment_id: str) -> JsonResponse:
-        payment = service.complete(principal_of(request), payment_id, _strings(_body(request)))
+        who = principal_of(request)
+        payment = service.complete(who, payment_id, _strings(_body(request)))
         return JsonResponse(payment_json(payment), json_dumps_params=_DUMPS)
 
     @require_POST
     def confirm(request: HttpRequest, payment_id: str) -> JsonResponse:
+        who = principal_of(request)
         token = _text(_body(request), "payment_token")
-        payment = service.confirm_manual(principal_of(request), payment_id, token)
+        payment = service.confirm_manual(who, payment_id, token)
         return JsonResponse(payment_json(payment), json_dumps_params=_DUMPS)
 
     @require_GET

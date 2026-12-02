@@ -10,7 +10,7 @@ class Migration(migrations.Migration):
     initial = True
 
     dependencies = [
-        ("kit_core", "0006_slot_binding"),
+        ("kit_core", "0001_initial"),
     ]
 
     operations = [

@@ -410,7 +410,8 @@ def _reconcile(payment: Payment) -> Payment:
         snap = _fetch(current)
     except (Transient, Uncertain):
         return current
-    return current if snap is None else _settle(current, snap)
+    # PG 에 기록이 없으면(`_fetch` 가 `ready` 로 돌렸다) 돌린 뒤의 행을 돌려준다
+    return _fresh(current) if snap is None else _settle(current, snap)
 
 
 # --- 결제 완료 ---

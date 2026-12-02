@@ -1,0 +1,64 @@
+{
+  "version": "2022-11-16",
+  "paymentKey": "tgen_20260302100005aBcDe",
+  "type": "NORMAL",
+  "orderId": "01JTOSSORDER00000000000001",
+  "orderName": "수강료 — 기초 드로잉",
+  "mId": "tvivarepublica",
+  "currency": "KRW",
+  "method": "카드",
+  "totalAmount": 15000,
+  "balanceAmount": 10000,
+  "status": "PARTIAL_CANCELED",
+  "requestedAt": "2026-03-02T10:00:00+09:00",
+  "approvedAt": "2026-03-02T10:00:05+09:00",
+  "useEscrow": false,
+  "lastTransactionKey": "txrd_cancel0000000000000000001",
+  "suppliedAmount": 13636,
+  "vat": 1364,
+  "cultureExpense": false,
+  "taxFreeAmount": 0,
+  "taxExemptionAmount": 0,
+  "cancels": [
+    {
+      "cancelAmount": 5000,
+      "cancelReason": "고객 요청",
+      "taxFreeAmount": 0,
+      "taxExemptionAmount": 0,
+      "refundableAmount": 10000,
+      "canceledAt": "2026-03-03T09:00:00+09:00",
+      "transactionKey": "txrd_cancel0000000000000000001",
+      "receiptKey": null,
+      "cancelStatus": "DONE",
+      "cancelRequestId": null
+    }
+  ],
+  "isPartialCancelable": true,
+  "card": {
+    "amount": 15000,
+    "issuerCode": "61",
+    "acquirerCode": "31",
+    "number": "43301234****123*",
+    "installmentPlanMonths": 0,
+    "isInterestFree": false,
+    "interestPayer": null,
+    "approveNo": "00000000",
+    "useCardPoint": false,
+    "cardType": "신용",
+    "ownerType": "개인",
+    "acquireStatus": "READY"
+  },
+  "virtualAccount": null,
+  "secret": "ps_FAKE_SECRET_FOR_MASKING_TEST",
+  "country": "KR",
+  "failure": null,
+  "easyPay": null,
+  "cashReceipt": null,
+  "metadata": null,
+  "receipt": {
+    "url": "https://dashboard.example.com/receipt/redirection?transactionId=tgen_20260302100005aBcDe"
+  },
+  "checkout": {
+    "url": "https://api.example.com/v1/payments/tgen_20260302100005aBcDe/checkout"
+  }
+}

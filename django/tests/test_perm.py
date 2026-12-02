@@ -94,7 +94,13 @@ def test_bad_declaration_is_a_config_error(roles_setting: dict[str, object]) -> 
 @pytest.mark.django_db
 def test_session_scopes_are_union_of_roles(hanbit: Tenant) -> None:
     m = member(hanbit, "kim", "staff", "viewer")
-    assert membership_scopes(m.pk) == {"booking.read", "booking.update", "audit.read"}
+    assert membership_scopes(m.pk) == {
+        "booking.read",
+        "booking.update",
+        "audit.read",
+        "payments.pay",
+        "payments.read",
+    }
     m.status = Membership.Status.DISABLED
     m.save()
     assert membership_scopes(m.pk) == frozenset()
@@ -208,13 +214,33 @@ def test_role_changes_are_audited_and_signalled(hanbit: Tenant) -> None:
             "role",
             {
                 "key": [None, "tutor"],
-                "scopes": [None, ["audit.read", "booking.read", "booking.update"]],
+                "scopes": [
+                    None,
+                    [
+                        "audit.read",
+                        "booking.read",
+                        "booking.update",
+                        "payments.pay",
+                        "payments.read",
+                    ],
+                ],
             },
         ),
         (
             "perm.role.updated",
             "role",
-            {"scopes": [["audit.read", "booking.read", "booking.update"], ["booking.read"]]},
+            {
+                "scopes": [
+                    [
+                        "audit.read",
+                        "booking.read",
+                        "booking.update",
+                        "payments.pay",
+                        "payments.read",
+                    ],
+                    ["booking.read"],
+                ]
+            },
         ),
         ("perm.role.unassigned", "membership", {"roles": [["staff", "viewer"], ["staff"]]}),
     ]
