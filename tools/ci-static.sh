@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # DB 칸의 정적 검사(ruff·mypy·키트 AST 검사)를 서로 겹쳐 돌린다 — 모두 시험 전에 끝나며 시험과는 겹치지 않는다
 # (시험과 겹치면 코어 둘 러너에서 서로 느려졌다, #151). 하나라도 실패하면 실패. `django/` 에서 부른다.
+# 바이트코드(`compileall`)도 여기서 미리 만든다 — 새 러너의 새 venv 는 .pyc 가 없어 시험이 첫 import 마다
+# 컴파일해 전체 시험이 약 10% 느렸다(로컬 8.5초). 병렬 컴파일은 1초 안팎이고 정적 검사와 겹친다(#161).
 set -u
 out=$(mktemp -d)
-names=(ruff-check ruff-format mypy tenancy transitions effects adapters)
+names=(ruff-check ruff-format mypy tenancy transitions effects adapters bytecode)
 cmds=(
   "uv run --no-sync ruff check . ../tools"
   "uv run --no-sync ruff format --check . ../tools"
@@ -12,6 +14,7 @@ cmds=(
   "uv run --no-sync python ../tools/check_transitions.py src example"
   "uv run --no-sync python ../tools/check_effects.py src example"
   "uv run --no-sync python ../tools/check_adapters.py src example"
+  "uv run --no-sync python -m compileall -q -j 0 .venv/lib src tests example ../tools || true"
 )
 pids=()
 for i in "${!cmds[@]}"; do

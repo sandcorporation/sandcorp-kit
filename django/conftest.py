@@ -218,6 +218,20 @@ def _worker_without_jobs_step(request: pytest.FixtureRequest) -> Generator[None]
 
 
 @pytest.fixture(autouse=True, scope="session")
+def _prestarted_renderer(_kit_testing: None) -> Generator[None]:
+    """문서 렌더러(미리 띄운 forkserver)는 WeasyPrint 를 적재하느라 첫 렌더링이 1~1.5초(CI) 걸린다.
+    시험 시작에 띄워 두면 다른 프로세스에서 일이 먼저 끝나 있다(시험이 죽이거나 내려도 다음 렌더링이
+    새로 띄운다).
+    """
+    from sandcorp_kit.documents import render
+
+    if render._use_forkserver():
+        render._get_forkserver()
+    yield
+    render.stop_forkserver()
+
+
+@pytest.fixture(autouse=True, scope="session")
 def _cached_pem_loading() -> Generator[None]:
     """같은 PEM 을 읽는 데 RSA 2048 은 11ms 다 — 시험은 고정 키를 시험마다 새로 넣고 서명
     때마다 읽어 전체 시험의 3% 를 썼다. 시험에서만 (PEM, 알고리즘) 별로 한 번만 읽는다

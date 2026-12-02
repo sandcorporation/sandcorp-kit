@@ -18,6 +18,7 @@ import socket
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -542,12 +543,13 @@ GIANT = "<table>" + "<tr><td>가</td><td>나</td><td>다</td></tr>" * 150_000 + 
 def _watch(act: Callable[[int], None], **options: object) -> Watched:
     """거대 표를 렌더링하는 동안 갈라진 자식을 /proc 으로 보고(한도가 걸린 뒤) `act(pid)`."""
     seen: dict[str, Any] = {}
+    rendered = threading.Event()  # 렌더링이 끝났다 — 못 본 자식을 마감(8초)까지 더 찾지 않는다
 
     def watch() -> None:
         if sys.platform != "linux":
             return
         deadline = time.monotonic() + 8
-        while time.monotonic() < deadline:
+        while not rendered.is_set() and time.monotonic() < deadline:
             for pid in _children(render.forkserver_pid()):
                 try:  # 앞 렌더링의 자식이 막 끝났을 수 있다
                     limits = Path(f"/proc/{pid}/limits").read_text()
@@ -567,6 +569,8 @@ def _watch(act: Callable[[int], None], **options: object) -> Watched:
             time.sleep(0.005)
 
     reason: str | None = None
+    # 미리 띄운 렌더러가 떠 있게 한다 — 기동이 짧은 시간 한도(0.7초) 안에 들면 자식을 못 본다.
+    render.render(wrap_html("<p>가</p>", title="t"), {})
     _t0 = time.monotonic()
     with with_documents(**options), ThreadPoolExecutor(max_workers=1) as pool:
         watcher = pool.submit(watch)
@@ -574,6 +578,8 @@ def _watch(act: Callable[[int], None], **options: object) -> Watched:
             render.render(wrap_html(GIANT, title="t"), {})
         except RenderFailed as failed:
             reason = failed.reason
+        finally:
+            rendered.set()
         _t1 = time.monotonic()
         watcher.result()
     import warnings
