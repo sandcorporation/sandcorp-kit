@@ -108,7 +108,8 @@ test("로그인 next 벡터 — 바깥 출처는 기본 경로로", async ({ pag
     await page.getByLabel("아이디").fill("viewer");
     await page.getByLabel("비밀번호").fill("x");
     await page.getByRole("button", { name: "로그인" }).click();
-    await page.waitForURL((url) => url.pathname !== "/login");
+    // 판정은 착지한 주소뿐이다 — 착지 화면이 다 그려지기(load)까지 기다리지 않는다.
+    await page.waitForURL((url) => url.pathname !== "/login", { waitUntil: "commit" });
     const landed = new URL(page.url());
     expect([JSON.stringify(next), landed.origin, landed.pathname]).toEqual([
       JSON.stringify(next),

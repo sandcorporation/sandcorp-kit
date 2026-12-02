@@ -296,16 +296,21 @@ jobs:
           path: django/example/web/.next/cache
           key: next-${{ hashFiles('django/example/web/package-lock.json') }}-${{ github.sha }}
           restore-keys: next-${{ hashFiles('django/example/web/package-lock.json') }}-
-      # 시험용 Django(마이그레이션·씨앗)를 설치·빌드와 겹쳐 띄운다. 값은 playwright.config.ts 와 같다.
+      # 시험용 Django(마이그레이션·씨앗)를 설치·빌드와 겹쳐 띄우고, 공개 모드 Django 의 파일 DB(씨앗·점검)도
+      # 미리 만들어 둔다. 값은 playwright.config.ts 와 같다. 씨앗과 서버는 데모 시각 기준점(DEMO_STARTED)을 나눠 쓴다.
       - name: 설치(Django 를 UI 설치·빌드와 겹쳐)
         env:
           NM_HIT: ${{ steps.nm.outputs.cache-hit }}
         run: |
           (cd django && uv sync --locked)
+          export DEMO_STARTED="$(date +%s)"
+          echo "DEMO_STARTED=$DEMO_STARTED" >> "$GITHUB_ENV"
           DJANGO_PORT=8765 \
           DEMO_WEB_ORIGINS=http://localhost:3101,http://localhost:3102,http://localhost:3103,http://localhost:3104,http://localhost:3105 \
           setsid django/example/web/e2e/serve-django.sh > "$RUNNER_TEMP/django.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/django.pid"
+          (KIT_E2E_PUBLIC=prepare django/example/web/e2e/serve-public.sh > "$RUNNER_TEMP/public.log" 2>&1;
+            echo $? > "$RUNNER_TEMP/public.status") &
           # 데모 프런트 설치는 UI 빌드(ui/dist)가 먼저 있어야 한다.
           (cd ui && pnpm install --frozen-lockfile && pnpm build)
           if [ "$NM_HIT" != true ]; then (cd django/example/web && npm ci --no-audit --no-fund); fi
@@ -344,8 +349,12 @@ jobs:
       # 같은 포트(빌드에 박힌 넘길 곳)를 쓰므로 위 Django 를 먼저 내린다.
       - run: |
           kill -- -"$(cat "$RUNNER_TEMP/django.pid")"
+          for _ in $(seq 120); do [ -f "$RUNNER_TEMP/public.status" ] && break; sleep 0.5; done
+          [ "$(cat "$RUNNER_TEMP/public.status")" = 0 ] || { cat "$RUNNER_TEMP/public.log"; exit 1; }
           npx playwright test -c playwright.public.config.ts
         working-directory: django/example/web
+        env:
+          KIT_E2E_PUBLIC: prepared
       - if: failure()
         run: tail -60 "$RUNNER_TEMP/django.log" || true
       - if: failure()

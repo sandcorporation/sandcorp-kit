@@ -105,9 +105,15 @@ export async function expectLaidOut(page: Page, required: readonly Locator[]): P
   expect(overlaps).toEqual([]);
 }
 
-/** 접근성 심각(serious·critical) 위반 0(M8 ⑤). */
+/**
+ * 접근성 심각(serious·critical) 위반 0(M8 ⑤).
+ *
+ * 단일 프레임 모드(`setLegacyMode`)로 돈다 — 기본 모드는 프레임마다 `runPartial` 뒤 빈 페이지를 하나 더
+ * 열어 axe 를 다시 주입하고 `finishRun` 한다(화면당 약 0.2초 더). 데모 화면에는 iframe 이 없어 결과가 같다
+ * (화면 6 × 타입 3 에서 위반·통과·미확정 목록 일치 확인, #151).
+ */
 export async function expectNoSeriousA11y(page: Page): Promise<void> {
-  const result = await new AxeBuilder({ page }).analyze();
+  const result = await new AxeBuilder({ page }).setLegacyMode().analyze();
   const serious = result.violations
     .filter((v) => v.impact === "serious" || v.impact === "critical")
     .flatMap((v) =>
