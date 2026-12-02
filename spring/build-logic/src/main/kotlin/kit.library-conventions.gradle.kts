@@ -20,6 +20,11 @@ java {
     withSourcesJar()
 }
 
+allOpen {
+    // JPA 엔티티는 지연 로딩용 대리 객체(프록시)를 만들 수 있게 연다.
+    annotations("jakarta.persistence.Entity", "jakarta.persistence.MappedSuperclass", "jakarta.persistence.Embeddable")
+}
+
 kotlin {
     jvmToolchain(21)
     compilerOptions {

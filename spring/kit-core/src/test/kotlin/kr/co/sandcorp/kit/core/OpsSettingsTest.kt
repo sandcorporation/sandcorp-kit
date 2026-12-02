@@ -5,7 +5,7 @@ import kr.co.sandcorp.kit.core.errors.InvalidArgs
 import kr.co.sandcorp.kit.core.errors.KitConfigError
 import kr.co.sandcorp.kit.core.errors.NotPermitted
 import kr.co.sandcorp.kit.core.ext.TenantContext
-import kr.co.sandcorp.kit.core.ids.Ulid
+import kr.co.sandcorp.kit.core.tenancy.Tenant
 import kr.co.sandcorp.kit.core.ops.GLOBAL_SCOPE_KEY
 import kr.co.sandcorp.kit.core.ops.KitOpsNotMigrated
 import kr.co.sandcorp.kit.core.ops.OpsActor
@@ -55,7 +55,11 @@ class OpsSettingsTest {
     private val window = declarations.declare("booking.window", OpsDuration(Duration.ofMinutes(1), Duration.ofDays(30)), Duration.ofDays(7), OpsScope.TENANT, "예약 창")
 
     private fun service() = OpsSettingsService(
-        em, transactions, declarations, TenantContext { tenant }, events = ApplicationEventPublisher { published += it as OpsSettingsChanged },
+        em, transactions, declarations, object : TenantContext {
+            override fun currentSlug() = tenant
+
+            override fun currentId() = tenant
+        }, events = ApplicationEventPublisher { published += it as OpsSettingsChanged },
     )
 
     private fun tx(block: () -> Unit) = TransactionTemplate(transactions).executeWithoutResult { block() }
@@ -67,7 +71,8 @@ class OpsSettingsTest {
         tx {
             em.createQuery("delete from OpsSettingChange").executeUpdate()
             em.createQuery("delete from OpsSettingsRow").executeUpdate()
-            em.persist(OpsSettingsRow(Ulid.next(), GLOBAL_SCOPE_KEY, null, emptyMap(), 0))
+            em.persist(OpsSettingsRow(null, GLOBAL_SCOPE_KEY, null, emptyMap(), 0))
+            listOf("t1", "t2").forEach { if (em.find(Tenant::class.java, it) == null) em.persist(Tenant(it, it, it)) }
         }
     }
 
@@ -118,7 +123,7 @@ class OpsSettingsTest {
         val ops = service()
         ops.update(OpsActor.cli(), mapOf("booking.cancel_hours" to 6, "booking.auto_confirm" to true, "booking.window" to 3600), "t1", "정책 변경")
         val t1 = row("t1")!!
-        assertEquals(1L, t1.version)
+        assertEquals(1, t1.version)
         assertEquals(mapOf<String, Any?>("booking.cancel_hours" to 6, "booking.auto_confirm" to true, "booking.window" to 3600), t1.values.mapValues { (it.value as? Number)?.toInt() ?: it.value })
         val rows = history()
         assertEquals(listOf("booking.auto_confirm", "booking.cancel_hours", "booking.window"), rows.map { it.name })
@@ -129,7 +134,7 @@ class OpsSettingsTest {
         assertEquals("t1", published.single().tenantId)
         // 같은 값을 다시 쓰면 아무것도 쓰지 않는다
         ops.update(OpsActor.cli(), mapOf("booking.cancel_hours" to 6), "t1", "같은 값")
-        assertEquals(1L, row("t1")!!.version)
+        assertEquals(1, row("t1")!!.version)
         assertEquals(3, history().size)
         assertEquals(1, published.size)
         tenant = "t1"

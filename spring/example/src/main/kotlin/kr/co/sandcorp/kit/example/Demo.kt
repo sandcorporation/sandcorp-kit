@@ -31,9 +31,10 @@ import org.springframework.web.bind.annotation.RestController
 
 /** 환영 기록 — 구독자가 DB 에 쓰는 것(구독자 효과는 DB 쓰기와 follow_up 뿐). */
 @Entity
+@jakarta.persistence.Table(name = "welcome_log")
 class WelcomeLog(
-    @Id @GeneratedValue var id: Long? = null,
-    @Column(nullable = false) var eventId: String = "",
+    @Id @GeneratedValue(strategy = jakarta.persistence.GenerationType.IDENTITY) var id: Long? = null,
+    @Column(name = "event_id", nullable = false) var eventId: String = "",
 )
 
 @Component

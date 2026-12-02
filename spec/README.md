@@ -6,6 +6,7 @@
 |---|---|
 | `modules/<모듈>.md` | 데이터 모델·인터페이스·이벤트 |
 | `vectors/<모듈>/*.json` | 적합성 시험 벡터(입력→기대 출력) |
+| `schema/tables.json` | 키트 표·열·종류·제약(Django 모델에서 뽑은 기록). Spring 이전 파일(Flyway)이 같은 표를 만드는지 `SchemaContractTest` 가 맞춘다 |
 | `openapi/` | HTTP 규약(목록 쿼리·오류·AI 승인·엑셀 가져오기) |
 | `events.md` | 이벤트 이름·본문 목록 |
 

@@ -17,7 +17,7 @@ import java.time.Instant
 
 /** 구독 배달 처리 기록 — 영속 tombstone(지우지 않는다). [eventKey] 는 [eventKey] 함수의 값이고 다섯 칸은 조회·운영용이다. */
 @Entity
-@Table(name = "kit_core_processed_event", uniqueConstraints = [jakarta.persistence.UniqueConstraint(name = PROCESSED_UNIQUE_KEY, columnNames = ["event_key"])])
+@Table(name = "kit_core_processedevent", uniqueConstraints = [jakarta.persistence.UniqueConstraint(name = PROCESSED_UNIQUE_KEY, columnNames = ["event_key"])])
 class ProcessedEvent(
     @Id @Column(length = 26) var id: String = "",
     @Column(name = "event_key", length = 64, nullable = false) var eventKey: String = "",
@@ -86,7 +86,7 @@ class EventDelivery(private val em: EntityManager, transactions: PlatformTransac
     }
 
     private companion object {
-        const val INSERT = "insert into kit_core_processed_event (id, event_key, tenant_id, source, name, subscriber_group, event_id, processed_at) values (?, ?, ?, ?, ?, ?, ?, ?)"
+        const val INSERT = "insert into kit_core_processedevent (id, event_key, tenant_id, source, name, subscriber_group, event_id, processed_at) values (?, ?, ?, ?, ?, ?, ?, ?)"
     }
 
     private fun violatesProcessedKey(error: Throwable): Boolean = generateSequence(error) { it.cause }.any { cause ->

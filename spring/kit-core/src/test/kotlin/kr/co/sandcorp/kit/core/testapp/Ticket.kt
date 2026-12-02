@@ -1,10 +1,13 @@
 package kr.co.sandcorp.kit.core.testapp
 
+import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.EnumType
 import jakarta.persistence.Enumerated
 import jakarta.persistence.GeneratedValue
+import jakarta.persistence.GenerationType
 import jakarta.persistence.Id
+import jakarta.persistence.Table
 import kr.co.sandcorp.kit.core.ext.KitRuntime
 import kr.co.sandcorp.kit.core.ext.KitTesting
 import kr.co.sandcorp.kit.core.transitions.ANY
@@ -18,11 +21,12 @@ enum class TicketStatus { PENDING, RUNNING, DONE, FAILED, DEAD }
 
 /** 시험 모델 — 임대 만료 회수 claim·ANY·manual 간선을 모두 쓴다(`kit_testapp.Ticket`). */
 @Entity
+@Table(name = "kit_testapp_ticket")
 class Ticket(
-    @Id @GeneratedValue var id: Long? = null,
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY) var id: Long? = null,
     @Enumerated(EnumType.STRING) var status: TicketStatus = TicketStatus.PENDING,
     var attempts: Int = 0,
-    var lockedUntil: Instant? = null,
+    @Column(name = "locked_until") var lockedUntil: Instant? = null,
     var note: String = "",
 )
 

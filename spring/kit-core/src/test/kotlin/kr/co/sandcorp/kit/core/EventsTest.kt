@@ -60,7 +60,10 @@ class EventsTest {
 
     @BeforeEach
     fun clean() {
-        TransactionTemplate(transactions).executeWithoutResult { em.createQuery("delete from ProcessedEvent").executeUpdate() }
+        TransactionTemplate(transactions).executeWithoutResult {
+            em.createQuery("delete from ProcessedEvent").executeUpdate()
+            listOf("T1", "T2").forEach { if (em.find(kr.co.sandcorp.kit.core.tenancy.Tenant::class.java, it) == null) em.persist(kr.co.sandcorp.kit.core.tenancy.Tenant(it, it, it)) }
+        }
     }
 
     @TestFactory

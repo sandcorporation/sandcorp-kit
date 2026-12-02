@@ -26,17 +26,58 @@ import kr.co.sandcorp.kit.core.outbound.publicTransmitter
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.AutoConfigurationPackage
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.ApplicationContext
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.context.annotation.Bean
 import org.springframework.transaction.PlatformTransactionManager
+import kr.co.sandcorp.kit.core.schema.KitSchemaMigrator
+import kr.co.sandcorp.kit.core.tenancy.Scoped
+import kr.co.sandcorp.kit.core.tenancy.TenantGuard
+import kr.co.sandcorp.kit.core.tenancy.TenantHolder
+import kr.co.sandcorp.kit.core.tenancy.TenantService
+import kr.co.sandcorp.kit.core.tenancy.UnscopedAudit
+import org.springframework.beans.factory.ObjectProvider
+import org.springframework.beans.factory.SmartInitializingSingleton
+import org.springframework.boot.hibernate.autoconfigure.HibernatePropertiesCustomizer
+import kr.co.sandcorp.kit.core.schema.KitSchemaOrdering
+import javax.sql.DataSource
 
 /** 키트 코어를 앱에 조립한다. 앱이 같은 형식의 빈을 내면 앱의 것이 이긴다. */
-@AutoConfiguration
+@AutoConfiguration(afterName = ["org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration"])
 @AutoConfigurationPackage(basePackages = ["kr.co.sandcorp.kit.core"]) // 키트 엔티티(처리 표·운영 설정 표)를 JPA 가 읽게 한다
 @EnableConfigurationProperties(KitProperties::class)
 class KitAutoConfiguration {
+    // --- 키트 표(Flyway) ---
+
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = "sandcorp.kit.schema", name = ["enabled"], havingValue = "true", matchIfMissing = true)
+    fun kitSchemaMigrator(dataSource: DataSource): KitSchemaMigrator = KitSchemaMigrator(dataSource)
+
+    // --- 테넌트 ---
+
+    @Bean
+    @ConditionalOnMissingBean
+    fun tenantService(em: EntityManager, transactions: PlatformTransactionManager, props: KitProperties): TenantService = TenantService(em, transactions, props)
+
+    @Bean
+    @ConditionalOnMissingBean(TenantContext::class)
+    fun tenantContext(): TenantContext = TenantHolder()
+
+    /** 문맥 모드(단일·다중)를 정하고 단일이면 기본 테넌트를 만들어 올린다. */
+    @Bean
+    fun kitTenantBootstrap(tenants: TenantService): SmartInitializingSingleton = SmartInitializingSingleton { tenants.configure() }
+
+    /** 저장 때 테넌트·FK 대상을 검사한다(교차 테넌트 참조 거부). */
+    @Bean
+    fun kitTenantGuard(): HibernatePropertiesCustomizer = HibernatePropertiesCustomizer { it["hibernate.session_factory.interceptor"] = TenantGuard() }
+
+    @Bean
+    @ConditionalOnMissingBean
+    fun scoped(em: EntityManager, audit: ObjectProvider<UnscopedAudit>): Scoped = Scoped(em, audit.getIfAvailable())
+
     @Bean
     @ConditionalOnMissingBean
     fun errorBoundary(events: ApplicationEventPublisher): ErrorBoundary = ErrorBoundary { events.publishEvent(it) }
@@ -89,6 +130,13 @@ class KitAutoConfiguration {
     ): OpsSettingsService = OpsSettingsService(
         em, transactions, declarations, tenants.getIfAvailable { TenantContext.NONE }, guard.getIfAvailable { OpsWriteGuard.TRUSTED_ONLY }, events,
     )
+
+    companion object {
+        /** JPA·고객 Flyway 가 키트 이전을 기다리게 한다 — 빈 후처리기라 정적 팩터리여야 한다. */
+        @Bean
+        @JvmStatic
+        fun kitSchemaOrdering(): KitSchemaOrdering = KitSchemaOrdering()
+    }
 
     // --- 바깥 HTTP 관문 ---
 

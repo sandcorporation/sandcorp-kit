@@ -2,6 +2,8 @@ plugins { id("kit.library-conventions") }
 
 dependencies {
     api(project(":kit-core"))
+    api(project(":kit-perm"))
+    api(project(":kit-audit"))
     compileOnly("org.springframework.boot:spring-boot-starter-web")
 
     testImplementation("org.springframework.boot:spring-boot-starter-web")

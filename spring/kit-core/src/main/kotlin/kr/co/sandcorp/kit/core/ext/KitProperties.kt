@@ -19,6 +19,9 @@ class OutboundProperties(
 /** 이벤트 구독 설정(`sandcorp.kit.events.*`) — [replayDays] 는 수신 기한. */
 class EventsProperties(var replayDays: Int = 400)
 
+/** `sandcorp.kit.schema` — 키트 표 이전(Flyway). 끄면 앱이 같은 표를 직접 만든다. */
+class SchemaProperties(var enabled: Boolean = true)
+
 /**
  * 키트 설정(`sandcorp.kit.*`) — Django 의 `SANDCORP_KIT` 에 해당한다.
  *
@@ -38,16 +41,24 @@ class KitProperties {
     var adapters: Map<String, Map<String, Map<String, AccountConfig>>> = emptyMap()
     var outbound: OutboundProperties = OutboundProperties()
     var events: EventsProperties = EventsProperties()
+    var schema: SchemaProperties = SchemaProperties()
 
     val multiTenant: Boolean get() = tenancy == "multi"
 }
 
 /** 요청·작업의 문맥 테넌트 — 코어 테넌트 문맥(S02)이 구현한다. 단일 테넌트·문맥 없음은 `null`. */
-fun interface TenantContext {
+interface TenantContext {
     fun currentSlug(): String?
 
+    /** 테넌트 id(ULID). 운영 설정의 범위 키·감사의 `tenant_id` 가 이것이다. */
+    fun currentId(): String?
+
     companion object {
-        val NONE = TenantContext { null }
+        val NONE = object : TenantContext {
+            override fun currentSlug(): String? = null
+
+            override fun currentId(): String? = null
+        }
     }
 }
 

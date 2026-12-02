@@ -6,9 +6,10 @@ import jakarta.persistence.Convert
 import jakarta.persistence.Converter
 import jakarta.persistence.Entity
 import jakarta.persistence.EntityManager
+import jakarta.persistence.GeneratedValue
+import jakarta.persistence.GenerationType
 import jakarta.persistence.Id
 import jakarta.persistence.LockModeType
-import jakarta.persistence.Lob
 import jakarta.persistence.Table
 import jakarta.persistence.UniqueConstraint
 import kr.co.sandcorp.kit.core.clock.KitClock
@@ -18,7 +19,6 @@ import kr.co.sandcorp.kit.core.errors.KitConfigError
 import kr.co.sandcorp.kit.core.errors.NotPermitted
 import kr.co.sandcorp.kit.core.errors.Rejected
 import kr.co.sandcorp.kit.core.ext.TenantContext
-import kr.co.sandcorp.kit.core.ids.Ulid
 import org.slf4j.LoggerFactory
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.transaction.PlatformTransactionManager
@@ -81,30 +81,31 @@ class JsonMapConverter : AttributeConverter<Map<String, Any?>, String> {
         if (dbData.isNullOrEmpty()) emptyMap() else MAPPER.readValue(dbData, Map::class.java) as Map<String, Any?>
 }
 
-/** 범위(전역 `*` 또는 테넌트) 하나의 값 묶음. [version] 은 값이 바뀔 때마다 오른다. */
+/** 범위(전역 `*` 또는 테넌트 id) 하나의 값 묶음. [version] 은 값이 바뀔 때마다 오른다. */
 @Entity
-@Table(name = "kit_core_ops_settings", uniqueConstraints = [UniqueConstraint(name = OPS_UNIQUE_KEY, columnNames = ["scope_key"])])
+@Table(name = "kit_core_opssettings", uniqueConstraints = [UniqueConstraint(name = OPS_UNIQUE_KEY, columnNames = ["scope_key"])])
 class OpsSettingsRow(
-    @Id @Column(length = 26) var id: String = "",
-    @Column(name = "scope_key", length = 64, nullable = false) var scopeKey: String = "",
-    @Column(name = "tenant_id", length = 64) var tenantId: String? = null,
-    @Lob @Column(name = "values_json", nullable = false) @Convert(converter = JsonMapConverter::class) var values: Map<String, Any?> = emptyMap(),
-    @Column(nullable = false) var version: Long = 0,
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY) var id: Long? = null,
+    @Column(name = "scope_key", length = 26, nullable = false) var scopeKey: String = "",
+    @Column(name = "tenant_id", length = 26) var tenantId: String? = null,
+    @Column(name = "`values`", nullable = false, columnDefinition = "text") @Convert(converter = JsonMapConverter::class) var values: Map<String, Any?> = emptyMap(),
+    @Column(nullable = false) var version: Int = 0,
 )
 
 /** 바꾼 이름 하나에 행 하나. */
 @Entity
-@Table(name = "kit_core_ops_setting_change")
+@Table(name = "kit_core_opssettingchange")
 class OpsSettingChange(
-    @Id @Column(length = 26) var id: String = "",
-    @Column(name = "scope_key", length = 64, nullable = false) var scopeKey: String = "",
-    @Column(name = "tenant_id", length = 64) var tenantId: String? = null,
-    @Column(length = 200, nullable = false) var name: String = "",
-    @Lob @Column(name = "before_json") var before: String? = null,
-    @Lob @Column(name = "after_json") var after: String? = null,
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY) var id: Long? = null,
+    @Column(name = "scope_key", length = 26, nullable = false) var scopeKey: String = "",
+    @Column(name = "tenant_id", length = 26) var tenantId: String? = null,
+    @Column(length = 100, nullable = false) var name: String = "",
+    @Column(columnDefinition = "text") var before: String? = null,
+    @Column(columnDefinition = "text") var after: String? = null,
+    @Column(name = "actor_user_id", length = 64, nullable = false) var actorUserId: String = "",
     @Column(name = "actor_sub", length = 200, nullable = false) var actorSub: String = "",
-    @Column(length = 20, nullable = false) var via: String = "",
-    @Column(length = 500, nullable = false) var reason: String = "",
+    @Column(length = 16, nullable = false) var via: String = "",
+    @Column(nullable = false, columnDefinition = "text") var reason: String = "",
     @Column(name = "at", nullable = false) var at: Instant = Instant.EPOCH,
 )
 
@@ -173,7 +174,7 @@ class OpsSettingsService(
     class Resolved<T : Any>(val value: T, val stored: Any?, val source: String)
 
     /** 값·저장 모양·출처(`tenant`·`global`·`default`). */
-    fun <T : Any> resolve(setting: OpsSetting<T>, tenantKey: String? = tenants.currentSlug()): Resolved<T> {
+    fun <T : Any> resolve(setting: OpsSetting<T>, tenantKey: String? = tenants.currentId()): Resolved<T> {
         val snapshot = snapshot(tenantKey)
         val order = if (setting.scope == OpsScope.TENANT && tenantKey != null) {
             listOf("tenant" to snapshot.tenant, "global" to snapshot.global)
@@ -238,7 +239,7 @@ class OpsSettingsService(
             } else {
                 em.createQuery("select r from OpsSettingsRow r where r.scopeKey = :k", OpsSettingsRow::class.java)
                     .setParameter("k", scopeKey).setLockMode(LockModeType.PESSIMISTIC_WRITE).resultList.singleOrNull()
-                    ?: OpsSettingsRow(Ulid.next(), scopeKey, tenantId, emptyMap(), 0).also { em.persist(it) }
+                    ?: OpsSettingsRow(null, scopeKey, tenantId, emptyMap(), 0).also { em.persist(it) }
             }
             val merged = LinkedHashMap(row.values)
             val changes = LinkedHashMap<String, Pair<Any?, Any?>>()
@@ -255,8 +256,8 @@ class OpsSettingsService(
             for ((name, change) in changes) {
                 em.persist(
                     OpsSettingChange(
-                        Ulid.next(), scopeKey, tenantId, name, change.first?.let(MAPPER::writeValueAsString), change.second?.let(MAPPER::writeValueAsString),
-                        actor.sub, actor.via, reason, at,
+                        null, scopeKey, tenantId, name, change.first?.let(MAPPER::writeValueAsString), change.second?.let(MAPPER::writeValueAsString),
+                        "", actor.sub, actor.via, reason, at,
                     ),
                 )
             }

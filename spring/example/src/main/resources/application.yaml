@@ -3,9 +3,13 @@ spring:
     name: booking-settlement-example
   datasource:
     url: jdbc:h2:mem:example;DB_CLOSE_DELAY=-1
+  flyway:
+    # 키트 이전이 먼저 돌아 스키마가 비어 있지 않으므로 앱 이력 표는 기준선(0)에서 시작한다.
+    baseline-on-migrate: true
+    baseline-version: "0"
   jpa:
     hibernate:
-      ddl-auto: update
+      ddl-auto: validate
     open-in-view: false
 
 sandcorp:
