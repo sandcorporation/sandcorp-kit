@@ -86,7 +86,7 @@ def parse_typ(raw: object) -> tuple[str, ...]:
 
 
 def parse_check_nbf(raw: object) -> bool:
-    """`TRUSTED_ISSUERS[i]["check_nbf"]` 읽기: 없으면 True, 불리언만(아니면 `ImproperlyConfigured`)."""
+    """`TRUSTED_ISSUERS[i]["check_nbf"]` 읽기: 없으면 True, 불리언만. 틀리면 설정 오류."""
     if raw is None:
         return True
     if not isinstance(raw, bool):
