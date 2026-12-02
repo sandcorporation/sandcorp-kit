@@ -1,0 +1,58 @@
+package kr.co.sandcorp.kit.core.ext
+
+import org.springframework.boot.context.properties.ConfigurationProperties
+
+/** 계정 하나 — `id` 는 불변 바깥 계정 ID, `tenants` 는 slug 목록 또는 `"*"`(다중 테넌트의 per_tenant 자리는 필수). */
+class AccountConfig(
+    var id: String? = null,
+    var options: Map<String, Any?> = emptyMap(),
+    var tenants: Any? = null,
+)
+
+/**
+ * 키트 설정(`sandcorp.kit.*`) — Django 의 `SANDCORP_KIT` 에 해당한다.
+ *
+ * - `slots`: 자리 이름 → 바인딩. 단수는 어댑터 이름 또는 `{adapter, account}`, keyed 는 `{키: 위 값}`.
+ * - `adapters`: 자리 이름 → 어댑터 이름 → 계정 별칭 → [AccountConfig].
+ */
+@ConfigurationProperties("sandcorp.kit")
+class KitProperties {
+    var demoMode: Boolean = false
+    var demoLive: Boolean = false
+    var allowFake: Boolean = false
+    var testing: Boolean = false
+
+    /** `single`(기본) 또는 `multi`. */
+    var tenancy: String = "single"
+    var slots: Map<String, Any?> = emptyMap()
+    var adapters: Map<String, Map<String, Map<String, AccountConfig>>> = emptyMap()
+
+    val multiTenant: Boolean get() = tenancy == "multi"
+}
+
+/** 요청·작업의 문맥 테넌트 — 코어 테넌트 문맥(S02)이 구현한다. 단일 테넌트·문맥 없음은 `null`. */
+fun interface TenantContext {
+    fun currentSlug(): String?
+
+    companion object {
+        val NONE = TenantContext { null }
+    }
+}
+
+/** 테넌트별 바인딩 조회(`SlotBinding` 표, S02) — (어댑터, 별칭) 또는 없음. */
+fun interface TenantBindings {
+    fun find(slot: String, key: String, tenantSlug: String): Pair<String, String>?
+
+    companion object {
+        val NONE = TenantBindings { _, _, _ -> null }
+    }
+}
+
+/** 보안 기록 `core.slot.denied` 훅 — 감사 모듈(S02)이 구현한다. */
+fun interface SlotDenialRecorder {
+    fun record(reason: String, ref: AccountRef, tenantSlug: String?, entrance: String)
+
+    companion object {
+        val NONE = SlotDenialRecorder { _, _, _, _ -> }
+    }
+}
