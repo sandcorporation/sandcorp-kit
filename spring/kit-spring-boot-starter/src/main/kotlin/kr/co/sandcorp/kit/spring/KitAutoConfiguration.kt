@@ -8,6 +8,9 @@ import kr.co.sandcorp.kit.core.events.KitSubscriberCollector
 import kr.co.sandcorp.kit.core.events.SubscriberRegistry
 import kr.co.sandcorp.kit.core.ext.KitProperties
 import kr.co.sandcorp.kit.core.ext.KitSlotResolver
+import kr.co.sandcorp.kit.core.ext.BindingAudit
+import kr.co.sandcorp.kit.core.ext.KitRuntime
+import kr.co.sandcorp.kit.core.ext.SlotBindings
 import kr.co.sandcorp.kit.core.ext.SlotDenialRecorder
 import kr.co.sandcorp.kit.core.ext.TenantBindings
 import kr.co.sandcorp.kit.core.ext.TenantContext
@@ -54,6 +57,7 @@ import kr.co.sandcorp.kit.core.tenancy.TenantModelCheck
 import kr.co.sandcorp.kit.core.tenancy.TenantHolder
 import kr.co.sandcorp.kit.core.tenancy.TenantService
 import kr.co.sandcorp.kit.core.tenancy.UnscopedAudit
+import org.springframework.beans.factory.InitializingBean
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.SmartInitializingSingleton
 import org.springframework.boot.hibernate.autoconfigure.HibernatePropertiesCustomizer
@@ -65,6 +69,10 @@ import javax.sql.DataSource
 @AutoConfigurationPackage(basePackages = ["kr.co.sandcorp.kit.core", "kr.co.sandcorp.kit.audit", "kr.co.sandcorp.kit.perm"]) // 키트 엔티티를 JPA 가 읽게 한다
 @EnableConfigurationProperties(KitProperties::class, AuditProperties::class, PermProperties::class)
 class KitAutoConfiguration {
+    /** `sandcorp.kit.testing` 을 확장 상태에 싣는다 — 시험 도구(`KitTesting.isolated`·override)가 읽는다. */
+    @Bean
+    fun kitRuntimeTesting(props: KitProperties): InitializingBean = InitializingBean { KitRuntime.testing = props.testing }
+
     // --- 키트 표(Flyway) ---
 
     @Bean
@@ -164,6 +172,24 @@ class KitAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     fun errorBoundary(events: ApplicationEventPublisher): ErrorBoundary = ErrorBoundary { events.publishEvent(it) }
+
+    /** 테넌트 바인딩 저장·조회 — 해석기가 읽고(`TenantBindings`), 관리 길이 `bind()`·`unbind()` 로 쓴다. 변경은 감사 `core.slot_binding.changed`. */
+    @Bean
+    @ConditionalOnMissingBean(TenantBindings::class)
+    fun slotBindings(
+        em: EntityManager,
+        transactions: PlatformTransactionManager,
+        props: KitProperties,
+        recorder: ObjectProvider<AuditRecorder>,
+        resolver: ObjectProvider<KitSlotResolver>,
+    ): SlotBindings = SlotBindings(
+        em, transactions, props,
+        BindingAudit { rowId, before, after, via, tenantId ->
+            recorder.getIfAvailable()?.recordChange(
+                "core.slot_binding.changed", "kit_core.SlotBinding", rowId, mapOf("binding" to (before to after)), mapOf("via" to via), tenantId,
+            )
+        },
+    ) { resolver.getObject() }
 
     @Bean
     @ConditionalOnMissingBean

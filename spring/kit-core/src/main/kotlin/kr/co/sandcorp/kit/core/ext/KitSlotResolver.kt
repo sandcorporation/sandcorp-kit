@@ -182,6 +182,27 @@ class KitSlotResolver(
         }
     }
 
+    /**
+     * `bind` — ①–⑤(생성 없이). per_tenant 자리가 아니면 [SlotMisconfigured]. 테넌트가 계정 `tenants` 밖이면 보안 기록
+     * (`core.slot.denied`) 뒤 [BindingNotAllowed] — 호출자(`SlotBindings.bind`)가 `AccountNotAllowed` 로 바꾼다.
+     */
+    fun admitBinding(slot: KitSlot<*>, key: String?, adapter: String, alias: String, tenantSlug: String, entrance: String = "bind"): AccountRef {
+        if (!slot.perTenant) throw SlotMisconfigured("${slot.name}: per_tenant 자리가 아니다(설정 slots 로 바꾼다)")
+        val k = slot.keyOf(key)
+        parseBinding(slot, k, mapOf("adapter" to adapter, "account" to alias))
+        val (ref, options) = account(slot, adapter, alias)
+        val allowed = tenantsOf(slot, adapter, alias)
+        if (allowed != null && tenantSlug !in allowed) {
+            denials.record("account_not_allowed", ref, tenantSlug, entrance)
+            throw BindingNotAllowed("${slot.name}/$adapter/$alias: 테넌트 '$tenantSlug' 는 tenants 밖이다")
+        }
+        val cls = load(slot, adapter)
+        structure(slot, k, cls)
+        accountOptions(cls, ref, options)
+        policy(slot, cls, adapter)
+        return ref
+    }
+
     // --- ③ 불러오기 ---
 
     /** 고른 어댑터 클래스만 불러온다. */

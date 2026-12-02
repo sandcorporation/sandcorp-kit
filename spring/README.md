@@ -14,7 +14,7 @@ tools/vendor-check.sh              # 묶음만으로(샌드코프 저장소 없�
 
 | 모듈 | 내용 |
 |---|---|
-| `kit-core` | 오류·전이표·Slot/Adapter/Registry·바깥 HTTP 관문·운영 설정·이벤트 구독·전화번호·테넌트 문맥·목록 쿼리·키트 표 이전(Flyway) |
+| `kit-core` | 오류·전이표·Slot/Adapter/Registry·바깥 HTTP 관문·운영 설정·이벤트 구독·전화번호·테넌트 문맥·테넌트 바인딩·목록 쿼리·키트 표 이전(Flyway) |
 | `kit-perm` | 스코프·역할·객체 규칙·`@RequireScope`·`PermissionEvaluator` |
 | `kit-audit` | 감사 로그·보안 기록·해시 사슬·이력 타임라인 |
 | `kit-spring-boot-starter` | 자동 구성(`KitAutoConfiguration`·`KitWebAutoConfiguration`) — 요청 필터(요청 id·테넌트 문맥·실효 스코프)·`/kit/audit`·`/kit/perm` |
