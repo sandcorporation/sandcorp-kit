@@ -21,7 +21,7 @@ from sandcorp_kit.auth.conf import (
     protected_paths,
     refresh_reuse_grace,
 )
-from sandcorp_kit.auth.tokens import parse_scope_map, parse_typ
+from sandcorp_kit.auth.tokens import parse_check_nbf, parse_scope_map, parse_typ
 from sandcorp_kit.core.conf import kit_settings
 
 _CSRF = "django.middleware.csrf.CsrfViewMiddleware"
@@ -85,6 +85,25 @@ def check_scope_maps(
             parse_scope_map(entry.get("scope_map"))
         except ImproperlyConfigured as exc:
             found.append(Error(f"TRUSTED_ISSUERS[{index}]: {exc}", id="kit_auth.E004"))
+    return found
+
+
+@register()
+def check_issuer_check_nbf(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """`TRUSTED_ISSUERS[i]["check_nbf"]` 는 불리언이다(E008)."""
+    issuers = auth_settings().trusted_issuers or []
+    if not isinstance(issuers, Sequence) or isinstance(issuers, str):
+        return []
+    found: list[CheckMessage] = []
+    for index, entry in enumerate(issuers):
+        if not isinstance(entry, Mapping):
+            continue
+        try:
+            parse_check_nbf(entry.get("check_nbf"))
+        except ImproperlyConfigured as exc:
+            found.append(Error(f"TRUSTED_ISSUERS[{index}]: {exc}", id="kit_auth.E008"))
     return found
 
 

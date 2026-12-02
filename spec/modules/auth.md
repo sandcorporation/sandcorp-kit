@@ -23,7 +23,7 @@ SANDCORP_KIT["AUTH"] = {
     "TRUSTED_ISSUERS": [                  # 자원 서버 — 받는 외부 issuer 허용 목록
         {"iss": "https://idp.example", "jwks_uri": "https://idp.example/jwks.json",
          "audience": "https://api.example/api", "tenant_claim": "tenant",
-         "algorithms": ["EdDSA", "RS256"], "typ": "at+jwt",   # 뒤 둘은 기본값. typ 은 목록도 된다 ["at+jwt", "JWT"]
+         "algorithms": ["EdDSA", "RS256"], "typ": "at+jwt", "check_nbf": True,   # 뒤 셋은 기본값. typ 은 목록도 된다 ["at+jwt", "JWT"]
          "scope_map": {"admin": ["booking.*"], "editor": "booking.update"}},  # (선택) 평면 스코프 → 키트 스코프
     ],
     "ON_FIRST_FEDERATED_LOGIN": "app.auth.first_federated",  # (선택) access -> user | None
@@ -49,7 +49,7 @@ SANDCORP_KIT["AUTH"] = {
 모르는 값·목록 아닌 값은 시스템 점검 오류 `kit_auth.E001`, `resource_server` 없이 `TRUSTED_ISSUERS` 만 있으면
 경고 `kit_auth.W006`. `scope_map` 의 값이 스코프 패턴이 아니면 시스템 점검 오류 `kit_auth.E004`(기동 시).
 `PROTECTED_PATHS` 가 접두 목록이 아니면(문자열 하나, `/` 로 시작하지 않는 값) `kit_auth.E003`, `RESOURCES`·MCP `RESOURCE`·`TRUSTED_ISSUERS[i].audience`(절대 URI 일 때, `resource_server` 모드에서) 의 경로가 접두 밖이면 경고 `kit_auth.W007`(그 자원은 Bearer 를 받지 못한다).
-`ON_BEARER_REJECTED` 가 불러올 수 있는 함수 경로가 아니면 `kit_auth.E005`. `REFRESH_REUSE_GRACE` 가 0~300 의 정수가 아니면 `kit_auth.E006`. `TRUSTED_ISSUERS[i].typ` 이 문자열도 비어 있지 않은 문자열 목록도 아니면 `kit_auth.E007`.
+`ON_BEARER_REJECTED` 가 불러올 수 있는 함수 경로가 아니면 `kit_auth.E005`. `REFRESH_REUSE_GRACE` 가 0~300 의 정수가 아니면 `kit_auth.E006`. `TRUSTED_ISSUERS[i].typ` 이 문자열도 비어 있지 않은 문자열 목록도 아니면 `kit_auth.E007`, `TRUSTED_ISSUERS[i].check_nbf` 가 불리언이 아니면 `kit_auth.E008`.
 `LOGIN_ID_IN_AUDIT` 이 `raw`·`hash`·`omit` 이 아니면 기동 때 오류 `kit_auth.E002`
 (조회 시점이 아니다 — 검사를 건너뛰고 잘못된 값이 와도 원문은 남기지 않는다, 곧 `omit` 처럼 닫힌다).
 `AUTH` 절이 dict 가 아닌 것도 같은 `kit_auth.E002` 이고, 검사를 건너뛴 런타임에서도 아이디 칸은 `omit` 이다.
@@ -156,8 +156,12 @@ authkit `login` 이식. 제공자마다 기능을 선언한다(`ProviderCaps(oid
 | 필수 클레임 `iss sub aud exp iat jti client_id`, 타입(`scope` 는 공백 구분 문자열, 테넌트 클레임은 문자열) | `claims` |
 | `aud` 가 issuer 의 `audience`(또는 인자 `audience`)와 문자열로 정확히 같음(목록 `aud` 거부) | `audience` |
 | `exp` + 30초 여유 | `expired` |
-| `nbf` 가 있으면 정수이고(아니면 `claims`) 지금 + 30초 여유 ≥ `nbf` | `not_yet_valid` |
+| `nbf` 가 있으면 정수이고(아니면 `claims`) 지금 + 30초 여유 ≥ `nbf`. issuer 의 `check_nbf: false` 면 이 단계와 `nbf` 타입 검사를 건너뛴다 | `not_yet_valid` |
 | 등록 검사 `register_check(fn)`(K10 회수 키 등) | 검사가 정한다 |
+
+#### 발급자별 `nbf` 검사 `check_nbf`
+
+`TRUSTED_ISSUERS[i]["check_nbf"]`(불리언, 기본 `true`). `true`(또는 없음)면 위 표대로 `nbf` 가 있으면 검사한다 — 지금 동작 그대로. `false` 면 그 issuer 의 토큰은 `nbf` 를 **전혀 보지 않는다**: 값이 미래여도, 숫자가 아니어도(`claims` 거부도 하지 않는다) 통과하고, `nbf` 가 없는 토큰은 어느 쪽이든 통과한다. 이 발급자에만 적용하고(다른 발급자·키트가 발급한 토큰은 그대로), 불리언이 아니면 `kit_auth.E008`.
 
 #### 발급자별 `typ` 허용 값
 

@@ -42,6 +42,8 @@ class TrustedIssuer:
     algorithms: tuple[str, ...] = ("EdDSA", "RS256")
     # 허용하는 헤더 `typ`(소문자·`application/` 뗀 꼴). 비어 있으면 `typ` 헤더를 보지 않는다.
     typ: tuple[str, ...] = (ACCESS_TOKEN_TYP,)
+    # False 면 `nbf` 를 보지 않는다(`nbf` 를 안 넣는 발급자의 계약). 기본은 있으면 검사.
+    check_nbf: bool = True
     # 키트 자신의 인가 서버: JWKS 를 HTTP 로 받지 않고 키 표에서 바로 읽는다(회수 유예 0).
     key_source: Callable[[str], jwt.PyJWK | None] | None = field(default=None, compare=False)
     # 발급자 스코프 문자열 → 키트 스코프 패턴(평면 스코프를 `<자원>.<동작>` 으로). 이 발급자에만.
@@ -81,6 +83,15 @@ def parse_typ(raw: object) -> tuple[str, ...]:
     if not isinstance(raw, Sequence) or not raw or not all(isinstance(v, str) and v for v in raw):
         raise ImproperlyConfigured("typ 은 문자열 또는 비어 있지 않은 문자열 목록이어야 한다")
     return tuple(dict.fromkeys(normalize_typ(v) for v in cast(Sequence[str], raw)))
+
+
+def parse_check_nbf(raw: object) -> bool:
+    """`TRUSTED_ISSUERS[i]["check_nbf"]` 읽기: 없으면 True, 불리언만(아니면 `ImproperlyConfigured`)."""
+    if raw is None:
+        return True
+    if not isinstance(raw, bool):
+        raise ImproperlyConfigured("check_nbf 는 true 또는 false 여야 한다")
+    return raw
 
 
 def parse_scope_map(raw: object) -> dict[str, tuple[str, ...]]:
@@ -154,6 +165,7 @@ def trusted_issuers() -> list[TrustedIssuer]:
                 tenant_claim=str(entry.get("tenant_claim", "tenant")),
                 algorithms=tuple(cast(Sequence[str], algorithms)),
                 typ=parse_typ(entry.get("typ")),
+                check_nbf=parse_check_nbf(entry.get("check_nbf")),
                 scope_map=parse_scope_map(entry.get("scope_map")),
             )
         )
@@ -227,7 +239,7 @@ def validate_access_token(token: str, *, audience: str | None = None) -> AccessT
         and _is_int(iat)
         and _is_int(exp)
         and (tenant is None or isinstance(tenant, str))
-        and ("nbf" not in claims or _is_int(claims["nbf"]))
+        and (not issuer.check_nbf or "nbf" not in claims or _is_int(claims["nbf"]))
     ):
         raise TokenRejected("claims")
     if claims["iss"] != issuer.iss:
@@ -236,7 +248,11 @@ def validate_access_token(token: str, *, audience: str | None = None) -> AccessT
         raise TokenRejected("audience")
     if now().timestamp() > cast(int, exp) + EXP_LEEWAY_SECONDS:
         raise TokenRejected("expired")
-    if "nbf" in claims and now().timestamp() + EXP_LEEWAY_SECONDS < cast(int, claims["nbf"]):
+    if (
+        issuer.check_nbf
+        and "nbf" in claims
+        and now().timestamp() + EXP_LEEWAY_SECONDS < cast(int, claims["nbf"])
+    ):
         raise TokenRejected("not_yet_valid")
     raw_scopes = frozenset(scope.split())
     access = AccessToken(

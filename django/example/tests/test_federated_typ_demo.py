@@ -58,3 +58,23 @@ def test_idp_that_marks_access_tokens_jwt_is_accepted_only_when_the_app_lists_it
                 == 401
             )
     clear_jwks_caches()
+
+
+def test_idp_that_never_sets_nbf_is_not_held_to_it() -> None:
+    """`nbf` 를 안 넣거나 시계가 어긋난 IdP 는 `check_nbf: false` 로 그 검사를 끈다."""
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
+    teacher = member(hanbit, "teacher", "owner")
+    FederatedSubject.objects.create(
+        iss=ISS, sub="hq-7", user=teacher.user, created_at=datetime.now(UTC)
+    )
+    idp = FakeIssuer(ISS, ISS + "/.well-known/jwks.json", audience=AUD, tenant_claim="academy")
+    clear_jwks_caches()
+    with use_network(idp.network), use_clock(FixedClock(datetime(2026, 3, 1, 9, 0, tzinfo=UTC))):
+        future = int(datetime(2026, 3, 1, 10, 0, tzinfo=UTC).timestamp())
+        token = idp.token("hq-7", scope="booking.read", tenant="hanbit", nbf=future)
+        bearer = {"Authorization": "Bearer " + token}
+        with override_settings(SANDCORP_KIT=_kit()):
+            assert Client().get("/api/bookings", headers=bearer).status_code == 401
+        with override_settings(SANDCORP_KIT=_kit(check_nbf=False)):
+            assert Client().get("/api/bookings", headers=bearer).status_code == 200
+    clear_jwks_caches()
