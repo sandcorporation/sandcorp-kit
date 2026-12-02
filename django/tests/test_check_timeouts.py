@@ -73,3 +73,37 @@ def test_release_workflow_has_its_own_limit() -> None:
     text = "jobs:\n  a:\n    timeout-minutes: 15\n    steps: []\n"
     assert _codes(text, "release.yml") == []
     assert _codes(text, "pr-check.yml") == ["a:T003"]
+
+
+_CELL = (
+    "jobs:\n  postgres:\n    timeout-minutes: ${{ matrix.db == '%s' && %d || %d }}\n    steps: []\n"
+)
+
+
+def test_exception_cell_gets_four_minutes() -> None:
+    assert _codes(_CELL % ("14", 4, 3), "pr-check.yml") == []
+
+
+def test_cell_outside_exceptions_cannot_get_four_minutes() -> None:
+    assert _codes(_CELL % ("16", 4, 3), "pr-check.yml") == ["postgres:T003"]
+
+
+def test_exception_cell_cannot_get_five_minutes() -> None:
+    assert _codes(_CELL % ("14", 5, 3), "pr-check.yml") == ["postgres:T003"]
+
+
+def test_other_cells_stay_at_three_minutes() -> None:
+    assert _codes(_CELL % ("14", 4, 4), "pr-check.yml") == ["postgres:T003"]
+
+
+def test_whole_job_exception_allows_four_but_not_five() -> None:
+    four = "jobs:\n  web:\n    timeout-minutes: 4\n    steps: []\n"
+    five = "jobs:\n  web:\n    timeout-minutes: 5\n    steps: []\n"
+    assert _codes(four, "pr-check.yml") == []
+    assert _codes(five, "pr-check.yml") == ["web:T003"]
+    assert _codes(four.replace("web", "ui"), "pr-check.yml") == ["ui:T003"]
+
+
+def test_matrix_job_is_not_exempt_as_a_whole() -> None:
+    text = "jobs:\n  postgres:\n    timeout-minutes: 4\n    steps: []\n"
+    assert _codes(text, "pr-check.yml") == ["postgres:T003"]

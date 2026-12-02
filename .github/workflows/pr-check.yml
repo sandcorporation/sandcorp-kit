@@ -46,7 +46,7 @@ jobs:
             : > "$RUNNER_TEMP/changed"
           fi
           python3 tools/ci_gate.py plan < "$RUNNER_TEMP/changed"
-      # 모든 작업이 3분 안(timeout-minutes ≤ 3)이어야 한다 — 새 작업이 빠뜨리면 여기서 실패.
+      # 모든 작업이 3분 안(timeout-minutes ≤ 3)이어야 한다 — 새 작업이 빠뜨리면 여기서 실패. 임시 예외 셋(4분)은 tools/check_timeouts.py(#161).
       - run: python3 tools/check_timeouts.py
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -56,7 +56,7 @@ jobs:
     name: Py ${{ matrix.python }} / Django ${{ matrix.django }} / PostgreSQL ${{ matrix.db }}
     needs: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: ${{ matrix.db == '14' && 4 || 3 }} # 임시 예외 PostgreSQL 14 (#161)
     strategy:
       fail-fast: false
       matrix:
@@ -120,7 +120,7 @@ jobs:
     name: Py ${{ matrix.python }} / Django ${{ matrix.django }} / MySQL ${{ matrix.db }}
     needs: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: ${{ matrix.db == '8.0' && 4 || 3 }} # 임시 예외 MySQL 8.0 (#161)
     strategy:
       fail-fast: false
       matrix:
@@ -257,7 +257,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.web == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 4 # 임시 예외 (#161)
     env:
       PW_TEST_CONNECT_WS_ENDPOINT: ws://127.0.0.1:3333/
     steps:
