@@ -100,6 +100,8 @@ def test_session_scopes_are_union_of_roles(hanbit: Tenant) -> None:
         "audit.read",
         "payments.pay",
         "payments.read",
+        "documents.issue",
+        "documents.read",
     }
     m.status = Membership.Status.DISABLED
     m.save()
@@ -220,6 +222,8 @@ def test_role_changes_are_audited_and_signalled(hanbit: Tenant) -> None:
                         "audit.read",
                         "booking.read",
                         "booking.update",
+                        "documents.issue",
+                        "documents.read",
                         "payments.pay",
                         "payments.read",
                     ],
@@ -235,6 +239,8 @@ def test_role_changes_are_audited_and_signalled(hanbit: Tenant) -> None:
                         "audit.read",
                         "booking.read",
                         "booking.update",
+                        "documents.issue",
+                        "documents.read",
                         "payments.pay",
                         "payments.read",
                     ],
