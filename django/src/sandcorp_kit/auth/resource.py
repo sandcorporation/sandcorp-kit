@@ -13,9 +13,10 @@
 
 from __future__ import annotations
 
+import logging
 import urllib.parse
 from collections.abc import Callable
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast, get_args
 
 from django.db import IntegrityError, transaction
 from django.http import HttpRequest, HttpResponse, JsonResponse
@@ -46,6 +47,8 @@ from sandcorp_kit.perm.effective import delegated_scopes
 if TYPE_CHECKING:
     from django.contrib.auth.models import User as AbstractBaseUser
 
+log = logging.getLogger("sandcorp_kit.auth")
+
 ACCESS_TOKEN_ATTR = "kit_access_token"
 WELL_KNOWN = "/.well-known/oauth-protected-resource"
 
@@ -64,15 +67,40 @@ def www_authenticate(resource: str, error: str | None = None) -> str:
     return "Bearer " + ", ".join(fields)
 
 
+# `ON_BEARER_REJECTED` 가 받는 사유 — 닫힌 목록(spec/modules/auth.md 「토큰 검증」·「주체」).
+# 앞 열한 개는 보안 기록 `meta.reason` 과 같다. 뒤 셋은 MCP 입구가 토큰을 못 받은 까닭이다.
+BearerRejection = Literal[
+    "malformed",
+    "untrusted_issuer",
+    "typ",
+    "alg",
+    "unknown_kid",
+    "claims",
+    "signature",
+    "issuer",
+    "audience",
+    "expired",
+    "not_yet_valid",
+    "unmapped_subject",
+    "inactive_user",
+    "unknown_client",
+    "missing",
+    "outside_protected_paths",
+    "unverified",
+]
+BEARER_REJECTION_REASONS: frozenset[str] = frozenset(get_args(BearerRejection))
+
+
 class InvalidToken(NotPermitted):
     """Bearer 토큰을 받지 않았다(RFC 6750 `invalid_token`). 까닭은 보안 기록에만."""
 
     code = "invalid_token"
     status = 401
 
-    def __init__(self, message: str = "", *, resource: str = "") -> None:
+    def __init__(self, message: str = "", *, resource: str = "", reason: str = "") -> None:
         super().__init__(message)
         self.resource = resource
+        self.reason = reason
 
     def headers(self) -> dict[str, str]:
         if not self.resource:
@@ -87,10 +115,27 @@ def _default_resource() -> str:
 
 def reject(reason: str, resource: str = "") -> InvalidToken:
     return refuse(
-        InvalidToken("토큰을 받을 수 없다", resource=resource or _default_resource()),
+        InvalidToken(
+            "토큰을 받을 수 없다", resource=resource or _default_resource(), reason=reason
+        ),
         "auth.token.rejected",
         reason,
     )
+
+
+def notify_bearer_rejected(request: HttpRequest, reason: str) -> None:
+    """`AUTH["ON_BEARER_REJECTED"](request, reason)` — 401 을 내기 직전, 입구마다 한 번 부른다.
+
+    훅은 응답을 바꾸지 못한다: 예외(경로가 풀리지 않는 것 포함)는 삼키고 클래스 이름만 남긴다
+    (예외 문장에는 요청의 자격 증명이 섞일 수 있다). 토큰 원문·클레임은 인자로 넘기지 않는다."""
+    try:
+        path = auth_settings().on_bearer_rejected
+        if path:
+            cast(Callable[[HttpRequest, str], object], import_string(str(path)))(request, reason)
+    except Exception as failure:
+        log.warning(
+            "AUTH['ON_BEARER_REJECTED'] 훅이 %s 로 실패했다(응답은 그대로)", type(failure).__name__
+        )
 
 
 def _first_federated_hook() -> Callable[[AccessToken], AbstractBaseUser | None] | None:
@@ -265,6 +310,8 @@ class BearerMiddleware:
                     raise reject(error.reason, audience or "") from error
                 authenticate(request, access)
             except KitError as error:
+                if isinstance(error, InvalidToken) and error.reason:
+                    notify_bearer_rejected(request, error.reason)
                 return answer(request, error)
         return self.get_response(request)
 

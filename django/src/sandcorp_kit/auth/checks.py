@@ -10,6 +10,7 @@ from django.apps import AppConfig
 from django.conf import settings
 from django.core.checks import CheckMessage, Error, Tags, Warning, register
 from django.core.exceptions import ImproperlyConfigured
+from django.utils.module_loading import import_string
 
 from sandcorp_kit.auth.conf import (
     RESOURCE_SERVER,
@@ -132,4 +133,23 @@ def check_login_id_in_audit(
         login_id_in_audit()
     except ImproperlyConfigured as exc:
         return [Error(str(exc), id="kit_auth.E002")]
+    return []
+
+
+@register()
+def check_on_bearer_rejected(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """`AUTH["ON_BEARER_REJECTED"]` 는 불러올 수 있는 `모듈.함수` 경로다(E005). 못 불러오면 훅은
+    요청마다 조용히 실패한다(응답은 그대로) — 기동 때 잡는다."""
+    path = auth_settings().on_bearer_rejected
+    if not path:
+        return []
+    try:
+        hook = import_string(str(path))
+    except ImportError:
+        hook = None
+    if not callable(hook):
+        msg = f"SANDCORP_KIT['AUTH']['ON_BEARER_REJECTED'] 를 함수로 불러올 수 없다: {path!r}"
+        return [Error(msg, id="kit_auth.E005")]
     return []
