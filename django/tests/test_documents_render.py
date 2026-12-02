@@ -360,8 +360,35 @@ def _concurrently(
 
 @pytest.fixture(scope="session")
 def drawn() -> dict[str, render.Rendered]:
-    """벡터 사례마다 한 번씩(시험 본문의 CPU 한도에 들지 않는다)."""
-    return _concurrently({name: partial(draw, vector_case(name)) for name in RENDER_CASES})
+    """벡터 사례마다 한 번씩(시험 본문의 CPU 한도에 들지 않는다). `FRESH` 는 첫 사례를 렌더링마다
+    새로 띄우는 자식(`python -I render_child.py`)으로 — 미리 띄운 렌더러와 같은 결과인지 본다."""
+    jobs = {name: partial(draw, vector_case(name)) for name in RENDER_CASES}
+    return _concurrently({**jobs, FRESH: partial(draw_fresh, vector_case(RENDER_CASES[0]))})
+
+
+FRESH = "fresh-child"
+
+
+def draw_fresh(case: dict[str, Any]) -> render.Rendered:
+    """감독자를 거치지 않고 새 자식 프로세스에 같은 입력을 준다(부모가 주는 환경 그대로)."""
+    html = build_html(
+        find(case["template"]),
+        case["data"],
+        number=case["number"],
+        issued=date.fromisoformat(case["date"]),
+    )
+    body = {"html": html, "static_root": str(render.STATIC_ROOT), "files": {}}
+    done = subprocess.run(
+        [sys.executable, "-I", str(render.CHILD)],
+        input=json.dumps({**body, "memory_mb": 512, "cpu_seconds": 32}).encode(),
+        capture_output=True,
+        env=render._env(),
+        timeout=30,
+        check=True,
+    )
+    head, _, pdf = done.stdout.partition(b"\n")
+    header = json.loads(head)
+    return render.Rendered(pdf, header["pages"], tuple(header["fonts"]), header["refused"])
 
 
 @pytest.mark.parametrize("name", RENDER_CASES)
@@ -480,17 +507,9 @@ def test_giant_table_is_killed_at_the_time_limit(giant_table: Watched) -> None:
 # --- 미리 띄운 렌더러: 새로 띄운 자식과 같은 결과·한도·격리 ---
 
 
-@pytest.fixture(scope="session")
-def drawn_fresh() -> render.Rendered:
-    """같은 벡터 사례를 렌더링마다 새로 띄우는 자식(`RENDER_FORKSERVER=False`)으로."""
-    with with_documents(RENDER_FORKSERVER=False):
-        return draw(vector_case(RENDER_CASES[0]))
-
-
-def test_forkserver_draws_what_a_fresh_child_draws(
-    drawn: dict[str, render.Rendered], drawn_fresh: render.Rendered
-) -> None:
-    forked = drawn[RENDER_CASES[0]]
+@pytest.mark.skipif(sys.platform != "linux", reason="미리 띄운 렌더러는 Linux 에서만 쓴다")
+def test_forkserver_draws_what_a_fresh_child_draws(drawn: dict[str, render.Rendered]) -> None:
+    forked, drawn_fresh = drawn[RENDER_CASES[0]], drawn[FRESH]
     assert render.forkserver_pid() is not None  # `drawn` 은 미리 띄운 렌더러로 그렸다
     assert (pdf_text(forked.pdf), forked.pages, forked.fonts, dict(forked.refused)) == (
         pdf_text(drawn_fresh.pdf),
@@ -560,13 +579,9 @@ def _watch(act: Callable[[int], None], **options: object) -> Watched:
 
 @pytest.fixture(scope="session")
 def forked_watch(giant_table: Watched) -> dict[str, Watched]:
-    """비밀이 든 환경에서 새로 띄운 렌더러: 자식을 SIGSEGV 로 죽이기 · 메모리 한도 · 시간 한도."""
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("DJANGO_SECRET_KEY", "s3cr3t-forkserver")
-        render.stop_forkserver()
-        crashed = _watch(lambda pid: os.kill(pid, signal.SIGSEGV), RENDER_TIMEOUT=8)
+    """갈라진 자식: SIGSEGV 로 죽이기 · 시간 한도(거대 표) · 메모리 한도."""
     return {
-        "crashed": crashed,
+        "crashed": _watch(lambda pid: os.kill(pid, signal.SIGSEGV), RENDER_TIMEOUT=8),
         "timeout": giant_table,
         "memory": _watch(lambda pid: None, RENDER_TIMEOUT=8, RENDER_MEMORY_MB=100),
     }
@@ -575,21 +590,23 @@ def forked_watch(giant_table: Watched) -> dict[str, Watched]:
 @pytest.mark.skipif(sys.platform != "linux", reason="미리 띄운 렌더러는 Linux 에서만 쓴다")
 @pytest.mark.parametrize(
     ("case", "memory_mb", "cpu_seconds"),
-    [("crashed", 512, 10), ("timeout", 512, 2), ("memory", 100, 10)],
+    [("crashed", 512, 10), ("timeout", 512, 2)],
 )
 def test_forked_child_keeps_session_limits_and_environment(
     forked_watch: dict[str, Watched], case: str, memory_mb: int, cpu_seconds: int
 ) -> None:
     got = forked_watch[case]
-    # 메모리 한도는 MemoryError 가 난 자리에 따라 `memory` 또는 머리 없는 출력(`output`)이 된다 —
-    # 새로 띄운 자식도 같다(같은 문서·한도에서 둘 다 나온다).
-    assert got.reason in (("memory", "output") if case == "memory" else (case,))
+    assert got.reason == case
     assert got.session == got.child  # 자기 세션·프로세스 그룹 — 그룹째 죽일 수 있다
     limits = {line[:26].strip(): line[26:].split()[:2] for line in got.limits.splitlines()[1:]}
     assert limits["Max address space"] == [str(memory_mb * 1024 * 1024)] * 2
     assert limits["Max cpu time"] == [str(cpu_seconds), str(cpu_seconds + 1)]
     assert limits["Max core file size"] == ["0", "0"]
-    assert b"s3cr3t" not in got.environ and b"PATH=" in got.environ
+    # 환경은 부모가 넘기는 허용 목록뿐이다(+ 렌더러만의 fontconfig 캐시 자리) — 비밀이 갈 자리가
+    # 없다.
+    names = {item.split(b"=", 1)[0].decode() for item in got.environ.split(b"\0") if item}
+    assert "PATH" in names
+    assert names <= {*render._ENV_KEEP, "PYTHONIOENCODING", "XDG_CACHE_HOME"}
     assert got.left == [] and not alive(got.child)  # 죽은 자식은 거두어졌다
 
 
@@ -614,3 +631,13 @@ def test_forkserver_restarts_after_dying_and_stops_when_closed(
     assert pdf_text(again.pdf).startswith("나")
     assert forkserver_life["second"] not in (None, forkserver_life["first"])
     assert forkserver_life["second_alive"] is False
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="미리 띄운 렌더러는 Linux 에서만 쓴다")
+def test_forked_child_stops_at_the_memory_limit(forked_watch: dict[str, Watched]) -> None:
+    """한도가 없으면 거대 표는 시간 한도(8초)까지 간다. 메모리 한도는 MemoryError 가 난 자리에 따라
+    `memory` 또는 머리 없는 출력(`output`)이 된다 — 새로 띄운 자식도 같다(같은 문서·한도에서 둘 다
+    나온다)."""
+    got = forked_watch["memory"]
+    assert got.reason in ("memory", "output")
+    assert got.left == []

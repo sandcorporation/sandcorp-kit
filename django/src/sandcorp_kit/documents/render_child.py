@@ -248,10 +248,13 @@ def serve(control_fd: int) -> int:
         cache = tempfile.mkdtemp(prefix="kit-render-fontconfig-")
         os.environ["XDG_CACHE_HOME"] = cache
     try:
-        # 미리 적재한다. import 실패는 자식의 `main()` 이 같은 이유로 다시 겪고
-        # `unavailable` 로 답한다.
+        # 미리 적재하고, 바깥 자원 없는 고정 문서를 한 번 렌더링해 첫 렌더링 때 불리는 모듈(글꼴
+        # 부분집합·PDF 쓰기)과 fontconfig 캐시까지 채워 둔다. 실패는 자식의 `main()` 이 같은 이유로
+        # 다시 겪고 답한다(`unavailable` 등).
         with contextlib.suppress(Exception):
-            import weasyprint  # noqa: F401
+            from weasyprint import HTML
+
+            HTML(string="<p>가A1</p>", base_url=None).write_pdf()
         return _serve_loop(control)
     finally:
         if cache is not None:

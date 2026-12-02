@@ -109,15 +109,14 @@ jobs:
         with:
           path: django/.mypy_cache
           key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ hashFiles('django/uv.lock') }}
-      - name: DB 준비 기다리기
-        run: |
-          for _ in $(seq 120); do
-            docker exec ci-db pg_isready -q -U postgres -h 127.0.0.1 && exit 0
-            sleep 0.5
-          done
-          cat "$RUNNER_TEMP/ci-db.log"; docker ps -a; docker logs ci-db 2>&1 | tail -20; exit 1
       # 느린 시험 30 개(--durations)와 칸별 시험 수·본문 CPU 상위(junit)를 로그·요약에 남긴다(#150).
+      # DB 준비는 따로 기다리지 않는다 — conftest 가 시험 DB 를 만들기 직전에 TCP 포트를 기다려(초기화
+      # 중의 임시 서버는 TCP 를 열지 않는다) pytest 기동·수집과 DB 기동이 겹친다(KIT_TEST_WAIT_DB).
       - run: uv run --no-sync pytest -rs --durations=30 --junitxml=junit.xml
+        env:
+          KIT_TEST_WAIT_DB: 127.0.0.1:${{ env.DB_PORT }}
+      - if: failure()
+        run: cat "$RUNNER_TEMP/ci-db.log"; docker ps -a; docker logs ci-db 2>&1 | tail -20
       - if: always()
         run: >-
           python3 ../tools/junit_report.py junit.xml --top 10 --watch
@@ -161,7 +160,7 @@ jobs:
           --innodb-doublewrite=OFF --skip-name-resolve \
           >"$RUNNER_TEMP/ci-db.log" 2>&1 &)
       # mysqlclient 를 빌드할 헤더 — 러너 이미지의 패키지 목록으로 먼저 깔고, 안 되면 목록을 새로 받아 다시
-      # 깐다. 체크아웃·uv 설치와 겹쳐 백그라운드로 돌고 `uv sync` 앞에서 기다린다.
+      # 깐다. 체크아웃·uv 설치와 겹쳐 백그라운드로 돈다(휠을 빌드할 때만 기다린다).
       - name: apt 설치(백그라운드)
         working-directory: .
         run: |
@@ -176,15 +175,18 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: ${{ matrix.python }}
-      - name: 설치 기다리기(apt)
+      # mysqlclient 휠이 uv 캐시에 있으면 헤더 없이 깔린다(러너에 libmysqlclient.so.21 이 있다). 새로 빌드해야
+      # 해서 실패할 때만 apt 를 기다려 다시 한다.
+      - name: uv sync(apt 는 휠을 빌드할 때만 기다린다)
         run: |
+          sync() { uv sync --locked --no-default-groups --group dev --group ${{ matrix.group }} --group mysql; }
+          sync && exit 0
           for _ in $(seq 240); do
             [ -f "$RUNNER_TEMP/apt.status" ] && break
             sleep 0.5
           done
           cat "$RUNNER_TEMP/apt.log"
-          [ "$(cat "$RUNNER_TEMP/apt.status")" = 0 ]
-      - run: uv sync --locked --no-default-groups --group dev --group ${{ matrix.group }} --group mysql
+          [ "$(cat "$RUNNER_TEMP/apt.status")" = 0 ] && sync
       # mypy 증분 캐시 — 바뀐 파일만 다시 검사한다(캐시가 없으면 전부). 저장은 검사 직후에 해서 시험이
       # 실패·시간 초과여도 남는다.
       - id: mypy
@@ -200,16 +202,14 @@ jobs:
         with:
           path: django/.mypy_cache
           key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ hashFiles('django/uv.lock') }}
-      - name: DB 준비 기다리기
-        run: |
-          # TCP 로 확인한다. 초기화 중의 임시 서버는 TCP 를 열지 않는다.
-          for _ in $(seq 240); do
-            docker exec ci-db mysqladmin ping -h 127.0.0.1 --silent && exit 0
-            sleep 0.5
-          done
-          cat "$RUNNER_TEMP/ci-db.log"; docker ps -a; docker logs ci-db 2>&1 | tail -20; exit 1
       # 느린 시험 30 개(--durations)와 칸별 시험 수·본문 CPU 상위(junit)를 로그·요약에 남긴다(#150).
+      # DB 준비는 따로 기다리지 않는다 — conftest 가 시험 DB 를 만들기 직전에 TCP 포트를 기다려(초기화
+      # 중의 임시 서버는 TCP 를 열지 않는다) pytest 기동·수집과 DB 기동이 겹친다(KIT_TEST_WAIT_DB).
       - run: uv run --no-sync pytest -rs --durations=30 --junitxml=junit.xml
+        env:
+          KIT_TEST_WAIT_DB: 127.0.0.1:${{ env.DB_PORT }}
+      - if: failure()
+        run: cat "$RUNNER_TEMP/ci-db.log"; docker ps -a; docker logs ci-db 2>&1 | tail -20
       - if: always()
         run: >-
           python3 ../tools/junit_report.py junit.xml --top 10 --watch

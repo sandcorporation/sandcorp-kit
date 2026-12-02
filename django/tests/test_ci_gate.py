@@ -217,3 +217,5 @@ def test_workflow_db_cells_use_a_socket_and_stop_before_the_job_limit() -> None:
     assert '-v "$RUNNER_TEMP/dbsock:/var/run/postgresql"' in text
     assert '-v "$RUNNER_TEMP/dbsock:/var/run/mysqld"' in text
     assert text.count('echo "DB_HOST=$RUNNER_TEMP/dbsock') == 2
+    assert text.count("KIT_TEST_WAIT_DB: 127.0.0.1:${{ env.DB_PORT }}") == 2
+    assert "DB 준비 기다리기" not in text

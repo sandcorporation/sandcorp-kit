@@ -231,6 +231,43 @@ def _cached_pem_loading() -> Generator[None]:
         yield
 
 
+@pytest.fixture(scope="session")
+def django_db_modify_db_settings(
+    django_db_modify_db_settings: None, django_db_blocker: DjangoDbBlocker
+) -> None:
+    """`KIT_TEST_WAIT_DB=<호스트:포트>` 이면 시험 DB 를 만들기 전에 그 DB 가 뜨길 기다린다 — CI 는
+    DB 기동과 pytest 기동·수집을 겹친다(#161). TCP 포트로 본다: 초기화 중의 임시 서버는 소켓만 열고
+    TCP 를 열지 않는다(MySQL·PostgreSQL 공식 이미지). 포트가 열린 뒤 실제 연결이 될 때까지 다시
+    잰다."""
+    target = os.environ.get("KIT_TEST_WAIT_DB")
+    if not target:
+        return
+    import socket
+
+    from django.db import connection
+
+    host, port = target.rsplit(":", 1)
+    deadline = time.monotonic() + 120
+    while True:
+        try:
+            with socket.create_connection((host, int(port)), timeout=1):
+                break
+        except OSError:
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"시험 DB 가 120초 안에 뜨지 않았다: {target}") from None
+            time.sleep(0.2)
+    with django_db_blocker.unblock():
+        while True:
+            try:
+                connection.ensure_connection()
+                connection.close()
+                return
+            except Exception:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.2)
+
+
 def _no_outside(host: str, port: int) -> list[str]:
     raise OSError(f"시험은 바깥에 나가지 않는다: {host}:{port} — FakeNetwork·FakeHttp 를 넘긴다")
 
