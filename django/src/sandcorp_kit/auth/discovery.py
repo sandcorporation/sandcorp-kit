@@ -14,6 +14,8 @@ from dataclasses import dataclass
 
 from sandcorp_kit.auth.outbound import discovery_transmitter, read_json
 from sandcorp_kit.core.clock import now
+from sandcorp_kit.core.outbound import OutboundRefused, parse
+from sandcorp_kit.core.outbound.address import allow_list
 
 TTL_SECONDS = 600
 MIN_REFETCH_SECONDS = 60
@@ -43,6 +45,8 @@ _failed: dict[str, float] = {}
 
 
 def discover(issuer: str) -> Discovery:
+    """캐시를 보고, 없으면 받는다. 받기는 잠금 밖에서 한다(느린 발급자가 다른 발급자의 로그인을
+    막지 않게) — 잠금은 캐시 읽기·저장에만 쥔다."""
     at = now().timestamp()
     with _lock:
         hit = _ok.get(issuer)
@@ -51,15 +55,17 @@ def discover(issuer: str) -> Discovery:
         failed = _failed.get(issuer)
         if failed is not None and at - failed < MIN_REFETCH_SECONDS:
             raise DiscoveryFailed("발견 문서를 받지 못한 지 얼마 안 됐다")
-        try:
-            document = _fetch(issuer)
-        except DiscoveryFailed:
+    try:
+        document = _fetch(issuer)
+    except DiscoveryFailed:
+        with _lock:
             _ok.pop(issuer, None)
             _failed[issuer] = at
-            raise
+        raise
+    with _lock:
         _ok[issuer] = (at, document)
         _failed.pop(issuer, None)
-        return document
+    return document
 
 
 def _fetch(issuer: str) -> Discovery:
@@ -77,6 +83,15 @@ def _fetch(issuer: str) -> Discovery:
     if not all(isinstance(v, str) and v for v in fields):
         raise DiscoveryFailed("발견 문서에 필수 끝점이 없다")
     authorize, token, jwks = (str(v) for v in fields)
+    allowed = allow_list()
+    for endpoint in (authorize, token, jwks):
+        try:
+            found = parse(endpoint)
+        except OutboundRefused as error:
+            raise DiscoveryFailed("발견 문서의 끝점 주소가 틀렸다") from error
+        # https 만. http 는 설정(`OUTBOUND.ALLOW`)이 그 출처를 열어 둔 개발 환경에서만.
+        if found.scheme != "https" and found.origin not in allowed:
+            raise DiscoveryFailed("발견 문서의 끝점이 https 가 아니다")
     return Discovery(issuer, authorize, token, jwks)
 
 

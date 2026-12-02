@@ -33,6 +33,7 @@ def test_director_signs_in_with_company_idp_and_hook_decides() -> None:
         user=director.user,
         provider="company",
         provider_sub="u-director",
+        issuer=ISSUER,
         linked_at=datetime.now(UTC),
     )
     with with_tenant(hanbit):
@@ -40,6 +41,14 @@ def test_director_signs_in_with_company_idp_and_hook_decides() -> None:
             course=Course.objects.create(name="수학 1반"),
             student=Student.objects.create(name="가상 학생", phone="010-0000-0001"),
         )
+    # 훅이 막지 않으면 들어올 수 있는 사람 — 연결이 있다. 훅만이 막는다.
+    ExternalIdentity.objects.create(
+        user=director.user,
+        provider="company",
+        provider_sub="u-stranger",
+        issuer=ISSUER,
+        linked_at=datetime.now(UTC),
+    )
     idp = FakeOidcIssuer(ISSUER, "demo-company", "demo-secret")
     kit: dict[str, object] = {**django_settings.SANDCORP_KIT}
     base_auth = cast(dict[str, object], kit.get("AUTH", {}))
@@ -50,6 +59,15 @@ def test_director_signs_in_with_company_idp_and_hook_decides() -> None:
     }
     clear_jwks_caches()
     clear_discovery_cache()
+    no_hook = {k: v for k, v in auth.items() if k != "ALLOW_SOCIAL_LOGIN"}
+    with use_network(idp.network), override_settings(SANDCORP_KIT={**kit, "AUTH": no_hook}):
+        # 대조: 훅이 없으면 연결된 `u-stranger` 도 들어온다 — 아래 거부는 훅 때문이다.
+        guest = Client()
+        url = guest.get("/kit/auth/social/company/start/").headers["Location"]
+        reply = guest.get(
+            "/kit/auth/social/company/callback/", idp.authorize(url, sub="u-stranger")
+        )
+        assert reply.json()["status"] == "ok"
     with use_network(idp.network), override_settings(SANDCORP_KIT={**kit, "AUTH": auth}):
         # 훅이 모르는 사람은 연결이 있어도 세션이 없다.
         outsider = Client()

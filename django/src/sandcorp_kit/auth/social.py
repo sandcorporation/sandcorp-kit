@@ -16,6 +16,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import logging
 import urllib.parse
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -44,7 +45,7 @@ from sandcorp_kit.auth.models import ExternalIdentity
 from sandcorp_kit.auth.outbound import network, read_json
 from sandcorp_kit.core import ids
 from sandcorp_kit.core.clock import now
-from sandcorp_kit.core.errors import NotFound
+from sandcorp_kit.core.errors import KitError, NotFound
 from sandcorp_kit.core.outbound import (
     FormField,
     Limits,
@@ -58,6 +59,8 @@ from sandcorp_kit.core.outbound import (
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import User as AbstractBaseUser
+
+logger = logging.getLogger(__name__)
 
 ATTEMPT_MAX_AGE_SECONDS = 600
 EXP_LEEWAY_SECONDS = 30
@@ -102,6 +105,8 @@ class Provider:
     token_url: str
     scope: str = ""
     # OIDC 만.
+    # 설정 OIDC 제공자(`type: "oidc"`): 연결에 발급자를 못 박는다(`SocialProfile.issuer`).
+    pin_issuer: bool = False
     issuers: tuple[str, ...] = ()
     jwks_uri: str = ""
     id_token_alg: str = "RS256"
@@ -230,6 +235,7 @@ def _oidc_provider(name: str, config: Mapping[str, object]) -> Provider:
         authorize_url=urls["authorize_url"],
         token_url=urls["token_url"],
         scope=scope,
+        pin_issuer=True,
         issuers=(issuer,),
         jwks_uri=urls["jwks_uri"],
         id_token_alg=alg,
@@ -441,7 +447,7 @@ def _verify_id_token(client: Client, tokens: Mapping[str, str], nonce: str) -> S
         _str(claims.get("email")),
         claims.get("email_verified") is True,
         _str(claims.get("name")),
-        cast(str, claims["iss"]),
+        cast(str, claims["iss"]) if provider.pin_issuer else "",
     )
 
 
@@ -483,14 +489,20 @@ def _gate(profile: SocialProfile) -> None:
         return
     try:
         allowed = hook(profile) is True
-    except Exception:  # 앱 훅이 터지면 닫는다
+    except (
+        Exception
+    ) as error:  # 앱 훅이 터지면 닫는다 — 로그에는 예외 클래스 이름만(메시지·값 없음)
+        logger.warning(
+            "ALLOW_SOCIAL_LOGIN 훅이 예외로 끝나 로그인을 거부했다: %s", type(error).__name__
+        )
         allowed = False
     if not allowed:
         raise refuse(
             IdentityNotLinked("이 외부 신원은 로그인이 허용되지 않았다"),
             "auth.login.failed",
             "not_allowed",
-            meta={"provider": profile.provider, "issuer": profile.issuer, "sub": profile.sub},
+            meta={"provider": profile.provider, "issuer": profile.issuer}
+            | session.audit_identifier("sub", profile.sub),
         )
 
 
@@ -515,6 +527,10 @@ def sign_in(request: HttpRequest, profile: SocialProfile) -> session.LoginStep:
                 meta={"provider": profile.provider},
             )
         identity = _create(user, profile)
+    elif identity.issuer != profile.issuer:
+        raise _issuer_changed(
+            identity, profile, IdentityNotLinked("연결된 계정이 없다"), "auth.login.failed"
+        )
     user = identity.user
     if not user.is_active:
         raise refuse(
@@ -524,6 +540,21 @@ def sign_in(request: HttpRequest, profile: SocialProfile) -> session.LoginStep:
             meta={"provider": profile.provider},
         )
     return session.begin_login(request, user, method=f"social:{profile.provider}")
+
+
+def _issuer_changed[E: KitError](
+    identity: ExternalIdentity, profile: SocialProfile, error: E, action: str
+) -> E:
+    """연결된 발급자와 지금 설정 발급자가 다르다 — 같은 이름·`sub` 라도 다른 사람일 수 있어 자동으로
+    다시 묶지 않고 거부한다(연결 행은 그대로). 감사 `meta` 의 발급자는 설정 값이라 원문이다."""
+    meta = {
+        "provider": profile.provider,
+        "issuer": profile.issuer,
+        "linked_issuer": identity.issuer,
+    }
+    return refuse(
+        error, action, "issuer_changed", meta=meta | session.audit_identifier("sub", profile.sub)
+    )
 
 
 def _email_taken(profile: SocialProfile) -> bool:
@@ -541,6 +572,7 @@ def _create(user: AbstractBaseUser, profile: SocialProfile) -> ExternalIdentity:
                 user=user,
                 provider=profile.provider,
                 provider_sub=profile.sub,
+                issuer=profile.issuer,
                 email=profile.email,
                 email_verified=profile.email_verified,
                 display_name=profile.display_name,
@@ -567,6 +599,13 @@ def link(request: HttpRequest, profile: SocialProfile) -> ExternalIdentity:
         provider=profile.provider, provider_sub=profile.sub
     ).first()
     if existing is not None:
+        if existing.issuer != profile.issuer:
+            raise _issuer_changed(
+                existing,
+                profile,
+                IdentityInUse("이 외부 신원은 다른 발급자의 것으로 연결돼 있다"),
+                "auth.identity.link_refused",
+            )
         if existing.user_id != user.pk:
             raise refuse(
                 IdentityInUse("이 외부 신원은 이미 다른 계정에 연결돼 있다"),

@@ -1,5 +1,6 @@
 """`kit_auth` 설정 OIDC 제공자(`type: "oidc"`) — 시작·발견 문서·콜백 검증·허용 훅·`next`."""
 
+import logging
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
@@ -11,7 +12,7 @@ from django.core.checks import Error
 from django.test import Client, override_settings
 
 from sandcorp_kit.audit.models import AuditEvent
-from sandcorp_kit.auth import checks
+from sandcorp_kit.auth import checks, discovery
 from sandcorp_kit.auth.discovery import clear_discovery_cache
 from sandcorp_kit.auth.jwks import clear_jwks_caches
 from sandcorp_kit.auth.models import ExternalIdentity
@@ -58,7 +59,11 @@ def idp(clock: FixedClock) -> Iterator[FakeOidcIssuer]:
 def kim() -> User:
     user = User.objects.create_user("kim", "kim@example.test", "correct-horse-battery")
     ExternalIdentity.objects.create(
-        user=user, provider="company", provider_sub="u-kim", linked_at=datetime.now(UTC)
+        user=user,
+        provider="company",
+        provider_sub="u-kim",
+        issuer=ISSUER,
+        linked_at=datetime.now(UTC),
     )
     return user
 
@@ -262,11 +267,12 @@ def test_expiry_leeway_is_the_kit_value(kim: User, idp: FakeOidcIssuer) -> None:
 # ── 허용 훅·자동 병합 없음 ─────────────────────────────────────────────────────
 
 
-def with_hook(idp: FakeOidcIssuer, path: str) -> override_settings:
+def with_hook(idp: FakeOidcIssuer, path: str, **extra: object) -> override_settings:
     return override_settings(
         **auth(
             PROVIDERS={"company": idp.config()},
             ALLOW_SOCIAL_LOGIN=f"tests.oidc_hooks.{path}",
+            **extra,
         )
     )
 
@@ -369,3 +375,136 @@ def test_check_allow_hook_path() -> None:
         assert [(m.id, isinstance(m, Error)) for m in found] == [("kit_auth.E009", True)]
     with override_settings(**auth(ALLOW_SOCIAL_LOGIN="tests.oidc_hooks.allow_kim")):
         assert checks.check_allow_social_login() == []
+
+
+# ── 리뷰 고침 ──────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("mode", ["raw", "hash", "omit"])
+def test_hook_denial_audit_follows_login_id_in_audit(
+    kim: User, idp: FakeOidcIssuer, mode: str
+) -> None:
+    with with_hook(idp, "allow_kim", LOGIN_ID_IN_AUDIT=mode):
+        login(Client(), idp, sub="u-lee")
+    meta = AuditEvent.objects.get(kind="security", meta__reason="not_allowed").meta
+    assert meta["issuer"] == ISSUER
+    if mode == "raw":
+        assert meta["sub"] == "u-lee"
+    else:
+        assert "sub" not in meta and "u-lee" not in str(meta)
+        assert ("sub_hash" in meta) == (mode == "hash")
+
+
+def other_issuer(clock: FixedClock) -> FakeOidcIssuer:
+    return FakeOidcIssuer("https://idp2.example.test", CLIENT_ID, "demo-secret")
+
+
+def test_changed_issuer_does_not_inherit_the_old_identity(
+    kim: User, idp: FakeOidcIssuer, clock: FixedClock
+) -> None:
+    new = other_issuer(clock)
+    with (
+        use_network(new.network),
+        override_settings(**auth(PROVIDERS={"company": new.config()})),
+    ):
+        client = Client()
+        response = login(client, new, sub="u-kim")  # 같은 이름·같은 sub, 다른 발급자
+    assert response.status_code == 401
+    assert not signed_in(client)
+    assert AuditEvent.objects.filter(kind="security", meta__reason="issuer_changed").exists()
+    identity = ExternalIdentity.objects.get()
+    assert (identity.user_id, identity.issuer) == (kim.pk, ISSUER)  # 다시 묶지 않는다
+
+
+def test_identity_without_issuer_under_oidc_provider_is_refused(idp: FakeOidcIssuer) -> None:
+    user = User.objects.create_user("old", "old@example.test", "correct-horse-battery")
+    ExternalIdentity.objects.create(
+        user=user, provider="company", provider_sub="u-old", linked_at=datetime.now(UTC)
+    )
+    client = Client()
+    assert login(client, idp, sub="u-old").status_code == 401
+    assert AuditEvent.objects.filter(kind="security", meta__reason="issuer_changed").exists()
+    assert not signed_in(client)
+
+
+def test_new_identity_records_issuer(idp: FakeOidcIssuer) -> None:
+    with with_hook(idp, "allow_all", ON_FIRST_SOCIAL_LOGIN="tests.oidc_hooks.first_login"):
+        assert login(Client(), idp, sub="u-new").status_code == 200
+    identity = ExternalIdentity.objects.get()
+    assert (identity.provider, identity.provider_sub, identity.issuer) == (
+        "company",
+        "u-new",
+        ISSUER,
+    )
+
+
+def test_link_records_issuer_and_refuses_other_issuer_row(
+    kim: User, idp: FakeOidcIssuer, clock: FixedClock
+) -> None:
+    other = User.objects.create_user("lee", "lee@example.test", "correct-horse-battery")
+    client = Client()
+    client.post(
+        "/kit/auth/login/",
+        {"username": "lee", "password": "correct-horse-battery"},
+        "application/json",
+    )
+    url = client.get("/kit/auth/social/company/start/", {"intent": "link"})["Location"]
+    assert finish(client, idp.authorize(url, sub="u-lee")).json()["status"] == "linked"
+    assert ExternalIdentity.objects.get(user=other).issuer == ISSUER
+    # 다른 발급자의 같은 sub 로 이어 보면 남의 행으로 본다.
+    new = other_issuer(clock)
+    with (
+        use_network(new.network),
+        override_settings(**auth(PROVIDERS={"company": new.config()})),
+    ):
+        url = client.get("/kit/auth/social/company/start/", {"intent": "link"})["Location"]
+        refused_link = finish(client, new.authorize(url, sub="u-lee"))
+    assert refused_link.status_code == 409
+    assert ExternalIdentity.objects.filter(user=other).count() == 1
+
+
+def test_discovery_requires_https_endpoints(idp: FakeOidcIssuer) -> None:
+    http = "http://idp.example.test/oauth/token"
+    with override_settings(**auth(PROVIDERS={"company": idp.config(discover=True)})):
+        for key in ("authorization_endpoint", "token_endpoint", "jwks_uri"):
+            clear_discovery_cache()
+            idp.tamper["discovery"] = {key: http}
+            refused(Client().get("/kit/auth/social/company/start/"), "discovery")
+
+
+def test_discovery_http_endpoint_only_for_allowed_origin(idp: FakeOidcIssuer) -> None:
+    http = "http://idp.example.test/oauth/token"
+    settings = auth(PROVIDERS={"company": idp.config(discover=True)})
+    settings["SANDCORP_KIT"]["OUTBOUND"] = {"ALLOW": ["http://idp.example.test"]}  # type: ignore[index]
+    with override_settings(**settings):
+        idp.tamper["discovery"] = {"token_endpoint": http}
+        assert Client().get("/kit/auth/social/company/start/").status_code == 302
+
+
+def test_discovery_fetch_does_not_hold_the_lock(
+    idp: FakeOidcIssuer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held: list[bool] = []
+    real = discovery._fetch
+
+    def spy(issuer: str) -> discovery.Discovery:
+        held.append(discovery._lock.locked())
+        return real(issuer)
+
+    monkeypatch.setattr(discovery, "_fetch", spy)
+    discovery.discover(ISSUER)
+    assert held == [False]
+
+
+def test_hook_exception_is_logged_by_class_only(
+    kim: User, idp: FakeOidcIssuer, caplog: pytest.LogCaptureFixture
+) -> None:
+    with (
+        caplog.at_level(logging.WARNING, logger="sandcorp_kit.auth"),
+        with_hook(idp, "allow_broken"),
+    ):
+        assert login(Client(), idp).status_code == 401
+    messages = " ".join(r.getMessage() for r in caplog.records)
+    assert "ALLOW_SOCIAL_LOGIN" in messages and "RuntimeError" in messages
+    assert "앱 훅이 터졌다" not in messages and "u-kim" not in messages
+    assert all(r.exc_info is None for r in caplog.records)
