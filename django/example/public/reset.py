@@ -134,7 +134,7 @@ def _discard_files(ids: list[str] | None) -> int:
 
 
 def wipe(tenant_ids: list[str] | None) -> None:
-    """`tenant_ids`(None 이면 모두)의 데이터를 지운다. `Tenant` 행은 부르는 쪽이 정리한다."""
+    """`tenant_ids`(None 이면 모두 — 시험·도구용)의 데이터를 지운다. `Tenant` 행은 부르는 쪽이 정리한다."""
     order = _wiped()
     wiped = set(order)
     _discard_files(tenant_ids)
@@ -164,9 +164,13 @@ def sweep_expired() -> int:
 
 
 def reset_all() -> dict[str, int]:
-    """방문자 전부 + 시드 테넌트 데이터를 지우고 시드를 다시 깐다."""
+    """방문자 전부 + 시드 테넌트 데이터를 지우고 시드를 다시 깐다.
+
+    이 서버의 다른 테넌트(방문자·시드가 아닌 것)는 건드리지 않는다 — 지울 테넌트 식별을 꼭 좁힌다.
+    """
     visitor_ids = list(VisitorTenant.objects.values_list("tenant_id", flat=True))
-    wipe(None)
+    seed_ids = list(Tenant.objects.filter(slug=TENANT_SLUG).values_list("pk", flat=True))
+    wipe([*visitor_ids, *seed_ids])
     Tenant.objects.filter(pk__in=visitor_ids)._raw_delete(Tenant.objects.db)
     Session.objects.all().delete()
     Counter.objects.all().delete()

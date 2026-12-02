@@ -345,6 +345,21 @@ def test_daily_reset_leaves_the_seed_and_no_visitor_data(public: dict[str, objec
     assert alice.get("/kit/perm/me/").status_code in DENIED
 
 
+def test_reset_keeps_tenants_outside_visitors_and_seed(public: dict[str, object]) -> None:
+    from booking.management.commands.demo_seed import seed
+
+    call_command("demo_seed", password=PASSWORD)
+    seed("other-shop", "다른 학원", PASSWORD)
+    other = Tenant.objects.get(slug="other-shop")
+    assert Student._base_manager.filter(tenant=other).count() == 7  # check_tenancy: allow
+
+    reset.reset_all()
+
+    assert Tenant.objects.filter(slug="other-shop").exists()
+    assert Student._base_manager.filter(tenant=other).count() == 7  # check_tenancy: allow
+    assert Booking._base_manager.filter(tenant=other).count() == 7  # check_tenancy: allow
+
+
 def test_reset_discards_stored_files_too(public: dict[str, object]) -> None:
     browser = _browser()
     _login(browser)
