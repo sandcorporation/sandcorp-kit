@@ -1,5 +1,15 @@
 # 변경 기록 — sandcorp-kit (Django)
 
+## 0.3.0
+
+MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 지금 동작 그대로다.
+
+- `MCP["PRINCIPAL_RESOLVER"]`(#128): 앱이 인증을 끝낸 요청을 위한 주체 해석기 `resolve(request) -> Principal`. 설정되면 토큰 읽기·`aud` 검사·`current_principal` 대신 이것이 주체를 정한다(`via` 는 `mcp` 고정). `KitError` 는 그 응답 그대로, 그 밖의 오류는 500 `internal_error` 로 닫는다. 시스템 검사 `kit_mcp.E003`.
+- `MCP["LIST"]`(#129): `"visible"`(기본) | `"all"` — `tools/list` 를 스코프로 거를지. `tools/call` 의 스코프 검사는 그대로. 시스템 검사 `kit_mcp.E004`.
+- `Tool.confirm="app"`(#130): 앱 소유 2단계 확인. 키트는 `confirm_token` 을 꺼내 `ToolContext.confirm_token`(새 칸)으로 넘기고 처리기를 한 번만 부른다. `Tool.confirm_description`.
+- `MCP["CALL_AUDIT"]`(#131): 호출 감사 대체 `begin`·`finish`. `begin` 에는 `AUDIT_ARGS` 제한을 거친 인자 사본이 가고, 훅이 실패해도 도구 결과·감사가 빠지지 않는다(키트 감사 행이 대신 남는다). 시스템 검사 `kit_mcp.E005`·`W002`.
+- 비동기(#132): `Tool.handler`·`preview` 가 코루틴이면 await, `http.async_endpoint`·`mcp_urls(asynchronous=True)`. 동기·async 엔드포인트가 같은 본체를 쓴다.
+
 ## 0.1.0 (미출시)
 
 - 코어(K01–K03): 테넌트·주체, 목록 규약(`?filter`·`?ordering`·커서), 오류 형식 `KitError`, 필드 공개.
