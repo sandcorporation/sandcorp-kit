@@ -21,7 +21,9 @@ class SessionLoginTest {
     private val users = MemoryUsers()
     private val reset = mutableListOf<Pair<String, String>>()
     private val login = SessionLogin(harness.jdbc, harness.tx, harness.secrets, users, { harness.current }, { user, link, _ -> reset += user.id to link })
-    private fun <T> at(block: (FixedClock) -> T) = KitClock.fixed(Instant.parse("2026-03-01T09:00:00Z"), block)
+    private fun at(block: (FixedClock) -> Any?) {
+        KitClock.fixed(Instant.parse("2026-03-01T09:00:00Z"), block)
+    }
 
     @Test
     fun `비밀번호 로그인은 세션을 새로 발급하고 최근 인증을 남긴다`() = at {
@@ -111,10 +113,11 @@ class SessionLoginTest {
         assertTrue(reset.isEmpty())
         login.requestPasswordReset("KIM@example.test")
         val token = reset.single().second.substringAfter("?token=")
+        val client = harness.clients.create("app", listOf("https://app.example.test/cb"))
         harness.jdbc.update(
             "INSERT INTO kit_auth_refreshtokenfamily (auth_time, client_id, created_at, resource, scope, tenant_id, user_id, revoke_reason) " +
-                "VALUES (0, 1, CURRENT_TIMESTAMP, '', '', ?, ?, '')",
-            harness.tenant.id, kim.id,
+                "VALUES (0, ?, CURRENT_TIMESTAMP, '', '', ?, ?, '')",
+            client.id, harness.tenant.id, kim.id,
         )
         login.confirmPasswordReset(token, "새-비밀번호-1234")
         assertEquals(LoginStep.OK, login.loginPassword(MemorySession(), "kim", "새-비밀번호-1234"))
