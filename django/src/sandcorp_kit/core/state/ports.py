@@ -57,6 +57,8 @@ class FamilyInfo:
 class Presentation:
     outcome: Outcome
     family: FamilyInfo | None = None  # INVALID 에서는 None 일 수 있다
+    # 이 호출이 만든 회전(OK 의 `rotate`)의 표식 — `undo_rotation` 이 내 회전만 되돌린다
+    rotation_id: str = ""
 
 
 class RefreshTokenStore(Protocol):
@@ -99,10 +101,14 @@ class RefreshTokenStore(Protocol):
         `grace_seconds`>0 이면 `successor_hash` 가 곧 유예 재전송의 후속 해시다."""
         ...
 
-    def undo_rotation(self, token_hash: str, *, successor_hash: str) -> bool:
-        """방금 한 회전을 되돌린다 — 응답을 못 냈을 때(redis·memory 는 DB 트랜잭션 밖에서 회전이
-        바로 반영된다). 옛 토큰을 쓰이지 않은 것으로 되돌리고 못 낸 후속 토큰을 지운다. 후속이
-        이미 쓰였거나 회전한 적이 없으면 아무것도 하지 않고 False."""
+    def undo_rotation(self, token_hash: str, *, successor_hash: str, rotation_id: str) -> bool:
+        """`rotation_id` 가 가리키는 회전을 되돌린다 — 응답을 못 냈을 때(redis·memory 는 DB 트랜잭션
+        밖에서 회전이 바로 반영된다). 옛 토큰을 쓰이지 않은 것으로 되돌리고 못 낸 후속을 지운다.
+
+        그 회전이 아직 그대로이고 아무도 후속을 받아 가지 않았을 때만 한다 — 표식이 다르거나(다른
+        요청이 만든 회전), 후속이 이미 쓰였거나, 다른 요청이 유예 재생으로 받아 갔거나, 회전한 적이
+        없으면 아무것도 하지 않고 False. 회전이 호출 쪽 DB 트랜잭션 안에서 일어나는 백엔드(db)는
+        요청의 롤백이 되돌리므로 항상 False."""
         ...
 
     def revoke_family(self, family_id: str, *, reason: str, at: datetime) -> bool:

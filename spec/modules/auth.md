@@ -362,6 +362,7 @@ OAuth Client ID Metadata Document. `CIMD: True` 면 `client_id` 가 `https://` �
 | `auth.identity.link_refused` | 보안 기록, `meta.reason` = `in_use` |
 | `auth.token.rejected` | 보안 기록, `meta.reason` = 「토큰 검증」 표의 사유, `unmapped_subject`·`inactive_user`·`unknown_client`·`revoked` |
 | `auth.token.reuse_detected` | 보안 기록, `meta.reason` = `refresh_reuse`(`meta.client_id`, `meta.family`) |
+| `auth.token.rotation_undone` | 보안 기록, `meta.reason` = `rotation_undone`(`meta.family`) — redis·memory 에서 응답을 못 낸 회전을 되돌렸다(「상태 백엔드」 「회전과 DB 트랜잭션」). 토큰·해시는 담지 않는다 |
 | `auth.consent.granted`·`auth.consent.revoked` | 변경 기록(대상 `consent`, `changes.scopes`, `meta.client_id`) |
 | `auth.key.revoked` | 변경 기록(대상 `signingkey` kid, `meta.alg`) |
 | `auth.cimd.rejected` | 보안 기록, `meta.reason` = 「CIMD」 표의 사유(`meta.client_id`) |

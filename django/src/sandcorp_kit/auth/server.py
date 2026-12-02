@@ -605,7 +605,11 @@ def token(request: HttpRequest) -> HttpResponse:
     with issuer.rotation_guard() as guard:
         with transaction.atomic():
             response = cast(HttpResponse, server.create_token_response(request))
-        if response.status_code >= 400:  # 오류 응답으로 끝났으면 낸 토큰이 없다 — 회전을 되돌린다
+            if response.status_code >= 400 and guard.rotations:
+                # 회전한 뒤 오류 응답으로 끝났다 — 낸 토큰이 없다. db 는 회전이 이 트랜잭션
+                # 안이라 롤백이 되돌린다(다른 효과는 별도 연결로 쓴 보안 기록뿐이라 남는다).
+                transaction.set_rollback(True)
+        if response.status_code >= 400:  # redis·memory 는 트랜잭션 밖이라 직접 되돌린다
             guard.undo()
     response["Cache-Control"] = "no-store"
     return response

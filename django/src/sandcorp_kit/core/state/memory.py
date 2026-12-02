@@ -32,6 +32,8 @@ class _Token:
     family_id: str
     expires_at: datetime
     used_at: datetime | None = None
+    rotation_id: str = ""  # 이 토큰을 쓴 것으로 표시한 회전의 표식
+    shared: bool = False  # 다른 요청이 유예 재생으로 후속을 받아 갔다 — 되돌리지 않는다
 
 
 class MemoryRefreshTokenStore:
@@ -95,7 +97,12 @@ class MemoryRefreshTokenStore:
             )
             if presentation.outcome is Outcome.OK and token is not None:
                 token.used_at = at
+                token.rotation_id = ids.token_urlsafe(8)
+                token.shared = False
                 self._tokens[successor_hash] = _Token(token.family_id, successor_expires_at)
+                return replace(presentation, rotation_id=token.rotation_id)
+            if presentation.outcome is Outcome.REPLAY and token_hash in self._tokens:
+                self._tokens[token_hash].shared = True
             return presentation
 
     def _evaluate(
@@ -136,19 +143,23 @@ class MemoryRefreshTokenStore:
             and successor.expires_at > at
         )
 
-    def undo_rotation(self, token_hash: str, *, successor_hash: str) -> bool:
+    def undo_rotation(self, token_hash: str, *, successor_hash: str, rotation_id: str) -> bool:
         with self._lock:
             token = self._tokens.get(token_hash)
             successor = self._tokens.get(successor_hash)
             if (
                 token is None
                 or token.used_at is None
+                or not rotation_id
+                or token.rotation_id != rotation_id
+                or token.shared
                 or successor is None
                 or successor.used_at is not None
                 or successor.family_id != token.family_id
             ):
                 return False
             token.used_at = None
+            token.rotation_id = ""
             del self._tokens[successor_hash]
             return True
 

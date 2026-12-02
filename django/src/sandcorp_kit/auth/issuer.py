@@ -253,23 +253,47 @@ def rotate_refresh_token(value: str, client: OAuthClient) -> tuple[FamilyInfo, s
     if judged is None:
         return None
     guard = _guard.get()
-    if guard is not None and presented.outcome is Outcome.OK:
-        guard.rotations.append((refresh_hash(value), refresh_hash(successor)))
+    if guard is not None and presented.outcome is Outcome.OK and presented.rotation_id:
+        guard.rotations.append(
+            _Rotation(
+                refresh_hash(value), refresh_hash(successor), presented.rotation_id, judged[0].id
+            )
+        )
     return judged[0], successor
+
+
+@dataclass(frozen=True, slots=True)
+class _Rotation:
+    token_hash: str
+    successor_hash: str
+    rotation_id: str
+    family_id: str
 
 
 @dataclass(slots=True)
 class RotationGuard:
     """토큰 요청 하나가 한 회전들. 응답을 못 냈으면 `undo` 로 되돌린다."""
 
-    rotations: list[tuple[str, str]] = field(default_factory=list)
+    rotations: list[_Rotation] = field(default_factory=list)
 
     def undo(self) -> None:
-        """되돌린다 — 못 되돌려도(백엔드 장애) 원래 실패를 가리지 않게 기록만 하고 넘어간다."""
+        """되돌린다 — 이 요청이 만든 회전만(표식), 후속을 받아 간 이가 없을 때만(백엔드가 본다).
+        되돌렸으면 보안 기록을 남긴다(패밀리 id·이유만). 못 되돌려도(백엔드 장애) 원래 실패를
+        가리지 않게 기록만 하고 넘어간다."""
         pending, self.rotations = self.rotations, []
-        for old_hash, successor_hash in pending:
+        for rotation in pending:
             try:
-                state.refresh_store().undo_rotation(old_hash, successor_hash=successor_hash)
+                undone = state.refresh_store().undo_rotation(
+                    rotation.token_hash,
+                    successor_hash=rotation.successor_hash,
+                    rotation_id=rotation.rotation_id,
+                )
+                if undone:
+                    record_security(
+                        "auth.token.rotation_undone",
+                        "rotation_undone",
+                        meta={"family": rotation.family_id},
+                    )
             except Exception:
                 _log.exception("리프레시 회전을 되돌리지 못했다")
 

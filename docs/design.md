@@ -787,7 +787,7 @@ emit("sheets.import.committed", aggregate=job, payload={"job": job.pk}, signal_k
 
 | 포트 | 계약(언어 중립) |
 |---|---|
-| `RefreshTokenStore` | `startFamily(spec, tokenHash, expiresAt)`·`lookup(tokenHash)`·`find(tokenHash, client, at, replayHash?, graceSeconds)`·`rotate(tokenHash, client, at, successorHash, successorExpiresAt, graceSeconds)`·`undoRotation(tokenHash, successorHash)`·`revokeFamily(id, reason, at)`·`revokeMatching(reason, at, user?, client?, tenant?)`·`clientPksWithFamilies()`·`purgeExpired(at)`. 결과 `Outcome` ∈ OK·REPLAY·REUSED·INVALID. 회전은 조회·사용 표시·후속 발급이 **원자적**이고 같은 토큰으로 동시에 오면 하나만 OK. 쓴 토큰의 재전송은 유예 안·같은 클라이언트·후속 토큰이 아직 안 쓰였을 때만 REPLAY(같은 후속 토큰), 그 밖은 REUSED — 패밀리 폐기 |
+| `RefreshTokenStore` | `startFamily(spec, tokenHash, expiresAt)`·`lookup(tokenHash)`·`find(tokenHash, client, at, replayHash?, graceSeconds)`·`rotate(tokenHash, client, at, successorHash, successorExpiresAt, graceSeconds)`·`undoRotation(tokenHash, successorHash, rotationId)`(`rotate` 가 OK 일 때 주는 표식이 맞고 후속을 아무도 받아 가지 않았을 때만 되돌린다 — 회전이 DB 트랜잭션 안인 db 는 항상 하지 않음)·`revokeFamily(id, reason, at)`·`revokeMatching(reason, at, user?, client?, tenant?)`·`clientPksWithFamilies()`·`purgeExpired(at)`. 결과 `Outcome` ∈ OK·REPLAY·REUSED·INVALID. 회전은 조회·사용 표시·후속 발급이 **원자적**이고 같은 토큰으로 동시에 오면 하나만 OK. 쓴 토큰의 재전송은 유예 안·같은 클라이언트·후속 토큰이 아직 안 쓰였을 때만 REPLAY(같은 후속 토큰), 그 밖은 REUSED — 패밀리 폐기 |
 | `DistributedLock` | `acquire(name, ttl)`(기다리지 않는다, 못 잡으면 없음)·`release(handle)`·`held(name, ttl, wait)`. 소유자 표지(`token`)가 맞을 때만 해제, 만료되면 저절로 풀리고 옛 핸들은 새 주인의 잠금을 못 푼다 |
 | `KitCache` | `get`·`set(key, value, ttl)`·`add`(없을 때만)·`delete`·`incr(key, ttl)`(원자 증가, 키가 새로 생길 때만 TTL — 고정 창 카운터). 값은 문자열 |
 

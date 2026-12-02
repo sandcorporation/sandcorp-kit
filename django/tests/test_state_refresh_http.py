@@ -1,7 +1,7 @@
 """리프레시 흐름을 HTTP 입구에서 — 백엔드를 `KIT_STATE_BACKEND` 로 바꿔도 같은 결과(#168).
 
-db 는 `test_auth_server`·`test_auth_refresh_grace` 가 이미 본다. 여기는 db 가 아닌 백엔드로
-같은 흐름(회전·재사용·유예·회수·비밀번호 변경·grant 회수)을 돌린다.
+db 의 기본 흐름은 `test_auth_server`·`test_auth_refresh_grace` 가 이미 본다. 여기는 db·memory·redis
+로 같은 흐름(회전·재사용·유예·회수·비밀번호 변경·grant 회수)과 회전 뒤 실패를 돌린다.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+from authlib.oauth2.rfc6749.errors import InvalidGrantError
 from django.contrib.auth.models import User
 from django.db import OperationalError
 from django.db.backends.base.base import BaseDatabaseWrapper
@@ -31,7 +32,7 @@ from tests.people import member
 
 pytestmark = pytest.mark.django_db
 
-BACKENDS = ["memory", "redis"]
+BACKENDS = ["db", "memory", "redis"]
 
 
 @pytest.fixture(params=BACKENDS)
@@ -133,11 +134,16 @@ def test_grant_revocation_kills_the_refresh_token(owner: Membership) -> None:
 # ── 회전 뒤 응답·커밋 실패 — 사용자가 갇히지 않는다 ─────────────────────────
 
 
+def _undone_events() -> list[AuditEvent]:
+    return list(AuditEvent.objects.filter(action="auth.token.rotation_undone"))
+
+
 def test_a_failure_building_the_response_leaves_the_token_usable(
-    owner: Membership, monkeypatch: pytest.MonkeyPatch
+    backend: str, owner: Membership, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """redis·memory 의 회전은 DB 트랜잭션 밖에서 바로 반영된다 — 응답을 못 내면 되돌려 같은
-    토큰으로 다시 시도할 수 있다(되돌리지 않으면 재사용으로 보아 패밀리가 폐기된다)."""
+    토큰으로 다시 시도할 수 있다(되돌리지 않으면 재사용으로 보아 패밀리가 폐기된다).
+    db 는 롤백이 한다."""
     tokens = issue(sign_in(owner.user_id))
 
     def broken(**kwargs: object) -> str:
@@ -153,9 +159,64 @@ def test_a_failure_building_the_response_leaves_the_token_usable(
     assert refresh(https(), again.json()["refresh_token"]).status_code == 200
 
 
+def test_an_error_response_after_the_rotation_leaves_the_token_usable(
+    backend: str, owner: Membership, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """회전 뒤에 오류 응답(4xx)으로 끝나면 토큰이 나가지 않았다 — 회전을 되돌린다(예외 없는 길)."""
+    tokens = issue(sign_in(owner.user_id))
+
+    def refused(**kwargs: object) -> str:
+        raise InvalidGrantError()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(issuer, "mint_access_token", refused)
+        failed = refresh(https(), tokens["refresh_token"])
+    assert (failed.status_code, failed.json()["error"]) == (400, "invalid_grant")
+    again = refresh(https(), tokens["refresh_token"])
+    assert again.status_code == 200
+    assert not AuditEvent.objects.filter(action="auth.token.reuse_detected").exists()
+
+
+def test_a_client_error_before_the_rotation_rotates_and_undoes_nothing(
+    owner: Membership,
+) -> None:
+    """회전 앞에서 끝나는 클라이언트 잘못(4xx)은 회전이 없어 되돌릴 것도 기록할 것도 없다."""
+    tokens = issue(sign_in(owner.user_id))
+    wrong = refresh(https(), tokens["refresh_token"], resource="https://api.academy.test/mcp")
+    assert wrong.status_code == 400
+    assert _undone_events() == []
+    assert refresh(https(), tokens["refresh_token"]).status_code == 200
+
+
+def test_an_undone_rotation_is_recorded_without_token_material(
+    backend: str, owner: Membership, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """쓴 토큰을 되살리면 보안 기록을 남긴다 — 패밀리 id·이유만. db 는 롤백이라 없다."""
+    tokens = issue(sign_in(owner.user_id))
+
+    def broken(**kwargs: object) -> str:
+        raise RuntimeError("서명 키를 읽지 못했다")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(issuer, "mint_access_token", broken)
+        with pytest.raises(RuntimeError):
+            refresh(https(), tokens["refresh_token"])
+    events = _undone_events()
+    if backend == "db":
+        assert events == []
+        return
+    assert len(events) == 1
+    family = state.refresh_store().lookup(issuer.refresh_hash(tokens["refresh_token"]))
+    assert family is not None
+    assert events[0].meta == {"family": family.id, "reason": "rotation_undone"}
+    dump = str(events[0].meta) + events[0].action
+    assert tokens["refresh_token"] not in dump
+    assert issuer.refresh_hash(tokens["refresh_token"]) not in dump
+
+
 @pytest.mark.django_db(transaction=True)
 def test_a_commit_failure_leaves_the_token_usable(
-    owner: Membership, monkeypatch: pytest.MonkeyPatch
+    backend: str, owner: Membership, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     tokens = issue(sign_in(owner.user_id))
     armed = [True]

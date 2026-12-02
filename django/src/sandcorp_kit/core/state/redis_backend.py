@@ -56,7 +56,7 @@ def _ms(at: datetime) -> int:
 
 # 조회·사용 표시·후속 발급을 한 번에. mode 가 find 면 읽기만(재사용이면 폐기는 한다).
 # ARGV: 1 mode, 2 client, 3 now_ms, 4 grace_ms, 5 replay_hash('' 없음), 6 prefix,
-#       7 successor_hash, 8 successor_exp_ms, 9 successor_ttl_ms
+#       7 successor_hash, 8 successor_exp_ms, 9 successor_ttl_ms, 10 rotation_id
 # 반환: {outcome, family_id}. Lua 에서 없는 필드는 false 로 온다.
 _ROTATE = """
 local tok = redis.call('HMGET', KEYS[1], 'fam', 'exp', 'used')
@@ -71,14 +71,19 @@ if tok[3] then
   local grace = tonumber(ARGV[4])
   if same and ARGV[5] ~= '' and grace > 0 and now - tonumber(tok[3]) <= grace then
     local s = redis.call('HMGET', ARGV[6] .. 't:' .. ARGV[5], 'fam', 'exp', 'used')
-    if s[1] == fam and not s[3] and tonumber(s[2]) > now then return {'replay', fam} end
+    if s[1] == fam and not s[3] and tonumber(s[2]) > now then
+      -- 다른 요청이 이 후속을 받아 간다 — 회전한 쪽이 실패해도 되돌리지 않는다.
+      if ARGV[1] == 'rotate' then redis.call('HSET', KEYS[1], 'shared', '1') end
+      return {'replay', fam}
+    end
   end
   redis.call('HSET', fkey, 'revoked', ARGV[3], 'reason', 'reuse')
   return {'reused', fam}
 end
 if (not same) or tonumber(tok[2]) <= now then return {'invalid', ''} end
 if ARGV[1] == 'rotate' then
-  redis.call('HSET', KEYS[1], 'used', ARGV[3])
+  redis.call('HSET', KEYS[1], 'used', ARGV[3], 'rot', ARGV[10])
+  redis.call('HDEL', KEYS[1], 'shared')
   local skey = ARGV[6] .. 't:' .. ARGV[7]
   redis.call('HSET', skey, 'fam', fam, 'exp', ARGV[8])
   redis.call('PEXPIRE', skey, ARGV[9])
@@ -109,14 +114,24 @@ redis.call('HSET', KEYS[1], 'revoked', ARGV[1], 'reason', ARGV[2])
 return 1
 """
 
-# 방금 한 회전을 되돌린다. KEYS[1]=옛 토큰 키, ARGV: prefix, successor_hash → 되돌렸으면 1.
+# 회전을 되돌린다. KEYS[1]=옛 토큰 키, ARGV: prefix, successor_hash, rotation_id → 되돌렸으면 1.
+# 표식이 같은(내가 만든) 회전만, 그리고 후속이 쓰이지도 재생으로 넘어가지도 않았을 때만.
 _UNDO = """
-local tok = redis.call('HMGET', KEYS[1], 'fam', 'used')
+local tok = redis.call('HMGET', KEYS[1], 'fam', 'used', 'rot', 'shared')
 local skey = ARGV[1] .. 't:' .. ARGV[2]
 local s = redis.call('HMGET', skey, 'fam', 'used')
-if not tok[1] or not tok[2] or s[1] ~= tok[1] or s[2] then return 0 end
-redis.call('HDEL', KEYS[1], 'used')
+if not tok[1] or not tok[2] or ARGV[3] == '' or tok[3] ~= ARGV[3] or tok[4] then return 0 end
+if s[1] ~= tok[1] or s[2] then return 0 end
+redis.call('HDEL', KEYS[1], 'used', 'rot', 'shared')
 redis.call('DEL', skey)
+return 1
+"""
+
+# 색인 집합에 패밀리를 넣고 TTL 은 늘리기만 한다(더 짧은 패밀리가 줄이지 못하게).
+# KEYS[1]=색인 키, ARGV: family_id, ttl_ms
+_TOUCH_INDEX = """
+redis.call('SADD', KEYS[1], ARGV[1])
+if redis.call('PTTL', KEYS[1]) < tonumber(ARGV[2]) then redis.call('PEXPIRE', KEYS[1], ARGV[2]) end
 return 1
 """
 
@@ -128,6 +143,7 @@ class RedisRefreshTokenStore:
         self._rotate = client.register_script(_ROTATE)
         self._revoke = client.register_script(_REVOKE)
         self._undo = client.register_script(_UNDO)
+        self._touch_index = client.register_script(_TOUCH_INDEX)
 
     # 키 이름
     def _f(self, family_id: str) -> str:
@@ -162,8 +178,7 @@ class RedisRefreshTokenStore:
         pipe.hset(tkey, mapping={"fam": family_id, "exp": str(_ms(expires_at))})
         pipe.pexpire(tkey, ttl)
         for kind, pk in (("u", spec.user_pk), ("c", spec.client_pk), ("t", spec.tenant_pk)):
-            pipe.sadd(self._index(kind, pk), family_id)
-            pipe.pexpire(self._index(kind, pk), ttl)
+            self._touch_index(keys=[self._index(kind, pk)], args=[family_id, ttl], client=pipe)
         pipe.sadd(f"{self._p}clients", spec.client_pk)
         pipe.execute()
         return self._info(family_id) or FamilyInfo(
@@ -244,6 +259,7 @@ class RedisRefreshTokenStore:
         successor_exp_ms: int,
         successor_ttl_ms: int,
     ) -> Presentation:
+        rotation_id = ids.token_urlsafe(8) if mode == "rotate" else ""
         raw = self._rotate(
             keys=[self._t(token_hash)],
             args=[
@@ -256,15 +272,22 @@ class RedisRefreshTokenStore:
                 successor_hash,
                 successor_exp_ms,
                 successor_ttl_ms,
+                rotation_id,
             ],
         )
         outcome, family_id = cast("list[str]", raw)
         if outcome == "invalid":
             return Presentation(Outcome.INVALID)
-        return Presentation(Outcome(outcome), self._info(family_id))
+        return Presentation(
+            Outcome(outcome),
+            self._info(family_id),
+            rotation_id=rotation_id if outcome == "ok" else "",
+        )
 
-    def undo_rotation(self, token_hash: str, *, successor_hash: str) -> bool:
-        return bool(self._undo(keys=[self._t(token_hash)], args=[self._p, successor_hash]))
+    def undo_rotation(self, token_hash: str, *, successor_hash: str, rotation_id: str) -> bool:
+        return bool(
+            self._undo(keys=[self._t(token_hash)], args=[self._p, successor_hash, rotation_id])
+        )
 
     def revoke_family(self, family_id: str, *, reason: str, at: datetime) -> bool:
         return bool(self._revoke(keys=[self._f(family_id)], args=[_ms(at), reason]))

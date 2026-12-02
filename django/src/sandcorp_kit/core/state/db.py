@@ -5,12 +5,14 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 from django.db import transaction
 from django.db.models import Q
 
+from sandcorp_kit.core import ids
 from sandcorp_kit.core.state.ports import FamilyInfo, FamilySpec, Outcome, Presentation
 
 if TYPE_CHECKING:
@@ -94,26 +96,16 @@ class DbRefreshTokenStore:
                 RefreshToken.objects.create(
                     family=row.family, token_hash=successor_hash, expires_at=successor_expires_at
                 )
+                return replace(presentation, rotation_id=ids.token_urlsafe(8))
             return presentation
 
-    def undo_rotation(self, token_hash: str, *, successor_hash: str) -> bool:
-        from sandcorp_kit.auth.models import RefreshToken
+    def undo_rotation(self, token_hash: str, *, successor_hash: str, rotation_id: str) -> bool:
+        """하지 않는다 — 회전이 호출 쪽 DB 트랜잭션 안에 있어 요청의 롤백이 되돌린다.
 
-        with transaction.atomic():
-            row = RefreshToken.objects.select_for_update().filter(token_hash=token_hash).first()
-            successor = (
-                None
-                if row is None
-                else RefreshToken.objects.select_for_update()
-                .filter(token_hash=successor_hash, family_id=row.family_id, used_at__isnull=True)
-                .first()
-            )
-            if row is None or row.used_at is None or successor is None:
-                return False
-            successor.delete()
-            row.used_at = None
-            row.save(update_fields=["used_at"])
-            return True
+        롤백 뒤에 되돌리려 하면 그 사이에 같은 토큰을 회전한 다른 요청(유예에서는 후속 해시가
+        같다)의 커밋을 지우게 된다. DB 에는 회전의 표식·재생 표시를 둘 열이 없다(새 마이그레이션
+        없음)."""
+        return False
 
     def _evaluate(
         self,

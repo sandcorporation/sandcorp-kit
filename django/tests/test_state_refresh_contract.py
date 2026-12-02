@@ -16,7 +16,13 @@ import pytest
 from django.contrib.auth.models import User
 
 from sandcorp_kit.core.models import Tenant
-from sandcorp_kit.core.state import FamilySpec, Outcome, RefreshTokenStore, make_refresh_store
+from sandcorp_kit.core.state import (
+    FamilySpec,
+    Outcome,
+    Presentation,
+    RefreshTokenStore,
+    make_refresh_store,
+)
 from tests.oauth import oauth_client
 from tests.state_backends import REFRESH_BACKENDS, race, redis_url, skip_reason
 
@@ -328,34 +334,98 @@ def test_reuse_of_a_used_token_after_its_own_expiry_still_revokes_the_family(
 
 # ── 회전 되돌리기(응답을 못 낸 회전) ──────────────────────────────────────
 
+# 회전이 호출 쪽 DB 트랜잭션 안에서 일어나는 db 는 요청 롤백이 되돌리므로 `undo_rotation` 이
+# 하지 않는다(False). memory·redis 는 트랜잭션 밖이라 이 요청이 만든 회전을 직접 되돌린다.
+UNDOES = {"db": False, "memory": True, "redis": True}
+
+
+def _rotation(
+    store: RefreshTokenStore, world: World, token: str, successor: str, *, grace: int = 0
+) -> Presentation:
+    return store.rotate(
+        token,
+        client_pk=world.client,
+        at=T0,
+        successor_hash=successor,
+        successor_expires_at=T0 + TTL,
+        grace_seconds=grace,
+    )
+
 
 @pytest.mark.parametrize("grace", [0, GRACE])
-def test_undo_rotation_makes_the_old_token_usable_again(
-    store: RefreshTokenStore, world: World, grace: int
+def test_undo_rotation_reverts_only_where_the_rotation_is_outside_the_transaction(
+    backend: str, store: RefreshTokenStore, world: World, grace: int
 ) -> None:
     _open(store, world, "t1")
-    assert _rotate(store, world, "t1", "t2", grace=grace) is Outcome.OK
-    assert store.undo_rotation("t1", successor_hash="t2")
-    # 옛 토큰은 쓰이지 않은 것으로 돌아왔고, 못 낸 후속 토큰은 없다
-    assert store.lookup("t2") is None
-    assert _rotate(store, world, "t1", "t3", at=T0 + timedelta(seconds=1), grace=grace) is (
-        Outcome.OK
+    made = _rotation(store, world, "t1", "t2", grace=grace)
+    assert made.outcome is Outcome.OK and made.rotation_id
+    assert (
+        store.undo_rotation("t1", successor_hash="t2", rotation_id=made.rotation_id)
+        is (UNDOES[backend])
     )
-    assert store.find("t3", client_pk=world.client, at=T0).outcome is Outcome.OK
-    looked = store.lookup("t3")
-    assert looked is not None and not looked.revoked
+    if UNDOES[backend]:
+        # 옛 토큰은 쓰이지 않은 것으로 돌아왔고, 못 낸 후속 토큰은 없다
+        assert store.lookup("t2") is None
+        again = _rotation(store, world, "t1", "t3", grace=grace)
+        assert again.outcome is Outcome.OK
+        assert store.find("t3", client_pk=world.client, at=T0).outcome is Outcome.OK
+        looked = store.lookup("t3")
+        assert looked is not None and not looked.revoked
+    else:
+        assert store.find("t2", client_pk=world.client, at=T0).outcome is Outcome.OK
 
 
 def test_undo_rotation_does_nothing_once_the_successor_was_used_or_never_issued(
     store: RefreshTokenStore, world: World
 ) -> None:
     _open(store, world, "t1")
-    assert not store.undo_rotation("t1", successor_hash="t2")  # 회전한 적 없다
-    assert _rotate(store, world, "t1", "t2") is Outcome.OK
+    assert not store.undo_rotation("t1", successor_hash="t2", rotation_id="x")  # 회전한 적 없다
+    made = _rotation(store, world, "t1", "t2")
     assert _rotate(store, world, "t2", "t3") is Outcome.OK  # 후속이 이미 쓰였다
-    assert not store.undo_rotation("t1", successor_hash="t2")
-    assert not store.undo_rotation("nope", successor_hash="t2")
+    assert not store.undo_rotation("t1", successor_hash="t2", rotation_id=made.rotation_id)
+    assert not store.undo_rotation("nope", successor_hash="t2", rotation_id=made.rotation_id)
     assert store.find("t3", client_pk=world.client, at=T0).outcome is Outcome.OK
+
+
+def test_undo_rotation_leaves_a_successor_that_a_graced_replay_received(
+    store: RefreshTokenStore, world: World
+) -> None:
+    """다른 요청이 유예 재생으로 그 후속을 받아 갔으면 되돌리지 않는다(받아 간 쪽이 빠지지 않게)."""
+    _open(store, world, "t1")
+    made = _rotation(store, world, "t1", "t2", grace=GRACE)
+    replay = _rotation(store, world, "t1", "t2", grace=GRACE)
+    assert replay.outcome is Outcome.REPLAY
+    assert not store.undo_rotation("t1", successor_hash="t2", rotation_id=made.rotation_id)
+    assert store.find("t2", client_pk=world.client, at=T0).outcome is Outcome.OK
+    assert _rotate(store, world, "t1", "t2", grace=GRACE) is Outcome.REPLAY  # 옛 토큰은 쓰인 채
+
+
+def test_undo_rotation_never_reverts_a_rotation_another_request_made(
+    store: RefreshTokenStore, world: World
+) -> None:
+    """같은 유예에서는 옛·후속 해시 쌍이 같다 — 되돌림은 표식(`rotation_id`)이 맞을 때만."""
+    _open(store, world, "t1")
+    first = _rotation(store, world, "t1", "t2", grace=GRACE)
+    store.undo_rotation("t1", successor_hash="t2", rotation_id=first.rotation_id)
+    second = _rotation(store, world, "t1", "t2", grace=GRACE)  # 다른 요청의 회전(db 는 재생)
+    assert second.outcome in (Outcome.OK, Outcome.REPLAY)
+    assert second.rotation_id != first.rotation_id
+    assert not store.undo_rotation("t1", successor_hash="t2", rotation_id=first.rotation_id)
+    assert store.find("t2", client_pk=world.client, at=T0).outcome is Outcome.OK
+    assert _rotate(store, world, "t1", "t2", grace=GRACE) is Outcome.REPLAY
+
+
+def test_start_family_never_shortens_an_index_ttl(
+    backend: str, store: RefreshTokenStore, world: World
+) -> None:
+    """더 짧은 만료의 새 패밀리가 같은 사용자의 살아 있는 다른 패밀리 색인 TTL 을 줄이지 않는다."""
+    _open(store, world, "long1")
+    _rotate(store, world, "long1", "long2")
+    _open(store, world, "short1", ttl=SHORT)
+    _pass_real_ttl(backend)
+    later = T0 + timedelta(seconds=1)
+    assert store.revoke_matching(reason="x", at=later, user_pk=world.user) >= 1
+    assert store.find("long2", client_pk=world.client, at=later).outcome is Outcome.INVALID
 
 
 # ── 동시성(실제 스레드·장벽) ──────────────────────────────────────────────
