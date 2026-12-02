@@ -76,7 +76,7 @@ class SolapiWebhook(
         // 테넌트 문맥 없이 읽는다 — 엔드포인트가 테넌트를 정한다(필터가 걸리는 JPQL 이 아니라 직접 조회).
         val row = em.createNativeQuery("select tenant_id, adapter, account_id, secret from kit_notify_webhookendpoint where id = :id and provider = 'solapi'")
             .setParameter("id", id).resultList.firstOrNull() as? Array<*> ?: return null
-        return Endpoint(id, row[0].toString(), row[1].toString(), row[2].toString(), row[3].toString())
+        return Endpoint(id, row[0].toString(), row[1].toString(), row[2].toString(), unsealSecret(row[3].toString())) // 열에는 봉인한 값이 있다
     }
 
     private fun security(reason: String, endpoint: Endpoint, vararg meta: Pair<String, String>) {

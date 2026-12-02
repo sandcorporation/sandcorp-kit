@@ -145,5 +145,24 @@ class WebhookEndpoint(
     @Column(length = 32, nullable = false) var provider: String = "",
     @Column(length = 64, nullable = false) var adapter: String = "",
     @Column(name = "account_id", length = 200, nullable = false) var accountId: String = "",
+    @Convert(converter = WebhookSecretConverter::class)
     @Column(nullable = false, columnDefinition = "text") var secret: String = "",
 ) : TenantScoped()
+
+/** 웹훅 서명 비밀의 열 변환 — 열에는 봉인한 값, 엔티티에는 평문. 봉인 전의 옛 평문 행은 그대로 읽히고 다음 저장이 봉인한다. */
+@Converter
+class WebhookSecretConverter : AttributeConverter<String, String> {
+    override fun convertToDatabaseColumn(attribute: String?): String? = attribute?.let { sealSecret(it) }
+
+    override fun convertToEntityAttribute(dbData: String?): String? = dbData?.let { unsealSecret(it) }
+}
+
+internal fun sealSecret(plain: String): String {
+    val seal = NotifyRuntime.seal ?: throw kr.co.sandcorp.kit.core.errors.KitConfigError("웹훅 서명 비밀을 봉인할 키(sandcorp.kit.auth.key-encryption-key)가 없다")
+    return seal.encrypt(plain.toByteArray())
+}
+
+internal fun unsealSecret(stored: String): String {
+    val seal = NotifyRuntime.seal ?: throw kr.co.sandcorp.kit.core.errors.KitConfigError("웹훅 서명 비밀을 풀 키(sandcorp.kit.auth.key-encryption-key)가 없다")
+    return if (seal.isSealed(stored)) String(seal.decrypt(stored)) else stored
+}

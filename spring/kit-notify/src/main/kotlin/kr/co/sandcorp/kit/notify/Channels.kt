@@ -73,6 +73,10 @@ object NotifyRuntime {
     @Volatile
     var allow: () -> Set<String> = { emptySet() }
 
+    /** 웹훅 서명 비밀의 봉인 — 스타터가 `key-encryption-key` 로 건다. 없으면 웹훅 엔드포인트를 만들거나 읽는 순간 설정 오류. */
+    @Volatile
+    var seal: kr.co.sandcorp.kit.core.crypto.FernetSeal? = null
+
     /** 메일 전송기(없으면 SMTP 채널은 설정 오류). */
     @Volatile
     var mail: MailTransport? = null

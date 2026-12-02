@@ -3,7 +3,14 @@ package kr.co.sandcorp.kit.spring
 import jakarta.persistence.EntityManager
 import jakarta.servlet.http.HttpServletRequest
 import kr.co.sandcorp.kit.audit.AuditRecorder
+import kr.co.sandcorp.kit.core.crypto.FernetSeal
 import kr.co.sandcorp.kit.core.errors.ErrorBoundary
+import kr.co.sandcorp.kit.core.events.EVENT_TOPIC
+import kr.co.sandcorp.kit.core.events.EventCatalog
+import kr.co.sandcorp.kit.core.events.EventDelivery
+import kr.co.sandcorp.kit.core.events.EventEmitter
+import kr.co.sandcorp.kit.core.events.EventOutboxHandler
+import kr.co.sandcorp.kit.core.events.SubscriberRegistry
 import kr.co.sandcorp.kit.core.ext.KitProperties
 import kr.co.sandcorp.kit.core.ext.KitSlotResolver
 import kr.co.sandcorp.kit.core.outbound.allowedOrigins
@@ -22,6 +29,7 @@ import kr.co.sandcorp.kit.notify.STATUS_TOPIC
 import kr.co.sandcorp.kit.notify.SolapiWebhook
 import kr.co.sandcorp.kit.notify.WebhookEndpoints
 import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.SmartInitializingSingleton
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.AutoConfigurationPackage
@@ -65,6 +73,9 @@ class KitNotifyProperties {
     /** 전화 채널이 받는 번호 종류 — 채널 값 → `"*"` → 기본 `["mobile"]`. 생략하면 `{"*": [mobile], alimtalk: [mobile, mobile_legacy]}`. */
     var acceptKinds: Map<String, List<String>>? = null
 
+    /** 웹훅 서명 비밀을 DB 에 봉인하는 비밀 문자열 — 없으면 `sandcorp.kit.auth.key-encryption-key` 를 쓴다(환경 변수로 준다). */
+    var keyEncryptionKey: String? = null
+
     fun toSettings(): NotifySettings = acceptKinds?.let { NotifySettings(adOptOut, it) } ?: NotifySettings(adOptOut)
 }
 
@@ -82,6 +93,18 @@ class KitOutboxAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     fun outboxService(em: EntityManager, handlers: OutboxHandlers, transactions: PlatformTransactionManager): OutboxService = OutboxService(em, handlers, transactions)
+
+    /** 사건 발행 — 업무 트랜잭션 안에서 구독 그룹마다 Outbox 행(`core.event`) 하나. */
+    @Bean
+    @ConditionalOnMissingBean
+    fun eventEmitter(catalog: EventCatalog, subscribers: SubscriberRegistry, outbox: OutboxService, props: KitProperties): EventEmitter =
+        EventEmitter(catalog, subscribers, outbox, props.events.replayDays)
+
+    /** `core.event` 처리기 — 워커가 구독 그룹별로 한 번씩 배달한다(처리 표로 멱등). 발행이 처리기 등록을 요구하므로 발행 입구보다 먼저 만든다. */
+    @Bean
+    @ConditionalOnMissingBean
+    fun eventOutboxHandler(handlers: OutboxHandlers, subscribers: SubscriberRegistry, delivery: EventDelivery): EventOutboxHandler =
+        EventOutboxHandler(subscribers, delivery).also { handlers.register(EVENT_TOPIC, it) }
 
     @Bean
     @ConditionalOnMissingBean
@@ -146,7 +169,10 @@ class KitNotifyAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    fun notifyEvents(publisher: ApplicationEventPublisher): NotifyEvents = NotifyEvents { name, id -> publisher.publishEvent(NotifyMessageEvent(name, id)) }
+    fun notifyEvents(publisher: ApplicationEventPublisher, emitter: EventEmitter, @Suppress("UNUSED_PARAMETER") handler: EventOutboxHandler): NotifyEvents = NotifyEvents { name, id ->
+        publisher.publishEvent(NotifyMessageEvent(name, id)) // 같은 트랜잭션 안의 동기 수신(`@EventListener`)
+        emitter.emit(name, mapOf("message" to id), aggregate = "kit_notify.Message:$id") // 구독자는 구독 그룹마다 Outbox 로 배달된다
+    }
 
     @Bean
     @ConditionalOnMissingBean
@@ -157,7 +183,10 @@ class KitNotifyAutoConfiguration {
 
     /** 처리기를 등록부에 올리고 어댑터가 쓰는 바깥 자원(허용 출처)을 건다. */
     @Bean
-    fun notifyHandlerRegistrar(handlers: OutboxHandlers, delivery: NotifyDelivery, props: KitProperties): SmartInitializingSingleton = SmartInitializingSingleton {
+    fun notifyHandlerRegistrar(
+        handlers: OutboxHandlers, delivery: NotifyDelivery, props: KitProperties, notify: KitNotifyProperties, auth: ObjectProvider<KitAuthProperties>,
+    ): SmartInitializingSingleton = SmartInitializingSingleton {
+        NotifyRuntime.seal = FernetSeal(notify.keyEncryptionKey ?: auth.ifAvailable?.keyEncryptionKey)
         handlers.register(SEND_TOPIC, delivery.sendHandler)
         handlers.register(STATUS_TOPIC, delivery.statusHandler)
         NotifyRuntime.allow = { allowedOrigins(props.outbound.allow) }
@@ -182,6 +211,7 @@ class KitNotifyWebAutoConfiguration {
 }
 
 /** `POST /kit/notify/webhooks/solapi/{endpoint}/` — 솔라피 결과 웹훅. 서명은 원본 본문 바이트로 검사한다. */
+@CsrfExempt("대행사가 부르는 웹훅 — 세션 쿠키 없이 서명(`X-Solapi-Signature`)이 자격이다")
 @RestController
 @RequestMapping("/kit/notify/webhooks")
 class KitNotifyController(private val webhook: SolapiWebhook) {

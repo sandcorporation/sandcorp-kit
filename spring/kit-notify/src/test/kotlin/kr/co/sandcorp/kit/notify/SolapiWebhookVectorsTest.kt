@@ -3,6 +3,7 @@ package kr.co.sandcorp.kit.notify
 import kr.co.sandcorp.kit.conformance.Vectors
 import kr.co.sandcorp.kit.core.tenancy.TenantRuntime
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
@@ -84,6 +85,29 @@ class SolapiWebhookVectorsTest : NotifyHarness() {
         }
         assertEquals(List(3) { "signature_malformed" }, securityReasons(endpoint.id))
         assertEquals(404, hook.handle("없는-주소", emptyMap(), "[]".toByteArray()).status)
+    }
+
+    @Test
+    fun `서명 비밀은 봉인해 저장하고 native 로 읽어도 평문이 아니다`() = world {
+        run {
+            val plain = fixtures["secret"].asString()
+            val endpoint = endpoint(plain).also { em.persist(it) }
+            flush()
+            em.clear()
+            val stored = jdbc.queryForObject("select secret from kit_notify_webhookendpoint where id = ?", String::class.java, endpoint.id)!!
+            assertTrue(plain !in stored && stored != plain, "열 값이 평문이 아니다")
+            assertEquals(plain, em.find(WebhookEndpoint::class.java, endpoint.id).secret, "엔티티로 읽으면 풀린다")
+            val providerId = fixtures["message"]["provider_id"].asString()
+            val template = template("remind", ChannelKind.ALIMTALK, "x")
+            Message(
+                recipient = "01000000001", channel = ChannelKind.ALIMTALK, template = template, body = "x", status = MessageStatus.ACCEPTED, providerId = providerId,
+                adapter = "solapi", accountId = "solapi-test", idempotencyKey = "m1", dueAt = start, createdAt = start, acceptedAt = start,
+            ).also { em.persist(it) }
+            flush()
+            clock.at = Instant.ofEpochSecond(fixtures["t"].asLong())
+            val answer = webhook(this).handle(endpoint.id, mapOf("x-solapi-signature" to fixtures["signature"].asString()), fixtures["body"].asString().toByteArray())
+            assertEquals(200, answer.status, "봉인된 비밀로도 서명 검증이 맞는다")
+        }
     }
 
     @Test

@@ -38,6 +38,11 @@ abstract class NotifyHarness {
 
     @Autowired lateinit var audit: AuditRecorder
 
+    @org.junit.jupiter.api.BeforeEach
+    fun sealWebhookSecrets() {
+        NotifyRuntime.seal = kr.co.sandcorp.kit.core.crypto.FernetSeal("notify-test-key-encryption-key")
+    }
+
     protected val start: Instant = Instant.parse("2026-03-02T00:00:00Z")
 
     /** 한 사례의 세계. */
