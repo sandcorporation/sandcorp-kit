@@ -221,7 +221,8 @@ def problems(state: dict[str, object]) -> list[Problem]:
         try:
             found.extend(step())
         except Exception as error:  # 확인 하나가 죽어도 나머지는 본다 — 죽은 확인도 문제다
-            log.exception("감시 확인 실패")
+            # 내용·traceback 은 싣지 않는다 — 예외 문구에 비밀·개인정보가 있을 수 있다(spec ops.md).
+            log.error("감시 확인 실패: %s", type(error).__name__)
             found.append(
                 Problem(f"check_error:{type(error).__name__}", "감시 확인이 오류로 멈췄다")
             )
@@ -251,8 +252,8 @@ def save_state(state: Mapping[str, object]) -> None:
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(state, sort_keys=True), encoding="utf-8")
         os.replace(tmp, path)
-    except OSError:
-        log.exception("감시 알림 기록을 쓸 수 없다")
+    except OSError as error:
+        log.error("감시 알림 기록을 쓸 수 없다: %s", type(error).__name__)
 
 
 def _due(key: str, alerted: Mapping[str, str], at: datetime) -> bool:
@@ -291,8 +292,8 @@ def send(found: list[Problem], at: datetime) -> bool:
             with _context():
                 channel.resolve(kind).send(message)
             reached = True
-        except Exception:  # 한 수신처 실패가 나머지를 막지 않는다
-            log.exception("감시 알림 %s 실패", kind)
+        except Exception as error:  # 한 수신처 실패가 나머지를 막지 않는다
+            log.error("감시 알림 %s 실패: %s", kind, type(error).__name__)  # 종류 이름만
     return reached
 
 
