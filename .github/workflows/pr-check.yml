@@ -88,27 +88,19 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: uv sync --locked --no-default-groups --group dev --group ${{ matrix.group }} --group postgres
+      - run: uv run --no-sync ruff check . ../tools
+      - run: uv run --no-sync ruff format --check . ../tools
       # mypy 증분 캐시 — 바뀐 파일만 다시 검사한다(캐시가 없으면 전부).
       - uses: actions/cache@v6.1.0
         with:
           path: django/.mypy_cache
           key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ github.sha }}
           restore-keys: mypy-${{ matrix.python }}-${{ matrix.django }}-
-      # 정적 검사(ruff·mypy·키트 AST 검사)는 시험과 서로 기다릴 일이 없고 시험은 코어 하나만 쓴다 — 시험과
-      # 겹쳐 백그라운드로 돌리고, 시험 뒤 「정적 검사 결과」 단계에서 결과가 틀리면 작업을 실패시킨다.
-      - name: 정적 검사(백그라운드)
-        run: |
-          (
-            rc=0
-            uv run --no-sync ruff check . ../tools || rc=1
-            uv run --no-sync ruff format --check . ../tools || rc=1
-            uv run --no-sync mypy || rc=1
-            uv run --no-sync python ../tools/check_tenancy.py src example || rc=1
-            uv run --no-sync python ../tools/check_transitions.py src example || rc=1
-            uv run --no-sync python ../tools/check_effects.py src example || rc=1
-            uv run --no-sync python ../tools/check_adapters.py src example || rc=1
-            echo $rc > "$RUNNER_TEMP/static.status"
-          ) > "$RUNNER_TEMP/static.log" 2>&1 &
+      - run: uv run --no-sync mypy
+      - run: uv run --no-sync python ../tools/check_tenancy.py src example
+      - run: uv run --no-sync python ../tools/check_transitions.py src example
+      - run: uv run --no-sync python ../tools/check_effects.py src example
+      - run: uv run --no-sync python ../tools/check_adapters.py src example
       - name: DB 준비 기다리기
         run: |
           for _ in $(seq 120); do
@@ -123,15 +115,6 @@ jobs:
           python3 ../tools/junit_report.py junit.xml --top 10 --watch
           test_outbox_gave_up_receiver_exception_keeps_dead test_repository_is_clean
           test_kit_and_demo_code_have_no_violations | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: 정적 검사 결과
-        if: always()
-        run: |
-          for _ in $(seq 240); do
-            [ -f "$RUNNER_TEMP/static.status" ] && break
-            sleep 0.5
-          done
-          cat "$RUNNER_TEMP/static.log"
-          [ "$(cat "$RUNNER_TEMP/static.status")" = 0 ]
 
   mysql:
     name: Py ${{ matrix.python }} / Django ${{ matrix.django }} / MySQL ${{ matrix.db }}
@@ -189,27 +172,19 @@ jobs:
           cat "$RUNNER_TEMP/apt.log"
           [ "$(cat "$RUNNER_TEMP/apt.status")" = 0 ]
       - run: uv sync --locked --no-default-groups --group dev --group ${{ matrix.group }} --group mysql
+      - run: uv run --no-sync ruff check . ../tools
+      - run: uv run --no-sync ruff format --check . ../tools
       # mypy 증분 캐시 — 바뀐 파일만 다시 검사한다(캐시가 없으면 전부).
       - uses: actions/cache@v6.1.0
         with:
           path: django/.mypy_cache
           key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ github.sha }}
           restore-keys: mypy-${{ matrix.python }}-${{ matrix.django }}-
-      # 정적 검사(ruff·mypy·키트 AST 검사)는 시험과 서로 기다릴 일이 없고 시험은 코어 하나만 쓴다 — 시험과
-      # 겹쳐 백그라운드로 돌리고, 시험 뒤 「정적 검사 결과」 단계에서 결과가 틀리면 작업을 실패시킨다.
-      - name: 정적 검사(백그라운드)
-        run: |
-          (
-            rc=0
-            uv run --no-sync ruff check . ../tools || rc=1
-            uv run --no-sync ruff format --check . ../tools || rc=1
-            uv run --no-sync mypy || rc=1
-            uv run --no-sync python ../tools/check_tenancy.py src example || rc=1
-            uv run --no-sync python ../tools/check_transitions.py src example || rc=1
-            uv run --no-sync python ../tools/check_effects.py src example || rc=1
-            uv run --no-sync python ../tools/check_adapters.py src example || rc=1
-            echo $rc > "$RUNNER_TEMP/static.status"
-          ) > "$RUNNER_TEMP/static.log" 2>&1 &
+      - run: uv run --no-sync mypy
+      - run: uv run --no-sync python ../tools/check_tenancy.py src example
+      - run: uv run --no-sync python ../tools/check_transitions.py src example
+      - run: uv run --no-sync python ../tools/check_effects.py src example
+      - run: uv run --no-sync python ../tools/check_adapters.py src example
       - name: DB 준비 기다리기
         run: |
           # TCP 로 확인한다. 초기화 중의 임시 서버는 TCP 를 열지 않는다.
@@ -225,15 +200,6 @@ jobs:
           python3 ../tools/junit_report.py junit.xml --top 10 --watch
           test_outbox_gave_up_receiver_exception_keeps_dead test_repository_is_clean
           test_kit_and_demo_code_have_no_violations | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: 정적 검사 결과
-        if: always()
-        run: |
-          for _ in $(seq 240); do
-            [ -f "$RUNNER_TEMP/static.status" ] && break
-            sleep 0.5
-          done
-          cat "$RUNNER_TEMP/static.log"
-          [ "$(cat "$RUNNER_TEMP/static.status")" = 0 ]
 
   # extras 조합마다 그 조합만 깔고 앱 켜기·import·시스템 점검(tools/check_extras.py).
   extras:
