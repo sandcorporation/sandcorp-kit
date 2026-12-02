@@ -1,4 +1,7 @@
-"""외부 JWK 집합의 RS256 공개키는 2048비트 이상만 받는다(RFC 7518 §3.3) — Spring 판 `JwksKeyLengthTest` 와 같은 계약."""
+"""외부 JWK 집합의 RS256 공개키는 2048비트 이상만 받는다(RFC 7518 §3.3).
+
+Spring 판 `JwksKeyLengthTest` 와 같은 계약.
+"""
 
 import base64
 
@@ -13,7 +16,9 @@ def _b64(number: int) -> str:
 
 
 def _jwk(bits: int, kid: str) -> dict[str, object]:
-    numbers = rsa.generate_private_key(public_exponent=65537, key_size=bits).public_key().public_numbers()
+    numbers = (
+        rsa.generate_private_key(public_exponent=65537, key_size=bits).public_key().public_numbers()
+    )
     return {"kty": "RSA", "kid": kid, "n": _b64(numbers.n), "e": _b64(numbers.e)}
 
 
