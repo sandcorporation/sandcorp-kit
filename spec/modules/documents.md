@@ -67,7 +67,7 @@ Pretendard(Regular·Bold OTF, SIL OFL)를 휠에 내장하고 `kit-static:` 으�
 
 ## 무효 `void(principal, id, reason)`
 
-`documents.void`. 사유 필수(200자 이내). 번호·PDF 는 남고 내려받기는 `DocumentConflict(reason=state)` 가 된다. 이미 무효면 그대로. `documents.document.voided` 를 낸다. **재발행(reissue)은 이 규약 밖**이다(K29).
+`documents.void`. 사유 필수(200자 이내). 번호·PDF 는 남고 내려받기는 `DocumentConflict(reason=state)` 가 된다. 이미 무효면 그대로. `documents.document.voided` 를 낸다. **재발행(reissue)·`signed` 상태는 이 규약 밖**이다(전자서명 K29 가 더한다).
 
 ## 이벤트
 
@@ -108,4 +108,4 @@ Pretendard(Regular·Bold OTF, SIL OFL)를 휠에 내장하고 `kit-static:` 으�
 
 ## 범위 밖
 
-재발행·문서 수정(K29), 전자서명, 템플릿 화면 편집, 사용자 제공 HTML·CSS, 글꼴 서브셋 최적화.
+재발행·`signed` 상태·전자서명(K29), 문서 수정, 템플릿 화면 편집, 사용자 제공 HTML·CSS, 글꼴 서브셋 최적화.
