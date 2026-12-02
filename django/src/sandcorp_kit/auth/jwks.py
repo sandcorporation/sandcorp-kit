@@ -5,7 +5,7 @@
 - 받기에 실패하면 옛 키를 그대로 쓰고 `min_refetch` 동안 다시 받지 않는다.
 - 받기에 성공하면 캐시 전체를 바꾼다(JWKS 에서 빠진 키는 여기서도 빠진다).
 
-상태(받은 키·시각)는 `core.state.kit_cache()` 에 JSON 으로 둔다 — 백엔드가 redis 면 프로세스가 나눈다.
+상태(받은 키·시각)는 `core.state.kit_cache()` 에 JSON 으로 둔다 — redis 면 프로세스가 나눈다.
 
 authkit 과 다른 점: EdDSA 에 더해 RS256(구글·키트 ID 토큰)도 받는다. 시각은 코어 `now()`. 받기는
 관문 전송기(`auth.outbound.jwks_transmitter` — issuer 와 같은 출처면 `configured`, 다르면 `public`).

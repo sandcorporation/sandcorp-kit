@@ -13,9 +13,8 @@ from contextlib import contextmanager
 from datetime import datetime
 from typing import TYPE_CHECKING, cast
 
-from django.core.exceptions import ImproperlyConfigured
-
 from sandcorp_kit.core import ids
+from sandcorp_kit.core.errors import KitConfigError
 from sandcorp_kit.core.state.ports import (
     FamilyInfo,
     FamilySpec,
@@ -29,7 +28,7 @@ if TYPE_CHECKING:
     import redis
 
 
-class StateBackendUnavailable(ImproperlyConfigured):
+class StateBackendUnavailable(KitConfigError):
     """redis 백엔드를 고르고도 쓸 수 없다 — 패키지가 없거나 주소가 없다."""
 
 

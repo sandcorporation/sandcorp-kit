@@ -176,3 +176,18 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 | `nbf_in_future_ignored_when_check_off`·`nbf_not_number_ignored_when_check_off`·`nbf_absent_passes_either_way` | 없음 | 더함: 통과(`check_nbf: false`) |
 
 실행기 쪽 새 키: 사례의 `settings`(인가 서버 설정 덮어쓰기)·`reuse_after`(재전송 전 흘릴 초)·`issuer_config`(발급자 설정 덮어쓰기), `expect` 의 `same_successor`·`successor_after`. 알려진 한계: 유예 재전송이 같은 후속 토큰을 주려면 토큰 값이 옛 토큰에서 정해져야 해서(저장은 해시만) 유예를 켠 발급자에서만 그렇다.
+
+## 미배포
+
+상태 백엔드(#168: #169 #170 #171 #172 #173 #174). 설정을 하나도 바꾸지 않으면 지금 동작 그대로다 — 새 마이그레이션 없음, 기존 인가 벡터·시험은 고치지 않았다.
+
+### 올릴 때
+
+- **새 설정(Django 설정 이름, 모두 기본 = 지금 동작)**: `KIT_STATE_BACKEND`(`db`·`redis`·`memory`, 기본 `db`), `KIT_STATE_BACKENDS`(`{"refresh"|"lock"|"cache": 백엔드}` 포트별 덮어쓰기), `KIT_STATE_REDIS_URL`, `KIT_STATE_REDIS_PREFIX`(기본 `kit`). Django `CACHES` 는 따르지 않는다.
+- **새 extras** `redis`(`pip install 'sandcorp-kit[redis]'`): redis 를 고른 포트가 있을 때만 필요하다.
+- **새 점검** `kit_core.E201`~`E206`(설정 값·`memory` 의 DEBUG·다중 프로세스·redis 패키지·주소). `memory` 는 `DEBUG` 가 아니거나 다중 프로세스가 감지되면 시작 때 거절한다.
+- **동작 변화 없음(db)**: 리프레시 회전·재사용 감지·패밀리 폐기가 `auth/issuer.py` 에서 상태 백엔드 포트로 옮겨졌다. 같은 행·같은 `SELECT … FOR UPDATE`. 회전이 한 호출(`rotate`)이 되었다. 다른 클라이언트가 쓰지 않은 토큰을 내면 전에는 `check_client` 가, 이제는 포트가 거부한다(응답은 같은 400 `invalid_grant`).
+- **JWKS 캐시 상태**가 프로세스 변수에서 `KitCache` 로 옮겨졌다(시각은 코어 `now()`). db·memory 는 프로세스 안이라 지금과 같고, redis 는 프로세스가 나눈다. 시험이 `clear_jwks_caches()` 로 비우는 것은 공유 상태까지 지운다.
+- 공개 API 추가: `sandcorp_kit.core.state`(`refresh_store`·`distributed_lock`·`kit_cache`·`make_refresh_store`·`make_lock`·`make_cache`·`reset`)와 포트 타입(`RefreshTokenStore`·`DistributedLock`·`KitCache`·`FamilySpec`·`FamilyInfo`·`Presentation`·`Outcome`·`LockHandle`), `StateBackendUnavailable`, `auth.issuer.start_refresh_family`·`rotate_refresh_token`·`refresh_hash`(`new_refresh_token` 은 없어졌다).
+- 시험 도구: `tests/state_backends.py`(백엔드 매개변수·`race`). CI 의 `postgres` 작업 하나에 Redis 컨테이너가 붙었고 `KIT_TEST_REDIS_URL` 이 없으면 redis 시험은 건너뛴다.
+
