@@ -18,7 +18,7 @@ from sandcorp_kit.perm.check import require
 from sandcorp_kit.storage import service as storage
 from sandcorp_kit.storage.fields import attach
 from sandcorp_kit.storage.models import StoredFile
-from sandcorp_kit.storage.policy import purpose
+from sandcorp_kit.storage.policy import purpose, registered
 
 PURPOSE = "student_attachment"
 # 사진·PDF 만, 5MB 까지. 올리고 내려받는 권한은 수강생 관리·연락처 열람과 같다.
@@ -28,6 +28,10 @@ RETAIN = timedelta(days=365 * 3)
 
 
 def register_purpose() -> None:
+    if (
+        registered(PURPOSE) is not None
+    ):  # 앱 적재가 시험 안에서 다시 돌아도 한 번만(봉인 뒤 중복 등록 방지)
+        return
     purpose(
         PURPOSE,
         max_size=MAX_SIZE,
