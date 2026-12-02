@@ -85,16 +85,17 @@ def test_exception_cell_gets_four_minutes() -> None:
 
 
 def test_cell_outside_exceptions_cannot_get_four_minutes() -> None:
-    assert _codes(_CELL % ("17", 4, 3), "pr-check.yml") == ["postgres:T003"]
+    assert _codes(_CELL % ("15", 4, 3), "pr-check.yml") == ["postgres:T003"]
 
 
 def test_chained_exception_cells_get_four_minutes_each() -> None:
     chain = (
         "jobs:\n  postgres:\n    timeout-minutes: "
-        "${{ matrix.db == '14' && 4 || matrix.db == '16' && 4 || 3 }}\n    steps: []\n"
+        "${{ matrix.db == '14' && 4 || matrix.db == '16' && 4 || matrix.db == '17' && 4 || 3 }}\n"
+        "    steps: []\n"
     )
     assert _codes(chain, "pr-check.yml") == []
-    assert _codes(chain.replace("'16'", "'17'"), "pr-check.yml") == ["postgres:T003"]
+    assert _codes(chain.replace("'16'", "'15'"), "pr-check.yml") == ["postgres:T003"]
     assert _codes(chain.replace("|| 3", "|| 4"), "pr-check.yml") == ["postgres:T003"]
 
 
@@ -104,6 +105,13 @@ def test_exception_cell_cannot_get_five_minutes() -> None:
 
 def test_other_cells_stay_at_three_minutes() -> None:
     assert _codes(_CELL % ("14", 4, 4), "pr-check.yml") == ["postgres:T003"]
+
+
+def test_vendor_job_exception_allows_four_but_not_five() -> None:
+    four = "jobs:\n  vendor:\n    timeout-minutes: 4\n    steps: []\n"
+    five = four.replace("4", "5")
+    assert _codes(four, "pr-check.yml") == []
+    assert _codes(five, "pr-check.yml") == ["vendor:T003"]
 
 
 def test_whole_job_exception_allows_four_but_not_five() -> None:
