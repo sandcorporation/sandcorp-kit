@@ -8,6 +8,7 @@
       "!.e2e",
       "!test-results",
       "!playwright-report",
+      "!playwright-report.json",
       "!playwright-report-public",
       "!**/*.css"
     ]

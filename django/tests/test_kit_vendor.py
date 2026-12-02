@@ -460,3 +460,16 @@ def test_contract_template_matches_design_section_9() -> None:
     section = text.split("\n## 9.", 1)[1].split("\n## 10.", 1)[0]
     template = (ROOT / "tools/vendor/LICENSE.md").read_text(encoding="utf-8")
     assert kv.contract_clauses(template) == kv.contract_clauses(section)
+
+
+def test_slow_commands_leave_a_timing_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    log = tmp_path / "steps.log"
+    monkeypatch.setenv("KIT_VENDOR_TIMING_LOG", str(log))
+
+    kv._timed(["uv", "lock"], 0.2)  # 0.5초 미만은 남기지 않는다
+    kv._timed(["uv", "lock", "--quiet"], 12.34)
+
+    assert capsys.readouterr().err == "[묶음 단계]  12.3초  uv lock --quiet\n"
+    assert log.read_text(encoding="utf-8") == "[묶음 단계]  12.3초  uv lock --quiet\n"

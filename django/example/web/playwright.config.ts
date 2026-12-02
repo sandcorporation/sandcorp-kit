@@ -34,7 +34,10 @@ export default defineConfig({
   workers: 1,
   forbidOnly: !!process.env.CI,
   retries: 0,
-  reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
+  // CI 는 JSON 도 남긴다 — 프로젝트·spec 별 시간 합을 PR 요약에 적는다(tools/playwright_report.py, #192).
+  reporter: process.env.CI
+    ? [["list"], ["html", { open: "never" }], ["json", { outputFile: "playwright-report.json" }]]
+    : "list",
   use: { trace: "retain-on-failure", locale: "ko-KR", timezoneId: "Asia/Seoul" },
   // 시각 기준선(M8 판정 ①, `ui/visual/baseline/<타입>-<화면>.png`). 씨앗 그대로일 때 찍도록
   // 캡처 프로젝트를 먼저 돌리고, 자료를 바꾸는 시나리오 프로젝트는 그 뒤에 돈다.

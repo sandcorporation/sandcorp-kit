@@ -4,6 +4,9 @@
 #   offline — 네트워크 없음(--network none), vendor/wheelhouse·npm-cache 만으로
 set -eu
 mode="$1"
+# 단계 시각(컨테이너 시작부터 초) — PR 요약이 크리티컬 패스를 읽는다(#192). `[단계]` 줄만 모은다.
+start="$(date +%s)"
+stage() { echo "[단계] $(( $(date +%s) - start ))s $1"; }
 cp -a /demo /work
 cd /work
 
@@ -17,9 +20,11 @@ else
   ! probe https://pypi.org/simple/ || { echo "네트워크가 열려 있다"; exit 1; }
 fi
 echo "== 네트워크 확인($mode)"
+stage 네트워크확인
 
 (cd vendor && sha256sum --quiet -c SHA256SUMS)
 echo "== SHA256SUMS"
+stage SHA256SUMS
 
 export TEST_CPU_LIMIT=1.5 GIT_SSH_COMMAND=false
 if [ "$mode" = online ]; then
@@ -34,8 +39,10 @@ fi
 # .pyc 를 미리 만든다(새 venv 라 시험이 첫 import 마다 컴파일한다, #161). 데모 Django·npm ci 를 백엔드
 # 시험과 겹쳐 보았으나 두 컨테이너가 코어 넷을 나눠 시험이 20초에서 39초로 늘었다 — 겹치지 않는다.
 uv run --no-sync python -m compileall -q -j 0 . > /dev/null 2>&1 || true
+stage 파이썬설치
 uv run --no-sync pytest -q
 echo "== 백엔드 시험"
+stage 백엔드시험
 
 cd web
 if [ "$mode" = online ]; then
@@ -43,14 +50,17 @@ if [ "$mode" = online ]; then
 else
   npm ci --offline --no-audit --no-fund --cache ../vendor/npm-cache
 fi
+stage npm설치
 # 린트·타입 검사는 빌드와 겹친다(빌드가 코어를 여럿 쓴다).
 (npm run lint && npm run typecheck) > /tmp/check.log 2>&1 &
 check=$!
 DJANGO_URL=http://127.0.0.1:8765 npm run build
 wait "$check" || { cat /tmp/check.log; exit 1; }
 cat /tmp/check.log
+stage 린트타입빌드
 # 타입 다섯은 두 모드가 나눠 돈다 — 타입 사이의 차이는 설치 길과 무관하니 모드마다 모든 타입을 되풀이하지
 # 않는다(타입 다섯 전부·시각 기준선은 키트 저장소 `web` 잡). 모든 타입이 한 번씩은 고객 저장소 꼴로 돈다.
 if [ "$mode" = online ]; then themes=t1-classic,t2-minimal,t3-dark; else themes=t4-dense,t5-mobile; fi
 KIT_THEMES=$themes KIT_VISUAL=0 npx playwright test
+stage 브라우저시험
 echo "== 프런트 빌드·브라우저 시험 통과($mode)"

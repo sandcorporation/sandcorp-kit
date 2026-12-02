@@ -65,6 +65,10 @@ def pytest_runtest_makereport(
     item: pytest.Item, call: pytest.CallInfo[None]
 ) -> Generator[None, pytest.TestReport, pytest.TestReport]:
     report = yield
+    if report.when in ("setup", "call"):
+        # 단계별 시간 — junit_report.py 가 setup·call·teardown 합과 모듈별 상위를 낸다(teardown 은
+        # 벽시계에서 뺀 나머지). junitxml 은 teardown 보고서의 속성만 쓰므로 item 에 남긴다.
+        item.user_properties.append((f"{report.when}_seconds", round(report.duration, 4)))
     spent = item.stash.get(_spent_key, None)
     if report.when == "call" and spent is not None:
         # junitxml 은 teardown 보고서의 user_properties 를 쓰므로 item 과 report 양쪽에 넣는다.

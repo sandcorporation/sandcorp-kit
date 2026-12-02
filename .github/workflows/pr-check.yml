@@ -411,6 +411,10 @@ jobs:
         working-directory: django/example/web
         env:
           KIT_E2E_PUBLIC: prepared
+      # 프로젝트·spec 별 시간 합을 PR 요약에(웹 칸 크리티컬 패스, #192). 요약이 실패해도 작업은 실패하지 않는다.
+      - if: always()
+        working-directory: django/example/web
+        run: python3 ../../../tools/playwright_report.py playwright-report.json >> "$GITHUB_STEP_SUMMARY" || true
       - if: failure()
         run: tail -60 "$RUNNER_TEMP/django.log" || true
       - if: failure()
@@ -453,6 +457,8 @@ jobs:
             ~/.cache/node/corepack
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
       - name: 묶음 만들기
+        env:
+          KIT_VENDOR_TIMING_LOG: ${{ runner.temp }}/bundle-steps.log
         run: tools/kit-vendor demo "$RUNNER_TEMP/demo" --with-deps
       - name: 시험 이미지 기다리기
         run: |
@@ -463,6 +469,13 @@ jobs:
           cat "$RUNNER_TEMP/image.log"
           [ "$(cat "$RUNNER_TEMP/image.status")" = 0 ]
       - run: tools/vendor-check.sh "$RUNNER_TEMP/demo" online offline
+        env:
+          KIT_VENDOR_LOG: ${{ runner.temp }}/vendor-steps.log
+      # 묶음 만들기 단계와 컨테이너 두 개의 단계 시각(컨테이너 시작부터 초)을 PR 요약에(#192).
+      - if: always()
+        run: |
+          { echo '### 납품 묶음 단계'; echo '```'; cat "$RUNNER_TEMP/bundle-steps.log" 2>/dev/null
+            grep -h '\[단계\]' "$RUNNER_TEMP/vendor-steps.log" 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
 
   # 운영 묶음(K32, spec/modules/ops.md): 납품 묶음에 든 ops/ 로 이미지를 만들고 compose 로 올려
   # 설정 점검·시드·백업·복원 점검·워커 정지 알림(짧은 대기)을 돈다.

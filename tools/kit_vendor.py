@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import tomllib
 import zipfile
 from collections.abc import Iterator, Sequence
@@ -82,10 +83,25 @@ def versions() -> Versions:
     return Versions(django=str(py["project"]["version"]), ui=str(ui["version"]))
 
 
+def _timed(cmd: Sequence[str], seconds: float) -> None:
+    """0.5초 넘게 든 명령을 stderr 에 한 줄 남긴다(`KIT_VENDOR_TIMING_LOG` 면 그 파일에도) —
+    묶음 만들기의 어느 토막이 긴지(PR 요약, #192)."""
+    if seconds < 0.5:
+        return
+    line = f"[묶음 단계] {seconds:5.1f}초  {' '.join(cmd)[:90]}"
+    print(line, file=sys.stderr)
+    log = os.environ.get("KIT_VENDOR_TIMING_LOG")
+    if log:
+        with open(log, "a", encoding="utf-8") as handle:
+            handle.write(line + "\n")
+
+
 def run(cmd: Sequence[str], cwd: Path, *, stdout: int | None = None) -> str:
+    started = time.monotonic()
     done = subprocess.run(
         list(cmd), cwd=cwd, check=False, text=True, stdout=stdout or subprocess.PIPE
     )
+    _timed(cmd, time.monotonic() - started)
     if done.returncode != 0:
         raise VendorError(f"`{' '.join(cmd)}` 실패(종료 {done.returncode}, {cwd})")
     return done.stdout or ""

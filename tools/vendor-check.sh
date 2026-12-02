@@ -4,6 +4,7 @@
 #   ② 완전 차단 — --network none, vendor/ 의 제3자 의존성만으로
 # 쓰기: tools/vendor-check.sh <고객 저장소> [online|offline]...   (고른 모드는 동시에 돈다)
 #       tools/vendor-check.sh --image                           (시험 이미지만 만든다)
+# KIT_VENDOR_LOG: 모드 이름을 단 출력을 이 파일에도 덧붙인다(PR 요약이 `[단계]` 줄을 모은다, #192).
 # KIT_VENDOR_RUN_ARGS: docker run 에 더할 인자(로컬에서 러너처럼 CPU 를 묶어 잴 때: --cpuset-cpus=0-3).
 # 모드마다 컨테이너·네트워크가 따로라 포트·자료가 부딪히지 않는다. 컨테이너는 서로 아무것도 나누지 않으므로
 # (캐시 없음 — 설치는 매번 빈 /tmp/uv-cache·npm 캐시에서) 동시에 돌려도 「공개 레지스트리만」 판정은 같다.
@@ -40,7 +41,7 @@ pids=()
 for mode in "${modes[@]}"; do
   (
     set +e
-    run_mode "$mode" 2>&1 | sed -u "s/^/[$mode] /"
+    run_mode "$mode" 2>&1 | sed -u "s/^/[$mode] /" | tee -a "${KIT_VENDOR_LOG:-/dev/null}"
     exit "${PIPESTATUS[0]}"
   ) &
   pids+=($!)
