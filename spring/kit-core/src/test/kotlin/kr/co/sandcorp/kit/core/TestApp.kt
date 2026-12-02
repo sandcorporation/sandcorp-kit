@@ -15,6 +15,7 @@ import javax.sql.DataSource
 
 /** `@DataJpaTest` 가 찾는 시험 설정 — 이 패키지 아래 시험 모델(`testapp`)을 엔티티로 읽는다. 스타터 없이 키트 표(Flyway)·테넌트 가드를 직접 건다. */
 @SpringBootApplication
+@org.springframework.boot.persistence.autoconfigure.EntityScan(basePackages = ["kr.co.sandcorp.kit"])
 class TestApp {
     @Bean
     fun kitSchemaMigrator(dataSource: DataSource) = KitSchemaMigrator(dataSource)

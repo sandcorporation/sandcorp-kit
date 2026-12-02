@@ -9,3 +9,7 @@ annotation class ReadScope(val value: String)
 @Target(AnnotationTarget.PROPERTY, AnnotationTarget.FIELD)
 @Retention(AnnotationRetention.RUNTIME)
 annotation class Secret
+
+/** 쿼리 인자·정의·감사의 이름(`starts_at`)은 snake_case, 모델의 속성(`startsAt`)은 camelCase 다. */
+fun camelOf(name: String): String =
+    name.split("_").filter { it.isNotEmpty() }.let { parts -> parts.first() + parts.drop(1).joinToString("") { it.replaceFirstChar(Char::uppercase) } }

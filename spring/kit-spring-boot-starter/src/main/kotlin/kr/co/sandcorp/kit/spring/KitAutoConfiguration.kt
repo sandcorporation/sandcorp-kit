@@ -47,7 +47,7 @@ import javax.sql.DataSource
 
 /** 키트 코어를 앱에 조립한다. 앱이 같은 형식의 빈을 내면 앱의 것이 이긴다. */
 @AutoConfiguration(afterName = ["org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration"])
-@AutoConfigurationPackage(basePackages = ["kr.co.sandcorp.kit.core"]) // 키트 엔티티(처리 표·운영 설정 표)를 JPA 가 읽게 한다
+@AutoConfigurationPackage(basePackages = ["kr.co.sandcorp.kit.core", "kr.co.sandcorp.kit.audit", "kr.co.sandcorp.kit.perm"]) // 키트 엔티티를 JPA 가 읽게 한다
 @EnableConfigurationProperties(KitProperties::class)
 class KitAutoConfiguration {
     // --- 키트 표(Flyway) ---

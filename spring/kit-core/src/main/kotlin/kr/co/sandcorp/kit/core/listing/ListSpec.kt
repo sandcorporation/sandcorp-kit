@@ -84,8 +84,7 @@ class ListSpec<T : Any>(
 
     // --- 경로·필드 권한 ---
 
-    /** 쿼리 인자·정의의 이름(`starts_at`)은 snake_case, 모델의 속성(`startsAt`)은 camelCase 다. */
-    internal fun camel(name: String): String = name.split("_").filter { it.isNotEmpty() }.let { parts -> parts.first() + parts.drop(1).joinToString("") { it.replaceFirstChar(Char::uppercase) } }
+    internal fun camel(name: String): String = camelOf(name)
 
     internal fun idOf(entity: Class<*>): String = em.metamodel.entity(entity).getId(em.metamodel.entity(entity).idType.javaType).name
 
