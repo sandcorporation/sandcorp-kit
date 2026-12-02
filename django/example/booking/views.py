@@ -83,10 +83,12 @@ def student_detail(request: HttpRequest, student_id: int) -> JsonResponse:
         shown.update(reveal(principal, student, wanted, reason=request.GET.get("reason", "")))
     else:
         policy = pii_policy()
-        for name in ("name", "phone", "email"):
+        for name in ("name", "phone", "email", "guardian_phone"):
             if not STUDENT_SHEET.list_spec.readable(name, principal.scopes):
                 continue
             value = getattr(student, name)
+            if not value:
+                continue
             shown[name] = (
                 policy.mask(student.kit_fields[name].pii or "name", str(value)) if policy else value
             )

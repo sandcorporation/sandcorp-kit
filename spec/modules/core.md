@@ -142,6 +142,9 @@ T001–T003 의 금지 이름(`RawSQL`·`raw`·`extra`·`cursor`·`add_extra`·`
 | `kit_core.E004` | `TenantManager` 가 아닌 매니저가 하나라도 있다(두 번째 `models.Manager()` 포함) |
 | `kit_core.E003` | `TENANCY` 값이 `single`·`multi` 가 아니다 |
 | `kit_core.E161` | MySQL 8.0.17 미만에 연결돼 있다(`Tags.database` — `check --database`·`migrate`). 외부 식별자 열(`kit_auth.0006`)의 NO PAD 이진 collation 이 없다. MariaDB·PostgreSQL·SQLite 는 해당 없음 |
+| `kit_core.E171` | `BlindIndexField` 의 원본 열이 `EncryptedField` 가 아니다 |
+| `kit_core.E172` | `EncryptedField` 를 쓰는 모델이 있는데 `cryptography` 가 없다(extras `privacy`) |
+| `kit_core.E173` | 암호화 키 묶음 설정이 틀렸다(키 없음·형식·묶음 id 겹침). 키 값은 메시지에 없다 |
 | `kit_core.E141` | 기본 메일 연결(5.2–6.0 `EMAIL_BACKEND`, 6.1 `MAILERS` 의 모든 별칭)이 `sandcorp_kit.core.mail.GuardedBackend` 가 아니다, 또는 `SANDCORP_KIT["EMAIL_BACKEND"]` 가 `GuardedBackend` 자신이다(「구독」). 설정만 읽는다 — 빈 DB 의 `migrate` 를 막지 않는다 |
 
 벡터: `vectors/core/tenant-isolation.json`.
@@ -155,6 +158,7 @@ privacy 의 마스킹은 이 위에 얹는 추가 층이다 — 규칙 `FieldRul
 |---|---|
 | 허용 목록 | 출력·검색·필터·정렬·집계는 목록 정의에 적은 필드만(기본 거부) |
 | `read_scope` | 주체가 이 스코프를 **가지지**(와일드카드 포함, spec/modules/perm.md 「스코프 문법」) 않으면 필드를 **읽을 수 없다** |
+| `legal_basis` | 법령명·조문. `pii="rrn"` 은 이것이 있어야 선언된다(spec/modules/privacy.md) |
 | `secret` | 누구도 읽을 수 없다. 목록 정의에 넣으면 정의 오류. `read_scope` 와 같이 두지 않는다 |
 
 `secret` 필드는 로그에서도 지운다. 로그 필터 `sandcorp_kit.core.logs.RedactSecrets` 가 로그 레코드의
@@ -333,7 +337,7 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 | 경로 | 200 | 503 |
 |---|---|---|
 | `GET /healthz` | 프로세스가 요청을 받는다(바깥 상태를 보지 않음) | — |
-| `GET /readyz` | `{"status": "ok", "checks": {"db": "ok", "outbox": "ok", "worker": "ok", "ops": "ok"}}` | DB 실패(`db: down`), `OUTBOX_MAX_LAG` 보다 오래 밀린 `pending` 행(`outbox: backlog:<건수>`), 90초 안 박동 없음(`worker: stale`), 적용 안 된 `kit_core` 마이그레이션·운영 설정 전역 행 없음(`ops: not_migrated`) 중 하나라도. 본문 `status` 는 `unavailable` |
+| `GET /readyz` | `{"status": "ok", "checks": {"db": "ok", "outbox": "ok", "worker": "ok", "ops": "ok"}}`(설치한 모듈이 항목을 더한다 — `privacy`) | DB 실패(`db: down`), `OUTBOX_MAX_LAG` 보다 오래 밀린 `pending` 행(`outbox: backlog:<건수>`), 90초 안 박동 없음(`worker: stale`), 적용 안 된 `kit_core` 마이그레이션·운영 설정 전역 행 없음(`ops: not_migrated`) 중 하나라도. 본문 `status` 는 `unavailable` |
 
 워커 박동 감시는 워커 밖에서 한다(납품 운영 템플릿).
 

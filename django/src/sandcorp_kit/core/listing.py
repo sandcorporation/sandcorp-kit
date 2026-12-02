@@ -35,6 +35,7 @@ from django.db.models.expressions import OrderBy
 from django.http import HttpRequest, JsonResponse
 from django.utils import timezone
 
+from sandcorp_kit.core.encfields import EncryptedField, blind_field, blind_q
 from sandcorp_kit.core.errors import InvalidCursor, InvalidFilter
 from sandcorp_kit.core.fields import can_read, is_secret, pii_kind, pii_policy
 from sandcorp_kit.core.principal import Principal
@@ -114,6 +115,18 @@ def _end_field(model: type[models.Model], path: str) -> "models.Field[object, ob
     return found
 
 
+def _is_sealed(target: "models.Field[object, object]") -> bool:
+    return isinstance(target, EncryptedField)
+
+
+def _sealed_match(target: "models.Field[object, object]", path: str, value: str) -> Q | None:
+    """봉인한 열의 정확히 일치 조건 — 짝 블라인드 인덱스가 없으면 `None`(조회 불가)."""
+    if blind_field(target.model, target.name) is None:
+        return None
+    head, _, _ = path.rpartition("__")
+    return blind_q(target.model, target.name, value, f"{head}__" if head else "")
+
+
 @dataclass(frozen=True)
 class ListSpec:
     """목록 정의. 허용 목록 밖은 모두 거부(기본 거부)한다. 출력은 언제나 `id` 를 포함한다."""
@@ -156,6 +169,25 @@ class ListSpec:
         for sort in self.default_sort:
             if sort.removeprefix("-") not in self.sorts:
                 raise ImproperlyConfigured(f"{self.model.__name__}: sorts 밖 기본 정렬 {sort!r}")
+        self._check_sealed()
+
+    def _check_sealed(self) -> None:
+        """봉인한 열은 순서·부분 일치가 없다 — 정확히 일치(짝 블라인드 인덱스)만."""
+        name = self.model.__name__
+        for path in (*self.sorts, *(s.removeprefix("-") for s in self.default_sort)):
+            if _is_sealed(_end_field(self.model, path)):
+                raise ImproperlyConfigured(f"{name}: 봉인한 열은 정렬할 수 없다 {path!r}")
+        for path, lookups in self.filters.items():
+            end = _end_field(self.model, path)
+            if not _is_sealed(end):
+                continue
+            if set(lookups) != {"exact"} or blind_field(end.model, end.name) is None:
+                raise ImproperlyConfigured(
+                    f"{name}: 봉인한 열은 블라인드 인덱스 짝이 있을 때 exact 만 걸 수 있다 {path!r}"
+                )
+        for path in self.group_by:
+            if _is_sealed(_end_field(self.model, path)):
+                raise ImproperlyConfigured(f"{name}: 봉인한 열은 묶을 수 없다 {path!r}")
 
     # 필드 권한 --------------------------------------------------------------
 
@@ -347,7 +379,9 @@ class ListSpec:
 
     def _may_sort(self, key: str, scopes: frozenset[str]) -> bool:
         path = key.removeprefix("-")
-        return path in self.sorts and self.readable(path, scopes)
+        if path not in self.sorts or not self.readable(path, scopes):
+            return False
+        return not _is_sealed(_end_field(self.model, path))  # 봉인한 값은 순서가 없다
 
     def _filter(self, key: str, raw: str, scopes: frozenset[str]) -> Q | None:
         """`filter[<key>]` 하나의 조건. 허용 밖·읽을 수 없음·값 오류는 모두 `None`."""
@@ -359,6 +393,8 @@ class ListSpec:
         if lookup not in self.filters.get(path, ()) or not self.readable(path, scopes):
             return None
         target = _end_field(self.model, path)
+        if _is_sealed(target):  # 봉인한 열은 짝 블라인드 인덱스로 정확히 일치만
+            return _sealed_match(target, path, raw) if lookup == "exact" else None
         try:
             if lookup == "in":
                 values = [target.to_python(v) for v in raw.split(",")]
@@ -377,12 +413,16 @@ class ListSpec:
     ) -> QuerySet[models.Model]:
         """읽을 수 있는 검색 필드만 본다. 하나도 없으면 맞는 행이 없다."""
         paths = [p for p in self.search if self.readable(p, scopes)]
-        if not paths:
-            return qs.none()
-        condition = Q()
+        condition = Q(pk__in=[])
         for path in paths:
-            condition |= Q(**{f"{path}__icontains": term})
-        return qs.filter(condition)
+            end = _end_field(self.model, path)
+            if not _is_sealed(end):
+                condition |= Q(**{f"{path}__icontains": term})
+            else:  # 봉인한 열은 정확히 일치(블라인드 인덱스)만 — 부분 일치는 못 한다
+                found = _sealed_match(end, path, term)
+                if found is not None:
+                    condition |= found
+        return qs.filter(condition) if paths else qs.none()
 
     def _page(
         self,

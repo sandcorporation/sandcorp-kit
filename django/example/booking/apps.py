@@ -13,6 +13,7 @@ class BookingConfig(AppConfig):
             automation,
             followups,
             payments,
+            retention,
             rules,
         )
         from booking.models import Booking, Inquiry, Student
@@ -22,5 +23,6 @@ class BookingConfig(AppConfig):
             Booking, fields=["course", "student", "status", "memo", "starts_at", "tag", "absent_at"]
         )
         attachments.register_purpose()
+        retention.register_policy()
         track(Inquiry, fields=["status", "reply", "answered_at"])
         track(Student, fields=["name", "phone", "email", "course", "access_code_hash"])

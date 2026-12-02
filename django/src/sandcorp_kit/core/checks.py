@@ -403,3 +403,54 @@ SLOT_HINTS = {
     "policy": "DEMO_MODE 에서는 fake 어댑터만, fake 는 DEMO_MODE·ALLOW_FAKE(시험은 TESTING)일 "
     "때만 — DEBUG 는 보지 않는다",
 }
+
+
+@register(Tags.models)
+def check_encrypted_fields(
+    app_configs: Sequence[AppConfig] | None = None, **kwargs: object
+) -> list[CheckMessage]:
+    """`EncryptedField`·`BlindIndexField` — 라이브러리·키 묶음·짝(privacy.md 「암호화」).
+
+    DB 는 보지 않는다 — 키 묶음의 구조만."""
+    from sandcorp_kit.core import crypto
+    from sandcorp_kit.core.encfields import BlindIndexField, EncryptedField
+
+    errors: list[CheckMessage] = []
+    models = (
+        list(apps.get_models())
+        if app_configs is None
+        else [m for c in app_configs for m in c.get_models()]
+    )
+    used = [
+        m for m in models if any(isinstance(f, EncryptedField) for f in m._meta.concrete_fields)
+    ]
+    for model in models:
+        for field in model._meta.concrete_fields:
+            if isinstance(field, BlindIndexField):
+                try:
+                    source = model._meta.get_field(field.source)
+                except Exception:
+                    source = None
+                if not isinstance(source, EncryptedField):
+                    errors.append(
+                        Error(
+                            f"{model._meta.label}.{field.name}: 블라인드 인덱스의 원본 "
+                            f"`{field.source}` 가 EncryptedField 가 아니다",
+                            id="kit_core.E171",
+                        )
+                    )
+    if not used:
+        return errors
+    if not crypto.available():
+        errors.append(
+            Error(
+                "EncryptedField 를 쓰는 모델이 있는데 cryptography 가 없다",
+                hint="pip install 'sandcorp-kit[privacy]'",
+                id="kit_core.E172",
+            )
+        )
+    try:
+        crypto.keys()
+    except Exception as error:  # 설정 오류 — 키 값은 메시지에 없다
+        errors.append(Error(str(error), id="kit_core.E173"))
+    return errors

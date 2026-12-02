@@ -10,7 +10,9 @@ from django.views.decorators.http import require_safe
 
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.conf import kit_settings
+from sandcorp_kit.core.errors import ops_log
 from sandcorp_kit.core.models import GLOBAL_SCOPE, OpsSettings, Outbox, WorkerHeartbeat
+from sandcorp_kit.core.readiness import readiness_checks
 
 HEARTBEAT_WITHIN = timedelta(seconds=90)
 
@@ -66,6 +68,12 @@ def readyz(request: HttpRequest) -> JsonResponse:
     last = WorkerHeartbeat.objects.aggregate(last=Max("at"))["last"]
     checks["worker"] = "ok" if last is not None and at - last <= HEARTBEAT_WITHIN else "stale"
     checks["ops"] = ops_ready()
+    for name, check in readiness_checks().items():
+        try:
+            checks[name] = check()
+        except Exception:  # 검사가 죽으면 준비 안 됨 — 까닭은 로그에만(응답에 싣지 않는다)
+            ops_log.exception("준비 검사 %s 실패", name)
+            checks[name] = "error"
     ok = all(v == "ok" for v in checks.values())
     return JsonResponse(
         {"status": "ok" if ok else "unavailable", "checks": checks}, status=200 if ok else 503

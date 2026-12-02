@@ -3,7 +3,7 @@
 extras 조합 하나만 깔린 환경에서 그 조합이 약속한 앱을 켜고 모듈을 import 한 뒤 시스템 점검을 돈다.
 CI `extras` 잡이 조합마다 `uv sync --locked --no-default-groups [--extra …]` 뒤에 부른다.
 
-    python tools/check_extras.py none|auth|mcp|auth+mcp|documents
+    python tools/check_extras.py none|auth|mcp|auth+mcp|documents|privacy
 """
 
 from __future__ import annotations
@@ -34,6 +34,11 @@ PRIVACY_MODULES = (
     "sandcorp_kit.privacy.reveal",
     "sandcorp_kit.privacy.review",
     "sandcorp_kit.privacy.masking",
+    # cryptography 없이도 적재된다 — 봉인할 때 처음 import 한다.
+    "sandcorp_kit.core.crypto",
+    "sandcorp_kit.core.encfields",
+    "sandcorp_kit.privacy.keys",
+    "sandcorp_kit.privacy.retention",
 )
 AUTH_MODULES = (
     "sandcorp_kit.auth.http",
@@ -56,7 +61,7 @@ COMBOS = {
         (*BASE_APPS, "sandcorp_kit.privacy"),
         (),
         (*BASE_MODULES, *PRIVACY_MODULES),
-        ("jwt", "authlib", "pydantic", "boto3", "weasyprint"),
+        ("jwt", "authlib", "pydantic", "boto3", "weasyprint", "cryptography"),
     ),
     "auth": Combo(
         (*BASE_APPS, "sandcorp_kit.auth"),
@@ -82,6 +87,13 @@ COMBOS = {
             "sandcorp_kit.documents.http",
         ),
         ("jwt", "authlib", "pydantic", "boto3"),
+    ),
+    # 필드 암호화(cryptography)만 extra 로 들어온다 — 봉인·풀기가 실제로 돈다(아래 `run`).
+    "privacy": Combo(
+        (*BASE_APPS, "sandcorp_kit.privacy"),
+        (),
+        (*BASE_MODULES, *PRIVACY_MODULES),
+        ("jwt", "authlib", "pydantic", "boto3", "weasyprint"),
     ),
     "auth+mcp": Combo(
         (*BASE_APPS, "sandcorp_kit.auth", "sandcorp_kit.mcp"),
@@ -116,7 +128,7 @@ def run(name: str) -> None:
             "RESOURCES": ["https://api.example.test/mcp"],
             "KEY_ENCRYPTION_KEY": "extras-check",
         }
-    if "sandcorp_kit.storage" in combo.apps:
+    if "sandcorp_kit.storage" in combo.apps or name == "privacy":
         kit["ALLOW_FAKE"] = True  # 파일 저장소 기본 어댑터는 fake 다(실제 어댑터는 앱이 고른다)
     # 기본 메일 연결은 구독자 메일 가드(kit_core.E141). 6.1 은 MAILERS, 그 전은 EMAIL_BACKEND.
     guarded = "sandcorp_kit.core.mail.GuardedBackend"
@@ -147,7 +159,18 @@ def run(name: str) -> None:
     for module in combo.modules:
         importlib.import_module(module)
     call_command("check", fail_level="WARNING")
+    if name == "privacy":
+        _seal_roundtrip()
     print(f"{name}: 앱 {len(combo.apps)}개·모듈 {len(combo.modules)}개 통과")
+
+
+def _seal_roundtrip() -> None:
+    """개발 키(`ALLOW_FAKE`)로 봉인했다 푼다 — extra 로 깔린 cryptography 가 쓰인다."""
+    from sandcorp_kit.core import crypto
+
+    token = crypto.seal("extras", "check.model.field")
+    if not token.startswith("enc1:") or crypto.unseal(token, "check.model.field") != "extras":
+        raise SystemExit("privacy: 봉인·풀기가 맞지 않는다")
 
 
 urlpatterns: list[object] = []

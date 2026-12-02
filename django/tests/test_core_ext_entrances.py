@@ -26,7 +26,7 @@ from django.http import HttpRequest, HttpResponse
 from django.test import Client, override_settings
 from django.urls import path
 
-from sandcorp_kit.core import worker
+from sandcorp_kit.core import crypto, worker
 from sandcorp_kit.core.checks import check_slots
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import KitConfigError
@@ -67,12 +67,18 @@ GOOD: dict[str, dict[str, Any]] = {  # Any: 설정
     "demo_fake": {"DEMO_MODE": True, "SLOTS": {"notify.channel": FAKE_ALL}},
     "live_smtp": {
         "TESTING": False,
+        # 데모의 보관 정책(학생 파기)이 있으니 운영은 원장 바인딩·암호화 키가 있어야 한다
+        "CRYPTO": {"KEYS": f"k1:{crypto.new_key()}", "INDEX_KEY": f"i1:{crypto.new_key()}"},
         "SLOTS": {
             "notify.channel": {"email": "smtp"},
+            "privacy.ledger": "local",
             "storage.backend": "local",
             "payments.gateway": {"toss": "toss", "portone": "portone"},
         },
         "ADAPTERS": {
+            "privacy.ledger": {
+                "local": {"default": {"ID": "ledger", "OPTIONS": {"ROOT": "/srv/ledger"}}}
+            },
             "storage.backend": {
                 "local": {"default": {"ID": "files", "OPTIONS": {"ROOT": "/srv/files"}}}
             },

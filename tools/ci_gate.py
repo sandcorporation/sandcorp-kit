@@ -45,6 +45,7 @@ EXTRAS = (
     {"combo": "mcp", "extras": "--extra mcp", "light": False},
     {"combo": "auth+mcp", "extras": "--extra auth --extra mcp", "light": False},
     {"combo": "documents", "extras": "--extra documents", "light": False},
+    {"combo": "privacy", "extras": "--extra privacy", "light": False},
 )
 
 ALWAYS = ("plan", "postgres", "mysql", "extras", "ui")

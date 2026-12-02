@@ -86,7 +86,7 @@ SANDCORP_KIT = {
 
 ### WebhookEndpoint
 
-`id`(ULID, URL 에 들어감), `tenant`, `provider`(`solapi`), `adapter`·`account_id`(그 주소가 받는 바깥 계정), `secret`(서명 비밀, 필드 공개 `secret`). `notify.webhooks.register_endpoint(provider, *, adapter=None, account_id=None)` 로 지금 테넌트에 만든다 — 계정을 주지 않으면 지금 바인딩에서 그 어댑터의 계정, 없으면 그 어댑터 설정 계정이 하나일 때만(아니면 400 `invalid_binding`). 고른 계정의 `TENANTS` 밖 테넌트도 400 `invalid_binding`(보안 기록 `core.slot.denied`, `entrance=webhook`).
+`id`(ULID, URL 에 들어감), `tenant`, `provider`(`solapi`), `adapter`·`account_id`(그 주소가 받는 바깥 계정), `secret`(서명 비밀, 필드 공개 `secret`, `EncryptedField` 로 봉인해 저장 — extras `privacy` 가 필요하다. 옛 평문 행은 그대로 읽히고 `kit_privacy rotate` 가 봉인한다). `notify.webhooks.register_endpoint(provider, *, adapter=None, account_id=None)` 로 지금 테넌트에 만든다 — 계정을 주지 않으면 지금 바인딩에서 그 어댑터의 계정, 없으면 그 어댑터 설정 계정이 하나일 때만(아니면 400 `invalid_binding`). 고른 계정의 `TENANTS` 밖 테넌트도 400 `invalid_binding`(보안 기록 `core.slot.denied`, `entrance=webhook`).
 
 `Message` 의 `adapter`·`account_id` 는 첫 발송이 `sending` 저장과 같은 저장으로 고정한다(core 「테넌트 바인딩」 계정 고정). 유일 `(tenant, adapter, account_id, provider_id)`(`provider_id`·`account_id` 가 빈 행 제외).
 

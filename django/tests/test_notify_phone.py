@@ -273,8 +273,11 @@ SPEC = ListSpec(Contact, fields=["name", "phone"], filters={"phone": ["exact", "
 def test_list_filter_compares_canonical() -> None:
     Contact.objects.create(name="a", phone="010-0000-0001")
     Contact.objects.create(name="b", phone="010-0000-0002")
-    one = cast(ListPage, SPEC.run(NOBODY, {"filter[phone]": "01000000001"}))
-    both = cast(ListPage, SPEC.run(NOBODY, {"filter[phone__in]": "+821000000001,010 0000 0002"}))
+    with with_tenant(Tenant.objects.create(slug="hanbit", name="한빛")):  # 접속기록이 테넌트를 쓴다
+        one = cast(ListPage, SPEC.run(NOBODY, {"filter[phone]": "01000000001"}))
+        both = cast(
+            ListPage, SPEC.run(NOBODY, {"filter[phone__in]": "+821000000001,010 0000 0002"})
+        )
     assert [i["name"] for i in one["items"]] == ["a"]
     assert sorted(str(i["name"]) for i in both["items"]) == ["a", "b"]
 

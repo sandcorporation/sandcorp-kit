@@ -614,6 +614,8 @@ def slot_keys(slot: Slot[Any]) -> list[str]:
 
     단수는 `""`, 닫힌 keyed 는 선언 키, 열린 keyed 는 설정·기본·`used_keys`."""
     if slot.cardinality == "single":
+        if slot.active is not None and not slot.active() and _slot_settings(slot) is None:
+            return []  # 쓰지 않는 자리 — 기본(암묵 fake)을 점검하지 않는다
         return [""]
     if slot.keys is not None:
         return sorted(slot.keys)

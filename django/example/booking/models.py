@@ -5,6 +5,7 @@ from typing import ClassVar
 from django.db import models
 
 from sandcorp_kit.core.clock import now
+from sandcorp_kit.core.encfields import BlindIndexField, EncryptedField
 from sandcorp_kit.core.fields import FieldRule, FieldRules
 from sandcorp_kit.core.models import Membership, TenantScoped
 from sandcorp_kit.storage.fields import KitFileField
@@ -35,6 +36,11 @@ class Student(TenantScoped):
     email = models.EmailField(blank=True, default="")
     # 출석 체크 코드의 해시. 어떤 출력에도 나가지 않는다.
     access_code_hash = models.CharField(max_length=128, default="")
+    # 수강 종료일 — 보관 정책(`booking.student_ended`)의 기준.
+    ended_on = models.DateField(null=True, blank=True)
+    # 보호자 연락처 — 봉인해 저장하고, 정확히 일치 검색은 블라인드 인덱스로.
+    guardian_phone = EncryptedField(blank=True, default="", db_default="")
+    guardian_phone_idx = BlindIndexField("guardian_phone", normalizer="digits")
     # 등록 수업(엑셀 일괄 등록의 참조 열).
     course = models.ForeignKey(
         "Course", on_delete=models.SET_NULL, null=True, blank=True, related_name="students"
@@ -43,6 +49,7 @@ class Student(TenantScoped):
     kit_fields: ClassVar[FieldRules] = {
         "name": FieldRule(pii="name"),
         "phone": FieldRule(read_scope=READ_CONTACT, pii="phone"),
+        "guardian_phone": FieldRule(read_scope=READ_CONTACT, pii="phone"),
         "email": FieldRule(read_scope=READ_CONTACT, pii="email"),
         "access_code_hash": FieldRule(secret=True),
     }

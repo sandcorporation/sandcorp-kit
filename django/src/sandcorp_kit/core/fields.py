@@ -40,12 +40,16 @@ class FieldRule:
     secret: bool = False
     # 개인정보 종류(`PII_KINDS`). privacy 앱이 켜져 있으면 출력·감사·로그·AI 입력에서 마스킹한다.
     pii: str | None = None
+    # 주민등록번호(`rrn`)를 저장할 수 있는 법령 근거(법령명·조문). 없으면 시스템 점검 오류.
+    legal_basis: str | None = None
 
     def __post_init__(self) -> None:
         if self.secret and self.read_scope:
             raise ValueError("secret 필드에는 read_scope 를 두지 않는다(누구도 읽지 못한다)")
         if self.pii is not None and self.pii not in PII_KINDS:
             raise ValueError(f"모르는 pii 종류 {self.pii!r} — {', '.join(PII_KINDS)}")
+        if self.legal_basis is not None and self.pii != "rrn":
+            raise ValueError('legal_basis 는 pii="rrn" 에만 둔다')
 
 
 FieldRules = Mapping[str, FieldRule]

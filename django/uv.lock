@@ -1295,6 +1295,9 @@ mcp = [
     { name = "pydantic" },
     { name = "pyjwt", extra = ["crypto"] },
 ]
+privacy = [
+    { name = "cryptography" },
+]
 s3 = [
     { name = "boto3" },
 ]
@@ -1312,7 +1315,7 @@ dev = [
     { name = "pytest-django" },
     { name = "pytest-timeout" },
     { name = "ruff" },
-    { name = "sandcorp-kit", extra = ["auth", "documents", "mcp", "s3", "sheets"] },
+    { name = "sandcorp-kit", extra = ["auth", "documents", "mcp", "privacy", "s3", "sheets"] },
     { name = "types-openpyxl" },
 ]
 django52 = [
@@ -1335,6 +1338,7 @@ postgres = [
 requires-dist = [
     { name = "authlib", marker = "extra == 'auth'", specifier = ">=1.6" },
     { name = "boto3", marker = "extra == 's3'", specifier = ">=1.35" },
+    { name = "cryptography", marker = "extra == 'privacy'", specifier = ">=44" },
     { name = "django", specifier = ">=5.2,<6.2" },
     { name = "openpyxl", marker = "extra == 'sheets'", specifier = ">=3.1" },
     { name = "pydantic", marker = "extra == 'mcp'", specifier = ">=2.10" },
@@ -1343,7 +1347,7 @@ requires-dist = [
     { name = "pypdf", marker = "extra == 'documents'", specifier = ">=6" },
     { name = "weasyprint", marker = "extra == 'documents'", specifier = ">=70,<71" },
 ]
-provides-extras = ["auth", "mcp", "sheets", "s3", "documents"]
+provides-extras = ["auth", "mcp", "sheets", "s3", "documents", "privacy"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -1355,7 +1359,7 @@ dev = [
     { name = "pytest-django", specifier = ">=4.14" },
     { name = "pytest-timeout", specifier = ">=2.4" },
     { name = "ruff", specifier = ">=0.17" },
-    { name = "sandcorp-kit", extras = ["auth", "mcp", "sheets", "s3", "documents"] },
+    { name = "sandcorp-kit", extras = ["auth", "mcp", "sheets", "s3", "documents", "privacy"] },
     { name = "types-openpyxl", specifier = ">=3.1" },
 ]
 django52 = [{ name = "django", specifier = ">=5.2,<5.3" }]

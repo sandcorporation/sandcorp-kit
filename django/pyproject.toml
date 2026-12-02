@@ -19,6 +19,8 @@ sheets = ["openpyxl>=3.1"]
 s3 = ["boto3>=1.35"]
 # 문서 PDF 렌더러(weasyprint 는 documents/render_child.py 안에서만 import).
 documents = ["weasyprint>=70,<71", "pypdf>=6"]
+# 필드 암호화(AES-256-GCM) — cryptography 는 core/crypto.py 안에서 처음 쓸 때 import 한다.
+privacy = ["cryptography>=44"]
 
 [dependency-groups]
 dev = [
@@ -28,7 +30,7 @@ dev = [
     "pytest-django>=4.14",
     "pytest-timeout>=2.4",
     "ruff>=0.17",
-    "sandcorp-kit[auth,mcp,sheets,s3,documents]",
+    "sandcorp-kit[auth,mcp,sheets,s3,documents,privacy]",
     "pypdf>=6",
     "boto3-stubs[s3]>=1.35",
     "types-openpyxl>=3.1",

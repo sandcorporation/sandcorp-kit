@@ -93,6 +93,8 @@ LANGUAGE_CODE = "ko-kr"
 # 공개 데모 모드 — 환경 변수를 옮기는 것은 프로젝트 settings 다(키트는 환경 변수를 읽지 않는다).
 DEMO_MODE = os.environ.get("DEMO_MODE") == "1"
 STORAGE_ROOT = os.environ.get("KIT_STORAGE_ROOT", "")
+# 파기 원장 폴더 — 백업 경로·운영 DB 와 따로 둔다. 없으면 암묵 fake(데모·시험).
+PURGE_LEDGER_ROOT = os.environ.get("KIT_PURGE_LEDGER_ROOT", "")
 
 # 데모는 학원 여럿을 한 서버에 둔다. `TENANT_DOMAIN` 은 예약 도메인(.test)만 쓴다.
 SANDCORP_KIT = {
@@ -103,7 +105,9 @@ SANDCORP_KIT = {
     # 서명 링크의 바깥 주소 — `documents_urls` 를 붙인 곳(placeholder, 실제 주소는 배포가 정한다).
     "DOCUMENTS": {"SIGN_BASE_URL": "https://demo.example.com/kit/documents"},
     # 개인정보 접속기록(spec/modules/privacy.md) — 보관 1년, 내보내기엔 사유를 받는다.
-    "PRIVACY": {"ACCESS_LOG_RETENTION": "1y", "REQUIRE_REASON": True},
+    # 백업 보관 기간은 키 폐기(`kit_privacy destroy`)의 대기 기간. 키는 환경 변수
+    # `KIT_ENCRYPTION_KEYS`·`KIT_BLIND_INDEX_KEY` — 없으면 데모·시험에서만 개발 키.
+    "PRIVACY": {"ACCESS_LOG_RETENTION": "1y", "REQUIRE_REASON": True, "BACKUP_RETENTION": "6m"},
     "EMAIL_BACKEND": "django.core.mail.backends.console.EmailBackend",
     # 관리자 로그인(spec/modules/auth.md). 재설정 메일은 콘솔로 나간다.
     "AUTH": {
@@ -202,16 +206,30 @@ SANDCORP_KIT = {
         ),
         # 파일 저장소(M11): `KIT_STORAGE_ROOT` 가 있으면 그 폴더(local), 없으면 암묵 fake.
         **({"storage.backend": "local"} if STORAGE_ROOT and not DEMO_MODE else {}),
+        **({"privacy.ledger": "local"} if PURGE_LEDGER_ROOT and not DEMO_MODE else {}),
     },
-    "ADAPTERS": (
-        {
-            "storage.backend": {
-                "local": {"default": {"ID": "local-demo", "OPTIONS": {"ROOT": STORAGE_ROOT}}}
+    "ADAPTERS": {
+        **(
+            {
+                "storage.backend": {
+                    "local": {"default": {"ID": "local-demo", "OPTIONS": {"ROOT": STORAGE_ROOT}}}
+                }
             }
-        }
-        if STORAGE_ROOT
-        else {}
-    ),
+            if STORAGE_ROOT
+            else {}
+        ),
+        **(
+            {
+                "privacy.ledger": {
+                    "local": {
+                        "default": {"ID": "ledger-demo", "OPTIONS": {"ROOT": PURGE_LEDGER_ROOT}}
+                    }
+                }
+            }
+            if PURGE_LEDGER_ROOT
+            else {}
+        ),
+    },
     # 학원 역할(spec/modules/perm.md 「데모」). owner 는 `*`.
     "PERM": {
         "ROLES": {

@@ -6,7 +6,9 @@ from collections.abc import Sequence
 
 from django.apps import AppConfig, apps
 from django.core.checks import CheckMessage, Error, Tags, register
+from django.db import models
 
+from sandcorp_kit.core.encfields import is_encrypted
 from sandcorp_kit.core.errors import KitConfigError
 from sandcorp_kit.core.fields import KIT_FIELDS_ATTR, FieldRules
 from sandcorp_kit.privacy import access
@@ -34,4 +36,27 @@ def check_privacy(
                         id="kit_privacy.E003",
                     )
                 )
+            if rule.pii == "rrn":
+                messages.extend(_rrn(model._meta.label, model, name, rule.legal_basis))
     return messages
+
+
+def _rrn(label: str, model: type[models.Model], name: str, basis: str | None) -> list[CheckMessage]:
+    """주민번호는 법령 근거(`legal_basis`)가 있어야 선언되고, 근거가 있어도 봉인해 저장한다."""
+    found: list[CheckMessage] = []
+    if not (basis or "").strip():
+        found.append(
+            Error(
+                f'{label}.{name}: pii="rrn" 은 legal_basis(법령명·조문)가 있어야 선언된다',
+                hint="개인정보 보호법 제24조의2① — 법령이 구체적으로 요구·허용해야 한다.",
+                id="kit_privacy.E004",
+            )
+        )
+    if not is_encrypted(model, name):
+        found.append(
+            Error(
+                f'{label}.{name}: pii="rrn" 열은 EncryptedField 여야 한다',
+                id="kit_privacy.E005",
+            )
+        )
+    return found
