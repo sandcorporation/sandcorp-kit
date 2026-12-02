@@ -100,10 +100,10 @@ def run_once(worker_id: str | None = None) -> Tally:
     worker_id = worker_id or default_worker_id()
     tally = Tally()
     batch = claim(worker_id)
-    for index, (row, reclaimed) in enumerate(batch):
+    for (row, reclaimed), rest in lease.turns(batch):
         tally.rows.append(row.pk)
         # 아직 차례가 오지 않은 행의 임대를 이어 준다 — 앞 행이 오래 걸려도 남에게 넘어가지 않게.
-        lease.keep(Outbox.objects, ((r.pk, _mark(r), outbox.LEASE) for r, _ in batch[index + 1 :]))
+        lease.keep(Outbox.objects, ((r.pk, _mark(r), outbox.LEASE) for r, _ in rest))
         attempt = _Try(unsure=reclaimed)
         try:
             _process(row, attempt, tally)

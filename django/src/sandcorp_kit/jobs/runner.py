@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta
 
@@ -87,21 +87,14 @@ _END_EDGES: dict[str, str] = {
 def step(worker_id: str) -> int:
     """워커 한 바퀴의 jobs 몫. 계획·실행·집계한 행 수."""
     count = plan()
-    for run, reclaimed, rest in _turns(claim(worker_id)):
+    for (run, reclaimed), rest in lease.turns(claim(worker_id)):
         _keep(rest)
         process(run, reclaimed)
         count += 1
     return count + settle()
 
 
-def _turns(
-    batch: list[tuple[JobRun, bool]],
-) -> Iterator[tuple[JobRun, bool, list[tuple[JobRun, bool]]]]:
-    for index, (run, reclaimed) in enumerate(batch):
-        yield run, reclaimed, batch[index + 1 :]
-
-
-def _keep(rest: list[tuple[JobRun, bool]]) -> None:
+def _keep(rest: Sequence[tuple[JobRun, bool]]) -> None:
     """아직 차례가 오지 않은 행의 임대를 이어 준다 — 앞 본문이 오래 걸려도 남에게 넘어가지 않게."""
     lease.keep(JobRun.objects, ((r.pk, _mark(r), _lease_length(r)) for r, _ in rest))
 
@@ -357,7 +350,7 @@ def run_now(key: str, worker_id: str, at: datetime | None = None) -> JobRun:
     only = Q(pk=root.pk) | Q(parent=root)
     for _ in range(1000):
         claimed = claim(worker_id, only=only)
-        for run, reclaimed, rest in _turns(claimed):
+        for (run, reclaimed), rest in lease.turns(claimed):
             _keep(rest)
             process(run, reclaimed)
         settle()

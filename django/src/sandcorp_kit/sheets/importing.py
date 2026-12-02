@@ -31,6 +31,7 @@ from sandcorp_kit.core.conf import kit_settings
 from sandcorp_kit.core.errors import Conflict, InsufficientScope, NotFound, Rejected
 from sandcorp_kit.core.events import emit
 from sandcorp_kit.core.fields import pii_policy
+from sandcorp_kit.core.lease import held as lease_held
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.scopes import has_scope
 from sandcorp_kit.core.transitions import DONE, FAILED, LEASED, NOW, OPEN, Edge, StateMachine
@@ -81,6 +82,7 @@ class ImportInvalid(Rejected):
 # 상태 전이표(M0.2 ②). 임대(`locked_until`·`COMMIT_LEASE`·회수 식·주인 표지 `claims`)는
 # `_claim`·`_mine` 이 소유한다. `finish`·`revert`·`fail` 은 committing 에서만, 주인 조건
 # guard 와 함께(E3 #82).
+_LEASE_OVER = ~Q(status=Status.COMMITTING) | Q(locked_until__isnull=True) | Q(locked_until__lte=NOW)
 IMPORT = StateMachine(
     ImportJob,
     error=ImportState,
@@ -98,15 +100,19 @@ IMPORT = StateMachine(
         "commit": Edge(
             {Status.UPLOADED, Status.VALIDATED, Status.COMMITTING},
             Status.COMMITTING,
-            where=~Q(status=Status.COMMITTING)
-            | Q(locked_until__isnull=True)
-            | Q(locked_until__lte=NOW),
+            where=_LEASE_OVER,
         ),
         "finish": Edge({Status.COMMITTING}, Status.COMMITTED),
         "revert": Edge({Status.COMMITTING}, Status.VALIDATED),
         "fail": Edge({Status.COMMITTING}, Status.FAILED),
-        # `purge_expired` — guard 는 읽은 상태(그사이 확정이 잡았으면 0행).
-        "expire": Edge({Status.UPLOADED, Status.VALIDATED}, Status.EXPIRED),
+        # `purge_expired` — guard 는 읽은 상태·주인 표지(그사이 확정이 잡았으면 0행). 임대가
+        # 살아 있는 committing 은 `where` 가 막고, 임대가 끝난 committing(확정이 죽은 채 남음)은
+        # 보관 기간이 지나면 만료한다.
+        "expire": Edge(
+            {Status.UPLOADED, Status.VALIDATED, Status.COMMITTING},
+            Status.EXPIRED,
+            where=_LEASE_OVER,
+        ),
     },
 )
 _RELEASE: dict[str, str] = {Status.VALIDATED: "revert", Status.FAILED: "fail"}
@@ -299,15 +305,15 @@ def _claim(job_id: str) -> ImportJob:
 
 def _mine(job: ImportJob) -> Q:
     """확정 주인 조건 — 잡을 때의 표지 AND 임대가 살아 있음. 다시 잡기가 `locked_until <= now` 라
-    그 여집합 `> now` 다(정각에는 다른 확정이 잡을 수 있다). `now` 는 쓰는 순간에 얻는다."""
-    return Q(claims=job.claims, locked_until__gt=now())
+    그 여집합 `> now` 다(정각에는 다른 확정이 잡을 수 있다 — `strict`). `now` 는 쓰는 순간."""
+    return lease_held(Q(claims=job.claims), strict=True)
 
 
 class _Lost(Exception):
     """끝 쓰기가 0행 — 임대가 끝났거나 다른 확정이 다시 잡았다. 줄 저장까지 롤백한다."""
 
 
-def _lost() -> ImportState:
+def _lease_lost() -> ImportState:
     return ImportState("확정 임대가 끝났다 — 다른 확정이 이어받는다")
 
 
@@ -397,7 +403,7 @@ def commit(
                 signal_kwargs={"job": job, "spec": spec, "principal": importer},
             )
     except _Lost:
-        raise _lost() from None
+        raise _lease_lost() from None
     except _Rejected as rejected:
         _count(job, rejected.checked)
         _release(job, Status.VALIDATED)
@@ -445,7 +451,7 @@ def _release(job: ImportJob, status: str) -> None:
         committed_hash=None,
     )
     if not changed:
-        raise _lost()
+        raise _lease_lost()
     IMPORT.mirror(job, edge, locked_until=None, committed_hash=None)
 
 
@@ -532,18 +538,20 @@ def _with_formula(
 
 
 def purge_expired() -> int:
-    """문맥 테넌트에서 보관 기간이 지난 작업의 파일을 지운다. 확정 전 작업은 expired."""
+    """문맥 테넌트에서 보관 기간이 지난 작업의 파일을 지운다. 확정 전 작업·임대가 끝난 committing 은
+    expired(임대가 살아 있는 committing 은 건너뜀)."""
     at = now()
     old = ImportJob.objects.filter(created_at__lt=at - retention(), purged_at__isnull=True)
     count = 0
-    for job in old.exclude(status=Status.COMMITTING):
-        if job.status in (Status.UPLOADED, Status.VALIDATED):
-            # guard 는 읽은 상태 — 그사이 확정이 잡았으면(committing) 0행, 건너뛴다(E3 #82).
+    for job in old:
+        if job.status in (Status.UPLOADED, Status.VALIDATED, Status.COMMITTING):
+            # guard 는 읽은 상태·표지 — 그사이 확정이 잡았으면 0행, 임대가 살아 있는 committing
+            # 도 `where` 로 0행이라 건너뛴다(E3 #82).
             if not IMPORT.transition(
                 ImportJob.objects,
                 job.pk,
                 "expire",
-                guard=Q(status=job.status),
+                guard=Q(status=job.status, claims=job.claims),
                 content=b"",
                 purged_at=at,
             ):

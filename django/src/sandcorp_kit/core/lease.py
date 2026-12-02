@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator, Sequence
 from datetime import datetime, timedelta
 from functools import reduce
 from operator import or_
@@ -31,9 +31,11 @@ from sandcorp_kit.core.scoped import update_rows
 FIELD = "locked_until"
 
 
-def held(mark: Q, at: datetime | None = None, *, field: str = FIELD) -> Q:
-    """주인 조건 — 표지가 맞고 임대가 아직 살아 있다. `field` 는 마감 열(AI 는 `lease_until`)."""
-    return mark & Q(**{f"{field}__gte": at or now()})
+def held(mark: Q, at: datetime | None = None, *, field: str = FIELD, strict: bool = False) -> Q:
+    """주인 조건 — 표지가 맞고 임대가 아직 살아 있다. `field` 는 마감 열(AI 는 `lease_until`).
+    마감 정각이 주인 몫이면(`>=`, 기본) 다시 잡기는 `< now`(`expired`), 정각에 다시 잡을 수 있는
+    임대(ImportJob 확정)면 `strict=True`(`>`)다 — 어느 쪽이든 다시 잡기 조건의 여집합이다."""
+    return mark & Q(**{f"{field}__{'gt' if strict else 'gte'}": at or now()})
 
 
 def expired(status: str, at: datetime, *, field: str = FIELD) -> Q:
@@ -63,17 +65,28 @@ def renew(
     pk: object,
     mark: Q,
     length: timedelta,
+    *,
+    field: str = FIELD,
 ) -> datetime | None:
     """지금 주인이면 마감을 `now + length` 로 늘리고 그 마감을, 아니면 None 을 돌려준다."""
     at = now()
     until = at + length
-    changed = _update(qs.filter(Q(pk=pk) & held(mark, at)), until)
+    changed = _update(qs.filter(Q(pk=pk) & held(mark, at, field=field)), until, field)
     return until if changed else None
+
+
+def turns[T](batch: Sequence[T]) -> Iterator[tuple[T, Sequence[T]]]:
+    """묶음을 차례대로 — (이번 행, 아직 차례가 오지 않은 남은 행들). 남은 행의 임대는 `keep` 으로
+    이어 준다(앞 행이 오래 걸려도 남에게 다시 집히지 않게) — 워커·jobs 가 같은 꼴을 쓴다."""
+    for index, item in enumerate(batch):
+        yield item, batch[index + 1 :]
 
 
 def keep(
     qs: models.QuerySet[Any] | models.Manager[Any],  # Any: 모델마다 다른 QuerySet
     rows: Iterable[tuple[object, Q, timedelta]],
+    *,
+    field: str = FIELD,
 ) -> int:
     """(pk, 표지, 길이) 행들의 임대를 지금부터 다시 잰다 — 길이마다 UPDATE 하나. 늘린 행 수."""
     at = now()
@@ -83,9 +96,13 @@ def keep(
     changed = 0
     for length, marks in by_length.items():
         mine = reduce(or_, marks)
-        changed += _update(qs.filter(mine & Q(**{f"{FIELD}__gte": at})), at + length)
+        changed += _update(qs.filter(mine & Q(**{f"{field}__gte": at})), at + length, field)
     return changed
 
 
-def _update(target: models.QuerySet[Any], until: datetime) -> int:  # Any: 모델마다 다름
-    return update_rows(target, locked_until=until)
+def _update(
+    target: models.QuerySet[Any],  # Any: 모델마다 다름
+    until: datetime,
+    field: str,
+) -> int:
+    return update_rows(target, **{field: until})

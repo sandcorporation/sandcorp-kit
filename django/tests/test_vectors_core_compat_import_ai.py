@@ -173,7 +173,7 @@ def test_import_claim(case: dict[str, Any], tenant: Tenant, clock: FixedClock) -
 @pytest.mark.parametrize("case", _params(IMPORT["purge"]))
 def test_import_purge(case: dict[str, Any], tenant: Tenant, clock: FixedClock) -> None:
     old = START - importing.retention() - timedelta(seconds=1)
-    job = _job(case["status"], created_at=old)
+    job = _job(case["status"], locked_ms=case.get("locked_ms"), created_at=old)
     fresh = _job("validated", created_at=START)
     expect = case["expect"]
     assert importing.purge_expired() == (1 if expect["content_cleared"] else 0)

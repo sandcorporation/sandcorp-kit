@@ -107,3 +107,5 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 - 정리(#117): `auth.outbound.use_network`·`auth.cimd.use_fetcher` 가 `core.override.Override` 를 쓴다(시각·식별자·난수원과 같은 바꿔 끼우기 꼴).
 - 정리(#117): 임대 다시 잡기 조건·넘겨받기를 `core/lease.py`(`expired`·`take_over`)로 모았다 — Outbox·JobRun 집기 질의와 AI 걸림·제안 다시 잡기가 같은 식. 열 이름(`locked_until`·`lease_until`)은 통일하지 않는다(롤링 배포 중 옛·새 워커가 다른 열을 쓰게 됨).
 - 고침(시험, #117 곁): `test_mcp_nul_audit::test_batch_with_nul_keeps_every_row` 가 ULID id 순서(같은 ms 안 무작위)에 기대 약 4분의 1 꼴로 흔들리던 것을 행별 결과를 세는 단언으로 바꿨다.
+- 고침(#117 인계): `sheets.importing.purge_expired` 가 보관 기간과 임대 마감이 모두 지난 `committing` 행(확정이 죽은 채 남음)의 원본을 지워 `expired` 로 만든다. 임대가 살아 있는 `committing` 만 건너뛴다. 벡터 `transitions/importjob#purge`·`sheets/transitions.json` 갱신.
+- 정리(#117 인계): `lease.held(strict=)`(ImportJob 확정 `_mine` 의 `>` 경계가 같은 식을 씀)·`renew`·`keep` 의 `field` 인자·`lease.turns`(워커·jobs 의 남은 행 임대 잇기 꼴 하나)·`_lost` → `_lease_lost` 이름.

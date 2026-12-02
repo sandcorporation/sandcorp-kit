@@ -164,6 +164,7 @@ HTTP(`path("kit/sheets/", include(import_urls(<요청 → 주체>)))`, 데모 `/
 | `committing` | `validated` | 재검증 거부(`revalidation_failed`·`import_invalid`)·`already_imported` — 수와 오류를 새 결과로 |
 | `committing` | `failed` | 예기치 않은 오류(`error` 에 남김, 줄 저장은 롤백) |
 | `uploaded`·`validated` | `expired` | 보관 기간이 지났다 |
+| `committing`(임대 끝) | `expired` | 보관 기간이 지났고 임대도 끝났다(확정이 죽은 채 남은 행) — 원본을 지운다 |
 
 `committing`(임대 유효)·`committed`·`failed`·`expired` 를 확정하면 409 `import_state`.
 
@@ -175,7 +176,7 @@ HTTP(`path("kit/sheets/", include(import_urls(<요청 → 주체>)))`, 데모 `/
 | `commit` | `uploaded`·`validated`·`committing`(`locked_until` 이 NULL 이거나 `<= NOW`) → `committing` | `_claim` — 행 잠금 아래, guard 는 읽은 상태. `locked_until` 과 주인 표지 `claims`(1 올림)를 함께 쓴다 |
 | `finish` | `committing` → `committed` | 확정 끝 — 줄 저장과 같은 트랜잭션, guard 는 주인 조건 |
 | `revert`·`fail` | `committing` → `validated`·`failed` | `_release` — guard 는 주인 조건 |
-| `expire` | `uploaded`·`validated` → `expired` | `purge_expired` — guard 는 읽은 상태(그사이 확정이 잡았으면 0행, 건너뜀). 끝 상태 행은 상태를 쓰지 않고 내용만 지우고, `committing` 은 건너뛴다 |
+| `expire` | `uploaded`·`validated`·`committing`(`locked_until` 이 NULL 이거나 `<= NOW`) → `expired` | `purge_expired` — guard 는 읽은 상태·`claims`(그사이 확정이 잡았으면 0행, 건너뜀). 끝 상태 행은 상태를 쓰지 않고 내용만 지운다. 임대가 살아 있는 `committing` 은 건너뛴다 |
 
 주인 조건은 잡을 때의 `claims` AND `locked_until > NOW`(다시 잡기 `<= NOW` 의 여집합)이다. 확정이 임대(10분)를 넘기거나 그사이 다른 확정이 다시 잡았으면 끝 쓰기가 0행이라 줄 저장까지 롤백하고, 되돌림·실패 쓰기도 하지 않는다 — 409 `import_state`. 만료된 `committing` 행은 다음 확정이 다시 잡는다(E3 #82, 벡터 [`vectors/core/compat/transitions/importjob.json`](../vectors/core/compat/transitions/importjob.json) `late_commit`·`e3_*`·`purge_race`).
 

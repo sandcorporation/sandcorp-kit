@@ -49,3 +49,21 @@ def test_take_over_only_after_the_lease_ends() -> None:
     assert (row.attempts, row.locked_until) == (2, until)
     # 새 주인의 마감이 살아 있는 동안은 또 잡히지 않는다
     assert lease.take_over(Outbox.objects, row.pk, SENDING, at=later, until=until) == 0
+
+
+def test_strict_held_gives_the_boundary_to_the_other_claimer() -> None:
+    """`strict`(ImportJob 확정) — 마감 정각은 주인이 아니다(다시 잡기가 `<=`)."""
+    row = _row(AT)
+    plain = Outbox.objects.filter(Q(pk=row.pk) & lease.held(Q(status=SENDING), AT)).count()
+    strict = Outbox.objects.filter(
+        Q(pk=row.pk) & lease.held(Q(status=SENDING), AT, strict=True)
+    ).count()
+    assert (plain, strict) == (1, 0)
+
+
+def test_turns_yield_the_rest_of_the_batch() -> None:
+    assert [(item, list(rest)) for item, rest in lease.turns(["a", "b", "c"])] == [
+        ("a", ["b", "c"]),
+        ("b", ["c"]),
+        ("c", []),
+    ]
