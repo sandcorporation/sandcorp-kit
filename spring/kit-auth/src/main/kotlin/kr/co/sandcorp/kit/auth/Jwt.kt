@@ -119,8 +119,14 @@ object Jwt {
         return out
     }
 
-    private fun rsa(jwk: Map<*, *>): PublicKey =
-        KeyFactory.getInstance("RSA").generatePublic(RSAPublicKeySpec(BigInteger(1, unb64(jwk["n"] as String)), BigInteger(1, unb64(jwk["e"] as String))))
+    /** RSA 공개키 — 2048비트 미만은 거부한다(RFC 7518 §3.3, 키트가 만드는 키와 같은 하한). */
+    private fun rsa(jwk: Map<*, *>): PublicKey {
+        val modulus = BigInteger(1, unb64(jwk["n"] as String))
+        require(modulus.bitLength() >= MIN_RSA_BITS) { "RSA 키가 너무 짧다" }
+        return KeyFactory.getInstance("RSA").generatePublic(RSAPublicKeySpec(modulus, BigInteger(1, unb64(jwk["e"] as String))))
+    }
+
+    private const val MIN_RSA_BITS = 2048
 
     private fun ed(jwk: Map<*, *>): PublicKey = ed25519Public(unb64(jwk["x"] as String))
 
