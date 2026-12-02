@@ -76,9 +76,11 @@ def remove(principal: Principal, student_id: int, attachment_id: int) -> None:
     """연결과 파일을 함께 지운다(파일은 `deleted`, 객체 삭제)."""
     attachment = _attachment(principal, student_id, attachment_id, UPDATE_STUDENT)
     file_id = attachment.file_id
-    attachment.delete()
-    # 연결을 먼저 끊고 파일을 지운다 — 파일 쪽이 실패해도 수강생에게 지워진 첨부가 남지 않는다.
-    storage.delete_file(principal, file_id)
+    # 한 트랜잭션 — 바이트 삭제가 실패하면 연결도 되돌아가 다시 지울 수 있다(연결만 끊겨 개인정보
+    # 파일이 가리키는 곳 없이 남는 일이 없다).
+    with transaction.atomic():
+        attachment.delete()
+        storage.delete_file(principal, file_id)
 
 
 def _attachment(
