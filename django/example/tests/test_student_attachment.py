@@ -21,6 +21,7 @@ from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.ext.testing import for_this_test
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.perm.models import Role
+from sandcorp_kit.storage.fake import FakeStorage
 from sandcorp_kit.storage.models import StoredFile
 from sandcorp_kit.storage.policy import PURPOSES, Purpose
 from tests.people import login, member
@@ -145,6 +146,30 @@ def test_upload_attach_list_download_delete(world: World) -> None:
     assert Client().get(url).status_code == 404  # 객체도 지웠다
     after = world.director.get(f"/api/students/{world.student.pk}/attachments", headers=HANBIT)
     assert after.json()["items"] == []
+
+
+def test_failed_byte_delete_keeps_the_attachment_removable(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """바이트 삭제가 실패하면 연결·파일 모두 그대로라 다시 지울 수 있다."""
+    file_id = _upload(world.director)
+    item = _attach(world.director, world.student, file_id, HANBIT).json()
+    path = f"/api/students/{world.student.pk}/attachments/{item['id']}"
+    real = FakeStorage.delete
+
+    def outage(self: FakeStorage, key: str) -> None:
+        raise OSError("temporary storage outage")
+
+    monkeypatch.setattr(FakeStorage, "delete", outage)
+    with pytest.raises(OSError, match="outage"):
+        world.director.delete(path, headers=HANBIT)
+    monkeypatch.setattr(FakeStorage, "delete", real)
+    with with_tenant(world.hanbit):
+        assert StoredFile.objects.get(pk=file_id).status == StoredFile.Status.READY
+        assert StudentAttachment.objects.filter(pk=item["id"]).exists()
+    assert world.director.delete(path, headers=HANBIT).status_code == 204
+    with with_tenant(world.hanbit):
+        assert StoredFile.objects.get(pk=file_id).status == StoredFile.Status.DELETED
 
 
 def test_each_entrance_refuses_users_without_the_scope(world: World) -> None:
