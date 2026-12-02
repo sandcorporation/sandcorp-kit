@@ -15,6 +15,7 @@ SANDCORP_KIT["MCP"] = {
     "AUDIT_ARGS": {"update_booking": ["id"], "*": []},  # (선택) 호출 감사에 값을 남길 인자 키 — 「감사」
     "AUDIT_READ_TOOLS": "all",                 # (선택) "all"(기본) | "off" | 0~1 비율 — 읽기 도구 성공 호출의 감사
     "PRINCIPAL_RESOLVER": "app.mcp.resolve",   # (선택) 요청 → 주체 함수(점 경로) — 「주체 해석기」
+    "LIST": "visible",                         # (선택) "visible"(기본) | "all" — `tools/list` 정책, 「스코프」
 }
 ```
 
@@ -73,7 +74,7 @@ Streamable HTTP 한 엔드포인트. POST 한 번에 JSON 한 답 — SSE·세�
 |---|---|
 | `initialize` | `protocolVersion`(낸 판이 지원 목록에 있으면 그대로, 아니면 `2025-11-25`), `capabilities: {"tools": {"listChanged": false}}`, `serverInfo: {name, version}`, `instructions`(설정이 있을 때) |
 | `ping` | `{}` |
-| `tools/list` | 실효 스코프로 부를 수 있는 도구만. 쪽 넘김 없음 |
+| `tools/list` | 실효 스코프로 부를 수 있는 도구만(`MCP["LIST"]="all"` 이면 전부 — 「스코프」). 쪽 넘김 없음 |
 | `tools/call` | 「도구 호출」 |
 | 그 밖 | `-32601` |
 
@@ -103,7 +104,7 @@ Streamable HTTP 한 엔드포인트. POST 한 번에 JSON 한 답 — SSE·세�
 
 ### 스코프
 
-`tools/list` 와 `tools/call` 모두 실효 스코프(토큰 스코프 ∩ 역할, perm.md)로 본다. 스코프 밖 도구를 부르면:
+`tools/list` 와 `tools/call` 모두 실효 스코프(토큰 스코프 ∩ 역할, perm.md)로 본다. 도구 목록이 스코프와 무관하게 고정이어야 하는 클라이언트(도구 스키마 불변·동등성 확인)는 `MCP["LIST"] = "all"` 로 `tools/list` 만 거르지 않게 한다 — 기본 `"visible"` 은 지금처럼 거른다. `tools/call` 의 스코프 검사는 **어느 쪽이든 그대로**다(스코프 없는 주체의 `initialize`·`ping` 도 불변). 알 수 없는 값은 시스템 검사 `kit_mcp.E004`, 검사를 건너뛴 런타임에서는 가장 좁게(`visible`) 닫고 운영 알림 `kit_ops_alert`(경계 `mcp-list`). 스코프 밖 도구를 부르면:
 
 - 단일 요청: HTTP **403**, `WWW-Authenticate: Bearer error="insufficient_scope", scope="<도구 스코프>", resource_metadata="…"`
   (MCP 2025-11-25 「Scope Challenge」), 본문은 JSON-RPC 오류 `-32003`, `data = {"error": "insufficient_scope", "scope": …}`.

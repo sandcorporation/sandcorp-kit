@@ -76,6 +76,24 @@ def principal_resolver() -> Callable[[HttpRequest], Principal] | None:
     return cast("Callable[[HttpRequest], Principal]", resolver)
 
 
+LIST_VISIBLE = "visible"
+LIST_ALL = "all"
+
+
+def list_policy() -> str:
+    """`LIST` — `tools/list` 가 보여 줄 도구. `"visible"`(기본)은 주체의 실효 스코프로 부를 수 있는
+    도구만, `"all"` 은 스코프와 무관하게 전부. `tools/call` 의 스코프 검사는 어느 쪽이든 그대로다.
+    그 밖의 값은 설정 오류."""
+    value = mcp_section().get("LIST", LIST_VISIBLE)
+    if value is None:
+        return LIST_VISIBLE
+    if value not in (LIST_VISIBLE, LIST_ALL):
+        raise ImproperlyConfigured(
+            "SANDCORP_KIT['MCP']['LIST'] 는 'visible' 또는 'all' 이어야 한다"
+        )
+    return str(value)
+
+
 ALL_TOOLS = "all"
 NO_TOOLS = "off"
 AUDIT_ALL_ARGS = "*"

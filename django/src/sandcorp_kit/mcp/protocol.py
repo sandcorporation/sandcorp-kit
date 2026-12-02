@@ -31,7 +31,7 @@ from sandcorp_kit.core.errors import KitError, config_failure, error_body, tool_
 from sandcorp_kit.core.logs import MASK, redact
 from sandcorp_kit.core.scopes import has_scope
 from sandcorp_kit.mcp import conf, confirm
-from sandcorp_kit.mcp.registry import CONFIRM_ARG, Tool, ToolContext, find, visible
+from sandcorp_kit.mcp.registry import CONFIRM_ARG, Tool, ToolContext, all_tools, find, visible
 
 log = logging.getLogger(__name__)
 
@@ -113,11 +113,21 @@ def handle(message: Message, session: Session) -> Message | None:
     if method == "ping":
         return _result(message_id, {})
     if method == "tools/list":
-        tools = visible(session.context.principal.scopes)
+        tools = _listed(session.context.principal.scopes)
         return _result(message_id, {"tools": [t.describe() for t in tools]})
     if method == "tools/call":
         return _call(message_id, params, session)
     return error(message_id, METHOD_NOT_FOUND, f"Method not found: {method}")
+
+
+def _listed(scopes: frozenset[str]) -> list[Tool]:
+    """`tools/list` 에 보일 도구 — `MCP["LIST"]`. 틀린 값은 가장 좁게(`visible`) 닫고 운영 알림."""
+    try:
+        policy = conf.list_policy()
+    except ImproperlyConfigured as failure:
+        config_failure("mcp-list", failure)
+        policy = conf.LIST_VISIBLE
+    return all_tools() if policy == conf.LIST_ALL else visible(scopes)
 
 
 def _initialize(params: Mapping[str, object]) -> dict[str, object]:

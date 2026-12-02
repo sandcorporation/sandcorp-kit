@@ -1,5 +1,5 @@
-"""시스템 검사 — `MCP["AUDIT_ARGS"]`·`MCP["AUDIT_READ_TOOLS"]` 의 값과
-`AUDIT_ARGS` 의 모르는 도구 이름(mcp.md 「감사」)."""
+"""시스템 검사 — `MCP["AUDIT_ARGS"]`·`MCP["AUDIT_READ_TOOLS"]` 의 값과 `AUDIT_ARGS` 의 모르는 도구
+이름(mcp.md 「감사」), `PRINCIPAL_RESOLVER`(E003)·`LIST`(E004)의 값."""
 
 from __future__ import annotations
 
@@ -42,4 +42,15 @@ def check_principal_resolver(
         conf.principal_resolver()
     except ImproperlyConfigured as exc:
         return [Error(str(exc), id="kit_mcp.E003")]
+    return []
+
+
+@register()
+def check_list_policy(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    try:
+        conf.list_policy()
+    except ImproperlyConfigured as exc:
+        return [Error(str(exc), id="kit_mcp.E004")]
     return []
