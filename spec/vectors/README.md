@@ -89,6 +89,8 @@
 | `perm/roles.json` | `.../RolesVectorsTest.kt` |
 | `auth/totp.json`·`auth/cimd-fetch.json`·`auth/resource-token.json`·`auth/authorization.json` | `spring/kit-auth/src/test/.../TotpVectorsTest.kt`·`CimdFetchVectorsTest.kt`·`ResourceTokenVectorsTest.kt`·`AuthorizationVectorsTest.kt` |
 | `auth/social.json`(`recorded/` 고정본) | `.../SocialVectorsTest.kt` — 가짜 제공자 `FakeProviders`(HTTP 없이 `Social.start`·`finish`·`signIn`) |
+| `mcp/2025-11-25/transport.json`·`model-tools.json` | `spring/example/src/test/.../McpVectorsTest.kt` — 인가 서버가 서명한 Bearer 토큰으로 `/mcp` 를 MockMvc 로 부른다(데모 `list_bookings`·`update_booking`, 도구 `read_thing`·`write_thing` 은 시험 구성) |
+| `mcp/2025-11-25/model-tools-fields.json` | `spring/kit-mcp/src/test/.../ModelToolsFieldsVectorsTest.kt` |
 
 ### `core/tenant-isolation.json`
 

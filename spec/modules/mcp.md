@@ -333,3 +333,26 @@ ModelToolset(
 ## 범위 밖(이 판)
 
 resources·prompts·sampling, stdio, SSE, 세션 ID. `approval="human"`(사람 승인)은 K19.
+
+## Spring(Kotlin) 판
+
+같은 규약·벡터를 `spring/kit-mcp`(서블릿을 모르는 핵심)와 스타터(`KitMcpAutoConfiguration`·`KitMcpController`)가 따른다. Python 쪽 낱말은 이렇게 옮긴다.
+
+| 규약 | Spring |
+|---|---|
+| `SANDCORP_KIT["MCP"]` | `sandcorp.kit.mcp.*`(`resource`·`allowed-origins`·`server-name`·`server-version`·`instructions`·`audit-args`·`audit-read-tools`·`list`·`path`·`server-secret`). `resource` 가 있어야 켜진다. 틀린 값(`E001`·`E002`·`E004`)은 시작 때 막고, 검사를 건너뛴 런타임은 규약대로 닫고 운영 알림. 엔드포인트 경로(`path`, 기본 `/mcp`)가 `resource` 경로 밖이면 시작 때 경고 `kit_mcp.W003` |
+| `@tool`·`Tool` | `Tool`(`ArgSpec` 목록 — 인자 모델) 을 `McpTools` 빈이 낸다. 인자 형은 `ArgType`(글·정수·실수·Decimal·불리언·선택지·ISO 시각·날짜·UUID·글 사전)이고 `inputSchema` 는 거기서 나온다. 검사 규칙(모르는 키·타입·범위 위반 → `-32602 invalid_args`)·`ToolContext`(`principal`·`tenant`·`clock`·`requestId`·`access`·`request`·`state`·`confirmToken`)는 같다 |
+| `PRINCIPAL_RESOLVER` | `PrincipalResolver` 빈(동기). 규칙(`via=mcp` 고정·테넌트 불변식·실패 시 500 `internal_error`)은 같다 |
+| `CALL_AUDIT` | `CallAudit` 빈(`begin`·`finish`). 실패 시 닫힘 규칙·`AUDIT_ARGS` 제한을 물려받는 것 모두 같다 |
+| `approval="human"` | `ProposalQueue` 빈(ai 모듈이 구현, S07). 빈이 없으면 그 도구는 호출 때 `internal_error` + 운영 알림 |
+| `ModelToolset` | JPA 엔티티 + `ListSpec`(`runKeyset` 이 keyset cursor) + 서비스 람다(`update`·`create`·`ModelAction`). 쓰기 필드는 JPA 속성에서 형·널 허용·길이를 읽는다 |
+| 확인 토큰 | `HMAC-SHA256`(서버 비밀·솔트 `sandcorp_kit.mcp.confirm`), 쓴 `jti` 는 `kit_mcp_usedconfirmtoken`. `ConfirmTokens.purgeUsed()` 가 만료 기록을 지운다(주기 작업은 jobs 의 몫 — Spring 판에 jobs 가 없어 앱이 부른다) |
+| keyset cursor | `ListSpec.runKeyset` — `base64url(JSON {q, v})` `.` `base64url(HMAC-SHA256)`, 서명은 글 그대로 견준다 |
+
+Spring 판의 차이(명세와 다른 점은 아니고, 이 언어에서 뜻이 없는 것):
+
+- `async_endpoint`·`ATOMIC_REQUESTS` 절은 해당 없음 — 서블릿 입구 하나이고 도구는 트랜잭션으로 감싸지 않는다(규약 그대로). 읽기 전용 모델 도구만 읽기 트랜잭션 안에서 돈다.
+- 쓰기 도구 처리기 본문의 `.save(` 글자 검사(등록 오류)는 JVM 에서 본문 소스가 없어 하지 않는다. 모델 도구의 쓰기는 서비스 람다만 부른다.
+- 인자는 엄격하게 읽는다(`"5"` 를 정수로 받지 않는다).
+- 데모 `update_booking` 의 서비스는 `BookingService.updateFields`(메모·시간만, `starts_at: null` 은 지우기).
+- 응답의 `starts_at` 같은 시각은 UTC `Instant` 의 ISO 8601(`2026-03-02T01:00:00Z`)이다.

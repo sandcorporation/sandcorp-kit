@@ -155,7 +155,7 @@ class AuditRecorder(private val dataSource: DataSource, private val props: Audit
 
     // --- 업무 변경 ---
 
-    /** `changes` 는 `{필드: (이전, 이후)}`. 테넌트는 문맥의 것(없으면 `null`). */
+    /** `changes` 는 `{필드: (이전, 이후)}`. 테넌트는 문맥의 것(없으면 `null`). [result] 는 실패한 시도(MCP 도구 오류 등)를 `error` 로 남길 때. */
     fun recordChange(
         action: String,
         targetType: String,
@@ -163,8 +163,9 @@ class AuditRecorder(private val dataSource: DataSource, private val props: Audit
         changes: Map<String, Pair<Any?, Any?>> = emptyMap(),
         meta: Map<String, Any?> = emptyMap(),
         tenantId: String? = TenantRuntime.currentOrNull()?.id,
+        result: String = AuditResult.OK,
     ): AuditRow {
-        val row = build(AuditKind.CHANGE, AuditResult.OK, action, targetType, targetId, changes.mapValues { (_, v) -> listOf(AuditJson.jsonable(v.first), AuditJson.jsonable(v.second)) }, meta, tenantId)
+        val row = build(AuditKind.CHANGE, result, action, targetType, targetId, changes.mapValues { (_, v) -> listOf(AuditJson.jsonable(v.first), AuditJson.jsonable(v.second)) }, meta, tenantId)
         val connection = DataSourceUtils.getConnection(dataSource)
         try {
             write(connection, row)

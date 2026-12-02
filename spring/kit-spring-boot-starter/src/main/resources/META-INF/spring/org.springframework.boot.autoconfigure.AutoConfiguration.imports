@@ -2,3 +2,5 @@ kr.co.sandcorp.kit.spring.KitAutoConfiguration
 kr.co.sandcorp.kit.spring.KitAuthAutoConfiguration
 kr.co.sandcorp.kit.spring.KitAuthWebAutoConfiguration
 kr.co.sandcorp.kit.spring.KitWebAutoConfiguration
+kr.co.sandcorp.kit.spring.KitMcpAutoConfiguration
+kr.co.sandcorp.kit.spring.KitMcpWebAutoConfiguration

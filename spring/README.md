@@ -17,8 +17,9 @@ tools/vendor-check.sh              # 묶음만으로(샌드코프 저장소 없�
 | `kit-core` | 오류·전이표·Slot/Adapter/Registry·바깥 HTTP 관문·운영 설정·이벤트 구독·전화번호·테넌트 문맥·테넌트 바인딩·목록 쿼리·키트 표 이전(Flyway) |
 | `kit-perm` | 스코프·역할·객체 규칙·`@RequireScope`·`PermissionEvaluator` |
 | `kit-auth` | 세션 로그인·소셜·인가 서버·자원 서버(키트 도메인 코드, JWT 는 JCA) — HTTP 는 스타터가 얹는다 |
+| `kit-mcp` | MCP 서버(Streamable HTTP 전송·도구 등록부·재확인·감사·모델 도구) — 서블릿을 모르는 핵심, HTTP 는 스타터가 얹는다 |
 | `kit-audit` | 감사 로그·보안 기록·해시 사슬·이력 타임라인 |
-| `kit-spring-boot-starter` | 자동 구성(`KitAutoConfiguration`·`KitWebAutoConfiguration`·`KitAuthAutoConfiguration`) — 요청 필터(요청 id·테넌트 문맥·실효 스코프)·Bearer 경계·`/kit/audit`·`/kit/perm`·`/kit/auth`·`/oauth` |
+| `kit-spring-boot-starter` | 자동 구성(`KitAutoConfiguration`·`KitWebAutoConfiguration`·`KitAuthAutoConfiguration`·`KitMcpAutoConfiguration`) — 요청 필터(요청 id·테넌트 문맥·실효 스코프)·Bearer 경계·`/kit/audit`·`/kit/perm`·`/kit/auth`·`/oauth`·`/mcp` |
 | `conformance` | `spec/vectors/` 읽기·실행 도우미(시험 전용, 납품 안 함) |
 | `example` | 예제 앱 — 데모 백엔드, 시나리오 시험 `ScenarioTest` |
 | `vendor-check` | 고객 저장소 꼴 표본(잠금·검증 해시) |
@@ -48,3 +49,11 @@ spring.flyway.baseline-version: "0"
 - (선택) `SocialFirstLogin`·`FederatedFirstLogin`(가입 정책, 후자는 멱등), `ResetMailer`(재설정 링크 메일), `KitSessionUser`(키트 세션이 아닌 로그인 길).
 
 토큰은 Spring Authorization Server 필터 체인이 아니라 키트 도메인 코드가 서명·검증한다(벡터가 정한 규칙을 그대로 구현하려고 — 서명·검증은 JCA 의 Ed25519·RS256 만). 세션 로그인은 `HttpSession` 위에 얹고, 쓰기 요청은 쿠키 `csrftoken` ↔ 헤더 `X-CSRFToken` 이 같아야 한다(Bearer 요청은 면제).
+
+## MCP(`kit-mcp`)
+
+`sandcorp.kit.mcp.resource`(토큰 `aud` 가 정확히 이것 — 인가 서버의 `resources` 에도 넣는다)가 있으면 켜지고 `/mcp`(`sandcorp.kit.mcp.path`)가 열린다. 키트 Bearer 경계가 토큰·`aud`·테넌트·실효 스코프(토큰 ∩ 역할)를 정하고 `/mcp` 가 그 주체로 도구를 부른다. 앱이 내는 것:
+
+- `McpTools` 빈 — 도구 묶음. 예: `ModelToolset(em, Booking::class.java, 목록 정의, scopes, signer, transactions, writeFields = …, update = 서비스 함수, confirm = setOf("update"))` 가 `list_`·`get_`·`update_` 를 만든다(`example` 의 `BookingMcpTools`). 직접 쓰는 도구는 `Tool(name, scope, args = listOf(ArgSpec(…)), …) { ctx, args -> … }`. 도구는 트랜잭션으로 감싸지 않는다 — 쓰기는 업무 서비스 함수가 자기 트랜잭션을 연다.
+- (선택) `PrincipalResolver`(앱이 인증을 이미 끝낸 요청), `CallAudit`(호출 감사 대체), `ProposalQueue`(사람 승인 도구, ai 모듈).
+- `ConfirmTokens.purgeUsed()` — 만료가 지난 확인 토큰 기록을 지운다(주기 작업은 앱이 건다).

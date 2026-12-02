@@ -103,6 +103,19 @@ class OwnCourseOnly(rules: PermRules) {
 class BookingService(private val em: EntityManager, private val transactions: PlatformTransactionManager, private val perm: Perm, private val scoped: Scoped) {
     fun load(id: Long): Booking = TransactionTemplate(transactions).execute { scoped.getScoped(Booking::class.java, id).also { it.course?.name; it.student?.name } }
 
+    internal fun updateChanges(principal: Principal, id: Long, changes: Map<String, Any?>): Booking {
+        if (changes.isEmpty() || !UPDATABLE.containsAll(changes.keys)) throw InvalidArgs("고칠 수 없는 값이다", fields = changes.keys.associateWith { listOf("not_allowed") })
+        perm.require(principal, UPDATE_BOOKING)
+        perm.require(principal, UPDATE_BOOKING, load(id), "booking", id)
+        return TransactionTemplate(transactions).execute {
+            val booking = scoped.getScoped(Booking::class.java, id)
+            if ("memo" in changes) booking.memo = changes["memo"] as String
+            if ("starts_at" in changes) booking.startsAt = changes["starts_at"] as Instant?
+            em.flush()
+            booking
+        }
+    }
+
     /**
      * 메모를 고치고 상태를 바꾼다. `booking.update` 와 객체 규칙(담당 강사, 원장은 `booking.update_any`)이 필요하고,
      * `confirmed` 로 바꾸려면 `booking.confirm` 도 필요하다. 상태 바꾸기가 거부되면 메모도 그대로다(롤백).
@@ -123,6 +136,14 @@ class BookingService(private val em: EntityManager, private val transactions: Pl
         }
     }
 }
+
+/** MCP `update_booking` 이 고치는 칸 — 메모·시간만. 상태는 [BookingService.update] 와 전용 동작으로만. */
+private val UPDATABLE = setOf("memo", "starts_at")
+
+/**
+ * 메모·시간만 고친다(MCP `update_booking`). [changes] 의 키만 바꾼다(`starts_at` 이 `null` 이면 시간 지우기). 권한은 [BookingService.update] 와 같다.
+ */
+fun BookingService.updateFields(principal: Principal, id: Any, changes: Map<String, Any?>): Booking = updateChanges(principal, id as Long, changes)
 
 /** `GET /api/bookings`·`PATCH /api/bookings/{id}` — 데모 예약 API(spec/openapi/audit.yaml). */
 @RestController

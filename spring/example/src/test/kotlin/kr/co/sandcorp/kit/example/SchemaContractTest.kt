@@ -22,7 +22,7 @@ class SchemaContractTest {
     /** 아직 Spring 판이 없는 표 — 그 모듈의 티켓이 이 표에서 뺀다. */
     private val pending = mapOf(
         "kit_core_outbox" to "S05", "kit_core_workerheartbeat" to "S05",
-        "kit_mcp_" to "S04", "kit_notify_" to "S05", "kit_sheets_" to "S06", "kit_ai_" to "S07",
+        "kit_notify_" to "S05", "kit_sheets_" to "S06", "kit_ai_" to "S07",
         "kit_documents_" to "범위 밖", "kit_jobs_" to "범위 밖", "kit_payments_" to "범위 밖", "kit_privacy_" to "범위 밖", "kit_storage_" to "범위 밖",
     )
 

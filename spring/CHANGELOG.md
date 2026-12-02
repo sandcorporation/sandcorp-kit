@@ -12,6 +12,7 @@
 - 감사(S02): `kit-audit` — 업무 변경 감사(같은 트랜잭션)·보안 기록(별도 연결, 같은 요청의 같은 거부 1건)·`track`(Hibernate 통합기)·해시 사슬·끊김 검사·이력 타임라인 `GET /kit/audit/<type>/<id>/`.
 - 권한(S02): `kit-perm` — 역할·배정·보호 규칙(위임 상한·자기 역할·owner 전용·마지막 owner 잠금)·객체 규칙 짝(`PermRules`)·`Perm.check`/`filter`/`require`·`@RequireScope`·`KitPermissionEvaluator`·`/kit/perm/*`.
 - 인증(S03, #36): `kit-auth` — 세션 로그인(실패 잠금·TOTP 기기·재설정·최근 인증·비밀번호 변경 시 리프레시 패밀리 폐기) · 소셜 로그인(구글 OIDC·카카오·네이버, `ExternalIdentity` 연결·해제) · 인가 서버(인가 코드+PKCE·`resource` 결속·grant 판 `gv`·리프레시 회전과 재사용 감지·ID 토큰·서명 키 회전/폐기·CIMD 클라이언트) · 자원 서버(액세스 토큰 검증·JWKS 캐시·`scope_map`·연합 주체 `FederatedSubject`·`FederatedClient`·`ClientRoleAssignment`·보호 자원 메타데이터). JWT 는 JCA 로 직접(Ed25519·RS256). 스타터가 `sandcorp.kit.auth.*` 로 조립하고 `/kit/auth/*`·`/oauth/*`·`/.well-known/*` 를 연다.
+- MCP(S04, #37): `kit-mcp` — Streamable HTTP 한 엔드포인트(판 협상·배치·Origin·본문 상한·`aud`·스코프 도전 403)·도구 등록부(`Tool`·`ArgSpec`·`McpTools`)·재확인 `confirm_token`(HMAC·1회·300초)·`confirm=app`·감사(`AUDIT_ARGS`·`AUDIT_READ_TOOLS`·`CALL_AUDIT`)·주체 해석기·사람 승인 도구의 승인 큐 자리(`ProposalQueue`)·모델 도구 `ModelToolset`(JPA + `ListSpec.runKeyset` keyset cursor). 스타터가 `sandcorp.kit.mcp.*` 로 조립하고 `/mcp` 를 연다. 표 `kit_mcp_usedconfirmtoken`(V5).
 - 따르는 규약 판: `spec` 현행(벡터 `spec/vectors/`). 판 번호·태그는 첫 납품 전까지 없다.
 
 ### 올릴 때

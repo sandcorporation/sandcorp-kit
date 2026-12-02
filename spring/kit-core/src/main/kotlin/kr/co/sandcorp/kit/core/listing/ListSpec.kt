@@ -5,17 +5,21 @@ import jakarta.persistence.Tuple
 import jakarta.persistence.criteria.CriteriaBuilder
 import jakarta.persistence.criteria.From
 import jakarta.persistence.criteria.JoinType
+import jakarta.persistence.criteria.Nulls
 import jakarta.persistence.criteria.Order
 import jakarta.persistence.criteria.Path
 import jakarta.persistence.criteria.Predicate
 import jakarta.persistence.criteria.Root
 import jakarta.persistence.metamodel.Attribute
 import jakarta.persistence.metamodel.SingularAttribute
+import kr.co.sandcorp.kit.core.errors.InvalidCursor
 import kr.co.sandcorp.kit.core.errors.InvalidFilter
 import kr.co.sandcorp.kit.core.errors.KitConfigError
 import kr.co.sandcorp.kit.core.ids.Ulid
 import kr.co.sandcorp.kit.core.scopes.Scopes
+import tools.jackson.databind.json.JsonMapper
 import java.math.BigDecimal
+import java.security.MessageDigest
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -32,6 +36,9 @@ private val FILTER_KEY = Regex("^filter\\[([a-z0-9_]+)]$")
 private val LOOKUPS = setOf("exact", "in", "gte", "lte")
 
 class ListPage(val items: List<Map<String, Any?>>, val total: Long, val page: Int, val pageSize: Int)
+
+/** keyset 쪽 넘김의 한 쪽 — [nextCursor] 가 `null` 이면 마지막 쪽이다. */
+class CursorPage(val items: List<Map<String, Any?>>, val total: Long, val nextCursor: String?)
 
 class Group(val key: Map<String, Any?>, val count: Long)
 
@@ -64,6 +71,10 @@ class ListSpec<T : Any>(
 
     private val idName: String = idOf(type)
     val fields: List<String> = listOf(idName) + fields.filter { it != idName }
+
+    /** 필터로 쓸 수 있는 키(`filter[<키>]`)와 정렬 키 — 도구 설명용. */
+    val filterKeys: Set<String> get() = filters.keys
+    val sortKeys: List<String> get() = sorts
 
     init {
         val declared = this.fields + search + filters.keys + sorts + groupBy + defaultSort.map { it.removePrefix("-") }
@@ -297,6 +308,99 @@ class ListSpec<T : Any>(
         return ListPage(rows.map { row -> shown.associateWith { row.get(it) } }, total, query.page, query.pageSize)
     }
 
+    // --- keyset 쪽 넘김(MCP) ---
+
+    /**
+     * keyset 쪽 넘김(spec/modules/core.md 「keyset cursor」). [params] 는 `q`·`filter[…]`·`sort` 만 받는다.
+     * 정렬 키는 `sort`(읽을 수 있는 것만) 또는 읽을 수 있는 `defaultSort`, 끝에 늘 `id`. NULL 은 오름·내림 모두 끝.
+     * [cursor] 는 앞 쪽의 `nextCursor` — 서명한 (쿼리 지문, 마지막 행의 정렬 키 값). 위조·다른 쿼리·키 수가 다른 것은 [InvalidCursor].
+     */
+    fun runKeyset(scopes: Set<String>, params: Map<String, String>, cursor: String?, limit: Int, signer: CursorSigner): CursorPage {
+        if (limit !in 1..MAX_PAGE_SIZE) throw InvalidFilter(INVALID_QUERY_MESSAGE, fields = mapOf("limit" to listOf("invalid_filter")))
+        val stray = params.keys.filter { it != "q" && it != "sort" && !FILTER_KEY.matches(it) }
+        if (stray.isNotEmpty()) throw InvalidFilter(INVALID_QUERY_MESSAGE, fields = stray.associateWith { listOf("invalid_filter") })
+        val query = parse(scopes, params)
+        val sorts = query.sortKeys.ifEmpty { defaultSorts(scopes) }.let { keys -> if (keys.any { it.removePrefix("-") == idName }) keys else keys + idName }
+        val keys = sorts.map { it.removePrefix("-") to it.startsWith("-") }
+        val fingerprint = fingerprint(params)
+        val cb = em.criteriaBuilder
+        val shown = outputFields(scopes)
+        val total = run {
+            val count = cb.createQuery(Long::class.javaObjectType)
+            val root = count.from(type)
+            count.select(cb.count(root)).where(*conditions(Ctx(cb, root, this), scopes, query).toTypedArray())
+            em.createQuery(count).singleResult
+        }
+        val extra = keys.map { it.first }.distinct().filter { it !in shown }
+        val at = keys.map { (path, _) -> shown.indexOf(path).takeIf { it >= 0 } ?: (shown.size + extra.indexOf(path)) }
+        val cq = cb.createTupleQuery()
+        val root = cq.from(type)
+        val ctx = Ctx(cb, root, this)
+        cq.select(cb.tuple(shown.map { ctx.path(it).alias(it) } + extra.map { ctx.path(it) }))
+        val where = conditions(ctx, scopes, query).toMutableList()
+        if (cursor != null) where += after(ctx, keys, cursorValues(cursor, fingerprint, keys, signer))
+        cq.where(*where.toTypedArray())
+        cq.orderBy(keys.map { (path, desc) -> if (desc) cb.desc(ctx.path(path), Nulls.LAST) else cb.asc(ctx.path(path), Nulls.LAST) })
+        val rows = em.createQuery(cq).setMaxResults(limit + 1).resultList
+        val page = rows.take(limit)
+        val next = if (rows.size > limit) {
+            val last = page.last()
+            signer.sign(CURSOR_MAPPER.writeValueAsString(mapOf("q" to fingerprint, "v" to keys.indices.map { i -> last.get(at[i])?.toString() })))
+        } else {
+            null
+        }
+        return CursorPage(page.map { row -> shown.associateWith { row.get(it) } }, total, next)
+    }
+
+    /** 목록과 같은 필드 공개의 한 행 — 없거나 다른 테넌트면 `null`(엔티티 필터가 테넌트를 거른다). */
+    fun row(scopes: Set<String>, id: Any): Map<String, Any?>? {
+        val cb = em.criteriaBuilder
+        val shown = outputFields(scopes)
+        val cq = cb.createTupleQuery()
+        val root = cq.from(type)
+        val ctx = Ctx(cb, root, this)
+        cq.select(cb.tuple(shown.map { ctx.path(it).alias(it) }))
+        cq.where(cb.equal(ctx.path(idName), id))
+        val found = em.createQuery(cq).setMaxResults(1).resultList.firstOrNull() ?: return null
+        return shown.associateWith { found.get(it) }
+    }
+
+    private fun fingerprint(params: Map<String, String>): String {
+        val canonical = params.toSortedMap().entries.joinToString("\n") { (k, v) -> "$k=$v" }
+        return MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray()).joinToString("") { "%02x".format(it) }
+    }
+
+    private fun cursorValues(cursor: String, fingerprint: String, keys: List<Pair<String, Boolean>>, signer: CursorSigner): List<Any?> {
+        fun bad(): Nothing = throw InvalidCursor("cursor 가 올바르지 않다")
+        val payload = signer.verify(cursor) ?: bad()
+        val node = runCatching { CURSOR_MAPPER.readTree(payload) }.getOrNull() ?: bad()
+        val values = node.get("v")?.toList() ?: bad()
+        if (node.get("q")?.asString() != fingerprint || values.size != keys.size) bad()
+        return keys.mapIndexed { i, (path, _) ->
+            val raw = values[i]
+            if (raw.isNull) null else reader(path, resolve(path).last().attribute)?.invoke(raw.asString()) ?: bad()
+        }
+    }
+
+    /** 마지막 행 뒤의 행 — 앞 키가 같고 다음 키가 뒤인 것들의 합. NULL 은 끝이라 null 이 아닌 값 뒤에 온다. */
+    @Suppress("UNCHECKED_CAST")
+    private fun after(ctx: Ctx, keys: List<Pair<String, Boolean>>, values: List<Any?>): Predicate {
+        val cb = ctx.cb
+        val branches = keys.indices.mapNotNull { i ->
+            val (path, desc) = keys[i]
+            val value = values[i]
+            val here = ctx.path(path)
+            val later: Predicate = when {
+                value == null -> return@mapNotNull null // NULL 뒤에는 같은 NULL 의 동점뿐이다
+                desc -> cb.or(cb.lessThan(here as Path<Comparable<Any>>, value as Comparable<Any>), cb.isNull(here))
+                else -> cb.or(cb.greaterThan(here as Path<Comparable<Any>>, value as Comparable<Any>), cb.isNull(here))
+            }
+            val same = (0 until i).map { j -> values[j]?.let { cb.equal(ctx.path(keys[j].first), it) } ?: cb.isNull(ctx.path(keys[j].first)) }
+            cb.and(*(same + later).toTypedArray())
+        }
+        return if (branches.isEmpty()) cb.disjunction() else cb.or(*branches.toTypedArray())
+    }
+
     private fun order(ctx: Ctx, key: String): Order = if (key.startsWith("-")) ctx.cb.desc(ctx.path(key.removePrefix("-"))) else ctx.cb.asc(ctx.path(key))
 
     private fun groups(scopes: Set<String>, query: Query): GroupPage {
@@ -318,3 +422,12 @@ class ListSpec<T : Any>(
     @Suppress("unused")
     private fun singular(attribute: Attribute<*, *>): SingularAttribute<*, *> = attribute as SingularAttribute<*, *>
 }
+
+/** keyset cursor 의 서명 — [sign] 은 글을 `본문.서명` 으로, [verify] 는 서명이 맞으면 본문을 돌려준다(위조·변조면 `null`). */
+interface CursorSigner {
+    fun sign(payload: String): String
+
+    fun verify(token: String): String?
+}
+
+private val CURSOR_MAPPER: JsonMapper = JsonMapper.builder().build()
