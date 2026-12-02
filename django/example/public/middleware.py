@@ -77,7 +77,7 @@ class PublicDemoMiddleware:
             _check_body_length(request)
             memory.ensure_room(_content_length(request))
         elif PDF_PATHS.match(path):
-            memory.ensure_room()
+            memory.ensure_room(conf.limits().pdf_reserve_bytes)  # 만들어질 PDF 의 예약분
         if path == LOGIN:
             self._visitor(request)
 

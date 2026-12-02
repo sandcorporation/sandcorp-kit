@@ -15,6 +15,7 @@ UPLOADS_PER_DAY = 20
 PDF_PER_MINUTE = 5
 VISITOR_TTL_SECONDS = 2 * 60 * 60
 MAX_VISITORS = 200
+PDF_RESERVE_BYTES = 1024 * 1024  # PDF 한 건이 더할 바이트의 예약분(만들기 전 상한 계산)
 MAX_STORE_BYTES = 256 * 1024 * 1024  # 가짜 저장소(프로세스 메모리)가 가질 수 있는 총 바이트
 RESET_CRON = "0 4 * * *"
 RESET_TZ = "Asia/Seoul"
@@ -43,6 +44,7 @@ class Limits:
     upload_max_bytes: int
     uploads_per_day: int
     pdf_per_minute: int
+    pdf_reserve_bytes: int
     visitor_ttl: int
     max_visitors: int
     max_store_bytes: int
@@ -69,6 +71,7 @@ def limits() -> Limits:
         upload_max_bytes=number("UPLOAD_MAX_BYTES", UPLOAD_MAX_BYTES),
         uploads_per_day=number("UPLOADS_PER_DAY", UPLOADS_PER_DAY),
         pdf_per_minute=number("PDF_PER_MINUTE", PDF_PER_MINUTE),
+        pdf_reserve_bytes=number("PDF_RESERVE_BYTES", PDF_RESERVE_BYTES),
         visitor_ttl=number("VISITOR_TTL_SECONDS", VISITOR_TTL_SECONDS),
         max_visitors=number("MAX_VISITORS", MAX_VISITORS),
         max_store_bytes=number("MAX_STORE_BYTES", MAX_STORE_BYTES),
