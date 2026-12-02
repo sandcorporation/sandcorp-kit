@@ -14,6 +14,7 @@ from django.core.exceptions import ImproperlyConfigured
 from sandcorp_kit.auth.conf import (
     RESOURCE_SERVER,
     auth_section,
+    login_id_in_audit,
     modes,
     path_is_protected,
     protected_paths,
@@ -72,7 +73,7 @@ def check_scope_maps(
         try:
             parse_scope_map(entry.get("scope_map"))
         except ImproperlyConfigured as exc:
-            found.append(Error(f"TRUSTED_ISSUERS[{index}]: {exc}", id="kit_auth.E002"))
+            found.append(Error(f"TRUSTED_ISSUERS[{index}]: {exc}", id="kit_auth.E004"))
     return found
 
 
@@ -99,3 +100,15 @@ def check_protected_paths(
             msg = f"자원 {uri} 의 경로가 PROTECTED_PATHS 밖이라 그 자원은 Bearer 를 받지 못한다"
             found.append(Warning(msg, id="kit_auth.W007"))
     return found
+
+
+@register()
+def check_login_id_in_audit(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """`LOGIN_ID_IN_AUDIT` 값(spec/modules/auth.md 「설정」). 모르는 값은 기동 때 오류다."""
+    try:
+        login_id_in_audit()
+    except ImproperlyConfigured as exc:
+        return [Error(str(exc), id="kit_auth.E002")]
+    return []

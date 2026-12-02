@@ -203,14 +203,14 @@ def _check_ids(scope_map: object) -> set[str | None]:
     ],
 )
 def test_bad_scope_map_is_a_check_error(bad: object) -> None:
-    assert "kit_auth.E002" in _check_ids(bad)
+    assert "kit_auth.E004" in _check_ids(bad)
     with override_settings(SANDCORP_KIT=_kit(bad)), pytest.raises(ImproperlyConfigured):
         trusted_issuers()
 
 
 def test_good_and_missing_scope_maps_pass_the_check() -> None:
-    assert "kit_auth.E002" not in _check_ids(SCOPE_MAP)
-    assert "kit_auth.E002" not in _check_ids(None)
+    assert "kit_auth.E004" not in _check_ids(SCOPE_MAP)
+    assert "kit_auth.E004" not in _check_ids(None)
 
 
 def test_parse_accepts_string_and_dedupes() -> None:

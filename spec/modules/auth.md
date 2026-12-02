@@ -10,6 +10,7 @@ SANDCORP_KIT["AUTH"] = {
     "LOCK_FAILURES": 5, "LOCK_WINDOW": 900,   # 실패 잠금(회/초)
     "RECENT_AUTH": 600,                   # 최근 인증(초)
     "RESET_TTL": 1800,                    # 재설정 링크(초)
+    "LOGIN_ID_IN_AUDIT": "raw",           # 실패·잠금 감사의 아이디 칸: raw(기본) · hash · omit
     "RESET_URL": "https://<관리자 주소>/password/reset",
     "TOTP_ISSUER": "<서비스 이름>",
     "KEY_ENCRYPTION_KEY": "<환경변수에서>",  # TOTP 비밀·서명 개인키 암호화
@@ -41,8 +42,11 @@ SANDCORP_KIT["AUTH"] = {
 `MODES` 는 켜는 것을 정한다. `session` 이 없으면 세션 HTTP(`auth_urls()`) 전부 404, `authorization_server` 가
 없으면 인가 서버 끝점 404·키트 자신의 토큰 불신, `resource_server` 가 없으면 `TRUSTED_ISSUERS` 를 무시한다.
 모르는 값·목록 아닌 값은 시스템 점검 오류 `kit_auth.E001`, `resource_server` 없이 `TRUSTED_ISSUERS` 만 있으면
-경고 `kit_auth.W006`. `scope_map` 의 값이 스코프 패턴이 아니면 시스템 점검 오류 `kit_auth.E002`(기동 시).
+경고 `kit_auth.W006`. `scope_map` 의 값이 스코프 패턴이 아니면 시스템 점검 오류 `kit_auth.E004`(기동 시).
 `PROTECTED_PATHS` 가 접두 목록이 아니면(문자열 하나, `/` 로 시작하지 않는 값) `kit_auth.E003`, `RESOURCES`·MCP `RESOURCE` 의 경로가 접두 밖이면 경고 `kit_auth.W007`(그 자원은 Bearer 를 받지 못한다).
+`LOGIN_ID_IN_AUDIT` 이 `raw`·`hash`·`omit` 이 아니면 기동 때 오류 `kit_auth.E002`
+(조회 시점이 아니다 — 검사를 건너뛰고 잘못된 값이 와도 원문은 남기지 않는다, 곧 `omit` 처럼 닫힌다).
+`AUTH` 절이 dict 가 아닌 것도 같은 `kit_auth.E002` 이고, 검사를 건너뛴 런타임에서도 아이디 칸은 `omit` 이다.
 
 ## 비밀 저장
 
@@ -60,6 +64,7 @@ SANDCORP_KIT["AUTH"] = {
 |---|---|
 | 비밀번호 | Django `authenticate`. 틀린 비밀번호·없는 아이디·비활성 사용자는 모두 401 `invalid_credentials`(구분 없음). |
 | 실패 잠금 | 아이디(앞뒤 공백 제거·소문자)의 해시마다 실패를 센다. 창(`LOCK_WINDOW`) 안 실패가 `LOCK_FAILURES` 이상이면 맞는 비밀번호도 429 `login_locked`. 없는 아이디도 같이 잠긴다(존재가 드러나지 않는다). 성공하면 그 아이디의 실패를 지운다. |
+| 감사의 아이디 | 실패·잠금(`auth.login.failed`) 감사 `meta` 의 아이디 칸은 `LOGIN_ID_IN_AUDIT` 을 따른다. `raw`(기본) = `meta.username` 에 입력 원문 앞 150자. `hash` = `meta.username_hash` 에 `HMAC-SHA256(key, "audit-login:" + 아이디(공백 제거·소문자))` 16진 — 잠금 키(`login:` 접두)와 다른 용도 접두라 감사 값으로 잠금 표를 거슬러 찾을 수 없고, 같은 아이디는 같은 값이라 반복 시도는 묶인다. `omit` = `meta` 에 아이디 칸이 없다. 입구(HTTP `login/`·`login/totp/`·`reauth/`, `login_password`)와 까닭(비밀번호 틀림·없는 아이디·비활성·잠금·TOTP 틀림) 모두 같다. 성공 감사에는 원래 아이디가 없다(`meta.method` 만). |
 | TOTP | 확인된 TOTP 가 있는 사용자는 비밀번호 단계가 `{"status": "totp_required"}` 를 내고 세션에 대기 표시만 남긴다(로그인 아님, `TOTP_PENDING_TTL` 300초). 코드 단계가 틀리면 실패로 센다. |
 | 성공 | `django.contrib.auth.login` — 세션 ID 재발급(세션 고정 방지), 최근 인증 시각 기록. |
 | 로그아웃 | POST 만(GET 405), CSRF 검사, 세션 삭제. |
@@ -154,7 +159,7 @@ authkit `login` 이식. 제공자마다 기능을 선언한다(`ProviderCaps(oid
 
 MCP 도구·`require_scope`·`check()` 는 `<자원>.<동작>` 스코프만 받는다. `admin`·`editor`·`login` 같은 평면 스코프를 쓰는 외부 발급자는 `TRUSTED_ISSUERS[i]["scope_map"]` 으로 키트 스코프에 잇는다.
 
-- 모양: 발급자 스코프 문자열 → 키트 스코프 패턴 목록(문자열 하나도 허용, 목록 하나로 받는다). **키**는 발급자가 정한 문자열이라 문법을 검사하지 않는다(공백 없는 비어 있지 않은 문자열). **값**은 `core.scopes.is_pattern` 으로 검사하고 틀리면 시스템 점검 오류 `kit_auth.E002`.
+- 모양: 발급자 스코프 문자열 → 키트 스코프 패턴 목록(문자열 하나도 허용, 목록 하나로 받는다). **키**는 발급자가 정한 문자열이라 문법을 검사하지 않는다(공백 없는 비어 있지 않은 문자열). **값**은 `core.scopes.is_pattern` 으로 검사하고 틀리면 시스템 점검 오류 `kit_auth.E004`.
 - **매핑 없는 스코프는 그대로** 둔다(`login`).
 - 토큰 검증 직후 한 번 적용한다 — 서명·`aud`·`exp` 등을 모두 통과한 뒤 `AccessToken` 을 만들 때. `AccessToken.scopes` = 매핑이 끝난 실효 스코프, `AccessToken.raw_scopes` = 발급자가 준 원본, `claims["scope"]` = 원본 그대로. 거부된 토큰은 매핑하지 않는다.
 - **그 발급자의 토큰에만** 적용한다(`iss` 로 고른 issuer 의 설정). 다른 발급자의 같은 이름 스코프, 키트가 발급한 토큰은 건드리지 않는다.
