@@ -27,7 +27,18 @@ try:
 except urllib.error.HTTPError as error:
     print(error.code)' "$1"
 }
-trap '"${compose[@]}" logs --tail=40 >&2 || true' ERR
+# 실패하면 받은 메일과 감시 기록을 보여 준다.
+dump() {
+  echo "-- 받은 메일" >&2
+  curl -fsS "$mail/api/v2/messages" | python3 -c 'import json, sys
+for item in json.load(sys.stdin)["items"]:
+    headers = item["Content"]["Headers"]
+    print(item["Created"], headers.get("Subject"), headers.get("To"), file=sys.stderr)
+    print(item["Content"]["Body"][:600], file=sys.stderr)' || true
+  echo "-- 감시 기록" >&2
+  "${compose[@]}" logs --no-log-prefix --tail=60 watchdog >&2 || true
+}
+trap dump ERR
 
 step "올리기"
 "${compose[@]}" up -d --build --wait
@@ -52,11 +63,11 @@ until [ "$(mails)" -gt "$before" ]; do
   [ $SECONDS -lt $deadline ] || die "${alert_wait}초 안에 알림이 오지 않았다"
   sleep 10
 done
-[ "$(( $(mails) - before ))" = 1 ] || die "알림이 한 통이 아니다"
+[ "$(( $(mails) - before ))" = 1 ] || { dump; die "알림이 한 통이 아니다"; }
 
 step "조용함 ${quiet_wait}초"
 sleep "$quiet_wait"
-[ "$(( $(mails) - before ))" = 1 ] || die "추가 알림이 왔다"
+[ "$(( $(mails) - before ))" = 1 ] || { dump; die "추가 알림이 왔다"; }
 
 step "감시 정지 — /readyz 는 그대로"
 ready_before="$(code /readyz)"
