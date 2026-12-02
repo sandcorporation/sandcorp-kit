@@ -185,7 +185,7 @@ def _call(message_id: object, params: Mapping[str, object], session: Session) ->
         parsed = {CONFIRM_ARG: ["invalid_args"]}
     if not isinstance(parsed, BaseModel):
         hidden = dict.fromkeys(arguments, MASK)  # 검사 전 값은 남기지 않는다
-        _audit(entry, hidden, "invalid_args", started, "invalid_args")
+        _audit(entry, hidden, "invalid_args", started, "invalid_args", unchecked=True)
         return _invalid_args(message_id, parsed)
     shown = parsed.model_dump(mode="json")  # SecretStr 등은 가려진 값으로
     # 호출마다 새 `state`(배치의 다른 호출과 나누지 않는다). 핸들러·미리보기·제안이 같은 값을 본다.
@@ -287,13 +287,46 @@ def _internal_error() -> dict[str, object]:
     }
 
 
+def _size(value: object) -> int:
+    """문자열 길이, 목록·사전 크기. 크기를 잴 수 없는 값(수·불리언·null)은 0 — 값을 안 새긴다."""
+    if isinstance(value, str | list | tuple | dict | set | frozenset):
+        return len(value)
+    return 0
+
+
+def _audited_args(entry: Tool, args: Mapping[str, object]) -> dict[str, object]:
+    """감사 `meta.args`. `MCP["AUDIT_ARGS"]` 에 이 도구(없으면 `"*"`)의 항목이 있으면 목록의 키만
+    값을 남기고(그래도 `secret` 은 가린다) 나머지는 `{"len": n}`. 항목이 없으면 지금처럼 전체."""
+    limits = conf.audit_args()
+    keep = None if limits is None else limits.get(entry.name, limits.get(conf.AUDIT_ALL_ARGS))
+    if keep is None:
+        return cast(dict[str, object], redact(dict(args)))
+    return {
+        key: cast(Mapping[str, object], redact({key: value}))[key]
+        if key in keep
+        else {"len": _size(value)}
+        for key, value in args.items()
+    }
+
+
 def _audit(
-    entry: Tool, args: Mapping[str, object], outcome: str, started: float, code: str | None
+    entry: Tool,
+    args: Mapping[str, object],
+    outcome: str,
+    started: float,
+    code: str | None,
+    *,
+    unchecked: bool = False,
 ) -> None:
-    """도구 호출 감사 1건 — 업무 트랜잭션 밖이라 도구가 실패해도 남는다."""
+    """도구 호출 감사 1건 — 업무 트랜잭션 밖이라 도구가 실패해도 남는다.
+
+    `unchecked` 는 검사에 떨어진 인자(값은 이미 `***`) — 감사 인자 제한을 거치지 않는다.
+    읽기 도구의 성공 호출만 `MCP["AUDIT_READ_TOOLS"]` 로 줄인다(실패·인자 거부는 늘 남긴다)."""
+    if outcome == "ok" and entry.read_only and not conf.sampled(conf.audit_read_tools()):
+        return
     meta: dict[str, object] = {
         "tool": entry.name,
-        "args": redact(dict(args)),
+        "args": redact(dict(args)) if unchecked else _audited_args(entry, args),
         "outcome": outcome,
         "ms": int((time.monotonic() - started) * 1000),
     }

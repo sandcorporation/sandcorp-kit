@@ -33,7 +33,7 @@ MIDDLEWARE = [
 | `action` | `<자원>.<동작>` | 업무 변경은 `<label>.created`·`.updated`·`.deleted` 또는 서비스가 정한 이름. 보안 기록은 거부된 스코프(`booking.confirm`) 또는 `tenant.resolve`·`request.denied` |
 | `target_type`·`target_id` | 문자열 | `track` label 과 pk 문자열. 없으면 `""` |
 | `changes` | `{필드: [이전, 이후]}` | 바뀐 필드만. 만들 때 이전 `null`, 지울 때 이후 `null`. `secret` 필드는 `["***","***"]` |
-| `meta` | JSON 객체 | 보안 기록은 `reason`(거부 까닭 코드)을 담는다. `secret` 필드 이름의 키는 값이 `***` 로 바뀐다. AI 초안이면 `ai_draft`(M5) |
+| `meta` | JSON 객체 | MCP 호출 감사(`mcp.tool.called`)의 `args` 는 `MCP["AUDIT_ARGS"]` 로 값을 남길 키를 정하고 나머지는 `{"len": n}`(mcp.md 「감사 인자 제한」). 보안 기록은 `reason`(거부 까닭 코드)을 담는다. `secret` 필드 이름의 키는 값이 `***` 로 바뀐다. AI 초안이면 `ai_draft`(M5) |
 | `request_id` | 문자열 | 감사 문맥의 요청 id |
 | `ip` | 문자열 | 요청의 `REMOTE_ADDR`(`X-Forwarded-For` 는 믿지 않는다). privacy 마스킹은 K30 |
 | `result` | `ok`·`denied`·`error` | 업무 변경은 `ok`, 보안 기록은 `denied` |
