@@ -5,6 +5,7 @@ from typing import ClassVar
 from django.conf import settings
 from django.db import models
 
+from sandcorp_kit.core.dbfields import ExactCharField
 from sandcorp_kit.core.fields import FieldRule, FieldRules
 
 
@@ -54,7 +55,7 @@ class ExternalIdentity(models.Model):
     )
     provider = models.CharField(max_length=32)
     # 카카오 회원번호, 네이버 `response.id`, 구글 `sub`.
-    provider_sub = models.CharField(max_length=255)
+    provider_sub = ExactCharField(max_length=255)
     email = models.CharField(max_length=254, blank=True)
     email_verified = models.BooleanField(default=False)
     display_name = models.CharField(max_length=255, blank=True)
@@ -74,8 +75,9 @@ class ExternalIdentity(models.Model):
 class FederatedSubject(models.Model):
     """외부 토큰의 `(iss, sub)` → 내부 사용자. 다른 issuer 의 같은 `sub` 는 다른 사람."""
 
-    iss = models.CharField(max_length=255)
-    sub = models.CharField(max_length=255)
+    # 외부 식별자 — MySQL 에서도 대소문자·끝 공백까지 그대로 비교한다(#138).
+    iss = ExactCharField(max_length=255)
+    sub = ExactCharField(max_length=255)
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="kit_federated"
     )
@@ -93,8 +95,8 @@ class FederatedSubject(models.Model):
 class FederatedClient(models.Model):
     """사람 없는 클라이언트 토큰(`sub` = `client_id`)의 주인. 스코프는 서비스 역할 배정에서만."""
 
-    iss = models.CharField(max_length=255)
-    client_id = models.CharField(max_length=255)
+    iss = ExactCharField(max_length=255)
+    client_id = ExactCharField(max_length=255)
     name = models.CharField(max_length=255, blank=True)
     active = models.BooleanField(default=True)
 
@@ -140,7 +142,7 @@ class OAuthClient(models.Model):
 
     # 유일성은 Meta 제약으로 — 필드 `unique=True` 면 MySQL 이 max_length > 255 경고(mysql.W003).
     # utf8mb4 512자 = 2,048바이트로 InnoDB 색인 한도(3,072) 안이다.
-    client_id = models.CharField(max_length=512)
+    client_id = ExactCharField(max_length=512)
     name = models.CharField(max_length=255, blank=True)
     # Django 비밀번호 해시. 공개 클라이언트는 빈 값.
     secret_hash = models.CharField(max_length=255, blank=True)
