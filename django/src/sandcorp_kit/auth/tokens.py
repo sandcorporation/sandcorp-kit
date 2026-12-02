@@ -22,7 +22,7 @@ from sandcorp_kit.core.scopes import is_pattern
 
 EXP_LEEWAY_SECONDS = 30
 ACCESS_TOKEN_TYP = "at+jwt"
-# 기계 토큰(sandcorp-auth, `client_credentials`): `sub` = `client:<client_id>`, `acct` = `machine`.
+# 기계 토큰(인증 서버, `client_credentials`): `sub` = `client:<client_id>`, `acct` = `machine`.
 MACHINE_SUB_PREFIX = "client:"
 ACCOUNT_KIND_CLAIM = "acct"
 MACHINE_ACCOUNT = "machine"
@@ -146,7 +146,7 @@ class AccessToken:
     def is_client(self) -> bool:
         """사람 없는 클라이언트 토큰(`client_credentials`). `client_id` 클레임이 비지 않았고
 
-        - `sub` = `client:` + `client_id`(sandcorp-auth 의 기계 토큰), 또는
+        - `sub` = `client:` + `client_id`(인증 서버의 기계 토큰), 또는
         - `sub` = `client_id`(RFC 9068 §2.2 를 그대로 따르는 발급자)
 
         일 때만이다. `client:` 로 시작하는 `sub` 라도 뒤 값이 `client_id` 와 다르면 사람 `sub` 로

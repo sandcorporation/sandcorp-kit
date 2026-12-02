@@ -213,7 +213,7 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 
 ### 올릴 때
 
-- **동작 변화 — `AccessToken.is_client` 판정(#187)**: sandcorp-auth 는 기계 토큰의 `sub` 를 `client:<client_id>` 로 내는데(`acct` = `machine`), 0.6.1 까지는 `sub == client_id` 일 때만 클라이언트로 봐서 이 토큰이 사람 토큰으로 처리되고 `FederatedSubject` 매핑이 없어 401(`unmapped_subject`)이 났다. 이제 `client_id` 클레임이 비지 않고 `sub` 가 `client:` + `client_id` **또는** `client_id` 와 같을 때만 클라이언트다(접두어 없는 `sub == client_id` 꼴은 RFC 9068 §2.2 를 따르는 다른 발급자를 위해 그대로 받는다). `client:` 로 시작해도 뒤 값이 `client_id` 와 다르면 사람 `sub` 로 보고, `acct` 클레임이 있는데 `machine` 이 아니면(`member` 등) 클라이언트가 아니다.
+- **동작 변화 — `AccessToken.is_client` 판정(#187)**: 인증 서버(자체 OAuth 서버)는 기계 토큰의 `sub` 를 `client:<client_id>` 로 내는데(`acct` = `machine`), 0.6.1 까지는 `sub == client_id` 일 때만 클라이언트로 봐서 이 토큰이 사람 토큰으로 처리되고 `FederatedSubject` 매핑이 없어 401(`unmapped_subject`)이 났다. 이제 `client_id` 클레임이 비지 않고 `sub` 가 `client:` + `client_id` **또는** `client_id` 와 같을 때만 클라이언트다(접두어 없는 `sub == client_id` 꼴은 RFC 9068 §2.2 를 따르는 다른 발급자를 위해 그대로 받는다). `client:` 로 시작해도 뒤 값이 `client_id` 와 다르면 사람 `sub` 로 보고, `acct` 클레임이 있는데 `machine` 이 아니면(`member` 등) 클라이언트가 아니다.
 - **등록은 그대로**: `FederatedClient.client_id`(`kit_clients federated add <iss> <client_id> …` 의 `<client_id>`)에는 **접두어 없는** `client_id` 클레임 값을 적는다. `client:` 를 붙여 등록한 행이 있으면 판정과 맞지 않으니 접두어를 뗀다(조회는 토큰의 `client_id` 클레임으로 한다).
-- sandcorp-auth 가 액세스 토큰 헤더 `typ` 을 `JWT` 로 내므로 `TRUSTED_ISSUERS[i]["typ"] = ["at+jwt", "JWT"]` 가 필요하다(이미 쓰고 있으면 그대로). 기계 토큰엔 테넌트 클레임이 없어 `X-Tenant` 헤더로 테넌트를 고른다.
+- 그런 발급자가 액세스 토큰 헤더 `typ` 을 `JWT` 로 내므로 `TRUSTED_ISSUERS[i]["typ"] = ["at+jwt", "JWT"]` 가 필요하다(이미 쓰고 있으면 그대로). 기계 토큰엔 테넌트 클레임이 없어 `X-Tenant` 헤더로 테넌트를 고른다.
 - 같은 고침이 0.7.1(main)에도 있다. 0.7.0 으로 올리는 앱은 0.7.1 로 올린다.

@@ -196,9 +196,9 @@ def test_client_token_uses_assignments(idp: FakeIssuer, hanbit: Tenant) -> None:
 
 
 def _machine(idp: FakeIssuer, client_id: str, *, sub: str | None = None, **overrides: Any) -> str:
-    """sandcorp-auth 의 `client_credentials` 토큰 모양 그대로.
+    """인증 서버의 `client_credentials` 토큰 모양 그대로.
 
-    출처(공개 저장소 sandcorporation/sandcorp-auth): 클레임 `iss sub aud client_id scope iat exp jti
+    출처(인증 서버 공개 저장소): 클레임 `iss sub aud client_id scope iat exp jti
     acct` — `backend/tests/test_machine_clients.py`(`set(claims) == {...}`, `sub == "client:<id>"`),
     `backend/services/tokens.py`(`issue_access_token`), `backend/services/machine_clients.py`
     (`MACHINE_SUB_PREFIX = "client:"`), `docs/resource-server-token-validation.md` 12절(M1~M3).
@@ -215,7 +215,7 @@ def _machine(idp: FakeIssuer, client_id: str, *, sub: str | None = None, **overr
 
 @pytest.fixture
 def jwt_typ() -> Iterator[None]:
-    """sandcorp-auth 는 액세스 토큰 헤더 `typ` 을 `JWT` 로 낸다 — 발급자 설정에 적어 준다."""
+    """인증 서버는 액세스 토큰 헤더 `typ` 을 `JWT` 로 낸다 — 발급자 설정에 적어 준다."""
     kit = copy.deepcopy(settings.SANDCORP_KIT)
     cast(list[dict[str, object]], cast(dict[str, object], kit["AUTH"])["TRUSTED_ISSUERS"])[0][
         "typ"
@@ -227,7 +227,7 @@ def jwt_typ() -> Iterator[None]:
 def test_prefixed_machine_token_maps_to_the_client_principal(
     idp: FakeIssuer, hanbit: Tenant, jwt_typ: None
 ) -> None:
-    """#187 — `sub=client:<client_id>`(sandcorp-auth)는 클라이언트 토큰이다. 사람 매핑(401
+    """#187 — `sub=client:<client_id>`(인증 서버)는 클라이언트 토큰이다. 사람 매핑(401
     unmapped_subject)으로 가지 않고 `FederatedClient(iss, client_id)` 배정이 스코프를 준다."""
     client = FederatedClient.objects.create(iss=ISS, client_id="Zf3k-abc", name="스모크")
     token = _machine(idp, "Zf3k-abc")
@@ -278,7 +278,7 @@ def _access(sub: str, client_id: str, **claims: object) -> AccessToken:
 @pytest.mark.parametrize(
     ("sub", "client_id", "claims", "expected"),
     [
-        ("client:Zf3k", "Zf3k", {"acct": "machine"}, True),  # sandcorp-auth 기계 토큰
+        ("client:Zf3k", "Zf3k", {"acct": "machine"}, True),  # 인증 서버 기계 토큰
         ("client:Zf3k", "Zf3k", {}, True),  # `acct` 를 안 내는 발급자도 접두어+client_id 로 판정
         ("Zf3k", "Zf3k", {}, True),  # RFC 9068 `sub` = `client_id` — 접두어 없는 꼴도 받는다
         ("client:bot-x", "other", {"acct": "machine"}, False),  # client_id 가 다르다

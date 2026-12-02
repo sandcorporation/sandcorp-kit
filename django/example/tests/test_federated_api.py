@@ -86,9 +86,9 @@ def test_teacher_app_and_settlement_bot_call_the_api() -> None:
 
 
 def test_auth_server_machine_token_calls_api_and_mcp() -> None:
-    """#187 — sandcorp-auth 의 기계 토큰(`sub=client:<id>`, `acct=machine`, 헤더 `typ=JWT`).
+    """#187 — 인증 서버의 기계 토큰(`sub=client:<id>`, `acct=machine`, 헤더 `typ=JWT`).
 
-    모양 출처: sandcorporation/sandcorp-auth `backend/tests/test_machine_clients.py`·
+    모양 출처: 인증 서버 저장소(공개) `backend/tests/test_machine_clients.py`·
     `backend/services/machine_clients.py`·`docs/resource-server-token-validation.md` 12절.
     클라이언트 principal 로 매핑되어 `/api` 와 `/mcp` 가 200, 사칭 꼴(`client_id` 불일치)은 401.
     """
