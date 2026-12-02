@@ -159,6 +159,8 @@ SANDCORP_KIT = {
                 "tenant_claim": "academy",
             }
         ],
+        # Bearer 401 의 사유를 로그로 남긴다(응답은 그대로).
+        "ON_BEARER_REJECTED": "booking.federated.log_rejection",
     },
     # MCP 서버(spec/modules/mcp.md). claude.ai 커넥터가 K10 토큰으로 부른다.
     "MCP": {

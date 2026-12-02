@@ -23,7 +23,14 @@ from django.views.decorators.csrf import csrf_exempt
 
 from sandcorp_kit.audit.context import AuditContext, current_audit_context, enter
 from sandcorp_kit.audit.security import record_security
-from sandcorp_kit.auth.resource import ACCESS_TOKEN_ATTR, reject, www_authenticate
+from sandcorp_kit.auth.conf import bearer_applies
+from sandcorp_kit.auth.middleware import bearer_token
+from sandcorp_kit.auth.resource import (
+    ACCESS_TOKEN_ATTR,
+    notify_bearer_rejected,
+    reject,
+    www_authenticate,
+)
 from sandcorp_kit.auth.tokens import AccessToken
 from sandcorp_kit.core.clock import clock
 from sandcorp_kit.core.context import current_tenant_or_none
@@ -67,6 +74,14 @@ def _unauthorized() -> HttpResponse:
     response = error_response("unauthenticated", "Bearer 토큰이 필요하다", 401)
     response["WWW-Authenticate"] = www_authenticate(conf.resource())
     return response
+
+
+def _why_unauthenticated(request: HttpRequest) -> str:
+    """검증된 토큰이 요청에 없다 — 토큰이 없었나, 보호 경로 밖이라 읽히지 않았나, 미들웨어가
+    없나. (Bearer 가 있고 검증이 실패했으면 `BearerMiddleware` 가 이미 401 로 끝냈다.)"""
+    if bearer_token(request) is None:
+        return "missing"
+    return "outside_protected_paths" if not bearer_applies(request.path) else "unverified"
 
 
 def _resolved(
@@ -114,9 +129,11 @@ def _principal(request: HttpRequest) -> tuple[Principal | HttpResponse, AccessTo
         return _resolved(resolver, request), None
     access = cast(AccessToken | None, getattr(request, ACCESS_TOKEN_ATTR, None))
     if access is None:
+        notify_bearer_rejected(request, _why_unauthenticated(request))
         return _unauthorized(), None
     resource = conf.resource()
     if access.claims.get("aud") != resource:  # 다른 자원용 토큰(토큰 전달 금지)
+        notify_bearer_rejected(request, "audience")
         return reject("audience", resource).response(), None
     from sandcorp_kit.perm.check import current_principal
 

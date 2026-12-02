@@ -10,6 +10,7 @@ from django.apps import AppConfig
 from django.conf import settings
 from django.core.checks import CheckMessage, Error, Tags, Warning, register
 from django.core.exceptions import ImproperlyConfigured
+from django.utils.module_loading import import_string
 
 from sandcorp_kit.auth.conf import (
     RESOURCE_SERVER,
@@ -26,13 +27,22 @@ _CSRF = "django.middleware.csrf.CsrfViewMiddleware"
 _BOUNDARY = "sandcorp_kit.auth.middleware.CredentialBoundary"
 
 
+@register(Tags.security, deploy=True)
+def check_session_cookie_secure(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """W001 — 배포 점검(`check --deploy`)에서만. HTTP 로 개발하는 앱이 일반 `check` 에서 매번
+    같은 억제를 달지 않게 한다."""
+    if settings.SESSION_COOKIE_SECURE:
+        return []
+    return [Warning("SESSION_COOKIE_SECURE 가 꺼져 있다", id="kit_auth.W001")]
+
+
 @register(Tags.security)
 def check_session_cookies(
     app_configs: Sequence[AppConfig] | None = None, **_: object
 ) -> list[CheckMessage]:
     found: list[CheckMessage] = []
-    if not settings.SESSION_COOKIE_SECURE:
-        found.append(Warning("SESSION_COOKIE_SECURE 가 꺼져 있다", id="kit_auth.W001"))
     if not settings.SESSION_COOKIE_HTTPONLY:
         found.append(Warning("SESSION_COOKIE_HTTPONLY 가 꺼져 있다", id="kit_auth.W002"))
     if settings.SESSION_COOKIE_SAMESITE not in ("Lax", "Strict"):
@@ -132,4 +142,23 @@ def check_login_id_in_audit(
         login_id_in_audit()
     except ImproperlyConfigured as exc:
         return [Error(str(exc), id="kit_auth.E002")]
+    return []
+
+
+@register()
+def check_on_bearer_rejected(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """`AUTH["ON_BEARER_REJECTED"]` 는 불러올 수 있는 `모듈.함수` 경로다(E005). 못 불러오면 훅은
+    요청마다 조용히 실패한다(응답은 그대로) — 기동 때 잡는다."""
+    path = auth_settings().on_bearer_rejected
+    if not path:
+        return []
+    try:
+        hook = import_string(str(path))
+    except ImportError:
+        hook = None
+    if not callable(hook):
+        msg = f"SANDCORP_KIT['AUTH']['ON_BEARER_REJECTED'] 를 함수로 불러올 수 없다: {path!r}"
+        return [Error(msg, id="kit_auth.E005")]
     return []

@@ -27,6 +27,7 @@ SANDCORP_KIT["AUTH"] = {
          "scope_map": {"admin": ["booking.*"], "editor": "booking.update"}},  # (선택) 평면 스코프 → 키트 스코프
     ],
     "ON_FIRST_FEDERATED_LOGIN": "app.auth.first_federated",  # (선택) access -> user | None
+    "ON_BEARER_REJECTED": "app.auth.bearer_rejected",  # (선택) (request, reason) -> None — 401 사유를 받는다
     "PROTECTED_PATHS": ["/api", "/mcp"],  # (선택) Bearer 를 검증할 경로 접두. 없거나 비면 전 경로
     # 인가 서버(MODES 에 authorization_server)
     "ISSUER": "https://<고객 도메인>",       # iss·메타데이터 주소의 바탕
@@ -47,6 +48,7 @@ SANDCORP_KIT["AUTH"] = {
 모르는 값·목록 아닌 값은 시스템 점검 오류 `kit_auth.E001`, `resource_server` 없이 `TRUSTED_ISSUERS` 만 있으면
 경고 `kit_auth.W006`. `scope_map` 의 값이 스코프 패턴이 아니면 시스템 점검 오류 `kit_auth.E004`(기동 시).
 `PROTECTED_PATHS` 가 접두 목록이 아니면(문자열 하나, `/` 로 시작하지 않는 값) `kit_auth.E003`, `RESOURCES`·MCP `RESOURCE`·`TRUSTED_ISSUERS[i].audience`(절대 URI 일 때, `resource_server` 모드에서) 의 경로가 접두 밖이면 경고 `kit_auth.W007`(그 자원은 Bearer 를 받지 못한다).
+`ON_BEARER_REJECTED` 가 불러올 수 있는 함수 경로가 아니면 `kit_auth.E005`.
 `LOGIN_ID_IN_AUDIT` 이 `raw`·`hash`·`omit` 이 아니면 기동 때 오류 `kit_auth.E002`
 (조회 시점이 아니다 — 검사를 건너뛰고 잘못된 값이 와도 원문은 남기지 않는다, 곧 `omit` 처럼 닫힌다).
 `AUTH` 절이 dict 가 아닌 것도 같은 `kit_auth.E002` 이고, 검사를 건너뛴 런타임에서도 아이디 칸은 `omit` 이다.
@@ -176,6 +178,10 @@ MCP 도구·`require_scope`·`check()` 는 `<자원>.<동작>` 스코프만 받�
   - `CredentialBoundary`(「세션 경계」)도 같은 규칙이다: 보호 밖 경로의 Bearer 는 없는 것과 같아서 세션과 함께 와도 400 이 아니고 CSRF 도 면제하지 않는다.
   - 보호 경로 밖의 MCP 엔드포인트는 토큰이 없는 요청과 똑같이 401(`WWW-Authenticate` 포함)을 낸다. `protected_resource_metadata` 는 설정과 무관하게 공개다.
 - 거부는 401 `invalid_token` + `WWW-Authenticate: Bearer error="invalid_token", resource_metadata="<보호 자원 메타데이터 주소>"`, 보안 기록 `auth.token.rejected`(`meta.reason`). 토큰 값은 기록·응답에 남기지 않는다.
+- **거절 사유 훅 `AUTH["ON_BEARER_REJECTED"]`**(선택, `모듈.함수`) — 401 을 내기 직전에 `hook(request, reason)` 을 **한 번** 부른다. 앱이 미들웨어를 감싸지 않고 거절 사유를 로그·계측에 남기는 자리다.
+  - `reason` 은 닫힌 목록이다: 위 「토큰 검증」 표의 사유(`malformed`·`untrusted_issuer`·`typ`·`alg`·`unknown_kid`·`claims`·`signature`·`issuer`·`audience`·`expired`·`not_yet_valid`), 주체 해석의 `unmapped_subject`·`inactive_user`·`unknown_client`, 키트 인가 서버가 발급한 토큰의 회수 `revoked`(「인가 서버」 `register_check`), 공개 `register_check` 가 이 목록 밖의 사유로 거부한 토큰의 `other`(보안 기록 `meta.reason` 에는 원래 사유가 남고 훅에는 `other` 한 값으로 바꿔 넘긴다 — 목록은 닫혀 있다), MCP 입구가 검증된 토큰을 못 받은 때의 `missing`(Bearer 없음)·`outside_protected_paths`(Bearer 가 왔지만 `PROTECTED_PATHS` 밖이라 읽히지 않았다)·`unverified`(보호 경로 안인데 `BearerMiddleware` 가 없다). `missing`·`outside_protected_paths`·`unverified`·`other` 를 뺀 나머지는 보안 기록 `auth.token.rejected` 의 `meta.reason` 과 같은 문자열이다. **토큰 원문·클레임 값은 넘기지 않는다**(요청 객체는 앱 것이다).
+  - **응답은 그대로다** — 본문·헤더에 사유를 더하지 않는다. 훅이 없으면(기본) 동작은 이전과 같다. 훅이 던지거나 경로가 풀리지 않아도 응답은 바뀌지 않는다(`sandcorp_kit.auth` 로거에 경고 한 줄, 예외 **클래스 이름만** — 문장에는 자격 증명이 섞일 수 있다). 훅은 동기 함수이고 DB·네트워크에 오래 매달리지 않는다(async 엔드포인트에서는 동기 구간에서 돈다).
+  - **입구**: HTTP `BearerMiddleware`(검증 실패·`unmapped_subject`·`inactive_user`·`unknown_client`) · MCP 동기·async 엔드포인트(`missing`·`outside_protected_paths`·`unverified`·`aud` ≠ `MCP["RESOURCE"]` 의 `audience`) — 두 MCP 입구가 같은 본체라 같은 사유를 낸다. `PROTECTED_PATHS` 밖 HTTP 경로의 Bearer 는 거절이 아니라 무시라 훅이 없다(MCP 만 401 이라 `outside_protected_paths`). `MCP["PRINCIPAL_RESOLVER"]` 가 켜져 있으면 인증은 앱 몫이라 Bearer 훅은 불리지 않는다.
 - 사람 토큰: `FederatedSubject(iss, sub)` → 사용자. 다른 issuer 의 같은 `sub` 는 다른 사람. 매핑이 없으면 `ON_FIRST_FEDERATED_LOGIN(access)`(없거나 `None` 이면 `unmapped_subject`), 비활성 사용자는 `inactive_user`.
   - **첫 연결 경합.** 같은 `(iss, sub)` 의 첫 요청 둘이 동시에 오면(워커 둘 이상) 훅은 **잠금 밖에서 둘 다 돌 수 있다** — 그래서 `ON_FIRST_FEDERATED_LOGIN` 은 **멱등**이어야 한다(같은 `access` 에 같은 사용자를 돌려준다. 호출마다 새 사용자를 만들면 경합에서 진 쪽의 사용자는 쓰이지 못하고 남는다). 행 만들기는 `transaction.atomic()` 안에서 하고, 유일 제약 위반(`IntegrityError`)이면 `(iss, sub)` 를 **다시 읽는다**(잠금 읽기 — **MySQL** `REPEATABLE READ` 의 옛 스냅숏에 가리지 않게. **PostgreSQL** 은 바깥 트랜잭션이 `REPEATABLE READ` 이면 다시 읽기가 옛 스냅숏이라 행이 안 보이고 `IntegrityError` 가 그대로 올라간다 — 기본 `READ COMMITTED` 에서는 안전하니 요청 바깥에서 격리 수준을 올리지 않는다). 이긴 행의 사용자가 이 요청의 훅 사용자와 **같으면 그 사용자를 쓰고** 둘 다 성공한다(`FederatedSubject` 는 1행), **다르면** `unmapped_subject` 로 거절한다(401, 이긴 쪽 사용자로 처리하지 않는다). 다시 읽어도 행이 없으면(다른 까닭의 위반) 오류를 그대로 올린다. 비활성 사용자·훅이 `None` 은 위 규칙 그대로.
   주체는 `iss`·`sub` 그대로, `kind=user`, `via=api`, 실효 스코프 = 토큰 스코프 ∩ 문맥 테넌트 역할(`delegated_scopes`). 멤버십이 없거나 활성이 아니면 403 `tenant_forbidden`.
@@ -325,7 +331,7 @@ OAuth Client ID Metadata Document. `CIMD: True` 면 `client_id` 가 `https://` �
 - `Authorization: Bearer` 만 온 요청은 CSRF 면제. 세션 쿠키와 Bearer 가 함께 오면 400 `ambiguous_credentials`(보안 기록).
   미들웨어 `sandcorp_kit.auth.middleware.CredentialBoundary` 를 `SessionMiddleware`·`CsrfViewMiddleware` 앞에 둔다.
   `AUTH["PROTECTED_PATHS"]` 가 있으면 이 두 규칙(CSRF 면제·400)은 보호 경로에서만 건다 — 밖의 Bearer 는 읽지 않으므로 없는 것과 같다(「자원 서버」 보호 경로).
-- 쿠키 `Secure`·`HttpOnly`·`SameSite=Lax`. 시스템 검사 `kit_auth.W001`–`W005` 가 쿠키·CSRF·미들웨어 순서를 본다.
+- 쿠키 `Secure`·`HttpOnly`·`SameSite=Lax`. 시스템 검사 `kit_auth.W002`–`W005` 가 쿠키(`HttpOnly`·`SameSite`)·CSRF·미들웨어 순서를 본다. 세션 쿠키 `Secure` 경고 `kit_auth.W001` 은 **배포 점검(`check --deploy`) 전용**이다 — HTTP 로 개발하는 앱의 일반 `check --fail-level WARNING` 은 이 경고로 실패하지 않는다. `SESSION_COOKIE_SECURE=True` 면 어느 쪽도 없다.
 
 ## 이벤트
 

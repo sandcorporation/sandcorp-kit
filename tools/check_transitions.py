@@ -930,19 +930,33 @@ def _marks(
     return bad, not_target, migration
 
 
-def check_paths(paths: Iterable[Path]) -> list[Violation]:
-    try:
-        return _check_paths(paths)
-    finally:
-        _WALKED.clear()
+Parsed = tuple[dict[Path, str], dict[Path, ast.Module]]  # (파일 → 원문, 파일 → 구문 트리)
 
 
-def _check_paths(paths: Iterable[Path]) -> list[Violation]:
+def parse_paths(paths: Iterable[Path]) -> Parsed:
+    """검사할 파일을 읽고 구문 트리로 만든다. 같은 파일을 여러 번 훑는 쪽(시험)이 한 번 만들어
+    `check_parsed` 에 나눠 준다."""
     sources: dict[Path, str] = {}
     trees: dict[Path, ast.Module] = {}
     for path in python_files(paths):
         sources[path] = path.read_text(encoding="utf-8")
         trees[path] = ast.parse(sources[path], filename=str(path))
+    return sources, trees
+
+
+def check_paths(paths: Iterable[Path]) -> list[Violation]:
+    return check_parsed(parse_paths(paths))
+
+
+def check_parsed(parsed: Parsed) -> list[Violation]:
+    try:
+        return _check_parsed(parsed)
+    finally:
+        _WALKED.clear()
+
+
+def _check_parsed(parsed: Parsed) -> list[Violation]:
+    sources, trees = parsed
     index = build_index(trees)
     violations: list[Violation] = []
     for path, tree in trees.items():
@@ -994,7 +1008,8 @@ def load_moves(path: Path) -> Counter[str]:
     return Counter(line for line in lines if line)
 
 
-def main(argv: Sequence[str]) -> int:
+def main(argv: Sequence[str], parsed: Parsed | None = None) -> int:
+    """`parsed` 가 있으면 경로 인자(`<경로>...`)를 읽는 대신 그것을 검사한다(시험이 나눠 쓴다)."""
     args = list(argv)
     moves_path = MOVES
     listing = "--list" in args
@@ -1004,10 +1019,10 @@ def main(argv: Sequence[str]) -> int:
         at = args.index("--moves")
         moves_path = Path(args[at + 1])
         del args[at : at + 2]
-    if not args:
+    if not args and parsed is None:
         print("사용: check_transitions.py [--moves <파일>] [--list] <경로>...", file=sys.stderr)
         return 2
-    violations = check_paths(Path(a) for a in args)
+    violations = check_parsed(parsed) if parsed is not None else check_paths(Path(a) for a in args)
     if listing:
         for key in sorted(v.key for v in violations):
             print(key)

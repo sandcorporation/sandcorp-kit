@@ -49,6 +49,8 @@ class AuthSettings:
     providers: object = None
     # 확장 지점 — `모듈.경로` 문자열.
     on_first_federated_login: object = None
+    # Bearer 401 의 사유를 받는 훅 `(request, reason)` — 응답은 바꾸지 못한다.
+    on_bearer_rejected: object = None
     on_first_social_login: object = None
     extra_claims: object = None
     login_url: object = ""
@@ -79,6 +81,7 @@ _FIELDS = {
     "TRUSTED_ISSUERS": "trusted_issuers",
     "PROVIDERS": "providers",
     "ON_FIRST_FEDERATED_LOGIN": "on_first_federated_login",
+    "ON_BEARER_REJECTED": "on_bearer_rejected",
     "ON_FIRST_SOCIAL_LOGIN": "on_first_social_login",
     "EXTRA_CLAIMS": "extra_claims",
     "LOGIN_URL": "login_url",
