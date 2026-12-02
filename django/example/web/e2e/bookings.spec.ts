@@ -1,5 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { collectConsoleErrors, expectNoHorizontalOverflow, signIn } from "./support";
+import {
+  collectConsoleErrors,
+  expectNoHorizontalOverflow,
+  signIn,
+  signInThroughForm,
+} from "./support";
 
 test("원장: 예약 목록 — 연락처 열·검색·상태 칩·엑셀 내보내기", async ({ page }) => {
   const errors = collectConsoleErrors(page);
@@ -78,7 +83,7 @@ test("열람자: 상세는 읽기 전용, 이력 없음", async ({ page }) => {
 });
 
 test("로그인 next 는 같은 출처 길만 따른다", async ({ page, baseURL }) => {
-  await signIn(page, "viewer", "/\\evil.example/x");
+  await signInThroughForm(page, "viewer", "/\\evil.example/x");
   expect(page.url()).toBe(`${baseURL}/`);
 });
 
