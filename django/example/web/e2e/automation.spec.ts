@@ -75,7 +75,7 @@ test("주인: 반려(비밀번호 다시 확인) → 승인 → 상세에서 초
   await page.goto("/bookings?status=requested");
   await page
     .getByRole("table", { name: "예약 목록" })
-    .getByRole("link", { name: "가상 학생 강" })
+    .getByRole("link", { name: "가*****강" })
     .click();
   const next = page.getByRole("region", { name: "AI 추천 다음 행동" });
   await next.getByRole("button", { name: "초안 만들기" }).click();

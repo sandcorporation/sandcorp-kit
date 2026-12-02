@@ -7,7 +7,7 @@ const SCREENS = [
   {
     name: "예약 목록",
     path: "/bookings",
-    ready: (p: Page) => p.getByRole("link", { name: "가상 학생 김" }),
+    ready: (p: Page) => p.getByRole("link", { name: "가*****김" }),
   },
   { name: "수강생", path: "/students", ready: (p: Page) => p.getByRole("heading", { level: 1 }) },
   {
@@ -75,13 +75,13 @@ test("대시보드: 차트 축 글자는 10px 이상, 끝 날짜는 그림 안",
 test("예약 목록: 모바일은 카드, PC 는 표", async ({ page }, info) => {
   await signIn(page, "director", "/bookings");
   const table = page.getByRole("table", { name: "예약 목록" });
-  await expect(table.getByRole("link", { name: "가상 학생 김" })).toBeVisible();
+  await expect(table.getByRole("link", { name: "가*****김" })).toBeVisible();
   const mobile = info.project.name === "t5-mobile";
   await expect(table).toHaveCSS("display", mobile ? "block" : "table");
   await expect(page.getByRole("combobox", { name: "정렬" })).toHaveCount(mobile ? 1 : 0);
   if (mobile) {
     // 선택 칸과 제목이 겹치지 않는다.
-    const card = table.getByRole("row").filter({ hasText: "가상 학생 김" });
+    const card = table.getByRole("row").filter({ hasText: "가*****김" });
     const check = await card.getByRole("checkbox").boundingBox();
     const title = await card.getByRole("link").boundingBox();
     expect(check && title && check.x + check.width <= title.x).toBe(true);
