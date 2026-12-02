@@ -147,15 +147,30 @@ jobs:
           --skip-log-bin --performance-schema=OFF --innodb-flush-log-at-trx-commit=0
           --innodb-doublewrite=OFF --skip-name-resolve
           >/dev/null 2>&1 &)
+      # mysqlclient 를 빌드할 헤더 — 러너 이미지의 패키지 목록으로 먼저 깔고, 안 되면 목록을 새로 받아 다시
+      # 깐다. 체크아웃·uv 설치와 겹쳐 백그라운드로 돌고 `uv sync` 앞에서 기다린다.
+      - name: apt 설치(백그라운드)
+        working-directory: .
+        run: |
+          (
+            (sudo apt-get install -yq --no-install-recommends pkg-config default-libmysqlclient-dev \
+              || (sudo apt-get update -q \
+                && sudo apt-get install -yq --no-install-recommends pkg-config default-libmysqlclient-dev)) \
+              > "$RUNNER_TEMP/apt.log" 2>&1
+            echo $? > "$RUNNER_TEMP/apt.status"
+          ) &
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: ${{ matrix.python }}
-      # 러너 이미지의 패키지 목록으로 먼저 깔고, 안 되면 목록을 새로 받아 다시(update 5초를 보통은 건너뛴다).
-      - run: >-
-          sudo apt-get install -yq --no-install-recommends pkg-config default-libmysqlclient-dev
-          || (sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends
-          pkg-config default-libmysqlclient-dev)
+      - name: 설치 기다리기(apt)
+        run: |
+          for _ in $(seq 240); do
+            [ -f "$RUNNER_TEMP/apt.status" ] && break
+            sleep 0.5
+          done
+          cat "$RUNNER_TEMP/apt.log"
+          [ "$(cat "$RUNNER_TEMP/apt.status")" = 0 ]
       - run: uv sync --locked --no-default-groups --group dev --group ${{ matrix.group }} --group mysql
       - run: uv run --no-sync ruff check . ../tools
       - run: uv run --no-sync ruff format --check . ../tools
@@ -263,6 +278,11 @@ jobs:
         working-directory: django/example/web
       - run: npm run lint && npm run typecheck
         working-directory: django/example/web
+      - uses: actions/cache@v6.1.0
+        with:
+          path: django/example/web/.next/cache
+          key: next-${{ hashFiles('django/example/web/package-lock.json') }}-${{ github.sha }}
+          restore-keys: next-${{ hashFiles('django/example/web/package-lock.json') }}-
       - run: npm run build
         working-directory: django/example/web
         env:
