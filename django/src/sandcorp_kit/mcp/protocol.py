@@ -16,7 +16,7 @@ import json
 import logging
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal, cast
 
 from django.core.exceptions import ImproperlyConfigured
@@ -188,7 +188,8 @@ def _call(message_id: object, params: Mapping[str, object], session: Session) ->
         _audit(entry, hidden, "invalid_args", started, "invalid_args")
         return _invalid_args(message_id, parsed)
     shown = parsed.model_dump(mode="json")  # SecretStr 등은 가려진 값으로
-    context = session.context
+    # 호출마다 새 `state`(배치의 다른 호출과 나누지 않는다). 핸들러·미리보기·제안이 같은 값을 본다.
+    context = replace(session.context, state={})
     value: object
     # 도구를 트랜잭션으로 감싸지 않는다 — 쓰기의 원자성은 업무 서비스 함수가 정한다.
     # 감싸면 같은 연결에 쓰는 DB(SQLite)에서 서비스 안의 거부 보안 기록이 롤백에 쓸려 간다.

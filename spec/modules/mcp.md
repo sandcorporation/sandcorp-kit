@@ -113,9 +113,22 @@ def list_bookings(ctx: ToolContext, args: ListArgs) -> dict[str, object]:
 | `args` | pydantic 모델. `inputSchema` 는 그 JSON Schema + `additionalProperties: false` |
 | `read_only`·`destructive`·`idempotent` | `annotations` 의 `readOnlyHint`·`destructiveHint`·`idempotentHint`. `openWorldHint` 는 늘 false |
 | `title` | (선택) |
-| handler | `(ctx, args) -> 반환값`. `ToolContext = (principal, tenant, clock, request_id)`, `principal.via = "mcp"` |
+| handler | `(ctx, args) -> 반환값`. `ToolContext = (principal, tenant, clock, request_id, access, request, state)`, `principal.via = "mcp"`. 뒤 셋은 아래 「ToolContext」 |
 
 쓰기 도구(`read_only=False`)의 handler 는 업무 서비스 함수를 불러야 한다. handler 본문에 `.save(`·`.objects.create(`·`.delete(`·`.update(` 가 있으면 등록 오류(`ImproperlyConfigured`).
+
+### ToolContext
+
+frozen 데이터클래스. 앞 네 칸(`principal`·`tenant`·`clock`·`request_id`)은 늘 있고, 뒤 셋은 **기본값이 있어** 네 칸만 줘서 만들던 코드가 그대로 돈다.
+
+| 칸 | 값 |
+|---|---|
+| `access: AccessToken \| None` | 요청의 검증된 토큰(`request.kit_access_token`) — `exp`·`client_id`·`raw_scopes`·`claims`. 토큰 없이 주체가 정해졌으면 `None` |
+| `request: HttpRequest \| None` | 이 호출을 부른 요청. 요청 없는 입구(`handle` 직접 호출)는 `None` |
+| `state: dict[str, object]` | **호출마다 새 dict**. 같은 요청의 배치 안 호출끼리도 공유하지 않는다 |
+
+- 채우는 곳은 전송(`mcp/http.py`)의 `Session` 생성 한 곳이고, `tools/call` 은 호출마다 `state` 만 새로 갈아 핸들러·확인 미리보기(`preview`)·승인 큐 제안이 같은 문맥을 본다. 앱은 ContextVar 대신 이 칸을 쓴다(`sync_to_async` 경계에서 ContextVar 값이 갈라진다).
+- `access`·`request`·`state` 는 `repr`·비교에서 빠진다(토큰 정보가 로그에 찍히지 않게). `state` 의 내용은 키트가 읽거나 저장하지 않는다.
 
 `manage.py kit_mcp_tools [--check]`: 줄마다 `<이름> <스코프> <read|write> <ok|unregistered>`.
 `unregistered` 는 스코프가 `AUTH["SCOPES"]`(인가 서버가 내주는 스코프)에 없다는 뜻. `--check` 면 그런 도구가 있을 때 실패.
