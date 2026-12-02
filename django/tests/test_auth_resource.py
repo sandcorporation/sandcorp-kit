@@ -1,10 +1,12 @@
 """`kit_auth` 자원 서버 — Bearer 미들웨어·연합 주체·클라이언트 배정·보호 자원 메타데이터."""
 
+import copy
 from collections.abc import Iterator
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.test import Client, override_settings
 
@@ -14,7 +16,7 @@ from sandcorp_kit.auth.models import ClientRoleAssignment, FederatedClient, Fede
 from sandcorp_kit.auth.outbound import use_network
 from sandcorp_kit.auth.resource import metadata_url
 from sandcorp_kit.auth.testing import FakeIssuer
-from sandcorp_kit.auth.tokens import AccessToken
+from sandcorp_kit.auth.tokens import AccessToken, TrustedIssuer
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.models import Membership, Tenant
 from sandcorp_kit.perm.models import Role
@@ -191,6 +193,112 @@ def test_client_token_uses_assignments(idp: FakeIssuer, hanbit: Tenant) -> None:
     client.active = False
     client.save()
     assert _get(token).status_code == 401
+
+
+def _machine(idp: FakeIssuer, client_id: str, *, sub: str | None = None, **overrides: Any) -> str:
+    """인증 서버의 `client_credentials` 토큰 모양 그대로.
+
+    출처(인증 서버 공개 저장소): 클레임 `iss sub aud client_id scope iat exp jti
+    acct` — `backend/tests/test_machine_clients.py`(`set(claims) == {...}`, `sub == "client:<id>"`),
+    `backend/services/tokens.py`(`issue_access_token`), `backend/services/machine_clients.py`
+    (`MACHINE_SUB_PREFIX = "client:"`), `docs/resource-server-token-validation.md` 12절(M1~M3).
+    헤더 `typ` 은 `JWT`, 테넌트 클레임은 없다(테넌트는 `X-Tenant` 헤더로 고른다).
+    """
+    return idp.token(
+        sub or f"client:{client_id}",
+        client_id=client_id,
+        scope="booking.read",
+        typ="JWT",
+        **{"acct": "machine"} | overrides,
+    )
+
+
+@pytest.fixture
+def jwt_typ() -> Iterator[None]:
+    """인증 서버는 액세스 토큰 헤더 `typ` 을 `JWT` 로 낸다 — 발급자 설정에 적어 준다."""
+    kit = copy.deepcopy(settings.SANDCORP_KIT)
+    cast(list[dict[str, object]], cast(dict[str, object], kit["AUTH"])["TRUSTED_ISSUERS"])[0][
+        "typ"
+    ] = ["at+jwt", "JWT"]
+    with override_settings(SANDCORP_KIT=kit):
+        yield
+
+
+def test_prefixed_machine_token_maps_to_the_client_principal(
+    idp: FakeIssuer, hanbit: Tenant, jwt_typ: None
+) -> None:
+    """#187 — `sub=client:<client_id>`(인증 서버)는 클라이언트 토큰이다. 사람 매핑(401
+    unmapped_subject)으로 가지 않고 `FederatedClient(iss, client_id)` 배정이 스코프를 준다."""
+    client = FederatedClient.objects.create(iss=ISS, client_id="Zf3k-abc", name="스모크")
+    token = _machine(idp, "Zf3k-abc")
+    where = {"X-Tenant": "hanbit"}
+    assert _get(token, **where).status_code == 403  # 등록됐지만 배정 없음 → 빈 스코프
+    ClientRoleAssignment.objects.create(
+        client=client,
+        tenant=hanbit,
+        role=Role.objects.get(key="viewer", tenant__isnull=True),
+        granted_at=datetime.now(UTC),
+    )
+    assert _get(token, **where).status_code == 200
+    # 등록되지 않은 기계 클라이언트는 사람 매핑이 아니라 unknown_client.
+    assert _get(_machine(idp, "nobody"), **where).status_code == 401
+    assert _rejected("unknown_client")
+    assert not _rejected("unmapped_subject")
+
+
+def test_spoofed_machine_sub_is_not_a_client(
+    idp: FakeIssuer, hanbit: Tenant, jwt_typ: None
+) -> None:
+    """사칭 꼴 — `client:` 로 시작하는 sub 라도 `client_id` 클레임이 그 뒤 값과 같지 않으면
+    클라이언트가 아니다. 클라이언트 경로(unknown_client)가 아니라 사람 매핑으로 가고, 없으면 401."""
+    FederatedClient.objects.create(iss=ISS, client_id="bot-x", name="봇")
+    spoof = _machine(idp, "someone-else", sub="client:bot-x")
+    assert _get(spoof, **{"X-Tenant": "hanbit"}).status_code == 401
+    assert _rejected("unmapped_subject")
+    assert not _rejected("unknown_client")
+
+
+def _access(sub: str, client_id: str, **claims: object) -> AccessToken:
+    issuer = TrustedIssuer(iss=ISS, jwks_uri=JWKS, audience=AUD)
+    return AccessToken(
+        issuer=issuer,
+        sub=sub,
+        client_id=client_id,
+        scopes=frozenset(),
+        raw_scopes=frozenset(),
+        jti="j",
+        iat=0,
+        exp=1,
+        kid="k",
+        tenant=None,
+        claims=claims,
+    )
+
+
+@pytest.mark.parametrize(
+    ("sub", "client_id", "claims", "expected"),
+    [
+        ("client:Zf3k", "Zf3k", {"acct": "machine"}, True),  # 인증 서버 기계 토큰
+        ("client:Zf3k", "Zf3k", {}, True),  # `acct` 를 안 내는 발급자도 접두어+client_id 로 판정
+        ("Zf3k", "Zf3k", {}, True),  # RFC 9068 `sub` = `client_id` — 접두어 없는 꼴도 받는다
+        ("client:bot-x", "other", {"acct": "machine"}, False),  # client_id 가 다르다
+        ("client:", "", {}, False),  # 빈 client_id 는 클라이언트가 아니다
+        ("client:Zf3k", "Zf3k", {"acct": "member"}, False),  # 사람 계정 표지가 있으면 아니다
+        ("Zf3k", "Zf3k", {"acct": "member"}, False),
+        ("m_01HZX0000000000000000000T1", "app-1", {"acct": "member"}, False),
+        ("idp-teacher", "app-1", {}, False),
+        ("CLIENT:Zf3k", "Zf3k", {}, False),  # 대소문자까지 글자 그대로
+    ],
+)
+def test_is_client_follows_the_claims(
+    sub: str, client_id: str, claims: dict[str, object], expected: bool
+) -> None:
+    assert _access(sub, client_id, **claims).is_client is expected
+
+
+def test_human_tokens_are_unchanged(idp: FakeIssuer, teacher: Membership) -> None:
+    token = idp.token("idp-teacher", client_id="app-1", scope="booking.read", tenant="hanbit")
+    assert _get(token).status_code == 200
 
 
 def test_key_rotation_and_jwks_outage(
