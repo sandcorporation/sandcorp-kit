@@ -48,13 +48,28 @@ def _lock_key(username: str) -> str:
     return hash_secret("login:" + username.strip().lower())
 
 
+def _audit_meta(username: str) -> dict[str, object]:
+    """실패·잠금 감사 `meta` 의 아이디 칸 — `LOGIN_ID_IN_AUDIT` 에 따라 원문·해시·없음.
+
+    `hash` 는 잠금 키와 다른 용도 접두로 해시해, 감사의 값으로 잠금 표(`LoginFailure.key`)를
+    거슬러 찾을 수 없다. 같은 아이디는 같은 값이라 반복 시도는 묶인다.
+    모르는 값은 시스템 검사(`kit_auth.E002`)가 기동 때 막는다. 그래도 오면 적게 남기는 쪽(없음).
+    """
+    mode = auth_settings().login_id_in_audit
+    if mode == "raw":
+        return {"username": username[:150]}
+    if mode == "hash":
+        return {"username_hash": hash_secret("audit-login:" + username.strip().lower())}
+    return {}
+
+
 def _failed(username: str, reason: str) -> InvalidCredentials:
     LoginFailure.objects.create(key=_lock_key(username), at=now())
     return refuse(
         InvalidCredentials("아이디 또는 비밀번호가 맞지 않다"),
         "auth.login.failed",
         reason,
-        meta={"username": username[:150]},
+        meta=_audit_meta(username),
     )
 
 
@@ -67,7 +82,7 @@ def _check_lock(username: str) -> None:
             LoginLocked("실패가 많아 잠시 로그인할 수 없다"),
             "auth.login.failed",
             "locked",
-            meta={"username": username[:150]},
+            meta=_audit_meta(username),
         )
 
 

@@ -23,7 +23,11 @@ class AuthSettings:
     reset_url: str = ""
     # 서명 개인키·TOTP 비밀을 암호화하는 키(아무 길이 문자열). 쓸 때 없으면 설정 오류.
     key_encryption_key: str = ""
+    # 로그인 실패·잠금 감사에 입력한 아이디를 어떻게 남기나: raw · hash · omit.
+    login_id_in_audit: str = "raw"
 
+
+LOGIN_ID_IN_AUDIT_MODES = ("raw", "hash", "omit")
 
 _FIELDS = {
     "LOCK_FAILURES": "lock_failures",
@@ -34,6 +38,7 @@ _FIELDS = {
     "TOTP_ISSUER": "totp_issuer",
     "RESET_URL": "reset_url",
     "KEY_ENCRYPTION_KEY": "key_encryption_key",
+    "LOGIN_ID_IN_AUDIT": "login_id_in_audit",
 }
 
 
@@ -61,6 +66,17 @@ def modes() -> frozenset[str]:
     if unknown:
         raise ImproperlyConfigured(f"SANDCORP_KIT['AUTH']['MODES'] 에 모르는 값: {unknown}")
     return frozenset(cast(Sequence[str], value))
+
+
+def login_id_in_audit() -> str:
+    """`LOGIN_ID_IN_AUDIT`(기본 `raw`). 모르는 값은 설정 오류 — 기동 때 검사가 잡는다."""
+    value = auth_section().get("LOGIN_ID_IN_AUDIT", "raw")
+    if value not in LOGIN_ID_IN_AUDIT_MODES:
+        raise ImproperlyConfigured(
+            f"SANDCORP_KIT['AUTH']['LOGIN_ID_IN_AUDIT'] 는 {'·'.join(LOGIN_ID_IN_AUDIT_MODES)}"
+            f" 중 하나: {value!r}"
+        )
+    return str(value)
 
 
 def auth_settings() -> AuthSettings:

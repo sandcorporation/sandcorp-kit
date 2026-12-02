@@ -9,7 +9,7 @@ from django.conf import settings
 from django.core.checks import CheckMessage, Error, Tags, Warning, register
 from django.core.exceptions import ImproperlyConfigured
 
-from sandcorp_kit.auth.conf import RESOURCE_SERVER, auth_section, modes
+from sandcorp_kit.auth.conf import RESOURCE_SERVER, auth_section, login_id_in_audit, modes
 
 _CSRF = "django.middleware.csrf.CsrfViewMiddleware"
 _BOUNDARY = "sandcorp_kit.auth.middleware.CredentialBoundary"
@@ -44,4 +44,16 @@ def check_modes(app_configs: Sequence[AppConfig] | None = None, **_: object) -> 
     if auth_section().get("TRUSTED_ISSUERS") and RESOURCE_SERVER not in on:
         msg = "TRUSTED_ISSUERS 가 있지만 MODES 에 resource_server 가 없어 쓰이지 않는다"
         return [Warning(msg, id="kit_auth.W006")]
+    return []
+
+
+@register()
+def check_login_id_in_audit(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """`LOGIN_ID_IN_AUDIT` 값(spec/modules/auth.md 「설정」). 모르는 값은 기동 때 오류다."""
+    try:
+        login_id_in_audit()
+    except ImproperlyConfigured as exc:
+        return [Error(str(exc), id="kit_auth.E002")]
     return []

@@ -10,6 +10,7 @@ SANDCORP_KIT["AUTH"] = {
     "LOCK_FAILURES": 5, "LOCK_WINDOW": 900,   # 실패 잠금(회/초)
     "RECENT_AUTH": 600,                   # 최근 인증(초)
     "RESET_TTL": 1800,                    # 재설정 링크(초)
+    "LOGIN_ID_IN_AUDIT": "raw",           # 실패·잠금 감사의 아이디 칸: raw(기본) · hash · omit
     "RESET_URL": "https://<관리자 주소>/password/reset",
     "TOTP_ISSUER": "<서비스 이름>",
     "KEY_ENCRYPTION_KEY": "<환경변수에서>",  # TOTP 비밀·서명 개인키 암호화
@@ -39,7 +40,8 @@ SANDCORP_KIT["AUTH"] = {
 `MODES` 는 켜는 것을 정한다. `session` 이 없으면 세션 HTTP(`auth_urls()`) 전부 404, `authorization_server` 가
 없으면 인가 서버 끝점 404·키트 자신의 토큰 불신, `resource_server` 가 없으면 `TRUSTED_ISSUERS` 를 무시한다.
 모르는 값·목록 아닌 값은 시스템 점검 오류 `kit_auth.E001`, `resource_server` 없이 `TRUSTED_ISSUERS` 만 있으면
-경고 `kit_auth.W006`.
+경고 `kit_auth.W006`. `LOGIN_ID_IN_AUDIT` 이 `raw`·`hash`·`omit` 이 아니면 기동 때 오류 `kit_auth.E002`
+(조회 시점이 아니다 — 검사를 건너뛰고 잘못된 값이 와도 원문은 남기지 않는다, 곧 `omit` 처럼 닫힌다).
 
 ## 비밀 저장
 
@@ -57,6 +59,7 @@ SANDCORP_KIT["AUTH"] = {
 |---|---|
 | 비밀번호 | Django `authenticate`. 틀린 비밀번호·없는 아이디·비활성 사용자는 모두 401 `invalid_credentials`(구분 없음). |
 | 실패 잠금 | 아이디(앞뒤 공백 제거·소문자)의 해시마다 실패를 센다. 창(`LOCK_WINDOW`) 안 실패가 `LOCK_FAILURES` 이상이면 맞는 비밀번호도 429 `login_locked`. 없는 아이디도 같이 잠긴다(존재가 드러나지 않는다). 성공하면 그 아이디의 실패를 지운다. |
+| 감사의 아이디 | 실패·잠금(`auth.login.failed`) 감사 `meta` 의 아이디 칸은 `LOGIN_ID_IN_AUDIT` 을 따른다. `raw`(기본) = `meta.username` 에 입력 원문 앞 150자. `hash` = `meta.username_hash` 에 `HMAC-SHA256(key, "audit-login:" + 아이디(공백 제거·소문자))` 16진 — 잠금 키(`login:` 접두)와 다른 용도 접두라 감사 값으로 잠금 표를 거슬러 찾을 수 없고, 같은 아이디는 같은 값이라 반복 시도는 묶인다. `omit` = `meta` 에 아이디 칸이 없다. 입구(HTTP `login/`·`login/totp/`·`reauth/`, `login_password`)와 까닭(비밀번호 틀림·없는 아이디·비활성·잠금·TOTP 틀림) 모두 같다. 성공 감사에는 원래 아이디가 없다(`meta.method` 만). |
 | TOTP | 확인된 TOTP 가 있는 사용자는 비밀번호 단계가 `{"status": "totp_required"}` 를 내고 세션에 대기 표시만 남긴다(로그인 아님, `TOTP_PENDING_TTL` 300초). 코드 단계가 틀리면 실패로 센다. |
 | 성공 | `django.contrib.auth.login` — 세션 ID 재발급(세션 고정 방지), 최근 인증 시각 기록. |
 | 로그아웃 | POST 만(GET 405), CSRF 검사, 세션 삭제. |
