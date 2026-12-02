@@ -214,10 +214,13 @@ def test_workflow_db_cells_use_a_socket_and_stop_before_the_job_limit() -> None:
     text = WORKFLOW.read_text(encoding="utf-8")
 
     # 마감은 칸의 한도(분 × 60) - 20초 — 임시 예외 칸(4분, #161)은 220초, 나머지는 160초.
-    for db in ("14", "8.0"):
-        assert f"timeout-minutes: ${{{{ matrix.db == '{db}' && 4 || 3 }}}}" in text
-        deadline = f"$(( $(date +%s) + ${{{{ matrix.db == '{db}' && 220 || 160 }}}} ))"
-        assert f'echo "KIT_TEST_DEADLINE={deadline}" >> "$GITHUB_ENV"' in text
+    pg = "matrix.db == '14' && {} || matrix.db == '16' && {} || {}"
+    assert f"timeout-minutes: ${{{{ {pg.format(4, 4, 3)} }}}}" in text
+    deadline = f"$(( $(date +%s) + ${{{{ {pg.format(220, 220, 160)} }}}} ))"
+    assert f'echo "KIT_TEST_DEADLINE={deadline}" >> "$GITHUB_ENV"' in text
+    assert "timeout-minutes: ${{ matrix.db == '8.0' && 4 || 3 }}" in text
+    deadline = "$(( $(date +%s) + ${{ matrix.db == '8.0' && 220 || 160 }} ))"
+    assert f'echo "KIT_TEST_DEADLINE={deadline}" >> "$GITHUB_ENV"' in text
     assert '-v "$RUNNER_TEMP/dbsock:/var/run/postgresql"' in text
     assert '-v "$RUNNER_TEMP/dbsock:/var/run/mysqld"' in text
     assert text.count('echo "DB_HOST=$RUNNER_TEMP/dbsock') == 2
