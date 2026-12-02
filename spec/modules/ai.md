@@ -96,7 +96,7 @@ SANDCORP_KIT["ADAPTERS"] = {"ai.provider": {
 
 `raise_for(run)`: ok 가 아니면 `ai_budget_exceeded`(429)·`ai_refused`(422)·`ai_unavailable`(503).
 
-개인정보 마스킹 훅은 privacy 모듈(M13, K30) 뒤에 붙는다 — 지금은 입력 원문을 저장하지 않는 것(기본)만.
+privacy 모듈이 설치돼 있으면 변수를 `scrub_input` 으로 거른 사본으로 프롬프트를 렌더한다 — `pii` 표시 필드 이름의 키는 종류 규칙으로 마스킹, 나머지 글 속 주민번호·전화·메일 꼴은 `scrub_text`. 모델에 보내는 입력·`input_digest`·`input_text` 모두 거른 글이다(원문이 이 모듈을 나가지 않는다). 설치하지 않으면 변수 그대로(규약은 spec/modules/privacy.md 「표시와 훅」).
 
 ## 승인 큐
 

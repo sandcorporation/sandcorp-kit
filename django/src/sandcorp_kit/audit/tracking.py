@@ -20,7 +20,7 @@ from django.db import models
 from django.db.models.signals import post_delete, post_save, pre_save
 
 from sandcorp_kit.audit.record import JSONValue, jsonable, record_change
-from sandcorp_kit.core.fields import is_secret
+from sandcorp_kit.core.fields import is_secret, pii_kind, pii_policy
 from sandcorp_kit.core.logs import MASK
 
 _BEFORE_ATTR = "_kit_audit_before"
@@ -96,8 +96,14 @@ def _value(field: models.Field[object, object], raw: object) -> JSONValue:
 def _shown(
     model: type[models.Model], field: models.Field[object, object], value: JSONValue
 ) -> JSONValue:
-    """기록에 남길 값. `secret` 필드는 값을 남기지 않는다."""
-    return MASK if is_secret(model, field.name) else value
+    """기록에 남길 값. `secret` 필드는 값을 남기지 않고, 개인정보 표시 필드는 마스킹해 남긴다
+    (privacy 앱이 있을 때 — 감사 행에 원문이 없어야 파기 뒤에도 기록을 둘 수 있다)."""
+    if is_secret(model, field.name):
+        return MASK
+    kind, policy = pii_kind(model, field.name), pii_policy()
+    if kind is None or policy is None or value is None or value == "":
+        return value
+    return jsonable(policy.mask(kind, value))
 
 
 def _before_save(sender: type[models.Model], instance: models.Model, **kwargs: object) -> None:

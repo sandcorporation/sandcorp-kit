@@ -62,6 +62,7 @@
 | `sheets/import-cells.json` | 가져오기 칸 읽기(전화·엑셀 일련번호·`1,000원`·수식 칸 거부) | `django/tests/test_vectors_sheets_import.py` |
 | `sheets/import-files.json` | 오류 좌표 — `import/*.xlsx` 마다 `[{row, column, code}]` 집합 | `django/tests/test_vectors_sheets_import.py` |
 | `audit/hash-chain.json` | 감사 해시 사슬의 해시 입력(정규 JSON)과 `row_hash` | `django/tests/test_audit_chain.py` |
+| `privacy/masking.json` | 개인정보 종류별 마스킹(`mask`)·글 속 번호 걸러내기(`scrub_text`)·마스킹 값 되올림 판별(`looks_masked`) | `django/tests/test_vectors_privacy_masking.py` |
 | `perm/scopes.json` | 스코프 문법·보유·덮음·교집합 | `django/tests/test_vectors_perm_scopes.py` |
 | `perm/roles.json` | 역할 배정·복제·고치기·보호 규칙과 보안 기록 | `django/tests/test_vectors_perm_roles.py` |
 | `auth/totp.json` | TOTP 코드(RFC 6238 값)와 칸 받기·재생 거부 | `django/tests/test_vectors_auth_totp.py` |
@@ -121,6 +122,10 @@
 - 목록: `status: 200`·`items`(행 이름 배열, **응답 순서 그대로** — 정렬하지 않는다)·`total`·`page`·`page_size`·`keys`(항목 키의 정렬된 합집합, 모든 항목이 같은 키를 가진다. 항목이 없으면 `[]`)
 - 집계: `status: 200`·`groups`(`key` 의 FK 값은 픽스처 이름)·`total`
 - 거부: `status: 400`·`error: "invalid_filter"`·`fields`(인자 이름 → `["invalid_filter"]`)
+
+### `privacy/masking.json`
+
+`fixtures`: 없음. 세 묶음 — `mask`(`kind`·`input` → `expect`, 규칙은 spec/modules/privacy.md 「마스킹」), `scrub_text`(`input` → `expect`, 글 속 주민번호·전화·메일 꼴만 걸러낸다), `looks_masked`(`input` → `expect` 불리언 — 가져오기가 되올린 마스킹 값을 알아보는 규칙). `mask` 는 종류 일곱 개를 모두 덮는다.
 
 ### `audit/hash-chain.json`
 

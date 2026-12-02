@@ -27,10 +27,12 @@ from booking.models import (
 from booking.sheets import BOOKING_SHEET, STUDENT_SHEET
 from sandcorp_kit.ai.http import proposal_json
 from sandcorp_kit.core.errors import InvalidArgs, NotFound
+from sandcorp_kit.core.fields import pii_policy
 from sandcorp_kit.core.listing import list_response
 from sandcorp_kit.documents.http import document_json
 from sandcorp_kit.documents.sign_http import request_json
 from sandcorp_kit.perm.check import current_principal, require_scope
+from sandcorp_kit.privacy.reveal import reveal
 from sandcorp_kit.sheets.export import export_response, template_response
 
 
@@ -66,6 +68,31 @@ def student_template(request: HttpRequest) -> FileResponse:
     return template_response(STUDENT_SHEET)
 
 
+@require_GET
+@require_scope(UPDATE_STUDENT)
+def student_detail(request: HttpRequest, student_id: int) -> JsonResponse:
+    """수강생 한 명 — 이름·연락처는 마스킹. `?reveal=name,phone&reason=…` 는 `privacy.reveal` 이
+    있는 사람에게만 원문(열람마다 접속기록)."""
+    principal = current_principal(request)
+    student = Student.objects.filter(pk=student_id).first()
+    if student is None:
+        raise NotFound("없다")
+    shown: dict[str, object] = {"id": student.pk}
+    wanted = [n for n in request.GET.get("reveal", "").split(",") if n]
+    if wanted:
+        shown.update(reveal(principal, student, wanted, reason=request.GET.get("reason", "")))
+    else:
+        policy = pii_policy()
+        for name in ("name", "phone", "email"):
+            if not STUDENT_SHEET.list_spec.readable(name, principal.scopes):
+                continue
+            value = getattr(student, name)
+            shown[name] = (
+                policy.mask(student.kit_fields[name].pii or "name", str(value)) if policy else value
+            )
+    return JsonResponse(shown, json_dumps_params={"ensure_ascii": False})
+
+
 def _booking_json(booking: Booking, scopes: frozenset[str]) -> JsonResponse:
     """한 건도 목록과 같은 필드 공개 규칙으로 낸다."""
     item: dict[str, object] = {"id": booking.pk, "status": booking.status, "memo": booking.memo}
@@ -74,6 +101,11 @@ def _booking_json(booking: Booking, scopes: frozenset[str]) -> JsonResponse:
     item["student__name"] = booking.student.name
     if BOOKINGS.readable("student__phone", scopes):
         item["student__phone"] = booking.student.phone
+    # 목록과 같은 마스킹(원문은 `student_detail` 의 `reveal` 로만).
+    policy = pii_policy()
+    if policy is not None:
+        for path, kind in BOOKINGS.pii_paths(k for k in item if k.startswith("student__")).items():
+            item[path] = policy.mask(kind, item[path])
     return JsonResponse(item, json_dumps_params={"ensure_ascii": False})
 
 

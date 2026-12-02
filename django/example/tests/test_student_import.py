@@ -240,7 +240,9 @@ def test_revalidation_failure_returns_to_validated_and_commits_again(world: Worl
 def test_exported_file_imports_with_no_change(world: World) -> None:
     with with_tenant(world.hanbit):
         Student.objects.create(name="가상 학생 8", phone="010-0000-0008", email="s8@example.com")
-    exported = world.director.get("/api/students/export", headers=HANBIT)
+    exported = world.director.get(
+        "/api/students/export", {"reveal": "1", "reason": "백업"}, headers=HANBIT
+    )
     assert exported.status_code == 200
     content = b"".join(exported.streaming_content)  # type: ignore[attr-defined]
     before = _students(world)
@@ -265,7 +267,7 @@ def test_rows_forbidden_and_error_file_access(world: World) -> None:
     rows = list(sheet.iter_rows(values_only=True))
     # 올린 사람에게도 지금 읽을 수 없는 열(연락처·이메일 — student.read_contact)은 빠진다
     assert rows[0] == ("이름", "수업", "오류")
-    assert rows[1] == ("가상 학생 9", None, "연락처: 권한이 없다")
+    assert rows[1] == ("가*****9", None, "연락처: 권한이 없다")  # 개인정보 칸은 마스킹
     assert world.director.get(url, headers=HANBIT).status_code == 200
     denied = world.viewer.get(url, headers=HANBIT)
     assert (denied.status_code, denied.json()["error"]) == (403, "insufficient_scope")
@@ -281,7 +283,7 @@ def test_review_teacher_reads_director_upload(world: World) -> None:
         world.director, _xlsx([["가상 학생 9", "010-0000-0009", "not-mail", "없는 수업"]])
     ).json()
     assert {(e["column"], e["value"]) for e in job["errors"]} == {
-        ("이메일", "not-mail"),
+        ("이메일", "***"),  # 개인정보 칸의 올린 값은 마스킹해 저장한다
         ("수업", "없는 수업"),
     }
     url = f"/kit/sheets/imports/{job['id']}"
@@ -308,7 +310,7 @@ def test_error_file_keeps_formulas_as_text(world: World) -> None:
     sheet = load_workbook(io.BytesIO(response.content)).active
     assert sheet is not None
     cell = sheet["A2"]
-    assert (cell.value, cell.data_type) == ("=1+1", "s")
+    assert (cell.value, cell.data_type) == ("=**1", "s")  # 이름 칸은 마스킹, 그래도 글자 칸
 
 
 def test_upload_limits_and_bad_files(world: World) -> None:

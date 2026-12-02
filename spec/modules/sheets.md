@@ -53,7 +53,7 @@ BOOKING_SHEET = SheetSpec("bookings", BOOKINGS, title="예약", columns=[
 - 열은 필드 공개로 거른다 — 읽을 수 없는 필드(경로의 어느 마디라도)의 열은 빠진다. 못 읽는 필드로 거르면 400.
 - 첫 줄 제목. xlsx 는 write-only 로 써서 임시 파일(8MB 넘으면 디스크)로 흘리고, CSV 는 줄 단위 스트리밍.
 - 10만 줄(`EXPORT_MAX_ROWS`) 넘으면 501 `feature_unavailable`(`module: storage`) — jobs 작업 + storage 서명 주소는 storage 모듈 뒤.
-- privacy 마스킹은 privacy 모듈(M13) 뒤에 더한다.
+- privacy 모듈(`kit_privacy`)이 설치돼 있고 보이는 열에 `pii` 표시 필드가 있으면 마스킹이 기본이다. 쿼리 `reason`(사유, 필수 — `PRIVACY.REQUIRE_REASON`)·`reveal=1`(원문, `privacy.reveal` 스코프 + 사유 필요)을 목록 인자로 보기 전에 뗀다. 사유 없음 → 400 `invalid_args`, 스코프 없는 `reveal` → 403 `insufficient_scope`(둘 다 아무 것도 나가기 전). 나간 만큼 접속기록 `export`(건수·사유·필드). 규약은 spec/modules/privacy.md 「내보내기·다운로드·가져오기」.
 
 ### 칸 규칙
 
@@ -143,6 +143,9 @@ HTTP(`path("kit/sheets/", include(import_urls(<요청 → 주체>)))`, 데모 `/
 | `duplicate_in_file` | 같은 key 가 파일 앞 줄에 있다(뒤 줄에) | 첫 key 열 |
 | `exists` | `create` 모드에서 이미 있다, 또는 확정 중 동시 가져오기가 먼저 만들었다(유일 제약) | 첫 key 열(없으면 첫 열) |
 | `forbidden` | `write_scope` 객체 판단 거부, 또는 `save_row` 가 `insufficient_scope` | 첫 key 열(없으면 첫 열) |
+| `masked_value` | privacy 설치 시, `pii` 열의 값에 `*` 가 있다 — 마스킹한 내보내기를 그대로 되올려 원문을 덮는 것을 막는다 | 그 칸 |
+
+`pii` 열의 줄 오류 `value` 는 저장 전에 마스킹한다(작업 JSON·오류 파일에 원문이 없다). 오류 파일 내려받기는 접속기록 `download`, 확정은 `import` 로 남는다.
 
 칸 오류가 있는 줄은 DB 검사(`exists`·`forbidden`)를 하지 않는다. 벡터: `spec/vectors/sheets/import-files.json`(+ `import/*.xlsx`, 생성기 `tools/make_sheet_vectors.py`).
 

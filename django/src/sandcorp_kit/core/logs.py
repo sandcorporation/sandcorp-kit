@@ -18,7 +18,7 @@ from functools import cache
 
 from django.apps import apps
 
-from sandcorp_kit.core.fields import KIT_FIELDS_ATTR, FieldRules
+from sandcorp_kit.core.fields import KIT_FIELDS_ATTR, FieldRules, pii_kind, pii_policy
 
 MASK = "***"
 _ALWAYS = frozenset({"password"})
@@ -33,23 +33,62 @@ def secret_names() -> frozenset[str]:
     return frozenset(names)
 
 
+@cache
+def pii_names(with_names: bool = False) -> Mapping[str, str]:
+    """개인정보 표시 필드 이름 → 종류. 종류 `name` 은 너무 흔한 키라 기본으로 뺀다(로그·감사
+    메타의 다른 `name` 까지 가리지 않게) — AI 입력만 `with_names=True`. 같은 이름이 다른
+    종류로 표시됐으면 `***`(종류 없음)로 둔다."""
+    found: dict[str, str | None] = {}
+    for model in apps.get_models():
+        for field in model._meta.concrete_fields:
+            kind = pii_kind(model, field.name)
+            if kind is None or (kind == "name" and not with_names):
+                continue
+            found[field.name] = kind if found.get(field.name, kind) == kind else None
+    return {name: kind or "" for name, kind in found.items()}
+
+
+def _pii_value(kind: str, value: object) -> object:
+    policy = pii_policy()
+    if policy is None:
+        return value
+    return policy.mask(kind, value) if kind and isinstance(value, str) else MASK
+
+
 def redact(value: object, names: frozenset[str] | None = None) -> object:
-    """`value` 안의 사전에서 `names` 키의 값을 `***` 로 바꾼 사본. 다른 값은 그대로."""
+    """`value` 안의 사전에서 `names` 키의 값을 `***` 로 바꾼 사본. 다른 값은 그대로.
+
+    `names` 를 안 주면 `secret` 이름에 더해 개인정보 표시 필드 이름(privacy 앱이 있을 때)의 값을
+    종류별 마스킹으로 바꾼다."""
+    default = names is None
     names = secret_names() if names is None else names
+    pii = pii_names() if default and pii_policy() is not None else {}
+    return _redact(value, names, pii)
+
+
+def _redact(value: object, names: frozenset[str], pii: Mapping[str, str]) -> object:
     if isinstance(value, Mapping):
-        return {k: MASK if k in names else redact(v, names) for k, v in value.items()}
+        return {
+            k: MASK if k in names else _pii_value(pii[k], v) if k in pii else _redact(v, names, pii)
+            for k, v in value.items()
+        }
     if isinstance(value, (list, tuple)):
-        return type(value)(redact(v, names) for v in value)  # check_adapters: allow — 목록·튜플
+        return type(value)(
+            _redact(v, names, pii) for v in value
+        )  # check_adapters: allow — 목록·튜플
     return value
 
 
 class RedactSecrets(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         names = secret_names()
+        pii = pii_names() if pii_policy() is not None else {}
         if isinstance(record.msg, Mapping):
-            record.msg = redact(record.msg, names)
+            record.msg = _redact(record.msg, names, pii)
         if record.args:
-            record.args = redact(record.args, names)  # type: ignore[assignment]
+            record.args = _redact(record.args, names, pii)  # type: ignore[assignment]
         for key in names & record.__dict__.keys():
             setattr(record, key, MASK)
+        for key in pii.keys() & record.__dict__.keys():
+            setattr(record, key, _pii_value(pii[key], record.__dict__[key]))
         return True

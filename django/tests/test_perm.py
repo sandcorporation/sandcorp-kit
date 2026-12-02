@@ -56,7 +56,7 @@ def test_migrate_syncs_declared_roles() -> None:
     got = {r.key: (r.system, r.scopes) for r in Role.objects.filter(tenant__isnull=True)}
     assert got["owner"] == (True, ["*"])
     assert got["viewer"] == (True, ["booking.read"])
-    assert set(got) == {"owner", "admin", "staff", "viewer", "counselor"}
+    assert set(got) == {"owner", "admin", "staff", "viewer", "counselor", "registrar"}
 
 
 @pytest.mark.django_db

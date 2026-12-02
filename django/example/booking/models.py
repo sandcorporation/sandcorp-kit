@@ -41,8 +41,9 @@ class Student(TenantScoped):
     )
 
     kit_fields: ClassVar[FieldRules] = {
-        "phone": FieldRule(read_scope=READ_CONTACT),
-        "email": FieldRule(read_scope=READ_CONTACT),
+        "name": FieldRule(pii="name"),
+        "phone": FieldRule(read_scope=READ_CONTACT, pii="phone"),
+        "email": FieldRule(read_scope=READ_CONTACT, pii="email"),
         "access_code_hash": FieldRule(secret=True),
     }
     # 이력의 FK 표시값(spec/modules/audit.md 「FK 표시값」).

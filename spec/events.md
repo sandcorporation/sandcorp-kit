@@ -63,3 +63,7 @@
 - `documents.document.voided` — `document`, `type`, `number`. 문서가 `void` 로 쓰인 트랜잭션 안. aggregate `kit_documents.Document`, actor 는 무효로 만든 주체.
 - `documents.document.reissued` — `document`, `type`, `number`, `sha256`(새 판), `revision`. 서명 전 문서가 새 판으로 다시 발행된 트랜잭션 안. aggregate `kit_documents.Document`, actor 는 재발행한 주체.
 - `documents.sign.completed` — `request`(`SignRequest` pk), `document`, `number`, `document_sha256`, `completed_sha256`. 완료본이 만들어져 문서가 `signed` 로 쓰인 트랜잭션 안(한 번만). aggregate `kit_documents.SignRequest`, actor 없음(서명자는 계정이 없다). 이름·연락처·서명 이미지·내려받기 주소는 싣지 않는다.
+
+## 개인정보 사건 — `declare_event` 로 선언
+
+- `privacy.data.revealed` — 단건: `model`(`app.Model`), `fields`(필드 이름), `id`(내부 기본 키). 묶음(내보내기 원문 `reveal=1`): `model`, `fields`, `count`(`id` 없음). 접속기록·감사 행과 한 트랜잭션 안. 단건은 aggregate 가 대상 행, actor 는 열람한 주체. 원문·사유는 싣지 않는다. 이름은 `<모듈>.<대상>.<과거형>` 규칙 때문에 설계의 `privacy.revealed` 를 세 마디로 늘렸다.

@@ -93,7 +93,7 @@ def test_claude_connector_lists_bookings_over_mcp() -> None:
     result = post(claude, call, token=token, Origin="https://claude.ai").json()["result"]
     assert result["isError"] is False
     items = result["structuredContent"]["items"]
-    assert [item["student__name"] for item in items] == ["가상 학생 2"]
+    assert [item["student__name"] for item in items] == ["가*****2"]
     event = AuditEvent.objects.get(action="mcp.tool.called")
     assert (event.via, event.meta["tool"], event.meta["outcome"]) == ("mcp", "list_bookings", "ok")
     assert event.actor_sub == str(director.user_id)

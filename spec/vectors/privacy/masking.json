@@ -1,0 +1,195 @@
+{
+ "vector": "privacy/masking",
+ "spec": "spec/modules/privacy.md#마스킹",
+ "description": "privacy 마스킹 규칙 — 종류별 값 마스킹(mask), 글 속 번호 걸러내기(scrub_text, AI 입력), 마스킹 값 판별(looks_masked, 가져오기 masked_value).",
+ "mask": [
+  {
+   "name": "name_three",
+   "kind": "name",
+   "input": "홍길동",
+   "expect": "홍*동"
+  },
+  {
+   "name": "name_two",
+   "kind": "name",
+   "input": "홍길",
+   "expect": "홍*"
+  },
+  {
+   "name": "name_one",
+   "kind": "name",
+   "input": "홍",
+   "expect": "*"
+  },
+  {
+   "name": "name_four",
+   "kind": "name",
+   "input": "남궁민수",
+   "expect": "남**수"
+  },
+  {
+   "name": "phone_mobile",
+   "kind": "phone",
+   "input": "010-1234-5678",
+   "expect": "010-****-5678"
+  },
+  {
+   "name": "phone_digits",
+   "kind": "phone",
+   "input": "01012345678",
+   "expect": "010-****-5678"
+  },
+  {
+   "name": "phone_seoul",
+   "kind": "phone",
+   "input": "02-123-4567",
+   "expect": "02-***-4567"
+  },
+  {
+   "name": "phone_legacy",
+   "kind": "phone",
+   "input": "옛 값 0000",
+   "expect": "****0000"
+  },
+  {
+   "name": "email_long",
+   "kind": "email",
+   "input": "hong@example.com",
+   "expect": "ho***@example.com"
+  },
+  {
+   "name": "email_short",
+   "kind": "email",
+   "input": "ab@example.com",
+   "expect": "a***@example.com"
+  },
+  {
+   "name": "email_one",
+   "kind": "email",
+   "input": "a@example.com",
+   "expect": "***@example.com"
+  },
+  {
+   "name": "email_bad",
+   "kind": "email",
+   "input": "not-mail",
+   "expect": "***"
+  },
+  {
+   "name": "address_dong",
+   "kind": "address",
+   "input": "서울특별시 강남구 역삼동 123-45",
+   "expect": "서울특별시 강남구 역삼동 ***"
+  },
+  {
+   "name": "address_road",
+   "kind": "address",
+   "input": "서울특별시 강남구 테헤란로 123 4층",
+   "expect": "서울특별시 강남구 테헤란로 ***"
+  },
+  {
+   "name": "address_no_unit",
+   "kind": "address",
+   "input": "경기도 성남시 분당구 정자 1번지",
+   "expect": "경기도 성남시 ***"
+  },
+  {
+   "name": "address_short",
+   "kind": "address",
+   "input": "서울 강남",
+   "expect": "***"
+  },
+  {
+   "name": "birth_full",
+   "kind": "birth",
+   "input": "1990-05-17",
+   "expect": "1990-**-**"
+  },
+  {
+   "name": "birth_compact",
+   "kind": "birth",
+   "input": "19900517",
+   "expect": "1990****"
+  },
+  {
+   "name": "birth_short",
+   "kind": "birth",
+   "input": "900517",
+   "expect": "90****"
+  },
+  {
+   "name": "account_hyphen",
+   "kind": "account",
+   "input": "110-123-456789",
+   "expect": "***-***-**6789"
+  },
+  {
+   "name": "account_short",
+   "kind": "account",
+   "input": "1234",
+   "expect": "****"
+  },
+  {
+   "name": "rrn_hyphen",
+   "kind": "rrn",
+   "input": "900101-1234567",
+   "expect": "900101-*******"
+  },
+  {
+   "name": "rrn_plain",
+   "kind": "rrn",
+   "input": "9001011234567",
+   "expect": "900101*******"
+  },
+  {
+   "name": "empty_string",
+   "kind": "name",
+   "input": "",
+   "expect": ""
+  }
+ ],
+ "scrub_text": [
+  {
+   "name": "rrn_in_text",
+   "input": "주민번호 900101-1234567 확인",
+   "expect": "주민번호 900101-******* 확인"
+  },
+  {
+   "name": "phone_in_text",
+   "input": "연락처 010-1234-5678 로 전화",
+   "expect": "연락처 010-****-5678 로 전화"
+  },
+  {
+   "name": "email_in_text",
+   "input": "메일 hong@example.com 로",
+   "expect": "메일 ho***@example.com 로"
+  },
+  {
+   "name": "plain_text",
+   "input": "수업은 월요일 3시",
+   "expect": "수업은 월요일 3시"
+  },
+  {
+   "name": "order_number",
+   "input": "주문 번호 20260101123456",
+   "expect": "주문 번호 20260101123456"
+  }
+ ],
+ "looks_masked": [
+  {
+   "name": "masked",
+   "input": "홍*동",
+   "expect": true
+  },
+  {
+   "name": "plain",
+   "input": "홍길동",
+   "expect": false
+  },
+  {
+   "name": "star_only",
+   "input": "***",
+   "expect": true
+  }
+ ]
+}

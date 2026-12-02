@@ -29,6 +29,7 @@ INSTALLED_APPS = [
     "sandcorp_kit.storage",
     "sandcorp_kit.payments",
     "sandcorp_kit.documents",
+    "sandcorp_kit.privacy",
     "booking",
 ]
 
@@ -101,6 +102,8 @@ SANDCORP_KIT = {
     "AUDIT": {"HASH_CHAIN": True},
     # 서명 링크의 바깥 주소 — `documents_urls` 를 붙인 곳(placeholder, 실제 주소는 배포가 정한다).
     "DOCUMENTS": {"SIGN_BASE_URL": "https://demo.example.com/kit/documents"},
+    # 개인정보 접속기록(spec/modules/privacy.md) — 보관 1년, 내보내기엔 사유를 받는다.
+    "PRIVACY": {"ACCESS_LOG_RETENTION": "1y", "REQUIRE_REASON": True},
     "EMAIL_BACKEND": "django.core.mail.backends.console.EmailBackend",
     # 관리자 로그인(spec/modules/auth.md). 재설정 메일은 콘솔로 나간다.
     "AUTH": {
@@ -228,6 +231,8 @@ SANDCORP_KIT = {
                     "inquiry.*",
                     "payments.*",
                     "documents.*",
+                    "privacy.reveal",
+                    "privacy.read",
                 ],
             },
             "staff": {
@@ -243,6 +248,11 @@ SANDCORP_KIT = {
                 ],
             },
             "viewer": {"name": "열람자", "scopes": ["booking.read"]},
+            # 수강생 정보를 고치고 연락처는 마스킹으로만 본다 — `privacy.reveal`(원문)은 없다.
+            "registrar": {
+                "name": "교무",
+                "scopes": ["booking.read", "student.update", "student.read_contact"],
+            },
             # 문의 답장 — AI 초안을 올리고 다른 상담 직원의 초안을 승인한다(spec/modules/ai.md).
             "counselor": {
                 "name": "상담",

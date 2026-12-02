@@ -149,7 +149,7 @@ T001–T003 의 금지 이름(`RawSQL`·`raw`·`extra`·`cursor`·`add_extra`·`
 ## 필드 공개
 
 규칙은 **모델 필드**에 붙는다. 목록·(뒤 티켓의) MCP 모델 도구·엑셀·감사 직렬화가 같은 규칙을 읽는다.
-privacy 의 마스킹은 이 위에 얹는 추가 층이다.
+privacy 의 마스킹은 이 위에 얹는 추가 층이다 — 규칙 `FieldRule.pii`(종류), 코어 훅 `PiiPolicy`, 규약은 spec/modules/privacy.md. 읽기 스코프가 먼저 걸리고, 읽을 수 있는 필드만 마스킹이 걸린다. 설치하지 않으면 표시는 아무 일도 하지 않는다.
 
 | 규칙 | 뜻 |
 |---|---|
@@ -740,7 +740,7 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 | `OptOut` 대조(광고 sms·lms·email·알림톡 대체 발송) | `compat/notify-optout/match.json`(18사례), `test_notify_optout.py::test_match_is_channel_free`·`test_unparsed_old_opt_out_still_matches_as_typed` | 거부하지 않는다 — 못 읽는 옛 거부는 원문 대조 |
 | `OptOut` 병합 이전(`kit_notify.0004_optout_merge`, 비가역) | `test_merge_keeps_canonical_row_with_earliest_date`·`test_merge_without_canonical_row_keeps_earliest`·`test_merge_renames_single_row_and_keeps_unparsed_and_email`·`test_merge_stays_inside_each_tenant` | 되돌림 `IrreversibleError` — `test_merge_migration_is_irreversible` |
 | 목록 필터 `filter[<전화>]`·`__in` | `test_notify_phone.py::test_list_filter_compares_canonical` | `test_list_filter_rejects_any_bad_value`(하나라도 못 읽으면 `invalid_filter`) |
-| 마스킹 `pii="phone"`(K30) | 규칙 `phone.mask` — `test_notify_phone.py::test_mask_rule`, 적용은 해당 없음 — K30 | 거부하지 않는다 — 못 읽는 값은 끝 4자리만 |
+| 마스킹 `pii="phone"`(K30) | 규칙 `phone.mask` — `test_notify_phone.py::test_mask_rule`, 적용은 `vectors/privacy/masking.json`(`test_vectors_privacy_masking.py`)·`example/tests/test_privacy_demo.py` | 거부하지 않는다 — 못 읽는 값은 끝 4자리만 |
 | 전자서명 연락처(M10)·데모 실번호 검사(K33) | 해당 없음 — M10·K33 | 해당 없음 — M10·K33 |
 
 ## 안전한 외부 HTTP

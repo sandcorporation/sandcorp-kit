@@ -8,7 +8,7 @@ import sandcorp_kit.core.ids
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("kit_core", "0006_slot_binding"),
+        ("kit_core", "0001_initial"),
         ("kit_documents", "0001_initial"),
         ("kit_storage", "0001_initial"),
     ]

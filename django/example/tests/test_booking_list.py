@@ -64,7 +64,7 @@ def test_teacher_lists_own_academy_without_contacts(world: World) -> None:
     assert body["total"] == 2
     assert _ids(response) == [world.kim.pk, world.lee.pk]
     assert all("student__phone" not in item for item in body["items"])
-    assert body["items"][0]["student__name"] == "가상 학생 김"
+    assert body["items"][0]["student__name"] == "가*****김"  # 개인정보 마스킹(M13)
 
 
 def test_manager_sees_and_filters_contacts(world: World) -> None:
@@ -74,7 +74,7 @@ def test_manager_sees_and_filters_contacts(world: World) -> None:
     )
     searched = world.manager.get("/api/bookings", {"q": "0000-1234"}, headers=HANBIT)
 
-    assert listed.json()["items"][0]["student__phone"] == "010-0000-1234"
+    assert listed.json()["items"][0]["student__phone"] == "010-****-1234"
     assert _ids(filtered) == [world.lee.pk]
     assert _ids(searched) == [world.kim.pk]
 
@@ -137,7 +137,7 @@ def test_detail_follows_the_same_field_rules(world: World) -> None:
     manager = world.manager.get(f"/api/bookings/{world.kim.pk}", headers=HANBIT)
 
     assert "student__phone" not in teacher.json()
-    assert manager.json()["student__phone"] == "010-0000-1234"
+    assert manager.json()["student__phone"] == "010-****-1234"
     assert all("access_code_hash" not in key for key in manager.json())
 
 

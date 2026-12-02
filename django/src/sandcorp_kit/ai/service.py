@@ -18,6 +18,7 @@ from sandcorp_kit.ai.models import AiRun
 from sandcorp_kit.ai.slots import llm_provider
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.errors import Rejected, Transient
+from sandcorp_kit.core.fields import pii_policy
 from sandcorp_kit.core.principal import Principal
 
 PROVIDER_UNCERTAIN = "provider_uncertain"
@@ -59,7 +60,11 @@ def run(
     프롬프트 키는 기본이 용도 이름이다.
     """
     version = prompts.active(prompt_key or purpose)
-    text = prompts.render(version.template, variables)
+    policy = pii_policy()  # privacy 앱이 있으면 개인정보를 마스킹한 사본만 모델·기록에 나간다
+    scrubbed = policy.scrub_input(variables) if policy is not None else variables
+    text = prompts.render(
+        version.template, scrubbed if isinstance(scrubbed, Mapping) else variables
+    )
     params = version.params if isinstance(version.params, dict) else {}
     default_max = _int(budget.ai_settings().get("MAX_TOKENS", 1024), 1024)  # type: ignore[arg-type]
     max_tokens = _int(params.get("max_tokens"), default_max)

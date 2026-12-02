@@ -1,5 +1,7 @@
 """벡터 `spec/vectors/core/list-query.json` — 목록 쿼리와 필드 공개."""
 
+from collections.abc import Iterator
+
 import pytest
 from booking.models import Booking, Course, Student
 from django.db import models
@@ -7,7 +9,7 @@ from django.test import override_settings
 
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import InvalidFilter
-from sandcorp_kit.core.fields import field_rule
+from sandcorp_kit.core.fields import field_rule, install_pii_policy, pii_policy
 from sandcorp_kit.core.listing import ListSpec
 from sandcorp_kit.core.models import Tenant, TenantScoped
 from sandcorp_kit.core.principal import Principal
@@ -18,6 +20,15 @@ MODELS: dict[str, type[TenantScoped]] = {"booking": Booking, "course": Course, "
 FIXTURE_KEYS = (("students", Student), ("courses", Course), ("bookings", Booking))
 
 pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture(autouse=True)
+def _without_privacy() -> Iterator[None]:
+    """이 벡터는 M0 필드 공개만 본다 — 개인정보 마스킹(privacy)은 `tests/test_privacy_*` 가 본다."""
+    previous = pii_policy()
+    install_pii_policy(None)
+    yield
+    install_pii_policy(previous)
 
 
 def test_field_rules_match_models() -> None:

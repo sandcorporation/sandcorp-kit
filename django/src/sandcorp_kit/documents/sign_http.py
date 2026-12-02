@@ -91,8 +91,8 @@ def _private[R: HttpResponse](response: R) -> R:
     return response
 
 
-def _json(value: object, status: int = 200) -> JsonResponse:
-    return _private(JsonResponse(value, status=status, json_dumps_params=_DUMPS, safe=False))
+def _json(value: object) -> JsonResponse:
+    return _private(JsonResponse(value, json_dumps_params=_DUMPS, safe=False))
 
 
 def _client(request: HttpRequest) -> tuple[str, str]:

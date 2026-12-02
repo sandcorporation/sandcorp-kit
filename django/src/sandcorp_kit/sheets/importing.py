@@ -30,6 +30,7 @@ from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.conf import kit_settings
 from sandcorp_kit.core.errors import Conflict, InsufficientScope, NotFound, Rejected
 from sandcorp_kit.core.events import emit
+from sandcorp_kit.core.fields import pii_policy
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.scopes import has_scope
 from sandcorp_kit.core.transitions import DONE, FAILED, LEASED, NOW, OPEN, Edge, StateMachine
@@ -139,6 +140,7 @@ def _validate(
 ) -> list[Checked]:
     """줄 오류 + DB 검사. `lock` 이면 기존 행을 `FOR UPDATE` 로 잡는다(확정 트랜잭션)."""
     checked = [Checked(row) for row in reader.parse_rows(spec.columns, spec.key_fields, sheet)]
+    kinds = _mask_columns(spec, checked)
     manager = spec.model._default_manager
     for item in checked:
         row = item.row
@@ -155,7 +157,63 @@ def _validate(
                 continue
         if spec.write_scope and not check(principal, spec.write_scope, item.existing):
             row.errors.append(_row_error(row, first, CellError("forbidden", "권한이 없다")))
+    _mask_error_values(checked, kinds)
     return checked
+
+
+def _pii_columns(spec: SheetSpec) -> dict[str, str]:
+    """열 제목 → 개인정보 종류. privacy 앱이 없으면 비어 있다."""
+    kinds = spec.list_spec.pii_paths(c.field for c in spec.columns)
+    return {spec.column(field).header: kind for field, kind in kinds.items()}
+
+
+def _mask_columns(spec: SheetSpec, checked: Sequence[Checked]) -> dict[str, str]:
+    """마스킹한 값을 되올린 칸(`*` 가 든 개인정보 칸)을 `masked_value` 로 거부한다 — 내려받은
+    마스킹 파일을 그대로 올려 원문을 덮어쓰지 못하게."""
+    policy = pii_policy()
+    kinds = _pii_columns(spec)
+    if policy is None or not kinds:
+        return {}
+    for item in checked:
+        for column in spec.columns:
+            if column.header not in kinds:
+                continue
+            value = item.row.values.get(column.field)
+            if isinstance(value, str) and policy.is_masked(value):
+                item.row.errors.append(
+                    _row_error(item.row, column, CellError("masked_value", "마스킹된 값이다"))
+                )
+    return kinds
+
+
+def _log_access(principal: Principal, spec: SheetSpec, action: str, count: int) -> None:
+    """개인정보 열이 든 파일을 내려받거나 들여왔다 — 접속기록(privacy 앱이 있을 때)."""
+    policy = pii_policy()
+    fields = spec.list_spec.pii_paths(c.field for c in spec.visible_columns(principal.scopes))
+    if policy is not None and fields:
+        policy.on_export(
+            principal,
+            spec.model,
+            count=count,
+            fields=list(fields),
+            reveal=False,
+            reason=None,
+            action=action,
+        )
+
+
+def _mask_error_values(checked: Sequence[Checked], kinds: dict[str, str]) -> None:
+    """오류의 `value`(올린 칸 원문)가 개인정보 칸이면 마스킹해 둔다 — 작업 JSON·DB 에 원문 없음."""
+    policy = pii_policy()
+    if policy is None or not kinds:
+        return
+    for item in checked:
+        item.row.errors = [
+            replace(e, value=str(policy.mask(kinds[e.column], e.value)))
+            if e.column in kinds and e.value
+            else e
+            for e in item.row.errors
+        ]
 
 
 def _row_error(row: ParsedRow, column: Column, error: CellError) -> RowError:
@@ -327,6 +385,7 @@ def commit(
                 raise AlreadyImported("같은 파일을 이미 확정했다") from error
             if not done:
                 raise _Lost
+            _log_access(principal, spec, "import", job.valid)
             IMPORT.mirror(job, "finish")
             emit(
                 "sheets.import.committed",
@@ -427,8 +486,11 @@ def error_file(principal: Principal, spec: SheetSpec, job_id: str) -> bytes:
     if job.purged_at is not None:
         raise NotFound("보관 기간이 지나 파일을 지웠다")
     sheet = reader.read(bytes(job.content), max_rows=spec.max_rows, max_columns=spec.max_columns)
+    _log_access(principal, spec, "download", len(sheet.rows))
     visible = {c.header for c in spec.visible_columns(principal.scopes)}
     keep = [i for i, h in enumerate(sheet.headers) if h in visible]
+    kinds = _pii_columns(spec)
+    policy = pii_policy()
     by_row: dict[int, list[str]] = {}
     for error in job.errors:
         if isinstance(error, dict):
@@ -450,7 +512,12 @@ def error_file(principal: Principal, spec: SheetSpec, job_id: str) -> bytes:
     for number, raws in sheet.rows:
         values = [r.value for r in raws[:width]] + [None] * (width - len(raws))
         values = [str(v) if r_formula else v for v, r_formula in _with_formula(values, raws)]
-        kept = [values[i] for i in keep]
+        kept = [
+            policy.mask(kinds[sheet.headers[i]], values[i])
+            if policy is not None and sheet.headers[i] in kinds
+            else values[i]
+            for i in keep
+        ]
         out.append([cell(v) for v in [*kept, "; ".join(by_row.get(number, []))]])
     buffer = io.BytesIO()
     book.save(buffer)

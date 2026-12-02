@@ -13,6 +13,7 @@ from sandcorp_kit.payments.http import payments_urls
 from sandcorp_kit.payments.webhooks import webhook_urls as payments_webhook_urls
 from sandcorp_kit.perm.check import current_principal
 from sandcorp_kit.perm.http import perm_urls
+from sandcorp_kit.privacy.http import privacy_urls
 from sandcorp_kit.sheets.http import import_urls
 from sandcorp_kit.storage.http import storage_urls
 
@@ -31,6 +32,7 @@ urlpatterns = [
     path("kit/payments/", include(payments_urls(current_principal))),
     path("kit/documents/", include(documents_urls(current_principal))),
     path("kit/perm/", include(perm_urls(current_principal))),
+    path("kit/privacy/", include(privacy_urls(current_principal))),
     path("kit/sheets/", include(import_urls(current_principal))),
     path("kit/storage/", include(storage_urls(current_principal))),
 ]

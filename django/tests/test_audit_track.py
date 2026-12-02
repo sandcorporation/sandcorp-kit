@@ -126,8 +126,9 @@ def test_history_hides_fields_the_reader_cannot_read(hanbit: Tenant) -> None:
         plain = history(kim)
         reader = history(kim, scopes={READ_CONTACT})
     assert [i["action"] for i in plain] == ["student.created", "student.updated"]
-    assert plain[1]["changes"] == {"name": ["가상 학생", "가상 학생 김"]}
-    assert reader[1]["changes"]["phone"] == ["010-0000-0001", "010-0000-0002"]
+    # 이름·연락처는 개인정보(M13) — 감사 행에도 마스킹한 값만 남는다.
+    assert plain[1]["changes"] == {"name": ["가***생", "가*****김"]}
+    assert reader[1]["changes"]["phone"] == ["010-****-0001", "010-****-0002"]
     assert plain[0]["actor"]["kind"] == "system" and plain[0]["ai_draft"] is None
 
 

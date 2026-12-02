@@ -29,6 +29,12 @@ BASE_MODULES = (
     "sandcorp_kit.perm.check",
     "sandcorp_kit.perm.effective",
 )
+PRIVACY_MODULES = (
+    "sandcorp_kit.privacy.http",
+    "sandcorp_kit.privacy.reveal",
+    "sandcorp_kit.privacy.review",
+    "sandcorp_kit.privacy.masking",
+)
 AUTH_MODULES = (
     "sandcorp_kit.auth.http",
     "sandcorp_kit.auth.resource",
@@ -45,8 +51,12 @@ class Combo:
 
 
 COMBOS = {
+    # privacy 는 extras 가 없다 — 최소 설치(extras 없음)에서도 켜져 돌아야 한다.
     "none": Combo(
-        BASE_APPS, (), BASE_MODULES, ("jwt", "authlib", "pydantic", "boto3", "weasyprint")
+        (*BASE_APPS, "sandcorp_kit.privacy"),
+        (),
+        (*BASE_MODULES, *PRIVACY_MODULES),
+        ("jwt", "authlib", "pydantic", "boto3", "weasyprint"),
     ),
     "auth": Combo(
         (*BASE_APPS, "sandcorp_kit.auth"),

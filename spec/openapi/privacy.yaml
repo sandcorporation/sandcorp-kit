@@ -1,0 +1,224 @@
+openapi: 3.1.0
+info:
+  title: sandcorp-kit privacy — 접속기록·점검·원문 열람
+  version: 0.1.0
+  description: >-
+    규약 본문은 spec/modules/privacy.md. 접속기록 목록·점검 보고서는 스코프 `privacy.read`(없으면 403,
+    로그인이 없으면 401). 기록을 고치거나 지우는 길은 없다. 다른 테넌트의 기록은 보이지 않는다.
+    `GET /api/students/{id}` 는 데모(django/example)이며 원문은 `privacy.reveal` 스코프와 사유가 있을
+    때만 나간다. 오류 형식은 core.yaml 과 같다.
+tags:
+  - name: privacy
+  - name: demo
+paths:
+  /kit/privacy/access-log:
+    get:
+      tags: [privacy]
+      operationId: listAccessLog
+      summary: 접속기록 목록(최신순, 50건씩)
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - name: action
+          in: query
+          required: false
+          schema: {type: string, enum: [view, reveal, update, delete, download, import, export]}
+        - name: since
+          in: query
+          required: false
+          description: "`YYYY-MM-DD`(포함)"
+          schema: {type: string}
+        - name: until
+          in: query
+          required: false
+          description: "`YYYY-MM-DD`(미포함)"
+          schema: {type: string}
+        - name: page
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1, maximum: 100000}
+      responses:
+        "200":
+          description: 문맥 테넌트의 접속기록. 개인정보 원문은 어떤 칸에도 없다.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AccessLogPage"}
+              example:
+                items:
+                  - id: 12
+                    at: "2026-03-10T01:00:00+00:00"
+                    user_id: "2"
+                    actor_display: admin
+                    ip: "203.0.113.7"
+                    action: reveal
+                    target_type: booking.Student
+                    target_id: "7"
+                    count: 1
+                    reason: 민원 확인
+                    detail: {fields: [phone]}
+                total: 1
+                page: 1
+                page_size: 50
+        "400":
+          description: "모르는 인자·틀린 `action`·날짜·`page`(`invalid_filter`)"
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403":
+          description: "`privacy.read` 스코프 없음(`insufficient_scope`, 보안 기록)"
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /kit/privacy/access-review:
+    get:
+      tags: [privacy]
+      operationId: accessReview
+      summary: 접속기록 점검 보고서(기본 지난 30일) — 대량·업무 시간 밖 표시와 사슬 검증
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - name: since
+          in: query
+          required: false
+          schema: {type: string}
+        - name: until
+          in: query
+          required: false
+          schema: {type: string}
+      responses:
+        "200":
+          description: 점검 보고서
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Review"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403":
+          description: "`privacy.read` 스코프 없음"
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /api/students/{id}:
+    get:
+      tags: [demo]
+      operationId: getStudent
+      summary: 수강생 한 명 — 기본은 마스킹, `reveal` 은 원문(접속기록 `reveal`)
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer}
+        - name: reveal
+          in: query
+          required: false
+          description: "원문으로 볼 필드 이름(쉼표). `pii` 표시가 있고 읽을 수 있는 필드만"
+          schema: {type: string, example: "name,phone"}
+        - name: reason
+          in: query
+          required: false
+          description: "열람 사유. `rrn` 은 늘 필수, 그 밖은 `PRIVACY.REQUIRE_REVEAL_REASON` 이 켜졌을 때"
+          schema: {type: string, maxLength: 500}
+      responses:
+        "200":
+          description: >-
+            `reveal` 이 없으면 마스킹한 값(`홍*동`, `010-****-5678`, `ho***@example.com`),
+            있으면 요청한 필드의 원문. 읽기 스코프(`student.read_contact`)가 없는 필드는 빠진다.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+              example: {id: 7, name: "김*람", phone: "010-****-5678"}
+        "400":
+          description: "`reveal` 필드가 비었거나 `pii` 표시가 없음, 사유 필요(`invalid_args`)"
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403":
+          description: "`student.update` 또는 원문 요청의 `privacy.reveal` 스코프 없음(접속기록을 남기지 않고 막힌다)"
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+components:
+  parameters:
+    X-Tenant:
+      name: X-Tenant
+      in: header
+      required: false
+      description: 다중 테넌트에서 테넌트 slug(spec/modules/core.md 「요청 해석」)
+      schema: {type: string}
+  responses:
+    Error:
+      description: 오류 형식(core.yaml)
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+  schemas:
+    Error:
+      type: object
+      required: [error, message, fields]
+      properties:
+        error: {type: string}
+        message: {type: string}
+        fields:
+          type: object
+          additionalProperties: {type: array, items: {type: string}}
+    AccessLogPage:
+      type: object
+      required: [items, total, page, page_size]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/AccessLogItem"}
+        total: {type: integer}
+        page: {type: integer}
+        page_size: {type: integer}
+    AccessLogItem:
+      type: object
+      required: [id, at, user_id, actor_display, ip, action, target_type, target_id, count, reason, detail]
+      properties:
+        id: {type: integer}
+        at: {type: string, format: date-time}
+        user_id: {type: string}
+        actor_display: {type: string}
+        ip: {type: string}
+        action: {type: string, enum: [view, reveal, update, delete, download, import, export]}
+        target_type: {type: string, description: "모델 이름(`app.Model`)"}
+        target_id: {type: string, description: "내부 기본 키. 목록·내보내기는 빈 값"}
+        count: {type: integer}
+        reason: {type: string}
+        detail:
+          type: object
+          description: "필드 이름 등. 원문 없음"
+          additionalProperties: true
+    Review:
+      type: object
+      required: [since, until, total, by_action, flagged, chain_ok, chain_break]
+      properties:
+        since: {type: string, format: date-time}
+        until: {type: string, format: date-time}
+        total: {type: integer}
+        by_action:
+          type: object
+          additionalProperties: {type: integer}
+        flagged:
+          type: array
+          items:
+            type: object
+            required: [id, at, user_id, actor_display, action, target_type, count, reason, flags]
+            properties:
+              id: {type: integer}
+              at: {type: string, format: date-time}
+              user_id: {type: string}
+              actor_display: {type: string}
+              action: {type: string}
+              target_type: {type: string}
+              count: {type: integer}
+              reason: {type: string}
+              flags:
+                type: array
+                items: {type: string, enum: [bulk, off_hours]}
+        chain_ok: {type: boolean}
+        chain_break: {type: string, description: "사슬이 끊겼으면 첫 끊긴 자리, 아니면 빈 값"}
