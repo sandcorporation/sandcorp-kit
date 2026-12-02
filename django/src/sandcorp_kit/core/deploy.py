@@ -10,6 +10,7 @@ DEBUG·`SECRET_KEY`·서명 키·암호화 키·TLS·백업 설정을 본다. �
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -229,9 +230,26 @@ def _demo_adapters() -> list[Finding]:
     providers = auth.get("PROVIDERS") if isinstance(auth, Mapping) else None
     if providers:
         found.append(Finding("demo_provider", "소셜 로그인 제공자가 설정돼 있다(공개 데모는 끈다)"))
-    for name in ("EMAIL_HOST_USER", "EMAIL_HOST_PASSWORD"):
-        if getattr(settings, name, ""):
-            found.append(Finding("demo_key", f"{name} 에 값이 있다(실제 메일 계정)"))
+    found.extend(_mail_account())
+    return found
+
+
+def _mail_account() -> list[Finding]:
+    """실제 메일 계정 — `EMAIL_HOST_USER`·`EMAIL_HOST_PASSWORD`, 6.1 의 `MAILERS` 옵션 안의 계정."""
+    found: list[Finding] = []
+    with warnings.catch_warnings():  # 6.1 의 EMAIL_* 사용 중단 경고 — 읽기만 한다
+        warnings.simplefilter("ignore")
+        for name in ("EMAIL_HOST_USER", "EMAIL_HOST_PASSWORD"):
+            if getattr(settings, name, ""):
+                found.append(Finding("demo_key", f"{name} 에 값이 있다(실제 메일 계정)"))
+        mailers = getattr(settings, "MAILERS", None)
+    if isinstance(mailers, Mapping):
+        for alias, config in sorted(cast(Mapping[str, object], mailers).items()):
+            options = config.get("OPTIONS") if isinstance(config, Mapping) else None
+            if isinstance(options, Mapping) and any(
+                options.get(key) for key in ("username", "password", "host_user", "host_password")
+            ):
+                found.append(Finding("demo_key", f"MAILERS[{alias!r}] 에 메일 계정이 있다"))
     return found
 
 

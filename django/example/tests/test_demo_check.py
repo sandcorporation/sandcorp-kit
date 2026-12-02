@@ -122,9 +122,17 @@ def test_social_providers_fail(demo: dict[str, Any], settings: Any) -> None:
 
 
 def test_real_mail_account_fails(demo: dict[str, Any], settings: Any) -> None:
-    settings.EMAIL_HOST_PASSWORD = "mail-secret"
+    if hasattr(settings, "MAILERS"):  # Django 6.1 — 메일 계정은 MAILERS 옵션에 있다
+        mailers = {
+            "default": {**settings.MAILERS["default"], "OPTIONS": {"password": "mail-secret"}}
+        }
+        settings.MAILERS = mailers
+        name = "MAILERS"
+    else:
+        settings.EMAIL_HOST_PASSWORD = "mail-secret"
+        name = "EMAIL_HOST_PASSWORD"
     out = _check()
-    assert "EMAIL_HOST_PASSWORD" in out
+    assert name in out
     assert "mail-secret" not in out
 
 
