@@ -78,11 +78,11 @@ class SolapiWebhookVectorsTest : NotifyHarness() {
         val endpoint = endpoint("s").also { em.persist(it) }
         flush()
         val hook = webhook(this)
-        for (header in listOf("t=²,v1=abc", "t=1772409600,v1=가나다")) {
+        for (header in listOf("t=²,v1=abc", "t=1772409600,v1=가나다", "t=99999999999999999999999,v1=abc")) { // 자릿수 초과도 400 (숫자 변환 오류로 500 이 되지 않는다)
             val answer = hook.handle(endpoint.id, mapOf("x-solapi-signature" to header), "[]".toByteArray())
             assertEquals(400, answer.status, header)
         }
-        assertEquals(listOf("signature_malformed", "signature_malformed"), securityReasons(endpoint.id))
+        assertEquals(List(3) { "signature_malformed" }, securityReasons(endpoint.id))
         assertEquals(404, hook.handle("없는-주소", emptyMap(), "[]".toByteArray()).status)
     }
 

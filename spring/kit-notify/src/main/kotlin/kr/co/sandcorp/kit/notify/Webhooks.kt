@@ -43,7 +43,10 @@ fun parseSignature(header: String): Pair<String, String>? {
 }
 
 /** `t` 는 ASCII 숫자만, `v1` 은 ASCII 만. */
-fun wellFormed(t: String, v1: String): Boolean = t.all { it in '0'..'9' } && v1.all { it.code < 128 }
+fun wellFormed(t: String, v1: String): Boolean = t.isNotEmpty() && t.length <= MAX_TIMESTAMP_DIGITS && t.all { it in '0'..'9' } && v1.all { it.code < 128 } // 서명 검증 전에 자릿수·범위를 거른다(숫자 변환 오류가 500 이 되지 않게)
+
+/** 유닉스 초(10자리)·밀리초(13자리)를 넉넉히 받는 상한 — `Long` 변환이 넘치지 않는다. */
+private const val MAX_TIMESTAMP_DIGITS = 15
 
 private fun canonical(node: JsonNode): String = when {
     node.isObject -> node.propertyNames().sorted().joinToString(",", "{", "}") { MAPPER.writeValueAsString(it) + ":" + canonical(node.get(it)!!) }
