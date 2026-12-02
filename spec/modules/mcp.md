@@ -129,23 +129,24 @@ def list_bookings(ctx: ToolContext, args: ListArgs) -> dict[str, object]:
 | `args` | pydantic 모델. `inputSchema` 는 그 JSON Schema + `additionalProperties: false` |
 | `read_only`·`destructive`·`idempotent` | `annotations` 의 `readOnlyHint`·`destructiveHint`·`idempotentHint`. `openWorldHint` 는 늘 false |
 | `title` | (선택) |
-| handler | `(ctx, args) -> 반환값`. `ToolContext = (principal, tenant, clock, request_id, access, request, state)`, `principal.via = "mcp"`. 뒤 셋은 아래 「ToolContext」 |
+| handler | `(ctx, args) -> 반환값`. `ToolContext = (principal, tenant, clock, request_id, access, request, state, confirm_token)`, `principal.via = "mcp"`. 뒤 넷은 아래 「ToolContext」 |
 
 쓰기 도구(`read_only=False`)의 handler 는 업무 서비스 함수를 불러야 한다. handler 본문에 `.save(`·`.objects.create(`·`.delete(`·`.update(` 가 있으면 등록 오류(`ImproperlyConfigured`).
 
 ### ToolContext
 
-frozen 데이터클래스. 앞 네 칸(`principal`·`tenant`·`clock`·`request_id`)은 늘 있고, 뒤 셋은 **기본값이 있어** 네 칸만 줘서 만들던 코드가 그대로 돈다.
+frozen 데이터클래스. 앞 네 칸(`principal`·`tenant`·`clock`·`request_id`)은 늘 있고, 뒤 넷은 **기본값이 있어** 네 칸만 줘서 만들던 코드가 그대로 돈다.
 
 | 칸 | 값 |
 |---|---|
 | `access: AccessToken \| None` | 요청의 검증된 토큰(`request.kit_access_token`) — `exp`·`client_id`·`raw_scopes`·`claims`. 토큰 없이 주체가 정해졌으면 `None` |
 | `request: HttpRequest \| None` | 이 호출을 부른 요청. 요청 없는 입구(`handle` 직접 호출)는 `None` |
 | `state: dict[str, object]` | **호출마다 새 dict**. 같은 요청의 배치 안 호출끼리도 공유하지 않는다 |
+| `confirm_token: str \| None` | `Tool.confirm="app"` 도구가 받은 `confirm_token` 인자(「앱 소유 확인」). 그 밖의 도구는 늘 `None` |
 
 - **인가 판단은 `principal.scopes`(delegated)로 한다.** `ctx.access.scopes`·`raw_scopes` 는 테넌트 역할과 교집합을 내기 **전** 토큰 값이라 그 사용자가 실제로 가진 권한보다 넓다.
 - 채우는 곳은 전송(`mcp/http.py`)의 `Session` 생성 한 곳이고, `tools/call` 은 호출마다 `state` 만 새로 갈아 핸들러·확인 미리보기(`preview`)·승인 큐 제안이 같은 문맥을 본다. 앱은 ContextVar 대신 이 칸을 쓴다(`sync_to_async` 경계에서 ContextVar 값이 갈라진다).
-- `access`·`request`·`state` 는 `repr`·비교에서 빠진다(토큰 정보가 로그에 찍히지 않게). `state` 의 내용은 키트가 읽거나 저장하지 않는다.
+- `access`·`request`·`state`·`confirm_token` 은 `repr`·비교에서 빠진다(토큰 정보가 로그에 찍히지 않게). `state` 의 내용은 키트가 읽거나 저장하지 않는다.
 
 `manage.py kit_mcp_tools [--check]`: 줄마다 `<이름> <스코프> <read|write> <ok|unregistered>`.
 `unregistered` 는 스코프가 `AUTH["SCOPES"]`(인가 서버가 내주는 스코프)에 없다는 뜻. `--check` 면 그런 도구가 있을 때 실패.
@@ -170,6 +171,16 @@ frozen 데이터클래스. 앞 네 칸(`principal`·`tenant`·`clock`·`request_
 `confirm_token` 인자 이름은 예약어다 — 인자 모델에 같은 이름의 필드가 있으면 등록 오류. 확인 도구의 `inputSchema` 에는 선택 문자열 `confirm_token` 이 더해진다.
 
 이것은 같은 클라이언트가 곧바로 다시 부를 수 있는 **재확인**이다. 사람 승인 증거는 K19 `approval="human"`.
+
+### 앱 소유 확인 `confirm="app"`
+
+이미 자기 확인 토큰 체계(발급·재사용 방지·유효시간)를 가진 앱은 키트 엔진 없이 인자 통로만 쓴다. `Tool.confirm` 은 `bool | "app"`.
+
+- 키트가 `confirm_token` 을 인자에서 꺼내 **`ToolContext.confirm_token: str | None`**(새 칸, 기본 `None`, `repr`·비교에서 빠진다)로 넘긴다. 문자열이 아니면 `invalid_args`(검사 전이라 처리기는 돌지 않는다). 토큰이 없으면 `None` — 값의 뜻·검사는 앱 처리기의 몫이다(빈 문자열도 그대로 넘긴다).
+- 발급·소비·미리보기 분기는 **하지 않는다**: `confirm_required` 답·`UsedConfirmToken`·감사 `confirm_issued` 가 없고 처리기가 한 번 불린다.
+- `inputSchema` 에 선택 문자열 `confirm_token` 이 더해진다. 설명은 `Tool.confirm_description`(앱이 준다, 비면 「앱이 정한 확인 토큰」).
+- 감사 `meta` 에 토큰 값이 없다(인자에서 먼저 꺼낸다). 인자 모델에 `confirm_token` 필드가 있으면 등록 오류(예약어 검사는 원래 인자 모델에만 건다). `approval` 과 함께 쓰면 등록 오류 — `preview` 도(안 불리는 설정을 두지 않는다) 등록 오류. `confirm` 이 `True`·`False`·`"app"` 이 아니면 등록 오류.
+- `confirm=True`·`False` 의 동작은 그대로다(그때 `ctx.confirm_token` 은 늘 `None`).
 
 ## 모델 도구
 

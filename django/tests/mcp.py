@@ -19,6 +19,9 @@ if TYPE_CHECKING:
     from django.test.client import _MonkeyPatchedWSGIResponse as Response
 
 
+MCP_RESOURCE = "https://api.academy.test/mcp"
+
+
 def mcp_settings(mcp: Mapping[str, object], resources: list[str]) -> override_settings:
     """데모 설정의 `MCP` 를 바꾸고 `AUTH["RESOURCES"]` 를 `resources` 로."""
     kit = copy.deepcopy(settings.SANDCORP_KIT)
@@ -30,6 +33,27 @@ def mcp_settings(mcp: Mapping[str, object], resources: list[str]) -> override_se
 def base_mcp() -> dict[str, object]:
     """데모 설정의 `MCP` 사본 — 시험이 키를 더해 `mcp_settings` 에 넘긴다."""
     return dict(cast(Mapping[str, object], settings.SANDCORP_KIT["MCP"]))
+
+
+def app_mcp(**extra: object) -> override_settings:
+    """주체 해석기(`tests.mcp_principal`)를 켠 MCP 설정 — 토큰 없이 헤더로 주체를 정한다.
+
+    `X-App-User`·`X-App-Scopes` 헤더가 주체·스코프이고 `extra` 는 `MCP` 설정에 더한다."""
+    from tests.mcp_principal import RESOLVER
+
+    return mcp_settings({**base_mcp(), "PRINCIPAL_RESOLVER": RESOLVER, **extra}, [MCP_RESOURCE])
+
+
+def send_as(
+    entry: str,
+    body: object,
+    scopes: str = "thing.read thing.write",
+    user: str = "mina",
+    **headers: str,
+) -> Response:
+    """`app_mcp` 문맥 안에서 `scopes` 를 가진 `user` 로 보낸다(테넌트 `hanbit`)."""
+    base = {"X-Tenant": "hanbit", "X-App-User": user, "X-App-Scopes": scopes}
+    return send(entry, body, **{**base, **headers})
 
 
 def kit_token(user: User, client: OAuthClient, tenant: Tenant, *, scope: str, resource: str) -> str:

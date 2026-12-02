@@ -6,6 +6,7 @@
 - 메서드 오류(모르는 메서드·인자)는 JSON-RPC `error`, 도구 실패는 `result.isError`.
 - 스코프 밖 도구 호출은 `ScopeChallenge` — 단일 요청이면 전송이 HTTP 403 + `insufficient_scope`.
 - `confirm=True` 도구: 토큰 없이 부르면 미리보기 + `confirm_token`, 토큰을 실으면 검사 뒤 실행.
+  `confirm="app"` 도구: 토큰을 `ToolContext.confirm_token` 으로 넘기고 처리기를 한 번 부른다.
 - 도구 호출마다 감사 1건(출처 `mcp`). 인자의 `secret` 이름 값은 `***`, 검사에 떨어진 인자는 키만.
   거부는 보안 기록.
 """
@@ -200,7 +201,8 @@ def _call(message_id: object, params: Mapping[str, object], session: Session) ->
         return _invalid_args(message_id, parsed)
     shown = parsed.model_dump(mode="json")  # SecretStr 등은 가려진 값으로
     # 호출마다 새 `state`(배치의 다른 호출과 나누지 않는다). 핸들러·미리보기·제안이 같은 값을 본다.
-    context = replace(session.context, state={})
+    app_token = cast("str | None", token) if entry.confirm == "app" else None
+    context = replace(session.context, state={}, confirm_token=app_token)
     value: object
     # 도구를 트랜잭션으로 감싸지 않는다 — 쓰기의 원자성은 업무 서비스 함수가 정한다.
     # 감싸면 같은 연결에 쓰는 DB(SQLite)에서 서비스 안의 거부 보안 기록이 롤백에 쓸려 간다.
@@ -208,11 +210,11 @@ def _call(message_id: object, params: Mapping[str, object], session: Session) ->
         if entry.approval == "human":  # 실행하지 않고 승인 큐로
             value = _propose(entry, context, parsed)
             outcome = "pending_approval"
-        elif entry.confirm and token is None:
+        elif entry.confirm is True and token is None:
             value = _ask_confirm(entry, context, parsed, shown)
             outcome = "confirm_issued"
         else:
-            if entry.confirm:  # 토큰은 실행 전에 쓴다 — 실행이 실패해도 다시 쓰지 못한다
+            if entry.confirm is True:  # 토큰은 실행 전에 쓴다 — 실행이 실패해도 다시 쓰지 못한다
                 confirm.redeem(cast(str, token), entry.name, principal, _digest(parsed))
             value = entry.handler(context, parsed)
             outcome = "ok"
