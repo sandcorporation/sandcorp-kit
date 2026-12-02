@@ -1,5 +1,6 @@
 package kr.co.sandcorp.kit.spring
 
+import jakarta.servlet.DispatcherType
 import jakarta.servlet.FilterChain
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
@@ -68,6 +69,12 @@ import org.springframework.web.bind.annotation.RequestMethod
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.filter.OncePerRequestFilter
+import org.springframework.web.method.HandlerMethod
+import org.springframework.web.servlet.HandlerInterceptor
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer
+import org.springframework.web.util.UrlPathHelper
+import org.springframework.core.annotation.AnnotatedElementUtils
 import org.springframework.web.servlet.HandlerExceptionResolver
 import java.net.URLEncoder
 import java.security.MessageDigest
@@ -256,10 +263,10 @@ class KitAuthAutoConfiguration {
             }
         }
 
-    /** 로그인 사용자 = 세션에 둔 사용자 — 앱이 따로 [KitSessionUser] 를 내면 그쪽이 이긴다. */
+    /** 로그인 사용자 = 세션에 둔 사용자(없는·비활성 사용자나 비밀번호가 바뀌어 옛 표지를 든 세션은 끝낸다) — 앱이 따로 [KitSessionUser] 를 내면 그쪽이 이긴다. */
     @Bean
     @ConditionalOnMissingBean
-    fun kitSessionUser(): KitSessionUser = KitSessionUser { it.getSession(false)?.getAttribute(HttpAuthSession.USER) as? String }
+    fun kitSessionUser(login: SessionLogin): KitSessionUser = KitSessionUser { login.sessionUser(HttpAuthSession(it))?.id }
 }
 
 /** auth HTTP — 필터·컨트롤러(서블릿 웹 한정). */
@@ -267,14 +274,18 @@ class KitAuthAutoConfiguration {
 @ConditionalOnProperty(prefix = "sandcorp.kit.auth", name = ["server-secret"])
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 class KitAuthWebAutoConfiguration {
-    /** CSRF(쿠키 `csrftoken` ↔ 헤더 `X-CSRFToken`) → Bearer 경계 → 요청 필터(`HIGHEST_PRECEDENCE + 10`). */
-    @Bean
-    fun kitCsrfFilter(@Qualifier("handlerExceptionResolver") resolver: HandlerExceptionResolver): FilterRegistrationBean<KitCsrfFilter> =
-        FilterRegistrationBean(KitCsrfFilter(resolver)).also { it.order = Ordered.HIGHEST_PRECEDENCE + 3 }
-
+    /** Bearer 경계(`HIGHEST_PRECEDENCE + 5`) → 요청 필터(`+ 10`). CSRF 는 핸들러 앞의 [KitCsrfInterceptor] 한 곳에서 건다. */
     @Bean
     fun kitBearerFilter(boundary: BearerBoundary, @Qualifier("handlerExceptionResolver") resolver: HandlerExceptionResolver): FilterRegistrationBean<KitBearerFilter> =
         FilterRegistrationBean(KitBearerFilter(boundary, resolver)).also { it.order = Ordered.HIGHEST_PRECEDENCE + 5 }
+
+    /** 세션 쓰기의 CSRF 확인 — 매핑된 모든 핸들러가 이 한 곳을 지난다(면제는 [CsrfExempt] 로 밝힌 핸들러뿐). */
+    @Bean
+    fun kitCsrf(boundary: BearerBoundary): WebMvcConfigurer = object : WebMvcConfigurer {
+        override fun addInterceptors(registry: InterceptorRegistry) {
+            registry.addInterceptor(KitCsrfInterceptor(boundary)).order(Ordered.HIGHEST_PRECEDENCE)
+        }
+    }
 
     @Bean
     fun kitAuthController(login: SessionLogin, social: Social, settings: AuthSettings): KitAuthController = KitAuthController(login, social, settings)
@@ -284,40 +295,50 @@ class KitAuthWebAutoConfiguration {
         KitOAuthController(server, boundary, login, settings, jdbc)
 }
 
-/** 세션 요청의 CSRF 확인 — `/kit/auth/`·동의·인가 화면의 쓰기는 쿠키 `csrftoken` 과 헤더 `X-CSRFToken` 이 같아야 한다(Bearer 요청은 쿠키를 읽지 않으므로 면제). */
-class KitCsrfFilter(private val resolver: HandlerExceptionResolver) : OncePerRequestFilter() {
+/**
+ * CSRF 면제 표지 — 세션 쿠키를 읽지 않거나 다른 방식으로 인증하는 핸들러에만 단다([reason] 에 까닭). 표지가 없는 핸들러의 쓰기(POST·PUT·PATCH·DELETE)는
+ * 모두 쿠키 `csrftoken` ↔ 헤더 `X-CSRFToken` 이 같아야 한다.
+ */
+@kotlin.annotation.Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS)
+@kotlin.annotation.Retention(AnnotationRetention.RUNTIME)
+annotation class CsrfExempt(val reason: String)
+
+/** 앱 안의 요청 경로(컨텍스트 경로·`;` 매개변수를 뺀다) — Bearer 경계·CSRF 가 같은 경로로 판정한다. */
+internal fun requestPath(request: HttpServletRequest): String = UrlPathHelper.defaultInstance.getPathWithinApplication(request)
+
+/** 세션 쓰기의 CSRF 확인(쿠키 `csrftoken` ↔ 헤더 `X-CSRFToken`). 면제: [CsrfExempt] 핸들러, 그리고 [BearerBoundary.bearerFor] 가 Bearer 로 보는 요청(쿠키를 읽지 않는다). */
+class KitCsrfInterceptor(private val boundary: BearerBoundary) : HandlerInterceptor {
     private class CsrfFailed : NotPermitted("CSRF 토큰이 없거나 틀렸다") {
         override val defaultCode: String get() = "csrf_failed"
         override val security: Boolean get() = true
     }
 
-    override fun doFilterInternal(request: HttpServletRequest, response: HttpServletResponse, chain: FilterChain) {
-        val path = request.requestURI
-        val guarded = path.startsWith("/kit/auth/") || path.startsWith("/oauth/authorize") || path.startsWith("/oauth/consents")
-        if (guarded && request.method in UNSAFE && BearerBoundary.bearerToken(request.getHeader("Authorization")) == null) {
-            val cookie = request.cookies?.firstOrNull { it.name == COOKIE }?.value.orEmpty()
-            val header = request.getHeader(HEADER).orEmpty()
-            if (cookie.isEmpty() || !MessageDigest.isEqual(cookie.toByteArray(), header.toByteArray())) {
-                resolver.resolveException(request, response, null, CsrfFailed())
-                return
-            }
-        }
-        chain.doFilter(request, response)
+    override fun preHandle(request: HttpServletRequest, response: HttpServletResponse, handler: Any): Boolean {
+        if (request.dispatcherType != DispatcherType.REQUEST || request.method !in UNSAFE) return true
+        if (handler is HandlerMethod && exempt(handler)) return true
+        if (boundary.bearerFor(requestPath(request), request.getHeader("Authorization")) != null) return true
+        val cookie = request.cookies?.firstOrNull { it.name == COOKIE }?.value.orEmpty()
+        val header = request.getHeader(HEADER).orEmpty()
+        if (cookie.isEmpty() || !MessageDigest.isEqual(cookie.toByteArray(), header.toByteArray())) throw CsrfFailed()
+        return true
     }
 
     companion object {
         const val COOKIE = "csrftoken"
         const val HEADER = "X-CSRFToken"
         private val UNSAFE = setOf("POST", "PUT", "PATCH", "DELETE")
+
+        fun exempt(handler: HandlerMethod): Boolean =
+            handler.getMethodAnnotation(CsrfExempt::class.java) != null || AnnotatedElementUtils.findMergedAnnotation(handler.beanType, CsrfExempt::class.java) != null
     }
 }
 
 /** `Authorization: Bearer` → 토큰 검증 → 주인을 요청 속성에(필터 [KitRequestFilter] 가 주체로 바꾼다). 보호 경로 밖의 Bearer 는 읽지 않는다. */
 class KitBearerFilter(private val boundary: BearerBoundary, private val resolver: HandlerExceptionResolver) : OncePerRequestFilter() {
     override fun doFilterInternal(request: HttpServletRequest, response: HttpServletResponse, chain: FilterChain) {
-        val token = BearerBoundary.bearerToken(request.getHeader("Authorization"))
-        val path = request.requestURI
-        if (token != null && boundary.applies(path)) {
+        val path = requestPath(request)
+        val token = boundary.bearerFor(path, request.getHeader("Authorization"))
+        if (token != null) {
             try {
                 if (request.cookies?.any { it.name == "JSESSIONID" } == true) throw AmbiguousCredentials("세션과 Bearer 를 함께 보낼 수 없다")
                 val identity = boundary.authenticate(token, path)
@@ -360,9 +381,9 @@ class KitAuthController(private val login: SessionLogin, private val social: Soc
     @GetMapping("/csrf/", "/csrf")
     fun csrf(request: HttpServletRequest, response: HttpServletResponse): ResponseEntity<Void> {
         session(request)
-        if (request.cookies?.none { it.name == KitCsrfFilter.COOKIE } != false) {
+        if (request.cookies?.none { it.name == KitCsrfInterceptor.COOKIE } != false) {
             val token = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32).also(RANDOM::nextBytes))
-            response.addHeader(HttpHeaders.SET_COOKIE, "${KitCsrfFilter.COOKIE}=$token; Path=/; SameSite=Lax" + if (request.isSecure) "; Secure" else "")
+            response.addHeader(HttpHeaders.SET_COOKIE, "${KitCsrfInterceptor.COOKIE}=$token; Path=/; SameSite=Lax" + if (request.isSecure) "; Secure" else "")
         }
         return noContent()
     }
@@ -531,7 +552,7 @@ class KitOAuthController(
     fun authorize(request: HttpServletRequest): ResponseEntity<Any> {
         enabled()
         val session = HttpAuthSession(request)
-        val userId = session.userId
+        val userId = login.sessionUser(session)?.id
         if (userId == null) {
             val here = request.requestURI + (request.queryString?.let { "?$it" } ?: "")
             return ResponseEntity.status(302).header(HttpHeaders.LOCATION, settings.loginUrl + "?next=" + URLEncoder.encode(here, Charsets.UTF_8)).build()
@@ -552,6 +573,7 @@ class KitOAuthController(
         }
     }
 
+    @CsrfExempt("클라이언트 인증(코드·PKCE·클라이언트 비밀)이 자격이고 세션 쿠키를 읽지 않는다")
     @PostMapping("/oauth/token")
     fun token(request: HttpServletRequest): ResponseEntity<Map<String, Any?>> {
         enabled()
@@ -561,6 +583,7 @@ class KitOAuthController(
         }
     }
 
+    @CsrfExempt("클라이언트 인증이 자격이고 세션 쿠키를 읽지 않는다")
     @PostMapping("/oauth/revoke")
     fun revoke(request: HttpServletRequest): ResponseEntity<Map<String, Any?>> {
         enabled()
@@ -572,6 +595,7 @@ class KitOAuthController(
         }
     }
 
+    @CsrfExempt("Bearer 토큰만 읽고 세션 쿠키를 읽지 않는다")
     @RequestMapping("/oauth/userinfo", method = [RequestMethod.GET, RequestMethod.POST])
     fun userinfo(request: HttpServletRequest): Map<String, Any?> {
         enabled()
@@ -613,5 +637,5 @@ class KitOAuthController(
     /** RFC 9728 — 설정과 무관하게 공개다. */
     @GetMapping(WELL_KNOWN_RESOURCE, "$WELL_KNOWN_RESOURCE/**")
     fun protectedResource(request: HttpServletRequest): Map<String, Any?> =
-        boundary.protectedResource(request.requestURI.removePrefix(WELL_KNOWN_RESOURCE).trim('/'))
+        boundary.protectedResource(requestPath(request).removePrefix(WELL_KNOWN_RESOURCE).trim('/'))
 }

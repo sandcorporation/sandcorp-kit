@@ -144,6 +144,7 @@ class KitMcpWebAutoConfiguration {
 }
 
 /** MCP Streamable HTTP 엔드포인트 — 경로는 `sandcorp.kit.mcp.path`(기본 `/mcp`). 모든 메서드를 받아 405 도 키트가 낸다. */
+@CsrfExempt("Bearer 토큰(또는 앱의 주체 해석기)이 자격이고 Origin 을 검사한다")
 @RestController
 @RequestMapping("\${sandcorp.kit.mcp.path:/mcp}")
 class KitMcpController(private val endpoint: McpEndpoint) {
@@ -159,7 +160,7 @@ class KitMcpController(private val endpoint: McpEndpoint) {
                 body = body,
                 identity = request.getAttribute(TOKEN_IDENTITY_ATTR) as? TokenIdentity,
                 authorization = request.getHeader("Authorization"),
-                path = request.requestURI,
+                path = requestPath(request),
                 principal = request.kitPrincipal(),
                 requestId = AuditContexts.current()?.requestId ?: Ulid.next(),
                 ip = request.remoteAddr.orEmpty(),

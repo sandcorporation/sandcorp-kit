@@ -28,6 +28,12 @@ interface UserDirectory : AuthUsers {
     /** 쓸 수 있는 비밀번호가 있는가(소셜 전용 계정은 거짓). */
     fun hasUsablePassword(userId: String): Boolean
 
+    /**
+     * 비밀번호가 바뀌면 달라지는 값 — 저장된 비밀번호 해시(또는 그 버전) 그대로. 키트가 서버 비밀로 다시 해시해 세션에 두고(Django 의 세션 인증 해시와 같은 뜻),
+     * 읽을 때 대조해 비밀번호를 바꾸거나 재설정한 뒤의 옛 세션을 끊는다. 비밀번호가 없는 계정은 빈 문자열.
+     */
+    fun passwordFingerprint(userId: String): String
+
     /** 새 비밀번호를 정한다. 규칙에 안 맞으면 [InvalidArgs]`(fields={password: […]})` 를 던진다. */
     fun setPassword(userId: String, password: String)
 
@@ -102,6 +108,7 @@ class SessionLogin(
         if (username != null) jdbc.update("DELETE FROM kit_auth_loginfailure WHERE \"key\" = ?", lockKey(username))
         session.remove(PENDING)
         session.signIn(user.id)
+        session[PASSWORD_MARK] = passwordMark(user.id)
         markRecentAuth(session)
         AuditRuntime.recorder?.recordChange("auth.login.succeeded", "user", user.id, meta = mapOf("method" to method), tenantId = null)
     }
@@ -154,10 +161,25 @@ class SessionLogin(
         step != null
     } == true
 
-    fun signedInUser(session: AuthSession): AuthUser {
-        val id = session.userId ?: throw Unauthenticated("로그인이 필요하다")
-        return users.byId(id) ?: throw Unauthenticated("로그인이 필요하다")
+    /** 세션에 두는 비밀번호 기반 표지 — 비밀번호가 바뀌면 달라진다. */
+    private fun passwordMark(userId: String): String = secrets.hash("session:$userId:" + users.passwordFingerprint(userId))
+
+    /**
+     * 세션이 가리키는 로그인 사용자 — 사용자가 없거나 비활성이거나 비밀번호 표지가 다르면(비밀번호 변경·재설정 뒤의 옛 세션) 세션을 끝내고 null.
+     * 세션을 읽는 모든 입구(스타터의 `KitSessionUser`·인가 화면 포함)가 이 한 길을 지난다.
+     */
+    fun sessionUser(session: AuthSession): AuthUser? {
+        val id = session.userId ?: return null
+        val user = users.byId(id)
+        val mark = session[PASSWORD_MARK] as? String
+        if (user == null || !user.active || mark == null || !java.security.MessageDigest.isEqual(mark.toByteArray(), passwordMark(id).toByteArray())) {
+            session.signOut()
+            return null
+        }
+        return user
     }
+
+    fun signedInUser(session: AuthSession): AuthUser = sessionUser(session) ?: throw Unauthenticated("로그인이 필요하다")
 
     fun logout(session: AuthSession) = session.signOut()
 
@@ -168,6 +190,7 @@ class SessionLogin(
     }
 
     fun hasRecentAuth(session: AuthSession): Boolean {
+        if (sessionUser(session) == null) return false // 끝난 세션의 최근 인증 표지는 쓰지 못한다
         val at = session[AUTH_AT] as? Double ?: return false
         return ts() - at in 0.0..settings().recentAuth.toDouble()
     }
@@ -210,6 +233,7 @@ class SessionLogin(
         requireRecentAuth(session)
         val user = signedInUser(session)
         setPassword(user.id, password)
+        session[PASSWORD_MARK] = passwordMark(user.id) // 현재 세션은 새 표지로 이어진다 — 다른 세션은 옛 표지라 거부된다
         AuditRuntime.recorder?.recordChange("auth.password.changed", "user", user.id, tenantId = null)
     }
 
@@ -290,6 +314,7 @@ class SessionLogin(
     companion object {
         const val AUTH_AT = "kit_auth_at"
         const val PENDING = "kit_auth_pending"
+        const val PASSWORD_MARK = "kit_auth_pwd"
     }
 }
 

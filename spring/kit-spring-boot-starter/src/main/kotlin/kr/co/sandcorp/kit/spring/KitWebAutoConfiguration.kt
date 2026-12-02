@@ -246,3 +246,13 @@ class KitErrorAdvice(private val boundary: ErrorBoundary) {
         return ResponseEntity.status(answer.status).headers(headers).body(answer.body)
     }
 }
+
+/** Spring Security 가 있으면 `hasPermission(...)` 이 키트 판단(스코프 → 객체 규칙 → 테넌트)을 쓰게 한다 — ID·타입으로 묻는 호출도 JPA 로 대상을 풀어 같은 판단을 하고, 못 풀면 거부한다. */
+@AutoConfiguration(after = [KitAutoConfiguration::class])
+@ConditionalOnClass(org.springframework.security.access.PermissionEvaluator::class)
+class KitPermissionEvaluatorAutoConfiguration {
+    @Bean
+    @ConditionalOnMissingBean(org.springframework.security.access.PermissionEvaluator::class)
+    fun kitPermissionEvaluator(perm: Perm, em: jakarta.persistence.EntityManager): org.springframework.security.access.PermissionEvaluator =
+        kr.co.sandcorp.kit.perm.KitPermissionEvaluator(perm, targets = kr.co.sandcorp.kit.perm.JpaTargetResolver(em))
+}

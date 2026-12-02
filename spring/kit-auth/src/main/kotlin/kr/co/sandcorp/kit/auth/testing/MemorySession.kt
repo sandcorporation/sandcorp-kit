@@ -60,6 +60,8 @@ class MemoryUsers : UserDirectory {
 
     override fun hasUsablePassword(userId: String) = rows[userId]?.password != null
 
+    override fun passwordFingerprint(userId: String): String = rows[userId]?.password.orEmpty()
+
     override fun setPassword(userId: String, password: String) {
         if (!passwordRule(password)) throw kr.co.sandcorp.kit.core.errors.InvalidArgs("비밀번호가 규칙에 맞지 않다", fields = mapOf("password" to listOf("too_short")))
         rows.getValue(userId).password = password

@@ -38,6 +38,15 @@ object KitRuntime {
         }
     }
 
+    /**
+     * 한 JVM 이 컨텍스트를 여럿 띄우는 시험 틀이 새 컨텍스트를 띄우기 전에 봉인을 푼다 — 컨텍스트마다 켜는 모듈이 달라 앞 컨텍스트가 봉인한 뒤에야
+     * 처음 쓰이는 모듈의 Registry·Slot 이 만들어질 수 있다. 운영은 컨텍스트가 하나라 쓰지 않는다(새 컨텍스트가 준비되면 스타터가 다시 봉인한다).
+     */
+    fun reopenForNewContext() {
+        ready = false
+        unsealedDepth = 0
+    }
+
     /** 시험이 봉인 뒤 상태로 돌아간다(벡터 `seal` 단계). */
     fun resealForTest() {
         requireTesting("resealForTest()")

@@ -13,6 +13,8 @@ import kr.co.sandcorp.kit.core.tenancy.TenantStatus
 import kr.co.sandcorp.kit.perm.Perm
 import kr.co.sandcorp.kit.perm.requirePrincipal
 import kr.co.sandcorp.kit.sheets.COMMIT_MODES
+import kr.co.sandcorp.kit.sheets.IMPORT
+import org.springframework.beans.factory.SmartInitializingSingleton
 import kr.co.sandcorp.kit.sheets.FileTooLarge
 import kr.co.sandcorp.kit.sheets.ImportService
 import kr.co.sandcorp.kit.sheets.MAX_BYTES
@@ -74,6 +76,10 @@ data class SheetsImportCommitted(val jobId: String, val specKey: String)
 @AutoConfigurationPackage(basePackages = ["kr.co.sandcorp.kit.sheets"]) // 가져오기 작업 엔티티를 JPA 가 읽게 한다
 @EnableConfigurationProperties(KitSheetsProperties::class)
 class KitSheetsAutoConfiguration {
+    /** 가져오기 전이표는 늦게 만들어진다 — 봉인(앱 준비 끝) 전에 만든다. */
+    @Bean
+    fun kitSheetsRegistries(): SmartInitializingSingleton = SmartInitializingSingleton { touchRegistries(IMPORT) }
+
     @Bean
     @ConditionalOnMissingBean
     fun sheetRegistry(): SheetRegistry = SheetRegistry()

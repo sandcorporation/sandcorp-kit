@@ -83,7 +83,13 @@ PATH_JOBS: Mapping[str, tuple[str, ...]] = {
         ".github/workflows/**",
     ),
     # Spring(Kotlin) 판: 소스·빌드, 두 구현이 함께 지키는 적합성 벡터, 이 검사 자체.
-    "spring": ("spring/**", "spec/vectors/**", "tools/ci_gate.py", ".github/workflows/**"),
+    "spring": (
+        "spring/**",
+        "spec/vectors/**",
+        "tools/ci_gate.py",
+        "tools/check_spring_tests.py",
+        ".github/workflows/**",
+    ),
 }
 JOBS = (*ALWAYS, *PATH_JOBS)
 # 두 모드 모두 바뀐 경로가 걸릴 때만 도는 잡(PR 한정 — main push·수동 실행은 전부).

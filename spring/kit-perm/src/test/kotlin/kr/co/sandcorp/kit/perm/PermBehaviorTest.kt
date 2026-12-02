@@ -178,6 +178,31 @@ class PermBehaviorTest {
     }
 
     @Test
+    fun `ID 와 타입으로 묻는 PermissionEvaluator 도 객체 규칙과 테넌트를 본다`() {
+        registerOwnerRule()
+        val other = tenants.create("t2").ref()
+        val mine = Doc(Ulid.next(), "kim").also { it.tenantId = tenant.id }
+        val foreign = Doc(Ulid.next(), "kim").also { it.tenantId = other.id }
+        TenantRuntime.with(tenant) { TransactionTemplate(transactions).executeWithoutResult { em.persist(mine) } }
+        TenantRuntime.with(other) { TransactionTemplate(transactions).executeWithoutResult { em.persist(foreign) } }
+        val evaluator = KitPermissionEvaluator(perm, targets = JpaTargetResolver(em))
+        val kim = TestingAuthenticationToken(principal("kim", setOf("doc.*")), null)
+        val lee = TestingAuthenticationToken(principal("lee", setOf("doc.*")), null)
+        for (who in listOf(kim, lee)) {
+            for (scope in listOf("doc.update", "doc.read")) {
+                assertEquals(evaluator.hasPermission(who, mine, scope), evaluator.hasPermission(who, mine.id, "Doc", scope), "객체 방식과 ID 방식의 판정이 같다: $scope")
+                assertEquals(evaluator.hasPermission(who, foreign, scope), evaluator.hasPermission(who, foreign.id, "Doc", scope), "다른 테넌트: $scope")
+            }
+        }
+        assertTrue(evaluator.hasPermission(kim, mine.id, "Doc", "doc.update"))
+        assertTrue(!evaluator.hasPermission(lee, mine.id, "Doc", "doc.update"), "객체 규칙")
+        assertTrue(!evaluator.hasPermission(kim, foreign.id, "Doc", "doc.update"), "다른 테넌트의 객체")
+        assertTrue(!evaluator.hasPermission(kim, "없는-id", "Doc", "doc.update"), "해석할 수 없는 대상은 거부")
+        assertTrue(!evaluator.hasPermission(kim, mine.id, "없는타입", "doc.update"), "해석할 수 없는 타입은 거부")
+        assertTrue(!KitPermissionEvaluator(perm).hasPermission(kim, mine.id, "Doc", "doc.read"), "해석기가 없으면 기본 거부")
+    }
+
+    @Test
     fun `owner 둘이 동시에 서로 강등하면 정확히 하나만 성공한다`() {
         repeat(5) { round ->
             listOf("kit_perm_roleassignment", "kit_core_membership").forEach { jdbc.update("delete from $it") }

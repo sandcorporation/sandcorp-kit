@@ -107,6 +107,46 @@ class SessionLoginTest {
     }
 
     @Test
+    fun `비밀번호를 바꾸면 다른 세션과 그 최근 인증은 거부되고 현재 세션은 이어진다`() = at {
+        val kim = users.add("kim", password = "pw-kim-12345")
+        val current = MemorySession()
+        val other = MemorySession()
+        login.loginPassword(current, "kim", "pw-kim-12345")
+        login.loginPassword(other, "kim", "pw-kim-12345")
+        assertTrue(login.hasRecentAuth(other))
+        login.changePassword(current, "새-비밀번호-1234")
+        assertEquals(kim.id, login.signedInUser(current).id, "현재 세션은 표지를 새로 고쳐 이어진다")
+        assertTrue(login.hasRecentAuth(current))
+        assertThrows(kr.co.sandcorp.kit.core.errors.Unauthenticated::class.java) { login.signedInUser(other) }
+        assertFalse(login.hasRecentAuth(other), "옛 세션의 최근 인증 표지도 무효")
+        assertNull(other.userId, "거부한 세션은 끝낸다")
+    }
+
+    @Test
+    fun `재설정을 마치면 모든 옛 세션이 거부된다`() = at {
+        users.add("kim", "kim@example.test", "pw-kim-12345")
+        val old = MemorySession()
+        login.loginPassword(old, "kim", "pw-kim-12345")
+        login.requestPasswordReset("kim@example.test")
+        login.confirmPasswordReset(reset.single().second.substringAfter("?token="), "새-비밀번호-1234")
+        assertThrows(kr.co.sandcorp.kit.core.errors.Unauthenticated::class.java) { login.signedInUser(old) }
+        assertFalse(login.hasRecentAuth(old))
+    }
+
+    @Test
+    fun `비활성화된 사용자의 세션은 거부된다`() = at {
+        val kim = users.add("kim", password = "pw-kim-12345")
+        val session = MemorySession()
+        login.loginPassword(session, "kim", "pw-kim-12345")
+        assertEquals(kim.id, login.signedInUser(session).id)
+        users.deactivate(kim.id)
+        assertNull(login.sessionUser(session))
+        assertThrows(kr.co.sandcorp.kit.core.errors.Unauthenticated::class.java) { login.signedInUser(session) }
+        assertFalse(login.hasRecentAuth(session))
+        assertNull(session.userId)
+    }
+
+    @Test
     fun `재설정 링크는 한 번만 쓰이고 지나면 거부되며 리프레시 패밀리가 끊긴다`() = at { clock ->
         val kim = users.add("kim", "kim@example.test", "pw-kim-12345")
         login.requestPasswordReset("nobody@example.test") // 계정이 없어도 조용히 끝난다
@@ -158,7 +198,7 @@ class SessionLoginTest {
         val gate = NetworkGate()
         val social = Social(harness.jdbc, harness.tx, gate, JwksCaches(gate), login, users, { emptyMap() })
         val kimSession = MemorySession().also { login.loginPassword(it, "kim", "pw-kim-12345") }
-        val leeSession = MemorySession().also { it.signIn(lee.id); login.markRecentAuth(it) }
+        val leeSession = MemorySession().also { login.completeLogin(it, lee) }
         val profile = SocialProfile("naver", "n-1")
         val linked = social.link(kimSession, profile)
         assertEquals(linked.id, social.link(kimSession, profile).id) // 같은 사용자면 그대로

@@ -68,6 +68,12 @@ class BearerBoundary(
         }
     }
 
+    /**
+     * 이 요청이 Bearer 로 인증하는 요청인가 — 토큰 값을 돌려준다. 헤더가 없거나 [applies] 가 아닌 경로(보호 경로 밖·`/oauth/`·`/.well-known/`)의 Bearer 는 없는 것과 같아 null.
+     * Bearer 필터와 CSRF 확인이 **이 한 함수**로 판정한다 — 두 경계가 달리 판단하지 못한다. [path] 는 컨텍스트 경로를 뺀 앱 안의 경로.
+     */
+    fun bearerFor(path: String, authorization: String?): String? = bearerToken(authorization)?.takeIf { applies(path) }
+
     /** 경로가 속한 자기 자원(없으면 issuer 설정의 audience). */
     fun audienceFor(path: String): String? = server?.resourceForPath(path)
 

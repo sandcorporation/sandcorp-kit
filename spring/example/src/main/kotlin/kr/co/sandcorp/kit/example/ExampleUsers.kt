@@ -25,6 +25,9 @@ class ExampleUsers(private val jdbc: JdbcTemplate, private val encoder: Password
 
     override fun hasUsablePassword(userId: String) = jdbc.query("SELECT password_hash FROM app_user WHERE id = ?", { rs, _ -> rs.getString(1) }, userId).firstOrNull() != null
 
+    override fun passwordFingerprint(userId: String): String =
+        jdbc.query("SELECT password_hash FROM app_user WHERE id = ?", { rs, _ -> rs.getString(1) }, userId).firstOrNull().orEmpty()
+
     override fun setPassword(userId: String, password: String) {
         if (password.length < 10) throw InvalidArgs("비밀번호가 규칙에 맞지 않다", fields = mapOf("password" to listOf("too_short")))
         jdbc.update("UPDATE app_user SET password_hash = ? WHERE id = ?", encoder.encode(password), userId)

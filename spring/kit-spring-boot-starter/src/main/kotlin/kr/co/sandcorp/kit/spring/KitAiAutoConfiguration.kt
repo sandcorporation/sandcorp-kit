@@ -3,6 +3,9 @@ package kr.co.sandcorp.kit.spring
 import jakarta.persistence.EntityManager
 import jakarta.servlet.http.HttpServletRequest
 import kr.co.sandcorp.kit.ai.ActionRegistry
+import kr.co.sandcorp.kit.ai.AI_RUNS
+import kr.co.sandcorp.kit.ai.AiSlots
+import org.springframework.beans.factory.SmartInitializingSingleton
 import kr.co.sandcorp.kit.ai.AiBudget
 import kr.co.sandcorp.kit.ai.AiEvents
 import kr.co.sandcorp.kit.ai.AiJson
@@ -131,6 +134,10 @@ data class KitAiEvent(val name: String, val id: String)
 @AutoConfigurationPackage(basePackages = ["kr.co.sandcorp.kit.ai"]) // AI 엔티티를 JPA 가 읽게 한다
 @EnableConfigurationProperties(KitAiProperties::class)
 class KitAiAutoConfiguration {
+    /** 제공자 슬롯·실행 전이표는 늦게 만들어진다 — 봉인(앱 준비 끝) 전에 만든다. */
+    @Bean
+    fun kitAiRegistries(): SmartInitializingSingleton = SmartInitializingSingleton { touchRegistries(AiSlots.PROVIDER, AI_RUNS) }
+
     @Bean
     @ConditionalOnMissingBean
     fun aiSettings(props: KitAiProperties): AiSettingsHolder = AiSettingsHolder(props)

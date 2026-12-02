@@ -14,6 +14,8 @@ import kr.co.sandcorp.kit.core.ext.SlotBindings
 import kr.co.sandcorp.kit.core.ext.SlotDenialRecorder
 import kr.co.sandcorp.kit.core.ext.TenantBindings
 import kr.co.sandcorp.kit.core.ext.TenantContext
+import kr.co.sandcorp.kit.core.outbox.OUTBOX
+import kr.co.sandcorp.kit.core.transitions.StateMachine
 import kr.co.sandcorp.kit.core.ops.OpsDeclarations
 import kr.co.sandcorp.kit.core.ops.OpsSettingsService
 import kr.co.sandcorp.kit.core.ops.OpsWriteGuard
@@ -33,6 +35,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.ApplicationContext
 import org.springframework.context.ApplicationEventPublisher
+import org.springframework.context.ApplicationListener
+import org.springframework.context.event.ContextRefreshedEvent
 import org.springframework.context.annotation.Bean
 import org.springframework.transaction.PlatformTransactionManager
 import kr.co.sandcorp.kit.audit.AuditHistory
@@ -64,6 +68,9 @@ import org.springframework.boot.hibernate.autoconfigure.HibernatePropertiesCusto
 import kr.co.sandcorp.kit.core.schema.KitSchemaOrdering
 import javax.sql.DataSource
 
+/** 늦게 만들어지는 등록부를 지금 만들도록 읽는다(값은 쓰지 않는다). 각 모듈의 자동 구성이 시작 때 부른다. */
+internal fun touchRegistries(@Suppress("UNUSED_PARAMETER") vararg registries: Any) {}
+
 /** 키트 코어를 앱에 조립한다. 앱이 같은 형식의 빈을 내면 앱의 것이 이긴다. */
 @AutoConfiguration(afterName = ["org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration"])
 @AutoConfigurationPackage(basePackages = ["kr.co.sandcorp.kit.core", "kr.co.sandcorp.kit.audit", "kr.co.sandcorp.kit.perm"]) // 키트 엔티티를 JPA 가 읽게 한다
@@ -72,6 +79,14 @@ class KitAutoConfiguration {
     /** `sandcorp.kit.testing` 을 확장 상태에 싣는다 — 시험 도구(`KitTesting.isolated`·override)가 읽는다. */
     @Bean
     fun kitRuntimeTesting(props: KitProperties): InitializingBean = InitializingBean { KitRuntime.testing = props.testing }
+
+    /** 앱이 모두 떠 모든 싱글톤이 초기화되면 확장 상태를 봉인한다 — 그 뒤의 Registry·Slot 등록은 [kr.co.sandcorp.kit.core.ext.RegistrySealed]. */
+    @Bean
+    fun kitRuntimeSeal(): ApplicationListener<ContextRefreshedEvent> = ApplicationListener {
+        // 늦게 만들어지는 등록부(전이표 등록 표·Outbox 전이표)는 봉인 전에 만들어 둔다 — 봉인 뒤 첫 사용에서 만들면 요청마다 실패한다.
+        touchRegistries(StateMachine.MACHINES, OUTBOX)
+        KitRuntime.seal()
+    }
 
     // --- 키트 표(Flyway) ---
 
