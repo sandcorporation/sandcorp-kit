@@ -45,6 +45,17 @@ def _sql(vendor: str, verb: str) -> str:
     return {"lock": "SELECT GET_LOCK(%s, 0)", "unlock": "SELECT RELEASE_LOCK(%s)"}[verb]
 
 
+def _call(connection: BaseDatabaseWrapper, sql: str, key: str | int) -> bool:
+    """잠금 함수 한 번 — 결과(잡았나·풀었나)의 참 거짓."""
+    cursor = connection.cursor()  # check_tenancy: allow — 잠금 함수만 부른다, 표를 읽지 않는다
+    try:
+        cursor.execute(sql, [key])
+        row = cursor.fetchone()
+    finally:
+        cursor.close()
+    return row is not None and bool(row[0])
+
+
 class DbLock:
     """db 백엔드의 이름 붙은 잠금 — 행이 없는 잠금이다(행이 있으면 `lock_row`).
 
@@ -67,10 +78,7 @@ class DbLock:
         connection = connections.create_connection(self._alias)
         connection.inc_thread_sharing()  # 타이머 스레드가 닫는다
         try:
-            with connection.cursor() as cursor:
-                cursor.execute(_sql(vendor, "lock"), [key])
-                row = cursor.fetchone()
-            got = row is not None and bool(row[0])
+            got = _call(connection, _sql(vendor, "lock"), key)
         except BaseException:
             connection.close()
             raise
@@ -107,8 +115,7 @@ class DbLock:
     @staticmethod
     def _close(session: _Session) -> None:
         try:
-            with session.connection.cursor() as cursor:
-                cursor.execute(_sql(session.vendor, "unlock"), [session.key])
+            _call(session.connection, _sql(session.vendor, "unlock"), session.key)
         finally:
             session.connection.close()  # 연결이 닫히면 서버도 잠금을 푼다
 
