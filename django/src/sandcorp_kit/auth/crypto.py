@@ -29,6 +29,13 @@ def hash_secret(value: str) -> str:
     return hmac.new(key, value.encode(), hashlib.sha256).hexdigest()
 
 
+def derive_secret(label: str, value: str) -> str:
+    """`value` 에서 서버 비밀로 정해지는 비밀 값(HMAC-SHA256, 43자) — 같은 입력은 늘 같은 값."""
+    key = hashlib.sha256(b"sandcorp-kit:auth:derive:" + settings.SECRET_KEY.encode()).digest()
+    digest = hmac.new(key, f"{label}:{value}".encode(), hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+
+
 def _fernet() -> Fernet:
     raw = auth_settings().key_encryption_key
     if not raw:

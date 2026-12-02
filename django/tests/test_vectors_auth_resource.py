@@ -20,7 +20,7 @@ from tests.vectors import Case, cases, load
 VECTOR = load("auth/resource-token.json")
 FIXTURES = VECTOR["fixtures"]
 KEYS = {"claims", "audience", "advance", "typ", "sign", "rotate_after_warmup"}
-KEYS |= {"jwks_down_after_warmup", "scope_map"}
+KEYS |= {"jwks_down_after_warmup", "scope_map", "issuer_config"}
 
 
 def _b64(data: Mapping[str, object]) -> str:
@@ -66,11 +66,14 @@ def test_resource_token(case: Case) -> None:
         tenant_claim=fixture["tenant_claim"],
     )
     clear_jwks_caches()
-    configured = fixture | ({"scope_map": case["scope_map"]} if "scope_map" in case else {})
+    configured = fixture | case.get("issuer_config", {})
+    configured |= {"scope_map": case["scope_map"]} if "scope_map" in case else {}
     settings = {"AUTH": {"MODES": ["resource_server"], "TRUSTED_ISSUERS": [configured]}}
     clock = FixedClock(datetime(2026, 3, 1, 9, 0, tzinfo=UTC))
     with override_settings(SANDCORP_KIT=settings), use_network(issuer.network), use_clock(clock):
-        validate_access_token(issuer.token("warmup"))
+        allowed = configured.get("typ", "at+jwt")
+        warmup_typ = allowed if isinstance(allowed, str) else allowed[0]
+        validate_access_token(issuer.token("warmup", typ=warmup_typ or None))
         if case.get("rotate_after_warmup"):
             issuer.rotate()
         if case.get("jwks_down_after_warmup"):

@@ -65,7 +65,7 @@ OPENID = "openid"
 
 
 class InvalidTargetError(OAuth2Error):
-    """RFC 8707 — `resource` 가 없거나 등록 안 됐거나 인가 때와 다르다."""
+    """RFC 8707 — `resource` 가 등록 안 됐거나 인가 때와 다르다(authorize 는 없어도 거절)."""
 
     error = "invalid_target"
 
@@ -125,6 +125,15 @@ def _scopes_ok(client: OAuthClient, scope: str) -> bool:
 def _resource_param(request: OAuth2Request) -> str | None:
     values = request.payload.datalist.get("resource", [])
     return values[0] if len(values) == 1 else None
+
+
+def _check_token_resource(request: OAuth2Request, bound: str) -> None:
+    """`/token` 의 `resource`(RFC 8707 은 선택): 없으면 grant 에 묶인 자원을 쓰고, 있으면 그 자원과
+    정확히 하나로 같아야 한다 — 다른 값·여러 값은 `invalid_target`."""
+    if not request.payload.datalist.get("resource"):
+        return
+    if _resource_param(request) != bound:
+        raise InvalidTargetError("resource does not match the authorization request")
 
 
 # ── 인가 코드 ─────────────────────────────────────────────────────────────
@@ -226,8 +235,7 @@ class _CodeGrant(grants.AuthorizationCodeGrant):
     def validate_token_request(self) -> None:
         super().validate_token_request()
         code = cast(_Code, self.request.authorization_code).row
-        if _resource_param(self.request) != code.resource:
-            raise InvalidTargetError("resource does not match the authorization request")
+        _check_token_resource(self.request, code.resource)
         version = issuer.lock_grant_version(code.user_id, code.client, code.tenant)
         if version != code.grant_version:
             raise InvalidGrantError("grant was revoked")
@@ -263,7 +271,13 @@ class _CodeGrant(grants.AuthorizationCodeGrant):
             created_at=now(),
         )
         return _token_response(
-            code.user, code.client, code.tenant, code.scope, code.resource, family, self.request
+            code.user,
+            code.client,
+            code.tenant,
+            code.scope,
+            code.resource,
+            issuer.new_refresh_token(family),
+            self.request,
         )
 
 
@@ -273,11 +287,9 @@ def _token_response(
     tenant: Tenant,
     scope: str,
     resource: str,
-    family: object,
+    refresh_token: str,
     request: OAuth2Request,
 ) -> dict[str, object]:
-    from sandcorp_kit.auth.models import RefreshTokenFamily
-
     access = issuer.mint_access_token(
         user=user,
         client=client,
@@ -291,7 +303,7 @@ def _token_response(
         "access_token": access,
         "expires_in": issuer.ACCESS_TTL,
         "scope": scope,
-        "refresh_token": issuer.new_refresh_token(cast(RefreshTokenFamily, family)),
+        "refresh_token": refresh_token,
     }
 
 
@@ -361,6 +373,9 @@ class _OpenID(OpenIDCode):
 @dataclass(frozen=True, slots=True)
 class _Refresh:
     row: RefreshToken
+    # 이 요청이 낸 토큰 문자열과, 회전 직후 유예 안에 다시 온 옛 토큰인지(`REFRESH_REUSE_GRACE`).
+    value: str = ""
+    replay: bool = False
 
     def check_client(self, client: KitClient) -> bool:
         return self.row.family.client_id == client.row.pk
@@ -374,14 +389,13 @@ class _RefreshGrant(grants.RefreshTokenGrant):
     INCLUDE_NEW_REFRESH_TOKEN = True
 
     def authenticate_refresh_token(self, refresh_token: str) -> _Refresh | None:
-        row = issuer.find_refresh_token(refresh_token)
-        return None if row is None else _Refresh(row)
+        found = issuer.find_refresh_token(refresh_token, cast(KitClient, self.request.client).row)
+        return None if found is None else _Refresh(found[0], refresh_token, found[1])
 
     def validate_token_request(self) -> None:
         super().validate_token_request()
         family = cast(_Refresh, self.request.refresh_token).row.family
-        if _resource_param(self.request) != family.resource:
-            raise InvalidTargetError("resource does not match the authorization request")
+        _check_token_resource(self.request, family.resource)
         if not family.client.active:
             raise InvalidGrantError()
         self.request.kit_grant_version = issuer.lock_grant_version(
@@ -393,6 +407,8 @@ class _RefreshGrant(grants.RefreshTokenGrant):
         return user if user.is_active else None
 
     def revoke_old_credential(self, refresh_token: _Refresh) -> None:
+        if refresh_token.replay:  # 유예 재전송 — 처음 쓴 시각을 그대로 둔다
+            return
         row = refresh_token.row
         row.used_at = now()
         row.save(update_fields=["used_at"])
@@ -405,14 +421,20 @@ class _RefreshGrant(grants.RefreshTokenGrant):
         expires_in: int | None = None,
         include_refresh_token: bool = True,
     ) -> dict[str, object]:
-        family = cast(_Refresh, self.request.refresh_token).row.family
+        presented = cast(_Refresh, self.request.refresh_token)
+        family = presented.row.family
+        successor = (
+            issuer.successor_of(presented.value)
+            if presented.replay
+            else issuer.new_refresh_token(family, rotated_from=presented.value)
+        )
         return _token_response(
             family.user,
             family.client,
             family.tenant,
             scope or family.scope,
             family.resource,
-            family,
+            successor,
             self.request,
         )
 
