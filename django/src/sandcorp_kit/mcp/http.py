@@ -9,7 +9,6 @@ POST 한 번 → JSON 한 답(SSE 없음, 세션 ID 없음). 검사 순서:
 from __future__ import annotations
 
 import json
-import logging
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -27,7 +26,7 @@ from sandcorp_kit.auth.resource import ACCESS_TOKEN_ATTR, reject, www_authentica
 from sandcorp_kit.auth.tokens import AccessToken
 from sandcorp_kit.core.clock import clock
 from sandcorp_kit.core.context import current_tenant_or_none
-from sandcorp_kit.core.errors import KitError, config_failure, error_response
+from sandcorp_kit.core.errors import KitError, error_response, http_config_answer
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.mcp import conf
 from sandcorp_kit.mcp.protocol import (
@@ -44,8 +43,6 @@ from sandcorp_kit.mcp.protocol import (
     kind_of,
 )
 from sandcorp_kit.mcp.registry import ToolContext
-
-log = logging.getLogger(__name__)
 
 VERSION_HEADER = "MCP-Protocol-Version"
 
@@ -76,19 +73,20 @@ def _resolved(
     except KitError as failure:
         return failure.response()
     except ImproperlyConfigured as failure:
-        config_failure("mcp-principal", failure)
-        return _resolver_failed()
-    except Exception as failure:  # 예외 문장은 남기지 않는다 — 요청의 자격 증명이 섞일 수 있다
-        log.error("MCP 주체 해석기 실패: %s", type(failure).__name__)
-        return _resolver_failed()
+        return http_config_answer(request, failure)
+    except Exception as failure:
+        # 예외 문장은 남기지 않는다(요청의 자격 증명이 섞일 수 있다) — 클래스 이름만
+        return http_config_answer(
+            request, ImproperlyConfigured(f"MCP 주체 해석기가 {type(failure).__name__} 로 실패했다")
+        )
     if not isinstance(principal, Principal):
-        log.error("MCP 주체 해석기가 Principal 이 아닌 값을 돌려줬다: %s", type(principal).__name__)
-        return _resolver_failed()
+        return http_config_answer(
+            request,
+            ImproperlyConfigured(
+                f"MCP 주체 해석기가 Principal 이 아닌 {type(principal).__name__} 을 돌려줬다"
+            ),
+        )
     return replace(principal, via="mcp")
-
-
-def _resolver_failed() -> HttpResponse:
-    return error_response("internal_error", "주체를 확인하지 못했다", 500)
 
 
 def _principal(request: HttpRequest) -> tuple[Principal | HttpResponse, AccessToken | None]:
@@ -96,8 +94,7 @@ def _principal(request: HttpRequest) -> tuple[Principal | HttpResponse, AccessTo
     try:
         resolver = conf.principal_resolver()
     except ImproperlyConfigured as failure:
-        config_failure("mcp-principal", failure)
-        return _resolver_failed(), None
+        return http_config_answer(request, failure), None
     if resolver is not None:
         return _resolved(resolver, request), None
     access = cast(AccessToken | None, getattr(request, ACCESS_TOKEN_ATTR, None))

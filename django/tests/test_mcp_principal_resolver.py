@@ -209,7 +209,7 @@ def test_bad_resolver_path_closes_with_alert(mcp_entry: str) -> None:
     finally:
         kit_ops_alert.disconnect(listen)
     assert response.status_code == 500 and response.json()["error"] == "internal_error"
-    assert alerts == ["mcp-principal"]  # 키트 Bearer 경로로 되돌아가지 않고 닫는다
+    assert alerts == ["http"]  # 키트 Bearer 경로로 되돌아가지 않고 닫는다
     assert "kit_mcp.E003" in errors
 
 

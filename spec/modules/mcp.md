@@ -57,7 +57,7 @@ Streamable HTTP 한 엔드포인트. POST 한 번에 JSON 한 답 — SSE·세�
 - 설정되면 5번 단계(Bearer 토큰·`aud`·`current_principal`) **전체**가 해석기로 바뀐다. `request.kit_access_token` 을 읽지 않고(`ToolContext.access` 는 `None`), 인증(401)·`aud`·발급자 검사는 해석기를 부르기 전에 앱이 끝냈다고 본다. 앞단 검사 1~4(메서드·`Origin`·본문 크기·버전)는 해석기 앞에서 그대로 돈다. 해석기는 요청당 한 번 불린다(배치 안 메시지마다 아니다).
 - 반환한 `Principal` 의 `via` 는 늘 `mcp` 로 고정한다. `user_id`·`tenant_id` 는 `None` 이어도 된다. `scopes` 는 반환값 그대로 `tools/list`·`tools/call` 의 스코프 검사에 쓰인다. 감사·보안 기록의 행위자도 이 주체다.
 - 거부는 `KitError` 를 던진다 — 그 응답(`failure.response()`)을 그대로 쓴다(예: `Unauthenticated` → 401 `unauthenticated`).
-- 그 밖의 예외, `Principal` 이 아닌 반환값, 점 경로가 틀려 부를 수 없는 설정은 **500 `internal_error`**(`{"error": "internal_error", "message": "주체를 확인하지 못했다"}`, 내용 없음)로 닫는다 — 전파해 500 HTML 이 되지도, 키트 Bearer 경로로 되돌아가지도 않는다. 예외 문장은 로그에 남기지 않고(클래스 이름만 — 요청의 자격 증명이 섞일 수 있다), 설정 오류는 운영 알림 `kit_ops_alert`(경계 `mcp-principal`).
+- 그 밖의 예외, `Principal` 이 아닌 반환값, 점 경로가 틀려 부를 수 없는 설정은 **500 `internal_error`**(`errors.http_config_answer` — `{"error": "internal_error", "message": "내부 오류가 났다"}`, 내용 없음)로 닫는다 — 전파해 500 HTML 이 되지도, 키트 Bearer 경로로 되돌아가지도 않는다. 예외 문장은 로그에 남기지 않고(클래스 이름만 — 요청의 자격 증명이 섞일 수 있다), 운영 알림 `kit_ops_alert`(경계 `http` — `errors.http_config_answer`, 오류 형식 `내부 오류가 났다`).
 - 시스템 검사 `kit_mcp.E003`: 점 경로를 읽지 못하거나 부를 수 없는 값.
 - 처리기에 앱 정보를 넘기는 길은 `ToolContext.request`·`state`(「ToolContext」)다.
 
@@ -268,7 +268,7 @@ ModelToolset(
 
 ### 호출 감사 대체 `CALL_AUDIT`
 
-이미 자기 감사 표를 가진 앱이 키트의 `mcp.tool.called` 행 대신 `begin`·`finish` 한 쌍을 쓰게 한다. 점 경로는 두 함수를 가진 **모듈**, 또는 `begin`·`finish` 속성을 가진 **객체**(클래스면 인자 없이 만든 인스턴스)를 가리킨다.
+이미 자기 감사 표를 가진 앱이 키트의 `mcp.tool.called` 행 대신 `begin`·`finish` 한 쌍을 쓰게 한다. 점 경로는 두 함수를 가진 **모듈**, 또는 `begin`·`finish` 속성을 가진 **객체**(클래스면 호출마다 인자 없이 만든 인스턴스 — 호출 사이 상태가 필요하면 모듈이나 만들어 둔 객체를 가리킨다)를 가리킨다.
 
 | 호출 | 부르는 때 | 넘기는 값 |
 |---|---|---|
