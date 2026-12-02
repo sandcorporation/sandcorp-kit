@@ -114,7 +114,7 @@ authkit `login` 이식. 제공자마다 기능을 선언한다(`ProviderCaps(oid
 
 ### 외부 신원
 
-`ExternalIdentity(user, provider, provider_sub, email, email_verified, display_name, linked_at)`, `(provider, provider_sub)` 유일.
+`ExternalIdentity(user, provider, provider_sub, email, email_verified, display_name, linked_at)`, `(provider, provider_sub)` 유일. `provider_sub` 는 글자 그대로 비교한다(「외부 식별자 비교」).
 
 - 연결: 최근 인증. 다른 사용자에 이미 연결된 신원이면 409 `identity_in_use`(보안 기록 `auth.identity.link_refused`). 같은 사용자면 그대로.
 - 해제: 최근 인증. 비밀번호가 없는(`has_usable_password()` 거짓) 사용자의 마지막 신원은 409 `last_identity`. 남의 신원은 404.
@@ -186,6 +186,15 @@ MCP 도구·`require_scope`·`check()` 는 `<자원>.<동작>` 스코프만 받�
 | `FederatedSubject` | `iss`, `sub`, `user`, `created_at`. `(iss, sub)` 유일 |
 | `FederatedClient` | `iss`, `client_id`, `name`, `active`. `(iss, client_id)` 유일 |
 | `ClientRoleAssignment` | `client`, `tenant`, `role`(`kit_perm.Role`), `granted_at`. `(client, tenant, role)` 유일 |
+
+#### 외부 식별자 비교
+
+외부에서 온 식별자 열 — `FederatedSubject.iss`·`sub`, `FederatedClient.iss`·`client_id`, `ExternalIdentity.provider_sub`, `OAuthClient.client_id` — 은 대소문자·악센트·끝 공백까지 **글자 그대로** 비교하고 유일 제약도 그렇게 건다(`sandcorp_kit.core.dbfields.ExactCharField`). MySQL 기본 collation(`utf8mb4_0900_ai_ci`)은 `alice` 와 `ALICE` 를 같다고 봐서 외부 발급자의 `sub=ALICE` 가 `sub=alice` 의 다른 사용자로 풀렸다.
+
+- MySQL: 열에 NO PAD 이진 collation `utf8mb4_0900_bin`(8.0.17+). MariaDB: `utf8mb4_nopad_bin`(10.2+ — 지원 하한 10.5 에 있다). PostgreSQL·SQLite: 열 정의 그대로(원래 이진 비교).
+- `utf8mb4_bin` 은 PAD SPACE 라 끝 공백을 무시하므로(`bob` = `bob␠`) 쓰지 않는다. **MySQL 8.0.17 미만은 지원하지 않는다** — NO PAD 이진 collation 이 없다. 시스템 검사 `kit_core.E161`(`check --database`·`migrate`)이 막고, 검사를 건너뛰어도 `kit_auth.0006` 과 열 정의가 `NotSupportedError` 로 멈춘다.
+- 기존 행은 그대로 유효하다 — 이진 비교는 옛 collation 보다 더 잘게 가르기만 하므로 옛 유일 제약 아래 있던 행이 새 제약에서 충돌할 수 없다. 되돌리기(0005)는 대소문자만 다른 행이 생긴 뒤에는 유일 제약 때문에 실패한다.
+- 소문자화 같은 정규화는 하지 않는다 — 발급자가 준 값이 곧 키다.
 
 ### 보호 자원 메타데이터
 

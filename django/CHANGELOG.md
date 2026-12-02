@@ -1,16 +1,6 @@
 # 변경 기록 — sandcorp-kit (Django)
 
-## 0.3.0
-
-MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 지금 동작 그대로다.
-
-- `MCP["PRINCIPAL_RESOLVER"]`(#128): 앱이 인증을 끝낸 요청을 위한 주체 해석기 `resolve(request) -> Principal`. 설정되면 토큰 읽기·`aud` 검사·`current_principal` 대신 이것이 주체를 정한다(`via` 는 `mcp` 고정). `KitError` 는 그 응답 그대로, 그 밖의 오류는 500 `internal_error` 로 닫는다. 시스템 검사 `kit_mcp.E003`.
-- `MCP["LIST"]`(#129): `"visible"`(기본) | `"all"` — `tools/list` 를 스코프로 거를지. `tools/call` 의 스코프 검사는 그대로. 시스템 검사 `kit_mcp.E004`.
-- `Tool.confirm="app"`(#130): 앱 소유 2단계 확인. 키트는 `confirm_token` 을 꺼내 `ToolContext.confirm_token`(새 칸)으로 넘기고 처리기를 한 번만 부른다. `Tool.confirm_description`.
-- `MCP["CALL_AUDIT"]`(#131): 호출 감사 대체 `begin`·`finish`. `begin` 에는 `AUDIT_ARGS` 제한을 거친 인자 사본이 가고, 훅이 실패해도 도구 결과·감사가 빠지지 않는다(키트 감사 행이 대신 남는다). 시스템 검사 `kit_mcp.E005`·`W002`.
-- 비동기(#132): `Tool.handler`·`preview` 가 코루틴이면 await, `http.async_endpoint`·`mcp_urls(asynchronous=True)`. 동기·async 엔드포인트가 같은 본체를 쓴다.
-
-## 0.1.0 (미출시)
+## 0.1.0
 
 - 코어(K01–K03): 테넌트·주체, 목록 규약(`?filter`·`?ordering`·커서), 오류 형식 `KitError`, 필드 공개.
 - 감사(K04): `AuditEvent`·`SecurityEvent`·`track(fields=)`·해시 사슬.
@@ -21,6 +11,12 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 - 납품 묶음(K24): `tools/kit-vendor` — 휠·sdist·npm tgz·전체 소스·`SHA256SUMS`, `--with-deps`.
 - 관문(Y12): `core.outbound` — 바깥 HTTP 는 전송기(`public`·`configured`)만, CIMD 가 처음 옮김. ruff banned-api 에 HTTP·소켓 모듈.
 - 관문 이전 — 인증(Y13): 소셜 토큰·사용자 정보(`configured`, `client_secret` 은 `FormField`, 액세스 토큰은 `bearer_to`)·JWKS(issuer 와 같은 출처면 `configured`, 다르면 `public`)가 전송기로. `AUTH.HTTP_TRANSPORT`·`auth.outbound.use_transport` 를 빼고 시험은 `use_network(fakes.network)`.
+- 물결 1(A01·A02): `AUTH["LOGIN_ID_IN_AUDIT"]`(`raw`·`hash`·`omit`, 기본 `raw`) — 실패·잠금 감사의 로그인 아이디. `AUDIT["TRUSTED_PROXIES"]`·`AUDIT["IP_STORAGE"]` — 감사 요청 IP(신뢰 프록시의 `X-Forwarded-For`). 기본값은 지금 동작 그대로.
+- 관리자 UI(K21–K23): `@sandcorp-kit/ui` — 타입 다섯 테마·`AppShell`·목록·상세·대시보드·자동화·가져오기 구성요소, 데모 프런트.
+- 코어 확장(X01–X04, #116): `core.ext` — `Slot`·`Slots`·`Adapter`·`Registry`, 알림 채널·AI 제공자·MCP 도구 등의 이전, 계정·테넌트 바인딩 `SlotBinding`(`kit_core.0006`), `manage.py kit_slots`, 점검 `kit_core.E151`·`E152`.
+- 코어 도메인 도구(Y01–Y18, #110): 오류 갈래(`core.errors`)와 경계별 이전, 상태 전이표(`core.transitions`), `PhoneNumber`, `OptOut` 정규화, AI·솔라피 바깥 호출의 관문 이전, 운영 설정(`core.ops`·`OpsSettings`), 이벤트 구독(`core.events`·`ProcessedEvent`).
+- 기존 결함 고침(사슬 E, #115): 임대 마감 확인(#81), 재집기 뒤 lookup 대기 영속화(#80, `Outbox.lookup_first`), 가져오기 주인 조건(#82·#70).
+- 라이선스·고지 정리(W01–W06, #109): `LICENSE` 조항, `NOTICE`, 처리 이력·자동화 화면의 표시값.
 
 ### 올릴 때
 
@@ -28,3 +24,31 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 - 표시값(W03): 감사 타임라인 `action_label`·`labels`·`shown`, AI 실행 주체 표시 「AI」. 자동화 규칙·제안의
   `*_label`, 연결의 `label`·`kind_label`·`status_label`·`abilities`(설정 `AI.LABELS`). fake 답의 `[fake] ` 접두어와
   규칙 사유의 이벤트 코드를 뺐다.
+
+## 0.2.0
+
+- 물결 2(A03, #123): `TRUSTED_ISSUERS[i]["scope_map"]` — 발급자 스코프를 키트 스코프 패턴으로 한 번 옮긴다. `AccessToken.scopes` 는 매핑 뒤, `raw_scopes` 가 발급자 원본. 시스템 검사 `kit_auth.E004`.
+- 물결 2(A04, #124): MCP `ToolContext` 에 `access`·`request`·`state`(기본값 있음 — 네 칸 생성식 그대로). `tools/call` 마다 `state` 를 새로 둔다.
+- 물결 2(A05, #125): `federated_user` 첫 연결 경합 — 행 만들기를 `atomic()` 으로 하고 유일 제약 위반이면 잠금 읽기로 `(iss, sub)` 를 다시 읽는다(같은 사용자면 성공, 다르면 `unmapped_subject`). `ON_FIRST_FEDERATED_LOGIN` 훅은 멱등이어야 한다.
+- 물결 2(A06, #126): `AUTH["PROTECTED_PATHS"]` — 접두의 경로 경계에 맞는 경로에서만 Bearer 를 읽는다. 없거나 비면 전 경로(지금 동작). `kit_auth.E003`·`W007`.
+- 물결 2(A07, #127): `MCP["AUDIT_ARGS"]`(감사에 남길 인자 키)·`MCP["AUDIT_READ_TOOLS"]`(`all`·`off`·0~1 비율). `kit_mcp.E001`·`E002`.
+- 고침(#138): MySQL·MariaDB 에서 외부 식별자(`FederatedSubject.iss`·`sub`, `FederatedClient.iss`·`client_id`, `ExternalIdentity.provider_sub`, `OAuthClient.client_id`)를 대소문자·끝 공백까지 구분한다(`core.dbfields.ExactCharField`, 마이그레이션 `kit_auth.0006`). 이전에는 MySQL 기본 collation 이 `sub=ALICE` 를 `alice` 의 사용자로 풀었다. NO PAD 이진 collation 을 쓴다 — MySQL `utf8mb4_0900_bin`, MariaDB `utf8mb4_nopad_bin`(10.2+, 지원 하한 10.5 에 있다). PostgreSQL·SQLite 열 정의는 그대로.
+- 지원 하한(#138): **MySQL 8.0.17 미만은 지원하지 않는다**(NO PAD 이진 collation 이 없다). 시스템 검사 `kit_core.E161` 이 `check --database`·`migrate` 에서 막고, 검사를 건너뛰어도 `kit_auth.0006` 이 `NotSupportedError` 로 멈춘다 — PAD SPACE 로 조용히 넘어가지 않는다. MariaDB 는 영향 없다.
+
+### 올릴 때
+
+- `kit_auth.0006` 은 MySQL·MariaDB 에서 여섯 열의 collation 을 바꾼다. 모델마다 `ALTER TABLE … MODIFY` 한 문장(모두 네 문장 — `FederatedSubject`·`FederatedClient` 는 두 열을 한 문장으로 묶어 표를 한 번만 다시 만든다). `MODIFY` 는 ALGORITHM=COPY(INPLACE 불가)라 복사하는 동안 그 표의 쓰기가 막히고 시간은 행 수에 비례한다 — 쓰기가 적은 때에 적용한다.
+- MySQL DDL 은 트랜잭션이 아니다. 문장 사이에서 실패하면 앞 표는 이미 바뀐 채 `kit_auth.0006` 이 미적용으로 남는다. 원인을 고치고 다시 `migrate` 하면 같은 결과로 끝난다(멱등).
+- 기존 행은 그대로 유효하다 — 이진 비교는 옛 collation 보다 더 잘게 가르기만 해서 옛 유일 제약 아래의 행이 충돌할 수 없다. 되돌리기(0005)는 대소문자만 다른 행이 생긴 뒤에는 유일 제약 때문에 실패한다.
+- MySQL 8.0.17 미만 서버는 `migrate` 가 `kit_core.E161` 로 멈춘다. MySQL 8.0.17 이상 또는 MariaDB 10.5 이상으로 올린 뒤 적용한다.
+- 설정을 더하지 않으면 물결 2 의 동작은 이전과 같다.
+
+## 0.3.0
+
+MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 지금 동작 그대로다.
+
+- `MCP["PRINCIPAL_RESOLVER"]`(#128): 앱이 인증을 끝낸 요청을 위한 주체 해석기 `resolve(request) -> Principal`. 설정되면 토큰 읽기·`aud` 검사·`current_principal` 대신 이것이 주체를 정한다(`via` 는 `mcp` 고정). `KitError` 는 그 응답 그대로, 그 밖의 오류는 500 `internal_error` 로 닫는다. 시스템 검사 `kit_mcp.E003`.
+- `MCP["LIST"]`(#129): `"visible"`(기본) | `"all"` — `tools/list` 를 스코프로 거를지. `tools/call` 의 스코프 검사는 그대로. 시스템 검사 `kit_mcp.E004`.
+- `Tool.confirm="app"`(#130): 앱 소유 2단계 확인. 키트는 `confirm_token` 을 꺼내 `ToolContext.confirm_token`(새 칸)으로 넘기고 처리기를 한 번만 부른다. `Tool.confirm_description`.
+- `MCP["CALL_AUDIT"]`(#131): 호출 감사 대체 `begin`·`finish`. `begin` 에는 `AUDIT_ARGS` 제한을 거친 인자 사본이 가고, 훅이 실패해도 도구 결과·감사가 빠지지 않는다(키트 감사 행이 대신 남는다). 시스템 검사 `kit_mcp.E005`·`W002`.
+- 비동기(#132): `Tool.handler`·`preview` 가 코루틴이면 await, `http.async_endpoint`·`mcp_urls(asynchronous=True)`. 동기·async 엔드포인트가 같은 본체를 쓴다.
