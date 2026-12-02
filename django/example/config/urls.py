@@ -21,6 +21,9 @@ urlpatterns = [
     path("", include(resource_urls())),
     path("", include(oauth_urls())),
     path("", include(mcp_urls())),
+    path(
+        "", include(mcp_urls("mcp/async", asynchronous=True))
+    ),  # ASGI 서비스용 같은 규칙의 async 판
     path("kit/notify/webhooks/", include(webhook_urls())),
     path("kit/ops/", include(ops_urls(current_principal))),
     path("kit/perm/", include(perm_urls(current_principal))),

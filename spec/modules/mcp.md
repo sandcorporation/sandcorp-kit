@@ -22,7 +22,7 @@ SANDCORP_KIT["MCP"] = {
 
 `RESOURCE` 가 없으면 요청 때 `ImproperlyConfigured`. 설정은 부를 때마다 읽는다.
 
-Django: 앱 `sandcorp_kit.mcp`(라벨 `kit_mcp`), 주소 `path("", include(mcp_urls()))` → `/mcp`.
+Django: 앱 `sandcorp_kit.mcp`(라벨 `kit_mcp`), 주소 `path("", include(mcp_urls()))` → `/mcp`. ASGI 로 서비스하고 처리기가 코루틴이면 `mcp_urls(asynchronous=True)` — 「비동기」.
 앱 준비 때 설치된 앱마다 `mcp_tools` 모듈을 읽어 도구를 등록한다.
 
 ## 전송
@@ -68,6 +68,18 @@ Streamable HTTP 한 엔드포인트. POST 한 번에 JSON 한 답 — SSE·세�
 - JSON-RPC 오류도 HTTP 200 + `error`. 예외: 단일 요청의 스코프 밖 도구 호출(「스코프」).
 - 무상태라 `notifications/initialized` 전에 온 요청도 받는다.
 - 받은 토큰을 다른 상류 API 로 넘기지 않는다.
+
+### 비동기 `async_endpoint`
+
+ASGI 로 서비스하고 `Tool.handler`·`preview` 가 코루틴인 앱을 위한 입구. **처리기를 동기·코루틴 어느 쪽으로 써도 되고**(코루틴 함수면 await), 두 엔드포인트가 같은 규칙을 같은 응답으로 낸다.
+
+- `http.async_endpoint`(`mcp_urls(asynchronous=True)` 의 뷰, 이름 `kit-mcp-async`)는 `endpoint` 와 **같은 본체**(`_serve`)를 `sync_to_async(thread_sensitive=True)` 한 곳에서 돌린다. 앞단 검사 1~8·주체 해석기·목록 정책·확인·승인 큐·감사(`AUDIT_ARGS`·`AUDIT_READ_TOOLS`·`CALL_AUDIT`)·인자 제한·배치가 두 입구에서 같은 코드다.
+- DB 를 만지는 부분(감사 저장·보안 기록·테넌트 문맥·확인 토큰)과 동기 훅(`PRINCIPAL_RESOLVER`·`CALL_AUDIT`)은 그 작업 스레드에서 불린다. `thread_sensitive` 스레드는 Django 가 요청 끝(`request_finished`)에 DB 연결을 닫는 바로 그 스레드라, 키트가 따로 스레드·연결을 열어 남기지 않는다.
+- 코루틴 처리기·미리보기는 요청의 **이벤트 루프에서** await 한다(작업 스레드가 `async_to_sync` 로 루프에 넘긴다). 처리기 안의 ORM 은 앱이 `sync_to_async` 로 부른다.
+- 요청마다 주체·테넌트·감사 문맥(`contextvars`)이 따로다 — 동시 요청 둘이 처리기 안에 함께 있어도 서로 섞이지 않는다. 같은 `ToolContext` 칸(`request`·`state`·`access`)을 본다.
+- 처리기 예외는 동기판과 같다: `result.isError` + `internal_error`(예외 문장 없음), 감사 `tool_error`.
+
+**동기 `endpoint` 가 코루틴 처리기를 만났을 때**: 이벤트 루프가 없는 스레드(WSGI·Django 가 ASGI 에서 동기 뷰를 돌리는 작업 스레드)면 `async_to_sync` 로 실행한다 — 코루틴은 그 호출을 넘겨받은 이벤트 루프(없으면 새 루프)에서 돈다. **이벤트 루프가 이미 도는 스레드에서 불렸으면**(루프를 막으면 데드락) 기다리지 않고 설정 오류 `ImproperlyConfigured`("`async_endpoint` 를 쓴다")로 거절한다 — 처리기 안의 설정 오류와 같은 길이라 `result.isError` + `internal_error`, 운영 알림(경계 `mcp-tool`), 감사 `tool_error`.
 
 ## 프로토콜
 
@@ -297,6 +309,7 @@ ModelToolset(
 ## 시험 도구
 
 `tests/mcp.py`(저장소 시험): `mcp_settings(mcp, resources)`, `kit_token(user, client, tenant, scope=, resource=)`(동의 화면 없이 키트 발급 토큰), `rpc(method, params)`, `post(client, body, token=)`.
+두 입구 공용 시험 표: `send(entry, body, …)`(`entry` = `sync`·`async`), 루트 `conftest.py` 의 `mcp_entry` 매개변수가 `ENTRIES` 로 시험을 두 번 돌린다. `app_mcp(**설정)`·`send_as(entry, body, scopes)` 는 주체 해석기로 토큰 없이 주체를 정한다(`tests/mcp_principal.py`).
 `sandcorp_kit.mcp.registry.registered(*tools)` 는 도구를 잠깐 더한다(시험 전용).
 
 ## 범위 밖(이 판)

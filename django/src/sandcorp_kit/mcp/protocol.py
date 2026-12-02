@@ -13,7 +13,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
+import inspect
 import json
 import logging
 import time
@@ -21,6 +23,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Literal, cast
 
+from asgiref.sync import async_to_sync
 from django.core.exceptions import ImproperlyConfigured
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import DEFAULT_DB_ALIAS
@@ -240,7 +243,7 @@ def _call(message_id: object, params: Mapping[str, object], session: Session) ->
         else:
             if entry.confirm is True:  # 토큰은 실행 전에 쓴다 — 실행이 실패해도 다시 쓰지 못한다
                 confirm.redeem(cast(str, token), entry.name, principal, _digest(parsed))
-            value = entry.handler(context, parsed)
+            value = _settle(entry.handler(context, parsed))
             outcome = "ok"
     except confirm.ConfirmRejected as failure:
         confirm.record_rejection(entry.name, failure)
@@ -257,6 +260,31 @@ def _call(message_id: object, params: Mapping[str, object], session: Session) ->
         return _result(message_id, _internal_error())
     record.end(outcome, None)
     return _result(message_id, _tool_result(value))
+
+
+def _settle(value: object) -> object:
+    """코루틴 처리기·미리보기의 결과를 기다린다(동기 처리기는 값 그대로).
+
+    동기 코드가 `async_to_sync` 로 코루틴을 돌린다 — `async_endpoint` 는 이 동기 경로를 작업
+    스레드에서 부르므로 코루틴은 그 요청의 이벤트 루프에서 돈다. 이벤트 루프가 이미 도는 스레드에서
+    동기 엔드포인트를 불렀으면(루프를 막으면 데드락) 기다리지 않고 설정 오류로 거절한다."""
+    if not inspect.isawaitable(value):
+        return value
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+    else:
+        if inspect.iscoroutine(value):
+            value.close()  # 안 기다린 코루틴 경고를 남기지 않는다
+        raise ImproperlyConfigured(
+            "코루틴 처리기는 이벤트 루프 안의 동기 엔드포인트로 못 부른다 — async_endpoint 를 쓴다"
+        )
+
+    async def wait() -> object:
+        return await value
+
+    return async_to_sync(wait)()
 
 
 def _propose(entry: Tool, context: ToolContext, parsed: BaseModel) -> dict[str, object]:
@@ -283,7 +311,7 @@ def _digest(parsed: BaseModel) -> str:
 def _ask_confirm(
     entry: Tool, context: ToolContext, parsed: BaseModel, shown: Mapping[str, object]
 ) -> dict[str, object]:
-    preview = dict(shown) if entry.preview is None else entry.preview(context, parsed)
+    preview = dict(shown) if entry.preview is None else _settle(entry.preview(context, parsed))
     token, expires = confirm.issue(entry.name, context.principal, _digest(parsed))
     return {
         "status": "confirm_required",

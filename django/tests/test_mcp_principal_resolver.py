@@ -19,7 +19,7 @@ from sandcorp_kit.core.errors import Unauthenticated
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.signals import kit_ops_alert
 from sandcorp_kit.mcp.registry import TOOLS, Tool, ToolContext
-from tests.mcp import base_mcp, mcp_settings, rpc, send
+from tests.mcp import ENTRY_PATH, base_mcp, mcp_settings, rpc, send
 from tests.mcp_principal import CALLS, PROBE, PROBED, RESOLVER, SECRET
 
 if TYPE_CHECKING:
@@ -105,7 +105,9 @@ def test_every_method_works_without_bearer(mcp_entry: str) -> None:
     assert called["via"] == "mcp"  # 해석기가 web 이라 해도 mcp 로 고정
     assert called["scopes"] == ["thing.read", "thing.write"]  # 반환값 그대로
     assert called["access"] is None  # 토큰을 읽지 않는다
-    assert called["path"] == "/mcp" and called["app_header"] == "mina"  # ToolContext.request
+    assert (
+        called["path"] == ENTRY_PATH[mcp_entry] and called["app_header"] == "mina"
+    )  # ToolContext.request
 
 
 @pytest.mark.usefixtures("resolver_on")
@@ -116,7 +118,7 @@ def test_batch_uses_the_resolved_principal_per_request(mcp_entry: str) -> None:
     assert _structured(first)["sub"] == "mina"
     assert [t["name"] for t in listing["result"]["tools"]] == ["t_read"]  # 스코프로 거른다
     assert ping["result"] == {}
-    assert CALLS == ["/mcp"]  # 요청당 한 번 — 배치 안 메시지마다 다시 부르지 않는다
+    assert [ENTRY_PATH[mcp_entry]] == CALLS  # 요청당 한 번 — 배치 안 메시지마다 다시 부르지 않는다
 
 
 @pytest.mark.usefixtures("resolver_on")

@@ -3,6 +3,7 @@
 POST 한 번 → JSON 한 답(SSE 없음, 세션 ID 없음). 검사 순서:
 메서드(405) → `Origin`(403) → 본문 크기(413) → `MCP-Protocol-Version`(400) → Bearer·`aud`(401)
 → JSON(400) → 배치 규칙(400) → 메시지 처리(200·202·403).
+`endpoint`(동기)와 `async_endpoint`(ASGI)는 같은 본체(`_serve`)를 쓴다.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from typing import cast
 
+from asgiref.sync import sync_to_async
 from django.core.exceptions import ImproperlyConfigured
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.urls import URLPattern, path
@@ -118,8 +120,9 @@ def _version(request: HttpRequest) -> str | None:
     return value if value in SUPPORTED_VERSIONS else None
 
 
-@csrf_exempt
-def endpoint(request: HttpRequest) -> HttpResponse:
+def _serve(request: HttpRequest) -> HttpResponse:
+    """엔드포인트 본체 — `endpoint`·`async_endpoint` 가 둘 다 이것 하나를 부른다. 앞단 검사·
+    주체 해석·목록 정책·확인·감사·인자 제한·배치가 두 입구에서 같은 코드라 규칙이 갈릴 수 없다."""
     if request.method != "POST":
         response = HttpResponse(status=405)
         response["Allow"] = "POST"
@@ -156,6 +159,20 @@ def endpoint(request: HttpRequest) -> HttpResponse:
         if isinstance(payload, list):
             return _batch(payload, session)
         return _single(payload, session)
+
+
+@csrf_exempt
+def endpoint(request: HttpRequest) -> HttpResponse:
+    return _serve(request)
+
+
+@csrf_exempt
+async def async_endpoint(request: HttpRequest) -> HttpResponse:
+    """ASGI 용 async 뷰. 키트의 동기 부분(DB 접근 — 감사 저장·보안 기록·테넌트 문맥 — 과 동기 훅인
+    주체 해석기·`CALL_AUDIT`)은 `sync_to_async(thread_sensitive=True)` 한 곳에서 돌려 Django 가
+    그 스레드의 DB 연결을 요청 뒤 닫게 한다(키트가 스레드·연결을 따로 열지 않는다). 코루틴
+    처리기는 요청의 이벤트 루프에서 기다린다(`protocol._settle`)."""
+    return await sync_to_async(_serve, thread_sensitive=True)(request)
 
 
 def _single(payload: object, session: Session) -> HttpResponse:
@@ -211,6 +228,9 @@ def _audit_as(principal: Principal) -> Iterator[None]:
         yield
 
 
-def mcp_urls(route: str = "mcp") -> list[URLPattern]:
-    """`path("", include(mcp_urls()))` — 기본 `/mcp`."""
+def mcp_urls(route: str = "mcp", *, asynchronous: bool = False) -> list[URLPattern]:
+    """`path("", include(mcp_urls()))` — 기본 `/mcp`. ASGI 로 서비스하고 처리기가 코루틴이면
+    `asynchronous=True`(같은 규칙의 `async_endpoint`)."""
+    if asynchronous:
+        return [path(route, async_endpoint, name="kit-mcp-async")]
     return [path(route, endpoint, name="kit-mcp")]

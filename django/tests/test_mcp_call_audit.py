@@ -25,7 +25,7 @@ from sandcorp_kit.core.signals import kit_ops_alert
 from sandcorp_kit.mcp import protocol
 from sandcorp_kit.mcp.registry import TOOLS, Tool, ToolContext
 from tests import mcp_call_audit_module
-from tests.mcp import app_mcp, rpc, send_as
+from tests.mcp import ENTRY_PATH, app_mcp, rpc, send_as
 from tests.mcp_call_audit import AUDITOR, BROKEN, CANARY, MODULE_AUDITOR, RECORDER
 
 if TYPE_CHECKING:
@@ -223,7 +223,9 @@ def test_batch_pairs_begin_with_finish_and_state_is_per_call(mcp_entry: str) -> 
         {"n": 1, "tool": "write_ok"},
         {"n": 2, "tool": "write_ok"},
     ]
-    assert RECORDER.begun[0].request_path == "/mcp"  # context.request 로 앱이 요청을 읽는다
+    assert (
+        RECORDER.begun[0].request_path == ENTRY_PATH[mcp_entry]
+    )  # context.request 로 앱이 요청을 읽는다
     assert _rows() == [] and second["result"]["isError"] is False
 
 

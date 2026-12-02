@@ -7,9 +7,10 @@ import json
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, cast
 
+from asgiref.sync import async_to_sync
 from django.conf import settings
 from django.contrib.auth.models import User
-from django.test import Client, override_settings
+from django.test import AsyncClient, Client, override_settings
 
 from sandcorp_kit.auth.issuer import lock_grant_version, mint_access_token
 from sandcorp_kit.auth.models import OAuthClient
@@ -85,7 +86,8 @@ def post(
 
 
 # 같은 시험 표를 도는 두 입구 — `conftest.mcp_entry` 가 이 목록으로 매개변수를 만든다.
-ENTRIES = ("sync",)
+ENTRIES = ("sync", "async")
+ENTRY_PATH = {"sync": "/mcp", "async": "/mcp/async"}  # 입구별 주소(`request.path`)
 
 
 def send(
@@ -97,4 +99,18 @@ def send(
     **headers: str,
 ) -> Response:
     """`entry`(`sync`·`async`) 입구로 보낸다. 같은 요청이면 같은 응답이어야 한다."""
-    return post(Client(), body, token=token, version=version, **headers)
+    if entry == "sync":
+        return post(Client(), body, token=token, version=version, **headers)
+    return async_to_sync(_post_async)(body, token, version, headers)
+
+
+async def _post_async(
+    body: object, token: str | None, version: str, headers: Mapping[str, str]
+) -> Response:
+    extra = {"MCP-Protocol-Version": version, **headers}
+    if token is not None:
+        extra["Authorization"] = f"Bearer {token}"
+    response = await AsyncClient().post(
+        "/mcp/async", json.dumps(body), content_type="application/json", headers=extra
+    )
+    return cast("Response", response)
