@@ -195,3 +195,14 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 - **공개 API 추가**: `sandcorp_kit.auth.social.SocialProfile.issuer`(기본 `""`), `sandcorp_kit.auth.discovery`(`discover`), `sandcorp_kit.auth.session.audit_identifier`, `sandcorp_kit.auth.clients`(위 함수들·`ClientInfo.changed`), `sandcorp_kit.perm.roles.authorize_client_role`, `sandcorp_kit.audit.record.record_change(global_row=False)`(`True` 면 전역 행의 변경을 문맥 테넌트에 넣지 않는다 — 기존 호출은 그대로). 시험 도구 `sandcorp_kit.auth.testing.FakeOidcIssuer`.
 - **저장소 검사**: `tools/check_clients.py`(`K001`)가 `FederatedClient`·`ClientRoleAssignment` 의 직접 쓰기를 막는다(허용: `auth/clients.py`·마이그레이션·시험·줄 끝 `# check_clients: allow — <까닭>`). 소비 앱이 이 모델을 직접 쓰고 있다면 서비스 함수로 옮긴다. 납품 묶음의 데모 시험 도우미에 `oidc_hooks.py` 가 더해졌다.
 - 규약 정본은 `spec/modules/auth.md`(「설정 OIDC 제공자」·「서비스 클라이언트 관리」)다. 신원 모델(`ExternalIdentity`)에는 `issuer` 칸이 이번에 더해졌다.
+
+## 0.6.1
+
+소셜 연결(link)이 `ALLOW_SOCIAL_LOGIN` 훅을 건너뛰던 빈 곳을 막고(#182), 소셜 길만 붙이는 공개 함수를 더한 패치 판(#181). 마이그레이션·새 설정 키 없음.
+
+### 올릴 때
+
+- **동작 변화 — link 도 `ALLOW_SOCIAL_LOGIN` 을 부른다(#182)**: `intent=link` 콜백(`social.link()`)이 로그인과 같은 `AUTH["ALLOW_SOCIAL_LOGIN"](profile)` 를 부른다(최근 인증 확인 뒤, 연결 행을 찾기 전). 훅이 `True` 가 아니면(거부·예외·그 밖의 값) `ExternalIdentity` 행을 만들지 않고 401 `identity_not_linked`, 보안 기록 `auth.identity.link_refused` `meta.reason` = `not_allowed`(`meta` 는 로그인 거부와 같다 — `provider`·`issuer`·`sub`(`LOGIN_ID_IN_AUDIT`)). 훅을 설정하지 않았으면 부르지 않아 지금 동작 그대로다. 훅이 sub 허용 목록이던 앱은 로그인에서 거부되던 sub 가 link 로는 이어지던 길이 닫힌다 — 이미 이어진 행은 건드리지 않는다. 훅이 있는 앱은 link 하는 sub 도 훅이 들이는지 확인한다.
+- **공개 API 추가 — `sandcorp_kit.auth.http.social_urls(*, link=True)`(#181)**: 소셜 `start/`·`callback/` 두 길만 돌려준다 — `path("kit/auth/", include(social_urls()))`. 비밀번호 로그인·재설정·TOTP·연결 해제·`social/identities/` 는 붙지 않는다. route 이름은 `auth_urls()` 와 같고(`kit-auth-social-start`·`kit-auth-social-callback`) `auth_urls()` 는 그대로다(내부에서 `social_urls()` 를 쓴다). 앱이 `[r for r in auth_urls() if r.name in …]` 로 거르던 코드는 이 함수로 바꾼다.
+- **`social_urls(link=False)`**: 로그인만 받는다. `intent=link` 시작은 400 `invalid_args`(`fields.intent`: `["invalid"]`)로 거부하고, 콜백이 `link` 시도를 받아도 거부한다 — 신원은 만들지 않고 보안 기록 `auth.identity.link_refused` `meta.reason` = `link_disabled`. 기본 `link=True` 는 지금 동작 그대로.
+- **새 감사 사유**: `auth.identity.link_refused` 의 `not_allowed`·`link_disabled`. 규약 정본은 `spec/modules/auth.md`(「설정 OIDC 제공자」 — 허용 훅·소셜 길만 붙이기)다.
