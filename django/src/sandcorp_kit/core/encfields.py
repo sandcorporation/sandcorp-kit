@@ -135,7 +135,9 @@ class BlindIndexField(_CharBase):
 
     def pre_save(self, model_instance: models.Model, add: bool) -> str:
         value = self.index_for(getattr(model_instance, self.source, None))
-        setattr(model_instance, self.attname, value)
+        setattr(
+            model_instance, self.attname, value
+        )  # transitions: not-target KeyRecord — 인덱스 열 쓰기, 상태 열이 아니다
         return value
 
 

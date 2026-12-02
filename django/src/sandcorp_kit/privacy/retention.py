@@ -223,7 +223,9 @@ def _scrub(model: type[models.Model], pk: str, values: Mapping[str, object]) -> 
     row = model._default_manager.filter(pk=pk).first()
     if row is None or all(getattr(row, k) == v for k, v in columns.items()):
         return False
-    scoped_update(model._default_manager.filter(pk=pk), **columns)
+    scoped_update(
+        model._default_manager.filter(pk=pk), **columns
+    )  # transitions: not-target KeyRecord — 정책이 고른 개인정보 열, 상태 열이 아니다
     return True
 
 
@@ -253,8 +255,12 @@ def _apply_subject(policy: RetentionPolicy, entry: ledger.Entry) -> bool:
         if all(getattr(found, name) == value for name, value in columns.items()):
             return False
         for name, value in columns.items():
-            setattr(found, name, value)
-        found.save(update_fields=list(columns))
+            setattr(
+                found, name, value
+            )  # transitions: not-target KeyRecord — 정책이 고른 개인정보 열, 상태 열이 아니다
+        found.save(
+            update_fields=list(columns)
+        )  # transitions: not-target KeyRecord — 정책이 고른 개인정보 열, 상태 열이 아니다
     else:
         if policy.action == "archive" and policy.archive is not None:
             policy.archive(found)
