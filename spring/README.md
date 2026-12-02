@@ -18,6 +18,7 @@ tools/vendor-check.sh              # 묶음만으로(샌드코프 저장소 없�
 | `kit-perm` | 스코프·역할·객체 규칙·`@RequireScope`·`PermissionEvaluator` |
 | `kit-auth` | 세션 로그인·소셜·인가 서버·자원 서버(키트 도메인 코드, JWT 는 JCA) — HTTP 는 스타터가 얹는다 |
 | `kit-mcp` | MCP 서버(Streamable HTTP 전송·도구 등록부·재확인·감사·모델 도구) — 서블릿을 모르는 핵심, HTTP 는 스타터가 얹는다 |
+| `kit-ai` | AI 실행(제공자·프롬프트 판·월 예산)·승인 큐·자동화 규칙 — HTTP·워커는 스타터가 얹는다 |
 | `kit-audit` | 감사 로그·보안 기록·해시 사슬·이력 타임라인 |
 | `kit-spring-boot-starter` | 자동 구성(`KitAutoConfiguration`·`KitWebAutoConfiguration`·`KitAuthAutoConfiguration`·`KitMcpAutoConfiguration`) — 요청 필터(요청 id·테넌트 문맥·실효 스코프)·Bearer 경계·`/kit/audit`·`/kit/perm`·`/kit/auth`·`/oauth`·`/mcp` |
 | `conformance` | `spec/vectors/` 읽기·실행 도우미(시험 전용, 납품 안 함) |
@@ -59,3 +60,15 @@ spring.flyway.baseline-version: "0"
 - `McpTools` 빈 — 도구 묶음. 예: `ModelToolset(em, Booking::class.java, 목록 정의, scopes, signer, transactions, writeFields = …, update = 서비스 함수, confirm = setOf("update"))` 가 `list_`·`get_`·`update_` 를 만든다(`example` 의 `BookingMcpTools`). 직접 쓰는 도구는 `Tool(name, scope, args = listOf(ArgSpec(…)), …) { ctx, args -> … }`. 도구는 트랜잭션으로 감싸지 않는다 — 쓰기는 업무 서비스 함수가 자기 트랜잭션을 연다.
 - (선택) `PrincipalResolver`(앱이 인증을 이미 끝낸 요청), `CallAudit`(호출 감사 대체), `ProposalQueue`(사람 승인 도구, ai 모듈).
 - `ConfirmTokens.purgeUsed()` — 만료가 지난 확인 토큰 기록을 지운다(주기 작업은 앱이 건다).
+
+
+## AI(`kit-ai`)
+
+`sandcorp.kit.ai.enabled=true` 로 켠다(`routes`·`prices`·`krw-per-usd`·`monthly-limit-krw`·`budget-tz`·`max-tokens`·`store-input`·`rule-max-depth`·`proposal-ttl-hours`·`execute-lease-seconds`·`labels`·`workers-enabled` — 뜻은 `spec/modules/ai.md` 「설정」과 같다). 제공자는 자리 `ai.provider` 로 해석한다(계정 `sandcorp.kit.adapters."[ai.provider]".anthropic.default.options.API_KEY` 따위, 시험은 `fake`). 앱이 내는 것:
+
+- 동작 — `ActionRegistry` 에 `Action("inquiry.reply", scope, execute = { ctx, payload -> … }, target = …, preview = …, draftField = "body", approval = "human")`. 실행은 같은 `ctx.executionKey` 로 다시 불려도 외부 효과가 한 번이어야 한다(알림은 `idempotencyKey` 에 키를 넣는다).
+- 프롬프트 기본 판 — `Prompts.default(DefaultPrompt("reply.inquiry", "…{{ 변수 }}…"))`.
+- 호출 — `AiService.run(principal, "summary.daily", variables, inputRef)` → `raiseFor(run)`, 초안은 `Proposals.propose(principal, action, payload, draftText = …, aiRun = run)`.
+- 규칙 — `Rules.saveRule(owner, …)`(owner 스코프 안·auto 는 웹 세션만)·`Rules.fire("booking.created", fields, dedupe)`(업무 트랜잭션 안). 매분 워커가 걸림 처리·제안 만료/실행 이어 하기, 5분마다 15분 넘은 예약을 확정한다.
+- 사건 — Spring `KitAiEvent(name, id)`(`ai.run.completed`·`ai.proposal.created|decided|executed`·`ai.rule.toggled`).
+- HTTP `/kit/ai/*` — 실행 기록·예산·제안(결정은 키트 웹 세션 + 최근 인증)·규칙·연결. MCP 사람 승인 도구는 `McpProposals` 가 `ProposalQueue` 로 제안만 만든다.

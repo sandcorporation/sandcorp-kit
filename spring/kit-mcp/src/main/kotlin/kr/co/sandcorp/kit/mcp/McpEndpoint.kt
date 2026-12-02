@@ -31,6 +31,9 @@ class McpHttpRequest(
     val ip: String = "",
     /** 원 요청(서블릿이면 `HttpServletRequest`) — 주체 해석기·도구 문맥으로 간다. */
     val raw: Any? = null,
+    /** `Authorization` 머리 원문 — 거절 사유 훅이 「없음/보호 경로 밖/검증 안 됨」을 가른다. */
+    val authorization: String? = null,
+    val path: String = "",
 )
 
 class McpHttpResponse(val status: Int, val body: String? = null, val headers: Map<String, String> = emptyMap())
@@ -46,6 +49,9 @@ class McpEndpoint(
     private val recorder: AuditRecorder,
     private val boundary: BearerBoundary?,
     private val resolver: () -> PrincipalResolver? = { null },
+    /** `Authorization` 머리 원문 — 거절 사유 훅이 「없음/보호 경로 밖/검증 안 됨」을 가른다. */
+    val authorization: String? = null,
+    val path: String = "",
 ) {
     fun serve(request: McpHttpRequest): McpHttpResponse {
         if (request.method != "POST") return McpHttpResponse(405, headers = mapOf("Allow" to "POST"))
@@ -96,6 +102,7 @@ class McpEndpoint(
         if (resolve != null) return resolved(resolve, request)
         val identity = request.identity
         if (identity == null) {
+            boundary?.announce(if (request.authorization.isNullOrBlank()) "missing" else if (!boundary.applies(request.path)) "outside_protected_paths" else "unverified")
             return Found.Reply(json(401, errors.body("unauthenticated", "Bearer 토큰이 필요하다"), mapOf("WWW-Authenticate" to wwwAuthenticate(config.resource))))
         }
         if (identity.access.claims["aud"] != config.resource) { // 다른 자원용 토큰(토큰 전달 금지)

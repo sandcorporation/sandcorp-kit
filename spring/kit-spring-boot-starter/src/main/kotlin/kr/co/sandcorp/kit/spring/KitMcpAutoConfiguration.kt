@@ -158,6 +158,8 @@ class KitMcpController(private val endpoint: McpEndpoint) {
                 versionHeader = request.getHeader("MCP-Protocol-Version"),
                 body = body,
                 identity = request.getAttribute(TOKEN_IDENTITY_ATTR) as? TokenIdentity,
+                authorization = request.getHeader("Authorization"),
+                path = request.requestURI,
                 principal = request.kitPrincipal(),
                 requestId = AuditContexts.current()?.requestId ?: Ulid.next(),
                 ip = request.remoteAddr.orEmpty(),

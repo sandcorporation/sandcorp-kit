@@ -53,6 +53,8 @@ import java.net.URLDecoder
 )
 @AutoConfigureMockMvc
 class AuthScenarioTest {
+    @Autowired lateinit var rejections: BearerRejections
+
     @Autowired lateinit var mvc: MockMvc
 
     @Autowired lateinit var jdbc: JdbcTemplate
@@ -135,8 +137,10 @@ class AuthScenarioTest {
     @Test
     fun `토큰이 없거나 틀리면 401 이고 틀린 토큰에는 보호 자원 메타데이터 주소가 실린다`() {
         mvc.perform(get("/kit/perm/me/")).andExpect(status().isUnauthorized)
+        val before = rejections.reasons.size
         mvc.perform(get("/kit/perm/me/").header("Authorization", "Bearer not-a-jwt")).andExpect(status().isUnauthorized).andExpect(jsonPath("$.error").value("invalid_token"))
             .andExpect(header().string("WWW-Authenticate", "Bearer error=\"invalid_token\", resource_metadata=\"https://api.academy.test/.well-known/oauth-protected-resource/kit\""))
+        assertEquals(listOf("malformed"), rejections.reasons.drop(before)) // 거절 사유 훅 — 401 직전에 한 번, 닫힌 목록의 사유
         mvc.perform(get("/.well-known/oauth-protected-resource/kit")).andExpect(status().isOk).andExpect(jsonPath("$.resource").value(resource))
             .andExpect(jsonPath("$.authorization_servers[0]").value("https://api.academy.test"))
     }

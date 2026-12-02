@@ -9,3 +9,5 @@ kr.co.sandcorp.kit.spring.KitNotifyAutoConfiguration
 kr.co.sandcorp.kit.spring.KitNotifyWebAutoConfiguration
 kr.co.sandcorp.kit.spring.KitSheetsAutoConfiguration
 kr.co.sandcorp.kit.spring.KitSheetsWebAutoConfiguration
+kr.co.sandcorp.kit.spring.KitAiAutoConfiguration
+kr.co.sandcorp.kit.spring.KitAiWebAutoConfiguration

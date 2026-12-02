@@ -27,6 +27,16 @@ sandcorp:
       hash-chain: true
     sheets:
       enabled: true
+    ai:
+      enabled: true
+      workers-enabled: false
+      routes:
+        summary.daily: [fake:small]
+        reply.inquiry: [fake:small]
+      prices:
+        "[fake:small]":
+          input: 1
+          output: 1
     notify:
       enabled: true
       ad-opt-out: 무료수신거부 0800000000
@@ -40,10 +50,13 @@ sandcorp:
       roles:
         admin:
           name: 원장
-          scopes: [role.*, member.manage, audit.read, booking.*, student.*, course.*, sheets.*]
+          scopes: [role.*, member.manage, audit.read, booking.*, student.*, course.*, sheets.*, inquiry.*, ai.*]
         staff:
           name: 강사
           scopes: [booking.read, booking.update, audit.read, sheets.import]
+        counselor:
+          name: 상담
+          scopes: [inquiry.read, inquiry.reply, ai.approve, booking.read]
         viewer:
           name: 열람자
           scopes: [booking.read]

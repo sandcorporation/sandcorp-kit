@@ -153,8 +153,8 @@ class AiLedger(
 
     /** 예약하거나 `budget_exceeded` 로 남긴다. [run] 은 아직 저장 전이다. */
     fun reserve(run: AiRun, amount: BigDecimal): AiRun {
-        ensureBudget(run.month)
         return tx.execute {
+            ensureBudget(run.month)
             val budget = find(run.month, true) ?: throw KitConfigError("AI 예산 행이 없다: ${run.month}")
             val now = KitClock.now()
             if (budget.spent + budget.reserved + amount > settings().monthlyLimitKrw) {
@@ -189,8 +189,8 @@ class AiLedger(
         error: String = "",
         errorCode: String = "",
     ): Boolean {
-        ensureBudget(run.month)
         return tx.execute {
+            ensureBudget(run.month)
             val budget = find(run.month, true) ?: throw KitConfigError("AI 예산 행이 없다: ${run.month}")
             val edge = "settle_${status.name.lowercase()}" // 없는 도착 상태면 KitConfigError(간선 없음)
             val values = linkedMapOf<String, Any?>(

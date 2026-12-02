@@ -373,7 +373,7 @@ class Proposals(
             if (approver == null || perm.check(approver, act.scope, target) !is kr.co.sandcorp.kit.perm.Decision.Allowed) return fail(proposal, "approver_revoked", act.scope, target)
         }
         // 판 비교는 첫 시도만 — 재시도 때의 다른 판은 첫 시도 자신의 효과일 수 있다.
-        if (gone || (proposal.attempts == 1 && targets.versionOf(target) != proposal.targetVersion)) return fail(proposal, "target_changed")
+        if (gone || (proposal.attempts == 1 && tx.execute { targets.versionOf(target) } != proposal.targetVersion)) return fail(proposal, "target_changed")
         val executor = Principal(EXECUTOR_ISSUER, "proposal:${proposal.id}", PrincipalKind.AI, Via.AI, tenantId = proposal.tenantId, membershipId = origin.membershipId, scopes = origin.scopes, display = proposal.executorPrincipal)
         val meta = mapOf(
             "proposal" to proposal.id,

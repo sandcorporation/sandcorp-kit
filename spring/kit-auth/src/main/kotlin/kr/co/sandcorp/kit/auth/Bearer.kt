@@ -1,6 +1,7 @@
 package kr.co.sandcorp.kit.auth
 
 import kr.co.sandcorp.kit.audit.AuditRuntime
+import org.slf4j.LoggerFactory
 import kr.co.sandcorp.kit.core.errors.NotFound
 import kr.co.sandcorp.kit.core.errors.NotPermitted
 import java.net.URI
@@ -39,6 +40,16 @@ class TokenIdentity(
  * Bearer 경계(`spec/modules/auth.md` 「주체」) — 서블릿을 모른다. 보호 경로 판정 → 토큰 검증(경로가 속한 자원이 audience) → 사람·클라이언트 연결.
  * 거부는 [InvalidToken] 이고 보안 기록 `auth.token.rejected`(`meta.reason`)를 남긴다.
  */
+/** 거절 사유 훅 — 닫힌 사유 목록(`spec/modules/auth.md` 「주체」). 앱의 `(request, reason)` 훅은 스타터가 이 창구에 잇는다. */
+fun interface BearerRejectedHook {
+    fun rejected(reason: String)
+}
+
+val BEARER_REJECT_REASONS: Set<String> = setOf(
+    "malformed", "untrusted_issuer", "typ", "alg", "unknown_kid", "claims", "signature", "issuer", "audience", "expired", "not_yet_valid",
+    "unmapped_subject", "inactive_user", "unknown_client", "revoked", "missing", "outside_protected_paths", "unverified",
+)
+
 class BearerBoundary(
     private val settings: () -> AuthSettings,
     private val validator: AccessTokenValidator,
@@ -62,8 +73,23 @@ class BearerBoundary(
 
     private fun defaultResource() = issuers().firstOrNull()?.audience.orEmpty()
 
+    /** 거절 사유 훅(`ON_BEARER_REJECTED`) — 401 을 내기 직전에 한 번. 응답은 바꾸지 않고, 훅이 던져도 삼킨다(예외 클래스 이름만 로그). */
+    @Volatile
+    var onRejected: BearerRejectedHook? = null
+
+    /** 훅에 사유를 알린다 — 목록 밖 사유는 `other` 한 값으로 바꿔 넘긴다. */
+    fun announce(reason: String) {
+        val hook = onRejected ?: return
+        try {
+            hook.rejected(if (reason in BEARER_REJECT_REASONS) reason else "other")
+        } catch (e: Exception) {
+            LoggerFactory.getLogger("sandcorp.kit.auth").warn("ON_BEARER_REJECTED 훅 실패: {}", e.javaClass.simpleName) // 문장에 자격 증명이 섞일 수 있어 클래스 이름만
+        }
+    }
+
     fun reject(reason: String, resource: String = ""): InvalidToken {
         val error = InvalidToken("토큰을 받을 수 없다", resource.ifEmpty { defaultResource() })
+        announce(reason)
         return AuditRuntime.recorder?.refuse(error, "auth.token.rejected", reason) ?: error
     }
 

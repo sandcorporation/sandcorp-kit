@@ -60,7 +60,7 @@ class Prompts(
     }
 
     /** 새 판을 더하고 그 판만 활성으로. 앞 판은 그대로 남는다(앞 실행이 가리킨다). */
-    fun publish(key: String, template: String, system: String = "", params: Map<String, Any?> = emptyMap(), outputSchema: Map<String, Any?>? = null, createdBy: String = ""): PromptVersion {
+    fun publish(key: String, template: String, system: String = "", params: Map<String, Any?> = emptyMap(), outputSchema: Map<String, Any?>? = null, createdBy: String = ""): PromptVersion = TransactionTemplate(transactions).execute {
         val rows = em.createQuery("select p from PromptVersion p where p.key = :k", PromptVersion::class.java)
             .setParameter("k", key).setLockMode(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE).resultList
         val last = rows.maxOfOrNull { it.version } ?: 0
@@ -69,6 +69,6 @@ class Prompts(
         val created = PromptVersion(key = key, version = last + 1, system = system, template = template, params = params, outputSchema = outputSchema, active = true, createdBy = createdBy, createdAt = KitClock.now())
         em.persist(created)
         em.flush()
-        return created
+        created
     }
 }

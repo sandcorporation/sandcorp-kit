@@ -8,6 +8,7 @@ import kr.co.sandcorp.kit.auth.AmbiguousCredentials
 import kr.co.sandcorp.kit.auth.AuthGate
 import kr.co.sandcorp.kit.auth.AuthSecrets
 import kr.co.sandcorp.kit.auth.AuthSession
+import kr.co.sandcorp.kit.auth.BearerRejectedHook
 import kr.co.sandcorp.kit.auth.AuthSettings
 import kr.co.sandcorp.kit.auth.AuthTenant
 import kr.co.sandcorp.kit.auth.AuthorizeOutcome
@@ -140,6 +141,11 @@ fun interface FederatedFirstLogin {
     fun userFor(access: kr.co.sandcorp.kit.auth.AccessToken): String?
 }
 
+/** 거절 사유 훅(`ON_BEARER_REJECTED`) — 401 을 내기 직전에 한 번 부른다. 로그·계측용이라 응답을 바꾸지 못한다. */
+fun interface BearerRejectedListener {
+    fun rejected(request: HttpServletRequest, reason: String)
+}
+
 /** 브라우저 세션 한 칸을 `HttpSession` 으로. */
 class HttpAuthSession(private val request: HttpServletRequest) : AuthSession {
     override fun get(key: String): Any? = request.getSession(false)?.getAttribute(key)
@@ -239,8 +245,16 @@ class KitAuthAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    fun bearerBoundary(settings: AuthSettings, validator: AccessTokenValidator, server: OAuthServer, federation: Federation, users: UserDirectory): BearerBoundary =
-        BearerBoundary({ settings }, validator, { settings.trustedIssuers + listOfNotNull(server.localIssuer()) }, server, federation, users)
+    fun bearerBoundary(settings: AuthSettings, validator: AccessTokenValidator, server: OAuthServer, federation: Federation, users: UserDirectory, listener: ObjectProvider<BearerRejectedListener>): BearerBoundary =
+        BearerBoundary({ settings }, validator, { settings.trustedIssuers + listOfNotNull(server.localIssuer()) }, server, federation, users).also { boundary ->
+            // 앱이 `BearerRejectedListener` 빈을 내면 401 직전에 (요청, 사유)를 받는다 — 응답은 바뀌지 않는다.
+            listener.ifAvailable?.let { hook ->
+                boundary.onRejected = BearerRejectedHook { reason ->
+                    val request = (org.springframework.web.context.request.RequestContextHolder.getRequestAttributes() as? org.springframework.web.context.request.ServletRequestAttributes)?.request
+                    if (request != null) hook.rejected(request, reason)
+                }
+            }
+        }
 
     /** 로그인 사용자 = 세션에 둔 사용자 — 앱이 따로 [KitSessionUser] 를 내면 그쪽이 이긴다. */
     @Bean

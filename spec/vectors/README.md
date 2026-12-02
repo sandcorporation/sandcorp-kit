@@ -98,6 +98,10 @@
 | `core/compat/notify-message/message.json` | `.../NotifyMessageContractTest.kt` |
 | `sheets/export-cells.json`·`import-cells.json`·`import-files.json`·`transitions.json`·`core/compat/errors/sheets-row.json` | `spring/kit-sheets/src/test/.../SheetVectorsTest.kt` — 내보낸 xlsx 는 POI 로 다시 읽어 칸 종류·글자를 대조한다 |
 | `core/compat/transitions/importjob.json` | `spring/kit-sheets/src/test/.../ImportServiceTest.kt` — 확정 잡기·보관 만료·확정 한 번의 끝·늦은 확정은 고정 시계 + 되돌리는 트랜잭션, `e3_*` 두 스레드 사례는 PostgreSQL 이 필요해 Spring 판에서 뺀다 |
+| `ai/cost.json`·`ai/transitions.json` | `spring/kit-ai/src/test/.../AiVectorsTest.kt` — 비용·예약액·달 경계는 순수 함수, 전이표는 `AI_RUNS.asTable()` 비교 |
+| `core/compat/transitions/airun.json` | `spring/kit-ai/src/test/.../AiVectorsTest.kt` — 예약·정산·15분 넘은 예약 확정은 고정 시계 + 되돌리는 트랜잭션 |
+| `core/compat/outbound/ai.json`·`ai/recorded/*` | `spring/kit-ai/src/test/.../ProviderVectorsTest.kt` — 녹화 고정본을 `FakeNetwork` 로 재생(대체·불확실·관문 거부) |
+| `core/compat/ai-provider/resolve.json` | `spring/kit-ai/src/test/.../ProviderResolveVectorsTest.kt` — 이름→어댑터·계정 옵션·경로 점검 E001·E002·연결 목록의 ai 항목 |
 
 ### `core/tenant-isolation.json`
 
