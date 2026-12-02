@@ -645,8 +645,8 @@ def test_forkserver_restarts_after_dying_and_stops_when_closed(
 
 @pytest.mark.skipif(sys.platform != "linux", reason="미리 띄운 렌더러는 Linux 에서만 쓴다")
 def test_forked_child_stops_at_the_memory_limit(forked_watch: dict[str, Watched]) -> None:
-    """메모리 한도(100MB)보다 큰 덩어리는 한도에서 멈춘다. MemoryError 가 난 자리에 따라 `memory`
-    또는 머리 없는 출력(`output`)이 된다 — 새로 띄운 자식도 같다."""
+    """메모리 한도(100MB)보다 큰 덩어리는 한도에서 멈추고 `memory` 로 답한다(한 덩어리라 첫 요청에서
+    바로 MemoryError — 로컬 9번, CI 4칸 모두 `memory`)."""
     got = forked_watch["memory"]
-    assert got.reason in ("memory", "output")
+    assert got.reason == "memory"
     assert got.left == []
