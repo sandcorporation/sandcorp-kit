@@ -124,14 +124,18 @@ def _labels(tree: ast.Module) -> Iterator[str]:
                 yield value.value
 
 
-def collect(trees: Sequence[tuple[Path, ast.Module]]) -> Known:
+def collect(
+    trees: Sequence[tuple[Path, ast.Module]],
+    walked: dict[Path, list[ast.AST]] | None = None,
+) -> Known:
+    """`walked` 는 파일별 `ast.walk` 결과(없으면 여기서 돈다)."""
     known = Known()
     bases: dict[str, tuple[str, set[str]]] = {}  # 클래스 → (모듈, 바탕 이름)
     for path, tree in trees:
         if exempt(path):  # 시험의 흉내 어댑터는 키트·고객 어댑터가 아니다
             continue
         module = module_name(path)
-        for node in ast.walk(tree):
+        for node in ast.walk(tree) if walked is None else walked[path]:
             if isinstance(node, ast.ClassDef):
                 bases[node.name] = (module, set(_base_names(node)))
         if path.name == SLOTS_FILE:
@@ -227,13 +231,21 @@ def _imported(node: ast.Import | ast.ImportFrom) -> Iterator[str]:
         yield f"{node.module}.{alias.name}"
 
 
-def check_tree(tree: ast.Module, path: str, known: Known, *, slots: bool) -> list[Violation]:
+def check_tree(
+    tree: ast.Module,
+    path: str,
+    known: Known,
+    *,
+    slots: bool,
+    nodes: Iterable[ast.AST] | None = None,
+) -> list[Violation]:
+    """`nodes` 는 `ast.walk(tree)` 를 이미 돈 결과(없으면 여기서 돈다)."""
     found: list[Violation] = []
 
     def add(node: ast.AST, rule: str, message: str) -> None:
         found.append(Violation(path, getattr(node, "lineno", 0), rule, message))
 
-    for node in ast.walk(tree):
+    for node in ast.walk(tree) if nodes is None else nodes:
         if isinstance(node, ast.Call):
             name = _call_name(node.func)
             if _own_class(node.func):
@@ -276,20 +288,35 @@ def check_tree(tree: ast.Module, path: str, known: Known, *, slots: bool) -> lis
     return found
 
 
-def check_paths(paths: Iterable[Path]) -> list[Violation]:
-    files = list(python_files(paths))
-    sources = {p: p.read_text(encoding="utf-8") for p in files}
-    trees = [(p, ast.parse(sources[p], filename=str(p))) for p in files]
-    known = collect(trees)
+Parsed = dict[Path, tuple[str, ast.Module]]  # 파일 → (원문, 구문 트리)
+
+
+def parse_paths(paths: Iterable[Path]) -> Parsed:
+    """검사할 파일을 읽고 구문 트리로 만든다. 같은 파일을 여러 번 훑는 쪽(시험)이 한 번 만들어
+    `check_parsed` 에 나눠 준다."""
+    sources = {p: p.read_text(encoding="utf-8") for p in python_files(paths)}
+    return {p: (text, ast.parse(text, filename=str(p))) for p, text in sources.items()}
+
+
+def check_parsed(parsed: Parsed) -> list[Violation]:
+    trees = [(p, tree) for p, (_, tree) in parsed.items()]
+    walked: dict[Path, list[ast.AST]] = {
+        p: list(ast.walk(tree)) for p, tree in trees if not exempt(p)
+    }
+    known = collect([(p, t) for p, t in trees if p in walked], walked)
     violations: list[Violation] = []
-    for path, tree in trees:
-        if exempt(path):
-            continue
-        lines = sources[path].splitlines()
-        for violation in check_tree(tree, str(path), known, slots=path.name == SLOTS_FILE):
+    for path, nodes in walked.items():
+        text, tree = parsed[path]
+        lines = text.splitlines()
+        found = check_tree(tree, str(path), known, slots=path.name == SLOTS_FILE, nodes=nodes)
+        for violation in found:
             if not _ALLOW_REASON.search(lines[violation.line - 1]):
                 violations.append(violation)
     return sorted(set(violations))
+
+
+def check_paths(paths: Iterable[Path]) -> list[Violation]:
+    return check_parsed(parse_paths(paths))
 
 
 def main(argv: Sequence[str]) -> int:

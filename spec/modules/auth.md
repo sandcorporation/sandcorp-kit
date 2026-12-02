@@ -23,10 +23,11 @@ SANDCORP_KIT["AUTH"] = {
     "TRUSTED_ISSUERS": [                  # 자원 서버 — 받는 외부 issuer 허용 목록
         {"iss": "https://idp.example", "jwks_uri": "https://idp.example/jwks.json",
          "audience": "https://api.example/api", "tenant_claim": "tenant",
-         "algorithms": ["EdDSA", "RS256"], "typ": "at+jwt",   # 뒤 둘은 기본값
+         "algorithms": ["EdDSA", "RS256"], "typ": "at+jwt", "check_nbf": True,   # 뒤 셋은 기본값. typ 은 목록도 된다 ["at+jwt", "JWT"]
          "scope_map": {"admin": ["booking.*"], "editor": "booking.update"}},  # (선택) 평면 스코프 → 키트 스코프
     ],
     "ON_FIRST_FEDERATED_LOGIN": "app.auth.first_federated",  # (선택) access -> user | None
+    "ON_BEARER_REJECTED": "app.auth.bearer_rejected",  # (선택) (request, reason) -> None — 401 사유를 받는다
     "PROTECTED_PATHS": ["/api", "/mcp"],  # (선택) Bearer 를 검증할 경로 접두. 없거나 비면 전 경로
     # 인가 서버(MODES 에 authorization_server)
     "ISSUER": "https://<고객 도메인>",       # iss·메타데이터 주소의 바탕
@@ -39,6 +40,7 @@ SANDCORP_KIT["AUTH"] = {
     "CIMD_SCOPES": ["booking.read"],      # CIMD 클라이언트가 청할 수 있는 스코프
     "CIMD_MAX_CLIENTS": 1000,             # CIMD 클라이언트 행 상한
     "CIMD_ALLOW": ["https://claude.ai/..."],  # (선택) 허용 client_id 목록 — 있으면 목록 밖은 가져오기 전에 거부
+    "REFRESH_REUSE_GRACE": 0,             # 리프레시 회전 직후 재전송 유예(초, 0~300). 기본 0 = 유예 없음
 }
 ```
 
@@ -47,6 +49,7 @@ SANDCORP_KIT["AUTH"] = {
 모르는 값·목록 아닌 값은 시스템 점검 오류 `kit_auth.E001`, `resource_server` 없이 `TRUSTED_ISSUERS` 만 있으면
 경고 `kit_auth.W006`. `scope_map` 의 값이 스코프 패턴이 아니면 시스템 점검 오류 `kit_auth.E004`(기동 시).
 `PROTECTED_PATHS` 가 접두 목록이 아니면(문자열 하나, `/` 로 시작하지 않는 값) `kit_auth.E003`, `RESOURCES`·MCP `RESOURCE`·`TRUSTED_ISSUERS[i].audience`(절대 URI 일 때, `resource_server` 모드에서) 의 경로가 접두 밖이면 경고 `kit_auth.W007`(그 자원은 Bearer 를 받지 못한다).
+`ON_BEARER_REJECTED` 가 불러올 수 있는 함수 경로가 아니면 `kit_auth.E005`. `REFRESH_REUSE_GRACE` 가 0~300 의 정수가 아니면 `kit_auth.E006`. `TRUSTED_ISSUERS[i].typ` 이 문자열도 비어 있지 않은 문자열 목록도 아니면 `kit_auth.E007`, `TRUSTED_ISSUERS[i].check_nbf` 가 불리언이 아니면 `kit_auth.E008`.
 `LOGIN_ID_IN_AUDIT` 이 `raw`·`hash`·`omit` 이 아니면 기동 때 오류 `kit_auth.E002`
 (조회 시점이 아니다 — 검사를 건너뛰고 잘못된 값이 와도 원문은 남기지 않는다, 곧 `omit` 처럼 닫힌다).
 `AUTH` 절이 dict 가 아닌 것도 같은 `kit_auth.E002` 이고, 검사를 건너뛴 런타임에서도 아이디 칸은 `omit` 이다.
@@ -146,15 +149,27 @@ authkit `login` 이식. 제공자마다 기능을 선언한다(`ProviderCaps(oid
 |---|---|
 | JWT 모양 | `malformed` |
 | 서명 안 된 `iss` 가 `TRUSTED_ISSUERS` 에 있음(문자열 정확히 같음). 허용 목록 밖 issuer 의 JWKS 는 받지 않는다 | `untrusted_issuer` |
-| 헤더 `typ` = `at+jwt`(`application/` 접두 허용, 대소문자 무시). ID 토큰(`JWT`)은 거부 | `typ` |
+| 헤더 `typ` 이 그 issuer 의 허용 값 중 하나(기본 `at+jwt`, `application/` 접두 허용, 대소문자 무시). 헤더에 `typ` 이 없으면 거부. 기본 설정에서 ID 토큰(`JWT`)은 거부 | `typ` |
 | 헤더 `alg` 가 issuer 의 `algorithms` 안, `kid` 있음(`HS256`·`none` 거부) | `alg` |
 | JWKS 에 `kid` 가 있고 키 종류가 `alg` 와 맞음(모르는 `kid` 는 60초에 한 번 재조회) | `unknown_kid` |
 | 서명 | `signature` |
 | 필수 클레임 `iss sub aud exp iat jti client_id`, 타입(`scope` 는 공백 구분 문자열, 테넌트 클레임은 문자열) | `claims` |
 | `aud` 가 issuer 의 `audience`(또는 인자 `audience`)와 문자열로 정확히 같음(목록 `aud` 거부) | `audience` |
 | `exp` + 30초 여유 | `expired` |
-| `nbf` 가 있으면 정수이고(아니면 `claims`) 지금 + 30초 여유 ≥ `nbf` | `not_yet_valid` |
+| `nbf` 가 있으면 정수이고(아니면 `claims`) 지금 + 30초 여유 ≥ `nbf`. issuer 의 `check_nbf: false` 면 이 단계와 `nbf` 타입 검사를 건너뛴다 | `not_yet_valid` |
 | 등록 검사 `register_check(fn)`(K10 회수 키 등) | 검사가 정한다 |
+
+#### 발급자별 `nbf` 검사 `check_nbf`
+
+`TRUSTED_ISSUERS[i]["check_nbf"]`(불리언, 기본 `true`). `true`(또는 없음)면 위 표대로 `nbf` 가 있으면 검사한다 — 지금 동작 그대로. `false` 면 그 issuer 의 토큰은 `nbf` 를 **전혀 보지 않는다**: 값이 미래여도, 숫자가 아니어도(`claims` 거부도 하지 않는다) 통과하고, `nbf` 가 없는 토큰은 어느 쪽이든 통과한다. 이 발급자에만 적용하고(다른 발급자·키트가 발급한 토큰은 그대로), 불리언이 아니면 `kit_auth.E008`.
+
+#### 발급자별 `typ` 허용 값
+
+`TRUSTED_ISSUERS[i]["typ"]` 는 그 issuer 의 액세스 토큰 헤더 `typ` 으로 받을 값이다. 문자열 하나(예전 모양 그대로) 또는 비어 있지 않은 문자열 목록. 비교는 대소문자를 무시하고 `application/` 접두를 뗀 꼴로 한다(설정 값도 같은 꼴로 읽는다). 없으면 `at+jwt`(RFC 9068). `typ=JWT` 로 액세스 토큰을 내는 발급자는 `["at+jwt", "JWT"]` 처럼 적어 준다.
+
+- 이 발급자에만 적용한다. 다른 발급자와 키트가 발급한 토큰(늘 `at+jwt`)은 건드리지 않는다.
+- 허용 목록 밖의 값, 그리고 `typ` 헤더가 없는 토큰은 허용 목록이 무엇이든 거부(`typ`)한다. 빈 문자열(`""`)은 `typ` 을 아예 보지 않는다(RFC 9068 을 따르지 않는 IdP 의 마지막 수단).
+- `JWT` 를 허용하면 그 발급자의 ID 토큰이 액세스 토큰 자리에 오는 것을 `typ` 으로는 못 막는다. 같은 `aud`·`client_id`·스코프 검사에 맡겨진다 — 발급자가 액세스 토큰과 ID 토큰의 `aud` 를 가르는지 확인하고 허용한다.
 
 `sub` = `client_id` 면 사람 없는 클라이언트 토큰이다(`client_credentials`).
 
@@ -176,6 +191,10 @@ MCP 도구·`require_scope`·`check()` 는 `<자원>.<동작>` 스코프만 받�
   - `CredentialBoundary`(「세션 경계」)도 같은 규칙이다: 보호 밖 경로의 Bearer 는 없는 것과 같아서 세션과 함께 와도 400 이 아니고 CSRF 도 면제하지 않는다.
   - 보호 경로 밖의 MCP 엔드포인트는 토큰이 없는 요청과 똑같이 401(`WWW-Authenticate` 포함)을 낸다. `protected_resource_metadata` 는 설정과 무관하게 공개다.
 - 거부는 401 `invalid_token` + `WWW-Authenticate: Bearer error="invalid_token", resource_metadata="<보호 자원 메타데이터 주소>"`, 보안 기록 `auth.token.rejected`(`meta.reason`). 토큰 값은 기록·응답에 남기지 않는다.
+- **거절 사유 훅 `AUTH["ON_BEARER_REJECTED"]`**(선택, `모듈.함수`) — 401 을 내기 직전에 `hook(request, reason)` 을 **한 번** 부른다. 앱이 미들웨어를 감싸지 않고 거절 사유를 로그·계측에 남기는 자리다.
+  - `reason` 은 닫힌 목록이다: 위 「토큰 검증」 표의 사유(`malformed`·`untrusted_issuer`·`typ`·`alg`·`unknown_kid`·`claims`·`signature`·`issuer`·`audience`·`expired`·`not_yet_valid`), 주체 해석의 `unmapped_subject`·`inactive_user`·`unknown_client`, 키트 인가 서버가 발급한 토큰의 회수 `revoked`(「인가 서버」 `register_check`), 공개 `register_check` 가 이 목록 밖의 사유로 거부한 토큰의 `other`(보안 기록 `meta.reason` 에는 원래 사유가 남고 훅에는 `other` 한 값으로 바꿔 넘긴다 — 목록은 닫혀 있다), MCP 입구가 검증된 토큰을 못 받은 때의 `missing`(Bearer 없음)·`outside_protected_paths`(Bearer 가 왔지만 `PROTECTED_PATHS` 밖이라 읽히지 않았다)·`unverified`(보호 경로 안인데 `BearerMiddleware` 가 없다). `missing`·`outside_protected_paths`·`unverified`·`other` 를 뺀 나머지는 보안 기록 `auth.token.rejected` 의 `meta.reason` 과 같은 문자열이다. **토큰 원문·클레임 값은 넘기지 않는다**(요청 객체는 앱 것이다).
+  - **응답은 그대로다** — 본문·헤더에 사유를 더하지 않는다. 훅이 없으면(기본) 동작은 이전과 같다. 훅이 던지거나 경로가 풀리지 않아도 응답은 바뀌지 않는다(`sandcorp_kit.auth` 로거에 경고 한 줄, 예외 **클래스 이름만** — 문장에는 자격 증명이 섞일 수 있다). 훅은 동기 함수이고 DB·네트워크에 오래 매달리지 않는다(async 엔드포인트에서는 동기 구간에서 돈다).
+  - **입구**: HTTP `BearerMiddleware`(검증 실패·`unmapped_subject`·`inactive_user`·`unknown_client`) · MCP 동기·async 엔드포인트(`missing`·`outside_protected_paths`·`unverified`·`aud` ≠ `MCP["RESOURCE"]` 의 `audience`) — 두 MCP 입구가 같은 본체라 같은 사유를 낸다. `PROTECTED_PATHS` 밖 HTTP 경로의 Bearer 는 거절이 아니라 무시라 훅이 없다(MCP 만 401 이라 `outside_protected_paths`). `MCP["PRINCIPAL_RESOLVER"]` 가 켜져 있으면 인증은 앱 몫이라 Bearer 훅은 불리지 않는다.
 - 사람 토큰: `FederatedSubject(iss, sub)` → 사용자. 다른 issuer 의 같은 `sub` 는 다른 사람. 매핑이 없으면 `ON_FIRST_FEDERATED_LOGIN(access)`(없거나 `None` 이면 `unmapped_subject`), 비활성 사용자는 `inactive_user`.
   - **첫 연결 경합.** 같은 `(iss, sub)` 의 첫 요청 둘이 동시에 오면(워커 둘 이상) 훅은 **잠금 밖에서 둘 다 돌 수 있다** — 그래서 `ON_FIRST_FEDERATED_LOGIN` 은 **멱등**이어야 한다(같은 `access` 에 같은 사용자를 돌려준다. 호출마다 새 사용자를 만들면 경합에서 진 쪽의 사용자는 쓰이지 못하고 남는다). 행 만들기는 `transaction.atomic()` 안에서 하고, 유일 제약 위반(`IntegrityError`)이면 `(iss, sub)` 를 **다시 읽는다**(잠금 읽기 — **MySQL** `REPEATABLE READ` 의 옛 스냅숏에 가리지 않게. **PostgreSQL** 은 바깥 트랜잭션이 `REPEATABLE READ` 이면 다시 읽기가 옛 스냅숏이라 행이 안 보이고 `IntegrityError` 가 그대로 올라간다 — 기본 `READ COMMITTED` 에서는 안전하니 요청 바깥에서 격리 수준을 올리지 않는다). 이긴 행의 사용자가 이 요청의 훅 사용자와 **같으면 그 사용자를 쓰고** 둘 다 성공한다(`FederatedSubject` 는 1행), **다르면** `unmapped_subject` 로 거절한다(401, 이긴 쪽 사용자로 처리하지 않는다). 다시 읽어도 행이 없으면(다른 까닭의 위반) 오류를 그대로 올린다. 비활성 사용자·훅이 `None` 은 위 규칙 그대로.
   주체는 `iss`·`sub` 그대로, `kind=user`, `via=api`, 실효 스코프 = 토큰 스코프 ∩ 문맥 테넌트 역할(`delegated_scopes`). 멤버십이 없거나 활성이 아니면 403 `tenant_forbidden`.
@@ -212,7 +231,7 @@ RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected
 
 ## 인가 서버
 
-`MODES` 에 `authorization_server`. OAuth 2.1 인가 코드 + PKCE(S256 만) + RFC 8707 `resource` + OIDC. authlib 위에 짓는다. `path("", include(oauth_urls()))` 로 사이트 뿌리에 둔다.
+`MODES` 에 `authorization_server`. OAuth 2.1 인가 코드 + PKCE(S256 만) + RFC 8707 `resource`(authorize 는 필수, token 은 선택) + OIDC. authlib 위에 짓는다. `path("", include(oauth_urls()))` 로 사이트 뿌리에 둔다.
 모든 엔드포인트는 https 로만 받는다(http 는 400 `insecure_transport`). OAuth 오류 응답은 RFC 6749 모양(`{"error", "error_description"}`), 설명은 ASCII.
 
 | 엔드포인트 | 하는 일 |
@@ -235,7 +254,7 @@ RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected
 | authorize: 스코프가 클라이언트 `allowed_scopes`(+`openid`) 안 | 리다이렉트 `invalid_scope` |
 | authorize: 동의 거부 | 리다이렉트 `access_denied` |
 | token: 코드 1회(5분), 클라이언트·`redirect_uri` 같음, `code_verifier` | 400 `invalid_grant`. 쓴 코드를 다시 내면 그 grant 를 회수한다 |
-| token: `resource` 가 authorize 때와 같음(코드·리프레시 모두 필수) | 400 `invalid_target` |
+| token: `resource` 는 선택(RFC 8707). 없으면 authorize 때 묶인 자원을 쓴다. 주면 정확히 하나이고 authorize 때와 같아야 한다(코드·리프레시 모두) — 등록 안 된 값도 다른 값이다 | 400 `invalid_target` |
 | token: 코드 발급 뒤 grant 가 회수됨(`gv` 가 다름) | 400 `invalid_grant` |
 | 클라이언트 인증: 공개는 `none` 만, 기밀은 `client_secret_basic`·`client_secret_post` | 401 `invalid_client` |
 
@@ -244,6 +263,8 @@ RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected
 - 액세스 토큰: `EdDSA` `at+jwt`, 10분. 클레임 `iss sub(사용자 pk) aud(resource 하나) scope client_id tenant(slug) jti iat exp gv`. 키트 안의 자원 서버는 `TrustedIssuer(key_source=keys.public_key)` 로 이것을 받는다(JWKS HTTP 없이 표에서 키를 읽는다).
 - ID 토큰(`openid` 를 청했을 때만): `RS256`(클라이언트 `id_token_signed_response_alg`), 헤더 `kid`·`typ: JWT`, 클레임 `iss sub aud(client_id) iat exp nonce at_hash auth_time` + `EXTRA_CLAIMS` 결과(예약 클레임은 덮지 못한다). ID 토큰은 `typ` 이 달라 API 에서 거부된다.
 - 리프레시 토큰: 불투명 30일, 쓸 때마다 회전. 이미 쓴 토큰을 다시 내면 패밀리 전체 폐기 + 보안 기록 `auth.token.reuse_detected`. 스코프는 처음 grant 와 같다.
+  - **회전 유예** `REFRESH_REUSE_GRACE`(초, 기본 0). 0 이면 쓴 토큰의 재전송은 곧바로 재사용이다. 양수면 **회전한 시각부터 그 초 이내(경계 포함)** 에 같은 옛 토큰이 다시 오고 후속 토큰이 아직 쓰이지 않았을 때(네트워크 재시도 대비)는 재사용이 아니다 — 새 액세스 토큰과 **같은 후속 리프레시 토큰**을 돌려주고, 보안 기록·패밀리 폐기는 없다. 그 밖(유예 밖, 후속 토큰이 이미 쓰임, **그 패밀리의 클라이언트가 아닌 쪽이 냄**)은 재사용이라 패밀리 전체 폐기 + 보안 기록이다(유예 0 과 같다). 유예 안 재전송도 `resource` 규칙은 그대로다 — 다른 값은 `invalid_target`(폐기 없음), 생략하면 같은 후속 토큰.
+  - 유예가 켜진 발급자에서 후속 토큰의 값은 옛 토큰에서 서버 비밀(HMAC)로 정해진다(저장은 해시만이라 같은 값을 다시 줄 방법이 이것뿐이다). 유예를 켜기 전에 만든 후속 토큰은 정해진 값이 아니라 유예 재전송이 되지 않는다.
 
 ### 회수
 
@@ -325,7 +346,7 @@ OAuth Client ID Metadata Document. `CIMD: True` 면 `client_id` 가 `https://` �
 - `Authorization: Bearer` 만 온 요청은 CSRF 면제. 세션 쿠키와 Bearer 가 함께 오면 400 `ambiguous_credentials`(보안 기록).
   미들웨어 `sandcorp_kit.auth.middleware.CredentialBoundary` 를 `SessionMiddleware`·`CsrfViewMiddleware` 앞에 둔다.
   `AUTH["PROTECTED_PATHS"]` 가 있으면 이 두 규칙(CSRF 면제·400)은 보호 경로에서만 건다 — 밖의 Bearer 는 읽지 않으므로 없는 것과 같다(「자원 서버」 보호 경로).
-- 쿠키 `Secure`·`HttpOnly`·`SameSite=Lax`. 시스템 검사 `kit_auth.W001`–`W005` 가 쿠키·CSRF·미들웨어 순서를 본다.
+- 쿠키 `Secure`·`HttpOnly`·`SameSite=Lax`. 시스템 검사 `kit_auth.W002`–`W005` 가 쿠키(`HttpOnly`·`SameSite`)·CSRF·미들웨어 순서를 본다. 세션 쿠키 `Secure` 경고 `kit_auth.W001` 은 **배포 점검(`check --deploy`) 전용**이다 — HTTP 로 개발하는 앱의 일반 `check --fail-level WARNING` 은 이 경고로 실패하지 않는다. `SESSION_COOKIE_SECURE=True` 면 어느 쪽도 없다.
 
 ## 이벤트
 

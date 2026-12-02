@@ -40,6 +40,8 @@ class AuthSettings:
     key_encryption_key: str = ""
     # 로그인 실패·잠금 감사에 입력한 아이디를 어떻게 남기나: raw · hash · omit.
     login_id_in_audit: str = "raw"
+    # 리프레시 회전 직후 재전송을 같은 후속 토큰으로 받아 주는 유예(초). 0 이면 곧바로 재사용.
+    refresh_reuse_grace: object = 0
     modes: object = DEFAULT_MODES
     protected_paths: object = None
     issuer: object = None
@@ -49,6 +51,8 @@ class AuthSettings:
     providers: object = None
     # 확장 지점 — `모듈.경로` 문자열.
     on_first_federated_login: object = None
+    # Bearer 401 의 사유를 받는 훅 `(request, reason)` — 응답은 바꾸지 못한다.
+    on_bearer_rejected: object = None
     on_first_social_login: object = None
     extra_claims: object = None
     login_url: object = ""
@@ -71,6 +75,7 @@ _FIELDS = {
     "RESET_URL": "reset_url",
     "KEY_ENCRYPTION_KEY": "key_encryption_key",
     "LOGIN_ID_IN_AUDIT": "login_id_in_audit",
+    "REFRESH_REUSE_GRACE": "refresh_reuse_grace",
     "MODES": "modes",
     "PROTECTED_PATHS": "protected_paths",
     "ISSUER": "issuer",
@@ -79,6 +84,7 @@ _FIELDS = {
     "TRUSTED_ISSUERS": "trusted_issuers",
     "PROVIDERS": "providers",
     "ON_FIRST_FEDERATED_LOGIN": "on_first_federated_login",
+    "ON_BEARER_REJECTED": "on_bearer_rejected",
     "ON_FIRST_SOCIAL_LOGIN": "on_first_social_login",
     "EXTRA_CLAIMS": "extra_claims",
     "LOGIN_URL": "login_url",
@@ -118,6 +124,24 @@ def login_id_in_audit() -> str:
             f" 중 하나: {value!r}"
         )
     return str(value)
+
+
+REFRESH_REUSE_GRACE_MAX = 300
+
+
+def refresh_reuse_grace() -> int:
+    """`REFRESH_REUSE_GRACE`(초, 기본 0 — 유예 없음). 0~300 의 정수가 아니면 설정 오류."""
+    value = auth_settings().refresh_reuse_grace
+    if (
+        not isinstance(value, int)
+        or isinstance(value, bool)
+        or not 0 <= value <= REFRESH_REUSE_GRACE_MAX
+    ):
+        raise ImproperlyConfigured(
+            f"SANDCORP_KIT['AUTH']['REFRESH_REUSE_GRACE'] 는 0~{REFRESH_REUSE_GRACE_MAX} 초의"
+            f" 정수: {value!r}"
+        )
+    return value
 
 
 def auth_settings() -> AuthSettings:

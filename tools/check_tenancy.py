@@ -87,24 +87,21 @@ def _call_name(func: ast.expr) -> str | None:
     return None
 
 
-def foreign_key_names(trees: Iterable[ast.Module]) -> set[str]:
+def foreign_key_names(classes: Iterable[ast.ClassDef]) -> set[str]:
     names = {"tenant"}
-    for tree in trees:
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.ClassDef):
-                continue
-            for stmt in node.body:
-                target, value = None, None
-                if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
-                    target, value = stmt.targets[0], stmt.value
-                elif isinstance(stmt, ast.AnnAssign):
-                    target, value = stmt.target, stmt.value
-                if (
-                    isinstance(target, ast.Name)
-                    and isinstance(value, ast.Call)
-                    and _call_name(value.func) in _FK_CALLS
-                ):
-                    names.add(target.id)
+    for node in classes:
+        for stmt in node.body:
+            target, value = None, None
+            if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+                target, value = stmt.targets[0], stmt.value
+            elif isinstance(stmt, ast.AnnAssign):
+                target, value = stmt.target, stmt.value
+            if (
+                isinstance(target, ast.Name)
+                and isinstance(value, ast.Call)
+                and _call_name(value.func) in _FK_CALLS
+            ):
+                names.add(target.id)
     return names
 
 
@@ -114,14 +111,12 @@ def _base_name(node: ast.expr) -> str | None:
     return _call_name(node)
 
 
-def sql_template_classes(trees: Iterable[ast.Module]) -> set[str]:
+def sql_template_classes(classes: Iterable[ast.ClassDef]) -> set[str]:
     """`template` 을 받는 식 클래스 이름 — 기본 셋과 검사하는 파일의 (전이) 하위 클래스."""
     bases: dict[str, set[str]] = {}
-    for tree in trees:
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ClassDef):
-                names = {_base_name(b) for b in node.bases}
-                bases.setdefault(node.name, set()).update(n for n in names if n)
+    for node in classes:
+        names = {_base_name(b) for b in node.bases}
+        bases.setdefault(node.name, set()).update(n for n in names if n)
     found = set(_SQL_TEMPLATE_BASES)
     grew = True
     while grew:
@@ -185,14 +180,16 @@ def check_tree(
     path: str,
     fk_names: set[str],
     template_classes: set[str] | None = None,
+    nodes: Iterable[ast.AST] | None = None,
 ) -> list[Violation]:
+    """`nodes` 는 `ast.walk(tree)` 를 이미 돈 결과(없으면 여기서 돈다)."""
     found: list[Violation] = []
     templated = template_classes if template_classes is not None else set(_SQL_TEMPLATE_BASES)
 
     def add(node: ast.AST, rule: str, message: str) -> None:
         found.append(Violation(path, getattr(node, "lineno", 0), rule, message))
 
-    for node in ast.walk(tree):
+    for node in ast.walk(tree) if nodes is None else nodes:
         if isinstance(node, ast.ImportFrom):
             for alias in node.names:
                 if alias.name == "RawSQL" and alias.asname not in (None, "RawSQL"):
@@ -265,19 +262,35 @@ def _bare_allows(lines: Sequence[str], path: str) -> list[Violation]:
     ]
 
 
-def check_paths(paths: Iterable[Path]) -> list[Violation]:
+Parsed = dict[Path, tuple[str, ast.Module]]  # 파일 → (원문, 구문 트리)
+
+
+def parse_paths(paths: Iterable[Path]) -> Parsed:
+    """검사할 파일을 읽고 구문 트리로 만든다. 같은 파일을 여러 번 훑는 쪽(시험)이 한 번 만들어
+    `check_parsed` 에 나눠 준다."""
     sources = {path: path.read_text(encoding="utf-8") for path in python_files(paths)}
-    trees = {path: ast.parse(text, filename=str(path)) for path, text in sources.items()}
-    fk_names = foreign_key_names(trees.values())
-    templated = sql_template_classes(trees.values())
+    return {path: (text, ast.parse(text, filename=str(path))) for path, text in sources.items()}
+
+
+def check_parsed(parsed: Parsed) -> list[Violation]:
+    nodes = {path: list(ast.walk(tree)) for path, (_, tree) in parsed.items()}  # 트리마다 한 번만
+    classes = [n for walked in nodes.values() for n in walked if isinstance(n, ast.ClassDef)]
+    fk_names = foreign_key_names(classes)
+    templated = sql_template_classes(classes)
     violations: list[Violation] = []
-    for path, tree in trees.items():
-        lines = sources[path].splitlines()
+    for path, (text, tree) in parsed.items():
+        lines = text.splitlines()
         violations += [
-            v for v in check_tree(tree, str(path), fk_names, templated) if not _allowed(lines, v)
+            v
+            for v in check_tree(tree, str(path), fk_names, templated, nodes[path])
+            if not _allowed(lines, v)
         ]
         violations += _bare_allows(lines, str(path))
     return sorted(violations)
+
+
+def check_paths(paths: Iterable[Path]) -> list[Violation]:
+    return check_parsed(parse_paths(paths))
 
 
 def main(argv: Sequence[str]) -> int:

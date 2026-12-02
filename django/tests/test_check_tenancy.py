@@ -1,5 +1,6 @@
 """`tools/check_tenancy.py` — 금지 길을 잡고, 키트·데모 코드에는 위반이 없다."""
 
+import ast
 import importlib.util
 import sys
 from pathlib import Path
@@ -104,9 +105,10 @@ def test_tests_folder_is_skipped(tmp_path: Path) -> None:
     assert check_tenancy.check_paths([tmp_path]) == []
 
 
-def test_kit_and_demo_code_have_no_violations() -> None:
-    django = ROOT / "django"
-    assert check_tenancy.check_paths([django / "src", django / "example"]) == []
+def test_kit_and_demo_code_have_no_violations(
+    kit_and_demo_parsed: dict[Path, tuple[str, ast.Module]],
+) -> None:
+    assert check_tenancy.check_parsed(kit_and_demo_parsed) == []
 
 
 def test_main_exit_code(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

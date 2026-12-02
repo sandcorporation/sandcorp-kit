@@ -404,7 +404,8 @@ class FakeIssuer:
                 claims.pop(key, None)
             else:
                 claims[key] = value
-        headers: dict[str, str] = {"kid": self.kid} | ({"typ": typ} if typ else {})
+        # PyJWT 는 `typ` 을 안 주면 `JWT` 를 채우므로, 헤더에 없게 하려면 None 을 명시한다.
+        headers: dict[str, str | None] = {"kid": self.kid, "typ": typ or None}
         return jwt.encode(claims, self.key, algorithm="EdDSA", headers=headers)
 
     def _jwks_handler(self, request: Request) -> FakeReply:

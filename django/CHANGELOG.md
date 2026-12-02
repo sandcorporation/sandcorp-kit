@@ -17,9 +17,6 @@
 - 코어 도메인 도구(Y01–Y18, #110): 오류 갈래(`core.errors`)와 경계별 이전, 상태 전이표(`core.transitions`), `PhoneNumber`, `OptOut` 정규화, AI·솔라피 바깥 호출의 관문 이전, 운영 설정(`core.ops`·`OpsSettings`), 이벤트 구독(`core.events`·`ProcessedEvent`).
 - 기존 결함 고침(사슬 E, #115): 임대 마감 확인(#81), 재집기 뒤 lookup 대기 영속화(#80, `Outbox.lookup_first`), 가져오기 주인 조건(#82·#70).
 - 라이선스·고지 정리(W01–W06, #109): `LICENSE` 조항, `NOTICE`, 처리 이력·자동화 화면의 표시값.
-- 공개 데모(K33): `kit_check --demo`(fake 아닌 어댑터·실 키·실 수신 번호 검사), 인증 설정 `AUTH.CIMD_ALLOW`(허용 client_id 목록, 목록 밖은 가져오기 전에 거부), 데모 앱 `public`(체험 계정·방문자 임시 테넌트·IP 한도·매일 04:00 초기화·`/api/demo/status`·robots), 운영 겹침 `ops/django/compose.public.yml`.
-- 운영 묶음(K32): `kit_check --deploy`(옵트인, DEBUG·SECRET_KEY·서명·암호화 키·TLS·백업 설정), `kit_watchdog`(워커·디스크·백업·Outbox·작업·미확정·어댑터 health 를 운영자 메일·문자로, 같은 문제는 한 번), `ops/`(Dockerfile·compose·백업·복원 점검·systemd·종단 시험). 데모 의존성 그룹 `ops`(gunicorn·psycopg).
-- 개인정보 리뷰 고침(K30·K31, #119): 만료 파기 줄 재적용 오류·복원 뒤 법정 보관 표지 복원(원장 `holds`), 못 지운 파일 상태(`PendingFile`·`/readyz` `files_pending`, `kit_privacy.0003`), 보관 중 결제는 `privacy.reveal` 로만 조회(`PiiPolicy.check_held`), 수강생 파기가 알림·문의·AI 기록·제안·견적서까지, 마스킹한 상세 조회 접속기록, 접속기록 NUL 치환, 로그·감사 메타의 `name` 마스킹(`pii_names()` 인자 제거).
 
 ### 올릴 때
 
@@ -70,9 +67,35 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 - **동작 변화**: SQLite·MySQL 은 NUL 을 저장할 수 있어서 이전 판에서는 NUL 이 든 제안 `payload`·`draft_text`·`reason`(과 결정 `note`)이 저장되고 승인 뒤 실행까지 됐다. 이제 모든 DB 에서 `invalid_args` 로 거부한다 — NUL 을 보내던 앱·에이전트는 NUL 을 빼고 보낸다(PostgreSQL 에서는 전에도 500 이었다).
 - 설정·마이그레이션 변경 없음. SQLite·MySQL 은 NUL 을 저장했으므로 그 DB 의 감사 행은 이전 판에서 NUL 이 든 채 남아 있을 수 있다 — 바꾸지 않는다.
 
-## 미출시
+## 0.4.0
 
-사슬 D 영역 B 리뷰 고침(#25 #28 #29) — 저장소·문서·서명. 설정·마이그레이션 변경 없음.
+앱 적용 선행 마무리(사슬 R, #120) + 2차 모듈·데모 공개(사슬 D, #119) + 리뷰 정리(사슬 T, #146). 새 설정은 모두 없으면 지금 동작 그대로다. **0.3.1 에서 올리면 마이그레이션이 있다.**
+
+### 올릴 때
+
+- **마이그레이션**: `manage.py migrate` — 새 앱 `kit_storage` 0001, `kit_documents` 0001–0002, `kit_payments` 0001–0002, `kit_privacy` 0001–0003(`INSTALLED_APPS` 에 넣을 때만 필요하다), 기존 앱 `kit_notify` 0007. 0007 은 `WebhookEndpoint.secret` 의 필드 종류만 암호화 필드(`EncryptedField`)로 바꾸는 `AlterField` 하나라 **`migrate` 가 기존 비밀을 봉인하지 않는다**. 옛 평문은 그대로 읽히고, 그 행을 **다음에 저장할 때** 또는 `manage.py kit_privacy rotate`(`kit_privacy` 앱이 있어야 하고 키 묶음이 필요하다)가 돌 때 봉인된다. 그 전까지는 DB 에 평문이 남아 있다 — 백업·복제본·DB 접근 권한을 평문이 있는 것으로 다루고, 다 봉인했는지는 `manage.py kit_privacy keys` 출력의 「봉인 전」 건수가 없어지는지로 확인한다. 봉인한 뒤에는 키를 잃으면 비밀을 풀 수 없다.
+- **웹훅을 쓰는 앱은 올리기 전에 암호화 키를 준비한다**: `WebhookEndpoint.secret` 이 암호화 필드가 되어 저장할 때 `core.crypto` 가 키 묶음을 요구한다 — **privacy 앱을 쓰지 않아도, `AUTH["KEY_ENCRYPTION_KEY"]` 와는 별개로** 그렇다. `[privacy]` extras(cryptography)를 설치하고, 환경 변수 `KIT_ENCRYPTION_KEYS`(`kid:키`, 첫 키가 쓰기 키)와 `KIT_BLIND_INDEX_KEY`(`id:키`)를 준비한다(또는 `SANDCORP_KIT["CRYPTO"]` 의 `KEYS`·`INDEX_KEY`, 고객 KMS 면 `set_key_provider`). 키 없이 운영 조건에서 웹훅 엔드포인트를 저장하면 `KitConfigError` 가 난다(`TESTING`·`DEMO_MODE`·`ALLOW_FAKE` 에서만 개발 키). **그 키를 보존한다** — 잃으면 봉인된 웹훅 비밀을 풀 수 없고(`DecryptionFailed`), 키를 바꿀 때는 옛 키를 묶음에 남기고 `kit_privacy rotate` 로 다시 봉인한다.
+- **의존성(extras)**: 새 extras `s3`(boto3)·`documents`(weasyprint·pypdf)·`privacy`(cryptography). 쓰는 모듈의 것만 깐다.
+- **동작 변화 — 시스템 점검 `kit_auth.W001`**(세션 쿠키 `Secure` 경고)은 이제 **`check --deploy` 에서만** 난다. 일반 `check --fail-level WARNING` 이 이 경고에 기대 있었다면(드물다) CI 에 `--deploy` 를 더한다. HTTP 로 개발하는 앱은 W001 억제 한 줄을 지워도 된다. W002–W005 는 일반 점검 그대로다.
+- **동작 변화 — 사슬 D 고침**: 발급자 응답의 `signer_name` 은 가린 이름이다(원문이 필요하면 앱이 따로 보관). 서명 요청은 `HASH_CHAIN` 이 꺼져 있으면 `FeatureUnavailable`.
+- **동작 변화 — 사슬 T**: 재조회가 `Seen.UNKNOWN` 으로 끝난 Outbox 행도 운영 알림(`kit_ops_alert`)을 보낸다(워커가 한 번). `FunctionHandler` 를 같은 topic 에 다른 함수로 거는 것은 `RegistryConflict`. 0.2.0 이전에서 올리는 곳은 `kit_notify` 0005 가 큰 `Message` 표에서 오래 걸릴 수 있어 점검 시간에 올리고 `manage.py kit_slots unassigned` 로 빈 행을 확인한다.
+- **새 점검**: `kit_auth.E005`(`AUTH["ON_BEARER_REJECTED"]` 를 함수로 불러올 수 없음), `kit_core.W181`(읽지 않는 옛 설정 키).
+- 공개 API 추가(앱이 쓸 수 있다): 설정 `AUTH["ON_BEARER_REJECTED"]`, 함수 `sandcorp_kit.auth.resource.notify_bearer_rejected`·상수 `BEARER_REJECTION_REASONS`, `sandcorp_kit.core.asgi.application`, 새 모듈 `kit_storage`·`kit_documents`·`kit_payments`·`kit_privacy`.
+
+### 사슬 R — 앱 적용 선행(#142 #133 #148)
+
+- 추가(#142): `AUTH["ON_BEARER_REJECTED"]` = `모듈.함수(request, reason)` — Bearer 401 을 내기 직전에 입구마다 한 번 부른다(HTTP `BearerMiddleware`, MCP 동기·async 엔드포인트, `PROTECTED_PATHS` 밖 Bearer 를 받은 MCP). 사유는 닫힌 목록: 토큰 검증 사유(`malformed`·`untrusted_issuer`·`typ`·`alg`·`unknown_kid`·`claims`·`signature`·`issuer`·`audience`·`expired`·`not_yet_valid`), `unmapped_subject`·`inactive_user`·`unknown_client`, MCP 입구의 `missing`·`outside_protected_paths`·`unverified`. 토큰 원문·클레임 값은 넘기지 않는다. **응답 본문·헤더는 그대로**이고 설정이 없으면 이전 동작이다. 훅이 던져도 응답은 바뀌지 않는다(`sandcorp_kit.auth` 로거에 예외 클래스 이름만). `MCP["PRINCIPAL_RESOLVER"]` 가 켜져 있으면 인증은 앱 몫이라 불리지 않는다.
+- 바뀐 점(#133): `kit_auth.W001` 을 `check --deploy` 전용으로(`check_session_cookie_secure`, `deploy=True`). W002–W005 는 일반 점검 그대로.
+- 정리(#148, 시험): CPU 한도 근처로 흔들리던 시험 셋의 비용을 줄였다(한도는 그대로). 저장소를 훑는 검사기 `tools/check_adapters.py`·`check_tenancy.py` 는 트리마다 `ast.walk` 를 한 번만 돌고 `parse_paths`/`check_parsed` 로 나뉜다(`check_paths` 는 그대로).
+
+### 사슬 D — 2차 모듈·데모 공개(K25–K33, #119)
+
+- 새 모듈: 파일 저장소 `kit_storage`(K25, 슬롯 `storage.backend` — fake·local·s3, 서명 주소, `KitFileField`), 문서 PDF `kit_documents`(K26–K27, 번호·스냅숏·서명 요청, WeasyPrint 자식 프로세스), 결제 `kit_payments`(K28, 토스·포트원·fake, 일할·월 정산), 개인정보 노출 통제 `kit_privacy`(K29–K31, `pii` 마스킹·`reveal`·접속기록·보관·파기·암호화 필드 `EncryptedField`), 운영 묶음(K32, `kit_check --deploy`·`kit_watchdog`·`ops/`), 공개 데모(K33, `kit_check --demo`·`AUTH["CIMD_ALLOW"]`·데모 앱 `public`). 규약은 `spec/modules/{storage,documents,payments,privacy,ops}.md`.
+- 공개 데모(K33): `kit_check --demo`(fake 아닌 어댑터·실 키·실 수신 번호 검사), 인증 설정 `AUTH.CIMD_ALLOW`(허용 client_id 목록, 목록 밖은 가져오기 전에 거부), 데모 앱 `public`(체험 계정·방문자 임시 테넌트·IP 한도·매일 04:00 초기화·`/api/demo/status`·robots), 운영 겹침 `ops/django/compose.public.yml`.
+- 운영 묶음(K32): `kit_check --deploy`(옵트인, DEBUG·SECRET_KEY·서명·암호화 키·TLS·백업 설정), `kit_watchdog`(워커·디스크·백업·Outbox·작업·미확정·어댑터 health 를 운영자 메일·문자로, 같은 문제는 한 번), `ops/`(Dockerfile·compose·백업·복원 점검·systemd·종단 시험). 데모 의존성 그룹 `ops`(gunicorn·psycopg).
+- 개인정보 리뷰 고침(K30·K31, #119): 만료 파기 줄 재적용 오류·복원 뒤 법정 보관 표지 복원(원장 `holds`), 못 지운 파일 상태(`PendingFile`·`/readyz` `files_pending`, `kit_privacy.0003`), 보관 중 결제는 `privacy.reveal` 로만 조회(`PiiPolicy.check_held`), 수강생 파기가 알림·문의·AI 기록·제안·견적서까지, 마스킹한 상세 조회 접속기록, 접속기록 NUL 치환, 로그·감사 메타의 `name` 마스킹(`pii_names()` 인자 제거).
+
+#### 사슬 D 영역 B 리뷰 고침(#25 #28 #29) — 저장소·문서·서명
 
 - 고침: 저장소 `complete` 가 행 잠금 안에서 검증·전이·원본 삭제를 한다. 같은 파일을 동시에 완료한 경합에서 진 쪽이 이긴 쪽이 쓴 객체를 지우지 못한다(PostgreSQL·MySQL 에서 시험, SQLite 는 행 잠금이 없어 건너뛴다).
 - 고침: 저장소는 파일 행에 기록된 어댑터·계정으로 읽고(`read_bytes`·`download_url`)·완료하고·지운다. 새 업로드만 현재 바인딩을 따른다. 기록된 계정이 사라졌으면 다른 계정으로 대신하지 않고 `RecordedAccountMissing` 으로 멈춘다.
@@ -85,9 +108,7 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 - 고침: 공개 데모의 PDF 입구(견적·계약·정산서·문서 재시도)가 현재 사용량에 만들어질 PDF 의 예약분(`PDF_RESERVE_BYTES`, 기본 1MiB)을 더해 상한을 본다. 넘으면 만들기·저장 전에 503 `demo_full`.
 - 고침(시험): `kit_core` 0004 되돌림 시험이 끝에 되돌린 앱 전부(`kit_notify` 0005~0007 포함)를 원래 끝점으로 되돌려 뒤 시험의 DB 가 어긋나지 않는다. `kit_core` 0002 되돌림 시험(`test_core_ops`)도 같은 꼴로 고쳤다 — 조상 상태로 되돌려 CPU 1.09s → 0.57s.
 
-### 올릴 때
-
-- **동작 변화**: 발급자 응답의 `signer_name` 을 그대로 쓰던 앱은 가린 값을 받는다 — 원문이 필요하면 앱이 따로 보관한다.
+- 올릴 때: 발급자 응답의 `signer_name` 을 그대로 쓰던 앱은 가린 값을 받는다 — 원문이 필요하면 앱이 따로 보관한다.
 
 ### 사슬 T — 리뷰 남은 사소·스멜 정리(#146)
 
@@ -109,3 +130,49 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 - 고침(시험, #117 곁): `test_mcp_nul_audit::test_batch_with_nul_keeps_every_row` 가 ULID id 순서(같은 ms 안 무작위)에 기대 약 4분의 1 꼴로 흔들리던 것을 행별 결과를 세는 단언으로 바꿨다.
 - 고침(#117 인계): `sheets.importing.purge_expired` 가 보관 기간과 임대 마감이 모두 지난 `committing` 행(확정이 죽은 채 남음)의 원본을 지워 `expired` 로 만든다. 임대가 살아 있는 `committing` 만 건너뛴다. 벡터 `transitions/importjob#purge`·`sheets/transitions.json` 갱신.
 - 정리(#117 인계): `lease.held(strict=)`(ImportJob 확정 `_mine` 의 `>` 경계가 같은 식을 씀)·`renew`·`keep` 의 `field` 인자·`lease.turns`(워커·jobs 의 남은 행 임대 잇기 꼴 하나)·`_lost` → `_lease_lost` 이름.
+
+## 0.5.0
+
+인가 계약 벡터(`spec/vectors/auth/`)를 표준·실제 발급자에 맞춘 판(#153: #154 #155 #156 #157). **벡터가 바뀌어 Spring 판(#56)이 이 판의 벡터를 따라와야 한다.** 새 설정은 모두 없으면 지금 동작 그대로다 — 단 하나, 표준을 어기던 `/token` 의 `resource` 필수는 예외다(아래 첫 줄).
+
+### 올릴 때
+
+- **동작 변화 — `/oauth/token` 의 `resource` 는 선택(RFC 8707, #154)**: 코드·리프레시 요청에 `resource` 가 없으면 이제 `invalid_target` 이 아니라 인가 때 묶인 자원으로 발급한다(200). 주면 정확히 하나이고 묶인 값과 같아야 하며, 등록 안 된 값·다른 값·여러 값은 여전히 `invalid_target`. `authorize` 는 그대로 필수다. 「token 에 resource 가 없으면 거절」을 시험·계약 시험으로 기대하던 곳은 바꾼다.
+- **동작 변화 — `TRUSTED_ISSUERS[i]["typ"]` 비교(#156)**: 설정 값도 소문자·`application/` 접두를 뗀 꼴로 읽는다. 전에는 `"typ": "JWT"` 처럼 대문자가 든 설정이 어떤 토큰과도 맞지 않았다(헤더만 소문자로 바꿔 비교) — 그런 설정이 있었다면 이제 그 토큰을 받는다. 공개 타입: `TrustedIssuer.typ` 이 `str` → `tuple[str, ...]`. `TrustedIssuer(typ="x")` 처럼 str 을 넘기던 앱도 그대로 동작한다 — 만들 때 설정과 같은 규칙(`parse_typ`)으로 튜플로 읽는다(`"at+jwt"` → `("at+jwt",)`). 읽지 않으면 `in` 이 부분 문자열 검사가 되어 `JWT`·`""` 가 통과하므로(fail-open) 거부하지 않고 정규화로 닫았다. 빈 문자열·빈 튜플은 `typ` 을 보지 않는다는 뜻 그대로, 튜플 안의 빈 문자열·문자열이 아닌 값은 `ImproperlyConfigured`.
+- **시험 도구**: `FakeIssuer.token(typ=None)` 이 이제 정말 `typ` 헤더 없는 토큰을 낸다(전에는 PyJWT 가 `JWT` 를 채웠다). `typ=""` 도 같다(헤더를 뺀다). `typ=None`·`""` 이 `JWT` 로 통과하던 것에 기대던 시험은 `typ=` 을 명시한다.
+- **새 설정(모두 기본 = 지금 동작)**:
+  - `AUTH["REFRESH_REUSE_GRACE"]`(초, 0~300, 기본 0, #155): 양수면 회전 직후 그 시간 안의 재전송에 같은 후속 리프레시 토큰을 돌려준다(그 밖은 재사용 — 패밀리 폐기). 유예 재전송은 그 패밀리의 클라이언트가 낼 때만 인정하고, 다른 클라이언트가 이미 쓴 토큰을 내면 유예 0 과 같이 패밀리 폐기 + `auth.token.reuse_detected` 다. 켜면 후속 토큰 값이 옛 토큰에서 서버 비밀(`SECRET_KEY`)로 정해진다. 켜기 전에 만든 후속 토큰은 유예 재전송이 안 된다(재사용 처리). **`SECRET_KEY` 를 바꾸면 리프레시 토큰의 해시 조회가 모두 실패해 유예 설정과 상관없이 모든 리프레시 토큰이 `invalid_grant` 가 된다**(폐기·알람은 없고 0.4.0 부터 같은 동작이다) — 이 설정이 새로 만드는 위험은 아니다.
+  - `TRUSTED_ISSUERS[i]["typ"]`: 문자열 하나(예전 모양) 또는 목록(`["at+jwt", "JWT"]`, #156). 기본 `at+jwt`. `JWT` 를 허용하면 그 발급자의 ID 토큰을 `typ` 으로는 못 막는다 — `aud` 가 액세스 토큰과 ID 토큰에서 다른 발급자만 허용한다.
+  - `TRUSTED_ISSUERS[i]["check_nbf"]`(불리언, 기본 true, #157): false 면 그 발급자의 `nbf` 를 보지 않는다(미래·숫자 아닌 값도 통과).
+- **새 점검**: `kit_auth.E006`(`REFRESH_REUSE_GRACE` 가 0~300 정수가 아님), `kit_auth.E007`(`TRUSTED_ISSUERS[i].typ` 모양), `kit_auth.E008`(`TRUSTED_ISSUERS[i].check_nbf` 가 불리언이 아님).
+- 공개 API 추가: `sandcorp_kit.auth.conf.refresh_reuse_grace`, `sandcorp_kit.auth.tokens.parse_typ`·`parse_check_nbf`·`normalize_typ`·`TrustedIssuer.accepts_typ`·`TrustedIssuer.check_nbf`, `sandcorp_kit.auth.issuer.successor_of`. `auth.issuer.find_refresh_token(value, client)` 는 이제 `(행, 유예 재전송인가)` 쌍을 돌려준다(내부용).
+
+### 벡터 변화(`spec/vectors/auth/`)
+
+`authorization.json`
+
+| 사례 | 전 | 후 |
+|---|---|---|
+| `token_without_resource` | 400 `invalid_target` | 200 |
+| `refresh_without_resource` | 400 `invalid_target` | 200 |
+| `refresh_reused` | 400 `invalid_grant` | 같음 + `successor_after: invalid_grant`(첫 후속 토큰도 죽는다). 유예 없는 기본 설정 |
+| `token_unregistered_resource`·`refresh_unregistered_resource` | 없음 | 더함: 400 `invalid_target` |
+| `refresh_reused_within_grace`(유예 30초, 10초 뒤)·`refresh_reused_at_grace_boundary`(30초 뒤) | 없음 | 더함: 200, 같은 후속 토큰(`same_successor`), 그 토큰은 계속 쓸 수 있다 |
+| `refresh_reused_after_grace`(31초 뒤) | 없음 | 더함: 400 `invalid_grant`, 후속 토큰도 죽는다 |
+| `refresh_reused_within_grace_without_resource`(10초 뒤, resource 생략) | 없음 | 더함: 200, 같은 후속 토큰, 그 토큰은 계속 쓸 수 있다 |
+| `refresh_reused_within_grace_other_resource`(10초 뒤, 다른 resource) | 없음 | 더함: 400 `invalid_target`, 후속 토큰은 산다(폐기 없음) |
+| `refresh_reused_within_grace_other_client`(10초 뒤, 다른 클라이언트가 냄) | 없음 | 더함: 400 `invalid_grant`, 패밀리 폐기(후속 토큰도 죽는다) |
+
+`resource-token.json`
+
+| 사례 | 전 | 후 |
+|---|---|---|
+| `typ_missing` | `typ` 거부 | 같음(이제 정말 헤더 없는 토큰을 낸다) |
+| `typ_jwt_allowed_by_issuer`·`typ_at_jwt_still_allowed_with_list`·`typ_allowed_is_case_insensitive`·`typ_single_string_form` | 없음 | 더함: 통과 |
+| `typ_single_string_form_refuses_others`·`typ_outside_issuer_list`·`typ_missing_with_issuer_list` | 없음 | 더함: `typ` 거부 |
+| `typ_jwt_allowed_id_token_shape_aud_is_client_id`·`typ_jwt_allowed_id_token_shape_aud_is_resource`(`JWT` 허용 발급자, `client_id` 클레임 없는 ID 토큰 모양) | 없음 | 더함: `claims` 거부 |
+| `nbf_in_future`·`nbf_not_number` | `not_yet_valid`·`claims` | 같음(기본·`check_nbf: true`) |
+| `nbf_check_explicit_on` | 없음 | 더함: `not_yet_valid` |
+| `nbf_in_future_ignored_when_check_off`·`nbf_not_number_ignored_when_check_off`·`nbf_absent_passes_either_way` | 없음 | 더함: 통과(`check_nbf: false`) |
+
+실행기 쪽 새 키: 사례의 `settings`(인가 서버 설정 덮어쓰기)·`reuse_after`(재전송 전 흘릴 초)·`issuer_config`(발급자 설정 덮어쓰기), `expect` 의 `same_successor`·`successor_after`. 알려진 한계: 유예 재전송이 같은 후속 토큰을 주려면 토큰 값이 옛 토큰에서 정해져야 해서(저장은 해시만) 유예를 켠 발급자에서만 그렇다.

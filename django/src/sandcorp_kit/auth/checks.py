@@ -10,6 +10,7 @@ from django.apps import AppConfig
 from django.conf import settings
 from django.core.checks import CheckMessage, Error, Tags, Warning, register
 from django.core.exceptions import ImproperlyConfigured
+from django.utils.module_loading import import_string
 
 from sandcorp_kit.auth.conf import (
     RESOURCE_SERVER,
@@ -18,12 +19,24 @@ from sandcorp_kit.auth.conf import (
     modes,
     path_is_protected,
     protected_paths,
+    refresh_reuse_grace,
 )
-from sandcorp_kit.auth.tokens import parse_scope_map
+from sandcorp_kit.auth.tokens import parse_check_nbf, parse_scope_map, parse_typ
 from sandcorp_kit.core.conf import kit_settings
 
 _CSRF = "django.middleware.csrf.CsrfViewMiddleware"
 _BOUNDARY = "sandcorp_kit.auth.middleware.CredentialBoundary"
+
+
+@register(Tags.security, deploy=True)
+def check_session_cookie_secure(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """W001 — 배포 점검(`check --deploy`)에서만. HTTP 로 개발하는 앱이 일반 `check` 에서 매번
+    같은 억제를 달지 않게 한다."""
+    if settings.SESSION_COOKIE_SECURE:
+        return []
+    return [Warning("SESSION_COOKIE_SECURE 가 꺼져 있다", id="kit_auth.W001")]
 
 
 @register(Tags.security)
@@ -31,8 +44,6 @@ def check_session_cookies(
     app_configs: Sequence[AppConfig] | None = None, **_: object
 ) -> list[CheckMessage]:
     found: list[CheckMessage] = []
-    if not settings.SESSION_COOKIE_SECURE:
-        found.append(Warning("SESSION_COOKIE_SECURE 가 꺼져 있다", id="kit_auth.W001"))
     if not settings.SESSION_COOKIE_HTTPONLY:
         found.append(Warning("SESSION_COOKIE_HTTPONLY 가 꺼져 있다", id="kit_auth.W002"))
     if settings.SESSION_COOKIE_SAMESITE not in ("Lax", "Strict"):
@@ -74,6 +85,44 @@ def check_scope_maps(
             parse_scope_map(entry.get("scope_map"))
         except ImproperlyConfigured as exc:
             found.append(Error(f"TRUSTED_ISSUERS[{index}]: {exc}", id="kit_auth.E004"))
+    return found
+
+
+@register()
+def check_issuer_check_nbf(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """`TRUSTED_ISSUERS[i]["check_nbf"]` 는 불리언이다(E008)."""
+    issuers = auth_settings().trusted_issuers or []
+    if not isinstance(issuers, Sequence) or isinstance(issuers, str):
+        return []
+    found: list[CheckMessage] = []
+    for index, entry in enumerate(issuers):
+        if not isinstance(entry, Mapping):
+            continue
+        try:
+            parse_check_nbf(entry.get("check_nbf"))
+        except ImproperlyConfigured as exc:
+            found.append(Error(f"TRUSTED_ISSUERS[{index}]: {exc}", id="kit_auth.E008"))
+    return found
+
+
+@register()
+def check_issuer_typ(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """`TRUSTED_ISSUERS[i]["typ"]` 는 문자열 또는 비어 있지 않은 문자열 목록이다(E007)."""
+    issuers = auth_settings().trusted_issuers or []
+    if not isinstance(issuers, Sequence) or isinstance(issuers, str):
+        return []
+    found: list[CheckMessage] = []
+    for index, entry in enumerate(issuers):
+        if not isinstance(entry, Mapping):
+            continue
+        try:
+            parse_typ(entry.get("typ"))
+        except ImproperlyConfigured as exc:
+            found.append(Error(f"TRUSTED_ISSUERS[{index}]: {exc}", id="kit_auth.E007"))
     return found
 
 
@@ -132,4 +181,35 @@ def check_login_id_in_audit(
         login_id_in_audit()
     except ImproperlyConfigured as exc:
         return [Error(str(exc), id="kit_auth.E002")]
+    return []
+
+
+@register()
+def check_on_bearer_rejected(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """`AUTH["ON_BEARER_REJECTED"]` 는 불러올 수 있는 `모듈.함수` 경로다(E005). 못 불러오면 훅은
+    요청마다 조용히 실패한다(응답은 그대로) — 기동 때 잡는다."""
+    path = auth_settings().on_bearer_rejected
+    if not path:
+        return []
+    try:
+        hook = import_string(str(path))
+    except ImportError:
+        hook = None
+    if not callable(hook):
+        msg = f"SANDCORP_KIT['AUTH']['ON_BEARER_REJECTED'] 를 함수로 불러올 수 없다: {path!r}"
+        return [Error(msg, id="kit_auth.E005")]
+    return []
+
+
+@register()
+def check_refresh_reuse_grace(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """`AUTH["REFRESH_REUSE_GRACE"]` 는 0~300 초의 정수다(E006)."""
+    try:
+        refresh_reuse_grace()
+    except ImproperlyConfigured as exc:
+        return [Error(str(exc), id="kit_auth.E006")]
     return []

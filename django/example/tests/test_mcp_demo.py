@@ -33,8 +33,15 @@ MCP = "https://api.academy.test/mcp"
 API = "https://api.academy.test/api"
 
 
-def _connect(browser: Client, resource: str, verifier: str, scope: str = "booking.read") -> str:
-    """claude.ai 가 authorize(동의) → token 으로 액세스 토큰을 받는다."""
+def _connect(
+    browser: Client,
+    resource: str,
+    verifier: str,
+    scope: str = "booking.read",
+    token_resource: str | None = None,
+) -> str:
+    """claude.ai 가 authorize(동의) → token 으로 액세스 토큰을 받는다. `token_resource` 가
+    없으면 token 요청에 `resource` 를 싣지 않는다(RFC 8707 은 선택)."""
     _, challenge = pkce_pair(verifier)
     params = {
         "response_type": "code",
@@ -55,9 +62,10 @@ def _connect(browser: Client, resource: str, verifier: str, scope: str = "bookin
         "client_id": CLAUDE_ID,
         "code": redirect_query(screen)["code"],
         "redirect_uri": CALLBACK,
-        "resource": resource,
         "code_verifier": verifier,
     }
+    if token_resource is not None:
+        form["resource"] = token_resource
     response = post_form(https(), "/oauth/token", form)
     assert response.status_code == 200, response.content
     token: str = response.json()["access_token"]
@@ -78,8 +86,8 @@ def test_claude_connector_lists_bookings_over_mcp() -> None:
     browser = https(**{"X-Tenant": "hanbit"})
     browser.force_login(director.user)
     with cimd.use_fetcher(recorded_cimd(CLAUDE)):
-        token = _connect(browser, MCP, "c" * 43)
-        api_token = _connect(browser, API, "d" * 43)
+        token = _connect(browser, MCP, "c" * 43, token_resource=MCP)
+        api_token = _connect(browser, API, "d" * 43, token_resource=API)
 
     claude = Client(headers={"X-Tenant": "hanbit"})
     hello = post(claude, rpc("initialize", {"protocolVersion": "2025-11-25"}), token=token)
@@ -118,6 +126,21 @@ def _call(claude: Client, token: str, name: str, **arguments: object) -> dict[st
     return body
 
 
+def test_connector_that_omits_resource_on_token_still_gets_the_mcp_audience() -> None:
+    """token 요청에 `resource` 가 없으면(RFC 8707 선택) authorize 때 묶인 자원이 `aud` 가 된다."""
+    install_test_keys()
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
+    director = member(hanbit, "director", "owner")
+    browser = https(**{"X-Tenant": "hanbit"})
+    browser.force_login(director.user)
+    with cimd.use_fetcher(recorded_cimd(CLAUDE)):
+        token = _connect(browser, MCP, "f" * 43)
+
+    claude = Client(headers={"X-Tenant": "hanbit"})
+    listed = post(claude, rpc("tools/list"), token=token).json()["result"]["tools"]
+    assert [t["name"] for t in listed] == ["get_booking", "list_bookings"]
+
+
 def test_claude_pages_bookings_and_updates_memo_with_confirm() -> None:
     install_test_keys()
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
@@ -141,7 +164,9 @@ def test_claude_pages_bookings_and_updates_memo_with_confirm() -> None:
     browser = https(**{"X-Tenant": "hanbit"})
     browser.force_login(director.user)
     with cimd.use_fetcher(recorded_cimd(CLAUDE)):
-        token = _connect(browser, MCP, "e" * 43, scope="booking.read booking.update")
+        token = _connect(
+            browser, MCP, "e" * 43, scope="booking.read booking.update", token_resource=MCP
+        )
     claude = Client(headers={"X-Tenant": "hanbit"})
     clock = FixedClock(datetime.now(UTC))
 
@@ -244,7 +269,7 @@ def test_cimd_clients_stop_at_capacity_until_operator_raises_it() -> None:
         assert rejected.meta["reason"] == "capacity"
 
         with auth_settings(CIMD_MAX_CLIENTS=2):
-            token = _connect(browser, MCP, "c" * 43)
+            token = _connect(browser, MCP, "c" * 43, token_resource=MCP)
     assert token
     assert OAuthClient.objects.filter(client_id=CLAUDE_ID).exists()
 

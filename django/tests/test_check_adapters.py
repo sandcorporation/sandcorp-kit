@@ -1,5 +1,6 @@
 """`tools/check_adapters.py` — 공통 해석 경계 밖 어댑터 생성 금지(M0.1 불변식 ②)."""
 
+import ast
 import importlib.util
 import sys
 from pathlib import Path
@@ -130,5 +131,5 @@ def test_test_doubles_do_not_count_as_adapters(tmp_path: Path) -> None:
     assert _rules(tmp_path, "Recorder()") == []
 
 
-def test_repository_is_clean() -> None:
-    assert check_adapters.check_paths([DJANGO / "src", DJANGO / "example"]) == []
+def test_repository_is_clean(kit_and_demo_parsed: dict[Path, tuple[str, ast.Module]]) -> None:
+    assert check_adapters.check_parsed(kit_and_demo_parsed) == []
