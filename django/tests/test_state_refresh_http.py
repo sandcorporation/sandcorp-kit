@@ -7,6 +7,7 @@ db 는 `test_auth_server`·`test_auth_refresh_grace` 가 이미 본다. 여기�
 from __future__ import annotations
 
 import os
+import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
 
@@ -27,7 +28,7 @@ from tests.people import member
 
 pytestmark = pytest.mark.django_db
 
-BACKENDS = ["memory"]
+BACKENDS = ["memory", "redis"]
 
 
 @pytest.fixture(params=BACKENDS)
@@ -37,8 +38,14 @@ def backend(request: pytest.FixtureRequest) -> Iterator[str]:
     if name == "redis" and not url:
         pytest.skip("KIT_TEST_REDIS_URL 이 없다")
     state.reset()
-    with override_settings(KIT_STATE_BACKEND=name, KIT_STATE_REDIS_URL=url):
+    prefix = f"t{uuid.uuid4().hex[:8]}"
+    with override_settings(
+        KIT_STATE_BACKEND=name, KIT_STATE_REDIS_URL=url, KIT_STATE_REDIS_PREFIX=prefix
+    ):
         yield name
+        flush = getattr(state.refresh_store(), "flush", None)
+        if flush is not None:
+            flush()
     state.reset()
 
 

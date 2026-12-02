@@ -49,7 +49,9 @@ _instances: dict[tuple[str, str, str], object] = {}
 _guard = threading.Lock()
 
 
-def make_refresh_store(backend: str, *, redis_url: str = "") -> RefreshTokenStore:
+def make_refresh_store(
+    backend: str, *, redis_url: str = "", namespace: str = "kit"
+) -> RefreshTokenStore:
     """백엔드 이름으로 새 구현을 만든다(시험·점검용). 보통은 `refresh_store()`."""
     if backend == "db":
         from sandcorp_kit.core.state.db import DbRefreshTokenStore
@@ -59,10 +61,14 @@ def make_refresh_store(backend: str, *, redis_url: str = "") -> RefreshTokenStor
         from sandcorp_kit.core.state.memory import MemoryRefreshTokenStore
 
         return MemoryRefreshTokenStore()
+    if backend == "redis":
+        from sandcorp_kit.core.state.redis_backend import RedisRefreshTokenStore, connect
+
+        return RedisRefreshTokenStore(connect(redis_url), namespace)
     raise NotImplementedError(backend)
 
 
-def make_lock(backend: str, *, redis_url: str = "") -> DistributedLock:
+def make_lock(backend: str, *, redis_url: str = "", namespace: str = "kit") -> DistributedLock:
     if backend == "memory":
         from sandcorp_kit.core.state.memory import MemoryLock
 
@@ -70,7 +76,7 @@ def make_lock(backend: str, *, redis_url: str = "") -> DistributedLock:
     raise NotImplementedError(backend)
 
 
-def make_cache(backend: str, *, redis_url: str = "") -> KitCache:
+def make_cache(backend: str, *, redis_url: str = "", namespace: str = "kit") -> KitCache:
     if backend in ("db", "memory"):
         # db 백엔드는 새 표(마이그레이션)를 만들지 않는다 — 캐시는 지금처럼 프로세스 안에 둔다.
         from sandcorp_kit.core.state.memory import MemoryCache
@@ -80,7 +86,7 @@ def make_cache(backend: str, *, redis_url: str = "") -> KitCache:
 
 
 def _cached[T](port: str, backend: str, make: Callable[[], T]) -> T:
-    url = conf.redis_url() if backend == "redis" else ""
+    url = f"{conf.redis_url()}|{conf.redis_namespace()}" if backend == "redis" else ""
     key = (port, backend, url)
     with _guard:
         found = _instances.get(key)
@@ -92,18 +98,30 @@ def _cached[T](port: str, backend: str, make: Callable[[], T]) -> T:
 def refresh_store() -> RefreshTokenStore:
     backend = conf.backend_for("refresh")
     return _cached(
-        "refresh", backend, lambda: make_refresh_store(backend, redis_url=conf.redis_url())
+        "refresh",
+        backend,
+        lambda: make_refresh_store(
+            backend, redis_url=conf.redis_url(), namespace=conf.redis_namespace()
+        ),
     )
 
 
 def distributed_lock() -> DistributedLock:
     backend = conf.backend_for("lock")
-    return _cached("lock", backend, lambda: make_lock(backend, redis_url=conf.redis_url()))
+    return _cached(
+        "lock",
+        backend,
+        lambda: make_lock(backend, redis_url=conf.redis_url(), namespace=conf.redis_namespace()),
+    )
 
 
 def kit_cache() -> KitCache:
     backend = conf.backend_for("cache")
-    return _cached("cache", backend, lambda: make_cache(backend, redis_url=conf.redis_url()))
+    return _cached(
+        "cache",
+        backend,
+        lambda: make_cache(backend, redis_url=conf.redis_url(), namespace=conf.redis_namespace()),
+    )
 
 
 def reset() -> None:

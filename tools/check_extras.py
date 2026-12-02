@@ -61,7 +61,7 @@ COMBOS = {
         (*BASE_APPS, "sandcorp_kit.privacy"),
         (),
         (*BASE_MODULES, *PRIVACY_MODULES),
-        ("jwt", "authlib", "pydantic", "boto3", "weasyprint", "cryptography"),
+        ("jwt", "authlib", "pydantic", "boto3", "weasyprint", "cryptography", "redis"),
     ),
     "auth": Combo(
         (*BASE_APPS, "sandcorp_kit.auth"),

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -16,7 +17,7 @@ from django.contrib.auth.models import User
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.state import FamilySpec, Outcome, RefreshTokenStore, make_refresh_store
 from tests.oauth import oauth_client
-from tests.state_backends import REFRESH_BACKENDS, race, skip_reason
+from tests.state_backends import REFRESH_BACKENDS, race, redis_url, skip_reason
 
 T0 = datetime(2026, 3, 1, 9, 0, tzinfo=UTC)
 TTL = timedelta(days=30)
@@ -42,17 +43,11 @@ def store(backend: str) -> Iterator[RefreshTokenStore]:
     reason = skip_reason(backend)
     if reason:
         pytest.skip(reason)
-    made = make_refresh_store(backend, redis_url=_redis_url())
+    made = make_refresh_store(backend, redis_url=redis_url(), namespace=f"t{uuid.uuid4().hex[:8]}")
     yield made
     purge = getattr(made, "flush", None)
     if purge is not None:
         purge()
-
-
-def _redis_url() -> str:
-    import os
-
-    return os.environ.get("KIT_TEST_REDIS_URL", "")
 
 
 @pytest.fixture

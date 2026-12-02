@@ -3,6 +3,7 @@
     KIT_STATE_BACKEND = "db"                  # 기본 | "redis" | "memory"
     KIT_STATE_BACKENDS = {"cache": "redis"}   # 선택: 포트별 부분 덮어쓰기(refresh·lock·cache)
     KIT_STATE_REDIS_URL = "redis://…"         # redis 를 고른 포트가 있을 때만
+    KIT_STATE_REDIS_PREFIX = "kit"            # 선택: redis 키 접두
 
 Django `CACHES` 는 따르지 않는다 — 키트 설정만 본다. 시험이 `override_settings` 로 바꿀 수 있게
 부를 때마다 읽는다.
@@ -31,6 +32,12 @@ def overrides() -> object:
 def redis_url() -> str:
     value = getattr(settings, "KIT_STATE_REDIS_URL", "")
     return value if isinstance(value, str) else ""
+
+
+def redis_namespace() -> str:
+    """redis 키 접두(기본 `kit`). 다른 앱과 Redis 를 나눌 때 바꾼다."""
+    value = getattr(settings, "KIT_STATE_REDIS_PREFIX", "kit")
+    return value if isinstance(value, str) and value else "kit"
 
 
 def problems() -> list[tuple[str, str]]:

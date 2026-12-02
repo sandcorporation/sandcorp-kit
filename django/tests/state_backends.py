@@ -5,15 +5,24 @@
 
 from __future__ import annotations
 
+import os
 import threading
 from collections.abc import Callable
 
 from django.db import connection, connections
 
-REFRESH_BACKENDS = ["db", "memory"]
+ALL_BACKENDS = ["db", "memory", "redis"]
+REFRESH_BACKENDS = ALL_BACKENDS
+
+
+def redis_url() -> str:
+    """시험용 Redis 주소(CI 서비스 컨테이너·로컬 컨테이너). 없으면 redis 시험은 건너뛴다."""
+    return os.environ.get("KIT_TEST_REDIS_URL", "")
 
 
 def skip_reason(backend: str, *, concurrent: bool = False) -> str | None:
+    if backend == "redis" and not redis_url():
+        return "KIT_TEST_REDIS_URL 이 없다(Redis 서버 없음)"
     if backend == "db" and concurrent and connection.vendor == "sqlite":
         return "행 잠금은 서버 DB 에서만 시험한다"
     return None

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import re
 import sys
@@ -12,6 +13,7 @@ from django.conf import settings
 from django.core.checks import CheckMessage, Error, register
 
 from sandcorp_kit.core.state import conf
+from sandcorp_kit.core.state.redis_backend import MISSING_PACKAGE, MISSING_URL
 
 
 @register()
@@ -79,3 +81,20 @@ def check_memory_backend(
             )
         ]
     return []
+
+
+@register()
+def check_redis_backend(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """redis 를 고른 포트가 있는데 패키지나 주소가 없으면 시작 때 거절한다(E205·E206)."""
+    if conf.problems():
+        return []
+    if "redis" not in conf.resolved().values():
+        return []
+    found: list[CheckMessage] = []
+    if importlib.util.find_spec("redis") is None:
+        found.append(Error(MISSING_PACKAGE, id="kit_core.E205"))
+    if not conf.redis_url():
+        found.append(Error(MISSING_URL, id="kit_core.E206"))
+    return found
