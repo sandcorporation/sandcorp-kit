@@ -239,6 +239,9 @@ def test_kit_worker_once_beats_and_sends(
     assert WorkerHeartbeat.objects.get(worker_id="w1").at == START
 
 
+CORE_CHECKS = frozenset({"db", "outbox", "worker", "ops"})
+
+
 @pytest.mark.django_db
 @override_settings(SANDCORP_KIT={"TENANCY": "multi", "OUTBOX_MAX_LAG": 600})
 def test_readyz(tenant: Tenant, effect: Effect, clock: FixedClock) -> None:
@@ -246,7 +249,10 @@ def test_readyz(tenant: Tenant, effect: Effect, clock: FixedClock) -> None:
 
     def ready() -> tuple[int, object]:
         response = client.get("/readyz")
-        return response.status_code, response.json()["checks"]
+        checks = response.json()[
+            "checks"
+        ]  # 설치한 모듈이 더하는 항목(privacy)은 여기서 보지 않는다
+        return response.status_code, {k: v for k, v in checks.items() if k in CORE_CHECKS}
 
     assert ready() == (503, {"db": "ok", "outbox": "ok", "worker": "stale", "ops": "ok"})
     worker.beat("w1")

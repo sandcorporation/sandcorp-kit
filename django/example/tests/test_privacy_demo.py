@@ -265,7 +265,9 @@ def test_access_log_http_bad_query_is_400(world: World, query: str) -> None:
 
 
 def test_access_review_http(world: World) -> None:
-    _export(world.director, "reveal=1&reason=백업").close()
+    _cells(
+        _export(world.director, "reveal=1&reason=백업")
+    )  # 끝까지 읽는다 — 닫기만 하면 PG 연결이 닫힌다
     ok = world.director.get("/kit/privacy/access-review", headers=HANBIT)
     assert ok.status_code == 200
     body = ok.json()
