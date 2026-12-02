@@ -35,6 +35,7 @@ import org.springframework.transaction.PlatformTransactionManager
 import kr.co.sandcorp.kit.core.schema.KitSchemaMigrator
 import kr.co.sandcorp.kit.core.tenancy.Scoped
 import kr.co.sandcorp.kit.core.tenancy.TenantGuard
+import kr.co.sandcorp.kit.core.tenancy.TenantModelCheck
 import kr.co.sandcorp.kit.core.tenancy.TenantHolder
 import kr.co.sandcorp.kit.core.tenancy.TenantService
 import kr.co.sandcorp.kit.core.tenancy.UnscopedAudit
@@ -69,6 +70,13 @@ class KitAutoConfiguration {
     /** 문맥 모드(단일·다중)를 정하고 단일이면 기본 테넌트를 만들어 올린다. */
     @Bean
     fun kitTenantBootstrap(tenants: TenantService): SmartInitializingSingleton = SmartInitializingSingleton { tenants.configure() }
+
+    /** 테넌트 모델의 컬렉션에 필터가 빠졌으면 시작을 막는다. */
+    @Bean
+    fun kitTenantModelCheck(em: EntityManager): SmartInitializingSingleton = SmartInitializingSingleton {
+        val problems = TenantModelCheck.problems(em)
+        if (problems.isNotEmpty()) throw kr.co.sandcorp.kit.core.errors.KitConfigError("테넌트 모델 점검 실패: ${problems.joinToString("; ")}")
+    }
 
     /** 저장 때 테넌트·FK 대상을 검사한다(교차 테넌트 참조 거부). */
     @Bean

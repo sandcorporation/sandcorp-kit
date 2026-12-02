@@ -3,6 +3,7 @@ package kr.co.sandcorp.kit.spring
 import kr.co.sandcorp.kit.core.errors.ErrorBoundary
 import kr.co.sandcorp.kit.core.errors.KitConfigError
 import kr.co.sandcorp.kit.core.errors.KitException
+import kr.co.sandcorp.kit.core.errors.kitCause
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication
@@ -25,6 +26,10 @@ class KitWebAutoConfiguration {
 class KitErrorAdvice(private val boundary: ErrorBoundary) {
     @ExceptionHandler(KitException::class)
     fun kit(error: KitException): ResponseEntity<Map<String, Any>> = answer(boundary.httpAnswer(error))
+
+    /** 영속 계층이 감싼 키트 오류(저장 때 테넌트 가드의 `cross_tenant_reference` 등)는 풀어서 답한다. 아니면 그대로 던진다. */
+    @ExceptionHandler(org.springframework.dao.DataAccessException::class, jakarta.persistence.PersistenceException::class, org.springframework.transaction.TransactionException::class)
+    fun wrapped(error: Exception): ResponseEntity<Map<String, Any>> = answer(boundary.httpAnswer(error.kitCause() ?: throw error))
 
     @ExceptionHandler(KitConfigError::class)
     fun config(error: KitConfigError): ResponseEntity<Map<String, Any>> = answer(boundary.httpConfigAnswer(error))

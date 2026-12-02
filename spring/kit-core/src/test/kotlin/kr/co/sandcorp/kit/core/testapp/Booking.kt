@@ -31,6 +31,7 @@ class Course(
     @ManyToOne @JoinColumn(name = "instructor_id") var instructor: Membership? = null,
 ) : TenantScoped() {
     @OneToMany(mappedBy = "course")
+    @org.hibernate.annotations.Filter(name = kr.co.sandcorp.kit.core.tenancy.TENANT_FILTER)
     var bookings: MutableList<Booking> = mutableListOf()
 }
 

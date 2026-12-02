@@ -133,3 +133,14 @@ val BRANCHES: List<Class<out KitException>> =
 /** 오류가 속한 갈래. 갈래 밖이면 null. */
 fun branchOf(type: Class<out KitException>): Class<out KitException>? =
     BRANCHES.singleOrNull { it.isAssignableFrom(type) }
+
+/** 예외 사슬 안의 키트 오류 — Hibernate·Spring 이 감싼 것(저장 때 테넌트 가드가 던진 오류 등)을 푼다. */
+fun Throwable.kitCause(): KitException? {
+    var current: Throwable? = this
+    val seen = mutableSetOf<Throwable>()
+    while (current != null && seen.add(current)) {
+        if (current is KitException) return current
+        current = current.cause
+    }
+    return null
+}

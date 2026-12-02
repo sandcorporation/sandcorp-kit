@@ -20,13 +20,28 @@ const val TENANT_FILTER = "kitTenant"
  * 테넌트를 다시 비교한다.
  */
 @MappedSuperclass
-@FilterDef(name = TENANT_FILTER, autoEnabled = true, parameters = [ParamDef(name = "tenantId", type = String::class, resolver = CurrentTenantId::class)])
+@FilterDef(name = TENANT_FILTER, defaultCondition = "tenant_id = :tenantId", autoEnabled = true, parameters = [ParamDef(name = "tenantId", type = String::class, resolver = CurrentTenantId::class)])
 @Filter(name = TENANT_FILTER, condition = "tenant_id = :tenantId")
 abstract class TenantScoped : TenantOwned {
     @Column(name = "tenant_id", length = 26, nullable = false)
     open var tenantId: String = ""
 
     override val ownerTenantId: String? get() = tenantId
+}
+
+/**
+ * 테넌트 모델의 컬렉션(`@OneToMany`·`@ManyToMany`)은 엔티티 필터가 걸리지 않는다 — 컬렉션에 `@Filter(name = TENANT_FILTER)` 를
+ * 달아야 역참조도 문맥 테넌트의 행만 낸다. 빠진 곳을 시작 때 찾는다(Django 의 시스템 점검에 해당).
+ */
+object TenantModelCheck {
+    fun problems(entityManager: jakarta.persistence.EntityManager): List<String> = entityManager.metamodel.entities.flatMap { entity ->
+        entity.pluralAttributes.mapNotNull { attribute ->
+            val element = attribute.elementType.javaType
+            val member = attribute.javaMember as? java.lang.reflect.AnnotatedElement
+            val filtered = member?.getAnnotationsByType(Filter::class.java)?.any { it.name == TENANT_FILTER } == true
+            if (TenantScoped::class.java.isAssignableFrom(element) && !filtered) "${entity.javaType.simpleName}.${attribute.name}: @Filter(name = TENANT_FILTER) 가 없다" else null
+        }
+    }
 }
 
 /**

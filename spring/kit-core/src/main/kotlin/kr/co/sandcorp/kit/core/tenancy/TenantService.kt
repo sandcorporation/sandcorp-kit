@@ -81,3 +81,12 @@ class TenantService(private val em: EntityManager, private val transactions: Pla
         return Resolved(tenant, Principal(SESSION_ISSUER, user, PrincipalKind.USER, Via.WEB, userId = user, tenantId = tenant.id, membershipId = membership?.id, display = user))
     }
 }
+
+/** 요청 호스트에서 서브도메인 후보를 뽑는다 — `<값>.<기준 도메인>` 꼴일 때만(포트·대소문자 무시). */
+fun subdomainOf(host: String?, tenantDomain: String?): String? {
+    if (host.isNullOrBlank() || tenantDomain.isNullOrBlank()) return null
+    val name = host.substringBeforeLast(':').lowercase()
+    val label = name.substringBefore('.')
+    val rest = name.substringAfter('.', "")
+    return if (rest == tenantDomain.lowercase() && label.isNotEmpty()) label else null
+}
