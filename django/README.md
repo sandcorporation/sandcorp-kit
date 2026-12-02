@@ -9,6 +9,16 @@ KIT_ALLOW_FAKE=1 uv run python example/manage.py runserver   # GET /healthz — 
 
 시험: `uv run pytest`. 린트: `uv run ruff check . && uv run mypy`.
 
+## 관리 명령
+
+| 명령 | 하는 일 |
+|---|---|
+| `kit_clients list\|add\|allow-scope\|disable` | 인가 서버 클라이언트(`OAuthClient`) |
+| `kit_clients federated add <iss> <client_id> <role> [--tenant <slug>]` | 자원 서버: 서비스 클라이언트 등록·역할 배정 |
+| `kit_clients federated remove-role <iss> <client_id> <role> [--tenant <slug>]` | 역할 해제 |
+| `kit_clients federated disable\|enable <iss> <client_id>` | 끄기·켜기 |
+| `kit_clients federated list [--iss <iss>]` | 목록 |
+
 ## SQLite
 
 SQLite 는 개발·단위 시험 전용이다(운영 지원 DB 아님, 경합 결과를 약속하지 않는다). 파일 SQLite 로 여러 요청을 받는 개발 서버라면 트랜잭션을 IMMEDIATE 로 연다.

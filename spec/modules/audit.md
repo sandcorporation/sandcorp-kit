@@ -140,7 +140,7 @@ track(Booking, fields=["course", "student", "status", "memo"], exclude=[], label
 - label 기본은 모델 이름 소문자, 두 모델이 같은 label 을 쓰면 설정 오류.
 - 저장 직전에 DB 에서 이전 값을 한 번 읽어(질의 1회) 바뀐 필드만 남긴다. `update_fields` 가 있으면 그 필드만 본다. 바뀐 것이 없으면 행을 쓰지 않는다.
 - FK 는 대상 pk 를 값으로 쓴다(키는 필드 이름 `course`).
-- 대량 `update()`·`bulk_*` 는 신호가 없다 — 서비스 함수가 `record_change(action, target_type=, target_id=, changes=)` 로 남긴다.
+- 대량 `update()`·`bulk_*` 는 신호가 없다 — 서비스 함수가 `record_change(action, target_type=, target_id=, changes=)` 로 남긴다. `tenant_id` 를 주지 않으면 문맥 테넌트이고, 테넌트에 속하지 않는 전역 행의 변경은 `global_row=True` 로 문맥 테넌트에 들어가지 않게 한다.
 - 바깥 트랜잭션 없이 저장하면 업무 저장과 감사 쓰기가 각각 커밋된다. 서비스 함수는 `transaction.atomic()` 안에서 고친다.
 
 ## 조회

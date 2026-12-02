@@ -176,3 +176,7 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 | `nbf_in_future_ignored_when_check_off`·`nbf_not_number_ignored_when_check_off`·`nbf_absent_passes_either_way` | 없음 | 더함: 통과(`check_nbf: false`) |
 
 실행기 쪽 새 키: 사례의 `settings`(인가 서버 설정 덮어쓰기)·`reuse_after`(재전송 전 흘릴 초)·`issuer_config`(발급자 설정 덮어쓰기), `expect` 의 `same_successor`·`successor_after`. 알려진 한계: 유예 재전송이 같은 후속 토큰을 주려면 토큰 값이 옛 토큰에서 정해져야 해서(저장은 해시만) 유예를 켠 발급자에서만 그렇다.
+
+## 미배포
+
+- 자원 서버 서비스 클라이언트 관리(#175): `sandcorp_kit.auth.clients`(`register_client`·`remove_role`·`disable_client`·`enable_client`·`list_clients`)와 `manage.py kit_clients federated add|remove-role|disable|enable|list`. 변경 기록 `auth.client.*`. 쓰기 함수는 `principal` 키워드 필수 — 테넌트 역할 배정·해제는 `assign_role` 과 같은 지킴(`perm.roles.authorize_client_role`), 전역 끄기·켜기는 운영자만. 정적 검사 `tools/check_clients.py`(`K001`)가 두 모델의 직접 쓰기를 막는다. `record_change(global_row=True)`. 마이그레이션 없음.
