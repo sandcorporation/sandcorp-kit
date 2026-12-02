@@ -393,6 +393,19 @@ def test_finish_exception_keeps_response_and_adds_a_kit_row(
     assert EFFECTS == ["t", "t"]
 
 
+def test_scope_denial_comes_before_invalid_args_response(mcp_entry: str) -> None:
+    """앱 인자 검증은 스코프 검사보다 먼저 돈다(begin 에 줄 인자 사본을 위해) — 그래도 응답은
+    스코프 거부가 먼저다: 403 `insufficient_scope`, 보안 기록 하나, `finish` 는 denied 한 번."""
+    with app_mcp(CALL_AUDIT=AUDITOR):
+        response = _send(mcp_entry, _call("write_forbidden", {"count": "x"}))
+    assert response.status_code == 403
+    assert response.json()["error"]["data"]["error"] == "insufficient_scope"
+    assert AuditEvent.objects.filter(kind="security", action="thing.admin").count() == 1
+    assert [(f.outcome, f.code) for f in RECORDER.finished] == [("denied", "insufficient_scope")]
+    assert set(RECORDER.begun[0].arguments.values()) == {"***"}  # 검사에 떨어진 값은 가려서
+    assert _rows() == []
+
+
 def test_finish_fallback_row_is_never_sampled_out(mcp_entry: str) -> None:
     """훅 실패로 남기는 키트 행은 `AUDIT_READ_TOOLS` 샘플링에서 빠지지 않는다 — 안 그러면 읽기
     도구 호출이 훅·키트 어느 쪽에도 남지 않는다."""
