@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
 import json
 import os
 import posixpath
@@ -206,5 +207,119 @@ def main() -> int:
     return EXIT_OK
 
 
+def _run_forked(stdin_fd: int, stdout_fd: int) -> None:
+    """미리 띄운 프로세스에서 갈라진 자식: 새 세션, 표준 입출력은 받은 관으로, 나머지 fd 는 닫고
+    `main()`."""
+    import signal
+
+    os.setsid()
+    signal.set_wakeup_fd(-1)
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+    os.dup2(stdin_fd, 0)
+    os.dup2(stdout_fd, 1)
+    os.closerange(3, os.sysconf("SC_OPEN_MAX"))
+    code = EXIT_FAILED
+    try:
+        code = main()
+    finally:
+        os._exit(code)
+
+
+def serve(control_fd: int) -> int:
+    """미리 띄운 프로세스(부모 `render.py` 의 `_Forkserver`). WeasyPrint 를 한 번 적재해 두고
+    요청마다 갈라진다.
+
+    요청 하나 = 제어 소켓으로 받은 fd 셋(자식의 표준 입력·표준 출력, 상태 관). 갈라진 자식은
+    `main()` 을 그대로 돈다(입력 읽기 → 한도 → 소켓 막기 → 렌더링). 상태 관에는 먼저 `<pid>\\n`,
+    자식을 거둔 뒤 `<종료 코드> <CPU 초>\\n` 을 쓴다(종료 코드는 `Popen.returncode` 꼴 —
+    신호면 음수).
+    제어 소켓이 닫히면(부모가 끝남) 끝난다.
+    """
+    import shutil
+    import socket
+    import tempfile
+
+    control = socket.socket(fileno=control_fd)  # noqa: TID251 — 부모와의 제어 소켓(네트워크 아님)
+    block_network()  # 이 프로세스는 네트워크를 쓰지 않는다 — 자식도 물려받는다(자식이 다시 건다)
+    # 부모가 넘기는 환경에는 HOME 이 없어 fontconfig 가 캐시를 못 써서, 문서마다 시스템 글꼴을 다시
+    # 훑는다(렌더링 한 번 0.06 → 0.45초). 이 프로세스만의 캐시 폴더(0700, 끝날 때 지움)를 준다.
+    cache = None
+    if "XDG_CACHE_HOME" not in os.environ:
+        cache = tempfile.mkdtemp(prefix="kit-render-fontconfig-")
+        os.environ["XDG_CACHE_HOME"] = cache
+    try:
+        # 미리 적재한다. import 실패는 자식의 `main()` 이 같은 이유로 다시 겪고
+        # `unavailable` 로 답한다.
+        with contextlib.suppress(Exception):
+            import weasyprint  # noqa: F401
+        return _serve_loop(control)
+    finally:
+        if cache is not None:
+            shutil.rmtree(cache, ignore_errors=True)
+
+
+def _serve_loop(
+    control: Any,
+) -> int:  # Any: socket.socket (모듈 머리에서 socket 을 import 하지 않는다)
+    import selectors
+    import signal
+    import socket
+
+    wake_r, wake_w = os.pipe()
+    os.set_blocking(wake_w, False)
+    signal.set_wakeup_fd(wake_w)
+    signal.signal(signal.SIGCHLD, lambda signum, frame: None)
+    status: dict[int, int] = {}
+    selector = selectors.DefaultSelector()
+    selector.register(control, selectors.EVENT_READ)
+    selector.register(wake_r, selectors.EVENT_READ)
+
+    def report(fd: int, line: str) -> None:
+        with contextlib.suppress(OSError):  # 부모가 이미 관을 닫았다
+            os.write(fd, line.encode("ascii"))
+
+    def reap() -> None:
+        while status:
+            try:
+                pid, code, usage = os.wait4(-1, os.WNOHANG)
+            except ChildProcessError:
+                return
+            if pid == 0:
+                return
+            fd = status.pop(pid, None)
+            if fd is not None:
+                cpu = usage.ru_utime + usage.ru_stime
+                report(fd, f"{os.waitstatus_to_exitcode(code)} {cpu:.6f}\n")
+                os.close(fd)
+
+    while True:
+        for key, _ in selector.select():
+            if key.fileobj == wake_r:
+                os.read(wake_r, 512)
+                reap()
+                continue
+            try:
+                message, fds, _flags, _addr = socket.recv_fds(control, 16, 3)
+            except OSError:
+                message, fds = b"", []
+            if not message:  # 부모가 끝났다 — 도는 자식은 제 한도 안에서 끝난다
+                return EXIT_OK
+            if len(fds) != 3:
+                for fd in fds:
+                    os.close(fd)
+                continue
+            stdin_fd, stdout_fd, status_fd = fds
+            pid = os.fork()
+            if pid == 0:
+                _run_forked(stdin_fd, stdout_fd)
+            os.close(stdin_fd)
+            os.close(stdout_fd)
+            status[pid] = status_fd
+            report(status_fd, f"{pid}\n")
+            reap()  # 아주 빨리 끝난 자식의 SIGCHLD 가 등록 전에 왔을 수 있다
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--serve":
+        sys.exit(serve(int(sys.argv[2])))
     sys.exit(main())

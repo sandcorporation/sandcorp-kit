@@ -195,4 +195,25 @@ def test_workflow_container_start_output_is_kept() -> None:
 
     assert ">/dev/null 2>&1 &)" not in text
     assert text.count('>"$RUNNER_TEMP/ci-db.log" 2>&1 &)') == 2
-    assert text.count('>"$RUNNER_TEMP/ci-browser.log" 2>&1 &)') == 1
+
+
+def test_workflow_web_runs_the_browser_on_the_runner_with_pinned_fonts() -> None:
+    """Playwright 이미지 받기를 없앴다(#161) — 브라우저는 러너, 글꼴은 그 이미지와 같은 판."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+
+    assert "mcr.microsoft.com/playwright" not in text.split("\n  vendor:")[0]
+    assert "PW_TEST_CONNECT_WS_ENDPOINT" not in text
+    assert "npx playwright install --only-shell chromium" in text
+    assert "tools/pw-fonts.sh ~/.cache/kit-pw-fonts" in text
+    assert 'echo "FONTCONFIG_FILE=' in text
+    assert "key: pw-fonts-${{ hashFiles('tools/pw-fonts.sh') }}" in text
+
+
+def test_workflow_db_cells_use_a_socket_and_stop_before_the_job_limit() -> None:
+    """DB 칸은 유닉스 소켓으로 붙고, 시험 마감(KIT_TEST_DEADLINE)은 작업 한도(3분)보다 앞이다."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+
+    assert text.count('echo "KIT_TEST_DEADLINE=$(( $(date +%s) + 160 ))" >> "$GITHUB_ENV"') == 2
+    assert '-v "$RUNNER_TEMP/dbsock:/var/run/postgresql"' in text
+    assert '-v "$RUNNER_TEMP/dbsock:/var/run/mysqld"' in text
+    assert text.count('echo "DB_HOST=$RUNNER_TEMP/dbsock') == 2

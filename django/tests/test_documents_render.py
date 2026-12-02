@@ -13,10 +13,12 @@ from __future__ import annotations
 import io
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
 import textwrap
+import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -466,16 +468,149 @@ def test_given_image_is_embedded_and_others_are_dropped(with_files: render.Rende
 
 
 @pytest.fixture(scope="session")
-def giant_table() -> BaseException | None:
-    """거대 표 — 시간 한도 안에 끝나지 않으면 자식을 죽이고 `render_failed`."""
-    rows = "<tr><td>가</td><td>나</td><td>다</td></tr>" * 150_000
-    with with_documents(RENDER_TIMEOUT=0.7):
+def giant_table() -> Watched:
+    """거대 표 — 시간 한도 안에 끝나지 않으면 자식을 죽이고 `render_failed`(아래 `_watch`)."""
+    return _watch(lambda pid: None, RENDER_TIMEOUT=0.7)
+
+
+def test_giant_table_is_killed_at_the_time_limit(giant_table: Watched) -> None:
+    assert giant_table.reason == "timeout"
+
+
+# --- 미리 띄운 렌더러: 새로 띄운 자식과 같은 결과·한도·격리 ---
+
+
+@pytest.fixture(scope="session")
+def drawn_fresh() -> render.Rendered:
+    """같은 벡터 사례를 렌더링마다 새로 띄우는 자식(`RENDER_FORKSERVER=False`)으로."""
+    with with_documents(RENDER_FORKSERVER=False):
+        return draw(vector_case(RENDER_CASES[0]))
+
+
+def test_forkserver_draws_what_a_fresh_child_draws(
+    drawn: dict[str, render.Rendered], drawn_fresh: render.Rendered
+) -> None:
+    forked = drawn[RENDER_CASES[0]]
+    assert render.forkserver_pid() is not None  # `drawn` 은 미리 띄운 렌더러로 그렸다
+    assert (pdf_text(forked.pdf), forked.pages, forked.fonts, dict(forked.refused)) == (
+        pdf_text(drawn_fresh.pdf),
+        drawn_fresh.pages,
+        drawn_fresh.fonts,
+        dict(drawn_fresh.refused),
+    )
+
+
+def _children(pid: int | None) -> list[int]:
+    path = Path(f"/proc/{pid}/task/{pid}/children")
+    return [int(p) for p in path.read_text().split()] if pid and path.exists() else []
+
+
+@dataclass
+class Watched:
+    """렌더링 중 들여다본 갈라진 자식과 결과."""
+
+    reason: str | None
+    left: list[int]  # 끝난 뒤 미리 띄운 렌더러에 남은 자식
+    child: int = 0  # 아래는 미리 띄운 렌더러(Linux)일 때만
+    session: int = 0
+    limits: str = ""
+    environ: bytes = b""
+
+
+GIANT = "<table>" + "<tr><td>가</td><td>나</td><td>다</td></tr>" * 150_000 + "</table>"
+
+
+def _watch(act: Callable[[int], None], **options: object) -> Watched:
+    """거대 표를 렌더링하는 동안 갈라진 자식을 /proc 으로 보고(한도가 걸린 뒤) `act(pid)`."""
+    seen: dict[str, Any] = {}
+
+    def watch() -> None:
+        if sys.platform != "linux":
+            return
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            for pid in _children(render.forkserver_pid()):
+                try:  # 앞 렌더링의 자식이 막 끝났을 수 있다
+                    limits = Path(f"/proc/{pid}/limits").read_text()
+                    space = limits.split("Max address space")[1].split("\n")[0]
+                    if "unlimited" in space:
+                        continue  # 아직 한도를 걸기 전
+                    seen.update(
+                        child=pid,
+                        session=os.getsid(pid),
+                        limits=limits,
+                        environ=Path(f"/proc/{pid}/environ").read_bytes(),
+                    )
+                except OSError:
+                    continue
+                act(pid)
+                return
+            time.sleep(0.005)
+
+    reason: str | None = None
+    with with_documents(**options), ThreadPoolExecutor(max_workers=1) as pool:
+        watcher = pool.submit(watch)
         try:
-            render.render(wrap_html(f"<table>{rows}</table>", title="t"), {})
+            render.render(wrap_html(GIANT, title="t"), {})
         except RenderFailed as failed:
-            return failed
-    return None
+            reason = failed.reason
+        watcher.result()
+    return Watched(reason, left=_children(render.forkserver_pid()), **seen)
 
 
-def test_giant_table_is_killed_at_the_time_limit(giant_table: BaseException | None) -> None:
-    assert isinstance(giant_table, RenderFailed) and giant_table.reason == "timeout"
+@pytest.fixture(scope="session")
+def forked_watch(giant_table: Watched) -> dict[str, Watched]:
+    """비밀이 든 환경에서 새로 띄운 렌더러: 자식을 SIGSEGV 로 죽이기 · 메모리 한도 · 시간 한도."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("DJANGO_SECRET_KEY", "s3cr3t-forkserver")
+        render.stop_forkserver()
+        crashed = _watch(lambda pid: os.kill(pid, signal.SIGSEGV), RENDER_TIMEOUT=8)
+    return {
+        "crashed": crashed,
+        "timeout": giant_table,
+        "memory": _watch(lambda pid: None, RENDER_TIMEOUT=8, RENDER_MEMORY_MB=100),
+    }
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="미리 띄운 렌더러는 Linux 에서만 쓴다")
+@pytest.mark.parametrize(
+    ("case", "memory_mb", "cpu_seconds"),
+    [("crashed", 512, 10), ("timeout", 512, 2), ("memory", 100, 10)],
+)
+def test_forked_child_keeps_session_limits_and_environment(
+    forked_watch: dict[str, Watched], case: str, memory_mb: int, cpu_seconds: int
+) -> None:
+    got = forked_watch[case]
+    # 메모리 한도는 MemoryError 가 난 자리에 따라 `memory` 또는 머리 없는 출력(`output`)이 된다 —
+    # 새로 띄운 자식도 같다(같은 문서·한도에서 둘 다 나온다).
+    assert got.reason in (("memory", "output") if case == "memory" else (case,))
+    assert got.session == got.child  # 자기 세션·프로세스 그룹 — 그룹째 죽일 수 있다
+    limits = {line[:26].strip(): line[26:].split()[:2] for line in got.limits.splitlines()[1:]}
+    assert limits["Max address space"] == [str(memory_mb * 1024 * 1024)] * 2
+    assert limits["Max cpu time"] == [str(cpu_seconds), str(cpu_seconds + 1)]
+    assert limits["Max core file size"] == ["0", "0"]
+    assert b"s3cr3t" not in got.environ and b"PATH=" in got.environ
+    assert got.left == [] and not alive(got.child)  # 죽은 자식은 거두어졌다
+
+
+@pytest.fixture(scope="session")
+def forkserver_life() -> dict[str, object]:
+    """렌더러가 죽으면 다음 렌더링이 새로 띄우고, 내리면(제어 소켓을 닫으면) 끝난다."""
+    draw_body("<p>가</p>")
+    first = render.forkserver_pid()
+    assert first is not None
+    os.kill(first, signal.SIGKILL)
+    again = draw_body("<p>나</p>")
+    second = render.forkserver_pid()
+    render.stop_forkserver()
+    return {"first": first, "second": second, "again": again, "second_alive": alive(second or 0)}
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="미리 띄운 렌더러는 Linux 에서만 쓴다")
+def test_forkserver_restarts_after_dying_and_stops_when_closed(
+    forkserver_life: dict[str, object],
+) -> None:
+    again = cast(render.Rendered, forkserver_life["again"])
+    assert pdf_text(again.pdf).startswith("나")
+    assert forkserver_life["second"] not in (None, forkserver_life["first"])
+    assert forkserver_life["second_alive"] is False

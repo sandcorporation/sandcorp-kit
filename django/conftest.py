@@ -1,6 +1,7 @@
 """시험 하나의 본문 CPU 한도.
 
-- call 단계의 CPU 시간(이 프로세스 + 자식 프로세스)만 잰다. 벽시계가 아니다.
+- call 단계의 CPU 시간(이 프로세스 + 자식 프로세스 + 문서 렌더러가 갈라 준 자식)만
+  잰다. 벽시계가 아니다.
 - 한도는 TEST_CPU_LIMIT(초, 기본 1.0, 0 이면 끔). CI 는 1.5.
 - 시험마다 junit 속성 `cpu_seconds` 를 남긴다.
 - 넘으면 한도를 올리지 말고 원인을 줄인다.
@@ -20,11 +21,18 @@ from pytest_django import DjangoDbBlocker
 
 _CPU_LIMIT_SECONDS = float(os.environ.get("TEST_CPU_LIMIT", "1.0"))
 _spent_key = pytest.StashKey[float]()
+# 시험 마감(유닉스 시각, 초). 넘으면 지금 시험을 마치고 멈춘다 — CI 작업 한도에 잘리기 전에
+# pytest 가 정상으로 끝나 `--durations`·junit 이 남는다(#161). 비었거나 0 이면 끔.
+_DEADLINE = float(os.environ.get("KIT_TEST_DEADLINE") or 0)
 
 
 def _cpu_seconds() -> float:
     children = resource.getrusage(resource.RUSAGE_CHILDREN)
-    return time.process_time() + children.ru_utime + children.ru_stime
+    # 문서 렌더러가 미리 띄운 프로세스에서 갈라 준 자식은 이 프로세스의 자식이 아니라
+    # RUSAGE_CHILDREN 에 안 잡힌다 — 자식이 쓴 CPU 를 렌더러가 받아 둔 값으로 더한다.
+    render = sys.modules.get("sandcorp_kit.documents.render")
+    forked = float(render.forked_cpu_seconds()) if render is not None else 0.0
+    return time.process_time() + children.ru_utime + children.ru_stime + forked
 
 
 @pytest.hookimpl(wrapper=True)
@@ -34,6 +42,22 @@ def pytest_runtest_call(item: pytest.Item) -> Generator[None, None, None]:
         return (yield)
     finally:
         item.stash[_spent_key] = _cpu_seconds() - started
+
+
+def pytest_runtest_logfinish(nodeid: str, location: tuple[str, int | None, str]) -> None:
+    if _DEADLINE and time.time() > _DEADLINE and _session is not None:
+        _session.shouldstop = (
+            f"시험 마감(KIT_TEST_DEADLINE)을 넘어 {nodeid} 뒤에서 멈췄다 — 작업 한도 전에 끝내"
+            " 느린 시험 목록(--durations)과 junit 을 남긴다"
+        )
+
+
+_session: pytest.Session | None = None
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    global _session
+    _session = session
 
 
 @pytest.hookimpl(wrapper=True)

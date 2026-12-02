@@ -6,6 +6,14 @@
 
 PDF 는 부모가 자식(`python -I render_child.py`)에 stdin JSON `{html, files, static_root, memory_mb, cpu_seconds}` 을 주고, stdout 으로 JSON 머리 한 줄 + PDF 바이트를 받아 만든다. 머리: `{ok, pages, fonts, refused}`.
 
+자식은 Linux 에서 **미리 띄운 렌더러**(`python -I render_child.py --serve`, 부모 프로세스마다 하나)가 렌더링마다 `fork` 해 만든다. 렌더러는 처음 렌더링 때 뜨고 WeasyPrint 를 적재해 둔다(자식마다 하던 파이썬 기동·WeasyPrint import·글꼴 설정 읽기 0.4~1초가 렌더링 한 번 약 0.06초로 준다). 갈라진 자식은 새로 띄운 자식과 같은 일을 한다 — 새 세션(프로세스 그룹째 죽일 수 있다), 아래 한도, 소켓 막기, 같은 입출력. 렌더러는 자식과 같은 환경 허용 목록으로 뜨고, 부모가 끝나면(제어 소켓이 닫히면) 끝난다. 죽었으면 다음 렌더링이 새로 띄운다. `DOCUMENTS.RENDER_FORKSERVER = False` 이거나 Linux 밖이면 렌더링마다 새로 띄운다.
+
+| 미리 띄운 렌더러의 비용(측정, Python 3.14·WeasyPrint) | 값 |
+|---|---|
+| 기동 | CPU 약 0.4초, 처음 렌더링 한 번에 붙는다 |
+| 상주 메모리 | RSS 약 59MB(PSS 45MB) — 렌더링하는 프로세스(웹 워커·일꾼)마다 하나 |
+| 그 밖 | 렌더러만의 fontconfig 캐시 폴더(임시 폴더, 0700, 렌더러가 끝날 때 지운다) |
+
 | 한도 | 값 |
 |---|---|
 | 시간 | 30초(`DOCUMENTS.RENDER_TIMEOUT`) — 넘으면 자식의 프로세스 그룹 전체를 죽인다(손자 포함) |
