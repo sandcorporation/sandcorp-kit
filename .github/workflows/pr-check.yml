@@ -50,7 +50,7 @@ jobs:
           fi
           python3 tools/ci_gate.py plan < "$RUNNER_TEMP/changed"
       # 모든 작업이 3분 안(timeout-minutes ≤ 3)이어야 한다 — 새 작업이 빠뜨리면 여기서 실패.
-      # 임시 예외 여섯(4분)은 tools/check_timeouts.py(#161). EVENT_NAME·DRAFT 는 위 plan 단계의 몫이다.
+      # 임시 예외 다섯(4분)은 tools/check_timeouts.py(#161). EVENT_NAME·DRAFT 는 위 plan 단계의 몫이다.
       - run: python3 tools/check_timeouts.py
 
   postgres:
@@ -144,7 +144,7 @@ jobs:
     name: Py ${{ matrix.python }} / Django ${{ matrix.django }} / MySQL ${{ matrix.db }}
     needs: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.db == '8.0' && 4 || 3 }} # 임시 예외 MySQL 8.0 (#161)
+    timeout-minutes: 3
     strategy:
       fail-fast: false
       matrix:
@@ -167,7 +167,7 @@ jobs:
       - name: DB 띄우기(백그라운드)
         working-directory: .
         run: |
-          echo "KIT_TEST_DEADLINE=$(( $(date +%s) + ${{ matrix.db == '8.0' && 220 || 160 }} ))" >> "$GITHUB_ENV"  # 한도 - 20초
+          echo "KIT_TEST_DEADLINE=$(( $(date +%s) + 160 ))" >> "$GITHUB_ENV"  # 한도 - 20초
           mkdir -m 777 "$RUNNER_TEMP/dbsock"
           echo "DB_HOST=$RUNNER_TEMP/dbsock/mysqld.sock" >> "$GITHUB_ENV"
           (docker run -d --name ci-db --network host --tmpfs /var/lib/mysql \
