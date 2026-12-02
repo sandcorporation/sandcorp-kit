@@ -17,6 +17,7 @@ import urllib.parse
 from collections.abc import Callable
 from typing import TYPE_CHECKING, cast
 
+from django.db import IntegrityError, transaction
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.urls import URLPattern, path
 from django.utils.module_loading import import_string
@@ -117,22 +118,44 @@ def federated_user(access: AccessToken) -> AbstractBaseUser:
         .filter(iss=access.issuer.iss, sub=access.sub)
         .first()
     )
-    if row is not None:
-        user = row.user
-    else:
-        hook = _first_federated_hook()
-        created = hook(access) if hook is not None else None
-        if created is None:
-            raise reject("unmapped_subject", access.issuer.audience)
-        from sandcorp_kit.core.clock import now
-
-        FederatedSubject.objects.create(
-            iss=access.issuer.iss, sub=access.sub, user=created, created_at=now()
-        )
-        user = created
+    user = row.user if row is not None else _first_connection(access)
     if not user.is_active:
         raise reject("inactive_user", access.issuer.audience)
     return user
+
+
+def _first_connection(access: AccessToken) -> AbstractBaseUser:
+    """처음 보는 `(iss, sub)` — 가입 정책(`ON_FIRST_FEDERATED_LOGIN`)이 정한 사용자에 묶는다.
+
+    같은 주체의 첫 요청 둘이 동시에 오면 훅은 잠금 밖에서 둘 다 돌고(그래서 **멱등**이어야 한다),
+    행 만들기는 하나만 이긴다. 진 쪽은 유일 제약 위반을 500 으로 내지 않고 `(iss, sub)` 를
+    다시 읽어, 이긴 행의 사용자가 이 요청의 훅이 낸 사용자와 같으면 그 사용자를 쓰고
+    다르면 `unmapped_subject`.
+    """
+    hook = _first_federated_hook()
+    created = hook(access) if hook is not None else None
+    if created is None:
+        raise reject("unmapped_subject", access.issuer.audience)
+    from sandcorp_kit.core.clock import now
+
+    try:
+        with transaction.atomic():
+            FederatedSubject.objects.create(
+                iss=access.issuer.iss, sub=access.sub, user=created, created_at=now()
+            )
+    except IntegrityError:
+        # 잠금 읽기는 MySQL REPEATABLE READ 에서도 이긴 쪽의 커밋을 본다(일반 읽기는 옛 스냅숏).
+        with transaction.atomic():
+            winner = (
+                FederatedSubject.objects.select_for_update()
+                .filter(iss=access.issuer.iss, sub=access.sub)
+                .first()
+            )
+        if winner is None:  # 유일 제약 말고 다른 까닭의 위반 — 숨기지 않는다
+            raise
+        if winner.user_id != created.pk:
+            raise reject("unmapped_subject", access.issuer.audience) from None
+    return created
 
 
 def federated_client(access: AccessToken) -> FederatedClient:
