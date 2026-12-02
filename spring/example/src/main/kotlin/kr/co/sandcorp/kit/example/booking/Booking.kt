@@ -29,12 +29,10 @@ import org.springframework.stereotype.Component
 import org.springframework.stereotype.Service
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
-import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PatchMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
-import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import java.time.Instant
 
@@ -72,6 +70,7 @@ object BookingStatus {
 
 @Entity
 @Table(name = "booking_booking")
+@jakarta.persistence.EntityListeners(BookingCreatedListener::class)
 class Booking(
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY) var id: Long? = null,
     @ManyToOne(optional = false) @JoinColumn(name = "course_id") var course: Course? = null,
@@ -80,6 +79,10 @@ class Booking(
     @Column(length = 200, nullable = false) var memo: String = "",
     @Column(name = "starts_at") var startsAt: Instant? = null,
     @Column(name = "created_at", nullable = false) var createdAt: Instant = KitClock.now(),
+    /** AI 분류(규칙 「신규 예약 분류」, 「AI 초안」 배지). 값은 [BookingTags]. */
+    @Column(length = 20, nullable = false) var tag: String = "",
+    /** 결석 표시 시각([BookingAutomation.markAbsent]) — 규칙 「결석 연락 초안」이 걸린다. */
+    @Column(name = "absent_at") var absentAt: Instant? = null,
 ) : TenantScoped()
 
 /** 데모 객체 규칙 — 담당 강사만 자기 수업의 예약을 고친다(spec/modules/perm.md 「데모」). 판단과 쿼리 조건이 같은 뜻의 짝이다. */
@@ -157,24 +160,14 @@ private val UPDATABLE = setOf("memo", "starts_at")
  */
 fun BookingService.updateFields(principal: Principal, id: Any, changes: Map<String, Any?>): Booking = updateChanges(principal, id as Long, changes)
 
-/** `GET /api/bookings`·`PATCH /api/bookings/{id}` — 데모 예약 API(spec/openapi/audit.yaml). */
+/** `PATCH /api/bookings/{id}` — 데모 예약 API(spec/openapi/audit.yaml). 목록·한 건 보기는 [BookingUiController]. */
 @RestController
 @RequestMapping("/api/bookings")
-class BookingController(private val service: BookingService, private val perm: Perm, private val em: EntityManager, private val transactions: PlatformTransactionManager) {
+class BookingController(private val service: BookingService, private val transactions: PlatformTransactionManager) {
     private fun json(booking: Booking): Map<String, Any?> = linkedMapOf(
         "id" to booking.id, "course" to booking.course?.id, "course__name" to booking.course?.name, "student" to booking.student?.id,
         "student__name" to booking.student?.name, "status" to booking.status, "memo" to booking.memo, "starts_at" to booking.startsAt?.toString(),
     )
-
-    @GetMapping
-    fun list(request: HttpServletRequest, @RequestParam params: Map<String, String>): Map<String, Any?> {
-        val principal = kr.co.sandcorp.kit.perm.requirePrincipal(request.kitPrincipal())
-        perm.require(principal, READ_BOOKING)
-        return TransactionTemplate(transactions).execute {
-            val rows = em.createQuery("select b from Booking b order by b.id", Booking::class.java).resultList
-            mapOf("items" to rows.map(::json), "total" to rows.size)
-        }
-    }
 
     @PatchMapping("/{id}")
     fun update(@PathVariable id: Long, @RequestBody body: Map<String, Any?>, request: HttpServletRequest): ResponseEntity<Map<String, Any?>> {

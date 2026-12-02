@@ -72,3 +72,7 @@ spring.flyway.baseline-version: "0"
 - 규칙 — `Rules.saveRule(owner, …)`(owner 스코프 안·auto 는 웹 세션만)·`Rules.fire("booking.created", fields, dedupe)`(업무 트랜잭션 안). 매분 워커가 걸림 처리·제안 만료/실행 이어 하기, 5분마다 15분 넘은 예약을 확정한다.
 - 사건 — Spring `KitAiEvent(name, id)`(`ai.run.completed`·`ai.proposal.created|decided|executed`·`ai.rule.toggled`).
 - HTTP `/kit/ai/*` — 실행 기록·예산·제안(결정은 키트 웹 세션 + 최근 인증)·규칙·연결. MCP 사람 승인 도구는 `McpProposals` 가 `ProposalQueue` 로 제안만 만든다.
+
+## 예제 앱 화면(S08)
+
+`example/` 는 같은 UI(`@sandcorp-kit/ui`)의 화면 넷이 부르는 JSON 을 낸다 — `GET /api/dashboard`·`POST /api/dashboard/summary`·`GET /api/bookings`(목록 쿼리)·`GET /api/bookings/{id}`·`POST /api/bookings/search`·`GET·POST /api/bookings/{id}/next[/{key}]`와 자동화 화면의 `/kit/ai/*`. 데모 자동화 규칙 넷은 `BookingAutomation.installRules(owner)` 로 깐다(owner = 원장 웹 세션). 예약 저장 직후 규칙은 `BookingCreatedListener`(JPA `@PostPersist`)가 커밋 직전 같은 트랜잭션에서 걸고, 주기 트리거는 `fireUnpaid(at)`·`fireDaily(day, dedupe)` 를 부르는 쪽(앱의 스케줄러)이 정한다. 시나리오 시험은 `ScreensScenarioTest`.

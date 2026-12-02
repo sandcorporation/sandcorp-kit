@@ -33,6 +33,10 @@ sandcorp:
       routes:
         summary.daily: [fake:small]
         reply.inquiry: [fake:small]
+        classify.booking: [fake:small]
+        remind.unpaid: [fake:small]
+        contact.absent: [fake:small]
+        search.booking: [fake:small]
       prices:
         "[fake:small]":
           input: 1

@@ -67,7 +67,6 @@ class Inquiry(
 class InquiryAi(private val em: EntityManager, private val notify: NotifyService, actions: ActionRegistry, prompts: Prompts) {
     init {
         prompts.default(DefaultPrompt("reply.inquiry", "문의 제목: {{ subject }}\n문의 내용: {{ message }}", system = "학원 상담 직원의 답장 초안을 한국어로 쓴다."))
-        prompts.default(DefaultPrompt("summary.daily", "예약 {{ bookings }}건 · 수강생 {{ students }}명", system = "오늘의 학원 현황을 한 줄로 요약한다."))
         actions.register(
             Action(
                 INQUIRY_REPLY_ACTION, REPLY_INQUIRY,
@@ -129,21 +128,4 @@ class InquiryMcpTools : McpTools {
             description = "문의에 답장을 제안한다(사람 승인 뒤 발송)", humanApproval = true, action = INQUIRY_REPLY_ACTION,
         ) { _, _ -> error("사람 승인 도구는 handler 를 부르지 않는다") },
     )
-}
-
-/** `POST /api/dashboard/summary`(스코프 `booking.read`) — `summary.daily` 를 부른다. 한도를 넘으면 429 `ai_budget_exceeded`. */
-@RestController
-@RequestMapping("/api/dashboard")
-@ConditionalOnProperty(prefix = "sandcorp.kit.ai", name = ["enabled"], havingValue = "true")
-class DashboardSummaryController(private val em: EntityManager, private val transactions: PlatformTransactionManager, private val perm: Perm, private val ai: AiService) {
-    @PostMapping("/summary")
-    fun summary(request: HttpServletRequest): org.springframework.http.ResponseEntity<Map<String, Any?>> {
-        val principal = requirePrincipal(request.kitPrincipal())
-        perm.require(principal, "booking.read")
-        val (bookings, students) = TransactionTemplate(transactions).execute {
-            em.createQuery("select count(b) from Booking b", Long::class.javaObjectType).singleResult to em.createQuery("select count(s) from Student s", Long::class.javaObjectType).singleResult
-        }
-        val record = ai.raiseFor(ai.run(principal, "summary.daily", mapOf("bookings" to bookings, "students" to students), "dashboard"))
-        return org.springframework.http.ResponseEntity.status(201).body(mapOf("text" to (record.output?.get("text") ?: ""), "ai_run" to record.id, "created_at" to record.createdAt.toString()))
-    }
 }

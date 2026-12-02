@@ -27,6 +27,7 @@ class BookingNotifications(private val notify: NotifyService, private val em: En
     /** 지금 테넌트(학원)에 데모 템플릿을 만든다(없을 때만) — 학원을 만들 때 부른다. */
     fun installTemplates() {
         installInquiryTemplate()
+        installAutomationTemplates()
         install(Template(key = CONFIRMED, channel = ChannelKind.EMAIL, subject = "예약이 확정되었습니다", body = "#{student} 님, #{course} 수업 예약이 확정되었습니다."))
         install(
             Template(
@@ -38,6 +39,12 @@ class BookingNotifications(private val notify: NotifyService, private val em: En
 
     /** 문의 답장 메일 템플릿 — 본문은 승인된 답장 그대로(`#{body}`). */
     fun installInquiryTemplate() = install(Template(key = "inquiry.reply", channel = ChannelKind.EMAIL, subject = "문의 답장", body = "#{body}"))
+
+    /** 미납 독촉·결석 연락 메일 템플릿 — 규칙 초안을 사람이 승인한 뒤 나간다(본문은 승인된 초안). */
+    fun installAutomationTemplates() {
+        install(Template(key = UNPAID_REMINDER, channel = ChannelKind.EMAIL, subject = "#{course} 수강료 안내", body = "#{student} 님,\n\n#{body}"))
+        install(Template(key = ABSENT_CONTACT, channel = ChannelKind.EMAIL, subject = "#{course} 결석 안내", body = "#{student} 님,\n\n#{body}"))
+    }
 
     private fun install(template: Template) {
         val exists = em.createQuery("select count(t) from Template t where t.key = :k", Long::class.javaObjectType).setParameter("k", template.key).singleResult > 0

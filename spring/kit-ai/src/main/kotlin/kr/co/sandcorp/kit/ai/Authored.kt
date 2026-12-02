@@ -21,8 +21,8 @@ class Authored(private val em: EntityManager, private val targets: TargetStore) 
         require(em.metamodel.entity(org.hibernate.Hibernate.getClass(row)).attributes.any { it.name == field }) { "AiAuthored: $type 에 필드 $field 가 없다" }
         val id = targets.idOf(row)
         val found = find(type, id, field) ?: AiAuthored(targetType = type, targetId = id, field = field).also { em.persist(it) }
-        found.aiRun = aiRun
-        found.proposal = proposal
+        found.aiRun = aiRun?.let { em.find(AiRun::class.java, it.id) } // 실행 동작은 트랜잭션 밖에서 읽은 제안(지연 참조)을 받는다 — 지금 세션의 행으로 바꿔 건다
+        found.proposal = proposal?.let { em.find(Proposal::class.java, it.id) }
         found.edited = edited
         found.updatedAt = KitClock.now()
         em.flush()

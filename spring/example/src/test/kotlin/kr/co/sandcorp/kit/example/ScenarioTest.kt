@@ -1,9 +1,11 @@
 package kr.co.sandcorp.kit.example
 
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
+import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
@@ -16,6 +18,15 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 class ScenarioTest {
     @Autowired
     lateinit var mvc: MockMvc
+
+    @Autowired
+    lateinit var jdbc: JdbcTemplate
+
+    /** 예제 DB 는 컨텍스트끼리 나눠 쓴다(같은 메모리 DB) — 다른 시나리오가 남긴 환영 기록에 이 시험의 개수가 흔들리지 않게 비운다. */
+    @BeforeEach
+    fun cleanWelcome() {
+        jdbc.update("delete from welcome_log")
+    }
 
     @Test
     fun `앱이 부팅하고 건강 확인에 답한다`() {

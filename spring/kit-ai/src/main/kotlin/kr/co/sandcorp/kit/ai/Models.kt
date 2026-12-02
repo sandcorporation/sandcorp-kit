@@ -215,7 +215,7 @@ class Proposal(
     @Column(name = "draft_text", nullable = false, columnDefinition = "text") var draftText: String = "",
     @Column(nullable = false, columnDefinition = "text") var reason: String = "",
     @ManyToOne(fetch = FetchType.LAZY) @JoinColumn(name = "ai_run_id") var aiRun: AiRun? = null,
-    @ManyToOne(fetch = FetchType.LAZY) @JoinColumn(name = "rule_id") var rule: Rule? = null,
+    @ManyToOne(fetch = FetchType.EAGER) @JoinColumn(name = "rule_id") var rule: Rule? = null, // 트랜잭션 밖(워커·HTTP)에서 근원을 읽는다 — 지연이면 세션 없음 오류
     @Column(length = 8, nullable = false) var origin: String = Origin.MANUAL,
     @Column(name = "requested_by_user", length = 64, nullable = false) var requestedByUser: String = "",
     @Column(name = "requested_via", length = 8, nullable = false) var requestedVia: String = "",

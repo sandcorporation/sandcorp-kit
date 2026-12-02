@@ -319,6 +319,11 @@ approve 규칙의 초안은 원장 본인이 승인하지 못하고 다른 원�
 감사 순서가 흔들린다). 시나리오 시험 `example/tests/test_ui_dashboard_automation.py`, 브라우저 시험
 `example/web/e2e/{dashboard,automation,import,visual}.spec.ts`.
 
+Spring판(`spring/example/`, S08)은 같은 JSON 을 같은 키로 낸다 — 예약 저장 직후 규칙은 커밋 직전 같은 트랜잭션에서
+걸리고(`BookingCreatedListener`), 주기 트리거(`booking.unpaid`·`booking.daily`)는 jobs Spring판이 없어
+`BookingAutomation.fireUnpaid`·`fireDaily` 를 부르는 쪽이 주기를 정한다(규칙은 깔리고 걸림만 호출 때 쌓인다).
+시나리오 시험 `ScreensScenarioTest`(HTTP 경계 — 브라우저 없이 같은 JSON 계약).
+
 ## 표시 이름
 
 화면은 코드 이름(트리거·용도·동작·채널·상태)을 그리지 않고 서버가 준 이름을 그린다. 코드는 툴팁으로만.

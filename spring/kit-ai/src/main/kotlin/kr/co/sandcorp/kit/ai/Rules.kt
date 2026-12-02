@@ -194,10 +194,11 @@ class Rules(
             query.setParameter("enabled", enabled ?: rule.enabled).setParameter("mode", mode ?: rule.mode).setParameter("at", KitClock.now())
                 .setParameter("id", rule.id).setParameter("t", tenantId()).setParameter("v", version ?: rule.version)
             if (query.executeUpdate() == 0) throw ProposalConflict("규칙이 그새 바뀌었다")
-            em.refresh(rule)
-            recorder.recordChange("rule.toggled", "rule", rule.id, changes)
-            events.emit("ai.rule.toggled", rule.id.toString())
-            rule
+            val current = checkNotNull(em.find(Rule::class.java, rule.id)) // [rule] 은 트랜잭션 밖에서 읽은 행 — 지금 세션의 행을 다시 읽는다
+            em.refresh(current)
+            recorder.recordChange("rule.toggled", "rule", current.id, changes)
+            events.emit("ai.rule.toggled", current.id.toString())
+            current
         }
     }
 
@@ -235,7 +236,7 @@ class Rules(
         return query.executeUpdate()
     }
 
-    private fun fresh(id: String): RuleRun = em.createQuery("select r from RuleRun r where r.id = :id", RuleRun::class.java).setParameter("id", id).singleResult.also { em.refresh(it) }
+    private fun fresh(id: String): RuleRun = tx.execute { em.createQuery("select r from RuleRun r where r.id = :id", RuleRun::class.java).setParameter("id", id).singleResult.also { em.refresh(it) } } // 워커는 트랜잭션 밖에서 부른다
 
     /** 끝 상태를 쓴다 — 내가 잡은 회차(`attempts`)이고 임대가 살아 있을 때만(E2 #81). 임대가 끝났으면 쓰지 않는다. */
     private fun close(run: RuleRun, status: String, failure: String = "", aiRun: AiRun? = null, proposal: Proposal? = null): RuleRun {

@@ -216,7 +216,7 @@ class Proposals(
         em.createQuery("select p from Proposal p where p.id = :id", Proposal::class.java).setParameter("id", id).resultList.firstOrNull() ?: throw NotFound("제안이 없다")
 
     /** 조건부 갱신이 바꾼 행을 다시 읽는다. */
-    private fun fresh(id: String): Proposal = load(id).also { em.refresh(it) }
+    private fun fresh(id: String): Proposal = tx.execute { load(id).also { em.refresh(it) } } // 워커·HTTP 는 트랜잭션 밖에서 부른다
 
     private fun targetOf(proposal: Proposal): Pair<Any?, Boolean> {
         if (proposal.targetType.isEmpty()) return null to false
