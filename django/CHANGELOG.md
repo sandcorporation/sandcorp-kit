@@ -232,3 +232,14 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 - **휘발 상태 이관으로 바뀐 공개 이름**(`sandcorp_kit.auth.issuer`): `new_refresh_token(family, *, rotated_from)` 은 **없어졌다** → `start_refresh_family(...)`(패밀리와 첫 토큰을 한 번에)·`rotate_refresh_token(value, client)`. `_refresh_hash` 는 공개 `refresh_hash` 가 되었다. `find_refresh_token(value, client=None)` → `find_refresh_token(value, client)` — **`client` 필수**, 돌려주는 값이 `(RefreshToken 행, 재전송인가)` 에서 `(FamilyInfo, 재전송인가)` 로 바뀌었다(행·모델이 아니라 값 타입). 키트 밖에서 이 함수나 `RefreshToken`·`RefreshTokenFamily` 를 직접 만지던 앱 코드는 포트를 거치도록 바꾼다(모든 입구 — 토큰·회수 엔드포인트·비밀번호 변경 신호·`revoke_grants`·CIMD 정리 — 가 같은 포트를 지난다). JWKS 캐시 상태는 프로세스 변수에서 `KitCache` 로 옮겨졌다(시각은 코어 `now()`): db·memory 는 프로세스 안이라 지금과 같고 redis 는 프로세스가 나눈다. 시험이 `clear_jwks_caches()` 로 비우는 것은 공유 상태까지 지운다.
 - **옮기지 않은 것**: 재발송 한도(`documents` 의 `code_sends`)·로그인 잠금(`LoginFailure`)은 행 갱신과 한 트랜잭션인 DB 열이라 그대로다. db 의 `KitCache` 는 새 표를 만들 수 없어 프로세스 안(memory 와 같은 구현)이다 — 프로세스가 나누는 캐시는 redis 뿐. 행 없는 잠금(PostgreSQL `pg_try_advisory_lock`·MySQL `GET_LOCK`)은 잠금마다 연결 하나를 쓰고 PgBouncer 트랜잭션 풀링에서는 쓸 수 없다(그때는 `{"lock": "redis"}`). redis 를 고르면 그 Redis 가 패밀리·JWKS 의 신뢰 경계다(인증·TLS·분리 — `spec/modules/core.md`). Redis Cluster·Sentinel 전용 처리와 기존 DB 데이터를 redis 로 옮기는 도구는 없다. 만료 정리(`purge_expired`)를 부르는 관리 명령은 여전히 없다.
 - 시험 도구: `tests/state_backends.py`(백엔드 매개변수·`race`). CI 의 `postgres` 작업 하나에 Redis 컨테이너가 붙었고 `KIT_TEST_REDIS_URL` 이 없으면 redis 시험은 건너뛴다. 규약 정본은 `spec/modules/core.md` 「상태 백엔드」·`auth.md`.
+
+## 0.7.1
+
+기계 토큰(`client_credentials`)의 `sub` 가 `client:<client_id>` 꼴일 때 클라이언트로 보지 않던 결함을 고친 패치 판(#187). **0.6.2 와 같은 고침**이다(0.6 유지 브랜치 `release/django-0.6`). 마이그레이션·새 설정 키 없음.
+
+### 올릴 때
+
+- **동작 변화 — `AccessToken.is_client` 판정(#187)**: 인증 서버(자체 OAuth 서버)는 기계 토큰의 `sub` 를 `client:<client_id>` 로 내는데(`acct` = `machine`), 0.7.0 까지는 `sub == client_id` 일 때만 클라이언트로 봐서 이 토큰이 사람 토큰으로 처리되고 `FederatedSubject` 매핑이 없어 401(`unmapped_subject`)이 났다. 이제 `client_id` 클레임이 비지 않고 `sub` 가 `client:` + `client_id` **또는** `client_id` 와 같을 때만 클라이언트다(접두어 없는 `sub == client_id` 꼴은 RFC 9068 §2.2 를 따르는 다른 발급자를 위해 그대로 받는다). `client:` 로 시작해도 뒤 값이 `client_id` 와 다르면 사람 `sub` 로 보고, `acct` 클레임이 있는데 `machine` 이 아니면(`member` 등) 클라이언트가 아니다.
+- **등록은 그대로**: `FederatedClient.client_id`(`kit_clients federated add <iss> <client_id> …` 의 `<client_id>`)에는 **접두어 없는** `client_id` 클레임 값을 적는다. `client:` 를 붙여 등록한 행이 있으면 판정과 맞지 않으니 접두어를 뗀다(조회는 토큰의 `client_id` 클레임으로 한다).
+- 그런 발급자가 액세스 토큰 헤더 `typ` 을 `JWT` 로 내므로 `TRUSTED_ISSUERS[i]["typ"] = ["at+jwt", "JWT"]` 가 필요하다(이미 쓰고 있으면 그대로). 기계 토큰엔 테넌트 클레임이 없어 `X-Tenant` 헤더로 테넌트를 고른다.
+- 0.6.x 를 쓰는 앱은 0.6.2 로 올린다. 0.6.2 에서 0.7.1 로 올릴 때 이 항목에 따로 할 일은 없다(0.7.0 의 업그레이드 주의는 그대로).
