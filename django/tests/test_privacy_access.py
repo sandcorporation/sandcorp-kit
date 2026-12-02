@@ -191,3 +191,20 @@ def test_command_verify_review_and_purge(hanbit: Tenant) -> None:
         _run("verify")
     with pytest.raises(CommandError):
         _run("access-review", "--since", "2026-13-40")
+
+
+def test_access_log_normalizes_nul(hanbit: Tenant) -> None:
+    """PostgreSQL `text`·`jsonb` 는 NUL 을 거부한다 — 감사처럼 눈에 보이는 표지로 바꿔 쓴다."""
+    row = access.record(
+        "export",
+        target_type="t\x00",
+        target_id="1\x00",
+        reason="사유\x00끝",
+        detail={"fields": ["a\x00"], "k\x00": "v\x00"},
+    )
+    stored = AccessLog.objects.get(pk=row.pk)
+    assert "\x00" not in repr(
+        [stored.target_type, stored.target_id, stored.reason, stored.detail, stored.actor_display]
+    )
+    assert stored.reason == "사유\\u0000끝" and stored.detail["fields"] == ["a\\u0000"]
+    assert access.verify() == (1, None)  # 해시는 바뀐 값으로 — 사슬이 이어진다

@@ -32,6 +32,7 @@ from sandcorp_kit.core.errors import (
 from sandcorp_kit.core.events import declare_event, emit
 from sandcorp_kit.core.ext.adapter import AccountRef
 from sandcorp_kit.core.ext.bindings import Pending, RecordSource, Unassigned
+from sandcorp_kit.core.fields import pii_policy
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.scoped import get_scoped, scoped_update
@@ -178,6 +179,11 @@ def get_payment(principal: Principal, payment_id: str, *, scope: str = SCOPE_REA
     if payment is None:
         raise NotFound("결제가 없다")
     require(principal, scope, payment)
+    policy = pii_policy()
+    if (
+        policy is not None
+    ):  # 법정 보관 중인 결제(정보주체 파기 뒤)는 `privacy.reveal` 이 있어야 읽는다
+        policy.check_held(principal, payment)
     return payment
 
 

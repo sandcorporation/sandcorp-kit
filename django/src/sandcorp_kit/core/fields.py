@@ -123,6 +123,11 @@ class PiiPolicy(Protocol):
         (아무 것도 나가기 전에)."""
         ...
 
+    def check_held(self, principal: "Principal", instance: models.Model) -> None:
+        """법정 보관 중인 행(정보주체는 파기됐고 기록만 남은 것)을 일반 조회 입구가 읽는다 —
+        `privacy.reveal` 이 없으면 막고, 읽으면 접속기록. 보관 중이 아니면 아무 일도 없다."""
+        ...
+
 
 _policy: PiiPolicy | None = None
 

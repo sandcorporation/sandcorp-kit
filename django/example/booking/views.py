@@ -29,6 +29,7 @@ from sandcorp_kit.ai.http import proposal_json
 from sandcorp_kit.core.errors import InvalidArgs, NotFound
 from sandcorp_kit.core.fields import pii_policy
 from sandcorp_kit.core.listing import list_response
+from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.documents.http import document_json
 from sandcorp_kit.documents.sign_http import request_json
 from sandcorp_kit.perm.check import current_principal, require_scope
@@ -83,6 +84,7 @@ def student_detail(request: HttpRequest, student_id: int) -> JsonResponse:
         shown.update(reveal(principal, student, wanted, reason=request.GET.get("reason", "")))
     else:
         policy = pii_policy()
+        masked: list[str] = []
         for name in ("name", "phone", "email", "guardian_phone"):
             if not STUDENT_SHEET.list_spec.readable(name, principal.scopes):
                 continue
@@ -92,11 +94,15 @@ def student_detail(request: HttpRequest, student_id: int) -> JsonResponse:
             shown[name] = (
                 policy.mask(student.kit_fields[name].pii or "name", str(value)) if policy else value
             )
+            masked.append(name)
+        if policy is not None and masked:  # 마스킹한 상세도 목록(`present`)처럼 조회 한 줄
+            policy.on_read(principal, Student, masked, 1)
     return JsonResponse(shown, json_dumps_params={"ensure_ascii": False})
 
 
-def _booking_json(booking: Booking, scopes: frozenset[str]) -> JsonResponse:
+def _booking_json(booking: Booking, principal: Principal) -> JsonResponse:
     """한 건도 목록과 같은 필드 공개 규칙으로 낸다."""
+    scopes = principal.scopes
     item: dict[str, object] = {"id": booking.pk, "status": booking.status, "memo": booking.memo}
     item["course"] = booking.course_id
     item["student"] = booking.student_id
@@ -106,8 +112,11 @@ def _booking_json(booking: Booking, scopes: frozenset[str]) -> JsonResponse:
     # 목록과 같은 마스킹(원문은 `student_detail` 의 `reveal` 로만).
     policy = pii_policy()
     if policy is not None:
-        for path, kind in BOOKINGS.pii_paths(k for k in item if k.startswith("student__")).items():
+        kinds = BOOKINGS.pii_paths(k for k in item if k.startswith("student__"))
+        for path, kind in kinds.items():
             item[path] = policy.mask(kind, item[path])
+        if kinds:  # 목록(`present`)처럼 조회 한 줄
+            policy.on_read(principal, Booking, list(kinds), 1)
     return JsonResponse(item, json_dumps_params={"ensure_ascii": False})
 
 
@@ -122,7 +131,7 @@ def booking_detail(request: HttpRequest, booking_id: int) -> JsonResponse:
             booking = services.get_booking(principal, booking_id)
     except Booking.DoesNotExist as error:
         raise NotFound("예약이 없다") from error
-    return _booking_json(booking, principal.scopes)
+    return _booking_json(booking, principal)
 
 
 def _patch_args(request: HttpRequest) -> tuple[str | None, str | None]:
@@ -155,7 +164,7 @@ def booking_change_course(request: HttpRequest, booking_id: int) -> JsonResponse
         booking = services.change_course(principal, booking_id, course_id)
     except (Booking.DoesNotExist, Course.DoesNotExist) as error:
         raise NotFound("예약 또는 수업이 없다") from error
-    return _booking_json(booking, principal.scopes)
+    return _booking_json(booking, principal)
 
 
 @require_POST

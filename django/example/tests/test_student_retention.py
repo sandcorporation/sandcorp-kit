@@ -137,3 +137,105 @@ def test_keys_command_reports_without_secrets(world: World) -> None:
     shown = out.getvalue()
     assert "쓰기 키 dev" in shown and "dev: 3건" in shown
     assert GUARDIAN not in shown
+
+
+def test_masked_detail_records_access(world: World) -> None:
+    """마스킹한 상세도 개인정보 열람이다 — 목록과 같은 조회 접속기록 한 줄."""
+    from booking.models import Booking, Course
+
+    with with_tenant(world.hanbit):
+        course = Course.objects.create(name="수학 1반")
+        booking = Booking.objects.create(course=course, student=world.student, status="confirmed")
+        assert not AccessLog.objects.exists()
+    response = world.registrar.get(f"/api/students/{world.student.pk}", headers=HANBIT)
+    assert response.status_code == 200
+    with with_tenant(world.hanbit):
+        row = AccessLog.objects.get(action="view")
+        assert (row.target_type, row.count) == ("booking.Student", 1)
+        assert row.detail["fields"] and GUARDIAN not in str(row.detail)
+    response = world.registrar.get(f"/api/bookings/{booking.pk}", headers=HANBIT)
+    assert response.status_code == 200
+    with with_tenant(world.hanbit):
+        assert AccessLog.objects.filter(action="view", target_type="booking.Booking").count() == 1
+
+
+def test_messages_are_purged_with_student(world: World) -> None:
+    """수강생 파기는 딸린 알림·AI 기록·제안·문의·견적서까지 같이 — 이름이 남지 않는다."""
+    from booking import inquiries, services
+    from booking.models import Booking, Course, Inquiry
+    from booking.notify import INQUIRY_REPLY, install_templates
+    from booking.retention import POLICY
+    from django.db.models import Q
+
+    from sandcorp_kit.ai.models import AiRun, Proposal
+    from sandcorp_kit.core.clock import now
+    from sandcorp_kit.documents.models import Document
+    from sandcorp_kit.notify import service as notify
+    from sandcorp_kit.notify.models import Message
+    from sandcorp_kit.privacy import retention
+
+    with with_tenant(world.hanbit), use_clock(FixedClock(TODAY)):
+        install_templates()
+        Student.objects.filter(pk=world.student.pk).update(email="garam@example.com")
+        student = Student.objects.get(pk=world.student.pk)
+        course = Course.objects.create(name="수학 1반")
+        booking = Booking.objects.create(course=course, student=student, status="confirmed")
+        inquiry = Inquiry.objects.create(student=student, subject="환불 문의", body="김가람 입니다")
+        services.notify_confirmed(booking)
+        notify.send(
+            INQUIRY_REPLY,
+            to=student.email,
+            vars={"student": student.name, "subject": inquiry.subject, "body": "김가람님 답장"},
+            related=inquiry,
+        )
+        proposal = Proposal.objects.create(
+            action_key="inquiry.reply",
+            target_type="booking.inquiry",
+            target_id=str(inquiry.pk),
+            payload={"inquiry": inquiry.pk, "body": "김가람님 답장"},
+            draft_text="김가람님 답장",
+            reason="문의 「환불 문의」에 대한 답장 초안",
+            origin="manual",
+            expires_at=now(),
+        )
+        run = AiRun.objects.create(
+            purpose=inquiries.PURPOSE,
+            provider="fake",
+            model="fake",
+            input_ref=f"inquiry:{inquiry.pk}",
+            input_digest="0" * 64,
+            input_text="김가람 환불 문의",
+            output={"text": "김가람님"},
+            month="2030-06",
+            principal="u1",
+            principal_kind="user",
+        )
+        quote = Document.objects.create(
+            type="quote",
+            key=f"quote:{booking.pk}",
+            ref=f"booking:{booking.pk}",
+            year=2030,
+            seq=1,
+            number="Q-1",
+            template_version=1,
+            data={"customer": "김가람"},
+            created_by="u1",
+            created_at=now(),
+        )
+        assert retention.run_policy(POLICY, TODAY) == 1
+        blob = " ".join(
+            str(value)
+            for rows in (
+                Message.objects.values_list("body", "vars", "subject", "recipient"),
+                Inquiry.objects.values_list("subject", "body", "reply"),
+                Proposal.objects.filter(pk=proposal.pk).values_list(
+                    "payload", "draft_text", "reason"
+                ),
+                AiRun.objects.filter(pk=run.pk).values_list("input_text", "output"),
+                Document.objects.filter(pk=quote.pk).values_list("data"),
+            )
+            for value in rows
+        )
+        assert Message.objects.count() == 2 and "김가람" not in blob
+        assert "garam@example.com" not in blob
+        assert Message.objects.filter(~Q(body="파기됨")).count() == 0

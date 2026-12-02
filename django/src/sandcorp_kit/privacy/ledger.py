@@ -5,11 +5,13 @@
     {"id": ULID, "tenant": <테넌트 id>, "model": "app.Model", "pk": "<기본 키>",
      "policy": "<정책 이름>", "action": "delete|anonymize|archive", "purged_at": ISO,
      "files": ["<저장소 키>", …], "values": {열: 묘비 값},
-     "links": [{"model", "pk", "action", "values"}, …]}
+     "links": [{"model", "pk", "action", "values"}, …],
+     "holds": [{"model", "pk", "basis", "until"}, …]}
 
-`links`·`values` 는 설계의 줄 모양에 더한 열이다 — 딸린 행(`subject_links`)과 익명화 값을 복원 뒤
-다시 그대로 적용하려면 어느 행·어떤 열을 무슨 값으로 바꿨는지 알아야 한다. `values` 는
-묘비(「파기됨」 같은 상수)뿐이고 개인정보가 아니다(정책 작성자가 지킨다).
+`links`·`values`·`holds` 는 설계의 줄 모양에 더한 열이다 — 딸린 행(`subject_links`)과 익명화 값,
+법정 보관 표지(어느 행을 무슨 근거로 언제까지)를 복원 뒤 다시 그대로 적용하려면 알아야 한다.
+`values` 는 묘비(「파기됨」 같은 상수)뿐이고 개인정보가 아니다(정책 작성자가 지킨다).
+만료 파기 줄(`release_holds`)은 `model`·`pk` 가 보관 행이고 `policy` 는 처음 파기한 정책 그대로다.
 
 어댑터 인터페이스는 `Ledger`. `read_tree`·`tail_of_tree` 는 폴더 모양 원장(`local`)을 어댑터 없이
 읽는 길이다 — `reapply-purges --ledger <폴더>` 가 쓴다.
@@ -38,6 +40,16 @@ class Link:
 
 
 @dataclass(frozen=True, slots=True)
+class Hold:
+    """법정 보관 표지 하나 — `until`(ISO)까지 `model`·`pk` 행을 파기하지 않고 둔다."""
+
+    model: str
+    pk: str
+    basis: str
+    until: str
+
+
+@dataclass(frozen=True, slots=True)
 class Entry:
     id: str
     tenant: str
@@ -49,6 +61,7 @@ class Entry:
     files: tuple[str, ...] = ()
     links: tuple[Link, ...] = ()
     values: Mapping[str, object] = field(default_factory=dict)
+    holds: tuple[Hold, ...] = ()
 
     def dumps(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False, separators=(",", ":"))
@@ -69,6 +82,9 @@ class Entry:
             links=tuple(
                 Link(x["model"], x["pk"], x["action"], dict(x.get("values", {})))
                 for x in raw.get("links", ())
+            ),
+            holds=tuple(
+                Hold(x["model"], x["pk"], x["basis"], x["until"]) for x in raw.get("holds", ())
             ),
         )
 

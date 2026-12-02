@@ -19,6 +19,7 @@ from django.db import IntegrityError, models, transaction
 
 from sandcorp_kit.audit.chain import GENESIS, canonical, format_at
 from sandcorp_kit.audit.context import current_actor, current_audit_context
+from sandcorp_kit.audit.record import NUL_MARK, jsonable, without_nul
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.conf import kit_settings
 from sandcorp_kit.core.context import current_tenant
@@ -102,6 +103,11 @@ def row_hash(row: AccessLog) -> str:
     return hashlib.sha256(canonical(hash_input(row))).hexdigest()
 
 
+def _plain(value: str) -> str:
+    """PostgreSQL `text` 가 저장하지 못하는 NUL 을 눈에 보이는 표지로(감사 `save` 와 같은 치환)."""
+    return value.replace("\x00", NUL_MARK)
+
+
 def record(
     action: str,
     *,
@@ -116,20 +122,22 @@ def record(
     tenant = current_tenant()
     actor = current_actor()
     ctx = current_audit_context()
+    # 사용자가 보낸 값(사유·대상·세부)에 든 NUL 은 해시 전에 바꾼다 — 저장하는 값과 해시가 같다.
+    cleaned = without_nul(jsonable(dict(detail or {})))
     row = AccessLog(
         tenant=tenant,
         at=now(),
-        user_id=principal.sub if principal is not None else actor.sub,
-        actor_kind=principal.kind if principal is not None else actor.kind,
-        actor_display=principal.display if principal is not None else actor.display,
-        ip="" if ctx is None else ctx.ip,
-        action=action,
-        target_type=target_type,
-        target_id="" if target_id in (None, "") else str(target_id),
+        user_id=_plain(principal.sub if principal is not None else actor.sub),
+        actor_kind=_plain(principal.kind if principal is not None else actor.kind),
+        actor_display=_plain(principal.display if principal is not None else actor.display),
+        ip="" if ctx is None else _plain(ctx.ip),
+        action=_plain(action),
+        target_type=_plain(target_type),
+        target_id="" if target_id in (None, "") else _plain(str(target_id)),
         count=count,
-        reason=reason.strip()[:REASON_MAX],
-        detail=dict(detail or {}),
-        request_id="" if ctx is None else ctx.request_id,
+        reason=_plain(reason).strip()[:REASON_MAX],
+        detail=cleaned if isinstance(cleaned, dict) else {},
+        request_id="" if ctx is None else _plain(ctx.request_id),
     )
     with transaction.atomic():
         head = _lock_head(chain_name(tenant.pk))

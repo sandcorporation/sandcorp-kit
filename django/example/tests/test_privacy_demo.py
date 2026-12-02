@@ -297,10 +297,10 @@ def test_log_redaction_and_ai_input_are_masked(world: World) -> None:
     assert shown == {
         "phone": MASKED["phone"],
         "email": MASKED["email"],
-        "name": NAME,
+        "name": MASKED["name"],
         "memo": "그대로",
     }
-    assert PHONE not in repr(shown)
+    assert PHONE not in repr(shown) and NAME not in repr(shown)
     policy = pii_policy()
     assert policy is not None
     scrubbed = policy.scrub_input(

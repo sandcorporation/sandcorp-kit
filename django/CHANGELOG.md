@@ -19,6 +19,7 @@
 - 라이선스·고지 정리(W01–W06, #109): `LICENSE` 조항, `NOTICE`, 처리 이력·자동화 화면의 표시값.
 - 공개 데모(K33): `kit_check --demo`(fake 아닌 어댑터·실 키·실 수신 번호 검사), 인증 설정 `AUTH.CIMD_ALLOW`(허용 client_id 목록, 목록 밖은 가져오기 전에 거부), 데모 앱 `public`(체험 계정·방문자 임시 테넌트·IP 한도·매일 04:00 초기화·`/api/demo/status`·robots), 운영 겹침 `ops/django/compose.public.yml`.
 - 운영 묶음(K32): `kit_check --deploy`(옵트인, DEBUG·SECRET_KEY·서명·암호화 키·TLS·백업 설정), `kit_watchdog`(워커·디스크·백업·Outbox·작업·미확정·어댑터 health 를 운영자 메일·문자로, 같은 문제는 한 번), `ops/`(Dockerfile·compose·백업·복원 점검·systemd·종단 시험). 데모 의존성 그룹 `ops`(gunicorn·psycopg).
+- 개인정보 리뷰 고침(K30·K31, #119): 만료 파기 줄 재적용 오류·복원 뒤 법정 보관 표지 복원(원장 `holds`), 못 지운 파일 상태(`PendingFile`·`/readyz` `files_pending`, `kit_privacy.0003`), 보관 중 결제는 `privacy.reveal` 로만 조회(`PiiPolicy.check_held`), 수강생 파기가 알림·문의·AI 기록·제안·견적서까지, 마스킹한 상세 조회 접속기록, 접속기록 NUL 치환, 로그·감사 메타의 `name` 마스킹(`pii_names()` 인자 제거).
 
 ### 올릴 때
 

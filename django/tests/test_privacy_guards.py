@@ -173,3 +173,13 @@ def test_ledger_slot_is_checked_only_when_a_policy_is_registered(
         assert not [p for p in boundary.problems() if p.slot == "privacy.ledger"]
         monkeypatch.setattr(retention, "_policies", {"x": object()})
         assert [p for p in boundary.problems() if p.slot == "privacy.ledger"]
+
+
+def test_log_redaction_masks_name_keys_too() -> None:
+    """`name` 종류도 로그·감사 메타의 키 마스킹에서 빼지 않는다."""
+    from sandcorp_kit.core import logs
+
+    shown = logs.redact(
+        {"name": "김가람", "phone": "010-1111-2222", "nested": [{"name": "홍길동"}]}
+    )
+    assert shown == {"name": "김*람", "phone": "010-****-2222", "nested": [{"name": "홍*동"}]}
