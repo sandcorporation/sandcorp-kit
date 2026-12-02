@@ -164,7 +164,8 @@ jobs:
       - run: uv sync --locked --no-default-groups ${{ matrix.extras }}
       - run: uv run --no-sync python ../tools/check_extras.py ${{ matrix.combo }}
 
-  # 관리자 UI 키트(npm @sandcorp-kit/ui) — 잠금 그대로 설치(npm ci).
+  # 관리자 UI 키트(npm @sandcorp-kit/ui) — pnpm 잠금 그대로 설치. 판은 ui/package.json 의 packageManager(corepack).
+  # 패키지 저장소(store)는 pnpm-lock.yaml 해시를 키로 캐시한다(setup-node 의 cache: pnpm 은 잠금 판 밖 pnpm 의 store 경로를 잡아 쓰지 않는다).
   ui:
     name: ui (lint·타입·단위·Storybook)
     needs: plan
@@ -178,12 +179,19 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: "22"
-      - run: npm ci
-      - run: npm run lint
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run build
-      - run: npm run build-storybook
+      - run: corepack enable
+      - uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.local/share/pnpm/store
+            ~/.cache/node/corepack
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+      - run: pnpm build-storybook
 
   # 데모 프런트(django/example/web, Next.js) + 데모 Django 로 브라우저 시나리오(타입 다섯).
   web:
@@ -205,9 +213,20 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: "22"
+      - run: corepack enable
+      - uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.local/share/pnpm/store
+            ~/.cache/node/corepack
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
+      - uses: actions/cache@v6.1.0
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('django/example/web/package-lock.json') }}
       - run: uv sync --locked
         working-directory: django
-      - run: npm ci && npm run build
+      - run: pnpm install --frozen-lockfile && pnpm build
         working-directory: ui
       - run: npm ci
         working-directory: django/example/web
@@ -248,6 +267,13 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: "22"
+      - run: corepack enable
+      - uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.local/share/pnpm/store
+            ~/.cache/node/corepack
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
       # 시험 이미지(Playwright 판, 이미지 받기가 길다)와 묶음 만들기는 서로 기다릴 일이 없다.
       # 두 모드(공개 레지스트리·완전 차단)도 컨테이너가 따로라 한 번에 돈다.
       - name: 시험 이미지·묶음 만들기
@@ -271,6 +297,16 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: "22"
+      - run: corepack enable
+      - uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.local/share/pnpm/store
+            ~/.cache/node/corepack
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
       - run: bash -n ops/backup.sh ops/restore-check.sh ops/e2e.sh
       - run: tools/kit-vendor demo "$RUNNER_TEMP/demo" --with-deps
       - name: .env 만들기
