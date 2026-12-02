@@ -111,10 +111,18 @@ def _validate_handler(topic: str, handler: Handler) -> None:
         raise ImproperlyConfigured(f"Outbox 처리기 {topic}: {missing} 가 없다")
 
 
-# topic → 처리기. 같은 topic 에 다른 처리기 클래스면 겹침(`RegistryConflict`).
+def _handler_identity(handler: Handler) -> object:
+    """처리기 클래스, `FunctionHandler` 면 그 함수까지 — 함수만 다른 둘이 같은 처리기로 보여
+    조용히 덮이지 않게."""
+    if isinstance(handler, FunctionHandler):
+        return (code_identity(type(handler)), code_identity(handler.func))
+    return code_identity(type(handler))
+
+
+# topic → 처리기. 같은 topic 에 다른 처리기 클래스(·함수)면 겹침(`RegistryConflict`).
 HANDLERS: Registry[str, Handler] = Registry(
     "core.outbox.handlers",
-    identity=lambda handler: code_identity(type(handler)),
+    identity=_handler_identity,
     validate=_validate_handler,
 )
 
@@ -157,6 +165,9 @@ def enqueue(
     tenant: Tenant | object | None = _CONTEXT,
 ) -> Outbox:
     """행 하나를 쓴다. 바깥 트랜잭션 안에서 부른다(없으면 이 호출만 커밋된다).
+
+    `max_attempts` 는 총 시도 수다. 간격표(`RETRY_MINUTES`)보다 크면 표를 처음부터 다시 돈다 —
+    재큐(`requeue`)가 늘린 몫과 같은 규칙이다.
 
     같은 (`topic`, `idempotency_key`) 가 이미 있으면 그 행을 돌려준다(중복 0).
     테넌트는 지금 문맥(없으면 null — 전역 작업). `tenant` 를 주면 그것(None 이면 전역 —

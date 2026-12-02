@@ -110,6 +110,10 @@ class AiRun(TenantScoped):
         return f"{self.purpose}:{self.pk}:{self.status}"
 
 
+# 임대 마감 열 이름 — `core.lease` 의 `field`(다른 일거리 모델은 `locked_until`).
+LEASE_FIELD = "lease_until"
+
+
 class Proposal(TenantScoped):
     """승인 큐의 제안 한 건(spec/modules/ai.md 「승인 큐」). 상태는 조건부 갱신으로만 바꾼다.
 

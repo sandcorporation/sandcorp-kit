@@ -39,7 +39,7 @@ from joserfc.jwk import OKPKey, RSAKey
 
 from sandcorp_kit.audit.record import record_change
 from sandcorp_kit.auth import cimd, issuer, keys
-from sandcorp_kit.auth.conf import auth_section
+from sandcorp_kit.auth.conf import auth_settings
 from sandcorp_kit.auth.crypto import hash_secret
 from sandcorp_kit.auth.middleware import bearer_token
 from sandcorp_kit.auth.models import (
@@ -317,7 +317,7 @@ class _OpenID(OpenIDCode):
 
     def generate_user_info(self, user: AbstractBaseUser, scope: str) -> dict[str, object]:
         claims: dict[str, object] = {}
-        hook = auth_section().get("EXTRA_CLAIMS")
+        hook = auth_settings().extra_claims
         if hook:  # 확장 지점 `extra_claims(user, client) -> dict` — 예약 클레임은 덮지 못한다
             client = _id_token_client.get()
             claims.update(cast(ExtraClaims, import_string(str(hook)))(user, client))
@@ -548,7 +548,7 @@ def _auth_time(request: HttpRequest) -> int:
 def authorize(request: HttpRequest) -> HttpResponse:
     user = request.user
     if not user.is_authenticated:
-        login_url = str(auth_section().get("LOGIN_URL", "")) or None
+        login_url = str(auth_settings().login_url) or None
         return redirect_to_login(request.get_full_path(), login_url)
     tenant = _tenant_for(user)
     try:
@@ -561,7 +561,7 @@ def authorize(request: HttpRequest) -> HttpResponse:
     if not _consented(user, client, tenant, scope):
         decision = request.POST.get("decision") if request.method == "POST" else None
         if decision is None:
-            template = str(auth_section().get("CONSENT_TEMPLATE", "kit_auth/consent.html"))
+            template = str(auth_settings().consent_template)
             context = {"client": client, "scopes": scope.split(), "tenant": tenant}
             return render(request, template, context)
         if decision != "allow":
@@ -619,7 +619,7 @@ def jwks(request: HttpRequest) -> JsonResponse:
 
 def metadata() -> dict[str, object]:
     base = issuer.issuer_url()
-    scopes = sorted({OPENID, *cast(Sequence[str], auth_section().get("SCOPES", []))})
+    scopes = sorted({OPENID, *cast(Sequence[str], auth_settings().scopes)})
     return {
         "issuer": base,
         "authorization_endpoint": base + "/oauth/authorize",

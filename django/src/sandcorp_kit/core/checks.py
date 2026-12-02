@@ -80,6 +80,40 @@ def check_settings(
     ]
 
 
+# 지금은 읽지 않는 옛 설정 키 — 남아 있으면 경고 없이 무시되므로 점검이 알린다(`kit_core.W181`).
+# (구역, 키) → 지금 길. 키를 빼는 변경은 여기에 한 줄을 더한다.
+REMOVED_SETTINGS: Mapping[tuple[str, str], str] = {
+    ("AUTH", "HTTP_TRANSPORT"): (
+        "바깥 HTTP 는 관문 전송기(`core.outbound`)가 하고 시험은 `use_network(...)` 로 바꾼다"
+    ),
+    ("AI", "PROVIDERS"): "제공자 계정·키는 슬롯 `ai.provider` 바인딩(`manage.py kit_slots`)에 둔다",
+    (
+        "NOTIFY",
+        "CHANNELS",
+    ): "채널 어댑터는 슬롯 `notify.channel` 바인딩(`manage.py kit_slots`)에 둔다",
+}
+
+
+@register()
+def check_removed_settings(
+    app_configs: Sequence[AppConfig] | None = None, **kwargs: object
+) -> list[CheckMessage]:
+    """`SANDCORP_KIT` 에 남은 옛 설정 키(`kit_core.W181`). 설정만 읽는다."""
+    settings = kit_settings()
+    found: list[CheckMessage] = []
+    for (section, key), now_use in REMOVED_SETTINGS.items():
+        value = settings.get(section)
+        if isinstance(value, Mapping) and key in value:
+            found.append(
+                Warning(
+                    f"SANDCORP_KIT[{section!r}][{key!r}] 는 더 읽지 않는다 — 경고 없이 무시된다",
+                    hint=f"지우고 새 길로: {now_use}.",
+                    id="kit_core.W181",
+                )
+            )
+    return found
+
+
 @register()
 def check_error_codes(
     app_configs: Sequence[AppConfig] | None = None, **kwargs: object
@@ -168,7 +202,7 @@ def state_admin_problems(
 
 # import 하면 일을 하는 모듈 — WSGI 기동은 import 때 점검을 돌려 구성 오류면 예외를 낸다(check 가
 # 오류를 보고하지 못하고 죽는다). 오류 클래스를 두지 않는다.
-_IMPORT_SIDE_EFFECTS = frozenset({"sandcorp_kit.core.wsgi"})
+_IMPORT_SIDE_EFFECTS = frozenset({"sandcorp_kit.core.wsgi", "sandcorp_kit.core.asgi"})
 
 
 def _import_kit_modules() -> list[CheckMessage]:
@@ -379,7 +413,7 @@ def check_slots(
     """코어 확장 공통 해석 경계 ①–⑤를 설정 바인딩 전부에(M0.1 「검사 표」) — 생성 없이.
 
     구조 오류는 `kit_core.E151`, 정책(`DEMO_MODE`·「fake 허용」, `check --deploy` 포함)은
-    `kit_core.E152`. WSGI 기동 검사(`sandcorp_kit.core.wsgi`)도 같은 점검을 돈다.
+    `kit_core.E152`. WSGI·ASGI 기동 검사(`sandcorp_kit.core.wsgi`·`core.asgi`)도 같은 점검을 돈다.
     """
     from sandcorp_kit.core.ext.boundary import problems
 

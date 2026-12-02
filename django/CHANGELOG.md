@@ -88,3 +88,24 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 ### 올릴 때
 
 - **동작 변화**: 발급자 응답의 `signer_name` 을 그대로 쓰던 앱은 가린 값을 받는다 — 원문이 필요하면 앱이 따로 보관한다.
+
+### 사슬 T — 리뷰 남은 사소·스멜 정리(#146)
+
+- 고침(#114): notify SMTP 채널 — DATA 250 으로 접수된 뒤 QUIT 의 시간 초과·소켓 오류가 `Transient`(재시도)가 되어 메일이 두 번 나가던 것을 고쳤다. 연결 닫기 실패는 운영 로그만 남긴다.
+- 바뀐 점(#114): 재조회가 `Seen.UNKNOWN` 으로 끝나 `unknown` 이 된 Outbox 행도 `NeedsHuman` 처럼 운영 알림(`kit_ops_alert`, boundary `worker outbox:<topic>`)을 보낸다.
+- 고침(#114): `GuardedBackend` 가 `BaseEmailBackend` 의 하위이고, `with` 로 열다 실패하면 닫는다.
+- 추가(#114): 시스템 점검 `kit_core.W181` — 지금은 읽지 않는 옛 설정 키(`AUTH.HTTP_TRANSPORT`·`AI.PROVIDERS`·`NOTIFY.CHANNELS`)가 남아 있으면 경고.
+- 정리(#114): 데모 설정(`config.settings`)이 시험 앱을 찾아 넣지 않는다. 시험은 `tests.settings`(pytest·mypy)가 더한다.
+- 문서(#114): `enqueue(max_attempts>8)` 도 재시도 간격표를 처음부터 다시 돈다 — 재큐와 같은 규칙으로 못 박고 벡터 `outbox-retry#higher_max_attempts_cycles_intervals` 를 더했다(동작 그대로).
+- 고침(#118): AI 용도 경로의 대체 모델 계정이 설정 오류면 앞 모델을 부르기 전에 멈춘다 — 첫 `AiRun`·예약액이 남지 않는다(경로의 모든 제공자를 예약 전에 해석).
+- 추가(#118): `sandcorp_kit.core.asgi.application` — uvicorn·daphne 도 WSGI 처럼 키트 점검(E 수준)이 틀리면 기동하지 않는다. 기동 점검 본체는 `core/startup.py`.
+- 고침(#118): `FunctionHandler(f1)`·`(f2)` 를 같은 topic 에 걸면 조용히 덮지 않고 `RegistryConflict`(같은 함수의 다시 선언은 갱신).
+- 바뀐 점(#118): 재조회 `unknown` 의 운영 알림은 워커가 한 번 낸다(notify 처리기가 따로 내던 알림을 뺐다). 재조회를 지원하지 않는 채널도 `unknown` 이면 알린다.
+- 정리(#118): 테넌트 행이냐의 갈래는 `scoped.update_rows` 한 곳(임대·전이표가 각자 가르지 않는다). 테넌트 행이 아닌 `WebhookEndpoint` 의 쓸데없는 `check_tenancy` 허용 표지를 뺐다. 시험 conftest 의 `TESTING` 채우기가 시험 모듈 상수 딕셔너리를 고치지 않는다.
+- 알려진 한계(#118): `health` 의 마지막 결과 기억(`_memo`)은 프로세스 안에만 있다(프로세스 수만큼 호출이 늘 수 있음 — core.md 「health」). `kit_notify` 0005 는 큰 `Message` 표에서 채우는 동안 같은 트랜잭션에서 잠기고 설정이 틀리면 조용히 비워 둔다 — 이미 배포돼 고치지 않는다. 0.2.0 이전에서 올리는 곳은 점검 시간에 올리고 `manage.py kit_slots unassigned` 로 빈 행을 확인한다.
+- 정리(#117): `AUTH` 설정 읽기는 `auth_settings()`(`AuthSettings` 필드) 한 방식이다 — `auth_section().get(...)` 날 읽기를 `social`·`server`·`cimd`·`issuer`·`resource`·`tokens`·점검·`kit_mcp_tools` 에서 옮겼다. 설정 키·기본값은 그대로.
+- 정리(#117): `auth.outbound.use_network`·`auth.cimd.use_fetcher` 가 `core.override.Override` 를 쓴다(시각·식별자·난수원과 같은 바꿔 끼우기 꼴).
+- 정리(#117): 임대 다시 잡기 조건·넘겨받기를 `core/lease.py`(`expired`·`take_over`)로 모았다 — Outbox·JobRun 집기 질의와 AI 걸림·제안 다시 잡기가 같은 식. 열 이름(`locked_until`·`lease_until`)은 통일하지 않는다(롤링 배포 중 옛·새 워커가 다른 열을 쓰게 됨).
+- 고침(시험, #117 곁): `test_mcp_nul_audit::test_batch_with_nul_keeps_every_row` 가 ULID id 순서(같은 ms 안 무작위)에 기대 약 4분의 1 꼴로 흔들리던 것을 행별 결과를 세는 단언으로 바꿨다.
+- 고침(#117 인계): `sheets.importing.purge_expired` 가 보관 기간과 임대 마감이 모두 지난 `committing` 행(확정이 죽은 채 남음)의 원본을 지워 `expired` 로 만든다. 임대가 살아 있는 `committing` 만 건너뛴다. 벡터 `transitions/importjob#purge`·`sheets/transitions.json` 갱신.
+- 정리(#117 인계): `lease.held(strict=)`(ImportJob 확정 `_mine` 의 `>` 경계가 같은 식을 씀)·`renew`·`keep` 의 `field` 인자·`lease.turns`(워커·jobs 의 남은 행 임대 잇기 꼴 하나)·`_lost` → `_lease_lost` 이름.

@@ -15,7 +15,7 @@ from typing import cast
 import jwt
 from django.core.exceptions import ImproperlyConfigured
 
-from sandcorp_kit.auth.conf import RESOURCE_SERVER, auth_section, modes
+from sandcorp_kit.auth.conf import RESOURCE_SERVER, auth_settings, modes
 from sandcorp_kit.auth.jwks import jwks_cache
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.scopes import is_pattern
@@ -120,7 +120,7 @@ def register_check(check: TokenCheck) -> TokenCheck:
 
 def trusted_issuers() -> list[TrustedIssuer]:
     # 외부 issuer 는 `resource_server` 모드에서만 믿는다. 키트 자신은 `_extra_issuers`(인가 서버).
-    raw = auth_section().get("TRUSTED_ISSUERS", []) if RESOURCE_SERVER in modes() else []
+    raw = auth_settings().trusted_issuers if RESOURCE_SERVER in modes() else []
     issuers = []
     for entry in cast(Sequence[Mapping[str, object]], raw):
         algorithms = entry.get("algorithms", ("EdDSA", "RS256"))

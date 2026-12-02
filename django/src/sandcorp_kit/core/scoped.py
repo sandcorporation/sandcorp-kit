@@ -50,6 +50,14 @@ def scoped_update[S: TenantScoped](queryset: models.QuerySet[S], **values: Any) 
     return scoped.update(**values)  # check_tenancy: allow — 위에서 FK 를 검사했다
 
 
+def update_rows(queryset: models.QuerySet[Any], **values: Any) -> int:  # Any: 모델마다 다름
+    """`update` — 테넌트 행이면 `scoped_update`, 아니면 그대로. 테넌트 행이냐의 갈래는 이 한 곳에만
+    둔다(임대·전이표처럼 두 종류 모델에 쓰는 공용 도구가 각자 가르지 않는다)."""
+    if issubclass(queryset.model, TenantScoped):
+        return scoped_update(queryset, **values)
+    return queryset.update(**values)  # check_tenancy: allow — 테넌트 아닌 모델만(위 갈래)
+
+
 def scoped_bulk_update[S: TenantScoped](
     model: type[S], objs: Sequence[S], fields: Iterable[str], batch_size: int | None = None
 ) -> int:

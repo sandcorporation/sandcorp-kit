@@ -17,26 +17,25 @@ from __future__ import annotations
 import json
 import re
 import urllib.parse
-from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import cast
 
 from sandcorp_kit.audit.security import record_security
-from sandcorp_kit.auth.conf import auth_section
+from sandcorp_kit.auth.conf import auth_settings
 from sandcorp_kit.auth.models import OAuthClient
 from sandcorp_kit.core import outbound
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.outbound import Limits, OutboundFailed, OutboundRefused, Reply, Transmitter
+from sandcorp_kit.core.override import Override
 
 MAX_REDIRECTS = Limits.METADATA.redirects
 CONNECT_TIMEOUT = Limits.METADATA.connect
 TOTAL_TIMEOUT = Limits.METADATA.total
 MAX_BYTES = Limits.METADATA.max_bytes
 MAX_CACHE_SECONDS = 24 * 3600
-# CIMD 클라이언트 행 상한 기본값(`AUTH.CIMD_MAX_CLIENTS`).
-MAX_CLIENTS = 1000
 
 
 class CimdRejected(Exception):
@@ -114,30 +113,26 @@ def _document(reply: Reply) -> Fetched:
 
 
 type Fetcher = Callable[[str], Fetched]
-_overrides: list[Fetcher] = []
+_fetcher: Override[Fetcher] = Override()
 
 
 def fetcher() -> Fetcher:
-    return _overrides[-1] if _overrides else SafeFetcher()
+    value = _fetcher.current()
+    return value if value is not None else SafeFetcher()
 
 
-@contextmanager
-def use_fetcher(value: Fetcher) -> Iterator[Fetcher]:
+def use_fetcher(value: Fetcher) -> AbstractContextManager[Fetcher]:
     """시험이 가짜 해석기·연결기를 꽂은 fetcher 로 바꾼다(실네트워크 없음)."""
-    _overrides.append(value)
-    try:
-        yield value
-    finally:
-        _overrides.remove(value)
+    return _fetcher.use(value)
 
 
 def enabled() -> bool:
-    return bool(auth_section().get("CIMD", False))
+    return bool(auth_settings().cimd)
 
 
 def allowed(url: str) -> bool:
     """`CIMD_ALLOW`(주소 목록)가 있으면 그 주소만 — 목록 밖은 조회하지 않는다(공개 데모 K33)."""
-    allow = auth_section().get("CIMD_ALLOW")
+    allow = auth_settings().cimd_allow
     return allow is None or url in cast(Sequence[str], allow)
 
 
@@ -180,7 +175,7 @@ def _room_for_new_client(at: datetime) -> bool:
 
     지우는 행: 문서 캐시가 지났고 아무도 쓰지 않은 행(동의·리프레시 패밀리·인가 코드 없음).
     """
-    limit = int(cast(int, auth_section().get("CIMD_MAX_CLIENTS", MAX_CLIENTS)))
+    limit = int(cast(int, auth_settings().cimd_max_clients))
     cimd_rows = OAuthClient.objects.exclude(metadata_url="")
     if cimd_rows.count() < limit:
         return True
@@ -219,7 +214,7 @@ def client_from_metadata(url: str) -> OAuthClient | None:
         "redirect_uris": metadata.redirect_uris,
         "metadata_url": url,
         "metadata_expires_at": at + timedelta(seconds=metadata.max_age),
-        "allowed_scopes": list(cast(Sequence[str], auth_section().get("CIMD_SCOPES", []))),
+        "allowed_scopes": list(cast(Sequence[str], auth_settings().cimd_scopes)),
     }
     if row is None:
         if not _room_for_new_client(at):

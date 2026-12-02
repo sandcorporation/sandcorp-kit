@@ -25,7 +25,7 @@ SANDCORP_KIT["ADAPTERS"] = {"ai.provider": {
 
 - 용도 `a.b` 의 경로가 없으면 `a` 를 찾는다. 둘 다 없으면 `ai_not_configured`.
 - 시스템 점검: 모르는 제공자 `kit_ai.E001`, 경로 모델의 단가 없음 `kit_ai.E002`. 경로가 부르는 제공자 바인딩은 `ai.provider` 의 `used_keys` 로 코어 점검(`kit_core.E151` 구조·`E152` 정책 — `DEMO_MODE` 에서 원격 제공자, 「fake 허용」 없이 `fake`)이 본다.
-- 제공자는 `llm_provider.resolve(이름)` 으로만 얻는다(해석마다 새 인스턴스). `service.run` 은 예약·`AiRun` 기록 전에 해석한다 — 설정 오류(`KitConfigError`)면 행·예약액 0, HTTP 500 `internal_error`, 워커 `ai.rules` 는 걸림 `failed`·`misconfigured`(운영 알림). 시험은 `llm_provider.override({"fake": FakeProvider()})`.
+- 제공자는 `llm_provider.resolve(이름)` 으로만 얻는다(해석마다 새 인스턴스). `service.run` 은 예약·`AiRun` 기록 전에 용도 경로의 모든 모델(대체 포함)의 제공자를 해석한다 — 설정 오류(`KitConfigError`)면 행·예약액 0, HTTP 500 `internal_error`, 워커 `ai.rules` 는 걸림 `failed`·`misconfigured`(운영 알림). 시험은 `llm_provider.override({"fake": FakeProvider()})`.
 
 ## LlmProvider
 

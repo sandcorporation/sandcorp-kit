@@ -48,7 +48,7 @@ default-groups = ["dev", "django52"]
 conflicts = [[{ group = "django52" }, { group = "django60" }, { group = "django61" }]]
 
 [tool.pytest.ini_options]
-DJANGO_SETTINGS_MODULE = "config.settings"
+DJANGO_SETTINGS_MODULE = "tests.settings"
 pythonpath = ["example", "."]
 testpaths = ["tests", "example/tests"]
 addopts = "--strict-markers --strict-config"
@@ -128,7 +128,7 @@ module = ["weasyprint", "weasyprint.*"]
 ignore_missing_imports = true
 
 [tool.django-stubs]
-django_settings_module = "config.settings"
+django_settings_module = "tests.settings"
 
 # authlib 에는 타입 정보가 없다. 인가 서버(`auth/server.py`)만 그 클래스를 상속한다.
 [[tool.mypy.overrides]]

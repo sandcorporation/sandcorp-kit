@@ -163,7 +163,8 @@ def test_batch_with_nul_keeps_every_row(mcp_entry: str) -> None:
     with app_mcp():
         response = _send(mcp_entry, batch, **BATCH)
     assert response.status_code == 200 and len(response.json()) == 3
-    assert [r.meta["outcome"] for r in _kit_rows()] == ["ok", "invalid_args", "ok"]
+    # 행 id 는 ULID 라 같은 ms 안에서는 순서가 무작위다 — 호출 순서가 아니라 행마다의 결과를 센다.
+    assert sorted(r.meta["outcome"] for r in _kit_rows()) == ["invalid_args", "ok", "ok"]
     assert NUL not in _everything()
 
 

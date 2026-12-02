@@ -42,9 +42,8 @@ def register_endpoint(
         wanted = adapter or provider
         bound = [channel.describe(k) for k in sorted(channel.keys or ())]
         found = [b.account for b in bound if b.adapter == wanted]
-        if (
-            not found
-        ):  # 바인딩에 없으면 그 어댑터의 설정 계정이 하나일 때만(마이그레이션과 같은 규칙)
+        if not found:
+            # 바인딩에 없으면 그 어댑터의 설정 계정이 하나일 때만(마이그레이션과 같은 규칙)
             found = list(boundary.accounts_of(channel, wanted))
             if len(found) != 1:
                 found = []

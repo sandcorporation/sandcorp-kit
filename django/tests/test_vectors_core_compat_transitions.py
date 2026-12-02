@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from sandcorp_kit.core import outbox, worker
+from sandcorp_kit.core import lease, outbox, worker
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.ext.testing import for_this_test
 from sandcorp_kit.core.models import Outbox
@@ -278,7 +278,7 @@ def test_jobrun_batch_overrun_skips_expired_tail(clock: FixedClock, jobs: None) 
     body = _Bodies(clock, case["advance_ms_in_first_body"], every=False)
     _job_rows(case["keys"], case["timeout_s"], body)
 
-    for run, reclaimed, rest in runner._turns(runner.claim("w1")):
+    for (run, reclaimed), rest in lease.turns(runner.claim("w1")):
         runner._keep(rest)
         runner.process(run, reclaimed)
 

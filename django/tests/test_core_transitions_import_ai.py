@@ -159,14 +159,27 @@ def test_import_claim_raises_owner_mark(tenant: Tenant, clock: FixedClock) -> No
 
 
 def test_import_purge_uses_expire_only_for_open(tenant: Tenant, clock: FixedClock) -> None:
-    """`purge_expired` — 만료 간선은 uploaded·validated 만, 끝 상태 불변, committing 건너뜀."""
+    """`purge_expired` — 만료 간선은 열린 상태(·임대가 끝난 committing)만, 끝 상태 불변, 임대가
+    살아 있는 committing 은 건너뜀."""
     old = START - importing.retention() - timedelta(seconds=1)
-    jobs = {s: _job(s, created_at=old) for s in S.values}
+    live = START + timedelta(minutes=5)
+    jobs = {s: _job(s, created_at=old, locked_until=live) for s in S.values}
     assert importing.purge_expired() == len(S.values) - 1
     after = {j.status: j for j in (ImportJob.objects.get(pk=x.pk) for x in jobs.values())}
     assert sorted(after) == sorted([S.EXPIRED, S.COMMITTING, S.COMMITTED, S.FAILED])
     assert ImportJob.objects.filter(status=S.EXPIRED).count() == 3
     assert after[S.COMMITTING].purged_at is None
+
+
+def test_import_purge_expires_committing_whose_lease_ended(
+    tenant: Tenant, clock: FixedClock
+) -> None:
+    """보관 기간과 임대 마감이 모두 지난 committing(확정이 죽은 채 남음)의 원본을 지운다."""
+    old = START - importing.retention() - timedelta(days=1)
+    dead = _job(S.COMMITTING, created_at=old, locked_until=START - timedelta(days=1))
+    assert importing.purge_expired() == 1
+    dead.refresh_from_db()
+    assert (dead.status, bytes(dead.content), dead.purged_at is not None) == (S.EXPIRED, b"", True)
 
 
 # --- AiRun 입구 ---

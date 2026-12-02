@@ -21,6 +21,16 @@
       "max_attempts": 3,
       "failures": 3,
       "expect": {"waits_minutes": [1, 5], "status": "dead", "attempts": 3}
+    },
+    {
+      "name": "higher_max_attempts_cycles_intervals",
+      "max_attempts": 10,
+      "failures": 10,
+      "expect": {
+        "waits_minutes": [1, 5, 15, 60, 180, 360, 720, 1, 5],
+        "status": "dead",
+        "attempts": 10
+      }
     }
   ]
 }

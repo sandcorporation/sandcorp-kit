@@ -145,6 +145,7 @@ T001–T003 의 금지 이름(`RawSQL`·`raw`·`extra`·`cursor`·`add_extra`·`
 | `kit_core.E171` | `BlindIndexField` 의 원본 열이 `EncryptedField` 가 아니다 |
 | `kit_core.E172` | `EncryptedField` 를 쓰는 모델이 있는데 `cryptography` 가 없다(extras `privacy`) |
 | `kit_core.E173` | 암호화 키 묶음 설정이 틀렸다(키 없음·형식·묶음 id 겹침). 키 값은 메시지에 없다 |
+| `kit_core.W181` | `SANDCORP_KIT` 에 지금은 읽지 않는 옛 키가 남아 있다(`AUTH.HTTP_TRANSPORT`·`AI.PROVIDERS`·`NOTIFY.CHANNELS`). 경고 없이 무시되던 것을 알린다. 설정만 읽는다 |
 | `kit_core.E141` | 기본 메일 연결(5.2–6.0 `EMAIL_BACKEND`, 6.1 `MAILERS` 의 모든 별칭)이 `sandcorp_kit.core.mail.GuardedBackend` 가 아니다, 또는 `SANDCORP_KIT["EMAIL_BACKEND"]` 가 `GuardedBackend` 자신이다(「구독」). 설정만 읽는다 — 빈 DB 의 `migrate` 를 막지 않는다 |
 
 벡터: `vectors/core/tenant-isolation.json`.
@@ -268,7 +269,7 @@ MCP 쪽(K11·K12)은 같은 정의를 keyset `cursor` 로 감싸 정렬 키가 �
 | `payload` | JSON |
 | `idempotency_key` | (`topic`, `idempotency_key`) 유일 — 같은 키로 또 쓰면 앞 행을 돌려준다 |
 | `due_at` | 이 시각 전에는 집지 않는다 |
-| `attempts` / `max_attempts` | 집힐 때마다 1 늘어난다 / 기본 8 |
+| `attempts` / `max_attempts` | 집힐 때마다 1 늘어난다 / 기본 8. 8 보다 크게 `enqueue` 해도 같다 — 총 시도 수이고 간격표는 모자라면 처음부터 다시 돈다(재큐와 같은 규칙) |
 | `locked_until` | 임대 끝(집을 때 `now + 5분`) |
 | `lookup_first` | 앞 시도의 결과를 아직 모른다 — 다음 시도는 `lookup` 부터(재집기 뒤 조회가 일시 실패한 행) |
 | `status` | `pending`·`sending`·`done`·`dead`·`unknown` |
@@ -289,7 +290,7 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 | `Transient`(일시 오류) | `pending`, `due_at` 을 재시도 간격만큼 뒤로. 횟수가 다 찼으면 `dead` | 다 찼을 때만 | 다 차면 운영 알림 |
 | 그 밖의 예외(처리기 버그 등) | `Transient` 와 같다(`last_error` 에 예외 이름). 그 행만 — 같은 바퀴의 다른 행은 그대로 처리한다 | 다 찼을 때만 | 다 차면 운영 알림 |
 | `Rejected`·`NotFound`·`Conflict`·`NotPermitted`(다시 해도 같은 결과) | 곧바로 `dead` | 1 | `NotPermitted` 면 보안 기록 `worker.denied`(`meta.source` = `outbox:<topic>`) |
-| `NeedsHuman`(보냈는지 모름) | `unknown` — 다시 보내지 않는다 | 1 | 운영 알림 |
+| `NeedsHuman`(보냈는지 모름)·재조회 `Seen.UNKNOWN`(앞 시도 결과를 못 알아냄) | `unknown` — 다시 보내지 않는다 | 1 | 운영 알림(`kit_ops_alert` boundary `worker outbox:<topic>`) |
 | 설정 오류(`KitConfigError`·`ImproperlyConfigured`) | 곧바로 `dead` | 1 | 운영 로그·알림 |
 
 - `last_error`·콜백 글: `Transient`·`Rejected`·`NeedsHuman` 클래스 자체는 메시지만, 그 밖은 `클래스: 메시지`.
@@ -426,6 +427,7 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 - `transition_or_raise` — 0행이면 다시 읽어 `NotFound`(행 없음) 또는 `IllegalTransition`(409 `illegal_transition`, extra `current`·`edge`). 모델별 `error=` 로 바꿀 수 있다.
 - `can`·`check` — DB 없는 판단. 없는 간선 이름은 `KitConfigError`.
 - 임대(열·주인 표지·길이·회수 식)는 부르는 헬퍼가 소유하고 `guard`·`fields` 로 넘긴다. 이벤트·신호·감사는 부른 서비스 함수가 낸다.
+- 임대의 공용 식은 `core/lease.py` 한 곳이다: `held`(주인 조건 — 표지 AND 마감 `>= now`)·`expired`(다시 잡기 조건 — 마감 `< now`, `held` 의 여집합)·`renew`·`keep`·`take_over`(마감이 지난 처리중 행을 다시 잡고 `attempts` 하나 올림). 마감 열 이름은 모델마다 다르다(`locked_until`, AI 걸림·제안은 `lease_until`) — `field` 인자로 받고 열 이름을 통일하는 마이그레이션은 두지 않는다(롤링 배포 중 옛·새 워커가 다른 열을 쓰게 되므로).
 - `as_table()` — 내보내기 모양. 벡터 `core/transitions/kit-testapp-ticket.json`.
 - 같은 (모델, 필드)에 같은 표를 다시 선언하면 갱신(멱등), 다른 표면 `RegistryConflict`(겹침 = 설정 오류; `core.transitions.machines` Registry — identity 는 키와 표 내용). 틀린 전이표는 선언 때 `KitConfigError`. 시작 검사 `kit_core.E111` 은 등록부 밖 경로의 안전망으로 남는다 — 분류 ≠ 열거형, 모르는 분류·상태, 끝 상태에서 나가는 수동 아닌 간선.
 - 경합 결과(같은 행을 두 워커가 집으면 하나만 1행)는 PostgreSQL·MySQL 에서만 약속한다.
@@ -606,7 +608,7 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 | 워커 | Outbox 처리기의 `resolve`(알림 `notify.send`), 자동화 규칙 `ai.rules`(`rules.process` — 설정 오류면 걸림 `failed`·`misconfigured`, 운영 알림 `worker ai.rules`, `AiRun` 0) | ①–⑥ |
 | 관리 명령 | 모든 명령·셸의 `resolve`, `kit_slots list`·`kit_check` | ①–⑥ / ①–⑤ |
 | 점검 | system check `kit_core.E151`(구조)·`kit_core.E152`(정책, `check --deploy` 포함) | ①–⑤(생성 없이) |
-| WSGI 기동 | `sandcorp_kit.core.wsgi.application` — check 를 돌지 않는 gunicorn 도 키트 오류(E 수준)면 `KitConfigError` 로 기동하지 않는다 | ①–⑤ |
+| WSGI·ASGI 기동 | `sandcorp_kit.core.wsgi.application`·`sandcorp_kit.core.asgi.application` — check 를 돌지 않는 gunicorn·uvicorn·daphne 도 키트 오류(E 수준)면 `KitConfigError` 로 기동하지 않는다 | ①–⑤ |
 | 시험 override | `slot.override({키: 인스턴스})`·`Registry.override`·`isolated()` — `TESTING` 일 때만(`TestingOnly`), 넣는 인스턴스는 ④·⑤ | ④·⑤ |
 | health | `kit_check --health`·(M14) `kit_watchdog` — 대상마다 `boundary.build`(키 없는 계정) 또는 `resolve`. 경계에서 걸린 대상은 만들지 않고 `unknown` | ①–⑥ |
 | bind | `bindings.bind()`·`unbind()`·`assign()` 하나 — `kit_slots bind`·`unbind`·`assign`·관리 화면·시험이 모두 이것. 거부는 사람 입력 오류로: ①·③–⑤ → `invalid_binding` 400(`fields={"adapter"\|"account": [<원래 클래스 snake_case>]}`), ② → `account_not_allowed` 403(보안 기록 `entrance=bind`·`assign`). 단일 테넌트의 `bind` 는 설정 오류 `SingleTenantBinding`(바인딩을 읽지 않으니 저장하지 않는다 — 설정 `SLOTS` 로), 남은 바인딩 행은 `kit_check` 문제 | ①–⑤(생성 없이) |
@@ -643,7 +645,7 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 | `mcp.tools` | 도구 이름 | (이름, 처리 함수) | 키=이름, 이름 형식, 예약 인자 `confirm_token`, 구체 스코프, `approval` | `@tool` |
 | `ai.actions` | action 키 | (키, `execute`) | 키 일치, 구체 스코프 | `@action` |
 | `ai.operators` | 연산자 이름 | 함수 | 빈 이름·호출 불가 거부 | `@operator` |
-| `core.outbox.handlers` | topic | 처리기 클래스 | 빈 topic, `send`·`lookup`·`failed` 메서드 | `outbox.register` |
+| `core.outbox.handlers` | topic | 처리기 클래스(`FunctionHandler` 면 그 함수까지) | 빈 topic, `send`·`lookup`·`failed` 메서드 | `outbox.register` |
 | `jobs.jobs` | 작업 키 | 본문 함수 | 키 일치, `missed`·`scope` 값, `timeout` ≥ 1초, `retries` ≥ 0 — `JobDeclarationError`(`KitConfigError`·`ValueError`) | `@periodic` |
 | `sheets.sheets` | 시트 키 | (키, 모델) | 키 일치, `save_row`, upsert 의 `UniqueConstraint(tenant, *key_fields)` | `sheets.spec.register` |
 | `core.transitions.machines` | (모델 라벨, 열) | (모델 라벨, 열, 오류 클래스, 상태 종류, `initial`, 간선) | 열거형 대조·끝 상태 간선·`initial` | `StateMachine` 선언 |
@@ -660,11 +662,11 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 
 ### health
 
-`Adapter.health()` 의 호출 규칙(`core/ext/health.py`). 기동(system check·WSGI·기본 `kit_check`)은 부르지 않는다.
+`Adapter.health()` 의 호출 규칙(`core/ext/health.py`). 기동(system check·WSGI·ASGI·기본 `kit_check`)은 부르지 않는다.
 
 - 대상: 자리마다 유효 바인딩과 `ADAPTERS` 의 계정 — (자리, 어댑터, 계정 `ID`)로 중복 제거. 시험 override 인스턴스는 그대로.
 - 호출 하나의 절대 기한 3초(`DEADLINE` — 데몬 스레드, 넘으면 버리고 `down`), 동시 4, 한 번의 전체 예산 20초(넘은 대상 `unknown`). 예외는 `down`(원인은 예외 클래스 이름만).
-- 같은 계정은 15분 안에 다시 부르지 않는다(마지막 결과). `degraded` 면 그 계정의 다음 간격을 두 배로(최대 4시간).
+- 같은 계정은 15분 안에 다시 부르지 않는다(마지막 결과). `degraded` 면 그 계정의 다음 간격을 두 배로(최대 4시간). 마지막 결과는 **프로세스 안**에만 있다 — 워커·웹 프로세스가 여럿이면 프로세스마다 따로 부르므로 계정 하나의 health 호출은 프로세스 수만큼 늘 수 있다(공유 저장은 두지 않는다).
 - 결과 `detail` 은 상태코드·관문 거부 사유만 — 비밀·응답 본문 없음.
 
 | 어댑터 | 끝점(읽기, 과금·발송 없음) | 결과 |
@@ -782,7 +784,7 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 | 결제 PG | 해당 없음 — K26·K27 | 해당 없음 — K26·K27 |
 | 바깥 웹훅 발송 | 해당 없음 — 생기는 티켓 | 해당 없음 — 생기는 티켓 |
 | 관문 밖 — 비밀번호 재설정 메일 SMTP(요청 중 동기 `send_mail`, Outbox 행 없음 — 재시도·`unknown` 계약 없음) | `compat/outbound/password-reset.json#sent` | 메일 백엔드 연결 실패·시간 초과 → 지금 그대로 500(재설정 토큰 행은 남고 메일 0), 모르는 이메일은 202: `#smtp_connection_refused`·`#smtp_timeout`·`#unknown_email_with_smtp_down`. 호스트는 배포 설정 `EMAIL_HOST` 만. 시간 한도가 없으면 점검 `kit_notify.W001`, TLS(`EMAIL_USE_TLS`·`EMAIL_USE_SSL`, 6.1 `OPTIONS.use_tls`·`use_ssl`)가 꺼져 있으면 점검 경고 `kit_notify.W002`(아래 SMTP ① 과 같은 메일 백엔드) |
-| 관문 밖 — notify smtp 채널 SMTP ①(Outbox 경유, Django SMTP 메일 백엔드) | `compat/outbound/smtp-channel.json#sent` | DATA 앞 끊김·시간 초과·4xx → 일시(재시도), 5xx·수신자 거절 → 영구: `smtp-channel.json#connect_*`·`#*_before_data`·`#recipients_550`·`#reply_*_after_data`. DATA 를 보낸 뒤 끊김·시간 초과 → 받았는지 몰라 `unknown`(다시 보내지 않음): `#disconnected_after_data`·`#timeout_after_data`. 메일 백엔드가 SMTP 인데 시간 한도(`EMAIL_TIMEOUT`, 6.1 `MAILERS` 의 `OPTIONS.timeout`)가 없으면 점검 경고 `kit_notify.W001`: `test_notify_email.py::test_smtp_without_timeout_is_warned` · TLS 가 꺼져 있으면 점검 경고 `kit_notify.W002`, 켜면 Django SMTP 백엔드가 인증서·이름을 검증(`ssl.create_default_context`): `test_notify_email.py::test_smtp_without_tls_is_warned`·`::test_smtp_tls_verifies_certificate` |
+| 관문 밖 — notify smtp 채널 SMTP ①(Outbox 경유, Django SMTP 메일 백엔드) | `compat/outbound/smtp-channel.json#sent` | DATA 앞 끊김·시간 초과·4xx → 일시(재시도), 5xx·수신자 거절 → 영구: `smtp-channel.json#connect_*`·`#*_before_data`·`#recipients_550`·`#reply_*_after_data`. DATA 를 보낸 뒤 끊김·시간 초과 → 받았는지 몰라 `unknown`(다시 보내지 않음): `#disconnected_after_data`·`#timeout_after_data`. DATA 가 250 으로 접수된 뒤의 QUIT(연결 닫기) 실패는 결과에 쓰지 않는다 — 이미 받은 메일을 다시 보내지 않는다: `#timeout_at_quit_after_accepted`·`#disconnected_at_quit_after_accepted`. 메일 백엔드가 SMTP 인데 시간 한도(`EMAIL_TIMEOUT`, 6.1 `MAILERS` 의 `OPTIONS.timeout`)가 없으면 점검 경고 `kit_notify.W001`: `test_notify_email.py::test_smtp_without_timeout_is_warned` · TLS 가 꺼져 있으면 점검 경고 `kit_notify.W002`, 켜면 Django SMTP 백엔드가 인증서·이름을 검증(`ssl.create_default_context`): `test_notify_email.py::test_smtp_without_tls_is_warned`·`::test_smtp_tls_verifies_certificate` |
 | 관문 자체(전송기) | `test_core_outbound.py`(비밀 주입 셋·대상 요청만·리다이렉트·재결속), 실소켓 `test_core_outbound_socket.py` | 거부 벡터 `outbound-addresses.json`, 교차 출처·`bearer`·부른 쪽 비밀 이름 → `credentials`, 둘째 홉 거부 → `redirect`/`possible`, 흘림·압축·크기·느린 해석·해석 풀 포화 |
 
 ## 오류 형식

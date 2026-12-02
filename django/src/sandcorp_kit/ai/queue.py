@@ -30,7 +30,7 @@ from django.dispatch import Signal
 from sandcorp_kit.ai import actions
 from sandcorp_kit.ai.actions import ActionContext, Payload
 from sandcorp_kit.ai.budget import ai_settings
-from sandcorp_kit.ai.models import AiRun, Proposal, Rule, RuleRun
+from sandcorp_kit.ai.models import LEASE_FIELD, AiRun, Proposal, Rule, RuleRun
 from sandcorp_kit.ai.signals import proposal_created, proposal_decided, proposal_executed
 from sandcorp_kit.audit.context import audit_context
 from sandcorp_kit.audit.record import JSONValue, record_change
@@ -39,7 +39,9 @@ from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import current_tenant
 from sandcorp_kit.core.errors import Conflict, InvalidArgs, KitError, NotFound, NotPermitted
 from sandcorp_kit.core.events import emit
+from sandcorp_kit.core.lease import expired as lease_expired
 from sandcorp_kit.core.lease import held as lease_held
+from sandcorp_kit.core.lease import take_over as lease_take_over
 from sandcorp_kit.core.models import Membership
 from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
 from sandcorp_kit.core.scoped import get_scoped, scoped_update
@@ -464,7 +466,7 @@ def rule_member(user_id: str) -> Principal | None:
 def _finish(proposal: Proposal, status: str, **values: object) -> Proposal:
     with transaction.atomic():
         # 주인 조건(E2 #81) — 집을 때의 attempts AND 임대 마감. 늦은 실행자는 새 주인을 덮지 않는다.
-        mine = lease_held(Q(attempts=proposal.attempts), field="lease_until")
+        mine = lease_held(Q(attempts=proposal.attempts), field=LEASE_FIELD)
         done = scoped_update(
             Proposal.objects.filter(Q(pk=proposal.pk, status=Proposal.Status.EXECUTING) & mine),
             status=status,
@@ -503,12 +505,13 @@ def _claim(proposal_id: str) -> Proposal | None:
         attempts=F("attempts") + 1,
     )
     if claimed == 0:
-        claimed = scoped_update(
-            Proposal.objects.filter(
-                pk=proposal_id, status=Proposal.Status.EXECUTING, lease_until__lt=at
-            ),
-            lease_until=until,
-            attempts=F("attempts") + 1,
+        claimed = lease_take_over(
+            Proposal.objects,
+            proposal_id,
+            Proposal.Status.EXECUTING,
+            at=at,
+            until=until,
+            field=LEASE_FIELD,
         )
     if claimed == 0:
         return None
@@ -599,7 +602,7 @@ def sweep() -> dict[str, int]:
     )
     due = Proposal.objects.filter(
         models.Q(status=Proposal.Status.APPROVED)
-        | models.Q(status=Proposal.Status.EXECUTING, lease_until__lt=at)
+        | lease_expired(Proposal.Status.EXECUTING, at, field=LEASE_FIELD)
     ).values_list("pk", flat=True)
     ran = 0
     for pk in list(due[:100]):

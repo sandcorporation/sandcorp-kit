@@ -445,6 +445,12 @@ def worker_gave_up(error: str, *, source: str) -> None:
     _robust(kit_ops_alert, sender=None, boundary=f"worker {source}", error=error)
 
 
+def worker_needs_human(error: str, *, source: str) -> None:
+    """결과를 몰라 `unknown` 으로 끝났다(재조회 불가) — 운영 로그·알림(`NeedsHuman` 과 같다)."""
+    ops_log.error("워커 %s 사람 확인 필요 — %s", source, error)
+    _robust(kit_ops_alert, sender=None, boundary=f"worker {source}", error=error)
+
+
 def cli_exit(exc: KitError | ImproperlyConfigured) -> CommandError:
     """관리 명령의 종료 — 종료 코드 1. 키트 오류는 code 와 메시지, 설정 오류는 원인(비밀 없음)
     + 운영 로그·알림."""

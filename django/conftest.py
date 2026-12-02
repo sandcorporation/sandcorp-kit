@@ -97,9 +97,12 @@ def _guarded_locmem_mail(django_test_environment: None) -> None:
 
 
 def _keep_testing(*, setting: str, value: object, enter: bool, **kwargs: object) -> None:
-    """시험이 `SANDCORP_KIT` 를 통째로 바꿔도 `TESTING` 을 잃지 않게 채운다(명시한 값은 그대로)."""
-    if setting == "SANDCORP_KIT" and enter and isinstance(value, dict):
-        value.setdefault("TESTING", True)
+    """시험이 `SANDCORP_KIT` 를 통째로 바꿔도 `TESTING` 을 잃지 않게 채운다(명시한 값은 그대로).
+    받은 딕셔너리는 시험 모듈 상수일 수 있어 고치지 않고 사본을 건다."""
+    if setting == "SANDCORP_KIT" and enter and isinstance(value, dict) and "TESTING" not in value:
+        from django.conf import settings
+
+        settings.SANDCORP_KIT = {**value, "TESTING": True}
 
 
 @pytest.fixture(autouse=True, scope="session")

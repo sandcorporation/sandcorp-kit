@@ -1,10 +1,7 @@
 """데모(booking-settlement) 설정. 개발·시험 전용이며 운영에 쓰지 않는다."""
 
-import importlib
-import importlib.util
 import os
 import secrets
-from pathlib import Path
 
 import django
 
@@ -34,12 +31,7 @@ INSTALLED_APPS = [
     "public",
 ]
 
-# 시험 전용 앱(`django/tests/kit_testapp` — 전이표 등 키트 도구의 시험 모델). pytest 가 `django/` 를
-# 경로에 올렸을 때만 있다. 데모 실행(`example/manage.py`)에는 없다.
-if importlib.util.find_spec("tests") is not None and any(
-    (Path(p) / "kit_testapp").is_dir() for p in importlib.import_module("tests").__path__
-):
-    INSTALLED_APPS.append("tests.kit_testapp")
+
 MIDDLEWARE = [
     "sandcorp_kit.auth.middleware.CredentialBoundary",
     "django.contrib.sessions.middleware.SessionMiddleware",

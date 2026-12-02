@@ -322,3 +322,20 @@ def test_unexpected_error_is_retried_per_row(
     [failed] = [r for r in rows.values() if r.status == "pending"]
     assert "ValueError" in failed.last_error
     assert effect.sent == [k for k, r in rows.items() if r.status == "done"]
+
+
+def _handler_a(row: Outbox) -> None: ...
+
+
+def _handler_b(row: Outbox) -> None: ...
+
+
+def test_function_handlers_of_other_functions_conflict() -> None:
+    """같은 topic 에 `FunctionHandler(f1)`·`(f2)` — 클래스가 같아도 함수가 다르면 겹침이다."""
+    identity = outbox.HANDLERS.identity
+    assert identity(outbox.FunctionHandler(_handler_a)) != identity(
+        outbox.FunctionHandler(_handler_b)
+    )
+    assert identity(outbox.FunctionHandler(_handler_a)) == identity(
+        outbox.FunctionHandler(_handler_a, seen=lambda row: outbox.Seen.DONE)
+    )  # 같은 함수의 다시 선언(메타데이터만 다름)은 갱신

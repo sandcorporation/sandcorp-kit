@@ -299,6 +299,34 @@ def test_wsgi_starts(good: str) -> None:
         assert isinstance(_load_wsgi(), WSGIHandler)
 
 
+# --- ASGI 기동(check 를 돌지 않는 uvicorn·daphne) ---
+
+
+def _load_asgi() -> object:
+    sys.modules.pop("sandcorp_kit.core.asgi", None)
+    try:
+        return importlib.import_module("sandcorp_kit.core.asgi").application
+    finally:
+        sys.modules.pop("sandcorp_kit.core.asgi", None)
+
+
+@pytest.mark.parametrize("rule", sorted(RULES))
+def test_asgi_refuses(rule: str, made: list[str]) -> None:
+    kit, debug, _, check_id = RULES[rule]
+    with override_settings(SANDCORP_KIT=kit, DEBUG=debug), pytest.raises(KitConfigError) as raised:
+        _load_asgi()
+    assert check_id in str(raised.value)
+    assert made == []
+
+
+@pytest.mark.parametrize("good", sorted(GOOD))
+def test_asgi_starts(good: str) -> None:
+    from django.core.handlers.asgi import ASGIHandler
+
+    with override_settings(SANDCORP_KIT=GOOD[good]):
+        assert isinstance(_load_asgi(), ASGIHandler)
+
+
 # --- 시험 override ---
 
 

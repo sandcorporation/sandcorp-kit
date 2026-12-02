@@ -24,6 +24,7 @@
     },
     "expire": {
       "from": [
+        "committing",
         "uploaded",
         "validated"
       ],

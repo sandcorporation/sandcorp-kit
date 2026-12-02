@@ -17,6 +17,7 @@ from types import ModuleType
 import django
 import pytest
 from django.core import mail
+from django.core.mail.backends.base import BaseEmailBackend
 from django.test import override_settings
 
 from sandcorp_kit.ai.providers import FakeProvider
@@ -211,6 +212,24 @@ def test_guarded_backend_passes_through_to_inner() -> None:
         helpers.mail_by_send_mail()
     assert len(mail.outbox) == 1
     assert type(connection.inner).__module__ == "django.core.mail.backends.locmem"
+
+
+def test_guarded_backend_is_a_base_email_backend() -> None:
+    assert isinstance(GuardedBackend(), BaseEmailBackend)
+
+
+def test_guarded_backend_enter_closes_when_open_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    connection = GuardedBackend()
+    closed: list[bool] = []
+
+    def broken_open() -> None:
+        raise OSError("연결 실패")
+
+    monkeypatch.setattr(connection.inner, "open", broken_open)
+    monkeypatch.setattr(connection.inner, "close", lambda: closed.append(True))
+    with pytest.raises(OSError), connection:
+        pass
+    assert closed == [True]
 
 
 # --- 정적 검사: tools/check_effects.py · ruff banned-api ---
