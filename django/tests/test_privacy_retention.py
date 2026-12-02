@@ -414,6 +414,27 @@ def test_file_failure_is_pending(world: World, monkeypatch: pytest.MonkeyPatch) 
     assert retention.replay_state() == "ok"
 
 
+def test_retry_log_names_only_the_error_type(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """다시 지우기가 또 실패해도 로그에는 예외 종류 이름만 — 원문·traceback 은 없다."""
+    from sandcorp_kit.storage import service as storage_service
+
+    def boom(stored: StoredFile) -> None:
+        raise RuntimeError("SYNTHETIC-SECRET-MARKER")
+
+    monkeypatch.setattr(storage_service, "discard_file", boom)
+    with with_tenant(world.hanbit), pytest.raises(RuntimeError):
+        retention.run_policy(POLICY, TODAY)
+    caplog.clear()
+    with with_tenant(world.hanbit), caplog.at_level("WARNING"):
+        assert retention.run_policy(POLICY, TODAY) == 0
+    assert "files_pending" in caplog.text
+    assert "RuntimeError" in caplog.text
+    assert "SYNTHETIC-SECRET-MARKER" not in caplog.text
+    assert all(r.exc_info is None for r in caplog.records)
+
+
 def test_held_payment_requires_reveal(world: World) -> None:
     """보관 중인 결제는 일반 조회(`get_payment`)도 `privacy.reveal` 이 있어야 읽고 기록이 남는다."""
     from sandcorp_kit.payments import service as payments_service

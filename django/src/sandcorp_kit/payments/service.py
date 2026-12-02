@@ -423,14 +423,19 @@ def _fetch(payment: Payment) -> PgSnapshot | None:
     except GatewayRejected as error:
         if error.pg_code != NOT_FOUND:
             raise
-        PAYMENTS.transition(
-            Payment.objects,
-            payment.pk,
-            "to_ready",
-            guard=Q(version=payment.version),
-            version=payment.version + 1,
-            last_event_at=now(),
-        )
+        before = (payment.status, payment.cancelled_amount)
+        with transaction.atomic():
+            changed = PAYMENTS.transition(
+                Payment.objects,
+                payment.pk,
+                "to_ready",
+                guard=Q(version=payment.version),
+                version=payment.version + 1,
+                last_event_at=now(),
+            )
+            if changed:  # 판이 바뀌었으면 다른 쪽이 움직인 것 — 호출한 쪽이 다시 읽는다
+                PAYMENTS.mirror(payment, "to_ready", version=payment.version + 1)
+                _audit_payment(payment, before)
         return None
 
 
