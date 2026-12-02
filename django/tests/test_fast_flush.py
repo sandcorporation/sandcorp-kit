@@ -1,0 +1,160 @@
+"""transactional 시험의 teardown: 쓴 표만 비운다(conftest `fast_flush`, #192).
+
+새 방식과 전체 flush 의 뒤 상태(표별 행 수)가 같은지, 추적이 놓치거나 해석 못 하는 경우에는 전체
+flush 로 돌아가는지 본다. conftest 를 따로 한 벌 불러 와 기다림·추적의 상태를 이 시험 몫으로 쓴다
+(세션에 걸린 진짜 추적은 이 시험이 쓴 것을 끝에서 그대로 치운다).
+"""
+
+import importlib.util
+import sys
+import threading
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+from django.contrib.auth import get_user_model
+from django.core.management import call_command
+from django.db import connection
+from django.db.backends.signals import connection_created
+
+from sandcorp_kit.core.models import Tenant
+
+ROOT = Path(__file__).resolve().parents[1]
+pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def _conftest() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("conftest_flush_copy", ROOT / "conftest.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        del sys.modules[spec.name]
+    return module
+
+
+def _write_some_rows() -> None:
+    tenant = Tenant.objects.create(slug="flush-a", name="비움 시험")
+    get_user_model().objects.create(username="flush-user")
+    Tenant.objects.create(slug="flush-b", name=tenant.name)
+
+
+def _tracked(kit: ModuleType) -> Any:
+    kit._flush.tables = kit._flush.baseline = None
+    kit._flush_start(connection)
+    tracker = kit._WriteTracker()
+    connection.execute_wrappers.append(tracker)
+    return tracker
+
+
+def test_fast_flush_leaves_the_state_a_full_flush_leaves() -> None:
+    kit = _conftest()
+    tracker = _tracked(kit)
+    before = dict(kit._flush.baseline)
+
+    _write_some_rows()
+    assert kit._counts(connection, kit._flush.tables) != before
+    connection.execute_wrappers.remove(tracker)
+    assert tracker.exact and {"kit_core_tenant", "auth_user"} <= tracker.tables
+    assert kit.fast_flush(connection, tracker) is True
+    fast = kit._counts(connection, kit._flush.tables)
+
+    # 같은 쓰기를 전체 flush 로 비운 뒤와 표별 행 수를 견준다. flush 는 마이그레이션 자료(행이 있던
+    # 표 중 post_migrate 가 다시 안 만드는 것)까지 지우므로, 같은 표는 같고 flush 쪽이 더 비어 있다.
+    _write_some_rows()
+    call_command("flush", verbosity=0, interactive=False, database="default")
+    full = kit._counts(connection, kit._flush.tables)
+
+    assert fast == before
+    assert {name: n for name, n in full.items() if name in fast} == {
+        name: n for name, n in fast.items() if name in full
+    }
+    assert set(fast) - set(full) <= {"kit_core_opssettings"}
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        'CREATE TABLE "scratch" (id int)',
+        'ALTER TABLE "kit_core_tenant" ADD COLUMN scratch int',
+        'TRUNCATE "kit_core_tenant"',
+        'COPY "kit_core_tenant" FROM STDIN',
+        'WITH moved AS (DELETE FROM "kit_core_tenant" RETURNING *) SELECT 1',
+    ],
+)
+def test_statements_the_tracker_cannot_read_send_it_to_a_full_flush(statement: str) -> None:
+    kit = _conftest()
+    tracker = kit._WriteTracker()
+
+    tracker(lambda *args: None, statement, (), False, {})
+
+    assert tracker.exact is False
+    assert kit.fast_flush(connection, tracker) is False
+
+
+def test_tracker_reads_writes_and_ignores_reads() -> None:
+    kit = _conftest()
+    tracker = kit._WriteTracker()
+    for sql in (
+        'INSERT INTO "kit_core_tenant" ("id") VALUES (%s)',
+        'UPDATE "kit_audit_chain_head" SET "last_seq" = 1',
+        'DELETE FROM "kit_core_membership" WHERE x = 1',
+        "SELECT 1",
+        "SAVEPOINT s1",
+        "RELEASE SAVEPOINT s1",
+        "SET CONSTRAINTS ALL IMMEDIATE",
+        "(SELECT 1) UNION (SELECT 2)",
+    ):
+        tracker(lambda *args: None, sql, (), False, {})
+
+    assert tracker.exact
+    assert tracker.tables == {"kit_core_tenant", "kit_audit_chain_head", "kit_core_membership"}
+
+
+def test_writing_a_table_that_had_rows_at_the_start_goes_to_a_full_flush() -> None:
+    kit = _conftest()
+    tracker = _tracked(kit)
+    started_with = next(iter(kit._flush.baseline))  # 행이 있던 표(ContentType 등)
+    tracker(lambda *args: None, f'UPDATE "{started_with}" SET x = 1', (), False, {})
+
+    assert tracker.tables == {started_with}
+    assert kit.fast_flush(connection, tracker) is False
+    connection.execute_wrappers.remove(tracker)
+
+
+def test_a_write_the_tracker_missed_is_found_by_the_check() -> None:
+    kit = _conftest()
+    tracker = _tracked(kit)
+    connection.execute_wrappers.remove(tracker)  # 추적을 떼고 쓴다(COPY·원시 연결의 쓰기 같은 것)
+    Tenant.objects.create(slug="missed", name="놓친 쓰기")
+
+    assert tracker.tables == set()
+    assert kit.fast_flush(connection, tracker) is False  # 확인 질의가 남은 행을 찾는다
+    assert Tenant.objects.filter(slug="missed").exists()  # 이 시험 끝의 진짜 teardown 이 치운다
+
+
+def test_writes_from_another_thread_connection_are_tracked() -> None:
+    kit = _conftest()
+    tracker = _tracked(kit)
+    kit.__dict__["_live_tracker"] = tracker
+    connection_created.connect(kit._attach_tracker, dispatch_uid="kit-fast-flush-copy")
+
+    def write() -> None:
+        from django.db import connection as own
+
+        Tenant.objects.create(slug="from-thread", name="스레드")
+        own.close()
+
+    try:
+        worker = threading.Thread(target=write)
+        worker.start()
+        worker.join()
+    finally:
+        connection_created.disconnect(dispatch_uid="kit-fast-flush-copy")
+        connection.execute_wrappers.remove(tracker)
+    assert tracker.tables == {"kit_core_tenant"}
+    assert kit.fast_flush(connection, tracker) is True
+    assert not Tenant.objects.filter(slug="from-thread").exists()

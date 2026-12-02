@@ -24,3 +24,14 @@
 
 - DB 칸의 apt 설치(HarfBuzz 부분집합, 문서 렌더러 전용)는 시험 시작 앞에서 기다리지 않는다. conftest 의 문(`_await_documents_runtime`)이 문서 렌더러 자식을 처음 띄우는 자리(`render._env()`, 자식을 띄우는 세 곳 모두)에서 상태 파일(`KIT_TEST_APT_STATUS`, CI 는 `$RUNNER_TEMP/apt.status`)을 기다린다 — 그 사이 다른 시험이 먼저 돈다. 설치가 실패했거나 120초 안에 끝나지 않으면 그 자리의 시험이 실패한다(조용히 느린 글꼴 길로 넘어가지 않는다).
 - 미리 띄운 렌더러(forkserver)는 뒷 스레드가 띄운다 — 문을 지나야 하므로 apt 가 끝난 뒤에 뜬다.
+
+## transactional 시험의 teardown
+
+`transaction=True` 시험은 끝에 전 테이블 flush(+ post_migrate)를 돌던 것을 **그 시험이 쓴 표만 비운다**(conftest `fast_flush`, PostgreSQL·MySQL).
+
+- 쓴 표는 시험 중 모든 연결(스레드 연결 포함)의 `execute_wrapper` 가 INSERT·UPDATE·DELETE 문에서 모은다. 비우기는 `DELETE FROM`(PostgreSQL 은 한 트랜잭션, MySQL 은 외래 키 확인을 잠시 끈다) — 시퀀스는 되돌리지 않는다(전체 flush 도 같다).
+- 시작 때 이미 행이 있던 표(ContentType·권한·전역 역할·마이그레이션 자료)는 시험이 쓰면 전체 flush 로 돌아간다. 전체 flush 뒤에는 시작 상태를 다음 시험에서 다시 잰다.
+- 해석 못 한 문장(DDL·COPY·WITH 문 등)·여러 DB·`reset_sequences`·`serialized_rollback`·`available_apps` 도 전체 flush 로 돌아간다.
+- 비운 뒤 확인 질의 하나(표마다: 시작 때 빈 표는 행 없음, 행이 있던 표는 같은 행 수)가 어긋나면 — 추적이 놓친 쓰기 — 전체 flush 로 돌아간다.
+- `KIT_TEST_FULL_FLUSH=1` 이면 이 방식을 끈다(비교·진단용). 요약 줄 「transactional teardown — 쓴 표만 N · 전체 flush M」 이 칸마다 남는다.
+- 새 방식과 전체 flush 의 뒤 상태(표별 행 수)는 `django/tests/test_fast_flush.py` 가 대조한다. 한 가지 다른 점: 전체 flush 는 post_migrate 가 다시 안 만드는 마이그레이션 자료(`kit_core_opssettings` 한 행)를 지운다 — 새 방식은 쓰지 않은 그 행을 그대로 둔다.
