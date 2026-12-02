@@ -34,6 +34,7 @@ jobs:
       web: ${{ steps.plan.outputs.web }}
       vendor: ${{ steps.plan.outputs.vendor }}
       ops: ${{ steps.plan.outputs.ops }}
+      spring: ${{ steps.plan.outputs.spring }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -118,6 +119,31 @@ jobs:
           python3 ../tools/junit_report.py junit.xml --top 10 --watch
           test_outbox_gave_up_receiver_exception_keeps_dead test_repository_is_clean
           test_kit_and_demo_code_have_no_violations | tee -a "$GITHUB_STEP_SUMMARY"
+      # Spring 키트 표(Flyway)·표 계약 시험을 이 칸의 실제 PostgreSQL 로 — 기존 칸에 단계만 더한다(칸·job·matrix 는 그대로). Spring 경로가 바뀐 PR·전체 행렬에서만.
+      # DB 별 이전 파일(db/sandcorp-kit/{standard,postgresql,mysql})을 Flyway 가 적용하고 spec/schema/tables.json 과 열·제약·식 색인을 대조한다.
+      - if: needs.plan.outputs.spring == 'true'
+        uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - if: needs.plan.outputs.spring == 'true'
+        id: gradle-cache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('spring/**/gradle.lockfile', 'spring/gradle/wrapper/gradle-wrapper.properties', 'spring/gradle/libs.versions.toml', 'spring/**/*.gradle.kts') }}
+          restore-keys: gradle-${{ runner.os }}-
+      - name: Spring Flyway·표 계약(PostgreSQL)
+        if: needs.plan.outputs.spring == 'true'
+        working-directory: spring
+        env:
+          KIT_TEST_DB: postgres
+          KIT_TEST_DB_URL: jdbc:postgresql://127.0.0.1:5432/postgres
+          KIT_TEST_DB_USER: postgres
+          KIT_TEST_DB_RESET: "1"
+        run: ./gradlew :example:test --tests '*SchemaContractTest*'
 
   mysql:
     name: Py ${{ matrix.python }} / Django ${{ matrix.django }} / MySQL ${{ matrix.db }}
@@ -205,6 +231,31 @@ jobs:
           python3 ../tools/junit_report.py junit.xml --top 10 --watch
           test_outbox_gave_up_receiver_exception_keeps_dead test_repository_is_clean
           test_kit_and_demo_code_have_no_violations | tee -a "$GITHUB_STEP_SUMMARY"
+      # Spring 키트 표(Flyway)·표 계약 시험을 이 칸의 실제 MySQL 로 — 기존 칸에 단계만 더한다(칸·job·matrix 는 그대로). Spring 경로가 바뀐 PR·전체 행렬에서만.
+      # DB 별 이전 파일(db/sandcorp-kit/{standard,postgresql,mysql})을 Flyway 가 적용하고 spec/schema/tables.json 과 열·제약·식 색인을 대조한다.
+      - if: needs.plan.outputs.spring == 'true'
+        uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - if: needs.plan.outputs.spring == 'true'
+        id: gradle-cache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('spring/**/gradle.lockfile', 'spring/gradle/wrapper/gradle-wrapper.properties', 'spring/gradle/libs.versions.toml', 'spring/**/*.gradle.kts') }}
+          restore-keys: gradle-${{ runner.os }}-
+      - name: Spring Flyway·표 계약(MySQL)
+        if: needs.plan.outputs.spring == 'true'
+        working-directory: spring
+        env:
+          KIT_TEST_DB: mysql
+          KIT_TEST_DB_URL: jdbc:mysql://127.0.0.1:3306/sandcorp_kit
+          KIT_TEST_DB_USER: root
+          KIT_TEST_DB_RESET: "1"
+        run: ./gradlew :example:test --tests '*SchemaContractTest*'
 
   # extras 조합마다 그 조합만 깔고 앱 켜기·import·시스템 점검(tools/check_extras.py).
   extras:
@@ -303,7 +354,7 @@ jobs:
       - uses: actions/cache/restore@v6.1.0
         with:
           path: django/example/web/.next/cache
-          key: next-${{ hashFiles('django/example/web/package-lock.json') }}-${{ github.sha }}
+          key: next-${{ hashFiles('django/example/web/package-lock.json') }}-${{ hashFiles('django/example/web/app/**', 'django/example/web/lib/**', 'django/example/web/*.mjs', 'django/example/web/*.ts') }}
           restore-keys: next-${{ hashFiles('django/example/web/package-lock.json') }}-
       # 시험용 Django(마이그레이션·씨앗)를 설치·빌드와 겹쳐 띄우고, 공개 모드 Django 의 파일 DB(씨앗·점검)도
       # 미리 만들어 둔다. 값은 playwright.config.ts 와 같다. 씨앗과 서버는 데모 시각 기준점(DEMO_STARTED)을 나눠 쓴다.
@@ -341,7 +392,7 @@ jobs:
       - uses: actions/cache/save@v6.1.0
         with:
           path: django/example/web/.next/cache
-          key: next-${{ hashFiles('django/example/web/package-lock.json') }}-${{ github.sha }}
+          key: next-${{ hashFiles('django/example/web/package-lock.json') }}-${{ hashFiles('django/example/web/app/**', 'django/example/web/lib/**', 'django/example/web/*.mjs', 'django/example/web/*.ts') }}
       - name: Django·브라우저 준비 기다리기
         run: |
           for _ in $(seq 120); do
@@ -468,11 +519,54 @@ jobs:
           KIT_WATCHDOG_INTERVAL: "3"
         run: ops/e2e.sh
 
+  # Spring(Kotlin) 판: 빌드·시험·적합성 벡터(`spec/vectors/` — Django 판과 같은 파일)와 납품 묶음(로컬 Maven 저장소, 잠금·검증 해시 strict, `--offline`).
+  # Spring 경로가 바뀐 PR 에서만 돈다(tools/ci_gate.py SCOPED). 시험 DB 는 H2(메모리) — DB 서버가 필요한 시험이 생기는 티켓이 칸을 더한다.
+  spring:
+    name: Spring (JDK 21 · 빌드·시험·벡터 · 납품 묶음)
+    needs: plan
+    if: needs.plan.outputs.spring == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    defaults:
+      run:
+        working-directory: spring
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      # 의존성·래퍼·빌드 캐시(`org.gradle.caching`). setup-java 의 `cache: gradle` 은 잡이 실패하면 저장하지 않아, 콜드 첫 실행이 3분을 넘기면 캐시가 영영 안 생긴다 —
+      # 복원·저장을 나눠 저장은 `always()`. 키는 의존성·래퍼·빌드 스크립트 해시(커밋마다 새 항목을 만들지 않는다) — 정확히 맞으면 저장하지 않는다.
+      - id: gradle-cache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('spring/**/gradle.lockfile', 'spring/gradle/wrapper/gradle-wrapper.properties', 'spring/gradle/libs.versions.toml', 'spring/**/*.gradle.kts') }}
+          restore-keys: gradle-${{ runner.os }}-
+      - name: 빌드·시험·벡터
+        timeout-minutes: 2
+        run: ./gradlew build
+      # 시험이 하나도 안 돈 모듈(NO-SOURCE·0건)은 실패 — Gradle 은 시험 소스가 없어도 초록이다.
+      - run: python3 ../tools/check_spring_tests.py .
+      - name: 납품 묶음(공개 저장소만 + vendor/maven, 잠금·검증 해시 strict, 오프라인 재시험)
+        run: tools/vendor-check.sh "$RUNNER_TEMP/spring-vendor"
+      - name: Gradle 캐시 저장
+        if: always() && steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('spring/**/gradle.lockfile', 'spring/gradle/wrapper/gradle-wrapper.properties', 'spring/gradle/libs.versions.toml', 'spring/**/*.gradle.kts') }}
+
   # 행렬 전체의 결과를 모은 필수 검사 하나. 초안은 계획 밖 잡의 건너뜀을 허용, ready 는 불허.
   pr-check:
     name: pr-check
     if: always()
-    needs: [plan, postgres, mysql, extras, ui, web, vendor, ops]
+    needs: [plan, postgres, mysql, extras, ui, web, vendor, ops, spring]
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
@@ -483,7 +577,7 @@ jobs:
       - run: >-
           python3 tools/ci_gate.py verdict --mode "$MODE" --selected "$SELECTED"
           plan="$PLAN" postgres="$POSTGRES" mysql="$MYSQL" extras="$EXTRAS"
-          ui="$UI" web="$WEB" vendor="$VENDOR" ops="$OPS"
+          ui="$UI" web="$WEB" vendor="$VENDOR" ops="$OPS" spring="$SPRING"
         env:
           MODE: ${{ needs.plan.outputs.mode || 'full' }}
           SELECTED: ${{ needs.plan.outputs.selected }}
@@ -495,3 +589,4 @@ jobs:
           WEB: ${{ needs.web.result }}
           VENDOR: ${{ needs.vendor.result }}
           OPS: ${{ needs.ops.result }}
+          SPRING: ${{ needs.spring.result }}

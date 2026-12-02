@@ -1,0 +1,14 @@
+kr.co.sandcorp.kit.spring.KitAutoConfiguration
+kr.co.sandcorp.kit.spring.KitPermissionEvaluatorAutoConfiguration
+kr.co.sandcorp.kit.spring.KitAuthAutoConfiguration
+kr.co.sandcorp.kit.spring.KitAuthWebAutoConfiguration
+kr.co.sandcorp.kit.spring.KitWebAutoConfiguration
+kr.co.sandcorp.kit.spring.KitMcpAutoConfiguration
+kr.co.sandcorp.kit.spring.KitMcpWebAutoConfiguration
+kr.co.sandcorp.kit.spring.KitOutboxAutoConfiguration
+kr.co.sandcorp.kit.spring.KitNotifyAutoConfiguration
+kr.co.sandcorp.kit.spring.KitNotifyWebAutoConfiguration
+kr.co.sandcorp.kit.spring.KitSheetsAutoConfiguration
+kr.co.sandcorp.kit.spring.KitSheetsWebAutoConfiguration
+kr.co.sandcorp.kit.spring.KitAiAutoConfiguration
+kr.co.sandcorp.kit.spring.KitAiWebAutoConfiguration

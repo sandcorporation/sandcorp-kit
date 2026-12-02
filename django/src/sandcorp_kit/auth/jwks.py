@@ -21,6 +21,7 @@ from sandcorp_kit.core.clock import now
 TTL_SECONDS = 600
 MIN_REFETCH_SECONDS = 60
 # kty·crv → alg. 이 표 밖의 키는 버린다.
+_MIN_RSA_BITS = 2048
 _KEY_ALGS: dict[tuple[object, object], str] = {("RSA", None): "RS256", ("OKP", "Ed25519"): "EdDSA"}
 
 
@@ -84,9 +85,13 @@ def usable_keys(document: object) -> dict[str, jwt.PyJWK]:
         if alg is None or jwk.get("alg", alg) != alg or jwk.get("use", "sig") != "sig":
             continue
         try:
-            keys[jwk["kid"]] = jwt.PyJWK(dict(jwk), algorithm=alg)
+            key = jwt.PyJWK(dict(jwk), algorithm=alg)
         except jwt.PyJWTError:
             continue
+        # RSA 는 2048비트 이상만(RFC 7518 §3.3) — 키트가 만드는 키와 같은 하한.
+        if alg == "RS256" and getattr(key.key, "key_size", 0) < _MIN_RSA_BITS:
+            continue
+        keys[jwk["kid"]] = key
     return keys
 
 

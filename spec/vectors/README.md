@@ -75,6 +75,34 @@
 | `mcp/2025-11-25/transport.json` | MCP 전송 — 판 협상·202·405·배치·판 헤더·Origin·`aud`·413, 도구 목록 거르기·호출 | `django/tests/test_vectors_mcp.py` |
 | `mcp/2025-11-25/model-tools.json` | 모델 도구 — keyset cursor(NULL 끝·위조·다른 쿼리)·쓰기 허용 목록·테넌트 격리·`confirm_token`(인자·사용자 결속, 300초, 1회) | `django/tests/test_vectors_mcp_model_tools.py` |
 
+### Spring 실행기
+
+`spring/` 의 JUnit 동적 시험이 같은 파일을 읽는다(`conformance` 의 `Vectors`). 모르는 `op`·키는 시험 실패다.
+
+| 파일 | 실행기 |
+|---|---|
+| `core/tenant-isolation.json` | `spring/kit-core/src/test/.../TenantIsolationVectorsTest.kt` |
+| `core/tenant-resolution.json` | `.../TenantResolutionVectorsTest.kt` |
+| `core/list-query.json` | `.../ListQueryVectorsTest.kt` |
+| `audit/hash-chain.json`·`audit/nul-replace.json` | `spring/kit-audit/src/test/.../AuditVectorsTest.kt` |
+| `perm/scopes.json` | `spring/kit-perm/src/test/.../ScopesVectorsTest.kt` |
+| `perm/roles.json` | `.../RolesVectorsTest.kt` |
+| `auth/totp.json`·`auth/cimd-fetch.json`·`auth/resource-token.json`·`auth/authorization.json` | `spring/kit-auth/src/test/.../TotpVectorsTest.kt`·`CimdFetchVectorsTest.kt`·`ResourceTokenVectorsTest.kt`·`AuthorizationVectorsTest.kt` |
+| `auth/social.json`(`recorded/` 고정본) | `.../SocialVectorsTest.kt` — 가짜 제공자 `FakeProviders`(HTTP 없이 `Social.start`·`finish`·`signIn`) |
+| `mcp/2025-11-25/transport.json`·`model-tools.json` | `spring/example/src/test/.../McpVectorsTest.kt` — 인가 서버가 서명한 Bearer 토큰으로 `/mcp` 를 MockMvc 로 부른다(데모 `list_bookings`·`update_booking`, 도구 `read_thing`·`write_thing` 은 시험 구성) |
+| `mcp/2025-11-25/model-tools-fields.json` | `spring/kit-mcp/src/test/.../ModelToolsFieldsVectorsTest.kt` |
+| `core/outbox-retry.json`·`core/outbox/transitions.json`·`core/compat/transitions/outbox.json`·`core/compat/errors/worker.json`(`outbox` 사례) | `spring/kit-core/src/test/.../OutboxWorkerTest.kt` — 한 시험 틀에서 처리기·워커·고정 시계로 돌린다(`start`·`raise` 같은 입력은 Python 클래스 이름을 같은 이름의 Kotlin 시험 클래스로 바꾼다) |
+| `notify/sms-length.json` | `spring/kit-notify/src/test/.../LengthVectorsTest.kt` |
+| `notify/solapi-webhook.json` | `.../SolapiWebhookVectorsTest.kt` |
+| `core/compat/outbound/solapi.json`·`smtp-channel.json`(+`notify/recorded/solapi/`) | `.../ChannelCompatVectorsTest.kt` — 솔라피는 `FakeNetwork`, 메일은 `MailTransport` 대본 |
+| `core/compat/notify-message/message.json` | `.../NotifyMessageContractTest.kt` |
+| `sheets/export-cells.json`·`import-cells.json`·`import-files.json`·`transitions.json`·`core/compat/errors/sheets-row.json` | `spring/kit-sheets/src/test/.../SheetVectorsTest.kt` — 내보낸 xlsx 는 POI 로 다시 읽어 칸 종류·글자를 대조한다 |
+| `core/compat/transitions/importjob.json` | `spring/kit-sheets/src/test/.../ImportServiceTest.kt` — 확정 잡기·보관 만료·확정 한 번의 끝·늦은 확정은 고정 시계 + 되돌리는 트랜잭션, `e3_*` 두 스레드 사례는 PostgreSQL 이 필요해 Spring 판에서 뺀다 |
+| `ai/cost.json`·`ai/transitions.json` | `spring/kit-ai/src/test/.../AiVectorsTest.kt` — 비용·예약액·달 경계는 순수 함수, 전이표는 `AI_RUNS.asTable()` 비교 |
+| `core/compat/transitions/airun.json` | `spring/kit-ai/src/test/.../AiVectorsTest.kt` — 예약·정산·15분 넘은 예약 확정은 고정 시계 + 되돌리는 트랜잭션 |
+| `core/compat/outbound/ai.json`·`ai/recorded/*` | `spring/kit-ai/src/test/.../ProviderVectorsTest.kt` — 녹화 고정본을 `FakeNetwork` 로 재생(대체·불확실·관문 거부) |
+| `core/compat/ai-provider/resolve.json` | `spring/kit-ai/src/test/.../ProviderResolveVectorsTest.kt` — 이름→어댑터·계정 옵션·경로 점검 E001·E002·연결 목록의 ai 항목 |
+
 ### `core/tenant-isolation.json`
 
 `fixtures`: `tenants`(이름 → `slug`), `students`·`courses`·`bookings`(이름 → `tenant`·필드, FK 값은 픽스처 이름).

@@ -333,6 +333,12 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 - `--once` 는 한 바퀴만(시험·크론). 빈 바퀴 뒤 `--interval` 초(기본 2) 쉰다.
 - 다른 모듈의 일거리는 `worker.add_step(step)` 으로 같은 바퀴에 붙는다(Outbox 뒤). `kit_jobs` 가 깔리면 예약 작업 실행이 붙는다(spec/modules/jobs.md).
 
+### Spring 판 Outbox
+
+`kit-core` 의 `kr.co.sandcorp.kit.core.outbox` — 표 `kit_core_outbox`·`kit_core_workerheartbeat`(Flyway `V6`), 전이표 `OUTBOX`(`StateMachine`), `OutboxService`(`enqueue`·`cancel`·`requeue`)·`OutboxWorker`(`claim`·`runOnce`·`beat`)·`OutboxHandlers`(topic 처리기·재큐 적격 훅). 집기는 `PESSIMISTIC_WRITE` + `jakarta.persistence.lock.timeout=-2`(`SKIP LOCKED`). 같은 벡터를 읽는다(`core/outbox-retry.json`·`core/outbox/transitions.json`·`core/compat/transitions/outbox.json`·`core/compat/errors/worker.json` 의 `outbox` 사례).
+
+차이: 처리기의 `failed` 콜백은 끝 상태를 쓴 트랜잭션이 **커밋된 뒤** 자기 트랜잭션에서 부른다(Django 는 같은 `atomic` 안) — 콜백 예외가 끝 상태를 되돌리지 않는다는 규약은 같다. `kit_outbox`·`/readyz`·운영 알림 신호는 이 판에 아직 없다.
+
 ### `/healthz`·`/readyz`
 
 | 경로 | 200 | 503 |

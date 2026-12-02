@@ -11,6 +11,7 @@ PR 검사의 작업 하나는 3분 안에 끝나야 한다(#151). 작업이 3분
   T002  `timeout-minutes` 가 정수가 아니다(표현식·소수) — 값을 읽을 수 없다
   T003  `timeout-minutes` 가 상한을 넘는다
   T004  job 을 읽을 수 없다(여러 줄 흐름 꼴·별칭)
+  T005  캐시 `key:` 에 `github.sha` 가 있다(커밋마다 새 항목이 쌓인다 — 내용 해시를 쓴다)
 
 상한은 기본 3분. 태그 빌드(release.yml)는 PR 검사가 아니라 `_LIMITS` 에 파일별로 적는다.
 임시 예외: `_EXCEPTIONS` 에 적힌 작업(또는 matrix 칸)만 `EXCEPTION_LIMIT`(4분)까지 허용한다.
@@ -44,6 +45,7 @@ _CELL = re.compile(
     r"\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*==\s*'([^']+)'\s*&&\s*(\d+)\s*\|\|\s*(\d+)\s*\}\}"
 )
 
+_SHA_KEY = re.compile(r"^\s*(?:-\s*)?key:.*github\.sha")
 _ENTRY = re.compile(r"""^["']?([A-Za-z0-9_-]+)["']?:\s*(.*)$""")
 _COMMENT = re.compile(r"\s+#.*$")
 
@@ -175,6 +177,11 @@ def check_text(file: str, text: str) -> list[Violation]:
                         file, job, "T003", f"timeout-minutes {raw} 가 상한 {allowed}분을 넘는다"
                     )
                 )
+    for number, raw in enumerate(text.splitlines(), 1):
+        if _SHA_KEY.match(_COMMENT.sub("", raw)):
+            found.append(
+                Violation(file, f"{number}행", "T005", "캐시 key 에 github.sha 를 쓰지 않는다")
+            )
     if count == 0:  # 한 job 도 못 읽으면 검사가 아무것도 안 본 것이다 — 통과로 치지 않는다
         found.append(Violation(file, "-", "T000", "job 을 하나도 찾지 못했다"))
     return found

@@ -7,3 +7,8 @@ __pycache__/
 dist/
 .env
 *.sqlite3
+
+# Spring(Gradle)
+spring/**/.gradle/
+spring/**/build/
+spring/**/.kotlin/

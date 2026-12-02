@@ -1,0 +1,4096 @@
+{
+  "tables": {
+    "kit_ai_aiauthored": {
+      "columns": {
+        "ai_run_id": {
+          "type": "varchar(26)",
+          "null": true
+        },
+        "edited": {
+          "type": "bool",
+          "null": false
+        },
+        "field": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "proposal_id": {
+          "type": "varchar(26)",
+          "null": true
+        },
+        "target_id": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "target_type": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "updated_at": {
+          "type": "datetime",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "field",
+          "target_id",
+          "target_type",
+          "tenant_id"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "ai_run_id"
+          ],
+          "table": "kit_ai_airun",
+          "on": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "proposal_id"
+          ],
+          "table": "kit_ai_proposal",
+          "on": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": []
+    },
+    "kit_ai_aibudget": {
+      "columns": {
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "month": {
+          "type": "varchar(7)",
+          "null": false
+        },
+        "reserved": {
+          "type": "decimal",
+          "null": false
+        },
+        "spent": {
+          "type": "decimal",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "month",
+          "tenant_id"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": []
+    },
+    "kit_ai_airun": {
+      "columns": {
+        "cost_krw": {
+          "type": "decimal",
+          "null": false
+        },
+        "created_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "error": {
+          "type": "text",
+          "null": false
+        },
+        "error_code": {
+          "type": "varchar(40)",
+          "null": false
+        },
+        "fallback_from_id": {
+          "type": "varchar(26)",
+          "null": true
+        },
+        "id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "input_digest": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "input_ref": {
+          "type": "varchar(200)",
+          "null": false
+        },
+        "input_text": {
+          "type": "text",
+          "null": false
+        },
+        "latency_ms": {
+          "type": "int",
+          "null": false
+        },
+        "model": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "month": {
+          "type": "varchar(7)",
+          "null": false
+        },
+        "output": {
+          "type": "json",
+          "null": true
+        },
+        "principal": {
+          "type": "varchar(300)",
+          "null": false
+        },
+        "principal_kind": {
+          "type": "varchar(16)",
+          "null": false
+        },
+        "prompt_version_id": {
+          "type": "bigint",
+          "null": true
+        },
+        "provider": {
+          "type": "varchar(32)",
+          "null": false
+        },
+        "purpose": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "reserved_krw": {
+          "type": "decimal",
+          "null": false
+        },
+        "settled_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "status": {
+          "type": "varchar(16)",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "usage": {
+          "type": "json",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "fallback_from_id"
+          ],
+          "table": "kit_ai_airun",
+          "on": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "prompt_version_id"
+          ],
+          "table": "kit_ai_promptversion",
+          "on": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": [
+        [
+          "created_at",
+          "settled_at"
+        ],
+        [
+          "created_at",
+          "tenant_id"
+        ]
+      ]
+    },
+    "kit_ai_promptversion": {
+      "columns": {
+        "active": {
+          "type": "bool",
+          "null": false
+        },
+        "created_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "created_by": {
+          "type": "varchar(300)",
+          "null": false
+        },
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "key": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "output_schema": {
+          "type": "json",
+          "null": true
+        },
+        "params": {
+          "type": "json",
+          "null": false
+        },
+        "system": {
+          "type": "text",
+          "null": false
+        },
+        "template": {
+          "type": "text",
+          "null": false
+        },
+        "version": {
+          "type": "int",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "key",
+          "version"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [],
+      "indexes": []
+    },
+    "kit_ai_proposal": {
+      "columns": {
+        "action_key": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "ai_run_id": {
+          "type": "varchar(26)",
+          "null": true
+        },
+        "attempts": {
+          "type": "int",
+          "null": false
+        },
+        "created_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "decided_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "decided_by_user": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "decision_kind": {
+          "type": "varchar(8)",
+          "null": false
+        },
+        "decision_note": {
+          "type": "text",
+          "null": false
+        },
+        "draft_text": {
+          "type": "text",
+          "null": false
+        },
+        "edited": {
+          "type": "bool",
+          "null": false
+        },
+        "executed_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "execution_key": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "executor_principal": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "expires_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "failure": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "lease_until": {
+          "type": "datetime",
+          "null": true
+        },
+        "origin": {
+          "type": "varchar(8)",
+          "null": false
+        },
+        "payload": {
+          "type": "json",
+          "null": false
+        },
+        "reason": {
+          "type": "text",
+          "null": false
+        },
+        "requested_by_user": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "requested_scopes": {
+          "type": "json",
+          "null": false
+        },
+        "requested_via": {
+          "type": "varchar(8)",
+          "null": false
+        },
+        "result": {
+          "type": "json",
+          "null": true
+        },
+        "rule_id": {
+          "type": "bigint",
+          "null": true
+        },
+        "rule_owner_user": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "status": {
+          "type": "varchar(10)",
+          "null": false
+        },
+        "target_id": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "target_type": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "target_version": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "version": {
+          "type": "int",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "ai_run_id"
+          ],
+          "table": "kit_ai_airun",
+          "on": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "rule_id"
+          ],
+          "table": "kit_ai_rule",
+          "on": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": [
+        [
+          "created_at",
+          "status",
+          "tenant_id"
+        ],
+        [
+          "lease_until",
+          "status"
+        ]
+      ]
+    },
+    "kit_ai_rule": {
+      "columns": {
+        "action_key": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "condition": {
+          "type": "json",
+          "null": false
+        },
+        "created_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "enabled": {
+          "type": "bool",
+          "null": false
+        },
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "mode": {
+          "type": "varchar(8)",
+          "null": false
+        },
+        "name": {
+          "type": "varchar(200)",
+          "null": false
+        },
+        "owner": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "prompt_key": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "purpose": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "scopes": {
+          "type": "json",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "trigger": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "updated_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "version": {
+          "type": "int",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": [
+        [
+          "enabled",
+          "tenant_id",
+          "trigger"
+        ]
+      ]
+    },
+    "kit_ai_rulerun": {
+      "columns": {
+        "ai_run_id": {
+          "type": "varchar(26)",
+          "null": true
+        },
+        "attempts": {
+          "type": "int",
+          "null": false
+        },
+        "created_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "dedupe_key": {
+          "type": "varchar(200)",
+          "null": false
+        },
+        "depth": {
+          "type": "int",
+          "null": false
+        },
+        "event": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "failure": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "fields": {
+          "type": "json",
+          "null": false
+        },
+        "finished_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "lease_until": {
+          "type": "datetime",
+          "null": true
+        },
+        "proposal_id": {
+          "type": "varchar(26)",
+          "null": true
+        },
+        "rule_id": {
+          "type": "bigint",
+          "null": false
+        },
+        "status": {
+          "type": "varchar(8)",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "dedupe_key",
+          "rule_id"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "ai_run_id"
+          ],
+          "table": "kit_ai_airun",
+          "on": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "proposal_id"
+          ],
+          "table": "kit_ai_proposal",
+          "on": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "rule_id"
+          ],
+          "table": "kit_ai_rule",
+          "on": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": [
+        [
+          "created_at",
+          "rule_id"
+        ],
+        [
+          "lease_until",
+          "status"
+        ]
+      ]
+    },
+    "kit_audit_chain_head": {
+      "columns": {
+        "chain": {
+          "type": "varchar(48)",
+          "null": false
+        },
+        "last_hash": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "last_seq": {
+          "type": "bigint",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "chain"
+      ],
+      "unique": [],
+      "unique_expressions": [],
+      "foreign_keys": [],
+      "indexes": []
+    },
+    "kit_audit_event": {
+      "columns": {
+        "action": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "actor_display": {
+          "type": "varchar(255)",
+          "null": false
+        },
+        "actor_kind": {
+          "type": "varchar(16)",
+          "null": false
+        },
+        "actor_sub": {
+          "type": "varchar(255)",
+          "null": false
+        },
+        "at": {
+          "type": "datetime",
+          "null": false
+        },
+        "chain": {
+          "type": "varchar(48)",
+          "null": false
+        },
+        "chain_seq": {
+          "type": "bigint",
+          "null": true
+        },
+        "changes": {
+          "type": "json",
+          "null": false
+        },
+        "id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "ip": {
+          "type": "varchar(45)",
+          "null": false
+        },
+        "kind": {
+          "type": "varchar(16)",
+          "null": false
+        },
+        "meta": {
+          "type": "json",
+          "null": false
+        },
+        "prev_hash": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "request_id": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "result": {
+          "type": "varchar(16)",
+          "null": false
+        },
+        "row_hash": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "target_id": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "target_type": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": true
+        },
+        "via": {
+          "type": "varchar(16)",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "chain",
+          "chain_seq"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [],
+      "indexes": [
+        [
+          "at",
+          "tenant_id"
+        ],
+        [
+          "target_id",
+          "target_type",
+          "tenant_id"
+        ]
+      ]
+    },
+    "kit_auth_authorizationcode": {
+      "columns": {
+        "auth_time": {
+          "type": "bigint",
+          "null": false
+        },
+        "client_id": {
+          "type": "bigint",
+          "null": false
+        },
+        "code_challenge": {
+          "type": "varchar(128)",
+          "null": false
+        },
+        "code_hash": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "expires_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "grant_version": {
+          "type": "bigint",
+          "null": false
+        },
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "nonce": {
+          "type": "varchar(255)",
+          "null": false
+        },
+        "redirect_uri": {
+          "type": "varchar(1024)",
+          "null": false
+        },
+        "resource": {
+          "type": "varchar(512)",
+          "null": false
+        },
+        "scope": {
+          "type": "text",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "used_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "user_id": {
+          "type": "ref",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "code_hash"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "client_id"
+          ],
+          "table": "kit_auth_oauthclient",
+          "on": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": []
+    },
+    "kit_auth_clientroleassignment": {
+      "columns": {
+        "client_id": {
+          "type": "bigint",
+          "null": false
+        },
+        "granted_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "role_id": {
+          "type": "bigint",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "client_id",
+          "role_id",
+          "tenant_id"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "client_id"
+          ],
+          "table": "kit_auth_federatedclient",
+          "on": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "role_id"
+          ],
+          "table": "kit_perm_role",
+          "on": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": []
+    },
+    "kit_auth_consent": {
+      "columns": {
+        "client_id": {
+          "type": "bigint",
+          "null": false
+        },
+        "granted_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "revoked_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "scopes": {
+          "type": "json",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "user_id": {
+          "type": "ref",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "client_id",
+          "tenant_id",
+          "user_id"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "client_id"
+          ],
+          "table": "kit_auth_oauthclient",
+          "on": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": []
+    },
+    "kit_auth_externalidentity": {
+      "columns": {
+        "display_name": {
+          "type": "varchar(255)",
+          "null": false
+        },
+        "email": {
+          "type": "varchar(254)",
+          "null": false
+        },
+        "email_verified": {
+          "type": "bool",
+          "null": false
+        },
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "linked_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "provider": {
+          "type": "varchar(32)",
+          "null": false
+        },
+        "provider_sub": {
+          "type": "varchar(255)",
+          "null": false
+        },
+        "user_id": {
+          "type": "ref",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "provider",
+          "provider_sub"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [],
+      "indexes": []
+    },
+    "kit_auth_federatedclient": {
+      "columns": {
+        "active": {
+          "type": "bool",
+          "null": false
+        },
+        "client_id": {
+          "type": "varchar(255)",
+          "null": false
+        },
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "iss": {
+          "type": "varchar(255)",
+          "null": false
+        },
+        "name": {
+          "type": "varchar(255)",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "client_id",
+          "iss"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [],
+      "indexes": []
+    },
+    "kit_auth_federatedsubject": {
+      "columns": {
+        "created_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "iss": {
+          "type": "varchar(255)",
+          "null": false
+        },
+        "sub": {
+          "type": "varchar(255)",
+          "null": false
+        },
+        "user_id": {
+          "type": "ref",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "iss",
+          "sub"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [],
+      "indexes": []
+    },
+    "kit_auth_grantversion": {
+      "columns": {
+        "client_id": {
+          "type": "bigint",
+          "null": false
+        },
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "user_id": {
+          "type": "ref",
+          "null": false
+        },
+        "version": {
+          "type": "bigint",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "client_id",
+          "tenant_id",
+          "user_id"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "client_id"
+          ],
+          "table": "kit_auth_oauthclient",
+          "on": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": []
+    },
+    "kit_auth_loginfailure": {
+      "columns": {
+        "at": {
+          "type": "datetime",
+          "null": false
+        },
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "key": {
+          "type": "varchar(64)",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [],
+      "unique_expressions": [],
+      "foreign_keys": [],
+      "indexes": []
+    },
+    "kit_auth_oauthclient": {
+      "columns": {
+        "active": {
+          "type": "bool",
+          "null": false
+        },
+        "allowed_scopes": {
+          "type": "json",
+          "null": false
+        },
+        "client_id": {
+          "type": "varchar(512)",
+          "null": false
+        },
+        "created_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "first_party": {
+          "type": "bool",
+          "null": false
+        },
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "id_token_signed_response_alg": {
+          "type": "varchar(16)",
+          "null": false
+        },
+        "metadata_expires_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "metadata_url": {
+          "type": "varchar(512)",
+          "null": false
+        },
+        "name": {
+          "type": "varchar(255)",
+          "null": false
+        },
+        "redirect_uris": {
+          "type": "json",
+          "null": false
+        },
+        "secret_hash": {
+          "type": "varchar(255)",
+          "null": false
+        },
+        "type": {
+          "type": "varchar(16)",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "client_id"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [],
+      "indexes": []
+    },
+    "kit_auth_passwordresettoken": {
+      "columns": {
+        "expires_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "token_hash": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "used_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "user_id": {
+          "type": "ref",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "token_hash"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [],
+      "indexes": []
+    },
+    "kit_auth_refreshtoken": {
+      "columns": {
+        "expires_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "family_id": {
+          "type": "bigint",
+          "null": false
+        },
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "token_hash": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "used_at": {
+          "type": "datetime",
+          "null": true
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "token_hash"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "family_id"
+          ],
+          "table": "kit_auth_refreshtokenfamily",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": []
+    },
+    "kit_auth_refreshtokenfamily": {
+      "columns": {
+        "auth_time": {
+          "type": "bigint",
+          "null": false
+        },
+        "client_id": {
+          "type": "bigint",
+          "null": false
+        },
+        "created_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "resource": {
+          "type": "varchar(512)",
+          "null": false
+        },
+        "revoke_reason": {
+          "type": "varchar(32)",
+          "null": false
+        },
+        "revoked_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "scope": {
+          "type": "text",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "user_id": {
+          "type": "ref",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "client_id"
+          ],
+          "table": "kit_auth_oauthclient",
+          "on": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": []
+    },
+    "kit_auth_signingkey": {
+      "columns": {
+        "alg": {
+          "type": "varchar(16)",
+          "null": false
+        },
+        "created_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "kid": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "private_key_encrypted": {
+          "type": "text",
+          "null": false
+        },
+        "public_jwk": {
+          "type": "json",
+          "null": false
+        },
+        "revoked_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "status": {
+          "type": "varchar(16)",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "kid"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [],
+      "indexes": []
+    },
+    "kit_auth_totpdevice": {
+      "columns": {
+        "confirmed": {
+          "type": "bool",
+          "null": false
+        },
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "last_step": {
+          "type": "bigint",
+          "null": false
+        },
+        "secret_encrypted": {
+          "type": "text",
+          "null": false
+        },
+        "user_id": {
+          "type": "ref",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "user_id"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [],
+      "indexes": []
+    },
+    "kit_core_membership": {
+      "columns": {
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "status": {
+          "type": "varchar(16)",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "user_id": {
+          "type": "ref",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "tenant_id",
+          "user_id"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": []
+    },
+    "kit_core_opssettingchange": {
+      "columns": {
+        "actor_sub": {
+          "type": "varchar(200)",
+          "null": false
+        },
+        "actor_user_id": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "after": {
+          "type": "json",
+          "null": true
+        },
+        "at": {
+          "type": "datetime",
+          "null": false
+        },
+        "before": {
+          "type": "json",
+          "null": true
+        },
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "name": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "reason": {
+          "type": "text",
+          "null": false
+        },
+        "scope_key": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": true
+        },
+        "via": {
+          "type": "varchar(16)",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": [
+        [
+          "name",
+          "scope_key"
+        ]
+      ]
+    },
+    "kit_core_opssettings": {
+      "columns": {
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "scope_key": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": true
+        },
+        "values": {
+          "type": "json",
+          "null": false
+        },
+        "version": {
+          "type": "int",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "scope_key"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": []
+    },
+    "kit_core_outbox": {
+      "columns": {
+        "attempts": {
+          "type": "int",
+          "null": false
+        },
+        "created_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "due_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "finished_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "idempotency_key": {
+          "type": "varchar(200)",
+          "null": false
+        },
+        "last_error": {
+          "type": "text",
+          "null": false
+        },
+        "locked_until": {
+          "type": "datetime",
+          "null": true
+        },
+        "lookup_first": {
+          "type": "bool",
+          "null": false
+        },
+        "max_attempts": {
+          "type": "int",
+          "null": false
+        },
+        "payload": {
+          "type": "json",
+          "null": false
+        },
+        "status": {
+          "type": "varchar(16)",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": true
+        },
+        "topic": {
+          "type": "varchar(100)",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "idempotency_key",
+          "topic"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": [
+        [
+          "due_at",
+          "status"
+        ]
+      ]
+    },
+    "kit_core_processedevent": {
+      "columns": {
+        "event_id": {
+          "type": "varchar(200)",
+          "null": false
+        },
+        "event_key": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "name": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "processed_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "source": {
+          "type": "varchar(200)",
+          "null": false
+        },
+        "subscriber_group": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": true
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "event_key"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": []
+    },
+    "kit_core_slotbinding": {
+      "columns": {
+        "account": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "adapter": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "key": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "slot": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "updated_at": {
+          "type": "datetime",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "key",
+          "slot",
+          "tenant_id"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": []
+    },
+    "kit_core_tenant": {
+      "columns": {
+        "id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "name": {
+          "type": "varchar(200)",
+          "null": false
+        },
+        "settings": {
+          "type": "json",
+          "null": false
+        },
+        "slug": {
+          "type": "varchar(63)",
+          "null": false
+        },
+        "status": {
+          "type": "varchar(16)",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "slug"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [],
+      "indexes": []
+    },
+    "kit_core_workerheartbeat": {
+      "columns": {
+        "at": {
+          "type": "datetime",
+          "null": false
+        },
+        "worker_id": {
+          "type": "varchar(100)",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "worker_id"
+      ],
+      "unique": [],
+      "unique_expressions": [],
+      "foreign_keys": [],
+      "indexes": []
+    },
+    "kit_documents_document": {
+      "columns": {
+        "created_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "created_by": {
+          "type": "varchar(191)",
+          "null": false
+        },
+        "data": {
+          "type": "json",
+          "null": false
+        },
+        "file_id": {
+          "type": "varchar(26)",
+          "null": true
+        },
+        "id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "issued_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "key": {
+          "type": "varchar(191)",
+          "null": false
+        },
+        "number": {
+          "type": "varchar(40)",
+          "null": false
+        },
+        "pages": {
+          "type": "int",
+          "null": false
+        },
+        "ref": {
+          "type": "varchar(191)",
+          "null": false
+        },
+        "render_attempts": {
+          "type": "int",
+          "null": false
+        },
+        "render_error": {
+          "type": "varchar(32)",
+          "null": false
+        },
+        "revision": {
+          "type": "int",
+          "null": false
+        },
+        "seq": {
+          "type": "int",
+          "null": false
+        },
+        "sha256": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "status": {
+          "type": "varchar(16)",
+          "null": false
+        },
+        "template_version": {
+          "type": "int",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "type": {
+          "type": "varchar(32)",
+          "null": false
+        },
+        "void_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "void_reason": {
+          "type": "varchar(200)",
+          "null": false
+        },
+        "year": {
+          "type": "int",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "key",
+          "tenant_id"
+        ],
+        [
+          "number",
+          "tenant_id",
+          "type"
+        ],
+        [
+          "seq",
+          "tenant_id",
+          "type",
+          "year"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "file_id"
+          ],
+          "table": "kit_storage_storedfile",
+          "on": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": [
+        [
+          "created_at",
+          "status",
+          "tenant_id"
+        ],
+        [
+          "ref",
+          "tenant_id",
+          "type"
+        ]
+      ]
+    },
+    "kit_documents_signature": {
+      "columns": {
+        "consent_text": {
+          "type": "text",
+          "null": false
+        },
+        "consent_version": {
+          "type": "varchar(32)",
+          "null": false
+        },
+        "contact_verified_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "document_sha256": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "image_id": {
+          "type": "varchar(26)",
+          "null": true
+        },
+        "ip": {
+          "type": "varchar(45)",
+          "null": false
+        },
+        "method": {
+          "type": "varchar(8)",
+          "null": false
+        },
+        "request_id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "signed_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "typed_name": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "user_agent": {
+          "type": "varchar(255)",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "request_id"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "image_id"
+          ],
+          "table": "kit_storage_storedfile",
+          "on": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "request_id"
+          ],
+          "table": "kit_documents_signrequest",
+          "on": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": []
+    },
+    "kit_documents_signrequest": {
+      "columns": {
+        "access_expires_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "access_hash": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "code_expires_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "code_failures": {
+          "type": "int",
+          "null": false
+        },
+        "code_hash": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "code_sends": {
+          "type": "int",
+          "null": false
+        },
+        "code_verified_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "code_window_start": {
+          "type": "datetime",
+          "null": true
+        },
+        "complete_attempts": {
+          "type": "int",
+          "null": false
+        },
+        "completed_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "completed_file_id": {
+          "type": "varchar(26)",
+          "null": true
+        },
+        "completed_sha256": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "contact_kind": {
+          "type": "varchar(8)",
+          "null": false
+        },
+        "created_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "created_by": {
+          "type": "varchar(191)",
+          "null": false
+        },
+        "decided_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "delivered_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "delivery_message_id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "document_id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "document_revision": {
+          "type": "int",
+          "null": false
+        },
+        "document_sha256": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "download_expires_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "download_hash": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "downloads": {
+          "type": "int",
+          "null": false
+        },
+        "expires_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "served_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "signer_contact": {
+          "type": "varchar(254)",
+          "null": false
+        },
+        "signer_name": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "status": {
+          "type": "varchar(16)",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "token_hash": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "viewed_at": {
+          "type": "datetime",
+          "null": true
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "token_hash"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "completed_file_id"
+          ],
+          "table": "kit_storage_storedfile",
+          "on": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "document_id"
+          ],
+          "table": "kit_documents_document",
+          "on": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": [
+        [
+          "document_id",
+          "status",
+          "tenant_id"
+        ],
+        [
+          "expires_at",
+          "status",
+          "tenant_id"
+        ]
+      ]
+    },
+    "kit_jobs_jobrun": {
+      "columns": {
+        "attempts": {
+          "type": "int",
+          "null": false
+        },
+        "error": {
+          "type": "text",
+          "null": false
+        },
+        "finished_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "key": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "locked_until": {
+          "type": "datetime",
+          "null": true
+        },
+        "output": {
+          "type": "text",
+          "null": false
+        },
+        "parent_id": {
+          "type": "bigint",
+          "null": true
+        },
+        "run_slot": {
+          "type": "varchar(40)",
+          "null": false
+        },
+        "scheduled_for": {
+          "type": "datetime",
+          "null": false
+        },
+        "started_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "status": {
+          "type": "varchar(16)",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": true
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "key",
+          "run_slot",
+          "scheduled_for"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "parent_id"
+          ],
+          "table": "kit_jobs_jobrun",
+          "on": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": [
+        [
+          "locked_until",
+          "status"
+        ]
+      ]
+    },
+    "kit_mcp_usedconfirmtoken": {
+      "columns": {
+        "expires_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "jti": {
+          "type": "varchar(32)",
+          "null": false
+        },
+        "used_at": {
+          "type": "datetime",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "jti"
+      ],
+      "unique": [],
+      "unique_expressions": [],
+      "foreign_keys": [],
+      "indexes": []
+    },
+    "kit_notify_message": {
+      "columns": {
+        "accepted_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "account_id": {
+          "type": "varchar(200)",
+          "null": false
+        },
+        "adapter": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "attempts": {
+          "type": "int",
+          "null": false
+        },
+        "body": {
+          "type": "text",
+          "null": false
+        },
+        "channel": {
+          "type": "varchar(16)",
+          "null": false
+        },
+        "created_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "default_alias": {
+          "type": "varchar(200)",
+          "null": true
+        },
+        "delivered_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "due_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "error": {
+          "type": "text",
+          "null": false
+        },
+        "fallback_of_id": {
+          "type": "bigint",
+          "null": true
+        },
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "idempotency_key": {
+          "type": "varchar(200)",
+          "null": false
+        },
+        "provider_id": {
+          "type": "varchar(200)",
+          "null": false
+        },
+        "recipient": {
+          "type": "varchar(254)",
+          "null": false
+        },
+        "related_id": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "related_type": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "status": {
+          "type": "varchar(16)",
+          "null": false
+        },
+        "subject": {
+          "type": "varchar(200)",
+          "null": false
+        },
+        "template_id": {
+          "type": "bigint",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "vars": {
+          "type": "json",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "default_alias",
+          "tenant_id"
+        ],
+        [
+          "fallback_of_id"
+        ],
+        [
+          "idempotency_key",
+          "tenant_id"
+        ]
+      ],
+      "unique_expressions": [
+        {
+          "name": "kit_notify_message_provider_id",
+          "columns": [
+            "tenant_id",
+            "adapter",
+            "account_id"
+          ],
+          "expressions": 1
+        }
+      ],
+      "foreign_keys": [
+        {
+          "columns": [
+            "fallback_of_id"
+          ],
+          "table": "kit_notify_message",
+          "on": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "template_id"
+          ],
+          "table": "kit_notify_template",
+          "on": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": []
+    },
+    "kit_notify_optout": {
+      "columns": {
+        "created_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "recipient": {
+          "type": "varchar(254)",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "recipient",
+          "tenant_id"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": []
+    },
+    "kit_notify_optoutmerge": {
+      "columns": {
+        "at": {
+          "type": "datetime",
+          "null": false
+        },
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "kept_id": {
+          "type": "bigint",
+          "null": false
+        },
+        "kept_recipient": {
+          "type": "varchar(254)",
+          "null": false
+        },
+        "merged_created_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "merged_recipient": {
+          "type": "varchar(254)",
+          "null": false
+        },
+        "migration": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": []
+    },
+    "kit_notify_template": {
+      "columns": {
+        "body": {
+          "type": "text",
+          "null": false
+        },
+        "buttons": {
+          "type": "json",
+          "null": false
+        },
+        "channel": {
+          "type": "varchar(16)",
+          "null": false
+        },
+        "fallback_template": {
+          "type": "text",
+          "null": false
+        },
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "kakao_status": {
+          "type": "varchar(16)",
+          "null": false
+        },
+        "kakao_template_code": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "key": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "purpose": {
+          "type": "varchar(8)",
+          "null": false
+        },
+        "subject": {
+          "type": "varchar(200)",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "key",
+          "tenant_id"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": []
+    },
+    "kit_notify_webhookendpoint": {
+      "columns": {
+        "account_id": {
+          "type": "varchar(200)",
+          "null": false
+        },
+        "adapter": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "provider": {
+          "type": "varchar(32)",
+          "null": false
+        },
+        "secret": {
+          "type": "text",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": []
+    },
+    "kit_payments_payment": {
+      "columns": {
+        "account_id": {
+          "type": "varchar(191)",
+          "null": false
+        },
+        "adapter": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "amount": {
+          "type": "bigint",
+          "null": false
+        },
+        "attempt": {
+          "type": "int",
+          "null": false
+        },
+        "cancelled_amount": {
+          "type": "bigint",
+          "null": false
+        },
+        "created_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "currency": {
+          "type": "varchar(3)",
+          "null": false
+        },
+        "gateway": {
+          "type": "varchar(32)",
+          "null": false
+        },
+        "id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "last_event_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "method": {
+          "type": "varchar(32)",
+          "null": false
+        },
+        "mismatch": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "name": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "order_ref": {
+          "type": "varchar(191)",
+          "null": false
+        },
+        "paid_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "pg_tid": {
+          "type": "varchar(200)",
+          "null": false
+        },
+        "raw": {
+          "type": "json",
+          "null": false
+        },
+        "receipt_url": {
+          "type": "varchar(500)",
+          "null": false
+        },
+        "status": {
+          "type": "varchar(20)",
+          "null": false
+        },
+        "store_id": {
+          "type": "varchar(191)",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "version": {
+          "type": "int",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "attempt",
+          "order_ref",
+          "tenant_id"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": [
+        [
+          "created_at",
+          "status",
+          "tenant_id"
+        ]
+      ]
+    },
+    "kit_payments_paymentevent": {
+      "columns": {
+        "account_id": {
+          "type": "varchar(191)",
+          "null": false
+        },
+        "adapter": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "event_id": {
+          "type": "varchar(200)",
+          "null": false
+        },
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "payment_id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "received_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "account_id",
+          "adapter",
+          "event_id",
+          "tenant_id"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "payment_id"
+          ],
+          "table": "kit_payments_payment",
+          "on": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": []
+    },
+    "kit_payments_refund": {
+      "columns": {
+        "amount": {
+          "type": "bigint",
+          "null": false
+        },
+        "completed_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "created_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "idempotency_key": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "payment_id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "pg_cancel_id": {
+          "type": "varchar(200)",
+          "null": false
+        },
+        "reason": {
+          "type": "varchar(200)",
+          "null": false
+        },
+        "requested_by_user": {
+          "type": "varchar(191)",
+          "null": false
+        },
+        "status": {
+          "type": "varchar(16)",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "version": {
+          "type": "int",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "idempotency_key",
+          "tenant_id"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "payment_id"
+          ],
+          "table": "kit_payments_payment",
+          "on": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": [
+        [
+          "payment_id",
+          "status",
+          "tenant_id"
+        ]
+      ]
+    },
+    "kit_payments_settlementline": {
+      "columns": {
+        "created_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "created_by": {
+          "type": "varchar(191)",
+          "null": false
+        },
+        "fee": {
+          "type": "bigint",
+          "null": false
+        },
+        "gross": {
+          "type": "bigint",
+          "null": false
+        },
+        "id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "kind": {
+          "type": "varchar(16)",
+          "null": false
+        },
+        "note": {
+          "type": "varchar(200)",
+          "null": false
+        },
+        "payment_count": {
+          "type": "int",
+          "null": false
+        },
+        "payout": {
+          "type": "bigint",
+          "null": false
+        },
+        "period_id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "refunded": {
+          "type": "bigint",
+          "null": false
+        },
+        "seq": {
+          "type": "int",
+          "null": false
+        },
+        "target": {
+          "type": "varchar(191)",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "period_id",
+          "seq",
+          "target",
+          "tenant_id"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "period_id"
+          ],
+          "table": "kit_payments_settlementperiod",
+          "on": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": []
+    },
+    "kit_payments_settlementperiod": {
+      "columns": {
+        "closed_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "closing_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "created_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "ends_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "key": {
+          "type": "varchar(40)",
+          "null": false
+        },
+        "starts_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "status": {
+          "type": "varchar(16)",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "version": {
+          "type": "int",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "key",
+          "tenant_id"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": []
+    },
+    "kit_payments_webhookendpoint": {
+      "columns": {
+        "account_id": {
+          "type": "varchar(191)",
+          "null": false
+        },
+        "adapter": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "created_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "gateway": {
+          "type": "varchar(32)",
+          "null": false
+        },
+        "id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "secret_hash": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": []
+    },
+    "kit_perm_role": {
+      "columns": {
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "key": {
+          "type": "varchar(63)",
+          "null": false
+        },
+        "name": {
+          "type": "varchar(200)",
+          "null": false
+        },
+        "scopes": {
+          "type": "json",
+          "null": false
+        },
+        "system": {
+          "type": "bool",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": true
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "key",
+          "tenant_id"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": []
+    },
+    "kit_perm_roleassignment": {
+      "columns": {
+        "granted_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "granted_by_id": {
+          "type": "ref",
+          "null": true
+        },
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "membership_id": {
+          "type": "bigint",
+          "null": false
+        },
+        "role_id": {
+          "type": "bigint",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "membership_id",
+          "role_id"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "membership_id"
+          ],
+          "table": "kit_core_membership",
+          "on": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "role_id"
+          ],
+          "table": "kit_perm_role",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": []
+    },
+    "kit_privacy_access_head": {
+      "columns": {
+        "anchor_hash": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "anchor_seq": {
+          "type": "bigint",
+          "null": false
+        },
+        "chain": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "last_hash": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "last_seq": {
+          "type": "bigint",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "chain"
+      ],
+      "unique": [],
+      "unique_expressions": [],
+      "foreign_keys": [],
+      "indexes": []
+    },
+    "kit_privacy_access_log": {
+      "columns": {
+        "action": {
+          "type": "varchar(16)",
+          "null": false
+        },
+        "actor_display": {
+          "type": "varchar(255)",
+          "null": false
+        },
+        "actor_kind": {
+          "type": "varchar(16)",
+          "null": false
+        },
+        "at": {
+          "type": "datetime",
+          "null": false
+        },
+        "chain_seq": {
+          "type": "bigint",
+          "null": false
+        },
+        "count": {
+          "type": "int",
+          "null": false
+        },
+        "detail": {
+          "type": "json",
+          "null": false
+        },
+        "id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "ip": {
+          "type": "varchar(45)",
+          "null": false
+        },
+        "prev_hash": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "reason": {
+          "type": "varchar(500)",
+          "null": false
+        },
+        "request_id": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "row_hash": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "target_id": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "target_type": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "user_id": {
+          "type": "varchar(255)",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "chain_seq",
+          "tenant_id"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": [
+        [
+          "at",
+          "tenant_id"
+        ],
+        [
+          "target_id",
+          "target_type",
+          "tenant_id"
+        ]
+      ]
+    },
+    "kit_privacy_held_record": {
+      "columns": {
+        "basis": {
+          "type": "varchar(200)",
+          "null": false
+        },
+        "created_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "hold_until": {
+          "type": "datetime",
+          "null": false
+        },
+        "id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "model_label": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "object_id": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "policy": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "model_label",
+          "object_id",
+          "tenant_id"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": [
+        [
+          "hold_until",
+          "tenant_id"
+        ]
+      ]
+    },
+    "kit_privacy_key_record": {
+      "columns": {
+        "destroyed_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "kid": {
+          "type": "varchar(32)",
+          "null": false
+        },
+        "retired_at": {
+          "type": "datetime",
+          "null": true
+        }
+      },
+      "primary_key": [
+        "kid"
+      ],
+      "unique": [],
+      "unique_expressions": [],
+      "foreign_keys": [],
+      "indexes": []
+    },
+    "kit_privacy_pending_file": {
+      "columns": {
+        "key": {
+          "type": "varchar(200)",
+          "null": false
+        },
+        "since": {
+          "type": "datetime",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "key"
+      ],
+      "unique": [],
+      "unique_expressions": [],
+      "foreign_keys": [],
+      "indexes": []
+    },
+    "kit_privacy_purge_log": {
+      "columns": {
+        "action": {
+          "type": "varchar(16)",
+          "null": false
+        },
+        "at": {
+          "type": "datetime",
+          "null": false
+        },
+        "count": {
+          "type": "int",
+          "null": false
+        },
+        "id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "model_label": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "policy": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "replay": {
+          "type": "bool",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": [
+        [
+          "at",
+          "tenant_id"
+        ]
+      ]
+    },
+    "kit_privacy_purge_watermark": {
+      "columns": {
+        "at": {
+          "type": "datetime",
+          "null": false
+        },
+        "entry_id": {
+          "type": "varchar(40)",
+          "null": false
+        },
+        "name": {
+          "type": "varchar(32)",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "name"
+      ],
+      "unique": [],
+      "unique_expressions": [],
+      "foreign_keys": [],
+      "indexes": []
+    },
+    "kit_privacy_purged_subject": {
+      "columns": {
+        "action": {
+          "type": "varchar(16)",
+          "null": false
+        },
+        "at": {
+          "type": "datetime",
+          "null": false
+        },
+        "id": {
+          "type": "bigint",
+          "null": false
+        },
+        "model_label": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "object_id": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "policy": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "model_label",
+          "object_id",
+          "tenant_id"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": []
+    },
+    "kit_privacy_rotation_run": {
+      "columns": {
+        "done": {
+          "type": "bigint",
+          "null": false
+        },
+        "finished_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "started_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "status": {
+          "type": "varchar(16)",
+          "null": false
+        },
+        "target_kid": {
+          "type": "varchar(32)",
+          "null": false
+        },
+        "total": {
+          "type": "bigint",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [],
+      "unique_expressions": [],
+      "foreign_keys": [],
+      "indexes": []
+    },
+    "kit_sheets_importjob": {
+      "columns": {
+        "claims": {
+          "type": "int",
+          "null": false
+        },
+        "commit_mode": {
+          "type": "varchar(16)",
+          "null": false
+        },
+        "committed_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "committed_hash": {
+          "type": "varchar(64)",
+          "null": true
+        },
+        "content": {
+          "type": "binary",
+          "null": false
+        },
+        "created_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "created_by": {
+          "type": "varchar(300)",
+          "null": false
+        },
+        "error": {
+          "type": "text",
+          "null": false
+        },
+        "errors": {
+          "type": "json",
+          "null": false
+        },
+        "file_hash": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "file_name": {
+          "type": "varchar(255)",
+          "null": false
+        },
+        "id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "invalid": {
+          "type": "int",
+          "null": false
+        },
+        "locked_until": {
+          "type": "datetime",
+          "null": true
+        },
+        "purged_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "spec_key": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "status": {
+          "type": "varchar(16)",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "total": {
+          "type": "int",
+          "null": false
+        },
+        "valid": {
+          "type": "int",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "committed_hash",
+          "tenant_id"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": [
+        [
+          "created_at"
+        ]
+      ]
+    },
+    "kit_storage_storedfile": {
+      "columns": {
+        "account_id": {
+          "type": "varchar(191)",
+          "null": false
+        },
+        "adapter": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "content_type": {
+          "type": "varchar(100)",
+          "null": false
+        },
+        "created_at": {
+          "type": "datetime",
+          "null": false
+        },
+        "deleted_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "id": {
+          "type": "varchar(26)",
+          "null": false
+        },
+        "incoming_key": {
+          "type": "varchar(200)",
+          "null": false
+        },
+        "key": {
+          "type": "varchar(200)",
+          "null": false
+        },
+        "name": {
+          "type": "varchar(255)",
+          "null": false
+        },
+        "owner": {
+          "type": "varchar(191)",
+          "null": false
+        },
+        "purpose": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "ready_at": {
+          "type": "datetime",
+          "null": true
+        },
+        "related": {
+          "type": "varchar(191)",
+          "null": false
+        },
+        "retain_until": {
+          "type": "datetime",
+          "null": true
+        },
+        "sha256": {
+          "type": "varchar(64)",
+          "null": false
+        },
+        "size": {
+          "type": "bigint",
+          "null": false
+        },
+        "status": {
+          "type": "varchar(16)",
+          "null": false
+        },
+        "tenant_id": {
+          "type": "varchar(26)",
+          "null": false
+        }
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique": [
+        [
+          "key"
+        ]
+      ],
+      "unique_expressions": [],
+      "foreign_keys": [
+        {
+          "columns": [
+            "tenant_id"
+          ],
+          "table": "kit_core_tenant",
+          "on": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": [
+        [
+          "created_at",
+          "status",
+          "tenant_id"
+        ]
+      ]
+    }
+  }
+}

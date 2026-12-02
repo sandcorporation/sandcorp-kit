@@ -200,3 +200,26 @@ HTTP(`path("kit/sheets/", include(import_urls(<요청 → 주체>)))`, 데모 `/
 ### 데모 — 수강생 일괄 등록
 
 `booking/sheets.py` `STUDENT_SHEET`: 이름(필수)·연락처(phone, 필수, key)·이메일·수업(수업 이름 → 지금 학원의 수업, `not_found`), upsert, `write_scope=student.update`, `save_row = services.import_student`(바뀐 필드만 저장). 내보내기 `GET /api/students/export`, 양식 `GET /api/students/template.xlsx`. 원장은 등록, 강사는 올릴 수 있지만 줄마다 `forbidden`, 열람자는 올리기·남의 오류 파일 403, 강사는 원장이 올린 작업의 값을 못 보고(`value: ""`) 그 오류 파일은 403, 자기 오류 파일에서도 연락처·이메일 열은 빠진다.
+
+## Spring 판
+
+규약은 같다(같은 벡터). 모듈 `kit-sheets`(패키지 `kr.co.sandcorp.kit.sheets`), 표 `kit_sheets_importjob` 은 Flyway `V8`(Django 표와 같은 열·제약, `SchemaContractTest`). 스타터 속성 `sandcorp.kit.sheets.enabled=true`(켜는 스위치)·`import-retention-days`(기본 7)·`purge-enabled`(기본 켬 — 매일 03:40 Asia/Seoul 에 테넌트마다 보관 삭제). 엑셀은 Apache POI — 쓰기는 `SXSSFWorkbook`(임시 파일로 흘림), 읽기는 OPC 목차·공유 문자열·스타일만 POI 로 열고 시트 본문은 직접 쓴 StAX 로 읽는다(선언 크기·행 수를 값보다 먼저 보고 수식 칸을 가려낸다).
+
+| 규약 | Spring |
+|---|---|
+| `SheetSpec`·`Column` | `SheetSpec<T>(key, listSpec, columns, title, keyFields, mode, saveRow, writeScope, maxRows, zone)`·`Column(header, field, type, required, choices, example, format, parse)`. 시트는 `SheetRegistry.register` 로 올린다(앱이 시작 때) — upsert 는 엔티티 `@Table(uniqueConstraints)` 에 `(tenant_id, *keyFields)` 가 있어야 등록된다 |
+| `save_row` | `SaveRow<T>.save(principal, values, existing)` — 파일에 있는 열만 `values`(열 field → 저장값; 정수 `Long`·수 `BigDecimal`·날짜 `LocalDate`·일시 `Instant`) |
+| `CellError` | `CellError(code, message)` — 갈래 `Rejected`, 코드는 `ROW_CODES` 중 하나 |
+| 내보내기 | `SheetExport.export(spec, scopes, query)` → `FileAnswer`(호출한 쪽이 트랜잭션·테넌트 안에서 부른다). 목록 쪽 `ListSpec.export(scopes, params, paths)` 가 쪽 없이 걸러낸 모든 줄을 조각씩 읽는다. 응답은 메모리(최대 10만 줄)에서 만든 뒤 보낸다 |
+| 양식 | `SheetExport.template(spec)` |
+| 가져오기 | `ImportService.upload`·`getJob`·`commit`·`errorFile`·`jobJson`·`purgeExpired` + 스타터의 `KitSheetsController`(`/kit/sheets/…`, 규약의 네 길). 올리기 한도는 컨테이너 설정 `spring.servlet.multipart.max-file-size` 를 10MB 보다 크게(데모 11MB) 두고 키트가 10MB 초과를 `file_too_large` 로 거부한다 |
+| 전이표 | `IMPORT`(`kit_sheets.ImportJob`) — 임대·주인 표지·회수 식은 `ImportService` 가 소유 |
+| 줄 저장의 되돌림 | 줄마다·확정 전체가 JDBC savepoint 안이다(JPA 트랜잭션 관리자의 중첩 지원과 무관). DB 제약에 걸린 줄(동시 가져오기)은 Hibernate 가 트랜잭션을 롤백 전용으로 표시하므로 그 시도를 버리고 새 트랜잭션에서 한 번 더 검증한다(그 검증이 `exists` 로 읽는다) |
+| 사건 | `SheetsEvents`(스타터는 `SheetsImportCommitted(jobId, specKey)` 를 Spring 이벤트로 낸다 — 확정과 같은 트랜잭션 안). 데모는 이를 구독자 그룹마다 한 번 배달한다 |
+| 감사 | 줄 저장은 `via=import`·`meta.import_job`(`AuditContexts`) |
+
+차이(이 언어에서 뜻이 없거나 이번에 안 한 것):
+
+- privacy 모듈(`pii` 열 마스킹·`masked_value`·`reason`/`reveal` 쿼리·접속기록)은 Spring 판에 없다 — `reason`·`reveal` 쿼리는 받아 버린다.
+- 사건은 Outbox `core.event` 로 발행하지 않고 Spring 이벤트로만 낸다(발행 입구는 이 판에 아직 없다).
+- 두 확정이 서로 다른 스레드에서 겹치는 E3 시험(`e3_late_first_commit`·`e3_reclaimed_after_rows`)은 PostgreSQL 이 필요해 Spring CI(H2)에서는 돌리지 않는다. 같은 임대 규칙은 `late_commit`·`claim`·`purge`·`purge_race` 로 확인한다.

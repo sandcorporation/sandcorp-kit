@@ -1,0 +1,66 @@
+spring:
+  servlet:
+    multipart:
+      # 키트의 올리기 한도는 10MB(넘으면 413 file_too_large) — 컨테이너 한도는 그보다 크게 둔다.
+      max-file-size: 11MB
+      max-request-size: 12MB
+  application:
+    name: booking-settlement-example
+  datasource:
+    url: jdbc:h2:mem:example;DB_CLOSE_DELAY=-1
+  flyway:
+    # 키트 이전이 먼저 돌아 스키마가 비어 있지 않으므로 앱 이력 표는 기준선(0)에서 시작한다.
+    baseline-on-migrate: true
+    baseline-version: "0"
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+
+sandcorp:
+  kit:
+    tenancy: multi
+    tenant-domain: academy.test
+    allow-fake: true
+    demo-mode: true
+    audit:
+      hash-chain: true
+    sheets:
+      enabled: true
+    ai:
+      enabled: true
+      workers-enabled: false
+      routes:
+        summary.daily: [fake:small]
+        reply.inquiry: [fake:small]
+        classify.booking: [fake:small]
+        remind.unpaid: [fake:small]
+        contact.absent: [fake:small]
+        search.booking: [fake:small]
+      prices:
+        "[fake:small]":
+          input: 1
+          output: 1
+    notify:
+      enabled: true
+      ad-opt-out: 무료수신거부 0800000000
+    slots:
+      "[notify.channel]":
+        email: fake
+        sms: fake
+        lms: fake
+        alimtalk: fake
+    perm:
+      roles:
+        admin:
+          name: 원장
+          scopes: [role.*, member.manage, audit.read, booking.*, student.*, course.*, sheets.*, inquiry.*, ai.*]
+        staff:
+          name: 강사
+          scopes: [booking.read, booking.update, audit.read, sheets.import]
+        counselor:
+          name: 상담
+          scopes: [inquiry.read, inquiry.reply, ai.approve, booking.read]
+        viewer:
+          name: 열람자
+          scopes: [booking.read]
