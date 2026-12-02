@@ -13,10 +13,12 @@ from dataclasses import dataclass, field
 from typing import cast
 
 import jwt
+from django.core.exceptions import ImproperlyConfigured
 
 from sandcorp_kit.auth.conf import RESOURCE_SERVER, auth_section, modes
 from sandcorp_kit.auth.jwks import jwks_cache
 from sandcorp_kit.core.clock import now
+from sandcorp_kit.core.scopes import is_pattern
 
 EXP_LEEWAY_SECONDS = 30
 ACCESS_TOKEN_TYP = "at+jwt"
@@ -42,10 +44,44 @@ class TrustedIssuer:
     typ: str = ACCESS_TOKEN_TYP
     # 키트 자신의 인가 서버: JWKS 를 HTTP 로 받지 않고 키 표에서 바로 읽는다(회수 유예 0).
     key_source: Callable[[str], jwt.PyJWK | None] | None = field(default=None, compare=False)
+    # 발급자 스코프 문자열 → 키트 스코프 패턴(평면 스코프를 `<자원>.<동작>` 으로). 이 발급자에만.
+    scope_map: Mapping[str, tuple[str, ...]] = field(default_factory=dict, compare=False)
 
     @property
     def local(self) -> bool:
         return self.key_source is not None
+
+    def effective_scopes(self, raw: frozenset[str]) -> frozenset[str]:
+        """`scope_map` 을 한 번 적용한 실효 스코프. 매핑 없는 스코프는 그대로 둔다."""
+        if not self.scope_map:
+            return raw
+        mapped: set[str] = set()
+        for scope in raw:
+            mapped.update(self.scope_map.get(scope, (scope,)))
+        return frozenset(mapped)
+
+
+def parse_scope_map(raw: object) -> dict[str, tuple[str, ...]]:
+    """`TRUSTED_ISSUERS[i]["scope_map"]` 읽기. 키는 발급자가 정한 문자열(공백 없는 비어 있지 않은
+    문자열), 값은 키트 스코프 패턴 하나 또는 목록. 틀리면 `ImproperlyConfigured`."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        raise ImproperlyConfigured("scope_map 은 dict 여야 한다")
+    parsed: dict[str, tuple[str, ...]] = {}
+    for key, value in raw.items():
+        if not isinstance(key, str) or not key or key.split() != [key]:
+            raise ImproperlyConfigured(f"scope_map 키는 공백 없는 문자열이어야 한다: {key!r}")
+        values = (value,) if isinstance(value, str) else value
+        if not isinstance(values, Sequence) or not values:
+            raise ImproperlyConfigured(
+                f"scope_map[{key!r}] 는 스코프 패턴(문자열 또는 목록)이어야 한다"
+            )
+        bad = [v for v in values if not isinstance(v, str) or not is_pattern(v)]
+        if bad:
+            raise ImproperlyConfigured(f"scope_map[{key!r}] 에 스코프 패턴이 아닌 값: {bad!r}")
+        parsed[key] = tuple(dict.fromkeys(cast(Sequence[str], values)))
+    return parsed
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,7 +89,9 @@ class AccessToken:
     issuer: TrustedIssuer
     sub: str
     client_id: str
+    # 매핑(`scope_map`)이 끝난 실효 스코프. 발급자가 준 원본은 `raw_scopes`.
     scopes: frozenset[str]
+    raw_scopes: frozenset[str]
     jti: str
     iat: int
     exp: int
@@ -94,6 +132,7 @@ def trusted_issuers() -> list[TrustedIssuer]:
                 tenant_claim=str(entry.get("tenant_claim", "tenant")),
                 algorithms=tuple(cast(Sequence[str], algorithms)),
                 typ=str(entry.get("typ", ACCESS_TOKEN_TYP)),
+                scope_map=parse_scope_map(entry.get("scope_map")),
             )
         )
     extra = (issuer() for issuer in _extra_issuers)
@@ -180,11 +219,13 @@ def validate_access_token(token: str, *, audience: str | None = None) -> AccessT
         raise TokenRejected("expired")
     if "nbf" in claims and now().timestamp() + EXP_LEEWAY_SECONDS < cast(int, claims["nbf"]):
         raise TokenRejected("not_yet_valid")
+    raw_scopes = frozenset(scope.split())
     access = AccessToken(
         issuer=issuer,
         sub=sub,
         client_id=client_id,
-        scopes=frozenset(scope.split()),
+        scopes=issuer.effective_scopes(raw_scopes),
+        raw_scopes=raw_scopes,
         jti=jti,
         iat=cast(int, iat),
         exp=cast(int, exp),

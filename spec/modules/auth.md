@@ -20,7 +20,8 @@ SANDCORP_KIT["AUTH"] = {
     "TRUSTED_ISSUERS": [                  # 자원 서버 — 받는 외부 issuer 허용 목록
         {"iss": "https://idp.example", "jwks_uri": "https://idp.example/jwks.json",
          "audience": "https://api.example/api", "tenant_claim": "tenant",
-         "algorithms": ["EdDSA", "RS256"], "typ": "at+jwt"},   # 뒤 둘은 기본값
+         "algorithms": ["EdDSA", "RS256"], "typ": "at+jwt",   # 뒤 둘은 기본값
+         "scope_map": {"admin": ["booking.*"], "editor": "booking.update"}},  # (선택) 평면 스코프 → 키트 스코프
     ],
     "ON_FIRST_FEDERATED_LOGIN": "app.auth.first_federated",  # (선택) access -> user | None
     # 인가 서버(MODES 에 authorization_server)
@@ -39,7 +40,7 @@ SANDCORP_KIT["AUTH"] = {
 `MODES` 는 켜는 것을 정한다. `session` 이 없으면 세션 HTTP(`auth_urls()`) 전부 404, `authorization_server` 가
 없으면 인가 서버 끝점 404·키트 자신의 토큰 불신, `resource_server` 가 없으면 `TRUSTED_ISSUERS` 를 무시한다.
 모르는 값·목록 아닌 값은 시스템 점검 오류 `kit_auth.E001`, `resource_server` 없이 `TRUSTED_ISSUERS` 만 있으면
-경고 `kit_auth.W006`.
+경고 `kit_auth.W006`. `scope_map` 의 값이 스코프 패턴이 아니면 시스템 점검 오류 `kit_auth.E002`(기동 시).
 
 ## 비밀 저장
 
@@ -146,6 +147,16 @@ authkit `login` 이식. 제공자마다 기능을 선언한다(`ProviderCaps(oid
 | 등록 검사 `register_check(fn)`(K10 회수 키 등) | 검사가 정한다 |
 
 `sub` = `client_id` 면 사람 없는 클라이언트 토큰이다(`client_credentials`).
+
+#### 발급자별 스코프 매핑 `scope_map`
+
+MCP 도구·`require_scope`·`check()` 는 `<자원>.<동작>` 스코프만 받는다. `admin`·`editor`·`login` 같은 평면 스코프를 쓰는 외부 발급자는 `TRUSTED_ISSUERS[i]["scope_map"]` 으로 키트 스코프에 잇는다.
+
+- 모양: 발급자 스코프 문자열 → 키트 스코프 패턴 목록(문자열 하나도 허용, 목록 하나로 받는다). **키**는 발급자가 정한 문자열이라 문법을 검사하지 않는다(공백 없는 비어 있지 않은 문자열). **값**은 `core.scopes.is_pattern` 으로 검사하고 틀리면 시스템 점검 오류 `kit_auth.E002`.
+- **매핑 없는 스코프는 그대로** 둔다(`login`).
+- 토큰 검증 직후 한 번 적용한다 — 서명·`aud`·`exp` 등을 모두 통과한 뒤 `AccessToken` 을 만들 때. `AccessToken.scopes` = 매핑이 끝난 실효 스코프, `AccessToken.raw_scopes` = 발급자가 준 원본, `claims["scope"]` = 원본 그대로. 거부된 토큰은 매핑하지 않는다.
+- **그 발급자의 토큰에만** 적용한다(`iss` 로 고른 issuer 의 설정). 다른 발급자의 같은 이름 스코프, 키트가 발급한 토큰은 건드리지 않는다.
+- 맵이 없으면 `scopes == raw_scopes` 이고 동작은 이전과 같다. 실효 스코프는 이어서 「주체」의 `delegated_scopes`(토큰 ∩ 역할) 를 거치므로 매핑이 역할 밖 권한을 주지는 못한다.
 
 ### 주체
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from django.apps import AppConfig
 from django.conf import settings
@@ -10,6 +10,7 @@ from django.core.checks import CheckMessage, Error, Tags, Warning, register
 from django.core.exceptions import ImproperlyConfigured
 
 from sandcorp_kit.auth.conf import RESOURCE_SERVER, auth_section, modes
+from sandcorp_kit.auth.tokens import parse_scope_map
 
 _CSRF = "django.middleware.csrf.CsrfViewMiddleware"
 _BOUNDARY = "sandcorp_kit.auth.middleware.CredentialBoundary"
@@ -45,3 +46,22 @@ def check_modes(app_configs: Sequence[AppConfig] | None = None, **_: object) -> 
         msg = "TRUSTED_ISSUERS 가 있지만 MODES 에 resource_server 가 없어 쓰이지 않는다"
         return [Warning(msg, id="kit_auth.W006")]
     return []
+
+
+@register()
+def check_scope_maps(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """`TRUSTED_ISSUERS[i]["scope_map"]` 의 값은 스코프 패턴이어야 한다(키는 발급자 마음)."""
+    issuers = auth_section().get("TRUSTED_ISSUERS") or []
+    if not isinstance(issuers, Sequence) or isinstance(issuers, str):
+        return []
+    found: list[CheckMessage] = []
+    for index, entry in enumerate(issuers):
+        if not isinstance(entry, Mapping):
+            continue
+        try:
+            parse_scope_map(entry.get("scope_map"))
+        except ImproperlyConfigured as exc:
+            found.append(Error(f"TRUSTED_ISSUERS[{index}]: {exc}", id="kit_auth.E002"))
+    return found
