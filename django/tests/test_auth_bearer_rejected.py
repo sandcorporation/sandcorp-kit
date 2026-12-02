@@ -16,11 +16,13 @@ from django.contrib.auth.models import User
 from django.core.checks import run_checks
 from django.test import Client, override_settings
 
+from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.auth.jwks import clear_jwks_caches
 from sandcorp_kit.auth.models import FederatedSubject
 from sandcorp_kit.auth.outbound import use_network
 from sandcorp_kit.auth.resource import BEARER_REJECTION_REASONS
-from sandcorp_kit.auth.testing import FakeIssuer
+from sandcorp_kit.auth.testing import FakeIssuer, install_test_keys
+from sandcorp_kit.auth.tokens import AccessToken
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.models import Membership, Tenant
 from tests.bearer_hook import BOOM, HOOK, seen
@@ -259,3 +261,64 @@ def test_app_principal_resolver_owns_authentication_so_the_hook_stays_quiet(
         response = send(mcp_entry, rpc("ping"), **{"X-Tenant": "hanbit"})
     assert response.status_code == 401  # 해석기(앱)의 401 — Bearer 거절이 아니다
     assert seen == []
+
+
+# --- 키트 인가 서버의 회수(`revoked`)와 목록 밖 사유(`other`) ---
+
+
+@pytest.fixture
+def kit_grant(idp: FakeIssuer, teacher: Membership) -> Iterator[tuple[str, str]]:
+    """키트가 발급한 토큰 둘(API 용·MCP 용) — 발급 뒤 회수할 수 있다."""
+    from tests.mcp import kit_token
+    from tests.oauth import oauth_client
+
+    install_test_keys()
+    app = oauth_client("claude", scopes=("booking.read", "thing.read"))
+    hanbit = Tenant.objects.get(slug="hanbit")
+    yield (
+        kit_token(teacher.user, app, hanbit, scope="booking.read", resource=API),
+        kit_token(teacher.user, app, hanbit, scope="booking.read", resource=MCP),
+    )
+
+
+def test_revoked_grant_reaches_the_hook_on_http_and_both_mcp_entries(
+    mcp_entry: str, kit_grant: tuple[str, str], teacher: Membership
+) -> None:
+    from sandcorp_kit.auth.issuer import revoke_grants
+    from tests.oauth import https
+
+    api, mcp = kit_grant
+    revoke_grants(reason="user_inactive", user_id=teacher.user.pk)
+    with _hooked():
+        http = https(Authorization=f"Bearer {api}", **{"X-Tenant": "hanbit"}).get(BOOKINGS)
+        by_mcp = send(mcp_entry, rpc("ping"), token=mcp)
+    assert (http.status_code, by_mcp.status_code) == (401, 401)
+    assert seen == [(BOOKINGS, "revoked"), (ENTRY_PATH[mcp_entry], "revoked")]
+
+
+def test_reason_outside_the_closed_list_is_reported_as_other(
+    mcp_entry: str, idp: FakeIssuer, teacher: Membership
+) -> None:
+    """공개 `register_check` 가 목록 밖 사유로 거부하면 훅은 `other` 를 받는다.
+    보안 기록에는 원래 사유가 남는다."""
+    from sandcorp_kit.auth import tokens
+
+    def deny_all(access: AccessToken) -> None:
+        raise tokens.TokenRejected("app_policy")
+
+    tokens.register_check(deny_all)
+    try:
+        with _hooked():
+            http = _get(_token(idp))
+            by_mcp = send(
+                mcp_entry,
+                rpc("ping"),
+                token=idp.token("idp-teacher", scope="booking.read", aud=MCP),
+            )
+    finally:
+        tokens._checks.remove(deny_all)
+    assert (http.status_code, by_mcp.status_code) == (401, 401)
+    assert seen == [(BOOKINGS, "other"), (ENTRY_PATH[mcp_entry], "other")]
+    assert AuditEvent.objects.filter(
+        action="auth.token.rejected", meta__reason="app_policy"
+    ).exists()

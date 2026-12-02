@@ -68,7 +68,9 @@ def www_authenticate(resource: str, error: str | None = None) -> str:
 
 
 # `ON_BEARER_REJECTED` 가 받는 사유 — 닫힌 목록(spec/modules/auth.md 「토큰 검증」·「주체」).
-# 앞 열한 개는 보안 기록 `meta.reason` 과 같다. 뒤 셋은 MCP 입구가 토큰을 못 받은 까닭이다.
+# `missing`·`outside_protected_paths`·`unverified` 는 MCP 입구가 토큰을 못 받은 까닭이고, `other` 는
+# 공개 `register_check` 가 이 목록 밖의 사유로 거부한 토큰이다(보안 기록에는 원래 사유가 남는다).
+# 나머지는 보안 기록 `meta.reason` 과 같다.
 BearerRejection = Literal[
     "malformed",
     "untrusted_issuer",
@@ -84,6 +86,8 @@ BearerRejection = Literal[
     "unmapped_subject",
     "inactive_user",
     "unknown_client",
+    "revoked",
+    "other",
     "missing",
     "outside_protected_paths",
     "unverified",
@@ -131,7 +135,8 @@ def notify_bearer_rejected(request: HttpRequest, reason: str) -> None:
     try:
         path = auth_settings().on_bearer_rejected
         if path:
-            cast(Callable[[HttpRequest, str], object], import_string(str(path)))(request, reason)
+            known = reason if reason in BEARER_REJECTION_REASONS else "other"
+            cast(Callable[[HttpRequest, str], object], import_string(str(path)))(request, known)
     except Exception as failure:
         log.warning(
             "AUTH['ON_BEARER_REJECTED'] 훅이 %s 로 실패했다(응답은 그대로)", type(failure).__name__

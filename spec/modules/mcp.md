@@ -48,9 +48,9 @@ Streamable HTTP 한 엔드포인트. POST 한 번에 JSON 한 답 — SSE·세�
 | 5 | 토큰 거부(서명·만료·회수 등, auth.md 「토큰 검증」) 또는 `aud` ≠ `RESOURCE` | 401 `invalid_token`, `WWW-Authenticate: Bearer error="invalid_token", …` |
 | 6 | JSON 이 아님 | 400 JSON-RPC `-32700` |
 | 7 | 배열인데 배치를 받지 않는 판 / 빈 배열 / 배열 안에 `initialize` | 400 JSON-RPC `-32600` |
-
-5번의 401 은 응답을 바꾸지 않고 `AUTH["ON_BEARER_REJECTED"]`(auth.md 「주체」 — 거절 사유 훅)에 사유(`missing`·`outside_protected_paths`·`unverified`·`audience`, 미들웨어가 먼저 거절한 것은 그 사유)를 넘긴다. 동기·async 가 같다.
 | 8 | 단일 메시지가 JSON-RPC 2.0 모양이 아님 | 400 JSON-RPC `-32600` |
+
+5번의 401 은 응답을 바꾸지 않고 `AUTH["ON_BEARER_REJECTED"]`(auth.md 「주체」 — 거절 사유 훅)에 사유(`missing`·`outside_protected_paths`·`unverified`·`audience`, 미들웨어가 먼저 거절한 것은 `revoked` 를 포함해 그 사유, 목록 밖은 `other`)를 넘긴다. 동기·async 가 같다.
 
 ### 주체 해석기 `PRINCIPAL_RESOLVER`
 
