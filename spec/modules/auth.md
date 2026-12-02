@@ -197,7 +197,7 @@ authkit `login` 이식. 제공자마다 기능을 선언한다(`ProviderCaps(oid
 - 허용 목록 밖의 값, 그리고 `typ` 헤더가 없는 토큰은 허용 목록이 무엇이든 거부(`typ`)한다. 빈 문자열(`""`)은 `typ` 을 아예 보지 않는다(RFC 9068 을 따르지 않는 IdP 의 마지막 수단).
 - `JWT` 를 허용하면 그 발급자의 ID 토큰이 액세스 토큰 자리에 오는 것을 `typ` 으로는 못 막는다. 같은 `aud`·`client_id`·스코프 검사에 맡겨진다 — 발급자가 액세스 토큰과 ID 토큰의 `aud` 를 가르는지 확인하고 허용한다.
 
-`sub` = `client_id` 면 사람 없는 클라이언트 토큰이다(`client_credentials`).
+사람 없는 클라이언트 토큰(`client_credentials`)의 판정(`AccessToken.is_client`): `client_id` 클레임이 비지 않고, `sub` 가 `client:` + `client_id`(인증 서버의 기계 토큰 — `acct` = `machine`) 이거나 `client_id` 와 같을 때(RFC 9068 §2.2 를 따르는 발급자)만이다. `client:` 로 시작해도 뒤 값이 `client_id` 와 다르면 사람 `sub` 이고, `acct` 클레임이 있는데 `machine` 이 아니면(`member` 등) 클라이언트가 아니다. 클라이언트는 `FederatedClient(iss, client_id)` 로 풀리며 `client_id` 열에는 **접두어 없는** `client_id` 클레임 값을 적는다(`kit_clients federated add <iss> <client_id> …` 의 `<client_id>` 도 그것이다 — `client:` 를 붙이지 않는다).
 
 #### 발급자별 스코프 매핑 `scope_map`
 

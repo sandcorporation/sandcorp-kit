@@ -3,13 +3,16 @@
 가짜 IdP(`FakeIssuer`)가 서명한 at+jwt. 강사는 위임 스코프(토큰 ∩ 역할)만큼, 봇은 배정받은 역할만큼.
 """
 
+import copy
 from datetime import UTC, datetime
 from io import StringIO
+from typing import Any, cast
 
 import pytest
 from booking.models import Booking, Course, Student
+from django.conf import settings
 from django.core.management import call_command
-from django.test import Client
+from django.test import Client, override_settings
 
 from sandcorp_kit.auth import clients
 from sandcorp_kit.auth.jwks import clear_jwks_caches
@@ -20,6 +23,7 @@ from sandcorp_kit.core import ops
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
+from tests.mcp import MCP_RESOURCE, post, rpc
 from tests.people import member
 
 pytestmark = pytest.mark.django_db
@@ -78,6 +82,50 @@ def test_teacher_app_and_settlement_bot_call_the_api() -> None:
         refused = api.get("/api/bookings", headers={"Authorization": f"Bearer {expired}"})
         assert refused.status_code == 401
         assert "resource_metadata=" in refused["WWW-Authenticate"]
+    clear_jwks_caches()
+
+
+def test_auth_server_machine_token_calls_api_and_mcp() -> None:
+    """#187 — 인증 서버의 기계 토큰(`sub=client:<id>`, `acct=machine`, 헤더 `typ=JWT`).
+
+    모양 출처: 인증 서버 저장소(공개) `backend/tests/test_machine_clients.py`·
+    `backend/services/machine_clients.py`·`docs/resource-server-token-validation.md` 12절.
+    클라이언트 principal 로 매핑되어 `/api` 와 `/mcp` 가 200, 사칭 꼴(`client_id` 불일치)은 401.
+    """
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
+    clients.register_client(ISS, "Zf3k-smoke", "viewer", tenant=hanbit, principal=CLI)
+    kit = copy.deepcopy(settings.SANDCORP_KIT)
+    cast(list[dict[str, object]], cast(dict[str, object], kit["AUTH"])["TRUSTED_ISSUERS"])[0][
+        "typ"
+    ] = ["at+jwt", "JWT"]
+    idp = FakeIssuer(
+        ISS,
+        "https://idp.academy.test/.well-known/jwks.json",
+        audience="https://api.academy.test/api",
+        tenant_claim="academy",
+    )
+    where = {"X-Tenant": "hanbit"}
+
+    def machine(client_id: str, sub: str, **claims: Any) -> str:
+        return idp.token(
+            sub, client_id=client_id, scope="booking.read", typ="JWT", acct="machine", **claims
+        )
+
+    def bearer(token: str) -> dict[str, str]:
+        return where | {"Authorization": f"Bearer {token}"}
+
+    clear_jwks_caches()
+    api = Client()
+    with override_settings(SANDCORP_KIT=kit), use_network(idp.network):
+        real = machine("Zf3k-smoke", "client:Zf3k-smoke")
+        assert api.get("/api/bookings", headers=bearer(real)).status_code == 200
+        # MCP 는 자기 자원 URI(`aud`)의 토큰만 받는다.
+        mcp = machine("Zf3k-smoke", "client:Zf3k-smoke", aud=MCP_RESOURCE)
+        listing = rpc("tools/call", {"name": "list_bookings", "arguments": {}})
+        assert post(api, listing, token=mcp, **where).status_code == 200
+        # 사칭: `client:` 만 흉내 내고 `client_id` 는 다른 클라이언트의 것.
+        spoof = machine("someone-else", "client:Zf3k-smoke")
+        assert api.get("/api/bookings", headers=bearer(spoof)).status_code == 401
     clear_jwks_caches()
 
 

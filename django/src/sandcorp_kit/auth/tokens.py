@@ -22,6 +22,10 @@ from sandcorp_kit.core.scopes import is_pattern
 
 EXP_LEEWAY_SECONDS = 30
 ACCESS_TOKEN_TYP = "at+jwt"
+# 기계 토큰(인증 서버, `client_credentials`): `sub` = `client:<client_id>`, `acct` = `machine`.
+MACHINE_SUB_PREFIX = "client:"
+ACCOUNT_KIND_CLAIM = "acct"
+MACHINE_ACCOUNT = "machine"
 REQUIRED_CLAIMS = ("iss", "sub", "aud", "exp", "iat", "jti", "client_id")
 
 
@@ -140,8 +144,20 @@ class AccessToken:
 
     @property
     def is_client(self) -> bool:
-        """사람 없는 클라이언트 토큰(`client_credentials`, RFC 9068 `sub` = `client_id`)."""
-        return self.sub == self.client_id
+        """사람 없는 클라이언트 토큰(`client_credentials`). `client_id` 클레임이 비지 않았고
+
+        - `sub` = `client:` + `client_id`(인증 서버의 기계 토큰), 또는
+        - `sub` = `client_id`(RFC 9068 §2.2 를 그대로 따르는 발급자)
+
+        일 때만이다. `client:` 로 시작하는 `sub` 라도 뒤 값이 `client_id` 와 다르면 사람 `sub` 로
+        본다(사칭 불가). `acct` 클레임이 있고 `machine` 이 아니면(`member` 등) 클라이언트가 아니다.
+        """
+        if not self.client_id:
+            return False
+        acct = self.claims.get(ACCOUNT_KIND_CLAIM)
+        if acct is not None and acct != MACHINE_ACCOUNT:
+            return False
+        return self.sub in (self.client_id, MACHINE_SUB_PREFIX + self.client_id)
 
 
 type TokenCheck = Callable[[AccessToken], None]
