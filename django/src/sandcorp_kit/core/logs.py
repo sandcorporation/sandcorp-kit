@@ -73,9 +73,8 @@ def _redact(value: object, names: frozenset[str], pii: Mapping[str, str]) -> obj
             for k, v in value.items()
         }
     if isinstance(value, (list, tuple)):
-        return type(value)(
-            _redact(v, names, pii) for v in value
-        )  # check_adapters: allow — 목록·튜플
+        items = [_redact(v, names, pii) for v in value]
+        return tuple(items) if isinstance(value, tuple) else items
     return value
 
 
