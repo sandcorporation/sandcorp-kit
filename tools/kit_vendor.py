@@ -526,6 +526,7 @@ def add_deps(repo: Path, projects: Projects, *, python: str) -> None:
 DEMO_TEST_HELPERS = (
     "people.py",
     "social.py",
+    "oidc_hooks.py",
     "oauth.py",
     "mcp.py",
     "mail.py",

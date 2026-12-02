@@ -145,11 +145,14 @@ def record_change(
     changes: Changes,
     meta: Mapping[str, object] | None = None,
     tenant_id: str | None = None,
+    global_row: bool = False,
     using: str = DEFAULT_DB_ALIAS,
 ) -> AuditEvent:
     """업무 변경 한 건(`result=ok`). 업무와 같은 연결·트랜잭션에 쓴다 — 롤백되면 같이 없다.
 
     `track` 이 저장·삭제마다 부른다. 대량 `update()` 는 서비스 함수가 직접 부른다.
+    `tenant_id` 를 주지 않으면 문맥 테넌트다. 테넌트에 속하지 않는 전역 행의 변경은
+    `global_row=True` 로 문맥 테넌트에 들어가지 않게 한다.
     """
     event = build(
         kind=AuditEvent.Kind.CHANGE,
@@ -159,6 +162,10 @@ def record_change(
         target_id=target_id,
         changes=changes,
         meta=meta,
-        tenant_id=tenant_id if tenant_id is not None else current_tenant_id(),
+        tenant_id=None
+        if global_row
+        else tenant_id
+        if tenant_id is not None
+        else current_tenant_id(),
     )
     return save(event, using)

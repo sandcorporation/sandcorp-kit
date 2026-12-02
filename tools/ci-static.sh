@@ -9,7 +9,7 @@
 set -u
 mode="${1:-all}"
 dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/ci-static"
-names=(ruff-check ruff-format mypy tenancy transitions effects adapters)
+names=(ruff-check ruff-format mypy tenancy transitions effects adapters clients)
 cmds=(
   "uv run --no-sync ruff check . ../tools"
   "uv run --no-sync ruff format --check . ../tools"
@@ -18,6 +18,7 @@ cmds=(
   "uv run --no-sync python ../tools/check_transitions.py src example"
   "uv run --no-sync python ../tools/check_effects.py src example"
   "uv run --no-sync python ../tools/check_adapters.py src example"
+  "uv run --no-sync python ../tools/check_clients.py src example"
 )
 
 bytecode() {
