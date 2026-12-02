@@ -486,15 +486,30 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-          cache: gradle
-          cache-dependency-path: |
-            spring/**/gradle.lockfile
-            spring/gradle/wrapper/gradle-wrapper.properties
-            spring/gradle/libs.versions.toml
+      # 의존성·래퍼·빌드 캐시(`org.gradle.caching`). setup-java 의 `cache: gradle` 은 잡이 실패하면 저장하지 않아, 콜드 첫 실행이 3분을 넘기면 캐시가 영영 안 생긴다 —
+      # 복원·저장을 나눠 저장은 `always()`. 키에 커밋을 넣어 소스가 바뀐 뒤의 빌드 산출물도 다음 실행이 받는다.
+      - id: gradle-cache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('spring/**/gradle.lockfile', 'spring/gradle/wrapper/gradle-wrapper.properties', 'spring/gradle/libs.versions.toml') }}-${{ github.sha }}
+          restore-keys: |
+            gradle-${{ runner.os }}-${{ hashFiles('spring/**/gradle.lockfile', 'spring/gradle/wrapper/gradle-wrapper.properties', 'spring/gradle/libs.versions.toml') }}-
       - name: 빌드·시험·벡터
+        timeout-minutes: 2
         run: ./gradlew build
       - name: 납품 묶음(공개 저장소만 + vendor/maven, 잠금·검증 해시 strict, 오프라인 재시험)
         run: tools/vendor-check.sh "$RUNNER_TEMP/spring-vendor"
+      - name: Gradle 캐시 저장
+        if: always() && steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('spring/**/gradle.lockfile', 'spring/gradle/wrapper/gradle-wrapper.properties', 'spring/gradle/libs.versions.toml') }}-${{ github.sha }}
 
   # 행렬 전체의 결과를 모은 필수 검사 하나. 초안은 계획 밖 잡의 건너뜀을 허용, ready 는 불허.
   pr-check:
