@@ -335,6 +335,61 @@
       }
     },
     {
+      "name": "refresh_reused_within_grace_without_resource",
+      "settings": {
+        "REFRESH_REUSE_GRACE": 30
+      },
+      "refresh": {
+        "resource": null
+      },
+      "reuse_refresh": true,
+      "reuse_after": 10,
+      "expect": {
+        "stage": "refresh",
+        "status": 200,
+        "error": null,
+        "redirect": false,
+        "same_successor": true,
+        "successor_after": "ok"
+      }
+    },
+    {
+      "name": "refresh_reused_within_grace_other_resource",
+      "settings": {
+        "REFRESH_REUSE_GRACE": 30
+      },
+      "refresh": {
+        "resource": "https://api.academy.test/mcp"
+      },
+      "reuse_refresh": true,
+      "reuse_after": 10,
+      "expect": {
+        "stage": "refresh",
+        "status": 400,
+        "error": "invalid_target",
+        "redirect": false,
+        "successor_after": "ok"
+      }
+    },
+    {
+      "name": "refresh_reused_within_grace_other_client",
+      "settings": {
+        "REFRESH_REUSE_GRACE": 30
+      },
+      "refresh": {
+        "client_id": "other-app"
+      },
+      "reuse_refresh": true,
+      "reuse_after": 10,
+      "expect": {
+        "stage": "refresh",
+        "status": 400,
+        "error": "invalid_grant",
+        "redirect": false,
+        "successor_after": "invalid_grant"
+      }
+    },
+    {
       "name": "refresh_resource_differs",
       "refresh": {
         "resource": "https://api.academy.test/mcp"

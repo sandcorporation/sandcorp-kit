@@ -389,7 +389,7 @@ class _RefreshGrant(grants.RefreshTokenGrant):
     INCLUDE_NEW_REFRESH_TOKEN = True
 
     def authenticate_refresh_token(self, refresh_token: str) -> _Refresh | None:
-        found = issuer.find_refresh_token(refresh_token)
+        found = issuer.find_refresh_token(refresh_token, cast(KitClient, self.request.client).row)
         return None if found is None else _Refresh(found[0], refresh_token, found[1])
 
     def validate_token_request(self) -> None:

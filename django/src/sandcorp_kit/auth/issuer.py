@@ -195,9 +195,12 @@ def new_refresh_token(family: RefreshTokenFamily, *, rotated_from: str | None = 
     return value
 
 
-def find_refresh_token(value: str) -> tuple[RefreshToken, bool] | None:
+def find_refresh_token(
+    value: str, client: OAuthClient | None = None
+) -> tuple[RefreshToken, bool] | None:
     """리프레시 토큰 행을 잠가 찾는다 → `(행, 유예 재전송인가)`. 이미 쓴 토큰이면 재사용 — 유예
-    안이고 후속 토큰이 아직 안 쓰였으면 재전송(후속 토큰을 그대로), 아니면 패밀리 폐기 + None."""
+    안이고 후속 토큰이 아직 안 쓰였고 낸 쪽이 그 패밀리의 클라이언트(`client`)면 재전송(후속
+    토큰을 그대로), 아니면 패밀리 폐기 + None."""
     row = (
         RefreshToken.objects.select_for_update()
         .select_related("family", "family__client", "family__user", "family__tenant")
@@ -210,7 +213,7 @@ def find_refresh_token(value: str) -> tuple[RefreshToken, bool] | None:
     if family.revoked_at is not None:
         return None
     if row.used_at is not None:
-        if _is_graced_replay(row, value):
+        if client is not None and family.client_id == client.pk and _is_graced_replay(row, value):
             return row, True
         family.revoked_at = now()
         family.revoke_reason = "reuse"

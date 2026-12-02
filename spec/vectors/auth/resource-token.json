@@ -295,6 +295,41 @@
       }
     },
     {
+      "name": "typ_jwt_allowed_id_token_shape_aud_is_client_id",
+      "issuer_config": {
+        "typ": [
+          "at+jwt",
+          "JWT"
+        ]
+      },
+      "typ": "JWT",
+      "claims": {
+        "aud": "app-1",
+        "client_id": null
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "claims"
+      }
+    },
+    {
+      "name": "typ_jwt_allowed_id_token_shape_aud_is_resource",
+      "issuer_config": {
+        "typ": [
+          "at+jwt",
+          "JWT"
+        ]
+      },
+      "typ": "JWT",
+      "claims": {
+        "client_id": null
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "claims"
+      }
+    },
+    {
       "name": "alg_hs256",
       "sign": "hs256",
       "expect": {
