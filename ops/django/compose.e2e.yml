@@ -3,7 +3,7 @@ x-mail: &mail
   EMAIL_HOST: mailhog
   EMAIL_PORT: "1025"
   EMAIL_USE_TLS: "0"
-  KIT_WATCHDOG_INTERVAL: "60"
+  KIT_WATCHDOG_INTERVAL: "${KIT_WATCHDOG_INTERVAL:-60}"
 
 services:
   mailhog:

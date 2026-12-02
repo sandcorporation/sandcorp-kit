@@ -111,3 +111,4 @@ SANDCORP_KIT = {
 | `HANDOVER.md` | 인수인계 순서 |
 
 종단 시험(`ops/e2e.sh`): 빈 VM → 올리기 → `kit_check --deploy` → `demo_seed` → 백업 → 복원 점검 → 워커 정지 후 10분 안에 운영자 메일 1통(MailHog), 30분 동안 추가 0통 → 감시 정지에도 `/readyz` 불변.
+PR 검사(작업마다 3분 안)는 `E2E_FAST=1` 로 같은 길을 줄여 돈다: 워커를 세운 뒤 박동 기록(`WorkerHeartbeat`)을 10분 전으로 돌려 90초 임계를 기다리지 않고 감시가 알리게 하고(알림 1통 확인), 「추가 0통」은 시간이 아니라 감시 바퀴 수(`E2E_QUIET_CYCLES`, 기본 5바퀴 — `KIT_WATCHDOG_INTERVAL=3`)로 센다. 실시간 90초·30분 판정은 `E2E_FAST` 없이 돌린 전체 길이다.
