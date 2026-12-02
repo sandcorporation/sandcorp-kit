@@ -7,7 +7,11 @@ HTTP 규약: [`openapi/audit.yaml`](../openapi/audit.yaml). 이벤트: 없음(�
 
 ```python
 SANDCORP_KIT = {
-    "AUDIT": {"HASH_CHAIN": True},  # 기본 False. 켜면 행마다 앞 행 해시를 잇는다
+    "AUDIT": {
+        "HASH_CHAIN": True,                  # 기본 False. 켜면 행마다 앞 행 해시를 잇는다
+        "TRUSTED_PROXIES": ["10.0.0.0/8"],   # 기본 []. 요청 IP 를 `X-Forwarded-For` 에서 읽을 프록시(CIDR)
+        "IP_STORAGE": "raw",                 # 기본 raw. raw · truncate · hash · omit (「요청 IP」)
+    },
 }
 MIDDLEWARE = [
     ...,
@@ -35,7 +39,7 @@ MIDDLEWARE = [
 | `changes` | `{필드: [이전, 이후]}` | 바뀐 필드만. 만들 때 이전 `null`, 지울 때 이후 `null`. `secret` 필드는 `["***","***"]` |
 | `meta` | JSON 객체 | 보안 기록은 `reason`(거부 까닭 코드)을 담는다. `secret` 필드 이름의 키는 값이 `***` 로 바뀐다. AI 초안이면 `ai_draft`(M5) |
 | `request_id` | 문자열 | 감사 문맥의 요청 id |
-| `ip` | 문자열 | 요청의 `REMOTE_ADDR`(`X-Forwarded-For` 는 믿지 않는다). privacy 마스킹은 K30 |
+| `ip` | 문자열(45자 이하) | 요청 IP — 「요청 IP」 의 규칙으로 읽고 `IP_STORAGE` 로 **줄인** 값. 요청 밖 문맥은 `""` |
 | `result` | `ok`·`denied`·`error` | 업무 변경은 `ok`, 보안 기록은 `denied` |
 | `chain`·`chain_seq`·`prev_hash`·`row_hash` | | 「해시 사슬」. 사슬이 꺼져 있으면 `""`·null·`""`·`""` |
 
@@ -55,8 +59,35 @@ MIDDLEWARE = [
 누가·어느 요청·어디서를 기록에 붙인다.
 
 - 요청: `AuditMiddleware` 가 연다. `request_id` 는 들어온 `X-Request-ID` 가 `[A-Za-z0-9._-]{1,64}` 이면 그것, 아니면 새 ULID. 응답 헤더 `X-Request-ID` 로 돌려준다. 주체는 테넌트 미들웨어가 정한 요청 주체를 **쓸 때** 읽는다.
-- 요청 밖(작업·MCP·가져오기·AI): `with audit_context(principal, request_id=…, ip=…):`. 출처는 그 주체의 `via` 다.
+- 요청 밖(작업·MCP·가져오기·AI): `with audit_context(principal, request_id=…, ip=…):`. 출처는 그 주체의 `via` 다. `ip` 는 **줄이기 전** 주소이고 `IP_STORAGE` 가 여기서도 같게 적용된다. 바깥 문맥의 `request_id`·`ip` 를 잇는 곳(가져오기·MCP)은 `inherit=<바깥 문맥>` — 이미 줄어든 값이라 다시 줄이지 않는다(해시를 두 번 하면 같은 요청의 행이 서로 다른 값이 된다).
 - `audit_context(…, meta={…})` 의 `meta` 는 그 문맥의 모든 기록 `meta` 에 더해진다(기록 자체의 `meta` 가 이긴다). 가져오기 확정은 요청 안에서 주체를 `via=import` 로 바꾸고 `meta.import_job` 을 단다(sheets.md).
+
+## 요청 IP
+
+감사는 추가만 하므로(UPDATE 없음) 탈퇴·삭제 요청 때 IP 를 나중에 지울 수 없다. 그래서 **저장하는 순간**에 줄인다 — 요청 문맥을 만들 때 한 곳에서 적용해 `AuditContext.ip` 에 이미 줄어든 값이 들어가고, `record_change`·`record_security`(별도 연결)·MCP·가져오기는 그 값을 그대로 쓴다.
+
+**읽기 — `TRUSTED_PROXIES`** (CIDR 목록, 기본 비어 있음)
+
+| 상황 | 쓰는 주소 |
+|---|---|
+| 목록이 비었다 | `REMOTE_ADDR`. `X-Forwarded-For` 는 믿지 않는다(지금 동작) |
+| `REMOTE_ADDR` 가 목록 밖이다 | `REMOTE_ADDR`. 헤더는 무시 |
+| 목록 안이다 | `X-Forwarded-For` 를 **오른쪽부터** 읽어 신뢰 프록시를 건너뛴 첫 주소. 왼쪽 값은 클라이언트가 위조할 수 있어 그 오른쪽에서 멈춘다 |
+| 읽는 중 빈 값·주소가 아닌 값·포트나 영역(`%`)이 붙은 값을 만났다 | 헤더 전체를 버리고 `REMOTE_ADDR` |
+| 헤더가 없거나 모두 신뢰 프록시다 | `REMOTE_ADDR` |
+
+IPv4 매핑 IPv6(`::ffff:a.b.c.d`)는 IPv4 로 본다. 쓰는 주소는 정규 표기(소문자·`::` 압축)다. 항목이 CIDR 이 아니면 기동 때 `kit_audit.E002`(목록이 아니어도 같다) — 검사를 건너뛰고 런타임에 와도 그 항목은 믿지 않는다.
+
+**저장 — `IP_STORAGE`** (기본 `raw`, 지금 동작)
+
+| 값 | 저장 |
+|---|---|
+| `raw` | 주소 그대로 |
+| `truncate` | IPv4 마지막 8비트(/24)·IPv6 뒤 80비트(/48)를 0으로: `198.51.100.0`·`2001:db8:1234::`. 주소로 읽을 수 없으면 `""` |
+| `hash` | `HMAC-SHA256(key = SHA-256("sandcorp-kit:audit:ip:" + SECRET_KEY), 정규 표기)` 16진의 **앞 32자**(`ip` 칸 45자에 맞춘다). 같은 주소는 같은 값. 새 비밀을 두지 않는다 |
+| `omit` | `""` |
+
+빈 주소는 모든 형식에서 `""`(요청 밖 문맥은 IP 가 없다). 모르는 값은 기동 때 `kit_audit.E001` — 런타임에 와도 `omit` 처럼 닫힌다.
 
 ## 두 저장 경로
 

@@ -9,6 +9,7 @@ from collections.abc import Callable
 from django.http import HttpRequest, HttpResponse
 
 from sandcorp_kit.audit.context import AuditContext, enter
+from sandcorp_kit.audit.ip import client_ip, store
 from sandcorp_kit.core.ids import new_ulid
 from sandcorp_kit.core.tenancy import request_principal
 
@@ -29,8 +30,9 @@ class AuditMiddleware:
     def __call__(self, request: HttpRequest) -> HttpResponse:
         ctx = AuditContext(
             request_id=request_id_of(request),
-            # 키트는 X-Forwarded-For 를 믿지 않는다. 프록시 뒤라면 REMOTE_ADDR 를 바로잡아 둔다.
-            ip=request.META.get("REMOTE_ADDR", ""),
+            # `X-Forwarded-For` 는 `TRUSTED_PROXIES` 가 있을 때만, 신뢰 프록시가 건넨 것만 읽는다.
+            # 저장 형식(`IP_STORAGE`)은 여기서 한 번 적용한다 — 문맥의 `ip` 는 이미 줄어든 값.
+            ip=store(client_ip(request)),
             principal_of=lambda: request_principal(request),
             anonymous_via="web",
         )
