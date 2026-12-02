@@ -20,6 +20,8 @@ from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.jobs.models import WHOLE, JobRun
 
+pytestmark = pytest.mark.jobs_step  # 워커 한 바퀴의 jobs 단계를 켠다(conftest.py)
+
 TWO_AM = datetime(2026, 3, 4, 17, 0, tzinfo=UTC)  # 서울 3월 5일 02:00
 KEY = "booking.expire_unpaid"
 

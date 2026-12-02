@@ -284,6 +284,7 @@ def test_worker_opens_scope_per_outbox_row(
     assert first is not None and second is not None and first is not second
 
 
+@pytest.mark.jobs_step
 def test_kit_jobs_tenant_sub_runs_each_open_scope(
     hanbit: Tenant, dasan: Tenant, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -160,6 +160,43 @@ def _kit_testing(django_test_environment: None) -> None:
     setting_changed.connect(_keep_testing, dispatch_uid="sandcorp-kit-testing")
 
 
+@pytest.fixture(autouse=True)
+def _worker_without_jobs_step(request: pytest.FixtureRequest) -> Generator[None]:
+    """워커 한 바퀴의 jobs 몫(`jobs.runner.step`)은 시험마다 빈 DB 에서 등록 작업 17 개를
+    계획·집기·실행해 질의 200 개·0.2초를 쓴다 — 워커를 outbox 때문에 부르는 시험(수백 건)이
+    전부 치렀고 전체 시험 시간의 약 30% 였다. 작업(jobs)을 다루는 시험만
+    `@pytest.mark.jobs_step` 으로 켠다. 계획·집기·실행은 `jobs.runner` 를 직접 부르는 시험이
+    그대로 본다."""
+    from sandcorp_kit.core import worker
+    from sandcorp_kit.jobs import runner
+
+    if request.node.get_closest_marker("jobs_step") is not None:
+        yield
+        return
+    # 목록 객체를 잡아 둔다 — 시험이 `monkeypatch` 로 속성을 바꿨다면 해제 순서상 그 전에 닿는다.
+    steps = worker._extra_steps
+    saved = list(steps)
+    steps[:] = [step for step in saved if step is not runner.step]
+    try:
+        yield
+    finally:
+        steps[:] = saved
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _cached_pem_loading() -> Generator[None]:
+    """같은 PEM 을 읽는 데 RSA 2048 은 11ms 다 — 시험은 고정 키를 시험마다 새로 넣고 서명
+    때마다 읽어 전체 시험의 3% 를 썼다. 시험에서만 (PEM, 알고리즘) 별로 한 번만 읽는다
+    (키 객체는 바뀌지 않는다)."""
+    import functools
+
+    from sandcorp_kit.auth import keys
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(keys, "_load", functools.cache(keys._load))
+        yield
+
+
 def _no_outside(host: str, port: int) -> list[str]:
     raise OSError(f"시험은 바깥에 나가지 않는다: {host}:{port} — FakeNetwork·FakeHttp 를 넘긴다")
 

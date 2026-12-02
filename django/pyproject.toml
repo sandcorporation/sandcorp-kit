@@ -52,6 +52,9 @@ DJANGO_SETTINGS_MODULE = "tests.settings"
 pythonpath = ["example", "."]
 testpaths = ["tests", "example/tests"]
 addopts = "--strict-markers --strict-config"
+markers = [
+    "jobs_step: 워커 한 바퀴에 jobs 단계(등록 작업 계획·집기·실행)를 켠다 — conftest.py 의 _worker_without_jobs_step",
+]
 # 멈춤 방지용 벽시계 한도. 본문 CPU 한도는 conftest.py.
 timeout = 10
 filterwarnings = ["error"]

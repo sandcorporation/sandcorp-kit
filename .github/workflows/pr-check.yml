@@ -61,18 +61,6 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.postgres) }}
-    services:
-      db:
-        image: postgres:${{ matrix.db }}
-        env:
-          POSTGRES_HOST_AUTH_METHOD: trust
-        ports: ["5432:5432"]
-        # 자료 폴더는 tmpfs — 디스크 동기화가 없어 트랜잭션 시험의 teardown(flush 의 TRUNCATE)이
-        # 1초 → 0.1초, 시험 DB 만들기 6초 → 2.4초(로컬 실측). 14·16·17 은 자료 폴더가 같다.
-        options: >-
-          --tmpfs /var/lib/postgresql/data
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 2s --health-timeout 5s --health-retries 30
     env:
       DB_ENGINE: postgres
       DB_USER: postgres
@@ -85,6 +73,16 @@ jobs:
       run:
         working-directory: django
     steps:
+      # DB 는 서비스 컨테이너 대신 첫 단계에서 백그라운드로 띄워 설치·정적 검사와 겹친다(이미지 받기·기동
+      # 10초가 사라진다). 자료 폴더는 tmpfs·fsync 끔 — 트랜잭션 시험의 teardown(flush 의 TRUNCATE)이
+      # 1초 → 0.1초, 시험 DB 만들기 6초 → 2.4초(로컬 실측). 호스트 네트워크라 docker-proxy 를 거치지 않는다.
+      - name: DB 띄우기(백그라운드)
+        working-directory: .
+        run: >-
+          (docker run -d --name ci-db --network host --tmpfs /var/lib/postgresql/data
+          -e POSTGRES_HOST_AUTH_METHOD=trust postgres:${{ matrix.db }}
+          -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c jit=off
+          >/dev/null 2>&1 &)
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.0
         with:
@@ -97,6 +95,13 @@ jobs:
       - run: uv run --no-sync python ../tools/check_transitions.py src example
       - run: uv run --no-sync python ../tools/check_effects.py src example
       - run: uv run --no-sync python ../tools/check_adapters.py src example
+      - name: DB 준비 기다리기
+        run: |
+          for _ in $(seq 120); do
+            docker exec ci-db pg_isready -q -U postgres -h 127.0.0.1 && exit 0
+            sleep 0.5
+          done
+          docker logs ci-db | tail -20; exit 1
       # 느린 시험 30 개(--durations)와 칸별 시험 수·본문 CPU 상위(junit)를 로그·요약에 남긴다(#150).
       - run: uv run --no-sync pytest -rs --durations=30 --junitxml=junit.xml
       - if: always()
@@ -114,20 +119,6 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.mysql) }}
-    services:
-      db:
-        image: mysql:${{ matrix.db }}
-        env:
-          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
-          MYSQL_DATABASE: sandcorp_kit
-        ports: ["3306:3306"]
-        # TCP 로 확인한다. 초기화 중의 임시 서버는 TCP 를 열지 않는다.
-        # 자료 폴더는 tmpfs — 8.0 의 원자 DDL 이 문장마다 디스크 동기화를 해 시험 DB migrate 가
-        # 10초(pytest-timeout) 근처였다(work 에서 디스크 11초 · tmpfs 2.8초).
-        options: >-
-          --tmpfs /var/lib/mysql
-          --health-cmd "mysqladmin ping -h 127.0.0.1"
-          --health-interval 3s --health-timeout 5s --health-retries 40
     env:
       DB_ENGINE: mysql
       DB_USER: root
@@ -139,6 +130,17 @@ jobs:
       run:
         working-directory: django
     steps:
+      # DB 는 첫 단계에서 백그라운드로 띄운다(PostgreSQL 칸과 같은 까닭). 자료 폴더 tmpfs — 8.0 의 원자 DDL 이
+      # 문장마다 디스크 동기화를 해 시험 DB migrate 가 10초(pytest-timeout) 근처였다(work 에서 디스크 11초 ·
+      # tmpfs 2.8초). 이진 로그·performance_schema 를 끄고 로그 쓰기를 미룬다(시험 DB 라 내구성이 필요 없다).
+      - name: DB 띄우기(백그라운드)
+        working-directory: .
+        run: >-
+          (docker run -d --name ci-db --network host --tmpfs /var/lib/mysql
+          -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -e MYSQL_DATABASE=sandcorp_kit mysql:${{ matrix.db }}
+          --skip-log-bin --performance-schema=OFF --innodb-flush-log-at-trx-commit=0
+          --innodb-doublewrite=OFF --skip-name-resolve
+          >/dev/null 2>&1 &)
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.0
         with:
@@ -152,6 +154,14 @@ jobs:
       - run: uv run --no-sync python ../tools/check_transitions.py src example
       - run: uv run --no-sync python ../tools/check_effects.py src example
       - run: uv run --no-sync python ../tools/check_adapters.py src example
+      - name: DB 준비 기다리기
+        run: |
+          # TCP 로 확인한다. 초기화 중의 임시 서버는 TCP 를 열지 않는다.
+          for _ in $(seq 240); do
+            docker exec ci-db mysqladmin ping -h 127.0.0.1 --silent && exit 0
+            sleep 0.5
+          done
+          docker logs ci-db | tail -20; exit 1
       # 느린 시험 30 개(--durations)와 칸별 시험 수·본문 CPU 상위(junit)를 로그·요약에 남긴다(#150).
       - run: uv run --no-sync pytest -rs --durations=30 --junitxml=junit.xml
       - if: always()

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import functools
 import hashlib
 import json
 import urllib.parse
@@ -77,7 +78,9 @@ _RECORDED_FILES = {
 }
 
 
+@functools.cache
 def fixed_rsa_key() -> RSAPrivateKey:
+    """시험 고정 RSA 키 — 읽는 데 11ms 라 한 번만 읽는다(키 객체는 바뀌지 않는다)."""
     key = serialization.load_pem_private_key(TEST_RSA_PEM.encode(), password=None)
     assert isinstance(key, RSAPrivateKey)
     return key

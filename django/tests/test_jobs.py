@@ -28,6 +28,8 @@ from sandcorp_kit.notify import slots
 from sandcorp_kit.notify.fake import FakeChannel, SimulatedCrash
 from sandcorp_kit.notify.models import Template
 
+pytestmark = pytest.mark.jobs_step  # 워커 한 바퀴의 jobs 단계를 켠다(conftest.py)
+
 # 서울 02:00 = UTC 전날 17:00
 SLOT = datetime(2026, 3, 1, 17, 0, tzinfo=UTC)
 SINGLE = {**settings.SANDCORP_KIT, "TENANCY": "single"}
