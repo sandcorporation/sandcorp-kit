@@ -4,7 +4,7 @@ import {
   expectLaidOut,
   expectNoHorizontalOverflow,
   expectNoSeriousA11y,
-  signIn,
+  signInThroughForm,
   themeOf,
 } from "./support";
 
@@ -30,7 +30,7 @@ async function capture(page: Page, name: string, required: readonly Locator[]): 
 
 test("대시보드", async ({ page }) => {
   const errors = collectConsoleErrors(page);
-  await signIn(page, "director");
+  await signInThroughForm(page, "director");
   await expect(page.getByRole("region", { name: "확정 대기" })).toBeVisible();
   await capture(page, "dashboard", [
     page.getByRole("heading", { name: "대시보드", level: 1 }),
@@ -49,7 +49,7 @@ test("대시보드 — AI 요약 빈 상태", async ({ page }, info) => {
     const response = await route.fetch();
     await route.fulfill({ response, json: { ...(await response.json()), summary: null } });
   });
-  await signIn(page, "director");
+  await signInThroughForm(page, "director");
   await expect(page.getByText("오늘 요약이 없습니다")).toBeVisible();
   await capture(page, "dashboard-empty", [
     page.getByRole("heading", { name: "AI 요약" }),
@@ -59,7 +59,7 @@ test("대시보드 — AI 요약 빈 상태", async ({ page }, info) => {
 
 test("예약 목록", async ({ page }) => {
   const errors = collectConsoleErrors(page);
-  await signIn(page, "director", "/bookings");
+  await signInThroughForm(page, "director", "/bookings");
   const table = page.getByRole("table", { name: "예약 목록" });
   await expect(table.getByRole("link", { name: "가*****김" })).toBeVisible();
   await capture(page, "list", [
@@ -83,7 +83,7 @@ test("예약 목록", async ({ page }) => {
 
 test("예약 상세", async ({ page }) => {
   const errors = collectConsoleErrors(page);
-  await signIn(page, "director", "/bookings");
+  await signInThroughForm(page, "director", "/bookings");
   await page
     .getByRole("table", { name: "예약 목록" })
     .getByRole("link", { name: "가*****김" })
@@ -99,7 +99,7 @@ test("예약 상세", async ({ page }) => {
 
 test("자동화", async ({ page }) => {
   const errors = collectConsoleErrors(page);
-  await signIn(page, "director", "/automation");
+  await signInThroughForm(page, "director", "/automation");
   const tabs = page.getByRole("tablist", { name: "실행 기록" });
   await expect(tabs.getByRole("tab", { name: "승인 대기 3" })).toBeVisible();
   await capture(page, "automation", [

@@ -1,5 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { collectConsoleErrors, expectNoHorizontalOverflow, signIn } from "./support";
+import {
+  collectConsoleErrors,
+  expectNoHorizontalOverflow,
+  signIn,
+  signInThroughForm,
+} from "./support";
 
 test("원장: 예약 목록 — 연락처 열·검색·상태 칩·엑셀 내보내기", async ({ page }) => {
   const errors = collectConsoleErrors(page);
@@ -78,7 +83,7 @@ test("열람자: 상세는 읽기 전용, 이력 없음", async ({ page }) => {
 });
 
 test("로그인 next 는 같은 출처 길만 따른다", async ({ page, baseURL }) => {
-  await signIn(page, "viewer", "/\\evil.example/x");
+  await signInThroughForm(page, "viewer", "/\\evil.example/x");
   expect(page.url()).toBe(`${baseURL}/`);
 });
 
@@ -103,7 +108,8 @@ test("로그인 next 벡터 — 바깥 출처는 기본 경로로", async ({ pag
     await page.getByLabel("아이디").fill("viewer");
     await page.getByLabel("비밀번호").fill("x");
     await page.getByRole("button", { name: "로그인" }).click();
-    await page.waitForURL((url) => url.pathname !== "/login");
+    // 판정은 착지한 주소뿐이다 — 착지 화면이 다 그려지기(load)까지 기다리지 않는다.
+    await page.waitForURL((url) => url.pathname !== "/login", { waitUntil: "commit" });
     const landed = new URL(page.url());
     expect([JSON.stringify(next), landed.origin, landed.pathname]).toEqual([
       JSON.stringify(next),

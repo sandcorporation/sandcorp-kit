@@ -15,6 +15,12 @@ const THEMES: readonly Theme[] = picked.length
   ? ALL_THEMES.filter((t) => picked.includes(t))
   : ALL_THEMES;
 const DJANGO_PORT = 8765;
+// CI 는 Django(마이그레이션·씨앗)를 설치와 겹쳐 미리 띄운다(`KIT_E2E_DJANGO_UP=1`, pr-check.yml `web`).
+const djangoUp = process.env.KIT_E2E_DJANGO_UP === "1";
+// 시험마다 새 브라우저 컨텍스트 대신 한 컨텍스트를 비워서(쿠키·저장소·가로채기·창 크기) 다시 쓴다 —
+// Playwright 의 컨텍스트 재사용 모드. HTTP·코드 캐시가 남아 화면마다 JS 를 다시 받고 컴파일하지 않는다.
+// 앱은 쿠키 말고 브라우저 저장소를 쓰지 않는다. 워커는 프로젝트마다 따로라 타입·창 설정이 섞이지 않는다.
+process.env.PW_TEST_REUSE_CONTEXT ??= "1";
 // 포트는 타입마다 고정이다(일부만 돌려도 같다).
 const port = (theme: Theme) => 3101 + ALL_THEMES.indexOf(theme);
 const origins = THEMES.map((theme) => `http://localhost:${port(theme)}`).join(",");
@@ -36,7 +42,8 @@ export default defineConfig({
   expect: {
     timeout: 5_000,
     // 비율 허용치는 넓은 장에서 작은 영역 변화를 덮는다 — 화소 수로 둔다. 로컬과 CI 는 같은
-    // Playwright 이미지(`mcr.microsoft.com/playwright:v<@playwright/test 판>-noble`)에서 찍는다.
+    // Playwright 이미지(`mcr.microsoft.com/playwright:v<@playwright/test 판>-noble`)의 브라우저로 찍는다
+    // (CI 는 그 이미지에서 `playwright run-server` 를 띄우고 `PW_TEST_CONNECT_WS_ENDPOINT` 로 붙는다).
     toHaveScreenshot: { maxDiffPixels: 30, threshold: 0.2, animations: "disabled" },
   },
   projects: THEMES.flatMap((theme): Project[] => {
@@ -64,7 +71,7 @@ export default defineConfig({
       url: `http://127.0.0.1:${DJANGO_PORT}/healthz`,
       env: { DJANGO_PORT: String(DJANGO_PORT), DEMO_WEB_ORIGINS: origins },
       timeout: 120_000,
-      reuseExistingServer: false,
+      reuseExistingServer: djangoUp,
     },
     ...THEMES.map((theme) => ({
       command: `npx next start -p ${port(theme)}`,

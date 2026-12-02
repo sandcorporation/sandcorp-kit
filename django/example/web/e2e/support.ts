@@ -3,7 +3,26 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 export const PASSWORD = "demo-pass-1234";
 
+/**
+ * 세션 로그인을 API 로 한다(CSRF 쿠키 → 로그인 POST → 이동). 로그인 화면(페이지 적재·입력·클릭)을 거치지
+ * 않아 시험마다 약 0.3초가 준다. 로그인 화면 자체를 보는 시험만 `signInThroughForm` 을 쓴다.
+ */
 export async function signIn(page: Page, username: string, next = "/"): Promise<void> {
+  const csrf = await page.request.get("/kit/auth/csrf/");
+  expect(csrf.status(), "CSRF 쿠키").toBe(204);
+  const token = (await page.context().cookies()).find((c) => c.name === "csrftoken")?.value;
+  expect(token, "csrftoken 쿠키").toBeTruthy();
+  const response = await page.request.post("/kit/auth/login/", {
+    headers: { "X-CSRFToken": token ?? "" },
+    data: { username, password: PASSWORD },
+  });
+  expect(response.status(), `로그인 POST ${response.status()} (${username})`).toBe(200);
+  await page.goto(next);
+  await expect(page.getByRole("navigation", { name: "주 메뉴" })).toBeVisible();
+}
+
+/** 로그인 화면으로 로그인한다 — 화면의 `next` 처리·입력·오류 표시를 보는 시험용. */
+export async function signInThroughForm(page: Page, username: string, next = "/"): Promise<void> {
   await page.goto(`/login?next=${encodeURIComponent(next)}`);
   await page.getByLabel("아이디").fill(username);
   await page.getByLabel("비밀번호").fill(PASSWORD);
@@ -86,9 +105,15 @@ export async function expectLaidOut(page: Page, required: readonly Locator[]): P
   expect(overlaps).toEqual([]);
 }
 
-/** 접근성 심각(serious·critical) 위반 0(M8 ⑤). */
+/**
+ * 접근성 심각(serious·critical) 위반 0(M8 ⑤).
+ *
+ * 단일 프레임 모드(`setLegacyMode`)로 돈다 — 기본 모드는 프레임마다 `runPartial` 뒤 빈 페이지를 하나 더
+ * 열어 axe 를 다시 주입하고 `finishRun` 한다(화면당 약 0.2초 더). 데모 화면에는 iframe 이 없어 결과가 같다
+ * (화면 6 × 타입 3 에서 위반·통과·미확정 목록 일치 확인, #151).
+ */
 export async function expectNoSeriousA11y(page: Page): Promise<void> {
-  const result = await new AxeBuilder({ page }).analyze();
+  const result = await new AxeBuilder({ page }).setLegacyMode().analyze();
   const serious = result.violations
     .filter((v) => v.impact === "serious" || v.impact === "critical")
     .flatMap((v) =>

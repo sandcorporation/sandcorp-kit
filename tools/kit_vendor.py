@@ -327,8 +327,8 @@ def build_kit(vendor: Path) -> None:
     run(["uv", "build", "--quiet", "--out-dir", str(_fresh(vendor / "python"))], ROOT / "django")
     ui = ROOT / "ui"
     if not (ui / "node_modules").is_dir():
-        run(["npm", "ci", "--no-audit", "--no-fund"], ui)
-    run(["npm", "run", "build"], ui)
+        run(["pnpm", "install", "--frozen-lockfile"], ui)
+    run(["pnpm", "run", "build"], ui)
     run(["npm", "pack", "--silent", "--pack-destination", str(_fresh(vendor / "npm"))], ui)
     source = _fresh(vendor / "src") / f"sandcorp-kit-{found.django}.tar.gz"
     run(

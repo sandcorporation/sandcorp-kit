@@ -24,7 +24,7 @@ jobs:
   plan:
     name: 계획
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 3
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
       selected: ${{ steps.plan.outputs.selected }}
@@ -40,6 +40,9 @@ jobs:
         with:
           fetch-depth: 2
       - id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
         run: |
           if [ "$EVENT_NAME" = pull_request ]; then
             git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed"
@@ -47,28 +50,19 @@ jobs:
             : > "$RUNNER_TEMP/changed"
           fi
           python3 tools/ci_gate.py plan < "$RUNNER_TEMP/changed"
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          DRAFT: ${{ github.event.pull_request.draft }}
+      # 모든 작업이 3분 안(timeout-minutes ≤ 3)이어야 한다 — 새 작업이 빠뜨리면 여기서 실패.
+      # 임시 예외 셋(4분)은 tools/check_timeouts.py(#161). EVENT_NAME·DRAFT 는 위 plan 단계의 몫이다.
+      - run: python3 tools/check_timeouts.py
 
   postgres:
     name: Py ${{ matrix.python }} / Django ${{ matrix.django }} / PostgreSQL ${{ matrix.db }}
     needs: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: ${{ matrix.db == '14' && 4 || 3 }} # 임시 예외 PostgreSQL 14 (#161)
     strategy:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.postgres) }}
-    services:
-      db:
-        image: postgres:${{ matrix.db }}
-        env:
-          POSTGRES_HOST_AUTH_METHOD: trust
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 2s --health-timeout 5s --health-retries 30
     env:
       DB_ENGINE: postgres
       DB_USER: postgres
@@ -81,43 +75,60 @@ jobs:
       run:
         working-directory: django
     steps:
+      # DB 는 서비스 컨테이너 대신 첫 단계에서 백그라운드로 띄워 설치·정적 검사와 겹친다(이미지 받기·기동
+      # 10초가 사라진다). 자료 폴더는 tmpfs·fsync 끔 — 트랜잭션 시험의 teardown(flush 의 TRUNCATE)이
+      # 1초 → 0.1초, 시험 DB 만들기 6초 → 2.4초(로컬 실측). 호스트 네트워크라 docker-proxy 를 거치지 않는다.
+      - name: DB 띄우기(백그라운드)
+        working-directory: .
+        run: >-
+          (docker run -d --name ci-db --network host --tmpfs /var/lib/postgresql/data
+          -e POSTGRES_HOST_AUTH_METHOD=trust postgres:${{ matrix.db }}
+          -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c jit=off
+          >"$RUNNER_TEMP/ci-db.log" 2>&1 &)
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: ${{ matrix.python }}
       - run: uv sync --locked --no-default-groups --group dev --group ${{ matrix.group }} --group postgres
-      - run: uv run --no-sync ruff check . ../tools
-      - run: uv run --no-sync ruff format --check . ../tools
-      - run: uv run --no-sync mypy
-      - run: uv run --no-sync python ../tools/check_tenancy.py src example
-      - run: uv run --no-sync python ../tools/check_transitions.py src example
-      - run: uv run --no-sync python ../tools/check_effects.py src example
-      - run: uv run --no-sync python ../tools/check_adapters.py src example
-      - run: uv run --no-sync pytest -rs
+      # mypy 증분 캐시 — 바뀐 파일만 다시 검사한다(캐시가 없으면 전부). 저장은 검사 직후에 해서 시험이
+      # 실패·시간 초과여도 남는다.
+      - id: mypy
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: django/.mypy_cache
+          key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ hashFiles('django/uv.lock') }}
+          restore-keys: mypy-${{ matrix.python }}-${{ matrix.django }}-
+      # 정적 검사 일곱(ruff·mypy·키트 AST 검사)을 서로 겹쳐 돈다. 시험과는 겹치지 않는다.
+      - run: ../tools/ci-static.sh
+      - if: steps.mypy.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: django/.mypy_cache
+          key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ hashFiles('django/uv.lock') }}
+      - name: DB 준비 기다리기
+        run: |
+          for _ in $(seq 120); do
+            docker exec ci-db pg_isready -q -U postgres -h 127.0.0.1 && exit 0
+            sleep 0.5
+          done
+          cat "$RUNNER_TEMP/ci-db.log"; docker ps -a; docker logs ci-db 2>&1 | tail -20; exit 1
+      # 느린 시험 30 개(--durations)와 칸별 시험 수·본문 CPU 상위(junit)를 로그·요약에 남긴다(#150).
+      - run: uv run --no-sync pytest -rs --durations=30 --junitxml=junit.xml
+      - if: always()
+        run: >-
+          python3 ../tools/junit_report.py junit.xml --top 10 --watch
+          test_outbox_gave_up_receiver_exception_keeps_dead test_repository_is_clean
+          test_kit_and_demo_code_have_no_violations | tee -a "$GITHUB_STEP_SUMMARY"
 
   mysql:
     name: Py ${{ matrix.python }} / Django ${{ matrix.django }} / MySQL ${{ matrix.db }}
     needs: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: ${{ matrix.db == '8.0' && 4 || 3 }} # 임시 예외 MySQL 8.0 (#161)
     strategy:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.mysql) }}
-    services:
-      db:
-        image: mysql:${{ matrix.db }}
-        env:
-          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
-          MYSQL_DATABASE: sandcorp_kit
-        ports: ["3306:3306"]
-        # TCP 로 확인한다. 초기화 중의 임시 서버는 TCP 를 열지 않는다.
-        # 자료 폴더는 tmpfs — 8.0 의 원자 DDL 이 문장마다 디스크 동기화를 해 시험 DB migrate 가
-        # 10초(pytest-timeout) 근처였다(work 에서 디스크 11초 · tmpfs 2.8초).
-        options: >-
-          --tmpfs /var/lib/mysql
-          --health-cmd "mysqladmin ping -h 127.0.0.1"
-          --health-interval 3s --health-timeout 5s --health-retries 40
     env:
       DB_ENGINE: mysql
       DB_USER: root
@@ -129,27 +140,79 @@ jobs:
       run:
         working-directory: django
     steps:
+      # DB 는 첫 단계에서 백그라운드로 띄운다(PostgreSQL 칸과 같은 까닭). 자료 폴더 tmpfs — 8.0 의 원자 DDL 이
+      # 문장마다 디스크 동기화를 해 시험 DB migrate 가 10초(pytest-timeout) 근처였다(work 에서 디스크 11초 ·
+      # tmpfs 2.8초). 이진 로그·performance_schema 를 끄고 로그 쓰기를 미룬다(시험 DB 라 내구성이 필요 없다).
+      - name: DB 띄우기(백그라운드)
+        working-directory: .
+        run: >-
+          (docker run -d --name ci-db --network host --tmpfs /var/lib/mysql
+          -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -e MYSQL_DATABASE=sandcorp_kit mysql:${{ matrix.db }}
+          --skip-log-bin --performance-schema=OFF --innodb-flush-log-at-trx-commit=0
+          --innodb-doublewrite=OFF --skip-name-resolve
+          >"$RUNNER_TEMP/ci-db.log" 2>&1 &)
+      # mysqlclient 를 빌드할 헤더 — 러너 이미지의 패키지 목록으로 먼저 깔고, 안 되면 목록을 새로 받아 다시
+      # 깐다. 체크아웃·uv 설치와 겹쳐 백그라운드로 돌고 `uv sync` 앞에서 기다린다.
+      - name: apt 설치(백그라운드)
+        working-directory: .
+        run: |
+          (
+            (sudo apt-get install -yq --no-install-recommends pkg-config default-libmysqlclient-dev \
+              || (sudo apt-get update -q \
+                && sudo apt-get install -yq --no-install-recommends pkg-config default-libmysqlclient-dev)) \
+              > "$RUNNER_TEMP/apt.log" 2>&1
+            echo $? > "$RUNNER_TEMP/apt.status"
+          ) &
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: ${{ matrix.python }}
-      - run: sudo apt-get update -q && sudo apt-get install -yq pkg-config default-libmysqlclient-dev
+      - name: 설치 기다리기(apt)
+        run: |
+          for _ in $(seq 240); do
+            [ -f "$RUNNER_TEMP/apt.status" ] && break
+            sleep 0.5
+          done
+          cat "$RUNNER_TEMP/apt.log"
+          [ "$(cat "$RUNNER_TEMP/apt.status")" = 0 ]
       - run: uv sync --locked --no-default-groups --group dev --group ${{ matrix.group }} --group mysql
-      - run: uv run --no-sync ruff check . ../tools
-      - run: uv run --no-sync ruff format --check . ../tools
-      - run: uv run --no-sync mypy
-      - run: uv run --no-sync python ../tools/check_tenancy.py src example
-      - run: uv run --no-sync python ../tools/check_transitions.py src example
-      - run: uv run --no-sync python ../tools/check_effects.py src example
-      - run: uv run --no-sync python ../tools/check_adapters.py src example
-      - run: uv run --no-sync pytest -rs
+      # mypy 증분 캐시 — 바뀐 파일만 다시 검사한다(캐시가 없으면 전부). 저장은 검사 직후에 해서 시험이
+      # 실패·시간 초과여도 남는다.
+      - id: mypy
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: django/.mypy_cache
+          key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ hashFiles('django/uv.lock') }}
+          restore-keys: mypy-${{ matrix.python }}-${{ matrix.django }}-
+      # 정적 검사 일곱(ruff·mypy·키트 AST 검사)을 서로 겹쳐 돈다. 시험과는 겹치지 않는다.
+      - run: ../tools/ci-static.sh
+      - if: steps.mypy.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: django/.mypy_cache
+          key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ hashFiles('django/uv.lock') }}
+      - name: DB 준비 기다리기
+        run: |
+          # TCP 로 확인한다. 초기화 중의 임시 서버는 TCP 를 열지 않는다.
+          for _ in $(seq 240); do
+            docker exec ci-db mysqladmin ping -h 127.0.0.1 --silent && exit 0
+            sleep 0.5
+          done
+          cat "$RUNNER_TEMP/ci-db.log"; docker ps -a; docker logs ci-db 2>&1 | tail -20; exit 1
+      # 느린 시험 30 개(--durations)와 칸별 시험 수·본문 CPU 상위(junit)를 로그·요약에 남긴다(#150).
+      - run: uv run --no-sync pytest -rs --durations=30 --junitxml=junit.xml
+      - if: always()
+        run: >-
+          python3 ../tools/junit_report.py junit.xml --top 10 --watch
+          test_outbox_gave_up_receiver_exception_keeps_dead test_repository_is_clean
+          test_kit_and_demo_code_have_no_violations | tee -a "$GITHUB_STEP_SUMMARY"
 
   # extras 조합마다 그 조합만 깔고 앱 켜기·import·시스템 점검(tools/check_extras.py).
   extras:
     name: extras ${{ matrix.combo }}
     needs: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 3
     strategy:
       fail-fast: false
       matrix:
@@ -165,12 +228,13 @@ jobs:
       - run: uv sync --locked --no-default-groups ${{ matrix.extras }}
       - run: uv run --no-sync python ../tools/check_extras.py ${{ matrix.combo }}
 
-  # 관리자 UI 키트(npm @sandcorp-kit/ui) — 잠금 그대로 설치(npm ci).
+  # 관리자 UI 키트(npm @sandcorp-kit/ui) — pnpm 잠금 그대로 설치. 판은 ui/package.json 의 packageManager(corepack).
+  # 패키지 저장소(store)는 pnpm-lock.yaml 해시를 키로 캐시한다(setup-node 의 cache: pnpm 은 잠금 판 밖 pnpm 의 store 경로를 잡아 쓰지 않는다).
   ui:
     name: ui (lint·타입·단위·Storybook)
     needs: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 3
     defaults:
       run:
         working-directory: ui
@@ -179,12 +243,19 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: "22"
-      - run: npm ci
-      - run: npm run lint
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run build
-      - run: npm run build-storybook
+      - run: corepack enable
+      - uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.local/share/pnpm/store
+            ~/.cache/node/corepack
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+      - run: pnpm build-storybook
 
   # 데모 프런트(django/example/web, Next.js) + 데모 Django 로 브라우저 시나리오(타입 다섯).
   web:
@@ -192,13 +263,20 @@ jobs:
     needs: plan
     if: needs.plan.outputs.web == 'true'
     runs-on: ubuntu-24.04
-    # 시각 기준선과 같은 환경(글꼴·렌더러)에서 찍는다. 판은 django/example/web 의 @playwright/test 와 같다.
-    # 기준선 갱신도 이 이미지에서: `npx playwright test --project='visual-*' --update-snapshots=all`.
-    container:
-      image: mcr.microsoft.com/playwright:v1.65.0-noble
-      options: --ipc=host
-    timeout-minutes: 15
+    timeout-minutes: 4 # 임시 예외 (#161)
+    env:
+      PW_TEST_CONNECT_WS_ENDPOINT: ws://127.0.0.1:3333/
     steps:
+      # 브라우저는 시각 기준선과 같은 이미지(글꼴·렌더러)에서 돈다 — 판은 django/example/web 의
+      # @playwright/test 와 같다. job 컨테이너(이미지 받기 약 40초가 첫 단계를 막았다) 대신 첫 단계에서
+      # 백그라운드로 받아 `playwright run-server` 를 띄우고, 설치·빌드·시험은 러너에서 돌며 그 브라우저에 붙는다.
+      # 기준선 갱신도 이 이미지의 브라우저로: `npx playwright test --project='visual-*' --update-snapshots=all`.
+      - name: 브라우저 띄우기(백그라운드)
+        run: >-
+          (docker run -d --name ci-browser --network host --ipc=host --init --user pwuser --workdir /tmp
+          mcr.microsoft.com/playwright:v1.65.0-noble
+          npx -y playwright@1.65.0 run-server --port 3333 --host 127.0.0.1
+          >"$RUNNER_TEMP/ci-browser.log" 2>&1 &)
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.0
         with:
@@ -206,23 +284,90 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: "22"
-      - run: uv sync --locked
-        working-directory: django
-      - run: npm ci && npm run build
-        working-directory: ui
-      - run: npm ci
-        working-directory: django/example/web
-      - run: npm run lint && npm run typecheck
-        working-directory: django/example/web
-      - run: npm run build
+      - run: corepack enable
+      - uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.local/share/pnpm/store
+            ~/.cache/node/corepack
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
+      # 데모 프런트의 node_modules 를 통째로 캐시한다(잠금 파일이 같으면 npm ci 를 건너뛴다). 저장은 설치
+      # 직후에 해서 뒤 단계가 실패·시간 초과여도 남는다. `.npmrc` 의 install-links=true 라서
+      # node_modules/@sandcorp-kit/ui 는 ui/ 의 복사본이다 — 키에 ui/ 의 내용 해시를 넣어, ui/ 만 바뀐 PR 이
+      # 옛 UI 로 도는 것을 막는다(그 PR 은 npm ci 약 17초를 낸다. 복사본만 따로 깔면 npm 이 ui/ 를 묶는
+      # 규칙(files·의존성)을 흉내 내야 해서 키 쪽이 안전하다).
+      - id: nm
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: django/example/web/node_modules
+          key: web-nm-node22-${{ hashFiles('django/example/web/package-lock.json') }}-${{ hashFiles('ui/**', '!ui/node_modules/**', '!ui/dist/**', '!ui/test/**', '!ui/visual/**') }}
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: django/example/web/.next/cache
+          key: next-${{ hashFiles('django/example/web/package-lock.json') }}-${{ github.sha }}
+          restore-keys: next-${{ hashFiles('django/example/web/package-lock.json') }}-
+      # 시험용 Django(마이그레이션·씨앗)를 설치·빌드와 겹쳐 띄우고, 공개 모드 Django 의 파일 DB(씨앗·점검)도
+      # 미리 만들어 둔다. 값은 playwright.config.ts 와 같다. 씨앗과 서버는 데모 시각 기준점(DEMO_STARTED)을 나눠 쓴다.
+      - name: 설치(Django 를 UI 설치·빌드와 겹쳐)
+        env:
+          NM_HIT: ${{ steps.nm.outputs.cache-hit }}
+        run: |
+          (cd django && uv sync --locked)
+          export DEMO_STARTED="$(date +%s)"
+          echo "DEMO_STARTED=$DEMO_STARTED" >> "$GITHUB_ENV"
+          DJANGO_PORT=8765 \
+          DEMO_WEB_ORIGINS=http://localhost:3101,http://localhost:3102,http://localhost:3103,http://localhost:3104,http://localhost:3105 \
+          setsid django/example/web/e2e/serve-django.sh > "$RUNNER_TEMP/django.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/django.pid"
+          (KIT_E2E_PUBLIC=prepare django/example/web/e2e/serve-public.sh > "$RUNNER_TEMP/public.log" 2>&1;
+            echo $? > "$RUNNER_TEMP/public.status") &
+          # 데모 프런트 설치는 UI 빌드(ui/dist)가 먼저 있어야 한다.
+          (cd ui && pnpm install --frozen-lockfile && pnpm build)
+          if [ "$NM_HIT" != true ]; then (cd django/example/web && npm ci --no-audit --no-fund); fi
+      - if: steps.nm.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: django/example/web/node_modules
+          key: ${{ steps.nm.outputs.cache-primary-key }}
+      - name: lint·타입·빌드
         working-directory: django/example/web
         env:
           DJANGO_URL: http://127.0.0.1:8765
+        run: |
+          (npm run lint && npm run typecheck) > "$RUNNER_TEMP/check.log" 2>&1 &
+          check=$!
+          npm run build
+          wait "$check" || { cat "$RUNNER_TEMP/check.log"; exit 1; }
+          cat "$RUNNER_TEMP/check.log"
+      - uses: actions/cache/save@v6.1.0
+        with:
+          path: django/example/web/.next/cache
+          key: next-${{ hashFiles('django/example/web/package-lock.json') }}-${{ github.sha }}
+      - name: Django·브라우저 준비 기다리기
+        run: |
+          for _ in $(seq 120); do
+            curl -sf -o /dev/null http://127.0.0.1:8765/healthz && curl -s -o /dev/null http://127.0.0.1:3333/ && exit 0
+            kill -0 "$(cat "$RUNNER_TEMP/django.pid")" 2>/dev/null || break
+            sleep 0.5
+          done
+          tail -40 "$RUNNER_TEMP/django.log"; cat "$RUNNER_TEMP/ci-browser.log"; docker ps -a
+          docker logs ci-browser 2>&1 | tail -20; exit 1
       - run: npx playwright test
         working-directory: django/example/web
+        env:
+          KIT_E2E_DJANGO_UP: "1"
       # 공개 모드(K33 ④) — `DEMO_PUBLIC=1` Django 를 따로 띄워 같은 시나리오 일부와 쓰기 한도를 본다.
-      - run: npx playwright test -c playwright.public.config.ts
+      # 같은 포트(빌드에 박힌 넘길 곳)를 쓰므로 위 Django 를 먼저 내린다.
+      - run: |
+          kill -- -"$(cat "$RUNNER_TEMP/django.pid")"
+          for _ in $(seq 120); do [ -f "$RUNNER_TEMP/public.status" ] && break; sleep 0.5; done
+          [ "$(cat "$RUNNER_TEMP/public.status")" = 0 ] || { cat "$RUNNER_TEMP/public.log"; exit 1; }
+          npx playwright test -c playwright.public.config.ts
         working-directory: django/example/web
+        env:
+          KIT_E2E_PUBLIC: prepared
+      - if: failure()
+        run: tail -60 "$RUNNER_TEMP/django.log" || true
       - if: failure()
         uses: actions/upload-artifact@v7.0.2
         with:
@@ -240,23 +385,38 @@ jobs:
     needs: plan
     if: needs.plan.outputs.vendor == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 3
     steps:
       - uses: actions/checkout@v7.0.1
+      # 시험 이미지(Playwright 판, 이미지 받기가 길다)는 체크아웃 직후 백그라운드로 시작해 설치·묶음 만들기와
+      # 겹친다. 두 모드(공개 레지스트리·완전 차단)도 컨테이너가 따로라 한 번에 돈다.
+      - name: 시험 이미지 만들기(백그라운드)
+        run: >-
+          (tools/vendor-check.sh --image > "$RUNNER_TEMP/image.log" 2>&1;
+          echo $? > "$RUNNER_TEMP/image.status") &
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: "3.12"
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: "22"
-      # 시험 이미지(Playwright 판, 이미지 받기가 길다)와 묶음 만들기는 서로 기다릴 일이 없다.
-      # 두 모드(공개 레지스트리·완전 차단)도 컨테이너가 따로라 한 번에 돈다.
-      - name: 시험 이미지·묶음 만들기
+      - run: corepack enable
+      - uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.local/share/pnpm/store
+            ~/.cache/node/corepack
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
+      - name: 묶음 만들기
+        run: tools/kit-vendor demo "$RUNNER_TEMP/demo" --with-deps
+      - name: 시험 이미지 기다리기
         run: |
-          tools/vendor-check.sh --image &
-          image=$!
-          tools/kit-vendor demo "$RUNNER_TEMP/demo" --with-deps
-          wait "$image"
+          for _ in $(seq 240); do
+            [ -f "$RUNNER_TEMP/image.status" ] && break
+            sleep 0.5
+          done
+          cat "$RUNNER_TEMP/image.log"
+          [ "$(cat "$RUNNER_TEMP/image.status")" = 0 ]
       - run: tools/vendor-check.sh "$RUNNER_TEMP/demo" online offline
 
   # 운영 묶음(K32, spec/modules/ops.md): 납품 묶음에 든 ops/ 로 이미지를 만들고 compose 로 올려
@@ -266,12 +426,22 @@ jobs:
     needs: plan
     if: needs.plan.outputs.ops == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 3
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: "22"
+      - run: corepack enable
+      - uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.local/share/pnpm/store
+            ~/.cache/node/corepack
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
       - run: bash -n ops/backup.sh ops/restore-check.sh ops/e2e.sh
       - run: tools/kit-vendor demo "$RUNNER_TEMP/demo" --with-deps
       - name: .env 만들기
@@ -293,8 +463,10 @@ jobs:
       - name: 종단 시험(짧은 대기)
         working-directory: ${{ runner.temp }}/demo
         env:
-          E2E_ALERT_WAIT: "420"
-          E2E_QUIET_WAIT: "150"
+          # 3분 안: 박동 기록을 옛 시각으로 돌려 감시가 바로 알리게 하고, 조용함은 감시 5바퀴로 센다.
+          E2E_FAST: "1"
+          E2E_ALERT_WAIT: "60"
+          KIT_WATCHDOG_INTERVAL: "3"
         run: ops/e2e.sh
 
   # Spring(Kotlin) 판: 빌드·시험·적합성 벡터(`spec/vectors/` — Django 판과 같은 파일)와 납품 묶음(로컬 Maven 저장소, 잠금·검증 해시 strict, `--offline`).
@@ -330,7 +502,7 @@ jobs:
     if: always()
     needs: [plan, postgres, mysql, extras, ui, web, vendor, ops, spring]
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 3
     steps:
       - uses: actions/checkout@v7.0.1
         with:
