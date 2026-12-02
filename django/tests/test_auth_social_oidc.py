@@ -508,3 +508,123 @@ def test_hook_exception_is_logged_by_class_only(
     assert "ALLOW_SOCIAL_LOGIN" in messages and "RuntimeError" in messages
     assert "앱 훅이 터졌다" not in messages and "u-kim" not in messages
     assert all(r.exc_info is None for r in caplog.records)
+
+
+# ── link 도 허용 훅을 부른다 · 소셜 길만 붙이기 ────────────────────────────────
+
+
+def signed_in_as_lee(client: Client) -> User:
+    lee = User.objects.create_user("lee", "lee@example.test", "correct-horse-battery")
+    client.post(
+        "/kit/auth/login/",
+        {"username": "lee", "password": "correct-horse-battery"},
+        "application/json",
+    )
+    return lee
+
+
+def link(client: Client, idp: FakeOidcIssuer, sub: str) -> "Response":
+    url = client.get("/kit/auth/social/company/start/", {"intent": "link"})["Location"]
+    return finish(client, idp.authorize(url, sub=sub))
+
+
+def test_link_with_denied_sub_makes_no_identity_and_audits(idp: FakeOidcIssuer) -> None:
+    with with_hook(idp, "allow_kim"):
+        client = Client()
+        signed_in_as_lee(client)
+        response = link(client, idp, "u-lee")
+    assert response.status_code == 401
+    assert response.json()["error"] == "identity_not_linked"
+    assert not ExternalIdentity.objects.exists()
+    event = AuditEvent.objects.get(kind="security", action="auth.identity.link_refused")
+    assert event.meta["reason"] == "not_allowed"
+    assert (event.meta["provider"], event.meta["issuer"], event.meta["sub"]) == (
+        "company",
+        ISSUER,
+        "u-lee",
+    )
+    assert not AuditEvent.objects.filter(action="auth.identity.linked").exists()
+    assert [p.sub for p in seen] == ["u-lee"]
+
+
+@pytest.mark.parametrize("path", ["allow_broken", "allow_truthy"])
+def test_link_hook_error_or_non_true_denies(idp: FakeOidcIssuer, path: str) -> None:
+    with with_hook(idp, path):
+        client = Client()
+        signed_in_as_lee(client)
+        assert link(client, idp, "u-lee").status_code == 401
+    assert not ExternalIdentity.objects.exists()
+
+
+def test_link_with_allowed_sub_links(idp: FakeOidcIssuer) -> None:
+    with with_hook(idp, "allow_kim"):
+        client = Client()
+        lee = signed_in_as_lee(client)
+        assert link(client, idp, "u-kim").json()["status"] == "linked"
+    assert ExternalIdentity.objects.get(user=lee).provider_sub == "u-kim"
+
+
+def test_link_without_hook_is_unchanged(idp: FakeOidcIssuer) -> None:
+    client = Client()
+    lee = signed_in_as_lee(client)
+    assert link(client, idp, "u-lee").json()["status"] == "linked"
+    assert ExternalIdentity.objects.get(user=lee).provider_sub == "u-lee"
+    assert not AuditEvent.objects.filter(action="auth.identity.link_refused").exists()
+
+
+SOCIAL_ONLY = override_settings(ROOT_URLCONF="tests.social_only_urls")
+
+
+def test_social_urls_return_only_the_two_social_routes() -> None:
+    from sandcorp_kit.auth.http import social_urls
+
+    names = [route.name for route in social_urls()]
+    assert names == ["kit-auth-social-start", "kit-auth-social-callback"]
+    assert [route.name for route in social_urls(link=False)] == names
+
+
+def test_social_only_urlconf_has_no_password_entry(idp: FakeOidcIssuer) -> None:
+    with SOCIAL_ONLY:
+        client = Client()
+        assert client.post("/only/login/", {}, "application/json").status_code == 404
+        assert client.get("/only/session/").status_code == 404
+        assert client.get("/only/social/company/start/").status_code == 302
+
+
+def test_social_only_login_works(kim: User, idp: FakeOidcIssuer) -> None:
+    with SOCIAL_ONLY:
+        client = Client()
+        url = client.get("/only/social/company/start/")["Location"]
+        response = client.get("/only/social/company/callback/", idp.authorize(url, sub="u-kim"))
+        assert response.status_code == 200 and response.json()["status"] == "ok"
+
+
+def test_link_off_refuses_link_start_without_identity(idp: FakeOidcIssuer) -> None:
+    client = Client()
+    signed_in_as_lee(client)
+    with SOCIAL_ONLY:
+        response = client.get("/nolink/social/company/start/", {"intent": "link"})
+    assert response.status_code == 400
+    assert response.json()["error"] == "invalid_args"
+    event = AuditEvent.objects.get(kind="security", action="auth.identity.link_refused")
+    assert event.meta["reason"] == "link_disabled"
+    assert not ExternalIdentity.objects.exists()
+
+
+def test_link_off_keeps_login_and_default_keeps_link(idp: FakeOidcIssuer) -> None:
+    client = Client()
+    signed_in_as_lee(client)
+    with SOCIAL_ONLY:
+        assert client.get("/nolink/social/company/start/").status_code == 302
+        assert client.get("/only/social/company/start/", {"intent": "link"}).status_code == 302
+        assert client.get("/nolink/social/company/start/", {"intent": "bogus"}).status_code == 400
+
+
+def test_link_off_callback_refuses_a_link_attempt_started_elsewhere(idp: FakeOidcIssuer) -> None:
+    client = Client()
+    signed_in_as_lee(client)
+    with SOCIAL_ONLY:
+        url = client.get("/only/social/company/start/", {"intent": "link"})["Location"]
+        response = client.get("/nolink/social/company/callback/", idp.authorize(url, sub="u-lee"))
+    assert response.status_code == 400
+    assert not ExternalIdentity.objects.exists()
