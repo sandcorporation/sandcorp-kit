@@ -6,20 +6,24 @@ IP 쓰기 한도, 업로드 크기·일 한도, PDF 한도, 방문자별 임시 
 """
 
 import hashlib
+import re
+import runpy
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
 from booking.models import Booking, Student
 from django.core.management import call_command
 from django.test import Client
-from public import conf, reset
+from public import conf, memory, reset
 from public.models import Counter, VisitorTenant
 
 from sandcorp_kit.core.clock import FixedClock, now, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.jobs import registry
+from sandcorp_kit.storage.fake import STORE, FakeStorage
 from sandcorp_kit.storage.models import StoredFile
 
 pytestmark = pytest.mark.django_db
@@ -311,6 +315,97 @@ def test_pdf_rendering_is_limited_per_minute(public: dict[str, object]) -> None:
         )
 
 
+def test_sheets_import_shares_the_upload_size_and_day_limits(public: dict[str, object]) -> None:
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    public["UPLOADS_PER_DAY"] = 2
+    browser = _browser()
+    _login(browser)
+    url = "/kit/sheets/specs/students/imports"
+    big = SimpleUploadedFile("a.xlsx", b"x" * (conf.UPLOAD_MAX_BYTES + 1))
+    refused = browser.post(url, {"file": big})
+    assert refused.status_code == 400
+    assert _error(refused) == "upload_rejected"
+    small = SimpleUploadedFile("a.xlsx", b"x")
+    assert browser.post(url, {"file": small}).status_code != 429
+    third = browser.post(url, {"file": SimpleUploadedFile("a.xlsx", b"x")})
+    assert third.status_code == 429
+    assert _error(third) == "rate_limited"
+
+
+def test_document_retry_shares_the_pdf_limit(public: dict[str, object]) -> None:
+    public["PDF_PER_MINUTE"] = 2
+    browser = _browser()
+    _login(browser)
+    with use_clock(FixedClock(now().replace(second=5))):
+        for _ in range(2):
+            assert (
+                browser.post(
+                    "/kit/documents/documents/none/retry", {}, content_type=JSON
+                ).status_code
+                != 429
+            )
+        assert (
+            browser.post("/kit/documents/documents/none/retry", {}, content_type=JSON).status_code
+            == 429
+        )
+        # 견적서 렌더링과 같은 한도를 나눠 쓴다.
+        assert browser.post("/api/bookings/999999/quote", {}, content_type=JSON).status_code == 429
+
+
+# --- 가짜 저장소 바이트(프로세스 메모리) ---
+def _fake_bytes() -> None:
+    STORE.clear()
+
+
+def test_orphan_fake_bytes_are_reclaimed_by_the_app_process(public: dict[str, object]) -> None:
+    _fake_bytes()
+    browser = _browser()
+    _login(browser)
+    begun = _begin(browser, 10)
+    assert begun.status_code == 201
+    stored = StoredFile._base_manager.get()  # check_tenancy: allow
+    backend = FakeStorage()
+    backend.write(stored.incoming_key, b"live-bytes")
+    backend.write("gone/tenant/orphan", b"orphan-bytes")
+
+    assert memory.reclaim() == 1
+    assert backend.read(stored.incoming_key) == b"live-bytes"
+    assert backend.read("gone/tenant/orphan") is None
+
+    # 워커가 초기화로 파일 행을 지우면, 앱 프로세스의 바이트도 다음 정리에서 사라진다.
+    StoredFile._base_manager.all()._raw_delete(StoredFile._base_manager.db)  # check_tenancy: allow
+    assert memory.reclaim() == 1
+    assert not STORE
+
+
+def test_the_app_reclaims_orphan_bytes_while_serving_requests(public: dict[str, object]) -> None:
+    _fake_bytes()
+    backend = FakeStorage()
+    backend.write("gone/tenant/orphan", b"orphan-bytes")
+    memory.forget_last_run()
+    assert _browser().get("/healthz").status_code == 200
+    assert backend.read("gone/tenant/orphan") is None
+
+
+def test_uploads_are_refused_when_the_fake_store_is_full(public: dict[str, object]) -> None:
+    _fake_bytes()
+    public["MAX_STORE_BYTES"] = 100
+    browser = _browser()
+    _login(browser)
+    assert _begin(browser, 10).status_code == 201
+    stored = StoredFile._base_manager.get()  # check_tenancy: allow
+    FakeStorage().write(stored.incoming_key, b"x" * 100)
+    full = _begin(browser, 10)
+    assert full.status_code == 503
+    assert _error(full) == "demo_full"
+    put = browser.put(
+        f"/kit/storage/o/{stored.incoming_key}", data=b"y", content_type="application/pdf"
+    )
+    assert put.status_code == 503
+    _fake_bytes()
+
+
 # --- 매일 초기화 ---
 def test_daily_reset_leaves_the_seed_and_no_visitor_data(public: dict[str, object]) -> None:
     call_command("demo_seed", password=PASSWORD)
@@ -345,6 +440,21 @@ def test_daily_reset_leaves_the_seed_and_no_visitor_data(public: dict[str, objec
     assert alice.get("/kit/perm/me/").status_code in DENIED
 
 
+def test_reset_keeps_tenants_outside_visitors_and_seed(public: dict[str, object]) -> None:
+    from booking.management.commands.demo_seed import seed
+
+    call_command("demo_seed", password=PASSWORD)
+    seed("other-shop", "다른 학원", PASSWORD)
+    other = Tenant.objects.get(slug="other-shop")
+    assert Student._base_manager.filter(tenant=other).count() == 7  # check_tenancy: allow
+
+    reset.reset_all()
+
+    assert Tenant.objects.filter(slug="other-shop").exists()
+    assert Student._base_manager.filter(tenant=other).count() == 7  # check_tenancy: allow
+    assert Booking._base_manager.filter(tenant=other).count() == 7  # check_tenancy: allow
+
+
 def test_reset_discards_stored_files_too(public: dict[str, object]) -> None:
     browser = _browser()
     _login(browser)
@@ -368,3 +478,54 @@ def test_reset_job_does_nothing_outside_public_mode(settings: Any) -> None:
     call_command("demo_seed", password=PASSWORD)
     assert daily_reset(None) == "skipped=not_public"  # type: ignore[arg-type]
     assert Student._base_manager.count() == 7  # check_tenancy: allow
+
+
+# --- 공개 compose 설정이 데모 점검(kit_check --demo)을 통과한다 ---
+OPS = Path(__file__).resolve().parents[3] / "ops" / "django"
+EXAMPLE = Path(__file__).resolve().parents[1]
+
+
+def _compose_block(text: str, header: str) -> dict[str, str]:
+    """`header:` 아래 들여쓴 `KEY: value` 줄들(다음 같은/얕은 들여쓰기 전까지)."""
+    lines = text.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.strip().startswith(header))
+    base = len(lines[start]) - len(lines[start].lstrip())
+    found: dict[str, str] = {}
+    for line in lines[start + 1 :]:
+        if line.strip() and not line.strip().startswith("#"):
+            if len(line) - len(line.lstrip()) <= base:
+                break
+            key, _, value = line.strip().partition(":")
+            value = value.strip().strip('"')
+            found[key] = re.sub(r"\$\{[A-Z_]+:-([^}]*)\}", r"\1", value)
+    return found
+
+
+@pytest.mark.skipif(not OPS.is_dir(), reason="ops/ 가 없는 묶음")
+def test_the_public_compose_environment_passes_the_demo_adapter_and_key_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sandcorp_kit.core import deploy
+
+    base = _compose_block((OPS / "compose.yml").read_text(encoding="utf-8"), "environment: &env")
+    public = _compose_block((OPS / "compose.public.yml").read_text(encoding="utf-8"), "x-public:")
+    # `.env` 에는 운영처럼 실제 키·비밀이 있다 — compose 의 `environment` 가 `env_file` 을 덮는다.
+    dotenv = {
+        "DJANGO_SECRET_KEY": "s" * 50,
+        "KIT_ENCRYPTION_KEYS": "k1:" + "A" * 43,
+        "KIT_BLIND_INDEX_KEY": "b1:" + "A" * 43,
+    }
+    env = {**dotenv, **base, **public}
+    for name in ("KIT_ENCRYPTION_KEYS", "KIT_BLIND_INDEX_KEY", "KIT_STORAGE_ROOT"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    loaded = runpy.run_path(str(EXAMPLE / "config" / "settings.py"))
+
+    from django.test import override_settings
+
+    with override_settings(SANDCORP_KIT=loaded["SANDCORP_KIT"]):
+        assert [f.message for f in deploy._demo_adapters()] == []
+        assert [f.message for f in deploy._demo_ai_routes()] == []
+        assert [f.message for f in deploy._demo_keys()] == []
+        assert loaded["SANDCORP_KIT"]["DEMO_MODE"] is True

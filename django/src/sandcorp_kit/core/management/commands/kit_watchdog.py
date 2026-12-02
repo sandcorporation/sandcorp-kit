@@ -32,7 +32,7 @@ class Command(KitCommand):
             report = watchdog.run_once(notify=not dry)
         except Exception as error:  # 루프는 한 바퀴의 오류로 죽지 않는다(restart: always 도 있다)
             self.stderr.write(f"kit_watchdog 오류: {type(error).__name__}")
-            watchdog.log.exception("감시 한 바퀴 실패")
+            watchdog.log.error("감시 한 바퀴 실패: %s", type(error).__name__)  # 종류 이름만
             return True
         for problem in report.problems:
             self.stdout.write(f"문제 {problem.key}: {problem.message}")

@@ -318,6 +318,37 @@ def test_a_failed_send_is_retried_next_round(operator: Tenant, clock: FixedClock
     assert len(broken.sent) == 1
 
 
+MARKER = "synthetic-secret-marker-0f3a"
+
+
+def test_send_failure_logs_only_the_error_kind(
+    operator: Tenant, clock: FixedClock, caplog: pytest.LogCaptureFixture
+) -> None:
+    broken = FakeChannel(fail=[RuntimeError(MARKER)])
+    with slots.channel.override({"email": broken}), caplog.at_level("DEBUG"):
+        assert watchdog.run_once().failed
+    assert "RuntimeError" in caplog.text
+    assert MARKER not in caplog.text
+    assert all(r.exc_info is None for r in caplog.records)  # traceback 도 싣지 않는다
+
+
+def test_a_dead_check_logs_only_the_error_kind(
+    operator: Tenant,
+    clock: FixedClock,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def explode() -> list[watchdog.Problem]:
+        raise ValueError(MARKER)
+
+    monkeypatch.setattr(watchdog, "check_outbox", explode)
+    with caplog.at_level("DEBUG"):
+        found = watchdog.problems({})
+    assert any(p.key == "check_error:ValueError" for p in found)
+    assert MARKER not in caplog.text
+    assert all(r.exc_info is None for r in caplog.records)
+
+
 def test_watchdog_does_not_touch_the_outbox(
     operator: Tenant, mailbox: FakeChannel, clock: FixedClock
 ) -> None:

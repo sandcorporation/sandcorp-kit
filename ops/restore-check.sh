@@ -38,11 +38,14 @@ require_before() {  # 앞 단계가 끝났는지
 
 done_step() { mkdir -p "$state"; date -u +%Y-%m-%dT%H:%M:%SZ >"$(marker "$1")"; echo "== $1"; }
 
-# 복원 DB 를 가리키는 환경으로 manage.py 를 부른다.
+# 복원 DB·복원한 저장소 묶음을 가리키는 환경으로 manage.py 를 부른다. 운영 저장소 볼륨은 같은 자리에
+# 복원본을 덮어 얹어 가린다(운영 파일을 읽지도 쓰지도 않는다).
 manage() {
+  [ -d "$state/restored/storage" ] || die "복원한 저장소 묶음이 없다 — restore 단계부터" 2
   "${compose[@]}" run --rm --no-deps -e "DB_NAME=$(cat "$state/db_name")" \
     -e KIT_PURGE_REPLAY_MARKER=/restore-state/purge-replay.marker \
-    -v "$state:/restore-state" -v "${ledger:-$state}:/restore-ledger:ro" app python manage.py "$@"
+    -v "$state:/restore-state" -v "${ledger:-$state}:/restore-ledger:ro" \
+    -v "$state/restored/storage:/data/storage" app python manage.py "$@"
 }
 
 step_keys() {
@@ -55,12 +58,19 @@ step_restore() {
   require_before restore
   [ -f "$dump" ] || die "덤프가 없다: $dump"
   [ -f "$storage" ] || die "저장소 묶음이 없다: $storage"
+  tar -tf "$storage" >/dev/null 2>&1 || die "저장소 묶음을 읽지 못했다: $storage"
   local name="kit_restore_$(date -u +%Y%m%d%H%M%S)"
   mkdir -p "$state"
   echo "$name" >"$state/db_name"
   "${compose[@]}" exec -T db sh -c "createdb -U \"\$POSTGRES_USER\" '$name'"
   "${compose[@]}" exec -T db sh -c \
     "pg_restore -U \"\$POSTGRES_USER\" -d '$name' --no-owner --exit-on-error" <"$dump"
+  # 저장소 묶음은 상태 폴더 안에 풀어 복원 점검 전용으로 쓴다(운영 볼륨과 섞지 않는다).
+  rm -rf "$state/restored"
+  mkdir -p "$state/restored"
+  tar -xf "$storage" -C "$state/restored" --no-same-owner || die "저장소 묶음을 풀지 못했다: $storage"
+  [ -d "$state/restored/storage" ] || die "저장소 묶음에 storage/ 가 없다: $storage"
+  chmod -R a+rwX "$state/restored"  # 컨테이너(비루트)가 파기 재적용·재암호화로 파일을 바꾼다
   # 재적용이 끝날 때까지 /readyz 를 503 으로 둔다(앱이 이 표식을 본다).
   touch "$state/purge-replay.marker"
   done_step restore
@@ -116,6 +126,7 @@ fi
 
 if [ "$cmd" = run ]; then
   rm -f "$state"/*.ok "$state/db_name" "$state/purge-replay.marker"
+  rm -rf "$state/restored"
   for s in "${order[@]}"; do "step_$s"; done
   echo "복원 점검 통과"
 else
