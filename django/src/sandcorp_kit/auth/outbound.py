@@ -7,8 +7,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager
 from typing import cast
 
 from sandcorp_kit.core.outbound import (
@@ -21,22 +20,18 @@ from sandcorp_kit.core.outbound import (
     parse,
     public,
 )
+from sandcorp_kit.core.override import Override
 
-_overrides: list[Network] = []
+_network: Override[Network] = Override()
 
 
 def network() -> Network | None:
     """auth 의 바깥 호출이 쓸 `Network`. 바꾸지 않았으면 None(관문 기본 — 실네트워크)."""
-    return _overrides[-1] if _overrides else None
+    return _network.current()
 
 
-@contextmanager
-def use_network(value: Network) -> Iterator[Network]:
-    _overrides.append(value)
-    try:
-        yield value
-    finally:
-        _overrides.remove(value)
+def use_network(value: Network) -> AbstractContextManager[Network]:
+    return _network.use(value)
 
 
 def _origin(url: str) -> str | None:

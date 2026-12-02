@@ -11,7 +11,7 @@ from typing import cast
 
 from django.core.management.base import CommandError
 
-from sandcorp_kit.auth.conf import auth_section
+from sandcorp_kit.auth.conf import auth_settings
 from sandcorp_kit.core.commands import KitCommand
 from sandcorp_kit.core.scopes import has_scope
 from sandcorp_kit.mcp.registry import all_tools
@@ -24,7 +24,7 @@ class Command(KitCommand):
         parser.add_argument("--check", action="store_true")
 
     def handle(self, *args: object, **options: object) -> None:
-        offered = frozenset(cast(Sequence[str], auth_section().get("SCOPES", [])))
+        offered = frozenset(cast(Sequence[str], auth_settings().scopes))
         missing: list[str] = []
         for entry in all_tools():
             state = "ok" if has_scope(offered, entry.scope) else "unregistered"

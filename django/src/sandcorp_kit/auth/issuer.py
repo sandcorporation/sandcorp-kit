@@ -22,7 +22,7 @@ from django.db.models.signals import post_save
 
 from sandcorp_kit.audit.security import record_security
 from sandcorp_kit.auth import keys
-from sandcorp_kit.auth.conf import AUTHORIZATION_SERVER, auth_section, modes
+from sandcorp_kit.auth.conf import AUTHORIZATION_SERVER, auth_settings, modes
 from sandcorp_kit.auth.crypto import hash_secret, new_secret
 from sandcorp_kit.auth.models import (
     GrantVersion,
@@ -56,7 +56,7 @@ def enabled() -> bool:
 
 
 def issuer_url() -> str:
-    value = auth_section().get("ISSUER")
+    value = auth_settings().issuer
     if not isinstance(value, str) or not value.startswith(("https://", "http://")):
         from django.core.exceptions import ImproperlyConfigured
 
@@ -66,7 +66,7 @@ def issuer_url() -> str:
 
 def resources() -> list[str]:
     """등록된 자원(RFC 8707 `resource`)의 정규 URI. 발급 토큰의 `aud` 는 이 중 하나."""
-    return [str(uri) for uri in cast(Sequence[str], auth_section().get("RESOURCES", []))]
+    return [str(uri) for uri in cast(Sequence[str], auth_settings().resources)]
 
 
 def resource_for_path(path: str) -> str | None:

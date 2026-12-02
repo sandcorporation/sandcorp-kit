@@ -13,7 +13,7 @@ from django.core.exceptions import ImproperlyConfigured
 
 from sandcorp_kit.auth.conf import (
     RESOURCE_SERVER,
-    auth_section,
+    auth_settings,
     login_id_in_audit,
     modes,
     path_is_protected,
@@ -52,7 +52,7 @@ def check_modes(app_configs: Sequence[AppConfig] | None = None, **_: object) -> 
         on = modes()
     except ImproperlyConfigured as exc:
         return [Error(str(exc), id="kit_auth.E001")]
-    if auth_section().get("TRUSTED_ISSUERS") and RESOURCE_SERVER not in on:
+    if auth_settings().trusted_issuers and RESOURCE_SERVER not in on:
         msg = "TRUSTED_ISSUERS 가 있지만 MODES 에 resource_server 가 없어 쓰이지 않는다"
         return [Warning(msg, id="kit_auth.W006")]
     return []
@@ -63,7 +63,7 @@ def check_scope_maps(
     app_configs: Sequence[AppConfig] | None = None, **_: object
 ) -> list[CheckMessage]:
     """`TRUSTED_ISSUERS[i]["scope_map"]` 의 값은 스코프 패턴이어야 한다(키는 발급자 마음)."""
-    issuers = auth_section().get("TRUSTED_ISSUERS") or []
+    issuers = auth_settings().trusted_issuers or []
     if not isinstance(issuers, Sequence) or isinstance(issuers, str):
         return []
     found: list[CheckMessage] = []
@@ -85,7 +85,7 @@ def _issuer_audiences() -> list[str]:
             return []
     except ImproperlyConfigured:
         return []  # E001 이 따로 낸다
-    issuers = auth_section().get("TRUSTED_ISSUERS") or []
+    issuers = auth_settings().trusted_issuers or []
     if not isinstance(issuers, Sequence) or isinstance(issuers, str):
         return []
     found: list[str] = []
@@ -109,7 +109,7 @@ def check_protected_paths(
         return [Error(str(exc), id="kit_auth.E003")]
     if not prefixes:
         return []
-    resources = list(cast(Sequence[str], auth_section().get("RESOURCES") or []))
+    resources = list(cast(Sequence[str], auth_settings().resources or []))
     mcp = kit_settings().get("MCP")
     if isinstance(mcp, Mapping) and mcp.get("RESOURCE"):
         resources.append(str(mcp["RESOURCE"]))

@@ -166,7 +166,7 @@ def claim(
     """돌 행을 집는다. (행, 다시 집힘 여부) — 다시 집힌 행은 앞 워커가 죽었거나 멈췄다."""
     at = now()
     ready = Q(status=Status.PENDING) & (Q(locked_until__isnull=True) | Q(locked_until__lte=at))
-    ready |= Q(status=Status.RUNNING, locked_until__lt=at)
+    ready |= lease.expired(Status.RUNNING, at)
     claimed = []
     with transaction.atomic():
         query = JobRun.objects.select_for_update(skip_locked=True).filter(ready)

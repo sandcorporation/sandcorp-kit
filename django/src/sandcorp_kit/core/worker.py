@@ -74,8 +74,8 @@ def beat(worker_id: str) -> None:
 def claim(worker_id: str, limit: int = BATCH) -> list[tuple[Outbox, bool]]:
     """처리할 행을 집는다. (행, 다시 집힘 여부) — 다시 집힌 행은 앞 시도가 닿았을 수 있다."""
     at = now()
-    ready = Q(status=Outbox.Status.PENDING, due_at__lte=at) | Q(
-        status=Outbox.Status.SENDING, locked_until__lt=at
+    ready = Q(status=Outbox.Status.PENDING, due_at__lte=at) | lease.expired(
+        Outbox.Status.SENDING, at
     )
     with transaction.atomic():
         rows = list(

@@ -10,9 +10,24 @@ from django.core.exceptions import ImproperlyConfigured
 
 from sandcorp_kit.core.conf import kit_settings
 
+SESSION = "session"
+AUTHORIZATION_SERVER = "authorization_server"
+RESOURCE_SERVER = "resource_server"
+MODES = frozenset({SESSION, AUTHORIZATION_SERVER, RESOURCE_SERVER})
+DEFAULT_MODES = (SESSION,)
+
+# CIMD 클라이언트 행 상한 기본값(`AUTH.CIMD_MAX_CLIENTS`).
+CIMD_MAX_CLIENTS = 1000
+
 
 @dataclass(frozen=True, slots=True)
 class AuthSettings:
+    """`SANDCORP_KIT["AUTH"]` 의 읽기 입구 — 다른 모듈은 `auth_settings()` 의 필드로만 읽는다.
+
+    `object` 인 필드는 설정 원본이다(목록·경로·호출 확장점). 모양 검사는 쓰는 쪽(`modes()`·
+    `protected_paths()`·`issuer_url()`·시스템 점검)이 한다.
+    """
+
     lock_failures: int = 5
     lock_window: int = 15 * 60
     reset_ttl: int = 30 * 60
@@ -25,6 +40,23 @@ class AuthSettings:
     key_encryption_key: str = ""
     # 로그인 실패·잠금 감사에 입력한 아이디를 어떻게 남기나: raw · hash · omit.
     login_id_in_audit: str = "raw"
+    modes: object = DEFAULT_MODES
+    protected_paths: object = None
+    issuer: object = None
+    resources: object = ()
+    scopes: object = ()
+    trusted_issuers: object = ()
+    providers: object = None
+    # 확장 지점 — `모듈.경로` 문자열.
+    on_first_federated_login: object = None
+    on_first_social_login: object = None
+    extra_claims: object = None
+    login_url: object = ""
+    consent_template: object = "kit_auth/consent.html"
+    cimd: object = False
+    cimd_allow: object = None
+    cimd_max_clients: object = CIMD_MAX_CLIENTS
+    cimd_scopes: object = ()
 
 
 LOGIN_ID_IN_AUDIT_MODES = ("raw", "hash", "omit")
@@ -39,6 +71,22 @@ _FIELDS = {
     "RESET_URL": "reset_url",
     "KEY_ENCRYPTION_KEY": "key_encryption_key",
     "LOGIN_ID_IN_AUDIT": "login_id_in_audit",
+    "MODES": "modes",
+    "PROTECTED_PATHS": "protected_paths",
+    "ISSUER": "issuer",
+    "RESOURCES": "resources",
+    "SCOPES": "scopes",
+    "TRUSTED_ISSUERS": "trusted_issuers",
+    "PROVIDERS": "providers",
+    "ON_FIRST_FEDERATED_LOGIN": "on_first_federated_login",
+    "ON_FIRST_SOCIAL_LOGIN": "on_first_social_login",
+    "EXTRA_CLAIMS": "extra_claims",
+    "LOGIN_URL": "login_url",
+    "CONSENT_TEMPLATE": "consent_template",
+    "CIMD": "cimd",
+    "CIMD_ALLOW": "cimd_allow",
+    "CIMD_MAX_CLIENTS": "cimd_max_clients",
+    "CIMD_SCOPES": "cimd_scopes",
 }
 
 
@@ -49,17 +97,10 @@ def auth_section() -> Mapping[str, object]:
     return cast(Mapping[str, object], value)
 
 
-SESSION = "session"
-AUTHORIZATION_SERVER = "authorization_server"
-RESOURCE_SERVER = "resource_server"
-MODES = frozenset({SESSION, AUTHORIZATION_SERVER, RESOURCE_SERVER})
-DEFAULT_MODES = (SESSION,)
-
-
 def modes() -> frozenset[str]:
     """켜진 모드. `session`=세션 로그인 HTTP, `authorization_server`=인가 서버,
     `resource_server`=외부 issuer(`TRUSTED_ISSUERS`) 토큰 검증. 잘못된 값은 설정 오류."""
-    value = auth_section().get("MODES", DEFAULT_MODES)
+    value = auth_settings().modes
     if isinstance(value, str) or not isinstance(value, Sequence):
         raise ImproperlyConfigured("SANDCORP_KIT['AUTH']['MODES'] 는 목록이어야 한다")
     unknown = sorted(str(v) for v in value if v not in MODES)
@@ -70,7 +111,7 @@ def modes() -> frozenset[str]:
 
 def login_id_in_audit() -> str:
     """`LOGIN_ID_IN_AUDIT`(기본 `raw`). 모르는 값은 설정 오류 — 기동 때 검사가 잡는다."""
-    value = auth_section().get("LOGIN_ID_IN_AUDIT", "raw")
+    value = auth_settings().login_id_in_audit
     if value not in LOGIN_ID_IN_AUDIT_MODES:
         raise ImproperlyConfigured(
             f"SANDCORP_KIT['AUTH']['LOGIN_ID_IN_AUDIT'] 는 {'·'.join(LOGIN_ID_IN_AUDIT_MODES)}"
@@ -90,7 +131,7 @@ def protected_paths() -> tuple[str, ...]:
     (= 전 경로).
 
     접두는 `/` 로 시작하는 문자열 목록이다. 문자열 하나·`/` 로 시작하지 않는 값은 설정 오류."""
-    value = auth_section().get("PROTECTED_PATHS")
+    value = auth_settings().protected_paths
     if value is None:
         return ()
     if isinstance(value, str) or not isinstance(value, Sequence):

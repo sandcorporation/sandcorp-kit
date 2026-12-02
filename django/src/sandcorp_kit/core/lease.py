@@ -6,6 +6,10 @@
 
 - `held` — 끝 쓰기·재시도 쓰기의 guard.
 - `renew` — 행을 처리하기(보내기·본문) 직전에 임대를 확인하고 연장한다. 거짓이면 손대지 않는다.
+- `expired` — 다시 잡기 조건: 처리중 행의 마감이 지났다(`held` 의 여집합). 집기 질의(Outbox·
+  JobRun)와 AI 걸림·제안의 다시 잡기가 같은 식을 쓴다.
+- `take_over` — 마감이 지난 처리중 행을 다시 잡는다(마감을 새로, `attempts` 하나 올림 =
+  새 주인 표지).
 - `keep` — 묶음에서 아직 차례가 오지 않은 행의 임대를 이어 준다(앞 행이 오래 걸려도 뒤쪽 행이
   만료돼 남에게 다시 집히지 않게). 이미 만료됐거나 남이 집은 행은 그대로 둔다.
 """
@@ -19,7 +23,7 @@ from operator import or_
 from typing import Any
 
 from django.db import models
-from django.db.models import Q
+from django.db.models import F, Q
 
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.scoped import update_rows
@@ -30,6 +34,28 @@ FIELD = "locked_until"
 def held(mark: Q, at: datetime | None = None, *, field: str = FIELD) -> Q:
     """주인 조건 — 표지가 맞고 임대가 아직 살아 있다. `field` 는 마감 열(AI 는 `lease_until`)."""
     return mark & Q(**{f"{field}__gte": at or now()})
+
+
+def expired(status: str, at: datetime, *, field: str = FIELD) -> Q:
+    """다시 잡기 조건 — 처리중(`status`) 이고 임대 마감이 `at` 보다 앞이다(정각은 아직 주인 몫)."""
+    return Q(status=status, **{f"{field}__lt": at})
+
+
+def take_over(
+    qs: models.QuerySet[Any] | models.Manager[Any],  # Any: 모델마다 다른 QuerySet
+    pk: object,
+    status: str,
+    *,
+    at: datetime,
+    until: datetime,
+    field: str = FIELD,
+) -> int:
+    """임대가 끝난 `status` 행을 다시 잡는다 — 마감을 `until` 로, `attempts` 를 하나 올린다.
+    바뀐 행 수(0 이면 남이 먼저 잡았거나 아직 임대가 살아 있다)."""
+    return update_rows(
+        qs.filter(Q(pk=pk) & expired(status, at, field=field)),
+        **{field: until, "attempts": F("attempts") + 1},
+    )
 
 
 def renew(

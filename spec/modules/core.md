@@ -427,6 +427,7 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 - `transition_or_raise` — 0행이면 다시 읽어 `NotFound`(행 없음) 또는 `IllegalTransition`(409 `illegal_transition`, extra `current`·`edge`). 모델별 `error=` 로 바꿀 수 있다.
 - `can`·`check` — DB 없는 판단. 없는 간선 이름은 `KitConfigError`.
 - 임대(열·주인 표지·길이·회수 식)는 부르는 헬퍼가 소유하고 `guard`·`fields` 로 넘긴다. 이벤트·신호·감사는 부른 서비스 함수가 낸다.
+- 임대의 공용 식은 `core/lease.py` 한 곳이다: `held`(주인 조건 — 표지 AND 마감 `>= now`)·`expired`(다시 잡기 조건 — 마감 `< now`, `held` 의 여집합)·`renew`·`keep`·`take_over`(마감이 지난 처리중 행을 다시 잡고 `attempts` 하나 올림). 마감 열 이름은 모델마다 다르다(`locked_until`, AI 걸림·제안은 `lease_until`) — `field` 인자로 받고 열 이름을 통일하는 마이그레이션은 두지 않는다(롤링 배포 중 옛·새 워커가 다른 열을 쓰게 되므로).
 - `as_table()` — 내보내기 모양. 벡터 `core/transitions/kit-testapp-ticket.json`.
 - 같은 (모델, 필드)에 같은 표를 다시 선언하면 갱신(멱등), 다른 표면 `RegistryConflict`(겹침 = 설정 오류; `core.transitions.machines` Registry — identity 는 키와 표 내용). 틀린 전이표는 선언 때 `KitConfigError`. 시작 검사 `kit_core.E111` 은 등록부 밖 경로의 안전망으로 남는다 — 분류 ≠ 열거형, 모르는 분류·상태, 끝 상태에서 나가는 수동 아닌 간선.
 - 경합 결과(같은 행을 두 워커가 집으면 하나만 1행)는 PostgreSQL·MySQL 에서만 약속한다.

@@ -30,7 +30,7 @@ from django.utils.module_loading import import_string
 from sandcorp_kit.audit.record import record_change
 from sandcorp_kit.audit.security import refuse
 from sandcorp_kit.auth import session
-from sandcorp_kit.auth.conf import auth_section
+from sandcorp_kit.auth.conf import auth_settings
 from sandcorp_kit.auth.errors import (
     IdentityInUse,
     IdentityNotLinked,
@@ -176,7 +176,7 @@ class Client:
 
 
 def client_for(request: HttpRequest, name: str) -> Client:
-    providers = _mapping(auth_section().get("PROVIDERS"))
+    providers = _mapping(auth_settings().providers)
     config = _mapping(providers.get(name))
     preset = PRESETS.get(name)
     if preset is None or not config:
@@ -413,7 +413,7 @@ def _fetch_profile(client: Client, transmitter: Transmitter, access_token: str) 
 
 
 def _first_login_hook() -> Callable[[SocialProfile], AbstractBaseUser | None] | None:
-    path = auth_section().get("ON_FIRST_SOCIAL_LOGIN")
+    path = auth_settings().on_first_social_login
     if not path:
         return None
     return cast(Callable[[SocialProfile], "AbstractBaseUser | None"], import_string(str(path)))

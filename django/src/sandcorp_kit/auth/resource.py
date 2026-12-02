@@ -24,7 +24,7 @@ from django.utils.module_loading import import_string
 from django.views.decorators.http import require_GET
 
 from sandcorp_kit.audit.security import refuse
-from sandcorp_kit.auth.conf import auth_section, bearer_applies
+from sandcorp_kit.auth.conf import auth_settings, bearer_applies
 from sandcorp_kit.auth.middleware import bearer_token
 from sandcorp_kit.auth.models import ClientRoleAssignment, FederatedClient, FederatedSubject
 from sandcorp_kit.auth.tokens import (
@@ -94,7 +94,7 @@ def reject(reason: str, resource: str = "") -> InvalidToken:
 
 
 def _first_federated_hook() -> Callable[[AccessToken], AbstractBaseUser | None] | None:
-    hook = auth_section().get("ON_FIRST_FEDERATED_LOGIN")
+    hook = auth_settings().on_first_federated_login
     if not hook:
         return None
     return cast(Callable[[AccessToken], "AbstractBaseUser | None"], import_string(str(hook)))

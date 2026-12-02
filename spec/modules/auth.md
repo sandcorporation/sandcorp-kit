@@ -4,6 +4,8 @@
 
 ## 설정
 
+읽기 입구는 `sandcorp_kit.auth.conf.auth_settings()`(타입 있는 `AuthSettings`) 하나다 — 다른 모듈은 `AUTH` 딕셔너리를 날로 읽지 않는다.
+
 ```python
 SANDCORP_KIT["AUTH"] = {
     "MODES": ["session"],                 # 기본. session · authorization_server · resource_server

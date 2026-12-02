@@ -29,7 +29,7 @@ from django.db import IntegrityError, models, transaction
 from django.db.models import Count, F, Q
 
 from sandcorp_kit.ai import actions, queue, service
-from sandcorp_kit.ai.models import AiRun, Proposal, Rule, RuleRun
+from sandcorp_kit.ai.models import LEASE_FIELD, AiRun, Proposal, Rule, RuleRun
 from sandcorp_kit.ai.providers import JSON
 from sandcorp_kit.ai.signals import rule_toggled
 from sandcorp_kit.audit.record import JSONValue, record_change
@@ -46,7 +46,9 @@ from sandcorp_kit.core.errors import (
 from sandcorp_kit.core.events import emit
 from sandcorp_kit.core.ext.registry import Registry, code_identity
 from sandcorp_kit.core.ids import new_ulid
+from sandcorp_kit.core.lease import expired as lease_expired
 from sandcorp_kit.core.lease import held as lease_held
+from sandcorp_kit.core.lease import take_over as lease_take_over
 from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
 from sandcorp_kit.core.scoped import get_scoped, scoped_update
 from sandcorp_kit.core.scopes import covers_all, has_scope, invalid_patterns, normalize
@@ -375,7 +377,7 @@ def fire(event: str, *, fields: Mapping[str, JSON], dedupe: str | None = None) -
 def _close(run: RuleRun, status: str, failure: str = "", **values: object) -> RuleRun:
     """끝 상태를 쓴다 — 내가 잡은 회차(`attempts`)이고 임대가 살아 있을 때만(E2 #81). 임대가
     끝났으면 아무도 다시 잡지 않았어도 쓰지 않는다 — 다시 잡은 쪽이 처음부터 한다."""
-    mine = lease_held(Q(attempts=run.attempts), field="lease_until")
+    mine = lease_held(Q(attempts=run.attempts), field=LEASE_FIELD)
     scoped_update(
         RuleRun.objects.filter(Q(pk=run.pk, status=RuleRun.Status.RUNNING) & mine),
         status=status,
@@ -402,10 +404,13 @@ def _claim(run_id: str) -> RuleRun | None:
         attempts=F("attempts") + 1,
     )
     if claimed == 0:
-        claimed = scoped_update(
-            RuleRun.objects.filter(pk=run_id, status=RuleRun.Status.RUNNING, lease_until__lt=at),
-            lease_until=until,
-            attempts=F("attempts") + 1,
+        claimed = lease_take_over(
+            RuleRun.objects,
+            run_id,
+            RuleRun.Status.RUNNING,
+            at=at,
+            until=until,
+            field=LEASE_FIELD,
         )
     if claimed == 0:
         return None
@@ -498,7 +503,8 @@ def process(run_id: str) -> RuleRun | None:
 def process_due(limit: int = 50) -> dict[str, int]:
     """워커 몫(문맥 테넌트): 쌓인 걸림과 임대가 끝난 걸림을 처리한다."""
     due = RuleRun.objects.filter(
-        Q(status=RuleRun.Status.PENDING) | Q(status=RuleRun.Status.RUNNING, lease_until__lt=now())
+        Q(status=RuleRun.Status.PENDING)
+        | lease_expired(RuleRun.Status.RUNNING, now(), field=LEASE_FIELD)
     ).order_by("created_at", "pk")
     done = 0
     for pk in list(due.values_list("pk", flat=True)[:limit]):
