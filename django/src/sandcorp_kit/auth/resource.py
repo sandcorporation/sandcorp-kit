@@ -6,8 +6,9 @@
   (`WWW-Authenticate: Bearer error="invalid_token", resource_metadata="…"`, 보안 기록).
 - 사람 토큰: `FederatedSubject(iss, sub)` → 사용자(없으면 `ON_FIRST_FEDERATED_LOGIN`, 기본 거부).
   실효 스코프 = 토큰 스코프 ∩ 그 사용자의 문맥 테넌트 역할 스코프.
-- 클라이언트 토큰(`sub` = `client_id`): `FederatedClient(iss, client_id)` → 그 테넌트의
-  `ClientRoleAssignment` 역할 스코프 ∩ 토큰 스코프. 배정이 없으면 빈 집합.
+- 클라이언트 토큰(`AccessToken.is_client` — `sub` = `client:<client_id>` 또는 `client_id`):
+  `FederatedClient(iss, client_id)` → 그 테넌트의 `ClientRoleAssignment` 역할 스코프 ∩ 토큰 스코프.
+  배정이 없으면 빈 집합.
 - 토큰의 테넌트 클레임(issuer 설정 `tenant_claim`)은 테넌트 후보다(헤더와 다르면 `tenant_mismatch`).
 """
 

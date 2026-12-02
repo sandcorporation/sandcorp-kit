@@ -1,8 +1,9 @@
 """자원 서버의 서비스 클라이언트 관리(spec/modules/auth.md 「서비스 클라이언트 관리」).
 
-바깥 발급자의 `client_credentials` 토큰(`sub` = `client_id`)은 `FederatedClient(iss, client_id)` 가
-켜져 있고 그 테넌트의 `ClientRoleAssignment` 역할이 스코프를 줄 때만 통한다. 이 모듈이 그 행을
-만들고 고치는 **유일한 입구**다 — `kit_clients federated …` 명령도 앱 코드도 여기를 부른다.
+바깥 발급자의 `client_credentials` 토큰(`sub` = `client:<client_id>` 또는 `client_id`)은
+`FederatedClient(iss, client_id)` 가 켜져 있고 그 테넌트의 `ClientRoleAssignment` 역할이
+스코프를 줄 때만 통한다. 이 모듈이 그 행을 만들고 고치는 **유일한 입구**다 —
+`kit_clients federated …` 명령도 앱 코드도 여기를 부른다.
 
 - 등록 `register_client`: 클라이언트가 없으면 만들고 역할을 배정한다. 같은 호출은 멱등.
 - 해제 `remove_role`, 끄기·켜기 `disable_client`·`enable_client`, 목록 `list_clients`.
