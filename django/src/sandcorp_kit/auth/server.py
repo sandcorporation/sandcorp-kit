@@ -271,7 +271,13 @@ class _CodeGrant(grants.AuthorizationCodeGrant):
             created_at=now(),
         )
         return _token_response(
-            code.user, code.client, code.tenant, code.scope, code.resource, family, self.request
+            code.user,
+            code.client,
+            code.tenant,
+            code.scope,
+            code.resource,
+            issuer.new_refresh_token(family),
+            self.request,
         )
 
 
@@ -281,11 +287,9 @@ def _token_response(
     tenant: Tenant,
     scope: str,
     resource: str,
-    family: object,
+    refresh_token: str,
     request: OAuth2Request,
 ) -> dict[str, object]:
-    from sandcorp_kit.auth.models import RefreshTokenFamily
-
     access = issuer.mint_access_token(
         user=user,
         client=client,
@@ -299,7 +303,7 @@ def _token_response(
         "access_token": access,
         "expires_in": issuer.ACCESS_TTL,
         "scope": scope,
-        "refresh_token": issuer.new_refresh_token(cast(RefreshTokenFamily, family)),
+        "refresh_token": refresh_token,
     }
 
 
@@ -369,6 +373,9 @@ class _OpenID(OpenIDCode):
 @dataclass(frozen=True, slots=True)
 class _Refresh:
     row: RefreshToken
+    # 이 요청이 낸 토큰 문자열과, 회전 직후 유예 안에 다시 온 옛 토큰인지(`REFRESH_REUSE_GRACE`).
+    value: str = ""
+    replay: bool = False
 
     def check_client(self, client: KitClient) -> bool:
         return self.row.family.client_id == client.row.pk
@@ -382,8 +389,8 @@ class _RefreshGrant(grants.RefreshTokenGrant):
     INCLUDE_NEW_REFRESH_TOKEN = True
 
     def authenticate_refresh_token(self, refresh_token: str) -> _Refresh | None:
-        row = issuer.find_refresh_token(refresh_token)
-        return None if row is None else _Refresh(row)
+        found = issuer.find_refresh_token(refresh_token)
+        return None if found is None else _Refresh(found[0], refresh_token, found[1])
 
     def validate_token_request(self) -> None:
         super().validate_token_request()
@@ -400,6 +407,8 @@ class _RefreshGrant(grants.RefreshTokenGrant):
         return user if user.is_active else None
 
     def revoke_old_credential(self, refresh_token: _Refresh) -> None:
+        if refresh_token.replay:  # 유예 재전송 — 처음 쓴 시각을 그대로 둔다
+            return
         row = refresh_token.row
         row.used_at = now()
         row.save(update_fields=["used_at"])
@@ -412,14 +421,20 @@ class _RefreshGrant(grants.RefreshTokenGrant):
         expires_in: int | None = None,
         include_refresh_token: bool = True,
     ) -> dict[str, object]:
-        family = cast(_Refresh, self.request.refresh_token).row.family
+        presented = cast(_Refresh, self.request.refresh_token)
+        family = presented.row.family
+        successor = (
+            issuer.successor_of(presented.value)
+            if presented.replay
+            else issuer.new_refresh_token(family, rotated_from=presented.value)
+        )
         return _token_response(
             family.user,
             family.client,
             family.tenant,
             scope or family.scope,
             family.resource,
-            family,
+            successor,
             self.request,
         )
 

@@ -19,6 +19,7 @@ from sandcorp_kit.auth.conf import (
     modes,
     path_is_protected,
     protected_paths,
+    refresh_reuse_grace,
 )
 from sandcorp_kit.auth.tokens import parse_scope_map
 from sandcorp_kit.core.conf import kit_settings
@@ -161,4 +162,16 @@ def check_on_bearer_rejected(
     if not callable(hook):
         msg = f"SANDCORP_KIT['AUTH']['ON_BEARER_REJECTED'] 를 함수로 불러올 수 없다: {path!r}"
         return [Error(msg, id="kit_auth.E005")]
+    return []
+
+
+@register()
+def check_refresh_reuse_grace(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """`AUTH["REFRESH_REUSE_GRACE"]` 는 0~300 초의 정수다(E006)."""
+    try:
+        refresh_reuse_grace()
+    except ImproperlyConfigured as exc:
+        return [Error(str(exc), id="kit_auth.E006")]
     return []

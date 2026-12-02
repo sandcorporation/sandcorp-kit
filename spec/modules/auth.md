@@ -40,6 +40,7 @@ SANDCORP_KIT["AUTH"] = {
     "CIMD_SCOPES": ["booking.read"],      # CIMD 클라이언트가 청할 수 있는 스코프
     "CIMD_MAX_CLIENTS": 1000,             # CIMD 클라이언트 행 상한
     "CIMD_ALLOW": ["https://claude.ai/..."],  # (선택) 허용 client_id 목록 — 있으면 목록 밖은 가져오기 전에 거부
+    "REFRESH_REUSE_GRACE": 0,             # 리프레시 회전 직후 재전송 유예(초, 0~300). 기본 0 = 유예 없음
 }
 ```
 
@@ -48,7 +49,7 @@ SANDCORP_KIT["AUTH"] = {
 모르는 값·목록 아닌 값은 시스템 점검 오류 `kit_auth.E001`, `resource_server` 없이 `TRUSTED_ISSUERS` 만 있으면
 경고 `kit_auth.W006`. `scope_map` 의 값이 스코프 패턴이 아니면 시스템 점검 오류 `kit_auth.E004`(기동 시).
 `PROTECTED_PATHS` 가 접두 목록이 아니면(문자열 하나, `/` 로 시작하지 않는 값) `kit_auth.E003`, `RESOURCES`·MCP `RESOURCE`·`TRUSTED_ISSUERS[i].audience`(절대 URI 일 때, `resource_server` 모드에서) 의 경로가 접두 밖이면 경고 `kit_auth.W007`(그 자원은 Bearer 를 받지 못한다).
-`ON_BEARER_REJECTED` 가 불러올 수 있는 함수 경로가 아니면 `kit_auth.E005`.
+`ON_BEARER_REJECTED` 가 불러올 수 있는 함수 경로가 아니면 `kit_auth.E005`. `REFRESH_REUSE_GRACE` 가 0~300 의 정수가 아니면 `kit_auth.E006`.
 `LOGIN_ID_IN_AUDIT` 이 `raw`·`hash`·`omit` 이 아니면 기동 때 오류 `kit_auth.E002`
 (조회 시점이 아니다 — 검사를 건너뛰고 잘못된 값이 와도 원문은 남기지 않는다, 곧 `omit` 처럼 닫힌다).
 `AUTH` 절이 dict 가 아닌 것도 같은 `kit_auth.E002` 이고, 검사를 건너뛴 런타임에서도 아이디 칸은 `omit` 이다.
@@ -250,6 +251,8 @@ RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected
 - 액세스 토큰: `EdDSA` `at+jwt`, 10분. 클레임 `iss sub(사용자 pk) aud(resource 하나) scope client_id tenant(slug) jti iat exp gv`. 키트 안의 자원 서버는 `TrustedIssuer(key_source=keys.public_key)` 로 이것을 받는다(JWKS HTTP 없이 표에서 키를 읽는다).
 - ID 토큰(`openid` 를 청했을 때만): `RS256`(클라이언트 `id_token_signed_response_alg`), 헤더 `kid`·`typ: JWT`, 클레임 `iss sub aud(client_id) iat exp nonce at_hash auth_time` + `EXTRA_CLAIMS` 결과(예약 클레임은 덮지 못한다). ID 토큰은 `typ` 이 달라 API 에서 거부된다.
 - 리프레시 토큰: 불투명 30일, 쓸 때마다 회전. 이미 쓴 토큰을 다시 내면 패밀리 전체 폐기 + 보안 기록 `auth.token.reuse_detected`. 스코프는 처음 grant 와 같다.
+  - **회전 유예** `REFRESH_REUSE_GRACE`(초, 기본 0). 0 이면 쓴 토큰의 재전송은 곧바로 재사용이다. 양수면 **회전한 시각부터 그 초 이내(경계 포함)** 에 같은 옛 토큰이 다시 오고 후속 토큰이 아직 쓰이지 않았을 때(네트워크 재시도 대비)는 재사용이 아니다 — 새 액세스 토큰과 **같은 후속 리프레시 토큰**을 돌려주고, 보안 기록·패밀리 폐기는 없다. 그 밖(유예 밖, 후속 토큰이 이미 쓰임)은 재사용이라 패밀리 전체 폐기.
+  - 유예가 켜진 발급자에서 후속 토큰의 값은 옛 토큰에서 서버 비밀(HMAC)로 정해진다(저장은 해시만이라 같은 값을 다시 줄 방법이 이것뿐이다). 유예를 켜기 전에 만든 후속 토큰은 정해진 값이 아니라 유예 재전송이 되지 않는다.
 
 ### 회수
 
