@@ -480,9 +480,10 @@ def _allow_hook() -> Callable[[SocialProfile], bool] | None:
     return cast(Callable[[SocialProfile], bool], import_string(str(path)))
 
 
-def _gate(profile: SocialProfile) -> None:
-    """`ALLOW_SOCIAL_LOGIN(profile) -> bool` — 로그인마다 부른다. `True` 만 들이고(예외·그 밖의
-    값은 거부) 거부하면 세션을 만들기 전에 보안 기록(`not_allowed`)을 남긴다. 기록에는 제공자·
+def _gate(profile: SocialProfile, action: str = "auth.login.failed") -> None:
+    """`ALLOW_SOCIAL_LOGIN(profile) -> bool` — 로그인과 연결(link)마다 부른다. `True` 만 들이고
+    (예외·그 밖의 값은 거부) 거부하면 세션·연결을 만들기 전에 보안 기록(`not_allowed`)을 남긴다.
+    `action` 은 로그인 `auth.login.failed`, 연결 `auth.identity.link_refused`. 기록에는 제공자·
     발급자·`sub` 만 — 토큰·코드는 이 줄까지 오지 않는다."""
     hook = _allow_hook()
     if hook is None:
@@ -492,14 +493,12 @@ def _gate(profile: SocialProfile) -> None:
     except (
         Exception
     ) as error:  # 앱 훅이 터지면 닫는다 — 로그에는 예외 클래스 이름만(메시지·값 없음)
-        logger.warning(
-            "ALLOW_SOCIAL_LOGIN 훅이 예외로 끝나 로그인을 거부했다: %s", type(error).__name__
-        )
+        logger.warning("ALLOW_SOCIAL_LOGIN 훅이 예외로 끝나 거부했다: %s", type(error).__name__)
         allowed = False
     if not allowed:
         raise refuse(
-            IdentityNotLinked("이 외부 신원은 로그인이 허용되지 않았다"),
-            "auth.login.failed",
+            IdentityNotLinked("이 외부 신원은 허용되지 않았다"),
+            action,
             "not_allowed",
             meta={"provider": profile.provider, "issuer": profile.issuer}
             | session.audit_identifier("sub", profile.sub),
@@ -592,9 +591,11 @@ def _create(user: AbstractBaseUser, profile: SocialProfile) -> ExternalIdentity:
 
 
 def link(request: HttpRequest, profile: SocialProfile) -> ExternalIdentity:
-    """지금 사용자에 외부 신원을 잇는다(최근 인증). 이미 다른 사용자 것이면 `identity_in_use`."""
+    """지금 사용자에 외부 신원을 잇는다(최근 인증). 먼저 `ALLOW_SOCIAL_LOGIN` 이 들인 신원만 본다.
+    이미 다른 사용자 것이면 `identity_in_use`."""
     user = session.signed_in_user(request)
     session.require_recent_auth(request)
+    _gate(profile, "auth.identity.link_refused")
     existing = ExternalIdentity.objects.filter(
         provider=profile.provider, provider_sub=profile.sub
     ).first()

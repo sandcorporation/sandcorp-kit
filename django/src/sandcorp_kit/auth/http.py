@@ -30,6 +30,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
+from sandcorp_kit.audit.security import refuse
 from sandcorp_kit.auth import session, social
 from sandcorp_kit.auth.conf import SESSION, modes
 from sandcorp_kit.auth.models import ExternalIdentity, TotpDevice
@@ -146,11 +147,23 @@ def totp_confirm(request: HttpRequest) -> HttpResponse:
     return HttpResponse(status=204)
 
 
+def _link_disabled() -> InvalidArgs:
+    """`social_urls(link=False)` 로 붙인 길은 `intent=link` 를 받지 않는다 — 신원은 만들지 않고
+    잘못된 intent 와 같은 400 에 보안 기록 `auth.identity.link_refused`·`link_disabled`."""
+    return refuse(
+        InvalidArgs("이 길은 intent=link 를 받지 않는다", fields={"intent": ["invalid"]}),
+        "auth.identity.link_refused",
+        "link_disabled",
+    )
+
+
 @require_GET
-def social_start(request: HttpRequest, provider: str) -> HttpResponse:
+def social_start(request: HttpRequest, provider: str, allow_link: bool = True) -> HttpResponse:
     intent = request.GET.get("intent", "login")
     if intent not in ("login", "link"):
         raise InvalidArgs("intent 는 login 또는 link", fields={"intent": ["invalid"]})
+    if intent == "link" and not allow_link:
+        raise _link_disabled()
     next_url = request.GET.get("next", "")
     if not url_has_allowed_host_and_scheme(
         next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
@@ -160,9 +173,11 @@ def social_start(request: HttpRequest, provider: str) -> HttpResponse:
 
 
 @require_GET
-def social_callback(request: HttpRequest, provider: str) -> HttpResponse:
+def social_callback(request: HttpRequest, provider: str, allow_link: bool = True) -> HttpResponse:
     result = social.finish(request, provider, request.GET.dict())
     if result.intent == "link":
+        if not allow_link:
+            raise _link_disabled()
         social.link(request, result.profile)
         status = "linked"
     else:
@@ -209,8 +224,30 @@ def _session_mode[**P](
     return gated
 
 
-def _route(route: str, view: Callable[..., HttpResponse], name: str) -> URLPattern:
-    return path(route, _session_mode(view), name=name)
+def _route(
+    route: str, view: Callable[..., HttpResponse], name: str, **kwargs: object
+) -> URLPattern:
+    return path(route, _session_mode(view), kwargs or None, name=name)
+
+
+def social_urls(*, link: bool = True) -> list[URLPattern]:
+    """소셜 시작·콜백 두 길만 — 비밀번호 로그인·재설정·TOTP·연결 해제는 붙이지 않는다.
+    `path("kit/auth/", include(social_urls()))`. route 이름은 `auth_urls()` 와 같다.
+    `link=False` 면 `intent=link` 시작을 400 으로 거부한다(로그인만 받는다)."""
+    return [
+        _route(
+            "social/<str:provider>/start/",
+            social_start,
+            "kit-auth-social-start",
+            allow_link=link,
+        ),
+        _route(
+            "social/<str:provider>/callback/",
+            social_callback,
+            "kit-auth-social-callback",
+            allow_link=link,
+        ),
+    ]
 
 
 def auth_urls() -> list[URLPattern]:
@@ -228,6 +265,5 @@ def auth_urls() -> list[URLPattern]:
         _route("totp/confirm/", totp_confirm, "kit-auth-totp-confirm"),
         _route("social/identities/", social_identities, "kit-auth-social-identities"),
         _route("social/identities/<int:identity_id>/", social_unlink, "kit-auth-social-unlink"),
-        _route("social/<str:provider>/start/", social_start, "kit-auth-social-start"),
-        _route("social/<str:provider>/callback/", social_callback, "kit-auth-social-callback"),
+        *social_urls(),
     ]
