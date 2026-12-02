@@ -186,6 +186,18 @@
       },
       "expect": {
         "stage": "token",
+        "status": 200,
+        "error": null,
+        "redirect": false
+      }
+    },
+    {
+      "name": "token_unregistered_resource",
+      "token": {
+        "resource": "https://other.test/api"
+      },
+      "expect": {
+        "stage": "token",
         "status": 400,
         "error": "invalid_target",
         "redirect": false
@@ -286,6 +298,18 @@
       "name": "refresh_without_resource",
       "refresh": {
         "resource": null
+      },
+      "expect": {
+        "stage": "refresh",
+        "status": 200,
+        "error": null,
+        "redirect": false
+      }
+    },
+    {
+      "name": "refresh_unregistered_resource",
+      "refresh": {
+        "resource": "https://other.test/api"
       },
       "expect": {
         "stage": "refresh",

@@ -218,7 +218,7 @@ RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected
 
 ## 인가 서버
 
-`MODES` 에 `authorization_server`. OAuth 2.1 인가 코드 + PKCE(S256 만) + RFC 8707 `resource` + OIDC. authlib 위에 짓는다. `path("", include(oauth_urls()))` 로 사이트 뿌리에 둔다.
+`MODES` 에 `authorization_server`. OAuth 2.1 인가 코드 + PKCE(S256 만) + RFC 8707 `resource`(authorize 는 필수, token 은 선택) + OIDC. authlib 위에 짓는다. `path("", include(oauth_urls()))` 로 사이트 뿌리에 둔다.
 모든 엔드포인트는 https 로만 받는다(http 는 400 `insecure_transport`). OAuth 오류 응답은 RFC 6749 모양(`{"error", "error_description"}`), 설명은 ASCII.
 
 | 엔드포인트 | 하는 일 |
@@ -241,7 +241,7 @@ RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected
 | authorize: 스코프가 클라이언트 `allowed_scopes`(+`openid`) 안 | 리다이렉트 `invalid_scope` |
 | authorize: 동의 거부 | 리다이렉트 `access_denied` |
 | token: 코드 1회(5분), 클라이언트·`redirect_uri` 같음, `code_verifier` | 400 `invalid_grant`. 쓴 코드를 다시 내면 그 grant 를 회수한다 |
-| token: `resource` 가 authorize 때와 같음(코드·리프레시 모두 필수) | 400 `invalid_target` |
+| token: `resource` 는 선택(RFC 8707). 없으면 authorize 때 묶인 자원을 쓴다. 주면 정확히 하나이고 authorize 때와 같아야 한다(코드·리프레시 모두) — 등록 안 된 값도 다른 값이다 | 400 `invalid_target` |
 | token: 코드 발급 뒤 grant 가 회수됨(`gv` 가 다름) | 400 `invalid_grant` |
 | 클라이언트 인증: 공개는 `none` 만, 기밀은 `client_secret_basic`·`client_secret_post` | 401 `invalid_client` |
 

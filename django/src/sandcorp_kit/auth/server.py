@@ -65,7 +65,7 @@ OPENID = "openid"
 
 
 class InvalidTargetError(OAuth2Error):
-    """RFC 8707 — `resource` 가 없거나 등록 안 됐거나 인가 때와 다르다."""
+    """RFC 8707 — `resource` 가 등록 안 됐거나 인가 때와 다르다(authorize 는 없어도 거절)."""
 
     error = "invalid_target"
 
@@ -125,6 +125,15 @@ def _scopes_ok(client: OAuthClient, scope: str) -> bool:
 def _resource_param(request: OAuth2Request) -> str | None:
     values = request.payload.datalist.get("resource", [])
     return values[0] if len(values) == 1 else None
+
+
+def _check_token_resource(request: OAuth2Request, bound: str) -> None:
+    """`/token` 의 `resource`(RFC 8707 은 선택): 없으면 grant 에 묶인 자원을 쓰고, 있으면 그 자원과
+    정확히 하나로 같아야 한다 — 다른 값·여러 값은 `invalid_target`."""
+    if not request.payload.datalist.get("resource"):
+        return
+    if _resource_param(request) != bound:
+        raise InvalidTargetError("resource does not match the authorization request")
 
 
 # ── 인가 코드 ─────────────────────────────────────────────────────────────
@@ -226,8 +235,7 @@ class _CodeGrant(grants.AuthorizationCodeGrant):
     def validate_token_request(self) -> None:
         super().validate_token_request()
         code = cast(_Code, self.request.authorization_code).row
-        if _resource_param(self.request) != code.resource:
-            raise InvalidTargetError("resource does not match the authorization request")
+        _check_token_resource(self.request, code.resource)
         version = issuer.lock_grant_version(code.user_id, code.client, code.tenant)
         if version != code.grant_version:
             raise InvalidGrantError("grant was revoked")
@@ -380,8 +388,7 @@ class _RefreshGrant(grants.RefreshTokenGrant):
     def validate_token_request(self) -> None:
         super().validate_token_request()
         family = cast(_Refresh, self.request.refresh_token).row.family
-        if _resource_param(self.request) != family.resource:
-            raise InvalidTargetError("resource does not match the authorization request")
+        _check_token_resource(self.request, family.resource)
         if not family.client.active:
             raise InvalidGrantError()
         self.request.kit_grant_version = issuer.lock_grant_version(
