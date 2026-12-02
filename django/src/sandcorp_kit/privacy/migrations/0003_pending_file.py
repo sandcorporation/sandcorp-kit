@@ -14,7 +14,7 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="PendingFile",
             fields=[
-                ("key", models.CharField(max_length=500, primary_key=True, serialize=False)),
+                ("key", models.CharField(max_length=200, primary_key=True, serialize=False)),
                 ("tenant_id", models.CharField(max_length=26)),
                 ("since", models.DateTimeField(default=sandcorp_kit.core.clock.now)),
             ],

@@ -78,6 +78,14 @@ def _redact(value: object, names: frozenset[str], pii: Mapping[str, str]) -> obj
     return value
 
 
+# `LogRecord` 의 고정 속성(`name`=로거 이름·`levelname`…). 개인정보 이름과 겹쳐도 가리지 않는다 —
+# 가리는 것은 메시지 인자·`extra`·감사 메타의 키다.
+_RECORD_FIELDS = frozenset(
+    logging.LogRecord("", 0, "", 0, "", (), None).__dict__.keys()
+    | {"message", "asctime", "taskName"}
+)
+
+
 class RedactSecrets(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         names = secret_names()
@@ -88,6 +96,6 @@ class RedactSecrets(logging.Filter):
             record.args = _redact(record.args, names, pii)  # type: ignore[assignment]
         for key in names & record.__dict__.keys():
             setattr(record, key, MASK)
-        for key in pii.keys() & record.__dict__.keys():
+        for key in (pii.keys() & record.__dict__.keys()) - _RECORD_FIELDS:
             setattr(record, key, _pii_value(pii[key], record.__dict__[key]))
         return True

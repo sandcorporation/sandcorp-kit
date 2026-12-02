@@ -186,7 +186,7 @@ class PendingFile(models.Model):
     행이 하나라도 남아 있으면 파기가 끝나지 않은 것이다(`replay_state` 가 `files_pending`) —
     다음 파기 실행(`run_policy`)이 먼저 다시 지운다. 테넌트 열은 문맥 없이 읽는 점검용 값이다."""
 
-    key = models.CharField(primary_key=True, max_length=500)
+    key = models.CharField(primary_key=True, max_length=200)
     tenant_id = models.CharField(max_length=26)
     since = models.DateTimeField(default=now)
 
