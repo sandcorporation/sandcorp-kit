@@ -8,7 +8,7 @@ from typing import cast
 
 from sandcorp_kit.core.conf import kit_settings
 
-# 기본 한도(docs/design.md §6.3 K33 ③).
+# 기본 한도(K33 ③).
 WRITE_PER_MINUTE = 30
 UPLOAD_MAX_BYTES = 1024 * 1024
 UPLOADS_PER_DAY = 20
