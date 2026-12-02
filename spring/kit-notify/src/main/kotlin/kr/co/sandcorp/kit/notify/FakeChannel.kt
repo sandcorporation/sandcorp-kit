@@ -26,7 +26,7 @@ class SimulatedCrash : Error("보낸 뒤 완료 기록 전에 프로세스가 �
  * [results] 는 providerId → 최종 결과(없으면 아직 `pending`).
  */
 @AdapterSpec(fake = true, capabilities = [LOOKUP, TRACKS_DELIVERY], name = "fake")
-class FakeChannel(options: Map<String, Any?>, account: AccountRef) : ChannelAdapter(options, account) {
+open class FakeChannel(options: Map<String, Any?>, account: AccountRef) : ChannelAdapter(options, account) {
     /** 시험이 직접 만든 인스턴스는 `fake-1`… 차례 번호, 경계가 만든 인스턴스(해석마다 새로)는 ULID. */
     var numbered: Boolean = false
     val sent = mutableListOf<Sent>()

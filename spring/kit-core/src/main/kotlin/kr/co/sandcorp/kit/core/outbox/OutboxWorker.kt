@@ -258,7 +258,7 @@ class OutboxWorker(
             return false
         }
         if (handler != null && (status == OutboxStatus.DEAD || status == OutboxStatus.UNKNOWN)) {
-            val fresh = tx.execute { em.clear(); em.find(Outbox::class.java, row.id)?.also { em.detach(it) } }
+            val fresh = tx.execute { em.flush(); em.clear(); em.find(Outbox::class.java, row.id)?.also { em.detach(it) } }
             if (fresh != null) callFailed(fresh, handler)
         }
         return true
