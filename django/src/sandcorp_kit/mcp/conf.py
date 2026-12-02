@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
-from typing import cast
+from importlib import import_module
+from typing import TYPE_CHECKING, cast
 
 from django.core.exceptions import ImproperlyConfigured
 from django.utils.module_loading import import_string
@@ -12,6 +13,12 @@ from django.utils.module_loading import import_string
 from sandcorp_kit.core import ids
 from sandcorp_kit.core.conf import kit_settings
 from sandcorp_kit.core.override import Override
+
+if TYPE_CHECKING:
+    from django.http import HttpRequest
+
+    from sandcorp_kit.core.principal import Principal
+    from sandcorp_kit.mcp.call_audit import CallAudit
 
 MAX_BODY = 1024 * 1024
 
@@ -50,6 +57,66 @@ def result_serializer() -> Callable[[object], object] | None:
     if not path:
         return None
     return cast(Callable[[object], object], import_string(str(path)))
+
+
+def principal_resolver() -> Callable[[HttpRequest], Principal] | None:
+    """`PRINCIPAL_RESOLVER`(점 경로) — 요청에서 주체를 만드는 함수 `resolve(request) -> Principal`.
+    없으면 None(키트 Bearer 경로). 점 경로가 틀리거나 부를 수 없는 값이면 설정 오류."""
+    path = mcp_section().get("PRINCIPAL_RESOLVER")
+    if path is None:
+        return None
+    if not isinstance(path, str) or not path:
+        raise ImproperlyConfigured(
+            "SANDCORP_KIT['MCP']['PRINCIPAL_RESOLVER'] 는 점 경로 문자열이다"
+        )
+    try:
+        resolver = import_string(path)
+    except ImportError as exc:
+        raise ImproperlyConfigured(f"MCP PRINCIPAL_RESOLVER 를 읽지 못했다: {path!r}") from exc
+    if not callable(resolver):
+        raise ImproperlyConfigured(f"MCP PRINCIPAL_RESOLVER 가 함수가 아니다: {path!r}")
+    return cast("Callable[[HttpRequest], Principal]", resolver)
+
+
+def call_audit() -> CallAudit | None:
+    """`CALL_AUDIT`(점 경로) — 호출 감사 대체 `begin`·`finish` 한 쌍. 없으면 None(키트 감사 행).
+    모듈·객체를 가리킨다(클래스면 인자 없이 만든 인스턴스). 읽지 못하거나 한 쌍이 아니면 설정
+    오류."""
+    path = mcp_section().get("CALL_AUDIT")
+    if path is None:
+        return None
+    if not isinstance(path, str) or not path:
+        raise ImproperlyConfigured("SANDCORP_KIT['MCP']['CALL_AUDIT'] 는 점 경로 문자열이다")
+    try:
+        target = import_string(path)
+    except ImportError:
+        try:
+            target = import_module(path)  # 모듈 자체(`begin`·`finish` 를 모듈 함수로 둔 경우)
+        except ImportError as exc:
+            raise ImproperlyConfigured(f"MCP CALL_AUDIT 를 읽지 못했다: {path!r}") from exc
+    if isinstance(target, type):
+        target = target()
+    if not (callable(getattr(target, "begin", None)) and callable(getattr(target, "finish", None))):
+        raise ImproperlyConfigured(f"MCP CALL_AUDIT {path!r} 에 begin·finish 가 없다")
+    return cast("CallAudit", target)
+
+
+LIST_VISIBLE = "visible"
+LIST_ALL = "all"
+
+
+def list_policy() -> str:
+    """`LIST` — `tools/list` 가 보여 줄 도구. `"visible"`(기본)은 주체의 실효 스코프로 부를 수 있는
+    도구만, `"all"` 은 스코프와 무관하게 전부. `tools/call` 의 스코프 검사는 어느 쪽이든 그대로다.
+    그 밖의 값은 설정 오류."""
+    value = mcp_section().get("LIST", LIST_VISIBLE)
+    if value is None:
+        return LIST_VISIBLE
+    if value not in (LIST_VISIBLE, LIST_ALL):
+        raise ImproperlyConfigured(
+            "SANDCORP_KIT['MCP']['LIST'] 는 'visible' 또는 'all' 이어야 한다"
+        )
+    return str(value)
 
 
 ALL_TOOLS = "all"

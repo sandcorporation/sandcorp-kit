@@ -137,3 +137,11 @@ def _isolated_ext(_kit_testing: None) -> Generator[None]:
 
     with isolated():
         yield
+
+
+def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
+    """`mcp_entry` 를 받는 시험은 MCP 의 모든 입구(동기·비동기 엔드포인트)로 돈다."""
+    if "mcp_entry" in metafunc.fixturenames:
+        from tests.mcp import ENTRIES
+
+        metafunc.parametrize("mcp_entry", ENTRIES)

@@ -12,6 +12,8 @@ def list_bookings(ctx: ToolContext, args: ListArgs) -> dict[str, object]: ...
 - 쓰기 도구(`read_only=False`)의 handler 는 업무 서비스 함수를 불러야 한다 — 본문에 모델
   `.save(`·`.objects.create(`·`.delete(`·`.update(` 가 있으면 등록 오류.
 - `confirm=True` 면 인자 `confirm_token` 이 더해지고 2단계 확인을 거친다(confirm.py).
+  `confirm="app"` 이면 인자만 더하고 토큰은 `ToolContext.confirm_token` 으로 처리기에 넘긴다 —
+  발급·소비·미리보기는 앱이 한다(키트는 처리기를 한 번만 부른다).
 - `approval="human"` 이면 MCP 에서 실행하지 않는다. 검사를 지난 인자로 `kit_ai` 승인 큐에
   제안(`action` 키, 요청자 = 토큰 사용자, origin=mcp)을 만들고 `pending_approval` 을 돌려준다.
   handler 는 부르지 않는다. 승인·실행은 키트 웹 세션에서(spec/modules/ai.md 「승인 큐」).
@@ -58,6 +60,8 @@ class ToolContext:
     request: HttpRequest | None = field(default=None, compare=False, repr=False)
     # 호출마다 새 dict — 배치 안 호출끼리도 공유하지 않는다. 도구·훅이 호출 하나의 결과를 적어 둔다.
     state: dict[str, object] = field(default_factory=dict, compare=False, repr=False)
+    # `Tool.confirm="app"` 도구가 받은 `confirm_token` 인자(없으면 None). 그 밖의 도구는 늘 None.
+    confirm_token: str | None = field(default=None, compare=False, repr=False)
 
 
 type Handler = Callable[[ToolContext, Any], object]  # Any: 도구마다 다른 인자 모델
@@ -78,8 +82,10 @@ class Tool:
     title: str = ""
     extra: Mapping[str, object] = field(default_factory=dict)
     # 2단계 확인(confirm.py). `preview` 가 없으면 미리보기는 검사를 지난 인자 그대로.
-    confirm: bool = False
+    confirm: bool | Literal["app"] = False
     preview: Handler | None = None
+    # `confirm="app"` 일 때 `confirm_token` 속성의 설명(앱이 준다). 비면 기본 문장.
+    confirm_description: str = ""
     # 사람 승인 필요 도구 — 승인 큐 동작 키(`kit_ai` `@action`).
     approval: Literal["human"] | None = None
     action: str = ""
@@ -90,10 +96,11 @@ class Tool:
         schema.pop("title", None)
         if self.confirm:
             properties = cast(dict[str, object], schema.setdefault("properties", {}))
-            properties[CONFIRM_ARG] = {
-                "type": "string",
-                "description": "첫 호출이 돌려준 확인 토큰. 없으면 미리보기만 받는다",
-            }
+            if self.confirm == "app":
+                text = self.confirm_description or "앱이 정한 확인 토큰"
+            else:
+                text = "첫 호출이 돌려준 확인 토큰. 없으면 미리보기만 받는다"
+            properties[CONFIRM_ARG] = {"type": "string", "description": text}
         return schema
 
     def annotations(self) -> dict[str, object]:
@@ -129,6 +136,14 @@ def _validate(name: str, entry: Tool) -> None:
     if entry.approval is not None and (entry.approval != "human" or not entry.action):
         raise ImproperlyConfigured(
             f"MCP 도구 {entry.name}: approval='human' 은 action 키가 필요하다"
+        )
+    if not (isinstance(entry.confirm, bool) or entry.confirm == "app"):
+        raise ImproperlyConfigured(
+            f"MCP 도구 {entry.name}: confirm 은 True·False·'app' 중 하나다 ({entry.confirm!r})"
+        )
+    if entry.confirm == "app" and entry.preview is not None:
+        raise ImproperlyConfigured(
+            f"MCP 도구 {entry.name}: confirm='app' 은 미리보기를 하지 않아 preview 를 둘 수 없다"
         )
     if entry.approval is not None and entry.confirm:
         raise ImproperlyConfigured(
@@ -167,8 +182,9 @@ def tool[F: Handler](
     destructive: bool = False,
     idempotent: bool = False,
     title: str = "",
-    confirm: bool = False,
+    confirm: bool | Literal["app"] = False,
     preview: Handler | None = None,
+    confirm_description: str = "",
     approval: Literal["human"] | None = None,
     action: str = "",
 ) -> Callable[[F], F]:
@@ -186,6 +202,7 @@ def tool[F: Handler](
                 title=title,
                 confirm=confirm,
                 preview=preview,
+                confirm_description=confirm_description,
                 approval=approval,
                 action=action,
             )
