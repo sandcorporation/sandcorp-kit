@@ -11,6 +11,7 @@ import kr.co.sandcorp.kit.core.tenancy.TenantService
 import kr.co.sandcorp.kit.core.transitions.Condition
 import org.slf4j.LoggerFactory
 import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.TransactionTemplate
 import java.net.InetAddress
 import java.time.Duration
@@ -40,8 +41,18 @@ class OutboxWorker(
     private val tenants: TenantService,
     private val boundary: ErrorBoundary = ErrorBoundary(),
     private val batch: Int = WORKER_BATCH,
+    /**
+     * 워커의 모든 짧은 트랜잭션(집기·임대 연장·결과 저장·`failed` 콜백)의 전파. 기본은 호출자 트랜잭션에 합류하지 않는 새 트랜잭션 —
+     * 바깥 업무 트랜잭션이 되돌려져도 이미 일어난 발송의 결과는 남는다. 시험이 되돌리는 시험 트랜잭션 안에서 도는 경우만 `REQUIRED`.
+     */
+    propagation: Int = TransactionDefinition.PROPAGATION_REQUIRES_NEW,
 ) {
-    private val tx = TransactionTemplate(transactions)
+    private val tx = TransactionTemplate(transactions).also { it.propagationBehavior = propagation }
+
+    /** 바깥 호출(발송·재조회)은 호출자 트랜잭션 밖에서 — 처리기가 쓰는 결과가 바깥 업무 트랜잭션과 같이 되돌려지지 않는다. */
+    private val outside = TransactionTemplate(transactions).also {
+        it.propagationBehavior = if (propagation == TransactionDefinition.PROPAGATION_REQUIRED) TransactionDefinition.PROPAGATION_REQUIRED else TransactionDefinition.PROPAGATION_NOT_SUPPORTED
+    }
     private val log = LoggerFactory.getLogger("sandcorp.kit.worker")
     private val ops = LoggerFactory.getLogger("sandcorp.kit.ops")
     private val steps = CopyOnWriteArrayList<(String) -> Int>()
@@ -165,7 +176,7 @@ class OutboxWorker(
             }
             if (attempt.unsure) {
                 val seen = try {
-                    handler.lookup(row)
+                    outside.execute { handler.lookup(row) }
                 } catch (error: Exception) { // 일시 조회 실패 — 다음 시도도 lookup 부터
                     log.warn("Outbox {}: 재조회 실패 — 다음 시도도 lookup 부터", row.id, error)
                     count(tally, retry(row, handler, "${error.javaClass.simpleName}: ${error.message}", true))
@@ -186,7 +197,7 @@ class OutboxWorker(
             }
             attempt.unsure = true // 여기서부터 끝 쓰기 전까지 터지면 보냈는지 모른다
             try {
-                handler.send(row)
+                outside.execute { handler.send(row) }
             } catch (error: Exception) { // 갈래로 결과를 정한다(워커 결과 표)
                 settle(row, handler, error, tally)
                 return@scope

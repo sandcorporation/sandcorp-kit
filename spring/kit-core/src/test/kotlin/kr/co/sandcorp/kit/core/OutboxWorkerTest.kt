@@ -87,7 +87,7 @@ class OutboxWorkerTest {
         handlers = OutboxHandlers()
         handler = ProbeHandler()
         handlers.register(topic, handler)
-        worker = OutboxWorker(em, transactions, handlers, tenants)
+        worker = OutboxWorker(em, transactions, handlers, tenants, propagation = org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRED)
         service = OutboxService(em, handlers, transactions)
     }
 

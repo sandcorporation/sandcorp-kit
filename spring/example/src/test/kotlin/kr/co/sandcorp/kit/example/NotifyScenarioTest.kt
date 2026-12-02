@@ -136,6 +136,20 @@ class NotifyScenarioTest {
     }
 
     @Test
+    fun `워커는 호출자의 트랜잭션에 합류하지 않는다 — 바깥이 되돌려져도 보낸 결과는 남는다`() = clock {
+        val fake = channel()
+        NotifySlots.CHANNEL.override(mapOf("email" to fake, "alimtalk" to fake, "sms" to fake, "lms" to fake), resolver).use {
+            confirm().andExpect(status().isOk)
+            TransactionTemplate(transactions).executeWithoutResult { outer ->
+                worker.runOnce("w-outer")
+                outer.setRollbackOnly()
+            }
+            assertEquals(1, fake.sent.count { it.channel == ChannelKind.EMAIL })
+            assertEquals(MessageStatus.ACCEPTED, messages().single { it.template?.key == BookingNotifications.CONFIRMED }.status)
+        }
+    }
+
+    @Test
     fun `확정하면 같은 트랜잭션에 확정 메일이 쌓이고 워커가 한 통 보낸다`() = clock {
         val fake = channel()
         NotifySlots.CHANNEL.override(mapOf("email" to fake, "alimtalk" to fake, "sms" to fake, "lms" to fake), resolver).use {

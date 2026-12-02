@@ -55,7 +55,7 @@ abstract class NotifyHarness {
         init {
             handlers.register(SEND_TOPIC, delivery.sendHandler)
             handlers.register(STATUS_TOPIC, delivery.statusHandler)
-            worker = OutboxWorker(em, transactions, handlers, tenants)
+            worker = OutboxWorker(em, transactions, handlers, tenants, propagation = org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRED)
         }
 
         fun advanceMs(ms: Long) {

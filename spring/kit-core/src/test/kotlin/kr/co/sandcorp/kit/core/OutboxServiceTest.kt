@@ -38,7 +38,7 @@ class OutboxServiceTest {
     private val handlers = OutboxHandlers()
     private val handler = ProbeHandler()
     private val service by lazy { OutboxService(em, handlers, transactions) }
-    private val worker by lazy { OutboxWorker(em, transactions, handlers, tenants) }
+    private val worker by lazy { OutboxWorker(em, transactions, handlers, tenants, propagation = org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRED) }
 
     init {
         handlers.register("t.probe", handler)
@@ -116,7 +116,7 @@ class OutboxServiceTest {
         val id = svc.enqueue("t.probe", emptyMap(), "k").id
         em.flush()
         em.clear()
-        OutboxWorker(em, transactions, handlers2, tenants).runOnce("w1")
+        OutboxWorker(em, transactions, handlers2, tenants, propagation = org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRED).runOnce("w1")
         val dead = reload(id)
         assertEquals(1, dead.attempts)
         val requeued = svc.requeue(id, "tester")
