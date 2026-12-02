@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from django.core.exceptions import ImproperlyConfigured
 from django.utils.module_loading import import_string
@@ -12,6 +12,11 @@ from django.utils.module_loading import import_string
 from sandcorp_kit.core import ids
 from sandcorp_kit.core.conf import kit_settings
 from sandcorp_kit.core.override import Override
+
+if TYPE_CHECKING:
+    from django.http import HttpRequest
+
+    from sandcorp_kit.core.principal import Principal
 
 MAX_BODY = 1024 * 1024
 
@@ -50,6 +55,25 @@ def result_serializer() -> Callable[[object], object] | None:
     if not path:
         return None
     return cast(Callable[[object], object], import_string(str(path)))
+
+
+def principal_resolver() -> Callable[[HttpRequest], Principal] | None:
+    """`PRINCIPAL_RESOLVER`(점 경로) — 요청에서 주체를 만드는 함수 `resolve(request) -> Principal`.
+    없으면 None(키트 Bearer 경로). 점 경로가 틀리거나 부를 수 없는 값이면 설정 오류."""
+    path = mcp_section().get("PRINCIPAL_RESOLVER")
+    if path is None:
+        return None
+    if not isinstance(path, str) or not path:
+        raise ImproperlyConfigured(
+            "SANDCORP_KIT['MCP']['PRINCIPAL_RESOLVER'] 는 점 경로 문자열이다"
+        )
+    try:
+        resolver = import_string(path)
+    except ImportError as exc:
+        raise ImproperlyConfigured(f"MCP PRINCIPAL_RESOLVER 를 읽지 못했다: {path!r}") from exc
+    if not callable(resolver):
+        raise ImproperlyConfigured(f"MCP PRINCIPAL_RESOLVER 가 함수가 아니다: {path!r}")
+    return cast("Callable[[HttpRequest], Principal]", resolver)
 
 
 ALL_TOOLS = "all"

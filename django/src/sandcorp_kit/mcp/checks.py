@@ -32,3 +32,14 @@ def check_audit_settings(
     except ImproperlyConfigured as exc:
         found.append(Error(str(exc), id="kit_mcp.E002"))
     return found
+
+
+@register()
+def check_principal_resolver(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    try:
+        conf.principal_resolver()
+    except ImproperlyConfigured as exc:
+        return [Error(str(exc), id="kit_mcp.E003")]
+    return []

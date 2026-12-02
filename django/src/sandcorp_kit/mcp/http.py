@@ -8,11 +8,13 @@ POST 한 번 → JSON 한 답(SSE 없음, 세션 ID 없음). 검사 순서:
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+import logging
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from typing import cast
 
+from django.core.exceptions import ImproperlyConfigured
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.urls import URLPattern, path
 from django.views.decorators.csrf import csrf_exempt
@@ -23,7 +25,7 @@ from sandcorp_kit.auth.resource import ACCESS_TOKEN_ATTR, reject, www_authentica
 from sandcorp_kit.auth.tokens import AccessToken
 from sandcorp_kit.core.clock import clock
 from sandcorp_kit.core.context import current_tenant_or_none
-from sandcorp_kit.core.errors import KitError, error_response
+from sandcorp_kit.core.errors import KitError, config_failure, error_response
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.mcp import conf
 from sandcorp_kit.mcp.protocol import (
@@ -40,6 +42,8 @@ from sandcorp_kit.mcp.protocol import (
     kind_of,
 )
 from sandcorp_kit.mcp.registry import ToolContext
+
+log = logging.getLogger(__name__)
 
 VERSION_HEADER = "MCP-Protocol-Version"
 
@@ -59,20 +63,54 @@ def _unauthorized() -> HttpResponse:
     return response
 
 
-def _principal(request: HttpRequest) -> Principal | HttpResponse:
+def _resolved(
+    resolver: Callable[[HttpRequest], Principal], request: HttpRequest
+) -> Principal | HttpResponse:
+    """`MCP["PRINCIPAL_RESOLVER"]` 가 주체를 정한다 — 토큰 읽기·`aud` 검사·`current_principal` 은
+    건너뛴다. 인증은 해석기 앞에서 앱이 끝냈다고 본다. 주체가 아닌 값을 주거나 예외를 던지면
+    키트 Bearer 경로로 되돌아가지 않고 닫는다(500 `internal_error`, 내용 없음)."""
+    try:
+        principal = resolver(request)
+    except KitError as failure:
+        return failure.response()
+    except ImproperlyConfigured as failure:
+        config_failure("mcp-principal", failure)
+        return _resolver_failed()
+    except Exception as failure:  # 예외 문장은 남기지 않는다 — 요청의 자격 증명이 섞일 수 있다
+        log.error("MCP 주체 해석기 실패: %s", type(failure).__name__)
+        return _resolver_failed()
+    if not isinstance(principal, Principal):
+        log.error("MCP 주체 해석기가 Principal 이 아닌 값을 돌려줬다: %s", type(principal).__name__)
+        return _resolver_failed()
+    return replace(principal, via="mcp")
+
+
+def _resolver_failed() -> HttpResponse:
+    return error_response("internal_error", "주체를 확인하지 못했다", 500)
+
+
+def _principal(request: HttpRequest) -> tuple[Principal | HttpResponse, AccessToken | None]:
+    """요청의 주체(또는 거부 응답)와 `ToolContext.access`. 해석기가 있으면 토큰을 읽지 않는다."""
+    try:
+        resolver = conf.principal_resolver()
+    except ImproperlyConfigured as failure:
+        config_failure("mcp-principal", failure)
+        return _resolver_failed(), None
+    if resolver is not None:
+        return _resolved(resolver, request), None
     access = cast(AccessToken | None, getattr(request, ACCESS_TOKEN_ATTR, None))
     if access is None:
-        return _unauthorized()
+        return _unauthorized(), None
     resource = conf.resource()
     if access.claims.get("aud") != resource:  # 다른 자원용 토큰(토큰 전달 금지)
-        return reject("audience", resource).response()
+        return reject("audience", resource).response(), None
     from sandcorp_kit.perm.check import current_principal
 
     try:
         principal = current_principal(request)
     except KitError as failure:
-        return failure.response()
-    return replace(principal, via="mcp")
+        return failure.response(), None
+    return replace(principal, via="mcp"), access
 
 
 def _version(request: HttpRequest) -> str | None:
@@ -96,10 +134,9 @@ def endpoint(request: HttpRequest) -> HttpResponse:
     version = _version(request)
     if version is None:
         return _bad_request(f"Unsupported {VERSION_HEADER}")
-    principal = _principal(request)
+    principal, access = _principal(request)
     if isinstance(principal, HttpResponse):
         return principal
-    access = cast(AccessToken | None, getattr(request, ACCESS_TOKEN_ATTR, None))
     try:
         payload: object = json.loads(request.body)
     except ValueError:

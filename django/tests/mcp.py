@@ -27,6 +27,11 @@ def mcp_settings(mcp: Mapping[str, object], resources: list[str]) -> override_se
     return override_settings(SANDCORP_KIT=kit)
 
 
+def base_mcp() -> dict[str, object]:
+    """데모 설정의 `MCP` 사본 — 시험이 키를 더해 `mcp_settings` 에 넘긴다."""
+    return dict(cast(Mapping[str, object], settings.SANDCORP_KIT["MCP"]))
+
+
 def kit_token(user: User, client: OAuthClient, tenant: Tenant, *, scope: str, resource: str) -> str:
     """키트 인가 서버가 발급했을 액세스 토큰(동의 화면 없이)."""
     return mint_access_token(
@@ -53,3 +58,19 @@ def post(
     if token is not None:
         extra["Authorization"] = f"Bearer {token}"
     return http.post("/mcp", json.dumps(body), content_type="application/json", headers=extra)
+
+
+# 같은 시험 표를 도는 두 입구 — `conftest.mcp_entry` 가 이 목록으로 매개변수를 만든다.
+ENTRIES = ("sync",)
+
+
+def send(
+    entry: str,
+    body: object,
+    *,
+    token: str | None = None,
+    version: str = "2025-11-25",
+    **headers: str,
+) -> Response:
+    """`entry`(`sync`·`async`) 입구로 보낸다. 같은 요청이면 같은 응답이어야 한다."""
+    return post(Client(), body, token=token, version=version, **headers)

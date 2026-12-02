@@ -14,6 +14,7 @@ SANDCORP_KIT["MCP"] = {
     "RESULT_SERIALIZER": "(선택) 도구 반환값 → JSON 값 함수 경로",
     "AUDIT_ARGS": {"update_booking": ["id"], "*": []},  # (선택) 호출 감사에 값을 남길 인자 키 — 「감사」
     "AUDIT_READ_TOOLS": "all",                 # (선택) "all"(기본) | "off" | 0~1 비율 — 읽기 도구 성공 호출의 감사
+    "PRINCIPAL_RESOLVER": "app.mcp.resolve",   # (선택) 요청 → 주체 함수(점 경로) — 「주체 해석기」
 }
 ```
 
@@ -40,11 +41,23 @@ Streamable HTTP 한 엔드포인트. POST 한 번에 JSON 한 답 — SSE·세�
 | 2 | `Origin` 헤더가 있고 `ALLOWED_ORIGINS` 밖 | 403 `origin_forbidden`(core 오류 형식), 보안 기록 `mcp.origin` |
 | 3 | 본문 1MB(1,048,576 바이트) 초과 | 413 빈 본문 |
 | 4 | `MCP-Protocol-Version` 이 지원 목록 밖 | 400 JSON-RPC `-32600` |
+| 5 | `PRINCIPAL_RESOLVER` 가 있으면 5·아래 두 줄 대신 「주체 해석기」 | |
 | 5 | Bearer 토큰 없음 | 401 `unauthenticated`, `WWW-Authenticate: Bearer resource_metadata="<보호 자원 메타데이터>"` |
 | 5 | 토큰 거부(서명·만료·회수 등, auth.md 「토큰 검증」) 또는 `aud` ≠ `RESOURCE` | 401 `invalid_token`, `WWW-Authenticate: Bearer error="invalid_token", …` |
 | 6 | JSON 이 아님 | 400 JSON-RPC `-32700` |
 | 7 | 배열인데 배치를 받지 않는 판 / 빈 배열 / 배열 안에 `initialize` | 400 JSON-RPC `-32600` |
 | 8 | 단일 메시지가 JSON-RPC 2.0 모양이 아님 | 400 JSON-RPC `-32600` |
+
+### 주체 해석기 `PRINCIPAL_RESOLVER`
+
+앱이 자기 로그인·토큰 검증으로 인증을 이미 끝낸 요청(키트 인가 서버·`BearerMiddleware` 를 쓰지 않는 앱)을 위한 길. 점 경로가 가리키는 함수 `resolve(request: HttpRequest) -> Principal` 은 **동기**이고 DB 를 보지 않는다 — 앱이 요청에 올려 둔 값으로 만든다.
+
+- 설정되면 5번 단계(Bearer 토큰·`aud`·`current_principal`) **전체**가 해석기로 바뀐다. `request.kit_access_token` 을 읽지 않고(`ToolContext.access` 는 `None`), 인증(401)·`aud`·발급자 검사는 해석기를 부르기 전에 앱이 끝냈다고 본다. 앞단 검사 1~4(메서드·`Origin`·본문 크기·버전)는 해석기 앞에서 그대로 돈다. 해석기는 요청당 한 번 불린다(배치 안 메시지마다 아니다).
+- 반환한 `Principal` 의 `via` 는 늘 `mcp` 로 고정한다. `user_id`·`tenant_id` 는 `None` 이어도 된다. `scopes` 는 반환값 그대로 `tools/list`·`tools/call` 의 스코프 검사에 쓰인다. 감사·보안 기록의 행위자도 이 주체다.
+- 거부는 `KitError` 를 던진다 — 그 응답(`failure.response()`)을 그대로 쓴다(예: `Unauthenticated` → 401 `unauthenticated`).
+- 그 밖의 예외, `Principal` 이 아닌 반환값, 점 경로가 틀려 부를 수 없는 설정은 **500 `internal_error`**(`{"error": "internal_error", "message": "주체를 확인하지 못했다"}`, 내용 없음)로 닫는다 — 전파해 500 HTML 이 되지도, 키트 Bearer 경로로 되돌아가지도 않는다. 예외 문장은 로그에 남기지 않고(클래스 이름만 — 요청의 자격 증명이 섞일 수 있다), 설정 오류는 운영 알림 `kit_ops_alert`(경계 `mcp-principal`).
+- 시스템 검사 `kit_mcp.E003`: 점 경로를 읽지 못하거나 부를 수 없는 값.
+- 처리기에 앱 정보를 넘기는 길은 `ToolContext.request`·`state`(「ToolContext」)다.
 
 그 뒤:
 
