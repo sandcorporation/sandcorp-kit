@@ -41,9 +41,10 @@ export default defineConfig({
   snapshotPathTemplate: "../../../ui/visual/baseline/{arg}{ext}",
   expect: {
     timeout: 5_000,
-    // 비율 허용치는 넓은 장에서 작은 영역 변화를 덮는다 — 화소 수로 둔다. 로컬과 CI 는 같은
-    // Playwright 이미지(`mcr.microsoft.com/playwright:v<@playwright/test 판>-noble`)의 브라우저로 찍는다
-    // (CI 는 그 이미지에서 `playwright run-server` 를 띄우고 `PW_TEST_CONNECT_WS_ENDPOINT` 로 붙는다).
+    // 비율 허용치는 넓은 장에서 작은 영역 변화를 덮는다 — 화소 수로 둔다. 로컬과 CI 는 같은 브라우저
+    // (@playwright/test 판의 chromium headless shell, `npx playwright install --only-shell chromium`)와 같은
+    // 글꼴(`FONTCONFIG_FILE=$(../../../tools/pw-fonts.sh ~/.cache/kit-pw-fonts)` — 그 판 Playwright 이미지
+    // `mcr.microsoft.com/playwright:v<판>-noble` 의 글꼴 패키지·설정만 보인다)로 찍는다.
     toHaveScreenshot: { maxDiffPixels: 30, threshold: 0.2, animations: "disabled" },
   },
   projects: THEMES.flatMap((theme): Project[] => {
