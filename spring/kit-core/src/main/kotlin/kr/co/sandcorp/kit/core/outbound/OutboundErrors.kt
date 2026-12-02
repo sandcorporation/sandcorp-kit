@@ -21,17 +21,29 @@ private val BEFORE_BYTES = setOf(Stage.RESOLVE, Stage.CONNECT, Stage.TLS)
 
 fun effectOf(stage: Stage): Effect = if (stage in BEFORE_BYTES) Effect.NONE else Effect.POSSIBLE
 
-/** 관문이 요청을 보내지 않았다 — 호출 전체에서 요청 바이트가 0 일 때만 난다. */
-class OutboundRefused(val reason: RefusalReason, message: String = "") :
-    Rejected(message.ifEmpty { "바깥 요청을 보내지 않는다(${reason.wire})" }, extra = mapOf("reason" to reason.wire)) {
+private fun <E : Enum<E>> wire(values: Array<E>, text: String, of: (E) -> String): E =
+    values.firstOrNull { of(it) == text } ?: throw IllegalArgumentException("모르는 값: $text")
+
+/** 관문이 요청을 보내지 않았다 — 호출 전체에서 요청 바이트가 0 일 때만 난다. 생성자는 벡터가 쓰는 글(wire) 값을 받는다. */
+class OutboundRefused(reason: String, message: String = "") :
+    Rejected(message.ifEmpty { "바깥 요청을 보내지 않는다($reason)" }, extra = mapOf("reason" to reason)) {
+    constructor(reason: RefusalReason, message: String = "") : this(reason.wire, message)
+
+    val reason: RefusalReason = wire(RefusalReason.entries.toTypedArray(), reason) { it.wire }
+
     override val defaultCode: String get() = "outbound_refused"
 }
 
-/** 바깥 요청이 실패했다. `effect=possible` 이면 받는 쪽에서 효과가 났을 수 있다. */
-class OutboundFailed(val stage: Stage, val effect: Effect, val reason: String = "", message: String = "") :
+/** 바깥 요청이 실패했다. `effect=possible` 이면 받는 쪽에서 효과가 났을 수 있다. 생성자는 벡터가 쓰는 글(wire) 값을 받는다. */
+class OutboundFailed(stage: String, effect: String, val reason: String = "", message: String = "") :
     Transient(
-        message.ifEmpty { "바깥 요청 실패(${stage.wire}, ${effect.wire})" },
-        extra = mapOf("stage" to stage.wire, "effect" to effect.wire) + (if (reason.isNotEmpty()) mapOf("reason" to reason) else emptyMap()),
+        message.ifEmpty { "바깥 요청 실패($stage, $effect)" },
+        extra = mapOf("stage" to stage, "effect" to effect) + (if (reason.isNotEmpty()) mapOf("reason" to reason) else emptyMap()),
     ) {
+    constructor(stage: Stage, effect: Effect, reason: String = "", message: String = "") : this(stage.wire, effect.wire, reason, message)
+
+    val stage: Stage = wire(Stage.entries.toTypedArray(), stage) { it.wire }
+    val effect: Effect = wire(Effect.entries.toTypedArray(), effect) { it.wire }
+
     override val defaultCode: String get() = "outbound_failed"
 }

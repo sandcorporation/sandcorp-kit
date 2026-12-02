@@ -12,6 +12,7 @@ import jakarta.persistence.Lob
 import jakarta.persistence.Table
 import jakarta.persistence.UniqueConstraint
 import kr.co.sandcorp.kit.core.clock.KitClock
+import kr.co.sandcorp.kit.core.errors.FieldErrors
 import kr.co.sandcorp.kit.core.errors.InvalidArgs
 import kr.co.sandcorp.kit.core.errors.KitConfigError
 import kr.co.sandcorp.kit.core.errors.NotPermitted
@@ -132,7 +133,9 @@ fun interface OpsWriteGuard {
 /** 운영 설정이 바뀌었다(트랜잭션 안에서 한 번). */
 class OpsSettingsChanged(val tenantId: String?, val changes: Map<String, Pair<Any?, Any?>>, val via: String)
 
-class UnknownSetting(name: String) : Rejected("모르는 운영 설정: $name", fields = mapOf(name to listOf("unknown_setting"))) {
+class UnknownSetting(message: String, fields: FieldErrors = emptyMap()) : Rejected(message, fields = fields) {
+    constructor(name: String) : this("등록부 밖 이름: $name", mapOf(name to listOf("unknown_setting")))
+
     override val defaultCode: String get() = "unknown_setting"
 }
 

@@ -13,12 +13,16 @@ enum class PhoneKind(val wire: String) { MOBILE("mobile"), LANDLINE("landline"),
 /** 거부 이유 — 벡터의 `reason`. */
 enum class PhoneReason(val wire: String) { EMPTY("empty"), CHARS("chars"), LENGTH("length"), PREFIX("prefix"), MULTIPLE("multiple"), NOT_MOBILE("not_mobile") }
 
-/** 전화번호로 읽을 수 없다. `code=invalid_phone`, `extra.reason` 에 이유. */
-class InvalidPhone(val reason: PhoneReason, message: String = "", kind: String = "") :
+/** 전화번호로 읽을 수 없다. `code=invalid_phone`, `extra.reason` 에 이유. 생성자는 벡터가 쓰는 글(wire) 값을 받는다. */
+class InvalidPhone(reason: String, message: String = "", kind: String = "") :
     Rejected(
-        message.ifEmpty { "전화번호가 아니다(${reason.wire})" },
-        extra = mapOf("reason" to reason.wire) + (if (kind.isNotEmpty()) mapOf("kind" to kind) else emptyMap()),
+        message.ifEmpty { "전화번호가 아니다($reason)" },
+        extra = mapOf("reason" to reason) + (if (kind.isNotEmpty()) mapOf("kind" to kind) else emptyMap()),
     ) {
+    constructor(reason: PhoneReason, message: String = "", kind: String = "") : this(reason.wire, message, kind)
+
+    val reason: PhoneReason = PhoneReason.entries.firstOrNull { it.wire == reason } ?: throw IllegalArgumentException("모르는 이유: $reason")
+
     override val defaultCode: String get() = "invalid_phone"
 }
 
