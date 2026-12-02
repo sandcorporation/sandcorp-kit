@@ -4,13 +4,6 @@ import { expectNoHorizontalOverflow } from "../e2e/support";
 // 공개 주소 시험(K33 ④). 시나리오 1(치환)·2·3·5·7 과 쓰기 한도. 순서가 있다 — 쓰기 한도는 맨 끝.
 test.describe.configure({ mode: "serial" });
 
-const TAG: Record<string, string> = {
-  owner: "원장",
-  director: "관리자",
-  teacher: "강사",
-  viewer: "열람자",
-};
-
 async function enter(page: Page, role: string, next = "/"): Promise<void> {
   await page.goto(`/login?next=${encodeURIComponent(next)}`);
   await page.getByTestId(`demo-login-${role}`).click();
@@ -40,7 +33,7 @@ test("1(치환): 머리띠에 다음 초기화 시각, 공용 관리자 체험 �
   const me = await (await page.request.get("/kit/auth/me/")).json();
   expect(JSON.stringify(me)).toContain("director");
   await expect(page.getByTestId("demo-banner")).toContainText("내 체험 공간");
-  await expect(page.locator("body")).toContainText(TAG.director);
+  await expect(page.locator("body")).toContainText("관리자");
 
   // 가입·비밀번호 변경·소셜 로그인·클라이언트 등록은 닫혀 있다.
   const closed = ["/kit/auth/signup/", "/kit/auth/password/change/", "/kit/auth/social/kakao/"];
