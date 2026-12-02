@@ -571,7 +571,6 @@ def _watch(act: Callable[[int], None], **options: object) -> Watched:
     reason: str | None = None
     # 미리 띄운 렌더러가 떠 있게 한다 — 기동이 짧은 시간 한도(0.7초) 안에 들면 자식을 못 본다.
     render.render(wrap_html("<p>가</p>", title="t"), {})
-    _t0 = time.monotonic()
     with with_documents(**options), ThreadPoolExecutor(max_workers=1) as pool:
         watcher = pool.submit(watch)
         try:
@@ -580,17 +579,7 @@ def _watch(act: Callable[[int], None], **options: object) -> Watched:
             reason = failed.reason
         finally:
             rendered.set()
-        _t1 = time.monotonic()
         watcher.result()
-    import warnings
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("default")
-        warnings.warn(
-            f"DIAG {options} reason={reason} render={_t1 - _t0:.2f}"
-            f" watcher_wait={time.monotonic() - _t1:.2f} seen={bool(seen)}",
-            stacklevel=1,
-        )
     return Watched(reason, left=_children(render.forkserver_pid()), **seen)
 
 

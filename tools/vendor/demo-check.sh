@@ -31,20 +31,42 @@ else
   uv venv -q
   uv pip sync --offline --no-index --find-links vendor/wheelhouse /tmp/requirements.txt
 fi
+# 데모 Django(마이그레이션·씨앗)와 프런트 설치(npm ci)는 백엔드 시험과 겹쳐 돈다(#161) — 브라우저 시험은
+# `KIT_E2E_DJANGO_UP` 으로 떠 있는 Django 를 쓴다. .pyc 도 미리 만든다(새 venv 라 시험이 첫 import 마다 컴파일한다).
+uv run --no-sync python -m compileall -q -j 0 . > /dev/null 2>&1 || true
+DJANGO_PORT=8765 \
+DEMO_WEB_ORIGINS=http://localhost:3101,http://localhost:3102,http://localhost:3103,http://localhost:3104,http://localhost:3105 \
+  sh web/e2e/serve-django.sh > /tmp/django.log 2>&1 &
+django=$!
+(
+  cd web
+  if [ "$mode" = online ]; then
+    npm ci --no-audit --no-fund
+  else
+    npm ci --offline --no-audit --no-fund --cache ../vendor/npm-cache
+  fi
+) > /tmp/npm-ci.log 2>&1 &
+npm_ci=$!
 uv run --no-sync pytest -q
 echo "== 백엔드 시험"
+wait "$npm_ci" || { cat /tmp/npm-ci.log; exit 1; }
+cat /tmp/npm-ci.log
 
 cd web
-if [ "$mode" = online ]; then
-  npm ci --no-audit --no-fund
-else
-  npm ci --offline --no-audit --no-fund --cache ../vendor/npm-cache
-fi
-npm run lint
-npm run typecheck
+# 린트·타입 검사는 빌드와 겹친다.
+(npm run lint && npm run typecheck) > /tmp/check.log 2>&1 &
+check=$!
 DJANGO_URL=http://127.0.0.1:8765 npm run build
+wait "$check" || { cat /tmp/check.log; exit 1; }
+cat /tmp/check.log
+# 떠 있는 Django 가 응답할 때까지(최대 60초) — 아직 뜨는 중에 브라우저 시험이 같은 자리를 또 띄우지 않게.
+for _ in $(seq 120); do
+  probe http://127.0.0.1:8765/healthz && break
+  kill -0 "$django" 2> /dev/null || { cat /tmp/django.log; exit 1; }
+  sleep 0.5
+done
 # 타입 다섯은 두 모드가 나눠 돈다 — 타입 사이의 차이는 설치 길과 무관하니 모드마다 모든 타입을 되풀이하지
 # 않는다(타입 다섯 전부·시각 기준선은 키트 저장소 `web` 잡). 모든 타입이 한 번씩은 고객 저장소 꼴로 돈다.
 if [ "$mode" = online ]; then themes=t1-classic,t2-minimal,t3-dark; else themes=t4-dense,t5-mobile; fi
-KIT_THEMES=$themes KIT_VISUAL=0 npx playwright test
+KIT_E2E_DJANGO_UP=1 KIT_THEMES=$themes KIT_VISUAL=0 npx playwright test
 echo "== 프런트 빌드·브라우저 시험 통과($mode)"
