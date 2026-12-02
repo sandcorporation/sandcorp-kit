@@ -538,10 +538,14 @@ class Watched:
 
 
 GIANT = "<table>" + "<tr><td>가</td><td>나</td><td>다</td></tr>" * 150_000 + "</table>"
+# 메모리 한도(100MB)를 한 번에 넘는 큰 덩어리. 작은 객체를 수십만 번 만들다 한도에 닿는 표(GIANT)는
+# 한도 뒤로 작은 객체마다 실패하는 메모리 요청을 되풀이해 렌더링이 1.4초(느린 러너 7초)나 걸렸다
+# (strace: `mmap` ENOMEM 74만 번). 한 덩어리는 첫 요청에서 바로 실패한다(0.1초, 매번 같은 결과).
+HUGE_TEXT = "<p>" + "a" * 30_000_000 + "</p>"
 
 
-def _watch(act: Callable[[int], None], **options: object) -> Watched:
-    """거대 표를 렌더링하는 동안 갈라진 자식을 /proc 으로 보고(한도가 걸린 뒤) `act(pid)`."""
+def _watch(act: Callable[[int], None], html: str = GIANT, **options: object) -> Watched:
+    """`html`(기본: 거대 표)을 그리는 동안 갈라진 자식을 /proc 으로 보고(한도 뒤) `act(pid)`."""
     seen: dict[str, Any] = {}
     rendered = threading.Event()  # 렌더링이 끝났다 — 못 본 자식을 마감(8초)까지 더 찾지 않는다
 
@@ -574,7 +578,7 @@ def _watch(act: Callable[[int], None], **options: object) -> Watched:
     with with_documents(**options), ThreadPoolExecutor(max_workers=1) as pool:
         watcher = pool.submit(watch)
         try:
-            render.render(wrap_html(GIANT, title="t"), {})
+            render.render(wrap_html(html, title="t"), {})
         except RenderFailed as failed:
             reason = failed.reason
         finally:
@@ -589,7 +593,7 @@ def forked_watch(giant_table: Watched) -> dict[str, Watched]:
     return {
         "crashed": _watch(lambda pid: os.kill(pid, signal.SIGSEGV), RENDER_TIMEOUT=8),
         "timeout": giant_table,
-        "memory": _watch(lambda pid: None, RENDER_TIMEOUT=8, RENDER_MEMORY_MB=100),
+        "memory": _watch(lambda pid: None, HUGE_TEXT, RENDER_TIMEOUT=8, RENDER_MEMORY_MB=100),
     }
 
 
@@ -641,9 +645,8 @@ def test_forkserver_restarts_after_dying_and_stops_when_closed(
 
 @pytest.mark.skipif(sys.platform != "linux", reason="미리 띄운 렌더러는 Linux 에서만 쓴다")
 def test_forked_child_stops_at_the_memory_limit(forked_watch: dict[str, Watched]) -> None:
-    """한도가 없으면 거대 표는 시간 한도(8초)까지 간다. 메모리 한도는 MemoryError 가 난 자리에 따라
-    `memory` 또는 머리 없는 출력(`output`)이 된다 — 새로 띄운 자식도 같다(같은 문서·한도에서 둘 다
-    나온다)."""
+    """메모리 한도(100MB)보다 큰 덩어리는 한도에서 멈춘다. MemoryError 가 난 자리에 따라 `memory`
+    또는 머리 없는 출력(`output`)이 된다 — 새로 띄운 자식도 같다."""
     got = forked_watch["memory"]
     assert got.reason in ("memory", "output")
     assert got.left == []
