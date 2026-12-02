@@ -28,6 +28,7 @@ INSTALLED_APPS = [
     "sandcorp_kit.ai",
     "sandcorp_kit.storage",
     "sandcorp_kit.payments",
+    "sandcorp_kit.documents",
     "booking",
 ]
 
@@ -224,6 +225,7 @@ SANDCORP_KIT = {
                     "ai.manage",
                     "inquiry.*",
                     "payments.*",
+                    "documents.*",
                 ],
             },
             "staff": {
@@ -234,6 +236,8 @@ SANDCORP_KIT = {
                     "audit.read",
                     "payments.pay",
                     "payments.read",
+                    "documents.issue",
+                    "documents.read",
                 ],
             },
             "viewer": {"name": "열람자", "scopes": ["booking.read"]},

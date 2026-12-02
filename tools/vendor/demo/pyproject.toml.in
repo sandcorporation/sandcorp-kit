@@ -3,7 +3,7 @@
 name = "booking-settlement"
 version = "0.0.0"
 requires-python = ">=3.12"
-dependencies = ["sandcorp-kit[auth,mcp,sheets]"]
+dependencies = ["sandcorp-kit[auth,mcp,sheets,documents]"]
 
 [dependency-groups]
 dev = ["pytest", "pytest-django", "pytest-timeout"]

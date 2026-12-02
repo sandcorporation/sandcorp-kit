@@ -39,7 +39,7 @@ def test_ready_pr_main_push_and_dispatch_run_full_matrix(event: str, draft: bool
     assert set(p.selected) == set(ci_gate.JOBS)
     assert [r["db"] for r in json.loads(out["postgres"])] == ["14", "16", "17"]
     assert [r["db"] for r in json.loads(out["mysql"])] == ["8.0", "8.4"]
-    assert len(json.loads(out["extras"])) == 4
+    assert len(json.loads(out["extras"])) == 5
     assert out["web"] == out["vendor"] == "true"
 
 

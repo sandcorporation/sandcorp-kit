@@ -3,7 +3,7 @@
 extras 조합 하나만 깔린 환경에서 그 조합이 약속한 앱을 켜고 모듈을 import 한 뒤 시스템 점검을 돈다.
 CI `extras` 잡이 조합마다 `uv sync --locked --no-default-groups [--extra …]` 뒤에 부른다.
 
-    python tools/check_extras.py none|auth|mcp|auth+mcp
+    python tools/check_extras.py none|auth|mcp|auth+mcp|documents
 """
 
 from __future__ import annotations
@@ -45,7 +45,9 @@ class Combo:
 
 
 COMBOS = {
-    "none": Combo(BASE_APPS, (), BASE_MODULES, ("jwt", "authlib", "pydantic", "boto3")),
+    "none": Combo(
+        BASE_APPS, (), BASE_MODULES, ("jwt", "authlib", "pydantic", "boto3", "weasyprint")
+    ),
     "auth": Combo(
         (*BASE_APPS, "sandcorp_kit.auth"),
         ("session", "authorization_server", "resource_server"),
@@ -58,6 +60,18 @@ COMBOS = {
         ("session", "resource_server"),
         (*BASE_MODULES, *AUTH_MODULES, "sandcorp_kit.mcp.http", "sandcorp_kit.mcp.toolset"),
         ("authlib",),
+    ),
+    # 문서 PDF 는 렌더러(weasyprint)만 extra 로 들어온다 — 부모는 그것을 import 하지 않는다.
+    "documents": Combo(
+        (*BASE_APPS, "sandcorp_kit.storage", "sandcorp_kit.documents"),
+        (),
+        (
+            *BASE_MODULES,
+            "sandcorp_kit.documents.service",
+            "sandcorp_kit.documents.render",
+            "sandcorp_kit.documents.http",
+        ),
+        ("jwt", "authlib", "pydantic", "boto3"),
     ),
     "auth+mcp": Combo(
         (*BASE_APPS, "sandcorp_kit.auth", "sandcorp_kit.mcp"),
@@ -92,6 +106,8 @@ def run(name: str) -> None:
             "RESOURCES": ["https://api.example.test/mcp"],
             "KEY_ENCRYPTION_KEY": "extras-check",
         }
+    if "sandcorp_kit.storage" in combo.apps:
+        kit["ALLOW_FAKE"] = True  # 파일 저장소 기본 어댑터는 fake 다(실제 어댑터는 앱이 고른다)
     # 기본 메일 연결은 구독자 메일 가드(kit_core.E141). 6.1 은 MAILERS, 그 전은 EMAIL_BACKEND.
     guarded = "sandcorp_kit.core.mail.GuardedBackend"
     mail: dict[str, object] = (

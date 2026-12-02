@@ -280,8 +280,18 @@ def wheel_licenses(wheel: Path) -> str:
     )
 
 
+def _gpl_only(text: str) -> bool:
+    return bool(GPL.search(LGPL.sub("", text)))
+
+
 def is_gpl(license_text: str) -> bool:
-    return bool(GPL.search(LGPL.sub("", license_text)))
+    """줄마다 본다. SPDX `A OR B` 는 고를 수 있으므로 모든 갈래가 GPL 일 때만 막는다
+    (예: Pyphen 의 `GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1` 은 MPL 을 고른다)."""
+    for line in license_text.splitlines() or [license_text]:
+        branches = re.split(r"\s+OR\s+", line.strip("() "))
+        if all(_gpl_only(branch) for branch in branches):
+            return True
+    return False
 
 
 def check_licenses(wheelhouse: Path | None, npm_lock: Path | None) -> list[str]:
@@ -524,6 +534,7 @@ DEMO_TEST_HELPERS = (
     "event_compat.py",
     "dup_mcp_tools.py",
     "late_job.py",
+    "documents_echo_child.py",
 )
 
 

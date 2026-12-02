@@ -14,7 +14,7 @@ from django.http import (
 )
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
-from booking import attachments, inquiries, services
+from booking import attachments, documents, inquiries, services
 from booking.lists import BOOKINGS
 from booking.models import (
     READ_BOOKING,
@@ -28,6 +28,7 @@ from booking.sheets import BOOKING_SHEET, STUDENT_SHEET
 from sandcorp_kit.ai.http import proposal_json
 from sandcorp_kit.core.errors import InvalidArgs, NotFound
 from sandcorp_kit.core.listing import list_response
+from sandcorp_kit.documents.http import document_json
 from sandcorp_kit.perm.check import current_principal, require_scope
 from sandcorp_kit.sheets.export import export_response, template_response
 
@@ -185,3 +186,17 @@ def student_attachment(
     except (Student.DoesNotExist, StudentAttachment.DoesNotExist) as error:
         raise NotFound("첨부가 없다") from error
     return JsonResponse({"url": url}, json_dumps_params={"ensure_ascii": False})
+
+
+@require_POST
+def booking_quote(request: HttpRequest, booking_id: int) -> JsonResponse:
+    """예약의 수강료 견적서 PDF 를 발행한다(예약마다 한 장 — 되풀이하면 같은 문서)."""
+    doc = documents.issue_quote(current_principal(request), booking_id)
+    return JsonResponse(document_json(doc), status=201)
+
+
+@require_POST
+def settlement_document(request: HttpRequest, period_id: str) -> JsonResponse:
+    """마감한 정산 기간의 정산서 PDF 를 발행한다."""
+    doc = documents.issue_settlement(current_principal(request), period_id)
+    return JsonResponse(document_json(doc), status=201)

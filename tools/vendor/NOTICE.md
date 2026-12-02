@@ -10,7 +10,7 @@
 | 패키지 | 쓰는 곳 | 라이선스 |
 |---|---|---|
 | `tailwindcss` | 빌드 결과 `styles.css` 에 생성 코드(preflight 등) 포함 | MIT |
-| `Pretendard` | 글꼴 라이선스 원문 `Pretendard-LICENSE.txt` 만 들어감(글꼴 파일은 키트 묶음에 없음). 글꼴만 따로 팔지 않음 | SIL OFL 1.1 |
+| `Pretendard` | 글꼴 라이선스 원문 `Pretendard-LICENSE.txt`. 문서 PDF 용 글꼴 파일(Regular·Bold OTF)은 `[documents]` 배포물 안 `kit_documents/fonts/` 에 원문 라이선스와 함께 들어감. 글꼴만 따로 팔지 않음 | SIL OFL 1.1 |
 
 ## Python (`sandcorp-kit`)
 
@@ -22,6 +22,12 @@
 | Authlib | `[auth]` | BSD-3-Clause |
 | pydantic | `[mcp]` | MIT |
 | openpyxl | `[sheets]` | MIT |
+| WeasyPrint | `[documents]` (자식 프로세스에서만 import) | BSD-3-Clause |
+| pydyf·cssselect2·tinycss2·webencodings | `[documents]` (WeasyPrint) | BSD-3-Clause |
+| tinyhtml5·fonttools·Brotli | `[documents]` (WeasyPrint) | MIT |
+| Pillow | `[documents]` (WeasyPrint) | MIT-CMU |
+| zopfli | `[documents]` (WeasyPrint) | Apache-2.0 |
+| Pyphen | `[documents]` (WeasyPrint) | GPL-2.0-or-later 또는 LGPL-2.1-or-later 또는 MPL-1.1 — **MPL-1.1 로 쓴다**(GPL 갈래를 고르지 않는다) |
 
 ## npm (`@sandcorp-kit/ui`)
 

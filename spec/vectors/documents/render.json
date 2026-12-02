@@ -1,0 +1,98 @@
+{
+  "vector": "documents/render",
+  "spec": "spec/modules/documents.md#렌더링-결과",
+  "description": "내장 템플릿(quote·settlement 1판)이 같은 데이터·번호·날짜에서 같은 글자·쪽 수·글꼴을 낸다. 판정은 PDF 의 글자 추출(쪽마다 공백을 한 칸으로 모아 줄바꿈으로 잇는다)이다 — 바이트 해시는 생성 시각 때문에 비교하지 않는다.",
+  "cases": [
+    {
+      "name": "quote_basic",
+      "template": "quote",
+      "number": "Q-2026-0001",
+      "date": "2026-12-02",
+      "data": {
+        "customer": "한빛 학원",
+        "issuer": "샌드코프",
+        "valid_until": "2026-12-31",
+        "lines": [
+          {
+            "name": "겨울 특강",
+            "qty": 3,
+            "unit_price": 15000
+          },
+          {
+            "name": "교재",
+            "qty": 2,
+            "unit_price": 8500
+          }
+        ],
+        "note": "견적 유효 기간 내 계약 시 적용"
+      },
+      "expect": {
+        "text": "견적서 번호 Q-2026-0001 · 발행일 2026-12-02 수신 한빛 학원 발신 샌드코프 유효 기간 2026-12-31까지 견적 내역 품목 수량 단가 금액 겨울 특강 3 15,000원 45,000원 교재 2 8,500원 17,000원 합계 62,000원 견적 유효 기간 내 계약 시 적용 1 / 1",
+        "pages": 1,
+        "fonts": [
+          "Pretendard"
+        ]
+      }
+    },
+    {
+      "name": "quote_markup_is_text",
+      "template": "quote",
+      "number": "Q-2026-0002",
+      "date": "2026-12-02",
+      "data": {
+        "customer": "<b>한빛</b> & <script>alert(1)</script>",
+        "issuer": "샌드코프",
+        "lines": [
+          {
+            "name": "<img src=\"file:///etc/passwd\">",
+            "qty": 1,
+            "unit_price": 1000
+          }
+        ]
+      },
+      "expect": {
+        "text": "견적서 번호 Q-2026-0002 · 발행일 2026-12-02 수신 <b>한빛</b> & <script>alert(1)</script> 발신 샌드코프 견적 내역 품목 수량 단가 금액 <img src=\"file:///etc/passwd\"> 1 1,000원 1,000원 합계 1,000원 1 / 1",
+        "pages": 1,
+        "fonts": [
+          "Pretendard"
+        ]
+      }
+    },
+    {
+      "name": "settlement_basic",
+      "template": "settlement",
+      "number": "S-2026-0001",
+      "date": "2026-12-02",
+      "data": {
+        "period": "2026-11",
+        "issuer": "샌드코프",
+        "lines": [
+          {
+            "target": "한빛 학원",
+            "payment_count": 12,
+            "gross": 480000,
+            "refunded": 30000,
+            "fee": 14850,
+            "payout": 435150
+          },
+          {
+            "target": "다솜 학원",
+            "payment_count": 3,
+            "gross": 90000,
+            "refunded": 0,
+            "fee": 2790,
+            "payout": 87210
+          }
+        ],
+        "note": "11월 정산"
+      },
+      "expect": {
+        "text": "정산서 번호 S-2026-0001 · 발행일 2026-12-02 정산 기간 2026-11 발행처 샌드코프 대상별 정산 대상 건수 매출 환불 수수료 정산액 한빛 학원 12 480,000원 30,000원 14,850원 435,150원 다솜 학원 3 90,000원 0원 2,790원 87,210원 합계 15 570,000원 30,000원 17,640원 522,360원 11월 정산 1 / 1",
+        "pages": 1,
+        "fonts": [
+          "Pretendard"
+        ]
+      }
+    }
+  ]
+}

@@ -6,6 +6,7 @@ from sandcorp_kit.auth.http import auth_urls
 from sandcorp_kit.auth.resource import resource_urls
 from sandcorp_kit.auth.server import oauth_urls
 from sandcorp_kit.core.ops_http import ops_urls
+from sandcorp_kit.documents.http import documents_urls
 from sandcorp_kit.mcp.http import mcp_urls
 from sandcorp_kit.notify.webhooks import webhook_urls
 from sandcorp_kit.payments.http import payments_urls
@@ -28,6 +29,7 @@ urlpatterns = [
     path("kit/ops/", include(ops_urls(current_principal))),
     path("kit/payments/webhooks/", include(payments_webhook_urls())),
     path("kit/payments/", include(payments_urls(current_principal))),
+    path("kit/documents/", include(documents_urls(current_principal))),
     path("kit/perm/", include(perm_urls(current_principal))),
     path("kit/sheets/", include(import_urls(current_principal))),
     path("kit/storage/", include(storage_urls(current_principal))),

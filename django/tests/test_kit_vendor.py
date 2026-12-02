@@ -272,6 +272,10 @@ def test_npmrc_registry_must_be_npmjs(tmp_path: Path) -> None:
             False,
         ),
         ("License-Expression: Apache-2.0 OR BSD-3-Clause", False),
+        # 고를 수 있는 갈래에 GPL 이 아닌 것이 있으면 통과, 모두 GPL 이면 막는다
+        ("License-Expression: GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1", False),
+        ("License-Expression: (GPL-2.0-only OR GPL-3.0-only)", True),
+        ("License-Expression: GPL-3.0-only AND MIT", True),
         ("MIT", False),
     ],
 )

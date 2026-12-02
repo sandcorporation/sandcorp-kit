@@ -1,0 +1,29 @@
+{
+  "model": "kit_documents.Document",
+  "field": "status",
+  "kinds": {
+    "draft": "open",
+    "issued": "open",
+    "void": "done"
+  },
+  "initial": [
+    "draft"
+  ],
+  "edges": {
+    "issue": {
+      "from": [
+        "draft"
+      ],
+      "to": "issued",
+      "manual": false
+    },
+    "void": {
+      "from": [
+        "draft",
+        "issued"
+      ],
+      "to": "void",
+      "manual": false
+    }
+  }
+}

@@ -1779,6 +1779,99 @@
         "security": false,
         "signal": 1
       }
+    },
+    {
+      "name": "documents_errors_RenderFailed",
+      "class": "sandcorp_kit.documents.errors.RenderFailed",
+      "args": [
+        "timeout",
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 500,
+        "body": {
+          "error": "render_failed",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          },
+          "reason": "timeout"
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "documents_errors_UnknownTemplate",
+      "class": "sandcorp_kit.documents.errors.UnknownTemplate",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "unknown_template",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "documents_errors_DocumentConflict",
+      "class": "sandcorp_kit.documents.errors.DocumentConflict",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        },
+        "extra": {
+          "reason": "state"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "document_conflict",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          },
+          "reason": "state"
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
     }
   ]
 }

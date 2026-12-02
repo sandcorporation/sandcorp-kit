@@ -838,6 +838,9 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `settlement_period_closed` | 409 | 마감한 정산 기간의 정규 줄은 바꿀 수 없다 — 조정 줄로 더한다(payments) |
 | `payment_rejected` | 400 | PG 가 요청을 확정적으로 거절했다 — `pg_code`(payments) |
 | `payment_uncertain` | 500 | 요청이 나간 뒤 결과를 모른다 — 재조회로 확정한다(payments) |
+| `render_failed` | 500 | PDF 를 만들지 못했다 — `reason` ∈ timeout·memory·crashed·render_error·output·font_fallback·file·unavailable. 문서는 번호를 가진 draft 로 남는다(documents) |
+| `unknown_template` | 400 | 등록하지 않은 문서 템플릿 key·판이다(documents) |
+| `document_conflict` | 409 | 문서를 이 상태·값으로 다룰 수 없다 — `reason` ∈ state·void·key·number(documents) |
 | `ai_budget_exceeded` | 429 | 이번 달 AI 한도를 넘어 호출하지 않았다. `run` 은 실행 id(ai) |
 | `ai_refused` | 422 | 모델이 답을 거절했다(ai) |
 | `ai_unavailable` | 503 | 용도 경로의 모든 모델이 실패했다(ai) |
@@ -963,6 +966,9 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | http | `settlement_period_closed` | 409 | `payments.errors.PeriodClosed` |  |  |  | `core/compat/errors/http.json#payments_errors_PeriodClosed` |
 | http | `payment_rejected` | 400 | `payments.errors.GatewayRejected` |  |  | `pg_code` | `core/compat/errors/http.json#payments_errors_GatewayRejected` |
 | http | `payment_uncertain` | 500 | `payments.errors.Uncertain` |  |  |  | `core/compat/errors/http.json#payments_errors_Uncertain` |
+| http | `render_failed` | 500 | `documents.errors.RenderFailed` |  |  | `reason` | `core/compat/errors/http.json#documents_errors_RenderFailed` |
+| http | `unknown_template` | 400 | `documents.errors.UnknownTemplate` |  |  |  | `core/compat/errors/http.json#documents_errors_UnknownTemplate` |
+| http | `document_conflict` | 409 | `documents.errors.DocumentConflict` |  |  | `reason` | `core/compat/errors/http.json#documents_errors_DocumentConflict` |
 | http | `invalid_signature` | 401 | `payments.errors.WebhookRejected` |  | 보안 기록 `payments.webhook` |  | `core/compat/errors/http.json#payments_errors_WebhookRejected` |
 | http | `import_state` | 409 | `sheets.importing.ImportState` |  |  |  | `core/compat/errors/http.json#sheets_importing_ImportState` |
 | http | `revalidation_failed` | 409 | `sheets.importing.RevalidationFailed` |  |  |  | `core/compat/errors/http.json#sheets_importing_RevalidationFailed` |

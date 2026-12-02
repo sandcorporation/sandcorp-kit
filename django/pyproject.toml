@@ -17,6 +17,8 @@ mcp = ["pydantic>=2.10", "pyjwt[crypto]>=2.10"]
 sheets = ["openpyxl>=3.1"]
 # 파일 저장소 S3 호환 어댑터(boto3 는 storage/s3.py 안에서만 import).
 s3 = ["boto3>=1.35"]
+# 문서 PDF 렌더러(weasyprint 는 documents/render_child.py 안에서만 import).
+documents = ["weasyprint>=70,<71"]
 
 [dependency-groups]
 dev = [
@@ -26,7 +28,8 @@ dev = [
     "pytest-django>=4.14",
     "pytest-timeout>=2.4",
     "ruff>=0.17",
-    "sandcorp-kit[auth,mcp,sheets,s3]",
+    "sandcorp-kit[auth,mcp,sheets,s3,documents]",
+    "pypdf>=6",
     "boto3-stubs[s3]>=1.35",
     "types-openpyxl>=3.1",
 ]
@@ -116,6 +119,11 @@ files = ["src", "example", "tests", "conftest.py", "../tools"]
 # 데모 프런트(Next.js)의 node_modules 에 든 .py 는 보지 않는다.
 exclude = ["^example/web/"]
 explicit_package_bases = true
+
+[[tool.mypy.overrides]]
+# WeasyPrint 는 타입 정보를 싣지 않는다(documents/render_child.py 안에서만 import).
+module = ["weasyprint", "weasyprint.*"]
+ignore_missing_imports = true
 
 [tool.django-stubs]
 django_settings_module = "config.settings"

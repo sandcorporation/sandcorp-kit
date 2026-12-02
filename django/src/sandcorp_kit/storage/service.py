@@ -267,6 +267,80 @@ def complete(principal: Principal, file_id: str) -> StoredFile:
     return stored
 
 
+def put_bytes(
+    principal: Principal | None,
+    purpose: str,
+    *,
+    name: str,
+    data: bytes,
+    content_type: str,
+    related: str = "",
+) -> StoredFile:
+    """서버가 만든 바이트(문서 PDF 등)를 바로 ready 파일로 둔다 — 임시 키를 거치지 않는다.
+
+    크기·형식은 `begin_upload` 와 같은 정책으로 거르고 바이트 머리가 선언 형식과 맞아야 한다.
+    `principal` 이 있으면 purpose 의 쓰기 스코프를 확인하고, 없으면(주기 작업의 재시도)
+    호출한 서비스가 이미 권한을 확인한 것으로 본다. 어댑터에 쓴 뒤 행을 ready 로 올리고,
+    중간에 실패하면 바이트를 지운다."""
+    policy = _policy(purpose)
+    if principal is not None:
+        require(principal, policy.write_scope)
+    problems: dict[str, list[str]] = {}
+    if not 0 < len(data) <= policy.max_size:
+        problems["size"] = ["too_large" if len(data) > policy.max_size else "invalid"]
+    if content_type not in policy.content_types or not matches(data[:512], content_type):
+        problems["content_type"] = ["not_allowed"]
+    if not name or len(name) > 255 or "/" in name or "\\" in name:
+        problems["name"] = ["invalid"]
+    if problems:
+        raise UploadRejected("올릴 수 없는 파일", fields=problems)
+    tenant = current_tenant()
+    backend = slots.backend.resolve()
+    ref = _adapter(backend).account
+    stored = StoredFile(
+        key=f"{tenant.pk}/{policy.name}/{new_ulid()}",
+        incoming_key=f"{tenant.pk}/{INCOMING}/{new_ulid()}",
+        name=name,
+        size=len(data),
+        content_type=content_type,
+        sha256=hashlib.sha256(data).hexdigest(),
+        owner="" if principal is None else _who(principal),
+        purpose=policy.name,
+        related=related,
+        adapter=ref.adapter,
+        account_id=ref.id,
+        created_at=now(),
+    )
+    FILES.check_initial(_S.PENDING, stored)
+    stored.save(force_insert=True)
+    try:
+        backend.put(stored.key, iter([data]), content_type)
+        at = now()
+        retain_until = None if policy.retain is None else at + policy.retain
+        with transaction.atomic():
+            FILES.transition_or_raise(
+                StoredFile.objects, stored.pk, "ready", ready_at=at, retain_until=retain_until
+            )
+            FILES.mirror(stored, "ready", ready_at=at, retain_until=retain_until)
+            emit(
+                FILE_READY,
+                payload={"file": stored.pk, "purpose": stored.purpose},
+                aggregate=stored,
+                actor=principal,
+            )
+    except BaseException:
+        backend.delete(stored.key)
+        raise
+    return stored
+
+
+def read_bytes(stored: StoredFile) -> bytes:
+    """ready 파일의 바이트(서버 안에서 쓴다 — 권한은 부른 쪽이 `get_file` 로 확인한다)."""
+    if stored.status != _S.READY:
+        raise NotFound("파일이 없다")
+    return b"".join(slots.backend.resolve().open(stored.key))
+
+
 def download_url(principal: Principal, file_id: str) -> str:
     stored = get_file(principal, file_id)
     if stored.status != _S.READY:
@@ -277,6 +351,11 @@ def download_url(principal: Principal, file_id: str) -> str:
 def delete_file(principal: Principal, file_id: str) -> None:
     stored = get_file(principal, file_id, scope="write")
     _delete(stored, principal)
+
+
+def discard_file(stored: StoredFile) -> None:
+    """서버가 만들었다가 쓰지 않게 된 파일을 지운다(권한 확인 없음 — 만든 서비스가 부른다)."""
+    _delete(stored, None)
 
 
 def _delete(stored: StoredFile, principal: Principal | None) -> None:

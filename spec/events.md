@@ -54,3 +54,10 @@
 - `payments.payment.cancelled` — 같은 칸. 결제가 `cancelled`(전액 취소)로 쓰인 트랜잭션 안. `event_id = <결제>:cancelled:<판>`.
 - `payments.refund.completed` — `refund`(`Refund` pk), `payment`, `amount`. 환불이 `completed` 로 쓰인 트랜잭션 안. aggregate `kit_payments.Refund`.
 - `payments.settlement.closed` — `period`(`SettlementPeriod` pk), `key`, `lines`(정규 줄 수), `gross`·`refunded`·`fee`·`payout`(정규 줄 합계, 원). 기간이 `closed` 로 쓰인 트랜잭션 안. aggregate `kit_payments.SettlementPeriod`, `event_id = <기간>:closed` 라 한 번만 배달된다.
+
+## 문서 사건 — `declare_event` 로 선언
+
+처음부터 `emit` 이다. `payload` 는 id·번호·종류·해시만 — 데이터 스냅숏(금액·이름)과 PDF 주소는 넣지 않는다(spec/modules/documents.md).
+
+- `documents.document.issued` — `document`(`Document` pk), `type`, `number`, `sha256`. 문서가 `issued` 로 쓰인 트랜잭션 안(조건부 UPDATE 가 실제로 행을 바꾼 한 번만). aggregate `kit_documents.Document`, actor 는 발행한 주체(재시도 일꾼이 끝내면 없음).
+- `documents.document.voided` — `document`, `type`, `number`. 문서가 `void` 로 쓰인 트랜잭션 안. aggregate `kit_documents.Document`, actor 는 무효로 만든 주체.

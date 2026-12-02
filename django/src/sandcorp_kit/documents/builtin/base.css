@@ -1,0 +1,24 @@
+@page {
+  size: A4;
+  margin: 22mm 18mm 24mm;
+  @bottom-center {
+    content: counter(page) " / " counter(pages);
+    font-family: "Pretendard";
+    font-size: 9pt;
+    color: #555555;
+  }
+}
+html { font-family: "Pretendard"; font-size: 10.5pt; line-height: 1.5; color: #111111; }
+body { margin: 0; }
+h1 { font-size: 22pt; font-weight: 700; margin: 0 0 4mm; }
+h2 { font-size: 12pt; font-weight: 700; margin: 8mm 0 2mm; }
+p { margin: 0 0 2mm; }
+.no { color: #444444; margin-bottom: 6mm; }
+.logo { height: 14mm; margin-bottom: 4mm; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 2mm 2.5mm; border-bottom: 0.3mm solid #bbbbbb; text-align: left; }
+th { font-weight: 700; background: #f0f0f0; }
+.num { text-align: right; }
+.total td { font-weight: 700; border-top: 0.6mm solid #111111; }
+.meta th { width: 28mm; background: none; }
+.note { margin-top: 8mm; color: #444444; font-size: 9.5pt; }
