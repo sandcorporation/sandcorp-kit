@@ -53,3 +53,14 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 - `MCP["CALL_AUDIT"]`(#131): 호출 감사 대체 `begin`·`finish`. `begin` 에는 `AUDIT_ARGS` 제한을 거친 인자 사본이 가고, 훅이 실패해도 도구 결과·감사가 빠지지 않는다(키트 감사 행이 대신 남는다). 시스템 검사 `kit_mcp.E005`·`W002`.
 - 비동기(#132): `Tool.handler`·`preview` 가 코루틴이면 await, `http.async_endpoint`·`mcp_urls(asynchronous=True)`. 동기·async 엔드포인트가 같은 본체를 쓴다. `async_endpoint` 는 `non_atomic_requests` — `ATOMIC_REQUESTS=True` 앱에서도 200. 입구가 `RESOURCE` 경로 밖이면 시스템 검사 `kit_mcp.W003`.
 - `CALL_AUDIT.finish` 가 실패해 대신 남기는 키트 감사 행은 `AUDIT_READ_TOOLS` 샘플링을 하지 않는다(읽기 도구 호출도 언제나 남는다).
+
+## 0.3.1
+
+기존 결함 고침(#141) — 감사에 쓰는 문자열의 NUL.
+
+- 고침: MCP 도구 인자에 NUL(`\u0000`)이 있으면 PostgreSQL 이 감사 행을 `DataError` 로 못 써서(`text`·`jsonb` 는 NUL 을 저장하지 못한다) 호출이 HTTP 500 이 되고 키트 감사 행도, `CALL_AUDIT` 훅이 실패해 대신 남기는 행도 빠졌다. 감사 쓰기 한 곳(`audit.record.save`)이 쓰기 직전에 모든 문자열(키·값, 중첩 포함)의 NUL 을 `\u0000` 6글자 표지로 바꾼다. `record_change`·`record_security`·MCP 호출 감사를 지나는 모든 입구가 같다. 해시 사슬은 바꾼 값으로 계산한다. 도구 인자 자체는 거부하지 않는다. `CALL_AUDIT.begin` 에 가는 사본은 바뀌지 않는다(앱 훅이 자기 저장소에 맞게 처리한다).
+- 고침: `approval="human"` 도구(승인 큐 `queue.propose`·`propose_rule`)가 NUL 이 든 `payload`·`draft_text`·`reason` 에서 `DataError`(500)로 멈췄다. 이제 `invalid_args`(`fields` 는 `payload.<경로>`: `["nul"]`)로 거부하고 제안 행을 만들지 않는다. 승인 뒤 그대로 실행되는 인자라 다른 글자로 바꿔 두지 않는다.
+
+### 올릴 때
+
+- 설정·마이그레이션 변경 없음. SQLite·MySQL 은 NUL 을 저장했으므로 그 DB 의 감사 행은 이전 판에서 NUL 이 든 채 남아 있을 수 있다 — 바꾸지 않는다.

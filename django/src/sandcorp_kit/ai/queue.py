@@ -120,6 +120,35 @@ def _changed(proposal: Proposal, action: str, before: str, after: str, **more: J
 # ── 제안 ──────────────────────────────────────────────────────────────────
 
 
+def _nul_path(value: object, path: str = "payload") -> str | None:
+    """NUL 이 든 첫 자리의 경로(`payload.body`·`payload.extra.0`). 없으면 None."""
+    if isinstance(value, str):
+        return path if "\x00" in value else None
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if isinstance(key, str) and "\x00" in key:
+                return f"{path}.{key.replace(chr(0), '')}"
+            if (found := _nul_path(item, f"{path}.{key}")) is not None:
+                return found
+    elif isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            if (found := _nul_path(item, f"{path}.{index}")) is not None:
+                return found
+    return None
+
+
+def _require_storable(payload: Payload, draft_text: str | None, reason: str) -> None:
+    """제안은 승인 뒤 그대로 실행되는 인자라 NUL 을 다른 글자로 바꿔 두지 않고 거부한다 —
+    PostgreSQL 의 `text`·`jsonb` 는 NUL 을 저장하지 못한다(`DataError`·HTTP 500)(#141)."""
+    found = _nul_path(payload)
+    if found is None and draft_text is not None and "\x00" in draft_text:
+        found = "draft_text"
+    if found is None and "\x00" in reason:
+        found = "reason"
+    if found is not None:
+        raise InvalidArgs("제안에 담을 수 없는 문자(NUL)가 있다", fields={found: ["nul"]})
+
+
 def propose(
     principal: Principal,
     action_key: str,
@@ -133,6 +162,7 @@ def propose(
     """사람(또는 그 위임 토큰)이 요청한 제안. 언제나 `pending`(사람 승인 없이 실행하지 않는다)."""
     if origin not in (Proposal.Origin.MANUAL, Proposal.Origin.MCP):
         raise ValueError(f"propose: origin {origin!r} 은 규칙 경로(`propose_rule`)의 몫이다")
+    _require_storable(payload, draft_text, reason)
     try:
         act = actions.find(action_key)
     except actions.UnknownAction as error:
@@ -207,6 +237,7 @@ def propose_rule(
 
     auto 자격이면 approved·decision_kind=auto 로 만든다 — 실행은 부른 쪽이 `execute` 로(커밋 뒤).
     """
+    _require_storable(payload, draft_text, reason)
     try:
         act = actions.find(rule.action_key)
     except actions.UnknownAction as error:

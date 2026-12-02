@@ -151,6 +151,7 @@ def reply(ctx: ActionContext, payload) -> JSON: ...   # ctx.principal · ctx.exe
 
 - 요청자는 사람(`user_id`)이어야 하고 그때 `check(요청자, action.scope, target)` 이 허가여야 한다(거부·제안 0).
 - `draft_text` 를 안 주면 `payload[draft_field]`.
+- `payload`(키·값, 중첩 포함)·`draft_text`·`reason` 에 NUL(`U+0000`)이 있으면 `invalid_args`(400, `fields` 는 `payload.<경로>`·`draft_text`·`reason` → `["nul"]`)로 거부하고 제안 행을 만들지 않는다. 승인 뒤 그대로 실행되는 인자라 다른 글자로 바꿔 저장하지 않는다(PostgreSQL 은 NUL 을 저장하지 못한다). 규칙 제안(`propose_rule`)도 같다.
 - `ai.proposal.created`.
 
 ### 결정

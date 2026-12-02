@@ -26,7 +26,7 @@ from sandcorp_kit.ai.signals import proposal_created, proposal_decided, proposal
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
-from sandcorp_kit.core.errors import InsufficientScope, KitError
+from sandcorp_kit.core.errors import InsufficientScope, InvalidArgs, KitError
 from sandcorp_kit.core.models import Membership, Tenant
 from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
 from sandcorp_kit.core.scoped import get_scoped, scoped_update
@@ -145,6 +145,19 @@ def test_propose_needs_action_scope_at_inlet(world: World) -> None:
     with pytest.raises(InsufficientScope):
         reply(world, by=viewer)
     assert not Proposal.objects.exists()
+
+
+def test_propose_refuses_nul_the_payload_cannot_hold(world: World) -> None:
+    """제안 payload 는 승인 뒤 그대로 실행되는 인자라 NUL 을 `\\u0000` 으로 바꿔 두지 않는다(#141).
+    PostgreSQL 은 저장하지 못한다 — `DataError`(500) 대신 인자 거부, 제안 행은 없다."""
+    with pytest.raises(InvalidArgs) as caught:
+        reply(world, body="안녕\x00하세요")
+    assert caught.value.fields == {"payload.body": ["nul"]}
+    assert not Proposal.objects.exists()
+    nested: Payload = {"inquiry": world.inquiry.pk, "body": "ok", "extra": [{"k\x00": 1}]}
+    with pytest.raises(InvalidArgs) as caught:
+        queue.propose(web(world.alice), "inquiry.reply", payload=nested)
+    assert caught.value.fields == {"payload.extra.0.k": ["nul"]}
 
 
 # ── 결정 ───────────────────────────────────────────────────────────────

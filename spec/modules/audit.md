@@ -46,6 +46,17 @@ MIDDLEWARE = [
 `changes`·`meta` 값은 JSON 의 null·참거짓·정수·문자열·배열·객체만 쓴다. 실수·Decimal·UUID 는 문자열,
 날짜·시각은 ISO 8601 문자열로 바꿔 저장한다(언어마다 실수 표기가 달라 해시가 갈리지 않게).
 
+### 문자열의 NUL
+
+PostgreSQL 의 `text`·`jsonb` 는 NUL(`U+0000`)을 저장하지 못한다(`DataError`). 감사 쓰기는 **한 곳**(행을 쓰는 함수 하나
+— Django 구현은 `audit.record.save`)에서, 쓰기 직전에 행의 **모든 문자열 값**(위 표의 문자열 칸, `changes`·`meta` 의 키·값,
+중첩 배열·객체 포함)의 NUL 을 표지 `\u0000`(역슬래시·`u`·`0000`, 6글자)로 바꾼다. `record_change`·`record_security`·
+MCP 호출 감사(`mcp.tool.called`, 대체 훅 실패로 남기는 행 포함)와 `kit_error_answered`·`kit_worker_denied` 받는 쪽·
+알림 웹훅·가져오기 등 감사에 쓰는 모든 입구가 이 쓰기를 지난다. 그래서 사용자가 보낸 값에 NUL 이 있어도 감사 행은 빠지지
+않고 응답은 500 이 되지 않는다. 해시 사슬은 **바꾼 뒤**의 값으로 계산한다(`kit_audit_verify` 가 같은 값을 읽는다). NUL 이 없는
+값은 그대로다. 도구 인자 자체는 거부하지 않는다 — 받을지는 앱 도구가 정한다. 승인 큐 제안의 `payload` 처럼 값을 **그대로
+실행하는** 저장소는 바꿔 두지 않고 거부한다(ai.md 「제안」).
+
 ### AuditChainHead
 
 | 필드 | 규칙 |
