@@ -23,7 +23,7 @@ from typing import cast
 from django.db import transaction
 
 from sandcorp_kit.core.clock import now
-from sandcorp_kit.core.conf import kit_settings
+from sandcorp_kit.core.conf import kit_settings, tenancy
 from sandcorp_kit.core.context import current_tenant
 from sandcorp_kit.core.errors import NotFound, NotPermitted
 from sandcorp_kit.core.events import declare_event, emit
@@ -107,6 +107,18 @@ class Upload:
 def _adapter(backend: StorageBackend) -> Adapter:
     assert isinstance(backend, Adapter)  # Slot 경계가 만든 인스턴스는 언제나 Adapter
     return backend
+
+
+def recorded_backend(stored: StoredFile) -> StorageBackend:
+    """파일이 바이트를 둔 (어댑터, 계정)의 어댑터 — 지금 바인딩이 아니다(M0.1 「기록 해석」).
+
+    계정이 설정에서 사라졌으면 `RecordedAccountMissing` — 다른 계정으로 대신하지 않는다."""
+    return slots.backend.resolve_recorded(
+        None,
+        tenant=current_tenant() if tenancy() == "multi" else None,
+        adapter=stored.adapter,
+        account_id=stored.account_id,
+    )
 
 
 def _policy(name: str) -> Purpose:
@@ -242,19 +254,27 @@ def _write_verified(backend: StorageBackend, stored: StoredFile) -> None:
 
 
 def complete(principal: Principal, file_id: str) -> StoredFile:
-    """임시 객체를 검증해 불변 키로 옮기고 ready. 이미 ready 면 그대로(멱등)."""
+    """임시 객체를 검증해 불변 키로 옮기고 ready. 이미 ready 면 그대로(멱등).
+
+    행 잠금 안에서 쓰고 검증하고 ready 로 올린다 — 같은 파일의 동시 complete 는 줄을 서서,
+    먼저 끝난 쪽의 불변 객체를 뒤에 실패한 쪽이 덮어쓰거나 지우지 못한다."""
     stored = get_file(principal, file_id, scope="write")
     if stored.status == _S.READY:
         return stored
     FILES.check(stored.status, "ready")
-    backend = slots.backend.resolve()
-    _write_verified(backend, stored)
     policy = _policy(stored.purpose)
-    at = now()
-    retain_until = None if policy.retain is None else at + policy.retain
+    backend = recorded_backend(stored)
     with transaction.atomic():
+        locked = StoredFile.objects.select_for_update().filter(pk=stored.pk).first()
+        if locked is None or locked.status == _S.DELETED:
+            raise NotFound("파일이 없다")
+        if locked.status == _S.READY:
+            return locked  # 기다리는 사이 다른 요청이 끝냈다
+        _write_verified(backend, locked)
+        at = now()
+        retain_until = None if policy.retain is None else at + policy.retain
         FILES.transition_or_raise(
-            StoredFile.objects, stored.pk, "ready", ready_at=at, retain_until=retain_until
+            StoredFile.objects, locked.pk, "ready", ready_at=at, retain_until=retain_until
         )
         FILES.mirror(stored, "ready", ready_at=at, retain_until=retain_until)
         emit(
@@ -263,7 +283,7 @@ def complete(principal: Principal, file_id: str) -> StoredFile:
             aggregate=stored,
             actor=principal,
         )
-    backend.delete(stored.incoming_key)
+        backend.delete(stored.incoming_key)
     return stored
 
 
@@ -338,14 +358,14 @@ def read_bytes(stored: StoredFile) -> bytes:
     """ready 파일의 바이트(서버 안에서 쓴다 — 권한은 부른 쪽이 `get_file` 로 확인한다)."""
     if stored.status != _S.READY:
         raise NotFound("파일이 없다")
-    return b"".join(slots.backend.resolve().open(stored.key))
+    return b"".join(recorded_backend(stored).open(stored.key))
 
 
 def download_url(principal: Principal, file_id: str) -> str:
     stored = get_file(principal, file_id)
     if stored.status != _S.READY:
         raise NotFound("파일이 없다")
-    return sign(slots.backend.resolve(), stored.key, "GET", filename=stored.name)
+    return sign(recorded_backend(stored), stored.key, "GET", filename=stored.name)
 
 
 def delete_file(principal: Principal, file_id: str) -> None:
@@ -359,6 +379,10 @@ def discard_file(stored: StoredFile) -> None:
 
 
 def _delete(stored: StoredFile, principal: Principal | None) -> None:
+    """`deleted` 로 옮기고 바이트를 지운다 — 한 트랜잭션이다. 바이트 삭제가 실패하면 전이·사건이
+    함께 되돌아가 행이 그대로(ready·pending)라 다시 지울 수 있다(sweep 도 pending 을 다시 본다).
+    「deleted 인데 원본이 남은」 상태를 만들지 않는다."""
+    backend = recorded_backend(stored)
     at = now()
     with transaction.atomic():
         FILES.transition_or_raise(StoredFile.objects, stored.pk, "delete", deleted_at=at)
@@ -369,17 +393,26 @@ def _delete(stored: StoredFile, principal: Principal | None) -> None:
             aggregate=stored,
             actor=principal,
         )
-    backend = slots.backend.resolve()
-    backend.delete(stored.key)
-    backend.delete(stored.incoming_key)
+        backend.delete(stored.key)
+        backend.delete(stored.incoming_key)
 
 
 def sweep(older_than: timedelta = timedelta(days=1)) -> int:
-    """문맥 테넌트의 처리 안 된 올리기(pending, `older_than` 지남)를 지운다 — 지운 수."""
+    """문맥 테넌트의 처리 안 된 올리기(pending, `older_than` 지남)를 지운다 — 지운 수.
+
+    한 파일의 삭제가 실패해도 나머지는 계속 지우고, 끝에 첫 실패를 다시 던진다(실패한 행은
+    pending 그대로라 다음 정리가 다시 본다)."""
     cutoff = now() - older_than
     stale = StoredFile.objects.filter(status=_S.PENDING, created_at__lt=cutoff).order_by("pk")
     count = 0
+    failure: Exception | None = None
     for stored in stale:
-        _delete(stored, None)
+        try:
+            _delete(stored, None)
+        except Exception as error:  # 한 파일의 장애가 나머지 정리를 막지 않게 모았다가 던진다
+            failure = failure or error
+            continue
         count += 1
+    if failure is not None:
+        raise failure
     return count

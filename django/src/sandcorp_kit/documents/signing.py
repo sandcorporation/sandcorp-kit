@@ -288,15 +288,11 @@ def list_requests(principal: Principal, document_id: str) -> list[SignRequest]:
 
 
 def expire_open(document_id: str) -> int:
-    """문서의 열려 있는 서명 요청을 모두 `expired` 로 — 다시 발행·무효·서명 완료가 부른다."""
-    at = now()
+    """문서의 열려 있는 서명 요청을 모두 `expired` 로 — 다시 발행·무효·서명 완료·요청 교체가 부른다.
+    기한·낡음 만료처럼 요청마다 감사 변경 기록을 남기고 알림 본문을 비운다(`_close`)."""
     count = 0
-    for pk in list(
-        SignRequest.objects.filter(document_id=document_id, status__in=_OPEN_STATES).values_list(
-            "pk", flat=True
-        )
-    ):
-        count += bool(SIGN_REQUESTS.transition(SignRequest.objects, pk, "expire", decided_at=at))
+    for req in list(SignRequest.objects.filter(document_id=document_id, status__in=_OPEN_STATES)):
+        count += _close(req, "expire")
     return count
 
 
@@ -477,12 +473,15 @@ def entered(token: str, purpose: str = "link") -> Iterator[SignRequest]:
         yield req
 
 
-def _close(req: SignRequest, edge: str) -> None:
+def _close(req: SignRequest, edge: str) -> bool:
+    """요청을 끝 상태로(조건부) — 옮겼으면 감사 한 줄·알림 본문 비우기까지 하고 True."""
     at = now()
-    if SIGN_REQUESTS.transition(SignRequest.objects, req.pk, edge, decided_at=at):
-        SIGN_REQUESTS.mirror(req, edge, decided_at=at)
-        _audit(f"documents.sign.{edge}", req)
-        scrub_messages(req.pk)
+    if not SIGN_REQUESTS.transition(SignRequest.objects, req.pk, edge, decided_at=at):
+        return False
+    SIGN_REQUESTS.mirror(req, edge, decided_at=at)
+    _audit(f"documents.sign.{edge}", req)
+    scrub_messages(req.pk)
+    return True
 
 
 def _live(req: SignRequest) -> Document:

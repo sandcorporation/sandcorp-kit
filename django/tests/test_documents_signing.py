@@ -179,6 +179,33 @@ def test_void_expires_open_requests(books: Books) -> None:
     assert link.reload().status == "expired"
 
 
+def _expire_audits(books: Books, link: Link) -> int:
+    return AuditEvent.objects.filter(
+        tenant_id=books.hanbit.pk, target_id=link.request.pk, action="documents.sign.expire"
+    ).count()
+
+
+def test_every_way_to_expire_a_request_leaves_an_audit_row(books: Books) -> None:
+    """요청 교체·재발행·무효로 만료돼도 기한 만료처럼 감사 변경 기록이 남는다."""
+    doc = books.issue()
+    replaced = request_link(books, doc)
+    request_link(books, doc)  # 같은 문서에 새 요청 — 앞의 요청은 만료
+    assert replaced.reload().status == "expired" and _expire_audits(books, replaced) == 1
+    reissued = request_link(books, doc)
+    with with_tenant(books.hanbit):
+        again = service.reissue(books.who(*SIGN, "documents.issue"), doc.pk)
+    assert reissued.reload().status == "expired" and _expire_audits(books, reissued) == 1
+    voided = request_link(books, again)
+    with with_tenant(books.hanbit):
+        service.void(books.who("documents.void", "documents.read"), doc.pk, "오발행")
+    assert voided.reload().status == "expired" and _expire_audits(books, voided) == 1
+    with with_tenant(books.hanbit):  # 만료된 요청의 링크 메시지는 본문을 지운다
+        links = Message.objects.filter(
+            related_id=replaced.request.pk, template__key__startswith="documents.sign.link"
+        )
+        assert links.exists() and all(m.body == "" and m.vars == {} for m in links)
+
+
 def test_link_expires_with_the_clock(books: Books) -> None:
     link = request_link(books, ttl_days=1)
     books.clock.advance(86400 + 1)

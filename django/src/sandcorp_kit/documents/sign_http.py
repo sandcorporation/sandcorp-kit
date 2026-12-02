@@ -39,6 +39,7 @@ from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.documents import signing
 from sandcorp_kit.documents.models import SignRequest
 from sandcorp_kit.perm.check import require
+from sandcorp_kit.privacy.masking import mask_name
 
 PrincipalOf = Callable[[HttpRequest], Principal]
 _DUMPS = {"ensure_ascii": False}
@@ -47,13 +48,13 @@ _PAGE = Path(__file__).resolve().parent / "builtin" / "sign_page.html"
 
 
 def request_json(req: SignRequest) -> dict[str, object]:
-    """발행자에게 보이는 요청 — 이름·연락처는 가린 힌트만, 토큰·해시·코드는 없다."""
+    """발행자에게 보이는 요청 — 이름·연락처는 가린 힌트만(둘 다 secret), 토큰·해시·코드는 없다."""
     return {
         "id": req.pk,
         "document": req.document_id,
         "document_sha256": req.document_sha256,
         "document_revision": req.document_revision,
-        "signer_name": req.signer_name,
+        "signer_name": mask_name(req.signer_name),
         "contact_kind": req.contact_kind,
         "contact_hint": signing.mask_contact(req.contact_kind, req.signer_contact),
         "status": req.status,
