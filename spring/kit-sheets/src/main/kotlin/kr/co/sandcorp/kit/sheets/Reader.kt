@@ -152,7 +152,15 @@ object SheetReader {
         }
     }
 
-    private fun columnIndex(letters: String): Int = letters.fold(0) { acc, c -> acc * 26 + (c - 'A' + 1) }
+    /** 열 글자 → 1 부터 센 번호. [ceiling] 을 넘으면 거기서 멈춘다(극단 좌표가 정수를 넘치지 않게). */
+    private fun columnIndex(letters: String, ceiling: Int = Int.MAX_VALUE): Int {
+        var acc = 0L
+        for (c in letters) {
+            acc = acc * 26 + (c - 'A' + 1)
+            if (acc >= ceiling) return ceiling
+        }
+        return acc.toInt()
+    }
 
     private fun parse(input: InputStream, context: Context, maxRows: Int, maxColumns: Int): Sheet {
         val xml = factory().createXMLStreamReader(input)
@@ -169,7 +177,7 @@ object SheetReader {
                             rowNumber = xml.getAttributeValue(null, "r")?.toIntOrNull() ?: (rowNumber + 1)
                             cells = ArrayList()
                         }
-                        "c" -> cell(xml, context, cells ?: ArrayList())
+                        "c" -> cell(xml, context, cells ?: ArrayList(), maxColumns)
                     }
                     XMLStreamConstants.END_ELEMENT -> if (xml.localName == "row") {
                         val row = cells ?: continue
@@ -208,11 +216,13 @@ object SheetReader {
         if (endRow - 1 > maxRows || endColumn > maxColumns) throw TooManyRows("행 ${"%,d".format(maxRows)}·열 $maxColumns 까지")
     }
 
-    private fun cell(xml: XMLStreamReader, context: Context, into: MutableList<Raw>) {
+    private fun cell(xml: XMLStreamReader, context: Context, into: MutableList<Raw>, maxColumns: Int) {
         val ref = xml.getAttributeValue(null, "r")
         val type = xml.getAttributeValue(null, "t") ?: "n"
         val style = xml.getAttributeValue(null, "s")?.toIntOrNull() ?: 0
-        val at = ref?.let { r -> columnIndex(r.takeWhile { it.isLetter() }) - 1 } ?: into.size
+        val at = ref?.let { r -> columnIndex(r.takeWhile { it.isLetter() }, maxColumns + 1) - 1 } ?: into.size
+        // 선언한 크기가 없거나 거짓이어도 실제 셀 좌표로 센다 — 한도 밖 열의 셀이 오면 그 자리에서 멈춘다(빈 칸 채우기로 큰 배열을 잡지 않는다).
+        if (at >= maxColumns) throw TooManyRows("열 $maxColumns 까지")
         var value: String? = null
         val inline = StringBuilder()
         var formula = false
@@ -324,7 +334,7 @@ object SheetReader {
         if (!date1904 && days > 1 && days < 60) days += 1
         val whole = Math.floor(days).toLong()
         val micros = Math.round((days - whole) * 86_400_000_000.0)
-        val epoch = if (date1904) EXCEL_EPOCH.minusDays(1462) else EXCEL_EPOCH
+        val epoch = if (date1904) EXCEL_EPOCH.plusDays(1462) else EXCEL_EPOCH // 1904 체계: 값 0 = 1904-01-01
         return epoch.plusDays(whole).plusNanos(micros * 1000).withNano(0)
     }
 

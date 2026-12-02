@@ -109,4 +109,35 @@ class SheetReaderLimitsTest {
         assertEquals(mapOf("이름" to listOf("required")), error.fields)
         assertThrows<InvalidFile> { SheetReader.headersOf(columns, listOf("이름", "이름")) }
     }
+
+    /** 데이터 줄에 셀 좌표 하나만 있는 파일(선언 크기 없음) — 좌표가 열 한도를 넘는다. */
+    private fun xlsxCellAt(ref: String): ByteArray {
+        val body = "<row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>h</t></is></c></row><row r=\"2\"><c r=\"$ref\" t=\"inlineStr\"><is><t>x</t></is></c></row>"
+        val sheet = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>$body</sheetData></worksheet>"
+        return zip(mapOf("[Content_Types].xml" to types, "_rels/.rels" to rels, "xl/workbook.xml" to book, "xl/_rels/workbook.xml.rels" to bookRels, "xl/worksheets/sheet1.xml" to sheet))
+    }
+
+    @Test
+    fun `데이터 줄의 셀 좌표가 열 한도를 넘으면 선언이 없어도 그 자리에서 멈춘다`() {
+        assertThrows<TooManyRows> { SheetReader.read(xlsxCellAt("F2"), maxRows = 10, maxColumns = 5) }
+        assertEquals(1, SheetReader.read(xlsxCellAt("E2"), maxRows = 10, maxColumns = 5).rows.size)
+    }
+
+    @Test
+    fun `극단 좌표도 큰 배열을 잡지 않고 거부한다`() {
+        assertThrows<TooManyRows> { SheetReader.read(xlsxCellAt("ZZZZZZZ2"), maxRows = 10, maxColumns = 100) }
+    }
+
+    @Test
+    fun `1904 날짜 체계에서 값 1 은 1904년 1월 2일이다`() {
+        val book = XSSFWorkbook()
+        book.ctWorkbook.workbookPr.date1904 = true
+        val sheet = book.createSheet("s")
+        sheet.createRow(0).createCell(0).setCellValue("날짜")
+        val date = book.createCellStyle().also { it.dataFormat = book.creationHelper.createDataFormat().getFormat("yyyy-mm-dd") }
+        sheet.createRow(1).createCell(0).also { it.setCellValue(1.0); it.cellStyle = date }
+        val bytes = ByteArrayOutputStream().also { book.write(it) }.toByteArray()
+        val value = SheetReader.read(bytes, maxRows = 10, maxColumns = 5).rows.single().second.single().value
+        assertEquals(java.time.LocalDateTime.of(1904, 1, 2, 0, 0), value)
+    }
 }
