@@ -20,6 +20,8 @@ from sandcorp_kit.core.logs import redact
 JSONValue = None | bool | int | str | list["JSONValue"] | dict[str, "JSONValue"]
 Changes = Mapping[str, tuple[JSONValue, JSONValue] | list[JSONValue]]
 
+NUL_MARK = "\\u0000"  # 저장하지 못하는 NUL 대신 남기는 눈에 보이는 표지(6글자)
+
 
 def jsonable(value: object) -> JSONValue:
     if value is None or isinstance(value, (bool, int, str)):
@@ -67,7 +69,62 @@ def build(
     )
 
 
+def _text(value: str) -> str:
+    return value.replace("\x00", NUL_MARK)
+
+
+def without_nul(value: JSONValue) -> JSONValue:
+    """문자열(키·값, 중첩 포함)의 NUL 을 `NUL_MARK` 로 바꾼 사본. 목록·객체는 늘 새로 만든다.
+
+    객체의 키는 바꾼 뒤 같은 키가 둘이 되면(NUL 이 든 `"x\\x00"` 과 글자 그대로 `"x\\u0000"`)
+    앞에서부터 차례로, 뒤의 것에 `#2`·`#3`… 을 붙여 둘 다 남긴다 — 하나가 말없이 사라지지 않는다."""
+    if isinstance(value, str):
+        return _text(value)
+    if isinstance(value, list):
+        return [without_nul(item) for item in value]
+    if isinstance(value, dict):
+        out: dict[str, JSONValue] = {}
+        for key, item in value.items():
+            name = _text(key)
+            if name in out:
+                n = 2
+                while f"{name}#{n}" in out:
+                    n += 1
+                name = f"{name}#{n}"
+            out[name] = without_nul(item)
+        return out
+    return value
+
+
+_TEXT_FIELDS = (
+    "actor_sub",
+    "actor_kind",
+    "actor_display",
+    "via",
+    "action",
+    "target_type",
+    "target_id",
+    "request_id",
+    "ip",
+)
+
+
+def _clean(event: AuditEvent) -> None:
+    for name in _TEXT_FIELDS:
+        text = getattr(event, name)
+        if isinstance(text, str) and "\x00" in text:
+            setattr(event, name, text.replace("\x00", NUL_MARK))
+    event.changes = without_nul(event.changes)
+    event.meta = without_nul(event.meta)
+
+
 def save(event: AuditEvent, using: str) -> AuditEvent:
+    """감사 행을 쓰는 **유일한** 자리 — `record_change`·`record_security`·MCP 호출 감사가 지난다.
+
+    PostgreSQL 은 `text`·`jsonb` 에 NUL 을 저장하지 못한다(`DataError`). 사용자가 보낸 값(MCP 인자
+    키·값, 경로 등)에 든 NUL 이 감사 행을 빠뜨리거나 응답을 500 으로 만들지 않게 여기서 `NUL_MARK`
+    로 바꾼다(해시도 바뀐 값으로 낸다 — 아래 `chain.append` 보다 앞)."""
+    _clean(event)
     if chain.enabled():
         chain.append(event, using)
     else:

@@ -252,6 +252,12 @@ ModelToolset(
 `args` 는 검사를 지난 인자(pydantic `SecretStr` 은 가린 값)에서 `secret` 필드 이름·`password` 의 값을 `***` 로 바꾼 것(core.md 「필드 공개」).
 검사에 떨어진 호출은 키만 남기고 값은 모두 `***`(아래 `AUDIT_ARGS` 와 무관하게 — 검사 전 값은 목록에 있어도 남기지 않는다).
 
+인자 문자열(키·값)에 NUL 이 있어도 도구 호출은 거부하지 않는다(앱 도구가 정한다). 감사 행(`meta.args`, 대체 훅 실패로 남기는
+행, 스코프 거부 보안 기록 포함)은 audit.md 「문자열의 NUL」에 따라 NUL 을 `\u0000` 6글자로 바꿔 남기고 응답은 NUL 이 없는 호출과
+같다. `CALL_AUDIT.begin` 에 가는 `arguments` 사본에는 바뀌지 않은 값이 간다 — 대체 구현이 자기 저장소에 맞게 처리한다.
+`approval="human"` 도구의 인자가 NUL 을 담으면 승인 큐가 저장하지 못해 제안을 거부한다(`isError` 결과 `invalid_args`,
+`fields` 는 `payload.<경로>`: `["nul"]`, 감사 행 1건).
+
 ### 감사 인자 제한 `AUDIT_ARGS`
 
 본문·메모처럼 길고 개인정보가 섞이는 인자가 감사에 그대로 남지 않게, **도구마다 값을 남길 인자 키**를 정한다. 모델 필드를 `SecretStr` 로 바꾸는 것은 입력 스키마(`format: password`)를 바꿔 도구 스키마 불변을 깨므로 쓰지 않는다.

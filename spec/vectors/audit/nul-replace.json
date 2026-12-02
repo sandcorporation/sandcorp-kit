@@ -1,0 +1,135 @@
+{
+  "vector": "audit/nul-replace",
+  "spec": "spec/modules/audit.md#문자열의-nul",
+  "description": "감사 쓰기 직전 문자열(키·값, 중첩 포함)의 NUL(U+0000)을 6글자 표지(역슬래시 u0000)로 바꾸는 규칙. 바꾼 값으로 해시한다(hash-chain 의 row_with_replaced_nul)",
+  "fixtures": {},
+  "cases": [
+    {
+      "name": "plain_text_is_untouched",
+      "input": {
+        "a": "가나",
+        "b": [
+          1,
+          null,
+          true
+        ]
+      },
+      "expect": {
+        "a": "가나",
+        "b": [
+          1,
+          null,
+          true
+        ]
+      }
+    },
+    {
+      "name": "value",
+      "input": {
+        "title": "a\u0000b"
+      },
+      "expect": {
+        "title": "a\\u0000b"
+      }
+    },
+    {
+      "name": "key",
+      "input": {
+        "ex\u0000tra": 1
+      },
+      "expect": {
+        "ex\\u0000tra": 1
+      }
+    },
+    {
+      "name": "nested",
+      "input": {
+        "deep": {
+          "list": [
+            "x\u0000",
+            {
+              "y\u0000": "z\u0000"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "deep": {
+          "list": [
+            "x\\u0000",
+            {
+              "y\\u0000": "z\\u0000"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "several_in_one_string",
+      "input": {
+        "k": "\u0000a\u0000"
+      },
+      "expect": {
+        "k": "\\u0000a\\u0000"
+      }
+    },
+    {
+      "name": "keys_that_collide_keep_both",
+      "input_pairs": [
+        [
+          "x\u0000",
+          1
+        ],
+        [
+          "x\\u0000",
+          2
+        ]
+      ],
+      "expect": {
+        "pairs": [
+          [
+            "x\\u0000",
+            1
+          ],
+          [
+            "x\\u0000#2",
+            2
+          ]
+        ]
+      }
+    },
+    {
+      "name": "three_way_collision",
+      "input_pairs": [
+        [
+          "x\\u0000",
+          1
+        ],
+        [
+          "x\u0000",
+          2
+        ],
+        [
+          "x\\u0000#2",
+          3
+        ]
+      ],
+      "expect": {
+        "pairs": [
+          [
+            "x\\u0000",
+            1
+          ],
+          [
+            "x\\u0000#2",
+            2
+          ],
+          [
+            "x\\u0000#2#2",
+            3
+          ]
+        ]
+      }
+    }
+  ]
+}
