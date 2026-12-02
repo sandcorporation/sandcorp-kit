@@ -436,7 +436,16 @@ def test_processed_events_migration_rollback_then_forward() -> None:
     from django.db.migrations.executor import MigrationExecutor
 
     table = ProcessedEvent._meta.db_table
-    MigrationExecutor(connection).migrate([("kit_core", "0003_ops_settings")])
+    # `migrate()` 로 되돌리면 프로젝트 전체 마이그레이션의 상태를 모델로 다 그려(렌더) CPU 가 1초
+    # 넘게 든다. 되돌릴 계획은 그대로 받고, 마이그레이션마다 그것의 조상만으로 만든 직전 상태에서
+    # 되돌린다(`sqlmigrate --backwards` 와 같은 방식).
+    executor = MigrationExecutor(connection)
+    plan = executor.migration_plan([("kit_core", "0003_ops_settings")])
+    assert ("kit_core", "0004_processed_events") in {(m.app_label, m.name) for m, _ in plan}
+    for migration, backwards in plan:
+        assert backwards
+        before = executor.loader.project_state((migration.app_label, migration.name), at_end=False)
+        executor.unapply_migration(before, migration)
     try:
         assert table not in connection.introspection.table_names()
     finally:
