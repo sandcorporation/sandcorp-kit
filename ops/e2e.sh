@@ -2,6 +2,9 @@
 # 빈 VM 에서 데모를 올려 워커 정지 알림까지 확인한다(M14 시험 기준).
 #   ops/e2e.sh            전체(알림 대기 10분 + 조용함 30분)
 #   E2E_ALERT_WAIT=90 E2E_QUIET_WAIT=120 ops/e2e.sh   짧게(점검용)
+#   E2E_FAST=1 ops/e2e.sh   CI 용(3분 안): 워커 박동 기록을 옛 시각으로 돌려 90초 임계를 기다리지 않고,
+#                           조용함은 감시 바퀴 수(E2E_QUIET_CYCLES, 기본 5)로 센다. 감시 주기는
+#                           KIT_WATCHDOG_INTERVAL(compose.e2e.yml 기본 60초)로 줄인다.
 # 필요: docker compose, curl, python3. `.env` 는 .env.example 에서 만들어 둔다.
 set -euo pipefail
 
@@ -11,6 +14,8 @@ compose=(docker compose "${files[@]}")
 mail="http://127.0.0.1:${KIT_MAIL_PORT:-18025}"
 alert_wait="${E2E_ALERT_WAIT:-600}"
 quiet_wait="${E2E_QUIET_WAIT:-1800}"
+fast="${E2E_FAST:-0}"
+quiet_cycles="${E2E_QUIET_CYCLES:-5}"
 backups="$(mktemp -d)"
 ledger="$(mktemp -d)"
 chmod 755 "$ledger"  # 컨테이너(비루트)가 읽는다
@@ -33,6 +38,10 @@ try:
     print(urllib.request.urlopen("http://127.0.0.1:8000" + sys.argv[1], timeout=5).status)
 except urllib.error.HTTPError as error:
     print(error.code)' "$1"
+}
+# 감시가 지금까지 돈 바퀴 수(한 바퀴마다 「kit_watchdog: 문제 N건」 한 줄).
+cycles() {
+  "${compose[@]}" logs --no-log-prefix watchdog 2>/dev/null | grep -c 'kit_watchdog: 문제' || true
 }
 # 실패하면 받은 메일과 감시 기록을 보여 준다.
 dump() {
@@ -64,16 +73,33 @@ step "백업 → 새 DB 복원 → 점검"
 
 step "워커 정지 → 알림 1통"
 "${compose[@]}" stop worker
+if [ "$fast" = 1 ]; then
+  # 워커가 90초 넘게 박동이 없는 상태를 시각만 돌려 만든다. 감시가 박동 기록을 읽어 알리는 길은 그대로다.
+  "${compose[@]}" exec -T app python manage.py shell -c 'from datetime import timedelta
+from django.utils import timezone
+from sandcorp_kit.core.models import WorkerHeartbeat
+print(WorkerHeartbeat.objects.update(at=timezone.now() - timedelta(minutes=10)))'
+fi
 deadline=$((SECONDS + alert_wait))
 until [ "$(mails 워커)" -ge 1 ]; do
   [ $SECONDS -lt $deadline ] || { dump; die "${alert_wait}초 안에 워커 알림이 오지 않았다"; }
-  sleep 10
+  sleep 1
 done
 [ "$(mails 워커)" = 1 ] || { dump; die "워커 알림이 한 통이 아니다"; }
 
-step "조용함 ${quiet_wait}초"
 total="$(mails)"
-sleep "$quiet_wait"
+if [ "$fast" = 1 ]; then
+  step "조용함 — 감시 ${quiet_cycles}바퀴"
+  target=$(($(cycles) + quiet_cycles))
+  deadline=$((SECONDS + 120))
+  until [ "$(cycles)" -ge "$target" ]; do
+    [ $SECONDS -lt $deadline ] || { dump; die "감시가 ${quiet_cycles}바퀴를 돌지 않았다"; }
+    sleep 1
+  done
+else
+  step "조용함 ${quiet_wait}초"
+  sleep "$quiet_wait"
+fi
 [ "$(mails)" = "$total" ] || { dump; die "추가 알림이 왔다"; }
 
 step "감시 정지 — /readyz 는 그대로"
