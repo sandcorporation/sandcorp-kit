@@ -35,7 +35,8 @@ class Vector(val file: String, val root: JsonNode) {
 }
 
 class VectorCase(val file: String, val node: JsonNode) {
-    val name: String get() = node.get("name").asString()
+    /** 사례 이름 — `name`, 없으면 `why`(event-key 벡터). */
+    val name: String get() = (node.get("name") ?: node.get("why") ?: error("$file: 사례에 name·why 가 없다")).asString()
     val expect: JsonNode get() = node.get("expect")
 
     operator fun get(key: String): JsonNode? = node.get(key)
