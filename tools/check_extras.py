@@ -153,6 +153,12 @@ def run(name: str) -> None:
         SECRET_KEY="extras-check",
         ROOT_URLCONF=__name__,
         SANDCORP_KIT=kit,
+        # 서명 요청 점검(알림 앱·서명 주소·감사 사슬)은 서명을 쓰는 설치의 몫 — 여긴 적재만 본다.
+        SILENCED_SYSTEM_CHECKS=(
+            ["kit_documents.W002", "kit_documents.W003", "kit_documents.W004"]
+            if name == "documents"
+            else []
+        ),
         **mail,
     )
     django.setup()
