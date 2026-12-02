@@ -52,7 +52,7 @@ interface AuthSession {
     fun signOut()
 }
 
-enum class LoginStep { OK, TOTP_REQUIRED }
+enum class LoginStep(val wire: String) { OK("ok"), TOTP_REQUIRED("totp_required") }
 
 /**
  * 세션 로그인 서비스(`spec/modules/auth.md` 「세션 로그인」).
@@ -105,6 +105,9 @@ class SessionLogin(
         markRecentAuth(session)
         AuditRuntime.recorder?.recordChange("auth.login.succeeded", "user", user.id, meta = mapOf("method" to method), tenantId = null)
     }
+
+    /** 확인된 TOTP 기기가 있는가. */
+    fun hasTotp(userId: String): Boolean = totpConfirmed(userId)
 
     private fun totpConfirmed(userId: String): Boolean =
         jdbc.queryForObject("SELECT COUNT(*) FROM kit_auth_totpdevice WHERE user_id = ? AND confirmed = TRUE", Long::class.java, userId) != 0L

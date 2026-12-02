@@ -49,3 +49,8 @@ class IdentityInUse(message: String = "") : Conflict(message) {
 class LastIdentity(message: String = "") : Conflict(message) {
     override val defaultCode: String get() = "last_identity"
 }
+
+/** 세션 쿠키와 Bearer 를 한 요청에 함께 보냈다. */
+class AmbiguousCredentials(message: String = "") : Rejected(message) {
+    override val defaultCode: String get() = "ambiguous_credentials"
+}

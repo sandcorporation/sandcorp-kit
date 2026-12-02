@@ -63,6 +63,28 @@ class OAuthServer(
         if (path == prefix || path.startsWith("$prefix/")) prefix.length to uri else null
     }.maxByOrNull { it.first }?.second
 
+    /** RFC 8414·OIDC 서버 메타데이터. */
+    fun metadata(): Map<String, Any?> {
+        val base = issuerUrl()
+        return linkedMapOf(
+            "issuer" to base,
+            "authorization_endpoint" to "$base/oauth/authorize",
+            "token_endpoint" to "$base/oauth/token",
+            "revocation_endpoint" to "$base/oauth/revoke",
+            "userinfo_endpoint" to "$base/oauth/userinfo",
+            "jwks_uri" to base + JWKS_PATH,
+            "scopes_supported" to (settings().scopes.toSet() + OPENID).sorted(),
+            "response_types_supported" to listOf("code"),
+            "grant_types_supported" to listOf("authorization_code", "refresh_token"),
+            "code_challenge_methods_supported" to listOf("S256"),
+            "token_endpoint_auth_methods_supported" to AUTH_METHODS,
+            "revocation_endpoint_auth_methods_supported" to AUTH_METHODS,
+            "subject_types_supported" to listOf("public"),
+            "id_token_signing_alg_values_supported" to listOf("RS256", "EdDSA"),
+            "client_id_metadata_document_supported" to settings().cimd,
+        )
+    }
+
     /** 키트 자신을 받는 issuer — JWKS 를 HTTP 로 받지 않고 키 표에서 바로 읽는다(회수 유예 0). */
     fun localIssuer(): TrustedIssuer? {
         if (!settings().authorizationServer) return null
@@ -167,6 +189,14 @@ class OAuthServer(
             )
         }
     }
+
+    class ConsentRow(val id: Long, val clientId: String, val clientName: String, val tenant: String, val scopes: List<String>, val grantedAt: OffsetDateTime)
+
+    /** 로그인한 사람의 살아 있는 동의 목록. */
+    fun consents(userId: String): List<ConsentRow> = jdbc.query(
+        "SELECT c.id, o.client_id, o.name, t.slug, c.scopes, c.granted_at FROM kit_auth_consent c JOIN kit_auth_oauthclient o ON o.id = c.client_id JOIN kit_core_tenant t ON t.id = c.tenant_id WHERE c.user_id = ? AND c.revoked_at IS NULL ORDER BY c.id",
+        { rs, _ -> ConsentRow(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), jsonList(rs.getString(5)), rs.getObject(6, OffsetDateTime::class.java)) }, userId,
+    )
 
     /** 동의 철회 — 그 (사용자, 클라이언트, 테넌트)의 토큰이 다음 요청부터 거부된다. */
     fun revokeConsent(consentId: Long, userId: String): Boolean = tx.execute {
@@ -367,6 +397,7 @@ class OAuthServer(
         const val REFRESH_TTL = 30L * 24 * 3600
         const val CODE_TTL = 300L
         const val JWKS_PATH = "/oauth/jwks.json"
+        val AUTH_METHODS = listOf("client_secret_basic", "client_secret_post", "none")
         const val OPENID = "openid"
         private val RESERVED = listOf("iss", "sub", "aud", "exp", "iat", "nbf", "nonce", "at_hash", "auth_time", "azp")
     }

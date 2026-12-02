@@ -14,7 +14,11 @@ import kr.co.sandcorp.kit.audit.AuditHistory
 import kr.co.sandcorp.kit.core.errors.InvalidArgs
 import kr.co.sandcorp.kit.core.ext.KitProperties
 import kr.co.sandcorp.kit.core.ids.Ulid
+import kr.co.sandcorp.kit.auth.TokenIdentity
+import kr.co.sandcorp.kit.core.scopes.Scopes
 import kr.co.sandcorp.kit.core.tenancy.Principal
+import kr.co.sandcorp.kit.core.tenancy.PrincipalKind
+import kr.co.sandcorp.kit.core.tenancy.Via
 import kr.co.sandcorp.kit.core.tenancy.RequestFacts
 import kr.co.sandcorp.kit.core.tenancy.TenantRuntime
 import kr.co.sandcorp.kit.core.tenancy.TenantService
@@ -95,6 +99,9 @@ class KitWebAutoConfiguration {
 
 const val PRINCIPAL_ATTR = "kit.principal"
 const val TOKEN_CLAIMS_ATTR = "kit.token.claims"
+
+/** Bearer 경계가 토큰의 주인(`kr.co.sandcorp.kit.auth.TokenIdentity`)을 싣는 요청 속성. */
+const val TOKEN_IDENTITY_ATTR = "kit.token.identity"
 private val REQUEST_ID = Regex("[A-Za-z0-9._-]{1,64}")
 
 /** 요청 주체 — [KitRequestFilter] 가 세션 사용자·멤버십·역할로 만든다(로그인이 없으면 `null`). */
@@ -121,15 +128,16 @@ class KitRequestFilter(
             try {
                 @Suppress("UNCHECKED_CAST")
                 val claims = request.getAttribute(TOKEN_CLAIMS_ATTR) as? Map<String, Any?>
+                val identity = request.getAttribute(TOKEN_IDENTITY_ATTR) as? TokenIdentity
                 val facts = RequestFacts(
                     token = claims?.get("tenant") as? String,
                     header = request.getHeader("X-Tenant")?.trim()?.takeIf { it.isNotEmpty() },
                     subdomain = subdomainOf(request.serverName, props.tenantDomain),
-                    session = session.userOf(request),
+                    session = identity?.userId ?: session.userOf(request),
                 )
                 val resolved = tenants.resolve(facts)
                 val proceed = {
-                    principal = resolved.principal?.let(scopes::withScopes)
+                    principal = tokenPrincipal(identity, resolved) ?: resolved.principal?.let(scopes::withScopes)
                     request.setAttribute(PRINCIPAL_ATTR, principal)
                     chain.doFilter(request, response)
                 }
@@ -139,6 +147,27 @@ class KitRequestFilter(
                 resolver.resolveException(request, response, null, e)
             }
         }
+    }
+
+    /**
+     * Bearer 토큰의 주체 — 사람은 `iss`·`sub` 그대로 `via=api`, 실효 스코프 = 토큰 스코프 ∩ 그 테넌트의 역할(멤버십이 없으면 빈 집합).
+     * 클라이언트는 `kind=client`, 스코프 = 토큰 스코프 ∩ 그 테넌트의 클라이언트 역할 배정(배정이 없으면 빈 집합).
+     */
+    private fun tokenPrincipal(identity: TokenIdentity?, resolved: kr.co.sandcorp.kit.core.tenancy.Resolved): Principal? {
+        identity ?: return null
+        val access = identity.access
+        val client = identity.client
+        if (client != null) {
+            val tenantId = resolved.tenant?.id
+            val held = if (tenantId == null) emptySet() else identity.clientScopes(tenantId)
+            return Principal(
+                access.issuer.iss, access.sub, PrincipalKind.CLIENT, Via.API, clientId = client.clientId, tenantId = tenantId,
+                scopes = Scopes.intersect(access.scopes, held), display = client.name,
+            )
+        }
+        val base = resolved.principal ?: return null
+        val delegated = base.membershipId?.let { scopes.delegated(access.scopes, it) } ?: emptySet()
+        return base.copy(iss = access.issuer.iss, sub = access.sub, via = Via.API, scopes = delegated)
     }
 }
 

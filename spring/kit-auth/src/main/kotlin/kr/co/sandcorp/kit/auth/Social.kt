@@ -91,7 +91,7 @@ object SocialProviders {
 class SocialCallback(val profile: SocialProfile, val intent: String, val nextUrl: String)
 
 /** 연결된 외부 신원 한 줄. */
-class ExternalIdentityRow(val id: Long, val userId: String, val provider: String, val sub: String)
+class ExternalIdentityRow(val id: Long, val userId: String, val provider: String, val sub: String, val email: String = "", val displayName: String = "", val linkedAt: OffsetDateTime? = null)
 
 /**
  * 소셜 로그인·외부 신원 연결(`spec/modules/auth.md` 「소셜 로그인」).
@@ -282,14 +282,18 @@ class Social(
 
     private fun emailTaken(profile: SocialProfile) = profile.email.isNotEmpty() && users.byEmail(profile.email).isNotEmpty()
 
+    private fun row(rs: java.sql.ResultSet) = ExternalIdentityRow(
+        rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6), rs.getObject(7, OffsetDateTime::class.java),
+    )
+
     fun find(provider: String, sub: String): ExternalIdentityRow? = jdbc.query(
-        "SELECT id, user_id, provider, provider_sub FROM kit_auth_externalidentity WHERE provider = ? AND provider_sub = ?",
-        { rs, _ -> ExternalIdentityRow(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4)) }, provider, sub,
+        "SELECT id, user_id, provider, provider_sub, email, display_name, linked_at FROM kit_auth_externalidentity WHERE provider = ? AND provider_sub = ?",
+        { rs, _ -> row(rs) }, provider, sub,
     ).firstOrNull()
 
     fun identitiesOf(userId: String): List<ExternalIdentityRow> = jdbc.query(
-        "SELECT id, user_id, provider, provider_sub FROM kit_auth_externalidentity WHERE user_id = ? ORDER BY id",
-        { rs, _ -> ExternalIdentityRow(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4)) }, userId,
+        "SELECT id, user_id, provider, provider_sub, email, display_name, linked_at FROM kit_auth_externalidentity WHERE user_id = ? ORDER BY id",
+        { rs, _ -> row(rs) }, userId,
     )
 
     private fun create(userId: String, profile: SocialProfile): ExternalIdentityRow {
