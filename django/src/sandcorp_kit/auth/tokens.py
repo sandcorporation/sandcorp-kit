@@ -40,12 +40,18 @@ class TrustedIssuer:
     audience: str
     tenant_claim: str = "tenant"
     algorithms: tuple[str, ...] = ("EdDSA", "RS256")
-    # 빈 문자열이면 `typ` 헤더를 보지 않는다(RFC 9068 을 따르지 않는 IdP).
-    typ: str = ACCESS_TOKEN_TYP
+    # 허용하는 헤더 `typ`(소문자·`application/` 뗀 꼴). 비어 있으면 `typ` 헤더를 보지 않는다.
+    typ: tuple[str, ...] = (ACCESS_TOKEN_TYP,)
     # 키트 자신의 인가 서버: JWKS 를 HTTP 로 받지 않고 키 표에서 바로 읽는다(회수 유예 0).
     key_source: Callable[[str], jwt.PyJWK | None] | None = field(default=None, compare=False)
     # 발급자 스코프 문자열 → 키트 스코프 패턴(평면 스코프를 `<자원>.<동작>` 으로). 이 발급자에만.
     scope_map: Mapping[str, tuple[str, ...]] = field(default_factory=dict, compare=False)
+
+    def accepts_typ(self, header_typ: object) -> bool:
+        """헤더 `typ` 이 허용 값 중 하나인가(대소문자 무시, `application/` 접두 허용)."""
+        if not self.typ:
+            return True
+        return isinstance(header_typ, str) and normalize_typ(header_typ) in self.typ
 
     @property
     def local(self) -> bool:
@@ -59,6 +65,22 @@ class TrustedIssuer:
         for scope in raw:
             mapped.update(self.scope_map.get(scope, (scope,)))
         return frozenset(mapped)
+
+
+def normalize_typ(value: str) -> str:
+    return value.lower().removeprefix("application/")
+
+
+def parse_typ(raw: object) -> tuple[str, ...]:
+    """`TRUSTED_ISSUERS[i]["typ"]` 읽기: 없으면 `at+jwt`(RFC 9068), 문자열 하나 또는 비어 있지 않은
+    문자열 목록, `""` 는 `typ` 을 보지 않는다. 틀리면 `ImproperlyConfigured`."""
+    if raw is None:
+        return (ACCESS_TOKEN_TYP,)
+    if isinstance(raw, str):
+        return (normalize_typ(raw),) if raw else ()
+    if not isinstance(raw, Sequence) or not raw or not all(isinstance(v, str) and v for v in raw):
+        raise ImproperlyConfigured("typ 은 문자열 또는 비어 있지 않은 문자열 목록이어야 한다")
+    return tuple(dict.fromkeys(normalize_typ(v) for v in cast(Sequence[str], raw)))
 
 
 def parse_scope_map(raw: object) -> dict[str, tuple[str, ...]]:
@@ -131,7 +153,7 @@ def trusted_issuers() -> list[TrustedIssuer]:
                 audience=str(entry["audience"]),
                 tenant_claim=str(entry.get("tenant_claim", "tenant")),
                 algorithms=tuple(cast(Sequence[str], algorithms)),
-                typ=str(entry.get("typ", ACCESS_TOKEN_TYP)),
+                typ=parse_typ(entry.get("typ")),
                 scope_map=parse_scope_map(entry.get("scope_map")),
             )
         )
@@ -163,10 +185,7 @@ def validate_access_token(token: str, *, audience: str | None = None) -> AccessT
     issuer = next((i for i in trusted_issuers() if i.iss == unverified.get("iss")), None)
     if issuer is None:
         raise TokenRejected("untrusted_issuer")
-    typ = header.get("typ")
-    if issuer.typ and (
-        not isinstance(typ, str) or typ.lower().removeprefix("application/") != issuer.typ
-    ):
+    if not issuer.accepts_typ(header.get("typ")):
         raise TokenRejected("typ")
     kid, alg = header.get("kid"), header.get("alg")
     if alg not in issuer.algorithms or not isinstance(kid, str):

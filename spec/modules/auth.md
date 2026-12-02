@@ -23,7 +23,7 @@ SANDCORP_KIT["AUTH"] = {
     "TRUSTED_ISSUERS": [                  # 자원 서버 — 받는 외부 issuer 허용 목록
         {"iss": "https://idp.example", "jwks_uri": "https://idp.example/jwks.json",
          "audience": "https://api.example/api", "tenant_claim": "tenant",
-         "algorithms": ["EdDSA", "RS256"], "typ": "at+jwt",   # 뒤 둘은 기본값
+         "algorithms": ["EdDSA", "RS256"], "typ": "at+jwt",   # 뒤 둘은 기본값. typ 은 목록도 된다 ["at+jwt", "JWT"]
          "scope_map": {"admin": ["booking.*"], "editor": "booking.update"}},  # (선택) 평면 스코프 → 키트 스코프
     ],
     "ON_FIRST_FEDERATED_LOGIN": "app.auth.first_federated",  # (선택) access -> user | None
@@ -49,7 +49,7 @@ SANDCORP_KIT["AUTH"] = {
 모르는 값·목록 아닌 값은 시스템 점검 오류 `kit_auth.E001`, `resource_server` 없이 `TRUSTED_ISSUERS` 만 있으면
 경고 `kit_auth.W006`. `scope_map` 의 값이 스코프 패턴이 아니면 시스템 점검 오류 `kit_auth.E004`(기동 시).
 `PROTECTED_PATHS` 가 접두 목록이 아니면(문자열 하나, `/` 로 시작하지 않는 값) `kit_auth.E003`, `RESOURCES`·MCP `RESOURCE`·`TRUSTED_ISSUERS[i].audience`(절대 URI 일 때, `resource_server` 모드에서) 의 경로가 접두 밖이면 경고 `kit_auth.W007`(그 자원은 Bearer 를 받지 못한다).
-`ON_BEARER_REJECTED` 가 불러올 수 있는 함수 경로가 아니면 `kit_auth.E005`. `REFRESH_REUSE_GRACE` 가 0~300 의 정수가 아니면 `kit_auth.E006`.
+`ON_BEARER_REJECTED` 가 불러올 수 있는 함수 경로가 아니면 `kit_auth.E005`. `REFRESH_REUSE_GRACE` 가 0~300 의 정수가 아니면 `kit_auth.E006`. `TRUSTED_ISSUERS[i].typ` 이 문자열도 비어 있지 않은 문자열 목록도 아니면 `kit_auth.E007`.
 `LOGIN_ID_IN_AUDIT` 이 `raw`·`hash`·`omit` 이 아니면 기동 때 오류 `kit_auth.E002`
 (조회 시점이 아니다 — 검사를 건너뛰고 잘못된 값이 와도 원문은 남기지 않는다, 곧 `omit` 처럼 닫힌다).
 `AUTH` 절이 dict 가 아닌 것도 같은 `kit_auth.E002` 이고, 검사를 건너뛴 런타임에서도 아이디 칸은 `omit` 이다.
@@ -149,7 +149,7 @@ authkit `login` 이식. 제공자마다 기능을 선언한다(`ProviderCaps(oid
 |---|---|
 | JWT 모양 | `malformed` |
 | 서명 안 된 `iss` 가 `TRUSTED_ISSUERS` 에 있음(문자열 정확히 같음). 허용 목록 밖 issuer 의 JWKS 는 받지 않는다 | `untrusted_issuer` |
-| 헤더 `typ` = `at+jwt`(`application/` 접두 허용, 대소문자 무시). ID 토큰(`JWT`)은 거부 | `typ` |
+| 헤더 `typ` 이 그 issuer 의 허용 값 중 하나(기본 `at+jwt`, `application/` 접두 허용, 대소문자 무시). 헤더에 `typ` 이 없으면 거부. 기본 설정에서 ID 토큰(`JWT`)은 거부 | `typ` |
 | 헤더 `alg` 가 issuer 의 `algorithms` 안, `kid` 있음(`HS256`·`none` 거부) | `alg` |
 | JWKS 에 `kid` 가 있고 키 종류가 `alg` 와 맞음(모르는 `kid` 는 60초에 한 번 재조회) | `unknown_kid` |
 | 서명 | `signature` |
@@ -158,6 +158,14 @@ authkit `login` 이식. 제공자마다 기능을 선언한다(`ProviderCaps(oid
 | `exp` + 30초 여유 | `expired` |
 | `nbf` 가 있으면 정수이고(아니면 `claims`) 지금 + 30초 여유 ≥ `nbf` | `not_yet_valid` |
 | 등록 검사 `register_check(fn)`(K10 회수 키 등) | 검사가 정한다 |
+
+#### 발급자별 `typ` 허용 값
+
+`TRUSTED_ISSUERS[i]["typ"]` 는 그 issuer 의 액세스 토큰 헤더 `typ` 으로 받을 값이다. 문자열 하나(예전 모양 그대로) 또는 비어 있지 않은 문자열 목록. 비교는 대소문자를 무시하고 `application/` 접두를 뗀 꼴로 한다(설정 값도 같은 꼴로 읽는다). 없으면 `at+jwt`(RFC 9068). `typ=JWT` 로 액세스 토큰을 내는 발급자는 `["at+jwt", "JWT"]` 처럼 적어 준다.
+
+- 이 발급자에만 적용한다. 다른 발급자와 키트가 발급한 토큰(늘 `at+jwt`)은 건드리지 않는다.
+- 허용 목록 밖의 값, 그리고 `typ` 헤더가 없는 토큰은 허용 목록이 무엇이든 거부(`typ`)한다. 빈 문자열(`""`)은 `typ` 을 아예 보지 않는다(RFC 9068 을 따르지 않는 IdP 의 마지막 수단).
+- `JWT` 를 허용하면 그 발급자의 ID 토큰이 액세스 토큰 자리에 오는 것을 `typ` 으로는 못 막는다. 같은 `aud`·`client_id`·스코프 검사에 맡겨진다 — 발급자가 액세스 토큰과 ID 토큰의 `aud` 를 가르는지 확인하고 허용한다.
 
 `sub` = `client_id` 면 사람 없는 클라이언트 토큰이다(`client_credentials`).
 
