@@ -34,6 +34,8 @@ TENANT_NAME = "한빛수학학원"
 STAFF = {"owner": "owner", "director": "admin", "teacher": "staff", "viewer": "viewer"}
 # 수업 이름 → 담당 강사(사용자 이름). 비면 원장만 고친다.
 COURSES = {"수학 1반": "teacher", "수학 2반": None, "심화 수학": None}
+# 수강료(원) — 견적·결제(가짜 토스)를 데모에서 해 볼 수 있게 한다.
+FEE = 150_000
 # (학생, 연락처, 수업, 상태, 시작 KST) — 가상 이름·010-0000-xxxx(§7).
 BOOKINGS = [
     ("가상 학생 김", "010-0000-0101", "수학 1반", "requested", "2026-11-03T16:00"),
@@ -100,7 +102,7 @@ def _seed_bookings(tenant: Tenant) -> None:
         teacher = (
             Membership.objects.get(tenant=tenant, user__username=instructor) if instructor else None
         )
-        courses[name] = Course.objects.create(name=name, instructor=teacher)
+        courses[name] = Course.objects.create(name=name, instructor=teacher, fee=FEE)
     for student_name, phone, course, status, starts in BOOKINGS:
         student = Student.objects.create(
             name=student_name,

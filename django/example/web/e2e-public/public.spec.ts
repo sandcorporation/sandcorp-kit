@@ -30,10 +30,14 @@ test("1(치환): 머리띠에 다음 초기화 시각, 공용 관리자 체험 �
 
   await page.getByTestId("demo-login-director").click();
   await expect(page.getByRole("navigation", { name: "주 메뉴" })).toBeVisible();
-  const me = await (await page.request.get("/kit/auth/me/")).json();
-  expect(JSON.stringify(me)).toContain("director");
+  // 방문자 임시 테넌트 안에서, 관리자 역할만 보는 메뉴(자동화)가 있다.
+  const me = await (await page.request.get("/kit/perm/me/")).json();
+  expect(me.tenant).toBeTruthy();
+  expect(me.scopes.length).toBeGreaterThan(0);
+  await expect(
+    page.getByRole("navigation", { name: "주 메뉴" }).getByRole("link", { name: "자동화" }),
+  ).toBeVisible();
   await expect(page.getByTestId("demo-banner")).toContainText("내 체험 공간");
-  await expect(page.locator("body")).toContainText("관리자");
 
   // 가입·비밀번호 변경·소셜 로그인·클라이언트 등록은 닫혀 있다.
   const closed = ["/kit/auth/signup/", "/kit/auth/password/change/", "/kit/auth/social/kakao/"];
@@ -86,7 +90,7 @@ test("5: 승인 대기 초안 — 주인이 다시 확인하고 승인한다", a
 test("7: 결제(가짜 토스) — 준비 → 승인 → 결제됨", async ({ page }) => {
   await enter(page, "owner");
   const list = await (await page.request.get("/api/bookings?filter[status]=requested")).json();
-  const booking = list.data[0];
+  const booking = list.items[0];
   const made = await post(page, "/kit/payments/prepare", {
     order_ref: `booking:${booking.id}`,
     gateway: "toss",
