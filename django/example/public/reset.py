@@ -138,20 +138,13 @@ def wipe(tenant_ids: list[str] | None) -> None:
     order = _wiped()
     wiped = set(order)
     _discard_files(tenant_ids)
-    mysql = connection.vendor == "mysql"
-    with transaction.atomic():
-        if mysql:
-            with connection.cursor() as cursor:  # check_tenancy: allow — 외래 키 검사 잠시 끔
-                cursor.execute("SET FOREIGN_KEY_CHECKS=0")
-        try:
-            for model in order:
-                rows = _rows(model, tenant_ids, wiped)
-                if rows is not None:
-                    rows._raw_delete(rows.db)
-        finally:
-            if mysql:
-                with connection.cursor() as cursor:  # check_tenancy: allow — 외래 키 검사 복구
-                    cursor.execute("SET FOREIGN_KEY_CHECKS=1")
+    # MySQL 은 외래 키 검사를 미룰 수 없어 잠시 끈다(Django 가 세션 값을 켜고 끈다). PG·SQLite 는
+    # 외래 키가 트랜잭션 끝까지 미뤄져 있고, 그래도 의존 순서(`_wiped`)대로 지운다.
+    with connection.constraint_checks_disabled(), transaction.atomic():
+        for model in order:
+            rows = _rows(model, tenant_ids, wiped)
+            if rows is not None:
+                rows._raw_delete(rows.db)
 
 
 def drop_visitors(ids: list[str]) -> int:

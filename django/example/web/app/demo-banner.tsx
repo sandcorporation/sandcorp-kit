@@ -9,8 +9,7 @@ export function DemoBanner() {
   const status = useDemoStatus(usePathname());
   if (!status?.public || !status.next_reset_at) return null;
   return (
-    <div
-      role="status"
+    <output
       data-testid="demo-banner"
       className="flex flex-wrap justify-center gap-x-4 bg-kit-accent px-4 py-1 text-sm text-kit-on-accent"
     >
@@ -24,6 +23,6 @@ export function DemoBanner() {
           <time dateTime={status.visitor_expires_at}>{kstText(status.visitor_expires_at)}</time>까지
         </span>
       )}
-    </div>
+    </output>
   );
 }

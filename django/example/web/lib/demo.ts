@@ -16,7 +16,7 @@ export function useDemoStatus(refreshKey = ""): DemoStatus | null {
   const [status, setStatus] = useState<DemoStatus | null>(null);
   useEffect(() => {
     let live = true;
-    fetch("/api/demo/status", { credentials: "same-origin" })
+    fetch(`/api/demo/status?at=${encodeURIComponent(refreshKey)}`, { credentials: "same-origin" })
       .then((response) => (response.ok ? (response.json() as Promise<DemoStatus>) : null))
       .then((body) => {
         if (live) setStatus(body);
