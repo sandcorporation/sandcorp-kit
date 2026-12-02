@@ -321,3 +321,43 @@ class RedisLock:
         """이 이름공간의 잠금 키를 모두 지운다(시험 정리용)."""
         for key in self._r.scan_iter(f"{self._p}*"):
             self._r.delete(key)
+
+
+_INCR = """
+local value = redis.call('INCR', KEYS[1])
+if value == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
+return value
+"""
+
+
+class RedisCache:
+    """키트의 휘발 상태. TTL 은 Redis 가 센다(실시간). 한도 카운터는 Lua 한 번으로 원자적이다."""
+
+    def __init__(self, client: redis.Redis, namespace: str = "kit") -> None:
+        self._r = client
+        self._p = f"{namespace}:cache:"
+        self._incr = client.register_script(_INCR)
+
+    @staticmethod
+    def _px(ttl: float) -> int:
+        return max(int(ttl * 1000), 1)
+
+    def get(self, key: str) -> str | None:
+        return cast("str | None", self._r.get(self._p + key))
+
+    def set(self, key: str, value: str, *, ttl: float) -> None:
+        self._r.set(self._p + key, value, px=self._px(ttl))
+
+    def add(self, key: str, value: str, *, ttl: float) -> bool:
+        return bool(self._r.set(self._p + key, value, nx=True, px=self._px(ttl)))
+
+    def delete(self, key: str) -> None:
+        self._r.delete(self._p + key)
+
+    def incr(self, key: str, *, ttl: float) -> int:
+        return int(self._incr(keys=[self._p + key], args=[self._px(ttl)]))
+
+    def flush(self) -> None:
+        """이 이름공간의 캐시 키를 모두 지운다(시험 정리용)."""
+        for key in self._r.scan_iter(f"{self._p}*"):
+            self._r.delete(key)

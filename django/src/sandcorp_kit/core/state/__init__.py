@@ -90,6 +90,10 @@ def make_cache(backend: str, *, redis_url: str = "", namespace: str = "kit") -> 
         from sandcorp_kit.core.state.memory import MemoryCache
 
         return MemoryCache()
+    if backend == "redis":
+        from sandcorp_kit.core.state.redis_backend import RedisCache, connect
+
+        return RedisCache(connect(redis_url), namespace)
     raise NotImplementedError(backend)
 
 
