@@ -81,10 +81,22 @@ RULES: dict[str, tuple[dict[str, Any], bool, type[Exception], str]] = {  # Any: 
         "kit_core.E151",
     ),
 }
-# 운영 설정은 저장소도 묶는다(`storage.backend` 는 기본이 없어 묶지 않으면 E152)
-LIVE_STORAGE_SLOT: dict[str, Any] = {"storage.backend": "local"}  # Any: 설정
+# 운영 설정은 저장소·결제도 묶는다(`storage.backend`·`payments.gateway` 는 기본이 없어 묶지
+# 않으면 E152)
+LIVE_STORAGE_SLOT: dict[str, Any] = {  # Any: 설정
+    "storage.backend": "local",
+    "payments.gateway": {"toss": "toss"},
+}
 LIVE_STORAGE: dict[str, Any] = {  # Any: 설정
-    "storage.backend": {"local": {"default": {"ID": "files", "OPTIONS": {"ROOT": "/srv/files"}}}}
+    "storage.backend": {"local": {"default": {"ID": "files", "OPTIONS": {"ROOT": "/srv/files"}}}},
+    "payments.gateway": {
+        "toss": {
+            "default": {
+                "ID": "toss-live",
+                "OPTIONS": {"SECRET_KEY": "sk", "CLIENT_KEY": "ck", "MERCHANT_ID": "mid"},
+            }
+        }
+    },
 }
 # 통과: 공개 데모(fake) / 운영(anthropic 계정) / 운영(별칭 이름 `mine` 을 openai 의 `main` 계정에)
 GOOD: dict[str, dict[str, Any]] = {  # Any: 설정

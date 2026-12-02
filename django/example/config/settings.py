@@ -27,6 +27,7 @@ INSTALLED_APPS = [
     "sandcorp_kit.sheets",
     "sandcorp_kit.ai",
     "sandcorp_kit.storage",
+    "sandcorp_kit.payments",
     "booking",
 ]
 
@@ -215,11 +216,18 @@ SANDCORP_KIT = {
                     "ai.approve",
                     "ai.manage",
                     "inquiry.*",
+                    "payments.*",
                 ],
             },
             "staff": {
                 "name": "강사",
-                "scopes": ["booking.read", "booking.update", "audit.read"],
+                "scopes": [
+                    "booking.read",
+                    "booking.update",
+                    "audit.read",
+                    "payments.pay",
+                    "payments.read",
+                ],
             },
             "viewer": {"name": "열람자", "scopes": ["booking.read"]},
             # 문의 답장 — AI 초안을 올리고 다른 상담 직원의 초안을 승인한다(spec/modules/ai.md).

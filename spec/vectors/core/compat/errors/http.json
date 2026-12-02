@@ -1528,6 +1528,195 @@
         "security": false,
         "signal": 1
       }
+    },
+    {
+      "name": "payments_errors_PaymentMismatch",
+      "class": "sandcorp_kit.payments.errors.PaymentMismatch",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        },
+        "extra": {
+          "reasons": "amount"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "payment_mismatch",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          },
+          "reasons": "amount"
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "payments_errors_RefundNotAllowed",
+      "class": "sandcorp_kit.payments.errors.RefundNotAllowed",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        },
+        "extra": {
+          "reason": "exceeds"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "refund_not_allowed",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          },
+          "reason": "exceeds"
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "payments_errors_OrderNotPayable",
+      "class": "sandcorp_kit.payments.errors.OrderNotPayable",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        },
+        "extra": {
+          "status": "paid"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "order_not_payable",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          },
+          "status": "paid"
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "payments_errors_Uncertain",
+      "class": "sandcorp_kit.payments.errors.Uncertain",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 500,
+        "body": {
+          "error": "payment_uncertain",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "payments_errors_GatewayRejected",
+      "class": "sandcorp_kit.payments.errors.GatewayRejected",
+      "args": [
+        "REJECT_CARD_COMPANY",
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "payment_rejected",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          },
+          "pg_code": "REJECT_CARD_COMPANY"
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "payments_errors_WebhookRejected",
+      "class": "sandcorp_kit.payments.errors.WebhookRejected",
+      "args": [
+        "signature_invalid",
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": {
+          "error": "invalid_signature",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
     }
   ]
 }

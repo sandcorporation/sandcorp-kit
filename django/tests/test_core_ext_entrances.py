@@ -67,11 +67,23 @@ GOOD: dict[str, dict[str, Any]] = {  # Any: 설정
     "demo_fake": {"DEMO_MODE": True, "SLOTS": {"notify.channel": FAKE_ALL}},
     "live_smtp": {
         "TESTING": False,
-        "SLOTS": {"notify.channel": {"email": "smtp"}, "storage.backend": "local"},
+        "SLOTS": {
+            "notify.channel": {"email": "smtp"},
+            "storage.backend": "local",
+            "payments.gateway": {"toss": "toss"},
+        },
         "ADAPTERS": {
             "storage.backend": {
                 "local": {"default": {"ID": "files", "OPTIONS": {"ROOT": "/srv/files"}}}
-            }
+            },
+            "payments.gateway": {
+                "toss": {
+                    "default": {
+                        "ID": "toss-live",
+                        "OPTIONS": {"SECRET_KEY": "sk", "CLIENT_KEY": "ck", "MERCHANT_ID": "mid"},
+                    }
+                }
+            },
         },
     },
 }

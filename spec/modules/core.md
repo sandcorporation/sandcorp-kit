@@ -831,6 +831,11 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `upload_rejected` | 400 | 올리기 시작 인자가 purpose 정책 밖이다(`fields` 에 size·content_type·sha256·name·purpose·file)(storage) |
 | `upload_mismatch` | 409 | 올린 바이트가 선언과 다르다 — `reason` ∈ missing·size·sha256·content_type·changed(storage) |
 | `bad_signature` | 403 | 서명 주소가 맞지 않거나 만료됐다(보안 기록)(storage) |
+| `payment_mismatch` | 409 | PG 응답·결제창 결과가 키트 결제와 맞지 않는다 — `reasons` 는 어긋난 칸 이름(쉼표)(payments) |
+| `refund_not_allowed` | 409 | 환불할 수 없다 — `reason` ∈ state·exceeds·partial·idempotency(payments) |
+| `order_not_payable` | 409 | 이 주문은 지금 결제를 시작할 수 없다(진행 중·결제됨)(payments) |
+| `payment_rejected` | 400 | PG 가 요청을 확정적으로 거절했다 — `pg_code`(payments) |
+| `payment_uncertain` | 500 | 요청이 나간 뒤 결과를 모른다 — 재조회로 확정한다(payments) |
 | `ai_budget_exceeded` | 429 | 이번 달 AI 한도를 넘어 호출하지 않았다. `run` 은 실행 id(ai) |
 | `ai_refused` | 422 | 모델이 답을 거절했다(ai) |
 | `ai_unavailable` | 503 | 용도 경로의 모든 모델이 실패했다(ai) |
@@ -949,6 +954,12 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | http | `upload_rejected` | 400 | `storage.errors.UploadRejected` |  |  |  | `core/compat/errors/http.json#storage_errors_UploadRejected` |
 | http | `upload_mismatch` | 409 | `storage.errors.UploadMismatch` |  |  | `reason` | `core/compat/errors/http.json#storage_errors_UploadMismatch` |
 | http | `bad_signature` | 403 | `storage.signing.BadSignature` |  | `security` |  | `core/compat/errors/http.json#storage_signing_BadSignature` |
+| http | `payment_mismatch` | 409 | `payments.errors.PaymentMismatch` |  |  | `reasons` | `core/compat/errors/http.json#payments_errors_PaymentMismatch` |
+| http | `refund_not_allowed` | 409 | `payments.errors.RefundNotAllowed` |  |  | `reason` | `core/compat/errors/http.json#payments_errors_RefundNotAllowed` |
+| http | `order_not_payable` | 409 | `payments.errors.OrderNotPayable` |  |  | `status` | `core/compat/errors/http.json#payments_errors_OrderNotPayable` |
+| http | `payment_rejected` | 400 | `payments.errors.GatewayRejected` |  |  | `pg_code` | `core/compat/errors/http.json#payments_errors_GatewayRejected` |
+| http | `payment_uncertain` | 500 | `payments.errors.Uncertain` |  |  |  | `core/compat/errors/http.json#payments_errors_Uncertain` |
+| http | `invalid_signature` | 401 | `payments.errors.WebhookRejected` |  | 보안 기록 `payments.webhook` |  | `core/compat/errors/http.json#payments_errors_WebhookRejected` |
 | http | `import_state` | 409 | `sheets.importing.ImportState` |  |  |  | `core/compat/errors/http.json#sheets_importing_ImportState` |
 | http | `revalidation_failed` | 409 | `sheets.importing.RevalidationFailed` |  |  |  | `core/compat/errors/http.json#sheets_importing_RevalidationFailed` |
 | http | `file_too_large` | 413 | `sheets.reader.FileTooLarge` |  |  |  | `core/compat/errors/http.json#sheets_reader_FileTooLarge` |
