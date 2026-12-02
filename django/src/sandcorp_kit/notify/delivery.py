@@ -62,8 +62,9 @@ def _missing(message: Message, error: ImproperlyConfigured, *, alert: str = "") 
     """기록의 계정을 쓸 수 없다(설정에 없음·`TENANTS` 밖 등) — 다른 계정으로 대신하지 않고
     unknown·운영 알림.
 
-    `alert` 는 예외를 올리지 않는 경로(lookup·상태 조회)의 운영 알림 경계 — send 경로는 예외를
-    올려 워커가 같은 알림(`config_failure`)을 낸다."""
+    `alert` 는 예외를 올리지 않고 끝내는 상태 조회 경로의 운영 알림 경계다. send 경로는 예외를
+    올려 워커가 같은 알림(`config_failure`)을 내고, lookup 경로는 `Seen.UNKNOWN` 을 돌려주면
+    워커가 운영 알림을 낸다(`worker_needs_human`)."""
     ops.error("알림 %s: 고정된 계정을 찾지 못했다 — unknown (%s)", message.pk, error)
     _fail(message, Message.Status.UNKNOWN, f"설정 오류({type(error).__name__})", fall=False)
     if alert:
@@ -216,8 +217,7 @@ def unassigned_records() -> list[Unassigned]:
         Unassigned("notify.message", str(m.tenant_id), channel.name, m.channel, str(m.pk))
         for m in messages.only("pk", "tenant_id", "channel")
     ]
-    hooks = WebhookEndpoint._base_manager  # check_tenancy: allow — 같은 까닭
-    for e in hooks.filter(account_id="").order_by("tenant_id", "pk"):
+    for e in WebhookEndpoint.objects.filter(account_id="").order_by("tenant_id", "pk"):
         found.append(Unassigned("notify.webhook", str(e.tenant_id), channel.name, "", str(e.pk)))
     return found
 
@@ -293,20 +293,19 @@ class SendHandler:
         message = _message(row)
         if message.status in _FINAL or message.status == Message.Status.CANCELLED:
             return outbox.Seen.DONE
-        source = f"worker outbox:{row.topic}"
         if not message.adapter:
             # 계정이 빈 행 — 고정은 `sending` 과 같은 저장이라 이 행은 고정 전 옛 행이다. 지금
             # 바인딩은 앞 시도의 계정이 아닐 수 있다 — 재조회 없이 unknown·운영 알림(「기존 행」).
             if message.status == Message.Status.QUEUED:
                 return outbox.Seen.NOT_FOUND  # 앞 시도가 내보내기 전에 되돌렸다 — 효과 없음
-            _missing(message, _unpinned(message), alert=source)
+            _missing(message, _unpinned(message))
             return outbox.Seen.UNKNOWN
         try:
             if not channel.supports(LOOKUP, message.channel, recorded=message):
                 return outbox.Seen.UNKNOWN
             found = _recorded(message).lookup(message.idempotency_key)
         except ImproperlyConfigured as error:  # 기록 해석 거부 — 보냈는지 모르니 failed 가 아니다
-            _missing(message, error, alert=source)
+            _missing(message, error)
             return outbox.Seen.UNKNOWN
         if found is None:
             return outbox.Seen.NOT_FOUND

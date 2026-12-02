@@ -97,3 +97,9 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 - 추가(#114): 시스템 점검 `kit_core.W181` — 지금은 읽지 않는 옛 설정 키(`AUTH.HTTP_TRANSPORT`·`AI.PROVIDERS`·`NOTIFY.CHANNELS`)가 남아 있으면 경고.
 - 정리(#114): 데모 설정(`config.settings`)이 시험 앱을 찾아 넣지 않는다. 시험은 `tests.settings`(pytest·mypy)가 더한다.
 - 문서(#114): `enqueue(max_attempts>8)` 도 재시도 간격표를 처음부터 다시 돈다 — 재큐와 같은 규칙으로 못 박고 벡터 `outbox-retry#higher_max_attempts_cycles_intervals` 를 더했다(동작 그대로).
+- 고침(#118): AI 용도 경로의 대체 모델 계정이 설정 오류면 앞 모델을 부르기 전에 멈춘다 — 첫 `AiRun`·예약액이 남지 않는다(경로의 모든 제공자를 예약 전에 해석).
+- 추가(#118): `sandcorp_kit.core.asgi.application` — uvicorn·daphne 도 WSGI 처럼 키트 점검(E 수준)이 틀리면 기동하지 않는다. 기동 점검 본체는 `core/startup.py`.
+- 고침(#118): `FunctionHandler(f1)`·`(f2)` 를 같은 topic 에 걸면 조용히 덮지 않고 `RegistryConflict`(같은 함수의 다시 선언은 갱신).
+- 바뀐 점(#118): 재조회 `unknown` 의 운영 알림은 워커가 한 번 낸다(notify 처리기가 따로 내던 알림을 뺐다). 재조회를 지원하지 않는 채널도 `unknown` 이면 알린다.
+- 정리(#118): 테넌트 행이냐의 갈래는 `scoped.update_rows` 한 곳(임대·전이표가 각자 가르지 않는다). 테넌트 행이 아닌 `WebhookEndpoint` 의 쓸데없는 `check_tenancy` 허용 표지를 뺐다. 시험 conftest 의 `TESTING` 채우기가 시험 모듈 상수 딕셔너리를 고치지 않는다.
+- 알려진 한계(#118): `health` 의 마지막 결과 기억(`_memo`)은 프로세스 안에만 있다(프로세스 수만큼 호출이 늘 수 있음 — core.md 「health」). `kit_notify` 0005 는 큰 `Message` 표에서 채우는 동안 같은 트랜잭션에서 잠기고 설정이 틀리면 조용히 비워 둔다 — 이미 배포돼 고치지 않는다. 0.2.0 이전에서 올리는 곳은 점검 시간에 올리고 `manage.py kit_slots unassigned` 로 빈 행을 확인한다.

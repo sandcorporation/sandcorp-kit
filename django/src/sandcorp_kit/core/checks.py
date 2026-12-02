@@ -202,7 +202,7 @@ def state_admin_problems(
 
 # import 하면 일을 하는 모듈 — WSGI 기동은 import 때 점검을 돌려 구성 오류면 예외를 낸다(check 가
 # 오류를 보고하지 못하고 죽는다). 오류 클래스를 두지 않는다.
-_IMPORT_SIDE_EFFECTS = frozenset({"sandcorp_kit.core.wsgi"})
+_IMPORT_SIDE_EFFECTS = frozenset({"sandcorp_kit.core.wsgi", "sandcorp_kit.core.asgi"})
 
 
 def _import_kit_modules() -> list[CheckMessage]:
@@ -413,7 +413,7 @@ def check_slots(
     """코어 확장 공통 해석 경계 ①–⑤를 설정 바인딩 전부에(M0.1 「검사 표」) — 생성 없이.
 
     구조 오류는 `kit_core.E151`, 정책(`DEMO_MODE`·「fake 허용」, `check --deploy` 포함)은
-    `kit_core.E152`. WSGI 기동 검사(`sandcorp_kit.core.wsgi`)도 같은 점검을 돈다.
+    `kit_core.E152`. WSGI·ASGI 기동 검사(`sandcorp_kit.core.wsgi`·`core.asgi`)도 같은 점검을 돈다.
     """
     from sandcorp_kit.core.ext.boundary import problems
 

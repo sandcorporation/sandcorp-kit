@@ -24,8 +24,7 @@ from django.db.models import Q
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.errors import Conflict, KitConfigError, NotFound
 from sandcorp_kit.core.ext.registry import Registry
-from sandcorp_kit.core.models import TenantScoped
-from sandcorp_kit.core.scoped import scoped_update
+from sandcorp_kit.core.scoped import update_rows
 
 Kind = Literal["open", "leased", "done", "failed", "needs_human"]
 OPEN: Final[Kind] = "open"  # 기다림
@@ -208,9 +207,7 @@ class StateMachine:
             condition &= guard
         target = qs.filter(condition)
         values = {self.field: found.to, **fields}
-        if issubclass(self.model, TenantScoped):
-            return scoped_update(target, **values)
-        return target.update(**values)  # check_tenancy: allow — 테넌트 아닌 모델만(위 갈래)
+        return update_rows(target, **values)
 
     def transition_or_raise(
         self,

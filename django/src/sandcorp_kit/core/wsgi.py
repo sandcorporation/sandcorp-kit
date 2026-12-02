@@ -9,18 +9,9 @@ from __future__ import annotations
 
 from django.core.handlers.wsgi import WSGIHandler
 
-from sandcorp_kit.core.errors import KitConfigError
+from sandcorp_kit.core.startup import refuse_misconfigured, startup_problems
 
-
-def startup_problems() -> list[str]:
-    """키트 점검의 오류(`kit_` id, ERROR 이상) — 설정만 본다(DB 태그 점검은 돌지 않는다)."""
-    from django.core import checks
-
-    return [
-        f"{message.id}: {message.msg}"
-        for message in checks.run_checks()
-        if message.level >= checks.ERROR and str(message.id or "").startswith("kit_")
-    ]
+__all__ = ["application", "get_application", "startup_problems"]
 
 
 def get_application() -> WSGIHandler:
@@ -28,9 +19,7 @@ def get_application() -> WSGIHandler:
     from django.core.wsgi import get_wsgi_application
 
     django.setup(set_prefix=False)
-    found = startup_problems()
-    if found:
-        raise KitConfigError("키트 구성 오류로 기동하지 않는다:\n" + "\n".join(found))
+    refuse_misconfigured()
     return get_wsgi_application()
 
 

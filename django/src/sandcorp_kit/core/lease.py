@@ -22,8 +22,7 @@ from django.db import models
 from django.db.models import Q
 
 from sandcorp_kit.core.clock import now
-from sandcorp_kit.core.models import TenantScoped
-from sandcorp_kit.core.scoped import scoped_update
+from sandcorp_kit.core.scoped import update_rows
 
 FIELD = "locked_until"
 
@@ -63,6 +62,4 @@ def keep(
 
 
 def _update(target: models.QuerySet[Any], until: datetime) -> int:  # Any: 모델마다 다름
-    if issubclass(target.model, TenantScoped):
-        return scoped_update(target, locked_until=until)
-    return target.update(locked_until=until)  # check_tenancy: allow — 테넌트 아닌 모델만(위 갈래)
+    return update_rows(target, locked_until=until)

@@ -607,7 +607,7 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 | 워커 | Outbox 처리기의 `resolve`(알림 `notify.send`), 자동화 규칙 `ai.rules`(`rules.process` — 설정 오류면 걸림 `failed`·`misconfigured`, 운영 알림 `worker ai.rules`, `AiRun` 0) | ①–⑥ |
 | 관리 명령 | 모든 명령·셸의 `resolve`, `kit_slots list`·`kit_check` | ①–⑥ / ①–⑤ |
 | 점검 | system check `kit_core.E151`(구조)·`kit_core.E152`(정책, `check --deploy` 포함) | ①–⑤(생성 없이) |
-| WSGI 기동 | `sandcorp_kit.core.wsgi.application` — check 를 돌지 않는 gunicorn 도 키트 오류(E 수준)면 `KitConfigError` 로 기동하지 않는다 | ①–⑤ |
+| WSGI·ASGI 기동 | `sandcorp_kit.core.wsgi.application`·`sandcorp_kit.core.asgi.application` — check 를 돌지 않는 gunicorn·uvicorn·daphne 도 키트 오류(E 수준)면 `KitConfigError` 로 기동하지 않는다 | ①–⑤ |
 | 시험 override | `slot.override({키: 인스턴스})`·`Registry.override`·`isolated()` — `TESTING` 일 때만(`TestingOnly`), 넣는 인스턴스는 ④·⑤ | ④·⑤ |
 | health | `kit_check --health`·(M14) `kit_watchdog` — 대상마다 `boundary.build`(키 없는 계정) 또는 `resolve`. 경계에서 걸린 대상은 만들지 않고 `unknown` | ①–⑥ |
 | bind | `bindings.bind()`·`unbind()`·`assign()` 하나 — `kit_slots bind`·`unbind`·`assign`·관리 화면·시험이 모두 이것. 거부는 사람 입력 오류로: ①·③–⑤ → `invalid_binding` 400(`fields={"adapter"\|"account": [<원래 클래스 snake_case>]}`), ② → `account_not_allowed` 403(보안 기록 `entrance=bind`·`assign`). 단일 테넌트의 `bind` 는 설정 오류 `SingleTenantBinding`(바인딩을 읽지 않으니 저장하지 않는다 — 설정 `SLOTS` 로), 남은 바인딩 행은 `kit_check` 문제 | ①–⑤(생성 없이) |
@@ -644,7 +644,7 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 | `mcp.tools` | 도구 이름 | (이름, 처리 함수) | 키=이름, 이름 형식, 예약 인자 `confirm_token`, 구체 스코프, `approval` | `@tool` |
 | `ai.actions` | action 키 | (키, `execute`) | 키 일치, 구체 스코프 | `@action` |
 | `ai.operators` | 연산자 이름 | 함수 | 빈 이름·호출 불가 거부 | `@operator` |
-| `core.outbox.handlers` | topic | 처리기 클래스 | 빈 topic, `send`·`lookup`·`failed` 메서드 | `outbox.register` |
+| `core.outbox.handlers` | topic | 처리기 클래스(`FunctionHandler` 면 그 함수까지) | 빈 topic, `send`·`lookup`·`failed` 메서드 | `outbox.register` |
 | `jobs.jobs` | 작업 키 | 본문 함수 | 키 일치, `missed`·`scope` 값, `timeout` ≥ 1초, `retries` ≥ 0 — `JobDeclarationError`(`KitConfigError`·`ValueError`) | `@periodic` |
 | `sheets.sheets` | 시트 키 | (키, 모델) | 키 일치, `save_row`, upsert 의 `UniqueConstraint(tenant, *key_fields)` | `sheets.spec.register` |
 | `core.transitions.machines` | (모델 라벨, 열) | (모델 라벨, 열, 오류 클래스, 상태 종류, `initial`, 간선) | 열거형 대조·끝 상태 간선·`initial` | `StateMachine` 선언 |
@@ -661,11 +661,11 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 
 ### health
 
-`Adapter.health()` 의 호출 규칙(`core/ext/health.py`). 기동(system check·WSGI·기본 `kit_check`)은 부르지 않는다.
+`Adapter.health()` 의 호출 규칙(`core/ext/health.py`). 기동(system check·WSGI·ASGI·기본 `kit_check`)은 부르지 않는다.
 
 - 대상: 자리마다 유효 바인딩과 `ADAPTERS` 의 계정 — (자리, 어댑터, 계정 `ID`)로 중복 제거. 시험 override 인스턴스는 그대로.
 - 호출 하나의 절대 기한 3초(`DEADLINE` — 데몬 스레드, 넘으면 버리고 `down`), 동시 4, 한 번의 전체 예산 20초(넘은 대상 `unknown`). 예외는 `down`(원인은 예외 클래스 이름만).
-- 같은 계정은 15분 안에 다시 부르지 않는다(마지막 결과). `degraded` 면 그 계정의 다음 간격을 두 배로(최대 4시간).
+- 같은 계정은 15분 안에 다시 부르지 않는다(마지막 결과). `degraded` 면 그 계정의 다음 간격을 두 배로(최대 4시간). 마지막 결과는 **프로세스 안**에만 있다 — 워커·웹 프로세스가 여럿이면 프로세스마다 따로 부르므로 계정 하나의 health 호출은 프로세스 수만큼 늘 수 있다(공유 저장은 두지 않는다).
 - 결과 `detail` 은 상태코드·관문 거부 사유만 — 비밀·응답 본문 없음.
 
 | 어댑터 | 끝점(읽기, 과금·발송 없음) | 결과 |

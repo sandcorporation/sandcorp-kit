@@ -74,9 +74,10 @@ def run(
     store = bool(budget.ai_settings().get("STORE_INPUT", False))
     fx = budget.krw_per_usd()
     previous: AiRun | None = None
-    for target in budget.route(purpose):
-        # 계정·정책(공통 해석 경계 ①–⑥)은 예약·기록 전에 — 설정 오류는 행·예약액을 남기지 않는다
-        model = llm_provider.resolve(target.provider)
+    # 계정·정책(공통 해석 경계 ①–⑥)은 예약·기록 전에, 대체 모델 것까지 모두 — 설정 오류는
+    # 행·예약액을 남기지 않는다(앞 모델이 먼저 불려 `AiRun` 이 남은 채 대체 경로에서 터지지 않는다)
+    chain = [(target, llm_provider.resolve(target.provider)) for target in budget.route(purpose)]
+    for target, model in chain:
         request = LlmRequest(
             model=target.model,
             system=version.system,

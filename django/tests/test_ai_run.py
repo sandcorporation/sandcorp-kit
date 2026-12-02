@@ -36,7 +36,7 @@ from sandcorp_kit.ai.slots import llm_provider
 from sandcorp_kit.core import events
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
-from sandcorp_kit.core.ext import AccountRef
+from sandcorp_kit.core.ext import AccountRef, SlotMisconfigured
 from sandcorp_kit.core.ext.testing import accounts
 from sandcorp_kit.core.models import Outbox, Tenant
 from sandcorp_kit.core.principal import Principal
@@ -207,6 +207,19 @@ def test_fallback_once_on_provider_error(
     assert (first.status, first.model, first.cost_krw) == ("error", "main", Decimal(0))
     assert len(fake.requests) == 2
     assert _budget().reserved == 0 and _budget().spent == run.cost_krw
+
+
+def test_misconfigured_fallback_leaves_no_run(
+    tenant: Tenant, clock: FixedClock, fake: FakeProvider
+) -> None:
+    """대체 경로의 계정이 설정 오류면 첫 모델도 부르지 않는다 — 행·예약액 0."""
+    routes = {"test.summary": ["fake:main", "pigeon:m"]}
+    with override_settings(SANDCORP_KIT=ai(ROUTES=routes)):
+        fake.script(ProviderError("HTTP 529", answered=True, status=529))
+        with pytest.raises(SlotMisconfigured):
+            _run()
+    assert (AiRun.objects.count(), len(fake.requests)) == (0, 0)
+    assert not AiBudget.objects.exists()
 
 
 def test_all_fail_charges_usage_or_ceiling(

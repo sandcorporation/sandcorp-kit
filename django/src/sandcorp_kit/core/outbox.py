@@ -111,10 +111,18 @@ def _validate_handler(topic: str, handler: Handler) -> None:
         raise ImproperlyConfigured(f"Outbox 처리기 {topic}: {missing} 가 없다")
 
 
-# topic → 처리기. 같은 topic 에 다른 처리기 클래스면 겹침(`RegistryConflict`).
+def _handler_identity(handler: Handler) -> object:
+    """처리기 클래스, `FunctionHandler` 면 그 함수까지 — 함수만 다른 둘이 같은 처리기로 보여
+    조용히 덮이지 않게."""
+    if isinstance(handler, FunctionHandler):
+        return (code_identity(type(handler)), code_identity(handler.func))
+    return code_identity(type(handler))
+
+
+# topic → 처리기. 같은 topic 에 다른 처리기 클래스(·함수)면 겹침(`RegistryConflict`).
 HANDLERS: Registry[str, Handler] = Registry(
     "core.outbox.handlers",
-    identity=lambda handler: code_identity(type(handler)),
+    identity=_handler_identity,
     validate=_validate_handler,
 )
 
