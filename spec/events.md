@@ -38,3 +38,10 @@
 | `ai.proposal.executed` | `ai/queue.py` `_finish` | `Proposal` · `proposal` | `proposal`=`proposal.pk` · `kit_ai.Proposal` | 끝 상태 `executed`·`failed` 를 쓴 트랜잭션 안 | 문맥 · 없음 |
 | `ai.rule.toggled` | `ai/rules.py` `set_rule` | `Rule` · `rule`, `by` | `rule`=`rule.pk`, `by`=`principal.user_id` 또는 `sub` · `kit_ai.Rule` | 켜기/끄기·mode 를 바꾼 트랜잭션 안, 감사 `rule.toggled` 뒤 | 문맥 · 바꾼 주체 |
 | `sheets.import.committed` | `sheets/importing.py` `commit` | `ImportJob` · `job`, `spec`, `principal` | `job`=`job.pk` · `kit_sheets.ImportJob` | 확정(`finish` 전이) 뒤, 확정 트랜잭션 안 | 문맥 · 가져온 주체(via=import) |
+
+## 저장소 사건 — `declare_event` 로 선언
+
+위 표의 11개와 달리 동기 신호가 없다(처음부터 `emit`). 구독 그룹마다 Outbox `core.event` 행 하나를 쓰고, 구독자는 커밋 뒤에만 배달받는다. `payload` 는 id·purpose 만 — 파일 이름·키·서명 주소는 봉투에 넣지 않는다.
+
+- `storage.file.ready` — `file`(`StoredFile` pk), `purpose`. `complete` 가 `pending → ready` 를 쓴 트랜잭션 안. aggregate `kit_storage.StoredFile`, actor 는 올린 주체(spec/modules/storage.md 「올리기」).
+- `storage.file.deleted` — `file`, `purpose`. `delete_file`·`kit_storage_sweep` 이 `deleted` 를 쓴 트랜잭션 안. 정리(sweep)는 actor 없음.

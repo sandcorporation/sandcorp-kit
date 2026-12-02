@@ -5,12 +5,25 @@
 
 import json
 
-from django.http import FileResponse, HttpRequest, JsonResponse, StreamingHttpResponse
+from django.http import (
+    FileResponse,
+    HttpRequest,
+    HttpResponse,
+    JsonResponse,
+    StreamingHttpResponse,
+)
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
-from booking import inquiries, services
+from booking import attachments, inquiries, services
 from booking.lists import BOOKINGS
-from booking.models import READ_BOOKING, UPDATE_STUDENT, Booking, Course
+from booking.models import (
+    READ_BOOKING,
+    UPDATE_STUDENT,
+    Booking,
+    Course,
+    Student,
+    StudentAttachment,
+)
 from booking.sheets import BOOKING_SHEET, STUDENT_SHEET
 from sandcorp_kit.ai.http import proposal_json
 from sandcorp_kit.core.errors import InvalidArgs, NotFound
@@ -116,3 +129,59 @@ def inquiry_draft(request: HttpRequest, inquiry_id: int) -> JsonResponse:
     return JsonResponse(
         proposal_json(proposal), status=201, json_dumps_params={"ensure_ascii": False}
     )
+
+
+def _attachment_json(attachment: StudentAttachment) -> dict[str, object]:
+    file = attachment.file
+    return {
+        "id": attachment.pk,
+        "student": attachment.student_id,
+        "file": file.pk,
+        "name": file.name,
+        "size": file.size,
+        "content_type": file.content_type,
+        "created_at": attachment.created_at.isoformat(),
+    }
+
+
+def _file_id(request: HttpRequest) -> str:
+    try:
+        body = json.loads(request.body)
+    except ValueError as error:
+        raise InvalidArgs("JSON 본문이 필요하다") from error
+    file_id = body.get("file") if isinstance(body, dict) else None
+    if not isinstance(file_id, str) or not file_id:
+        raise InvalidArgs("file 이 필요하다", fields={"file": ["required"]})
+    return file_id
+
+
+@require_http_methods(["GET", "POST"])
+def student_attachments(request: HttpRequest, student_id: int) -> JsonResponse:
+    """수강생 첨부 — GET 목록, POST `{"file": <ready 파일 id>}` 로 붙이기(201)."""
+    principal = current_principal(request)
+    try:
+        if request.method == "POST":
+            created = attachments.attach_file(principal, student_id, _file_id(request))
+            return JsonResponse(
+                _attachment_json(created), status=201, json_dumps_params={"ensure_ascii": False}
+            )
+        items = [_attachment_json(a) for a in attachments.list_attachments(principal, student_id)]
+    except Student.DoesNotExist as error:
+        raise NotFound("수강생이 없다") from error
+    return JsonResponse({"items": items}, json_dumps_params={"ensure_ascii": False})
+
+
+@require_http_methods(["GET", "DELETE"])
+def student_attachment(
+    request: HttpRequest, student_id: int, attachment_id: int
+) -> JsonResponse | HttpResponse:
+    """GET 은 서명된 내려받기 주소, DELETE 는 연결과 파일을 함께 지운다(204)."""
+    principal = current_principal(request)
+    try:
+        if request.method == "DELETE":
+            attachments.remove(principal, student_id, attachment_id)
+            return HttpResponse(status=204)
+        url = attachments.download_url(principal, student_id, attachment_id)
+    except (Student.DoesNotExist, StudentAttachment.DoesNotExist) as error:
+        raise NotFound("첨부가 없다") from error
+    return JsonResponse({"url": url}, json_dumps_params={"ensure_ascii": False})

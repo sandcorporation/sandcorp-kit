@@ -7,6 +7,7 @@ from django.db import models
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.fields import FieldRule, FieldRules
 from sandcorp_kit.core.models import Membership, TenantScoped
+from sandcorp_kit.storage.fields import KitFileField
 
 # 학생 연락처를 읽는 스코프(spec/modules/core.md 「필드 공개」의 예).
 READ_CONTACT = "student.read_contact"
@@ -55,6 +56,20 @@ class Student(TenantScoped):
 
     def __str__(self) -> str:
         return self.name
+
+
+class StudentAttachment(TenantScoped):
+    """수강생 첨부 파일(동의서·안내문 PDF·사진) — 바이트는 저장소 모듈, 이 행은 연결만."""
+
+    student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name="attachments")
+    # 같은 파일은 한 번만 붙는다(유일 제약) — purpose 가 같고 ready 인 파일만(`KitFileField`).
+    file = KitFileField("student_attachment")
+    created_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(fields=["file"], name="booking_attachment_file")
+        ]
 
 
 class Course(TenantScoped):

@@ -7,6 +7,7 @@ class BookingConfig(AppConfig):
 
     def ready(self) -> None:
         from booking import (  # noqa: F401 — 객체 규칙·예약 이벤트·후속 처리기 등록
+            attachments,
             automation,
             followups,
             rules,
@@ -17,5 +18,6 @@ class BookingConfig(AppConfig):
         track(
             Booking, fields=["course", "student", "status", "memo", "starts_at", "tag", "absent_at"]
         )
+        attachments.register_purpose()
         track(Inquiry, fields=["status", "reply", "answered_at"])
         track(Student, fields=["name", "phone", "email", "course", "access_code_hash"])

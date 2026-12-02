@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from django.core.management import call_command
+from django.db import models
 from django.test import Client, override_settings
 
 from sandcorp_kit.core.clock import FixedClock, use_clock
@@ -32,6 +33,7 @@ from sandcorp_kit.storage import service, slots
 from sandcorp_kit.storage.backends import ObjectMissing
 from sandcorp_kit.storage.errors import UploadMismatch, UploadRejected
 from sandcorp_kit.storage.fake import FakeStorage
+from sandcorp_kit.storage.fields import KitFileField, attach
 from sandcorp_kit.storage.local import LocalStorage
 from sandcorp_kit.storage.models import StoredFile
 from sandcorp_kit.storage.policy import PURPOSES, Purpose
@@ -437,3 +439,32 @@ def test_local_adapter_roundtrip(tmp_path: Path) -> None:
     assert not any(p.name.startswith(".put-") for p in tmp_path.rglob("*"))
     assert "s3cr3t" not in repr(local)
     assert "s3cr3t" not in local.signed_url("t1/docs/A1")
+
+
+# --- KitFileField·attach ---
+
+
+def test_kit_file_field_keeps_purpose_in_migrations() -> None:
+    field = KitFileField("docs")
+    _, _, _, kwargs = field.deconstruct()
+    assert kwargs["purpose"] == "docs"
+    assert "to" not in kwargs
+    assert field.remote_field.on_delete is models.PROTECT
+    assert field.remote_field.related_name == "+"
+
+
+def test_attach_takes_only_ready_files_of_the_purpose(world: World) -> None:
+    pending = _begin(world)
+    ready = _begin(world)
+    _put(ready.url, BYTES)
+    _complete(world, ready.file.pk)
+    with with_tenant(world.hanbit):
+        assert attach(web(world.director), ready.file.pk, "docs").pk == ready.file.pk
+        for file_id, purpose in ((pending.file.pk, "docs"), (ready.file.pk, "other")):
+            with pytest.raises(UploadRejected) as caught:
+                attach(web(world.director), file_id, purpose)
+            assert caught.value.fields == {"file": ["invalid_file"]}
+        with pytest.raises(NotFound):
+            attach(web(world.director), "NOPE", "docs")
+    with with_tenant(world.dasom), pytest.raises(NotFound):
+        attach(web(world.director), ready.file.pk, "docs")  # 다른 테넌트 문맥
