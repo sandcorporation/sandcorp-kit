@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
+from importlib import import_module
 from typing import TYPE_CHECKING, cast
 
 from django.core.exceptions import ImproperlyConfigured
@@ -17,6 +18,7 @@ if TYPE_CHECKING:
     from django.http import HttpRequest
 
     from sandcorp_kit.core.principal import Principal
+    from sandcorp_kit.mcp.call_audit import CallAudit
 
 MAX_BODY = 1024 * 1024
 
@@ -74,6 +76,29 @@ def principal_resolver() -> Callable[[HttpRequest], Principal] | None:
     if not callable(resolver):
         raise ImproperlyConfigured(f"MCP PRINCIPAL_RESOLVER 가 함수가 아니다: {path!r}")
     return cast("Callable[[HttpRequest], Principal]", resolver)
+
+
+def call_audit() -> CallAudit | None:
+    """`CALL_AUDIT`(점 경로) — 호출 감사 대체 `begin`·`finish` 한 쌍. 없으면 None(키트 감사 행).
+    모듈·객체를 가리킨다(클래스면 인자 없이 만든 인스턴스). 읽지 못하거나 한 쌍이 아니면 설정
+    오류."""
+    path = mcp_section().get("CALL_AUDIT")
+    if path is None:
+        return None
+    if not isinstance(path, str) or not path:
+        raise ImproperlyConfigured("SANDCORP_KIT['MCP']['CALL_AUDIT'] 는 점 경로 문자열이다")
+    try:
+        target = import_string(path)
+    except ImportError:
+        try:
+            target = import_module(path)  # 모듈 자체(`begin`·`finish` 를 모듈 함수로 둔 경우)
+        except ImportError as exc:
+            raise ImproperlyConfigured(f"MCP CALL_AUDIT 를 읽지 못했다: {path!r}") from exc
+    if isinstance(target, type):
+        target = target()
+    if not (callable(getattr(target, "begin", None)) and callable(getattr(target, "finish", None))):
+        raise ImproperlyConfigured(f"MCP CALL_AUDIT {path!r} 에 begin·finish 가 없다")
+    return cast("CallAudit", target)
 
 
 LIST_VISIBLE = "visible"

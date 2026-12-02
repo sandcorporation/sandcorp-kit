@@ -1,5 +1,5 @@
 """시스템 검사 — `MCP["AUDIT_ARGS"]`·`MCP["AUDIT_READ_TOOLS"]` 의 값과 `AUDIT_ARGS` 의 모르는 도구
-이름(mcp.md 「감사」), `PRINCIPAL_RESOLVER`(E003)·`LIST`(E004)의 값."""
+이름(mcp.md 「감사」), `PRINCIPAL_RESOLVER`(E003)·`LIST`(E004)·`CALL_AUDIT`(E005)의 값."""
 
 from __future__ import annotations
 
@@ -53,4 +53,21 @@ def check_list_policy(
         conf.list_policy()
     except ImproperlyConfigured as exc:
         return [Error(str(exc), id="kit_mcp.E004")]
+    return []
+
+
+@register()
+def check_call_audit(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    try:
+        replacement = conf.call_audit()
+    except ImproperlyConfigured as exc:
+        return [Error(str(exc), id="kit_mcp.E005")]
+    if replacement is not None and "AUDIT_READ_TOOLS" in conf.mcp_section():
+        msg = (
+            "CALL_AUDIT 가 있으면 AUDIT_READ_TOOLS 는 쓰이지 않는다 — 읽기 도구를 남길지는 "
+            "begin 이 정한다(AUDIT_ARGS 는 begin 에 넘기는 인자에 그대로 적용된다)"
+        )
+        return [Warning(msg, id="kit_mcp.W002")]
     return []

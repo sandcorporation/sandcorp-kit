@@ -16,6 +16,7 @@ SANDCORP_KIT["MCP"] = {
     "AUDIT_READ_TOOLS": "all",                 # (선택) "all"(기본) | "off" | 0~1 비율 — 읽기 도구 성공 호출의 감사
     "PRINCIPAL_RESOLVER": "app.mcp.resolve",   # (선택) 요청 → 주체 함수(점 경로) — 「주체 해석기」
     "LIST": "visible",                         # (선택) "visible"(기본) | "all" — `tools/list` 정책, 「스코프」
+    "CALL_AUDIT": "app.audit",                 # (선택) 호출 감사 대체 `begin`·`finish`(점 경로) — 「호출 감사 대체」
 }
 ```
 
@@ -252,6 +253,26 @@ ModelToolset(
 - 대상은 `read_only=True` 도구의 `outcome=ok` 뿐이다. **실패·인자 거부·도구 오류는 읽기 도구라도 항상 남기고**, 쓰기 도구는 이 설정과 무관하다.
 - 스코프 거부의 보안 기록(`record_security`)은 이 설정과 무관하게 그대로 남는다.
 - 그 밖의 값(`"some"`, 범위 밖 수, 불리언)은 시스템 점검 오류 `kit_mcp.E002`. 검사를 건너뛴 런타임에서 틀려도 호출 머리에서 읽어 전부 남기고 운영 알림(위 「감사 인자 제한」 끝).
+
+### 호출 감사 대체 `CALL_AUDIT`
+
+이미 자기 감사 표를 가진 앱이 키트의 `mcp.tool.called` 행 대신 `begin`·`finish` 한 쌍을 쓰게 한다. 점 경로는 두 함수를 가진 **모듈**, 또는 `begin`·`finish` 속성을 가진 **객체**(클래스면 인자 없이 만든 인스턴스)를 가리킨다.
+
+| 호출 | 부르는 때 | 넘기는 값 |
+|---|---|---|
+| `begin(entry, context, arguments, stage) -> handle \| None` | 도구를 찾은 직후, 인자 검사·**스코프 검사보다 먼저**. 호출마다 한 번 | `context` 는 처리기와 같은 `ToolContext`(`request`·`state` 로 앱이 값을 읽고 쓴다 — `state` 는 `begin`·처리기·미리보기·`finish` 가 같은 dict) |
+| `finish(handle, context, outcome, code)` | 호출의 **모든 끝**(성공·인자 거부·도구 오류·확인 거부·확인 발급·승인 큐 제안·**스코프 거부**)에서 한 번 | `handle` 은 `begin` 이 돌려준 값. `begin` 이 `None` 이어도 `finish(None, …)` 는 불린다 |
+
+- `stage`: `"call"`(처리기를 실행 — `confirm="app"` 도구와 확인 토큰을 실은 두 번째 호출 포함), `"preview"`(`confirm=True` 도구의 첫 호출 — 미리보기와 확인 토큰을 냄), `"propose"`(`approval="human"` — 승인 큐 제안). 값 집합은 이 셋이다(`mcp.call_audit.STAGES`).
+- `outcome`·`code` 는 위 「감사」의 `meta.outcome`·`meta.error` 와 같은 값이다. 스코프 거부는 `("denied", "insufficient_scope")`.
+- 읽기 도구(`read_only`)를 남길지는 `begin` 이 `entry` 를 보고 정한다(`None` 을 돌려 생략). 설정되면 **키트의 호출 감사 행(`mcp.tool.called`)은 읽기·쓰기 도구 모두, 위 모든 길에서 남지 않는다.** `AUDIT_READ_TOOLS` 는 쓰이지 않는다(설정하면 경고 `kit_mcp.W002`).
+- **스코프 거부의 보안 기록(`record_security`)은 그대로 남는다.** 이를 끄는 설정은 없다(보안 기록은 항상 — 「두 저장 경로」).
+- **`AUDIT_ARGS` 제한을 물려받는다.** `begin` 의 `arguments` 는 원문이 아니라 위 「감사 인자 제한」을 거친 사본이다 — 목록 밖 값은 `{"len": n}`, `secret` 이름 값과 `SecretStr` 은 `***`, 검사에 떨어진 호출(스코프 거부 호출 포함)은 모든 값이 `***`. 항목이 없으면 지금처럼 전체(`secret` 가림만). 설정이 틀리면 모든 값 `{"len": n}`. 대체 구현이 와도 제한 밖 값 원문이 감사 쪽으로 가지 않는다. 사본이라 훅이 값을 고쳐도 키트 쪽에 번지지 않는다.
+- **훅이 실패해도 도구 결과·감사가 빠지지 않는다**(실패 시 닫힘):
+  - `begin` 이 예외 → 도구를 **실행하지 않고** JSON-RPC `-32603`(`Internal error`, 내용 없음). 스코프 판정은 훅에 기대지 않으므로 스코프 밖이면 그대로 403/`-32003` + 보안 기록. 키트 감사 행 `outcome="audit_failed"`, `error="call_audit_failed"`, `meta.call_audit="begin_failed"`(`args` 는 위 제한을 거친 사본)가 대신 남는다. `finish` 는 불리지 않는다(`begin` 짝이 없다). 운영 알림 `kit_ops_alert`(경계 `mcp-call-audit`).
+  - `finish` 가 예외 → 응답은 **바뀌지 않는다**. 같은 알림과 함께 키트 감사 행(실제 `outcome`·`error`, `meta.call_audit="finish_failed"`)이 대신 남는다(읽기 도구 성공 호출은 `AUDIT_READ_TOOLS` 를 따른다). 스코프 거부는 보안 기록이 이미 있어 행을 더하지 않는다.
+  - 점 경로를 읽지 못하거나 한 쌍이 아니면 시스템 검사 오류 `kit_mcp.E005`, 검사를 건너뛴 런타임에서는 **키트 감사 행으로 닫고**(훅 없이) 운영 알림.
+- 단일·배치, 동기·비동기 엔드포인트 모두 같다.
 
 | 보안 기록 동작 | 사유 | `meta` |
 |---|---|---|

@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import time
@@ -32,6 +33,7 @@ from sandcorp_kit.core.errors import KitError, config_failure, error_body, tool_
 from sandcorp_kit.core.logs import MASK, redact
 from sandcorp_kit.core.scopes import has_scope
 from sandcorp_kit.mcp import conf, confirm
+from sandcorp_kit.mcp.call_audit import STAGE_CALL, STAGE_PREVIEW, STAGE_PROPOSE, CallAudit
 from sandcorp_kit.mcp.registry import CONFIRM_ARG, Tool, ToolContext, all_tools, find, visible
 
 log = logging.getLogger(__name__)
@@ -168,6 +170,14 @@ def _parse_args(entry: Tool, arguments: Mapping[str, object]) -> BaseModel | dic
         return fields
 
 
+def _stage(entry: Tool, token: object) -> str:
+    if entry.approval == "human":
+        return STAGE_PROPOSE
+    if entry.confirm is True and token is None:
+        return STAGE_PREVIEW
+    return STAGE_CALL
+
+
 def _call(message_id: object, params: Mapping[str, object], session: Session) -> Message:
     name = params.get("name")
     arguments = params.get("arguments", {})
@@ -176,11 +186,34 @@ def _call(message_id: object, params: Mapping[str, object], session: Session) ->
     entry = find(name)
     if entry is None:
         return error(message_id, INVALID_PARAMS, f"Unknown tool: {name}", {"error": "unknown_tool"})
-    principal = session.context.principal
+    # 감사 설정은 여기서 한 번 읽는다 — 핸들러 전에, 쓰기가 실행된 뒤 설정 오류로 감사를 잃지 않게.
+    policy = _audit_policy()
+    started = time.monotonic()
+    arguments = dict(cast(Mapping[str, object], arguments))
+    token = arguments.pop(CONFIRM_ARG, None) if entry.confirm else None
+    parsed = _parse_args(entry, arguments)
+    if token is not None and not isinstance(token, str):
+        parsed = {CONFIRM_ARG: ["invalid_args"]}
+    app_token = cast("str | None", token) if entry.confirm == "app" else None
+    # 호출마다 새 `state`(배치의 다른 호출과 나누지 않는다) — 처리기·미리보기·제안·훅이 같이 본다.
+    context = replace(session.context, state={}, confirm_token=app_token)
+    shown: Mapping[str, object] = {}
+    view: dict[str, object]
+    if isinstance(parsed, BaseModel):
+        shown = parsed.model_dump(mode="json")  # SecretStr 등은 가려진 값으로
+        view = _audited_args(entry, shown, policy)  # 감사로 가는 인자는 늘 제한을 거친 것
+    else:
+        view = dict.fromkeys(arguments, MASK)  # 검사 전 값은 목록에 있어도 남기지 않는다
+    record = _Call(entry, context, view, started, policy, _stage(entry, token))
+    record.begin()  # 스코프 검사보다 먼저 — 거부된 호출도 `finish` 를 받는다
+    principal = context.principal
     if not has_scope(principal.scopes, entry.scope):
         record_security(
             entry.scope, "scope", meta={"tool": name, "via": "mcp", "outcome": "denied"}
         )
+        record.end(
+            "denied", "insufficient_scope", kit_row=False
+        )  # 거부는 보안 기록만(키트 감사 행 없음)
         response = error(
             message_id,
             FORBIDDEN,
@@ -188,21 +221,12 @@ def _call(message_id: object, params: Mapping[str, object], session: Session) ->
             {"error": "insufficient_scope", "scope": entry.scope},
         )
         raise ScopeChallenge(entry.scope, response)
-    policy = _audit_policy()  # 핸들러 전에 읽는다 — 쓰기가 실행된 뒤 설정 오류로 감사를 잃지 않는다
-    started = time.monotonic()
-    arguments = dict(cast(Mapping[str, object], arguments))
-    token = arguments.pop(CONFIRM_ARG, None) if entry.confirm else None
-    parsed = _parse_args(entry, arguments)
-    if token is not None and not isinstance(token, str):
-        parsed = {CONFIRM_ARG: ["invalid_args"]}
+    if record.begin_failed:  # 호출 감사를 시작하지 못했다 — 도구를 실행하지 않는다
+        record.fallback("audit_failed", "call_audit_failed", hook="begin_failed")
+        return error(message_id, INTERNAL_ERROR, "Internal error")
     if not isinstance(parsed, BaseModel):
-        hidden = dict.fromkeys(arguments, MASK)  # 검사 전 값은 남기지 않는다
-        _audit(entry, hidden, "invalid_args", started, "invalid_args", policy, unchecked=True)
+        record.end("invalid_args", "invalid_args")
         return _invalid_args(message_id, parsed)
-    shown = parsed.model_dump(mode="json")  # SecretStr 등은 가려진 값으로
-    # 호출마다 새 `state`(배치의 다른 호출과 나누지 않는다). 핸들러·미리보기·제안이 같은 값을 본다.
-    app_token = cast("str | None", token) if entry.confirm == "app" else None
-    context = replace(session.context, state={}, confirm_token=app_token)
     value: object
     # 도구를 트랜잭션으로 감싸지 않는다 — 쓰기의 원자성은 업무 서비스 함수가 정한다.
     # 감싸면 같은 연결에 쓰는 DB(SQLite)에서 서비스 안의 거부 보안 기록이 롤백에 쓸려 간다.
@@ -220,18 +244,18 @@ def _call(message_id: object, params: Mapping[str, object], session: Session) ->
             outcome = "ok"
     except confirm.ConfirmRejected as failure:
         confirm.record_rejection(entry.name, failure)
-        return _failed(message_id, entry, shown, started, failure, policy)
+        return _failed(message_id, record, failure)
     except KitError as failure:  # 객체 규칙 거부(InsufficientScope)의 보안 기록은 이미 남았다
-        return _failed(message_id, entry, shown, started, failure, policy)
+        return _failed(message_id, record, failure)
     except ImproperlyConfigured as failure:  # 설정 오류 — 내용을 지우고 운영 로그·알림
         config_failure("mcp-tool", failure)
-        _audit(entry, shown, "tool_error", started, "internal_error", policy)
+        record.end("tool_error", "internal_error")
         return _result(message_id, _internal_error())
     except Exception:
         log.exception("MCP 도구 %s 실패", name)
-        _audit(entry, shown, "tool_error", started, "internal_error", policy)
+        record.end("tool_error", "internal_error")
         return _result(message_id, _internal_error())
-    _audit(entry, shown, outcome, started, None, policy)
+    record.end(outcome, None)
     return _result(message_id, _tool_result(value))
 
 
@@ -281,17 +305,10 @@ def _tool_result(value: object) -> dict[str, object]:
     return result
 
 
-def _failed(
-    message_id: object,
-    entry: Tool,
-    shown: Mapping[str, object],
-    started: float,
-    error: KitError,
-    policy: _AuditPolicy,
-) -> Message:
+def _failed(message_id: object, record: _Call, error: KitError) -> Message:
     """키트 오류의 `isError` 결과(`errors.tool_result`)와 감사(클래스의 `audit`)."""
     failure = tool_result(error)
-    _audit(entry, shown, failure.audit, started, failure.code, policy)
+    record.end(failure.audit, failure.code)
     return _result(message_id, failure.result)
 
 
@@ -316,17 +333,20 @@ def _size(value: object) -> int:
 class _AuditPolicy:
     """한 호출의 감사 설정 — 핸들러 전에 한 번 읽는다. 틀린 값은 가장 좁게 닫는다(검사를 건너뛴
     런타임에서도): `AUDIT_ARGS` 가 틀리면 모든 인자 키를 `{"len": n}` 으로, `AUDIT_READ_TOOLS` 가
-    틀리면 읽기 도구 감사를 전부 남긴다. 어느 쪽이든 운영 알림을 낸다 — 감사는 빠지지 않는다."""
+    틀리면 읽기 도구 감사를 전부 남기고, `CALL_AUDIT` 이 틀리면 키트 감사 행으로 돌아간다.
+    어느 쪽이든 운영 알림을 낸다 — 감사는 빠지지 않는다."""
 
     limits: Mapping[str, tuple[str, ...]] | None = None
     narrow_all: bool = False
     read_ratio: float = 1.0
+    call_audit: CallAudit | None = None
 
 
 def _audit_policy() -> _AuditPolicy:
     limits: Mapping[str, tuple[str, ...]] | None = None
     narrow_all = False
     read_ratio = 1.0
+    call_audit: CallAudit | None = None
     try:
         limits = conf.audit_args()
     except ImproperlyConfigured as failure:
@@ -336,15 +356,20 @@ def _audit_policy() -> _AuditPolicy:
         read_ratio = conf.audit_read_tools()
     except ImproperlyConfigured as failure:
         config_failure("mcp-tool", failure)
-    return _AuditPolicy(limits, narrow_all, read_ratio)
+    try:
+        call_audit = conf.call_audit()
+    except ImproperlyConfigured as failure:
+        config_failure("mcp-call-audit", failure)
+    return _AuditPolicy(limits, narrow_all, read_ratio, call_audit)
 
 
 def _audited_args(
     entry: Tool, args: Mapping[str, object], policy: _AuditPolicy
 ) -> dict[str, object]:
-    """감사 `meta.args`. `MCP["AUDIT_ARGS"]` 에 이 도구(없으면 `"*"`)의 항목이 있으면 목록의 키만
-    값을 남기고(그래도 `secret` 은 가린다) 나머지는 `{"len": n}`. 항목이 없으면 지금처럼 전체.
-    설정이 틀렸으면 모든 키를 `{"len": n}` 으로."""
+    """감사로 가는 인자(키트 행의 `meta.args`, `CALL_AUDIT.begin` 의 `arguments`).
+    `MCP["AUDIT_ARGS"]` 에 이 도구(없으면 `"*"`)의 항목이 있으면 목록의 키만 값을 남기고(그래도
+    `secret` 은 가린다) 나머지는 `{"len": n}`. 항목이 없으면 지금처럼 전체. 설정이 틀렸으면 모든
+    키를 `{"len": n}` 으로."""
     limits = policy.limits
     if policy.narrow_all:
         keep: tuple[str, ...] | None = ()
@@ -352,38 +377,98 @@ def _audited_args(
         keep = None if limits is None else limits.get(entry.name, limits.get(conf.AUDIT_ALL_ARGS))
     if keep is None:
         return cast(dict[str, object], redact(dict(args)))
-    return {
-        key: cast(Mapping[str, object], redact({key: value}))[key]
-        if key in keep
-        else {"len": _size(value)}
-        for key, value in args.items()
-    }
+    limited = {key: value if key in keep else {"len": _size(value)} for key, value in args.items()}
+    return cast(dict[str, object], redact(limited))  # `secret` 이름은 모양과 무관하게 가린다
+
+
+def _hook_failed(phase: str, failure: Exception) -> None:
+    """`CALL_AUDIT` 훅이 실패했다 — 운영 알림(예외 클래스는 원인으로 이어 붙인다)."""
+    wrapped = ImproperlyConfigured(
+        f"MCP CALL_AUDIT.{phase} 가 {type(failure).__name__} 로 실패했다"
+    )
+    wrapped.__cause__ = failure
+    config_failure("mcp-call-audit", wrapped)
+
+
+@dataclass(slots=True)
+class _Call:
+    """호출 하나의 감사 — `CALL_AUDIT` 의 `begin`·`finish`, 없으면 키트 감사 행.
+
+    호출 지점은 이 객체의 `end` 하나라 어느 길(성공·인자 거부·도구 오류·확인 거부·확인 발급·
+    제안·스코프 거부)도 같은 규칙을 탄다."""
+
+    entry: Tool
+    context: ToolContext
+    view: dict[str, object]  # 감사로 가도 되는 인자(제한을 거친 것) — 원문이 아니다
+    started: float
+    policy: _AuditPolicy
+    stage: str
+    handle: object | None = None
+    begun: bool = False
+    begin_failed: bool = False
+
+    def begin(self) -> None:
+        auditor = self.policy.call_audit
+        if auditor is None:
+            return
+        try:
+            # 훅이 값을 고쳐도 키트 행(`fallback`)에 번지지 않게 사본을 넘긴다.
+            handle = auditor.begin(self.entry, self.context, copy.deepcopy(self.view), self.stage)
+        except Exception as failure:
+            self.begin_failed = True
+            _hook_failed("begin", failure)
+        else:
+            self.handle = handle
+            self.begun = True
+
+    def end(self, outcome: str, code: str | None, *, kit_row: bool = True) -> None:
+        """호출의 끝. `kit_row=False`(스코프 거부)는 키트 감사 행을 만들지 않는다 — 보안 기록만."""
+        auditor = self.policy.call_audit
+        if auditor is None:
+            if kit_row:
+                self.fallback(outcome, code)
+            return
+        if not self.begun:  # `begin` 이 실패한 호출 — `finish` 짝이 없다
+            return
+        try:
+            auditor.finish(self.handle, self.context, outcome, code)
+        except (
+            Exception
+        ) as failure:  # 응답은 그대로 — 대신 키트 감사 행이 남아 호출이 빠지지 않는다
+            _hook_failed("finish", failure)
+            if kit_row:
+                self.fallback(outcome, code, hook="finish_failed")
+
+    def fallback(self, outcome: str, code: str | None, *, hook: str | None = None) -> None:
+        """키트 감사 행(`mcp.tool.called`). 대체 훅이 실패했을 때 `hook` 에 까닭을 남긴다."""
+        _audit(self.entry, self.view, outcome, self.started, code, self.policy, hook=hook)
 
 
 def _audit(
     entry: Tool,
-    args: Mapping[str, object],
+    view: Mapping[str, object],
     outcome: str,
     started: float,
     code: str | None,
     policy: _AuditPolicy,
     *,
-    unchecked: bool = False,
+    hook: str | None = None,
 ) -> None:
-    """도구 호출 감사 1건 — 업무 트랜잭션 밖이라 도구가 실패해도 남는다.
-
-    `unchecked` 는 검사에 떨어진 인자(값은 이미 `***`) — 감사 인자 제한을 거치지 않는다.
-    읽기 도구의 성공 호출만 `MCP["AUDIT_READ_TOOLS"]` 로 줄인다(실패·인자 거부는 늘 남긴다)."""
+    """도구 호출 감사 1건 — 업무 트랜잭션 밖이라 도구가 실패해도 남는다. `view` 는 이미 제한을 거친
+    인자(검사에 떨어진 호출은 값이 전부 `***`). 읽기 도구의 성공 호출만 `MCP["AUDIT_READ_TOOLS"]` 로
+    줄인다(실패·인자 거부는 늘 남긴다)."""
     if outcome == "ok" and entry.read_only and not conf.sampled(policy.read_ratio):
         return
     meta: dict[str, object] = {
         "tool": entry.name,
-        "args": redact(dict(args)) if unchecked else _audited_args(entry, args, policy),
+        "args": dict(view),
         "outcome": outcome,
         "ms": int((time.monotonic() - started) * 1000),
     }
     if code is not None:
         meta["error"] = code
+    if hook is not None:
+        meta["call_audit"] = hook
     event = build(
         kind=AuditEvent.Kind.CHANGE,
         action="mcp.tool.called",
