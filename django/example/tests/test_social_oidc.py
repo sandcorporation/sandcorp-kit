@@ -90,3 +90,34 @@ def test_director_signs_in_with_company_idp_and_hook_decides() -> None:
         assert (listing.status_code, len(listing.json()["items"])) == (200, 1)
     clear_jwks_caches()
     clear_discovery_cache()
+
+
+def test_director_signs_in_with_eddsa_only_idp_without_alg_setting() -> None:
+    """EdDSA 로만 서명하는 사내 인증 서버 — `id_token_alg` 없이 발견 문서를 따라 로그인한다."""
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
+    director = member(hanbit, "director", "admin")
+    ExternalIdentity.objects.create(
+        user=director.user,
+        provider="company",
+        provider_sub="u-director",
+        issuer=ISSUER,
+        linked_at=datetime.now(UTC),
+    )
+    idp = FakeOidcIssuer(ISSUER, "demo-company", "demo-secret", id_token_alg="EdDSA")
+    kit: dict[str, object] = {**django_settings.SANDCORP_KIT}
+    auth: dict[str, object] = {
+        **cast(dict[str, object], kit.get("AUTH", {})),
+        "PROVIDERS": {"company": idp.config(discover=True)},
+    }
+    clear_jwks_caches()
+    clear_discovery_cache()
+    with use_network(idp.network), override_settings(SANDCORP_KIT={**kit, "AUTH": auth}):
+        phone = Client()
+        url = phone.get("/kit/auth/social/company/start/").headers["Location"]
+        reply = phone.get(
+            "/kit/auth/social/company/callback/", idp.authorize(url, sub="u-director")
+        )
+        assert reply.json()["status"] == "ok"
+        assert phone.get("/kit/auth/session/").status_code == 200
+    clear_jwks_caches()
+    clear_discovery_cache()
