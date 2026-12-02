@@ -393,6 +393,18 @@ def test_finish_exception_keeps_response_and_adds_a_kit_row(
     assert EFFECTS == ["t", "t"]
 
 
+def test_finish_fallback_row_is_never_sampled_out(mcp_entry: str) -> None:
+    """훅 실패로 남기는 키트 행은 `AUDIT_READ_TOOLS` 샘플링에서 빠지지 않는다 — 안 그러면 읽기
+    도구 호출이 훅·키트 어느 쪽에도 남지 않는다."""
+    RECORDER.finish_raises = True
+    with app_mcp(CALL_AUDIT=AUDITOR, AUDIT_READ_TOOLS="off"):
+        for _ in range(3):
+            _send(mcp_entry, _call("read_ok"))
+    rows = _rows()
+    seen = [(r.meta["tool"], r.meta["call_audit"]) for r in rows]
+    assert seen == [("read_ok", "finish_failed")] * 3
+
+
 def test_finish_exception_on_scope_denial_changes_nothing_else(mcp_entry: str) -> None:
     RECORDER.finish_raises = True
     with app_mcp(CALL_AUDIT=AUDITOR):

@@ -1,5 +1,6 @@
 """시스템 검사 — `MCP["AUDIT_ARGS"]`·`MCP["AUDIT_READ_TOOLS"]` 의 값과 `AUDIT_ARGS` 의 모르는 도구
-이름(mcp.md 「감사」), `PRINCIPAL_RESOLVER`(E003)·`LIST`(E004)·`CALL_AUDIT`(E005)의 값."""
+이름(mcp.md 「감사」), `PRINCIPAL_RESOLVER`(E003)·`LIST`(E004)·`CALL_AUDIT`(E005)의 값,
+`RESOURCE` 경로 밖의 입구(W003)."""
 
 from __future__ import annotations
 
@@ -8,6 +9,7 @@ from collections.abc import Sequence
 from django.apps import AppConfig
 from django.core.checks import CheckMessage, Error, Warning, register
 from django.core.exceptions import ImproperlyConfigured
+from django.urls import NoReverseMatch, reverse
 
 from sandcorp_kit.mcp import conf
 from sandcorp_kit.mcp.registry import all_tools
@@ -71,3 +73,33 @@ def check_call_audit(
         )
         return [Warning(msg, id="kit_mcp.W002")]
     return []
+
+
+@register()
+def check_entry_inside_resource(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """키트 Bearer 경로는 토큰 `aud` 를 요청 경로가 속한 자원(`AUTH["RESOURCES"]` 의 경로 접두)과
+    `MCP["RESOURCE"]` 로 가린다 — 입구(`kit-mcp`·`kit-mcp-async`)가 그 경로 밖이면 그 입구의 요청은
+    모두 401 이다. 해석기를 쓰면 `aud` 를 보지 않으므로 검사하지 않는다."""
+    from sandcorp_kit.auth.issuer import resource_for_path
+
+    try:
+        if conf.principal_resolver() is not None:
+            return []
+        resource = conf.resource()
+    except ImproperlyConfigured:
+        return []  # 값 검사는 요청 때·다른 검사가 맡는다
+    found: list[CheckMessage] = []
+    for name in ("kit-mcp", "kit-mcp-async"):
+        try:
+            route = reverse(name)
+        except NoReverseMatch:
+            continue  # 안 단 입구
+        if resource_for_path(route) != resource:
+            msg = (
+                f"MCP 입구 {name!r}({route})가 RESOURCE({resource}) 경로 밖이다 — "
+                "토큰 aud 가 맞지 않아 이 입구의 요청은 모두 401 이다"
+            )
+            found.append(Warning(msg, id="kit_mcp.W003"))
+    return found

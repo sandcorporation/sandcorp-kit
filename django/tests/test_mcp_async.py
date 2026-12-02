@@ -27,7 +27,7 @@ from sandcorp_kit.core.context import current_tenant_or_none
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.mcp import protocol
 from sandcorp_kit.mcp.registry import TOOLS, Tool, ToolContext
-from tests.mcp import ENTRY_PATH, app_mcp, rpc, send, send_as
+from tests.mcp import ENTRY_PATH, app_mcp, base_mcp, mcp_settings, rpc, send, send_as
 from tests.mcp_call_audit import AUDITOR, RECORDER
 
 if TYPE_CHECKING:
@@ -381,3 +381,23 @@ def test_concurrent_requests_keep_their_own_context() -> None:
         for r in AuditEvent.objects.filter(action="mcp.tool.called")
     }
     assert rows == {"mina": "hanbit", "joon": "dasom"}  # 감사 행의 행위자·테넌트도 섞이지 않는다
+
+
+def test_check_warns_when_an_entry_is_outside_the_resource_path() -> None:
+    """Bearer `aud` 는 요청 경로가 속한 자원으로 정해진다 — 입구가 `RESOURCE` 경로(접두) 밖이면
+    그 입구의 요청은 모두 401 이다. 기동 검사 `kit_mcp.W003` 이 알린다(해석기를 쓰면 `aud` 를 안
+    본다)."""
+    from django.core.checks import run_checks
+
+    def warned(resource: str, **extra: object) -> list[str]:
+        mcp = {**base_mcp(), "RESOURCE": resource}
+        mcp.pop("PRINCIPAL_RESOLVER", None)  # 이 모듈의 자동 설정이 켠 해석기를 뺀다
+        mcp.update(extra)
+        with mcp_settings(mcp, [resource]):
+            return [m.id for m in run_checks() if m.id == "kit_mcp.W003"]
+
+    assert warned("https://api.academy.test/mcp") == []  # /mcp 와 /mcp/async 모두 안쪽
+    assert warned("https://api.academy.test/mcp/async") == ["kit_mcp.W003"]  # /mcp 가 밖
+    assert warned("https://api.academy.test/other") == ["kit_mcp.W003", "kit_mcp.W003"]
+    resolver = {"PRINCIPAL_RESOLVER": "tests.mcp_principal.resolve"}
+    assert warned("https://api.academy.test/other", **resolver) == []  # 해석기면 `aud` 를 안 본다

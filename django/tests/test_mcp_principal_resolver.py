@@ -150,6 +150,74 @@ def test_principal_without_user_or_tenant_is_accepted(mcp_entry: str) -> None:
     assert asked["status"] == "confirm_required"  # 확인 토큰은 클라이언트·sub 로 묶인다
 
 
+@pytest.fixture
+def bori() -> Tenant:
+    return Tenant.objects.create(slug="bori", name="보리")
+
+
+def _tenant_bodies() -> list[tuple[str, object]]:
+    return [("single", _call("t_read")), ("batch", [_call("t_read", 1), _call("t_write", 2)])]
+
+
+@pytest.mark.usefixtures("resolver_on")
+@pytest.mark.parametrize(("shape", "body"), _tenant_bodies())
+def test_principal_of_another_tenant_is_closed(
+    mcp_entry: str, shape: str, body: object, hanbit: Tenant, bori: Tenant
+) -> None:
+    """해석기 주체의 `tenant_id` 가 요청 테넌트 문맥과 다르면 닫는다 — 키트 Bearer 경로가 다른
+    테넌트 멤버를 `tenant_forbidden`(403)·보안 기록으로 거부하는 것과 같다. 도구는 안 돈다."""
+    headers = {"X-App-Scopes": "thing.read thing.write", "X-App-Tenant": bori.pk}
+    extra = BATCH if shape == "batch" else {}
+    response = _send(mcp_entry, body, **extra, **headers)  # 문맥은 X-Tenant: hanbit
+    assert response.status_code == 403
+    assert response.json()["error"] == "tenant_forbidden"
+    assert not AuditEvent.objects.filter(action="mcp.tool.called").exists()
+    row = AuditEvent.objects.get(kind=AuditEvent.Kind.SECURITY, action="tenant.resolve")
+    assert row.meta["reason"] == "tenant_forbidden"
+
+
+@pytest.mark.usefixtures("resolver_on")
+@pytest.mark.parametrize(("shape", "body"), _tenant_bodies())
+def test_principal_of_the_same_tenant_is_accepted(
+    mcp_entry: str, shape: str, body: object, hanbit: Tenant
+) -> None:
+    headers = {"X-App-Scopes": "thing.read thing.write", "X-App-Tenant": hanbit.pk}
+    extra = BATCH if shape == "batch" else {}
+    response = _send(mcp_entry, body, **extra, **headers)
+    assert response.status_code == 200
+    assert not AuditEvent.objects.filter(kind=AuditEvent.Kind.SECURITY).exists()
+
+
+@pytest.mark.usefixtures("resolver_on")
+@pytest.mark.parametrize(("shape", "body"), _tenant_bodies())
+def test_principal_with_tenant_but_no_request_tenant_is_closed(
+    mcp_entry: str, shape: str, body: object, bori: Tenant
+) -> None:
+    """요청에 테넌트 문맥이 없는데 주체가 테넌트를 주장하면 닫는다(Bearer 주체는 문맥 밖에서
+    테넌트를 갖지 않는다)."""
+    scopes = {"X-App-Scopes": "thing.read thing.write", "X-App-Tenant": bori.pk}
+    extra = BATCH if shape == "batch" else {}
+    with mcp_settings({**base_mcp(), "PRINCIPAL_RESOLVER": RESOLVER}, [MCP]):
+        response = send(mcp_entry, body, **extra, **{"X-App-User": "mina", **scopes})
+    assert response.status_code == 403
+    assert response.json()["error"] == "tenant_forbidden"
+    assert not AuditEvent.objects.filter(action="mcp.tool.called").exists()
+
+
+@pytest.mark.usefixtures("resolver_on")
+@pytest.mark.parametrize(("shape", "body"), _tenant_bodies())
+def test_principal_without_tenant_is_accepted_in_any_context(
+    mcp_entry: str, shape: str, body: object, hanbit: Tenant
+) -> None:
+    """주체에 `tenant_id` 가 없으면(서비스 주체 등) 문맥이 있든 없든 통과 — 대조할 값이 없다."""
+    scopes = {"X-App-Scopes": "thing.read thing.write"}
+    extra = BATCH if shape == "batch" else {}
+    assert _send(mcp_entry, body, **extra, **scopes).status_code == 200
+    with mcp_settings({**base_mcp(), "PRINCIPAL_RESOLVER": RESOLVER}, [MCP]):
+        response = send(mcp_entry, body, **extra, **{"X-App-User": "mina", **scopes})
+    assert response.status_code == 200
+
+
 @pytest.mark.usefixtures("resolver_on")
 @pytest.mark.parametrize(
     "body", [rpc("initialize"), rpc("ping"), rpc("tools/list"), _call("t_read")]

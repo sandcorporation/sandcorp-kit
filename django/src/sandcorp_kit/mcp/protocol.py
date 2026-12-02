@@ -484,8 +484,9 @@ def _audit(
 ) -> None:
     """도구 호출 감사 1건 — 업무 트랜잭션 밖이라 도구가 실패해도 남는다. `view` 는 이미 제한을 거친
     인자(검사에 떨어진 호출은 값이 전부 `***`). 읽기 도구의 성공 호출만 `MCP["AUDIT_READ_TOOLS"]` 로
-    줄인다(실패·인자 거부는 늘 남긴다)."""
-    if outcome == "ok" and entry.read_only and not conf.sampled(policy.read_ratio):
+    줄인다(실패·인자 거부와, 대체 훅 실패로 남기는 행은 늘 남긴다)."""
+    # 훅 실패로 대신 남기는 행(`hook`)은 샘플링하지 않는다 — 빠지면 호출이 어디에도 안 남는다.
+    if hook is None and outcome == "ok" and entry.read_only and not conf.sampled(policy.read_ratio):
         return
     meta: dict[str, object] = {
         "tool": entry.name,

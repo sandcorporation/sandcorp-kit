@@ -16,6 +16,7 @@ from typing import cast
 
 from asgiref.sync import sync_to_async
 from django.core.exceptions import ImproperlyConfigured
+from django.db import transaction
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.urls import URLPattern, path
 from django.views.decorators.csrf import csrf_exempt
@@ -26,7 +27,13 @@ from sandcorp_kit.auth.resource import ACCESS_TOKEN_ATTR, reject, www_authentica
 from sandcorp_kit.auth.tokens import AccessToken
 from sandcorp_kit.core.clock import clock
 from sandcorp_kit.core.context import current_tenant_or_none
-from sandcorp_kit.core.errors import KitError, error_response, http_config_answer
+from sandcorp_kit.core.errors import (
+    KitError,
+    TenantForbidden,
+    error_response,
+    http_answer,
+    http_config_answer,
+)
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.mcp import conf
 from sandcorp_kit.mcp.protocol import (
@@ -67,7 +74,11 @@ def _resolved(
 ) -> Principal | HttpResponse:
     """`MCP["PRINCIPAL_RESOLVER"]` 가 주체를 정한다 — 토큰 읽기·`aud` 검사·`current_principal` 은
     건너뛴다. 인증은 해석기 앞에서 앱이 끝냈다고 본다. 주체가 아닌 값을 주거나 예외를 던지면
-    키트 Bearer 경로로 되돌아가지 않고 닫는다(500 `internal_error`, 내용 없음)."""
+    키트 Bearer 경로로 되돌아가지 않고 닫는다(500 `internal_error`, 내용 없음).
+
+    테넌트는 키트가 대조한다: 주체에 `tenant_id` 가 있는데 요청 테넌트 문맥이 없거나 다르면
+    닫는다(403 `tenant_forbidden` + 보안 기록 — Bearer 경로가 남의 테넌트 멤버를 거부하는 것과
+    같다). 주체에 `tenant_id` 가 없으면 대조할 값이 없어 통과한다."""
     try:
         principal = resolver(request)
     except KitError as failure:
@@ -86,6 +97,10 @@ def _resolved(
                 f"MCP 주체 해석기가 Principal 이 아닌 {type(principal).__name__} 을 돌려줬다"
             ),
         )
+    if principal.tenant_id is not None:
+        tenant = current_tenant_or_none()
+        if tenant is None or tenant.pk != principal.tenant_id:
+            return http_answer(request, TenantForbidden("주체의 테넌트가 요청 테넌트와 다르다"))
     return replace(principal, via="mcp")
 
 
@@ -164,11 +179,17 @@ def endpoint(request: HttpRequest) -> HttpResponse:
 
 
 @csrf_exempt
+@transaction.non_atomic_requests
 async def async_endpoint(request: HttpRequest) -> HttpResponse:
     """ASGI 용 async 뷰. 키트의 동기 부분(DB 접근 — 감사 저장·보안 기록·테넌트 문맥 — 과 동기 훅인
     주체 해석기·`CALL_AUDIT`)은 `sync_to_async(thread_sensitive=True)` 한 곳에서 돌려 Django 가
     그 스레드의 DB 연결을 요청 뒤 닫게 한다(키트가 스레드·연결을 따로 열지 않는다). 코루틴
-    처리기는 요청의 이벤트 루프에서 기다린다(`protocol._settle`)."""
+    처리기는 요청의 이벤트 루프에서 기다린다(`protocol._settle`).
+
+    `non_atomic_requests` — Django 는 async 뷰를 `ATOMIC_REQUESTS` 로 감쌀 수 없어(`RuntimeError`)
+    이것이 없으면 그 설정의 앱에서 모든 요청이 500 이다. 키트는 도구를 트랜잭션으로 감싸지
+    않는다(도구가 필요하면 스스로 `atomic`). 동기 `endpoint` 는 `ATOMIC_REQUESTS` 가
+    요청을 감싼다."""
     return await sync_to_async(_serve, thread_sensitive=True)(request)
 
 
