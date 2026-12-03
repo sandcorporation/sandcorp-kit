@@ -8,6 +8,7 @@
 """
 
 import ast
+import contextlib
 import importlib.util
 import os
 import re
@@ -357,12 +358,24 @@ def _renders_documents(item: pytest.Item) -> bool:
     return _renderer_modules[path]
 
 
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_protocol(
+    item: pytest.Item, nextitem: pytest.Item | None
+) -> Generator[None, object, object]:
+    """문서를 렌더링하는 시험 모듈의 시험은 apt 설치(`_await_documents_runtime`)가 끝난 뒤 시작한다.
+    `pytest-timeout`(시험 하나 10초)의 시계가 돌기 전에 기다려, 무작위 순서로 문서 시험이 일찍 와도
+    기다림이 시험 시간에 들지 않는다(#192). 설치가 실패했으면 여기서는 넘기고, 렌더러 자식을 띄우는
+    자리의 문이 그 시험을 실패시킨다."""
+    if _renders_documents(item):
+        with contextlib.suppress(RuntimeError):
+            _await_documents_runtime()
+    return (yield)
+
+
 def pytest_runtest_setup(item: pytest.Item) -> None:
     """문서를 렌더링하는 시험 모듈의 첫 시험 앞(시험 본문 CPU 한도 밖)에서 렌더러를 미리 띄운다.
     렌더러는 WeasyPrint 를 적재하느라 첫 렌더링이 1~1.5초(CI) 걸린다 — 미리 띄워 두면 다른
-    프로세스에서 일이 먼저 끝나 있다(시험이 죽이거나 내려도 다음 렌더링이 새로 띄운다). apt 설치를
-    기다려야 하면(`_await_documents_runtime`) 이 자리에서 기다린다 — 문서 시험이 아닌 시험이 그동안
-    먼저 돈다(#192)."""
+    프로세스에서 일이 먼저 끝나 있다(시험이 죽이거나 내려도 다음 렌더링이 새로 띄운다)."""
     if not _renders_documents(item):
         return
     from sandcorp_kit.documents import render

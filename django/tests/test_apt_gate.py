@@ -98,3 +98,13 @@ def test_every_renderer_spawn_goes_through_the_gate() -> None:
     ]
     assert all("_env()" in inspect.getsource(fn) for fn in callers)
     assert render._env.__name__ == "gated_env"
+
+
+def test_a_document_test_waits_for_the_install_before_its_own_clock_starts() -> None:
+    """무작위 순서로 문서 시험이 일찍 와도 apt 기다림이 시험 하나의 10초(pytest-timeout)를 먹지
+    않는다 — 기다림은 시험 프로토콜 맨 앞(타이머보다 바깥)에서 한다(#192)."""
+    kit = _gate()
+    hook = kit.pytest_runtest_protocol
+
+    marks = getattr(hook, "pytest_impl", {})
+    assert marks.get("tryfirst") is True and marks.get("wrapper") is True
