@@ -7,9 +7,12 @@ from typing import Any
 
 import pytest
 from booking.models import Student
+from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import connection
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 
 from sandcorp_kit.audit import chain
 from sandcorp_kit.audit.models import AuditChainHead, AuditEvent
@@ -106,3 +109,36 @@ def test_chain_off_leaves_hash_columns_empty() -> None:
     event = AuditEvent.objects.get()
     assert (event.chain, event.chain_seq, event.row_hash) == ("", None, "")
     assert _verify() == ""
+
+
+# ── 질의 수 상한(#192): 사슬 한 칸 붙이기 ───────────────────────────────────────
+
+
+def _statements(queries: Any) -> list[str]:
+    """세이브포인트 열기·닫기를 뺀 문장 목록 — 사슬 규칙이 쓰는 질의만."""
+    skip = ("SAVEPOINT", "RELEASE SAVEPOINT", "ROLLBACK TO SAVEPOINT")
+    sql = (q["sql"].replace("`", '"') for q in queries.captured_queries)  # MySQL 은 백틱
+    return [text for text in sql if not text.startswith(skip)]
+
+
+@pytest.mark.django_db
+@override_settings(SANDCORP_KIT={**settings.SANDCORP_KIT, "AUDIT": {"HASH_CHAIN": True}})
+def test_appending_to_an_existing_chain_costs_lock_insert_update() -> None:
+    """머리가 있는 사슬에 붙이는 데 질의 셋(잠그고 읽기·행 넣기·머리 고치기). MySQL 은 머리가 없는
+    키를 잠그는 읽기가 틈 잠금이라 잠그지 않는 존재 확인이 하나 더 든다(spec/modules/audit.md)."""
+    tenant = Tenant.objects.create(slug="hanbit", name="한빛")
+    with with_tenant(tenant):
+        Student.objects.create(name="가상 학생", phone="010-0000-0001")  # 사슬 머리를 만든다
+        with CaptureQueriesContext(connection) as queries:
+            Student.objects.create(name="가상 학생 둘", phone="010-0000-0002")
+    statements = _statements(queries)
+    heads = [s for s in statements if "kit_audit_chain_head" in s]
+    selects = [s for s in heads if s.startswith("SELECT")]
+    updates = [s for s in heads if s.startswith("UPDATE")]
+    inserts = [s for s in statements if s.startswith('INSERT INTO "kit_audit_event"')]
+    assert (len(selects), len(updates), len(inserts)) == (
+        2 if connection.vendor == "mysql" else 1,
+        1,
+        1,
+    )
+    assert sum("FOR UPDATE" in s for s in selects) == (0 if connection.vendor == "sqlite" else 1)
