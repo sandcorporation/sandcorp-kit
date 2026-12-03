@@ -210,7 +210,10 @@ _IMPORT_SIDE_EFFECTS = frozenset({"sandcorp_kit.core.wsgi", "sandcorp_kit.core.a
 def _module_names(package: str, path: tuple[str, ...]) -> tuple[str, ...]:
     """앱 패키지 아래 불러 볼 모듈 이름들. 디스크를 훑는 일(`pkgutil.walk_packages`)은 패키지마다
     한 번만 한다 — 점검이 시험·기동마다 여러 번 돌아 매번 훑으면 한 번에 약 20ms 가 들었다(#227).
-    설치본의 모듈 목록은 프로세스 동안 바뀌지 않는다."""
+    설치본의 모듈 목록은 프로세스 동안 바뀌지 않는다.
+
+    전제: 하위 패키지의 `__init__` 은 선택 의존성(extras)을 import 하지 않는다. `walk_packages` 가
+    패키지를 import 해 내려가므로 거기서 실패하면 그 아래 모듈이 목록에서 빠진 채 굳는다."""
     return tuple(
         info.name
         for info in pkgutil.walk_packages(list(path), f"{package}.")

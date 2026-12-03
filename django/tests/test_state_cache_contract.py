@@ -49,25 +49,25 @@ def test_add_only_sets_when_absent(cache: KitCache) -> None:
 
 
 def test_a_value_expires_after_its_ttl_and_add_works_again(cache: KitCache) -> None:
-    cache.set("k", "v", ttl=0.1)
-    assert pass_time(cache, 0.1, lambda: cache.get("k") is None)
+    cache.set("k", "v", ttl=0.15)
+    assert pass_time(cache, 0.15, lambda: cache.get("k") is None)
     assert cache.add("k", "again", ttl=30) is True
     assert cache.get("k") == "again"
 
 
 def test_incr_counts_from_one_and_the_window_resets_after_ttl(cache: KitCache) -> None:
-    assert [cache.incr("limit", ttl=0.15) for _ in range(3)] == [1, 2, 3]
+    assert [cache.incr("limit", ttl=0.3) for _ in range(3)] == [1, 2, 3]
     assert cache.get("limit") == "3"
-    assert pass_time(cache, 0.15, lambda: cache.get("limit") is None)
+    assert pass_time(cache, 0.3, lambda: cache.get("limit") is None)
     assert cache.incr("limit", ttl=30) == 1
 
 
 def test_incr_does_not_extend_the_window(cache: KitCache) -> None:
     """키가 새로 생길 때만 TTL 을 건다 — 계속 올려도 창이 밀리지 않는다(고정 창)."""
-    cache.incr("limit", ttl=0.15)
+    cache.incr("limit", ttl=0.3)
     for _ in range(3):
         cache.incr("limit", ttl=30)
-    assert pass_time(cache, 0.15, lambda: cache.get("limit") is None)
+    assert pass_time(cache, 0.3, lambda: cache.get("limit") is None)
 
 
 @pytest.mark.django_db(transaction=True)

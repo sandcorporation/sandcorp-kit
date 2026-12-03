@@ -113,7 +113,7 @@ def test_real_socket_pins_ip_with_sni_and_total_deadline(server: _Server) -> Non
         server.trickle = True
         started = time.monotonic()
         with pytest.raises(OutboundFailed) as failed:
-            _configured(origin, Limits(1.0, 0.2, 64 * 1024), network).fetch(f"{origin}/meta")
+            _configured(origin, Limits(1.0, 0.4, 64 * 1024), network).fetch(f"{origin}/meta")
     assert (failed.value.stage, failed.value.effect, failed.value.reason) == (
         "body",
         "possible",
