@@ -5,7 +5,8 @@
 
 계획(`plan`, 환경변수 `EVENT_NAME`·`DRAFT`):
   docs   바뀐 경로가 전부 문서(`DOC_PATTERNS` 에서 `NOT_DOCS` 를 뺀 것)인 PR. 계획 잡만 돌고
-         무거운 잡은 모두 건너뛴다. 초안 여부와 상관없다.
+         무거운 잡은 모두 건너뛴다. 초안 여부와 상관없다. 시험이 읽는 문서(`DOC_CHECKS`)가
+         들어 있으면 그 문서의 가벼운 잡(design-contract)도 돈다.
   full   그 밖의 초안 아닌 PR(opened·reopened·ready_for_review·synchronize), `main` push,
          workflow_dispatch. 지원 행렬 전체와 web·vendor 를 돌린다.
   light  초안 PR. PostgreSQL 16 칸·MySQL 8.4 칸·`extras none`·`ui` 만, 그리고 바뀐 경로가 걸린
@@ -13,7 +14,7 @@
 
 판정(`verdict`, 필수 검사 `pr-check`):
   full   모든 잡이 success. 건너뜀(skipped)도 실패.
-  docs   계획 잡은 success, 나머지는 success 또는 skipped.
+  docs   계획에 든 잡(plan, 고른 design-contract)은 success, 나머지는 success 또는 skipped.
   light  계획에 든 잡은 success, 들지 않은 잡은 success 또는 skipped.
 
 러너 기본 python3(3.12)로 돈다. 표준 라이브러리만 쓴다.
@@ -85,7 +86,11 @@ PATH_JOBS: Mapping[str, tuple[str, ...]] = {
         ".github/workflows/**",
     ),
 }
-JOBS = (*ALWAYS, *PATH_JOBS)
+# 문서이지만 시험이 읽는 것: 이 문서만(다른 문서와 함께) 바뀐 PR 은 docs 모드에서 그 잡 하나만 돈다.
+# 대괄호: 납품 묶음의 내부 이름 검사가 글자 그대로를 거른다. full 에서도 이 잡은 돈다(읽는 시험이
+# 무거운 칸에도 있어 겹치지만, 건너뜀 허용 규칙을 따로 두지 않으려고 그대로 돌린다).
+DOC_CHECKS: Mapping[str, str] = {"docs/[d]esign.md": "design-contract"}
+JOBS = (*ALWAYS, *PATH_JOBS, *DOC_CHECKS.values())
 
 # 「문서」: 이 경로만 바뀐 PR 은 무거운 잡을 건너뛴다. 시험·검사·빌드·납품 묶음이 읽는 문서는
 # 문서가 아니다 — 바뀌면 full (읽는 곳: design.md §9 ← test_kit_vendor, spec/ ← test_core_events·
@@ -93,7 +98,6 @@ JOBS = (*ALWAYS, *PATH_JOBS)
 # ← kit_vendor).
 DOC_PATTERNS = ("docs/**", "*.md")
 NOT_DOCS = (
-    "docs/[d]esign.md",  # 대괄호: 납품 묶음의 내부 이름 검사가 글자 그대로를 거른다
     "README.md",
     "spec/**",
     "tools/**",
@@ -125,7 +129,9 @@ class Plan:
             "mysql": cells(MYSQL),
             "extras": cells(EXTRAS),
         }
-        out.update({job: str(job in self.selected).lower() for job in PATH_JOBS})
+        out.update(
+            {job: str(job in self.selected).lower() for job in (*PATH_JOBS, *DOC_CHECKS.values())}
+        )
         return out
 
 
@@ -138,12 +144,17 @@ def is_doc(path: str) -> bool:
     return _matches(path, DOC_PATTERNS) and not _matches(path, NOT_DOCS)
 
 
+def doc_checks(paths: Iterable[str]) -> tuple[str, ...]:
+    hit = (job for p in paths for pat, job in DOC_CHECKS.items() if _matches(p, (pat,)))
+    return tuple(dict.fromkeys(hit))
+
+
 def plan(event: str, draft: bool, changed: Iterable[str]) -> Plan:
     if event != "pull_request":
         return Plan("full", JOBS)
     paths = [p.strip() for p in changed if p.strip()]
     if paths and all(is_doc(p) for p in paths):
-        return Plan("docs", ("plan",))
+        return Plan("docs", ("plan", *doc_checks(paths)))
     if not draft:
         return Plan("full", JOBS)
     hit = tuple(job for job, pats in PATH_JOBS.items() if any(_matches(p, pats) for p in paths))
