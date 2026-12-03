@@ -44,8 +44,8 @@ Streamable HTTP 한 엔드포인트. POST 한 번에 JSON 한 답 — SSE·세�
 | 3 | 본문 1MB(1,048,576 바이트) 초과 | 413 빈 본문 |
 | 4 | `MCP-Protocol-Version` 이 지원 목록 밖 | 400 JSON-RPC `-32600` |
 | 5 | `PRINCIPAL_RESOLVER` 가 있으면 5·아래 두 줄 대신 「주체 해석기」 | |
-| 5 | Bearer 토큰 없음(또는 `PROTECTED_PATHS` 밖이라 읽히지 않음) | 401 `unauthenticated`, `WWW-Authenticate: Bearer resource_metadata="<보호 자원 메타데이터>"` |
-| 5 | 토큰 거부(서명·만료·회수 등, auth.md 「토큰 검증」) 또는 `aud` ≠ `RESOURCE` | 401 `invalid_token`, `WWW-Authenticate: Bearer error="invalid_token", …` |
+| 5 | Bearer 토큰 없음(또는 `PROTECTED_PATHS` 밖이라 읽히지 않음) | 401 `unauthenticated`, `WWW-Authenticate: Bearer scope="…", resource_metadata="<보호 자원 메타데이터>"`(`scope=` 는 auth.md 「보호 자원 메타데이터」의 목록이 있을 때) |
+| 5 | 토큰 거부(서명·만료·회수 등, auth.md 「토큰 검증」) 또는 `aud` ≠ `RESOURCE` | 401 `invalid_token`, `WWW-Authenticate: Bearer error="invalid_token", …`(`scope=` 는 윗줄과 같다) |
 | 6 | JSON 이 아님 | 400 JSON-RPC `-32700` |
 | 7 | 배열인데 배치를 받지 않는 판 / 빈 배열 / 배열 안에 `initialize` | 400 JSON-RPC `-32600` |
 | 8 | 단일 메시지가 JSON-RPC 2.0 모양이 아님 | 400 JSON-RPC `-32600` |
@@ -133,7 +133,7 @@ ASGI 로 서비스하고 `Tool.handler`·`preview` 가 코루틴인 앱을 위�
 
 `tools/list` 와 `tools/call` 모두 실효 스코프(토큰 스코프 ∩ 역할, perm.md)로 본다. 도구 목록이 스코프와 무관하게 고정이어야 하는 클라이언트(도구 스키마 불변·동등성 확인)는 `MCP["LIST"] = "all"` 로 `tools/list` 만 거르지 않게 한다 — 기본 `"visible"` 은 지금처럼 거른다. `tools/call` 의 스코프 검사는 **어느 쪽이든 그대로**다(스코프 없는 주체의 `initialize`·`ping` 도 불변). 알 수 없는 값은 시스템 검사 `kit_mcp.E004`, 검사를 건너뛴 런타임에서는 가장 좁게(`visible`) 닫고 운영 알림 `kit_ops_alert`(경계 `mcp-list`). 스코프 밖 도구를 부르면:
 
-- 단일 요청: HTTP **403**, `WWW-Authenticate: Bearer error="insufficient_scope", scope="<도구 스코프>", resource_metadata="…"`
+- 단일 요청: HTTP **403**, `WWW-Authenticate: Bearer error="insufficient_scope", scope="<토큰 발급자가 아는 이름>", resource_metadata="…"`(이름은 auth.md 「보호 자원 메타데이터」 챌린지 — 하나로 못 정하면 `scope=` 없음. 본문의 `data.scope` 는 도구의 키트 스코프 그대로이고, `PRINCIPAL_RESOLVER` 를 쓰면 헤더도 도구 스코프다)
   (MCP 2025-11-25 「Scope Challenge」), 본문은 JSON-RPC 오류 `-32003`, `data = {"error": "insufficient_scope", "scope": …}`.
 - 배치 안: 그 자리에 같은 JSON-RPC 오류(배치 전체는 200).
 - 보안 기록: 동작 이름 = 도구 스코프, 사유 `scope`, `meta = {tool, via: "mcp", outcome: "denied"}`.

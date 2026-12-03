@@ -27,6 +27,7 @@ from sandcorp_kit.auth.conf import bearer_applies
 from sandcorp_kit.auth.middleware import bearer_token
 from sandcorp_kit.auth.resource import (
     ACCESS_TOKEN_ATTR,
+    insufficient_scope_challenge,
     notify_bearer_rejected,
     reject,
     www_authenticate,
@@ -220,9 +221,8 @@ def _single(payload: object, session: Session) -> HttpResponse:
         response = handle(cast(Message, payload), session)
     except ScopeChallenge as challenge:
         answer = _json(challenge.response, 403)
-        answer["WWW-Authenticate"] = (
-            f'Bearer error="insufficient_scope", scope="{challenge.scope}", '
-            + www_authenticate(conf.resource()).removeprefix("Bearer ")
+        answer["WWW-Authenticate"] = insufficient_scope_challenge(
+            conf.resource(), session.context.access, challenge.scope
         )
         return answer
     return _json(response)

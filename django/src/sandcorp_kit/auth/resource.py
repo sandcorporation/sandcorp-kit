@@ -10,13 +10,14 @@
   `FederatedClient(iss, client_id)` → 그 테넌트의 `ClientRoleAssignment` 역할 스코프 ∩ 토큰 스코프.
   배정이 없으면 빈 집합.
 - 토큰의 테넌트 클레임(issuer 설정 `tenant_claim`)은 테넌트 후보다(헤더와 다르면 `tenant_mismatch`).
+- 외부 발급자의 사람 토큰은 `ALLOW_FEDERATED_USER` 가 있으면 요청마다 묻는다(거부 403).
 """
 
 from __future__ import annotations
 
 import logging
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Literal, cast, get_args
 
 from django.db import IntegrityError, transaction
@@ -26,12 +27,15 @@ from django.utils.module_loading import import_string
 from django.views.decorators.http import require_GET
 
 from sandcorp_kit.audit.security import refuse
+from sandcorp_kit.auth import session
 from sandcorp_kit.auth.conf import auth_settings, bearer_applies
 from sandcorp_kit.auth.middleware import bearer_token
 from sandcorp_kit.auth.models import ClientRoleAssignment, FederatedClient, FederatedSubject
 from sandcorp_kit.auth.tokens import (
     AccessToken,
     TokenRejected,
+    TrustedIssuer,
+    is_scope_token,
     trusted_issuers,
     validate_access_token,
 )
@@ -61,11 +65,58 @@ def metadata_url(resource: str) -> str:
     return f"{parts.scheme}://{parts.netloc}{WELL_KNOWN}{tail}"
 
 
-def www_authenticate(resource: str, error: str | None = None) -> str:
-    fields = ([f'error="{error}"'] if error else []) + [
-        f'resource_metadata="{metadata_url(resource)}"'
+def _resource_path(path: str) -> str:
+    return path.rstrip("/")
+
+
+def _protected(path: str) -> list[tuple[str, TrustedIssuer]]:
+    """경로가 같은 보호 자원의 `(자원 URI, 발급자)` — 메타데이터와 챌린지가 같은 목록을 본다."""
+    from sandcorp_kit.auth.issuer import resources
+
+    issuers = trusted_issuers()
+    pairs = [(i.audience, i) for i in issuers if not i.local]
+    local = next((i for i in issuers if i.local), None)
+    if local is not None:
+        pairs += [(uri, local) for uri in resources()]
+    wanted = _resource_path(path)
+    return [
+        (uri, issuer)
+        for uri, issuer in pairs
+        if _resource_path(urllib.parse.urlsplit(uri).path) == wanted
     ]
+
+
+def _advertised(found: Sequence[tuple[str, TrustedIssuer]]) -> list[str]:
+    """그 자원에 청할 수 있다고 알리는 이름(발급자별 합집합). 키트 자신은 `AUTH["SCOPES"]`."""
+    names: set[str] = set()
+    for _, issuer in found:
+        if issuer.local:
+            local = cast(Sequence[object], auth_settings().scopes)
+            names.update(cast(str, name) for name in local if is_scope_token(name))
+        else:
+            names.update(issuer.scopes_supported)
+    return sorted(names)
+
+
+def www_authenticate(
+    resource: str, error: str | None = None, *, scopes: Sequence[str] | None = None
+) -> str:
+    """Bearer 챌린지. `scopes` 를 안 주면 그 자원의 메타데이터 `scopes_supported` 와 같은 목록이고,
+    비면 `scope=` 를 싣지 않는다."""
+    if scopes is None:
+        scopes = _advertised(_protected(urllib.parse.urlsplit(resource).path))
+    fields = [f'error="{error}"'] if error else []
+    if scopes:
+        fields.append(f'scope="{" ".join(scopes)}"')
+    fields.append(f'resource_metadata="{metadata_url(resource)}"')
     return "Bearer " + ", ".join(fields)
+
+
+def insufficient_scope_challenge(resource: str, access: AccessToken | None, scope: str) -> str:
+    """403 챌린지. `scope=` 에는 토큰 발급자가 아는 이름만 — 하나로 못 정하면 싣지 않는다.
+    `access` 가 없으면(앱의 주체 해석기) 바꿀 근거가 없어 `scope` 그대로다."""
+    name = scope if access is None else access.issuer.outside_scope(scope)
+    return www_authenticate(resource, "insufficient_scope", scopes=[] if name is None else [name])
 
 
 # `ON_BEARER_REJECTED` 가 받는 사유 — 닫힌 목록(spec/modules/auth.md 「토큰 검증」·「주체」).
@@ -151,8 +202,30 @@ def _first_federated_hook() -> Callable[[AccessToken], AbstractBaseUser | None] 
     return cast(Callable[[AccessToken], "AbstractBaseUser | None"], import_string(str(hook)))
 
 
+def _require_allowed(access: AccessToken) -> None:
+    """`ALLOW_FEDERATED_USER(access) -> bool` — 외부 발급자의 사람 토큰마다 부른다. `True` 만
+    들이고, 예외(경로가 풀리지 않는 것 포함)·그 밖의 값은 403 `forbidden` 과 보안 기록."""
+    path = auth_settings().allow_federated_user
+    if not path:
+        return
+    try:
+        hook = cast(Callable[[AccessToken], object], import_string(str(path)))
+        allowed = hook(access) is True
+    except Exception as error:  # 닫는다 — 로그에는 예외 클래스 이름만(메시지에 값이 섞일 수 있다)
+        log.warning("ALLOW_FEDERATED_USER 훅이 %s 로 실패해 거부했다", type(error).__name__)
+        allowed = False
+    if not allowed:
+        raise refuse(
+            NotPermitted("이 토큰의 사용자는 허용되지 않는다"),
+            "auth.federated.refused",
+            "not_allowed",
+            meta={"issuer": access.issuer.iss} | session.audit_identifier("sub", access.sub),
+        )
+
+
 def federated_user(access: AccessToken) -> AbstractBaseUser:
     """`(iss, sub)` 로 사용자. 없으면 가입 정책에 묻고, 그것도 없으면 `unmapped_subject`.
+    외부 발급자는 그 전에 `ALLOW_FEDERATED_USER` 가 들인 주체만 본다.
 
     키트 자신이 발급한 토큰은 `sub` 가 사용자 pk 다."""
     if access.issuer.local:
@@ -164,6 +237,7 @@ def federated_user(access: AccessToken) -> AbstractBaseUser:
         if local is None or not local.is_active:
             raise reject("inactive_user", access.issuer.audience)
         return local
+    _require_allowed(access)
     row = (
         FederatedSubject.objects.select_related("user")
         .filter(iss=access.issuer.iss, sub=access.sub)
@@ -325,33 +399,29 @@ class BearerMiddleware:
 @require_GET
 def protected_resource_metadata(request: HttpRequest, rest: str = "") -> JsonResponse:
     """RFC 9728 보호 자원 메타데이터. 자원은 `TRUSTED_ISSUERS[*].audience` 와 자기 `RESOURCES`."""
-    from sandcorp_kit.auth.issuer import resources
-
-    wanted = ("/" + rest if rest else "").rstrip("/")
-    pairs = [(i.audience, i.iss) for i in trusted_issuers() if not i.local]
-    local = next((i for i in trusted_issuers() if i.local), None)
-    if local is not None:
-        pairs += [(uri, local.iss) for uri in resources()]
-    found = [
-        (uri, iss)
-        for uri, iss in pairs
-        if (urllib.parse.urlsplit(uri).path.rstrip("/") or "") == wanted
-    ]
+    found = _protected("/" + rest if rest else "")
     if not found:
         raise NotFound("보호 자원이 없다")
-    return JsonResponse(
-        {
-            "resource": found[0][0],
-            "authorization_servers": sorted({iss for _, iss in found}),
-            "bearer_methods_supported": ["header"],
-        }
-    )
+    body: dict[str, object] = {
+        "resource": found[0][0],
+        "authorization_servers": sorted({issuer.iss for _, issuer in found}),
+        "bearer_methods_supported": ["header"],
+    }
+    scopes = _advertised(found)
+    if scopes:  # RFC 9728: 빈 목록은 싣지 않는다
+        body["scopes_supported"] = scopes
+    return JsonResponse(body)
 
 
 def resource_urls() -> list[URLPattern]:
     """`path("", include(resource_urls()))` — 사이트 뿌리에 둔다."""
     return [
         path(WELL_KNOWN.lstrip("/"), protected_resource_metadata, name="kit-protected-resource"),
+        path(
+            WELL_KNOWN.lstrip("/") + "/",
+            protected_resource_metadata,
+            name="kit-protected-resource-slash",
+        ),
         path(
             WELL_KNOWN.lstrip("/") + "/<path:rest>",
             protected_resource_metadata,

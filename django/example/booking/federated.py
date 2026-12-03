@@ -16,6 +16,15 @@ def first_federated(access: AccessToken) -> AbstractBaseUser | None:
     return get_user_model().objects.filter(username=access.sub).first()
 
 
+ALLOWED_GROUP = "head-office"
+
+
+def allow_federated(access: AccessToken) -> bool:
+    """요청마다 묻는 허용 판정(`ALLOW_FEDERATED_USER`) — 사번이 지금도 본사 명단(그룹)에 있어야
+    한다. 명단에서 빼면 이미 연결된 사람도 다음 요청부터 403 이다."""
+    return get_user_model().objects.filter(username=access.sub, groups__name=ALLOWED_GROUP).exists()
+
+
 log = logging.getLogger("booking.auth")
 
 
