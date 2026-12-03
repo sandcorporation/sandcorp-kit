@@ -1,0 +1,60 @@
+{
+  "model": "kit_commerce.Order",
+  "field": "status",
+  "kinds": {
+    "cancelled": "open",
+    "fulfilled": "done",
+    "paid": "open",
+    "pending_payment": "open",
+    "refund_required": "open",
+    "refunded": "done"
+  },
+  "initial": [
+    "pending_payment"
+  ],
+  "edges": {
+    "cancel": {
+      "from": [
+        "pending_payment"
+      ],
+      "to": "cancelled",
+      "manual": false
+    },
+    "fulfill": {
+      "from": [
+        "paid"
+      ],
+      "to": "fulfilled",
+      "manual": false
+    },
+    "late_pay": {
+      "from": [
+        "cancelled"
+      ],
+      "to": "refund_required",
+      "manual": false
+    },
+    "oversold": {
+      "from": [
+        "pending_payment"
+      ],
+      "to": "refund_required",
+      "manual": false
+    },
+    "pay": {
+      "from": [
+        "pending_payment"
+      ],
+      "to": "paid",
+      "manual": false
+    },
+    "refund": {
+      "from": [
+        "paid",
+        "refund_required"
+      ],
+      "to": "refunded",
+      "manual": false
+    }
+  }
+}

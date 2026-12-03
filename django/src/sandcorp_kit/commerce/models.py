@@ -1,0 +1,160 @@
+"""`Product`·`Sku`·`Order`·`OrderLine`·`StockMovement`(spec/modules/commerce.md 「모델」).
+
+`Order.status` 는 `service.COMMERCE` 전이표로만 쓰고(조건부 UPDATE), `Sku.stock` 은 `service` 의
+조건부 차감으로만 줄인다. 모든 모델은 테넌트 행이고 교차 테넌트 FK 는 `save` 가 막는다."""
+
+from __future__ import annotations
+
+from typing import Any, ClassVar
+
+from django.db import models
+
+from sandcorp_kit.core.fields import FieldRules
+from sandcorp_kit.core.ids import new_ulid
+from sandcorp_kit.core.models import TenantScoped
+
+
+class Product(TenantScoped):
+    id = models.CharField(primary_key=True, max_length=26, default=new_ulid, editable=False)
+    name = models.CharField(max_length=200)
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField()
+
+    kit_fields: ClassVar[FieldRules] = {}
+    kit_display: ClassVar[str] = "name"
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class Sku(TenantScoped):
+    """판매 단위 — 옵션 없는 상품은 SKU 하나(`name` 비움)다. 재고는 `stock`, 바뀔 때마다
+    `stock_revision` 이 오른다."""
+
+    id = models.CharField(primary_key=True, max_length=26, default=new_ulid, editable=False)
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="skus")
+    name = models.CharField(max_length=200, blank=True, default="")
+    price = models.PositiveBigIntegerField()
+    stock = models.BigIntegerField(default=0)
+    stock_revision = models.PositiveBigIntegerField(default=0)
+    active = models.BooleanField(default=True)
+
+    kit_fields: ClassVar[FieldRules] = {}
+    kit_display: ClassVar[str] = "id"
+
+    class Meta:
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.CheckConstraint(condition=models.Q(stock__gte=0), name="kit_commerce_sku_stock"),
+        ]
+        indexes = [  # noqa: RUF012 — Django Meta
+            models.Index(fields=["tenant", "product"], name="kit_commerce_sku_product"),
+        ]
+
+    def __str__(self) -> str:
+        return str(self.pk)
+
+
+class Order(TenantScoped):
+    """주문 — 금액은 서버가 SKU 가격에서 계산한다. `payment_id` 는 결속된 M9 결제의 id(FK 가
+    아니다 — 결제 행은 다른 모듈 것)이고 한 번만 묶인다."""
+
+    class Status(models.TextChoices):
+        PENDING_PAYMENT = "pending_payment"
+        PAID = "paid"
+        FULFILLED = "fulfilled"
+        CANCELLED = "cancelled"
+        REFUND_REQUIRED = "refund_required"
+        REFUNDED = "refunded"
+
+    id = models.CharField(primary_key=True, max_length=26, default=new_ulid, editable=False)
+    buyer_id = models.CharField(max_length=191)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING_PAYMENT)
+    subtotal = models.PositiveBigIntegerField()
+    adjustment_total = models.BigIntegerField(default=0)
+    total = models.PositiveBigIntegerField()
+    currency = models.CharField(max_length=3, default="KRW")
+    payment_id = models.CharField(max_length=26, null=True, blank=True)  # noqa: DJ001 — NULL 은 「아직 결제가 묶이지 않음」이고 (tenant, payment_id) 유일 제약은 NULL 끼리 겹쳐도 된다
+    created_at = models.DateTimeField()
+
+    kit_fields: ClassVar[FieldRules] = {}
+    kit_display: ClassVar[str] = "id"
+
+    class Meta:
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(fields=["tenant", "payment_id"], name="kit_commerce_order_pay"),
+        ]
+        indexes = [  # noqa: RUF012 — Django Meta
+            models.Index(
+                fields=["tenant", "buyer_id", "created_at"], name="kit_commerce_order_buyer"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return str(self.pk)
+
+
+class OrderLine(TenantScoped):
+    """주문 줄 — 주문 시점의 이름·단가를 그대로 적어 둔다(상품이 바뀌어도 주문은 그대로)."""
+
+    id = models.CharField(primary_key=True, max_length=26, default=new_ulid, editable=False)
+    order = models.ForeignKey(Order, on_delete=models.PROTECT, related_name="lines")
+    sku = models.ForeignKey(Sku, on_delete=models.PROTECT, related_name="+")
+    product_name = models.CharField(max_length=200)
+    option_name = models.CharField(max_length=200, blank=True, default="")
+    unit_price = models.PositiveBigIntegerField()
+    quantity = models.PositiveIntegerField()
+
+    kit_fields: ClassVar[FieldRules] = {}
+    kit_display: ClassVar[str] = "id"
+
+    class Meta:
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(fields=["order", "sku"], name="kit_commerce_line_sku"),
+        ]
+
+    def __str__(self) -> str:
+        return str(self.pk)
+
+
+class StockMovement(TenantScoped):
+    """재고 변동 장부 — 덧붙이기만 한다(고치기·지우기는 `ImmutableRow`). 같은 (주문, SKU, 까닭)은
+    한 번뿐이고, `dedupe_key` 는 같은 결제 사건이 다시 와도 한 줄만 남게 한다."""
+
+    class Cause(models.TextChoices):
+        SALE = "sale"
+
+    id = models.CharField(primary_key=True, max_length=26, default=new_ulid, editable=False)
+    order = models.ForeignKey(Order, on_delete=models.PROTECT, related_name="movements")
+    sku = models.ForeignKey(Sku, on_delete=models.PROTECT, related_name="movements")
+    cause = models.CharField(max_length=16, choices=Cause.choices)
+    delta = models.BigIntegerField()
+    dedupe_key = models.CharField(max_length=191)
+    created_at = models.DateTimeField()
+
+    kit_fields: ClassVar[FieldRules] = {}
+    kit_display: ClassVar[str] = "id"
+
+    class Meta:
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(
+                fields=["order", "sku", "cause"], name="kit_commerce_movement_cause"
+            ),
+            models.UniqueConstraint(
+                fields=["tenant", "dedupe_key"], name="kit_commerce_movement_key"
+            ),
+        ]
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        if not self._state.adding:
+            raise ImmutableRow("재고 변동 장부는 고칠 수 없다")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args: Any, **kwargs: Any) -> tuple[int, dict[str, int]]:
+        raise ImmutableRow("재고 변동 장부는 지울 수 없다")
+
+    def __str__(self) -> str:
+        return str(self.pk)
+
+
+class ImmutableRow(RuntimeError):
+    """덧붙이기 전용 행을 고치거나 지우려 했다."""

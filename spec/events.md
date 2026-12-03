@@ -55,6 +55,16 @@
 - `payments.refund.completed` — `refund`(`Refund` pk), `payment`, `amount`. 환불이 `completed` 로 쓰인 트랜잭션 안. aggregate `kit_payments.Refund`.
 - `payments.settlement.closed` — `period`(`SettlementPeriod` pk), `key`, `lines`(정규 줄 수), `gross`·`refunded`·`fee`·`payout`(정규 줄 합계, 원). 기간이 `closed` 로 쓰인 트랜잭션 안. aggregate `kit_payments.SettlementPeriod`, `event_id = <기간>:closed` 라 한 번만 배달된다.
 
+## 커머스 사건 — `declare_event` 로 선언
+
+처음부터 `emit` 이다. `payload` 는 id·금액·통화만 — 상품명·구매자 정보는 넣지 않는다(spec/modules/commerce.md). aggregate 는 모두 `kit_commerce.Order`, `event_id = <주문>:<과거형>` 이라 같은 사건은 한 번만 배달된다.
+
+- `commerce.order.created` — `order`(`Order` pk), `total`, `currency`. 주문이 만들어진 트랜잭션 안. actor 는 주문한 주체.
+- `commerce.order.paid` — `order`, `payment`(`Payment` pk), `total`, `currency`. 결제 승인 사건을 받아 주문이 `paid` 로 쓰이고 재고가 차감된 트랜잭션 안(한 번만). actor 없음.
+- `commerce.order.oversold` — 같은 칸. 결제는 됐지만 재고가 모자라 주문이 `refund_required` 로 쓰인 트랜잭션 안. 재고는 차감하지 않는다.
+- `commerce.order.late_paid` — 같은 칸. 취소된 주문에 결제가 늦게 도착해 `refund_required` 로 쓰인 트랜잭션 안. 재고는 차감하지 않는다.
+- `commerce.order.fulfilled`·`commerce.order.cancelled`·`commerce.order.refunded` — 이름만 선언돼 있고 발행하는 함수는 뒤 티켓(C02·C05)이 더한다.
+
 ## 문서 사건 — `declare_event` 로 선언
 
 처음부터 `emit` 이다. `payload` 는 id·번호·종류·해시만 — 데이터 스냅숏(금액·이름)과 PDF 주소는 넣지 않는다(spec/modules/documents.md).
