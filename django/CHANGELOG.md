@@ -269,3 +269,21 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 - `scope` 없이 온 authorize 요청은 500 대신 `invalid_scope` 다.
 - 0.6.4 에서 올릴 때 위 항목 말고 따로 할 일은 없다. 규약 정본은 `spec/modules/auth.md`(「보호 자원 메타데이터」·「CIMD」)·`mcp.md`(「스코프」).
 - 같은 고침이 0.7.4(main)에도 있다. 0.7.x 로 올릴 때는 0.7.4 이상으로 올린다(0.7.3 이하에는 이 고침이 없다).
+
+## 0.6.6
+
+`AUTH["CIMD_SCOPES"]` 를 목록이 아닌 문자열로 쓰면 글자 목록으로 펼쳐져 CIMD 클라이언트의 `scope=*` 가 통과하던 결함과 갱신이 허용 목록에서 빠진 옛 스코프를 다시 내던 결함(#221), OIDC·MCP·저장소 설정 검사의 사소한 항목(#221·#211)을 고친 패치 판. **0.7.5 와 같은 고침**이다(main). 마이그레이션·새 설정 키 없음.
+
+### 올릴 때
+
+- **새 점검 `kit_auth.E014`**: `AUTH["CIMD_SCOPES"]` 가 목록이 아니거나(문자열 하나·객체·`None`) 원소가 스코프 패턴(`<자원>.<동작>`·`<자원>.*`·`*`)도 `openid` 도 아니면 기동 검사가 실패한다. `CIMD` 를 끈 앱도 검사한다. 올리기 전에 `manage.py check` 로 본다.
+- **문자열로 써 두었던 앱**: CIMD 클라이언트에게 `*` 를 비롯해 설정보다 넓은 스코프가 나갔을 수 있다. 설정을 목록으로 고치면 리프레시 토큰은 다음 갱신에서 줄거나 거부된다(아래). 이미 낸 액세스 토큰은 만료(10분)까지 통하고 동의 기록은 남으니, 곧바로 끊으려면 CIMD 클라이언트의 grant 를 회수한다 — `OAuthClient.objects.exclude(metadata_url="")` 의 각 `client` 에 `sandcorp_kit.auth.issuer.revoke_grants(reason="cimd_scopes_fix", client=client)`.
+- **동작 변화 — 런타임**: 점검을 건너뛰어도 목록이 아닌 `CIMD_SCOPES` 는 빈 목록이고, 목록 안의 그 꼴이 아닌 원소는 버린다. CIMD 클라이언트의 허용 스코프는 문서 캐시 동안에도 지금 설정을 따른다.
+- **동작 변화 — 리프레시 갱신**: 갱신마다 클라이언트의 지금 허용 목록(+`openid`)으로 스코프를 거른다. CIMD 클라이언트와 등록한 클라이언트(`allowed_scopes` 를 줄인 경우) 모두다. 남는 것이 없으면 `invalid_grant` 이고, 줄었으면 줄인 값이 grant 에 남아 허용 목록을 다시 넓혀도 돌아오지 않으며 감사 `auth.scope.narrowed` 가 남는다. 비교는 authorize 와 같이 글자 그대로라, 허용 목록의 `booking.read` 를 `booking.*` 로 바꾸면 `booking.read` grant 는 남지 않는다.
+- **`kit_clients allow-scope`**: CIMD 행에는 거부한다(다음 요청이 `CIMD_SCOPES` 로 되돌리던 것이다).
+- **새 경고 `kit_auth.W008`**: `authorization_server` 모드에서 `CIMD` 를 켰는데 `AUTH["SCOPES"]` 가 비면 알린다. 그 앱에서 `scope` 없이 온 authorize 요청은 지금처럼 `invalid_scope` 다 — `SCOPES` 를 적는다.
+- **동작 변화 — MCP 도구 안 `require` 거부 문장**: `scope_map` 이나 `scopes_supported` 가 있는 발급자의 토큰에는 발급자 쪽 이름을 쓴다(403 본문과 같은 규칙). 앱이 지은 문장은 그대로다.
+- **동작 변화 — `STORAGE.PUBLIC_BASE_URL`**: 앞 판이 받던 다음 값은 이제 `kit_storage.E001` 이다: 앞에 0 이 붙은 port, port `0`, 빈 라벨(`a..test`), `-` 로 시작하거나 끝나는 라벨, 64자 이상 라벨, 대괄호 안에 IPv6 가 아닌 값.
+- **OIDC `PROVIDERS[이름]["id_token_alg"]`**: `None` 과 빈 문자열은 「비움」이고, 문자열이 아닌 값은 점검(`kit_auth.E010`)과 런타임이 모두 거부한다. 헤더 `alg` 가 어긋난 ID 토큰은 보안 기록 `detail=alg_mismatch` 와 경고 로그를 남긴다(지원하지 않는 alg 면 그렇게 적는다). 발견 문서에 관한 경고는 문서를 받을 때마다 한 번만 남는다.
+- 0.6.5 에서 올릴 때 위 항목 말고 따로 할 일은 없다. 규약 정본은 `spec/modules/auth.md`(「CIMD」·「ID 토큰 알고리즘」)·`mcp.md`·`storage.md`.
+- 같은 고침이 0.7.5(main)에도 있다. 0.7.x 로 올릴 때는 0.7.5 이상으로 올린다(0.7.4 이하에는 이 고침이 없다).

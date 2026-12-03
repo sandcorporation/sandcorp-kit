@@ -409,6 +409,8 @@ class _Refresh:
 class _RefreshGrant(grants.RefreshTokenGrant):
     TOKEN_ENDPOINT_AUTH_METHODS: ClassVar[list[str]] = AUTH_METHODS
     INCLUDE_NEW_REFRESH_TOKEN = True
+    kit_scope: str  # 이번 액세스 토큰의 스코프
+    kit_kept: str  # 패밀리에 남길 스코프
 
     def authenticate_refresh_token(self, refresh_token: str) -> _Refresh | None:
         found = issuer.find_refresh_token(refresh_token, cast(KitClient, self.request.client).row)
@@ -419,6 +421,12 @@ class _RefreshGrant(grants.RefreshTokenGrant):
         family = cast(_Refresh, self.request.refresh_token).row.family
         _check_token_resource(self.request, family.resource)
         if not family.client.active:
+            raise InvalidGrantError()
+        # 허용 목록은 그 뒤에 줄 수 있다(CIMD_SCOPES·kit_clients). 회전 전에 거부한다.
+        allowed = KitClient(family.client)
+        self.kit_kept = allowed.get_allowed_scope(family.scope)
+        self.kit_scope = allowed.get_allowed_scope(self.request.payload.scope or family.scope)
+        if not self.kit_scope:
             raise InvalidGrantError()
         self.request.kit_grant_version = issuer.lock_grant_version(
             family.user_id, family.client, family.tenant
@@ -450,11 +458,16 @@ class _RefreshGrant(grants.RefreshTokenGrant):
             if presented.replay
             else issuer.new_refresh_token(family, rotated_from=presented.value)
         )
+        held = family.scope
+        if self.kit_kept != held:
+            family.scope = self.kit_kept
+            family.save(update_fields=["scope"])
+            _record_narrowed(family.client, family.tenant, held, self.kit_kept)
         return _token_response(
             family.user,
             family.client,
             family.tenant,
-            scope or family.scope,
+            self.kit_scope,
             family.resource,
             successor,
             self.request,

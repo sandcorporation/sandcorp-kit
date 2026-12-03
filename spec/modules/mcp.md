@@ -118,7 +118,7 @@ ASGI 로 서비스하고 `Tool.handler`·`preview` 가 코루틴인 앱을 위�
 | 사람 승인 도구(`approval="human"`) | 실행하지 않고 승인 큐 제안 `{"status": "pending_approval", "proposal_id"}`(spec/modules/ai.md 「MCP 사람 승인 도구」) | `pending_approval` |
 | 확인 도구인데 `confirm_token` 없음 | 「재확인」의 미리보기 답(`isError: false`), handler 는 돌지 않는다 | `confirm_issued` |
 | `confirm_token` 을 받지 않음 | 도구 오류 `invalid_confirm_token`, 보안 기록 `mcp.confirm` | `denied` |
-| handler 안 키트 오류(갈래 `Rejected`·`NotFound`·`Conflict`·`NotPermitted`·`NeedsHuman`·`Transient`, spec/modules/core.md 「갈래」) | `result.isError = true`, `structuredContent = {"error": code, "message": message, "fields": {…}}`(`fields` 는 없으면 `{}`) | `tool_error`(`InsufficientScope`·`NotPermitted` 자신은 `denied`) |
+| handler 안 키트 오류(갈래 `Rejected`·`NotFound`·`Conflict`·`NotPermitted`·`NeedsHuman`·`Transient`, spec/modules/core.md 「갈래」) | `result.isError = true`, `structuredContent = {"error": code, "message": message, "fields": {…}}`(`fields` 는 없으면 `{}`). 키트가 지은 스코프 거부 문장(`require`)은 토큰 발급자 쪽 이름이다(auth.md 「보호 자원 메타데이터」 챌린지) | `tool_error`(`InsufficientScope`·`NotPermitted` 자신은 `denied`) |
 | handler 안 설정 오류(`ImproperlyConfigured`) | 같은 모양, `error = "internal_error"`, 운영 알림 `kit_ops_alert`(경계 `mcp-tool`) | `tool_error` |
 | handler 안 그 밖 예외 | 같은 모양, `error = "internal_error"`(예외 문장은 내보내지 않는다) | `tool_error` |
 | 성공 | `content: [{"type": "text", "text": <JSON 문자열>}]`, 반환값이 객체면 `structuredContent` 도, `isError: false` | `ok` |

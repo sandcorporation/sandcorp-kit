@@ -350,7 +350,7 @@ def _validation_message(exc: ValidationError) -> str:
     return "; ".join(str(message) for message in exc.messages) or "입력이 틀렸다"
 
 
-ScopeNamer = Callable[["HttpRequest", str], "str | None"]
+ScopeNamer = Callable[["HttpRequest | None", str], "str | None"]
 _scope_namers: list[ScopeNamer] = []
 
 
@@ -359,13 +359,19 @@ def register_scope_namer(namer: ScopeNamer) -> None:
     _scope_namers[:] = [namer]
 
 
+def outward_message(request: HttpRequest | None, error: KitError) -> str:
+    """밖에 싣는 문장. 키트가 스코프 이름으로 지은 `InsufficientScope` 만 요청의 토큰 발급자 쪽
+    이름으로 바꾼다 — HTTP 응답과 MCP 도구 결과가 같이 쓴다."""
+    if isinstance(error, InsufficientScope) and error.scope and _scope_namers:
+        return error.sentence(_scope_namers[0](request, error.scope))
+    return str(error)
+
+
 def http_answer(request: HttpRequest, error: KitError) -> JsonResponse:
     """키트 오류의 HTTP 응답 — 상태·본문 + `headers()`. 받는 쪽(감사)이 보안 기록을 남기도록
     `kit_error_answered` 를 보낸다."""
     kit_error_answered.send(sender=type(error), request=request, error=error)
-    if isinstance(error, InsufficientScope) and error.scope and _scope_namers:
-        return error.response(error.sentence(_scope_namers[0](request, error.scope)))
-    return error.response()
+    return error.response(outward_message(request, error))
 
 
 def http_config_answer(request: HttpRequest, exc: ImproperlyConfigured) -> JsonResponse:
@@ -383,9 +389,9 @@ class ToolFailure:
     code: str
 
 
-def tool_result(error: KitError) -> ToolFailure:
+def tool_result(error: KitError, request: HttpRequest | None = None) -> ToolFailure:
     """MCP 도구 오류 결과 `{code, message, fields}`(+공개 `extra`). 감사는 클래스의 `audit`."""
-    message = str(error)
+    message = outward_message(request, error)
     return ToolFailure(
         result={
             "content": [{"type": "text", "text": message}],

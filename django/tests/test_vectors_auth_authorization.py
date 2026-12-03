@@ -2,16 +2,18 @@
 
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
+from urllib.parse import urlencode
 
 import pytest
 
+from sandcorp_kit.auth import cimd
 from sandcorp_kit.auth.models import OAuthClient
-from sandcorp_kit.auth.testing import install_test_keys, pkce_pair
+from sandcorp_kit.auth.testing import install_test_keys, pkce_pair, recorded_cimd
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.models import Tenant
 from tests.oauth import auth_settings, drop_none, https, post_form, redirect_query, sign_in
 from tests.people import member
-from tests.vectors import Case, cases, load
+from tests.vectors import VECTORS, Case, cases, load
 
 VECTOR = load("auth/authorization.json")
 FIXTURES = VECTOR["fixtures"]
@@ -43,10 +45,14 @@ def test_authorization(case: Case) -> None:
     expect = case["expect"]
     clock = FixedClock(datetime(2026, 3, 1, 9, 0, tzinfo=UTC))
     settings = {"RESOURCES": FIXTURES["resources"]} | case.get("settings", {})
-    with auth_settings(**settings), use_clock(clock):
+    document = recorded_cimd(VECTORS / FIXTURES["cimd"]["document"])
+    with auth_settings(**settings), use_clock(clock), cimd.use_fetcher(document):
         params = dict(FIXTURES["authorize"], code_challenge=challenge)
         params = drop_none(params, case.get("authorize", {}))
         response = browser.get("/oauth/authorize", params)
+        if response.status_code == 200:  # 제3자 클라이언트의 동의 화면
+            allow = f"/oauth/authorize?{urlencode(params)}"
+            response = browser.post(allow, {"decision": "allow"})
         if expect["stage"] == "authorize":
             assert response.status_code == expect["status"]
             assert _error(response, expect["redirect"]) == expect["error"]
@@ -63,6 +69,8 @@ def test_authorization(case: Case) -> None:
         if expect["stage"] == "token":
             assert response.status_code == expect["status"], response.content
             assert _error(response, False) == expect["error"]
+            if "scope" in expect:
+                assert response.json()["scope"] == expect["scope"]
             return
         assert response.status_code == 200
         token = response.json()["refresh_token"]
