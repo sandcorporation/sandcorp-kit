@@ -175,9 +175,12 @@ def test_confirm_token_rejection_reasons_and_purge() -> None:
     with use_clock(clock):
         token, _ = confirm.issue("update_slot", alice, digest)
         head, _, mac = token.partition(".")
+        # 서명의 첫 글자를 바꾼다(여섯 비트가 모두 바이트에 든다). 끝 두 글자를 「AA」 로
+        # 바꾸던 앞 꼴은 원래 값이 그 꼴이면 서명이 그대로라 약 1/1000 로 깜빡였다.
+        flipped = "B" if mac[0] == "A" else "A"
         cases = {
             "malformed": ("!!!.???", "update_slot", alice, digest),
-            "signature": (f"{head}.{mac[:-2]}AA", "update_slot", alice, digest),
+            "signature": (f"{head}.{flipped}{mac[1:]}", "update_slot", alice, digest),
             "tool": (token, "create_slot", alice, digest),
             "holder": (token, "update_slot", _who("2"), digest),
             "args": (token, "update_slot", alice, confirm.args_digest({"memo": "a", "id": 2})),
