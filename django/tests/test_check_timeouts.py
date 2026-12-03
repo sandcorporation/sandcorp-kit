@@ -88,10 +88,25 @@ def one_exception(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(check, "_EXCEPTIONS", frozenset({("pr-check.yml", "postgres", "db=16")}))
 
 
-def test_exception_list_is_only_vendor_and_no_cell_gets_four_minutes() -> None:
-    assert {("pr-check.yml", "vendor", "")} == check._EXCEPTIONS
+def test_exception_list_is_whole_jobs_only_and_no_cell_gets_four_minutes() -> None:
+    assert {
+        ("pr-check.yml", "vendor", ""),
+        ("pr-check.yml", "postgres", ""),
+        ("pr-check.yml", "mysql", ""),
+    } == check._EXCEPTIONS
     for db in ("15", "16", "17"):
+        # 작업 전체 예외라 칸 식(matrix 조건)은 4 를 받지 못한다 — 숫자 4 한 줄만 허용.
         assert _codes(_CELL % (db, 4, 3), "pr-check.yml") == ["postgres:T003"]
+
+
+def test_db_jobs_have_a_temporary_four_minute_exception() -> None:
+    """PG·MySQL 칸의 임시 4분 예외(#253) — 5분은 안 되고, 다른 작업은 그대로 3분."""
+    for job in ("postgres", "mysql"):
+        four = f"jobs:\n  {job}:\n    timeout-minutes: 4\n    steps: []\n"
+        assert _codes(four, "pr-check.yml") == []
+        assert _codes(four.replace("4", "5"), "pr-check.yml") == [f"{job}:T003"]
+    other = "jobs:\n  extras:\n    timeout-minutes: 4\n    steps: []\n"
+    assert _codes(other, "pr-check.yml") == ["extras:T003"]
 
 
 @pytest.mark.usefixtures("one_exception")
@@ -152,11 +167,6 @@ def test_web_job_lost_its_exception() -> None:
     assert _codes(four.replace("4", "3"), "pr-check.yml") == []
 
 
-def test_matrix_job_is_not_exempt_as_a_whole() -> None:
-    text = "jobs:\n  postgres:\n    timeout-minutes: 4\n    steps: []\n"
-    assert _codes(text, "pr-check.yml") == ["postgres:T003"]
-
-
 def test_four_space_indent_is_read() -> None:
     text = (
         "jobs:\n    a:\n        runs-on: x\n        steps: []\n    b:\n        timeout-minutes: 9\n"
@@ -191,5 +201,9 @@ def test_main_exits_nonzero_when_a_folder_file_has_no_jobs(tmp_path: Path) -> No
 def test_exceptions_can_only_shrink() -> None:
     """임시 4분 예외(#161)는 빼는 것만 된다 — 더하려면 이 시험의 목록을 고쳐야 하니 리뷰에 걸린다.
     목록에 한 줄 더하고 워크플로를 4 로 바꾸면 검사(`check_timeouts.py`)만으로는 통과한다."""
-    allowed: set[tuple[str, str, str]] = {("pr-check.yml", "vendor", "")}
+    allowed: set[tuple[str, str, str]] = {
+        ("pr-check.yml", "vendor", ""),
+        ("pr-check.yml", "postgres", ""),
+        ("pr-check.yml", "mysql", ""),
+    }
     assert set(check._EXCEPTIONS) <= allowed
