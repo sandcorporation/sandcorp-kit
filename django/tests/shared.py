@@ -249,16 +249,13 @@ def close_all() -> None:
     _close_from(0)
 
 
-@pytest.hookimpl(wrapper=True)
-def pytest_fixture_setup(
-    fixturedef: Any, request: pytest.FixtureRequest
-) -> Generator[None, Any, Any]:
+@pytest.hookimpl(tryfirst=True)
+def pytest_fixture_setup(fixturedef: Any, request: pytest.FixtureRequest) -> None:
     """시험의 `db` fixture 가 돌기 바로 앞(시험 DB 는 이미 만들어졌다)에서 이 시험이 쓸 공유 행만
     열어 둔다 — 안 쓰거나 transactional 이면 닫는다. 시험의 세이브포인트가 공유 트랜잭션 안쪽에
-    놓이게 하는 자리다."""
+    놓이게 하는 자리다. 감싸는 훅이 아니라 값을 돌려주지 않는 훅이라 fixture 마다의 비용이 작다."""
     if fixturedef.argname == "_django_db_helper":
         _prepare(request)
-    return (yield)
 
 
 def _prepare(request: pytest.FixtureRequest) -> None:

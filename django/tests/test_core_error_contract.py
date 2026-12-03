@@ -590,6 +590,15 @@ def test_error_code_check_skips_modules_of_missing_extras(monkeypatch: pytest.Mo
     checks._import_kit_modules()
 
 
+def test_error_code_check_walks_the_disk_once_per_package() -> None:
+    """모듈 이름 목록은 패키지마다 한 번만 만든다 — 두 번째 점검은 캐시에서 읽는다(#227)."""
+    checks._import_kit_modules()
+    before = checks._module_names.cache_info()
+    checks._import_kit_modules()
+    after = checks._module_names.cache_info()
+    assert after.misses == before.misses and after.hits > before.hits
+
+
 def _module_imports(monkeypatch: pytest.MonkeyPatch, body: Callable[[], object]) -> None:
     """설치된 키트 앱 모듈 `sandcorp_kit.mcp.http` 의 import 를 `body()` 로 바꾼다."""
     real = importlib.import_module

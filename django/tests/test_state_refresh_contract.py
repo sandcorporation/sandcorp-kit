@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import time
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -24,7 +23,7 @@ from sandcorp_kit.core.state import (
     make_refresh_store,
 )
 from tests.oauth import oauth_client
-from tests.state_backends import REFRESH_BACKENDS, race, redis_url, skip_reason
+from tests.state_backends import REFRESH_BACKENDS, race, redis_url, skip_reason, wait_for
 
 T0 = datetime(2026, 3, 1, 9, 0, tzinfo=UTC)
 TTL = timedelta(days=30)
@@ -119,10 +118,15 @@ pytestmark = pytest.mark.django_db
 SHORT = timedelta(milliseconds=200)  # redis 의 키 TTL 은 실시간이라 첫 토큰만 짧게 둔다
 
 
-def _pass_real_ttl(backend: str) -> None:
-    """redis 의 실시간 TTL 이 `SHORT` 를 넘기게 기다린다(db·memory 는 `at` 뿐이라 안 기다린다)."""
-    if backend == "redis":
-        time.sleep(SHORT.total_seconds() * 2)
+def _pass_real_ttl(backend: str, store: RefreshTokenStore) -> None:
+    """redis 의 실시간 TTL 이 `SHORT` 를 넘기게 기다린다(db·memory 는 `at` 뿐이라 안 기다린다).
+    서버 시계로 `SHORT` 만 사는 키를 두고 그 키가 사라지는 사건을 본다 — 고정 sleep 이 아니다."""
+    if backend != "redis":
+        return
+    client = store._r  # type: ignore[attr-defined]
+    sentinel = f"{store._p}sentinel:{uuid.uuid4().hex}"  # type: ignore[attr-defined]
+    client.set(sentinel, "1", px=int(SHORT.total_seconds() * 1000))
+    assert wait_for(lambda: not client.exists(sentinel), timeout=5.0)
 
 
 # ── 발급·회전·재사용 ──────────────────────────────────────────────────────
@@ -321,7 +325,7 @@ def test_revoke_matching_finds_a_family_rotated_past_its_first_ttl(
             successor_expires_at=T0 + TTL,
         )
         assert rotated.outcome is Outcome.OK
-    _pass_real_ttl(backend)
+    _pass_real_ttl(backend, store)
     later = T0 + timedelta(seconds=1)
     assert store.client_pks_with_families() == {world.client, world.other_client}
     assert store.revoke_matching(reason="x", at=later, user_pk=world.user) == 1
@@ -337,7 +341,7 @@ def test_reuse_of_a_used_token_after_its_own_expiry_still_revokes_the_family(
     """쓴 토큰은 그 자신의 만료가 지나도 패밀리가 사는 동안 「쓴 토큰」으로 남는다(재사용 감지)."""
     family_id = _open(store, world, "t1", ttl=SHORT)
     assert _rotate(store, world, "t1", "t2", at=T0 + SHORT / 4) is Outcome.OK
-    _pass_real_ttl(backend)
+    _pass_real_ttl(backend, store)
     later = T0 + timedelta(seconds=1)
     assert _rotate(store, world, "t1", "x", at=later) is Outcome.REUSED
     looked = store.lookup("t2")
@@ -435,7 +439,7 @@ def test_start_family_never_shortens_an_index_ttl(
     _open(store, world, "long1")
     _rotate(store, world, "long1", "long2")
     _open(store, world, "short1", ttl=SHORT)
-    _pass_real_ttl(backend)
+    _pass_real_ttl(backend, store)
     later = T0 + timedelta(seconds=1)
     assert store.revoke_matching(reason="x", at=later, user_pk=world.user) >= 1
     assert store.find("long2", client_pk=world.client, at=later).outcome is Outcome.INVALID
