@@ -258,3 +258,45 @@ def test_workflow_runs_only_the_postgresql_16_cell_in_random_order() -> None:
     dev = pyproject.split("[dependency-groups]")[1].split("[tool.uv]")[0]
     assert "pytest-random-order" in dev
     assert "pytest-random-order" not in dependencies + extras
+
+
+def test_workflow_web_skips_ui_install_on_a_node_modules_cache_hit() -> None:
+    """node_modules 캐시(키에 `ui/` 내용)가 적중하면 `ui` 설치·빌드·`npm ci` 를 건너뛴다(#192) —
+    복사된 `@sandcorp-kit/ui`(빌드 결과 포함)가 그 캐시에 있다."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    web = text[text.index("\n  web:") : text.index("\n  vendor:")]
+
+    guarded = web.split('if [ "$NM_HIT" != true ]; then')[1].split("\n          fi")[0]
+    assert "pnpm install --frozen-lockfile && pnpm build" in guarded
+    assert "npm ci --no-audit --no-fund" in guarded
+    assert "pnpm install" not in web.replace(guarded, "")
+
+
+def test_workflow_web_keeps_the_next_cache_in_the_one_tools_cache() -> None:
+    """`.next/cache` 는 따로 복원·저장하지 않고 웹 도구 캐시 한 항목에 든다(#192)."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    web = text[text.index("\n  web:") : text.index("\n  vendor:")]
+
+    assert "django/example/web/.next/cache" in web.split("key: web-tools-")[0]
+    assert "key: next-" not in web
+    # 캐시 단계는 도구 한 항목 + node_modules 복원·저장(셋)뿐이다.
+    assert web.count("uses: actions/cache@") == 1
+    assert web.count("uses: actions/cache/restore@") == 1
+    assert web.count("uses: actions/cache/save@") == 1
+
+
+def test_workflow_web_starts_next_servers_after_the_build_and_playwright_reuses_them() -> None:
+    """Next 서버 다섯을 빌드 직후 백그라운드로 띄워 린트·타입 기다림과 겹치고, Playwright 는
+    `KIT_E2E_NEXT_UP` 일 때 받는다(포트·타입은 설정과 같다)."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    web = text[text.index("\n  web:") : text.index("\n  vendor:")]
+    config = (ROOT / "django/example/web/playwright.config.ts").read_text(encoding="utf-8")
+
+    build = web.split("npm run build\n")[1].split('wait "$check"')[0]
+    assert 'setsid npx next start -p "$port"' in build and "port=3101" in build
+    for theme in ("t1-classic", "t2-minimal", "t3-dark", "t4-dense", "t5-mobile"):
+        assert theme in build
+        assert f'"{theme}"' in config  # 설정의 타입 순서(포트 = 3101 + 순번)와 같다
+    assert 'KIT_E2E_NEXT_UP: "1"' in web
+    assert 'process.env.KIT_E2E_NEXT_UP === "1"' in config
+    assert "reuseExistingServer: nextUp" in config

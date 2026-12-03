@@ -52,3 +52,9 @@
 - **무작위 순서**: PostgreSQL 16 칸이 `pytest-random-order`(개발 의존성, MIT — 런타임·extras 에 넣지 않는다)로 상시 무작위 순서로 돈다. 시드는 로그 머리에 나오고 `--random-order-seed=<값>` 으로 재현한다. 섞는 것은 Django 와 같은 묶음(롤백 시험 → transactional 시험 → DB 안 쓰는 시험) 안에서만이다 — transactional 시험의 flush 가 마이그레이션 자료를 지운다.
 - 시험이 `settings` 를 직접 대입하면 그것을 시험 끝에 걷는 것은 시험마다 거는 `_fast_password_hasher` 의 `override_settings` 겹이다 — 세션 fixture 로 올리지 않는다.
 - `world` 류 fixture 를 틀 위로 옮긴 모듈은 `django/tests` 와 `example/tests` 에 걸친다(`example/tests` 는 납품 묶음에도 들어가므로 `tests/shared.py` 도 `kit_vendor.DEMO_TEST_HELPERS` 로 함께 간다). 로그인한 `Client`·가짜 시계·가짜 채널·`override` 같은 메모리 객체는 모듈에서 만들지 않고 `enter` 가 시험마다 만든다. 별도 연결·스레드를 쓰는 시험(`transaction=True`)은 `shared_fixture` 의 새로 만들기 길을 탄다.
+
+## 데모 웹 칸의 고정 단계
+
+- `node_modules` 캐시(키에 `ui/` 내용 해시)가 적중하면 `ui` 설치·빌드와 `npm ci` 를 건너뛴다 — 복사된 `@sandcorp-kit/ui`(빌드 결과 포함)가 그 캐시에 있다.
+- Next 빌드 캐시(`.next/cache`)는 웹 도구 캐시 한 항목(pnpm 저장소·브라우저·글꼴)에 든다 — 따로 복원·저장하는 단계 둘이 없다.
+- Next 서버 다섯(타입마다 하나, 포트 3101~)을 빌드 직후 린트·타입 기다림과 겹쳐 띄우고, Playwright 는 `KIT_E2E_NEXT_UP=1` 일 때 떠 있는 서버를 받는다(`reuseExistingServer`). 시험·타입 다섯·`workers: 1` 은 그대로다.

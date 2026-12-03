@@ -17,6 +17,8 @@ const THEMES: readonly Theme[] = picked.length
 const DJANGO_PORT = 8765;
 // CI 는 Django(마이그레이션·씨앗)를 설치와 겹쳐 미리 띄운다(`KIT_E2E_DJANGO_UP=1`, pr-check.yml `web`).
 const djangoUp = process.env.KIT_E2E_DJANGO_UP === "1";
+// CI 는 Next 서버 다섯도 빌드 직후 미리 띄운다(`KIT_E2E_NEXT_UP=1`) — 떠 있는 서버를 받는다.
+const nextUp = process.env.KIT_E2E_NEXT_UP === "1";
 // 시험마다 새 브라우저 컨텍스트 대신 한 컨텍스트를 비워서(쿠키·저장소·가로채기·창 크기) 다시 쓴다 —
 // Playwright 의 컨텍스트 재사용 모드. HTTP·코드 캐시가 남아 화면마다 JS 를 다시 받고 컴파일하지 않는다.
 // 앱은 쿠키 말고 브라우저 저장소를 쓰지 않는다. 워커는 프로젝트마다 따로라 타입·창 설정이 섞이지 않는다.
@@ -82,7 +84,7 @@ export default defineConfig({
       url: `http://localhost:${port(theme)}/login`,
       env: { KIT_THEME: theme, DJANGO_URL: `http://127.0.0.1:${DJANGO_PORT}` },
       timeout: 60_000,
-      reuseExistingServer: false,
+      reuseExistingServer: nextUp,
     })),
   ],
 });
