@@ -109,9 +109,14 @@ def check_paths(paths: Iterable[Path]) -> list[Violation]:
     violations: list[Violation] = []
     for path in python_files(paths):
         text = path.read_text(encoding="utf-8")
+        subscribers = path.name == SUBSCRIBER_FILE
+        # 규칙은 get_connection 호출(F001)과 구독자 파일의 import(F002)뿐이다 — 해당 없는 파일은
+        # 구문 분석을 건너뛴다(저장소 전체 파일을 다 파싱하면 CPU 가 시험 한도에 닿는다).
+        if not subscribers and "get_connection" not in text:
+            continue
         lines = text.splitlines()
         tree = ast.parse(text, filename=str(path))
-        for violation in check_tree(tree, str(path), subscribers=path.name == SUBSCRIBER_FILE):
+        for violation in check_tree(tree, str(path), subscribers=subscribers):
             if not _ALLOW_REASON.search(lines[violation.line - 1]):
                 violations.append(violation)
     return sorted(violations)
