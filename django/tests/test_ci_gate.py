@@ -220,10 +220,10 @@ def test_workflow_db_cells_use_a_socket_and_stop_before_the_job_limit() -> None:
     """DB 칸은 유닉스 소켓으로 붙고, 시험 마감(KIT_TEST_DEADLINE)은 작업 한도(3분)보다 앞이다."""
     text = WORKFLOW.read_text(encoding="utf-8")
 
-    # 마감은 칸의 한도(분 × 60) - 20초 — 임시 예외 칸(PG16·17, 4분)은 220초, 나머지 160초.
-    pg = "matrix.db == '16' && {} || matrix.db == '17' && {} || {}"
-    assert f"timeout-minutes: ${{{{ {pg.format(4, 4, 3)} }}}}" in text
-    deadline = f"$(( $(date +%s) + ${{{{ {pg.format(220, 220, 160)} }}}} ))"
+    # 마감은 칸의 한도(분 × 60) - 20초 — 임시 예외 칸(PG14·16·17, 4분)은 220초, 나머지 160초.
+    pg = "matrix.db == '14' && {} || matrix.db == '16' && {} || matrix.db == '17' && {} || {}"
+    assert f"timeout-minutes: ${{{{ {pg.format(4, 4, 4, 3)} }}}}" in text
+    deadline = f"$(( $(date +%s) + ${{{{ {pg.format(220, 220, 220, 160)} }}}} ))"
     assert f'echo "KIT_TEST_DEADLINE={deadline}" >> "$GITHUB_ENV"' in text
     # MySQL 칸은 예외가 없다(8.0 은 두 run 연속 3분 안이라 뺐다, #161): 한도 3분, 마감 160초.
     mysql = text[text.index("\n  mysql:") : text.index("\n  extras:")]

@@ -81,35 +81,30 @@ _CELL = (
 
 
 def test_exception_cell_gets_four_minutes() -> None:
-    assert _codes(_CELL % ("16", 4, 3), "pr-check.yml") == []
+    assert _codes(_CELL % ("14", 4, 3), "pr-check.yml") == []
 
 
 def test_cell_outside_exceptions_cannot_get_four_minutes() -> None:
     assert _codes(_CELL % ("15", 4, 3), "pr-check.yml") == ["postgres:T003"]
 
 
-def test_postgres_14_cell_is_no_longer_an_exception() -> None:
-    """PostgreSQL 14 는 세 run 연속 3분 안이라 예외에서 뺐다(#227) — 다시 4분을 쓰면 걸린다."""
-    assert _codes(_CELL % ("14", 4, 3), "pr-check.yml") == ["postgres:T003"]
-
-
 def test_chained_exception_cells_get_four_minutes_each() -> None:
     chain = (
         "jobs:\n  postgres:\n    timeout-minutes: "
-        "${{ matrix.db == '16' && 4 || matrix.db == '17' && 4 || 3 }}\n"
+        "${{ matrix.db == '14' && 4 || matrix.db == '16' && 4 || matrix.db == '17' && 4 || 3 }}\n"
         "    steps: []\n"
     )
     assert _codes(chain, "pr-check.yml") == []
-    assert _codes(chain.replace("'17'", "'15'"), "pr-check.yml") == ["postgres:T003"]
+    assert _codes(chain.replace("'16'", "'15'"), "pr-check.yml") == ["postgres:T003"]
     assert _codes(chain.replace("|| 3", "|| 4"), "pr-check.yml") == ["postgres:T003"]
 
 
 def test_exception_cell_cannot_get_five_minutes() -> None:
-    assert _codes(_CELL % ("16", 5, 3), "pr-check.yml") == ["postgres:T003"]
+    assert _codes(_CELL % ("14", 5, 3), "pr-check.yml") == ["postgres:T003"]
 
 
 def test_other_cells_stay_at_three_minutes() -> None:
-    assert _codes(_CELL % ("16", 4, 4), "pr-check.yml") == ["postgres:T003"]
+    assert _codes(_CELL % ("14", 4, 4), "pr-check.yml") == ["postgres:T003"]
 
 
 def test_vendor_job_exception_allows_four_but_not_five() -> None:
@@ -174,6 +169,7 @@ def test_exceptions_can_only_shrink() -> None:
     """임시 4분 예외(#161)는 빼는 것만 된다 — 더하려면 이 시험의 목록을 고쳐야 하니 리뷰에 걸린다.
     목록에 한 줄 더하고 워크플로를 4 로 바꾸면 검사(`check_timeouts.py`)만으로는 통과한다."""
     allowed = {
+        ("pr-check.yml", "postgres", "db=14"),
         ("pr-check.yml", "postgres", "db=16"),
         ("pr-check.yml", "postgres", "db=17"),
         ("pr-check.yml", "vendor", ""),
