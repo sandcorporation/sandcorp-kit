@@ -41,6 +41,7 @@ receiver(쓰는 쪽) 판정: `<Model>.objects`·`_default_manager` 사슬, 한 �
 from __future__ import annotations
 
 import ast
+import gc
 import re
 import sys
 from collections import Counter
@@ -155,15 +156,32 @@ _WALKED: dict[int, tuple[ast.Module, dict[type, list[ast.AST]]]] = {}
 _IMPORTS = (ast.Import, ast.ImportFrom)
 
 
+def _children(node: ast.AST) -> list[ast.AST]:
+    """`ast.iter_child_nodes` 와 같은 자식 목록(차례 포함) — 필드 이름 짝짓기를 건너뛴 판."""
+    out: list[ast.AST] = []
+    for name in node._fields:
+        value = getattr(node, name, None)
+        if isinstance(value, ast.AST):
+            out.append(value)
+        elif isinstance(value, list):
+            out.extend(item for item in value if isinstance(item, ast.AST))
+    return out
+
+
 def _nodes(tree: ast.Module, *types: type) -> list[ast.AST]:
     """파일 하나의 노드 중 `types` 인 것(차례 유지) — 여러 규칙이 같은 트리를 다시 훑지 않게
     한 번만 모아 종류별로 나눠 둔다."""
     found = _WALKED.get(id(tree))
     if found is None or found[0] is not tree:
         by_type: dict[type, list[ast.AST]] = {}
-        for i, node in enumerate(ast.walk(tree)):
+        # `ast.walk` 와 같은 너비 우선 차례 — 자식 목록을 남겨 `_scope_nodes` 가 다시 만들지 않는다.
+        queue: list[ast.AST] = [tree]
+        for i, node in enumerate(queue):
             node._kit_order = i  # type: ignore[attr-defined]
             by_type.setdefault(type(node), []).append(node)
+            children = _children(node)
+            node._kit_children = children  # type: ignore[attr-defined]
+            queue.extend(children)
         found = (tree, by_type)
         _WALKED[id(tree)] = found
     lists = [found[1].get(t, []) for t in types]
@@ -862,16 +880,19 @@ def _class_attr(node: ast.ClassDef | None, name: str) -> ast.expr | None:
 
 def _scope_nodes(node: ast.AST) -> Iterator[ast.AST]:
     """범위 안의 노드 — 안쪽 함수·클래스는 그 자체만 내고 속으로 들어가지 않는다."""
-    stack = list(ast.iter_child_nodes(node))
-    stack.reverse()
+    stack = _kids(node)[::-1]
     while stack:
         child = stack.pop()
         yield child
         if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             continue
-        grand = list(ast.iter_child_nodes(child))
-        grand.reverse()
-        stack.extend(grand)
+        stack.extend(_kids(child)[::-1])
+
+
+def _kids(node: ast.AST) -> list[ast.AST]:
+    """`_nodes` 가 남긴 자식 목록(없으면 새로 만든다)."""
+    found: list[ast.AST] | None = getattr(node, "_kit_children", None)
+    return found if found is not None else _children(node)
 
 
 def _in_scope(path: Path, tree: ast.Module, index: Index) -> bool:
@@ -955,10 +976,15 @@ def check_paths(paths: Iterable[Path]) -> list[Violation]:
 
 
 def check_parsed(parsed: Parsed) -> list[Violation]:
+    # 노드 수십만 개를 만드는 동안 순환 수거가 큰 힙(시험 묶음 한가운데)을 계속 훑지 않게 끈다.
+    was_enabled = gc.isenabled()
+    gc.disable()
     try:
         return _check_parsed(parsed)
     finally:
         _WALKED.clear()
+        if was_enabled:
+            gc.enable()
 
 
 def _check_parsed(parsed: Parsed) -> list[Violation]:
