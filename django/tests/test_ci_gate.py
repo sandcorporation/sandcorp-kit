@@ -241,3 +241,20 @@ def test_workflow_db_cells_use_a_socket_and_stop_before_the_job_limit() -> None:
     assert "      - run: ../tools/ci-wait-apt.sh\n" not in text
     assert text.count("../tools/ci-wait-apt.sh") == 1
     assert text.count("KIT_TEST_APT_STATUS: ${{ runner.temp }}/apt.status") == 2
+
+
+def test_workflow_runs_only_the_postgresql_16_cell_in_random_order() -> None:
+    """무작위 순서(pytest-random-order, 개발 의존성)는 PostgreSQL 16 칸에서만 켠다(#192) — 시드는
+    로그 머리에 나온다. 키트의 런타임 의존성·extras 에는 넣지 않는다."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    pg = text[text.index("\n  postgres:") : text.index("\n  mysql:")]
+    mysql = text[text.index("\n  mysql:") : text.index("\n  extras:")]
+
+    assert "${{ matrix.db == '16' && '--random-order' || '' }}" in pg
+    assert "random-order" not in mysql
+    pyproject = (ROOT / "django" / "pyproject.toml").read_text(encoding="utf-8")
+    dependencies = pyproject.split("[project.optional-dependencies]")[0]
+    extras = pyproject.split("[project.optional-dependencies]")[1].split("[dependency-groups]")[0]
+    dev = pyproject.split("[dependency-groups]")[1].split("[tool.uv]")[0]
+    assert "pytest-random-order" in dev
+    assert "pytest-random-order" not in dependencies + extras

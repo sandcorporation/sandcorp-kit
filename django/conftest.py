@@ -89,6 +89,46 @@ def pytest_runtest_makereport(
 _security_writes_seen = 0
 
 
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """무작위 순서(`--random-order`)를 켜도 pytest-django 의 순서(Django 와 같다: 롤백 시험 →
+    transactional 시험 → DB 안 쓰는 시험)는 지킨다 — transactional 시험의 flush 가 마이그레이션 자료
+    (`kit_core_opssettings` 전역 행 등)를 지우므로 그 뒤에 도는 롤백 시험이 이 행에 기대면 안 된다.
+    섞는 것은 그 묶음 안에서만이다(안정 정렬이라 섞이지 않은 실행에서는 아무것도 바꾸지 않는다)."""
+    from django.test import TestCase, TransactionTestCase
+
+    def rank(item: pytest.Item) -> int:
+        cls = getattr(item, "cls", None)
+        if cls is not None and issubclass(cls, TransactionTestCase):
+            return 0 if issubclass(cls, TestCase) else 1
+        marker = item.get_closest_marker("django_db")
+        names = getattr(item, "fixturenames", [])
+        transactional = "transactional_db" in names or "live_server" in names
+        uses_db = "db" in names
+        if marker is not None:
+            uses_db = True
+            args = {**dict(zip(("transaction", "reset_sequences"), marker.args, strict=False))}
+            args.update(marker.kwargs)
+            transactional = transactional or bool(
+                args.get("transaction") or args.get("reset_sequences")
+            )
+        if transactional:
+            return 1
+        return 0 if uses_db else 2
+
+    items.sort(key=rank)
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """모듈 범위 공유 준비 틀(`tests/shared.py`, #192)을 플러그인으로 건다. 틀이 없는 곳
+    (납품 묶음)은 건너뛴다."""
+    try:
+        from tests import shared
+    except ImportError:
+        return
+    config.pluginmanager.register(shared, "kit-shared-rows")
+
+
 @pytest.fixture(scope="session")
 def kit_and_demo_parsed() -> dict[Path, tuple[str, ast.Module]]:
     """`src`·`example` 의 파일 원문·구문 트리 — 저장소를 훑는 검사 시험(`tools/check_*.py`)이
@@ -181,13 +221,11 @@ def _forget_security_log(
     _security_writes_seen = separate_writes()
 
 
-@pytest.fixture(autouse=True, scope="session")
-def _fast_password_hasher(
-    django_test_environment: None, _guarded_locmem_mail: None, _kit_testing: None
-) -> Generator[None, None, None]:
-    """시험에서만 빠른 해시(세션에 한 번 — 시험마다 켜고 끄면 설정 신호가 두 번씩 돈다, #192).
-    운영 설정은 Django 기본을 쓴다. 다른 세션 설정 손질(메일 가드·`TESTING`)이 끝난 뒤에 겹쳐 올려
-    그 손질이 이 층에 얹히지 않게 한다."""
+@pytest.fixture(autouse=True)
+def _fast_password_hasher() -> Generator[None, None, None]:
+    """시험에서만 빠른 해시. 운영 설정은 Django 기본을 쓴다. 시험마다 거는 이 겹은 시험이 `settings`
+    를 직접 대입한 것도 시험 끝에 같이 걷어 주는 격리 그물이기도 하다 — 세션에 한 번만 걸면 그
+    대입이 뒤 시험으로 샌다(무작위 순서에서 드러났다, #192)."""
     from django.test import override_settings
 
     with override_settings(PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"]):
@@ -297,13 +335,41 @@ def _await_documents_runtime() -> None:
         raise RuntimeError(_apt_outcome)
 
 
+_renderer_modules: dict[str, bool] = {}
+
+
+def _renders_documents(item: pytest.Item) -> bool:
+    """이 시험 모듈이 문서 렌더러를 쓰는가(모듈 원문에 `documents` 가 보이면) — 모듈마다 한 번만."""
+    module = getattr(item, "module", None)
+    path = getattr(module, "__file__", None)
+    if path is None:
+        return False
+    if path not in _renderer_modules:
+        try:
+            text = Path(path).read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+        _renderer_modules[path] = "documents" in text
+    return _renderer_modules[path]
+
+
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    """문서를 렌더링하는 시험 모듈의 첫 시험 앞(시험 본문 CPU 한도 밖)에서 렌더러를 미리 띄운다.
+    렌더러는 WeasyPrint 를 적재하느라 첫 렌더링이 1~1.5초(CI) 걸린다 — 미리 띄워 두면 다른
+    프로세스에서 일이 먼저 끝나 있다(시험이 죽이거나 내려도 다음 렌더링이 새로 띄운다). apt 설치를
+    기다려야 하면(`_await_documents_runtime`) 이 자리에서 기다린다 — 문서 시험이 아닌 시험이 그동안
+    먼저 돈다(#192)."""
+    if not _renders_documents(item):
+        return
+    from sandcorp_kit.documents import render
+
+    if render._use_forkserver():
+        render._get_forkserver()
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _prestarted_renderer(_kit_testing: None) -> Generator[None]:
-    """문서 렌더러(미리 띄운 forkserver)는 WeasyPrint 를 적재하느라 첫 렌더링이 1~1.5초(CI) 걸린다.
-    시험 시작에 띄워 두면 다른 프로세스에서 일이 먼저 끝나 있다(시험이 죽이거나 내려도 다음 렌더링이
-    새로 띄운다). apt 설치를 기다려야 하면(`_await_documents_runtime`) 띄우는 일을 뒷 스레드에 맡겨
-    시험이 그동안 돈다 — 문서를 렌더링하는 시험이 먼저 오면 같은 문에서 같이 기다린다.
-    """
+    """렌더러 자식을 띄우는 세 곳(`render._env()`)에 apt 설치 기다림 문을 걸고 끝에서 내린다."""
     from sandcorp_kit.documents import render
 
     original_env = render._env
@@ -312,26 +378,10 @@ def _prestarted_renderer(_kit_testing: None) -> Generator[None]:
         _await_documents_runtime()
         return original_env()
 
-    failure: list[BaseException] = []
-
-    def prestart() -> None:
-        try:
-            if render._use_forkserver():
-                render._get_forkserver()
-        except BaseException as exc:  # 시험 끝에서 알린다
-            failure.append(exc)
-
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(render, "_env", gated_env)
-        starter = threading.Thread(target=prestart, name="prestart-renderer", daemon=True)
-        starter.start()
-        try:
-            yield
-        finally:
-            starter.join(_APT_WAIT_SECONDS + 10)
-            render.stop_forkserver()
-    if failure:
-        raise failure[0]
+        yield
+        render.stop_forkserver()
 
 
 @pytest.fixture(autouse=True, scope="session")

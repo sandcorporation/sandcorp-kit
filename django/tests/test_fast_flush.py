@@ -62,17 +62,18 @@ def test_fast_flush_leaves_the_state_a_full_flush_leaves() -> None:
     assert kit.fast_flush(connection, tracker) is True
     fast = kit._counts(connection, kit._flush.tables)
 
-    # 같은 쓰기를 전체 flush 로 비운 뒤와 표별 행 수를 견준다. flush 는 마이그레이션 자료(행이 있던
-    # 표 중 post_migrate 가 다시 안 만드는 것)까지 지우므로, 같은 표는 같고 flush 쪽이 더 비어 있다.
+    # 같은 쓰기를 전체 flush 로 비운 뒤와 표별 행 수를 견준다. 시험 본문 안에서는 post_migrate 를
+    # 돌리지 않는다(`_isolated_ext` 가 건 등록부로 전역 역할을 다시 동기화하면 달라진다 — 시험 끝의
+    # 진짜 teardown 이 제 자리에서 돈다). flush 는 시작 때 행이 있던 표까지 비우므로, 쓴 표는 둘 다
+    # 0 이고 새 방식은 거기에 시작 상태(행이 있던 표)를 그대로 둔다.
     _write_some_rows()
-    call_command("flush", verbosity=0, interactive=False, database="default")
+    call_command(
+        "flush", verbosity=0, interactive=False, database="default", inhibit_post_migrate=True
+    )
     full = kit._counts(connection, kit._flush.tables)
 
-    assert fast == before
-    assert {name: n for name, n in full.items() if name in fast} == {
-        name: n for name, n in fast.items() if name in full
-    }
-    assert set(fast) - set(full) <= {"kit_core_opssettings"}
+    assert fast == before and full == {}
+    assert {"kit_core_tenant", "auth_user"}.isdisjoint(fast)
 
 
 @pytest.mark.parametrize(

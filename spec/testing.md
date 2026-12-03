@@ -23,7 +23,7 @@
 ## 시험 앞 시간
 
 - DB 칸의 apt 설치(HarfBuzz 부분집합, 문서 렌더러 전용)는 시험 시작 앞에서 기다리지 않는다. conftest 의 문(`_await_documents_runtime`)이 문서 렌더러 자식을 처음 띄우는 자리(`render._env()`, 자식을 띄우는 세 곳 모두)에서 상태 파일(`KIT_TEST_APT_STATUS`, CI 는 `$RUNNER_TEMP/apt.status`)을 기다린다 — 그 사이 다른 시험이 먼저 돈다. 설치가 실패했거나 120초 안에 끝나지 않으면 그 자리의 시험이 실패한다(조용히 느린 글꼴 길로 넘어가지 않는다).
-- 미리 띄운 렌더러(forkserver)는 뒷 스레드가 띄운다 — 문을 지나야 하므로 apt 가 끝난 뒤에 뜬다.
+- 미리 띄운 렌더러(forkserver)는 문서를 쓰는 시험 모듈의 첫 시험 앞(본문 CPU 한도 밖)에서 띄운다 — 문을 지나므로 apt 가 끝난 뒤에 뜨고, 문서 시험이 아닌 시험은 그동안 먼저 돈다.
 
 ## transactional 시험의 teardown
 
@@ -38,5 +38,16 @@
 
 ## 시험당 고정 비용·실시간 기다림
 
-- 모든 시험이 치르는 `autouse` fixture 는 시험당 0.1ms 안쪽이어야 한다(`pytest_probe` 의 「시험당 상시 고정 비용」으로 잰다). 세션에 한 번이면 되는 것(빠른 해시 설정)은 세션 fixture 로, 건마다 새로 열던 별도 연결(보안 기록 지우기)은 세션 동안 열어 둔다.
+- 모든 시험이 치르는 `autouse` fixture 는 시험당 0.1ms 안쪽이어야 한다(`pytest_probe` 의 「시험당 상시 고정 비용」으로 잰다). 건마다 새로 열던 별도 연결(보안 기록 지우기)은 세션 동안 열어 둔다. 빠른 해시 설정은 시험마다 겹을 거는 그대로 둔다 — 그 겹이 시험이 `settings` 를 직접 대입한 것을 시험 끝에 걷어 주는 격리 그물이기도 하다.
 - 만료·기다림을 시험하는 계약 시험은 고정 `sleep` 을 두지 않는다. 프로세스 안 백엔드(상태 캐시 `db`·`memory`, 잠금 `memory`)는 가짜 시계(`tests/state_backends.py` `ManualClock`·`manual_clock`·`pass_time`)로 시간을 돌려 기다리지 않고, 서버 시계를 쓰는 백엔드(Redis, `db` 잠금의 타이머)는 실제 시간을 사건(값이 사라짐·잡힘)으로 기다린다. 「기다리는 쪽이 아직 못 끝냈다」를 보일 때는 서버의 잠금 대기(`wait_blocked`)를 사건으로 삼는다.
+
+## 모듈 범위 공유 준비와 격리
+
+같은 테넌트·사용자·멤버십·시드를 시험마다 다시 만들던 `world` 류 fixture 를 모듈에서 한 번만 만든다(`django/tests/shared.py`, `shared_fixture(build, enter, name=…)`).
+
+- 모듈의 첫 시험이 `db` fixture 를 돌리기 바로 앞에서 바깥 `atomic()` 을 열고 `build()` 가 행을 만든다. 시험마다의 `db` 는 그 안에서 세이브포인트로 돈다(Django `TestCase.setUpClass` 와 같은 꼴). 모듈이 끝나면(또는 아래에서 닫으면) 롤백한다.
+- **DB 행만 공유한다.** 시계(`FixedClock`)·`with_tenant` 같은 컨텍스트 변수는 `enter` 가 시험마다 다시 건다. 시험에는 공유 값의 깊은 복사를 준다.
+- 공유하지 않는 시험: transactional 시험, 공유 fixture 를 안 쓰는 시험(그 앞에서 공유를 닫는다 — 안 그러면 공유 행이 보인다), 별도 연결·스레드로 쓰는 시험. 이때 `shared_fixture` 는 시험 몫으로 새로 만든다(예전 함수 범위 fixture 와 같다).
+- **지문 검사**: 공유 준비가 쓴 표마다 행 전체의 해시를 만들어 두고 시험마다 끝난 뒤 같은지 본다. 다르면 그 시험을 실패(teardown error)시키고 공유를 닫는다(다음 시험이 다시 만든다). 보안 기록 표(`kit_audit_event`·`kit_audit_chain_head`)는 별도 연결로 커밋돼 늘 수 있으므로 만들 때의 행이 그대로 있는지만 본다.
+- **무작위 순서**: PostgreSQL 16 칸이 `pytest-random-order`(개발 의존성, MIT — 런타임·extras 에 넣지 않는다)로 상시 무작위 순서로 돈다. 시드는 로그 머리에 나오고 `--random-order-seed=<값>` 으로 재현한다. 섞는 것은 Django 와 같은 묶음(롤백 시험 → transactional 시험 → DB 안 쓰는 시험) 안에서만이다 — transactional 시험의 flush 가 마이그레이션 자료를 지운다.
+- 시험이 `settings` 를 직접 대입하면 그것을 시험 끝에 걷는 것은 시험마다 거는 `_fast_password_hasher` 의 `override_settings` 겹이다 — 세션 fixture 로 올리지 않는다.
