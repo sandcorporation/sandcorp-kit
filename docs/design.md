@@ -2,7 +2,7 @@
 
 - 저장소: `sandcorporation/sandcorp-kit` (비공개)
 - 판: **확정** (2026-12-01, 적대적 리뷰 1·2·3·4판(4판 「통과」)과 대표 결정 D1–D5(항목 77) 반영 — 끝 절 「리뷰 반영 기록」). M0.1·6.2a(D6)는 **확정**(적대 리뷰 마침, #72). M0.2·6.2b(D7)는 **적대 리뷰 3판 반영, 확정**(1판·재리뷰 2판·3판 — 6판·7판·8판 기록, 범위는 대장 지시대로 줄인 그대로)
-- 범위: 핵심 3 + 1차 5 + 2차 6 + 바탕 1 = 모듈 15
+- 범위: 핵심 3 + 1차 5 + 2차 7 + 바탕 1 = 모듈 16
 - 구현 순서: Django → Spring(Kotlin) → Rust(의뢰 올 때)
 
 ## 0. 원칙
@@ -102,6 +102,7 @@ tools/                납품 묶음 스크립트(kit-vendor)
 | M12 | 예약 작업 | `sandcorp_kit.jobs` (`kit_jobs`) | 2차 | — |
 | M13 | 개인정보 보호 | `sandcorp_kit.privacy` (`kit_privacy`) | 2차 | `[privacy]` cryptography |
 | M14 | 납품 운영 템플릿 | `ops/` + `sandcorp_kit.core` 상태 엔드포인트 | 2차 | — |
+| M15 | 상품·옵션·주문 | `sandcorp_kit.commerce` (`kit_commerce`, 앱 이름은 조율자 추정) | 2차 | — |
 
 공통 Django 하한: Python ≥ 3.12. 지원 행렬(Django 공식 DB 지원표 기준, 단 PostgreSQL 은 키트가 **15 부터**만 지원한다 — 14 는 커뮤니티 지원이 끝났고 CI 에서도 뺐다, 0.7.8)과 CI 조합:
 
@@ -1143,6 +1144,46 @@ emit("sheets.import.committed", aggregate=job, payload={"job": job.pk}, signal_k
 **시험 기준**: 데모를 compose로 빈 VM에 올려 `kit_check` 통과 / 백업 → 새 DB 복원 → 데모 E2E 통과 / `docker compose stop worker` 뒤 **10분 이내**(박동 90초 + 감시 주기 5분 + 여유) 운영자 메일(시험용 SMTP 포획기 MailHog로 확인) 1통, 30분 동안 같은 알림 추가 0 / 감시 컨테이너를 끄면 `/readyz`는 그대로(감시는 상태 판정에 끼지 않음).
 **범위 밖**: 쿠버네티스, 다중 서버 고가용성, 관제 SaaS 연동.
 
+### M15 상품·옵션·주문
+
+**목적**: 상품·옵션(조합 = SKU)·재고·장바구니·주문의 원장을 키트가 갖고, 결제는 M9에 맡긴다. 외부 판매 채널은 Slot/Adapter(M0.1)로 동기화한다. 1판(D9)은 여기까지이고, 첫 적용 앱은 키트 데모(`django/example`)뿐이다. 아래에서 「조율자 추정」 표시가 없는 것은 대표 결정이다.
+
+| 규약 | 내용 |
+|---|---|
+| 정본 | 상품·재고·주문의 정본은 키트 DB다. 판매 채널은 키트에서 채널로 밀어 넣는 쪽(`push_*`)만 1판에 있다 — 채널에서 주문을 끌어오는 길은 없다. |
+| 모델 | 모두 `TenantScoped`. `Product`(이름·설명·상태 `active`·`archived`·`cost`는 `read_scope`), `OptionAxis`(상품당 최대 3), `OptionValue`, `Sku`(축 값 조합 하나·`price`·`stock`·`stock_revision`(재고가 바뀔 때마다 같은 UPDATE 에서 +1)·`active`, 옵션 없는 상품은 SKU 하나 — 조합 유일 제약), `Cart`·`CartLine`, `Order`(`payment_id` — 결속된 M9 결제, 결속되면 바꾸지 않는다)·`OrderLine`(주문·SKU 유일), `StockMovement`(주문·SKU·원인 유일), `ChannelSync`. 교차 테넌트 FK 금지·`tools/check_tenancy.py` 통과. 부분 유일 인덱스는 MySQL에 없으므로 일반 유일 제약만 쓴다. *(옵션 축 최대 3·SKU = 조합·옵션 없는 상품은 SKU 하나: 조율자 추정)* |
+| 금액·통화 | 통화 최소 단위 정수(원). `currency` 칸을 두되 1판은 `KRW` 하나만 받는다(다른 값은 `Rejected`). 서버가 계산하고 클라이언트 금액은 보지 않는다. `Order`는 `subtotal`(라인 합)·`adjustment_total`(1판은 항상 0)·`total`(= 둘의 합)을 갖는다. *(조율자 추정)* |
+| 주문 라인 | 생성 때 상품명·옵션명·단가·수량을 `OrderLine`에 **스냅숏**으로 저장한다. 뒤에 상품·가격이 바뀌어도 주문은 그대로다. *(조율자 추정)* |
+| 주문 생성 입력 | `create_order`는 수량이 양의 정수가 아니면(0·음수·정수 아님·`bool`) `Rejected`다 — `stock - q`가 재고를 늘리지 못하게 하는 첫 관문. 같은 SKU 줄이 여럿이면 **한 줄로 합산**한다(수량을 더해 재고 확인·`OrderLine`·차감에 합산 수량을 쓴다). 합산을 고른 까닭: 거부보다 호출자 부담이 작고 `OrderLine(주문, SKU)`·`StockMovement(주문, SKU, 원인)` 유일 제약과 부딪치지 않는다(「열린 질문」). 장바구니는 `CartLine`이 SKU 유일이라 영향이 없다. *(조율자 추정)* |
+| 주문 상태 | M0.2 ② 전이표. 상태 여섯: `pending_payment`(결제 대기)·`paid`·`fulfilled`(이행 완료)·`cancelled`·`refund_required`(환불 필요)·`refunded`(환불됨). `kinds`: OPEN = `pending_payment`·`paid`·`refund_required`·`cancelled`, DONE = `fulfilled`·`refunded`. `cancelled`가 OPEN인 까닭: 취소 뒤 늦게 성공한 결제(`late_pay`)가 이 상태에서 나가고, M0.2 ②는 끝(DONE) 상태에서 나가는 간선을 `manual=True`로만 허용하기 때문이다(「열린 질문」). 간선 여섯: `pay` `pending_payment → paid`(`where payment_id IS NULL`, 결제 결속) / `oversold` `pending_payment → refund_required`(결제 결속) / `late_pay` `cancelled → refund_required`(결제 결속, 재고 차감 없음) / `cancel` `pending_payment → cancelled` / `fulfill` `paid → fulfilled` / `refund` `{paid, refund_required} → refunded`. 끝 상태(`fulfilled`·`refunded`)에서 나가는 간선은 두지 않는다. 결제 결속은 그 전이와 같은 트랜잭션·같은 주문 행 잠금 안에서 쓴다. **[조율자 결정]** `paid` 뒤의 되돌림은 환불뿐이다 — 1판에 자동 만료·`paid` 취소는 없다. 키트는 환불을 스스로 시작하지 않으므로(「환불 모델」) `refund_required`는 운영자가 환불해야 하는 상태이고, 환불 완료와 주문 전이(`refund`)는 한 묶음이다(아래 「환불 완료 구독자」). `fulfill`은 `paid`에서만 나가고, 그 결속 결제에 끝나지 않은 환불(예약·요청 중·`unknown`)이나 완료된 환불이 있으면 같은 주문 행 잠금 안에서 거부한다(「환불 정책」). 환불이 `failed`가 돼도 주문 상태는 바뀌지 않는다. 이벤트·감사는 전이를 부른 서비스 함수가 낸다. 오류는 `IllegalTransition(Conflict)`. 전이표는 `spec/vectors/commerce/transitions.json`. *(상태 이름과 간선은 조율자 추정 — 대표 초안 「결제 대기 → 결제 완료 → 이행 완료, 취소·환불 필요·환불됨」을 M0.2 꼴로 확정, `late_pay` 간선은 리뷰 1판 반영, `refunding`·`refund_start`·`refund_fail_*` 간선은 리뷰 2판에서 범위 밖으로 뺌)* |
+| 재고 차감 시점 | **결제 확정**(M9 `payments.payment.paid`) 때 한 번이다. 장바구니에 담기·주문 생성은 재고를 예약하지 않고, 주문 생성 때는 재고 확인만 한다(모자라면 `Rejected`). 취소된 주문의 늦은 결제·추가 결제는 차감하지 않는다. 환불 때 재고를 자동으로 되돌리지도 않는다 — **[조율자 결정]** 되돌림은 운영자가 재고 조정(`restock`, C03)으로 한다. *(조율자 추정)* |
+| 차감 방식 | SKU id 순서로 `UPDATE sku SET stock = stock - :q, stock_revision = stock_revision + 1 WHERE id = :id AND stock >= :q`(`q`는 합산된 양의 정수 수량). **조건부 UPDATE가 1차 보장**이다 — PostgreSQL·MySQL·SQLite 모두에서 성립하고 `RETURNING`이 필요 없다(M0.2 ②와 같은 꼴). `stock >= 0` CHECK는 **2차 안전망**이다: MySQL은 8.0.16부터 CHECK를 집행하고(그 아래는 읽고 무시한다) 키트의 MySQL 하한은 8.0.17이라(`kit_core.E161`이 그 아래를 거부 — 지원 행렬 표기 `8.0.11+`와 별개로 키트 기동 검사가 막는다) 키트가 허용하는 모든 MySQL에서 집행되며, 하한을 낮추면 이 안전망이 사라지고 1차 보장만 남는다는 점을 함께 바꿔야 한다. SKU id 순서는 교착을 **줄일 뿐** 없애지 못한다(다른 트랜잭션이 다른 순서로 잡는 잠금·MySQL 갭 잠금은 막지 못한다) — 교착 오류(PG `40P01`·MySQL 1213)와 잠금 대기 시간 초과는 재고 부족(UPDATE 0행)과 **구별**해 `Transient`로 돌려 트랜잭션 통째로 다시 시도하고, 재고 부족만 `oversold`로 간다. 경합 시험은 PG·MySQL에서만 돈다. *(조율자 추정)* |
+| 결제 구독자 | `payments.payment.paid` 구독자의 순서와 커밋 경계. ① **읽기**: 봉투 payload는 id만 싣는다(M0.2 ⑤)이므로 M9 `Payment`를 **읽기 전용 조회**로 읽는다(M15는 `Payment`를 쓰지 않는다). 봉투·`Payment`·`Order`의 테넌트가 모두 같아야 하고 하나라도 다르면 `NotPermitted`다. `order_ref`가 `ord_`로 시작하지 않는 결제는 키트 주문이 아니므로 아무것도 하지 않고 끝낸다(`ProcessedEvent`만 남는다). `Payment.amount` ≠ `Order.total`이면 `NeedsHuman`(차감 없음). ② 잠금은 `Payment`(M9) 뒤 `Order` 순서로 잡고, **세이브포인트 하나** 안에서 `pay`(결제 결속) → SKU id 순서 차감 → `StockMovement`(원인 `sale`, `dedupe_key` = 주문·SKU) 기록을 한다. ③ 차감 UPDATE가 0행이면 **세이브포인트까지만** 롤백한다(앞서 차감한 SKU·`StockMovement`·`pay`가 모두 0으로 돌아간다). 주문 행을 다시 잠가 읽고 상태를 재검증한 뒤 `oversold`를 건다. ④ 세이브포인트 밖에서 **한 트랜잭션으로 함께 커밋**하는 것: 주문 전이(`pay` 또는 `oversold`·`late_pay`)·감사(운영자 알림 기록 포함)·`commerce.order.*` 이벤트 Outbox 행·`ProcessedEvent`(구독자 호출 앞에서 쓰이고, 구독자가 예외로 끝날 때만 함께 롤백된다 — M0.2 ⑤). 그래서 차감·판매 기록은 전부 있거나 전부 없고(둘째 SKU가 모자라면 첫째 SKU 차감·`sale` 기록은 0), 전이·감사·`ProcessedEvent`는 어느 쪽이든 하나로 커밋돼 일부만 남는 상태가 없다. *(조율자 추정)* |
+| 멱등 | 같은 결제 사건이 두 번 와도 재고는 한 번만 준다. 겹쳐 건다: `ProcessedEvent`(M0.2 ⑤)·`pay` 간선 `where payment_id IS NULL`·`StockMovement` 유일(주문·SKU·원인). `pay`가 0행이면 그것을 곧바로 「이미 처리됨」으로 삼키지 않고 주문을 다시 읽어 **넷으로 가른다**: ⓐ `Order.payment_id`가 이 결제 id와 같다 → 진짜 중복(같은 결제가 이미 반영됨) → 조용히 무시한다 / ⓑ 상태가 `cancelled` → **`late_pay`**(취소 뒤 늦게 성공한 결제): `cancelled → refund_required`로 보내며 결제를 결속하고 재고는 차감하지 않으며 초과 판매처럼 운영자 알림을 남긴다(「환불 모델」) / ⓒ `payment_id`가 있고 이 결제 id와 다르다 → **추가 결제**: 주문은 그대로 두고 운영자 알림만 남긴다(그 결제의 환불은 운영자가 M9 환불 도구로 한다) / ⓓ 그 밖 → `NeedsHuman`. **[조율자 결정]** ⓑ·ⓒ를 중복처럼 삼키지 않는다. *(조율자 추정)* |
+| 초과 판매 | 결제 확정 때 재고가 모자라면 차감 없이 주문을 `refund_required`로 보내고(`oversold`, 결제 결속) 운영자 알림을 남긴다. 키트는 환불을 시작하지 않는다 — 운영자가 M9 환불 도구로 전액 환불하면 아래 「환불 완료 구독자」가 `refunded`로 닫는다. 초과 판매 판정은 이 한 곳(`oversold`)뿐이고, 취소 뒤 늦은 결제(`late_pay`)도 같은 `refund_required`로 간다. *(조율자 추정)* |
+| 환불 모델 | **[조율자 결정 — 2판 리뷰로 범위 줄임]** 키트는 환불을 스스로 시작하지 않는다 — 시스템 환불 예외·고정 멱등 키·시스템 행위자·`refunding` 상태는 1판에 없다(자동 환불은 「다음 판」 후보). `oversold`·`late_pay`는 주문을 `refund_required`로 보내고 운영자 알림을 남길 뿐이고, 추가 결제는 주문을 그대로 두고 운영자 알림만 남긴다. **운영자 알림** = 감사(`core.audit`: 사유 `oversold`·`late_pay`·`extra_payment`, 주문 번호, 결제 id)와 운영 로그(`sandcorp_kit.ops` — M9가 24시간 넘게 확정되지 않은 결제·환불을 알리는 길과 같다)이며, 전이와 같은 트랜잭션에서 쓰고 **오류로 던지지 않는다**(던지면 전이·`ProcessedEvent`가 함께 롤백된다). `oversold`·`late_pay`는 이벤트 `commerce.order.oversold`·`late_paid`도 낸다. 환불은 운영자가 M9 환불 도구(M3 `approval="human"`)로 한다 — 결속 결제는 전액만, 추가 결제도 전액만(「환불 정책」). 환불이 `failed`면 주문은 그대로(`paid` 또는 `refund_required`)이고 운영자가 다시 환불한다. |
+| M9 연결 | `resolve_order(order_ref) -> amount, name`(M9 확장 지점은 하나뿐). 키트 해석기는 접두어 `ord_`인 ref만 해석하고 아니면 「내 것이 아님」을 돌려준다 — 해석기가 여럿이면 합치는 일은 앱 몫(데모 `example/`). `pending_payment`가 아닌 주문은 거부한다. 주문당 결제는 하나다: `pay`·`oversold`·`late_pay`가 반영한 결제 id를 `Order.payment_id`에 결속하고, 같은 주문에서 다른 결제가 성공하면 주문은 그대로 두고 운영자 알림만 남긴다(「멱등」 ⓒ — 환불은 운영자가 M9 도구로). 구독자가 무엇을 읽고 어디까지 커밋하는지는 「결제 구독자」, 금액이 `Order.total`과 다르면 차감 없이 `NeedsHuman`(M9 금액 재계산 규약과 같은 불신). 결제는 `payments.gateway` 어댑터와 M9 상태를 그대로 쓰고 M15는 `Payment`를 쓰지 않는다(읽기 전용 조회만). |
+| 환불 정책 | M9 「환불 정책」 확장 지점(M9 Django 확장 지점 목록)에 키트가 거는 규칙이다. **M9 코드에는 이 훅이 아직 없다 — C05가 더한다**(지금 `request_refund`에는 정책 호출이 없다). **호출 자리(M9 코드로 확인한 사실, `django/src/sandcorp_kit/payments/service.py`)**: `request_refund`의 `transaction.atomic()` 안(:688), `Payment` 행 `FOR UPDATE`(:689) 뒤이고, 같은 멱등 키의 앞 환불을 찾는 갈래(:692–699)가 아닌 새 환불 갈래 안에서 환불 가능액 확인(:709–712) 뒤·`Refund(reserved)` 행 생성(:714–723) 앞이다. 그래서 ① 같은 `idempotency_key` 재요청(앞 환불을 돌려주는 갈래)에는 훅이 불리지 않고 ② 훅이 예외를 던지면 같은 트랜잭션이 통째로 롤백돼 예약 행도 PG 호출도 없고(PG 호출은 커밋 뒤) ③ 훅은 `Payment` 잠금을 쥔 채 불린다. 훅은 `Order` 행을 `select_for_update`로 잠가(잠금 순서 `Payment` → `Order`) 읽고 **검사만 한다** — 주문 전이·쓰기는 하지 않는다. `order_ref`가 `ord_`가 아니면 지나간다(키트 주문의 결제만 대상). 키트 주문이면 — ① **부분 환불은 거부**한다(1판은 전액만, `Rejected`). ② 대상이 주문의 결속 결제(`Order.payment_id`)이면 주문이 `paid` 또는 `refund_required`일 때만 허용하고, `fulfilled`·`refunded`는 PG 호출 **전에** `IllegalTransition`(`Conflict`)으로 거부한다. ③ 주문에 결속 결제가 없으면(`payment_id`가 NULL — `pending_payment`·결제 전 `cancelled`) 그 결제의 환불은 거부한다(환불 사건이 결제 사건을 앞지르지 못한다). ④ 결속된 것과 다른 결제(추가 결제)는 전액이면 허용하고 주문은 건드리지 않는다. **환불과 이행의 직렬화**: `fulfill`도 같은 `Order` 행을 잠근 안에서 결속 결제의 환불 행(예약·요청 중·`unknown`·`completed`)을 **잠금 읽기**로 읽고(MySQL 반복 읽기 스냅숏이 잠금 전 값을 보여 주지 않게) 하나라도 있으면 거부한다. `fulfill`이 먼저 잠그면 훅이 `fulfilled`를 보고 거부하고, 훅이 먼저 예약을 커밋하면 `fulfill`이 그 환불을 보고 거부한다. **환불 결과**: `failed`면 예약이 풀리고 주문은 그대로(`paid` 또는 `refund_required`)이며 운영자가 다시 환불한다. `unknown`은 M9 그대로다 — 예약에 계속 잡혀 있고, 재조회(`reconcile_refunds`)가 PG 취소 합계로 판정하며, 확정하지 못하면 `unknown`으로 남고 24시간 뒤 운영 알림이 나간다 — 지금 M9 알림 조건(`payments/service.py:924`)은 결제 상태가 `UNSETTLED`일 때뿐이라 `paid` 결제의 `unknown` 환불이 빠지므로, **C05에서 M9 알림 조건을 고친다**(결제 상태와 무관하게 `unknown` 환불이 24시간 넘으면 알림). 그동안 `fulfill`은 거부된다(위). |
+| 환불 완료 구독자 | `payments.refund.completed` 구독자는 id만 받으므로 M9 `Refund`·`Payment`를 읽기 전용으로 읽는다. **주문을 바꾸지 않고 끝내는(감사만 남김) 경우**: `ord_`가 아닌 결제 / 봉투·결제·주문의 테넌트가 다름 / 주문의 `payment_id`가 NULL / 대상 결제가 주문의 결속 결제가 아님(추가 결제의 환불). 결속 결제이고 주문이 `paid` 또는 `refund_required`이며 그 결제의 `completed` 환불 합계가 결제 금액과 같을 때만 `refund` 간선(`→ refunded`)을 건다. 합계가 다르면 `NeedsHuman`이다. 이미 `refunded`면 조용히 끝낸다(재전달). 그 밖의 상태(`fulfilled` 등)는 「환불 정책」·`fulfill` 검사가 막으므로 정상 흐름에는 없고 `NeedsHuman`이다. 환불 시작이 정책 훅으로 문지기되므로 결속 전 환불은 PG 호출 전에 거부되고, 순서를 기다리는 재시도(`Transient`)는 두지 않는다. **환불 사건을 다시 전달해도 재고는 바뀌지 않는다**(재고는 `refund` 전이가 건드리지 않는다). |
+| 장바구니 | 로그인 사용자·테넌트당 하나(유일 제약). 가격은 담을 때 저장하지 않고 주문 때 현재가로 계산한다. `checkout`은 같은 `create_order`를 부르고 장바구니 비움은 주문 생성과 한 트랜잭션이다. 손님 장바구니는 1판에 없다. *(조율자 추정)* |
+| 목록·공개 | 상품 목록·주문 목록은 `ListSpec`(K03 규약), 상품 `cost`·타 사용자 주문은 `read_scope`·허용 목록. 내 주문은 본인만, 운영자는 권한 스코프로 전체. |
+| Slot | `commerce.channel`(M0.1, keyed — 키는 채널 이름, `per_tenant`). `ChannelAdapter`: `push_product(product)`, `push_stock(sku, stock, revision)`, `health`. `revision`은 `Sku.stock_revision`이고 **(SKU id, revision)이 멱등 키**다 — 어댑터는 자기가 받은 SKU별 최고 `revision`보다 낮거나 같은 쓰기를 무시한다(역순·재전달에 안전). Outbox 작업은 보낼 때 SKU의 **현재** 재고와 `revision`을 읽어 보내므로(작업에 실린 옛 값을 쓰지 않는다) 응답 유실 뒤 재전달이나 옛 작업의 늦은 재시도가 와도 채널에는 최신 재고가 남는다. 어댑터는 `fake`만 1판에 있고 실제 외부 채널 어댑터는 없다. 변경은 Outbox로 보내 채널 실패가 주문·결제를 막지 않는다. 실패는 재시도·미확정(`Uncertain`) 갈래를 쓰고 채널별 마지막 반영(`revision` 포함)을 `ChannelSync`에 남긴다. *(조율자 추정)* |
+| 이벤트 | `commerce.order.created`, `commerce.order.paid`, `commerce.order.oversold`, `commerce.order.late_paid`(취소 뒤 결제), `commerce.order.fulfilled`, `commerce.order.cancelled`, `commerce.order.refunded`. 구독하는 외부 이벤트는 `payments.payment.paid`·`payments.refund.completed`. 구독자 효과는 DB 쓰기와 Outbox enqueue뿐(M0.2 ⑤). |
+| 오류 | M0.2 ① 갈래: 입력(수량이 양의 정수 아님·통화)·재고 부족·부분 환불 `Rejected` / 없는 상품·주문 `NotFound` / 이미 처리된 전이·중복·환불 문지기에 걸린 상태(`fulfilled` 등)·끝나지 않은 환불이 있는 `fulfill` `Conflict` / 남의 주문·테넌트 불일치 `NotPermitted` / 금액 불일치·환불 합계 부족·결제 결속 충돌 `NeedsHuman` / 채널·PG 일시 실패·교착·잠금 시간 초과 `Transient`. |
+
+**Django**: `kit_commerce`(앱 이름은 조율자 추정 — 다른 앱 `kit_<모듈>` 꼴). 확장 지점 — 판매 채널 어댑터(Slot `commerce.channel`), 가격 계산 훅(기본: SKU 단가 × 수량 합 — 2판이 조정 라인을 더하는 자리), 재고 조정 사유. 레포지토리 계층은 두지 않는다(「넣지 않는 것: Repository 계층」을 따른다) — 서비스 함수와 모델 매니저를 쓴다.
+**Spring**: 이번 판에 없다. Spring 은 다음(같은 규약·벡터로 `kit-commerce`를 만드는 것은 별도 판).
+**시험 기준**: 전이표 시험(상태 여섯·간선 여섯 모두 성공·거부, 끝 상태 간선 0, `kinds` 빠짐없음) / 상품 하나 → 주문 → fake 결제 완료 → `paid`·재고 감소·재고 기록 / 같은 결제 사건(같은 결제 id) 재전달 → 재고 그대로 / 재고 1개에 두 주문이 결제 → 한쪽만 차감·뒤 주문 `refund_required`·운영자 알림 기록·**환불이 저절로 시작되지 않음(`Refund` 행 0)** → 운영자가 M9 환불(fake) → 환불 완료 → `refunded`, 재고는 앞 주문 몫만 줄어 있음 / 둘째 SKU가 모자란 주문 → 첫째 SKU 차감·`sale` 기록 0, 주문 `refund_required`·알림 감사·`ProcessedEvent`는 함께 커밋 / 결제 대기 주문의 취소와 결제 성공이 장벽으로 겹침 → 어느 쪽이 먼저여도 (결제 먼저: `paid`, 취소 거부 / 취소 먼저: `late_pay` → `refund_required`·운영자 알림·재고 그대로·`Refund` 행 0 → 운영자 환불 → `refunded`) / 한 주문에 다른 결제 둘이 성공 → 주문·재고는 첫 결제 몫 그대로, 둘째는 알림만(`Refund` 행 0)이고 운영자가 둘째를 환불해 완료돼도 주문 그대로 / 환불 정책 훅 — 결속 전(`pending_payment`·결제 전 `cancelled`) 결제의 환불은 PG 호출 전 거부(`Refund` 행 0)·부분 환불 거부·`fulfilled` 주문의 결속 결제 환불 거부·같은 멱등 키 재요청에는 훅이 불리지 않음·훅 예외면 예약 행 없음 / 환불 완료 구독자 — 결속 아닌 결제·NULL `payment_id`·테넌트 불일치·`ord_` 아닌 결제는 주문 그대로, 완료 합계 = 결제 금액일 때만 `refunded`, 재전달에도 재고 그대로 / 환불 `failed` → 주문 그대로(`paid` 출발·`refund_required` 출발 각각)·운영자가 다시 환불 가능 / 환불 `unknown` → 주문 그대로·`fulfill` 거부, 재조회로 `completed`가 되면 `refunded`·확정 못 하면 `unknown`으로 남음 / 예약·요청 중·`unknown`·완료 환불이 있는 주문의 `fulfill` 거부, 이행 뒤 환불 거부(PG 호출 전) / `fulfill`과 환불 요청이 장벽으로 겹침(PG·MySQL) → `fulfill`이 먼저 잠그면 환불은 PG 호출 전 거부, 환불 예약이 먼저 커밋되면 `fulfill` 거부 / 환불 PG 성공 뒤 응답 유실 → 같은 멱등 키로 재요청해도 PG 취소 1회(M9 동작)·환불 완료 사건 재전달에도 재고 그대로 / 수량 0·음수·`bool` 거부·같은 SKU 줄 합산 / 동시 차감 경합·교착 재시도(PG·MySQL) / 옵션 조합 유일·축 4개 거부·옵션 없는 상품 SKU 하나 / 스냅숏(상품명·가격이 바뀌어도 주문 라인 그대로) / 클라이언트 금액 무시 / 결제 금액 ≠ `Order.total` → 차감 없이 `NeedsHuman` / 봉투·결제·주문 테넌트 불일치 거부·`ord_` 아닌 결제 사건 무시 / 장바구니 사용자·테넌트 격리 / 채널 fake에 상품·재고 반영 — 재전달·옛 작업 늦은 재시도 뒤에도 채널에 최신 재고, `revision`이 낮은 쓰기는 무시(최종 효과로 판정, 호출 횟수는 세지 않는다)·채널 실패가 주문을 막지 않음 / 교차 테넌트 접근 거부. 모두 fake 어댑터로 외부 계정 없이, 시험 하나 CPU 1.0초 안에서.
+**범위 밖**: 쿠폰·할인, 배송비·배송 추적, 정기구독, 손님(비로그인) 장바구니, 다통화, 세금 계산, 포인트·적립, 리뷰, 실제 외부 판매 채널 어댑터, 채널에서 주문을 가져오는 길, 재고 예약(장바구니·주문 생성 때), 환불 때 재고 자동 복원, 커머스 주문의 부분 환불, 이행 뒤 환불, 키트가 스스로 시작하는 환불(초과 판매·늦은 결제·추가 결제 — 운영자가 M9 도구로 한다), 복식부기 원장(D7) — `StockMovement`는 단순 추가 전용 기록이다.
+
+**다음 판** (경계만 — 1판 코드·티켓에 넣지 않는다):
+
+- **2판 — 쿠폰·배송비.** 1판 모델이 막지 않는 근거: `Order`가 `subtotal`·`adjustment_total`·`total`로 금액 구성을 이미 나눠 두었고(1판은 조정 0), 쿠폰·배송비는 주문 라인과 분리된 **조정 라인**(`OrderAdjustment`)으로 더하면 `OrderLine`의 스냅숏·재고 차감 대상이 흔들리지 않는다. `resolve_order`는 `total`만 돌려주므로 M9와의 연결도 그대로다. 가격 계산 훅이 조정 계산이 들어갈 자리다.
+- **2판 후보 — 시스템 시작 자동 환불(초과 판매·늦은 결제·추가 결제).** 실패 재시도 키 규칙·`refunding` 상태가 필요하다 — 1판은 운영자가 M9 도구로 환불한다. 후보 기록일 뿐 2판 범위를 넓히지 않는다.
+- **3판 — 정기구독.** 주문 생성(`create_order`)을 주기마다 부르는 상위 개념(`Subscription`)이므로 `Order`·전이표를 바꾸지 않는다. 정기결제(빌링키)는 M9 범위 밖이어서 M9 쪽 확장이 먼저 필요하다.
+- **후보 — 손님 장바구니.** `Cart`의 사용자 칸을 null 허용 + 토큰으로 넓히면 된다(유일 제약은 사용자·토큰 각각). 1판에는 없고 다음 판 후보로만 둔다.
+- **Spring 은 다음.** 1판은 Django만이다.
+
 ---
 
 ## 5. 의존 그래프
@@ -1153,7 +1194,7 @@ core ──┬── audit ── perm ──┬── auth ── mcp
        │                   ├── storage ── documents ←─ notify
        │                   └── ai ←─ jobs(주기 규칙), notify, mcp(연결 목록)
        ├── notify
-       ├── jobs ──┬── payments(재조회·정산 마감)
+       ├── jobs ──┬── payments(재조회·정산 마감) ── commerce(결제 확정·환불)
        │          ├── privacy(파기·재암호화)
        │          └── ai(주기 규칙)
        └── ops ←─ jobs, notify, storage
@@ -1176,6 +1217,7 @@ ui ←─ spec/openapi (core 목록·audit·ai·sheets·storage)
 | storage | core, perm | — | — |
 | jobs | core | — | notify |
 | payments | core, audit, perm, jobs(재조회) | 정산서 → documents / 환불 승인 → ai | — |
+| commerce | core(Outbox·전이표·이벤트·Slot), audit, perm, payments | — | privacy(구매자 정보 마스킹) |
 | documents | storage, audit | 서명 요청 → notify | — |
 | privacy | core, audit, jobs(파기·재암호화) | 첨부 파기 → storage | — |
 | ops | core | 감시 알림 → notify(채널 설정만, 워커 비의존) | jobs, storage |
@@ -1292,6 +1334,28 @@ M0.1을 세우고 지금 있는 어댑터·등록부를 옮긴다. 차례는 사
 | K32 | 운영 템플릿: Dockerfile(`vendor/`만으로 설치)·compose(watchdog 포함)·`kit_check`(M0.1 시작 검사·바인딩·미확정 기록 계정 검사, `--health`)·백업/복원(`restore-check.sh` 순서 강제)·`kit_watchdog`, 데모를 빈 VM에 올려 워커 정지 알림까지 | K24, K15, K25, K31, X02, X04 |
 | K33 | 데모 공개(D5): `demo.example.com`에 K32 묶음으로 배포. 완료 조건 — ① 가짜 데이터만: `DEMO_MODE=1`에서 `kit_check --demo`가 fake 아닌 어댑터(M0.1 `DEMO_MODE` 검사)·실 키·실 수신 번호가 하나라도 있으면 실패, 시드는 가상 이름·`010-0000-xxxx`·`example.com` 메일만, ② 초기화: 매일 04:00 KST에 DB·저장소를 시드 스냅숏으로 되돌리는 `global` 작업, 화면 머리띠에 다음 초기화 시각, ③ 악용 방지: 공용 체험 계정(역할별) 로그인만·가입·비밀번호 변경·OAuth 클라이언트 등록·CIMD 조회 끔(claude.ai 고정 클라이언트만 허용), IP당 쓰기 분당 30·업로드 1MB·하루 20개, 자유 입력 텍스트는 다른 방문자 화면에 노출 안 되게 세션별 임시 테넌트(2시간 만료, 시드 복제)로 분리, PDF 렌더링 분당 5, 발송·결제·AI는 fake라 외부 비용 0, `robots.txt` 차단·`noindex`, ④ 시험: 공개 주소에 대해 Playwright 시나리오 1·2·3·5·7 통과(시나리오 1은 공개 모드에서 「공용 관리자 체험 계정 로그인 → 역할이 관리자로 보임」으로 치환 — 소셜 로그인·역할 배정은 꺼져 있으므로 「소셜 로그인 버튼 없음·가입 거부」도 함께 확인), 쓰기 한도 초과 시 429, 다음 날 초기화 뒤 방문자 데이터 0, 실 수신 번호 판정은 `PhoneNumber`(M0.2 ⑥). | K32, K31, K29, K23 |
 
+### 6.3b Django — M15 커머스 1판 (K33 뒤 — D9)
+
+K26(결제)·사슬 Y·X가 끝난 뒤의 새 사슬이다. 한 줄로 돈다(「앞 티켓」은 실제 의존, 실행은 번호 순). 상품·옵션·재고·장바구니·주문만이고 쿠폰·배송비·구독·손님 장바구니·다통화·세금·포인트·리뷰는 없다(「다음 판」 — M15 절). Spring은 이 사슬에 없다.
+
+공통 완료 조건(모든 C 티켓):
+
+- 단위 시험 + 데모 시나리오 시험(7절 11번의 그 티켓 몫) + `spec/modules/commerce.md`·`spec/events.md`·벡터(`spec/vectors/commerce/`) 갱신. 기반만 있는 코드를 두지 않는다.
+- **주문 상태는 전이표로만 바꾼다** — 상태를 쓰는 곳은 `StateMachine`(M0.2 ②) 한 군데이고, 전이표 시험(상태 여섯·간선 여섯 모두 성공·거부, 끝 상태 간선, `kinds` 빠짐없음)이 C01부터 있다. 전이표는 `spec/vectors/commerce/transitions.json`으로 내보낸다.
+- 시험은 외부 계정 없이 `fake`(결제 `fake` 어댑터, 판매 채널 `fake`)로 돈다. 테넌트 격리(`tools/check_tenancy.py`)·목록 규약(K03)·오류 갈래(M0.2 ①)를 따르고, 마이그레이션이 있는 티켓은 되돌림(`migrate kit_commerce <이전>`) 시험이 있다.
+- 경합·원자성 시험(동시 차감 등)은 PostgreSQL·MySQL에서 돌고 SQLite는 순차 시험만 돈다(M0.2 ②와 같은 꼴). 결제·취소·환불·이행이 겹치는 시험은 장벽으로 끼워 넣는 순서 시험이다(우연한 타이밍에 기대지 않는다).
+
+| 티켓 | 조각 · 완료 조건 | 앞 티켓 |
+|---|---|---|
+| C01 | **끝에서 끝 한 줄**: `kit_commerce` 앱, `Product`·`Sku`(재고·`stock_revision` 칸)·`Order`(`payment_id`)·`OrderLine`(스냅숏)·`StockMovement`, 주문 전이표(상태 여섯·간선 여섯 — `pay`·`oversold`·`late_pay`·`cancel`·`fulfill`·`refund` 전부 선언, 시험은 전부, 연결은 `pay`만), 서비스 `create_order`(재고 확인만·서버 금액·**수량 양의 정수 강제·같은 SKU 줄 합산**), `resolve_order`, 구독자 `payments.payment.paid` → M9 `Payment` 읽기 전용 조회(테넌트 결속·`ord_` 아닌 결제 무시) → `pay`(결제 결속) + 차감. 완료: 데모에서 상품 하나(옵션 없음)를 주문 → fake 결제 완료 → 주문 `paid`·재고 감소·같은 결제 사건 재전달 시 재고 그대로, 수량 0·음수 거부·같은 SKU 두 줄은 한 줄로 합산 | K26, K04, Y05, Y17, X04 |
+| C02 | 옵션·SKU: `OptionAxis`(상품당 최대 3)·`OptionValue`·SKU = 값 조합 하나(조합 유일 제약·옵션 없는 상품은 SKU 하나 자동)·상품 `active`/`archived`·상품 목록 `ListSpec`(검색·필터·정렬, `cost`는 `read_scope`). 완료: 옵션 있는 교재(축 둘)와 없는 문구를 데모에 시드하고 SKU별로 주문되며 비활성 SKU는 주문 거부 | C01 |
+| C03 | 재고 기록·조정: `StockMovement` append-only(원인 `sale`·`adjust`·`restock`·`dedupe_key` 유일)·운영자 조정 서비스 함수(감사 `core.audit` — **환불 뒤 재고 복구도 이 조정으로**)·재고 음수 막는 조건부 UPDATE가 1차 보장이고 DB 제약(CHECK)은 2차 안전망(MySQL 하한 8.0.17 — 근거는 M15 「차감 방식」)·차감 한 곳(`stock >= 수량` 조건부 UPDATE, SKU id 순서, `stock_revision` +1)·교착·잠금 시간 초과는 재고 부족과 구별해 재시도. 완료: 동시 두 주문이 마지막 1개를 두고 경합해도 한쪽만 차감(PG·MySQL 시험), 교착을 일부러 만들어도(SKU 순서를 거꾸로 거는 두 트랜잭션) 재시도로 둘 다 끝나고 재고 부족과 구별됨(PG·MySQL), CHECK 시험은 MySQL 8.0.17 이상에서 돈다, 조정 이력이 목록에 남음 | C01 |
+| C04 | 장바구니: `Cart`(로그인 사용자·테넌트당 하나, 유일 제약)·`CartLine`(SKU 유일)·담기·수량 변경·삭제·비우기·`checkout`(같은 `create_order`를 부르고 장바구니 비움은 주문 생성과 한 트랜잭션)·가격은 담을 때 저장하지 않고 주문 때 현재가. 완료: 담기 → 주문 생성 → 장바구니 빔, 타 사용자·타 테넌트 장바구니 접근 거부 | C02, C03 |
+| C05 | 초과 판매·늦은 결제 → `refund_required` + 운영자 알림, M9 정책 훅(전액만·상태 문지기·결속 검사), 환불 완료 구독자: `oversold` 간선(결제 확정 때 조건부 UPDATE 0행 → **세이브포인트까지 롤백** → 주문 재검증 → `refund_required` + 운영자 알림(감사·운영 로그, 오류로 던지지 않음))·`late_pay`·추가 결제도 같은 알림 길(환불은 키트가 시작하지 않음 — 조율자 결정, 2판 리뷰로 범위 줄임)·**M9 `reconcile_refunds` 알림 조건 고침**(결제 상태와 무관하게 `unknown` 환불이 24시간 넘으면 운영 알림)·**M9에 환불 정책 훅을 더함**(`request_refund`의 `Payment` 잠금 뒤·`Refund(reserved)` 생성 앞, 멱등 재요청에는 불리지 않음. 키트 훅: `ord_` 결제만·전액만·결속 결제는 `paid`·`refund_required`일 때만 허용하고 결속 전·`fulfilled`·`refunded`는 PG 호출 전 거부·추가 결제는 전액이면 허용·`Order` 행 잠금 뒤 검사만)·구독자 `payments.refund.completed` → 결속 결제이고 완료 환불 합계 = 결제 금액일 때만 `paid`·`refund_required` → `refunded`(결속 아닌 결제·NULL `payment_id`·테넌트 불일치·`ord_` 아닌 결제는 주문 그대로)·재전달 멱등. 완료: 재고 1개에 두 주문 결제 → 뒤 주문 `refund_required`·알림 기록·`Refund` 행 0 → 운영자 환불(fake) 완료 → `refunded`, 재고는 앞 주문 몫만 줄어 있음; 둘째 SKU가 모자란 주문은 첫째 SKU 차감·`sale` 기록 0이고 전이·감사·`ProcessedEvent`는 함께 커밋; 결속 전 결제의 환불 요청 → 훅이 PG 호출 전 거부(`Refund` 행 0)·부분 환불 거부·같은 멱등 키 재요청에는 훅이 불리지 않음; 환불 `failed` → 주문 그대로·운영자가 다시 환불 가능; 환불 PG 성공 뒤 응답 유실 → 같은 멱등 키로 재요청해도 PG 취소 1회; 환불 완료 사건 재전달 → 재고 그대로; **M9 알림 조건 고침**(`paid` 결제의 `unknown` 환불도 24시간 뒤 운영 알림 — 이 시험 포함); 결속 아닌 결제의 환불 완료 → 주문 그대로 | C03, K26 |
+| C06 | 취소·이행·조회: `cancel`(결제 대기만)·`fulfill`(운영자, `paid` → `fulfilled` — `Order` 행 잠금 안에서 결속 결제의 예약·요청 중·`unknown`·완료 환불을 잠금 읽기로 보고 있으면 거부)·`resolve_order`가 `pending_payment` 아닌 주문 거부·`late_pay`(취소 뒤 결제 성공 → `refund_required` + 운영자 알림, 재고 차감 없음 — 환불은 운영자가 M9 도구로 → `refunded`)·추가 결제(주문 결속 결제와 다른 결제 성공 → 주문 그대로·운영자 알림만)·이벤트 `commerce.order.created`·`paid`·`oversold`·`late_paid`·`fulfilled`·`cancelled`·`refunded`·주문 목록 `ListSpec`(내 주문·운영자 전체 — `read_scope`)·권한 스코프(K05). 완료: **결제 성공과 취소가 장벽으로 겹치는 경합 시험**(결제가 먼저면 `paid`·취소 거부, 취소가 먼저면 `late_pay` → `refund_required`·재고 그대로·알림 기록·결제가 조용히 삼켜지지 않음 → 운영자 환불(fake) → `refunded`), 같은 주문에 다른 결제 둘이 성공해도 주문·재고는 첫 결제 몫 그대로이고 둘째는 알림만, **`fulfill`과 환불 요청이 장벽으로 겹치는 경합 시험**(PG·MySQL — `fulfill`이 먼저 잠그면 환불은 PG 호출 전 거부·`Refund` 행 0, 환불 예약이 먼저 커밋되면 `fulfill` 거부), 환불 예약·요청 중·`unknown`·완료가 있는 주문의 이행 거부와 이행 뒤 환불 거부(PG 호출 전), 내 주문만 보임 | C05, K05 |
+| C07 | 판매 채널: Slot `commerce.channel`(keyed·`per_tenant`, 어댑터 `fake`만)·`ChannelAdapter.push_stock(sku, stock, revision)`(멱등 키 = SKU id + `Sku.stock_revision`, 낮거나 같은 `revision`의 쓰기는 무시)·`ChannelSync`(상품·재고 변경 → Outbox → `push_product`·`push_stock`, 작업은 보낼 때 최신 재고·`revision`을 읽음, 실패는 재시도·미확정 갈래)·채널별 마지막 반영 기록. 완료는 **최종 효과**로 판정한다(호출 횟수는 세지 않는다): 상품·재고가 바뀌면 fake 채널에 최신 값이 남는다 / 응답 유실로 같은 작업이 재전달돼도 · 옛 재고 작업이 늦게 재시도돼도 채널에는 최신 재고가 남는다(낮은 `revision` 쓰기는 무시) / 채널 실패가 주문·결제를 막지 않음 / 실제 어댑터 없음 | C02, C03, Y04 |
+| C08 | 데모·마무리·**판 올림**: 데모 화면(상품 목록·장바구니·주문·내 주문)과 `demo_seed` 상품, 7절 11번 E2E 시험 하나가 한 바퀴 통과, `kit_check`가 `commerce.channel` 바인딩·`ALLOW_FAKE`를 점검, `spec/modules/commerce.md` 최종 정리, `django/pyproject.toml` 0.7.8 → **0.8.0**, `django/CHANGELOG.md` 0.8.0 항목 | C04, C06, C07 |
+
 ### 6.4 Spring(Kotlin)
 
 착수 조건(하나): Django 1차 묶음(K24)으로 실제 납품 1건이 나간 뒤. 각 티켓은 `spec/vectors/` 적합성 시험 통과 + `spring/example/`(같은 데모 백엔드, 같은 UI) 시나리오.
@@ -1321,7 +1385,7 @@ M0.1을 세우고 지금 있는 어댑터·등록부를 옮긴다. 차례는 사
 | L04 | LLM 실호출: anthropic·openai 키로 용도별 1회씩·사용량→비용 정산 대조·대체 모델, 녹화 교체, 월 한도 설정 | K18 · LLM 키 |
 | L05 | claude.ai 커넥터 수동 시험: 공개 데모 주소에 claude.ai 커넥터를 연결해 authorize→token→`list_bookings` 1회 | K33 |
 
-티켓 수: Django 33 + 코어 도메인 도구 18(Y01–Y18) + 코어 확장 4(X01–X04) + Spring 8 + 실연동 5 = **68**, 후속 1(X05 — 착수 조건 전에는 세지 않는다). 절 번호 6.2a·6.2b는 명세가 생긴 차례(6.2a = D6, 6.2b = D7)이고, 문서에서 6.2b를 6.2a 앞에 둔 것은 **실행 차례**(Y01–Y18이 X01–X04보다 먼저 — X가 Y의 오류 체계·전송기·등록 표를 쓴다)를 따른 것이다.
+티켓 수: Django 33 + 코어 도메인 도구 18(Y01–Y18) + 코어 확장 4(X01–X04) + 커머스 8(C01–C08) + Spring 8 + 실연동 5 = **76**, 후속 1(X05 — 착수 조건 전에는 세지 않는다). 절 번호 6.3b(커머스 1판, D9)는 K33 뒤에 붙는 새 사슬이다. 절 번호 6.2a·6.2b는 명세가 생긴 차례(6.2a = D6, 6.2b = D7)이고, 문서에서 6.2b를 6.2a 앞에 둔 것은 **실행 차례**(Y01–Y18이 X01–X04보다 먼저 — X가 Y의 오류 체계·전송기·등록 표를 쓴다)를 따른 것이다.
 
 옛 번호 → 새 번호(초안 1 → 2): K01–K12 그대로 / K13+K14 → K13(합침) / K15 → K14 / K25 → K15(1차로 당김) / K16 → K16 / K17 → K17 / K18 → K18 / K19 → K19 / K20 → K20 / K21 → K21 / K22 → K22 / K23 → K23 / K32(납품 묶음) → K24 / K24 → K25 / K26 → K26 / K27 → K27 / K28 → K28 / K29 → K29 / K30 → K30·K31(나눔) / K31 → K32. 초안 3에서 K33·L01–L05 추가(번호 변화 없음). D6에서 X01–X04 추가(K 번호 변화 없음 — 사슬 C·D가 이미 K 번호로 돌고 있어 끼워 넣지 않고 따로 붙인다).
 
@@ -1329,14 +1393,14 @@ M0.1을 세우고 지금 있는 어댑터·등록부를 옮긴다. 차례는 사
 
 | 항목 | 내용 |
 |---|---|
-| 주제 | booking-settlement(학원): 수업·수강생·예약·결제·환불·월 정산·알림·AI 자동화 — 1·2차 모듈을 모두 지나는 유일한 주제 |
+| 주제 | booking-settlement(학원): 수업·수강생·예약·결제·환불·월 정산·알림·AI 자동화, 교재·문구 상품·주문(M15) — 1·2차 모듈을 모두 지나는 유일한 주제 |
 | 위치 | `django/example/`(백엔드) + `django/example/web/`(Next.js, `@sandcorp-kit/ui`) |
 | 데이터 | 가상 학원 「한빛수학학원」 류 가상 이름, 번호 010-0000-xxxx, 2026-11 데이터. `manage.py demo_seed` |
 | 외부 연동 | 기본 전부 fake(문서 예시 고정본·녹화 재생). CI·K 티켓 완료 판정은 외부 계정 없이 끝난다(D3). `DEMO_LIVE=1`(토스 테스트 키·솔라피 시험 발신·LLM 키)은 L01–L04가 끝난 뒤에만 쓴다 — 공개 데모(K33)에서는 켜지 않는다 |
 | 공개 | `demo.example.com`(D5, K33): 가짜 데이터만·매일 04:00 KST 초기화·방문자별 임시 테넌트·쓰기 한도·가입/클라이언트 등록 끔 |
 | 타입 | 환경 변수 `KIT_THEME=t1-classic…t5-mobile` |
 
-**통합 시나리오** (pytest E2E 1 + Playwright 1, CI에서 fake로)
+**통합 시나리오** (pytest E2E 2 — 1–9번 한 시험, 11번 한 시험 — + Playwright 1, CI에서 fake로)
 
 1. 카카오(가짜) 첫 로그인 → 관리자 역할 배정 (공개 데모 `DEMO_MODE=1`에서는 공용 관리자 체험 계정 로그인으로 치환 — K33)
 2. 엑셀로 수강생 20명 가져오기(오류 2줄 미리보기 → 고쳐서 다시) → 확정
@@ -1348,6 +1412,7 @@ M0.1을 세우고 지금 있는 어댑터·등록부를 옮긴다. 차례는 사
 8. 계약서 서명 요청 → 코드 확인·동의 → 서명 → 완료본 교부 → `kit_documents verify` 통과
 9. 보관 기간 지난 수강생 파기 작업 → 딸린 AI 실행·메시지·첨부까지 파기, 결제 기록은 법정 보관으로 남음, 감사에 개인정보 없음
 10. 다섯 타입으로 화면 넷 캡처 — M8 판정 기준(기준 이미지 차이 ≤ 0.5%·필수 요소·가로 스크롤 없음·겹침 0·콘솔 오류 0) 모두 통과
+11. 교재 판매 한 바퀴(M15, pytest E2E 하나 — `example/tests/`, fake 결제): 상품 목록(옵션 있는 교재·옵션 없는 문구) → 장바구니 담기(SKU 둘, 한 줄 수량 변경) → 주문 생성(라인에 상품명·옵션명·단가 스냅숏, 서버가 금액 계산) → fake 결제 완료 → 주문 `paid`·재고 차감·재고 기록 한 줄씩 → **같은 결제 완료 사건 한 번 더 → 재고 그대로** → 재고 1개짜리 SKU를 두 주문이 결제 → 뒤 주문 `refund_required` → 운영자가 M9 도구로 전액 환불(fake) → 완료 → `refunded`(환불 사건을 다시 전달해도 재고 그대로) → 취소된 주문에 늦은 결제 성공 → `refund_required`(운영자 알림) → 운영자 전액 환불 → `refunded`(재고 차감 없음). 판매 채널 fake에 상품·재고 동기화 기록이 남는다
 
 ## 8. 버전·배포
 
@@ -1376,7 +1441,7 @@ M0.1을 세우고 지금 있는 어댑터·등록부를 옮긴다. 차례는 사
 
 ## 10. 결정
 
-D1–D5 결정됨(대표, 2026-12-01, 항목 77). D6 결정됨(대표, 2026-12-01).
+D1–D5 결정됨(대표, 2026-12-01, 항목 77). D6 결정됨(대표, 2026-12-01). D9 판 나누기·원장 정본·1판 범위는 대표 결정(2026-12-04), 차감 시점 등 세부는 조율자 추정(M15 절에 표시).
 
 | # | 결정 | 결과 | 반영 위치 |
 |---|---|---|---|
@@ -1388,6 +1453,7 @@ D1–D5 결정됨(대표, 2026-12-01, 항목 77). D6 결정됨(대표, 2026-12-0
 | D6 | DDD용 공통 확장 | 코어에 확장 패키지(Slot·Slots·Adapter·Registry)를 한 벌 두고 기존 어댑터·등록부를 그리로 옮긴다. 별도 스펙(사슬 C 뒤·사슬 D 앞)이고, 사슬 D의 새 어댑터는 처음부터 이 꼴로 만든다. Spring도 이름과 뜻이 같은 개념을 둔다. 세부 규약은 M0.1. | M0.1, 6.2a |
 | D7 | 코어 도메인 도구(2026-12-01) | 코어에 여섯 가지를 한 벌 둔다 — 도메인 오류 체계(갈래 여섯과 HTTP·MCP·워커 변환 한 곳, 공개 경계별 계약), 상태 전이표(`ImportJob`·`JobRun`·`AiRun`·`Outbox` 넷 — 조건부 UPDATE, 임대 의미는 그대로), 안전한 외부 HTTP(SSRF 관문), 운영 설정 등록부, 이벤트 구독 멱등, `PhoneNumber` 값 객체. 기존 오류·상태 기계·외부 호출·전화번호 처리를 옮긴다. 넣지 않는 것: Repository 계층, 복식부기 원장, rate limit, 선언형 조건, plan-execute-undo. 사슬 C 뒤·Slot 사슬(D6) 앞. | M0.2, 6.2b Y01–Y18, M0·M0.1·M2·M5·M6·M7·M9·M10·M12·M13, K26·K30·K33 |
 | D8 | 키트 사용권의 폭 보강(D1 보강, 대표 2026-12-01) | 도급인은 결과물과, 도급인이 자기 내부 업무에만 쓰는 소프트웨어(계열사를 포함한 제3자에게 제공·판매하는 것은 제외)에 키트를 쓸 수 있다. 결과물이 아닌 소프트웨어의 구성요소로 넘기는 것은 금지. 계열사는 별도 계약. 키트 소스를 누구나 받을 수 있는 곳(공개 저장소·공개 배포물)에 올리는 것도 재배포로 금지한다. | 9절 ③·④ |
+| D9 | M15 커머스 판 나누기·원장 정본·차감 시점(대표 2026-12-04 + 조율자 추정) | **대표 결정**: 1판은 상품·옵션(조합 = SKU)·재고·장바구니·주문이고 M9와는 `resolve_order`·Slot `payments.gateway`로 잇는다. 상품·재고·주문의 정본(원장)은 키트가 갖고, 외부 판매 채널은 Slot/Adapter(M0.1)로 동기화한다. 첫 적용 앱은 키트 데모(`django/example`)만. 2판 = 쿠폰·배송비, 3판 = 정기구독. **조율자 추정**: 재고 차감은 결제 확정(`payments.payment.paid`) 때 한 번 — 장바구니·주문 생성은 예약하지 않고 주문 생성은 재고 확인만. 확정 때 모자라면 `refund_required`로 보내 M9 환불로 잇는다(초과 판매 처리 한 곳). 리뷰 1판 조율자 결정: 취소 뒤 늦은 결제는 초과 판매처럼 `refund_required`(추가 결제는 주문 그대로)로 두고 운영자 알림, 환불 때 재고 자동 복원 없음(운영자 조정), `paid` 뒤 되돌림은 환불뿐이고 환불 완료와 주문 전이는 한 묶음, 주문당 결제는 하나로 결속. **조율자 결정 — 2판 리뷰로 범위 줄임**: 키트가 스스로 시작하는 환불(시스템 환불)과 `refunding` 상태는 1판에서 뺀다 — 환불은 운영자가 M9 도구로 하고, 자동 환불은 2판 후보로만 둔다. 금액은 최소 단위 정수·KRW 하나. Django만(Spring은 다음). | M15, 6.3b C01–C08, 7절 11번 |
 
 D6 세부 결정(2026-12-01) — 대장: ① 대체 발송 사슬은 keyed Slot의 `fallback` 선언으로 두고, `Slots`는 「앱 하나의 자리 묶음」 한 뜻만 가진다. 최종 실패·문구·1회 정책은 M6. ② 운영 fake는 실행 중에도 막는다. 판정은 `DEBUG`가 아니라 명시 설정(`DEMO_MODE`·`ALLOW_FAKE`·`TESTING`)이고, 배포 점검(`check --deploy`·`kit_check`)도 그대로 둔다. ③ 테넌트별 DB 비밀은 미룬다 — `SlotBinding`은 계정 이름만, 셀프 온보딩은 K31 뒤 후속 X05. 조율자: ④ 차례는 사슬 C → 「코어 도메인 도구」 사슬 → Slot 사슬 → 사슬 D, Slot 오류는 도메인 도구 오류 체계 위. ⑤ 어댑터 직접 생성 AST 검사는 `tools/check_adapters.py` 별도 파일·같은 CI 단계, 실행 중 검증은 공통 해석 경계. ⑥ 티켓 번호는 X 접두어.
 
@@ -1656,3 +1722,56 @@ D6 세부 결정(2026-12-01) — 대장: ① 대체 발송 사슬은 keyed Slot�
 **후속(범위 밖)**: 최초 수신 시각 표(:705) — 키·동시 최초 수신·보관을 정하려면 새 영속 표가 필요해 이번 범위(새 표 넷)를 넓힌다.
 
 **티켓 변화**: 번호·수 변화 없음(Y01–Y18). Y07·Y08·Y10·Y12·Y17·Y18·X03 행 내용, 합계 68.
+
+### 리뷰 반영 기록 (9판 — M15 커머스 적대 리뷰 1판)
+
+범위는 M15 설계(상품·옵션·주문)뿐이다. 코드는 없고 새 기능(쿠폰·배송·구독·비회원 장바구니)도 더하지 않았다. 조율자 결정 다섯(취소 뒤 늦은 결제는 삼키지 않고 시스템 전액 환불(→ 10판에서 뺌), 환불 때 재고 자동 복원 없음, 시스템 환불은 세 예외만(→ 아래 10판에서 범위 밖으로 뺌), `paid` 뒤 되돌림은 환불뿐, 앱 이름 `kit_commerce`·§6.3b 유지)은 해당 줄에 「조율자 결정」으로 표시했다. 줄 번호는 이 판 tip 기준.
+
+| # | 지적 | 처리 |
+|---|---|---|
+| B1 | `pay` 0행을 삼켜 취소 뒤 늦은 결제가 사라짐 | :1162 「멱등」 0행이면 주문을 다시 읽어 넷으로 가름(중복·`late_pay`·추가 결제·`NeedsHuman`), :1158 `late_pay` 간선(`cancelled → refund_required`, 재고 차감 없음), :1164 시스템 전액 환불(→ 10판에서 뺌 — 지금은 `refund_required` + 운영자 알림), C06(:1354) 결제 대 취소 경합 시험 |
+| B2 | 한 주문의 다른 결제를 중복과 구별 못 함 | :1158 `Order.payment_id` 결속·`pay`는 `payment_id IS NULL`만, :1162 ⓐ 같은 id만 중복·ⓒ 다른 id는 추가 결제 → 시스템 전액 환불·:1164 고정 멱등 키(→ 10판에서 뺌 — 지금은 알림만) |
+| B3 | 부분 환불 완료가 주문 전체를 `refunded`로 만듦 | :1166 부분 환불을 환불 진입(M9 정책 훅)에서 거부, :1167 완료 구독자가 결속 결제 확인·완료 환불 합계 = 결제 금액일 때만 `refund` 간선 |
+| B4 | 환불 사건이 결제 사건보다 먼저 와도 수렴하는가 (10판에서 대체됨 — 2판 리뷰 범위 줄임) | :1166 ③ 주문 상태로 환불 시작을 문지기(결속 결제 없으면 거부), :1167 순서가 뒤바뀌면 `Conflict`(곧바로 dead)가 아니라 `Transient` Outbox 재시도, 끝내 안 맞으면 M9 정본 대조, :1176·C05(:1353) 시험 |
+| B5 | 환불과 이행이 겹침 (→ 10판에서 `refunding` 없이 정책 훅 + `fulfill` 환불 검사로 바꿈) | :1158 `refunding` 상태·`refund_start`/`refund_fail_*`/`refund` 간선, :1166 같은 주문 잠금 안에서 `fulfilled`는 PG 호출 전 거부·`failed`는 `paid` 또는 `refund_required`로 복귀·`unknown`은 `refunding` 유지, :1047 M9 `payments.refund.failed`, C06(:1354) |
+| B6 | 수량 양의 정수·같은 SKU 줄 합산 | :1157 「주문 생성 입력」 — 0·음수·정수 아님·`bool` 거부, 같은 SKU 줄은 합산, C01(:1349)·시험 기준(:1176) |
+| B7 | C07 멱등 키·최종 효과 판정 | :1170 `push_stock(sku, stock, revision)`·(SKU id, `stock_revision`) 멱등 키·보낼 때 최신 재고 읽기, C07(:1355) 호출 횟수가 아니라 최종 효과로 판정 |
+| 고칠 것 | MySQL CHECK 근거 | :1160 조건부 UPDATE가 1차·CHECK는 2차 안전망, MySQL CHECK 집행은 8.0.16부터·키트 하한 8.0.17(`kit_core.E161`), C03(:1351) |
+| 고칠 것 | C05 환불 `failed`·`unknown` 처리 (10판에서 대체됨 — 2판 리뷰 범위 줄임) | :1166 `failed` 복귀·`unknown`은 M9 재조회로 확정, C05(:1353) 응답 유실 뒤 재요청해도 PG 취소 1회 시험 |
+| 고칠 것 | 롤백 범위·커밋 경계 (환불 Outbox 부분은 10판에서 대체됨 — 2판 리뷰 범위 줄임) | :1161 세이브포인트까지만 롤백, 전이·환불 Outbox·`ProcessedEvent`는 한 트랜잭션으로 함께 커밋, C05(:1353)·:1176 둘째 SKU가 모자란 시험 |
+| 고칠 것 | 구독자가 읽는 것 | :1161·:1167 id 봉투 → M9 `Payment`·`Refund` 읽기 전용 조회·봉투·결제·주문 테넌트 일치·`ord_` 아닌 결제 무시 |
+| 사소 | SKU id 순서는 교착을 줄일 뿐 | :1160 교착·잠금 시간 초과는 재고 부족과 구별해 `Transient` 재시도, C03(:1351) 교착 시험 |
+
+**조율자 결정 반영**: 환불 때 재고 자동 복원 없음(:1159·:1176 환불 사건 재전달에도 재고 그대로), 시스템 환불은 세 예외만(:1164 — 10판에서 범위 밖으로 뺌), `paid` 뒤 되돌림은 환불뿐(:1158), 앱 이름·§6.3b 유지.
+
+**새 열린 질문**: `cancelled`를 끝(DONE)이 아닌 OPEN으로 둠(M0.2 ②가 끝 상태에서 나가는 간선을 `manual=True`로만 허용), M9 이벤트 줄에 `payments.refund.failed` 한 줄 추가(→ 10판에서 뺌. 없으면 `refunding → paid` 복귀를 알 수 없다 — 대안은 M9 정책 훅의 결과 콜백), 시스템 환불이 M3 `approval="human"` 도구를 거치지 않고 서비스 함수 경로를 쓰는 점(→ 10판에서 뺌), 같은 SKU 줄은 거부 대신 합산.
+
+**티켓 변화**: 번호·수 변화 없음(C01–C08, 합계 76). C01·C03·C05·C06·C07 행 내용.
+
+### 리뷰 반영 기록 (10판 — M15 커머스 적대 리뷰 2판, 범위 줄임)
+
+범위는 M15 설계뿐이다. 코드는 없고 새 기능도 더하지 않았다. 남은 막힘이 모두 「키트가 스스로 시작하는 시스템 환불」과 그 실패·재시도·`refunding` 상태에서 나와서, 이 길을 1판에서 뺐다(**조율자 결정 — 2판 리뷰로 범위 줄임**, :1164·:1456). 1판 환불 모델: 키트는 환불을 시작하지 않고(`oversold`·`late_pay` → `refund_required` + 운영자 알림, 추가 결제 → 알림만) 운영자가 M9 환불 도구로 환불하며, 직렬화는 M9 환불 정책 훅 + `Order` 행 잠금 + `fulfill`의 환불 검사로 한다. 줄 번호는 이 판 tip 기준.
+
+| # | 지적 | 처리 |
+|---|---|---|
+| 막힘 1 | 확정 실패한 시스템 환불을 같은 키로 재시도하면 M9가 기존 `failed`를 돌려줘 실제 환불이 다시 시작되지 않음 | 사라짐 — 시스템 환불·고정 멱등 키가 없다(:1164). `failed` 뒤 재환불은 운영자의 새 요청이다(:1166) |
+| 막힘 2 | 환불 실패 구독자가 `refund_origin`만으로 되돌리면 추가 결제 B의 실패가 결제 A의 진행 중 환불을 풀어 `refunding → paid` | 사라짐 — `refunding`·`refund_origin`·`refund_start`·`refund_fail_paid`·`refund_fail_required`와 M9 `payments.refund.failed` 추가를 모두 없앴고(:1158·:1047) 환불 `failed`는 주문을 바꾸지 않는다(:1166) |
+| 고칠 것 3 | 결속 전(`payment_id=NULL`) 환불 완료 사건 무시와 「순서가 뒤바뀌어도 같은 최종 상태」 시험(:1176·C05)이 어긋남 | 고침 — 정책 훅이 결속 전 결제의 환불을 PG 호출 전에 거부하고(:1166) 구독자는 NULL `payment_id`를 무시하며(:1167), 시험을 「훅이 결속 전 환불을 거부」로 바꿨다(:1176·:1354) |
+| 고칠 것 4 | 「M9 재조회가 `unknown`을 반드시 `completed`·`failed`로 확정한다」는 약속이 `reconcile_refunds`(못 정하면 남기고 24시간 뒤 알림)보다 강함 | 고침 — 문구를 지우고 `unknown`은 M9 그대로(PG 취소 합계로 재조회, 못 정하면 남고 24시간 뒤 알림), 그동안 `fulfill` 거부(:1166·:1176) |
+| 파생 | 1판 B2 ⓒ(추가 결제의 시스템 환불)·B4(`Transient` 순서 재시도)·B5(`refunding` 상태) | 같은 줄임의 결과 — 추가 결제는 알림만(:1162), 순서 재시도는 훅 거부로 대체(:1167), 환불·이행 경합은 훅 + `fulfill` 검사(:1166·C06 :1355) |
+
+**환불 정책 훅 트랜잭션 확인**: `request_refund`의 `transaction.atomic()`(`payments/service.py:688`) 안, `Payment` `FOR UPDATE`(:689) 뒤, 새 환불 갈래의 가능액 확인(:709–712) 뒤·`Refund(reserved)` 생성(:714–723) 앞 — 멱등 재요청 갈래(:692–699)에는 불리지 않고 예외는 전체를 롤백한다. 지금 M9 코드에 정책 호출은 없어서 C05가 더한다(:1166).
+
+**새 열린 질문**: ① M9 환불 정책 훅의 시그니처(입력: 잠긴 `Payment`·금액·요청자, 출력: 거부 예외)는 C05에서 정하고 M9 규약에 한 줄 더한다 — 지금은 위치만 확정. ② 운영자 알림 길은 감사 + 운영 로그(+ `oversold`·`late_paid` 이벤트)뿐이고 추가 결제에는 이벤트가 없다 — 메일·채널 알림이 필요하면 별도 결정. 1판 열린 질문 중 `payments.refund.failed` 추가·`refunding` + `unknown`은 **뺌**(범위 줄임으로 없어짐), 정책 확장 계약은 위 ①로 바뀜. `cancelled` OPEN·같은 SKU 줄 합산은 그대로 유효하다.
+
+**티켓 변화**: 번호·수 변화 없음(C01–C08, 합계 76). C01(전이표 여섯·여섯, `refund_origin` 제거)·C05·C06 행 내용.
+
+
+### 리뷰 반영 기록 (11판 — M15 커머스 적대 리뷰 3판, 통과)
+
+2판 항목 4/4 닫힘 · 새 막힘 0 · 고칠 것 1 · 사소 1.
+
+| # | 지적 | 처리 |
+|---|---|---|
+| 고칠 것 | `unknown` 환불의 24시간 알림 보장이 M9 구현(`payments/service.py:924`, 결제 상태 `UNSETTLED`일 때만)과 어긋남 | **조율자 결정** — 보장을 낮추지 않고 C05 완료 조건에 M9 알림 조건 고침(`paid` 결제의 `unknown` 환불도 24시간 뒤 알림)과 그 시험을 넣음(:1166·C05) |
+| 사소 | 앞 반영 기록 줄(9판 B4·`failed` 복귀·환불 Outbox)에 대체 표시 없음 | 해당 줄에 「10판에서 대체됨」 표시 |
