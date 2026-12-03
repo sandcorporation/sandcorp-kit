@@ -3,6 +3,8 @@
 확정 스코프 없이 확정하려 하면 403, 같이 보낸 메모 수정도 롤백되고 거부는 보안 기록에 남는다.
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import cast
 
@@ -13,8 +15,9 @@ from django.test import Client
 
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.core.context import with_tenant
-from sandcorp_kit.core.models import Tenant
-from tests.people import login, member, staff
+from sandcorp_kit.core.models import Membership, Tenant
+from tests.people import login, member
+from tests.shared import shared_fixture
 
 HANBIT = {"X-Tenant": "hanbit"}
 
@@ -28,8 +31,18 @@ class World:
     outsider: Client
 
 
-@pytest.fixture
-def world() -> World:
+@dataclass
+class Rows:
+    """모듈에서 한 번 만드는 DB 행(`tests/shared.py`) — 로그인한 `Client` 는 시험마다 만든다."""
+
+    hanbit: Tenant
+    booking: Booking
+    teacher: Membership
+    manager: Membership
+    outsider: Membership
+
+
+def _build_world() -> Rows:
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
     byeol = Tenant.objects.create(slug="byeol", name="별 수학학원")
     teacher = member(hanbit, "teacher", "staff")
@@ -38,13 +51,27 @@ def world() -> World:
             course=Course.objects.create(name="수학 1반", instructor=teacher),
             student=Student.objects.create(name="가상 학생 김", phone="010-0000-1234"),
         )
-    return World(
+    return Rows(
         hanbit,
         booking,
-        teacher=login(teacher),
-        manager=staff(hanbit, "manager", "admin"),
-        outsider=staff(byeol, "outsider", "staff"),
+        teacher=teacher,
+        manager=member(hanbit, "manager", "admin"),
+        outsider=member(byeol, "outsider", "staff"),
     )
+
+
+@contextmanager
+def _enter_world(rows: Rows) -> Iterator[World]:
+    yield World(
+        rows.hanbit,
+        rows.booking,
+        teacher=login(rows.teacher),
+        manager=login(rows.manager),
+        outsider=login(rows.outsider),
+    )
+
+
+world = shared_fixture(_build_world, _enter_world, name="world")
 
 
 def _patch(client: Client, booking: Booking, body: dict[str, str], rid: str) -> object:

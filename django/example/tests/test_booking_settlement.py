@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
@@ -27,6 +28,7 @@ from sandcorp_kit.payments import fake, jobs, service
 from sandcorp_kit.payments.models import Payment, Refund, SettlementLine
 from sandcorp_kit.payments.settlement import FEE_RULES, LineDraft
 from tests.people import login, member
+from tests.shared import shared_fixture
 
 pytestmark = pytest.mark.django_db
 
@@ -45,9 +47,8 @@ class World:
     booking: Booking
 
 
-@pytest.fixture
-def world() -> Iterator[World]:
-    fake.PG.reset()
+def _build_world() -> World:
+    """DB 행을 모듈에서 한 번 만든다(`tests/shared.py`) — 시계·가짜 PG 는 시험마다 건다."""
     with use_clock(FixedClock(PAID_AT)):
         hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
         staff = member(hanbit, "teacher", "staff")
@@ -56,8 +57,18 @@ def world() -> Iterator[World]:
             kim = Student.objects.create(name="김하나", phone="01000000001")
             course = Course.objects.create(name="수학 종합반", fee=FEE)
             booking = Booking.objects.create(course=course, student=kim)
-        yield World(hanbit, staff, owner, booking)
+        return World(hanbit, staff, owner, booking)
+
+
+@contextmanager
+def _enter_world(world: World) -> Iterator[World]:
     fake.PG.reset()
+    with use_clock(FixedClock(PAID_AT)):
+        yield world
+    fake.PG.reset()
+
+
+world = shared_fixture(_build_world, _enter_world, name="world")
 
 
 def admin_of(tenant: Tenant) -> Principal:

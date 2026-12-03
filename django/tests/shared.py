@@ -56,10 +56,13 @@ _TRANSACTIONAL_FIXTURES = frozenset(
     }
 )
 _opened_key = pytest.StashKey[list["SharedRows[Any]"]]()
-# 보안 기록은 별도 연결로 커밋돼 시험이 끝나도 남는다(다음 시험 앞에서 conftest 의
-# `_forget_security_log` 가
-# 지운다) — 이 두 표는 만들 때의 행이 그대로 있는지만 본다(늘어난 행은 허용).
-_EXTERNAL_WRITES = frozenset({"kit_audit_event", "kit_audit_chain_head"})
+# 보안 기록은 별도 연결로 커밋돼 시험이 끝나도 남고(다음 시험 앞에서 conftest 의
+# `_forget_security_log` 가 모두 지운다) 공유 준비가 만든 것도 그때 지워진다 — 지문은 보안 기록을 뺀
+# 행만 본다.
+_FINGERPRINT_FILTER = {
+    "kit_audit_event": "kind <> 'security'",
+    "kit_audit_chain_head": "chain NOT LIKE 'security:%'",
+}
 
 
 class _Tracker:
@@ -81,7 +84,7 @@ class SharedRows[T]:
     def __init__(
         self,
         build: Callable[[], T],
-        enter: Callable[[T], AbstractContextManager[T]] | None,
+        enter: Callable[[T], AbstractContextManager[Any]] | None,
         name: str,
         module: str,
     ) -> None:
@@ -91,7 +94,7 @@ class SharedRows[T]:
         self.module = module
         self.value: T | None = None
         self.tables: list[str] = []
-        self.fingerprint: dict[str, tuple[str, frozenset[str]]] = {}
+        self.fingerprint: dict[str, str] = {}
         self._atomic: Any = None
         self._blocker: Any = None
 
@@ -101,8 +104,8 @@ class SharedRows[T]:
 
     # ── 열고 닫기 ──────────────────────────────────────────────────────────────
     def open(self, request: pytest.FixtureRequest) -> None:
-        """바깥 atomic 을 열고 행을 만든다(시험의 `db` fixture 보다 먼저 — 그래야 시험의
-        세이브포인트가 안쪽이다)."""
+        """바깥 atomic 을 열고 행을 만든다(시험의 `db` fixture 보다 먼저 — 시험의 세이브포인트가
+        안쪽에 놓이게)."""
         if self.is_open:
             return
         self._blocker = request.getfixturevalue("django_db_blocker")
@@ -142,18 +145,19 @@ class SharedRows[T]:
                 connection.close()
 
     # ── 지문 ────────────────────────────────────────────────────────────────────
-    def _fingerprint(self) -> dict[str, tuple[str, frozenset[str]]]:
-        """표마다 (행 전체의 해시, 행별 해시 집합) — 행 수·값·갱신 열이 모두 들어간다."""
+    def _fingerprint(self) -> dict[str, str]:
+        """표마다 행 전체의 해시 — 행 수·값·갱신 열이 모두 들어간다(보안 기록은 뺀다)."""
         from django.db import connection
 
         quote = connection.ops.quote_name
-        out: dict[str, tuple[str, frozenset[str]]] = {}
+        out: dict[str, str] = {}
         with connection.cursor() as cursor:
             for table in self.tables:
-                cursor.execute(f"SELECT * FROM {quote(table)} ORDER BY 1")
-                rows = cursor.fetchall()
-                each = frozenset(hashlib.md5(repr(row).encode()).hexdigest() for row in rows)
-                out[table] = (hashlib.md5(repr(rows).encode()).hexdigest(), each)
+                where = _FINGERPRINT_FILTER.get(table)
+                cursor.execute(
+                    f"SELECT * FROM {quote(table)}{f' WHERE {where}' if where else ''} ORDER BY 1"
+                )
+                out[table] = hashlib.md5(repr(cursor.fetchall()).encode()).hexdigest()
         return out
 
     def changed(self) -> list[str]:
@@ -163,17 +167,7 @@ class SharedRows[T]:
                 now = self._fingerprint()
         except Exception:
             return ["?"]
-        changed = []
-        for table in self.tables:
-            before, after = self.fingerprint[table], now.get(table)
-            if after is None:
-                changed.append(table)
-            elif table in _EXTERNAL_WRITES:
-                if not before[1] <= after[1]:
-                    changed.append(table)
-            elif before[0] != after[0]:
-                changed.append(table)
-        return changed
+        return [t for t in self.tables if now.get(t) != self.fingerprint.get(t)]
 
     # ── 시험에 주는 값 ──────────────────────────────────────────────────────────────
     def fresh(self) -> T:
@@ -185,23 +179,24 @@ _REGISTRY: dict[str, list[SharedRows[Any]]] = {}
 _stack: list[SharedRows[Any]] = []
 
 
-def shared_fixture[T](
-    build: Callable[[], T],
-    enter: Callable[[T], AbstractContextManager[T]] | None = None,
+def shared_fixture[B, V](
+    build: Callable[[], B],
+    enter: Callable[[B], AbstractContextManager[V]] | None = None,
     *,
     name: str,
 ) -> Any:
     """모듈 범위로 `build()` 가 만든 행을 시험마다 깊은 복사로 주는 함수 범위 fixture 를 만든다.
 
-    `enter(값)` 은 시험마다 컨텍스트(시계·테넌트)를 거는 컨텍스트 관리자(값을 돌려준다). 모듈 안에서
+    `enter(값)` 은 시험마다 컨텍스트(시계·테넌트)를 걸고 시험이 받을 값(로그인한 `Client` 같은
+    메모리 객체)을 만드는 컨텍스트 관리자다 — 없으면 복사한 값을 그대로 준다. 모듈 안에서
     `이름 = shared_fixture(..., name="이름")` 로 둔다.
     """
     module = sys._getframe(1).f_globals["__name__"]
-    shared: SharedRows[T] = SharedRows(build, enter, name, module)
+    shared: SharedRows[B] = SharedRows(build, enter, name, module)
     _REGISTRY.setdefault(module, []).append(shared)
 
     @pytest.fixture(name=name)
-    def fixture(request: pytest.FixtureRequest, db: None) -> Generator[T]:
+    def fixture(request: pytest.FixtureRequest, db: None) -> Generator[V]:
         if shared.is_open and shared.value is not None:
             value = copy.deepcopy(shared.value)
             used = request.node.stash.setdefault(_opened_key, [])
@@ -210,7 +205,7 @@ def shared_fixture[T](
         else:
             value = shared.fresh()
         with enter(value) if enter is not None else nullcontext(value) as entered:
-            yield entered
+            yield entered  # type: ignore[misc]
 
     return fixture
 

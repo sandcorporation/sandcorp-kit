@@ -552,6 +552,7 @@ DEMO_TEST_HELPERS = (
     "dup_mcp_tools.py",
     "late_job.py",
     "documents_echo_child.py",
+    "shared.py",  # 모듈 범위 공유 준비 틀(`example/tests` 가 쓴다 — conftest 가 플러그인으로 건다)
 )
 
 

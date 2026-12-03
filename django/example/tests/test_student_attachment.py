@@ -6,6 +6,8 @@
 """
 
 import hashlib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING
@@ -19,12 +21,13 @@ from django.test import Client
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.ext.testing import for_this_test
-from sandcorp_kit.core.models import Tenant
+from sandcorp_kit.core.models import Membership, Tenant
 from sandcorp_kit.perm.models import Role
 from sandcorp_kit.storage.fake import FakeStorage
 from sandcorp_kit.storage.models import StoredFile
 from sandcorp_kit.storage.policy import PURPOSES, Purpose
 from tests.people import login, member
+from tests.shared import shared_fixture
 
 if TYPE_CHECKING:
     from django.test.client import _MonkeyPatchedWSGIResponse as Response
@@ -49,23 +52,53 @@ class World:
     other_student: Student
 
 
-@pytest.fixture
-def world() -> World:
+@dataclass
+class Rows:
+    """모듈에서 한 번 만드는 DB 행(`tests/shared.py`) — 로그인한 `Client` 는 시험마다 만든다."""
+
+    hanbit: Tenant
+    dasom: Tenant
+    director: Membership
+    teacher: Membership
+    viewer: Membership
+    other_director: Membership
+    student: Student
+    other_student: Student
+
+
+def _build_world() -> Rows:
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
     dasom = Tenant.objects.create(slug="dasom", name="다솜")
     Role.objects.create(
         tenant=hanbit, key="uploader", name="업로더", scopes=["booking.read", "student.update"]
     )
-    director = login(member(hanbit, "director", "admin"))
+    director = member(hanbit, "director", "admin")
     # 수강생 쓰기는 있고 연락처 열람(student.read_contact)은 없다 — 올리기만 되고 목록은 안 된다.
-    teacher = login(member(hanbit, "teacher", "uploader"))
-    viewer = login(member(hanbit, "viewer", "viewer"))
-    other_director = login(member(dasom, "other", "admin"))
+    teacher = member(hanbit, "teacher", "uploader")
+    viewer = member(hanbit, "viewer", "viewer")
+    other_director = member(dasom, "other", "admin")
     with with_tenant(hanbit):
         student = Student.objects.create(name="가상 학생 1", phone="010-0000-0001")
     with with_tenant(dasom):
         other_student = Student.objects.create(name="다른 학원 학생", phone="010-0000-0002")
-    return World(hanbit, dasom, director, teacher, viewer, other_director, student, other_student)
+    return Rows(hanbit, dasom, director, teacher, viewer, other_director, student, other_student)
+
+
+@contextmanager
+def _enter_world(rows: Rows) -> Iterator[World]:
+    yield World(
+        rows.hanbit,
+        rows.dasom,
+        login(rows.director),
+        login(rows.teacher),
+        login(rows.viewer),
+        login(rows.other_director),
+        rows.student,
+        rows.other_student,
+    )
+
+
+world = shared_fixture(_build_world, _enter_world, name="world")
 
 
 def _begin(

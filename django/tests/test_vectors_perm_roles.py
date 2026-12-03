@@ -5,6 +5,7 @@
 """
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -23,6 +24,7 @@ from sandcorp_kit.perm import roles
 from sandcorp_kit.perm.effective import membership_scopes
 from sandcorp_kit.perm.models import Role, RoleAssignment
 from sandcorp_kit.perm.sync import sync_roles
+from tests.shared import shared_fixture
 from tests.vectors import Case, cases, load
 
 pytestmark = pytest.mark.django_db
@@ -37,13 +39,25 @@ class World:
     members: dict[str, Membership] = field(default_factory=dict)
 
 
-@pytest.fixture
-def world() -> Iterator[World]:
-    fx = VECTOR["fixtures"]
-    declared = {k: {"name": k, "scopes": v} for k, v in fx["global_roles"].items()}
-    with override_settings(SANDCORP_KIT={**settings.SANDCORP_KIT, "PERM": {"ROLES": declared}}):
+def _declared_roles() -> Any:
+    """벡터가 정한 전역 역할 선언으로 설정을 바꾼다(`override_settings`)."""
+    declared = {k: {"name": k, "scopes": v} for k, v in VECTOR["fixtures"]["global_roles"].items()}
+    return override_settings(SANDCORP_KIT={**settings.SANDCORP_KIT, "PERM": {"ROLES": declared}})
+
+
+def _build_world() -> World:
+    with _declared_roles():
         sync_roles()
-        yield _build(fx)
+        return _build(VECTOR["fixtures"])
+
+
+@contextmanager
+def _enter_world(world: World) -> Iterator[World]:
+    with _declared_roles():
+        yield world
+
+
+world = shared_fixture(_build_world, _enter_world, name="world")
 
 
 def _build(fx: dict[str, Any]) -> World:  # Any: JSON 경계

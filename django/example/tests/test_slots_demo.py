@@ -10,6 +10,7 @@
 
 import io
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -22,9 +23,10 @@ from django.core.management import CommandError, call_command
 from django.test import Client, override_settings
 
 from sandcorp_kit.core.context import with_tenant
-from sandcorp_kit.core.models import Outbox, Tenant
+from sandcorp_kit.core.models import Membership, Outbox, Tenant
 from sandcorp_kit.notify.models import Message
-from tests.people import member, staff
+from tests.people import login, member
+from tests.shared import shared_fixture
 from tests.smtp import Server, scripted_smtp
 
 HANBIT = {"X-Tenant": "hanbit"}
@@ -42,8 +44,16 @@ class World:
     manager: Client
 
 
-@pytest.fixture
-def world(db: None) -> World:
+@dataclass
+class Rows:
+    """모듈에서 한 번 만드는 DB 행(`tests/shared.py`) — 로그인한 `Client` 는 시험마다 만든다."""
+
+    hanbit: Tenant
+    booking: Booking
+    manager: Membership
+
+
+def _build_world() -> Rows:
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
     teacher = member(hanbit, "teacher", "staff")
     with with_tenant(hanbit):
@@ -54,7 +64,15 @@ def world(db: None) -> World:
                 name="가상 학생 김", phone="010-0000-1234", email="student@academy.test"
             ),
         )
-    return World(hanbit, booking, staff(hanbit, "manager", "admin"))
+    return Rows(hanbit, booking, member(hanbit, "manager", "admin"))
+
+
+@contextmanager
+def _enter_world(rows: Rows) -> Iterator[World]:
+    yield World(rows.hanbit, rows.booking, login(rows.manager))
+
+
+world = shared_fixture(_build_world, _enter_world, name="world")
 
 
 @pytest.fixture

@@ -5,6 +5,7 @@
 """
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from io import BytesIO
@@ -16,9 +17,10 @@ from django.test import Client
 from openpyxl import load_workbook
 
 from sandcorp_kit.core.context import with_tenant
-from sandcorp_kit.core.models import Tenant
+from sandcorp_kit.core.models import Membership, Tenant
 from sandcorp_kit.sheets import export
 from tests.people import login, member
+from tests.shared import shared_fixture
 
 HANBIT = {"X-Tenant": "hanbit"}
 URL = "/api/bookings/export"
@@ -30,8 +32,15 @@ class World:
     instructor: Client
 
 
-@pytest.fixture
-def world(db: None) -> Iterator[World]:
+@dataclass
+class Rows:
+    """모듈에서 한 번 만드는 DB 행(`tests/shared.py`) — 로그인한 `Client` 는 시험마다 만든다."""
+
+    director: Membership
+    instructor: Membership
+
+
+def _build_world() -> Rows:
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
     other = Tenant.objects.create(slug="dasom", name="다솜")
     director = member(hanbit, "director", "admin")
@@ -54,7 +63,15 @@ def world(db: None) -> Iterator[World]:
             course=Course.objects.create(name="다른 학원 수업"),
             student=Student.objects.create(name="가상 학생 박", phone="01000009999"),
         )
-    yield World(login(director), login(instructor))
+    return Rows(director, instructor)
+
+
+@contextmanager
+def _enter_world(rows: Rows) -> Iterator[World]:
+    yield World(login(rows.director), login(rows.instructor))
+
+
+world = shared_fixture(_build_world, _enter_world, name="world")
 
 
 def _body(response: object) -> bytes:

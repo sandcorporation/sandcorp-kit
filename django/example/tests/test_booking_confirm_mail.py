@@ -7,10 +7,10 @@
 """
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-import pytest
 from booking.models import Booking, Course, Student
 from booking.notify import install_templates
 from django.core import mail
@@ -19,10 +19,11 @@ from django.test import Client
 
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
-from sandcorp_kit.core.models import Outbox, Tenant
+from sandcorp_kit.core.models import Membership, Outbox, Tenant
 from sandcorp_kit.notify.models import Message
 from tests.mail import failing_mail
-from tests.people import login, member, staff
+from tests.people import login, member
+from tests.shared import shared_fixture
 
 HANBIT = {"X-Tenant": "hanbit"}
 
@@ -36,8 +37,17 @@ class World:
     clock: FixedClock
 
 
-@pytest.fixture
-def world(db: None) -> Iterator[World]:
+@dataclass
+class Rows:
+    """모듈에서 한 번 만드는 DB 행(`tests/shared.py`) — 시계·로그인 `Client` 는 시험마다 만든다."""
+
+    hanbit: Tenant
+    booking: Booking
+    manager: Membership
+    teacher: Membership
+
+
+def _build_world() -> Rows:
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
     teacher = member(hanbit, "teacher", "staff")
     with with_tenant(hanbit):
@@ -48,9 +58,17 @@ def world(db: None) -> Iterator[World]:
                 name="가상 학생 김", phone="010-0000-1234", email="student@academy.test"
             ),
         )
+    return Rows(hanbit, booking, member(hanbit, "manager", "admin"), teacher)
+
+
+@contextmanager
+def _enter_world(rows: Rows) -> Iterator[World]:
     fixed = FixedClock(datetime(2026, 3, 2, 9, 0, tzinfo=UTC))
     with use_clock(fixed):
-        yield World(hanbit, booking, staff(hanbit, "manager", "admin"), login(teacher), fixed)
+        yield World(rows.hanbit, rows.booking, login(rows.manager), login(rows.teacher), fixed)
+
+
+world = shared_fixture(_build_world, _enter_world, name="world")
 
 
 def _confirm(client: Client, booking: Booking) -> int:

@@ -320,9 +320,13 @@ def _await_documents_runtime() -> None:
         if _apt_outcome is None:
             status = Path(target)
             deadline = time.monotonic() + _APT_WAIT_SECONDS
-            while not status.exists() and time.monotonic() < deadline:
-                time.sleep(0.1)
-            code = status.read_text().strip() if status.exists() else ""
+            code = ""
+            # 파일이 만들어져도 내용이 쓰이기 전일 수 있다(`echo $? > 파일`) — 코드가 보일 때까지.
+            while time.monotonic() < deadline:
+                code = status.read_text().strip() if status.exists() else ""
+                if code:
+                    break
+                time.sleep(0.05)
             if code == "0":
                 _apt_outcome = ""
             elif not code:

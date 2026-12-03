@@ -9,10 +9,10 @@ A 는 자기 제안을 승인하지 못하고(`self_approval`), 다른 상담 �
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-import pytest
 from booking.models import Inquiry, Student
 from booking.notify import install_templates
 from django.test import Client
@@ -31,6 +31,7 @@ from sandcorp_kit.notify.models import Message
 from tests.mcp import kit_token, post, rpc
 from tests.oauth import oauth_client
 from tests.people import login, member
+from tests.shared import shared_fixture
 
 HANBIT = {"X-Tenant": "hanbit"}
 NOON = datetime(2026, 3, 10, 3, 0, tzinfo=UTC)
@@ -45,8 +46,8 @@ class World:
     inquiry: Inquiry
 
 
-@pytest.fixture
-def world(db: None) -> Iterator[World]:
+def _build_world() -> World:
+    """DB 행을 모듈에서 한 번 만든다(`tests/shared.py`) — 시계·AI 제공자는 시험마다 건다."""
     with use_clock(FixedClock(NOON)), llm_provider.override({"fake": FakeProvider()}):
         hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
         alice = member(hanbit, "alice", "counselor")
@@ -55,7 +56,16 @@ def world(db: None) -> Iterator[World]:
             install_templates()
             kim = Student.objects.create(name="김하나", phone="01000000001", email="kim@x.test")
             inquiry = Inquiry.objects.create(student=kim, subject="보강", body="보강 언제예요?")
-        yield World(hanbit, alice, bob, inquiry)
+        return World(hanbit, alice, bob, inquiry)
+
+
+@contextmanager
+def _enter_world(world: World) -> Iterator[World]:
+    with use_clock(FixedClock(NOON)), llm_provider.override({"fake": FakeProvider()}):
+        yield world
+
+
+world = shared_fixture(_build_world, _enter_world, name="world")
 
 
 def fresh(m: Membership) -> Client:

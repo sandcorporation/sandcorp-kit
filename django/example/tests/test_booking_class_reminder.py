@@ -6,6 +6,7 @@
 """
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from io import StringIO
@@ -31,6 +32,7 @@ from sandcorp_kit.notify.fake import FakeChannel
 from sandcorp_kit.notify.models import Message
 from sandcorp_kit.perm.effective import membership_scopes
 from tests.people import login, member
+from tests.shared import shared_fixture
 
 HANBIT = {"X-Tenant": "hanbit"}
 NOW = datetime(2026, 3, 2, 0, 0, tzinfo=UTC)  # 서울 09:00
@@ -46,8 +48,8 @@ class World:
     kakao: FakeChannel
 
 
-@pytest.fixture
-def world(db: None) -> Iterator[World]:
+def _build_world() -> World:
+    """DB 행을 모듈에서 한 번 만든다(`tests/shared.py`) — 시계·채널은 시험마다 건다."""
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
     director = member(hanbit, "director", "admin")
     with with_tenant(hanbit):
@@ -57,13 +59,22 @@ def world(db: None) -> Iterator[World]:
             student=Student.objects.create(name="가상 학생 김", phone="01000001234"),
             starts_at=CLASS,
         )
-    kakao = FakeChannel()
+    return World(hanbit, booking, director, FixedClock(NOW), FakeChannel())
+
+
+@contextmanager
+def _enter_world(world: World) -> Iterator[World]:
+    world.kakao = FakeChannel()
     with (
         use_clock(FixedClock(NOW)) as clock,
-        slots.channel.override({"alimtalk": kakao, "sms": kakao, "lms": kakao}),
+        slots.channel.override({"alimtalk": world.kakao, "sms": world.kakao, "lms": world.kakao}),
     ):
         assert isinstance(clock, FixedClock)
-        yield World(hanbit, booking, director, clock, kakao)
+        world.clock = clock
+        yield world
+
+
+world = shared_fixture(_build_world, _enter_world, name="world")
 
 
 def _patch(world: World, status: str) -> int:

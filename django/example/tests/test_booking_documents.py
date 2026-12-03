@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib.util
 import sys
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
@@ -28,6 +29,7 @@ from sandcorp_kit.jobs.registry import JobContext
 from sandcorp_kit.payments import fake, jobs
 from sandcorp_kit.storage import service as storage
 from tests.people import login, member
+from tests.shared import shared_fixture
 
 if TYPE_CHECKING:
     from django.test.client import _MonkeyPatchedWSGIResponse as Response
@@ -55,9 +57,8 @@ class World:
     foreign: Booking
 
 
-@pytest.fixture
-def world() -> Iterator[World]:
-    fake.PG.reset()
+def _build_world() -> World:
+    """DB 행을 모듈에서 한 번 만든다(`tests/shared.py`) — 시계·렌더러·가짜 PG 는 시험마다 건다."""
     with use_clock(FixedClock(PAID_AT)), render.use_command(ECHO_COMMAND):
         hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
         dasom = Tenant.objects.create(slug="dasom", name="다솜")
@@ -74,8 +75,18 @@ def world() -> Iterator[World]:
             lee = Student.objects.create(name="이둘", phone="01000000002")
             art = Course.objects.create(name="미술반", fee=90000)
             foreign = Booking.objects.create(course=art, student=lee)
-        yield World(hanbit, dasom, staff, owner, booking, free_booking, foreign)
+        return World(hanbit, dasom, staff, owner, booking, free_booking, foreign)
+
+
+@contextmanager
+def _enter_world(world: World) -> Iterator[World]:
     fake.PG.reset()
+    with use_clock(FixedClock(PAID_AT)), render.use_command(ECHO_COMMAND):
+        yield world
+    fake.PG.reset()
+
+
+world = shared_fixture(_build_world, _enter_world, name="world")
 
 
 def pay(world: World) -> str:

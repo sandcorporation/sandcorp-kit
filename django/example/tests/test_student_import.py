@@ -7,6 +7,7 @@
 import io
 import threading
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, cast
@@ -24,13 +25,14 @@ from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.core import events, worker
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import with_tenant
-from sandcorp_kit.core.models import Outbox, Tenant
+from sandcorp_kit.core.models import Membership, Outbox, Tenant
 from sandcorp_kit.perm.models import Role
 from sandcorp_kit.sheets import importing
 from sandcorp_kit.sheets.models import ImportJob
 from sandcorp_kit.sheets.signals import import_committed
 from tests import event_compat
 from tests.people import login, member
+from tests.shared import shared_fixture
 
 if TYPE_CHECKING:
     from django.test.client import _MonkeyPatchedWSGIResponse as Response
@@ -49,7 +51,17 @@ class World:
     viewer: Client
 
 
-def _world() -> World:
+@dataclass
+class Rows:
+    """모듈에서 한 번 만드는 DB 행(`tests/shared.py`) — 로그인한 `Client` 는 시험마다 만든다."""
+
+    hanbit: Tenant
+    director: Membership
+    teacher: Membership
+    viewer: Membership
+
+
+def _rows() -> Rows:
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
     dasom = Tenant.objects.create(slug="dasom", name="다솜")
     director = member(hanbit, "director", "admin")
@@ -65,12 +77,23 @@ def _world() -> World:
         Student.objects.create(name="가상 학생 1", phone="010-0000-0001", course=math)
     with with_tenant(dasom):
         Course.objects.create(name="다른 학원 수업")
-    return World(hanbit, login(director), login(teacher), login(viewer))
+    return Rows(hanbit, director, teacher, viewer)
 
 
-@pytest.fixture
-def world(db: None) -> World:
-    return _world()
+def _clients(rows: Rows) -> World:
+    return World(rows.hanbit, login(rows.director), login(rows.teacher), login(rows.viewer))
+
+
+def _world() -> World:
+    return _clients(_rows())
+
+
+@contextmanager
+def _enter_world(rows: Rows) -> Iterator[World]:
+    yield _clients(rows)
+
+
+world = shared_fixture(_rows, _enter_world, name="world")
 
 
 def _xlsx(rows: list[Row], headers: list[str] = HEADERS) -> bytes:
