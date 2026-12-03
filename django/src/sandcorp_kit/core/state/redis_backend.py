@@ -106,6 +106,13 @@ end
 return {'ok', fam}
 """
 
+# 있는 패밀리의 스코프만 바꾼다 — 없는 키를 만들면 TTL 없는 반쪽 패밀리가 남는다. HSET 은 TTL 을
+# 그대로 둔다. KEYS[1]=패밀리 키, ARGV: scope
+_NARROW = """
+if redis.call('EXISTS', KEYS[1]) == 1 then redis.call('HSET', KEYS[1], 'scope', ARGV[1]) end
+return 1
+"""
+
 # 살아 있는 패밀리만 폐기한다. KEYS[1]=패밀리 키, ARGV: now_ms, reason → 폐기했으면 1.
 _REVOKE = """
 if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
@@ -142,6 +149,7 @@ class RedisRefreshTokenStore:
         self._p = f"{namespace}:rt:"
         self._rotate = client.register_script(_ROTATE)
         self._revoke = client.register_script(_REVOKE)
+        self._narrow = client.register_script(_NARROW)
         self._undo = client.register_script(_UNDO)
         self._touch_index = client.register_script(_TOUCH_INDEX)
 
@@ -288,6 +296,9 @@ class RedisRefreshTokenStore:
         return bool(
             self._undo(keys=[self._t(token_hash)], args=[self._p, successor_hash, rotation_id])
         )
+
+    def narrow_family(self, family_id: str, scope: str) -> None:
+        self._narrow(keys=[self._f(family_id)], args=[scope])
 
     def revoke_family(self, family_id: str, *, reason: str, at: datetime) -> bool:
         return bool(self._revoke(keys=[self._f(family_id)], args=[_ms(at), reason]))

@@ -164,6 +164,11 @@ class DbRefreshTokenStore:
             .exists()
         )
 
+    def narrow_family(self, family_id: str, scope: str) -> None:
+        from sandcorp_kit.auth.models import RefreshTokenFamily
+
+        RefreshTokenFamily.objects.filter(pk=family_id).update(scope=scope)
+
     def revoke_family(self, family_id: str, *, reason: str, at: datetime) -> bool:
         from sandcorp_kit.auth.models import RefreshTokenFamily
 

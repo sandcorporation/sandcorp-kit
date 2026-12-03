@@ -12,9 +12,14 @@ import pytest
 from django.test import Client
 from pydantic import BaseModel
 
-from sandcorp_kit.auth.testing import install_test_keys
+from sandcorp_kit.auth.jwks import clear_jwks_caches
+from sandcorp_kit.auth.models import FederatedSubject
+from sandcorp_kit.auth.outbound import use_network
+from sandcorp_kit.auth.testing import FakeIssuer, install_test_keys
+from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.errors import Rejected
 from sandcorp_kit.core.models import Tenant
+from sandcorp_kit.core.outbound.testing import FakeNetwork
 from sandcorp_kit.mcp import registry
 from sandcorp_kit.mcp.registry import Tool, ToolContext
 from sandcorp_kit.perm.models import Role, RoleAssignment
@@ -83,6 +88,8 @@ def _check_jsonrpc(expected: Any, actual: Any) -> None:  # Any: JSON
     assert actual["id"] == expected["id"], actual
     if "error_code" in expected:
         assert actual["error"]["code"] == expected["error_code"], actual
+        if "error_data" in expected:
+            assert actual["error"]["data"] == expected["error_data"], actual
     elif "tool_names" in expected:
         assert [t["name"] for t in actual["result"]["tools"]] == expected["tool_names"]
     elif "structured" in expected:
@@ -111,15 +118,38 @@ def test_mcp_transport(case: Case) -> None:
         "SERVER_NAME": server["name"],
         "SERVER_VERSION": server["version"],
     }
+    network = FakeNetwork()
+    outside: dict[str, FakeIssuer] = {}
+    trusted = []
+    for name, spec in FIXTURES["external_issuers"].items():
+        outside[name] = FakeIssuer(
+            spec["iss"], spec["jwks_uri"], audience=server["resource"], net=network
+        )
+        trusted.append(
+            {k: spec[k] for k in ("iss", "jwks_uri", "scope_map")}
+            | {"audience": server["resource"]}
+        )
+        FederatedSubject.objects.create(
+            iss=spec["iss"], sub=spec["sub"], user=user.user, created_at=now()
+        )
+    clear_jwks_caches()
     with (
-        mcp_settings(mcp, [server["resource"], FIXTURES["other_resource"]]),
+        mcp_settings(mcp, [server["resource"], FIXTURES["other_resource"]], trusted=trusted),
         registry.TOOLS.override({t.name: t for t in TOOLS}),
+        use_network(network.network),
     ):
         tokens = {
-            name: kit_token(user.user, app, hanbit, scope=spec["scope"], resource=spec["aud"])
+            name: outside[spec["issuer"]].token(
+                FIXTURES["external_issuers"][spec["issuer"]]["sub"],
+                aud=spec["aud"],
+                scope=spec["scope"],
+            )
+            if "issuer" in spec
+            else kit_token(user.user, app, hanbit, scope=spec["scope"], resource=spec["aud"])
             for name, spec in FIXTURES["tokens"].items()
         }
         response = _send(case, tokens)
+    clear_jwks_caches()
     expect = case["expect"]
     assert response.status_code == expect["status"], response.content
     if expect["empty"]:

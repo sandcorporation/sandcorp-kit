@@ -698,6 +698,18 @@ def test_signed_url_verifies_whether_or_not_the_base_is_set(world: World) -> Non
         "https://user:pw@example.test",
         "https://example.test:99999",
         "https://exa mple.test",
+        "https://.",
+        "https://-",
+        "https://.example.test",
+        "https://example..test",
+        "https://-example.test",
+        "https://example-.test",
+        "https://" + "a" * 64 + ".test",
+        "https://[.]",
+        "https://[1:2]",
+        "https://example.test:0",
+        "https://example.test:00443",
+        "https://example.test:65536",
         "https://example.test\n",
         42,
     ],
@@ -715,7 +727,19 @@ def test_check_rejects_a_public_base_url_that_is_not_an_https_origin(
 
 
 @pytest.mark.parametrize(
-    "value", [BASE, BASE + "/", "https://files.example.test:8443", "https://[2001:db8::1]"]
+    "value",
+    [
+        BASE,
+        BASE + "/",
+        "https://files.example.test:8443",
+        "https://[2001:db8::1]",
+        "https://[::ffff:192.0.2.1]:1",
+        "https://192.0.2.1:65535",
+        "https://localhost",
+        "https://xn--9t4b11yi5a.test",
+        "https://a-b.c--d.test.",
+        "https://" + "a" * 63 + ".test",
+    ],
 )
 def test_check_accepts_https_origins(value: str) -> None:
     with _based(value):
