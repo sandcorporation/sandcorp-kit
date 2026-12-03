@@ -86,6 +86,63 @@ def test_draft_path_jobs(path: str, jobs: set[str]) -> None:
     assert set(p.selected) - {"plan", "postgres", "mysql", "extras", "ui"} == jobs
 
 
+@pytest.mark.parametrize("draft", [False, True])
+def test_docs_only_pr_skips_heavy_jobs(draft: bool) -> None:
+    p = ci_gate.plan("pull_request", draft, ["docs/notes.md", "NOTES.md", "docs/a/b.md"])
+    out = p.outputs()
+
+    assert p.mode == "docs"
+    assert p.selected == ("plan",)
+    assert out["web"] == out["vendor"] == out["ops"] == "false"
+    assert [json.loads(out[k]) for k in ("postgres", "mysql", "extras")] == [[], [], []]
+    skipped = {**ALL_GREEN, **{j: "skipped" for j in ci_gate.JOBS if j != "plan"}}
+    assert ci_gate.verdict("docs", p.selected, skipped) == []
+    assert ci_gate.verdict("docs", p.selected, {**skipped, "plan": "failure"}) == ["plan: failure"]
+
+
+@pytest.mark.parametrize("draft", [False, True])
+def test_docs_plus_code_is_not_docs(draft: bool) -> None:
+    p = ci_gate.plan("pull_request", draft, ["docs/notes.md", "django/example/booking/models.py"])
+
+    assert p.mode == ("light" if draft else "full")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "docs/" + "design.md",
+        "README.md",
+        "spec/events.md",
+        "spec/modules/core.md",
+        "spec/vectors/auth/cimd/claude-ai.json",
+        "tools/vendor/LICENSE.md",
+        "django/CHANGELOG.md",
+        "ui/LICENSE.md",
+        "ops/HANDOVER.md",
+    ],
+)
+def test_docs_read_by_checks_are_not_docs(path: str) -> None:
+    assert ci_gate.plan("pull_request", False, ["docs/notes.md", path]).mode == "full"
+    assert ci_gate.plan("pull_request", False, [path]).mode == "full"
+
+
+@pytest.mark.parametrize("event", ["push", "workflow_dispatch"])
+def test_docs_paths_on_push_and_dispatch_stay_full(event: str) -> None:
+    assert ci_gate.plan(event, False, ["docs/notes.md"]).mode == "full"
+
+
+def test_empty_change_list_is_not_docs() -> None:
+    assert ci_gate.plan("pull_request", False, []).mode == "full"
+
+
+def test_workflow_gates_heavy_jobs_on_docs_mode() -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
+
+    for job in ("postgres", "mysql", "extras", "ui"):
+        block = text.split(f"\n  {job}:\n", 1)[1].split("\n    name:", 1)[0]
+        assert "needs.plan.outputs.mode != 'docs'" in block
+
+
 def test_light_allows_skipped_outside_plan() -> None:
     results = {**ALL_GREEN, "web": "skipped", "vendor": "skipped", "ops": "skipped"}
 

@@ -1,6 +1,6 @@
 name: PR 검사
 
-# 초안 PR 은 가벼운 잡과 경로에 걸린 잡만, ready PR·main push·수동 실행은 전체 행렬(tools/ci_gate.py).
+# 문서만 바뀐 PR 은 계획 잡만, 초안 PR 은 가벼운 잡과 경로에 걸린 잡만, 그 밖의 ready PR·main push·수동 실행은 전체 행렬(tools/ci_gate.py).
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -54,6 +54,7 @@ jobs:
       - run: python3 tools/check_timeouts.py
 
   postgres:
+    if: needs.plan.outputs.mode != 'docs'
     name: Py ${{ matrix.python }} / Django ${{ matrix.django }} / PostgreSQL ${{ matrix.db }}
     needs: plan
     runs-on: ubuntu-24.04
@@ -169,6 +170,7 @@ jobs:
           key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ hashFiles('django/uv.lock') }}
 
   mysql:
+    if: needs.plan.outputs.mode != 'docs'
     name: Py ${{ matrix.python }} / Django ${{ matrix.django }} / MySQL ${{ matrix.db }}
     needs: plan
     runs-on: ubuntu-24.04
@@ -266,6 +268,7 @@ jobs:
 
   # extras 조합마다 그 조합만 깔고 앱 켜기·import·시스템 점검(tools/check_extras.py).
   extras:
+    if: needs.plan.outputs.mode != 'docs'
     name: extras ${{ matrix.combo }}
     needs: plan
     runs-on: ubuntu-24.04
@@ -288,6 +291,7 @@ jobs:
   # 관리자 UI 키트(npm @sandcorp-kit/ui) — pnpm 잠금 그대로 설치. 판은 ui/package.json 의 packageManager(corepack).
   # 패키지 저장소(store)는 pnpm-lock.yaml 해시를 키로 캐시한다(setup-node 의 cache: pnpm 은 잠금 판 밖 pnpm 의 store 경로를 잡아 쓰지 않는다).
   ui:
+    if: needs.plan.outputs.mode != 'docs'
     name: ui (lint·타입·단위·Storybook)
     needs: plan
     runs-on: ubuntu-24.04

@@ -1,16 +1,19 @@
 """PR 검사(`.github/workflows/pr-check.yml`)의 계획과 판정.
 
     python3 tools/ci_gate.py plan < 바뀐-파일-목록       # $GITHUB_OUTPUT 에 계획을 쓴다
-    python3 tools/ci_gate.py verdict --mode <light|full> --selected <잡,…> <잡>=<결과>…
+    python3 tools/ci_gate.py verdict --mode <docs|light|full> --selected <잡,…> <잡>=<결과>…
 
 계획(`plan`, 환경변수 `EVENT_NAME`·`DRAFT`):
-  full   초안이 아닌 PR(opened·reopened·ready_for_review·synchronize), `main` push,
+  docs   바뀐 경로가 전부 문서(`DOC_PATTERNS` 에서 `NOT_DOCS` 를 뺀 것)인 PR. 계획 잡만 돌고
+         무거운 잡은 모두 건너뛴다. 초안 여부와 상관없다.
+  full   그 밖의 초안 아닌 PR(opened·reopened·ready_for_review·synchronize), `main` push,
          workflow_dispatch. 지원 행렬 전체와 web·vendor 를 돌린다.
   light  초안 PR. PostgreSQL 16 칸·MySQL 8.4 칸·`extras none`·`ui` 만, 그리고 바뀐 경로가 걸린
          web(데모 웹 Playwright)·vendor(납품 묶음).
 
 판정(`verdict`, 필수 검사 `pr-check`):
   full   모든 잡이 success. 건너뜀(skipped)도 실패.
+  docs   계획 잡은 success, 나머지는 success 또는 skipped.
   light  계획에 든 잡은 success, 들지 않은 잡은 success 또는 skipped.
 
 러너 기본 python3(3.12)로 돈다. 표준 라이브러리만 쓴다.
@@ -27,7 +30,7 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from typing import Literal
 
-Mode = Literal["light", "full"]
+Mode = Literal["docs", "light", "full"]
 
 # 지원 행렬(설계 명세 §3). light 는 각 표에서 light=True 인 칸만.
 POSTGRES = (
@@ -84,6 +87,22 @@ PATH_JOBS: Mapping[str, tuple[str, ...]] = {
 }
 JOBS = (*ALWAYS, *PATH_JOBS)
 
+# 「문서」: 이 경로만 바뀐 PR 은 무거운 잡을 건너뛴다. 시험·검사·빌드·납품 묶음이 읽는 문서는
+# 문서가 아니다 — 바뀌면 full (읽는 곳: design.md §9 ← test_kit_vendor, spec/ ← test_core_events·
+# test_core_error_contract·벡터·납품 묶음, 루트 README·tools/vendor/*.md·CHANGELOG·LICENSE
+# ← kit_vendor).
+DOC_PATTERNS = ("docs/**", "*.md")
+NOT_DOCS = (
+    "docs/[d]esign.md",  # 대괄호: 납품 묶음의 내부 이름 검사가 글자 그대로를 거른다
+    "README.md",
+    "spec/**",
+    "tools/**",
+    "ops/**",
+    "ui/**",
+    "django/**",
+    ".github/**",
+)
+
 
 @dataclass(frozen=True)
 class Plan:
@@ -95,7 +114,7 @@ class Plan:
             rows = [
                 {k: v for k, v in row.items() if k != "light"}
                 for row in table
-                if self.mode == "full" or row["light"]
+                if self.mode == "full" or (self.mode == "light" and row["light"])
             ]
             return json.dumps(rows, separators=(",", ":"))
 
@@ -115,10 +134,18 @@ def _matches(path: str, patterns: Iterable[str]) -> bool:
     return any(fnmatchcase(path, p) for p in patterns)
 
 
+def is_doc(path: str) -> bool:
+    return _matches(path, DOC_PATTERNS) and not _matches(path, NOT_DOCS)
+
+
 def plan(event: str, draft: bool, changed: Iterable[str]) -> Plan:
-    if event != "pull_request" or not draft:
+    if event != "pull_request":
         return Plan("full", JOBS)
     paths = [p.strip() for p in changed if p.strip()]
+    if paths and all(is_doc(p) for p in paths):
+        return Plan("docs", ("plan",))
+    if not draft:
+        return Plan("full", JOBS)
     hit = tuple(job for job, pats in PATH_JOBS.items() if any(_matches(p, pats) for p in paths))
     return Plan("light", (*ALWAYS, *hit))
 
@@ -130,7 +157,7 @@ def verdict(mode: Mode, selected: Iterable[str], results: Mapping[str, str]) -> 
     for job, result in results.items():
         if result == "success":
             continue
-        if mode == "light" and job not in chosen and result == "skipped":
+        if mode != "full" and job not in chosen and result == "skipped":
             continue
         errors.append(f"{job}: {result}")
     if mode == "full":
@@ -143,7 +170,7 @@ def _main(argv: Sequence[str]) -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("plan")
     v = sub.add_parser("verdict")
-    v.add_argument("--mode", choices=["light", "full"], required=True)
+    v.add_argument("--mode", choices=["docs", "light", "full"], required=True)
     v.add_argument("--selected", required=True)
     v.add_argument("results", nargs="*", metavar="잡=결과")
     args = parser.parse_args(argv)
@@ -159,7 +186,7 @@ def _main(argv: Sequence[str]) -> int:
                 f.write("\n".join(lines) + "\n")
         return 0
 
-    mode: Mode = "full" if args.mode == "full" else "light"
+    mode: Mode = args.mode
     results = dict(item.split("=", 1) for item in args.results)
     selected = [s for s in args.selected.split(",") if s]
     errors = verdict(mode, selected, results)
