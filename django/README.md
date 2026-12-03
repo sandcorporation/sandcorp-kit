@@ -66,3 +66,10 @@ DATABASES = {
 | `ALLOW_SOCIAL_LOGIN` | `profile -> bool` — 로그인마다. `profile.issuer`·`profile.sub` 로 판정, `True` 만 들인다 |
 
 시작 주소는 `GET /<마운트>/social/<이름>/start/?next=…`. 자세한 규약은 `spec/modules/auth.md`.
+
+## 자원 서버 설정 (`SANDCORP_KIT["AUTH"]`)
+
+| 키 | 값 |
+|---|---|
+| `TRUSTED_ISSUERS[i]["scopes_supported"]` | 보호 자원 메타데이터·401 챌린지에 알리는 발급자 쪽 스코프 이름 목록(선택) |
+| `ALLOW_FEDERATED_USER` | `access -> bool` — 외부 발급자의 사람 토큰마다. `True` 만 들이고 아니면 403 |
