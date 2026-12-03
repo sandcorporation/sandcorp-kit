@@ -297,9 +297,13 @@ def test_workflow_web_starts_next_servers_after_the_build_and_playwright_reuses_
     for theme in ("t1-classic", "t2-minimal", "t3-dark", "t4-dense", "t5-mobile"):
         assert theme in build
         assert f'"{theme}"' in config  # 설정의 타입 순서(포트 = 3101 + 순번)와 같다
-    assert 'KIT_E2E_NEXT_UP: "1"' in web
+    assert web.count('KIT_E2E_NEXT_UP: "1"') == 2  # 시나리오 시험·공개 모드 시험
     assert 'process.env.KIT_E2E_NEXT_UP === "1"' in config
     assert "reuseExistingServer: nextUp" in config
+    # 공개 모드의 Next(3201)도 미리 띄우고 그 설정이 받는다. Django 는 같은 포트라 따로 뜬다.
+    public = (ROOT / "django/example/web/playwright.public.config.ts").read_text(encoding="utf-8")
+    assert "DEMO_PUBLIC=1 KIT_THEME=t1-classic" in build and "next start -p 3201" in build
+    assert "const WEB_PORT = 3201" in public and "reuseExistingServer: nextUp" in public
 
 
 def test_workflow_vendor_caches_the_ui_dist_and_the_third_party_downloads() -> None:

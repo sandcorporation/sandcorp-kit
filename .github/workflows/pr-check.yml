@@ -402,6 +402,8 @@ jobs:
             KIT_THEME="$theme" setsid npx next start -p "$port" > "$RUNNER_TEMP/next-$theme.log" 2>&1 &
             port=$((port + 1))
           done
+          # 공개 모드 시험(playwright.public.config.ts)의 Next 도 같이 — 그 Django 만 위 Django 를 내린 뒤 뜬다.
+          DEMO_PUBLIC=1 KIT_THEME=t1-classic setsid npx next start -p 3201 > "$RUNNER_TEMP/next-public.log" 2>&1 &
           wait "$check" || { cat "$RUNNER_TEMP/check.log"; exit 1; }
           cat "$RUNNER_TEMP/check.log"
       - name: Django 준비 기다리기
@@ -427,6 +429,7 @@ jobs:
         working-directory: django/example/web
         env:
           KIT_E2E_PUBLIC: prepared
+          KIT_E2E_NEXT_UP: "1"
       # 프로젝트·spec 별 시간 합을 PR 요약에(웹 칸 크리티컬 패스, #192). 요약이 실패해도 작업은 실패하지 않는다.
       - if: always()
         working-directory: django/example/web
