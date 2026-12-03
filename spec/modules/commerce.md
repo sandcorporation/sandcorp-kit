@@ -23,18 +23,19 @@
 
 ## 상품과 SKU
 
-`catalog.py`. 모두 스코프 `commerce.product`(관리 명령의 `system` 주체는 스코프 없이 통과).
+`catalog.py`. 변경은 모두 스코프 `commerce.product`(관리 명령의 `system` 주체는 스코프 없이 통과). 읽기(`get_product`·목록·상세)는 `commerce.product` 또는 구매자 `commerce.order` — 구매자는 상품을 읽기만 하고 만들기·보관·SKU·재고 변경은 403 이다. 원가 `cost` 는 어느 쪽이든 `commerce.cost` 가 있어야 보인다.
 
 - `create_product(principal, *, name, description="", cost=None, axes=None, price=None, stock=0)` — 옵션 축은 이때 정한다(`axes=[{"name", "values": [...]}]`, 최대 3). 축이 없으면 `price`·`stock` 으로 조합 키가 빈 SKU 하나를 자동으로 만든다.
 - `create_sku(principal, product_id, *, values, price, stock=0)` — `values` 는 `{축 이름: 값 이름}`, 모든 축에서 하나씩. 같은 조합은 한 번만: 서비스가 먼저 `duplicate_combination` 으로 거부하고, 동시 생성 경합은 유일 제약의 `IntegrityError` 를 같은 거부로 바꾼다.
 - `archive_product`·`restore_product` — 상태 `archived` 상품은 주문을 받지 않는다. `set_sku_active` — 꺼진 SKU 도 같다. 둘 다 `create_order` 가 `sku_unavailable` 로 거부한다.
+- 입력 상한은 지원 DB 칼럼(부호 있는 64비트 정수) 안이다: `price`·`cost` 는 `PRICE_MAX`(10¹²), `stock` 은 `STOCK_MAX`(10⁹), 넘으면 `Rejected`(`too_large`). 음수·정수 아님은 `invalid_amount`. `axes` 원소가 객체가 아니면 `Rejected`(필드 `axes.<n>`, `invalid`). SKU 이름(옵션 값을 ` / ` 로 이은 것)이 200자를 넘으면 저장 전에 `Rejected`(필드 `values`, `name_too_long`).
 - 목록 `lists.PRODUCTS`(`ListSpec`) — 검색 `name`·`description`, 필터 `status`·`cost`, 정렬 `name`·`created_at`·`status`·`cost`(기본 `name`). `cost` 는 `commerce.cost` 가 없으면 출력·검색·필터·정렬에서 빠지고, 필터·정렬에 쓰면 400 `invalid_filter`.
 
 입구(모두 같은 서비스를 부른다):
 
 | 입구 | 길 |
 |---|---|
-| HTTP | `commerce_urls(principal_of)` — `GET·POST products`, `GET products/{id}`, `POST products/{id}/archive`·`restore`·`skus`, `POST skus/{id}/active`. 본문의 `cost` 는 `commerce.cost` 를 가진 주체에게만. [`openapi/commerce.yaml`](../openapi/commerce.yaml) |
+| HTTP | `commerce_urls(principal_of)` — `GET·POST products`(읽기는 구매자도), `GET products/{id}`, `POST products/{id}/archive`·`restore`·`skus`, `POST skus/{id}/active`. 본문의 `cost` 는 `commerce.cost` 를 가진 주체에게만. [`openapi/commerce.yaml`](../openapi/commerce.yaml) |
 | 관리 명령 | `kit_commerce product add·list·archive·restore`, `kit_commerce sku add·active` (`--tenant` 필수, `system` 주체) |
 | 관리 화면 | `django.contrib.admin` 이 설치돼 있으면 읽기 전용 목록(추가·고치기·지우기 없음, 원가 칸 제외) |
 | 데모 | `demo_seed` 가 교재(학년·권 두 축, SKU 4개)와 볼펜(옵션 없음)을 만든다 |
@@ -71,7 +72,8 @@
 2. 줄이 없으면 `Rejected`(`required`). 수량이 양의 정수가 아니면(0·음수·정수 아님·`bool`) `Rejected`(`invalid_quantity`).
 3. 같은 SKU 줄은 **한 줄로 합산**한다(처음 나온 순서). 재고 확인·`OrderLine`·뒤의 차감이 합산 수량을 쓴다.
 4. SKU 가 없거나 `active` 가 아니거나 상품이 `active` 가 아니면 `Rejected`(`sku_unavailable`), 재고가 모자라면 `Rejected`(`out_of_stock`). 이때는 확인만 하고 재고를 예약하지 않는다.
-5. `Order`(`pending_payment`)·`OrderLine`(스냅숏)을 쓰고, 감사 `commerce.order.created` 와 이벤트 `commerce.order.created` 를 같은 트랜잭션에 쓴다.
+5. 합계(단가 × 수량 합)가 `MONEY_MAX`(2⁶³−1)를 넘으면 `Rejected`(필드 `lines`, `total_too_large`).
+6. `Order`(`pending_payment`)·`OrderLine`(스냅숏)을 쓰고, 감사 `commerce.order.created` 와 이벤트 `commerce.order.created` 를 같은 트랜잭션에 쓴다.
 
 ## 결제 연결 — `order_ref = "ord:<주문 id>"`
 
@@ -88,7 +90,7 @@ group `commerce.order_paid`. 이 모듈은 M9 `Payment` 를 읽기만 한다.
 - 잠금 순서는 `Payment` → `Order`. 교착·잠금 시간 초과(`OperationalError`)는 재고 부족과 구별해 `Transient` 로 돌려 사건을 다시 배달한다.
 - **세이브포인트 하나** 안에서 `pay`(결제 결속) → SKU id 순 조건부 차감(`UPDATE sku SET stock = stock - q, stock_revision = stock_revision + 1 WHERE id = ? AND stock >= q`) → `StockMovement`(`sale`, `delta = -q`, `dedupe_key = <결제>:sale:<SKU>`)를 쓴다. 한 SKU 라도 UPDATE 가 0행이면 세이브포인트까지만 되돌려 앞선 차감·기록·`pay` 가 모두 0 으로 돌아가고, 같은 주문에 `oversold`(결제 결속)를 걸어 `refund_required` 로 옮긴다.
 - 세이브포인트 밖에서 함께 커밋한다: 주문 전이·감사(운영 알림 포함)·`commerce.order.*` Outbox 행·`ProcessedEvent`.
-- `pay` 가 0행이면 주문을 다시 읽어 가른다: ⓐ `payment_id` 가 이 결제와 같다 → 같은 결제가 이미 반영됨, 조용히 끝 / ⓑ `cancelled` → `late_pay`(재고 그대로, 운영 알림, `commerce.order.late_paid`) / ⓒ 다른 결제가 이미 묶여 있다 → 주문은 그대로, 운영 알림만(`commerce.order.payment_conflict`) / ⓓ 그 밖 → `NeedsHuman`.
+- `pay` 가 0행이면 주문을 **잠금 읽기로** 다시 읽어 가른다(MySQL REPEATABLE READ 의 일반 SELECT 는 트랜잭션 첫 스냅숏을 보므로 그 사이 커밋된 취소를 놓친다. 잠금 읽기는 최신 커밋을 본다): ⓐ `payment_id` 가 이 결제와 같다 → 같은 결제가 이미 반영됨, 조용히 끝 / ⓑ `cancelled` → `late_pay`(재고 그대로, 운영 알림, `commerce.order.late_paid`) / ⓒ 다른 결제가 이미 묶여 있다 → 주문은 그대로, 운영 알림만(`commerce.order.payment_conflict`) / ⓓ 그 밖 → `NeedsHuman`.
 - 운영 알림은 감사 행과 운영 로그(`sandcorp_kit.ops`)이고 업무 쓰기와 같은 트랜잭션에 쓰되 **오류로 던지지 않는다**. 키트는 환불을 시작하지 않는다(아래 「초과 판매」).
 
 같은 결제 사건이 두 번 와도 재고는 한 번만 준다. `ProcessedEvent`·`pay` 의 `payment_id IS NULL` 조건·`StockMovement` 유일 제약이 겹쳐 막는다.
@@ -134,7 +136,7 @@ group `commerce.order_refunded`. 결제를 잠근 뒤 주문을 잠그고(결제
 - 사건·결제·주문의 테넌트가 다르거나, 주문에 결속된 결제가 없거나(`payment_id` NULL), 결속된 것과 다른 결제(추가 결제)의 환불이면 **주문을 바꾸지 않고** 운영 로그와 감사 `commerce.order.refund_skipped`(`reason`: `tenant_mismatch`·`order_unbound`·`extra_payment`)만 남긴다.
 - 결속된 결제이고 주문이 이미 `refunded` 면 조용히 끝(재전달 멱등).
 - 주문이 `paid`·`refund_required` 도 `refunded` 도 아니면 `NeedsHuman`.
-- 그 결제의 `completed` 환불 금액 합이 결제 금액과 같을 때만 `refund` 간선(`paid`·`refund_required` → `refunded`)을 걸고, 감사 `commerce.order.refunded` 와 이벤트 `commerce.order.refunded` 를 같은 트랜잭션에 쓴다. 합이 다르면 `NeedsHuman`. 순서 어긋남을 `Transient` 재시도로 풀지 않는다.
+- 그 결제의 `completed` 환불 금액 합(잠금 읽기 — 스냅숏 뒤에 완료된 환불도 센다)이 결제 금액과 같을 때만 `refund` 간선(`paid`·`refund_required` → `refunded`)을 걸고, 감사 `commerce.order.refunded` 와 이벤트 `commerce.order.refunded` 를 같은 트랜잭션에 쓴다. 합이 다르면 `NeedsHuman`. 순서 어긋남을 `Transient` 재시도로 풀지 않는다.
 - 재고는 건드리지 않는다.
 
 ### 잠금 순서
@@ -150,6 +152,8 @@ group `commerce.order_refunded`. 결제를 잠근 뒤 주문을 잠그고(결제
 | 환불 완료 구독자 | 결제 → 주문 |
 | `fulfill` | 주문 → 환불 행(잠금 읽기). `Payment` 는 잠그지 않는다 |
 | `cancel` | 주문 |
+| 재고 조정·차감의 존재 확인·주문 줄 읽기 | 잠금 읽기(`apply_delta` 의 SKU, `deduct` 의 `OrderLine`, 같은 키 충돌 뒤 승자 찾기) |
+| 장바구니 담기·`checkout` | `Cart` 행 → 줄 |
 
 `fulfill` 은 주문을 잠근 뒤에 환불 행을 읽으므로, 환불 훅이 먼저 주문을 쥐고 있으면 그 환불이 끝나길 기다렸다가 예약된 환불 행을 보고 거부하고, 이행이 먼저면 훅이 `fulfilled` 를 보고 PG 호출 전에 거부한다. `cancel`·`fulfill` 이 결제를 잠그면 훅(결제 → 주문)과 거꾸로 서서 교착하므로 잠그지 않는다.
 
@@ -190,7 +194,7 @@ HTTP(로그인 필요 → 아니면 401, `commerce.order` 없으면 403):
 
 스코프 `commerce.stock`(관리 명령의 `system` 주체는 스코프 없이 통과).
 
-- `delta` 는 0 이 아닌 정수(`bool` 불가). `restock=True` 는 늘리는 수량만(`invalid_delta`). 원인은 `adjust`(늘림·줄임) 또는 `restock`.
+- `delta` 는 0 이 아닌 정수(`bool` 불가)이고 크기는 `STOCK_MAX` 이하(`invalid_delta`). 0행 뒤 SKU 존재 확인과 같은 키 충돌 뒤 승자 찾기는 잠금 읽기라 바깥 트랜잭션의 옛 스냅숏에 가려지지 않는다. `restock=True` 는 늘리는 수량만(`invalid_delta`). 원인은 `adjust`(늘림·줄임) 또는 `restock`.
 - `reason` 은 비어 있지 않은 문자열, 200자 이하(`required`·`too_long`).
 - `dedupe_key`(1~191자, 없으면 서버가 만든다)를 주면 같은 요청을 다시 보내도 한 번만 반영되고 처음 장부 줄이 돌아온다. 같은 키로 SKU·수량·원인이 다르면 `Conflict`. 같은 키의 동시 요청은 유일 제약이 가르고 진 쪽의 차감은 되돌아간다.
 - 재고 변경·`StockMovement`·감사가 한 트랜잭션이다. 모두 `actor`(주체 사용자 id)와 `reason` 을 남긴다.
@@ -229,7 +233,7 @@ Slot `commerce.channel`(keyed·테넌트별, 키는 채널 이름) 의 어댑터
 | `set_quantity(principal, sku_id, quantity)` | 수량을 바꾼다. 줄이 없으면 `NotFound` |
 | `remove_item(principal, sku_id)` | 줄을 지운다. 줄이 없으면 `NotFound` |
 | `clear(principal)` | 비우고 지운 줄 수를 돌려준다 |
-| `checkout(principal)` | 한 트랜잭션에서 `create_order` 를 그대로 부르고 줄을 지운다. 주문이 거부되면(재고 부족·꺼진 SKU 등) 장바구니는 그대로고 주문도 없다. 빈 장바구니는 `empty_cart`(필드 `lines`) |
+| `checkout(principal)` | 한 트랜잭션에서 `Cart` 행을 잠그고 줄을 잠금 읽기로 읽어 `create_order` 를 그대로 부르고 **읽은 줄만** 지운다(읽은 뒤에 담긴 줄은 남는다; `add_item` 도 같은 행을 잠가 직렬화). 주문이 거부되면(재고 부족·꺼진 SKU 등) 장바구니는 그대로고 주문도 없다. 빈 장바구니는 `empty_cart`(필드 `lines`) |
 
 수량 규칙은 `create_order` 와 같다: 양의 정수, `bool` 거부, 더한 합도 `2147483647` 이하(필드 `quantity`, 코드 `invalid_quantity`).
 
@@ -259,6 +263,7 @@ HTTP(스코프 `commerce.order`, 로그인 필요 → 아니면 401, 스코프 �
 | `commerce.order` | 주문 만들기, 내 주문 결제, 내 장바구니 |
 | `commerce.order.manage` | 남의 주문 결제·취소·조회, 주문 이행, 테넌트 전체 주문 목록(운영자). 와일드카드(`commerce.*`)도 포함 |
 | `commerce.product` | 상품·옵션·SKU 만들기·보관·켜고 끄기, 상품 목록·조회, 판매 채널로 상품 다시 보내기 |
+| `commerce.order`(읽기) | 상품 목록·조회(`cost` 제외). 변경은 `commerce.product` |
 | `commerce.cost` | 상품 원가 `cost` 읽기 |
 | `commerce.stock` | 재고 조정(`adjust`·`restock`)과 변동 장부 읽기 |
 
@@ -266,7 +271,7 @@ HTTP(스코프 `commerce.order`, 로그인 필요 → 아니면 401, 스코프 �
 
 | 종류 | 경우 |
 |---|---|
-| `Rejected` | 부분 환불 시도(필드 `amount`·`full_refund_only`), 수량이 양의 정수가 아님·줄 없음·SKU 없음/비활성·재고 부족·통화, 장바구니: `invalid_quantity`(필드 `quantity`)·`required`(필드 `sku`)·`empty_cart`(필드 `lines`), 상품 관리: `required`·`too_long`·`invalid_amount`·`too_many_axes`·`duplicate`(축·값 이름 겹침)·`no_options`·`axes_mismatch`·`unknown_value`·`duplicate_combination`. 보관된 상품·꺼진 SKU 는 `sku_unavailable`. 재고 조정: `invalid_delta`·`out_of_stock`(필드 `delta`), `required`·`too_long`(필드 `reason`), `invalid_key`(필드 `dedupe_key`), 판매 채널: 묶인 채널 없음 `no_channel`(필드 `channel`), 알 수 없는 채널 작업 종류 |
+| `Rejected` | 부분 환불 시도(필드 `amount`·`full_refund_only`), 수량이 양의 정수가 아님·줄 없음·SKU 없음/비활성·재고 부족·통화, 장바구니: `invalid_quantity`(필드 `quantity`)·`required`(필드 `sku`)·`empty_cart`(필드 `lines`), 상품 관리: `required`·`too_long`·`invalid_amount`·`too_large`·`invalid`(필드 `axes.<n>`)·`name_too_long`·`total_too_large`·`too_many_axes`·`duplicate`(축·값 이름 겹침)·`no_options`·`axes_mismatch`·`unknown_value`·`duplicate_combination`. 보관된 상품·꺼진 SKU 는 `sku_unavailable`. 재고 조정: `invalid_delta`·`out_of_stock`(필드 `delta`), `required`·`too_long`(필드 `reason`), `invalid_key`(필드 `dedupe_key`), 판매 채널: 묶인 채널 없음 `no_channel`(필드 `channel`), 알 수 없는 채널 작업 종류 |
 | `NotFound` | 없는 주문(해석기), 채널 다시 보내기의 없는 상품, 남의 주문·다른 테넌트의 주문(조회·취소), 없는 상품·SKU, 장바구니에 없는 줄(남의 줄 포함) |
 | `Conflict` | 결제할 수 없는 상태의 주문, 표 밖 전이(`IllegalTransition` — 환불 훅의 `fulfilled`·`refunded`, 결제된 주문의 취소, 이행 두 번 포함), 환불이 걸린 주문의 이행(`extra.reason = refund_in_progress`), 같은 `dedupe_key` 로 다른 내용의 재고 조정, 환불 훅의 `RefundNotAllowed`(`order_unbound`·`order_missing`) |
 | `NotPermitted` | 남의 주문 결제, `commerce.order.manage` 없는 이행, 사건·결제·주문 테넌트 불일치, `commerce.stock` 없는 재고 조정 |
@@ -282,6 +287,7 @@ HTTP(스코프 `commerce.order`, 로그인 필요 → 아니면 401, 스코프 �
 - 초과 판매(`test_commerce_oversold.py`): 전이·감사·`ProcessedEvent` 가 함께 커밋, 둘째 SKU 부족 시 첫 SKU 되돌림·`sale` 0, 환불 시작 없음, 늦은 결제·추가 결제 알림. 환불 훅·구독자(`test_commerce_refund_hook.py`): 훅의 통과·거절 전부(부분·미결속·`fulfilled`·`refunded`·추가 결제·타 테넌트·멱등 재요청에는 호출 안 됨), 구독자의 닫기·재전달·건너뜀·`NeedsHuman`, `failed` 뒤 재요청, 응답 유실 뒤 같은 키로 PG 취소 1회, M9 재조회의 `unknown` 환불 알림(결제 `paid` 포함)·24시간 미만은 알리지 않음. 동시성(`test_commerce_refund_race.py`): PostgreSQL·MySQL 에서 훅이 주문 잠금을 트랜잭션 끝까지 쥠, 같은 결제의 환불 요청 둘이 한 줄로 서서 하나만 예약, 바깥 트랜잭션 안의 세이브포인트 되돌림. 데모 시나리오는 `example/tests/test_commerce_refund_scenario.py`.
 - 취소·이행·조회(`test_commerce_order_actions.py`): 취소(주문자·운영자·남의 주문·결제된 주문·두 번·`resolve_order` 거부), 이행(운영자만·`reserved`·`requested`·`unknown`·`completed` 환불은 거부·`failed` 는 이행·두 번·결제 없는 주문), 이행 뒤 환불의 훅 거부, 일곱 사건이 전이와 한 트랜잭션에 나가고 롤백되면 남지 않음, 목록·조회 범위(내 주문·운영자 전체·다른 테넌트·필터·`NotFound`), HTTP·관리 명령 입구의 성공·거부. 동시성(`test_commerce_order_race.py`): PostgreSQL·MySQL 에서 결제 승인 × 취소(두 순서와 동시), 서로 다른 결제 둘이 한 주문에 승인, 이행 × 환불 요청(두 순서와 동시)을 두 연결로, `sleep` 없이 이벤트로 맞춘다. 데모 시나리오는 `example/tests/test_commerce_order_actions_scenario.py`.
 - 판매 채널(`test_commerce_channel.py`): 재고 변경·상품 변경이 같은 트랜잭션에 작업을 쌓고 롤백되면 남지 않음, 묶이지 않은 채널은 작업 없음, 채널에 최신 값(최종 효과로 판정 — 호출 횟수는 세지 않는다), 응답 유실 뒤 재전달·옛 작업의 늦은 재시도에도 최신 재고, 낮거나 같은 `revision` 쓰기는 채널이 무시, 반영 기록의 `revision` 이 내려가지 않음, 채널 실패(`Transient`·`Rejected`·`NeedsHuman`)가 워커 갈래를 타고 주문·결제는 막히지 않음, 원가를 보내지 않음, 다른 테넌트의 채널로 나가지 않음, 다시 보내기(`force` 포함)·`no_channel`·`NotFound`·권한, 관리 명령 입구. 데모 시나리오는 `example/tests/test_commerce_channel_scenario.py`.
+- 스냅숏·잠금 읽기(`test_commerce_snapshot.py`): PostgreSQL·MySQL(REPEATABLE READ 강제)에서 두 연결로 — 스냅숏 뒤의 취소 뒤 늦은 결제가 `late_pay`, 스냅숏 뒤 완료된 환불이 주문을 닫음, 바깥 트랜잭션 안의 같은 키 조정 경합이 승자를 돌려줌, 스냅숏 뒤 만든 주문 줄·SKU 도 차감·재고 부족으로 처리. 장바구니 경합(`test_commerce_cart_race.py`): 결제 이동이 읽은 뒤 담긴 줄이 지워지지 않음.
 - 장바구니(`test_commerce_cart.py`): 담기·합산·수량 변경·지우기·비우기, 수량 거부(0·음수·bool·문자열·한도), 살 수 없는 SKU, 스코프 없음, 남의 장바구니·다른 테넌트, DB 유일·CHECK 제약, 주문 시점 가격, 체크아웃 롤백(재고 부족·꺼진 SKU·주문 뒤 실패), 빈 장바구니, HTTP 입구 전부. 데모 시나리오는 `example/tests/test_commerce_cart_scenario.py`.
 
 ## 점검 — `kit_check`
@@ -291,6 +297,8 @@ HTTP(스코프 `commerce.order`, 로그인 필요 → 아니면 401, 스코프 �
 ## 데모(booking-settlement)
 
 화면(`example/web`, 라우트 그룹 `(shop)`): 상품(`/shop`), 장바구니(`/cart`), 내 주문(`/orders`). 장바구니는 `GET /kit/commerce/cart` 와 체크아웃 응답, 내 주문은 주문 목록 경로를 쓴다. 시나리오 11번(교재 판매 한 바퀴)은 `example/tests/test_commerce_scenario.py::test_scenario_11_textbook_sale_from_catalog_to_refund`, 화면은 `example/web/e2e/commerce.spec.ts`.
+
+`demo_seed` 의 상품 시드는 수업 시드와 따로다: 수업이 이미 있는 데모 DB 에서 다시 돌려도 상품이 없으면 만들고, 있으면 만들지 않는다. 구매자 역할(`teacher`, `commerce.order` 만)도 상품 목록·상세를 읽고(`cost` 없음) 변경은 403 이다 — 브라우저 E2E 는 `director`(admin)로만 돌아 이 403 을 못 잡았으므로 구매자 시험은 `example/tests/test_commerce_catalog_scenario.py` 가 맡는다.
 
 교재(두 축·SKU 4개)·볼펜(옵션 없음)을 SKU 단위로 주문하고, 보관된 상품·꺼진 SKU 는 거부된다(`example/tests/test_commerce_catalog_scenario.py`). 상품 하나(옵션 없음, SKU 하나) → 주문 → fake 결제 → 주문 `paid`·재고 감소·재고 기록. 결제 사이에 재고가 줄어 모자라면 주문은 `refund_required` 로 가고 재고·장부는 그대로이며, 운영자가 M9 로 전액 환불하면 주문이 `refunded` 로 닫히고(재고는 그대로), 운영자가 `restock` 조정으로 복구한다. 이행된 주문·부분 환불은 환불 훅이 막는다. 강사(`teacher`)는 결제 대기 주문을 취소하고 내 주문만 보며(남의 주문은 404), 원장(`director`)은 테넌트 전체 주문을 보고 결제된 주문을 이행한다. 이행된 주문의 환불은 PG 호출 전에 막히고, 환불이 걸린 주문은 이행되지 않는다. 같은 결제 사건을 다시 배달해도 재고는 그대로, 수량 0·음수는 거부, 같은 SKU 두 줄은 한 줄로 합쳐진다. 채널 `market`(fake)이 묶여 있어, 원장(`director`)의 재고 조정은 워커가 돈 뒤 채널의 재고가 최신 값이 되고(`kit_commerce channel status` 에 반영 기록), 채널이 죽어 있어도 강사의 주문·결제는 `paid` 로 끝나며 채널이 살아난 뒤 따라잡는다. 상품 다시 보내기는 운영 명령만 하고 강사는 거부된다.
 

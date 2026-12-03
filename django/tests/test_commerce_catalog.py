@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from functools import partial
 from io import StringIO
 from typing import TYPE_CHECKING, Any, cast
 
@@ -300,8 +301,100 @@ def test_http_cost_only_with_cost_scope(store: Store) -> None:
         pid = catalog.create_product(boss(store.hanbit), name="펜", price=1, cost=5).pk
     staff = login(member(store.hanbit, "p", "staff"))
     admin_client = login(member(store.hanbit, "a", "admin"))
-    assert staff.get("/kit/commerce/products", headers=HANBIT).status_code == 403
+    assert staff.get("/kit/commerce/products", headers=HANBIT).status_code == 200
+    assert "cost" not in api(staff, "get", f"/kit/commerce/products/{pid}").json()
     assert "cost" in api(admin_client, "get", f"/kit/commerce/products/{pid}").json()
+
+
+def test_buyer_reads_products_but_cannot_change_them(store: Store) -> None:
+    """구매자(`commerce.order` 만) — 상품 목록·상세는 읽고, 원가는 못 보고, 변경은 거부된다."""
+    with with_tenant(store.hanbit):
+        pid = catalog.create_product(boss(store.hanbit), name="펜", price=1, cost=5).pk
+        sku = Sku.objects.get(product_id=pid)
+    buyer = login(member(store.hanbit, "buyer", "staff"))
+    listed = api(buyer, "get", "/kit/commerce/products")
+    assert listed.status_code == 200
+    assert all("cost" not in row for row in listed.json()["items"])
+    shown = api(buyer, "get", f"/kit/commerce/products/{pid}")
+    assert (shown.status_code, "cost" in shown.json()) == (200, False)
+    assert len(shown.json()["skus"]) == 1
+    for method, path, body in (
+        ("post", "/kit/commerce/products", {"name": "x", "price": 1}),
+        ("post", f"/kit/commerce/products/{pid}/archive", None),
+        ("post", f"/kit/commerce/products/{pid}/restore", None),
+        ("post", f"/kit/commerce/skus/{sku.pk}/active", {"active": False}),
+    ):
+        assert api(buyer, method, path, body).status_code == 403, path
+    viewer = login(member(store.hanbit, "v", "viewer"))
+    assert viewer.get("/kit/commerce/products", headers=HANBIT).status_code == 403
+    assert viewer.get(f"/kit/commerce/products/{pid}", headers=HANBIT).status_code == 403
+
+
+# --- 입력 검사 ---
+
+
+def test_axes_elements_must_be_objects(store: Store) -> None:
+    with with_tenant(store.hanbit):
+        error = rejected(
+            lambda: catalog.create_product(
+                boss(store.hanbit),
+                name="x",
+                axes=[None],  # type: ignore[list-item]
+            )
+        )
+    assert error.fields == {"axes.0": ["invalid"]}
+    client = login(member(store.hanbit, "boss", "admin"))
+    bad = api(client, "post", "/kit/commerce/products", {"name": "x", "axes": [None, "a", 3]})
+    assert bad.status_code == 400
+    assert bad.json()["fields"]["axes.0"] == ["invalid"]
+
+
+def test_amounts_and_stock_have_an_upper_bound(store: Store) -> None:
+    who = boss(store.hanbit)
+    huge = 10**100
+    cases: tuple[tuple[str, dict[str, Any]], ...] = (
+        ("price", {"price": huge}),
+        ("cost", {"price": 1, "cost": catalog.PRICE_MAX + 1}),
+        ("stock", {"price": 1, "stock": catalog.STOCK_MAX + 1}),
+    )
+    with with_tenant(store.hanbit):
+        for field, args in cases:
+            error = rejected(partial(catalog.create_product, who, name="x", **args))
+            assert error.fields == {field: ["too_large"]}
+        book = catalog.create_product(who, name="교재", axes=BOOK_AXES)
+        values = {"학년": "중1", "권": "상"}
+        for field, args in (("price", {"price": huge}), ("stock", {"price": 1, "stock": huge})):
+            error = rejected(partial(catalog.create_sku, who, book.pk, values=values, **args))
+            assert error.fields == {field: ["too_large"]}
+        edge = catalog.create_product(
+            who,
+            name="한도",
+            price=catalog.PRICE_MAX,
+            cost=catalog.PRICE_MAX,
+            stock=catalog.STOCK_MAX,
+        )
+        assert edge.skus.get().price == catalog.PRICE_MAX
+    client = login(member(store.hanbit, "boss", "admin"))
+    over = api(client, "post", "/kit/commerce/products", {"name": "x", "price": huge})
+    assert over.status_code == 400
+    assert over.json()["fields"]["price"] == ["too_large"]
+
+
+def test_sku_name_longer_than_the_column_is_rejected(store: Store) -> None:
+    who = boss(store.hanbit)
+    axes = [
+        {"name": "가", "values": ["a" * 100]},
+        {"name": "나", "values": ["b" * 100]},
+    ]
+    with with_tenant(store.hanbit):
+        book = catalog.create_product(who, name="긴 옵션", axes=axes)
+        error = rejected(
+            lambda: catalog.create_sku(
+                who, book.pk, values={"가": "a" * 100, "나": "b" * 100}, price=1
+            )
+        )
+        assert error.fields == {"values": ["name_too_long"]}
+        assert not Sku.objects.filter(product=book).exists()
 
 
 # --- 관리 명령 ---

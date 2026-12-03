@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from sandcorp_kit.audit.models import AuditEvent
+from sandcorp_kit.commerce.catalog import MONEY_MAX
 from sandcorp_kit.commerce.models import Order, OrderLine, Sku
 from sandcorp_kit.commerce.orders import resolve_order
 from sandcorp_kit.commerce.service import ORDER_CREATED, create_order
@@ -105,6 +106,15 @@ def test_merged_quantity_is_what_stock_is_checked_against(store: Store) -> None:
         [{"sku": store.pen.pk, "quantity": 3}, {"sku": store.pen.pk, "quantity": 3}],
     )
     assert error.code == "out_of_stock"
+
+
+def test_a_total_beyond_the_column_is_rejected_not_a_database_error(store: Store) -> None:
+    with with_tenant(store.hanbit):
+        Sku.objects.filter(pk=store.pen.pk).update(price=MONEY_MAX)
+    error = rejected(store, lines(store.pen, 2))
+    assert error.fields == {"lines": ["total_too_large"]}
+    with with_tenant(store.hanbit):
+        assert not Order.objects.exists()
 
 
 def test_total_is_computed_from_server_prices(store: Store) -> None:

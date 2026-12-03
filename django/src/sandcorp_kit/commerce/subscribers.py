@@ -10,7 +10,6 @@ import logging
 
 from django.apps import apps
 from django.db import OperationalError, transaction
-from django.db.models import Sum
 
 from sandcorp_kit.commerce import stock
 from sandcorp_kit.commerce.models import Order
@@ -117,8 +116,12 @@ def _oversold(order: Order, payment: Payment, sku_id: str) -> None:
 
 
 def _reconcile(order: Order, payment: Payment) -> None:
-    """결제 전이가 0행 — 주문을 다시 읽어 지금 상태에 맞게 처리한다."""
-    now_order = get_scoped(Order, order.pk)
+    """결제 전이가 0행 — 지금 상태에 맞게 처리한다.
+
+    `order` 는 `_settle` 이 결제 → 주문 순으로 잠그고 읽은 행이다. MySQL REPEATABLE READ 에서 일반
+    SELECT 로 다시 읽으면 바깥 트랜잭션의 첫 스냅샷(취소 전 `pending_payment`)이 보이므로, 다시
+    읽지 않고 잠금 읽기로 얻은 이 행을 쓴다(잠금을 쥔 동안 바뀌지 않는다)."""
+    now_order = order
     if now_order.payment_id == payment.pk:
         return  # ⓐ 같은 결제가 이미 반영됐다
     if now_order.payment_id is not None:
@@ -201,13 +204,15 @@ def _close(envelope: EventEnvelope, payment_id: str) -> None:
         return  # 재전달
     if order.status not in (Order.Status.PAID, Order.Status.REFUND_REQUIRED):
         raise NeedsHuman(f"주문 {order.pk} 이(가) {order.status} 인데 환불이 끝났다")
-    done = Refund.objects.filter(payment=payment, status=Refund.Status.COMPLETED).aggregate(
-        total=Sum("amount")
-    )["total"]
-    if (done or 0) != payment.amount:
-        raise NeedsHuman(
-            f"결제 {payment.pk} 의 완료 환불 합계 {done or 0} 이(가) 결제 금액과 다르다"
-        )
+    # 잠금 읽기 — MySQL REPEATABLE READ 의 일반 집계는 바깥 트랜잭션의 첫 스냅샷이라, 그 뒤에
+    # 완료된 환불을 놓쳐 전액 환불된 주문을 닫지 못한다. 결제 → 주문 잠금 뒤의 잠금 읽기다
+    done = sum(
+        Refund.objects.select_for_update()
+        .filter(payment=payment, status=Refund.Status.COMPLETED)
+        .values_list("amount", flat=True)
+    )
+    if done != payment.amount:
+        raise NeedsHuman(f"결제 {payment.pk} 의 완료 환불 합계 {done} 이(가) 결제 금액과 다르다")
     before = order.status
     if not COMMERCE.transition(Order.objects, order.pk, "refund"):
         raise NeedsHuman(f"주문 {order.pk} 을(를) 환불됨으로 옮기지 못했다")

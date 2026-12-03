@@ -22,6 +22,7 @@ from booking.notify import install_templates
 from sandcorp_kit.ai import rules, service
 from sandcorp_kit.ai.models import AiRun
 from sandcorp_kit.commerce import catalog
+from sandcorp_kit.commerce.models import Product
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Membership, Tenant
@@ -87,7 +88,8 @@ def seed(slug: str, name: str, password: str) -> Tenant:
                 install_templates()
                 automation.install_rules(_web(tenant, "director"))
                 _seed_bookings(tenant)
-                _seed_catalog(tenant)
+            # 상품은 수업 시드와 따로 본다 — 수업만 있는 기존 데모 DB 에서 다시 돌려도 채워진다
+            _seed_catalog(tenant)
     if fresh:
         with with_tenant(tenant):
             rules.process_due()
@@ -122,7 +124,10 @@ def _seed_bookings(tenant: Tenant) -> None:
 
 
 def _seed_catalog(tenant: Tenant) -> None:
-    """상품 둘 — 옵션 있는 교재(학년·권 두 축)와 옵션 없는 문구(SKU 하나 자동)."""
+    """상품 둘 — 옵션 있는 교재(학년·권 두 축)와 옵션 없는 문구(SKU 하나 자동).
+    상품이 하나라도 있으면 건너뛴다(다시 돌려도 겹치지 않는다)."""
+    if Product.objects.exists():
+        return
     who = _web(tenant, "director")
     book = catalog.create_product(
         who,

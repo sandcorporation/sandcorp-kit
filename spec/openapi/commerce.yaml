@@ -3,8 +3,8 @@ info:
   title: sandcorp-kit commerce — 상품·옵션·SKU·재고
   version: 0.1.0
   description: >-
-    규약 본문은 spec/modules/commerce.md 「상품과 SKU」·「재고」. 데모(django/example)는 `/kit/commerce/` 아래에 둔다.
-    스코프 `commerce.product`(재고 경로는 `commerce.stock`)가 필요하고, 응답의 `cost` 는 `commerce.cost` 를 가진 주체에게만 나온다.
+    규약 본문은 spec/modules/commerce.md 「상품과 SKU」·「재고」·「주문」. 데모(django/example)는 `/kit/commerce/` 아래에 둔다.
+    상품 변경은 `commerce.product`(재고 경로는 `commerce.stock`), 상품 읽기는 `commerce.product` 또는 구매자 스코프 `commerce.order`, 주문·장바구니는 `commerce.order` 가 필요하고, 응답의 `cost` 는 `commerce.cost` 를 가진 주체에게만 나온다.
     오류 형식은 core.yaml 과 같다.
 tags:
   - name: commerce
@@ -279,8 +279,108 @@ paths:
         "400": {description: "`lines` 의 `empty_cart`, `lines.N.sku` 의 `sku_unavailable`, `lines.N.quantity` 의 `out_of_stock`"}
         "401": {description: 로그인 필요}
         "403": {description: 스코프 없음}
+  /kit/commerce/orders:
+    get:
+      tags: [commerce]
+      operationId: listOrders
+      summary: 주문 목록
+      description: >-
+        core.yaml 의 목록 쿼리를 따른다. 필터 `filter[status]`(`__in` 도)·`filter[buyer_id]`, 정렬
+        `sort`(`created_at`·`total`·`status`, 기본 `-created_at`). 스코프 `commerce.order` — 내 주문만
+        나오고, `commerce.order.manage` 가 있으면 문맥 테넌트의 모든 주문이 나온다.
+        행은 `id`·`buyer_id`·`status`·`total`·`currency`·`payment_id`·`created_at`.
+      responses:
+        "200": {description: 목록}
+        "400": {description: "쓸 수 없는 필터·정렬 `invalid_filter`"}
+        "401": {description: 로그인 필요}
+        "403": {description: 스코프 없음}
+  /kit/commerce/orders/{order_id}:
+    get:
+      tags: [commerce]
+      operationId: getOrder
+      summary: 주문 하나 — 줄 포함
+      description: >-
+        스코프 `commerce.order`. 내 주문이거나 `commerce.order.manage` 일 때만 보인다. 남의 주문·다른
+        테넌트의 주문은 있는지도 알리지 않고 404.
+      parameters:
+        - {name: order_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: 주문
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/OrderDetail"}
+        "401": {description: 로그인 필요}
+        "403": {description: 스코프 없음}
+        "404": {description: 없는 주문(남의 주문·다른 테넌트 포함)}
+  /kit/commerce/orders/{order_id}/cancel:
+    post:
+      tags: [commerce]
+      operationId: cancelOrder
+      summary: 결제 대기 주문 취소
+      description: >-
+        스코프 `commerce.order`. 주문자 본인 또는 `commerce.order.manage` 만 취소한다.
+        `pending_payment` 에서만 가능하고(결제가 시작된 주문의 환불은 payments 도구), 취소 뒤 늦게 온
+        결제 승인은 `late_pay` 로 `refund_required` 가 된다. 재고는 결제 승인 때만 움직이므로 되돌릴 것이 없다.
+      parameters:
+        - {name: order_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: 취소된 주문
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Order"}
+        "401": {description: 로그인 필요}
+        "403": {description: 스코프 없음}
+        "404": {description: 없는 주문(남의 주문 포함)}
+        "409": {description: "`illegal_transition` — 지금 상태에서는 취소할 수 없다"}
+  /kit/commerce/orders/{order_id}/fulfill:
+    post:
+      tags: [commerce]
+      operationId: fulfillOrder
+      summary: 결제된 주문 이행
+      description: >-
+        스코프 `commerce.order.manage` 만(`commerce.order` 만 있으면 403). `paid` → `fulfilled`.
+        묶인 결제에 환불 행(예약·요청·미확정·완료)이 하나라도 있으면 거부한다.
+      parameters:
+        - {name: order_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: 이행된 주문
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Order"}
+        "401": {description: 로그인 필요}
+        "403": {description: 운영자 스코프 없음}
+        "404": {description: 없는 주문}
+        "409": {description: "`illegal_transition`, 또는 `reason: refund_in_progress`(환불이 걸려 있다)"}
 components:
   schemas:
+    Order:
+      type: object
+      properties:
+        id: {type: string}
+        status: {type: string, enum: [pending_payment, paid, fulfilled, cancelled, refund_required, refunded]}
+        total: {type: integer}
+        currency: {type: string}
+    OrderDetail:
+      allOf:
+        - $ref: "#/components/schemas/Order"
+        - type: object
+          properties:
+            buyer: {type: string}
+            payment: {type: [string, "null"]}
+            created_at: {type: string, format: date-time}
+            lines:
+              type: array
+              items:
+                type: object
+                properties:
+                  sku: {type: string}
+                  product: {type: string}
+                  option: {type: string}
+                  unit_price: {type: integer}
+                  quantity: {type: integer}
     Cart:
       type: object
       properties:

@@ -144,7 +144,7 @@ def commerce_urls(principal_of: PrincipalOf) -> list[URLPattern]:
     @require_GET
     def product_list(request: HttpRequest) -> JsonResponse:
         who = principal_of(request)
-        require(who, catalog.SCOPE_PRODUCT)
+        catalog.require_read(who)
         return list_response(PRODUCTS, request, who)
 
     @require_POST

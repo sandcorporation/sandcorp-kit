@@ -13,6 +13,7 @@ from django.db import transaction
 from django.db.models import Q, QuerySet
 
 from sandcorp_kit.audit.security import deny
+from sandcorp_kit.commerce.catalog import MONEY_MAX
 from sandcorp_kit.commerce.models import Order, OrderLine, Sku
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.errors import Conflict, NotFound, Rejected
@@ -145,6 +146,8 @@ def create_order(
             if sku.stock < quantity:
                 raise Rejected.at(f"lines.{index}.quantity", "out_of_stock", "재고가 모자란다")
         subtotal = sum(found[sku_id].price * quantity for sku_id, quantity in wanted.items())
+        if subtotal > MONEY_MAX:  # 칼럼 범위를 넘는 합계는 DB 오류가 아니라 입력 오류다
+            raise Rejected.at("lines", "total_too_large", "주문 합계가 너무 크다")
         order = Order(
             buyer_id=owner_of(principal),
             subtotal=subtotal,

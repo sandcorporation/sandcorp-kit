@@ -56,6 +56,12 @@ def _cart_or_create(principal: Principal) -> Cart:
         return cart
 
 
+def _locked(cart: Cart) -> Cart:
+    """장바구니 행을 잠근다 — `add_item` 과 `checkout` 이 같은 행에서 직렬화된다. 잠금 읽기라
+    MySQL REPEATABLE READ 의 첫 스냅샷이 아니라 지금 값을 본다."""
+    return Cart.objects.select_for_update().get(pk=cart.pk)  # check_tenancy: allow — 같은 행 재조회
+
+
 def lines_of(principal: Principal) -> list[CartLine]:
     """내 장바구니 줄(담은 순서). 장바구니가 없으면 빈 목록."""
     require(principal, SCOPE_ORDER)
@@ -72,7 +78,7 @@ def add_item(principal: Principal, sku_id: object, quantity: object) -> CartLine
     sku = _sku(sku_id)
     _available(sku)
     with transaction.atomic():
-        cart = _cart_or_create(principal)
+        cart = _locked(_cart_or_create(principal))
         line: CartLine | None = cart.lines.select_for_update().filter(sku=sku).first()
         if line is None:
             line = CartLine(cart=cart, sku=sku, quantity=added, created_at=now())
@@ -112,7 +118,8 @@ def checkout(principal: Principal) -> Order:
     거부(재고 부족·판매 중지 등)되면 장바구니는 그대로다. 빈 장바구니는 `empty_cart`."""
     require(principal, SCOPE_ORDER)
     with transaction.atomic():
-        cart = _cart(principal)
+        found = _cart(principal)
+        cart = None if found is None else _locked(found)  # 담기와 같은 잠금 — 둘이 줄을 선다
         lines = (
             []
             if cart is None
@@ -123,7 +130,8 @@ def checkout(principal: Principal) -> Order:
         order = create_order(
             principal, [{"sku": line.sku_id, "quantity": line.quantity} for line in lines]
         )
-        cart.lines.all().delete()
+        # 읽은 줄만 지운다 — 잠금이 담기를 막지만, 읽지 않은 줄은 어떤 경로로도 지우지 않는다
+        cart.lines.filter(pk__in=[line.pk for line in lines]).delete()
     return order
 
 

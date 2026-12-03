@@ -19,6 +19,7 @@ from django.test import Client, RequestFactory
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.commerce import stock
 from sandcorp_kit.commerce.admin import StockMovementAdmin
+from sandcorp_kit.commerce.catalog import STOCK_MAX
 from sandcorp_kit.commerce.lists import STOCK_MOVEMENTS
 from sandcorp_kit.commerce.models import ImmutableRow, Sku, StockMovement
 from sandcorp_kit.core.clock import now
@@ -101,6 +102,9 @@ def test_adjust_rejections(store: Store) -> None:
     assert rejected(lambda: adjust(store, sku, -1, restock=True)).fields["delta"] == [
         "invalid_delta"
     ]
+    for huge in (STOCK_MAX + 1, -STOCK_MAX - 1, 10**100):
+        error = rejected(lambda huge=huge: adjust(store, sku, huge))
+        assert error.fields["delta"] == ["invalid_delta"]
     assert rejected(lambda: adjust(store, sku, 1, reason="  ")).fields["reason"] == ["required"]
     assert rejected(lambda: adjust(store, sku, 1, reason=None)).fields["reason"] == ["required"]
     assert rejected(lambda: adjust(store, sku, 1, reason="가" * 201)).fields["reason"] == [

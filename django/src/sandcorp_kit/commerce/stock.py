@@ -19,6 +19,7 @@ from django.db import IntegrityError, OperationalError, connection, transaction
 from django.db.models import F
 
 from sandcorp_kit.commerce import channel
+from sandcorp_kit.commerce.catalog import STOCK_MAX
 from sandcorp_kit.commerce.models import OrderLine, Sku, StockMovement
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.errors import Conflict, NotFound, Rejected, Transient
@@ -90,7 +91,12 @@ def apply_delta(sku_id: str, delta: int) -> None:
         # 같은 트랜잭션에서 채널 동기화 작업을 쓴다(채널 호출은 워커가 한다)
         channel.enqueue_stock(sku_id)
         return
-    if not Sku.objects.filter(pk=sku_id).exists():
+    # 0행 뒤의 확인은 잠금 읽기다 — MySQL REPEATABLE READ 의 일반 SELECT 는 바깥 트랜잭션의 첫
+    # 스냅샷이라 그 뒤에 만들어진 SKU 를 「없다」로 잘못 가른다
+    if (
+        Sku.objects.select_for_update().filter(pk=sku_id).values_list("pk", flat=True).first()
+        is None
+    ):
         raise NotFound("SKU 가 없다")
     raise OutOfStock(sku_id)
 
@@ -98,7 +104,9 @@ def apply_delta(sku_id: str, delta: int) -> None:
 def deduct(order_id: str, payment_id: str) -> None:
     """주문 줄마다 SKU id 순으로 판매 차감 + `sale` 장부. 한 줄이라도 모자라면 `OutOfStock`
     (호출하는 쪽의 세이브포인트가 앞선 차감을 되돌린다)."""
-    for line in OrderLine.objects.filter(order_id=order_id).order_by("sku_id"):
+    # 주문 줄도 잠금 읽기다 — 일반 SELECT 는 MySQL REPEATABLE READ 의 첫 스냅샷이라 그 뒤에 만들어진
+    # 주문의 줄이 안 보이면 차감 없이 결제 완료로 넘어간다
+    for line in OrderLine.objects.select_for_update().filter(order_id=order_id).order_by("sku_id"):
         apply_delta(line.sku_id, -line.quantity)
         StockMovement(
             order_id=order_id,
@@ -151,6 +159,8 @@ def adjust_stock(
     _guard(principal)
     if isinstance(delta, bool) or not isinstance(delta, int) or delta == 0:
         raise Rejected.at("delta", "invalid_delta", "0 이 아닌 정수여야 한다")
+    if abs(delta) > STOCK_MAX:
+        raise Rejected.at("delta", "invalid_delta", f"절댓값이 {STOCK_MAX} 이하여야 한다")
     if restock and delta < 0:
         raise Rejected.at("delta", "invalid_delta", "재입고는 늘리는 수량이어야 한다")
     if not isinstance(reason, str) or not reason.strip():
@@ -165,8 +175,12 @@ def adjust_stock(
         raise Rejected.at("dedupe_key", "invalid_key", f"1~{KEY_LIMIT}자 문자열이어야 한다")
     cause = StockMovement.Cause.RESTOCK if restock else StockMovement.Cause.ADJUST
 
-    def previous() -> StockMovement | None:
-        found = StockMovement.objects.filter(dedupe_key=key).first()
+    def previous(*, lock: bool = False) -> StockMovement | None:
+        # 유일 키 충돌 뒤에는 잠금 읽기로 찾는다 — MySQL REPEATABLE READ 의 일반 SELECT 는 바깥
+        # 트랜잭션의 첫 스냅샷이라 방금 커밋된 승자를 못 본다. (처음 확인은 없는 키에 갭 잠금을
+        # 걸지 않도록 일반 읽기다)
+        rows = StockMovement.objects.select_for_update() if lock else StockMovement.objects
+        found = rows.filter(dedupe_key=key).first()
         if found is None:
             return None
         if found.sku_id != sku_id or found.delta != delta or found.cause != cause:
@@ -201,7 +215,8 @@ def adjust_stock(
             # 같은 키의 동시 요청이 먼저 들어갔다 — 그쪽 줄을 돌려준다(차감은 되돌아갔다)
             if not is_violation(exc, StockMovement, "kit_commerce_movement_key"):
                 raise
-            winner = previous()
+            with transaction.atomic():
+                winner = previous(lock=True)
             if winner is None:
                 raise
             return winner

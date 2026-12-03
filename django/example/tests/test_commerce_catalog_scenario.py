@@ -14,7 +14,7 @@ from django.core.management import call_command
 from django.test import Client
 
 from sandcorp_kit.commerce import catalog
-from sandcorp_kit.commerce.models import Product, Sku
+from sandcorp_kit.commerce.models import OptionAxis, OptionValue, Product, Sku, SkuValue
 from sandcorp_kit.commerce.service import create_order
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import Rejected
@@ -62,6 +62,19 @@ def test_seed_makes_book_with_two_axes_and_pen_without_options() -> None:
         assert Product.objects.count() == 2
 
 
+def test_seed_adds_products_to_a_demo_database_that_already_has_courses() -> None:
+    hanbit = _seed()
+    with with_tenant(hanbit):
+        for model in (SkuValue, Sku, OptionValue, OptionAxis, Product):
+            model.objects.all().delete()  # 수업은 있고 상품만 없는 기존 데모 DB
+        assert Product.objects.count() == 0
+    call_command("demo_seed", password="pw-for-test")
+    call_command("demo_seed", password="pw-for-test")
+    with with_tenant(hanbit):
+        assert sorted(Product.objects.values_list("name", flat=True)) == ["볼펜", "수학 교재"]
+        assert Sku.objects.count() == 5
+
+
 def test_order_per_sku_then_archived_and_inactive_are_rejected() -> None:
     hanbit = _seed()
     staff = principal(hanbit, "commerce.order", user="teacher")
@@ -101,8 +114,28 @@ def test_cost_is_visible_only_with_cost_scope() -> None:
         "수학 교재": 7000,
     }
 
-    teacher = _login("teacher")  # 역할 staff — 상품 관리 스코프가 없다
-    assert teacher.get("/kit/commerce/products", headers=HANBIT).status_code == 403
+
+def test_a_buyer_role_reads_products_without_cost_and_cannot_change_them() -> None:
+    """구매자(역할 staff — `commerce.order` 만)로 도는 시험. 브라우저 E2E 는 director(admin)로만
+    돌아 구매자의 403 을 못 잡았다."""
+    _seed()
+    teacher = _login("teacher")
+    listed = teacher.get("/kit/commerce/products?sort=name", headers=HANBIT)
+    assert listed.status_code == 200
+    items = listed.json()["items"]
+    assert {row["name"] for row in items} == {"볼펜", "수학 교재"}
+    assert all("cost" not in row for row in items)
+    detail = teacher.get(f"/kit/commerce/products/{items[0]['id']}", headers=HANBIT)
+    assert detail.status_code == 200
+    assert "cost" not in detail.json()
+    token = teacher.cookies["csrftoken"].value
+    made = teacher.post(
+        "/kit/commerce/products",
+        {"name": "x", "price": 1},
+        content_type="application/json",
+        headers={**HANBIT, "X-CSRFToken": token},
+    )
+    assert made.status_code == 403
 
 
 def test_cost_filter_is_refused_without_cost_scope() -> None:

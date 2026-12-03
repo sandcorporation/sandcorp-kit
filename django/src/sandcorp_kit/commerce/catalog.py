@@ -17,10 +17,17 @@ from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.errors import NotFound, Rejected
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.scoped import get_scoped
-from sandcorp_kit.perm.check import require
+from sandcorp_kit.perm.check import Allowed, check, require
 
 SCOPE_PRODUCT = "commerce.product"
+SCOPE_BUY = "commerce.order"  # 구매자 — 상품을 읽기만 한다(service.SCOPE_ORDER 와 같은 값)
 KEY_SEPARATOR = "/"
+# 지원 DB 칼럼(부호 있는 64비트 정수)에 들어가는 상한 — 이보다 큰 값은 DB 오류가 아니라 입력 오류다
+MONEY_MAX = 2**63 - 1
+# 주문 합계(단가 × 수량 합)가 칼럼을 넘지 않도록 단가는 이보다 작게 둔다
+PRICE_MAX = 10**12
+STOCK_MAX = 10**9
+SKU_NAME_LIMIT = 200
 
 
 def _guard(principal: Principal) -> None:
@@ -28,6 +35,15 @@ def _guard(principal: Principal) -> None:
     HTTP·MCP 주체는 `system` 이 될 수 없다. 그 밖에는 `commerce.product` 스코프가 있어야 한다."""
     if principal.kind != "system":
         require(principal, SCOPE_PRODUCT)
+
+
+def require_read(principal: Principal) -> None:
+    """상품 읽기 — `commerce.product`(관리) 또는 `commerce.order`(구매자). 변경은 `_guard`."""
+    if principal.kind == "system":
+        return
+    if isinstance(check(principal, SCOPE_PRODUCT), Allowed):
+        return
+    require(principal, SCOPE_BUY)
 
 
 def _audit(action: str, product: Product, changes: Mapping[str, tuple[object, object]]) -> None:
@@ -51,11 +67,15 @@ def _text(path: str, value: object, *, limit: int) -> str:
     return value.strip()
 
 
-def _money(path: str, value: object, *, allow_none: bool = False) -> int | None:
+def _money(
+    path: str, value: object, *, allow_none: bool = False, limit: int = MONEY_MAX
+) -> int | None:
     if value is None and allow_none:
         return None
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise Rejected.at(path, "invalid_amount", "0 이상의 정수여야 한다")
+    if value > limit:
+        raise Rejected.at(path, "too_large", f"{limit} 이하여야 한다")
     return value
 
 
@@ -64,6 +84,10 @@ def _axes(axes: Sequence[Mapping[str, object]] | None) -> list[tuple[str, list[s
     if len(axes or []) > OptionAxis.MAX_PER_PRODUCT:
         raise Rejected.at("axes", "too_many_axes", "옵션 축은 상품당 3개까지다")
     for index, axis in enumerate(axes or []):
+        if not isinstance(axis, Mapping):
+            raise Rejected.at(
+                f"axes.{index}", "invalid", "옵션 축은 이름과 값 목록을 가진 객체여야 한다"
+            )
         name = _text(f"axes.{index}.name", axis.get("name"), limit=100)
         raw = axis.get("values")
         if not isinstance(raw, Sequence) or isinstance(raw, str) or not raw:
@@ -91,11 +115,11 @@ def create_product(
     _guard(principal)
     title = _text("name", name, limit=200)
     parsed = _axes(axes)
-    cost_value = _money("cost", cost, allow_none=True)
+    cost_value = _money("cost", cost, allow_none=True, limit=PRICE_MAX)
     unit = count = 0
     if not parsed:
-        unit = _money("price", price) or 0
-        count = _money("stock", stock) or 0
+        unit = _money("price", price, limit=PRICE_MAX) or 0
+        count = _money("stock", stock, limit=STOCK_MAX) or 0
     with transaction.atomic():
         product = Product(name=title, description=description, cost=cost_value, created_at=now())
         product.save(force_insert=True)
@@ -114,7 +138,7 @@ def create_product(
 
 
 def get_product(principal: Principal, product_id: str) -> Product:
-    _guard(principal)
+    require_read(principal)
     return _load(product_id)
 
 
@@ -137,8 +161,8 @@ def create_sku(
 
     `values` 는 `{축 이름: 값 이름}` 이고 모든 축에서 하나씩 고른다."""
     _guard(principal)
-    unit = _money("price", price)
-    count = _money("stock", stock)
+    unit = _money("price", price, limit=PRICE_MAX)
+    count = _money("stock", stock, limit=STOCK_MAX)
     assert unit is not None and count is not None
     product = _load(product_id)
     axes = list(product.axes.order_by("position"))
@@ -154,6 +178,10 @@ def create_sku(
             raise Rejected.at(f"values.{axis.name}", "unknown_value", "없는 옵션 값이다") from None
     key = KEY_SEPARATOR.join(value.pk for value in picked)
     label = " / ".join(value.name for value in picked)
+    if len(label) > SKU_NAME_LIMIT:
+        raise Rejected.at(
+            "values", "name_too_long", f"옵션 값을 이은 이름이 {SKU_NAME_LIMIT}자를 넘는다"
+        )
     if Sku.objects.filter(product=product, combo_key=key).exists():
         raise Rejected.at("values", "duplicate_combination", "이미 있는 옵션 조합이다")
     try:
