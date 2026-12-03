@@ -1,15 +1,16 @@
 """OIDC 발견 문서 — 설정 발급자의 `/.well-known/openid-configuration`(auth.md 「설정 OIDC 제공자」).
 
-authorize·token 끝점과 `jwks_uri` 를 읽는다. 받기는 관문 전송기(issuer 출처 `configured`,
-한도 `METADATA`). 성공한 문서는 `TTL_SECONDS` 동안 캐시하고, 받기·모양·issuer 검사에 실패하면
-닫힌다(`DiscoveryFailed` — 로그인 거부). 실패는 `MIN_REFETCH_SECONDS` 동안 다시 받지 않는다
-(실패한 발급자를 매 요청마다 두드리지 않는다). 문서의 `issuer` 는 설정의 issuer 와 글자 그대로
-같아야 한다(끝 슬래시 정규화 없음).
+authorize·token 끝점과 `jwks_uri`, ID 토큰 서명 알고리즘 목록을 읽는다. 받기는 관문 전송기
+(issuer 출처 `configured`, 한도 `METADATA`). 성공한 문서는 `TTL_SECONDS` 동안 캐시하고,
+받기·모양·issuer 검사에 실패하면 닫힌다(`DiscoveryFailed` — 로그인 거부). 실패는
+`MIN_REFETCH_SECONDS` 동안 다시 받지 않는다(실패한 발급자를 매 요청마다 두드리지 않는다).
+문서의 `issuer` 는 설정의 issuer 와 글자 그대로 같아야 한다(끝 슬래시 정규화 없음).
 """
 
 from __future__ import annotations
 
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from sandcorp_kit.auth.outbound import discovery_transmitter, read_json
@@ -32,6 +33,8 @@ class Discovery:
     authorization_endpoint: str
     token_endpoint: str
     jwks_uri: str
+    # `id_token_signing_alg_values_supported`. 필드가 없으면 `None`, 목록이 아니면 빈 값.
+    id_token_algs: tuple[str, ...] | None = None
 
 
 def discovery_url(issuer: str) -> str:
@@ -92,7 +95,16 @@ def _fetch(issuer: str) -> Discovery:
         # https 만. http 는 설정(`OUTBOUND.ALLOW`)이 그 출처를 열어 둔 개발 환경에서만.
         if found.scheme != "https" and found.origin not in allowed:
             raise DiscoveryFailed("발견 문서의 끝점이 https 가 아니다")
-    return Discovery(issuer, authorize, token, jwks)
+    return Discovery(issuer, authorize, token, jwks, _algs(body))
+
+
+def _algs(body: Mapping[str, object]) -> tuple[str, ...] | None:
+    values = body.get("id_token_signing_alg_values_supported")
+    if values is None:
+        return None
+    if not isinstance(values, list):
+        return ()
+    return tuple(v for v in values if isinstance(v, str))
 
 
 def clear_discovery_cache() -> None:

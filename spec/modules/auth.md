@@ -133,16 +133,22 @@ authkit `login` 이식. 제공자마다 기능을 선언한다(`ProviderCaps(oid
 | `client_id`·`client_secret`·`redirect_uri` | 프리셋과 같다(`redirect_uri` 기본은 이 키트의 콜백 주소) |
 | `authorize_url`·`token_url`·`jwks_uri` | (선택) 직접 주는 끝점. 셋을 다 주면 발견 문서를 받지 않는다. 일부만 주면 나머지를 발견 문서에서 읽는다(준 값이 이긴다) |
 | `scope` | 기본 `openid`. `openid` 가 들어 있어야 한다 |
-| `id_token_alg` | `RS256`(기본) 또는 `EdDSA`. 이 밖의 값(`none`·HS 계열 포함)은 설정 오류 |
+| `id_token_alg` | (선택) `RS256` 또는 `EdDSA`. 이 밖의 값(`none`·HS 계열 포함)은 설정 오류. 비우면 아래 「ID 토큰 알고리즘」 |
 
 - 발견: `GET <issuer 끝 슬래시 뗀 것>/.well-known/openid-configuration`(관문 `configured` 전송기, issuer 와 같은 출처, 한도 `METADATA`). 문서의 `issuer` 는 설정의 `issuer` 와 글자 그대로 같아야 하고 `authorization_endpoint`·`token_endpoint`·`jwks_uri` 가 있어야 하며 모두 https 여야 한다(`OUTBOUND.ALLOW` 가 그 출처를 열어 둔 개발 환경만 http 가능). 받기는 전역 잠금 밖에서 하고 캐시 저장만 잠근다. 성공은 600초 캐시, 받기·모양·issuer 실패는 로그인을 닫는다(400 `social_login_failed`, 사유 `discovery`). 실패 뒤 60초는 다시 받지 않는다.
+- ID 토큰 알고리즘(제공자마다 하나 — 헤더 `alg`·JWKS 키·검증 허용 목록이 모두 이 값):
+  - `id_token_alg` 를 주면 그 값만 쓴다. 발견 문서를 받았고 그 `id_token_signing_alg_values_supported` 목록에 이 값이 없으면 경고 로그를 남긴다(값은 바꾸지 않는다).
+  - 비우고 발견 문서를 받으면, 그 목록에 있는 값을 `RS256`·`EdDSA` 순서로 고른다(광고 순서는 보지 않는다 — `RS256` 을 광고하면 `RS256`).
+  - 목록에 둘 다 없으면(빈 목록·목록 아닌 값 포함) 시작·콜백을 거부한다: 400 `social_login_failed` 사유 `discovery`, 보안 기록 `meta.detail` = `no_common_id_token_alg`, 경고 로그.
+  - 발견 문서에 필드가 없으면(OIDC Discovery 는 REQUIRED) `RS256` 으로 두고 경고 로그를 남긴다.
+  - 끝점 셋을 다 줘서 발견 문서를 받지 않으면 `RS256` 이다 — `EdDSA` 발급자는 `id_token_alg` 를 적는다.
 - 시작: `GET social/<이름>/start/?next=` — 위 「소셜 로그인」 시작과 같다. state·PKCE S256·`nonce` 를 모두 쓰고 `scope`·`code_challenge_method=S256` 을 싣는다. `next` 는 같은 호스트 상대 주소만(열린 리다이렉트 금지).
-- 콜백: 위 「소셜 로그인」 콜백 순서 그대로. ID 토큰은 구글과 같은 한 길(`social._verify_id_token`)로 검증한다 — 헤더 `alg` 가 `id_token_alg` 와 같고, `kid` 의 JWKS 키(RS256·EdDSA 키만, 같은 알고리즘)로 서명 → `iss` = 설정 `issuer`(글자 그대로) → `aud` 에 `client_id`(여럿이면 `azp` 도) → `exp`(30초 여유) → `nonce`(상수 시간). 서명 틀림·`alg: none`·HS 혼동·발견 문서와 토큰의 `iss` 불일치는 모두 거부(`token`). 신원은 `(이름, sub)`, `SocialProfile.issuer` 에 검증한 `iss` 가 실린다.
+- 콜백: 위 「소셜 로그인」 콜백 순서 그대로. ID 토큰은 구글과 같은 한 길(`social._verify_id_token`)로 검증한다 — 헤더 `alg` 가 위에서 정한 알고리즘과 같고, `kid` 의 JWKS 키(RS256·EdDSA 키만, 같은 알고리즘)로 서명 → `iss` = 설정 `issuer`(글자 그대로) → `aud` 에 `client_id`(여럿이면 `azp` 도) → `exp`(30초 여유) → `nonce`(상수 시간). 서명 틀림·`alg: none`·HS 혼동·발견 문서와 토큰의 `iss` 불일치는 모두 거부(`token`). 신원은 `(이름, sub)`, `SocialProfile.issuer` 에 검증한 `iss` 가 실린다.
 - 허용 훅 `ALLOW_SOCIAL_LOGIN(profile) -> bool`: 모든 소셜 **로그인**(`intent=login`)과 **연결**(`intent=link`) 둘 다에 불린다. 로그인은 연결 조회·`ON_FIRST_SOCIAL_LOGIN` 보다 먼저 부르고(`ON_FIRST_SOCIAL_LOGIN` 은 연결이 없을 때 한 번 가입 정책을 묻는다), 연결은 최근 인증을 본 뒤 연결 행을 찾기 전에 부른다. `profile.provider`·`profile.issuer`·`profile.sub` 로 판정한다. `True` 만 들인다 — `False`·그 밖의 값·예외는 거부해 세션(연결이면 `ExternalIdentity` 행)을 만들지 않고 401 `identity_not_linked`, 보안 기록 로그인 `auth.login.failed`·연결 `auth.identity.link_refused`, 둘 다 `meta.reason` = `not_allowed`(`meta` 에 `provider`·`issuer`, 그리고 `sub` 는 `LOGIN_ID_IN_AUDIT` 을 따라 `raw`=`sub`·`hash`=`sub_hash`·`omit`=없음 — 코드·토큰 원문은 남기지 않는다). 예외는 경고 로그 한 줄에 예외 클래스 이름만 남긴다(메시지·값 없음). 훅이 없으면 부르지 않는다(지금 동작).
 - 신원 식별: 연결 행은 `(이름, sub)` 로 찾고 `ExternalIdentity.issuer`(연결할 때 검증한 `iss`)를 함께 못 박는다. 찾은 행의 `issuer` 가 지금 설정 발급자와 다르면 — 같은 이름 아래 발급자를 바꿨거나 `issuer` 가 빈 옛 행 — 로그인(401 `identity_not_linked`)·연결(409 `identity_in_use`)을 거부하고 보안 기록 `meta.reason` = `issuer_changed`(`provider`·`issuer`·`linked_issuer`·`sub`(`LOGIN_ID_IN_AUDIT`))를 남긴다. 자동으로 다시 묶지 않고 행은 그대로다(옮기려면 앱이 행을 직접 고친다). 프리셋 제공자는 `issuer` 가 늘 빈 값이라 지금 동작 그대로.
 - 이메일이 같다고 기존 계정에 묶지 않는다(위 「소셜 로그인」 — 사유 `same_email`).
 - 소셜 길만 붙이기: 로그인이 설정 OIDC 제공자뿐인 앱은 `path("kit/auth/", include(social_urls()))`(`sandcorp_kit.auth.http.social_urls`)로 `social/<이름>/start/`·`callback/` 두 길만 연다 — 비밀번호 로그인·재설정·TOTP·연결 해제·`social/identities/` 는 붙지 않는다. route 이름(`kit-auth-social-start`·`kit-auth-social-callback`)은 `auth_urls()` 와 같고 `auth_urls()` 는 이 둘을 포함해 그대로다. `social_urls(link=False)` 면 로그인만 받는다 — `intent=link` 시작(콜백에서 `link` 로 끝나는 시도도)은 400 `invalid_args`(`fields.intent`: `["invalid"]`, 신원 없음), 보안 기록 `auth.identity.link_refused` `meta.reason` = `link_disabled`. 기본 `link=True` 는 지금 동작 그대로. `MODES` 에 `session` 이 없으면 이 두 길도 404 다.
-- 시험: `testing.FakeOidcIssuer(issuer, client_id, client_secret, net=)` — 발견 문서·authorize·토큰 끝점·JWKS 를 시험 고정 RSA 키로 낸다. `config(discover=)` 가 제공자 설정 dict, `tamper`(`discovery`·`id_token`·`id_token_alg`(`HS256`·`none`·`EdDSA`)·`bad_signature`·`id_token_exp_offset`·`network_down`)로 다음 응답 하나를 바꾼다.
+- 시험: `testing.FakeOidcIssuer(issuer, client_id, client_secret, net=, id_token_alg=)` — 발견 문서·authorize·토큰 끝점·JWKS 를 낸다. `id_token_alg`(`RS256` 기본·`EdDSA`)의 시험 전용 고정 키(RSA·Ed25519)로 ID 토큰을 서명하고, JWKS 는 그 공개키를, 발견 문서의 `id_token_signing_alg_values_supported` 는 그 값을 낸다. `config(discover=)` 가 제공자 설정 dict, `tamper`(`discovery`·`id_token`·`id_token_alg`(`HS256`·`none`·`EdDSA` — `EdDSA` 는 JWKS 에 없는 일회용 키)·`bad_signature`·`id_token_exp_offset`·`network_down`)로 다음 응답 하나를 바꾼다.
 
 ### 외부 신원
 
