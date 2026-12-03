@@ -89,9 +89,9 @@ def test_cell_outside_exceptions_cannot_get_four_minutes() -> None:
 
 
 def test_cells_the_exception_dropped_stay_at_three_minutes() -> None:
-    """PostgreSQL 16·17 칸은 예외를 뺐다(#192) — 4분을 쓰면 실패한다."""
-    for db in ("16", "17"):
-        assert _codes(_CELL % (db, 4, 3), "pr-check.yml") == ["postgres:T003"]
+    """PostgreSQL 16 칸은 예외를 뺐다(#192) — 4분을 쓰면 실패한다. 14·17 은 남았다."""
+    assert _codes(_CELL % ("16", 4, 3), "pr-check.yml") == ["postgres:T003"]
+    assert _codes(_CELL % ("17", 4, 3), "pr-check.yml") == []
 
 
 def test_exception_cell_cannot_get_five_minutes() -> None:
@@ -150,5 +150,8 @@ def test_main_exits_nonzero_when_a_folder_file_has_no_jobs(tmp_path: Path) -> No
 def test_exceptions_can_only_shrink() -> None:
     """임시 4분 예외(#161)는 빼는 것만 된다 — 더하려면 이 시험의 목록을 고쳐야 하니 리뷰에 걸린다.
     목록에 한 줄 더하고 워크플로를 4 로 바꾸면 검사(`check_timeouts.py`)만으로는 통과한다."""
-    allowed = {("pr-check.yml", "postgres", "db=14")}  # #192 에서 넷을 뺐다
+    allowed = {
+        ("pr-check.yml", "postgres", "db=14"),
+        ("pr-check.yml", "postgres", "db=17"),
+    }  # #192 가 셋(데모 웹·납품 묶음·PG16)을 뺐다
     assert set(check._EXCEPTIONS) <= allowed

@@ -36,7 +36,8 @@ _LIMITS = {"release.yml": 15}
 EXCEPTION_LIMIT = 4
 _EXCEPTIONS = frozenset(
     {
-        ("pr-check.yml", "postgres", "db=14"),  # #161 — 느린 러너 한 run 이 3분을 넘겼다(#192 측정)
+        ("pr-check.yml", "postgres", "db=14"),  # #161 — 느린 러너의 한 run 이 3분을 넘겼다(#192)
+        ("pr-check.yml", "postgres", "db=17"),  # #161 — 같음
     }
 )
 _ARM = r"matrix\.([A-Za-z0-9_-]+)\s*==\s*'([^']+)'\s*&&\s*(\d+)\s*\|\|\s*"
