@@ -70,9 +70,9 @@
 | `auth/totp.json` | TOTP 코드(RFC 6238 값)와 칸 받기·재생 거부 | `django/tests/test_vectors_auth_totp.py` |
 | `auth/social.json` | 소셜 로그인 콜백 — 제공자 셋 성공과 단계별 거부 | `django/tests/test_vectors_auth_social.py` |
 | `auth/resource-token.json` | 자원 서버 액세스 토큰 검증 — 받음과 거부 사유 | `django/tests/test_vectors_auth_resource.py` |
-| `auth/authorization.json` | 인가 서버 authorize·token·refresh — PKCE·`resource` 결속·코드/리프레시 재사용 | `django/tests/test_vectors_auth_authorization.py` |
+| `auth/authorization.json` | 인가 서버 authorize·token·refresh — PKCE·`resource` 결속·코드/리프레시 재사용, CIMD 스코프 교집합 | `django/tests/test_vectors_auth_authorization.py` |
 | `auth/cimd-fetch.json` | CIMD 문서 받기 — SSRF 방어와 문서 검사 사유 | `django/tests/test_vectors_auth_cimd.py` |
-| `mcp/2025-11-25/transport.json` | MCP 전송 — 판 협상·202·405·배치·판 헤더·Origin·`aud`·413, 도구 목록 거르기·호출 | `django/tests/test_vectors_mcp.py` |
+| `mcp/2025-11-25/transport.json` | MCP 전송 — 판 협상·202·405·배치·판 헤더·Origin·`aud`·413, 도구 목록 거르기·호출, 403 의 바깥 스코프 이름 | `django/tests/test_vectors_mcp.py` |
 | `mcp/2025-11-25/model-tools.json` | 모델 도구 — keyset cursor(NULL 끝·위조·다른 쿼리)·쓰기 허용 목록·테넌트 격리·`confirm_token`(인자·사용자 결속, 300초, 1회) | `django/tests/test_vectors_mcp_model_tools.py` |
 
 ### `core/tenant-isolation.json`
@@ -185,10 +185,10 @@
 
 ### `auth/authorization.json`
 
-`fixtures`: `resources`(→ `RESOURCES`), `clients`(`OAuthClient` 행), `verifier`(PKCE), `authorize`·`token`(기본 요청 인자). 사례마다 테넌트 `hanbit` 의 원장이 로그인한 브라우저로 돈다.
+`fixtures`: `resources`(→ `RESOURCES`), `clients`(`OAuthClient` 행), `verifier`(PKCE), `authorize`·`token`(기본 요청 인자). 사례마다 테넌트 `hanbit` 의 원장이 로그인한 브라우저로 돈다(동의 화면이 뜨면 allow). `cimd`(녹화한 CIMD 문서 `document` 와 그 `client`)는 CIMD 사례가 쓴다.
 사례 입력: `authorize`·`token`·`refresh`(기본 인자 덮어쓰기, `null` 은 뺌), `repeat_token`(같은 코드로 두 번 교환), `reuse_refresh`(먼저 한 번 쓴 리프레시 토큰을 다시 냄).
 
-`expect`: `stage`(`authorize`·`token`·`refresh` — 어느 단계의 응답을 보나), `status`(HTTP), `error`(OAuth `error` 또는 `null`), `redirect`(오류가 `redirect_uri` 로 돌아가나).
+`expect`: `stage`(`authorize`·`token`·`refresh` — 어느 단계의 응답을 보나), `status`(HTTP), `error`(OAuth `error` 또는 `null`), `redirect`(오류가 `redirect_uri` 로 돌아가나), `scope`(선택 — token 응답의 `scope`).
 
 ### `auth/cimd-fetch.json`
 
@@ -200,12 +200,12 @@
 ### `mcp/2025-11-25/transport.json`
 
 MCP 벡터는 규격 판 폴더(`mcp/<판>/`) 아래에 둔다 — `vector` 값도 `mcp/2025-11-25/transport`.
-`fixtures`: `server`(`resource`·`allowed_origins`·`name`·`version`), `other_resource`, `tokens`(이름 → `aud`·`scope`, 키트 인가 서버가 서명),
+`fixtures`: `server`(`resource`·`allowed_origins`·`name`·`version`), `other_resource`, `tokens`(이름 → `aud`·`scope`, 키트 인가 서버가 서명. `issuer` 가 있으면 `external_issuers` 의 그 발급자가 서명), `external_issuers`(이름 → `iss`·`jwks_uri`·`sub`·`scope_map` — `sub` 는 역할을 가진 사용자에 미리 연결),
 `role_scopes`(호출 사용자 역할의 스코프), `tools`(`read_thing`·`write_thing` — 인자 `n` 정수 기본 1, 반환 `{"n": n}`, `read_thing` 은 `n > 10` 이면 도구 오류 `too_big`).
 사례 입력은 파일의 `runner` 가 정한다: `method`, `headers`, `token`(이름 또는 `null`), `body`, `raw`, `pad_bytes`.
 
 `expect`: `status`, `empty`(본문이 비어야 함), `kit_error`(core 오류 형식의 `error`), `www_authenticate`(헤더에 들어 있어야 할 조각),
-`jsonrpc`(답 하나 또는 배열). 답 하나는 `id` 와 다음 중 하나: `result`(그대로 같음), `error_code`, `tool_names`(`tools/list` 이름 순서),
+`jsonrpc`(답 하나 또는 배열). 답 하나는 `id` 와 다음 중 하나: `result`(그대로 같음), `error_code`(+선택 `error_data` — 오류의 `data` 가 정확히 같음), `tool_names`(`tools/list` 이름 순서),
 `structured`·`is_error`(`tools/call` 의 `structuredContent`·`isError`). `null` 인 키는 보지 않는다.
 
 ### `mcp/2025-11-25/model-tools.json`

@@ -11,6 +11,7 @@ from typing import cast
 import pytest
 from django.conf import settings
 from django.contrib.auth.models import Group, User
+from django.core import checks
 from django.test import Client, override_settings
 
 from sandcorp_kit.auth import cimd
@@ -119,3 +120,30 @@ def test_mcp_connector_signs_in_with_every_advertised_scope() -> None:
         Client(headers={"X-Tenant": "hanbit"}), rpc("tools/list"), token=tokens["access_token"]
     )
     assert called.status_code == 200
+
+
+def test_a_mistyped_cimd_scope_setting_gives_the_connector_nothing() -> None:
+    """`CIMD_SCOPES` 를 목록이 아닌 문자열로 쓰면 기동 점검이 막고, 점검을 지나도 커넥터는 `*` 를
+    비롯해 아무 스코프도 얻지 못한다(#221)."""
+    install_test_keys()
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
+    owner = member(hanbit, "owner", "owner")
+    kit = copy.deepcopy(settings.SANDCORP_KIT)
+    cast(dict[str, object], kit["AUTH"])["CIMD_SCOPES"] = "booking.*"
+    _, challenge = pkce_pair("m" * 43)
+    with override_settings(SANDCORP_KIT=kit), cimd.use_fetcher(recorded_cimd(DOCUMENT)):
+        assert "kit_auth.E014" in {message.id for message in checks.run_checks()}
+        browser = sign_in(owner.user_id)
+        for scope in ("*", "booking.read"):
+            params = {
+                "response_type": "code",
+                "client_id": CONNECTOR,
+                "redirect_uri": CALLBACK,
+                "scope": scope,
+                "state": "st-2",
+                "resource": MCP,
+                "code_challenge": challenge,
+                "code_challenge_method": "S256",
+            }
+            refused = browser.get("/oauth/authorize?" + urllib.parse.urlencode(params))
+            assert redirect_query(refused)["error"] == "invalid_scope"

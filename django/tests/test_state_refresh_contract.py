@@ -154,6 +154,19 @@ def test_rotate_marks_used_and_issues_a_working_successor(
     assert _rotate(store, world, "t2", "t3") is Outcome.OK
 
 
+def test_narrow_family_changes_only_the_scope_and_never_creates_one(
+    store: RefreshTokenStore, world: World
+) -> None:
+    family_id = _open(store, world, "t1")
+    store.narrow_family(family_id, "")
+    store.narrow_family("999999", "booking.update")
+    assert _rotate(store, world, "t1", "t2") is Outcome.OK
+    after = store.find("t2", client_pk=world.client, at=T0).family
+    assert after is not None
+    assert (after.id, after.scope, after.user_pk) == (family_id, "", world.user)
+    assert store.revoke_matching(reason="x", at=T0) == 1  # 없는 패밀리는 생기지 않았다
+
+
 def test_reuse_revokes_the_family(store: RefreshTokenStore, world: World) -> None:
     family_id = _open(store, world, "t1")
     _rotate(store, world, "t1", "t2")

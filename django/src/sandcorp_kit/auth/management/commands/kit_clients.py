@@ -2,7 +2,8 @@
 
 - `add <client_id> --redirect-uri <uri>… [--confidential] [--first-party] [--scope <s>…]`.
   기밀 클라이언트의 비밀은 이때 **한 번만** 출력하고 해시로만 저장한다.
-- `allow-scope <client_id> <scope>…`: 청할 수 있는 스코프를 더한다.
+- `allow-scope <client_id> <scope>…`: 청할 수 있는 스코프를 더한다. CIMD 행은 거부한다
+  (`AUTH["CIMD_SCOPES"]` 를 따른다).
 - `disable <client_id>`: 클라이언트를 끄고 그 토큰을 즉시 회수한다.
 
 자원 서버 쪽(바깥 발급자의 서비스 클라이언트 `FederatedClient`)은 `federated` 하위 명령이다.
@@ -94,6 +95,8 @@ class Command(KitCommand):
             raise CommandError(f"없는 클라이언트: {client_id}")
         row = found
         if action == "allow-scope":
+            if row.metadata_url:  # 다음 요청이 설정값으로 되돌린다
+                raise CommandError(f"CIMD 행은 CIMD_SCOPES 를 따른다: {client_id}")
             wanted = cast(Sequence[str], options["scopes"])
             row.allowed_scopes = sorted(normalize({*row.allowed_scopes, *wanted}))
             row.save(update_fields=["allowed_scopes"])

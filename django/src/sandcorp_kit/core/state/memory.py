@@ -163,6 +163,12 @@ class MemoryRefreshTokenStore:
             del self._tokens[successor_hash]
             return True
 
+    def narrow_family(self, family_id: str, scope: str) -> None:
+        with self._lock:
+            family = self._families.get(family_id)
+            if family is not None:
+                self._families[family_id] = replace(family, scope=scope)
+
     def revoke_family(self, family_id: str, *, reason: str, at: datetime) -> bool:
         with self._lock:
             family = self._families.get(family_id)

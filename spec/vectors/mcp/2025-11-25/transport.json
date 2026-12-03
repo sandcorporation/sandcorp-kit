@@ -5,10 +5,11 @@
   "runner": {
     "method": "HTTP 메서드(기본 POST)",
     "headers": "요청 헤더(Content-Type: application/json 은 늘 붙는다)",
-    "token": "fixtures.tokens 의 이름 또는 null(Authorization 없음)",
+    "token": "fixtures.tokens 의 이름 또는 null(Authorization 없음). `issuer` 가 있는 토큰은 `fixtures.external_issuers` 의 그 외부 발급자가 서명하고, 그 `sub` 는 역할을 가진 사용자에 미리 연결돼 있다. `aud` 는 `fixtures.server.resource`",
     "body": "JSON 본문(null 이면 본문 없음)",
     "raw": "JSON 이 아닌 본문 문자열(body 대신)",
-    "pad_bytes": "본문 뒤에 붙일 공백 수"
+    "pad_bytes": "본문 뒤에 붙일 공백 수",
+    "expect": "`jsonrpc.error_data` 가 있으면 JSON-RPC 오류의 `data` 와 정확히 같다(키가 더 있어도 실패)"
   },
   "fixtures": {
     "server": {
@@ -32,6 +33,16 @@
       "api": {
         "aud": "https://api.example/api",
         "scope": "thing.read"
+      },
+      "external_mapped": {
+        "aud": "https://api.example/mcp",
+        "scope": "design:read",
+        "issuer": "mapped"
+      },
+      "external_uncovered": {
+        "aud": "https://api.example/mcp",
+        "scope": "design:read",
+        "issuer": "uncovered"
       }
     },
     "role_scopes": [
@@ -62,7 +73,26 @@
         },
         "returns": "{\"n\": n}"
       }
-    ]
+    ],
+    "external_issuers": {
+      "mapped": {
+        "iss": "https://idp.example.test",
+        "jwks_uri": "https://idp.example.test/jwks.json",
+        "sub": "outside-user",
+        "scope_map": {
+          "design:read": "thing.read",
+          "design:write": "thing.write"
+        }
+      },
+      "uncovered": {
+        "iss": "https://other-idp.example.test",
+        "jwks_uri": "https://other-idp.example.test/jwks.json",
+        "sub": "outside-user",
+        "scope_map": {
+          "design:read": "thing.read"
+        }
+      }
+    }
   },
   "cases": [
     {
@@ -1085,6 +1115,117 @@
       },
       "method": "POST",
       "token": "mcp"
+    },
+    {
+      "name": "call_out_of_scope_403_outside_name",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+          "name": "write_thing",
+          "arguments": {
+            "n": 1
+          }
+        }
+      },
+      "expect": {
+        "status": 403,
+        "empty": false,
+        "jsonrpc": {
+          "id": 1,
+          "error_code": -32003,
+          "error_data": {
+            "error": "insufficient_scope",
+            "scope": "design:write"
+          }
+        },
+        "kit_error": null,
+        "www_authenticate": "Bearer error=\"insufficient_scope\", scope=\"design:write\", resource_metadata=\"https://api.example/.well-known/oauth-protected-resource/mcp\""
+      },
+      "method": "POST",
+      "token": "external_mapped"
+    },
+    {
+      "name": "call_out_of_scope_403_no_outside_name",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+          "name": "write_thing",
+          "arguments": {
+            "n": 1
+          }
+        }
+      },
+      "expect": {
+        "status": 403,
+        "empty": false,
+        "jsonrpc": {
+          "id": 1,
+          "error_code": -32003,
+          "error_data": {
+            "error": "insufficient_scope"
+          }
+        },
+        "kit_error": null,
+        "www_authenticate": "Bearer error=\"insufficient_scope\", resource_metadata=\"https://api.example/.well-known/oauth-protected-resource/mcp\""
+      },
+      "method": "POST",
+      "token": "external_uncovered"
+    },
+    {
+      "name": "call_out_of_scope_in_batch_outside_name",
+      "headers": {
+        "MCP-Protocol-Version": "2025-03-26"
+      },
+      "body": [
+        {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "write_thing",
+            "arguments": {
+              "n": 1
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "id": 2,
+          "method": "ping"
+        }
+      ],
+      "expect": {
+        "status": 200,
+        "empty": false,
+        "jsonrpc": [
+          {
+            "id": 1,
+            "error_code": -32003,
+            "error_data": {
+              "error": "insufficient_scope",
+              "scope": "design:write"
+            }
+          },
+          {
+            "id": 2,
+            "result": {}
+          }
+        ],
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "token": "external_mapped"
     }
   ]
 }
