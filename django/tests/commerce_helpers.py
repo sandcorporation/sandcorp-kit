@@ -69,7 +69,7 @@ def open_store() -> Iterator[Store]:
     with with_tenant(hanbit):
         pen_product = Product.objects.create(name="볼펜", created_at=now())
         note_product = Product.objects.create(name="공책", created_at=now())
-        off_product = Product.objects.create(name="단종", active=False, created_at=now())
+        off_product = Product.objects.create(name="단종", status="archived", created_at=now())
         pen = Sku.objects.create(product=pen_product, name="", price=1000, stock=5)
         note = Sku.objects.create(product=note_product, name="A5", price=3000, stock=2)
         inactive = Sku.objects.create(product=off_product, name="", price=500, stock=9)

@@ -21,6 +21,7 @@ from booking.models import Booking, Course, Student
 from booking.notify import install_templates
 from sandcorp_kit.ai import rules, service
 from sandcorp_kit.ai.models import AiRun
+from sandcorp_kit.commerce import catalog
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Membership, Tenant
@@ -86,6 +87,7 @@ def seed(slug: str, name: str, password: str) -> Tenant:
                 install_templates()
                 automation.install_rules(_web(tenant, "director"))
                 _seed_bookings(tenant)
+                _seed_catalog(tenant)
     if fresh:
         with with_tenant(tenant):
             rules.process_due()
@@ -117,6 +119,27 @@ def _seed_bookings(tenant: Tenant) -> None:
             starts_at=datetime.fromisoformat(starts).replace(tzinfo=kst),
             created_at=datetime(2026, 11, 1, 9, 0, tzinfo=kst),
         )
+
+
+def _seed_catalog(tenant: Tenant) -> None:
+    """상품 둘 — 옵션 있는 교재(학년·권 두 축)와 옵션 없는 문구(SKU 하나 자동)."""
+    who = _web(tenant, "director")
+    book = catalog.create_product(
+        who,
+        name="수학 교재",
+        description="학년별 교재",
+        cost=7000,
+        axes=[
+            {"name": "학년", "values": ["중1", "중2"]},
+            {"name": "권", "values": ["상", "하"]},
+        ],
+    )
+    for grade in ("중1", "중2"):
+        for volume in ("상", "하"):
+            catalog.create_sku(
+                who, book.pk, values={"학년": grade, "권": volume}, price=12000, stock=20
+            )
+    catalog.create_product(who, name="볼펜", cost=300, price=1000, stock=100)
 
 
 def _seed_summary(tenant: Tenant) -> None:

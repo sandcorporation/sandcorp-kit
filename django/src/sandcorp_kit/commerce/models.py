@@ -1,4 +1,5 @@
-"""`Product`·`Sku`·`Order`·`OrderLine`·`StockMovement`(spec/modules/commerce.md 「모델」).
+"""`Product`·`OptionAxis`·`OptionValue`·`Sku`·`SkuValue`·`Order`·`OrderLine`·`StockMovement`
+(spec/modules/commerce.md 「모델」).
 
 `Order.status` 는 `service.COMMERCE` 전이표로만 쓰고(조건부 UPDATE), `Sku.stock` 은 `service` 의
 조건부 차감으로만 줄인다. 모든 모델은 테넌트 행이고 교차 테넌트 FK 는 `save` 가 막는다."""
@@ -9,31 +10,96 @@ from typing import Any, ClassVar
 
 from django.db import models
 
-from sandcorp_kit.core.fields import FieldRules
+from sandcorp_kit.core.fields import FieldRule, FieldRules
 from sandcorp_kit.core.ids import new_ulid
 from sandcorp_kit.core.models import TenantScoped
 
+SCOPE_PRODUCT_COST = "commerce.cost"
+
 
 class Product(TenantScoped):
+    """상품 — `archived` 는 더 팔지 않는다(주문 거부). `cost`(원가)는 `commerce.cost`
+    를 가진 사람만 본다(목록·출력 모두)."""
+
+    class Status(models.TextChoices):
+        ACTIVE = "active"
+        ARCHIVED = "archived"
+
     id = models.CharField(primary_key=True, max_length=26, default=new_ulid, editable=False)
     name = models.CharField(max_length=200)
-    active = models.BooleanField(default=True)
+    description = models.TextField(blank=True, default="")
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.ACTIVE)
+    cost = models.PositiveBigIntegerField(null=True, blank=True)
     created_at = models.DateTimeField()
+
+    kit_fields: ClassVar[FieldRules] = {"cost": FieldRule(read_scope=SCOPE_PRODUCT_COST)}
+    kit_display: ClassVar[str] = "name"
+
+    class Meta:
+        indexes = [  # noqa: RUF012 — Django Meta
+            models.Index(fields=["tenant", "status"], name="kit_commerce_product_status"),
+        ]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class OptionAxis(TenantScoped):
+    """옵션 축(예: 학년·권) — 상품당 최대 3개. `position`(0~2)이 순서이자 DB 가 지키는 상한이다."""
+
+    MAX_PER_PRODUCT: ClassVar[int] = 3
+
+    id = models.CharField(primary_key=True, max_length=26, default=new_ulid, editable=False)
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="axes")
+    name = models.CharField(max_length=100)
+    position = models.PositiveSmallIntegerField()
 
     kit_fields: ClassVar[FieldRules] = {}
     kit_display: ClassVar[str] = "name"
+
+    class Meta:
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(fields=["product", "position"], name="kit_commerce_axis_pos"),
+            models.UniqueConstraint(fields=["product", "name"], name="kit_commerce_axis_name"),
+            models.CheckConstraint(
+                condition=models.Q(position__lt=3), name="kit_commerce_axis_max"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class OptionValue(TenantScoped):
+    """옵션 값(예: 1학년·상권)."""
+
+    id = models.CharField(primary_key=True, max_length=26, default=new_ulid, editable=False)
+    axis = models.ForeignKey(OptionAxis, on_delete=models.PROTECT, related_name="values")
+    name = models.CharField(max_length=100)
+
+    kit_fields: ClassVar[FieldRules] = {}
+    kit_display: ClassVar[str] = "name"
+
+    class Meta:
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(fields=["axis", "name"], name="kit_commerce_value_name"),
+        ]
 
     def __str__(self) -> str:
         return self.name
 
 
 class Sku(TenantScoped):
-    """판매 단위 — 옵션 없는 상품은 SKU 하나(`name` 비움)다. 재고는 `stock`, 바뀔 때마다
-    `stock_revision` 이 오른다."""
+    """판매 단위 — 옵션 값 조합 하나. 옵션 없는 상품은 SKU 하나(`name`·`combo_key` 비움)다.
+
+    `combo_key` 는 축 순서대로 이은 옵션 값 id(옵션 없으면 빈 값)이고 (상품, 조합) 유일 제약이
+    같은 조합 둘을 DB 에서도 막는다(MySQL 에는 부분 유일 인덱스가 없어 일반 유일 제약).
+    재고는 `stock`, 바뀔 때마다 `stock_revision` 이 오른다."""
 
     id = models.CharField(primary_key=True, max_length=26, default=new_ulid, editable=False)
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="skus")
     name = models.CharField(max_length=200, blank=True, default="")
+    combo_key = models.CharField(max_length=120, blank=True, default="")
     price = models.PositiveBigIntegerField()
     stock = models.BigIntegerField(default=0)
     stock_revision = models.PositiveBigIntegerField(default=0)
@@ -45,9 +111,31 @@ class Sku(TenantScoped):
     class Meta:
         constraints = [  # noqa: RUF012 — Django Meta
             models.CheckConstraint(condition=models.Q(stock__gte=0), name="kit_commerce_sku_stock"),
+            models.UniqueConstraint(
+                fields=["tenant", "product", "combo_key"], name="kit_commerce_sku_combo"
+            ),
         ]
         indexes = [  # noqa: RUF012 — Django Meta
             models.Index(fields=["tenant", "product"], name="kit_commerce_sku_product"),
+        ]
+
+    def __str__(self) -> str:
+        return str(self.pk)
+
+
+class SkuValue(TenantScoped):
+    """SKU 가 고른 옵션 값 — 축마다 하나(옵션 없는 SKU 는 줄이 없다)."""
+
+    id = models.CharField(primary_key=True, max_length=26, default=new_ulid, editable=False)
+    sku = models.ForeignKey(Sku, on_delete=models.PROTECT, related_name="choices")
+    value = models.ForeignKey(OptionValue, on_delete=models.PROTECT, related_name="+")
+
+    kit_fields: ClassVar[FieldRules] = {}
+    kit_display: ClassVar[str] = "id"
+
+    class Meta:
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(fields=["sku", "value"], name="kit_commerce_skuvalue"),
         ]
 
     def __str__(self) -> str:

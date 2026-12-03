@@ -137,7 +137,7 @@ def create_order(
         }
         for index, (sku_id, quantity) in enumerate(wanted.items()):
             sku = found.get(sku_id)
-            if sku is None or not sku.active or not sku.product.active:
+            if sku is None or not sku.active or sku.product.status != "active":
                 raise Rejected.at(f"lines.{index}.sku", "sku_unavailable", "살 수 없는 상품이다")
             if sku.stock < quantity:
                 raise Rejected.at(f"lines.{index}.quantity", "out_of_stock", "재고가 모자란다")

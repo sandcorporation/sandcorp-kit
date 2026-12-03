@@ -1,0 +1,130 @@
+openapi: 3.1.0
+info:
+  title: sandcorp-kit commerce — 상품·옵션·SKU
+  version: 0.1.0
+  description: >-
+    규약 본문은 spec/modules/commerce.md 「상품과 SKU」. 데모(django/example)는 `/kit/commerce/` 아래에 둔다.
+    스코프 `commerce.product` 가 필요하고, 응답의 `cost` 는 `commerce.cost` 를 가진 주체에게만 나온다.
+    오류 형식은 core.yaml 과 같다.
+tags:
+  - name: commerce
+paths:
+  /kit/commerce/products:
+    get:
+      tags: [commerce]
+      operationId: listProducts
+      summary: 상품 목록
+      description: >-
+        core.yaml 의 목록 쿼리를 따른다. 검색 `q`(이름·설명), 필터 `filter[status]`·`filter[cost__gte]`·
+        `filter[cost__lte]`, 정렬 `sort`(`name`·`created_at`·`status`·`cost`). `commerce.cost` 가 없으면
+        `cost` 는 출력에서 빠지고 필터·정렬에 쓰면 400 `invalid_filter`.
+      responses:
+        "200": {description: 목록}
+        "401": {description: 로그인 필요}
+        "403": {description: 스코프 없음}
+    post:
+      tags: [commerce]
+      operationId: createProduct
+      summary: 상품 만들기
+      description: >-
+        `axes`(최대 3)를 주면 SKU 는 따로 만든다. 주지 않으면 `price`·`stock` 으로 SKU 하나가 자동으로 생긴다.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string, maxLength: 200}
+                description: {type: string}
+                cost: {type: integer, minimum: 0}
+                price: {type: integer, minimum: 0}
+                stock: {type: integer, minimum: 0}
+                axes:
+                  type: array
+                  maxItems: 3
+                  items:
+                    type: object
+                    required: [name, values]
+                    properties:
+                      name: {type: string}
+                      values: {type: array, items: {type: string}}
+            example: {name: 수학 교재, cost: 7000, axes: [{name: 학년, values: [중1, 중2]}, {name: 권, values: [상, 하]}]}
+      responses:
+        "201": {description: 만든 상품}
+        "400": {description: "검증 실패 — `too_many_axes`·`required`·`invalid_amount` 등"}
+        "401": {description: 로그인 필요}
+        "403": {description: 스코프 없음}
+  /kit/commerce/products/{product_id}:
+    get:
+      tags: [commerce]
+      operationId: getProduct
+      summary: 상품 하나(축·SKU 포함)
+      parameters:
+        - {name: product_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200": {description: 상품}
+        "404": {description: 없는 상품(다른 테넌트의 것 포함)}
+  /kit/commerce/products/{product_id}/archive:
+    post:
+      tags: [commerce]
+      operationId: archiveProduct
+      summary: 상품 보관 — 주문을 받지 않는다
+      parameters:
+        - {name: product_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200": {description: 보관된 상품}
+        "404": {description: 없는 상품}
+  /kit/commerce/products/{product_id}/restore:
+    post:
+      tags: [commerce]
+      operationId: restoreProduct
+      summary: 보관 해제
+      parameters:
+        - {name: product_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200": {description: 되살린 상품}
+        "404": {description: 없는 상품}
+  /kit/commerce/products/{product_id}/skus:
+    post:
+      tags: [commerce]
+      operationId: createSku
+      summary: SKU 만들기(옵션 조합 하나)
+      parameters:
+        - {name: product_id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [values, price]
+              properties:
+                values: {type: object, additionalProperties: {type: string}}
+                price: {type: integer, minimum: 0}
+                stock: {type: integer, minimum: 0}
+            example: {values: {학년: 중1, 권: 상}, price: 12000, stock: 20}
+      responses:
+        "201": {description: 만든 SKU}
+        "400": {description: "`no_options`·`axes_mismatch`·`unknown_value`·`duplicate_combination`"}
+        "404": {description: 없는 상품}
+  /kit/commerce/skus/{sku_id}/active:
+    post:
+      tags: [commerce]
+      operationId: setSkuActive
+      summary: SKU 켜고 끄기 — 꺼진 SKU 는 주문을 받지 않는다
+      parameters:
+        - {name: sku_id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [active]
+              properties:
+                active: {type: boolean}
+      responses:
+        "200": {description: 바뀐 SKU}
+        "404": {description: 없는 SKU}

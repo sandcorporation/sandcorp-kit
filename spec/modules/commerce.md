@@ -1,6 +1,6 @@
 # commerce — 상품·재고·주문 (M15, `kit_commerce`)
 
-상품·SKU·재고·주문의 원장을 키트 DB 가 갖고, 결제는 M9(`payments`)에 맡긴다. 설계 정본은 `docs/design.md` 「M15 상품·옵션·주문」이다. 이 문서는 지금 코드가 지키는 규약이고, 장바구니·옵션 축·채널·이행·취소·환불 정책은 뒤 티켓이 더한다(아래 「범위 밖」). 이벤트: `commerce.order.*`(spec/events.md).
+상품·SKU·재고·주문의 원장을 키트 DB 가 갖고, 결제는 M9(`payments`)에 맡긴다. 설계 정본은 설계 명세 「M15 상품·옵션·주문」이다. 이 문서는 지금 코드가 지키는 규약이고, 장바구니·채널·이행·취소·환불 정책은 뒤 티켓이 더한다(아래 「범위 밖」). 이벤트: `commerce.order.*`(spec/events.md).
 
 ## 모델
 
@@ -8,13 +8,34 @@
 
 | 모델 | 칸 | 제약 |
 |---|---|---|
-| `Product` | `name`, `active`, `created_at` | |
-| `Sku` | `product`(PROTECT), `name`(옵션 이름, 옵션 없는 상품은 빈 문자열), `price`(원, 정수), `stock`, `stock_revision`(재고가 바뀔 때마다 같은 UPDATE 에서 +1), `active` | `stock >= 0` CHECK(`kit_commerce_sku_stock`, 2차 안전망) |
+| `Product` | `name`, `description`, `status`(`active`·`archived`), `cost`(원가, 비울 수 있음 — 읽기 스코프 `commerce.cost`), `created_at` | |
+| `OptionAxis` | `product`, `name`, `position`(0부터) | (상품, 이름) 유일, (상품, 위치) 유일, `position < 3` CHECK — 상품당 축 최대 3 |
+| `OptionValue` | `axis`, `name` | (축, 이름) 유일 |
+| `Sku` | `product`(PROTECT), `name`(옵션 이름, 옵션 없는 상품은 빈 문자열), `price`(원, 정수), `stock`, `stock_revision`(재고가 바뀔 때마다 같은 UPDATE 에서 +1), `active`, `combo_key`(고른 옵션 값 id 를 `/` 로 이은 조합 키, 옵션 없는 상품은 빈 문자열) | `stock >= 0` CHECK(`kit_commerce_sku_stock`, 2차 안전망), (상품, `combo_key`) 유일(`kit_commerce_sku_combo`) |
+| `SkuValue` | `sku`, `value` | (SKU, 값) 유일 — 자동 M2M 표는 테넌트 범위가 아니라 명시 모델을 쓴다 |
 | `Order` | `buyer_id`(주문한 주체), `status`, `subtotal`, `adjustment_total`(항상 0), `total`(= 둘의 합), `currency`(`KRW` 만), `payment_id`(결속된 M9 결제 id, FK 아님), `created_at` | (테넌트, `payment_id`) 유일 |
 | `OrderLine` | `order`, `sku`, `product_name`·`option_name`·`unit_price`(주문 시점 스냅숏), `quantity` | (주문, SKU) 유일 |
 | `StockMovement` | `order`, `sku`, `cause`(`sale`), `delta`, `dedupe_key`, `created_at` | (주문, SKU, 원인) 유일, (테넌트, `dedupe_key`) 유일. 덧붙이기 전용 — 고치기·지우기는 `ImmutableRow` |
 
 금액은 통화 최소 단위 정수이고 서버가 SKU 가격에서 계산한다. 클라이언트가 보낸 금액은 보지 않는다.
+
+## 상품과 SKU
+
+`catalog.py`. 모두 스코프 `commerce.product`(관리 명령의 `system` 주체는 스코프 없이 통과).
+
+- `create_product(principal, *, name, description="", cost=None, axes=None, price=None, stock=0)` — 옵션 축은 이때 정한다(`axes=[{"name", "values": [...]}]`, 최대 3). 축이 없으면 `price`·`stock` 으로 조합 키가 빈 SKU 하나를 자동으로 만든다.
+- `create_sku(principal, product_id, *, values, price, stock=0)` — `values` 는 `{축 이름: 값 이름}`, 모든 축에서 하나씩. 같은 조합은 한 번만: 서비스가 먼저 `duplicate_combination` 으로 거부하고, 동시 생성 경합은 유일 제약의 `IntegrityError` 를 같은 거부로 바꾼다.
+- `archive_product`·`restore_product` — 상태 `archived` 상품은 주문을 받지 않는다. `set_sku_active` — 꺼진 SKU 도 같다. 둘 다 `create_order` 가 `sku_unavailable` 로 거부한다.
+- 목록 `lists.PRODUCTS`(`ListSpec`) — 검색 `name`·`description`, 필터 `status`·`cost`, 정렬 `name`·`created_at`·`status`·`cost`(기본 `name`). `cost` 는 `commerce.cost` 가 없으면 출력·검색·필터·정렬에서 빠지고, 필터·정렬에 쓰면 400 `invalid_filter`.
+
+입구(모두 같은 서비스를 부른다):
+
+| 입구 | 길 |
+|---|---|
+| HTTP | `commerce_urls(principal_of)` — `GET·POST products`, `GET products/{id}`, `POST products/{id}/archive`·`restore`·`skus`, `POST skus/{id}/active`. 본문의 `cost` 는 `commerce.cost` 를 가진 주체에게만. [`openapi/commerce.yaml`](../openapi/commerce.yaml) |
+| 관리 명령 | `kit_commerce product add·list·archive·restore`, `kit_commerce sku add·active` (`--tenant` 필수, `system` 주체) |
+| 관리 화면 | `django.contrib.admin` 이 설치돼 있으면 읽기 전용 목록(추가·고치기·지우기 없음, 원가 칸 제외) |
+| 데모 | `demo_seed` 가 교재(학년·권 두 축, SKU 4개)와 볼펜(옵션 없음)을 만든다 |
 
 ## 전이표 — `Order.status`
 
@@ -84,13 +105,15 @@ group `commerce.order_paid`. 이 모듈은 M9 `Payment` 를 읽기만 한다.
 |---|---|
 | `commerce.order` | 주문 만들기, 내 주문 결제 |
 | `commerce.order.manage` | 남의 주문 결제(운영자) |
+| `commerce.product` | 상품·옵션·SKU 만들기·보관·켜고 끄기, 상품 목록·조회 |
+| `commerce.cost` | 상품 원가 `cost` 읽기 |
 
 ## 오류
 
 | 종류 | 경우 |
 |---|---|
-| `Rejected` | 수량이 양의 정수가 아님·줄 없음·SKU 없음/비활성·재고 부족·통화 |
-| `NotFound` | 없는 주문(해석기) |
+| `Rejected` | 수량이 양의 정수가 아님·줄 없음·SKU 없음/비활성·재고 부족·통화, 상품 관리: `required`·`too_long`·`invalid_amount`·`too_many_axes`·`duplicate`(축·값 이름 겹침)·`no_options`·`axes_mismatch`·`unknown_value`·`duplicate_combination`. 보관된 상품·꺼진 SKU 는 `sku_unavailable` |
+| `NotFound` | 없는 주문(해석기), 없는 상품·SKU |
 | `Conflict` | 결제할 수 없는 상태의 주문, 표 밖 전이(`IllegalTransition`) |
 | `NotPermitted` | 남의 주문, 사건·결제·주문 테넌트 불일치 |
 | `NeedsHuman` | 금액·통화 불일치, 결제·주문 없음, 결속 충돌 |
@@ -103,8 +126,8 @@ group `commerce.order_paid`. 이 모듈은 M9 `Payment` 를 읽기만 한다.
 
 ## 데모(booking-settlement)
 
-상품 하나(옵션 없음, SKU 하나) → 주문 → fake 결제 → 주문 `paid`·재고 감소·재고 기록. 같은 결제 사건을 다시 배달해도 재고는 그대로, 수량 0·음수는 거부, 같은 SKU 두 줄은 한 줄로 합쳐진다.
+교재(두 축·SKU 4개)·볼펜(옵션 없음)을 SKU 단위로 주문하고, 보관된 상품·꺼진 SKU 는 거부된다(`example/tests/test_commerce_catalog_scenario.py`). 상품 하나(옵션 없음, SKU 하나) → 주문 → fake 결제 → 주문 `paid`·재고 감소·재고 기록. 같은 결제 사건을 다시 배달해도 재고는 그대로, 수량 0·음수는 거부, 같은 SKU 두 줄은 한 줄로 합쳐진다.
 
 ## 범위 밖
 
-이 판(C01)에 없는 것: 옵션 축·상품 관리, 장바구니, 재고 조정(`restock`), 채널 어댑터, 취소·이행·환불 서비스 함수와 환불 정책 훅·환불 완료 구독자, HTTP·관리 화면. 설계의 범위 밖(쿠폰·배송·다통화·세금·복식부기 등)은 `docs/design.md` 를 따른다.
+이 판에 없는 것: 장바구니, 재고 조정(`restock`), 채널 어댑터, 취소·이행·환불 서비스 함수와 환불 정책 훅·환불 완료 구독자, 주문 쪽 HTTP·관리 화면. 설계의 범위 밖(쿠폰·배송·다통화·세금·복식부기 등)은 설계 명세를 따른다.
