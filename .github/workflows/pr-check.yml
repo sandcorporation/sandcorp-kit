@@ -557,6 +557,7 @@ jobs:
       - if: always()
         run: |
           { echo '### 납품 묶음 단계'; echo '```'; cat "$RUNNER_TEMP/bundle-steps.log" 2>/dev/null
+            grep -h '\[이미지\]' "$RUNNER_TEMP/image.log" 2>/dev/null
             grep -h '\[단계\]' "$RUNNER_TEMP/vendor-steps.log" 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
 
   # 운영 묶음(K32, spec/modules/ops.md): 납품 묶음에 든 ops/ 로 이미지를 만들고 compose 로 올려
