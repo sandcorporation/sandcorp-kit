@@ -110,7 +110,6 @@ def test_docs_plus_code_is_not_docs(draft: bool) -> None:
 @pytest.mark.parametrize(
     "path",
     [
-        "docs/" + "design.md",
         "README.md",
         "spec/events.md",
         "spec/modules/core.md",
@@ -133,6 +132,65 @@ def test_docs_paths_on_push_and_dispatch_stay_full(event: str) -> None:
 
 def test_empty_change_list_is_not_docs() -> None:
     assert ci_gate.plan("pull_request", False, []).mode == "full"
+
+
+DESIGN = "docs/" + "design.md"
+
+
+@pytest.mark.parametrize("draft", [False, True])
+def test_design_only_is_docs_with_the_design_contract_job(draft: bool) -> None:
+    p = ci_gate.plan("pull_request", draft, [DESIGN])
+
+    assert (p.mode, p.selected) == ("docs", ("plan", "design-contract"))
+    assert p.outputs()["design-contract"] == "true"
+    assert p.outputs()["postgres"] == "[]"
+
+
+def test_other_docs_are_docs_without_the_design_contract_job() -> None:
+    p = ci_gate.plan("pull_request", False, ["docs/probe.md"])
+
+    assert (p.mode, p.selected) == ("docs", ("plan",))
+    assert p.outputs()["design-contract"] == "false"
+
+
+def test_design_with_other_docs_still_runs_the_design_contract_job() -> None:
+    p = ci_gate.plan("pull_request", False, ["docs/probe.md", DESIGN])
+
+    assert (p.mode, p.selected) == ("docs", ("plan", "design-contract"))
+
+
+def test_design_with_code_is_full() -> None:
+    p = ci_gate.plan("pull_request", False, [DESIGN, "django/src/sandcorp_kit/core/x.py"])
+
+    assert p.mode == "full"
+    assert "design-contract" in p.selected
+
+
+def test_docs_verdict_requires_the_selected_design_contract_job() -> None:
+    sel = ["plan", "design-contract"]
+    skipped = {j: "skipped" for j in ci_gate.JOBS}
+    ok = {**skipped, "plan": "success", "design-contract": "success"}
+
+    assert ci_gate.verdict("docs", sel, ok) == []
+    assert ci_gate.verdict("docs", sel, {**ok, "design-contract": "failure"}) != []
+    assert ci_gate.verdict("docs", sel, {**ok, "design-contract": "skipped"}) != []
+    # 고르지 않았으면 건너뜀 허용
+    assert ci_gate.verdict("docs", ["plan"], ok | {"design-contract": "skipped"}) == []
+
+
+def test_full_verdict_requires_the_design_contract_job() -> None:
+    assert ci_gate.verdict("full", ci_gate.JOBS, {**ALL_GREEN, "design-contract": "skipped"}) != []
+
+
+def test_workflow_design_contract_runs_one_test_without_db_or_browser() -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    block = text.split("\n  design-contract:\n", 1)[1].split("\n  # ", 1)[0]
+
+    assert "needs.plan.outputs.design-contract == 'true'" in block
+    assert "pytest tests/test_kit_vendor.py -k design_section_9" in block
+    assert "services:" not in block
+    assert "playwright" not in block.lower()
+    assert "timeout-minutes: 3" in block
 
 
 def test_workflow_gates_heavy_jobs_on_docs_mode() -> None:
