@@ -49,7 +49,7 @@ def test_waits_until_the_install_finishes_then_remembers(
     status = tmp_path / "apt.status"
     monkeypatch.setenv("KIT_TEST_APT_STATUS", str(status))
     gate = _gate()
-    timer = threading.Timer(0.4, lambda: status.write_text("0\n"))
+    timer = threading.Timer(0.15, lambda: status.write_text("0\n"))
     timer.start()
 
     started = time.monotonic()
@@ -59,7 +59,7 @@ def test_waits_until_the_install_finishes_then_remembers(
     status.unlink()  # 기억했으면 다시 기다리지 않는다
     gate._await_documents_runtime()
 
-    assert 0.3 < waited < 5
+    assert 0.1 < waited < 5
     assert gate._apt_outcome == ""
 
 
@@ -81,7 +81,7 @@ def test_install_that_never_ends_fails_after_the_limit(
 ) -> None:
     monkeypatch.setenv("KIT_TEST_APT_STATUS", str(tmp_path / "apt.status"))
     gate = _gate()
-    gate.__dict__["_APT_WAIT_SECONDS"] = 0.3
+    gate.__dict__["_APT_WAIT_SECONDS"] = 0.1
 
     with pytest.raises(RuntimeError, match="끝나지 않았다"):
         gate._await_documents_runtime()

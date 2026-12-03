@@ -1,5 +1,6 @@
 """시스템 점검 — `TenantScoped` 모델의 매니저 배치·설정·오류 code 공유·전이표·상태 관리 화면."""
 
+import functools
 import importlib
 import pkgutil
 from collections.abc import Iterable, Mapping, Sequence
@@ -205,6 +206,19 @@ def state_admin_problems(
 _IMPORT_SIDE_EFFECTS = frozenset({"sandcorp_kit.core.wsgi", "sandcorp_kit.core.asgi"})
 
 
+@functools.cache
+def _module_names(package: str, path: tuple[str, ...]) -> tuple[str, ...]:
+    """앱 패키지 아래 불러 볼 모듈 이름들. 디스크를 훑는 일(`pkgutil.walk_packages`)은 패키지마다
+    한 번만 한다 — 점검이 시험·기동마다 여러 번 돌아 매번 훑으면 한 번에 약 20ms 가 들었다(#227).
+    설치본의 모듈 목록은 프로세스 동안 바뀌지 않는다."""
+    return tuple(
+        info.name
+        for info in pkgutil.walk_packages(list(path), f"{package}.")
+        if not any(part in info.name for part in (".migrations", ".management", ".tests"))
+        and info.name not in _IMPORT_SIDE_EFFECTS
+    )
+
+
 def _import_kit_modules() -> list[CheckMessage]:
     """설치된 키트 앱의 모듈을 모두 불러 오류 클래스를 빠짐없이 본다.
 
@@ -216,13 +230,9 @@ def _import_kit_modules() -> list[CheckMessage]:
         if not config.name.startswith("sandcorp_kit."):
             continue
         package = importlib.import_module(config.name)
-        for info in pkgutil.walk_packages(package.__path__, f"{config.name}."):
-            if any(part in info.name for part in (".migrations", ".management", ".tests")):
-                continue
-            if info.name in _IMPORT_SIDE_EFFECTS:
-                continue
+        for name in _module_names(config.name, tuple(package.__path__)):
             try:
-                importlib.import_module(info.name)
+                importlib.import_module(name)
             except ModuleNotFoundError as error:
                 # 깔지 않은 extras(예: mcp 만 깔고 auth 없음)의 모듈 — 그 오류는 날 수 없다.
                 if (error.name or "").split(".")[0] == "sandcorp_kit":
@@ -234,9 +244,9 @@ def _import_kit_modules() -> list[CheckMessage]:
                     continue
                 late.append(
                     Error(
-                        f"{info.name} 이 앱 적재 뒤 등록부 {error.registry!r} 에 등록한다",
+                        f"{name} 이 앱 적재 뒤 등록부 {error.registry!r} 에 등록한다",
                         hint="그 앱의 ready 에서 이 모듈을 import 한다(늦은 등록은 기동마다 다름).",
-                        obj=info.name,
+                        obj=name,
                         id="kit_core.E102",
                     )
                 )

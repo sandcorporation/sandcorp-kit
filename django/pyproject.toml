@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "sandcorp-kit"
-version = "0.7.6"
+version = "0.7.7"
 description = "외주 업무 시스템 공통 키트 (Django)"
 requires-python = ">=3.12"
 dependencies = ["django>=5.2,<6.2"]

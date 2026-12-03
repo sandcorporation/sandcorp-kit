@@ -116,7 +116,7 @@ def _rotate(
 
 pytestmark = pytest.mark.django_db
 
-SHORT = timedelta(milliseconds=200)  # redis 의 키 TTL 은 실시간이라 첫 토큰만 짧게 둔다
+SHORT = timedelta(milliseconds=100)  # redis 의 키 TTL 은 실시간이라 첫 토큰만 짧게 둔다
 
 
 def _pass_real_ttl(backend: str) -> None:
