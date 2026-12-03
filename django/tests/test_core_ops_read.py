@@ -100,11 +100,23 @@ def test_stored_value_outside_declaration_falls_to_next_step(
         assert LIMIT.get() == 10  # 둘 다 틀림 → 선언 기본값
 
 
+def _forget_cached_columns() -> None:
+    for field in OpsSettings._meta.concrete_fields:
+        field.__dict__.pop("cached_col", None)
+
+
 def test_get_before_migration_is_default_and_logs(
-    hanbit: Tenant, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    hanbit: Tenant,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    request: pytest.FixtureRequest,
 ) -> None:
     """표가 없으면(마이그레이션 전) 선언 기본값 + 운영 로그. 바깥 트랜잭션은 깨지지 않는다."""
+    # 열의 `cached_col` 은 표 이름을 품는다 — 바꾼 표 이름이 시험 뒤에도 남지 않게 앞뒤로 비운다
+    # (무작위 순서에서 이 시험이 먼저 돌면 뒤 시험이 「없는 표」 별칭으로 깨졌다, #192).
+    _forget_cached_columns()
     monkeypatch.setattr(OpsSettings._meta, "db_table", "kit_core_opssettings_missing")
+    request.addfinalizer(_forget_cached_columns)
     with transaction.atomic(), with_tenant(hanbit):
         with caplog.at_level("WARNING", logger="sandcorp_kit.ops"):
             assert LIMIT.get() == 10

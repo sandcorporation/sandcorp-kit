@@ -8,13 +8,17 @@
 """
 
 import ast
+import contextlib
 import importlib.util
 import os
+import re
 import resource
 import sys
+import threading
 import time
 from collections.abc import Generator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pytest_django import DjangoDbBlocker
@@ -65,6 +69,10 @@ def pytest_runtest_makereport(
     item: pytest.Item, call: pytest.CallInfo[None]
 ) -> Generator[None, pytest.TestReport, pytest.TestReport]:
     report = yield
+    if report.when in ("setup", "call"):
+        # 단계별 시간 — junit_report.py 가 setup·call·teardown 합과 모듈별 상위를 낸다(teardown 은
+        # 벽시계에서 뺀 나머지). junitxml 은 teardown 보고서의 속성만 쓰므로 item 에 남긴다.
+        item.user_properties.append((f"{report.when}_seconds", round(report.duration, 4)))
     spent = item.stash.get(_spent_key, None)
     if report.when == "call" and spent is not None:
         # junitxml 은 teardown 보고서의 user_properties 를 쓰므로 item 과 report 양쪽에 넣는다.
@@ -80,6 +88,46 @@ def pytest_runtest_makereport(
 
 
 _security_writes_seen = 0
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """무작위 순서(`--random-order`)를 켜도 pytest-django 의 순서(Django 와 같다: 롤백 시험 →
+    transactional 시험 → DB 안 쓰는 시험)는 지킨다 — transactional 시험의 flush 가 마이그레이션 자료
+    (`kit_core_opssettings` 전역 행 등)를 지우므로 그 뒤에 도는 롤백 시험이 이 행에 기대면 안 된다.
+    섞는 것은 그 묶음 안에서만이다(안정 정렬이라 섞이지 않은 실행에서는 아무것도 바꾸지 않는다)."""
+    from django.test import TestCase, TransactionTestCase
+
+    def rank(item: pytest.Item) -> int:
+        cls = getattr(item, "cls", None)
+        if cls is not None and issubclass(cls, TransactionTestCase):
+            return 0 if issubclass(cls, TestCase) else 1
+        marker = item.get_closest_marker("django_db")
+        names = getattr(item, "fixturenames", [])
+        transactional = "transactional_db" in names or "live_server" in names
+        uses_db = "db" in names
+        if marker is not None:
+            uses_db = True
+            args = {**dict(zip(("transaction", "reset_sequences"), marker.args, strict=False))}
+            args.update(marker.kwargs)
+            transactional = transactional or bool(
+                args.get("transaction") or args.get("reset_sequences")
+            )
+        if transactional:
+            return 1
+        return 0 if uses_db else 2
+
+    items.sort(key=rank)
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """모듈 범위 공유 준비 틀(`tests/shared.py`, #192)을 플러그인으로 건다. 틀이 없는 곳
+    (납품 묶음)은 건너뛴다."""
+    try:
+        from tests import shared
+    except ImportError:
+        return
+    config.pluginmanager.register(shared, "kit-shared-rows")
 
 
 @pytest.fixture(scope="session")
@@ -123,26 +171,62 @@ def transitions_parsed() -> tuple[dict[Path, str], dict[Path, ast.Module]]:
     return parsed
 
 
+@pytest.fixture(scope="session")
+def _security_forget_alias(django_db_setup: None) -> Generator[str]:
+    """보안 기록 지우기용 별도 연결의 별칭 — 세션 동안 한 번만 연다(건마다 새로 열면 몇 ms, #192).
+    시험 DB 를 지우기 전에 닫도록 `django_db_setup` 에 의존한다."""
+    from django.db import DEFAULT_DB_ALIAS, connections
+    from django.db.utils import load_backend
+
+    default = connections[DEFAULT_DB_ALIAS]
+    if default.vendor == "sqlite":
+        yield DEFAULT_DB_ALIAS
+        return
+    settings_dict = dict(default.settings_dict)
+    alias = "kit_forget_security"
+    wrapper = load_backend(settings_dict["ENGINE"]).DatabaseWrapper(settings_dict, alias)
+    connections[alias] = wrapper
+    try:
+        yield alias
+    finally:
+        wrapper.close()
+        del connections[alias]
+
+
 @pytest.fixture(autouse=True)
-def _forget_security_log(django_db_blocker: DjangoDbBlocker) -> None:
+def _forget_security_log(
+    request: pytest.FixtureRequest, django_db_blocker: DjangoDbBlocker
+) -> None:
     """보안 기록은 별도 연결로 커밋돼 시험 트랜잭션을 롤백해도 남는다(PostgreSQL·MySQL).
 
     앞 시험이 남긴 것을 이 시험 전에 지운다. 별도 연결 쓰기가 없었으면 아무것도 하지 않는다.
     """
     global _security_writes_seen
     from sandcorp_kit.audit.security import separate_writes
-    from sandcorp_kit.audit.testing import forget_committed_security_log
 
     if separate_writes() == _security_writes_seen:
         return
-    with django_db_blocker.unblock():
-        forget_committed_security_log()
+    from contextlib import contextmanager
+
+    from sandcorp_kit.audit import testing
+
+    alias = request.getfixturevalue("_security_forget_alias")
+
+    @contextmanager
+    def kept() -> Generator[str]:
+        yield alias
+
+    with django_db_blocker.unblock(), pytest.MonkeyPatch.context() as patch:
+        patch.setattr(testing, "security_connection", kept)
+        testing.forget_committed_security_log()
     _security_writes_seen = separate_writes()
 
 
 @pytest.fixture(autouse=True)
 def _fast_password_hasher() -> Generator[None, None, None]:
-    """시험에서만 빠른 해시. 운영 설정은 Django 기본을 쓴다."""
+    """시험에서만 빠른 해시. 운영 설정은 Django 기본을 쓴다. 시험마다 거는 이 겹은 시험이 `settings`
+    를 직접 대입한 것도 시험 끝에 같이 걷어 주는 격리 그물이기도 하다 — 세션에 한 번만 걸면 그
+    대입이 뒤 시험으로 샌다(무작위 순서에서 드러났다, #192)."""
     from django.test import override_settings
 
     with override_settings(PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"]):
@@ -217,18 +301,104 @@ def _worker_without_jobs_step(request: pytest.FixtureRequest) -> Generator[None]
         steps[:] = saved
 
 
-@pytest.fixture(autouse=True, scope="session")
-def _prestarted_renderer(_kit_testing: None) -> Generator[None]:
-    """문서 렌더러(미리 띄운 forkserver)는 WeasyPrint 를 적재하느라 첫 렌더링이 1~1.5초(CI) 걸린다.
-    시험 시작에 띄워 두면 다른 프로세스에서 일이 먼저 끝나 있다(시험이 죽이거나 내려도 다음 렌더링이
-    새로 띄운다).
-    """
+# 문서 렌더러의 HarfBuzz 부분집합 라이브러리(apt, CI 가 백그라운드로 설치)를 기다리는 문.
+# WeasyPrint 는 import 때 이 라이브러리를 찾으니 렌더러 자식을 띄우기 전에만 끝나 있으면 된다 —
+# 시험 시작 앞이 아니라 첫 자식을 띄우는 자리(`render._env()`, 세 곳이 모두 부른다)에서
+# 기다려 그 사이 다른 시험이 먼저 돈다(#192). `KIT_TEST_APT_STATUS=<상태 파일>` 이 있을 때만
+# 기다린다(CI: `$RUNNER_TEMP/apt.status`). 설치가 실패했으면 그 자리의 시험이 실패한다(조용히 느린
+# 길로 넘어가지 않는다).
+_APT_WAIT_SECONDS = 120
+_apt_lock = threading.Lock()
+_apt_outcome: str | None = None  # None: 아직, "": 설치됨, 그 밖: 실패 사유
+
+
+def _await_documents_runtime() -> None:
+    global _apt_outcome
+    target = os.environ.get("KIT_TEST_APT_STATUS")
+    if not target:
+        return
+    with _apt_lock:
+        if _apt_outcome is None:
+            status = Path(target)
+            deadline = time.monotonic() + _APT_WAIT_SECONDS
+            code = ""
+            # 파일이 만들어져도 내용이 쓰이기 전일 수 있다(`echo $? > 파일`) — 코드가 보일 때까지.
+            while time.monotonic() < deadline:
+                code = status.read_text().strip() if status.exists() else ""
+                if code:
+                    break
+                time.sleep(0.05)
+            if code == "0":
+                _apt_outcome = ""
+            elif not code:
+                _apt_outcome = f"apt 설치가 {_APT_WAIT_SECONDS}초 안에 끝나지 않았다"
+            else:
+                log = status.with_name("apt.log")
+                tail = log.read_text(errors="replace")[-2000:] if log.exists() else ""
+                _apt_outcome = f"apt 설치가 실패했다(종료 {code}): {tail}"
+    if _apt_outcome:
+        raise RuntimeError(_apt_outcome)
+
+
+_renderer_modules: dict[str, bool] = {}
+
+
+def _renders_documents(item: pytest.Item) -> bool:
+    """이 시험 모듈이 문서 렌더러를 쓰는가(모듈 원문에 `documents` 가 보이면) — 모듈마다 한 번만."""
+    module = getattr(item, "module", None)
+    path = getattr(module, "__file__", None)
+    if path is None:
+        return False
+    if path not in _renderer_modules:
+        try:
+            text = Path(path).read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+        _renderer_modules[path] = "documents" in text
+    return _renderer_modules[path]
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_protocol(
+    item: pytest.Item, nextitem: pytest.Item | None
+) -> Generator[None, object, object]:
+    """문서를 렌더링하는 시험 모듈의 시험은 apt 설치(`_await_documents_runtime`)가 끝난 뒤 시작한다.
+    `pytest-timeout`(시험 하나 10초)의 시계가 돌기 전에 기다려, 무작위 순서로 문서 시험이 일찍 와도
+    기다림이 시험 시간에 들지 않는다(#192). 설치가 실패했으면 여기서는 넘기고, 렌더러 자식을 띄우는
+    자리의 문이 그 시험을 실패시킨다."""
+    if _renders_documents(item):
+        with contextlib.suppress(RuntimeError):
+            _await_documents_runtime()
+    return (yield)
+
+
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    """문서를 렌더링하는 시험 모듈의 첫 시험 앞(시험 본문 CPU 한도 밖)에서 렌더러를 미리 띄운다.
+    렌더러는 WeasyPrint 를 적재하느라 첫 렌더링이 1~1.5초(CI) 걸린다 — 미리 띄워 두면 다른
+    프로세스에서 일이 먼저 끝나 있다(시험이 죽이거나 내려도 다음 렌더링이 새로 띄운다)."""
+    if not _renders_documents(item):
+        return
     from sandcorp_kit.documents import render
 
     if render._use_forkserver():
         render._get_forkserver()
-    yield
-    render.stop_forkserver()
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _prestarted_renderer(_kit_testing: None) -> Generator[None]:
+    """렌더러 자식을 띄우는 세 곳(`render._env()`)에 apt 설치 기다림 문을 걸고 끝에서 내린다."""
+    from sandcorp_kit.documents import render
+
+    original_env = render._env
+
+    def gated_env() -> dict[str, str]:
+        _await_documents_runtime()
+        return original_env()
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(render, "_env", gated_env)
+        yield
+        render.stop_forkserver()
 
 
 @pytest.fixture(autouse=True, scope="session")
@@ -243,6 +413,196 @@ def _cached_pem_loading() -> Generator[None]:
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(keys, "_load", functools.cache(keys._load))
         yield
+
+
+# ── transactional 시험의 teardown: 쓴 표만 비운다(#192) ──────────────────────────────────────────
+# `transaction=True` 시험은 끝에 전 테이블 TRUNCATE 와 post_migrate(ContentType·권한 다시 만들기)를
+# 돈다 — 시험당 약 70ms. 시험 중 모든 연결의 `execute_wrapper` 로 쓴 표(INSERT·UPDATE·DELETE)를 모아
+# 끝에서 그 표만 DELETE 하고, 아래 어느 하나면 지금까지 하던 전체 flush 로 돌아간다(상태는 늘 같다):
+#  - 해석 못 한 문장·DDL·COPY·여러 DB·`reset_sequences`·`serialized_rollback`·`available_apps`
+#    ·PostgreSQL/MySQL 밖
+#  - 시작 때 이미 행이 있던 표(ContentType·권한·전역 역할·마이그레이션 자료)를 시험이 썼다
+#  - 비운 뒤 확인(표마다 EXISTS·시작 때 행 수 대조 질의 하나)이 어긋났다 — 추적이 놓친 쓰기
+# 전체 flush 를 돈 뒤에는 시작 상태를 다음 시험에서 다시 잰다.
+_FLUSH_READ = re.compile(
+    r"^\s*\(*\s*(?:SELECT|SAVEPOINT|RELEASE|ROLLBACK|BEGIN|COMMIT|START|SET|SHOW|LOCK|EXPLAIN)\b",
+    re.I,
+)
+_FLUSH_WRITE = re.compile(
+    r"^\s*(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+(?:ONLY\s+)?[`\"]?(\w+)[`\"]?(?=[\s(]|$)",
+    re.I,
+)
+flush_stats = {"fast": 0, "full": 0, "fallback": 0}
+
+
+class _WriteTracker:
+    """연결 `execute_wrapper` — 쓴 표를 모은다. 해석 못 한 문장이 있으면 `exact` 가 거짓이다."""
+
+    def __init__(self) -> None:
+        self.tables: set[str] = set()
+        self.exact = True
+        self.active = True
+
+    def __call__(self, execute: Any, sql: Any, params: Any, many: bool, context: Any) -> Any:
+        if self.active:
+            text = sql if isinstance(sql, str) else str(sql)
+            found = _FLUSH_WRITE.match(text)
+            if found:
+                self.tables.add(found.group(1))
+            elif not _FLUSH_READ.match(text):
+                self.exact = False
+        return execute(sql, params, many, context)
+
+
+class _FlushState:
+    tables: list[str] | None = None  # 모델 표 이름(DDL 을 보면 다시 잰다)
+    baseline: dict[str, int] | None = None  # 시험 시작 때 행이 있던 표 → 행 수
+
+
+_flush = _FlushState()
+
+
+def _counts(connection: Any, names: list[str]) -> dict[str, int]:
+    """행이 있는 표와 행 수."""
+    quote = connection.ops.quote_name
+    sql = " UNION ALL ".join(f"SELECT '{t}', COUNT(*) FROM {quote(t)}" for t in names)
+    with connection.cursor() as cursor:
+        cursor.execute(sql)
+        return {name: int(count) for name, count in cursor.fetchall() if count}
+
+
+def _mismatches(connection: Any, names: list[str], baseline: dict[str, int]) -> list[str]:
+    """시작 때와 다른 표 — 시작 때 비었던 표는 행이 있으면, 행이 있던 표는 행 수가 다르면."""
+    quote = connection.ops.quote_name
+    dual = " FROM DUAL" if connection.vendor == "mysql" else ""
+    parts = []
+    for t in names:
+        if t in baseline:
+            cond = f"(SELECT COUNT(*) FROM {quote(t)}) <> {baseline[t]}"
+        else:
+            cond = f"EXISTS (SELECT 1 FROM {quote(t)})"
+        parts.append(f"SELECT '{t}'{dual} WHERE {cond}")
+    with connection.cursor() as cursor:
+        cursor.execute(" UNION ALL ".join(parts))
+        return [row[0] for row in cursor.fetchall()]
+
+
+def _flush_start(connection: Any) -> None:
+    """시험 시작: 표 목록·시작 상태(행이 있던 표와 행 수)를 알아 둔다."""
+    if _flush.tables is None:
+        _flush.tables = sorted(
+            connection.introspection.django_table_names(only_existing=True, include_views=False)
+        )
+        _flush.baseline = None
+    if _flush.baseline is None:
+        _flush.baseline = _counts(connection, _flush.tables)
+
+
+def fast_flush(connection: Any, tracker: _WriteTracker) -> bool:
+    """쓴 표만 비운다. 해낸 것이 확인됐으면 True, 아니면 False(호출한 쪽이 전체 flush 를 돈다)."""
+    names, baseline = _flush.tables, _flush.baseline
+    if (
+        names is None
+        or baseline is None
+        or not tracker.exact
+        or connection.vendor not in ("postgresql", "mysql")
+        or not tracker.tables <= set(names)
+        or tracker.tables & set(baseline)
+    ):
+        return False
+    from django.db import transaction
+
+    quote = connection.ops.quote_name
+    targets = sorted(tracker.tables)
+    if targets:
+        with connection.cursor() as cursor:
+            if connection.vendor == "mysql":
+                cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
+            try:
+                # PostgreSQL 의 외래 키는 커밋에서 확인(INITIALLY DEFERRED)이라 순서가 없다.
+                with transaction.atomic(using=connection.alias):
+                    for table in targets:
+                        cursor.execute(f"DELETE FROM {quote(table)}")
+            finally:
+                if connection.vendor == "mysql":
+                    cursor.execute("SET FOREIGN_KEY_CHECKS = 1")
+    return not _mismatches(connection, names, baseline)
+
+
+def _teardown_with_fast_flush(original: Any) -> Any:
+    def _fixture_teardown(self: Any) -> None:
+        from django.db import connections
+
+        tracker: _WriteTracker | None = getattr(self, "_kit_tracker", None)
+        self._kit_tracker = None
+        if tracker is not None:
+            tracker.active = False
+            for opened in connections.all(initialized_only=True):
+                if tracker in opened.execute_wrappers:
+                    opened.execute_wrappers.remove(tracker)
+        usable = (
+            tracker is not None
+            and set(self._databases_names(include_mirrors=False)) == {"default"}
+            and not self.reset_sequences
+            and not self.serialized_rollback
+            and self.available_apps is None
+        )
+        if usable and tracker is not None:
+            if fast_flush(connections["default"], tracker):
+                flush_stats["fast"] += 1
+                return
+            flush_stats["fallback"] += 1
+        else:
+            flush_stats["full"] += 1
+        _flush.tables = _flush.baseline = None
+        original(self)
+
+    return _fixture_teardown
+
+
+_live_tracker: _WriteTracker | None = None
+
+
+def _attach_tracker(sender: object, connection: Any, **kwargs: object) -> None:
+    """시험 중 새로 열린 연결(스레드)도 쓴 표를 센다."""
+    if _live_tracker is not None and _live_tracker.active:
+        connection.execute_wrappers.append(_live_tracker)
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _fast_transactional_teardown(django_test_environment: None) -> Generator[None]:
+    """transactional 시험의 끝에서 전 테이블을 비우는 대신 시험이 쓴 표만 비운다(위 주석).
+    `KIT_TEST_FULL_FLUSH=1` 이면 끈다(비교·진단용)."""
+    if os.environ.get("KIT_TEST_FULL_FLUSH") == "1":
+        yield
+        return
+    from django.db import connection, connections
+    from django.db.backends.signals import connection_created
+    from django.test import TransactionTestCase
+
+    original_setup = TransactionTestCase._fixture_setup.__func__  # type: ignore[attr-defined]
+    original_teardown = TransactionTestCase._fixture_teardown  # type: ignore[attr-defined]
+    connection_created.connect(_attach_tracker, dispatch_uid="kit-fast-flush")
+
+    def fixture_setup(cls: Any) -> None:
+        global _live_tracker
+        # 추적은 fixtures 적재(`loaddata`)보다 먼저 건다 — 그 쓰기도 쓴 표다.
+        if connection.vendor in ("postgresql", "mysql"):
+            _flush_start(connection)
+            tracker = _WriteTracker()
+            _live_tracker = tracker
+            for opened in connections.all(initialized_only=True):
+                opened.execute_wrappers.append(tracker)
+            cls._kit_tracker = tracker
+        original_setup(cls)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(TransactionTestCase, "_fixture_setup", classmethod(fixture_setup))
+        patch.setattr(
+            TransactionTestCase, "_fixture_teardown", _teardown_with_fast_flush(original_teardown)
+        )
+        yield
+    connection_created.disconnect(dispatch_uid="kit-fast-flush")
 
 
 _DB_WAIT_SECONDS = 120
@@ -341,3 +701,12 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
         from tests.mcp import ENTRIES
 
         metafunc.parametrize("mcp_entry", ENTRIES)
+
+
+def pytest_terminal_summary(terminalreporter: Any) -> None:
+    if any(flush_stats.values()):
+        terminalreporter.write_line(
+            f"transactional teardown — 쓴 표만 {flush_stats['fast']} · 전체 flush "
+            f"{flush_stats['full'] + flush_stats['fallback']}(그 중 쓴 표만으로 안 되어 돌아간 것 "
+            f"{flush_stats['fallback']})"
+        )

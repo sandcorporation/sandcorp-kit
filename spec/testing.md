@@ -1,0 +1,61 @@
+# 시험 규약
+
+저장소의 시험(PR 검사)이 지키는 시간·격리·계측 규약. 시험 시간은 모든 작업이 3분 안(`timeout-minutes: 3`)이라는 한도에서 나온다(`tools/check_timeouts.py`).
+
+## 시간 한도
+
+| 한도 | 값 |
+|---|---|
+| 시험 본문 CPU | 1.0초(`TEST_CPU_LIMIT`, CI 1.5, 0 이면 끔) — `django/conftest.py` |
+| 시험 하나의 벽시계 | 10초(`pytest-timeout`) |
+| PR 검사 작업 | 3분 (임시 4분 예외는 PostgreSQL 14·17 칸 둘만 남았다, #161 — 줄기만 한다) |
+
+한도·시험 수·건너뜀 수는 줄임을 이유로 바꾸지 않는다. 시험을 옮기거나 건너뛰거나 칸(조합)을 줄이지 않는다.
+
+## 계측
+
+- junit(`--junitxml`)에는 시험마다 `cpu_seconds`(본문 CPU)·`setup_seconds`·`call_seconds` 가 남는다(teardown 은 벽시계 `time` 에서 뺀 나머지). `tools/junit_report.py` 가 단계 합(setup·call·teardown), 모듈별 상위, 정규화 지표(시험 벽시계 합 ÷ 본문 CPU 합; `--step-seconds` 로 pytest 단계 시간을 주면 그것도)를 낸다. PR 요약이 칸마다 싣는다.
+- `tools/pytest_probe.py`(로컬·수동, CI 기본 경로에 넣지 않는다): 연결 계측(질의 종류·단계·모양별 건수·시간), fixture 별 자기 몫과 질의 수, 함수 범위 `autouse` fixture 의 시험당 고정 비용, 시험 앞 시간. `PYTHONPATH=../tools pytest -p pytest_probe` 로 켜면 터미널 요약과 `probe.json` 이 나온다.
+- 데모 웹 칸은 Playwright JSON 보고서(`playwright-report.json`)를 `tools/playwright_report.py` 로 프로젝트·spec 별 합으로 요약해 PR 요약에 싣는다.
+- 납품 묶음 칸은 묶음 만들기 명령별 시간(`KIT_VENDOR_TIMING_LOG`)과 컨테이너 두 개의 단계 시각(`demo-check.sh` 의 `[단계]` 줄, `KIT_VENDOR_LOG`)을 PR 요약에 싣는다.
+- 한 칸의 시간은 한 run 으로 판정하지 않는다. 같은 tip 의 전체 행렬을 세 번(자동 1 + 재실행 2) 돌려 칸별 최악 값을 쓴다.
+
+## 시험 앞 시간
+
+- DB 칸의 apt 설치(HarfBuzz 부분집합, 문서 렌더러 전용)는 시험 시작 앞에서 기다리지 않는다. conftest 의 문(`_await_documents_runtime`)이 문서 렌더러 자식을 처음 띄우는 자리(`render._env()`, 자식을 띄우는 세 곳 모두)에서 상태 파일(`KIT_TEST_APT_STATUS`, CI 는 `$RUNNER_TEMP/apt.status`)을 기다린다 — 그 사이 다른 시험이 먼저 돈다. 설치가 실패했거나 120초 안에 끝나지 않으면 그 자리의 시험이 실패한다(조용히 느린 글꼴 길로 넘어가지 않는다).
+- 미리 띄운 렌더러(forkserver)는 문서를 쓰는 시험 모듈의 첫 시험 앞(본문 CPU 한도 밖)에서 띄운다 — 문을 지나므로 apt 가 끝난 뒤에 뜨고, 문서 시험이 아닌 시험은 그동안 먼저 돈다.
+
+## transactional 시험의 teardown
+
+`transaction=True` 시험은 끝에 전 테이블 flush(+ post_migrate)를 돌던 것을 **그 시험이 쓴 표만 비운다**(conftest `fast_flush`, PostgreSQL·MySQL).
+
+- 쓴 표는 시험 중 모든 연결(스레드 연결 포함)의 `execute_wrapper` 가 INSERT·UPDATE·DELETE 문에서 모은다. 비우기는 `DELETE FROM`(PostgreSQL 은 한 트랜잭션, MySQL 은 외래 키 확인을 잠시 끈다) — 시퀀스는 되돌리지 않는다(전체 flush 도 같다).
+- 시작 때 이미 행이 있던 표(ContentType·권한·전역 역할·마이그레이션 자료)는 시험이 쓰면 전체 flush 로 돌아간다. 전체 flush 뒤에는 시작 상태를 다음 시험에서 다시 잰다.
+- 해석 못 한 문장(DDL·COPY·WITH 문 등)·여러 DB·`reset_sequences`·`serialized_rollback`·`available_apps` 도 전체 flush 로 돌아간다.
+- 비운 뒤 확인 질의 하나(표마다: 시작 때 빈 표는 행 없음, 행이 있던 표는 같은 행 수)가 어긋나면 — 추적이 놓친 쓰기 — 전체 flush 로 돌아간다.
+- `KIT_TEST_FULL_FLUSH=1` 이면 이 방식을 끈다(비교·진단용). 요약 줄 「transactional teardown — 쓴 표만 N · 전체 flush M」 이 칸마다 남는다.
+- 새 방식과 전체 flush 의 뒤 상태(표별 행 수)는 `django/tests/test_fast_flush.py` 가 대조한다. 한 가지 다른 점: 전체 flush 는 post_migrate 가 다시 안 만드는 마이그레이션 자료(`kit_core_opssettings` 한 행)를 지운다 — 새 방식은 쓰지 않은 그 행을 그대로 둔다.
+
+## 시험당 고정 비용·실시간 기다림
+
+- 모든 시험이 치르는 `autouse` fixture 는 시험당 0.1ms 안쪽이어야 한다(`pytest_probe` 의 「시험당 상시 고정 비용」으로 잰다). 건마다 새로 열던 별도 연결(보안 기록 지우기)은 세션 동안 열어 둔다. 빠른 해시 설정은 시험마다 겹을 거는 그대로 둔다 — 그 겹이 시험이 `settings` 를 직접 대입한 것을 시험 끝에 걷어 주는 격리 그물이기도 하다.
+- 만료·기다림을 시험하는 계약 시험은 고정 `sleep` 을 두지 않는다. 프로세스 안 백엔드(상태 캐시 `db`·`memory`, 잠금 `memory`)는 가짜 시계(`tests/state_backends.py` `ManualClock`·`manual_clock`·`pass_time`)로 시간을 돌려 기다리지 않고, 서버 시계를 쓰는 백엔드(Redis, `db` 잠금의 타이머)는 실제 시간을 사건(값이 사라짐·잡힘)으로 기다린다. 「기다리는 쪽이 아직 못 끝냈다」를 보일 때는 서버의 잠금 대기(`wait_blocked`)를 사건으로 삼는다.
+
+## 모듈 범위 공유 준비와 격리
+
+같은 테넌트·사용자·멤버십·시드를 시험마다 다시 만들던 `world` 류 fixture 를 모듈에서 한 번만 만든다(`django/tests/shared.py`, `shared_fixture(build, enter, name=…)`).
+
+- 모듈의 첫 시험이 `db` fixture 를 돌리기 바로 앞에서 바깥 `atomic()` 을 열고 `build()` 가 행을 만든다. 시험마다의 `db` 는 그 안에서 세이브포인트로 돈다(Django `TestCase.setUpClass` 와 같은 꼴). 모듈이 끝나면(또는 아래에서 닫으면) 롤백한다.
+- **DB 행만 공유한다.** 시계(`FixedClock`)·`with_tenant` 같은 컨텍스트 변수는 `enter` 가 시험마다 다시 건다. 시험에는 공유 값의 깊은 복사를 준다.
+- 공유하지 않는 시험: transactional 시험, 공유 fixture 를 안 쓰는 시험(그 앞에서 공유를 닫는다 — 안 그러면 공유 행이 보인다), 별도 연결·스레드로 쓰는 시험. 이때 `shared_fixture` 는 시험 몫으로 새로 만든다(예전 함수 범위 fixture 와 같다).
+- **지문 검사**: 공유 준비가 쓴 표마다 행 전체의 해시를 만들어 두고 시험마다 끝난 뒤 같은지 본다. 다르면 그 시험을 실패(teardown error)시키고 공유를 닫는다(다음 시험이 다시 만든다). 보안 기록 표(`kit_audit_event`·`kit_audit_chain_head`)는 별도 연결로 커밋돼 늘 수 있으므로 만들 때의 행이 그대로 있는지만 본다.
+- **무작위 순서**: PostgreSQL 16 칸이 `pytest-random-order`(개발 의존성, MIT — 런타임·extras 에 넣지 않는다)로 상시 무작위 순서로 돈다. 시드는 로그 머리에 나오고 `--random-order-seed=<값>` 으로 재현한다. 섞는 것은 Django 와 같은 묶음(롤백 시험 → transactional 시험 → DB 안 쓰는 시험) 안에서만이다 — transactional 시험의 flush 가 마이그레이션 자료를 지운다.
+- transactional 시험은 `kit_core_opssettings` 전역 행의 유무를 가정하지 않는다 — 전체 flush 가 이 마이그레이션 행을 지우고, 무작위 순서에서는 앞서 도는 시험에 따라 있기도 없기도 하다(필요한 시험은 스스로 `get_or_create(scope_key="*")` 한다).
+- 시험이 `settings` 를 직접 대입하면 그것을 시험 끝에 걷는 것은 시험마다 거는 `_fast_password_hasher` 의 `override_settings` 겹이다 — 세션 fixture 로 올리지 않는다.
+- `world` 류 fixture 를 틀 위로 옮긴 모듈은 `django/tests` 와 `example/tests` 에 걸친다(`example/tests` 는 납품 묶음에도 들어가므로 `tests/shared.py` 도 `kit_vendor.DEMO_TEST_HELPERS` 로 함께 간다). 로그인한 `Client`·가짜 시계·가짜 채널·`override` 같은 메모리 객체는 모듈에서 만들지 않고 `enter` 가 시험마다 만든다. 별도 연결·스레드를 쓰는 시험(`transaction=True`)은 `shared_fixture` 의 새로 만들기 길을 탄다.
+
+## 데모 웹 칸의 고정 단계
+
+- `node_modules` 캐시(키에 `ui/` 내용 해시)가 적중하면 `ui` 설치·빌드와 `npm ci` 를 건너뛴다 — 복사된 `@sandcorp-kit/ui`(빌드 결과 포함)가 그 캐시에 있다.
+- Next 빌드 캐시(`.next/cache`)는 웹 도구 캐시 한 항목(pnpm 저장소·브라우저·글꼴)에 든다 — 따로 복원·저장하는 단계 둘이 없다.
+- Next 서버 다섯(타입마다 하나, 포트 3101~)을 빌드 직후 린트·타입 기다림과 겹쳐 띄우고, Playwright 는 `KIT_E2E_NEXT_UP=1` 일 때 떠 있는 서버를 받는다(`reuseExistingServer`). 시험·타입 다섯·`workers: 1` 은 그대로다.

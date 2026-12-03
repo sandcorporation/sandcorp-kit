@@ -3,6 +3,8 @@
 학생 연락처는 `student.read_contact` 스코프(원장 역할)가 있을 때만 보이고 검색·필터·정렬에도 쓰인다.
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import pytest
@@ -10,8 +12,9 @@ from booking.models import Booking, Course, Student
 from django.test import Client
 
 from sandcorp_kit.core.context import with_tenant
-from sandcorp_kit.core.models import Tenant
-from tests.people import staff
+from sandcorp_kit.core.models import Membership, Tenant
+from tests.people import login, member
+from tests.shared import shared_fixture
 
 pytestmark = pytest.mark.django_db
 
@@ -28,8 +31,19 @@ class World:
     manager: Client
 
 
-@pytest.fixture
-def world() -> World:
+@dataclass
+class Rows:
+    """모듈에서 한 번 만드는 DB 행(`tests/shared.py`) — 로그인한 `Client` 는 시험마다 만든다."""
+
+    math: Course
+    kim: Booking
+    lee: Booking
+    other_academy: Booking
+    teacher: Membership
+    manager: Membership
+
+
+def _build_world() -> Rows:
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
     byeol = Tenant.objects.create(slug="byeol", name="별 수학학원")
     with with_tenant(hanbit):
@@ -42,14 +56,29 @@ def world() -> World:
     with with_tenant(byeol):
         b_kim = Student.objects.create(name="가상 학생 김", phone="010-0000-1234")
         other = Booking.objects.create(course=Course.objects.create(name="수학"), student=b_kim)
-    return World(
+    return Rows(
         math,
         kim_bk,
         lee_bk,
         other,
-        teacher=staff(hanbit, "teacher", "staff"),
-        manager=staff(hanbit, "manager", "admin"),
+        teacher=member(hanbit, "teacher", "staff"),
+        manager=member(hanbit, "manager", "admin"),
     )
+
+
+@contextmanager
+def _enter_world(rows: Rows) -> Iterator[World]:
+    yield World(
+        rows.math,
+        rows.kim,
+        rows.lee,
+        rows.other_academy,
+        teacher=login(rows.teacher),
+        manager=login(rows.manager),
+    )
+
+
+world = shared_fixture(_build_world, _enter_world, name="world")
 
 
 def _ids(response: object) -> list[int]:

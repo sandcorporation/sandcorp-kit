@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -28,6 +29,7 @@ from sandcorp_kit.privacy import ledger, ledger_fake, retention
 from sandcorp_kit.privacy.models import HeldRecord, PurgedSubject, PurgeLog, PurgeWatermark
 from sandcorp_kit.privacy.retention import RetentionPolicy
 from sandcorp_kit.storage.models import StoredFile
+from tests.shared import shared_fixture
 
 TODAY = datetime(2030, 6, 1, 3, 0, tzinfo=UTC)
 PHONE, GUARDIAN = "010-1111-2222", "010-3333-4444"
@@ -61,8 +63,8 @@ def _file(tenant: Tenant) -> StoredFile:
     )
 
 
-@pytest.fixture
-def world(db: None) -> Iterator[World]:
+def _build_world() -> World:
+    """DB 행을 모듈에서 한 번 만든다(`tests/shared.py`) — 시계·테넌트는 시험마다 건다."""
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
     dasom = Tenant.objects.create(slug="dasom", name="다솜")
     with use_clock(FixedClock(TODAY)):
@@ -96,8 +98,16 @@ def world(db: None) -> Iterator[World]:
                 account_id="fake",
                 created_at=datetime(2029, 1, 1, tzinfo=UTC),
             )
-        with with_tenant(hanbit):
-            yield World(hanbit, dasom, old, fresh, other, attachment, payment)
+        return World(hanbit, dasom, old, fresh, other, attachment, payment)
+
+
+@contextmanager
+def _enter_world(world: World) -> Iterator[World]:
+    with use_clock(FixedClock(TODAY)), with_tenant(world.hanbit):
+        yield world
+
+
+world = shared_fixture(_build_world, _enter_world, name="world")
 
 
 def _fresh(student: Student) -> Student:

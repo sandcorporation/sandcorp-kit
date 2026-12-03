@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import cast
@@ -22,9 +23,10 @@ from sandcorp_kit.ai.slots import llm_provider
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.ext.testing import accounts
-from sandcorp_kit.core.models import Tenant
+from sandcorp_kit.core.models import Membership, Tenant
 from tests.fake_http import FakeHttp
 from tests.people import login, member
+from tests.shared import shared_fixture
 
 HANBIT = {"X-Tenant": "hanbit"}
 NOON = datetime(2026, 3, 10, 3, 0, tzinfo=UTC)  # 서울 12:00
@@ -37,12 +39,20 @@ class World:
     teacher: Client
 
 
-@pytest.fixture
-def world(db: None) -> Iterator[World]:
+@dataclass
+class Rows:
+    """모듈에서 한 번 만드는 DB 행(`tests/shared.py`) — 시계·로그인 `Client` 는 시험마다 만든다."""
+
+    hanbit: Tenant
+    director: Membership
+    teacher: Membership
+
+
+def _build_world() -> Rows:
     with use_clock(FixedClock(NOON)):
         hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
-        director = login(member(hanbit, "director", "admin"))
-        teacher = login(member(hanbit, "teacher", "staff"))
+        director = member(hanbit, "director", "admin")
+        teacher = member(hanbit, "teacher", "staff")
         with with_tenant(hanbit):
             math = Course.objects.create(name="수학 1반")
             kim = Student.objects.create(name="김하나", phone="01000000001")
@@ -50,7 +60,16 @@ def world(db: None) -> Iterator[World]:
             Booking.objects.create(course=math, student=kim, starts_at=NOON, status="confirmed")
             Booking.objects.create(course=math, student=lee, starts_at=NOON, status="cancelled")
             Booking.objects.create(course=math, student=lee, starts_at=NOON)
-        yield World(hanbit, director, teacher)
+        return Rows(hanbit, director, teacher)
+
+
+@contextmanager
+def _enter_world(rows: Rows) -> Iterator[World]:
+    with use_clock(FixedClock(NOON)):
+        yield World(rows.hanbit, login(rows.director), login(rows.teacher))
+
+
+world = shared_fixture(_build_world, _enter_world, name="world")
 
 
 @pytest.fixture

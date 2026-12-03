@@ -115,11 +115,18 @@ def test_vendor_job_exception_allows_four_but_not_five() -> None:
 
 
 def test_whole_job_exception_allows_four_but_not_five() -> None:
-    four = "jobs:\n  web:\n    timeout-minutes: 4\n    steps: []\n"
-    five = "jobs:\n  web:\n    timeout-minutes: 5\n    steps: []\n"
+    four = "jobs:\n  vendor:\n    timeout-minutes: 4\n    steps: []\n"
+    five = four.replace("4", "5")
     assert _codes(four, "pr-check.yml") == []
-    assert _codes(five, "pr-check.yml") == ["web:T003"]
-    assert _codes(four.replace("web", "ui"), "pr-check.yml") == ["ui:T003"]
+    assert _codes(five, "pr-check.yml") == ["vendor:T003"]
+    assert _codes(four.replace("vendor", "ui"), "pr-check.yml") == ["ui:T003"]
+
+
+def test_web_job_lost_its_exception() -> None:
+    """데모 웹의 임시 4분 예외는 뺐다(#192) — 3분 한도."""
+    four = "jobs:\n  web:\n    timeout-minutes: 4\n    steps: []\n"
+    assert _codes(four, "pr-check.yml") == ["web:T003"]
+    assert _codes(four.replace("4", "3"), "pr-check.yml") == []
 
 
 def test_matrix_job_is_not_exempt_as_a_whole() -> None:
@@ -162,7 +169,6 @@ def test_exceptions_can_only_shrink() -> None:
     """임시 4분 예외(#161)는 빼는 것만 된다 — 더하려면 이 시험의 목록을 고쳐야 하니 리뷰에 걸린다.
     목록에 한 줄 더하고 워크플로를 4 로 바꾸면 검사(`check_timeouts.py`)만으로는 통과한다."""
     allowed = {
-        ("pr-check.yml", "web", ""),
         ("pr-check.yml", "postgres", "db=14"),
         ("pr-check.yml", "postgres", "db=16"),
         ("pr-check.yml", "postgres", "db=17"),

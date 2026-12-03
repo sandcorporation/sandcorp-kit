@@ -5,6 +5,7 @@
 화면은 서버가 준 칸만 그리므로 역할 규칙은 입구마다 서버에서 확인한다.
 """
 
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -16,6 +17,7 @@ from tests.test_ui_list_detail import HANBIT, browser, write
 from sandcorp_kit.ai.providers import FakeProvider, LlmResponse, Usage
 from sandcorp_kit.ai.slots import llm_provider
 from sandcorp_kit.core.clock import FixedClock, use_clock
+from tests.shared import shared_fixture
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -25,11 +27,20 @@ pytestmark = pytest.mark.django_db
 NOW = datetime.fromisoformat("2026-11-28T18:00:00+09:00")
 
 
-@pytest.fixture
-def seeded() -> "Iterator[None]":
+def _seed() -> bool:
+    """데모 씨앗을 모듈에서 한 번 심는다(`tests/shared.py`) — 시계는 시험마다 건다."""
     with use_clock(FixedClock(NOW)):
         call_command("demo_seed", password="pw-for-test")
+    return True
+
+
+@contextmanager
+def _enter_seeded(_: bool) -> "Iterator[None]":
+    with use_clock(FixedClock(NOW)):
         yield
+
+
+seeded = shared_fixture(_seed, _enter_seeded, name="seeded")
 
 
 def test_seed_installs_rules_with_auto_runs_and_pending_drafts(seeded: None) -> None:

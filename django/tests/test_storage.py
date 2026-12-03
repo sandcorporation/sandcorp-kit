@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import io
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -39,6 +40,7 @@ from sandcorp_kit.storage.local import LocalStorage
 from sandcorp_kit.storage.models import StoredFile
 from sandcorp_kit.storage.policy import PURPOSES, Purpose
 from tests.people import login, member
+from tests.shared import shared_fixture
 
 if TYPE_CHECKING:
     from django.test.client import _MonkeyPatchedWSGIResponse as Response
@@ -68,16 +70,23 @@ class World:
     fake: FakeStorage
 
 
-@pytest.fixture
-def world() -> Iterator[World]:
+def _build_world() -> World:
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
     dasom = Tenant.objects.create(slug="dasom", name="다솜")
     director = member(hanbit, "director", "admin")
     viewer = member(hanbit, "viewer", "viewer")
-    fake = FakeStorage()
+    return World(hanbit, dasom, director, viewer, FakeStorage())
+
+
+@contextmanager
+def _enter_world(world: World) -> Iterator[World]:
+    world.fake = FakeStorage()
     for_this_test(PURPOSES.override({"docs": DOCS}))
-    for_this_test(slots.backend.override(fake))
-    yield World(hanbit, dasom, director, viewer, fake)
+    for_this_test(slots.backend.override(world.fake))
+    yield world
+
+
+world = shared_fixture(_build_world, _enter_world, name="world")
 
 
 def web(m: Membership) -> Principal:

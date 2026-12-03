@@ -220,7 +220,7 @@ def test_workflow_db_cells_use_a_socket_and_stop_before_the_job_limit() -> None:
     """DB 칸은 유닉스 소켓으로 붙고, 시험 마감(KIT_TEST_DEADLINE)은 작업 한도(3분)보다 앞이다."""
     text = WORKFLOW.read_text(encoding="utf-8")
 
-    # 마감은 칸의 한도(분 × 60) - 20초 — 임시 예외 칸(4분, #161)은 220초, 나머지는 160초.
+    # 마감은 칸의 한도(분 × 60) - 20초 — 임시 예외 칸(PG14·16·17, 4분)은 220초, 나머지 160초.
     pg = "matrix.db == '14' && {} || matrix.db == '16' && {} || matrix.db == '17' && {} || {}"
     assert f"timeout-minutes: ${{{{ {pg.format(4, 4, 4, 3)} }}}}" in text
     deadline = f"$(( $(date +%s) + ${{{{ {pg.format(220, 220, 220, 160)} }}}} ))"
@@ -236,4 +236,113 @@ def test_workflow_db_cells_use_a_socket_and_stop_before_the_job_limit() -> None:
     assert "DB 준비 기다리기" not in text
     # 문서 렌더러의 글꼴 부분집합을 HarfBuzz 로(없으면 fontTools — 렌더링마다 0.5초).
     assert text.count("libharfbuzz-subset0") >= 2
-    assert text.count("      - run: ../tools/ci-wait-apt.sh\n") == 2
+    # 시험 앞에서 apt 설치를 기다리지 않는다 — conftest 가 렌더러 자식을 띄우는 자리에서 기다린다.
+    # MySQL 의 uv sync 가 휠을 빌드할 때만 스크립트를 쓴다.
+    assert "      - run: ../tools/ci-wait-apt.sh\n" not in text
+    assert text.count("../tools/ci-wait-apt.sh") == 1
+    assert text.count("KIT_TEST_APT_STATUS: ${{ runner.temp }}/apt.status") == 2
+
+
+def test_workflow_runs_only_the_postgresql_16_cell_in_random_order() -> None:
+    """무작위 순서(pytest-random-order, 개발 의존성)는 PostgreSQL 16 칸에서만 켠다(#192) — 시드는
+    로그 머리에 나온다. 키트의 런타임 의존성·extras 에는 넣지 않는다."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    pg = text[text.index("\n  postgres:") : text.index("\n  mysql:")]
+    mysql = text[text.index("\n  mysql:") : text.index("\n  extras:")]
+
+    assert "${{ matrix.db == '16' && '--random-order' || '' }}" in pg
+    assert "random-order" not in mysql
+    pyproject = (ROOT / "django" / "pyproject.toml").read_text(encoding="utf-8")
+    dependencies = pyproject.split("[project.optional-dependencies]")[0]
+    extras = pyproject.split("[project.optional-dependencies]")[1].split("[dependency-groups]")[0]
+    dev = pyproject.split("[dependency-groups]")[1].split("[tool.uv]")[0]
+    assert "pytest-random-order" in dev
+    assert "pytest-random-order" not in dependencies + extras
+
+
+def test_workflow_web_skips_ui_install_on_a_node_modules_cache_hit() -> None:
+    """node_modules 캐시(키에 `ui/` 내용)가 적중하면 `ui` 설치·빌드·`npm ci` 를 건너뛴다(#192) —
+    복사된 `@sandcorp-kit/ui`(빌드 결과 포함)가 그 캐시에 있다."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    web = text[text.index("\n  web:") : text.index("\n  vendor:")]
+
+    guarded = web.split('if [ "$NM_HIT" != true ]; then')[1].split("\n          fi")[0]
+    assert "pnpm install --frozen-lockfile && pnpm build" in guarded
+    assert "npm ci --no-audit --no-fund" in guarded
+    assert "pnpm install" not in web.replace(guarded, "")
+
+
+def test_workflow_web_keeps_the_next_cache_in_the_one_tools_cache() -> None:
+    """`.next/cache` 는 따로 복원·저장하지 않고 웹 도구 캐시 한 항목에 든다(#192)."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    web = text[text.index("\n  web:") : text.index("\n  vendor:")]
+
+    assert "django/example/web/.next/cache" in web.split("key: web-tools-")[0]
+    assert "key: next-" not in web
+    # 캐시 단계는 도구 한 항목 + node_modules 복원·저장(셋)뿐이다.
+    assert web.count("uses: actions/cache@") == 1
+    assert web.count("uses: actions/cache/restore@") == 1
+    assert web.count("uses: actions/cache/save@") == 1
+
+
+def test_workflow_web_starts_next_servers_after_the_build_and_playwright_reuses_them() -> None:
+    """Next 서버 다섯을 빌드 직후 백그라운드로 띄워 린트·타입 기다림과 겹치고, Playwright 는
+    `KIT_E2E_NEXT_UP` 일 때 받는다(포트·타입은 설정과 같다)."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    web = text[text.index("\n  web:") : text.index("\n  vendor:")]
+    config = (ROOT / "django/example/web/playwright.config.ts").read_text(encoding="utf-8")
+
+    build = web.split("npm run build\n")[1].split('wait "$check"')[0]
+    assert 'setsid npx next start -p "$port"' in build and "port=3101" in build
+    for theme in ("t1-classic", "t2-minimal", "t3-dark", "t4-dense", "t5-mobile"):
+        assert theme in build
+        assert f'"{theme}"' in config  # 설정의 타입 순서(포트 = 3101 + 순번)와 같다
+    assert web.count('KIT_E2E_NEXT_UP: "1"') == 2  # 시나리오 시험·공개 모드 시험
+    # 떠 있는 서버를 받으려면 응답할 때까지 먼저 기다린다 — 다섯 포트와 공개 모드 3201(sleep 없이).
+    ready = web[web.index("Django·Next 준비 기다리기") : web.index("npx playwright test\n")]
+    for port in range(3101, 3106):
+        assert f"t{port - 3100}-" in ready and f"{port}" in ready
+    assert 'curl -sf -o /dev/null "http://localhost:${theme_port#*:}/login"' in ready
+    before_public = web[web.index("공개 모드(K33 ④)") :].split("playwright test -c")[0]
+    assert "http://localhost:3201/login" in before_public
+    assert "sleep 5" not in web and "sleep 2\n" not in web  # 고정 대기는 없다
+    assert 'process.env.KIT_E2E_NEXT_UP === "1"' in config
+    assert "reuseExistingServer: nextUp" in config
+    # 공개 모드의 Next(3201)도 미리 띄우고 그 설정이 받는다. Django 는 같은 포트라 따로 뜬다.
+    public = (ROOT / "django/example/web/playwright.public.config.ts").read_text(encoding="utf-8")
+    assert "DEMO_PUBLIC=1 KIT_THEME=t1-classic" in build and "next start -p 3201" in build
+    assert "const WEB_PORT = 3201" in public and "reuseExistingServer: nextUp" in public
+
+
+def test_workflow_vendor_caches_the_ui_dist_and_the_third_party_downloads() -> None:
+    """묶음 만들기의 큰 두 토막(tsc·레지스트리 왕복)을 캐시한다(#192) — `ui/dist` 는 `ui/` 내용 해시
+    키로, 제3자 의존성은 주 단위 키로 받아 두고 묶음 만드는 쪽이 잠금 해시를 확인한다."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    vendor = text[text.index("\n  vendor:") : text.index("\n  ops:")]
+
+    assert "key: ui-dist-node22-${{ hashFiles('ui/**'" in vendor
+    assert (
+        "if: steps.uidist.outputs.cache-hit != 'true'" in vendor
+    )  # 적중하면 pnpm 저장소도 안 받는다
+    assert (
+        "KIT_VENDOR_UI_DIST: ${{ steps.uidist.outputs.cache-hit == 'true' && 'reuse' || '' }}"
+        in vendor
+    )
+    assert "path: ~/.cache/kit-vendor-deps" in vendor
+    assert "key: vendor-deps-${{ steps.week.outputs.week }}-" in vendor
+    assert 'KIT_VENDOR_DEPS_CACHE="$HOME/.cache/kit-vendor-deps" tools/kit-vendor demo' in vendor
+    # 두 모드·두 컨테이너 분리(공개 레지스트리·완전 차단)는 그대로다.
+    assert 'tools/vendor-check.sh "$RUNNER_TEMP/demo" online offline' in vendor
+
+
+def test_the_real_workflow_passes_the_timeout_check() -> None:
+    """실제 워크플로가 `tools/check_timeouts.py` 를 통과한다(연쇄 꼴·예외 목록·한도)."""
+    spec = importlib.util.spec_from_file_location(
+        "check_timeouts_real", ROOT / "tools" / "check_timeouts.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+
+    assert module.check_dir(ROOT / ".github" / "workflows") == []

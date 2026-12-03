@@ -12,7 +12,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connections, transaction
 from django.db.models import QuerySet
 
 from sandcorp_kit.audit.models import AuditChainHead, AuditEvent
@@ -94,14 +94,22 @@ def append(event: AuditEvent, using: str) -> None:
 
 def _lock_head(chain: str, using: str) -> AuditChainHead:
     heads = AuditChainHead.objects.using(using)
-    # 없는 키를 잠그는 읽기는 MySQL 에서 틈 잠금이 되어 다른 연결(보안 기록)의 머리 만들기를
-    # 막는다. 그래서 잠그지 않고 있는지 보고, 없으면 먼저 넣은 뒤 잠근다.
-    if not heads.filter(pk=chain).exists():
-        try:
-            with transaction.atomic(using=using):
-                heads.create(chain=chain, last_seq=0, last_hash=GENESIS)
-        except IntegrityError:
-            pass  # 다른 쓰기가 먼저 만들었다
+    if connections[using].vendor == "mysql":
+        # 없는 키를 잠그는 읽기는 MySQL 에서 틈 잠금이 되어 다른 연결(보안 기록)의 머리 만들기를
+        # 막는다. 그래서 잠그지 않고 있는지 보고, 없으면 먼저 넣은 뒤 잠근다.
+        if heads.filter(pk=chain).exists():
+            return heads.select_for_update().get(pk=chain)
+    else:
+        # 없는 키를 잠그는 읽기가 틈 잠금이 되지 않는 DB(PostgreSQL·SQLite)는 곧바로 잠그고 읽는다 —
+        # 머리가 있으면(대개) 질의 하나가 준다. 없으면 아래에서 먼저 넣은 뒤 잠근다.
+        found = heads.select_for_update().filter(pk=chain).first()
+        if found is not None:
+            return found
+    try:
+        with transaction.atomic(using=using):
+            heads.create(chain=chain, last_seq=0, last_hash=GENESIS)
+    except IntegrityError:
+        pass  # 다른 쓰기가 먼저 만들었다
     return heads.select_for_update().get(pk=chain)
 
 

@@ -29,6 +29,7 @@ from sandcorp_kit.perm.models import Role, RoleAssignment
 from tests.mcp import kit_token, post, rpc
 from tests.oauth import oauth_client
 from tests.people import member
+from tests.shared import shared_fixture
 
 if TYPE_CHECKING:
     from django.test.client import _MonkeyPatchedWSGIResponse as Response
@@ -121,8 +122,8 @@ ADMIN = Tool(
 )
 
 
-@pytest.fixture
-def token() -> str:
+def _issue_token() -> str:
+    """서명 키·테넌트·역할·OAuth 클라이언트·토큰을 모듈에서 한 번 만든다(`tests/shared.py`)."""
     install_test_keys()
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
     role = Role.objects.create(tenant=hanbit, key="all", name="all", scopes=["thing.read"])
@@ -130,6 +131,9 @@ def token() -> str:
     RoleAssignment.objects.create(membership=agent, role=role)
     app = oauth_client("claude", scopes=("thing.read", "thing.admin"))
     return kit_token(agent.user, app, hanbit, scope="thing.read thing.admin", resource=MCP)
+
+
+token = shared_fixture(_issue_token, name="token")
 
 
 @pytest.fixture(autouse=True)

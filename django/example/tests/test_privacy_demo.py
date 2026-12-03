@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -21,9 +22,10 @@ from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.core import logs
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.fields import pii_policy
-from sandcorp_kit.core.models import Tenant
+from sandcorp_kit.core.models import Membership, Tenant
 from sandcorp_kit.privacy.models import AccessLog
 from tests.people import login, member
+from tests.shared import shared_fixture
 
 HANBIT = {"X-Tenant": "hanbit"}
 DASOM = {"X-Tenant": "dasom"}
@@ -43,21 +45,50 @@ class World:
     anonymous: Client
 
 
-@pytest.fixture
-def world(db: None) -> Iterator[World]:
+@dataclass
+class Rows:
+    """모듈에서 한 번 만드는 DB 행(`tests/shared.py`) — 로그인한 `Client` 는 시험마다 만든다."""
+
+    hanbit: Tenant
+    student: Student
+    other_student: Student
+    director: Membership
+    registrar: Membership
+    teacher: Membership
+    dasom_director: Membership
+
+
+def _build_world() -> Rows:
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
     dasom = Tenant.objects.create(slug="dasom", name="다솜")
-    director = login(member(hanbit, "director", "admin"))
-    registrar = login(member(hanbit, "registrar", "registrar"))
-    teacher = login(member(hanbit, "teacher", "staff"))
-    dasom_director = login(member(dasom, "dasom-director", "admin"))
+    director = member(hanbit, "director", "admin")
+    registrar = member(hanbit, "registrar", "registrar")
+    teacher = member(hanbit, "teacher", "staff")
+    dasom_director = member(dasom, "dasom-director", "admin")
     with with_tenant(hanbit):
         math = Course.objects.create(name="수학 1반")
         student = Student.objects.create(name=NAME, phone=PHONE, email=EMAIL)
         Booking.objects.create(course=math, student=student, status="confirmed")
     with with_tenant(dasom):
         other = Student.objects.create(name="이다솜", phone="010-9999-0000")
-    yield World(hanbit, student, other, director, registrar, teacher, dasom_director, Client())
+    return Rows(hanbit, student, other, director, registrar, teacher, dasom_director)
+
+
+@contextmanager
+def _enter_world(rows: Rows) -> Iterator[World]:
+    yield World(
+        rows.hanbit,
+        rows.student,
+        rows.other_student,
+        login(rows.director),
+        login(rows.registrar),
+        login(rows.teacher),
+        login(rows.dasom_director),
+        Client(),
+    )
+
+
+world = shared_fixture(_build_world, _enter_world, name="world")
 
 
 def _logs(action: str | None = None) -> list[AccessLog]:

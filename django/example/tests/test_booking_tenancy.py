@@ -1,5 +1,7 @@
 """데모 시나리오 — 두 학원이 한 서버에서 예약을 나눠 쓰고 서로의 행에 닿지 못한다."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import pytest
@@ -11,6 +13,7 @@ from sandcorp_kit.core.context import default_tenant, with_tenant
 from sandcorp_kit.core.errors import InvalidArgs
 from sandcorp_kit.core.models import Membership, Tenant
 from tests.people import login, member
+from tests.shared import shared_fixture
 
 pytestmark = pytest.mark.django_db
 
@@ -33,15 +36,25 @@ def _academy(slug: str) -> Academy:
     return Academy(tenant, course, other, booking)
 
 
-@pytest.fixture
-def world() -> tuple[Academy, Academy, Client]:
+def _build_world() -> tuple[Academy, Academy, Membership]:
     hanbit, other = _academy("hanbit"), _academy("byeol")
     membership = member(hanbit.tenant, "staff", "staff")
     with with_tenant(hanbit.tenant):
         for course in (hanbit.course, hanbit.other_course):  # 옮기기는 두 수업 다 담당이어야
             course.instructor = membership
             course.save(update_fields=["instructor"])
-    return hanbit, other, login(membership)
+    return hanbit, other, membership
+
+
+@contextmanager
+def _enter_world(
+    rows: tuple[Academy, Academy, Membership],
+) -> Iterator[tuple[Academy, Academy, Client]]:
+    hanbit, other, membership = rows
+    yield hanbit, other, login(membership)
+
+
+world = shared_fixture(_build_world, _enter_world, name="world")
 
 
 def test_staff_reads_own_academy_booking(world: tuple[Academy, Academy, Client]) -> None:

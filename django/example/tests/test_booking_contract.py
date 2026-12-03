@@ -10,6 +10,7 @@ import importlib.util
 import re
 import sys
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,6 +29,7 @@ from sandcorp_kit.core.models import Membership, Tenant
 from sandcorp_kit.documents import render, signing
 from sandcorp_kit.documents.models import Document, SignRequest
 from tests.people import login, member
+from tests.shared import shared_fixture
 
 if TYPE_CHECKING:
     from django.test.client import _MonkeyPatchedWSGIResponse as Response
@@ -61,8 +63,8 @@ class World:
     foreign: Booking
 
 
-@pytest.fixture
-def world() -> Iterator[World]:
+def _build_world() -> World:
+    """DB 행을 모듈에서 한 번 만든다(`tests/shared.py`) — 시계·렌더러 명령은 시험마다 건다."""
     with use_clock(FixedClock(NOW)), render.use_command(ECHO_COMMAND):
         hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
         dasom = Tenant.objects.create(slug="dasom", name="다솜")
@@ -79,7 +81,16 @@ def world() -> Iterator[World]:
             lee = Student.objects.create(name="이둘", phone="01000000002", email="d@example.com")
             art = Course.objects.create(name="미술반", fee=90000)
             foreign = Booking.objects.create(course=art, student=lee)
-        yield World(hanbit, dasom, staff, owner, booking, nocontact, foreign)
+        return World(hanbit, dasom, staff, owner, booking, nocontact, foreign)
+
+
+@contextmanager
+def _enter_world(world: World) -> Iterator[World]:
+    with use_clock(FixedClock(NOW)), render.use_command(ECHO_COMMAND):
+        yield world
+
+
+world = shared_fixture(_build_world, _enter_world, name="world")
 
 
 def post(client: Client, path: str, data: object = None, **headers: str) -> Response:

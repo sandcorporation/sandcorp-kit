@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast
@@ -43,6 +44,7 @@ from sandcorp_kit.perm.effective import membership_scopes
 from sandcorp_kit.perm.models import Role, RoleAssignment
 from tests import event_compat
 from tests.people import login, member
+from tests.shared import shared_fixture
 
 NOON = datetime(2026, 3, 10, 3, 0, tzinfo=UTC)
 HANBIT = {"X-Tenant": "hanbit"}
@@ -100,8 +102,8 @@ class World:
     fake: FakeProvider
 
 
-@pytest.fixture
-def world(db: None) -> Iterator[World]:
+def _build_world() -> World:
+    """DB 행을 모듈에서 한 번 만든다(`tests/shared.py`) — 시계·AI 제공자·테넌트는 시험마다 건다."""
     clock = FixedClock(NOON)
     fake = FakeProvider()
     with use_clock(clock), llm_provider.override({"fake": fake}):
@@ -113,7 +115,21 @@ def world(db: None) -> Iterator[World]:
             course = Course.objects.create(name="수학")
             kim = Student.objects.create(name="김하나", phone="01000000001")
             booking = Booking.objects.create(course=course, student=kim)
-            yield World(tenant, director, deputy, teacher, booking, clock, fake)
+            return World(tenant, director, deputy, teacher, booking, clock, fake)
+
+
+@contextmanager
+def _enter_world(world: World) -> Iterator[World]:
+    world.clock, world.fake = FixedClock(NOON), FakeProvider()
+    with (
+        use_clock(world.clock),
+        llm_provider.override({"fake": world.fake}),
+        with_tenant(world.tenant),
+    ):
+        yield world
+
+
+world = shared_fixture(_build_world, _enter_world, name="world")
 
 
 def web(m: Membership) -> Principal:

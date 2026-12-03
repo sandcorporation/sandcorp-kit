@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -36,6 +37,7 @@ from sandcorp_kit.perm.effective import membership_scopes
 from sandcorp_kit.perm.models import Role, RoleAssignment
 from tests import event_compat
 from tests.people import member
+from tests.shared import shared_fixture
 
 NOON = datetime(2026, 3, 10, 3, 0, tzinfo=UTC)
 
@@ -50,8 +52,9 @@ class World:
     clock: FixedClock
 
 
-@pytest.fixture
-def world(db: None) -> Iterator[World]:
+def _build_world() -> World:
+    """DB 행을 모듈에서 한 번 만든다(`tests/shared.py`) — 시계·테넌트 컨텍스트는 시험마다
+    `_enter_world` 가 건다."""
     clock = FixedClock(NOON)
     with use_clock(clock):
         tenant = Tenant.objects.create(slug="hanbit", name="한빛")
@@ -62,7 +65,17 @@ def world(db: None) -> Iterator[World]:
             install_templates()
             kim = Student.objects.create(name="김하나", phone="01000000001", email="kim@x.test")
             inquiry = Inquiry.objects.create(student=kim, subject="보강", body="보강 언제예요?")
-            yield World(tenant, director, alice, bob, inquiry, clock)
+            return World(tenant, director, alice, bob, inquiry, clock)
+
+
+@contextmanager
+def _enter_world(world: World) -> Iterator[World]:
+    world.clock = FixedClock(NOON)
+    with use_clock(world.clock), with_tenant(world.tenant):
+        yield world
+
+
+world = shared_fixture(_build_world, _enter_world, name="world")
 
 
 def web(m: Membership) -> Principal:

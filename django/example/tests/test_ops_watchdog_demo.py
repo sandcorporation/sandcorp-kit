@@ -17,6 +17,7 @@ from django.test import Client, override_settings
 from sandcorp_kit.core import watchdog
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.models import Outbox
+from tests.shared import shared_fixture
 
 pytestmark = pytest.mark.django_db
 
@@ -24,9 +25,17 @@ START = datetime(2026, 3, 10, 3, 0, tzinfo=UTC)
 OPERATOR = "ops@example.com"
 
 
-@pytest.fixture
-def operations(tmp_path: Path) -> Iterator[FixedClock]:
+def _seed() -> bool:
+    """데모 씨앗을 모듈에서 한 번 심는다(`tests/shared.py`)."""
     call_command("demo_seed", password="pw-for-test")
+    return True
+
+
+seeded = shared_fixture(_seed, name="seeded")
+
+
+@pytest.fixture
+def operations(tmp_path: Path, seeded: bool) -> Iterator[FixedClock]:
     kit = {
         **settings.SANDCORP_KIT,
         "WATCHDOG": {

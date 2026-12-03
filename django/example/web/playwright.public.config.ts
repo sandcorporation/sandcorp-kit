@@ -6,6 +6,8 @@ const external = process.env.PUBLIC_URL;
 const DJANGO_PORT = 8765;
 const WEB_PORT = 3201;
 const baseURL = external ?? `http://localhost:${WEB_PORT}`;
+// CI(`web` 잡)는 이 Next 도 빌드 직후 미리 띄운다(`KIT_E2E_NEXT_UP=1`) — 떠 있는 서버를 받는다(#192).
+const nextUp = process.env.KIT_E2E_NEXT_UP === "1";
 
 export default defineConfig({
   testDir: "e2e-public",
@@ -45,7 +47,7 @@ export default defineConfig({
             DJANGO_URL: `http://127.0.0.1:${DJANGO_PORT}`,
           },
           timeout: 60_000,
-          reuseExistingServer: false,
+          reuseExistingServer: nextUp,
         },
       ],
 });

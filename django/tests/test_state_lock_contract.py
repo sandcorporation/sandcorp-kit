@@ -14,7 +14,7 @@ import pytest
 
 from sandcorp_kit.core.state import DistributedLock, LockHandle, make_lock
 from sandcorp_kit.core.state.ports import acquire_within
-from tests.state_backends import ALL_BACKENDS, race, redis_url, skip_reason
+from tests.state_backends import ALL_BACKENDS, manual_clock, race, redis_url, skip_reason
 
 pytestmark = pytest.mark.django_db  # db 백엔드가 별도 연결을 연다(허용 표시가 필요하다)
 
@@ -65,17 +65,21 @@ def test_only_the_owner_can_release(lock: DistributedLock) -> None:
 
 
 def test_an_expired_lock_passes_to_the_next_owner_and_the_old_handle_cannot_release_it(
-    lock: DistributedLock,
+    lock: DistributedLock, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     name = _name()
-    old = lock.acquire(name, ttl=0.2)
-    assert old is not None
-    assert lock.acquire(name, ttl=30) is None
-    new = acquire_within(lock, name, ttl=30, wait=5)  # 만료(사건)를 기다린다
-    assert new is not None and new.token != old.token
-    assert lock.release(old) is False  # 만료된 옛 주인은 새 주인의 잠금을 못 푼다
-    assert lock.acquire(name, ttl=30) is None
-    assert lock.release(new) is True
+    # memory 잠금은 프로세스 안 단조 시계라 가짜로 돌려 만료를 기다리지 않는다.
+    # db(자문 잠금+타이머)·redis 는 실제 시간이다 — 만료(사건)를 기다린다.
+    fake = request.node.callspec.params["lock"] == "memory"
+    with manual_clock(monkeypatch, lock, fake=fake):
+        old = lock.acquire(name, ttl=0.2)
+        assert old is not None
+        assert lock.acquire(name, ttl=30) is None
+        new = acquire_within(lock, name, ttl=30, wait=5)
+        assert new is not None and new.token != old.token
+        assert lock.release(old) is False  # 만료된 옛 주인은 새 주인의 잠금을 못 푼다
+        assert lock.acquire(name, ttl=30) is None
+        assert lock.release(new) is True
 
 
 def test_held_releases_on_exit_and_yields_none_when_contended(lock: DistributedLock) -> None:

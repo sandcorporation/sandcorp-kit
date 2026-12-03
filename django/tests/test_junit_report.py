@@ -44,3 +44,48 @@ def test_counts_and_watched_values(tmp_path: Path) -> None:
     assert "수집 4 · 통과 2 · 건너뜀 1 · 실패 1" in text
     assert "본문 CPU 0.900초 · 벽시계 2.500초 · passed" in text
     assert "지켜볼 시험 test_missing: 없음" in text
+
+
+PHASED = """<?xml version="1.0" encoding="utf-8"?>
+<testsuites><testsuite name="pytest" tests="3">
+  <testcase classname="tests.test_a" name="test_one" time="1.000">
+    <properties><property name="cpu_seconds" value="0.400"/>
+    <property name="setup_seconds" value="0.500"/><property name="call_seconds" value="0.400"/>
+    </properties></testcase>
+  <testcase classname="tests.test_a" name="test_two" time="0.600">
+    <properties><property name="cpu_seconds" value="0.100"/>
+    <property name="setup_seconds" value="0.300"/><property name="call_seconds" value="0.200"/>
+    </properties></testcase>
+  <testcase classname="tests.test_b" name="test_three" time="0.200">
+    <properties><property name="cpu_seconds" value="0.100"/>
+    <property name="setup_seconds" value="0.050"/><property name="call_seconds" value="0.100"/>
+    </properties></testcase>
+</testsuite></testsuites>
+"""
+
+
+def test_phases_modules_and_normalized_value(tmp_path: Path) -> None:
+    path = tmp_path / "junit.xml"
+    path.write_text(PHASED, encoding="utf-8")
+
+    cases = report.read(str(path))
+    setup, call, teardown = report.phases(cases)
+    text = report.render(cases, 5, [], step_seconds=3.6)
+
+    assert (round(setup, 3), round(call, 3), round(teardown, 3)) == (0.85, 0.7, 0.25)
+    assert "단계 합 — setup 0.8초 · call 0.7초 · teardown 0.2초" in text
+    assert "정규화 — 시험 벽시계 합 ÷ 본문 CPU 3.00 · pytest 단계 4초 ÷ 본문 CPU 6.00" in text
+    # 모듈은 벽시계 합이 큰 순: test_a(1.6초) 다음 test_b(0.2초).
+    modules = report.by_module(cases)
+    assert [(m[0], m[1]) for m in modules] == [("tests.test_a", 2), ("tests.test_b", 1)]
+    assert text.index("tests.test_a") < text.index("tests.test_b")
+
+
+def test_old_junit_without_phase_properties_still_renders(tmp_path: Path) -> None:
+    path = tmp_path / "junit.xml"
+    path.write_text(JUNIT, encoding="utf-8")
+
+    cases = report.read(str(path))
+
+    assert report.phases(cases) is None
+    assert "단계 합" not in report.render(cases, 1, [])
