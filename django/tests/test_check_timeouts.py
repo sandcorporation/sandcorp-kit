@@ -88,8 +88,8 @@ def one_exception(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(check, "_EXCEPTIONS", frozenset({("pr-check.yml", "postgres", "db=16")}))
 
 
-def test_exception_list_is_empty_and_no_cell_gets_four_minutes() -> None:
-    assert not check._EXCEPTIONS
+def test_exception_list_is_only_vendor_and_no_cell_gets_four_minutes() -> None:
+    assert {("pr-check.yml", "vendor", "")} == check._EXCEPTIONS
     for db in ("15", "16", "17"):
         assert _codes(_CELL % (db, 4, 3), "pr-check.yml") == ["postgres:T003"]
 
@@ -128,11 +128,11 @@ def test_other_cells_stay_at_three_minutes() -> None:
     assert _codes(_CELL % ("16", 4, 4), "pr-check.yml") == ["postgres:T003"]
 
 
-def test_vendor_job_lost_its_exception() -> None:
-    """납품 묶음의 임시 4분 예외는 뺐다(#227) — 3분 한도."""
+def test_vendor_job_has_a_temporary_four_minute_exception() -> None:
+    """납품 묶음의 임시 4분 예외(#241) — 5분은 안 된다."""
     four = "jobs:\n  vendor:\n    timeout-minutes: 4\n    steps: []\n"
-    assert _codes(four, "pr-check.yml") == ["vendor:T003"]
-    assert _codes(four.replace("4", "3"), "pr-check.yml") == []
+    assert _codes(four, "pr-check.yml") == []
+    assert _codes(four.replace("4", "5"), "pr-check.yml") == ["vendor:T003"]
 
 
 def test_whole_job_exception_allows_four_but_not_five(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -191,5 +191,5 @@ def test_main_exits_nonzero_when_a_folder_file_has_no_jobs(tmp_path: Path) -> No
 def test_exceptions_can_only_shrink() -> None:
     """임시 4분 예외(#161)는 빼는 것만 된다 — 더하려면 이 시험의 목록을 고쳐야 하니 리뷰에 걸린다.
     목록에 한 줄 더하고 워크플로를 4 로 바꾸면 검사(`check_timeouts.py`)만으로는 통과한다."""
-    allowed: set[tuple[str, str, str]] = set()
+    allowed: set[tuple[str, str, str]] = {("pr-check.yml", "vendor", "")}
     assert set(check._EXCEPTIONS) <= allowed
