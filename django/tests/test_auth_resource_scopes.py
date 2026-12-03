@@ -14,6 +14,7 @@ from django.contrib.auth.models import User
 from django.core.checks import run_checks
 from django.core.exceptions import ImproperlyConfigured
 from django.test import Client, RequestFactory, override_settings
+from pydantic import BaseModel
 
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.auth import tokens
@@ -25,6 +26,9 @@ from sandcorp_kit.auth.testing import FakeIssuer
 from sandcorp_kit.auth.tokens import TrustedIssuer, register_issuer, trusted_issuers
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.models import Membership, Tenant
+from sandcorp_kit.mcp import registry
+from sandcorp_kit.mcp.registry import Tool, ToolContext
+from sandcorp_kit.perm.check import require
 from sandcorp_kit.perm.models import Role
 from tests.federated_allow import ALLOW, gate
 from tests.mcp import kit_token, rpc, send
@@ -328,6 +332,54 @@ def test_resolver_403_uses_the_attached_tokens_names(
     scopes = None if named is None else [named]
     assert refused["WWW-Authenticate"] == _challenge(scopes, "/mcp", "insufficient_scope")
     assert refused.json()["error"]["data"] == _data(named)
+
+
+# ── 도구 안 `require` 거부 문장의 이름(#221) ──────────────────────────────────
+
+
+class _NoArgs(BaseModel):
+    pass
+
+
+def _needs_reply(ctx: ToolContext, args: _NoArgs) -> dict[str, str]:
+    require(ctx.principal, "inquiry.reply")
+    return {}
+
+
+_NEEDS_REPLY = Tool(
+    name="needs_reply", description="-", scope="booking.read", args=_NoArgs, handler=_needs_reply
+)
+
+
+@pytest.mark.parametrize(
+    ("issuer", "message"),
+    [
+        pytest.param(
+            {"scope_map": {**_READ, "design:write": "inquiry.reply"}},
+            "design:write 스코프가 없다",
+            id="mapped-back",
+        ),
+        pytest.param({"scope_map": _READ}, "스코프가 없다", id="nothing-covers"),
+        pytest.param({}, "inquiry.reply 스코프가 없다", id="same-name"),
+    ],
+)
+def test_tool_require_refusal_uses_outside_names(
+    mcp_entry: str,
+    idp: FakeIssuer,
+    teacher: Membership,
+    issuer: Mapping[str, object],
+    message: str,
+) -> None:
+    call = rpc("tools/call", {"name": "needs_reply", "arguments": {}})
+    scope = "design:read" if issuer else "booking.read"
+    with _kit(issuer=issuer), registry.TOOLS.override({"needs_reply": _NEEDS_REPLY}):
+        token = _token(idp, aud=MCP, scope=scope)
+        answered = send(mcp_entry, call, token=token, **{"X-Tenant": "hanbit"})
+    assert answered.status_code == 200, answered.content
+    result = answered.json()["result"]
+    assert result["isError"] is True
+    assert result["content"][0]["text"] == message
+    assert result["structuredContent"]["message"] == message
 
 
 # ── REST 403 문장의 이름 ───────────────────────────────────────────────────────

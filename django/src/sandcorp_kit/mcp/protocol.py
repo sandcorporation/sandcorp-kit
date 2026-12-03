@@ -334,7 +334,7 @@ def _tool_result(value: object) -> dict[str, object]:
 
 def _failed(message_id: object, record: _Call, error: KitError) -> Message:
     """키트 오류의 `isError` 결과(`errors.tool_result`)와 감사(클래스의 `audit`)."""
-    failure = tool_result(error)
+    failure = tool_result(error, record.context.request)
     record.end(failure.audit, failure.code)
     return _result(message_id, failure.result)
 

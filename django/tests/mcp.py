@@ -23,11 +23,20 @@ if TYPE_CHECKING:
 MCP_RESOURCE = "https://api.academy.test/mcp"
 
 
-def mcp_settings(mcp: Mapping[str, object], resources: list[str]) -> override_settings:
-    """데모 설정의 `MCP` 를 바꾸고 `AUTH["RESOURCES"]` 를 `resources` 로."""
+def mcp_settings(
+    mcp: Mapping[str, object],
+    resources: list[str],
+    *,
+    trusted: list[dict[str, object]] | None = None,
+) -> override_settings:
+    """데모 설정의 `MCP` 를 바꾸고 `AUTH["RESOURCES"]` 를 `resources` 로. `trusted` 를 주면
+    `TRUSTED_ISSUERS` 도 바꾼다."""
     kit = copy.deepcopy(settings.SANDCORP_KIT)
     kit["MCP"] = dict(mcp)
-    cast(dict[str, object], kit["AUTH"])["RESOURCES"] = resources
+    auth = cast(dict[str, object], kit["AUTH"])
+    auth["RESOURCES"] = resources
+    if trusted is not None:
+        auth["TRUSTED_ISSUERS"] = trusted
     return override_settings(SANDCORP_KIT=kit)
 
 

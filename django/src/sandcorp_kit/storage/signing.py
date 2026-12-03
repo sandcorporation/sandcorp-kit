@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -29,7 +30,23 @@ from sandcorp_kit.storage.backends import Method, PutLimits
 
 SALT = "sandcorp_kit.storage.signing"
 # https origin 만(host 와 port). userinfo·경로·쿼리·fragment 는 없다. 끝의 `/` 하나는 받아서 뗀다.
-_ORIGIN = re.compile(r"(https://(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(?::([0-9]{1,5}))?)/?")
+# 호스트 라벨은 1–63자 영문·숫자·`-`(앞뒤는 `-` 아님), 끝 `.`(FQDN)은 받는다. 포트는 앞 0 없이.
+_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+_ORIGIN = re.compile(
+    rf"(https://(?:\[([0-9A-Fa-f:.]+)\]|{_LABEL}(?:\.{_LABEL})*\.?)(?::([1-9][0-9]{{0,4}}))?)/?"
+)
+
+
+def _origin(value: str) -> str | None:
+    match = _ORIGIN.fullmatch(value)
+    if match is None or int(match[3] or 0) > 65535:
+        return None
+    if match[2] is not None:
+        try:
+            ipaddress.IPv6Address(match[2])
+        except ValueError:
+            return None
+    return match[1]
 
 
 def public_base_url() -> str:
@@ -38,13 +55,13 @@ def public_base_url() -> str:
     value = conf.get("PUBLIC_BASE_URL") if isinstance(conf, Mapping) else None
     if value is None or value == "":
         return ""
-    match = _ORIGIN.fullmatch(value) if isinstance(value, str) else None
-    if match is None or int(match[2] or 0) > 65535:
+    origin = _origin(value) if isinstance(value, str) else None
+    if origin is None:
         # 값은 싣지 않는다 — userinfo 에 비밀이 있을 수 있다
         raise KitConfigError(
             "STORAGE.PUBLIC_BASE_URL 은 https origin 이어야 한다 — 경로·쿼리·fragment·계정 없이"
         )
-    return match[1]
+    return origin
 
 
 class BadSignature(NotPermitted):
