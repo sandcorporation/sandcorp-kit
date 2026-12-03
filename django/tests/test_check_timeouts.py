@@ -75,24 +75,45 @@ def test_release_workflow_has_its_own_limit() -> None:
     assert _codes(text, "pr-check.yml") == ["a:T003"]
 
 
-def test_four_minutes_is_over_the_limit_for_every_job() -> None:
-    """임시 4분 예외(#161·#192)는 없다 — 어느 작업도 4분을 받지 못한다."""
-    for job in ("web", "vendor", "postgres", "ui"):
-        text = f"jobs:\n  {job}:\n    timeout-minutes: 4\n    steps: []\n"
-        assert _codes(text, "pr-check.yml") == [f"{job}:T003"]
+_CELL = (
+    "jobs:\n  postgres:\n    timeout-minutes: ${{ matrix.db == '%s' && %d || %d }}\n    steps: []\n"
+)
 
 
-def test_matrix_expressions_are_not_readable_limits() -> None:
-    """칸별 값(`${{ matrix.db == '14' && 4 || 3 }}`)으로 예외를 만드는 길도 닫혔다."""
-    text = (
-        "jobs:\n  postgres:\n    timeout-minutes: ${{ matrix.db == '14' && 4 || 3 }}\n"
-        "    steps: []\n"
-    )
-    assert _codes(text, "pr-check.yml") == ["postgres:T002"]
+def test_exception_cell_gets_four_minutes() -> None:
+    assert _codes(_CELL % ("14", 4, 3), "pr-check.yml") == []
 
 
-def test_the_exception_machinery_is_gone() -> None:
-    assert not hasattr(check, "_EXCEPTIONS") and not hasattr(check, "EXCEPTION_LIMIT")
+def test_cell_outside_exceptions_cannot_get_four_minutes() -> None:
+    assert _codes(_CELL % ("15", 4, 3), "pr-check.yml") == ["postgres:T003"]
+
+
+def test_cells_the_exception_dropped_stay_at_three_minutes() -> None:
+    """PostgreSQL 16·17 칸은 예외를 뺐다(#192) — 4분을 쓰면 실패한다."""
+    for db in ("16", "17"):
+        assert _codes(_CELL % (db, 4, 3), "pr-check.yml") == ["postgres:T003"]
+
+
+def test_exception_cell_cannot_get_five_minutes() -> None:
+    assert _codes(_CELL % ("14", 5, 3), "pr-check.yml") == ["postgres:T003"]
+
+
+def test_other_cells_stay_at_three_minutes() -> None:
+    assert _codes(_CELL % ("14", 4, 4), "pr-check.yml") == ["postgres:T003"]
+
+
+def test_web_and_vendor_jobs_lost_their_exception() -> None:
+    """데모 웹·납품 묶음의 임시 4분 예외도 뺐다(#192) — 3분 한도."""
+    for job in ("web", "vendor"):
+        four = f"jobs:\n  {job}:\n    timeout-minutes: 4\n    steps: []\n"
+        three = four.replace("4", "3")
+        assert _codes(four, "pr-check.yml") == [f"{job}:T003"]
+        assert _codes(three, "pr-check.yml") == []
+
+
+def test_matrix_job_is_not_exempt_as_a_whole() -> None:
+    text = "jobs:\n  postgres:\n    timeout-minutes: 4\n    steps: []\n"
+    assert _codes(text, "pr-check.yml") == ["postgres:T003"]
 
 
 def test_four_space_indent_is_read() -> None:
@@ -124,3 +145,10 @@ def test_workflow_without_any_job_fails() -> None:
 def test_main_exits_nonzero_when_a_folder_file_has_no_jobs(tmp_path: Path) -> None:
     (tmp_path / "a.yml").write_text("on: push\n", encoding="utf-8")
     assert check.main([str(tmp_path)]) == 1
+
+
+def test_exceptions_can_only_shrink() -> None:
+    """임시 4분 예외(#161)는 빼는 것만 된다 — 더하려면 이 시험의 목록을 고쳐야 하니 리뷰에 걸린다.
+    목록에 한 줄 더하고 워크플로를 4 로 바꾸면 검사(`check_timeouts.py`)만으로는 통과한다."""
+    allowed = {("pr-check.yml", "postgres", "db=14")}  # #192 에서 넷을 뺐다
+    assert set(check._EXCEPTIONS) <= allowed
