@@ -5,6 +5,7 @@
 """
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from io import StringIO
@@ -19,6 +20,7 @@ from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.jobs.models import WHOLE, JobRun
+from tests.shared import shared_fixture
 
 TWO_AM = datetime(2026, 3, 4, 17, 0, tzinfo=UTC)  # 서울 3월 5일 02:00
 KEY = "booking.expire_unpaid"
@@ -49,14 +51,21 @@ def _academy(slug: str) -> Academy:
         return Academy(tenant, booking(2.5), booking(1), booking(2.5, Booking.Status.CONFIRMED))
 
 
-@pytest.fixture
-def academies(db: None) -> Iterator[tuple[Academy, Academy]]:
+def _build_academies() -> tuple[Academy, Academy]:
+    """학원 둘과 첫 회차(01:59)를 모듈에서 한 번 만든다(`tests/shared.py`) — 시계는 시험마다."""
     pair = (_academy("hanbit"), _academy("dasom"))
-    with use_clock(FixedClock(TWO_AM - timedelta(minutes=1))) as clock:
-        assert isinstance(clock, FixedClock)
+    with use_clock(FixedClock(TWO_AM - timedelta(minutes=1))):
         worker.run_once("demo")  # 01:59 — 오늘 회차 전(어제 회차는 지금 만든 예약을 건드리지 않음)
-        clock.at = TWO_AM
+    return pair
+
+
+@contextmanager
+def _enter_academies(pair: tuple[Academy, Academy]) -> Iterator[tuple[Academy, Academy]]:
+    with use_clock(FixedClock(TWO_AM)):
         yield pair
+
+
+academies = shared_fixture(_build_academies, _enter_academies, name="academies")
 
 
 def _status(academy: Academy, booking: Booking) -> str:
