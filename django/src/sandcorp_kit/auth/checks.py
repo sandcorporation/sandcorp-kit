@@ -13,6 +13,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.utils.module_loading import import_string
 
 from sandcorp_kit.auth.conf import (
+    AUTHORIZATION_SERVER,
     RESOURCE_SERVER,
     auth_settings,
     login_id_in_audit,
@@ -23,6 +24,7 @@ from sandcorp_kit.auth.conf import (
 )
 from sandcorp_kit.auth.tokens import (
     parse_check_nbf,
+    parse_cimd_scopes,
     parse_local_scopes,
     parse_scope_map,
     parse_scopes_supported,
@@ -261,7 +263,8 @@ def check_oidc_providers(
         issuer = config.get("issuer")
         if not isinstance(issuer, str) or not issuer.startswith("https://"):
             problems.append("issuer 는 https 주소")
-        if config.get("id_token_alg", "RS256") not in OIDC_ID_TOKEN_ALGS:
+        alg = config.get("id_token_alg")
+        if alg not in (None, "", *OIDC_ID_TOKEN_ALGS):  # `None`·`""` 은 비움
             problems.append(f"id_token_alg 는 {'·'.join(OIDC_ID_TOKEN_ALGS)} 중 하나")
         scope = config.get("scope", "openid")
         if not isinstance(scope, str) or "openid" not in scope.split():
@@ -302,6 +305,39 @@ def check_local_scopes(
     except ImproperlyConfigured as exc:
         return [Error(str(exc), id="kit_auth.E013")]
     return []
+
+
+@register()
+def check_cimd_scopes(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """`AUTH["CIMD_SCOPES"]` 는 스코프 패턴(`<자원>.<동작>`·`<자원>.*`·`*`) 또는 `openid` 의
+    목록이다(E014)."""
+    try:
+        parse_cimd_scopes(auth_settings().cimd_scopes)
+    except ImproperlyConfigured as exc:
+        return [Error(str(exc), id="kit_auth.E014")]
+    return []
+
+
+@register()
+def check_cimd_without_scopes(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """CIMD 를 켰는데 `AUTH["SCOPES"]` 가 비면 경고(W008) — 보호 자원 메타데이터·401 이 청할
+    스코프를 알리지 않아 클라이언트가 `scope` 없이 청하고 `invalid_scope` 로 끝난다."""
+    conf = auth_settings()
+    try:
+        on = modes()
+    except ImproperlyConfigured:
+        return []  # E001 이 따로 낸다
+    if not conf.cimd or conf.scopes or AUTHORIZATION_SERVER not in on:
+        return []
+    msg = (
+        "CIMD 가 켜졌는데 SANDCORP_KIT['AUTH']['SCOPES'] 가 비어 있다 — 청할 스코프를 알리지 않아 "
+        "CIMD 클라이언트의 로그인이 invalid_scope 로 끝날 수 있다"
+    )
+    return [Warning(msg, id="kit_auth.W008")]
 
 
 @register()

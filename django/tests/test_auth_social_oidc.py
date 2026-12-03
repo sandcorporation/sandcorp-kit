@@ -4,6 +4,7 @@ import logging
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -745,3 +746,83 @@ def test_all_endpoints_given_reads_no_discovery_and_keeps_rs256(
 def test_fake_issuer_rejects_an_unknown_signing_alg() -> None:
     with pytest.raises(ValueError, match="id_token_alg"):
         FakeOidcIssuer(ISSUER, CLIENT_ID, "demo-secret", id_token_alg="HS256")
+
+
+# ── alg 어긋남 진단·「비움」·경고 한 번(#211) ─────────────────────────────────
+
+
+def test_alg_mismatch_is_named_in_audit_and_log(
+    kim: User, eddsa: FakeOidcIssuer, caplog: pytest.LogCaptureFixture
+) -> None:
+    urls = {  # 끝점 셋을 다 줘 발견 문서를 받지 않으면 RS256 이다
+        "authorize_url": eddsa.authorize_url,
+        "token_url": eddsa.token_url,
+        "jwks_uri": eddsa.jwks_uri,
+    }
+    with override_settings(**auth(PROVIDERS={"company": eddsa.config() | urls})):
+        refused(login(Client(), eddsa), "token")
+    event = AuditEvent.objects.get(kind="security", meta__reason="social_token")
+    assert event.meta["detail"] == "alg_mismatch"
+    [message] = warnings_of(caplog)
+    assert "'EdDSA'" in message and "id_token_alg" in message and "RS256" in message
+
+
+def test_header_alg_is_cut_in_the_log(
+    kim: User, idp: FakeOidcIssuer, caplog: pytest.LogCaptureFixture
+) -> None:
+    long = "X" * 500
+    with patch("jwt.get_unverified_header", return_value={"alg": long, "kid": "k"}):
+        refused(login(Client(), idp), "token")
+    [message] = warnings_of(caplog)
+    assert long not in message and "X" * 20 in message and len(message) < 300
+
+
+@pytest.mark.parametrize("blank", ["", None])
+def test_blank_alg_means_unset_to_check_and_runtime(
+    kim: User, eddsa: FakeOidcIssuer, blank: object
+) -> None:
+    with discovered(eddsa, id_token_alg=blank):
+        assert checks.check_oidc_providers() == []
+        assert login(Client(), eddsa).status_code == 200
+
+
+@pytest.mark.parametrize("bad", [0, False, 256, ["RS256"], {"alg": "RS256"}])
+def test_non_string_alg_is_a_config_error(idp: FakeOidcIssuer, bad: object) -> None:
+    with discovered(idp, id_token_alg=bad):
+        assert [m.id for m in checks.check_oidc_providers()] == ["kit_auth.E010"]
+        refused(Client().get("/kit/auth/social/company/start/"), "config")
+
+
+@pytest.mark.parametrize(
+    ("advertised", "configured", "status"),
+    [(None, {}, 200), (["EdDSA"], {"id_token_alg": "RS256"}, 200)],
+    ids=["field-missing", "config-differs"],
+)
+def test_discovery_warning_is_logged_once_per_document(
+    kim: User,
+    idp: FakeOidcIssuer,
+    caplog: pytest.LogCaptureFixture,
+    advertised: list[str] | None,
+    configured: dict[str, object],
+    status: int,
+) -> None:
+    idp.tamper["discovery"] = {ADVERTISED: advertised}
+    with discovered(idp, **configured):
+        assert login(Client(), idp).status_code == status  # 시작·콜백
+        assert login(Client(), idp).status_code == status
+        assert len(warnings_of(caplog)) == 1
+        clear_discovery_cache()  # 문서를 다시 받으면 다시 한 번
+        idp.tamper["discovery"] = {ADVERTISED: advertised}
+        assert login(Client(), idp).status_code == status
+    assert len(warnings_of(caplog)) == 2
+
+
+def test_no_common_alg_warning_is_once_and_every_refusal_is_audited(
+    idp: FakeOidcIssuer, caplog: pytest.LogCaptureFixture
+) -> None:
+    idp.tamper["discovery"] = {ADVERTISED: ["ES256"]}
+    with discovered(idp):
+        for _ in range(3):
+            refused(Client().get("/kit/auth/social/company/start/"), "discovery")
+    assert len(warnings_of(caplog)) == 1
+    assert AuditEvent.objects.filter(meta__detail="no_common_id_token_alg").count() == 3

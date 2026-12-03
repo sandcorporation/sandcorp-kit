@@ -1,16 +1,17 @@
 {
   "vector": "auth/authorization",
   "spec": "spec/modules/auth.md#인가-서버",
-  "description": "인가 코드 + PKCE + resource 결속 — 받음과 단계별 거부(OAuth 오류 코드)",
+  "description": "인가 코드 + PKCE + resource 결속 — 받음과 단계별 거부(OAuth 오류 코드), CIMD 클라이언트의 스코프 교집합",
   "runner": {
-    "order": "authorize(로그인·동의 끝난 사용자) → token → (refresh 가 있으면) refresh",
+    "order": "authorize(로그인 끝난 사용자. 동의 화면이 뜨면 allow 로 답한다) → token → (refresh 가 있으면) refresh",
     "authorize": "fixtures.authorize 덮어쓰기(null 은 지움)",
     "token": "fixtures.token 덮어쓰기. code 는 authorize 가 준 값",
     "repeat_token": "같은 token 요청을 두 번 — 기대값은 두 번째",
     "refresh": "grant_type=refresh_token 요청 덮어쓰기(client_id·resource·refresh_token 은 fixtures 와 앞 응답)",
     "reuse_refresh": "한 번 회전한 뒤 옛 리프레시 토큰을 다시 낸다. 시계는 고정(2026-03-01T09:00:00Z)이고 `reuse_after` 초(기본 0)를 흘린 뒤에 낸다",
-    "expect": "stage 는 기대값을 보는 단계. authorize 의 redirect=true 는 redirect_uri 로 302 하고 오류는 질의 `error`, false 는 본문 JSON 의 `error`. `same_successor`=true 면 재전송 응답의 `refresh_token` 이 첫 회전의 것과 같다. `successor_after` 는 첫 회전이 준 리프레시 토큰을 그 뒤에 내 보았을 때의 결과 — `ok`(200) 또는 오류 코드(400)",
-    "settings": "사례의 `settings` 를 인가 서버 설정(`AUTH`)에 덮어쓴다. 없으면 기본값"
+    "expect": "stage 는 기대값을 보는 단계. authorize 의 redirect=true 는 redirect_uri 로 302 하고 오류는 질의 `error`, false 는 본문 JSON 의 `error`. `same_successor`=true 면 재전송 응답의 `refresh_token` 이 첫 회전의 것과 같다. `successor_after` 는 첫 회전이 준 리프레시 토큰을 그 뒤에 내 보았을 때의 결과 — `ok`(200) 또는 오류 코드(400). `scope` 가 있으면 token 응답의 `scope` 와 글자 그대로 같다",
+    "settings": "사례의 `settings` 를 인가 서버 설정(`AUTH`)에 덮어쓴다. 없으면 기본값",
+    "cimd": "`fixtures.cimd.document`(`spec/vectors/` 아래 녹화한 CIMD 문서)를 실네트워크 없이 재생한다. `fixtures.cimd.client` 는 그 문서의 `client_id`·`redirect_uri`"
   },
   "fixtures": {
     "resources": [
@@ -58,6 +59,13 @@
       "redirect_uri": "https://app.academy.test/callback",
       "resource": "https://api.academy.test/api",
       "code_verifier": "verifier"
+    },
+    "cimd": {
+      "document": "auth/cimd/claude-ai.json",
+      "client": {
+        "client_id": "https://claude.ai/oauth/mcp-oauth-client-metadata",
+        "redirect_uri": "https://claude.ai/api/mcp/auth_callback"
+      }
     }
   },
   "cases": [
@@ -423,6 +431,90 @@
         "status": 400,
         "error": "invalid_target",
         "redirect": false
+      }
+    },
+    {
+      "name": "cimd_scope_narrowed_to_intersection",
+      "settings": {
+        "CIMD": true,
+        "CIMD_SCOPES": [
+          "booking.read",
+          "booking.update"
+        ]
+      },
+      "authorize": {
+        "client_id": "https://claude.ai/oauth/mcp-oauth-client-metadata",
+        "redirect_uri": "https://claude.ai/api/mcp/auth_callback",
+        "scope": "booking.read booking.delete"
+      },
+      "token": {
+        "client_id": "https://claude.ai/oauth/mcp-oauth-client-metadata",
+        "redirect_uri": "https://claude.ai/api/mcp/auth_callback"
+      },
+      "expect": {
+        "stage": "token",
+        "status": 200,
+        "error": null,
+        "redirect": false,
+        "scope": "booking.read"
+      }
+    },
+    {
+      "name": "cimd_scope_nothing_in_common",
+      "settings": {
+        "CIMD": true,
+        "CIMD_SCOPES": [
+          "booking.read"
+        ]
+      },
+      "authorize": {
+        "client_id": "https://claude.ai/oauth/mcp-oauth-client-metadata",
+        "redirect_uri": "https://claude.ai/api/mcp/auth_callback",
+        "scope": "booking.delete"
+      },
+      "expect": {
+        "stage": "authorize",
+        "status": 302,
+        "error": "invalid_scope",
+        "redirect": true
+      }
+    },
+    {
+      "name": "cimd_scope_missing",
+      "settings": {
+        "CIMD": true,
+        "CIMD_SCOPES": [
+          "booking.read"
+        ]
+      },
+      "authorize": {
+        "client_id": "https://claude.ai/oauth/mcp-oauth-client-metadata",
+        "redirect_uri": "https://claude.ai/api/mcp/auth_callback",
+        "scope": null
+      },
+      "expect": {
+        "stage": "authorize",
+        "status": 302,
+        "error": "invalid_scope",
+        "redirect": true
+      }
+    },
+    {
+      "name": "cimd_scopes_as_a_string_allow_nothing",
+      "settings": {
+        "CIMD": true,
+        "CIMD_SCOPES": "booking.*"
+      },
+      "authorize": {
+        "client_id": "https://claude.ai/oauth/mcp-oauth-client-metadata",
+        "redirect_uri": "https://claude.ai/api/mcp/auth_callback",
+        "scope": "*"
+      },
+      "expect": {
+        "stage": "authorize",
+        "status": 302,
+        "error": "invalid_scope",
+        "redirect": true
       }
     }
   ]

@@ -2,18 +2,22 @@
 클라이언트에게 허용된 것만 발급한다(RFC 6749 3.3). 데모 설정(`CIMD_SCOPES` ⊂ `SCOPES`) 그대로다.
 """
 
+import copy
 import urllib.parse
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import jwt
 import pytest
+from django.conf import settings
+from django.core.checks import run_checks
+from django.test import override_settings
 
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.auth import cimd
-from sandcorp_kit.auth.models import Consent
+from sandcorp_kit.auth.models import Consent, OAuthClient
 from sandcorp_kit.auth.testing import install_test_keys, pkce_pair, recorded_cimd
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.models import Membership, Tenant
@@ -153,4 +157,83 @@ def test_registered_client_is_still_refused_as_a_whole(owner: Membership) -> Non
     params = {**_params(" ".join(ASKED)), "client_id": "mcp-app"}
     params["redirect_uri"] = "https://app.academy.test/callback"
     answered = redirect_query(sign_in(owner.user_id).get("/oauth/authorize", params))
+    assert answered["error"] == "invalid_scope"
+
+
+# ── `CIMD_SCOPES` 의 꼴(#221) ────────────────────────────────────────────────
+
+
+def _cimd_conf(**auth: object) -> override_settings:
+    kit = copy.deepcopy(settings.SANDCORP_KIT)
+    cast(dict[str, object], kit["AUTH"]).update(auth)
+    return override_settings(SANDCORP_KIT=kit)
+
+
+# 문자열은 글자 목록으로 펼치면 `*` 가 생기고, Mapping 은 키 목록이 된다.
+BAD_SHAPES = ["booking.*", "*", {"*": "x"}, None, 7]
+
+
+@pytest.mark.parametrize("bad", [*BAD_SHAPES, ["booking"], ["booking.read", 3], ["a b.c"]])
+def test_bad_cimd_scopes_fail_the_check(bad: object) -> None:
+    with _cimd_conf(CIMD_SCOPES=bad):
+        assert [m.id for m in run_checks() if m.id == "kit_auth.E014"] == ["kit_auth.E014"]
+
+
+@pytest.mark.parametrize("good", [[], ("booking.read",), ["booking.*", "*"], ["openid", "a.b"]])
+def test_good_cimd_scopes_pass_the_check(good: object) -> None:
+    with _cimd_conf(CIMD_SCOPES=good):
+        assert [m.id for m in run_checks() if m.id == "kit_auth.E014"] == []
+
+
+@pytest.mark.parametrize("bad", BAD_SHAPES)
+@pytest.mark.parametrize("asked", ["*", "booking.read"])
+def test_cimd_scopes_that_are_not_a_list_allow_nothing(
+    owner: Membership, bad: object, asked: str
+) -> None:
+    with _cimd_conf(CIMD_SCOPES=bad):
+        answered = redirect_query(_ask(sign_in(owner.user_id), asked))
+    assert answered["error"] == "invalid_scope"
+    assert OAuthClient.objects.get().allowed_scopes == []
+
+
+def test_bad_elements_are_dropped_at_runtime(owner: Membership) -> None:
+    with _cimd_conf(CIMD_SCOPES=["booking.read", "booking", 3]):
+        browser = sign_in(owner.user_id)
+        assert redirect_query(_ask(browser, "booking"))["error"] == "invalid_scope"
+        assert OAuthClient.objects.get().allowed_scopes == ["booking.read"]
+
+
+def test_cached_row_follows_the_current_setting(owner: Membership) -> None:
+    """고치기 전에 만든 행(글자 목록)이 문서 캐시 동안 남지 않는다."""
+    browser = sign_in(owner.user_id)
+    assert _ask(browser, "booking.read").status_code == 200
+    OAuthClient.objects.update(
+        allowed_scopes=list("booking.*"), metadata_expires_at=datetime(2026, 3, 2, tzinfo=UTC)
+    )
+    assert redirect_query(_ask(browser, "*"))["error"] == "invalid_scope"
+    assert OAuthClient.objects.get().allowed_scopes == GRANTED
+
+
+# ── SCOPES 가 빈 앱의 CIMD(#221) ─────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("auth", "warned"),
+    [
+        ({"SCOPES": []}, True),
+        ({"SCOPES": ()}, True),
+        ({}, False),
+        ({"SCOPES": [], "CIMD": False}, False),
+        ({"SCOPES": [], "MODES": ["session"]}, False),
+    ],
+)
+def test_cimd_without_scopes_warns(auth: dict[str, object], warned: bool) -> None:
+    with _cimd_conf(**auth):
+        found = [m.id for m in run_checks() if m.id == "kit_auth.W008"]
+    assert found == (["kit_auth.W008"] if warned else [])
+
+
+def test_without_scopes_a_request_without_scope_is_still_refused(owner: Membership) -> None:
+    with _cimd_conf(SCOPES=[]):
+        answered = redirect_query(_ask(sign_in(owner.user_id), None))
     assert answered["error"] == "invalid_scope"

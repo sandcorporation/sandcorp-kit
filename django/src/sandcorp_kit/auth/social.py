@@ -218,9 +218,9 @@ def _oidc_provider(name: str, config: Mapping[str, object]) -> Provider:
     if config.get("type") != "oidc" or name in PRESETS:
         raise UnknownProvider(f"소셜 제공자 {name!r} 의 type 을 모른다")
     issuer = _str(config.get("issuer"))
-    alg = _str(config.get("id_token_alg"))
+    configured = config.get("id_token_alg")
     scope = _str(config.get("scope")) or "openid"
-    bad_alg = bool(alg) and alg not in OIDC_ID_TOKEN_ALGS
+    bad_alg = configured not in (None, "", *OIDC_ID_TOKEN_ALGS)  # 점검 E010 과 같은 「비움」
     if not issuer or bad_alg or "openid" not in scope.split():
         raise _reject("config", name)
     urls = {k: _str(config.get(k)) for k in ("authorize_url", "token_url", "jwks_uri")}
@@ -242,8 +242,21 @@ def _oidc_provider(name: str, config: Mapping[str, object]) -> Provider:
         pin_issuer=True,
         issuers=(issuer,),
         jwks_uri=urls["jwks_uri"],
-        id_token_alg=_id_token_alg(name, alg, found),
+        id_token_alg=_id_token_alg(name, _str(configured), found),
     )
+
+
+# 발견 문서에 대한 경고를 이미 남긴 문서. 열쇠는 설정에서만 와 늘지 않는다.
+_warned: dict[tuple[str, str, str], Discovery] = {}
+
+
+def _first_warning(name: str, configured: str, found: Discovery) -> bool:
+    """발견 문서를 받을 때마다 한 번 — 시작·콜백이 캐시의 같은 문서를 다시 읽어도 남기지 않는다."""
+    key = (name, configured, found.issuer)
+    if _warned.get(key) is found:
+        return False
+    _warned[key] = found
+    return True
 
 
 def _id_token_alg(name: str, configured: str, found: Discovery | None) -> str:
@@ -253,7 +266,12 @@ def _id_token_alg(name: str, configured: str, found: Discovery | None) -> str:
     (끝점 셋을 설정으로 줌) 문서에 그 필드가 없으면 RS256(필드 없음은 경고)."""
     advertised = None if found is None else found.id_token_algs
     if configured:
-        if advertised is not None and configured not in advertised:
+        if (
+            found is not None
+            and advertised is not None
+            and configured not in advertised
+            and _first_warning(name, configured, found)
+        ):
             logger.warning(
                 "OIDC 제공자 %r: 설정 id_token_alg=%s 가 발견 문서의 "
                 "id_token_signing_alg_values_supported=%r 에 없다 — 설정값을 쓴다",
@@ -265,22 +283,24 @@ def _id_token_alg(name: str, configured: str, found: Discovery | None) -> str:
     if found is None:
         return "RS256"
     if advertised is None:
-        logger.warning(
-            "OIDC 제공자 %r: 발견 문서에 id_token_signing_alg_values_supported 가 없어 RS256 으로 "
-            "검증한다 — 다르면 설정 id_token_alg 를 적는다",
-            name,
-        )
+        if _first_warning(name, configured, found):
+            logger.warning(
+                "OIDC 제공자 %r: 발견 문서에 id_token_signing_alg_values_supported 가 없어 "
+                "RS256 으로 검증한다 — 다르면 설정 id_token_alg 를 적는다",
+                name,
+            )
         return "RS256"
     for alg in OIDC_ID_TOKEN_ALGS:
         if alg in advertised:
             return alg
-    logger.warning(
-        "OIDC 제공자 %r: 발견 문서의 id_token_signing_alg_values_supported=%r 에 지원하는 "
-        "알고리즘(%s)이 없어 로그인을 거부한다",
-        name,
-        advertised[:10],
-        "·".join(OIDC_ID_TOKEN_ALGS),
-    )
+    if _first_warning(name, configured, found):
+        logger.warning(
+            "OIDC 제공자 %r: 발견 문서의 id_token_signing_alg_values_supported=%r 에 지원하는 "
+            "알고리즘(%s)이 없어 로그인을 거부한다",
+            name,
+            advertised[:10],
+            "·".join(OIDC_ID_TOKEN_ALGS),
+        )
     raise _reject("discovery", name, detail="no_common_id_token_alg")
 
 
@@ -446,7 +466,16 @@ def _verify_id_token(client: Client, tokens: Mapping[str, str], nonce: str) -> S
     except jwt.PyJWTError as error:
         raise _reject("token", provider.name) from error
     kid = header.get("kid")
-    if header.get("alg") != provider.id_token_alg or not isinstance(kid, str):
+    if header.get("alg") != provider.id_token_alg:
+        logger.warning(
+            "OIDC 제공자 %r: ID 토큰 헤더 alg=%r 가 검증에 고른 %s 와 다르다 — 발급자가 그 "
+            "알고리즘으로 서명하면 설정 id_token_alg 를 적는다",
+            provider.name,
+            str(header.get("alg"))[:20],
+            provider.id_token_alg,
+        )
+        raise _reject("token", provider.name, detail="alg_mismatch")
+    if not isinstance(kid, str):
         raise _reject("token", provider.name)
     key = jwks_cache(provider.jwks_uri, issuer=provider.issuers[0]).key_for(kid)
     if key is None or key.algorithm_name != provider.id_token_alg:

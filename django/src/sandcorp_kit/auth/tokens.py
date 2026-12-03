@@ -131,6 +131,26 @@ def parse_local_scopes(raw: object) -> None:
         )
 
 
+def cimd_scope_names(raw: object) -> list[str]:
+    """`AUTH["CIMD_SCOPES"]` 에서 CIMD 클라이언트에게 허용할 값만 — 스코프 패턴과 `openid`. 목록이
+    아니면(문자열·Mapping 포함) 빈 목록이다: 문자열을 글자로 펼치면 `*` 하나가 전부를 연다."""
+    if isinstance(raw, str | Mapping) or not isinstance(raw, Collection):
+        return []
+    return [v for v in raw if isinstance(v, str) and (v == "openid" or is_pattern(v))]
+
+
+def parse_cimd_scopes(raw: object) -> None:
+    """`AUTH["CIMD_SCOPES"]` 는 스코프 패턴(또는 `openid`)의 목록이다. 틀리면
+    `ImproperlyConfigured`."""
+    if isinstance(raw, str | Mapping) or not isinstance(raw, Collection):
+        raise ImproperlyConfigured("AUTH['CIMD_SCOPES'] 는 스코프 패턴 목록이어야 한다")
+    bad = [v for v in raw if not cimd_scope_names([v])]
+    if bad:
+        raise ImproperlyConfigured(
+            f"AUTH['CIMD_SCOPES'] 는 '<자원>.<동작>'·'<자원>.*'·'*'·'openid' 만: {bad!r}"
+        )
+
+
 def parse_scopes_supported(raw: object) -> tuple[str, ...]:
     """`TRUSTED_ISSUERS[i]["scopes_supported"]` 읽기: 없으면 빈 튜플, `scope-token` 문자열 목록만.
     틀리면 `ImproperlyConfigured`."""

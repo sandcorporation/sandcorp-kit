@@ -26,6 +26,7 @@ from typing import cast
 from sandcorp_kit.audit.security import record_security
 from sandcorp_kit.auth.conf import auth_settings
 from sandcorp_kit.auth.models import OAuthClient
+from sandcorp_kit.auth.tokens import cimd_scope_names
 from sandcorp_kit.core import outbound
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.outbound import Limits, OutboundFailed, OutboundRefused, Reply, Transmitter
@@ -200,7 +201,11 @@ def client_from_metadata(url: str) -> OAuthClient | None:
     if row is not None and not row.active:
         return None
     at = now()
+    scopes = cimd_scope_names(auth_settings().cimd_scopes)
     if row is not None and row.metadata_expires_at is not None and row.metadata_expires_at > at:
+        if row.allowed_scopes != scopes:  # 문서 캐시 동안에도 허용 목록은 지금 설정을 따른다
+            row.allowed_scopes = scopes
+            row.save(update_fields=["allowed_scopes"])
         return row
     try:
         metadata = fetch_metadata(url)
@@ -214,7 +219,7 @@ def client_from_metadata(url: str) -> OAuthClient | None:
         "redirect_uris": metadata.redirect_uris,
         "metadata_url": url,
         "metadata_expires_at": at + timedelta(seconds=metadata.max_age),
-        "allowed_scopes": list(cast(Sequence[str], auth_settings().cimd_scopes)),
+        "allowed_scopes": scopes,
     }
     if row is None:
         if not _room_for_new_client(at):

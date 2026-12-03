@@ -57,7 +57,8 @@ SANDCORP_KIT["AUTH"] = {
 `ON_BEARER_REJECTED` 가 불러올 수 있는 함수 경로가 아니면 `kit_auth.E005`. `REFRESH_REUSE_GRACE` 가 0~300 의 정수가 아니면 `kit_auth.E006`. `TRUSTED_ISSUERS[i].typ` 이 문자열도 비어 있지 않은 문자열 목록도 아니면 `kit_auth.E007`, `TRUSTED_ISSUERS[i].check_nbf` 가 불리언이 아니면 `kit_auth.E008`.
 `TRUSTED_ISSUERS[i].scopes_supported` 가 스코프 이름(RFC 6750 `scope-token`) 목록이 아니면 `kit_auth.E011`, `ALLOW_FEDERATED_USER` 가 불러올 수 있는 함수 경로가 아니면 `kit_auth.E012`.
 `SCOPES` 가 목록(문자열 하나는 아니다)이 아니거나 원소가 RFC 6750 `scope-token` 이 아니면 `kit_auth.E013`.
-`ALLOW_SOCIAL_LOGIN` 이 불러올 수 있는 함수 경로가 아니면 `kit_auth.E009`. `PROVIDERS[이름]` 에 `type` 이 있는데 `"oidc"` 가 아니거나 프리셋 이름이거나, `issuer` 가 https 주소가 아니거나, `id_token_alg` 가 `RS256`·`EdDSA` 가 아니거나, `scope` 에 `openid` 가 없으면 `kit_auth.E010`.
+`CIMD_SCOPES` 가 목록(문자열 하나는 아니다)이 아니거나 원소가 스코프 패턴(`<자원>.<동작>`·`<자원>.*`·`*`)도 `openid` 도 아니면 `kit_auth.E014`. `authorization_server` 모드에서 `CIMD` 를 켰는데 `SCOPES` 가 비면 경고 `kit_auth.W008`(「CIMD」 `scope` 없는 요청).
+`ALLOW_SOCIAL_LOGIN` 이 불러올 수 있는 함수 경로가 아니면 `kit_auth.E009`. `PROVIDERS[이름]` 에 `type` 이 있는데 `"oidc"` 가 아니거나 프리셋 이름이거나, `issuer` 가 https 주소가 아니거나, `id_token_alg` 가 `RS256`·`EdDSA` 가 아니거나(`null`·빈 문자열은 비움), `scope` 에 `openid` 가 없으면 `kit_auth.E010`.
 `LOGIN_ID_IN_AUDIT` 이 `raw`·`hash`·`omit` 이 아니면 기동 때 오류 `kit_auth.E002`
 (조회 시점이 아니다 — 검사를 건너뛰고 잘못된 값이 와도 원문은 남기지 않는다, 곧 `omit` 처럼 닫힌다).
 `AUTH` 절이 dict 가 아닌 것도 같은 `kit_auth.E002` 이고, 검사를 건너뛴 런타임에서도 아이디 칸은 `omit` 이다.
@@ -137,7 +138,7 @@ authkit `login` 이식. 제공자마다 기능을 선언한다(`ProviderCaps(oid
 | `client_id`·`client_secret`·`redirect_uri` | 프리셋과 같다(`redirect_uri` 기본은 이 키트의 콜백 주소) |
 | `authorize_url`·`token_url`·`jwks_uri` | (선택) 직접 주는 끝점. 셋을 다 주면 발견 문서를 받지 않는다. 일부만 주면 나머지를 발견 문서에서 읽는다(준 값이 이긴다) |
 | `scope` | 기본 `openid`. `openid` 가 들어 있어야 한다 |
-| `id_token_alg` | (선택) `RS256` 또는 `EdDSA`. 이 밖의 값(`none`·HS 계열 포함)은 설정 오류. 비우면 아래 「ID 토큰 알고리즘」 |
+| `id_token_alg` | (선택) `RS256` 또는 `EdDSA`. 이 밖의 값(`none`·HS 계열, 문자열 아닌 값 포함)은 설정 오류. 비우면(없음·`null`·빈 문자열) 아래 「ID 토큰 알고리즘」 |
 
 - 발견: `GET <issuer 끝 슬래시 뗀 것>/.well-known/openid-configuration`(관문 `configured` 전송기, issuer 와 같은 출처, 한도 `METADATA`). 문서의 `issuer` 는 설정의 `issuer` 와 글자 그대로 같아야 하고 `authorization_endpoint`·`token_endpoint`·`jwks_uri` 가 있어야 하며 모두 https 여야 한다(`OUTBOUND.ALLOW` 가 그 출처를 열어 둔 개발 환경만 http 가능). 받기는 전역 잠금 밖에서 하고 캐시 저장만 잠근다. 성공은 600초 캐시, 받기·모양·issuer 실패는 로그인을 닫는다(400 `social_login_failed`, 사유 `discovery`). 실패 뒤 60초는 다시 받지 않는다.
 - ID 토큰 알고리즘(제공자마다 하나 — 헤더 `alg`·JWKS 키·검증 허용 목록이 모두 이 값):
@@ -146,6 +147,8 @@ authkit `login` 이식. 제공자마다 기능을 선언한다(`ProviderCaps(oid
   - 목록에 둘 다 없으면(빈 목록·목록 아닌 값 포함) 시작·콜백을 거부한다: 400 `social_login_failed` 사유 `discovery`, 보안 기록 `meta.detail` = `no_common_id_token_alg`, 경고 로그.
   - 발견 문서에 필드가 없으면(OIDC Discovery 는 REQUIRED) `RS256` 으로 두고 경고 로그를 남긴다.
   - 끝점 셋을 다 줘서 발견 문서를 받지 않으면 `RS256` 이다 — `EdDSA` 발급자는 `id_token_alg` 를 적는다.
+  - 위 경고 로그(설정값이 목록에 없음·필드 없음·겹치는 값 없음)는 발견 문서를 받을 때마다 한 번이다 — 캐시의 같은 문서를 시작·콜백이 다시 읽어도 남기지 않는다. 거부의 보안 기록은 요청마다 남는다.
+  - ID 토큰 헤더 `alg` 가 고른 알고리즘과 다르면 거부(`token`)하고 보안 기록 `meta.detail` = `alg_mismatch`, 경고 로그에 헤더 `alg`(앞 20자)·고른 알고리즘·「`id_token_alg` 를 적는다」 안내를 남긴다.
 - 시작: `GET social/<이름>/start/?next=` — 위 「소셜 로그인」 시작과 같다. state·PKCE S256·`nonce` 를 모두 쓰고 `scope`·`code_challenge_method=S256` 을 싣는다. `next` 는 같은 호스트 상대 주소만(열린 리다이렉트 금지).
 - 콜백: 위 「소셜 로그인」 콜백 순서 그대로. ID 토큰은 구글과 같은 한 길(`social._verify_id_token`)로 검증한다 — 헤더 `alg` 가 위에서 정한 알고리즘과 같고, `kid` 의 JWKS 키(RS256·EdDSA 키만, 같은 알고리즘)로 서명 → `iss` = 설정 `issuer`(글자 그대로) → `aud` 에 `client_id`(여럿이면 `azp` 도) → `exp`(30초 여유) → `nonce`(상수 시간). 서명 틀림·`alg: none`·HS 혼동·발견 문서와 토큰의 `iss` 불일치는 모두 거부(`token`). 신원은 `(이름, sub)`, `SocialProfile.issuer` 에 검증한 `iss` 가 실린다.
 - 허용 훅 `ALLOW_SOCIAL_LOGIN(profile) -> bool`: 모든 소셜 **로그인**(`intent=login`)과 **연결**(`intent=link`) 둘 다에 불린다. 로그인은 연결 조회·`ON_FIRST_SOCIAL_LOGIN` 보다 먼저 부르고(`ON_FIRST_SOCIAL_LOGIN` 은 연결이 없을 때 한 번 가입 정책을 묻는다), 연결은 최근 인증을 본 뒤 연결 행을 찾기 전에 부른다. `profile.provider`·`profile.issuer`·`profile.sub` 로 판정한다. `True` 만 들인다 — `False`·그 밖의 값·예외는 거부해 세션(연결이면 `ExternalIdentity` 행)을 만들지 않고 401 `identity_not_linked`, 보안 기록 로그인 `auth.login.failed`·연결 `auth.identity.link_refused`, 둘 다 `meta.reason` = `not_allowed`(`meta` 에 `provider`·`issuer`, 그리고 `sub` 는 `LOGIN_ID_IN_AUDIT` 을 따라 `raw`=`sub`·`hash`=`sub_hash`·`omit`=없음 — 코드·토큰 원문은 남기지 않는다). 예외는 경고 로그 한 줄에 예외 클래스 이름만 남긴다(메시지·값 없음). 훅이 없으면 부르지 않는다(지금 동작).
@@ -294,7 +297,7 @@ RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected
 - 한 경로를 여러 발급자가 같이 쓰면 **합집합**(중복 없이 정렬)이다. 발급자마다 이름이 다르면 클라이언트가 목록 전체를 한 인가 서버에 청해 `invalid_scope` 를 받을 수 있으니 자원을 나누거나 이름을 맞춘다.
 - 목록은 클라이언트와 무관하다. 키트 인가 서버의 CIMD 클라이언트가 통째로 청하면 허용된 것만 발급한다(아래 「CIMD」 스코프 축소). 등록한 클라이언트는 허용되지 않은 스코프가 하나라도 섞인 요청을 거부한다.
 
-**챌린지.** 401 의 `WWW-Authenticate` 는 같은 목록을 `scope="a b"` 로 싣는다(목록이 비면 `scope=` 없음). 403 `insufficient_scope` 에 싣는 스코프 이름은 **토큰 발급자가 아는 이름**뿐이다. 자리 셋이 같은 이름을 쓴다: MCP 의 `scope=`·JSON-RPC `data.scope`(mcp.md 「스코프」), REST 오류 본문의 `message`(`<이름> 스코프가 없다`, 이름을 못 정하면 `스코프가 없다`). 토큰은 요청에 붙은 검증된 것(`BearerMiddleware`)이고, 없으면 키트 스코프 그대로다. REST 에서 앱이 직접 지은 문장은 바꾸지 않는다. 보안 기록의 동작 이름은 키트 스코프다.
+**챌린지.** 401 의 `WWW-Authenticate` 는 같은 목록을 `scope="a b"` 로 싣는다(목록이 비면 `scope=` 없음). 403 `insufficient_scope` 에 싣는 스코프 이름은 **토큰 발급자가 아는 이름**뿐이다. 자리 셋이 같은 이름을 쓴다: MCP 의 `scope=`·JSON-RPC `data.scope`(mcp.md 「스코프」), REST 오류 본문의 `message`(`<이름> 스코프가 없다`, 이름을 못 정하면 `스코프가 없다`). 토큰은 요청에 붙은 검증된 것(`BearerMiddleware`)이고, 없으면 키트 스코프 그대로다. MCP 도구 안에서 `require` 가 거부한 결과(200, `isError`)의 문장도 같은 규칙이다. 앱이 직접 지은 문장은 바꾸지 않는다. 보안 기록의 동작 이름은 키트 스코프다.
 
 - `scope_map`·`scopes_supported` 가 없는 발급자와 키트 자신: 이름이 같으니 요구 스코프 그대로.
 - 둘 중 하나라도 있는 발급자: 알린 이름(`scopes_supported`, 없으면 `scope_map` 의 키) 가운데 매핑 뒤 값이 요구 스코프를 덮는 **가장 좁은 것 하나**. 덮는 이름이 없거나, 서로 더 좁지 않은 것이 둘 이상이거나, 고른 이름이 `scope-token` 이 아니면 싣지 않는다(키트 이름으로 되돌아가지 않는다).
@@ -387,6 +390,10 @@ RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected
 OAuth Client ID Metadata Document. `CIMD: True` 면 `client_id` 가 `https://` 주소인 요청은 그 주소의 문서로 공개 클라이언트(`OAuthClient`, `allowed_scopes = CIMD_SCOPES`, 제3자)를 만든다/고친다. 문서는 `Cache-Control: max-age`(최대 24시간)만큼 다시 받지 않는다.
 
 **스코프 축소**(RFC 6749 3.3). CIMD 클라이언트의 authorize 는 청한 스코프와 `allowed_scopes`(+`openid`)의 **교집합**으로 줄여 발급한다. 교집합이 비면 `invalid_scope`. 동의 화면·기억하는 동의·인가 코드·토큰 응답의 `scope`·액세스 토큰은 모두 줄인 목록이다. 리프레시는 줄인 목록 안에서만 청할 수 있다(밖이면 `invalid_scope`). 줄였으면 코드를 낼 때마다 `auth.scope.narrowed` 를 남긴다. 등록한 클라이언트(`OAuthClient` 를 직접 만든 것)는 줄이지 않는다.
+
+**`CIMD_SCOPES` 의 꼴.** 스코프 패턴 또는 `openid` 의 목록이다(`kit_auth.E014`). 점검을 지나지 않은 값도 닫는다: 목록이 아닌 값(문자열 하나·객체 포함)은 빈 목록이고 — 문자열을 글자로 펼치면 `*` 하나가 전부를 연다 — 목록 안의 그 꼴이 아닌 원소는 버린다. CIMD 행의 `allowed_scopes` 는 문서 캐시 동안에도 지금 설정을 따른다. 이미 낸 리프레시 토큰·동의의 스코프는 바꾸지 않는다.
+
+**`scope` 없는 요청**은 `SCOPES` 가 비어도 `invalid_scope` 다. `allowed_scopes` 를 기본값으로 채우지 않는다(RFC 6749 3.3 은 둘 다 허용) — 청하지 않은 클라이언트에게 허용 목록 전체를 주게 되고, 이것이 문제 되는 자리는 청할 목록을 알리지 않은 설정(`SCOPES` 빔)이라 설정에서 고친다: 기동 경고 `kit_auth.W008`.
 
 받기(`cimd.SafeFetcher` — 관문 `core.outbound.public(Limits.METADATA)`, core.md 「안전한 외부 HTTP」) — 단계와 거부 사유:
 
