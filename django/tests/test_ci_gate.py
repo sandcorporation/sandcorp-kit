@@ -37,7 +37,7 @@ def test_ready_pr_main_push_and_dispatch_run_full_matrix(event: str, draft: bool
 
     assert p.mode == "full"
     assert set(p.selected) == set(ci_gate.JOBS)
-    assert [r["db"] for r in json.loads(out["postgres"])] == ["14", "16", "17"]
+    assert [r["db"] for r in json.loads(out["postgres"])] == ["15", "16", "17"]
     assert [r["db"] for r in json.loads(out["mysql"])] == ["8.0", "8.4"]
     assert len(json.loads(out["extras"])) == 6
     assert out["web"] == out["vendor"] == out["ops"] == "true"
@@ -220,12 +220,11 @@ def test_workflow_db_cells_use_a_socket_and_stop_before_the_job_limit() -> None:
     """DB 칸은 유닉스 소켓으로 붙고, 시험 마감(KIT_TEST_DEADLINE)은 작업 한도(3분)보다 앞이다."""
     text = WORKFLOW.read_text(encoding="utf-8")
 
-    # 마감은 칸의 한도(분 × 60) - 20초 — 임시 예외 칸(PG14, 4분)은 220초, 나머지 160초.
-    pg = "matrix.db == '14' && {} || {}"
-    assert f"timeout-minutes: ${{{{ {pg.format(4, 3)} }}}}" in text
-    deadline = f"$(( $(date +%s) + ${{{{ {pg.format(220, 160)} }}}} ))"
-    assert f'echo "KIT_TEST_DEADLINE={deadline}" >> "$GITHUB_ENV"' in text
-    # MySQL 칸은 예외가 없다(8.0 은 두 run 연속 3분 안이라 뺐다, #161): 한도 3분, 마감 160초.
+    # 마감은 칸의 한도(분 × 60) - 20초 — 예외 없이 모든 칸이 한도 3분, 마감 160초다(#161).
+    postgres = text[text.index("\n  postgres:") : text.index("\n  mysql:")]
+    assert "    timeout-minutes: 3\n" in postgres
+    assert 'echo "KIT_TEST_DEADLINE=$(( $(date +%s) + 160 ))" >> "$GITHUB_ENV"' in postgres
+    # MySQL 칸도 같다: 한도 3분, 마감 160초.
     mysql = text[text.index("\n  mysql:") : text.index("\n  extras:")]
     assert "    timeout-minutes: 3\n" in mysql
     assert 'echo "KIT_TEST_DEADLINE=$(( $(date +%s) + 160 ))" >> "$GITHUB_ENV"' in mysql
