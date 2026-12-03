@@ -91,11 +91,12 @@
 `request_refund(principal, payment_id, amount=, reason=, idempotency_key=)` — 스코프 `payments.refund`.
 
 1. 결제 행을 `SELECT … FOR UPDATE` 로 잠그고 **환불 가능액 = 결제 금액 − (reserved·requested·unknown·completed 환불 합)** 을 계산한다. 요청액이 더 크면 `refund_not_allowed`(`reason=exceeds`). 결제 상태가 `paid`·`partial_cancelled` 가 아니면 `reason=state`. 전액이 아닌데 어댑터에 `partial_cancel` 능력이 없으면 `reason=partial`.
-2. `Refund(reserved)` 를 만들고 커밋한다 — 예약이 가능액을 줄인다.
-3. 커밋 뒤 PG 취소를 부른다(멱등 키 = 환불 id). 결과: 완료 → `completed`(결제는 `partial_cancelled`/`cancelled`, 사건 `payments.refund.completed`), 거절 → `failed`(예약 해제), 요청이 안 나감 → `reserved` 로 되돌림, 응답을 잃음 → `unknown` 으로 **예약을 쥔 채** 남는다.
-4. `unknown` 환불은 PG 취소 목록 합계로 대조해 확정한다(`reconcile_refunds`) — 주기 재조회가 맡는다.
-5. 환불을 `completed` 로 쓰기 전에 PG 응답(취소 응답이든 대조 조회든)을 결제와 **결속 비교**한다. 맞지 않으면 어느 환불도 완료하지 않는다 — 직접 요청은 환불이 `unknown`(예약을 쥔 채)으로 남고 `mismatch` 표시·운영 알림, 대조는 `PaymentMismatch`.
-6. 대조의 「완료 합 읽기 → 대기 환불 완료」와 환불 완료 쓰기는 결제 행 잠금 아래서 한다 — 같은 PG 취소액이 두 환불에 귀속되지 않는다. 환불 전이는 읽은 판(`version`) 조건부라 겹쳐도 한쪽만 쓴다.
+2. **환불 정책**(`payments/policy.py`)을 부른다 — 앱이 `refund_policy(이름)` 으로 등록한 `(결제, 금액) -> None` 검사를 등록 순서대로, 잠긴 결제와 요청액으로 같은 트랜잭션에서 부른다. 던지면 `Refund` 행도 PG 호출도 없다. 정책은 검사만 하고 쓰지 않으며, 같은 멱등 키의 재요청(먼저 만든 환불을 돌려주는 갈래)에는 부르지 않는다. M9 는 주문 종류를 모른다.
+3. `Refund(reserved)` 를 만들고 커밋한다 — 예약이 가능액을 줄인다.
+4. 커밋 뒤 PG 취소를 부른다(멱등 키 = 환불 id). 결과: 완료 → `completed`(결제는 `partial_cancelled`/`cancelled`, 사건 `payments.refund.completed`), 거절 → `failed`(예약 해제), 요청이 안 나감 → `reserved` 로 되돌림, 응답을 잃음 → `unknown` 으로 **예약을 쥔 채** 남는다.
+5. `unknown` 환불은 PG 취소 목록 합계로 대조해 확정한다(`reconcile_refunds`) — 주기 재조회가 맡는다.
+6. 환불을 `completed` 로 쓰기 전에 PG 응답(취소 응답이든 대조 조회든)을 결제와 **결속 비교**한다. 맞지 않으면 어느 환불도 완료하지 않는다 — 직접 요청은 환불이 `unknown`(예약을 쥔 채)으로 남고 `mismatch` 표시·운영 알림, 대조는 `PaymentMismatch`.
+7. 대조의 「완료 합 읽기 → 대기 환불 완료」와 환불 완료 쓰기는 결제 행 잠금 아래서 한다 — 같은 PG 취소액이 두 환불에 귀속되지 않는다. 환불 전이는 읽은 판(`version`) 조건부라 겹쳐도 한쪽만 쓴다.
 
 같은 `idempotency_key` 는 먼저 만든 환불을 그대로 돌려준다(PG 취소 1번, 동시 요청도). 같은 키로 결제·금액이 다르면 `refund_not_allowed`(`reason=idempotency`). 동시에 서로 다른 키로 전액 환불을 요청하면 결제 행 잠금이 가능액 계산을 직렬화해 한 쪽만 예약된다.
 
@@ -103,7 +104,7 @@
 
 ## 재조회
 
-주기 작업 `payments.refetch`(`*/10 * * * *`, `scope=tenant`, `kit_jobs` 가 깔려 있을 때 자동 등록)와 관리 명령 `manage.py kit_payments refetch [--tenant <slug>]`. 미확정 결제(`pending`·`waiting_deposit`·`unknown`)와 확정 못 한 환불을 PG 에서 다시 조회한다. 예약에 머문 환불(`reserved`, 요청이 PG 에 닿기 전 실패했거나 호출한 쪽이 죽었다)은 2분(`RESERVED_GRACE`) 지난 뒤 같은 멱등 키로 다시 보낸다 — 계정 점검의 미확정 목록(`pending`)에도 든다. 24시간(`STUCK_AFTER`) 넘게 풀리지 않으면 `stuck` 으로 세고 운영 알림을 낸다. `manage.py kit_payments webhook <gateway> --tenant <slug>` 는 웹훅 주소를 만든다(비밀은 한 번만 보인다).
+주기 작업 `payments.refetch`(`*/10 * * * *`, `scope=tenant`, `kit_jobs` 가 깔려 있을 때 자동 등록)와 관리 명령 `manage.py kit_payments refetch [--tenant <slug>]`. 미확정 결제(`pending`·`waiting_deposit`·`unknown`)와 확정 못 한 환불을 PG 에서 다시 조회한다. 예약에 머문 환불(`reserved`, 요청이 PG 에 닿기 전 실패했거나 호출한 쪽이 죽었다)은 2분(`RESERVED_GRACE`) 지난 뒤 같은 멱등 키로 다시 보낸다 — 계정 점검의 미확정 목록(`pending`)에도 든다. 24시간(`STUCK_AFTER`) 넘게 풀리지 않으면 `stuck` 으로 세고 운영 알림을 낸다. `unknown` 환불은 결제 상태와 무관하게(`paid` 결제여도) 24시간 넘으면 같은 알림을 낸다. `manage.py kit_payments webhook <gateway> --tenant <slug>` 는 웹훅 주소를 만든다(비밀은 한 번만 보인다).
 
 ## 일할 계산 `prorate`
 
