@@ -628,3 +628,120 @@ def test_link_off_callback_refuses_a_link_attempt_started_elsewhere(idp: FakeOid
         response = client.get("/nolink/social/company/callback/", idp.authorize(url, sub="u-lee"))
     assert response.status_code == 400
     assert not ExternalIdentity.objects.exists()
+
+
+# ── ID 토큰 알고리즘 고르기(#205)·가짜 발급자의 EdDSA(#206) ──────────────────────
+
+ADVERTISED = "id_token_signing_alg_values_supported"
+
+
+@pytest.fixture
+def eddsa(clock: FixedClock) -> Iterator[FakeOidcIssuer]:
+    issuer = FakeOidcIssuer(ISSUER, CLIENT_ID, "demo-secret", id_token_alg="EdDSA")
+    clear_jwks_caches()
+    clear_discovery_cache()
+    with use_network(issuer.network), discovered(issuer):
+        yield issuer
+    clear_jwks_caches()
+    clear_discovery_cache()
+
+
+def discovered(idp: FakeOidcIssuer, **extra: object) -> override_settings:
+    """끝점을 발견 문서에서 읽는 설정."""
+    return override_settings(**auth(PROVIDERS={"company": idp.config(discover=True, **extra)}))
+
+
+def warnings_of(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == "sandcorp_kit.auth.social" and r.levelno == logging.WARNING
+    ]
+
+
+def test_unset_alg_follows_eddsa_only_issuer(
+    kim: User, eddsa: FakeOidcIssuer, caplog: pytest.LogCaptureFixture
+) -> None:
+    client = Client()
+    assert login(client, eddsa).status_code == 200
+    assert signed_in(client)
+    assert warnings_of(caplog) == []
+
+
+@pytest.mark.parametrize("flaw", ["bad_signature", "none", "HS256", "EdDSA"])
+def test_eddsa_issuer_still_rejects_flawed_tokens(
+    kim: User, eddsa: FakeOidcIssuer, flaw: str
+) -> None:
+    if flaw == "bad_signature":
+        eddsa.tamper["bad_signature"] = True
+    else:
+        eddsa.tamper["id_token_alg"] = flaw  # `EdDSA` 는 JWKS 에 없는 일회용 키
+    refused(login(Client(), eddsa), "token")
+
+
+@pytest.mark.parametrize("advertised", [["EdDSA", "RS256"], ["RS256", "EdDSA"]])
+def test_unset_alg_prefers_rs256_whatever_the_advertised_order(
+    kim: User, idp: FakeOidcIssuer, advertised: list[str]
+) -> None:
+    idp.tamper["discovery"] = {ADVERTISED: advertised}
+    with discovered(idp):
+        assert login(Client(), idp).status_code == 200
+
+
+@pytest.mark.parametrize("advertised", [["ES256", "HS256", "none"], [], "RS256"])
+def test_no_common_alg_is_refused_with_a_reason(
+    idp: FakeOidcIssuer, advertised: object, caplog: pytest.LogCaptureFixture
+) -> None:
+    idp.tamper["discovery"] = {ADVERTISED: advertised}
+    with discovered(idp):
+        refused(Client().get("/kit/auth/social/company/start/"), "discovery")
+    event = AuditEvent.objects.get(kind="security", meta__reason="social_discovery")
+    assert event.meta["detail"] == "no_common_id_token_alg"
+    [message] = warnings_of(caplog)
+    assert "company" in message and ADVERTISED in message
+
+
+def test_missing_advertised_field_falls_back_to_rs256_with_a_warning(
+    kim: User, idp: FakeOidcIssuer, caplog: pytest.LogCaptureFixture
+) -> None:
+    idp.tamper["discovery"] = {ADVERTISED: None}
+    with discovered(idp):
+        assert login(Client(), idp).status_code == 200
+    assert any(ADVERTISED in m and "RS256" in m for m in warnings_of(caplog))
+
+
+def test_configured_alg_wins_over_discovery_and_warns(
+    kim: User, idp: FakeOidcIssuer, caplog: pytest.LogCaptureFixture
+) -> None:
+    idp.tamper["discovery"] = {ADVERTISED: ["EdDSA"]}
+    with discovered(idp, id_token_alg="RS256"):
+        assert login(Client(), idp).status_code == 200  # 설정값 RS256 만 쓴다
+    assert any("RS256" in m and "EdDSA" in m for m in warnings_of(caplog))
+
+
+def test_configured_alg_mismatch_does_not_switch_to_the_advertised_one(
+    kim: User, eddsa: FakeOidcIssuer, caplog: pytest.LogCaptureFixture
+) -> None:
+    with discovered(eddsa, id_token_alg="RS256"):
+        refused(login(Client(), eddsa), "token")
+    assert warnings_of(caplog)
+
+
+def test_configured_alg_matching_discovery_is_quiet(
+    kim: User, eddsa: FakeOidcIssuer, caplog: pytest.LogCaptureFixture
+) -> None:
+    with discovered(eddsa, id_token_alg="EdDSA"):
+        assert login(Client(), eddsa).status_code == 200
+    assert warnings_of(caplog) == []
+
+
+def test_all_endpoints_given_reads_no_discovery_and_keeps_rs256(
+    kim: User, idp: FakeOidcIssuer
+) -> None:
+    assert login(Client(), idp).status_code == 200
+    assert not [c for c in idp.calls if "openid-configuration" in str(c)]
+
+
+def test_fake_issuer_rejects_an_unknown_signing_alg() -> None:
+    with pytest.raises(ValueError, match="id_token_alg"):
+        FakeOidcIssuer(ISSUER, CLIENT_ID, "demo-secret", id_token_alg="HS256")
