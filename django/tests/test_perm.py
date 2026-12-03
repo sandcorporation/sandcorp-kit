@@ -100,6 +100,7 @@ def test_session_scopes_are_union_of_roles(hanbit: Tenant) -> None:
         "audit.read",
         "payments.pay",
         "payments.read",
+        "commerce.order",
         "documents.issue",
         "documents.read",
     }
@@ -222,6 +223,7 @@ def test_role_changes_are_audited_and_signalled(hanbit: Tenant) -> None:
                         "audit.read",
                         "booking.read",
                         "booking.update",
+                        "commerce.order",
                         "documents.issue",
                         "documents.read",
                         "payments.pay",
@@ -239,6 +241,7 @@ def test_role_changes_are_audited_and_signalled(hanbit: Tenant) -> None:
                         "audit.read",
                         "booking.read",
                         "booking.update",
+                        "commerce.order",
                         "documents.issue",
                         "documents.read",
                         "payments.pay",

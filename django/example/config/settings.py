@@ -25,6 +25,7 @@ INSTALLED_APPS = [
     "sandcorp_kit.ai",
     "sandcorp_kit.storage",
     "sandcorp_kit.payments",
+    "sandcorp_kit.commerce",
     "sandcorp_kit.documents",
     "sandcorp_kit.privacy",
     "booking",
@@ -231,6 +232,8 @@ SANDCORP_KIT = {
             if DEMO_MODE
             else {"email": "smtp"}
         ),
+        # 판매 채널(M15): 공개 데모는 fake 채널 하나만 묶는다(실제 채널 어댑터는 없다).
+        **({"commerce.channel": {"market": "fake"}} if DEMO_MODE else {}),
         # 파일 저장소(M11): `KIT_STORAGE_ROOT` 가 있으면 그 폴더(local), 없으면 암묵 fake.
         **({"storage.backend": "local"} if STORAGE_ROOT and not DEMO_MODE else {}),
         **({"privacy.ledger": "local"} if PURGE_LEDGER_ROOT and not DEMO_MODE else {}),
@@ -277,6 +280,7 @@ SANDCORP_KIT = {
                     "ai.manage",
                     "inquiry.*",
                     "payments.*",
+                    "commerce.*",
                     "documents.*",
                     "privacy.reveal",
                     "privacy.read",
@@ -290,6 +294,7 @@ SANDCORP_KIT = {
                     "audit.read",
                     "payments.pay",
                     "payments.read",
+                    "commerce.order",
                     "documents.issue",
                     "documents.read",
                 ],

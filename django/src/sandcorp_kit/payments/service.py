@@ -53,6 +53,7 @@ from sandcorp_kit.payments.gateway import (
 )
 from sandcorp_kit.payments.models import Payment, PaymentEvent, Refund, WebhookEndpoint
 from sandcorp_kit.payments.orders import resolve_order
+from sandcorp_kit.payments.policy import check_refund
 from sandcorp_kit.perm.check import require
 
 ops = logging.getLogger("sandcorp_kit.ops")
@@ -711,6 +712,7 @@ def request_refund(
                 raise RefundNotAllowed(
                     "환불 가능액을 넘는다", extra={"reason": "exceeds", "available": str(available)}
                 )
+            check_refund(payment, amount)  # 결제 잠금 안·예약 앞 — 던지면 예약도 PG 호출도 없다
             refund = Refund(
                 payment=payment,
                 amount=amount,
@@ -902,7 +904,8 @@ def refetch_open(*, limit: int = 200) -> RefetchReport:
     """문맥 테넌트의 미확정 결제(pending·waiting_deposit·unknown)와 확정 못 한
     환불(requested·unknown)이
     있는 결제를 PG 에서 다시 조회해 저장하고, 오래 예약에 머문 환불(`reserved`)은 다시 보낸다.
-    24시간 넘게 미확정이면 운영 알림."""
+    24시간 넘게 미확정이면 운영 알림 — 결제가 미확정이거나, 결제 상태와 무관하게 `unknown` 환불이
+    24시간 넘게 남았을 때."""
     at = now()
     cutoff = at - STUCK_AFTER
     open_refunds = Refund.objects.filter(status__in=(_R.REQUESTED, _R.UNKNOWN)).values("payment")
@@ -924,6 +927,9 @@ def refetch_open(*, limit: int = 200) -> RefetchReport:
         if result.status in UNSETTLED and result.created_at < cutoff:
             stuck += 1
             ops.error("결제 %s: 24시간 넘게 확정되지 않았다(%s)", result.pk, result.status)
+        elif _has_stuck_unknown_refund(result, cutoff):
+            stuck += 1
+            ops.error("결제 %s: 환불이 24시간 넘게 확정되지 않았다(unknown)", result.pk)
     sent = _resend_reserved(at, limit)
     return RefetchReport(checked + sent.checked, changed + sent.changed, stuck + sent.stuck)
 
@@ -950,6 +956,11 @@ def _resend_reserved(at: datetime, limit: int) -> RefetchReport:
             stuck += 1
             ops.error("환불 %s: 24시간 넘게 PG 에 보내지 못했다", refund.pk)
     return RefetchReport(checked, changed, stuck)
+
+
+def _has_stuck_unknown_refund(payment: Payment, cutoff: datetime) -> bool:
+    """결제 상태와 무관하게 — 결제는 `paid` 여도 환불이 `unknown` 으로 오래 남을 수 있다."""
+    return Refund.objects.filter(payment=payment, status=_R.UNKNOWN, created_at__lt=cutoff).exists()
 
 
 def _has_open_refund(payment: Payment) -> bool:
