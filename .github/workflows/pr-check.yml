@@ -498,7 +498,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.vendor == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    # 임시 4분(#241): 이미지 받기 편차로 2:35 까지 간다. 두 run 연속 3분 안이면 예외를 지운다.
+    timeout-minutes: 4
     steps:
       - uses: actions/checkout@v7.0.1
       # 시험 이미지(Playwright 판, 이미지 받기가 길다)는 체크아웃 직후 백그라운드로 시작해 설치·묶음 만들기와
@@ -557,6 +558,7 @@ jobs:
       - if: always()
         run: |
           { echo '### 납품 묶음 단계'; echo '```'; cat "$RUNNER_TEMP/bundle-steps.log" 2>/dev/null
+            grep -h '\[이미지\]' "$RUNNER_TEMP/image.log" 2>/dev/null
             grep -h '\[단계\]' "$RUNNER_TEMP/vendor-steps.log" 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
 
   # 운영 묶음(K32, spec/modules/ops.md): 납품 묶음에 든 ops/ 로 이미지를 만들고 compose 로 올려

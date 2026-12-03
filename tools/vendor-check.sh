@@ -11,8 +11,21 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 image=sandcorp-kit-vendor-check
+if [ "${1:-}" = --image ]; then
+  # 이미지 만들기가 크리티컬 패스라(#241) 받기와 짓기의 시간을 따로 남긴다 — 워크플로가 PR 요약에 싣는다.
+  t0="$(date +%s)"
+  # 짓기 단계가 받을 이미지(FROM·COPY --from)를 먼저 한꺼번에 받아 받기 시간을 겹친다.
+  for ref in $(sed -n -e 's/^FROM //p' -e 's/^COPY --from=\([^ ]*\) .*/\1/p' "$here/vendor/Dockerfile"); do
+    docker pull -q "$ref" >/dev/null &
+  done
+  wait
+  t1="$(date +%s)"
+  echo "[이미지] 받기 $((t1 - t0))s"
+  docker build -q -t "$image" "$here/vendor" >/dev/null
+  echo "[이미지] 짓기 $(( $(date +%s) - t1 ))s"
+  exit 0
+fi
 docker build -q -t "$image" "$here/vendor" >/dev/null
-if [ "${1:-}" = --image ]; then exit 0; fi
 
 demo="$(cd "$1" && pwd)"
 shift
