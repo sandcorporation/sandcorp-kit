@@ -220,15 +220,13 @@ def test_workflow_db_cells_use_a_socket_and_stop_before_the_job_limit() -> None:
     """DB 칸은 유닉스 소켓으로 붙고, 시험 마감(KIT_TEST_DEADLINE)은 작업 한도(3분)보다 앞이다."""
     text = WORKFLOW.read_text(encoding="utf-8")
 
-    # 마감은 칸의 한도(분 × 60) - 20초 — 임시 예외 칸(4분, #161)은 220초, 나머지는 160초.
-    pg = "matrix.db == '14' && {} || matrix.db == '16' && {} || matrix.db == '17' && {} || {}"
-    assert f"timeout-minutes: ${{{{ {pg.format(4, 4, 4, 3)} }}}}" in text
-    deadline = f"$(( $(date +%s) + ${{{{ {pg.format(220, 220, 220, 160)} }}}} ))"
-    assert f'echo "KIT_TEST_DEADLINE={deadline}" >> "$GITHUB_ENV"' in text
-    # MySQL 칸은 예외가 없다(8.0 은 두 run 연속 3분 안이라 뺐다, #161): 한도 3분, 마감 160초.
+    # 마감은 칸의 한도(3분 = 180초) - 20초 = 160초 — 임시 4분 예외(#161·#192)는 모두 빠졌다.
+    postgres = text[text.index("\n  postgres:") : text.index("\n  mysql:")]
     mysql = text[text.index("\n  mysql:") : text.index("\n  extras:")]
-    assert "    timeout-minutes: 3\n" in mysql
-    assert 'echo "KIT_TEST_DEADLINE=$(( $(date +%s) + 160 ))" >> "$GITHUB_ENV"' in mysql
+    for cell in (postgres, mysql):
+        assert "    timeout-minutes: 3\n" in cell
+        assert 'echo "KIT_TEST_DEADLINE=$(( $(date +%s) + 160 ))" >> "$GITHUB_ENV"' in cell
+        assert "${{ matrix.db ==" not in cell.split("steps:")[0] and "220" not in cell
     assert '-v "$RUNNER_TEMP/dbsock:/var/run/postgresql"' in text
     assert '-v "$RUNNER_TEMP/dbsock:/var/run/mysqld"' in text
     assert text.count('echo "DB_HOST=$RUNNER_TEMP/dbsock') == 2
@@ -325,3 +323,14 @@ def test_workflow_vendor_caches_the_ui_dist_and_the_third_party_downloads() -> N
     assert 'KIT_VENDOR_DEPS_CACHE="$HOME/.cache/kit-vendor-deps" tools/kit-vendor demo' in vendor
     # 두 모드·두 컨테이너 분리(공개 레지스트리·완전 차단)는 그대로다.
     assert 'tools/vendor-check.sh "$RUNNER_TEMP/demo" online offline' in vendor
+
+
+def test_workflow_has_no_timeout_exceptions_left() -> None:
+    """모든 작업의 `timeout-minutes` 는 3 이다 — 임시 4분 예외 다섯이 모두 빠졌다(#161·#192)."""
+    import re
+
+    text = WORKFLOW.read_text(encoding="utf-8")
+    limits = re.findall(r"^    timeout-minutes: (.*)$", text, re.M)
+
+    assert limits and set(limits) == {"3"}
+    assert "임시 예외" not in text

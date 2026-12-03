@@ -12,11 +12,8 @@ PR 검사의 작업 하나는 3분 안에 끝나야 한다(#151). 작업이 3분
   T003  `timeout-minutes` 가 상한을 넘는다
   T004  job 을 읽을 수 없다(여러 줄 흐름 꼴·별칭)
 
-상한은 기본 3분. 태그 빌드(release.yml)는 PR 검사가 아니라 `_LIMITS` 에 파일별로 적는다.
-임시 예외: `_EXCEPTIONS` 에 적힌 작업(또는 matrix 칸)만 `EXCEPTION_LIMIT`(4분)까지 허용한다.
-matrix 칸은 `timeout-minutes: ${{ matrix.<키> == '<값>' && 4 || 3 }}` 꼴로 쓰고, 칸이 여럿이면
-`matrix.db == '14' && 4 || matrix.db == '16' && 4 || 3` 처럼 이어 쓴다. 목록이 비면
-`_EXCEPTIONS`·`EXCEPTION_LIMIT`·`_CELL` 과 `check_text` 의 예외 분기를 함께 지운다.
+상한은 3분이고 예외는 없다(#161·#192 가 임시 4분 예외를 모두 없앴다). 태그 빌드(release.yml)는
+PR 검사가 아니라 `_LIMITS` 에 파일별로 적는다.
 외부 의존성 없이 YAML 의 들여쓰기만 읽는다(`jobs:` 아래 첫 칸이 job, 그 아래 첫 칸이 키).
 """
 
@@ -31,21 +28,6 @@ from pathlib import Path
 DEFAULT_LIMIT = 3
 # PR 검사가 아닌 워크플로의 파일별 상한(분). 이 표에 없는 파일은 모두 DEFAULT_LIMIT.
 _LIMITS = {"release.yml": 15}
-
-# 임시 예외(#161 이 없앤다). (파일, 작업, 칸): 칸은 matrix "키=값", 빈 문자열은 작업 전체.
-EXCEPTION_LIMIT = 4
-_EXCEPTIONS = frozenset(
-    {
-        ("pr-check.yml", "web", ""),  # #161
-        ("pr-check.yml", "postgres", "db=14"),  # #161
-        ("pr-check.yml", "postgres", "db=16"),  # #161
-        ("pr-check.yml", "postgres", "db=17"),  # #161
-        ("pr-check.yml", "vendor", ""),  # #161
-    }
-)
-_ARM = r"matrix\.([A-Za-z0-9_-]+)\s*==\s*'([^']+)'\s*&&\s*(\d+)\s*\|\|\s*"
-_CELL = re.compile(r"\$\{\{\s*((?:" + _ARM + r")+)(?P<lo>\d+)\s*\}\}")
-_CELL_ARM = re.compile(_ARM)
 
 _ENTRY = re.compile(r"""^["']?([A-Za-z0-9_-]+)["']?:\s*(.*)$""")
 _COMMENT = re.compile(r"\s+#.*$")
@@ -136,10 +118,6 @@ def _jobs(text: str) -> Iterator[tuple[str, dict[str, str]]]:
         yield name, keys
 
 
-def _allowed(file: str, job: str, key: str, val: str, limit: int) -> int:
-    return EXCEPTION_LIMIT if (file, job, f"{key}={val}") in _EXCEPTIONS else limit
-
-
 def check_text(file: str, text: str) -> list[Violation]:
     limit = _LIMITS.get(file, DEFAULT_LIMIT)
     found: list[Violation] = []
@@ -158,37 +136,12 @@ def check_text(file: str, text: str) -> list[Violation]:
             found.append(Violation(file, job, "T001", f"timeout-minutes 가 없다(상한 {limit}분)"))
             continue
         value = raw.strip("\"'")
-        cell = _CELL.fullmatch(value)
-        if cell:  # matrix 칸별 값: 적힌 칸만 `hi`, 나머지는 마지막 값 `lo`
-            arms = [
-                (m.group(1), m.group(2), int(m.group(3))) for m in _CELL_ARM.finditer(cell.group(1))
-            ]
-            lo = int(cell.group("lo"))
-            bad = [
-                f"{key}={val}: {_allowed(file, job, key, val, limit)}분"
-                for key, val, hi in arms
-                if hi > _allowed(file, job, key, val, limit)
-            ]
-            if bad or lo > limit:
-                found.append(
-                    Violation(
-                        file,
-                        job,
-                        "T003",
-                        f"timeout-minutes {raw} 가 상한을 넘는다"
-                        f"({', '.join(bad)}, 나머지 {limit}분)",
-                    )
-                )
-        elif not re.fullmatch(r"\d+", value):
+        if not re.fullmatch(r"\d+", value):
             found.append(Violation(file, job, "T002", f"timeout-minutes 를 읽을 수 없다: {raw}"))
-        else:
-            allowed = EXCEPTION_LIMIT if (file, job, "") in _EXCEPTIONS else limit
-            if int(value) > allowed:
-                found.append(
-                    Violation(
-                        file, job, "T003", f"timeout-minutes {raw} 가 상한 {allowed}분을 넘는다"
-                    )
-                )
+        elif int(value) > limit:
+            found.append(
+                Violation(file, job, "T003", f"timeout-minutes {raw} 가 상한 {limit}분을 넘는다")
+            )
     if count == 0:  # 한 job 도 못 읽으면 검사가 아무것도 안 본 것이다 — 통과로 치지 않는다
         found.append(Violation(file, "-", "T000", "job 을 하나도 찾지 못했다"))
     return found
