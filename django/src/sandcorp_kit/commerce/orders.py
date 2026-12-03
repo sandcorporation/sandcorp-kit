@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from sandcorp_kit.commerce.models import Order, OrderLine
-from sandcorp_kit.commerce.service import ORDER_KIND, SCOPE_MANAGE, SCOPE_ORDER, owner_of
+from sandcorp_kit.commerce.service import ORDER_KIND, SCOPE_ORDER, is_manager, owner_of
 from sandcorp_kit.core.errors import NotFound, NotPermitted
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.scoped import get_scoped
@@ -23,7 +23,7 @@ def resolve_order(principal: Principal, ident: str) -> Payable:
         order = get_scoped(Order, ident)
     except Order.DoesNotExist:
         raise NotFound("주문이 없다") from None
-    if order.buyer_id != owner_of(principal) and SCOPE_MANAGE not in principal.scopes:
+    if order.buyer_id != owner_of(principal) and not is_manager(principal):
         raise NotPermitted("내 주문이 아니다")
     if order.status != Order.Status.PENDING_PAYMENT:
         raise OrderNotPayable("결제할 수 없는 주문이다")

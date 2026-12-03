@@ -16,6 +16,10 @@
 | `DELETE cart/items/<sku>` | 줄 지우기 → 204 |
 | `DELETE cart` | 비우기 → 204 |
 | `POST cart/checkout` | 장바구니로 주문 만들고 비우기 → 201(주문 `id`·`total`) |
+| `GET orders` | 주문 목록(`ListSpec`) — 내 주문, `commerce.order.manage` 는 테넌트 전체 |
+| `GET orders/<id>` | 주문 하나와 줄(남의 주문은 404) |
+| `POST orders/<id>/cancel` | 결제 대기 주문 취소(주문자 또는 `commerce.order.manage`) |
+| `POST orders/<id>/fulfill` | 이행 `paid` → `fulfilled`(`commerce.order.manage`) |
 """
 
 from __future__ import annotations
@@ -27,8 +31,8 @@ from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.urls import URLPattern, path
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
-from sandcorp_kit.commerce import cart, catalog, stock
-from sandcorp_kit.commerce.lists import PRODUCTS, STOCK_MOVEMENTS
+from sandcorp_kit.commerce import cart, catalog, service, stock
+from sandcorp_kit.commerce.lists import ORDERS, PRODUCTS, STOCK_MOVEMENTS
 from sandcorp_kit.commerce.models import CartLine, Order, Product, Sku, StockMovement
 from sandcorp_kit.commerce.service import SCOPE_ORDER
 from sandcorp_kit.core.errors import InvalidArgs
@@ -98,6 +102,24 @@ def order_json(order: Order) -> dict[str, object]:
         "total": order.total,
         "currency": order.currency,
     }
+
+
+def order_detail_json(order: Order) -> dict[str, object]:
+    body = order_json(order)
+    body["buyer"] = order.buyer_id
+    body["payment"] = order.payment_id
+    body["created_at"] = order.created_at.isoformat()
+    body["lines"] = [
+        {
+            "sku": line.sku_id,
+            "product": line.product_name,
+            "option": line.option_name,
+            "unit_price": line.unit_price,
+            "quantity": line.quantity,
+        }
+        for line in order.lines.order_by("id")
+    ]
+    return body
 
 
 def product_json(product: Product, principal: Principal) -> dict[str, object]:
@@ -252,6 +274,29 @@ def commerce_urls(principal_of: PrincipalOf) -> list[URLPattern]:
         order = cart.checkout(who)
         return JsonResponse(order_json(order), status=201, json_dumps_params=_DUMPS)
 
+    @require_GET
+    def order_list(request: HttpRequest) -> JsonResponse:
+        who = principal_of(request)
+        return list_response(ORDERS, request, who, service.orders_of(who))
+
+    @require_GET
+    def order_detail(request: HttpRequest, order_id: str) -> JsonResponse:
+        who = principal_of(request)
+        order = service.get_order(who, order_id)
+        return JsonResponse(order_detail_json(order), json_dumps_params=_DUMPS)
+
+    @require_POST
+    def order_cancel(request: HttpRequest, order_id: str) -> JsonResponse:
+        who = principal_of(request)
+        order = service.cancel(who, order_id)
+        return JsonResponse(order_json(order), json_dumps_params=_DUMPS)
+
+    @require_POST
+    def order_fulfill(request: HttpRequest, order_id: str) -> JsonResponse:
+        who = principal_of(request)
+        order = service.fulfill(who, order_id)
+        return JsonResponse(order_json(order), json_dumps_params=_DUMPS)
+
     def products(request: HttpRequest) -> JsonResponse:
         return product_create(request) if request.method == "POST" else product_list(request)
 
@@ -268,4 +313,8 @@ def commerce_urls(principal_of: PrincipalOf) -> list[URLPattern]:
         path("cart/items", cart_add, name="kit-commerce-cart-add"),
         path("cart/items/<str:sku_id>", cart_item, name="kit-commerce-cart-item"),
         path("cart/checkout", cart_checkout, name="kit-commerce-cart-checkout"),
+        path("orders", order_list, name="kit-commerce-orders"),
+        path("orders/<str:order_id>", order_detail, name="kit-commerce-order"),
+        path("orders/<str:order_id>/cancel", order_cancel, name="kit-commerce-order-cancel"),
+        path("orders/<str:order_id>/fulfill", order_fulfill, name="kit-commerce-order-fulfill"),
     ]

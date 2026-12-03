@@ -64,7 +64,8 @@
 - `commerce.order.oversold` — 같은 칸. 결제는 됐지만 재고가 모자라 주문이 `refund_required` 로 쓰인 트랜잭션 안. 재고는 차감하지 않는다.
 - `commerce.order.late_paid` — 같은 칸. 취소된 주문에 결제가 늦게 도착해 `refund_required` 로 쓰인 트랜잭션 안. 재고는 차감하지 않는다.
 - `commerce.order.refunded` — `order`, `payment`, `total`, `currency`. 결속 결제가 전액 환불돼(`payments.refund.completed` 를 받아) 주문이 `refunded` 로 쓰인 트랜잭션 안. `event_id` 는 `<주문>:refunded`. 재고는 건드리지 않는다.
-- `commerce.order.fulfilled`·`commerce.order.cancelled` — 이름만 선언돼 있고 발행하는 함수는 뒤 티켓이 더한다.
+- `commerce.order.fulfilled` — `order`, `total`, `currency`. 운영자가 `paid` 주문을 `fulfilled` 로 쓴 트랜잭션 안(`event_id` = `<주문>:fulfilled`). actor 는 이행한 주체. 재고는 건드리지 않는다.
+- `commerce.order.cancelled` — `order`, `total`, `currency`. `pending_payment` 주문이 `cancelled` 로 쓰인 트랜잭션 안(`event_id` = `<주문>:cancelled`). actor 는 취소한 주체. 재고는 건드리지 않는다.
 
 ## 문서 사건 — `declare_event` 로 선언
 

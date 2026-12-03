@@ -1,6 +1,6 @@
 # commerce — 상품·재고·주문 (M15, `kit_commerce`)
 
-상품·SKU·재고·주문의 원장을 키트 DB 가 갖고, 결제는 M9(`payments`)에 맡긴다. 설계 정본은 설계 명세 「M15 상품·옵션·주문」이다. 이 문서는 지금 코드가 지키는 규약이고, 채널·이행·취소는 뒤 티켓이 더한다(아래 「범위 밖」). 이벤트: `commerce.order.*`(spec/events.md).
+상품·SKU·재고·주문의 원장을 키트 DB 가 갖고, 결제는 M9(`payments`)에 맡긴다. 설계 정본은 설계 명세 「M15 상품·옵션·주문」이다. 이 문서는 지금 코드가 지키는 규약이고, 채널 어댑터는 뒤 티켓이 더한다(아래 「범위 밖」). 이벤트: `commerce.order.*`(spec/events.md).
 
 ## 모델
 
@@ -61,7 +61,7 @@
 | `fulfill` | `paid` → `fulfilled` | |
 | `refund` | `paid`·`refund_required` → `refunded` | |
 
-끝(done) 상태 `fulfilled`·`refunded` 에서 나가는 간선은 없다. `cancelled` 가 open 인 까닭은 취소 뒤 늦게 성공한 결제(`late_pay`)가 이 상태에서 나가기 때문이다. 표 밖 이동은 `IllegalTransition`(`Conflict`). 이 판에서 코드가 쓰는 간선은 `pay`·`oversold`·`late_pay`(결제 승인 구독자)와 `refund`(환불 완료 구독자)이고, `cancel`·`fulfill` 은 표에만 있다.
+끝(done) 상태 `fulfilled`·`refunded` 에서 나가는 간선은 없다. `cancelled` 가 open 인 까닭은 취소 뒤 늦게 성공한 결제(`late_pay`)가 이 상태에서 나가기 때문이다. 표 밖 이동은 `IllegalTransition`(`Conflict`). 코드가 쓰는 간선은 `pay`·`oversold`·`late_pay`(결제 승인 구독자), `refund`(환불 완료 구독자), `cancel`·`fulfill`(아래 「취소·이행·조회」)이다.
 
 ## 주문 만들기 — `create_order(principal, lines, *, currency="KRW")`
 
@@ -141,6 +141,42 @@ group `commerce.order_refunded`. 결제를 잠근 뒤 주문을 잠그고(결제
 
 환불 정책 훅은 결제 → 주문 순으로 잠그고 트랜잭션이 끝날 때까지 쥔다. 이행(`fulfill`)은 주문 → 그 결제의 환불 행(`reserved`·`requested`·`unknown`·`completed`) 순으로 잠금 읽기를 한다. 결제 → 주문 → 환불 행의 한 방향이라 고리가 없다. 환불 완료 구독자도 결제 → 주문이다.
 
+경로별 잠금 순서(한 줄씩):
+
+| 경로 | 순서 |
+|---|---|
+| 환불 정책 훅 | 결제 → 주문 |
+| 결제 승인 구독자 | 결제 → 주문 → SKU |
+| 환불 완료 구독자 | 결제 → 주문 |
+| `fulfill` | 주문 → 환불 행(잠금 읽기). `Payment` 는 잠그지 않는다 |
+| `cancel` | 주문 |
+
+`fulfill` 은 주문을 잠근 뒤에 환불 행을 읽으므로, 환불 훅이 먼저 주문을 쥐고 있으면 그 환불이 끝나길 기다렸다가 예약된 환불 행을 보고 거부하고, 이행이 먼저면 훅이 `fulfilled` 를 보고 PG 호출 전에 거부한다. `cancel`·`fulfill` 이 결제를 잠그면 훅(결제 → 주문)과 거꾸로 서서 교착하므로 잠그지 않는다.
+
+## 취소·이행·조회 — `cancel`·`fulfill`·`orders_of`·`get_order`
+
+| 함수 | 동작 |
+|---|---|
+| `cancel(principal, order_id)` | `pending_payment` → `cancelled`. 주문자 본인 또는 `commerce.order.manage`. 남의 주문은 `NotFound`(있는지도 알리지 않는다). 결제된 주문(`paid` 등)은 `IllegalTransition`(`Conflict`) — 환불은 M9 도구다. 재고는 결제 승인 때만 움직이므로 되돌릴 것이 없다 |
+| `fulfill(principal, order_id)` | `paid` → `fulfilled`. `commerce.order.manage` 만(없으면 403). 주문을 잠근 뒤 묶인 결제의 환불 행 중 `reserved`·`requested`·`unknown`·`completed` 가 하나라도 있으면 `Conflict`(`extra.reason = refund_in_progress`). `failed` 환불만 있으면 이행된다 |
+| `orders_of(principal)` | 조회 범위. `commerce.order` 필요. `commerce.order.manage`(와일드카드 포함)·`system` 주체는 문맥 테넌트의 모든 주문, 아니면 내 주문만. 다른 테넌트의 주문은 어느 쪽에도 없다 |
+| `get_order(principal, order_id)` | 범위 안의 주문 하나. 범위 밖(남의 주문·다른 테넌트)은 `NotFound` |
+
+주문 해석기(`resolve_order`)는 `pending_payment` 가 아닌 주문을 `OrderNotPayable` 로 거부한다 — 취소·이행·환불 대기·환불된 주문은 새 결제를 시작할 수 없다. `commerce.order.manage` 는 두 마디 이상이라 `require` 가 받지 않으므로 `core.scopes.covers` 로 와일드카드를 따져 비교하고, 없으면 `audit.security.deny` 로 403 을 낸다.
+
+이행 뒤 환불은 환불 정책 훅이 `IllegalTransition` 으로 PG 호출 전에 막는다(위 「정책 훅」). 환불이 걸린 주문의 이행과 이행된 주문의 환불은 어느 쪽이 먼저든 둘 다 성공하지 않는다.
+
+HTTP(로그인 필요 → 아니면 401, `commerce.order` 없으면 403):
+
+| 경로 | 동작 |
+|---|---|
+| `GET /kit/commerce/orders` | 목록(`ListSpec` — 필터 `status`(`exact`·`in`)·`buyer_id`, 정렬 `created_at`·`total`·`status`, 기본 `-created_at`). 내 주문, 운영자는 테넌트 전체 |
+| `GET /kit/commerce/orders/{id}` | `{id, status, total, currency, buyer, payment, created_at, lines}`. 남의 주문은 404 |
+| `POST /kit/commerce/orders/{id}/cancel` | 200 `{id, status, total, currency}`. 결제된 주문은 409, 남의 주문은 404 |
+| `POST /kit/commerce/orders/{id}/fulfill` | 200 `{id, status, total, currency}`. 운영자만(아니면 403), 환불이 걸렸거나 `paid` 가 아니면 409 |
+
+관리 명령: `kit_commerce order list --tenant <slug> [--status <상태>]`, `kit_commerce order cancel|fulfill --tenant <slug> --id <주문 id>`(`system` 주체 = 운영자). 실패는 `CommandError`. 관리 화면(admin)은 두지 않는다.
+
 ## 재고 — 쓰는 곳은 `stock.py` 하나
 
 `Sku.stock` 을 바꾸는 코드는 `commerce/stock.py` 밖에 없다. 판매 차감·운영자 조정 모두 같은 한 줄을 지난다.
@@ -171,18 +207,18 @@ group `commerce.order_refunded`. 결제를 잠근 뒤 주문을 잠그고(결제
 
 ## 이벤트
 
-[`events.md`](../events.md) 「커머스 사건」. 이 판에서 발행하는 것: `created`·`paid`·`oversold`·`late_paid`·`refunded`. `fulfilled`·`cancelled` 는 이름만 선언돼 있다.
+[`events.md`](../events.md) 「커머스 사건」. 발행하는 것: `created`·`paid`·`oversold`·`late_paid`·`refunded`·`fulfilled`·`cancelled`. `fulfilled`·`cancelled` 는 전이와 같은 트랜잭션 안에서 낸다.
 
 ## 업무 감사
 
-`audit` 앱이 설치된 구성에서만 쓴다(없으면 건너뛴다). 대상 종류 `order`(재고 조정은 `sku`). 행동: `commerce.order.created`·`commerce.order.paid`·`commerce.order.oversold`·`commerce.order.late_paid`, `commerce.order.refunded`(환불 완료 구독자), 운영 알림 `commerce.order.oversold`·`commerce.order.late_paid`·`commerce.order.payment_conflict`, 반영하지 않은 환불 `commerce.order.refund_skipped`(대상 종류 `payment`, 메타 `reason`·`order_ref`·`order_status`). 재고 조정은 `commerce.stock.adjust`·`commerce.stock.restock`(대상 `sku`, 변경 `stock` 전·후와 `reason`).
+`audit` 앱이 설치된 구성에서만 쓴다(없으면 건너뛴다). 대상 종류 `order`(재고 조정은 `sku`). 행동: `commerce.order.created`·`commerce.order.paid`·`commerce.order.oversold`·`commerce.order.late_paid`, `commerce.order.refunded`(환불 완료 구독자), `commerce.order.cancelled`·`commerce.order.fulfilled`(변경 `status` 전·후), 운영 알림 `commerce.order.oversold`·`commerce.order.late_paid`·`commerce.order.payment_conflict`, 반영하지 않은 환불 `commerce.order.refund_skipped`(대상 종류 `payment`, 메타 `reason`·`order_ref`·`order_status`). 재고 조정은 `commerce.stock.adjust`·`commerce.stock.restock`(대상 `sku`, 변경 `stock` 전·후와 `reason`).
 
 ## 스코프·권한
 
 | 스코프 | 허용 |
 |---|---|
 | `commerce.order` | 주문 만들기, 내 주문 결제, 내 장바구니 |
-| `commerce.order.manage` | 남의 주문 결제(운영자) |
+| `commerce.order.manage` | 남의 주문 결제·취소·조회, 주문 이행, 테넌트 전체 주문 목록(운영자). 와일드카드(`commerce.*`)도 포함 |
 | `commerce.product` | 상품·옵션·SKU 만들기·보관·켜고 끄기, 상품 목록·조회 |
 | `commerce.cost` | 상품 원가 `cost` 읽기 |
 | `commerce.stock` | 재고 조정(`adjust`·`restock`)과 변동 장부 읽기 |
@@ -192,9 +228,9 @@ group `commerce.order_refunded`. 결제를 잠근 뒤 주문을 잠그고(결제
 | 종류 | 경우 |
 |---|---|
 | `Rejected` | 부분 환불 시도(필드 `amount`·`full_refund_only`), 수량이 양의 정수가 아님·줄 없음·SKU 없음/비활성·재고 부족·통화, 장바구니: `invalid_quantity`(필드 `quantity`)·`required`(필드 `sku`)·`empty_cart`(필드 `lines`), 상품 관리: `required`·`too_long`·`invalid_amount`·`too_many_axes`·`duplicate`(축·값 이름 겹침)·`no_options`·`axes_mismatch`·`unknown_value`·`duplicate_combination`. 보관된 상품·꺼진 SKU 는 `sku_unavailable`. 재고 조정: `invalid_delta`·`out_of_stock`(필드 `delta`), `required`·`too_long`(필드 `reason`), `invalid_key`(필드 `dedupe_key`) |
-| `NotFound` | 없는 주문(해석기), 없는 상품·SKU, 장바구니에 없는 줄(남의 줄 포함) |
-| `Conflict` | 결제할 수 없는 상태의 주문, 표 밖 전이(`IllegalTransition` — 환불 훅의 `fulfilled`·`refunded` 포함), 같은 `dedupe_key` 로 다른 내용의 재고 조정, 환불 훅의 `RefundNotAllowed`(`order_unbound`·`order_missing`) |
-| `NotPermitted` | 남의 주문, 사건·결제·주문 테넌트 불일치, `commerce.stock` 없는 재고 조정 |
+| `NotFound` | 없는 주문(해석기), 남의 주문·다른 테넌트의 주문(조회·취소), 없는 상품·SKU, 장바구니에 없는 줄(남의 줄 포함) |
+| `Conflict` | 결제할 수 없는 상태의 주문, 표 밖 전이(`IllegalTransition` — 환불 훅의 `fulfilled`·`refunded`, 결제된 주문의 취소, 이행 두 번 포함), 환불이 걸린 주문의 이행(`extra.reason = refund_in_progress`), 같은 `dedupe_key` 로 다른 내용의 재고 조정, 환불 훅의 `RefundNotAllowed`(`order_unbound`·`order_missing`) |
+| `NotPermitted` | 남의 주문 결제, `commerce.order.manage` 없는 이행, 사건·결제·주문 테넌트 불일치, `commerce.stock` 없는 재고 조정 |
 | `NeedsHuman` | 금액·통화 불일치, 결제·주문 없음, 결속 충돌, 환불 완료 합계가 결제 금액과 다름·`paid`·`refund_required` 가 아닌 주문의 환불 완료 |
 | `Transient` | 교착·잠금 시간 초과(재시도가 바닥난 재고 쓰기 포함) |
 
@@ -232,12 +268,13 @@ HTTP(스코프 `commerce.order`, 로그인 필요 → 아니면 401, 스코프 �
 - 동시성(`test_commerce_stock_race.py`): 실제 PostgreSQL·MySQL 에서 두 연결을 `Barrier` 로 맞춘다(SQLite 는 건너뜀). 마지막 한 개를 두고 판매 둘이 다투면 하나만 차감, 판매와 조정이 다투면 하나만 통과, 같은 키 두 요청은 한 번만 반영, SKU 를 반대 순서로 잠가 낸 실제 교착은 다시 시도해 둘 다 끝나고 시도가 없으면 `Transient`(재고 부족 아님), 재고 부족은 다시 시도하지 않는다.
 
 - 초과 판매(`test_commerce_oversold.py`): 전이·감사·`ProcessedEvent` 가 함께 커밋, 둘째 SKU 부족 시 첫 SKU 되돌림·`sale` 0, 환불 시작 없음, 늦은 결제·추가 결제 알림. 환불 훅·구독자(`test_commerce_refund_hook.py`): 훅의 통과·거절 전부(부분·미결속·`fulfilled`·`refunded`·추가 결제·타 테넌트·멱등 재요청에는 호출 안 됨), 구독자의 닫기·재전달·건너뜀·`NeedsHuman`, `failed` 뒤 재요청, 응답 유실 뒤 같은 키로 PG 취소 1회, M9 재조회의 `unknown` 환불 알림(결제 `paid` 포함)·24시간 미만은 알리지 않음. 동시성(`test_commerce_refund_race.py`): PostgreSQL·MySQL 에서 훅이 주문 잠금을 트랜잭션 끝까지 쥠, 같은 결제의 환불 요청 둘이 한 줄로 서서 하나만 예약, 바깥 트랜잭션 안의 세이브포인트 되돌림. 데모 시나리오는 `example/tests/test_commerce_refund_scenario.py`.
+- 취소·이행·조회(`test_commerce_order_actions.py`): 취소(주문자·운영자·남의 주문·결제된 주문·두 번·`resolve_order` 거부), 이행(운영자만·`reserved`·`requested`·`unknown`·`completed` 환불은 거부·`failed` 는 이행·두 번·결제 없는 주문), 이행 뒤 환불의 훅 거부, 일곱 사건이 전이와 한 트랜잭션에 나가고 롤백되면 남지 않음, 목록·조회 범위(내 주문·운영자 전체·다른 테넌트·필터·`NotFound`), HTTP·관리 명령 입구의 성공·거부. 동시성(`test_commerce_order_race.py`): PostgreSQL·MySQL 에서 결제 승인 × 취소(두 순서와 동시), 서로 다른 결제 둘이 한 주문에 승인, 이행 × 환불 요청(두 순서와 동시)을 두 연결로, `sleep` 없이 이벤트로 맞춘다. 데모 시나리오는 `example/tests/test_commerce_order_actions_scenario.py`.
 - 장바구니(`test_commerce_cart.py`): 담기·합산·수량 변경·지우기·비우기, 수량 거부(0·음수·bool·문자열·한도), 살 수 없는 SKU, 스코프 없음, 남의 장바구니·다른 테넌트, DB 유일·CHECK 제약, 주문 시점 가격, 체크아웃 롤백(재고 부족·꺼진 SKU·주문 뒤 실패), 빈 장바구니, HTTP 입구 전부. 데모 시나리오는 `example/tests/test_commerce_cart_scenario.py`.
 
 ## 데모(booking-settlement)
 
-교재(두 축·SKU 4개)·볼펜(옵션 없음)을 SKU 단위로 주문하고, 보관된 상품·꺼진 SKU 는 거부된다(`example/tests/test_commerce_catalog_scenario.py`). 상품 하나(옵션 없음, SKU 하나) → 주문 → fake 결제 → 주문 `paid`·재고 감소·재고 기록. 결제 사이에 재고가 줄어 모자라면 주문은 `refund_required` 로 가고 재고·장부는 그대로이며, 운영자가 M9 로 전액 환불하면 주문이 `refunded` 로 닫히고(재고는 그대로), 운영자가 `restock` 조정으로 복구한다. 이행된 주문·부분 환불은 환불 훅이 막는다. 같은 결제 사건을 다시 배달해도 재고는 그대로, 수량 0·음수는 거부, 같은 SKU 두 줄은 한 줄로 합쳐진다.
+교재(두 축·SKU 4개)·볼펜(옵션 없음)을 SKU 단위로 주문하고, 보관된 상품·꺼진 SKU 는 거부된다(`example/tests/test_commerce_catalog_scenario.py`). 상품 하나(옵션 없음, SKU 하나) → 주문 → fake 결제 → 주문 `paid`·재고 감소·재고 기록. 결제 사이에 재고가 줄어 모자라면 주문은 `refund_required` 로 가고 재고·장부는 그대로이며, 운영자가 M9 로 전액 환불하면 주문이 `refunded` 로 닫히고(재고는 그대로), 운영자가 `restock` 조정으로 복구한다. 이행된 주문·부분 환불은 환불 훅이 막는다. 강사(`teacher`)는 결제 대기 주문을 취소하고 내 주문만 보며(남의 주문은 404), 원장(`director`)은 테넌트 전체 주문을 보고 결제된 주문을 이행한다. 이행된 주문의 환불은 PG 호출 전에 막히고, 환불이 걸린 주문은 이행되지 않는다. 같은 결제 사건을 다시 배달해도 재고는 그대로, 수량 0·음수는 거부, 같은 SKU 두 줄은 한 줄로 합쳐진다.
 
 ## 범위 밖
 
-이 판에 없는 것: 채널 어댑터, 취소·이행 서비스 함수, 자동 환불, 주문 쪽 HTTP·관리 화면. 설계의 범위 밖(쿠폰·배송·다통화·세금·복식부기 등)은 설계 명세를 따른다.
+이 판에 없는 것: 채널 어댑터, 자동 환불, 주문 관리 화면(admin). 설계의 범위 밖(쿠폰·배송·다통화·세금·복식부기 등)은 설계 명세를 따른다.

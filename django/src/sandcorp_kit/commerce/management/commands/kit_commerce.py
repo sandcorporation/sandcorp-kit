@@ -1,5 +1,5 @@
 """상품 운영 명령 — `kit_commerce product add|list|archive|restore`·`kit_commerce sku add|active`·
-`kit_commerce stock adjust|list`.
+`kit_commerce stock adjust|list`·`kit_commerce order list|cancel|fulfill`.
 
 테넌트마다 따로 돈다(`--tenant <slug>`). 옵션 축은 `--axis 이름=값1,값2`(최대 3번)로 준다.
 """
@@ -10,8 +10,8 @@ from argparse import ArgumentParser
 
 from django.core.management.base import CommandError
 
-from sandcorp_kit.commerce import catalog, stock
-from sandcorp_kit.commerce.models import Product, StockMovement
+from sandcorp_kit.commerce import catalog, service, stock
+from sandcorp_kit.commerce.models import Order, Product, StockMovement
 from sandcorp_kit.core.commands import KitCommand
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
@@ -61,6 +61,12 @@ class Command(KitCommand):
         inventory.add_argument("--restock", action="store_true", help="환불·반품 뒤 재입고")
         inventory.add_argument("--key", default=None, help="같은 요청을 한 번만 반영하는 키")
 
+        orders = sub.add_parser("order", help="주문 조회·취소·이행")
+        orders.add_argument("what", choices=("list", "cancel", "fulfill"))
+        orders.add_argument("--tenant", required=True, help="테넌트 slug")
+        orders.add_argument("--id", default="", help="cancel·fulfill 대상 주문 id")
+        orders.add_argument("--status", default="", help="list 를 상태로 거르기")
+
     def handle(self, *args: object, **options: object) -> None:
         try:
             tenant = Tenant.objects.get(slug=str(options["tenant"]))
@@ -72,6 +78,8 @@ class Command(KitCommand):
                 self._product(who, options)
             elif options["action"] == "stock":
                 self._stock(who, options)
+            elif options["action"] == "order":
+                self._order(who, options)
             else:
                 self._sku(who, options)
 
@@ -130,3 +138,16 @@ class Command(KitCommand):
             dedupe_key=options["key"],
         )
         self.stdout.write(f"{movement.pk} {movement.sku_id} {movement.cause} {movement.delta:+d}")
+
+    def _order(self, who: object, options: dict[str, object]) -> None:
+        what = str(options["what"])
+        if what == "list":
+            rows = Order.objects.order_by("-created_at", "-id")
+            if options["status"]:
+                rows = rows.filter(status=str(options["status"]))
+            for row in rows:
+                self.stdout.write(f"{row.pk} {row.status} {row.total} {row.buyer_id}")
+            return
+        act = service.cancel if what == "cancel" else service.fulfill
+        row = act(who, str(options["id"]))  # type: ignore[arg-type]
+        self.stdout.write(f"{row.pk} {row.status}")
