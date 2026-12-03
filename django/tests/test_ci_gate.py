@@ -303,8 +303,8 @@ def test_workflow_web_starts_next_servers_after_the_build_and_playwright_reuses_
 
 
 def test_workflow_vendor_caches_the_ui_dist_and_the_third_party_downloads() -> None:
-    """묶음 만들기의 큰 두 토막(tsc 와 레지스트리 왕복)을 캐시한다(#192) — `ui/dist` 는 `ui/` 내용 해시 키로,
-    제3자 의존성은 주 단위 키로 받아 두고 묶음 만드는 쪽이 잠금 해시를 확인한다."""
+    """묶음 만들기의 큰 두 토막(tsc·레지스트리 왕복)을 캐시한다(#192) — `ui/dist` 는 `ui/` 내용 해시
+    키로, 제3자 의존성은 주 단위 키로 받아 두고 묶음 만드는 쪽이 잠금 해시를 확인한다."""
     text = WORKFLOW.read_text(encoding="utf-8")
     vendor = text[text.index("\n  vendor:") : text.index("\n  ops:")]
 
