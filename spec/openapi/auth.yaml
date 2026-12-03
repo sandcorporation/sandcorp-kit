@@ -304,7 +304,7 @@ paths:
         - {name: nonce, in: query, schema: {type: string}}
       responses:
         "200": {description: 동의 화면}
-        "302": {description: "`code`·`state` 또는 `error`(invalid_request·invalid_target·invalid_scope·access_denied)"}
+        "302": {description: "`code`·`state` 또는 `error`(invalid_request·invalid_target·invalid_scope·access_denied). CIMD 클라이언트는 청한 스코프를 허용 목록과의 교집합으로 줄이고, 비면 invalid_scope"}
         "400": {$ref: "#/components/responses/OAuthError"}
     post:
       tags: [auth-server]

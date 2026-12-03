@@ -56,6 +56,7 @@ SANDCORP_KIT["AUTH"] = {
 `PROTECTED_PATHS` 가 접두 목록이 아니면(문자열 하나, `/` 로 시작하지 않는 값) `kit_auth.E003`, `RESOURCES`·MCP `RESOURCE`·`TRUSTED_ISSUERS[i].audience`(절대 URI 일 때, `resource_server` 모드에서) 의 경로가 접두 밖이면 경고 `kit_auth.W007`(그 자원은 Bearer 를 받지 못한다).
 `ON_BEARER_REJECTED` 가 불러올 수 있는 함수 경로가 아니면 `kit_auth.E005`. `REFRESH_REUSE_GRACE` 가 0~300 의 정수가 아니면 `kit_auth.E006`. `TRUSTED_ISSUERS[i].typ` 이 문자열도 비어 있지 않은 문자열 목록도 아니면 `kit_auth.E007`, `TRUSTED_ISSUERS[i].check_nbf` 가 불리언이 아니면 `kit_auth.E008`.
 `TRUSTED_ISSUERS[i].scopes_supported` 가 스코프 이름(RFC 6750 `scope-token`) 목록이 아니면 `kit_auth.E011`, `ALLOW_FEDERATED_USER` 가 불러올 수 있는 함수 경로가 아니면 `kit_auth.E012`.
+`SCOPES` 가 목록(문자열 하나는 아니다)이 아니거나 원소가 RFC 6750 `scope-token` 이 아니면 `kit_auth.E013`.
 `ALLOW_SOCIAL_LOGIN` 이 불러올 수 있는 함수 경로가 아니면 `kit_auth.E009`. `PROVIDERS[이름]` 에 `type` 이 있는데 `"oidc"` 가 아니거나 프리셋 이름이거나, `issuer` 가 https 주소가 아니거나, `id_token_alg` 가 `RS256`·`EdDSA` 가 아니거나, `scope` 에 `openid` 가 없으면 `kit_auth.E010`.
 `LOGIN_ID_IN_AUDIT` 이 `raw`·`hash`·`omit` 이 아니면 기동 때 오류 `kit_auth.E002`
 (조회 시점이 아니다 — 검사를 건너뛰고 잘못된 값이 와도 원문은 남기지 않는다, 곧 `omit` 처럼 닫힌다).
@@ -289,14 +290,14 @@ RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected
 `scopes_supported` — 클라이언트가 이 자원에 청할 스코프 이름. 목록이 비면 필드를 내지 않는다.
 
 - 키트 자신이 발급하는 자원(`RESOURCES`): `AUTH["SCOPES"]`.
-- 신뢰 발급자의 자원: `TRUSTED_ISSUERS[i]["scopes_supported"]` — **발급자 쪽 바깥 이름**을 적는다(`scope_map` 을 거친 키트 이름이 아니다). 없으면 그 발급자의 몫은 없다. 이름은 RFC 6750 `scope-token`(공백·`"`·`\`·비 ASCII 없음, `kit_auth.E011`)이라 이스케이프하지 않는다. `AUTH["SCOPES"]` 에서 그 꼴이 아닌 값은 빠진다.
+- 신뢰 발급자의 자원: `TRUSTED_ISSUERS[i]["scopes_supported"]` — **발급자 쪽 바깥 이름**을 적는다(`scope_map` 을 거친 키트 이름이 아니다). 없으면 그 발급자의 몫은 없다. 이름은 RFC 6750 `scope-token`(공백·`"`·`\`·비 ASCII 없음, `kit_auth.E011`)이라 이스케이프하지 않는다. `AUTH["SCOPES"]`(`kit_auth.E013`)와 코드(`register_issuer`)로 넣은 issuer 의 값에서 그 꼴이 아닌 것은 빠진다. 목록이 아닌 값(문자열 하나)은 아무것도 알리지 않는다 — 인가 서버 메타데이터 `scopes_supported` 도 같다(`openid` 만 남는다).
 - 한 경로를 여러 발급자가 같이 쓰면 **합집합**(중복 없이 정렬)이다. 발급자마다 이름이 다르면 클라이언트가 목록 전체를 한 인가 서버에 청해 `invalid_scope` 를 받을 수 있으니 자원을 나누거나 이름을 맞춘다.
-- 키트 인가 서버는 클라이언트에게 허용되지 않은 스코프가 하나라도 섞인 요청을 거부한다. CIMD 클라이언트가 목록 전체를 청한다면 `CIMD_SCOPES` 가 `SCOPES` 를 덮어야 한다.
+- 목록은 클라이언트와 무관하다. 키트 인가 서버의 CIMD 클라이언트가 통째로 청하면 허용된 것만 발급한다(아래 「CIMD」 스코프 축소). 등록한 클라이언트는 허용되지 않은 스코프가 하나라도 섞인 요청을 거부한다.
 
-**챌린지.** 401 의 `WWW-Authenticate` 는 같은 목록을 `scope="a b"` 로 싣는다(목록이 비면 `scope=` 없음). 403 `insufficient_scope`(MCP, mcp.md 「스코프」)의 `scope=` 는 **토큰 발급자가 아는 이름**만 싣는다.
+**챌린지.** 401 의 `WWW-Authenticate` 는 같은 목록을 `scope="a b"` 로 싣는다(목록이 비면 `scope=` 없음). 403 `insufficient_scope` 에 싣는 스코프 이름은 **토큰 발급자가 아는 이름**뿐이다. 자리 셋이 같은 이름을 쓴다: MCP 의 `scope=`·JSON-RPC `data.scope`(mcp.md 「스코프」), REST 오류 본문의 `message`(`<이름> 스코프가 없다`, 이름을 못 정하면 `스코프가 없다`). 토큰은 요청에 붙은 검증된 것(`BearerMiddleware`)이고, 없으면 키트 스코프 그대로다. REST 에서 앱이 직접 지은 문장은 바꾸지 않는다. 보안 기록의 동작 이름은 키트 스코프다.
 
 - `scope_map`·`scopes_supported` 가 없는 발급자와 키트 자신: 이름이 같으니 요구 스코프 그대로.
-- 둘 중 하나라도 있는 발급자: 알린 이름(`scopes_supported`, 없으면 `scope_map` 의 키) 가운데 매핑 뒤 값이 요구 스코프를 덮는 **가장 좁은 것 하나**. 덮는 이름이 없거나, 서로 더 좁지 않은 것이 둘 이상이면 `scope=` 를 싣지 않는다(키트 이름으로 되돌아가지 않는다).
+- 둘 중 하나라도 있는 발급자: 알린 이름(`scopes_supported`, 없으면 `scope_map` 의 키) 가운데 매핑 뒤 값이 요구 스코프를 덮는 **가장 좁은 것 하나**. 덮는 이름이 없거나, 서로 더 좁지 않은 것이 둘 이상이거나, 고른 이름이 `scope-token` 이 아니면 싣지 않는다(키트 이름으로 되돌아가지 않는다).
 
 `BearerMiddleware` 는 요청 경로가 속한 `RESOURCES` 항목(경로 접두가 가장 긴 것)을 audience 로 검증한다 — `/api` 용 토큰은 `/mcp` 에서 `audience` 로 거부. `/oauth/`·`/.well-known/` 은 건너뛴다.
 
@@ -326,7 +327,7 @@ RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected
 | authorize: 클라이언트·`redirect_uri`(등록값과 정확히 같음) | 400 `invalid_client`·`invalid_request`(리다이렉트하지 않음) |
 | authorize: `code_challenge_method=S256` 와 `code_challenge` | 리다이렉트 `invalid_request` |
 | authorize: `resource` 가 정확히 하나이고 `RESOURCES` 안 | 리다이렉트 `invalid_target` |
-| authorize: 스코프가 클라이언트 `allowed_scopes`(+`openid`) 안 | 리다이렉트 `invalid_scope` |
+| authorize: 스코프가 클라이언트 `allowed_scopes`(+`openid`) 안. CIMD 클라이언트는 겹치는 것이 하나라도 있으면 된다(「CIMD」 스코프 축소). `scope` 가 없거나 비면 거부 | 리다이렉트 `invalid_scope` |
 | authorize: 동의 거부 | 리다이렉트 `access_denied` |
 | token: 코드 1회(5분), 클라이언트·`redirect_uri` 같음, `code_verifier` | 400 `invalid_grant`. 쓴 코드를 다시 내면 그 grant 를 회수한다 |
 | token: `resource` 는 선택(RFC 8707). 없으면 authorize 때 묶인 자원을 쓴다. 주면 정확히 하나이고 authorize 때와 같아야 한다(코드·리프레시 모두) — 등록 안 된 값도 다른 값이다 | 400 `invalid_target` |
@@ -386,6 +387,8 @@ RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected
 
 OAuth Client ID Metadata Document. `CIMD: True` 면 `client_id` 가 `https://` 주소인 요청은 그 주소의 문서로 공개 클라이언트(`OAuthClient`, `allowed_scopes = CIMD_SCOPES`, 제3자)를 만든다/고친다. 문서는 `Cache-Control: max-age`(최대 24시간)만큼 다시 받지 않는다.
 
+**스코프 축소**(RFC 6749 3.3). CIMD 클라이언트의 authorize 는 청한 스코프와 `allowed_scopes`(+`openid`)의 **교집합**으로 줄여 발급한다. 교집합이 비면 `invalid_scope`. 동의 화면·기억하는 동의·인가 코드·토큰 응답의 `scope`·액세스 토큰은 모두 줄인 목록이다. 리프레시는 줄인 목록 안에서만 청할 수 있다(밖이면 `invalid_scope`). 줄였으면 코드를 낼 때마다 `auth.scope.narrowed` 를 남긴다. 등록한 클라이언트(`OAuthClient` 를 직접 만든 것)는 줄이지 않는다.
+
 받기(`cimd.SafeFetcher` — 관문 `core.outbound.public(Limits.METADATA)`, core.md 「안전한 외부 HTTP」) — 단계와 거부 사유:
 
 | 검사 | 사유 |
@@ -442,6 +445,7 @@ OAuth Client ID Metadata Document. `CIMD: True` 면 `client_id` 가 `https://` �
 | `auth.token.reuse_detected` | 보안 기록, `meta.reason` = `refresh_reuse`(`meta.client_id`, `meta.family`) |
 | `auth.token.rotation_undone` | 보안 기록, `meta.reason` = `rotation_undone`(`meta.family`) — redis·memory 에서 응답을 못 낸 회전을 되돌렸다(「상태 백엔드」 「회전과 DB 트랜잭션」). 토큰·해시는 담지 않는다 |
 | `auth.consent.granted`·`auth.consent.revoked` | 변경 기록(대상 `consent`, `changes.scopes`, `meta.client_id`) |
+| `auth.scope.narrowed` | 변경 기록(대상 `client`, `changes.scopes` = [청한 것, 발급한 것], `meta.client_id`). 청한 것은 앞 50개, 이름마다 100자까지 |
 | `auth.key.revoked` | 변경 기록(대상 `signingkey` kid, `meta.alg`) |
 | `auth.cimd.rejected` | 보안 기록, `meta.reason` = 「CIMD」 표의 사유(`meta.client_id`) |
 

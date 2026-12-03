@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar, Literal
 
@@ -59,9 +59,11 @@ class KitError(Exception):
         """응답에 더할 머리(`WWW-Authenticate`·`Retry-After`). 기본은 없음."""
         return {}
 
-    def response(self) -> JsonResponse:
+    def response(self, message: str | None = None) -> JsonResponse:
+        """오류 형식 응답. `message` 를 주면 예외 문장 대신 그것을 싣는다."""
+        shown = str(self) if message is None else message
         response = error_response(
-            self.code, str(self), self.status, fields=self.fields, extra=self.extra
+            self.code, shown, self.status, fields=self.fields, extra=self.extra
         )
         for name, value in self.headers().items():
             response[name] = value
@@ -191,6 +193,13 @@ class InsufficientScope(NotPermitted):
     status = 403
     security = True
     audit: ClassVar[str] = "denied"
+    # 문장을 키트가 이 스코프 이름으로 지었을 때만(`audit.security.deny`). 응답할 때 이름을
+    # 요청의 토큰 발급자 쪽 이름으로 바꾼다(`register_scope_namer`).
+    scope: str = ""
+
+    @staticmethod
+    def sentence(name: str | None) -> str:
+        return "스코프가 없다" if name is None else f"{name} 스코프가 없다"
 
 
 class InvalidArgs(Rejected):
@@ -341,10 +350,21 @@ def _validation_message(exc: ValidationError) -> str:
     return "; ".join(str(message) for message in exc.messages) or "입력이 틀렸다"
 
 
+ScopeNamer = Callable[["HttpRequest", str], "str | None"]
+_scope_namers: list[ScopeNamer] = []
+
+
+def register_scope_namer(namer: ScopeNamer) -> None:
+    """거부 문장에 실을 스코프 이름을 고르는 함수(키트 `kit_auth`). None 이면 이름을 싣지 않는다."""
+    _scope_namers[:] = [namer]
+
+
 def http_answer(request: HttpRequest, error: KitError) -> JsonResponse:
     """키트 오류의 HTTP 응답 — 상태·본문 + `headers()`. 받는 쪽(감사)이 보안 기록을 남기도록
     `kit_error_answered` 를 보낸다."""
     kit_error_answered.send(sender=type(error), request=request, error=error)
+    if isinstance(error, InsufficientScope) and error.scope and _scope_namers:
+        return error.response(error.sentence(_scope_namers[0](request, error.scope)))
     return error.response()
 
 

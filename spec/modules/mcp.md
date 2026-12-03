@@ -133,8 +133,8 @@ ASGI 로 서비스하고 `Tool.handler`·`preview` 가 코루틴인 앱을 위�
 
 `tools/list` 와 `tools/call` 모두 실효 스코프(토큰 스코프 ∩ 역할, perm.md)로 본다. 도구 목록이 스코프와 무관하게 고정이어야 하는 클라이언트(도구 스키마 불변·동등성 확인)는 `MCP["LIST"] = "all"` 로 `tools/list` 만 거르지 않게 한다 — 기본 `"visible"` 은 지금처럼 거른다. `tools/call` 의 스코프 검사는 **어느 쪽이든 그대로**다(스코프 없는 주체의 `initialize`·`ping` 도 불변). 알 수 없는 값은 시스템 검사 `kit_mcp.E004`, 검사를 건너뛴 런타임에서는 가장 좁게(`visible`) 닫고 운영 알림 `kit_ops_alert`(경계 `mcp-list`). 스코프 밖 도구를 부르면:
 
-- 단일 요청: HTTP **403**, `WWW-Authenticate: Bearer error="insufficient_scope", scope="<토큰 발급자가 아는 이름>", resource_metadata="…"`(이름은 auth.md 「보호 자원 메타데이터」 챌린지 — 하나로 못 정하면 `scope=` 없음. 본문의 `data.scope` 는 도구의 키트 스코프 그대로이고, `PRINCIPAL_RESOLVER` 를 쓰면 헤더도 도구 스코프다)
-  (MCP 2025-11-25 「Scope Challenge」), 본문은 JSON-RPC 오류 `-32003`, `data = {"error": "insufficient_scope", "scope": …}`.
+- 단일 요청: HTTP **403**, `WWW-Authenticate: Bearer error="insufficient_scope", scope="<토큰 발급자가 아는 이름>", resource_metadata="…"`(이름은 auth.md 「보호 자원 메타데이터」 챌린지 — 요청에 붙은 검증된 토큰의 발급자 이름이고, 하나로 못 정하면 `scope=` 없음. `PRINCIPAL_RESOLVER` 를 써도 `BearerMiddleware` 가 토큰을 붙였으면 같고, 토큰이 없으면 도구 스코프다)
+  (MCP 2025-11-25 「Scope Challenge」), 본문은 JSON-RPC 오류 `-32003`, `data = {"error": "insufficient_scope", "scope": …}` — `data.scope` 는 헤더의 `scope=` 와 같은 이름이고, 헤더가 싣지 않으면 키가 없다.
 - 배치 안: 그 자리에 같은 JSON-RPC 오류(배치 전체는 200).
 - 보안 기록: 동작 이름 = 도구 스코프, 사유 `scope`, `meta = {tool, via: "mcp", outcome: "denied"}`.
 

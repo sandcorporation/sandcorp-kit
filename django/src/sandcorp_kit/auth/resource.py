@@ -36,6 +36,7 @@ from sandcorp_kit.auth.tokens import (
     TokenRejected,
     TrustedIssuer,
     is_scope_token,
+    scope_names,
     trusted_issuers,
     validate_access_token,
 )
@@ -90,11 +91,10 @@ def _advertised(found: Sequence[tuple[str, TrustedIssuer]]) -> list[str]:
     """그 자원에 청할 수 있다고 알리는 이름(발급자별 합집합). 키트 자신은 `AUTH["SCOPES"]`."""
     names: set[str] = set()
     for _, issuer in found:
-        if issuer.local:
-            local = cast(Sequence[object], auth_settings().scopes)
-            names.update(cast(str, name) for name in local if is_scope_token(name))
-        else:
-            names.update(issuer.scopes_supported)
+        # 설정 점검(E011·E013)을 지나지 않는 값(`register_issuer`)도 있어 여기서 거른다.
+        names.update(
+            scope_names(auth_settings().scopes if issuer.local else issuer.scopes_supported)
+        )
     return sorted(names)
 
 
@@ -112,10 +112,21 @@ def www_authenticate(
     return "Bearer " + ", ".join(fields)
 
 
-def insufficient_scope_challenge(resource: str, access: AccessToken | None, scope: str) -> str:
-    """403 챌린지. `scope=` 에는 토큰 발급자가 아는 이름만 — 하나로 못 정하면 싣지 않는다.
-    `access` 가 없으면(앱의 주체 해석기) 바꿀 근거가 없어 `scope` 그대로다."""
-    name = scope if access is None else access.issuer.outside_scope(scope)
+def outside_scope_name(request: HttpRequest | None, scope: str) -> str | None:
+    """거부 응답(403 헤더·MCP `data.scope`·REST 문장)에 싣는 `scope` 의 이름.
+
+    요청에 붙은 검증된 토큰(`ACCESS_TOKEN_ATTR` — 앱의 주체 해석기를 써도 `BearerMiddleware` 가
+    붙인다)의 발급자가 아는 이름이다. 하나로 못 정하거나 실을 수 없는 이름이면 None(싣지 않는다).
+    토큰이 없으면 바꿀 근거가 없어 `scope` 그대로다."""
+    access = cast(AccessToken | None, getattr(request, ACCESS_TOKEN_ATTR, None))
+    if access is None:
+        return scope
+    name = access.issuer.outside_scope(scope)
+    return name if is_scope_token(name) else None
+
+
+def insufficient_scope_challenge(resource: str, name: str | None) -> str:
+    """403 챌린지. `name` 은 `outside_scope_name` 의 값 — None 이면 `scope=` 를 싣지 않는다."""
     return www_authenticate(resource, "insufficient_scope", scopes=[] if name is None else [name])
 
 

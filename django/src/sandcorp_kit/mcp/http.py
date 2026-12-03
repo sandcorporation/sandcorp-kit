@@ -221,9 +221,7 @@ def _single(payload: object, session: Session) -> HttpResponse:
         response = handle(cast(Message, payload), session)
     except ScopeChallenge as challenge:
         answer = _json(challenge.response, 403)
-        answer["WWW-Authenticate"] = insufficient_scope_challenge(
-            conf.resource(), session.context.access, challenge.scope
-        )
+        answer["WWW-Authenticate"] = insufficient_scope_challenge(conf.resource(), challenge.name)
         return answer
     return _json(response)
 
