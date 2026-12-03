@@ -8,4 +8,7 @@ class CommerceConfig(AppConfig):
 
     def ready(self) -> None:
         # 적재가 전이표·사건·주문 해석기·환불 정책을 등록한다(봉인 전)
-        from sandcorp_kit.commerce import orders, refunds, service  # noqa: F401
+        from sandcorp_kit.commerce import channel, orders, refunds, service  # noqa: F401
+        from sandcorp_kit.core import outbox
+
+        outbox.register(channel.TOPIC, channel.SyncHandler())

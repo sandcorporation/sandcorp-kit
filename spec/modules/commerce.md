@@ -205,6 +205,19 @@ HTTP(로그인 필요 → 아니면 401, `commerce.order` 없으면 403):
 | 관리 화면 | 변동 장부 읽기 전용 목록(추가·고치기·지우기 없음) |
 | 데모 | 원장(`director`)이 볼펜 재고를 조정하고 장부 목록에서 본다. 강사(`teacher`)는 403 |
 
+## 판매 채널 — 상품·재고를 바깥 채널에 맞춘다
+
+Slot `commerce.channel`(keyed·테넌트별, 키는 채널 이름) 의 어댑터는 `fake` 하나뿐이고 실제 외부 채널 어댑터는 없다. 정본은 키트의 `Product`·`Sku` 이고 채널은 사본이다.
+
+- **어댑터**: `push_product(product)`, `push_stock(sku_id, stock, revision)`. `revision` 은 `Sku.stock_revision` 이고 **(SKU id, revision) 이 멱등 키**다. 채널은 SKU 별로 받은 가장 높은 `revision` 보다 낮거나 같은 쓰기를 무시한다(역순·재전달에 안전). `product` 에는 원가(`cost`)를 싣지 않고 재고도 싣지 않는다 — 재고는 `push_stock` 으로만 간다.
+- **변경이 작업이 된다**: 재고가 바뀌면(`stock.apply_delta` — 판매 차감·운영자 조정) 같은 트랜잭션에서, 상품·SKU 가 바뀌면(`catalog`) 같은 트랜잭션에서 Outbox 행(주제 `commerce.channel.sync`)을 쓴다. 묶인 채널마다 한 줄이다. 재고 작업의 멱등 키는 `stock:{채널}:{SKU}:{revision}`(같은 변경은 한 줄, 다음 변경은 따로), 상품 작업은 변경마다 한 줄. **주문·결제 트랜잭션 안에서는 채널을 부르지 않는다** — 채널 호출은 워커만 하고 행 잠금 밖에서 한다.
+- **보낼 때 최신 값을 읽는다**: 재고 작업은 작업에 실린 값이 아니라 보내는 순간의 SKU 재고와 `revision` 을 읽어 보낸다. 그래서 응답이 사라진 뒤 재전달돼도, 옛 작업이 늦게 재시도돼도 채널에는 최신 재고가 남는다. 채널별 마지막 반영 기록(`ChannelSync`: 채널·종류(`stock`·`product`)·대상 id·`revision`·`stock`·반영 시각, 채널·종류·대상 유일)이 이미 같거나 높은 `revision` 이면 호출하지 않으며, 기록의 `revision` 은 내려가지 않는다. 상품 작업은 상품을 보낸 뒤 그 SKU 들의 재고도 같은 길로 보낸다.
+- **묶인 채널만**: 설정·테넌트 바인딩이 없는 채널(암묵 fake)은 작업을 만들지 않는다. 설정이 잘못돼 해석에 실패하는 채널은 작업을 만들고 워커에서 실패로 눈에 보인다. 테넌트마다 따로 해석하니 다른 테넌트의 채널로 나가지 않는다.
+- **실패**: 워커의 기존 갈래를 그대로 쓴다. `Transient` 는 재시도, `Rejected` 계열은 포기(`dead`), `NeedsHuman` 은 미확정(`unknown`) — 미확정 재조회는 반영 기록으로 판정한다(최신이면 끝, 아니면 다시 보낸다). 채널이 죽어 있어도 주문·결제는 막히지 않고, 살아난 뒤 워커가 최신 값으로 따라잡는다.
+- **다시 보내기**: `channel.resync(principal, product_id, force=False)` 가 상품(과 SKU 재고)을 채널마다 다시 보내는 작업을 쌓고 쌓은 수를 돌려준다. 스코프 `commerce.product` 가 필요하고 시스템 주체(관리 명령)는 통과한다. `force` 는 이 상품 SKU 의 반영 기록을 지워 같은 `revision` 도 다시 보낸다(채널이 값을 잃었을 때). 묶인 채널이 없으면 `Rejected`(`no_channel`), 없는 상품이면 `NotFound`.
+- **입구**: 워커(`commerce.channel.sync`), 관리 명령 `kit_commerce channel status|resync`(`--tenant` 필수, `resync` 는 `--product` 필요·`--force`). `status` 는 `channels <묶인 채널들 또는 ->` 와 채널별 반영 기록(`{채널} {종류} {대상} rev=N stock=N`)을 보여 준다. HTTP 입구는 없다.
+- 데모(`DEMO_MODE`)는 채널 `market` 을 `fake` 로 묶는다. fake 채널의 가게 상태(상품 목록·SKU 별 재고·받은 최고 `revision`)와 호출 기록은 `commerce.fake_channel` 에 있고 시험이 읽는다.
+
 ## 이벤트
 
 [`events.md`](../events.md) 「커머스 사건」. 발행하는 것: `created`·`paid`·`oversold`·`late_paid`·`refunded`·`fulfilled`·`cancelled`. `fulfilled`·`cancelled` 는 전이와 같은 트랜잭션 안에서 낸다.
@@ -219,7 +232,7 @@ HTTP(로그인 필요 → 아니면 401, `commerce.order` 없으면 403):
 |---|---|
 | `commerce.order` | 주문 만들기, 내 주문 결제, 내 장바구니 |
 | `commerce.order.manage` | 남의 주문 결제·취소·조회, 주문 이행, 테넌트 전체 주문 목록(운영자). 와일드카드(`commerce.*`)도 포함 |
-| `commerce.product` | 상품·옵션·SKU 만들기·보관·켜고 끄기, 상품 목록·조회 |
+| `commerce.product` | 상품·옵션·SKU 만들기·보관·켜고 끄기, 상품 목록·조회, 판매 채널로 상품 다시 보내기 |
 | `commerce.cost` | 상품 원가 `cost` 읽기 |
 | `commerce.stock` | 재고 조정(`adjust`·`restock`)과 변동 장부 읽기 |
 
@@ -227,12 +240,12 @@ HTTP(로그인 필요 → 아니면 401, `commerce.order` 없으면 403):
 
 | 종류 | 경우 |
 |---|---|
-| `Rejected` | 부분 환불 시도(필드 `amount`·`full_refund_only`), 수량이 양의 정수가 아님·줄 없음·SKU 없음/비활성·재고 부족·통화, 장바구니: `invalid_quantity`(필드 `quantity`)·`required`(필드 `sku`)·`empty_cart`(필드 `lines`), 상품 관리: `required`·`too_long`·`invalid_amount`·`too_many_axes`·`duplicate`(축·값 이름 겹침)·`no_options`·`axes_mismatch`·`unknown_value`·`duplicate_combination`. 보관된 상품·꺼진 SKU 는 `sku_unavailable`. 재고 조정: `invalid_delta`·`out_of_stock`(필드 `delta`), `required`·`too_long`(필드 `reason`), `invalid_key`(필드 `dedupe_key`) |
-| `NotFound` | 없는 주문(해석기), 남의 주문·다른 테넌트의 주문(조회·취소), 없는 상품·SKU, 장바구니에 없는 줄(남의 줄 포함) |
+| `Rejected` | 부분 환불 시도(필드 `amount`·`full_refund_only`), 수량이 양의 정수가 아님·줄 없음·SKU 없음/비활성·재고 부족·통화, 장바구니: `invalid_quantity`(필드 `quantity`)·`required`(필드 `sku`)·`empty_cart`(필드 `lines`), 상품 관리: `required`·`too_long`·`invalid_amount`·`too_many_axes`·`duplicate`(축·값 이름 겹침)·`no_options`·`axes_mismatch`·`unknown_value`·`duplicate_combination`. 보관된 상품·꺼진 SKU 는 `sku_unavailable`. 재고 조정: `invalid_delta`·`out_of_stock`(필드 `delta`), `required`·`too_long`(필드 `reason`), `invalid_key`(필드 `dedupe_key`), 판매 채널: 묶인 채널 없음 `no_channel`(필드 `channel`), 알 수 없는 채널 작업 종류 |
+| `NotFound` | 없는 주문(해석기), 채널 다시 보내기의 없는 상품, 남의 주문·다른 테넌트의 주문(조회·취소), 없는 상품·SKU, 장바구니에 없는 줄(남의 줄 포함) |
 | `Conflict` | 결제할 수 없는 상태의 주문, 표 밖 전이(`IllegalTransition` — 환불 훅의 `fulfilled`·`refunded`, 결제된 주문의 취소, 이행 두 번 포함), 환불이 걸린 주문의 이행(`extra.reason = refund_in_progress`), 같은 `dedupe_key` 로 다른 내용의 재고 조정, 환불 훅의 `RefundNotAllowed`(`order_unbound`·`order_missing`) |
 | `NotPermitted` | 남의 주문 결제, `commerce.order.manage` 없는 이행, 사건·결제·주문 테넌트 불일치, `commerce.stock` 없는 재고 조정 |
 | `NeedsHuman` | 금액·통화 불일치, 결제·주문 없음, 결속 충돌, 환불 완료 합계가 결제 금액과 다름·`paid`·`refund_required` 가 아닌 주문의 환불 완료 |
-| `Transient` | 교착·잠금 시간 초과(재시도가 바닥난 재고 쓰기 포함) |
+| `Transient` | 교착·잠금 시간 초과(재시도가 바닥난 재고 쓰기 포함), 채널 일시 장애(워커가 다시 시도) |
 
 ## 장바구니 — `cart.py`
 
@@ -269,12 +282,13 @@ HTTP(스코프 `commerce.order`, 로그인 필요 → 아니면 401, 스코프 �
 
 - 초과 판매(`test_commerce_oversold.py`): 전이·감사·`ProcessedEvent` 가 함께 커밋, 둘째 SKU 부족 시 첫 SKU 되돌림·`sale` 0, 환불 시작 없음, 늦은 결제·추가 결제 알림. 환불 훅·구독자(`test_commerce_refund_hook.py`): 훅의 통과·거절 전부(부분·미결속·`fulfilled`·`refunded`·추가 결제·타 테넌트·멱등 재요청에는 호출 안 됨), 구독자의 닫기·재전달·건너뜀·`NeedsHuman`, `failed` 뒤 재요청, 응답 유실 뒤 같은 키로 PG 취소 1회, M9 재조회의 `unknown` 환불 알림(결제 `paid` 포함)·24시간 미만은 알리지 않음. 동시성(`test_commerce_refund_race.py`): PostgreSQL·MySQL 에서 훅이 주문 잠금을 트랜잭션 끝까지 쥠, 같은 결제의 환불 요청 둘이 한 줄로 서서 하나만 예약, 바깥 트랜잭션 안의 세이브포인트 되돌림. 데모 시나리오는 `example/tests/test_commerce_refund_scenario.py`.
 - 취소·이행·조회(`test_commerce_order_actions.py`): 취소(주문자·운영자·남의 주문·결제된 주문·두 번·`resolve_order` 거부), 이행(운영자만·`reserved`·`requested`·`unknown`·`completed` 환불은 거부·`failed` 는 이행·두 번·결제 없는 주문), 이행 뒤 환불의 훅 거부, 일곱 사건이 전이와 한 트랜잭션에 나가고 롤백되면 남지 않음, 목록·조회 범위(내 주문·운영자 전체·다른 테넌트·필터·`NotFound`), HTTP·관리 명령 입구의 성공·거부. 동시성(`test_commerce_order_race.py`): PostgreSQL·MySQL 에서 결제 승인 × 취소(두 순서와 동시), 서로 다른 결제 둘이 한 주문에 승인, 이행 × 환불 요청(두 순서와 동시)을 두 연결로, `sleep` 없이 이벤트로 맞춘다. 데모 시나리오는 `example/tests/test_commerce_order_actions_scenario.py`.
+- 판매 채널(`test_commerce_channel.py`): 재고 변경·상품 변경이 같은 트랜잭션에 작업을 쌓고 롤백되면 남지 않음, 묶이지 않은 채널은 작업 없음, 채널에 최신 값(최종 효과로 판정 — 호출 횟수는 세지 않는다), 응답 유실 뒤 재전달·옛 작업의 늦은 재시도에도 최신 재고, 낮거나 같은 `revision` 쓰기는 채널이 무시, 반영 기록의 `revision` 이 내려가지 않음, 채널 실패(`Transient`·`Rejected`·`NeedsHuman`)가 워커 갈래를 타고 주문·결제는 막히지 않음, 원가를 보내지 않음, 다른 테넌트의 채널로 나가지 않음, 다시 보내기(`force` 포함)·`no_channel`·`NotFound`·권한, 관리 명령 입구. 데모 시나리오는 `example/tests/test_commerce_channel_scenario.py`.
 - 장바구니(`test_commerce_cart.py`): 담기·합산·수량 변경·지우기·비우기, 수량 거부(0·음수·bool·문자열·한도), 살 수 없는 SKU, 스코프 없음, 남의 장바구니·다른 테넌트, DB 유일·CHECK 제약, 주문 시점 가격, 체크아웃 롤백(재고 부족·꺼진 SKU·주문 뒤 실패), 빈 장바구니, HTTP 입구 전부. 데모 시나리오는 `example/tests/test_commerce_cart_scenario.py`.
 
 ## 데모(booking-settlement)
 
-교재(두 축·SKU 4개)·볼펜(옵션 없음)을 SKU 단위로 주문하고, 보관된 상품·꺼진 SKU 는 거부된다(`example/tests/test_commerce_catalog_scenario.py`). 상품 하나(옵션 없음, SKU 하나) → 주문 → fake 결제 → 주문 `paid`·재고 감소·재고 기록. 결제 사이에 재고가 줄어 모자라면 주문은 `refund_required` 로 가고 재고·장부는 그대로이며, 운영자가 M9 로 전액 환불하면 주문이 `refunded` 로 닫히고(재고는 그대로), 운영자가 `restock` 조정으로 복구한다. 이행된 주문·부분 환불은 환불 훅이 막는다. 강사(`teacher`)는 결제 대기 주문을 취소하고 내 주문만 보며(남의 주문은 404), 원장(`director`)은 테넌트 전체 주문을 보고 결제된 주문을 이행한다. 이행된 주문의 환불은 PG 호출 전에 막히고, 환불이 걸린 주문은 이행되지 않는다. 같은 결제 사건을 다시 배달해도 재고는 그대로, 수량 0·음수는 거부, 같은 SKU 두 줄은 한 줄로 합쳐진다.
+교재(두 축·SKU 4개)·볼펜(옵션 없음)을 SKU 단위로 주문하고, 보관된 상품·꺼진 SKU 는 거부된다(`example/tests/test_commerce_catalog_scenario.py`). 상품 하나(옵션 없음, SKU 하나) → 주문 → fake 결제 → 주문 `paid`·재고 감소·재고 기록. 결제 사이에 재고가 줄어 모자라면 주문은 `refund_required` 로 가고 재고·장부는 그대로이며, 운영자가 M9 로 전액 환불하면 주문이 `refunded` 로 닫히고(재고는 그대로), 운영자가 `restock` 조정으로 복구한다. 이행된 주문·부분 환불은 환불 훅이 막는다. 강사(`teacher`)는 결제 대기 주문을 취소하고 내 주문만 보며(남의 주문은 404), 원장(`director`)은 테넌트 전체 주문을 보고 결제된 주문을 이행한다. 이행된 주문의 환불은 PG 호출 전에 막히고, 환불이 걸린 주문은 이행되지 않는다. 같은 결제 사건을 다시 배달해도 재고는 그대로, 수량 0·음수는 거부, 같은 SKU 두 줄은 한 줄로 합쳐진다. 채널 `market`(fake)이 묶여 있어, 원장(`director`)의 재고 조정은 워커가 돈 뒤 채널의 재고가 최신 값이 되고(`kit_commerce channel status` 에 반영 기록), 채널이 죽어 있어도 강사의 주문·결제는 `paid` 로 끝나며 채널이 살아난 뒤 따라잡는다. 상품 다시 보내기는 운영 명령만 하고 강사는 거부된다.
 
 ## 범위 밖
 
-이 판에 없는 것: 채널 어댑터, 자동 환불, 주문 관리 화면(admin). 설계의 범위 밖(쿠폰·배송·다통화·세금·복식부기 등)은 설계 명세를 따른다.
+이 판에 없는 것: 실제 외부 채널 어댑터·채널에서 주문을 가져오는 길, 자동 환불, 주문 관리 화면(admin). 설계의 범위 밖(쿠폰·배송·다통화·세금·복식부기 등)은 설계 명세를 따른다.

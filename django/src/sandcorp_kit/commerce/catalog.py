@@ -11,6 +11,7 @@ from collections.abc import Mapping, Sequence
 from django.apps import apps
 from django.db import IntegrityError, transaction
 
+from sandcorp_kit.commerce import channel
 from sandcorp_kit.commerce.models import OptionAxis, OptionValue, Product, Sku, SkuValue
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.errors import NotFound, Rejected
@@ -107,6 +108,7 @@ def create_product(
             Sku(product=product, name=title, price=unit, stock=count, combo_key="").save(
                 force_insert=True
             )
+        channel.enqueue_product(product.pk)
         _audit("commerce.product.created", product, {"status": (None, product.status)})
     return product
 
@@ -160,6 +162,7 @@ def create_sku(
             sku.save(force_insert=True)
             for value in picked:
                 SkuValue(sku=sku, value=value).save(force_insert=True)
+            channel.enqueue_product(product.pk)
     except IntegrityError:
         raise Rejected.at("values", "duplicate_combination", "이미 있는 옵션 조합이다") from None
     return sku
@@ -182,6 +185,7 @@ def _set_status(principal: Principal, product_id: str, status: str) -> Product:
         if before != status:
             product.status = status
             product.save(update_fields=["status"])
+            channel.enqueue_product(product.pk)
             _audit("commerce.product.status", product, {"status": (before, status)})
     return product
 
@@ -198,5 +202,6 @@ def set_sku_active(principal: Principal, sku_id: str, active: bool) -> Sku:
         if before != active:
             sku.active = active
             sku.save(update_fields=["active"])
+            channel.enqueue_product(sku.product_id)
             _audit("commerce.sku.active", sku.product, {f"sku:{sku.pk}": (before, active)})
     return sku

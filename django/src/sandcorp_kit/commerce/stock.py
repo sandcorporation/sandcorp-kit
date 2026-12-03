@@ -18,6 +18,7 @@ from django.apps import apps
 from django.db import IntegrityError, OperationalError, connection, transaction
 from django.db.models import F
 
+from sandcorp_kit.commerce import channel
 from sandcorp_kit.commerce.models import OrderLine, Sku, StockMovement
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.errors import Conflict, NotFound, Rejected, Transient
@@ -78,7 +79,7 @@ def apply_delta(sku_id: str, delta: int) -> None:
     """한 SKU 의 재고를 `delta` 만큼 바꾼다 — 줄면 `stock >= -delta` 조건이 붙는다.
 
     0행이면 SKU 가 없는 것(`NotFound`)이거나 재고가 모자란 것(`OutOfStock`)이다. 호출하는 쪽이
-    바깥 트랜잭션·세이브포인트를 쥔다."""
+    바깥 트랜잭션·세이브포인트를 쥔다. 바뀌면 채널 동기화 작업(Outbox)을 같은 트랜잭션에 쓴다."""
     queryset = Sku.objects.filter(pk=sku_id)
     if delta < 0:
         queryset = queryset.filter(stock__gte=-delta)
@@ -86,6 +87,8 @@ def apply_delta(sku_id: str, delta: int) -> None:
         queryset, stock=F("stock") + delta, stock_revision=F("stock_revision") + 1
     )
     if changed:
+        # 같은 트랜잭션에서 채널 동기화 작업을 쓴다(채널 호출은 워커가 한다)
+        channel.enqueue_stock(sku_id)
         return
     if not Sku.objects.filter(pk=sku_id).exists():
         raise NotFound("SKU 가 없다")

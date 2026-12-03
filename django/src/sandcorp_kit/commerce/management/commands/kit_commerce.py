@@ -1,5 +1,6 @@
 """상품 운영 명령 — `kit_commerce product add|list|archive|restore`·`kit_commerce sku add|active`·
-`kit_commerce stock adjust|list`·`kit_commerce order list|cancel|fulfill`.
+`kit_commerce stock adjust|list`·`kit_commerce order list|cancel|fulfill`·
+`kit_commerce channel status|resync`.
 
 테넌트마다 따로 돈다(`--tenant <slug>`). 옵션 축은 `--axis 이름=값1,값2`(최대 3번)로 준다.
 """
@@ -10,8 +11,8 @@ from argparse import ArgumentParser
 
 from django.core.management.base import CommandError
 
-from sandcorp_kit.commerce import catalog, service, stock
-from sandcorp_kit.commerce.models import Order, Product, StockMovement
+from sandcorp_kit.commerce import catalog, channel, service, stock
+from sandcorp_kit.commerce.models import ChannelSync, Order, Product, StockMovement
 from sandcorp_kit.core.commands import KitCommand
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
@@ -67,6 +68,12 @@ class Command(KitCommand):
         orders.add_argument("--id", default="", help="cancel·fulfill 대상 주문 id")
         orders.add_argument("--status", default="", help="list 를 상태로 거르기")
 
+        sales = sub.add_parser("channel", help="판매 채널 동기화")
+        sales.add_argument("what", choices=("status", "resync"))
+        sales.add_argument("--tenant", required=True, help="테넌트 slug")
+        sales.add_argument("--product", default="", help="resync 대상 상품 id")
+        sales.add_argument("--force", action="store_true", help="반영 기록을 지우고 다시 보낸다")
+
     def handle(self, *args: object, **options: object) -> None:
         try:
             tenant = Tenant.objects.get(slug=str(options["tenant"]))
@@ -80,6 +87,8 @@ class Command(KitCommand):
                 self._stock(who, options)
             elif options["action"] == "order":
                 self._order(who, options)
+            elif options["action"] == "channel":
+                self._channel(who, options)
             else:
                 self._sku(who, options)
 
@@ -151,3 +160,21 @@ class Command(KitCommand):
         act = service.cancel if what == "cancel" else service.fulfill
         row = act(who, str(options["id"]))  # type: ignore[arg-type]
         self.stdout.write(f"{row.pk} {row.status}")
+
+    def _channel(self, who: object, options: dict[str, object]) -> None:
+        if options["what"] == "status":
+            self.stdout.write(f"channels {' '.join(channel.bound_keys()) or '-'}")
+            for row in ChannelSync.objects.order_by("channel", "subject_type", "subject_id"):
+                self.stdout.write(
+                    f"{row.channel} {row.subject_type} {row.subject_id} rev={row.revision} "
+                    f"stock={row.stock if row.stock is not None else '-'}"
+                )
+            return
+        if not options["product"]:
+            raise CommandError("resync: --product 를 준다")
+        count = channel.resync(
+            who,  # type: ignore[arg-type]
+            str(options["product"]),
+            force=bool(options["force"]),
+        )
+        self.stdout.write(f"{options['product']} jobs={count}")

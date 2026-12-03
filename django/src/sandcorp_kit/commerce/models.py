@@ -300,3 +300,34 @@ class CartLine(TenantScoped):
 
     def __str__(self) -> str:
         return str(self.pk)
+
+
+class ChannelSync(TenantScoped):
+    """판매 채널별 마지막 반영 기록 — (채널 키, 대상) 하나에 한 줄, `revision` 은 내려가지 않는다.
+    재고 줄의 `revision` 은 채널이 받은 `Sku.stock_revision` 이다."""
+
+    class Subject(models.TextChoices):
+        STOCK = "stock"
+        PRODUCT = "product"
+
+    id = models.CharField(primary_key=True, max_length=26, default=new_ulid, editable=False)
+    channel = models.CharField(max_length=16)
+    subject_type = models.CharField(max_length=16, choices=Subject.choices)
+    subject_id = models.CharField(max_length=26)
+    revision = models.PositiveBigIntegerField(default=0)
+    stock = models.BigIntegerField(null=True)
+    applied_at = models.DateTimeField()
+
+    kit_fields: ClassVar[FieldRules] = {}
+    kit_display: ClassVar[str] = "id"
+
+    class Meta:
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(
+                fields=["tenant", "channel", "subject_type", "subject_id"],
+                name="kit_commerce_chsync_subject",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return str(self.pk)
