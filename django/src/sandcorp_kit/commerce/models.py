@@ -135,7 +135,7 @@ class SkuValue(TenantScoped):
 
     class Meta:
         constraints = [  # noqa: RUF012 — Django Meta
-            models.UniqueConstraint(fields=["sku", "value"], name="kit_commerce_skuvalue"),
+            models.UniqueConstraint(fields=["sku", "value"], name="kit_commerce_skuvalue_pair"),
         ]
 
     def __str__(self) -> str:
@@ -206,17 +206,25 @@ class OrderLine(TenantScoped):
 
 class StockMovement(TenantScoped):
     """재고 변동 장부 — 덧붙이기만 한다(고치기·지우기는 `ImmutableRow`). 같은 (주문, SKU, 까닭)은
-    한 번뿐이고, `dedupe_key` 는 같은 결제 사건이 다시 와도 한 줄만 남게 한다."""
+    한 번뿐이고(주문이 없는 운영 조정은 이 제약에 걸리지 않는다), `dedupe_key` 는 같은 사건·같은
+    조정 요청이 다시 와도 한 줄만 남게 한다. 판매(`sale`)는 주문에 묶이고, 운영 조정(`adjust`·
+    `restock`)은 `actor`·`reason` 을 남긴다."""
 
     class Cause(models.TextChoices):
         SALE = "sale"
+        ADJUST = "adjust"
+        RESTOCK = "restock"
 
     id = models.CharField(primary_key=True, max_length=26, default=new_ulid, editable=False)
-    order = models.ForeignKey(Order, on_delete=models.PROTECT, related_name="movements")
+    order = models.ForeignKey(
+        Order, on_delete=models.PROTECT, related_name="movements", null=True, blank=True
+    )
     sku = models.ForeignKey(Sku, on_delete=models.PROTECT, related_name="movements")
     cause = models.CharField(max_length=16, choices=Cause.choices)
     delta = models.BigIntegerField()
     dedupe_key = models.CharField(max_length=191)
+    actor = models.CharField(max_length=191, blank=True, default="")
+    reason = models.CharField(max_length=200, blank=True, default="")
     created_at = models.DateTimeField()
 
     kit_fields: ClassVar[FieldRules] = {}
@@ -229,6 +237,9 @@ class StockMovement(TenantScoped):
             ),
             models.UniqueConstraint(
                 fields=["tenant", "dedupe_key"], name="kit_commerce_movement_key"
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(delta=0), name="kit_commerce_movement_delta"
             ),
         ]
 

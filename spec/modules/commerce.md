@@ -15,7 +15,7 @@
 | `SkuValue` | `sku`, `value` | (SKU, 값) 유일 — 자동 M2M 표는 테넌트 범위가 아니라 명시 모델을 쓴다 |
 | `Order` | `buyer_id`(주문한 주체), `status`, `subtotal`, `adjustment_total`(항상 0), `total`(= 둘의 합), `currency`(`KRW` 만), `payment_id`(결속된 M9 결제 id, FK 아님), `created_at` | (테넌트, `payment_id`) 유일 |
 | `OrderLine` | `order`, `sku`, `product_name`·`option_name`·`unit_price`(주문 시점 스냅숏), `quantity` | (주문, SKU) 유일 |
-| `StockMovement` | `order`, `sku`, `cause`(`sale`), `delta`, `dedupe_key`, `created_at` | (주문, SKU, 원인) 유일, (테넌트, `dedupe_key`) 유일. 덧붙이기 전용 — 고치기·지우기는 `ImmutableRow` |
+| `StockMovement` | `order`(조정이면 비어 있을 수 있음), `sku`, `cause`(`sale`·`adjust`·`restock`), `delta`(0 아님), `dedupe_key`, `actor`·`reason`(조정 때 쓴 주체·사유, 판매는 빈 문자열), `created_at` | (주문, SKU, 원인) 유일(`kit_commerce_movement_cause`), (테넌트, `dedupe_key`) 유일(`kit_commerce_movement_key`), `delta <> 0` CHECK. 덧붙이기 전용 — 고치기·지우기는 `ImmutableRow` |
 
 금액은 통화 최소 단위 정수이고 서버가 SKU 가격에서 계산한다. 클라이언트가 보낸 금액은 보지 않는다.
 
@@ -91,13 +91,41 @@ group `commerce.order_paid`. 이 모듈은 M9 `Payment` 를 읽기만 한다.
 
 같은 결제 사건이 두 번 와도 재고는 한 번만 준다. `ProcessedEvent`·`pay` 의 `payment_id IS NULL` 조건·`StockMovement` 유일 제약이 겹쳐 막는다.
 
+## 재고 — 쓰는 곳은 `stock.py` 하나
+
+`Sku.stock` 을 바꾸는 코드는 `commerce/stock.py` 밖에 없다. 판매 차감·운영자 조정 모두 같은 한 줄을 지난다.
+
+- **1차 보장은 조건부 UPDATE**: `UPDATE sku SET stock = stock + :d, stock_revision = stock_revision + 1 WHERE id = :id [AND stock >= -:d]`. 줄이는 쪽만 조건이 붙고, 0행이면 SKU 가 없는 것(`NotFound`)이거나 재고 부족(`OutOfStock`)이다. `stock >= 0` CHECK 는 2차 안전망이다.
+- 여러 SKU 를 한 번에 줄이면 SKU id 오름차순으로 UPDATE 한다(`deduct`). 같은 순서로 잠그니 판매끼리는 교착이 나지 않는다.
+- **교착·잠금 시간 초과는 재고 부족이 아니다.** PostgreSQL sqlstate `40P01`·`40001`·`55P03`, MySQL 오류 `1213`·`1205` 는 트랜잭션 통째로 다시 시도한다(`retrying`, 최대 3번). 시도가 바닥났거나 바깥 트랜잭션 안이라 다시 열 수 없으면 `Transient`. 재고 부족(0행)은 다시 시도하지 않고, 구독자에서는 `oversold`, 조정에서는 `Rejected`(`delta`·`out_of_stock`)가 된다.
+- 판매 차감은 결제 승인 구독자가 부른다(위 절). 환불 뒤 재고 복구는 자동으로 일어나지 않는다 — 운영자가 `restock` 조정으로 한다.
+
+### 운영자 조정 — `adjust_stock(principal, sku_id, delta, *, reason, restock=False, order_id=None, dedupe_key=None)`
+
+스코프 `commerce.stock`(관리 명령의 `system` 주체는 스코프 없이 통과).
+
+- `delta` 는 0 이 아닌 정수(`bool` 불가). `restock=True` 는 늘리는 수량만(`invalid_delta`). 원인은 `adjust`(늘림·줄임) 또는 `restock`.
+- `reason` 은 비어 있지 않은 문자열, 200자 이하(`required`·`too_long`).
+- `dedupe_key`(1~191자, 없으면 서버가 만든다)를 주면 같은 요청을 다시 보내도 한 번만 반영되고 처음 장부 줄이 돌아온다. 같은 키로 SKU·수량·원인이 다르면 `Conflict`. 같은 키의 동시 요청은 유일 제약이 가르고 진 쪽의 차감은 되돌아간다.
+- 재고 변경·`StockMovement`·감사가 한 트랜잭션이다. 모두 `actor`(주체 사용자 id)와 `reason` 을 남긴다.
+- 목록 `lists.STOCK_MOVEMENTS`(`ListSpec`) — 검색 `reason`·`actor`, 필터 `sku`(정확·`in`)·`order`·`cause`(정확·`in`), 정렬 `created_at`·`delta`·`cause`(기본 `-created_at`). 스코프 `commerce.stock` 이 필요하다.
+
+입구(모두 같은 서비스를 부른다):
+
+| 입구 | 길 |
+|---|---|
+| HTTP | `POST skus/{id}/stock` 본문 `{delta, reason, restock?, dedupe_key?}` → 201 장부 줄, `GET stock-movements`(목록 규약). [`openapi/commerce.yaml`](../openapi/commerce.yaml) |
+| 관리 명령 | `kit_commerce stock adjust --tenant T --sku ID --delta N --reason R [--restock] [--key K]`, `kit_commerce stock list --tenant T [--sku ID]` (`system` 주체). 오류는 `CommandError("<code>: …")` |
+| 관리 화면 | 변동 장부 읽기 전용 목록(추가·고치기·지우기 없음) |
+| 데모 | 원장(`director`)이 볼펜 재고를 조정하고 장부 목록에서 본다. 강사(`teacher`)는 403 |
+
 ## 이벤트
 
 [`events.md`](../events.md) 「커머스 사건」. 이 판에서 발행하는 것: `created`·`paid`·`oversold`·`late_paid`. `fulfilled`·`cancelled`·`refunded` 는 이름만 선언돼 있다.
 
 ## 업무 감사
 
-`audit` 앱이 설치된 구성에서만 쓴다(없으면 건너뛴다). 대상 종류 `order`. 행동: `commerce.order.created`·`commerce.order.paid`·`commerce.order.oversold`·`commerce.order.late_paid`, 운영 알림 `commerce.order.oversold`·`commerce.order.late_paid`·`commerce.order.payment_conflict`.
+`audit` 앱이 설치된 구성에서만 쓴다(없으면 건너뛴다). 대상 종류 `order`(재고 조정은 `sku`). 행동: `commerce.order.created`·`commerce.order.paid`·`commerce.order.oversold`·`commerce.order.late_paid`, 운영 알림 `commerce.order.oversold`·`commerce.order.late_paid`·`commerce.order.payment_conflict`. 재고 조정은 `commerce.stock.adjust`·`commerce.stock.restock`(대상 `sku`, 변경 `stock` 전·후와 `reason`).
 
 ## 스코프·권한
 
@@ -107,27 +135,30 @@ group `commerce.order_paid`. 이 모듈은 M9 `Payment` 를 읽기만 한다.
 | `commerce.order.manage` | 남의 주문 결제(운영자) |
 | `commerce.product` | 상품·옵션·SKU 만들기·보관·켜고 끄기, 상품 목록·조회 |
 | `commerce.cost` | 상품 원가 `cost` 읽기 |
+| `commerce.stock` | 재고 조정(`adjust`·`restock`)과 변동 장부 읽기 |
 
 ## 오류
 
 | 종류 | 경우 |
 |---|---|
-| `Rejected` | 수량이 양의 정수가 아님·줄 없음·SKU 없음/비활성·재고 부족·통화, 상품 관리: `required`·`too_long`·`invalid_amount`·`too_many_axes`·`duplicate`(축·값 이름 겹침)·`no_options`·`axes_mismatch`·`unknown_value`·`duplicate_combination`. 보관된 상품·꺼진 SKU 는 `sku_unavailable` |
+| `Rejected` | 수량이 양의 정수가 아님·줄 없음·SKU 없음/비활성·재고 부족·통화, 상품 관리: `required`·`too_long`·`invalid_amount`·`too_many_axes`·`duplicate`(축·값 이름 겹침)·`no_options`·`axes_mismatch`·`unknown_value`·`duplicate_combination`. 보관된 상품·꺼진 SKU 는 `sku_unavailable`. 재고 조정: `invalid_delta`·`out_of_stock`(필드 `delta`), `required`·`too_long`(필드 `reason`), `invalid_key`(필드 `dedupe_key`) |
 | `NotFound` | 없는 주문(해석기), 없는 상품·SKU |
-| `Conflict` | 결제할 수 없는 상태의 주문, 표 밖 전이(`IllegalTransition`) |
-| `NotPermitted` | 남의 주문, 사건·결제·주문 테넌트 불일치 |
+| `Conflict` | 결제할 수 없는 상태의 주문, 표 밖 전이(`IllegalTransition`), 같은 `dedupe_key` 로 다른 내용의 재고 조정 |
+| `NotPermitted` | 남의 주문, 사건·결제·주문 테넌트 불일치, `commerce.stock` 없는 재고 조정 |
 | `NeedsHuman` | 금액·통화 불일치, 결제·주문 없음, 결속 충돌 |
-| `Transient` | 교착·잠금 시간 초과 |
+| `Transient` | 교착·잠금 시간 초과(재시도가 바닥난 재고 쓰기 포함) |
 
 ## 시험·벡터
 
 - [`vectors/commerce/transitions.json`](../vectors/commerce/transitions.json) — `COMMERCE.as_table()`. 시험은 표 모양 일치, 모든 간선의 성공·거부, 끝 상태에서 나가는 간선 0, `kinds` 가 `Order.status` 선택지와 같음을 본다.
 - 서비스(`create_order`)·해석기·구독자(성공·재전달·ⓐ–ⓓ·초과 판매·테넌트·금액·`Transient`)는 `django/tests/test_commerce_*.py`, 데모 시나리오는 `django/example/tests/`. 모두 `fake` 어댑터로 돈다.
+- 재고(`test_commerce_stock.py`): 조건부 UPDATE·SKU id 순서·`stock_revision`, 조정 성공·거부(0·bool·`restock` 음수·사유·키 길이·재고 부족), 같은 키 재전송·충돌, 감사, 목록, HTTP·관리 명령 입구, 교착 분류·재시도 규칙. 데모 시나리오는 `example/tests/test_commerce_stock_scenario.py`.
+- 동시성(`test_commerce_stock_race.py`): 실제 PostgreSQL·MySQL 에서 두 연결을 `Barrier` 로 맞춘다(SQLite 는 건너뜀). 마지막 한 개를 두고 판매 둘이 다투면 하나만 차감, 판매와 조정이 다투면 하나만 통과, 같은 키 두 요청은 한 번만 반영, SKU 를 반대 순서로 잠가 낸 실제 교착은 다시 시도해 둘 다 끝나고 시도가 없으면 `Transient`(재고 부족 아님), 재고 부족은 다시 시도하지 않는다.
 
 ## 데모(booking-settlement)
 
-교재(두 축·SKU 4개)·볼펜(옵션 없음)을 SKU 단위로 주문하고, 보관된 상품·꺼진 SKU 는 거부된다(`example/tests/test_commerce_catalog_scenario.py`). 상품 하나(옵션 없음, SKU 하나) → 주문 → fake 결제 → 주문 `paid`·재고 감소·재고 기록. 같은 결제 사건을 다시 배달해도 재고는 그대로, 수량 0·음수는 거부, 같은 SKU 두 줄은 한 줄로 합쳐진다.
+교재(두 축·SKU 4개)·볼펜(옵션 없음)을 SKU 단위로 주문하고, 보관된 상품·꺼진 SKU 는 거부된다(`example/tests/test_commerce_catalog_scenario.py`). 상품 하나(옵션 없음, SKU 하나) → 주문 → fake 결제 → 주문 `paid`·재고 감소·재고 기록. 결제 사이에 재고가 줄어 모자라면 주문은 `refund_required` 로 가고 재고·장부는 그대로이며, 환불이 끝난 뒤 운영자가 `restock` 조정으로 복구한다. 같은 결제 사건을 다시 배달해도 재고는 그대로, 수량 0·음수는 거부, 같은 SKU 두 줄은 한 줄로 합쳐진다.
 
 ## 범위 밖
 
-이 판에 없는 것: 장바구니, 재고 조정(`restock`), 채널 어댑터, 취소·이행·환불 서비스 함수와 환불 정책 훅·환불 완료 구독자, 주문 쪽 HTTP·관리 화면. 설계의 범위 밖(쿠폰·배송·다통화·세금·복식부기 등)은 설계 명세를 따른다.
+이 판에 없는 것: 장바구니, 채널 어댑터, 취소·이행·환불 서비스 함수와 환불 정책 훅·환불 완료 구독자, 주문 쪽 HTTP·관리 화면. 설계의 범위 밖(쿠폰·배송·다통화·세금·복식부기 등)은 설계 명세를 따른다.

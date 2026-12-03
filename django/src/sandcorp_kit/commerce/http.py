@@ -8,6 +8,8 @@
 | `POST products/<id>/archive` · `restore` | 보관·되살리기 |
 | `POST products/<id>/skus` | SKU 만들기 `{values: {축: 값}, price, stock}` → 201 |
 | `POST skus/<id>/active` | SKU 켜고 끄기 `{active: bool}` |
+| `POST skus/<id>/stock` | 재고 조정 `{delta, reason, restock?, dedupe_key?}` → 201 |
+| `GET stock-movements` | 재고 변동 장부(`ListSpec`, `commerce.stock`) |
 """
 
 from __future__ import annotations
@@ -19,9 +21,9 @@ from django.http import HttpRequest, JsonResponse
 from django.urls import URLPattern, path
 from django.views.decorators.http import require_GET, require_POST
 
-from sandcorp_kit.commerce import catalog
-from sandcorp_kit.commerce.lists import PRODUCTS
-from sandcorp_kit.commerce.models import Product, Sku
+from sandcorp_kit.commerce import catalog, stock
+from sandcorp_kit.commerce.lists import PRODUCTS, STOCK_MOVEMENTS
+from sandcorp_kit.commerce.models import Product, Sku, StockMovement
 from sandcorp_kit.core.errors import InvalidArgs
 from sandcorp_kit.core.listing import list_response
 from sandcorp_kit.core.principal import Principal
@@ -48,6 +50,19 @@ def sku_json(sku: Sku) -> dict[str, object]:
         "price": sku.price,
         "stock": sku.stock,
         "active": sku.active,
+    }
+
+
+def movement_json(movement: StockMovement) -> dict[str, object]:
+    return {
+        "id": movement.pk,
+        "sku": movement.sku_id,
+        "order": movement.order_id,
+        "cause": movement.cause,
+        "delta": movement.delta,
+        "actor": movement.actor,
+        "reason": movement.reason,
+        "created_at": movement.created_at.isoformat(),
     }
 
 
@@ -141,6 +156,30 @@ def commerce_urls(principal_of: PrincipalOf) -> list[URLPattern]:
             sku_json(catalog.set_sku_active(who, sku_id, flag)), json_dumps_params=_DUMPS
         )
 
+    @require_POST
+    def sku_stock(request: HttpRequest, sku_id: str) -> JsonResponse:
+        who = principal_of(request)
+        require(who, stock.SCOPE_STOCK)
+        body = _body(request)
+        restock = body.get("restock", False)
+        if not isinstance(restock, bool):
+            raise InvalidArgs("restock 은 참·거짓", fields={"restock": ["invalid"]})
+        movement = stock.adjust_stock(
+            who,
+            sku_id,
+            body.get("delta"),
+            reason=body.get("reason"),
+            restock=restock,
+            dedupe_key=body.get("dedupe_key"),
+        )
+        return JsonResponse(movement_json(movement), status=201, json_dumps_params=_DUMPS)
+
+    @require_GET
+    def stock_movements(request: HttpRequest) -> JsonResponse:
+        who = principal_of(request)
+        require(who, stock.SCOPE_STOCK)
+        return list_response(STOCK_MOVEMENTS, request, who)
+
     def products(request: HttpRequest) -> JsonResponse:
         return product_create(request) if request.method == "POST" else product_list(request)
 
@@ -151,4 +190,6 @@ def commerce_urls(principal_of: PrincipalOf) -> list[URLPattern]:
         path("products/<str:product_id>/restore", product_restore, name="kit-commerce-restore"),
         path("products/<str:product_id>/skus", sku_create, name="kit-commerce-sku-create"),
         path("skus/<str:sku_id>/active", sku_active, name="kit-commerce-sku-active"),
+        path("skus/<str:sku_id>/stock", sku_stock, name="kit-commerce-sku-stock"),
+        path("stock-movements", stock_movements, name="kit-commerce-stock-movements"),
     ]

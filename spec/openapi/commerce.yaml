@@ -1,10 +1,10 @@
 openapi: 3.1.0
 info:
-  title: sandcorp-kit commerce — 상품·옵션·SKU
+  title: sandcorp-kit commerce — 상품·옵션·SKU·재고
   version: 0.1.0
   description: >-
-    규약 본문은 spec/modules/commerce.md 「상품과 SKU」. 데모(django/example)는 `/kit/commerce/` 아래에 둔다.
-    스코프 `commerce.product` 가 필요하고, 응답의 `cost` 는 `commerce.cost` 를 가진 주체에게만 나온다.
+    규약 본문은 spec/modules/commerce.md 「상품과 SKU」·「재고」. 데모(django/example)는 `/kit/commerce/` 아래에 둔다.
+    스코프 `commerce.product`(재고 경로는 `commerce.stock`)가 필요하고, 응답의 `cost` 는 `commerce.cost` 를 가진 주체에게만 나온다.
     오류 형식은 core.yaml 과 같다.
 tags:
   - name: commerce
@@ -128,3 +128,61 @@ paths:
       responses:
         "200": {description: 바뀐 SKU}
         "404": {description: 없는 SKU}
+  /kit/commerce/skus/{sku_id}/stock:
+    post:
+      tags: [commerce]
+      operationId: adjustStock
+      summary: 재고 조정 — 늘리거나 줄이고 변동 장부에 한 줄을 남긴다
+      description: >-
+        스코프 `commerce.stock`. `restock` 은 환불·반품 뒤 복구(늘리는 수량만). 같은 `dedupe_key` 를
+        다시 보내면 처음 장부 줄이 그대로 돌아온다.
+      parameters:
+        - {name: sku_id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [delta, reason]
+              properties:
+                delta: {type: integer, description: 0 이 아닌 정수}
+                reason: {type: string, minLength: 1, maxLength: 200}
+                restock: {type: boolean, default: false}
+                dedupe_key: {type: string, minLength: 1, maxLength: 191}
+            example: {delta: -7, reason: 파손 폐기, dedupe_key: inv-2026-12-01}
+      responses:
+        "201":
+          description: 장부 줄
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/StockMovement"}
+        "400": {description: "`delta` 의 `invalid_delta`·`out_of_stock`, `reason` 의 `required`·`too_long`, `dedupe_key` 의 `invalid_key`"}
+        "403": {description: 스코프 없음}
+        "404": {description: 없는 SKU}
+        "409": {description: 같은 `dedupe_key` 로 다른 조정이 이미 있다}
+  /kit/commerce/stock-movements:
+    get:
+      tags: [commerce]
+      operationId: listStockMovements
+      summary: 변동 장부 목록
+      description: >-
+        core.yaml 의 목록 쿼리를 따른다. 검색 `q`(사유·주체), 필터 `filter[sku]`·`filter[order]`·
+        `filter[cause]`(각 정확 일치, `sku`·`cause` 는 `__in` 도), 정렬 `sort`(`created_at`·`delta`·`cause`,
+        기본 `-created_at`). 스코프 `commerce.stock`.
+      responses:
+        "200": {description: 장부 줄 목록}
+        "403": {description: 스코프 없음}
+components:
+  schemas:
+    StockMovement:
+      type: object
+      properties:
+        id: {type: string}
+        sku: {type: string}
+        order: {type: [string, "null"]}
+        cause: {type: string, enum: [sale, adjust, restock]}
+        delta: {type: integer}
+        actor: {type: string}
+        reason: {type: string}
+        created_at: {type: string, format: date-time}

@@ -6,9 +6,9 @@ M9 `Payment` 는 읽기만 한다. 잠금 순서는 결제 → 주문이다. 주
 from __future__ import annotations
 
 from django.db import OperationalError, transaction
-from django.db.models import F
 
-from sandcorp_kit.commerce.models import Order, OrderLine, Sku, StockMovement
+from sandcorp_kit.commerce import stock
+from sandcorp_kit.commerce.models import Order
 from sandcorp_kit.commerce.service import (
     COMMERCE,
     ORDER_KIND,
@@ -18,21 +18,12 @@ from sandcorp_kit.commerce.service import (
     alert,
     record,
 )
-from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import current_tenant
 from sandcorp_kit.core.errors import NeedsHuman, NotPermitted, Transient
 from sandcorp_kit.core.events import EventEnvelope, emit, subscriber
-from sandcorp_kit.core.scoped import get_scoped, scoped_update
+from sandcorp_kit.core.scoped import get_scoped
 from sandcorp_kit.payments.models import Payment
 from sandcorp_kit.payments.service import PAYMENT_PAID
-
-
-class _Short(Exception):
-    """재고가 모자라 차감하지 못한 SKU — 세이브포인트를 되돌리는 데만 쓴다."""
-
-    def __init__(self, sku_id: str) -> None:
-        super().__init__(sku_id)
-        self.sku_id = sku_id
 
 
 @subscriber(PAYMENT_PAID, group="commerce.order_paid")
@@ -84,8 +75,8 @@ def _settle(envelope: EventEnvelope, ref: str, payment_id: str) -> None:
         with transaction.atomic():
             changed = COMMERCE.transition(Order.objects, order.pk, "pay", payment_id=payment.pk)
             if changed:
-                _deduct(order, payment)
-    except _Short as short:
+                stock.deduct(order.pk, payment.pk)
+    except stock.OutOfStock as short:
         _oversold(order, payment, short.sku_id)
         return
     if not changed:
@@ -97,27 +88,6 @@ def _settle(envelope: EventEnvelope, ref: str, payment_id: str) -> None:
         {"status": ("pending_payment", "paid"), "payment_id": (None, payment.pk)},
     )
     _emit(ORDER_PAID, order, payment, "paid")
-
-
-def _deduct(order: Order, payment: Payment) -> None:
-    """SKU id 순으로 조건부 차감한다 — 한 줄이라도 모자라면 `_Short`."""
-    for line in OrderLine.objects.filter(order=order).order_by("sku_id"):
-        quantity = line.quantity
-        changed = scoped_update(
-            Sku.objects.filter(pk=line.sku_id, stock__gte=quantity),
-            stock=F("stock") - quantity,
-            stock_revision=F("stock_revision") + 1,
-        )
-        if not changed:
-            raise _Short(line.sku_id)
-        StockMovement(
-            order=order,
-            sku_id=line.sku_id,
-            cause=StockMovement.Cause.SALE,
-            delta=-quantity,
-            dedupe_key=f"{payment.pk}:sale:{line.sku_id}",
-            created_at=now(),
-        ).save(force_insert=True)
 
 
 def _oversold(order: Order, payment: Payment, sku_id: str) -> None:

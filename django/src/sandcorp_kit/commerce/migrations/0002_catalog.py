@@ -186,7 +186,7 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="skuvalue",
             constraint=models.UniqueConstraint(
-                fields=("sku", "value"), name="kit_commerce_skuvalue"
+                fields=("sku", "value"), name="kit_commerce_skuvalue_pair"
             ),
         ),
         migrations.RunPython(archive_inactive, migrations.RunPython.noop),

@@ -201,8 +201,10 @@ def test_list_hides_cost_without_read_scope(store: Store) -> None:
             _run(who, {"filter[cost__gte]": "1"})
         with pytest.raises(InvalidFilter):
             _run(who, {"sort": "cost"})
-        full = _run(boss(store.hanbit, "commerce.cost"), {"sort": "-cost"})
-        assert full["items"][0]["cost"] == 700
+        full = _run(
+            boss(store.hanbit, "commerce.cost"), {"sort": "-cost", "filter[cost__gte]": "1"}
+        )
+        assert full["items"][0]["cost"] == 700  # NULL 의 앞뒤 순서는 DB 마다 달라 값 있는 줄만 본다
 
 
 def test_list_search_filter_sort(store: Store) -> None:
@@ -214,7 +216,8 @@ def test_list_search_filter_sort(store: Store) -> None:
         archived = _run(who, {"filter[status]": "archived"})
         assert {r["name"] for r in archived["items"]} == {"나 펜", "단종"}
         by_name = _run(who, {"sort": "-name", "q": "펜"})
-        assert [r["name"] for r in by_name["items"]][-2:] == ["나 펜", "가 펜"]
+        names = [r["name"] for r in by_name["items"] if r["name"] in {"가 펜", "나 펜"}]
+        assert names == ["나 펜", "가 펜"]  # 문자 정렬 규칙은 DB 마다 달라 두 줄의 앞뒤만 본다
 
 
 # --- HTTP ---

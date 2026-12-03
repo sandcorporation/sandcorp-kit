@@ -4,7 +4,14 @@
 from django.apps import apps
 from django.contrib import admin
 
-from sandcorp_kit.commerce.models import OptionAxis, OptionValue, Product, Sku, SkuValue
+from sandcorp_kit.commerce.models import (
+    OptionAxis,
+    OptionValue,
+    Product,
+    Sku,
+    SkuValue,
+    StockMovement,
+)
 from sandcorp_kit.core.admin import ReadOnlyAdmin
 
 
@@ -20,9 +27,15 @@ class SkuAdmin(ReadOnlyAdmin):
     list_filter = ("active",)
 
 
+class StockMovementAdmin(ReadOnlyAdmin):
+    list_display = ("sku", "cause", "delta", "actor", "reason", "created_at")
+    list_filter = ("cause",)
+
+
 if apps.is_installed("django.contrib.admin"):
     admin.site.register(Product, ProductAdmin)
     admin.site.register(OptionAxis, ReadOnlyAdmin)
     admin.site.register(OptionValue, ReadOnlyAdmin)
     admin.site.register(Sku, SkuAdmin)
     admin.site.register(SkuValue, ReadOnlyAdmin)
+    admin.site.register(StockMovement, StockMovementAdmin)

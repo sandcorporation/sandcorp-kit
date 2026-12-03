@@ -1,4 +1,5 @@
-"""상품 운영 명령 — `kit_commerce product add|list|archive|restore`·`kit_commerce sku add|active`.
+"""상품 운영 명령 — `kit_commerce product add|list|archive|restore`·`kit_commerce sku add|active`·
+`kit_commerce stock adjust|list`.
 
 테넌트마다 따로 돈다(`--tenant <slug>`). 옵션 축은 `--axis 이름=값1,값2`(최대 3번)로 준다.
 """
@@ -9,8 +10,8 @@ from argparse import ArgumentParser
 
 from django.core.management.base import CommandError
 
-from sandcorp_kit.commerce import catalog
-from sandcorp_kit.commerce.models import Product
+from sandcorp_kit.commerce import catalog, stock
+from sandcorp_kit.commerce.models import Product, StockMovement
 from sandcorp_kit.core.commands import KitCommand
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
@@ -51,6 +52,14 @@ class Command(KitCommand):
         sku.add_argument("--stock", type=int, default=0)
         sku.add_argument("--on", action="store_true")
         sku.add_argument("--off", action="store_true")
+        inventory = sub.add_parser("stock", help="재고 조정·변동 장부")
+        inventory.add_argument("what", choices=("adjust", "list"))
+        inventory.add_argument("--tenant", required=True, help="테넌트 slug")
+        inventory.add_argument("--sku", default="", help="대상 SKU id (list 는 걸러 보기)")
+        inventory.add_argument("--delta", type=int, default=None, help="늘리면 +, 줄이면 -")
+        inventory.add_argument("--reason", default="")
+        inventory.add_argument("--restock", action="store_true", help="환불·반품 뒤 재입고")
+        inventory.add_argument("--key", default=None, help="같은 요청을 한 번만 반영하는 키")
 
     def handle(self, *args: object, **options: object) -> None:
         try:
@@ -61,6 +70,8 @@ class Command(KitCommand):
         with with_tenant(tenant):
             if options["action"] == "product":
                 self._product(who, options)
+            elif options["action"] == "stock":
+                self._stock(who, options)
             else:
                 self._sku(who, options)
 
@@ -100,3 +111,22 @@ class Command(KitCommand):
             raise CommandError("active: --on 이나 --off 중 하나만 준다")
         row = catalog.set_sku_active(who, str(options["id"]), bool(options["on"]))  # type: ignore[arg-type]
         self.stdout.write(f"{row.pk} active={row.active}")
+
+    def _stock(self, who: object, options: dict[str, object]) -> None:
+        if options["what"] == "list":
+            rows = StockMovement.objects.order_by("-created_at", "-id")
+            if options["sku"]:
+                rows = rows.filter(sku_id=str(options["sku"]))
+            for row in rows:
+                when = row.created_at.isoformat()
+                self.stdout.write(f"{when} {row.sku_id} {row.cause} {row.delta:+d} {row.reason}")
+            return
+        movement = stock.adjust_stock(
+            who,  # type: ignore[arg-type]
+            str(options["sku"]),
+            options["delta"],
+            reason=options["reason"],
+            restock=bool(options["restock"]),
+            dedupe_key=options["key"],
+        )
+        self.stdout.write(f"{movement.pk} {movement.sku_id} {movement.cause} {movement.delta:+d}")
