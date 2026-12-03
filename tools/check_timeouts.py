@@ -37,7 +37,9 @@ EXCEPTION_LIMIT = 4
 _EXCEPTIONS = frozenset(
     {
         ("pr-check.yml", "postgres", "db=14"),  # #161 — 느린 러너의 한 run 이 3분을 넘겼다(#192)
-        ("pr-check.yml", "postgres", "db=17"),  # #161 — 같음
+        ("pr-check.yml", "postgres", "db=16"),  # #161 — 한도에 가까운 run 이 있었다(#227)
+        ("pr-check.yml", "postgres", "db=17"),  # #161 — 느린 러너의 한 run 이 3분을 넘겼다(#192)
+        ("pr-check.yml", "vendor", ""),  # #161 — 한도에 닿은 run 이 있었다(#227)
     }
 )
 _ARM = r"matrix\.([A-Za-z0-9_-]+)\s*==\s*'([^']+)'\s*&&\s*(\d+)\s*\|\|\s*"

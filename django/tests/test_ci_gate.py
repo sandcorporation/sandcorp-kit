@@ -220,10 +220,10 @@ def test_workflow_db_cells_use_a_socket_and_stop_before_the_job_limit() -> None:
     """DB 칸은 유닉스 소켓으로 붙고, 시험 마감(KIT_TEST_DEADLINE)은 작업 한도(3분)보다 앞이다."""
     text = WORKFLOW.read_text(encoding="utf-8")
 
-    # 마감은 칸의 한도(분 × 60) - 20초 — 임시 예외 칸(PG14·17, 4분, #161)은 220초, 나머지는 160초.
-    pg = "matrix.db == '14' && {} || matrix.db == '17' && {} || {}"
-    assert f"timeout-minutes: ${{{{ {pg.format(4, 4, 3)} }}}}" in text
-    deadline = f"$(( $(date +%s) + ${{{{ {pg.format(220, 220, 160)} }}}} ))"
+    # 마감은 칸의 한도(분 × 60) - 20초 — 임시 예외 칸(PG14·16·17, 4분)은 220초, 나머지 160초.
+    pg = "matrix.db == '14' && {} || matrix.db == '16' && {} || matrix.db == '17' && {} || {}"
+    assert f"timeout-minutes: ${{{{ {pg.format(4, 4, 4, 3)} }}}}" in text
+    deadline = f"$(( $(date +%s) + ${{{{ {pg.format(220, 220, 220, 160)} }}}} ))"
     assert f'echo "KIT_TEST_DEADLINE={deadline}" >> "$GITHUB_ENV"' in text
     # MySQL 칸은 예외가 없다(8.0 은 두 run 연속 3분 안이라 뺐다, #161): 한도 3분, 마감 160초.
     mysql = text[text.index("\n  mysql:") : text.index("\n  extras:")]
@@ -298,6 +298,14 @@ def test_workflow_web_starts_next_servers_after_the_build_and_playwright_reuses_
         assert theme in build
         assert f'"{theme}"' in config  # 설정의 타입 순서(포트 = 3101 + 순번)와 같다
     assert web.count('KIT_E2E_NEXT_UP: "1"') == 2  # 시나리오 시험·공개 모드 시험
+    # 떠 있는 서버를 받으려면 응답할 때까지 먼저 기다린다 — 다섯 포트와 공개 모드 3201(sleep 없이).
+    ready = web[web.index("Django·Next 준비 기다리기") : web.index("npx playwright test\n")]
+    for port in range(3101, 3106):
+        assert f"t{port - 3100}-" in ready and f"{port}" in ready
+    assert 'curl -sf -o /dev/null "http://localhost:${theme_port#*:}/login"' in ready
+    before_public = web[web.index("공개 모드(K33 ④)") :].split("playwright test -c")[0]
+    assert "http://localhost:3201/login" in before_public
+    assert "sleep 5" not in web and "sleep 2\n" not in web  # 고정 대기는 없다
     assert 'process.env.KIT_E2E_NEXT_UP === "1"' in config
     assert "reuseExistingServer: nextUp" in config
     # 공개 모드의 Next(3201)도 미리 띄우고 그 설정이 받는다. Django 는 같은 포트라 따로 뜬다.
@@ -325,3 +333,16 @@ def test_workflow_vendor_caches_the_ui_dist_and_the_third_party_downloads() -> N
     assert 'KIT_VENDOR_DEPS_CACHE="$HOME/.cache/kit-vendor-deps" tools/kit-vendor demo' in vendor
     # 두 모드·두 컨테이너 분리(공개 레지스트리·완전 차단)는 그대로다.
     assert 'tools/vendor-check.sh "$RUNNER_TEMP/demo" online offline' in vendor
+
+
+def test_the_real_workflow_passes_the_timeout_check() -> None:
+    """실제 워크플로가 `tools/check_timeouts.py` 를 통과한다(연쇄 꼴·예외 목록·한도)."""
+    spec = importlib.util.spec_from_file_location(
+        "check_timeouts_real", ROOT / "tools" / "check_timeouts.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+
+    assert module.check_dir(ROOT / ".github" / "workflows") == []

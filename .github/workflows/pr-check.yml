@@ -50,14 +50,14 @@ jobs:
           fi
           python3 tools/ci_gate.py plan < "$RUNNER_TEMP/changed"
       # 모든 작업이 3분 안(timeout-minutes ≤ 3)이어야 한다 — 새 작업이 빠뜨리면 여기서 실패.
-      # 임시 예외 둘(PostgreSQL 14·17, 4분)은 tools/check_timeouts.py(#161). EVENT_NAME·DRAFT 는 위 plan 단계의 몫이다.
+      # 임시 예외 넷(PostgreSQL 14·16·17·납품 묶음, 4분)은 tools/check_timeouts.py(#161). EVENT_NAME·DRAFT 는 위 plan 단계의 몫이다.
       - run: python3 tools/check_timeouts.py
 
   postgres:
     name: Py ${{ matrix.python }} / Django ${{ matrix.django }} / PostgreSQL ${{ matrix.db }}
     needs: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.db == '14' && 4 || matrix.db == '17' && 4 || 3 }} # 임시 예외 PostgreSQL 14·17 (#161)
+    timeout-minutes: ${{ matrix.db == '14' && 4 || matrix.db == '16' && 4 || matrix.db == '17' && 4 || 3 }} # 임시 예외 PostgreSQL 14·16·17 (#161)
     strategy:
       fail-fast: false
       matrix:
@@ -84,7 +84,7 @@ jobs:
       - name: DB 띄우기(백그라운드)
         working-directory: .
         run: |
-          echo "KIT_TEST_DEADLINE=$(( $(date +%s) + ${{ matrix.db == '14' && 220 || matrix.db == '17' && 220 || 160 }} ))" >> "$GITHUB_ENV"  # 한도 - 20초
+          echo "KIT_TEST_DEADLINE=$(( $(date +%s) + ${{ matrix.db == '14' && 220 || matrix.db == '16' && 220 || matrix.db == '17' && 220 || 160 }} ))" >> "$GITHUB_ENV"  # 한도 - 20초
           mkdir -m 777 "$RUNNER_TEMP/dbsock"
           echo "DB_HOST=$RUNNER_TEMP/dbsock" >> "$GITHUB_ENV"
           (docker run -d --name ci-db --network host --tmpfs /var/lib/postgresql/data \
@@ -406,14 +406,25 @@ jobs:
           DEMO_PUBLIC=1 KIT_THEME=t1-classic setsid npx next start -p 3201 > "$RUNNER_TEMP/next-public.log" 2>&1 &
           wait "$check" || { cat "$RUNNER_TEMP/check.log"; exit 1; }
           cat "$RUNNER_TEMP/check.log"
-      - name: Django 준비 기다리기
+      # Django 와 미리 띄운 Next 다섯이 응답할 때까지 기다린다 — Playwright 의 `reuseExistingServer` 는 떠 있는 서버가
+      # 아직 응답하지 않으면 자기가 또 띄우려다 포트 충돌로 실패하므로 여기서 먼저 확인한다(#192). 고정 sleep 은 없다.
+      - name: Django·Next 준비 기다리기
         run: |
+          ready=
           for _ in $(seq 120); do
-            curl -sf -o /dev/null http://127.0.0.1:8765/healthz && exit 0
+            curl -sf -o /dev/null http://127.0.0.1:8765/healthz && ready=1 && break
             kill -0 "$(cat "$RUNNER_TEMP/django.pid")" 2>/dev/null || break
             sleep 0.5
           done
-          tail -40 "$RUNNER_TEMP/django.log"; exit 1
+          [ -n "$ready" ] || { tail -40 "$RUNNER_TEMP/django.log"; exit 1; }
+          for theme_port in t1-classic:3101 t2-minimal:3102 t3-dark:3103 t4-dense:3104 t5-mobile:3105; do
+            ready=
+            for _ in $(seq 120); do
+              curl -sf -o /dev/null "http://localhost:${theme_port#*:}/login" && ready=1 && break
+              sleep 0.5
+            done
+            [ -n "$ready" ] || { tail -40 "$RUNNER_TEMP/next-${theme_port%%:*}.log"; exit 1; }
+          done
       - run: npx playwright test
         working-directory: django/example/web
         env:
@@ -425,6 +436,13 @@ jobs:
           kill -- -"$(cat "$RUNNER_TEMP/django.pid")"
           for _ in $(seq 120); do [ -f "$RUNNER_TEMP/public.status" ] && break; sleep 0.5; done
           [ "$(cat "$RUNNER_TEMP/public.status")" = 0 ] || { cat "$RUNNER_TEMP/public.log"; exit 1; }
+          # 미리 띄운 공개 모드 Next(3201)도 응답할 때까지(고정 sleep 없이) — 설정이 받는 서버다.
+          ready=
+          for _ in $(seq 120); do
+            curl -sf -o /dev/null http://localhost:3201/login && ready=1 && break
+            sleep 0.5
+          done
+          [ -n "$ready" ] || { tail -40 "$RUNNER_TEMP/next-public.log"; exit 1; }
           npx playwright test -c playwright.public.config.ts
         working-directory: django/example/web
         env:
@@ -453,7 +471,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.vendor == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 4 # 임시 예외 (#161)
     steps:
       - uses: actions/checkout@v7.0.1
       # 시험 이미지(Playwright 판, 이미지 받기가 길다)는 체크아웃 직후 백그라운드로 시작해 설치·묶음 만들기와

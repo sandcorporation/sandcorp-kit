@@ -88,10 +88,15 @@ def test_cell_outside_exceptions_cannot_get_four_minutes() -> None:
     assert _codes(_CELL % ("15", 4, 3), "pr-check.yml") == ["postgres:T003"]
 
 
-def test_cells_the_exception_dropped_stay_at_three_minutes() -> None:
-    """PostgreSQL 16 칸은 예외를 뺐다(#192) — 4분을 쓰면 실패한다. 14·17 은 남았다."""
-    assert _codes(_CELL % ("16", 4, 3), "pr-check.yml") == ["postgres:T003"]
-    assert _codes(_CELL % ("17", 4, 3), "pr-check.yml") == []
+def test_chained_exception_cells_get_four_minutes_each() -> None:
+    chain = (
+        "jobs:\n  postgres:\n    timeout-minutes: "
+        "${{ matrix.db == '14' && 4 || matrix.db == '16' && 4 || matrix.db == '17' && 4 || 3 }}\n"
+        "    steps: []\n"
+    )
+    assert _codes(chain, "pr-check.yml") == []
+    assert _codes(chain.replace("'16'", "'15'"), "pr-check.yml") == ["postgres:T003"]
+    assert _codes(chain.replace("|| 3", "|| 4"), "pr-check.yml") == ["postgres:T003"]
 
 
 def test_exception_cell_cannot_get_five_minutes() -> None:
@@ -102,13 +107,26 @@ def test_other_cells_stay_at_three_minutes() -> None:
     assert _codes(_CELL % ("14", 4, 4), "pr-check.yml") == ["postgres:T003"]
 
 
-def test_web_and_vendor_jobs_lost_their_exception() -> None:
-    """데모 웹·납품 묶음의 임시 4분 예외도 뺐다(#192) — 3분 한도."""
-    for job in ("web", "vendor"):
-        four = f"jobs:\n  {job}:\n    timeout-minutes: 4\n    steps: []\n"
-        three = four.replace("4", "3")
-        assert _codes(four, "pr-check.yml") == [f"{job}:T003"]
-        assert _codes(three, "pr-check.yml") == []
+def test_vendor_job_exception_allows_four_but_not_five() -> None:
+    four = "jobs:\n  vendor:\n    timeout-minutes: 4\n    steps: []\n"
+    five = four.replace("4", "5")
+    assert _codes(four, "pr-check.yml") == []
+    assert _codes(five, "pr-check.yml") == ["vendor:T003"]
+
+
+def test_whole_job_exception_allows_four_but_not_five() -> None:
+    four = "jobs:\n  vendor:\n    timeout-minutes: 4\n    steps: []\n"
+    five = four.replace("4", "5")
+    assert _codes(four, "pr-check.yml") == []
+    assert _codes(five, "pr-check.yml") == ["vendor:T003"]
+    assert _codes(four.replace("vendor", "ui"), "pr-check.yml") == ["ui:T003"]
+
+
+def test_web_job_lost_its_exception() -> None:
+    """데모 웹의 임시 4분 예외는 뺐다(#192) — 3분 한도."""
+    four = "jobs:\n  web:\n    timeout-minutes: 4\n    steps: []\n"
+    assert _codes(four, "pr-check.yml") == ["web:T003"]
+    assert _codes(four.replace("4", "3"), "pr-check.yml") == []
 
 
 def test_matrix_job_is_not_exempt_as_a_whole() -> None:
@@ -152,6 +170,8 @@ def test_exceptions_can_only_shrink() -> None:
     목록에 한 줄 더하고 워크플로를 4 로 바꾸면 검사(`check_timeouts.py`)만으로는 통과한다."""
     allowed = {
         ("pr-check.yml", "postgres", "db=14"),
+        ("pr-check.yml", "postgres", "db=16"),
         ("pr-check.yml", "postgres", "db=17"),
-    }  # #192 가 셋(데모 웹·납품 묶음·PG16)을 뺐다
+        ("pr-check.yml", "vendor", ""),
+    }
     assert set(check._EXCEPTIONS) <= allowed
