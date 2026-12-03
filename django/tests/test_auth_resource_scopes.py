@@ -5,6 +5,7 @@
 import copy
 from collections.abc import Iterator, Mapping, Sequence
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
@@ -12,19 +13,22 @@ from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.checks import run_checks
 from django.core.exceptions import ImproperlyConfigured
-from django.test import Client, override_settings
+from django.test import Client, RequestFactory, override_settings
 
 from sandcorp_kit.audit.models import AuditEvent
+from sandcorp_kit.auth import tokens
 from sandcorp_kit.auth.jwks import clear_jwks_caches
 from sandcorp_kit.auth.models import ClientRoleAssignment, FederatedClient, FederatedSubject
 from sandcorp_kit.auth.outbound import use_network
+from sandcorp_kit.auth.resource import ACCESS_TOKEN_ATTR, outside_scope_name, www_authenticate
 from sandcorp_kit.auth.testing import FakeIssuer
-from sandcorp_kit.auth.tokens import trusted_issuers
+from sandcorp_kit.auth.tokens import TrustedIssuer, register_issuer, trusted_issuers
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.models import Membership, Tenant
 from sandcorp_kit.perm.models import Role
 from tests.federated_allow import ALLOW, gate
 from tests.mcp import kit_token, rpc, send
+from tests.mcp_principal import RESOLVER
 from tests.oauth import oauth_client
 from tests.people import member
 
@@ -197,6 +201,12 @@ def test_good_scopes_supported_passes_the_check() -> None:
 # ── 403 `insufficient_scope` 챌린지의 이름 ─────────────────────────────────────
 
 _READ = {"design:read": "booking.read"}
+_REPLY = rpc("tools/call", {"name": "reply_inquiry", "arguments": {"inquiry": 1, "body": "x"}})
+
+
+def _data(scope: str | None) -> dict[str, str]:
+    """403 JSON-RPC 오류의 `data` — 이름을 하나로 못 정하면 `scope` 가 없다."""
+    return {"error": "insufficient_scope"} | ({} if scope is None else {"scope": scope})
 
 
 @pytest.mark.parametrize(
@@ -249,6 +259,7 @@ def test_403_challenge_uses_outside_names(
     assert refused.status_code == 403
     scopes = None if named is None else [named]
     assert refused["WWW-Authenticate"] == _challenge(scopes, "/mcp", "insufficient_scope")
+    assert refused.json()["error"]["data"] == _data(named)  # 본문도 헤더와 같은 이름(#215)
 
 
 def test_403_challenge_for_a_kit_token_keeps_the_kit_name(
@@ -262,6 +273,158 @@ def test_403_challenge_for_a_kit_token_keeps_the_kit_name(
     assert refused["WWW-Authenticate"] == _challenge(
         ["inquiry.reply"], "/mcp", "insufficient_scope"
     )
+    assert refused.json()["error"]["data"] == _data("inquiry.reply")
+
+
+@pytest.mark.parametrize(
+    ("issuer", "named"),
+    [
+        pytest.param({"scope_map": {**_READ, "design:write": "inquiry.reply"}}, "design:write"),
+        pytest.param({"scope_map": _READ}, None),
+    ],
+    ids=["mapped-back", "nothing-covers"],
+)
+def test_403_batch_body_uses_outside_names(
+    mcp_entry: str,
+    idp: FakeIssuer,
+    teacher: Membership,
+    issuer: Mapping[str, object],
+    named: str | None,
+) -> None:
+    with _kit(issuer=issuer):
+        token = _token(idp, aud=MCP, scope="design:read")
+        headers = {"X-Tenant": "hanbit"}
+        answered = send(mcp_entry, [_REPLY], token=token, version="2025-03-26", **headers)
+    assert answered.status_code == 200
+    assert answered.json()[0]["error"]["data"] == _data(named)
+
+
+@pytest.mark.parametrize(
+    ("issuer", "named"),
+    [
+        pytest.param({"scope_map": {**_READ, "design:write": "inquiry.reply"}}, "design:write"),
+        pytest.param({"scope_map": _READ}, None),
+    ],
+    ids=["mapped-back", "nothing-covers"],
+)
+def test_resolver_403_uses_the_attached_tokens_names(
+    mcp_entry: str,
+    idp: FakeIssuer,
+    teacher: Membership,
+    issuer: Mapping[str, object],
+    named: str | None,
+) -> None:
+    """`PRINCIPAL_RESOLVER` 를 써도 `BearerMiddleware` 가 검증한 토큰이 요청에 있으면 그 발급자의
+    이름이다(#214)."""
+    headers = {"X-Tenant": "hanbit", "X-App-User": "mina", "X-App-Scopes": "booking.read"}
+    kit = copy.deepcopy(settings.SANDCORP_KIT)
+    section = cast(dict[str, object], kit["AUTH"])
+    cast(list[dict[str, object]], section["TRUSTED_ISSUERS"])[0].update(issuer)
+    cast(dict[str, object], kit["MCP"])["PRINCIPAL_RESOLVER"] = RESOLVER
+    with override_settings(SANDCORP_KIT=kit):
+        token = _token(idp, aud=MCP, scope="design:read")
+        refused = send(mcp_entry, _REPLY, token=token, **headers)
+    assert refused.status_code == 403
+    scopes = None if named is None else [named]
+    assert refused["WWW-Authenticate"] == _challenge(scopes, "/mcp", "insufficient_scope")
+    assert refused.json()["error"]["data"] == _data(named)
+
+
+# ── REST 403 문장의 이름 ───────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("scope_map", "message"),
+    [
+        pytest.param(
+            {"design:read": "booking.read", "design:write": "inquiry.reply"},
+            "design:read 스코프가 없다",
+            id="mapped-back",
+        ),
+        pytest.param(
+            {"a": "booking.read", "b": "booking.read", "design:write": "inquiry.reply"},
+            "스코프가 없다",
+            id="ambiguous",
+        ),
+    ],
+)
+def test_rest_403_sentence_uses_outside_names(
+    idp: FakeIssuer, teacher: Membership, scope_map: Mapping[str, object], message: str
+) -> None:
+    with _kit(issuer={"scope_map": scope_map}):
+        refused = _get(_token(idp, scope="design:write"))
+    assert (refused.status_code, refused.json()["error"]) == (403, "insufficient_scope")
+    assert refused.json()["message"] == message
+    row = AuditEvent.objects.get(action="booking.read")  # 보안 기록은 키트 이름 그대로
+    assert row.meta["reason"] == "scope"
+
+
+def test_rest_403_sentence_for_a_kit_token_keeps_the_kit_name(
+    teacher: Membership, hanbit: Tenant
+) -> None:
+    token = kit_token(
+        teacher.user, oauth_client("api-app"), hanbit, scope="booking.update", resource=API
+    )
+    refused = _get(token)
+    assert refused.json()["message"] == "booking.read 스코프가 없다"
+
+
+# ── 코드에서 넣은 issuer 의 이름 ───────────────────────────────────────────────
+
+
+def test_registered_issuer_names_are_filtered(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`register_issuer` 는 E011 을 지나지 않는다 — 헤더·본문에 실을 수 없는 이름은 뺀다(#214)."""
+    monkeypatch.setattr(tokens, "_extra_issuers", list(tokens._extra_issuers))
+    other = HOST + "/other"
+    register_issuer(
+        lambda: TrustedIssuer(
+            iss="https://other.example.test",
+            jwks_uri="https://other.example.test/jwks.json",
+            audience=other,
+            scopes_supported=("ok:read", 'bad", realm="x', "두 낱말"),
+        )
+    )
+    assert _prm("/other")["scopes_supported"] == ["ok:read"]
+    assert www_authenticate(other) == _challenge(["ok:read"], "/other")
+
+
+@pytest.mark.parametrize("name", ['bad", realm="x', "with space", ""])
+def test_unusable_outside_name_is_not_sent(name: str) -> None:
+    issuer = TrustedIssuer(
+        iss="https://other.example.test",
+        jwks_uri="https://other.example.test/jwks.json",
+        audience=API,
+        scope_map={name: ("booking.read",)},
+    )
+    request = RequestFactory().get("/")
+    setattr(request, ACCESS_TOKEN_ATTR, SimpleNamespace(issuer=issuer))
+    assert outside_scope_name(request, "booking.read") is None
+
+
+# ── `AUTH["SCOPES"]` 의 꼴 ─────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("scopes", "named", "ok"),
+    [
+        pytest.param("booking.read", [], False, id="string"),
+        pytest.param(None, [], False, id="none"),
+        pytest.param(["booking.read", "bad name"], ["booking.read"], False, id="bad-token"),
+        pytest.param(["booking.read", 3], ["booking.read"], False, id="not-a-string"),
+        pytest.param(("booking.read",), ["booking.read"], True, id="tuple"),
+        pytest.param({"booking.read"}, ["booking.read"], True, id="set"),
+    ],
+)
+def test_local_scopes_shape(mcp_entry: str, scopes: object, named: list[str], ok: bool) -> None:
+    with _kit(MODES=["resource_server", "authorization_server"], SCOPES=scopes):
+        found = [e.id for e in run_checks() if e.id == "kit_auth.E013"]
+        advertised = _prm("/mcp").get("scopes_supported", [])
+        server = Client().get("/.well-known/oauth-authorization-server", secure=True).json()
+        challenge = send(mcp_entry, rpc("ping"))["WWW-Authenticate"]
+    assert found == ([] if ok else ["kit_auth.E013"])
+    assert advertised == named
+    assert server["scopes_supported"] == sorted({"openid", *named})
+    assert challenge == _challenge(named or None, "/mcp")
 
 
 # ── 사람 토큰의 요청별 검사 `ALLOW_FEDERATED_USER` ─────────────────────────────

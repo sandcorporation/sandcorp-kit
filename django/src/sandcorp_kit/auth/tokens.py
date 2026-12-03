@@ -9,7 +9,7 @@ authkit 과 다른 점: issuer 가 하나가 아니라 설정의 허용 목록(`
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import cast
 
@@ -111,6 +111,24 @@ class TrustedIssuer:
 def is_scope_token(value: object) -> bool:
     """`WWW-Authenticate` 의 `scope="…"` 에 그대로 실을 수 있는 이름인가(RFC 6750 3)."""
     return isinstance(value, str) and _SCOPE_TOKEN.fullmatch(value) is not None
+
+
+def scope_names(raw: object) -> list[str]:
+    """설정·코드가 준 목록에서 응답에 실을 수 있는 이름만 — 목록이 아니면(문자열 포함) 빈 목록."""
+    if isinstance(raw, str | Mapping) or not isinstance(raw, Collection):
+        return []
+    return [cast(str, name) for name in raw if is_scope_token(name)]
+
+
+def parse_local_scopes(raw: object) -> None:
+    """`AUTH["SCOPES"]` 는 `scope-token` 문자열의 목록이다. 틀리면 `ImproperlyConfigured`."""
+    if isinstance(raw, str | Mapping) or not isinstance(raw, Collection):
+        raise ImproperlyConfigured("AUTH['SCOPES'] 는 스코프 이름 목록이어야 한다")
+    bad = [v for v in raw if not is_scope_token(v)]
+    if bad:
+        raise ImproperlyConfigured(
+            f"AUTH['SCOPES'] 의 이름에는 공백·따옴표·역슬래시·비 ASCII 를 둘 수 없다: {bad!r}"
+        )
 
 
 def parse_scopes_supported(raw: object) -> tuple[str, ...]:
