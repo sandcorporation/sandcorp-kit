@@ -300,3 +300,24 @@ def test_workflow_web_starts_next_servers_after_the_build_and_playwright_reuses_
     assert 'KIT_E2E_NEXT_UP: "1"' in web
     assert 'process.env.KIT_E2E_NEXT_UP === "1"' in config
     assert "reuseExistingServer: nextUp" in config
+
+
+def test_workflow_vendor_caches_the_ui_dist_and_the_third_party_downloads() -> None:
+    """묶음 만들기의 큰 두 토막(tsc 와 레지스트리 왕복)을 캐시한다(#192) — `ui/dist` 는 `ui/` 내용 해시 키로,
+    제3자 의존성은 주 단위 키로 받아 두고 묶음 만드는 쪽이 잠금 해시를 확인한다."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    vendor = text[text.index("\n  vendor:") : text.index("\n  ops:")]
+
+    assert "key: ui-dist-node22-${{ hashFiles('ui/**'" in vendor
+    assert (
+        "if: steps.uidist.outputs.cache-hit != 'true'" in vendor
+    )  # 적중하면 pnpm 저장소도 안 받는다
+    assert (
+        "KIT_VENDOR_UI_DIST: ${{ steps.uidist.outputs.cache-hit == 'true' && 'reuse' || '' }}"
+        in vendor
+    )
+    assert "path: ~/.cache/kit-vendor-deps" in vendor
+    assert "key: vendor-deps-${{ steps.week.outputs.week }}-" in vendor
+    assert 'KIT_VENDOR_DEPS_CACHE="$HOME/.cache/kit-vendor-deps" tools/kit-vendor demo' in vendor
+    # 두 모드·두 컨테이너 분리(공개 레지스트리·완전 차단)는 그대로다.
+    assert 'tools/vendor-check.sh "$RUNNER_TEMP/demo" online offline' in vendor

@@ -466,16 +466,34 @@ jobs:
         with:
           node-version: "22"
       - run: corepack enable
-      - uses: actions/cache@v6.1.0
+      # 묶음 만들기의 큰 두 토막을 캐시한다(#192): ① `ui/dist`(tsc 약 10초) — 키가 `ui/` 내용 해시라 적중하면 그대로
+      # 쓰고 pnpm 설치·빌드를 건너뛴다(그래서 pnpm 저장소 캐시도 적중하면 받지 않는다). ② 제3자 의존성(휠하우스·
+      # npm 캐시, 레지스트리 왕복 약 20초) — 고객 잠금 해시가 같으면 복사한다(tools/kit_vendor.py `add_deps`). 새
+      # 의존성 릴리스가 잠금을 바꾸면 해시가 달라 다시 받고, 이 캐시는 주 단위 키라 오래 묵지 않는다.
+      - id: uidist
+        uses: actions/cache@v6.1.0
+        with:
+          path: ui/dist
+          key: ui-dist-node22-${{ hashFiles('ui/**', '!ui/node_modules/**', '!ui/dist/**', '!ui/test/**', '!ui/visual/**') }}
+      - if: steps.uidist.outputs.cache-hit != 'true'
+        uses: actions/cache@v6.1.0
         with:
           path: |
             ~/.local/share/pnpm/store
             ~/.cache/node/corepack
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
+      - id: week
+        run: echo "week=$(date +%G-W%V)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6.1.0
+        with:
+          path: ~/.cache/kit-vendor-deps
+          key: vendor-deps-${{ steps.week.outputs.week }}-${{ hashFiles('django/pyproject.toml', 'django/example/**/package.json', 'tools/kit_vendor.py') }}
+          restore-keys: vendor-deps-${{ steps.week.outputs.week }}-
       - name: 묶음 만들기
         env:
           KIT_VENDOR_TIMING_LOG: ${{ runner.temp }}/bundle-steps.log
-        run: tools/kit-vendor demo "$RUNNER_TEMP/demo" --with-deps
+          KIT_VENDOR_UI_DIST: ${{ steps.uidist.outputs.cache-hit == 'true' && 'reuse' || '' }}
+        run: KIT_VENDOR_DEPS_CACHE="$HOME/.cache/kit-vendor-deps" tools/kit-vendor demo "$RUNNER_TEMP/demo" --with-deps
       - name: 시험 이미지 기다리기
         run: |
           for _ in $(seq 240); do

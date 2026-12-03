@@ -72,3 +72,11 @@ sandcorp-kit = { path = "vendor/python/sandcorp_kit-<판>-py3-none-any.whl" }
 ## 태그 빌드
 
 `django-v*`·`ui-v*` 태그를 push 하면 `.github/workflows/release.yml` 이 `kit-vendor build` 로 기본 묶음을 만들어 Actions artifact 로 남긴다. 레지스트리에 공개하지 않는다.
+
+## 묶음 만들기의 캐시(CI)
+
+`kit-vendor demo --with-deps` 는 두 토막을 캐시로 건너뛸 수 있다 — 결과 묶음은 같다(같은 커밋·같은 잠금이면 같은 바이트).
+
+- `KIT_VENDOR_UI_DIST=reuse` 이고 `ui/dist/styles.css` 가 있으면 `ui` 의 `pnpm install`·`pnpm run build` 를 건너뛴다(CI 가 `ui/` 내용 해시 키로 받은 `ui/dist` 를 줄 때만 켠다). `npm pack` 은 그대로 돈다.
+- `KIT_VENDOR_DEPS_CACHE=<폴더>` 이면 제3자 의존성(휠하우스·npm 캐시)을 그 폴더에 두고, 다음에 같은 **고객 잠금 해시**(`uv.lock`·`package-lock.json` 바이트 + 파이썬 판 + 만드는 기계의 플랫폼)면 다시 받지 않고 복사한다. 잠금이 바뀌었으면 새로 받아 폴더를 덮어쓴다. 설치는 컨테이너 안에서 해시를 다시 확인하므로(`uv export` 의 해시·npm 무결성) 캐시가 바뀌었으면 거기서 실패한다.
+- 두 모드(공개 레지스트리·완전 차단)와 컨테이너 둘의 분리는 그대로다.

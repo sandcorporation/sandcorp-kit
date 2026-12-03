@@ -32,6 +32,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES = ROOT / "tools" / "vendor"
 
+# `ui/dist` 를 이미 받아 두었으면 `reuse` — 워크플로가 `ui/` 내용 해시 키 캐시가 적중했을 때만 준다.
+UI_DIST_ENV = "KIT_VENDOR_UI_DIST"
+# 묶음에 넣을 제3자 의존성(휠하우스·npm 캐시)을 받아 둘 폴더 — 고객 잠금(`uv.lock`·
+# `package-lock.json`) 해시가 같으면 다시 받지 않고 복사한다(레지스트리 왕복이 큰 몫, #192).
+DEPS_CACHE_ENV = "KIT_VENDOR_DEPS_CACHE"
+
 PYPI = "https://pypi.org/simple"
 NPM = "https://registry.npmjs.org/"
 
@@ -342,9 +348,13 @@ def build_kit(vendor: Path) -> None:
     vendor.mkdir(parents=True, exist_ok=True)
     run(["uv", "build", "--quiet", "--out-dir", str(_fresh(vendor / "python"))], ROOT / "django")
     ui = ROOT / "ui"
-    if not (ui / "node_modules").is_dir():
-        run(["pnpm", "install", "--frozen-lockfile"], ui)
-    run(["pnpm", "run", "build"], ui)
+    if os.environ.get(UI_DIST_ENV) == "reuse" and (ui / "dist" / "styles.css").is_file():
+        # CI 가 `ui/` 내용 해시 키로 복원한 빌드 결과 — 설치·빌드(tsc 약 10초)를 건너뛴다(#192).
+        print("[묶음 단계] ui/dist 를 캐시에서 받아 설치·빌드를 건너뛴다", file=sys.stderr)
+    else:
+        if not (ui / "node_modules").is_dir():
+            run(["pnpm", "install", "--frozen-lockfile"], ui)
+        run(["pnpm", "run", "build"], ui)
     run(["npm", "pack", "--silent", "--pack-destination", str(_fresh(vendor / "npm"))], ui)
     source = _fresh(vendor / "src") / f"sandcorp-kit-{found.django}.tar.gz"
     run(
@@ -527,13 +537,49 @@ def build(repo: Path, projects: Projects, *, with_deps: bool, python: str) -> No
     write_sums(vendor)
 
 
+def deps_key(projects: Projects, python: str) -> str:
+    """제3자 의존성 묶음의 내용 주소 — 두 잠금 파일의 바이트·파이썬 판·묶음 만드는 기계(플랫폼)."""
+    assert projects.python is not None and projects.npm is not None
+    digest = hashlib.sha256()
+    for lock in (projects.python / "uv.lock", projects.npm / "package-lock.json"):
+        digest.update(lock.read_bytes())
+    digest.update(f"|{python}|{Platform.here()}".encode())
+    return digest.hexdigest()
+
+
 def add_deps(repo: Path, projects: Projects, *, python: str) -> None:
     if projects.python is None or projects.npm is None:
         raise VendorError(
             "--with-deps 는 --python-project·--npm-project 가 필요하다(잠금 파일 자리)"
         )
-    build_wheelhouse(repo / "vendor", projects.python, python)
-    build_npm_cache(repo / "vendor", projects.npm, Platform.here())
+    vendor = repo / "vendor"
+    cache = os.environ.get(DEPS_CACHE_ENV)
+    key = deps_key(projects, python) if cache else ""
+    if cache:
+        root = Path(cache)
+        stamp = root / "key"
+        if (
+            stamp.is_file()
+            and stamp.read_text(encoding="utf-8").strip() == key
+            and (root / "wheelhouse").is_dir()
+            and (root / "npm-cache").is_dir()
+        ):
+            # 같은 잠금·같은 기계 — 받아 둔 것을 복사한다. 설치할 때 해시를 다시 확인하므로
+            # (`uv export` 의 해시·npm 무결성) 캐시가 바뀌었으면 컨테이너 안 설치가 실패한다.
+            started = time.monotonic()
+            shutil.copytree(root / "wheelhouse", _fresh(vendor / "wheelhouse"), dirs_exist_ok=True)
+            shutil.copytree(root / "npm-cache", _fresh(vendor / "npm-cache"), dirs_exist_ok=True)
+            _timed(["의존성 캐시에서 복사"], max(time.monotonic() - started, 0.5))
+            return
+    build_wheelhouse(vendor, projects.python, python)
+    build_npm_cache(vendor, projects.npm, Platform.here())
+    if cache:
+        root = Path(cache)
+        shutil.rmtree(root, ignore_errors=True)
+        root.mkdir(parents=True)
+        shutil.copytree(vendor / "wheelhouse", root / "wheelhouse")
+        shutil.copytree(vendor / "npm-cache", root / "npm-cache")
+        (root / "key").write_text(key + "\n", encoding="utf-8")
 
 
 # ── 데모 고객 저장소 ───────────────────────────────────────────────────────────

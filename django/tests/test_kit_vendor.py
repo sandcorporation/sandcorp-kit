@@ -12,6 +12,7 @@ import tarfile
 import zipfile
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 
@@ -473,3 +474,112 @@ def test_slow_commands_leave_a_timing_line(
 
     assert capsys.readouterr().err == "[묶음 단계]  12.3초  uv lock --quiet\n"
     assert log.read_text(encoding="utf-8") == "[묶음 단계]  12.3초  uv lock --quiet\n"
+
+
+# ── 묶음 만들기 캐시(#192): ui/dist 와 제3자 의존성 ───────────────────────────────
+
+
+def test_build_kit_skips_the_ui_install_and_build_when_the_cached_dist_is_reused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    commands: list[list[str]] = []
+
+    def fake_run(cmd: Any, *args: Any, **kwargs: Any) -> str:
+        commands.append(list(cmd))
+        return ""
+
+    monkeypatch.setattr(kv, "run", fake_run)
+    dist = ROOT / "ui" / "dist"
+    made = not dist.exists()
+    dist.mkdir(exist_ok=True)
+    stylesheet = dist / "styles.css"
+    existed = stylesheet.exists()
+    stylesheet.touch()
+    try:
+        monkeypatch.setenv(kv.UI_DIST_ENV, "reuse")
+        kv.build_kit(tmp_path / "vendor")
+        reused = [c[:2] for c in commands]
+
+        commands.clear()
+        monkeypatch.delenv(kv.UI_DIST_ENV)
+        kv.build_kit(tmp_path / "other")
+        rebuilt = [c[:2] for c in commands]
+    finally:
+        if not existed:
+            stylesheet.unlink()
+        if made:
+            dist.rmdir()
+
+    assert ["pnpm", "run"] not in reused and ["pnpm", "install"] not in reused
+    assert ["npm", "pack"] in reused  # 묶는 일은 그대로
+    assert ["pnpm", "run"] in rebuilt
+    assert "캐시에서 받아" in capsys.readouterr().err
+
+
+def _locks(tmp_path: Path, uv: str = "uv-lock", npm: str = "npm-lock") -> Any:
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "uv.lock").write_text(uv, encoding="utf-8")
+    web = tmp_path / "web"
+    web.mkdir(exist_ok=True)
+    (web / "package-lock.json").write_text(npm, encoding="utf-8")
+    return kv.Projects(python=tmp_path, npm=web)
+
+
+def test_deps_key_follows_both_locks_the_python_and_the_machine(tmp_path: Path) -> None:
+    base = kv.deps_key(_locks(tmp_path), "3.12")
+
+    assert kv.deps_key(_locks(tmp_path), "3.12") == base
+    assert kv.deps_key(_locks(tmp_path, uv="바뀜"), "3.12") != base
+    assert kv.deps_key(_locks(tmp_path, npm="바뀜"), "3.12") != base
+    assert kv.deps_key(_locks(tmp_path), "3.13") != base
+
+
+def test_add_deps_downloads_once_then_copies_the_cached_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    projects = _locks(tmp_path / "proj")
+    cache = tmp_path / "cache"
+    monkeypatch.setenv(kv.DEPS_CACHE_ENV, str(cache))
+    downloads: list[str] = []
+
+    def wheelhouse(vendor: Path, python_project: Path, python: str) -> None:
+        downloads.append("wheel")
+        made = kv._fresh(vendor / "wheelhouse")
+        (made / "a-1.0-py3-none-any.whl").write_bytes(b"wheel")
+
+    def npm_cache(vendor: Path, npm_project: Path, target: Any) -> None:
+        downloads.append("npm")
+        made = kv._fresh(vendor / "npm-cache")
+        (made / "index").write_bytes(b"npm")
+
+    monkeypatch.setattr(kv, "build_wheelhouse", wheelhouse)
+    monkeypatch.setattr(kv, "build_npm_cache", npm_cache)
+
+    first = tmp_path / "first"
+    kv.add_deps(first, projects, python="3.12")
+    second = tmp_path / "second"
+    kv.add_deps(second, projects, python="3.12")
+    assert downloads == ["wheel", "npm"]  # 두 번째는 받지 않았다
+    assert (second / "vendor/wheelhouse/a-1.0-py3-none-any.whl").read_bytes() == b"wheel"
+    assert (second / "vendor/npm-cache/index").read_bytes() == b"npm"
+
+    # 잠금이 바뀌면 캐시는 쓰이지 않고 새로 받아 덮어쓴다.
+    changed = _locks(tmp_path / "proj", uv="새 잠금")
+    kv.add_deps(tmp_path / "third", changed, python="3.12")
+    assert downloads == ["wheel", "npm", "wheel", "npm"]
+    assert (cache / "key").read_text(encoding="utf-8").strip() == kv.deps_key(changed, "3.12")
+
+
+def test_add_deps_without_a_cache_folder_downloads_every_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv(kv.DEPS_CACHE_ENV, raising=False)
+    downloads: list[str] = []
+    monkeypatch.setattr(kv, "build_wheelhouse", lambda *a, **k: downloads.append("wheel"))
+    monkeypatch.setattr(kv, "build_npm_cache", lambda *a, **k: downloads.append("npm"))
+    projects = _locks(tmp_path / "proj")
+
+    kv.add_deps(tmp_path / "a", projects, python="3.12")
+    kv.add_deps(tmp_path / "b", projects, python="3.12")
+
+    assert downloads == ["wheel", "npm", "wheel", "npm"]
