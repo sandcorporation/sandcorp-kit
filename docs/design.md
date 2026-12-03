@@ -2,7 +2,7 @@
 
 - 저장소: `sandcorporation/sandcorp-kit` (비공개)
 - 판: **확정** (2026-12-01, 적대적 리뷰 1·2·3·4판(4판 「통과」)과 대표 결정 D1–D5(항목 77) 반영 — 끝 절 「리뷰 반영 기록」). M0.1·6.2a(D6)는 **확정**(적대 리뷰 마침, #72). M0.2·6.2b(D7)는 **적대 리뷰 3판 반영, 확정**(1판·재리뷰 2판·3판 — 6판·7판·8판 기록, 범위는 대장 지시대로 줄인 그대로)
-- 범위: 핵심 3 + 1차 5 + 2차 6 + 바탕 1 = 모듈 15
+- 범위: 핵심 3 + 1차 5 + 2차 7 + 바탕 1 = 모듈 16
 - 구현 순서: Django → Spring(Kotlin) → Rust(의뢰 올 때)
 
 ## 0. 원칙
@@ -102,6 +102,7 @@ tools/                납품 묶음 스크립트(kit-vendor)
 | M12 | 예약 작업 | `sandcorp_kit.jobs` (`kit_jobs`) | 2차 | — |
 | M13 | 개인정보 보호 | `sandcorp_kit.privacy` (`kit_privacy`) | 2차 | `[privacy]` cryptography |
 | M14 | 납품 운영 템플릿 | `ops/` + `sandcorp_kit.core` 상태 엔드포인트 | 2차 | — |
+| M15 | 상품·옵션·주문 | `sandcorp_kit.commerce` (`kit_commerce`, 앱 이름은 조율자 추정) | 2차 | — |
 
 공통 Django 하한: Python ≥ 3.12. 지원 행렬(Django 공식 DB 지원표 기준, 단 PostgreSQL 은 키트가 **15 부터**만 지원한다 — 14 는 커뮤니티 지원이 끝났고 CI 에서도 뺐다, 0.7.8)과 CI 조합:
 
@@ -1143,6 +1144,40 @@ emit("sheets.import.committed", aggregate=job, payload={"job": job.pk}, signal_k
 **시험 기준**: 데모를 compose로 빈 VM에 올려 `kit_check` 통과 / 백업 → 새 DB 복원 → 데모 E2E 통과 / `docker compose stop worker` 뒤 **10분 이내**(박동 90초 + 감시 주기 5분 + 여유) 운영자 메일(시험용 SMTP 포획기 MailHog로 확인) 1통, 30분 동안 같은 알림 추가 0 / 감시 컨테이너를 끄면 `/readyz`는 그대로(감시는 상태 판정에 끼지 않음).
 **범위 밖**: 쿠버네티스, 다중 서버 고가용성, 관제 SaaS 연동.
 
+### M15 상품·옵션·주문
+
+**목적**: 상품·옵션(조합 = SKU)·재고·장바구니·주문의 원장을 키트가 갖고, 결제는 M9에 맡긴다. 외부 판매 채널은 Slot/Adapter(M0.1)로 동기화한다. 1판(D9)은 여기까지이고, 첫 적용 앱은 키트 데모(`django/example`)뿐이다. 아래에서 「조율자 추정」 표시가 없는 것은 대표 결정이다.
+
+| 규약 | 내용 |
+|---|---|
+| 정본 | 상품·재고·주문의 정본은 키트 DB다. 판매 채널은 키트에서 채널로 밀어 넣는 쪽(`push_*`)만 1판에 있다 — 채널에서 주문을 끌어오는 길은 없다. |
+| 모델 | 모두 `TenantScoped`. `Product`(이름·설명·상태 `active`·`archived`·`cost`는 `read_scope`), `OptionAxis`(상품당 최대 3), `OptionValue`, `Sku`(축 값 조합 하나·`price`·`stock`·`active`, 옵션 없는 상품은 SKU 하나 — 조합 유일 제약), `Cart`·`CartLine`, `Order`·`OrderLine`, `StockMovement`, `ChannelSync`. 교차 테넌트 FK 금지·`tools/check_tenancy.py` 통과. 부분 유일 인덱스는 MySQL에 없으므로 일반 유일 제약만 쓴다. *(옵션 축 최대 3·SKU = 조합·옵션 없는 상품은 SKU 하나: 조율자 추정)* |
+| 금액·통화 | 통화 최소 단위 정수(원). `currency` 칸을 두되 1판은 `KRW` 하나만 받는다(다른 값은 `Rejected`). 서버가 계산하고 클라이언트 금액은 보지 않는다. `Order`는 `subtotal`(라인 합)·`adjustment_total`(1판은 항상 0)·`total`(= 둘의 합)을 갖는다. *(조율자 추정)* |
+| 주문 라인 | 생성 때 상품명·옵션명·단가·수량을 `OrderLine`에 **스냅숏**으로 저장한다. 뒤에 상품·가격이 바뀌어도 주문은 그대로다. *(조율자 추정)* |
+| 주문 상태 | M0.2 ② 전이표. 상태 여섯: `pending_payment`(결제 대기)·`paid`·`fulfilled`(이행 완료)·`cancelled`·`refund_required`(환불 필요)·`refunded`(환불됨). `kinds`: OPEN = `pending_payment`·`paid`·`refund_required`, DONE = `fulfilled`·`cancelled`·`refunded`. 간선: `pay` `pending_payment → paid` / `oversold` `pending_payment → refund_required` / `fulfill` `paid → fulfilled` / `cancel` `pending_payment → cancelled` / `refund` `{refund_required, paid} → refunded`. 끝 상태에서 나가는 간선은 두지 않는다. 1판에 자동 만료·`paid` 취소는 없고(`paid` 뒤 되돌림은 환불 간선뿐), 이벤트·감사는 전이를 부른 서비스 함수가 낸다. 오류는 `IllegalTransition(Conflict)`. 전이표는 `spec/vectors/commerce/transitions.json`. *(상태 이름과 간선은 조율자 추정 — 대표 초안 「결제 대기 → 결제 완료 → 이행 완료, 취소·환불 필요·환불됨」을 M0.2 꼴로 확정)* |
+| 재고 차감 시점 | **결제 확정**(M9 `payments.payment.paid`) 때 한 번이다. 장바구니에 담기·주문 생성은 재고를 예약하지 않고, 주문 생성 때는 재고 확인만 한다(모자라면 `Rejected`). *(조율자 추정)* |
+| 차감 방식 | 구독자가 한 트랜잭션 안에서 ① `pay` 간선(조건부 UPDATE, 0행이면 이미 처리됨 → 끝) ② SKU id 순서로 `UPDATE sku SET stock = stock - :q WHERE id = :id AND stock >= :q`, 하나라도 0행이면 전체 롤백 후 `oversold` 간선 ③ `StockMovement(원인 sale, dedupe_key = 주문·SKU)`. 조건부 UPDATE는 PostgreSQL·MySQL·SQLite 모두에서 성립하고(`RETURNING` 불필요 — M0.2 ②와 같은 꼴), `stock >= 0` DB 제약(CHECK)을 이중 안전으로 둔다. SKU를 id 순서로 잡아 교착을 피한다. 경합 시험은 PG·MySQL에서만 돈다. *(조율자 추정)* |
+| 멱등 | 같은 주문의 결제 완료 사건이 두 번 와도 재고는 한 번만 준다. 겹쳐 건다: `pay` 간선 0행이면 중단 + `ProcessedEvent`(M0.2 ⑤) + `StockMovement.dedupe_key` 유일. *(조율자 추정)* |
+| 초과 판매 | 결제 확정 때 재고가 모자라면 차감 없이 주문을 `refund_required`로 보내고 환불을 시작한다 — Outbox 작업이 M9 환불 서비스 함수를 부르고, `payments.refund.completed`를 받으면 `refund` 간선으로 `refunded`가 된다. 초과 판매 처리는 이 한 곳(`oversold`)뿐이다. 환불은 M9 표에서 M3 `approval="human"` 도구인데 이 경로는 사람이 누른 요청이 아니라 시스템이 시작하므로, 서비스 함수 경로를 쓰고 사유·주문 번호를 감사에 남긴다(PR 「명세와 다름」·「열린 질문」). *(조율자 추정)* |
+| M9 연결 | `resolve_order(order_ref) -> amount, name`(M9 확장 지점은 하나뿐). 키트 해석기는 접두어 `ord_`인 ref만 해석하고 아니면 「내 것이 아님」을 돌려준다 — 해석기가 여럿이면 합치는 일은 앱 몫(데모 `example/`). `pending_payment`가 아닌 주문은 거부한다. 구독자는 `payments.payment.paid`를 받아 `order_ref`로 주문을 찾고, 결제 금액이 `Order.total`과 다르면 차감하지 않고 `NeedsHuman`으로 알린다(M9 금액 재계산 규약과 같은 불신). 결제는 `payments.gateway` 어댑터와 M9 상태를 그대로 쓰고 M15는 `Payment`를 쓰지 않는다. |
+| 장바구니 | 로그인 사용자·테넌트당 하나(유일 제약). 가격은 담을 때 저장하지 않고 주문 때 현재가로 계산한다. `checkout`은 같은 `create_order`를 부르고 장바구니 비움은 주문 생성과 한 트랜잭션이다. 손님 장바구니는 1판에 없다. *(조율자 추정)* |
+| 목록·공개 | 상품 목록·주문 목록은 `ListSpec`(K03 규약), 상품 `cost`·타 사용자 주문은 `read_scope`·허용 목록. 내 주문은 본인만, 운영자는 권한 스코프로 전체. |
+| Slot | `commerce.channel`(M0.1, keyed — 키는 채널 이름, `per_tenant`). `ChannelAdapter`: `push_product(product)`, `push_stock(sku, stock)`, `health`. 어댑터는 `fake`만 1판에 있고 실제 외부 채널 어댑터는 없다. 변경은 Outbox로 보내 채널 실패가 주문·결제를 막지 않는다. 실패는 재시도·미확정(`Uncertain`) 갈래를 쓰고 채널별 마지막 반영을 `ChannelSync`에 남긴다. *(조율자 추정)* |
+| 이벤트 | `commerce.order.created`, `commerce.order.paid`, `commerce.order.oversold`, `commerce.order.fulfilled`, `commerce.order.cancelled`, `commerce.order.refunded`. 구독하는 외부 이벤트는 `payments.payment.paid`·`payments.refund.completed`. 구독자 효과는 DB 쓰기와 Outbox enqueue뿐(M0.2 ⑤). |
+| 오류 | M0.2 ① 갈래: 입력·재고 부족 `Rejected` / 없는 상품·주문 `NotFound` / 이미 처리된 전이·중복 `Conflict` / 남의 주문 `NotPermitted` / 금액 불일치 `NeedsHuman` / 채널·PG 일시 실패 `Transient`. |
+
+**Django**: `kit_commerce`(앱 이름은 조율자 추정 — 다른 앱 `kit_<모듈>` 꼴). 확장 지점 — 판매 채널 어댑터(Slot `commerce.channel`), 가격 계산 훅(기본: SKU 단가 × 수량 합 — 2판이 조정 라인을 더하는 자리), 재고 조정 사유. 레포지토리 계층은 두지 않는다(「넣지 않는 것: Repository 계층」을 따른다) — 서비스 함수와 모델 매니저를 쓴다.
+**Spring**: 이번 판에 없다. Spring 은 다음(같은 규약·벡터로 `kit-commerce`를 만드는 것은 별도 판).
+**시험 기준**: 전이표 시험(간선마다 성공·거부·끝 상태 간선 0·`kinds` 빠짐없음) / 상품 하나 → 주문 → fake 결제 완료 → `paid`·재고 감소·재고 기록 / 같은 결제 사건 재전달 → 재고 그대로 / 재고 1개에 두 주문이 결제 → 한쪽만 차감·뒤 주문 `refund_required` → fake 환불 완료 → `refunded` / 동시 차감 경합(PG·MySQL) / 옵션 조합 유일·축 4개 거부·옵션 없는 상품 SKU 하나 / 스냅숏(상품명·가격이 바뀌어도 주문 라인 그대로) / 클라이언트 금액 무시 / 결제 금액 ≠ `Order.total` → 차감 없이 `NeedsHuman` / 장바구니 사용자·테넌트 격리 / 채널 fake에 상품·재고 반영·채널 실패가 주문을 막지 않음 / 교차 테넌트 접근 거부. 모두 fake 어댑터로 외부 계정 없이, 시험 하나 CPU 1.0초 안에서.
+**범위 밖**: 쿠폰·할인, 배송비·배송 추적, 정기구독, 손님(비로그인) 장바구니, 다통화, 세금 계산, 포인트·적립, 리뷰, 실제 외부 판매 채널 어댑터, 채널에서 주문을 가져오는 길, 재고 예약(장바구니·주문 생성 때), 복식부기 원장(D7) — `StockMovement`는 단순 추가 전용 기록이다.
+
+**다음 판** (경계만 — 1판 코드·티켓에 넣지 않는다):
+
+- **2판 — 쿠폰·배송비.** 1판 모델이 막지 않는 근거: `Order`가 `subtotal`·`adjustment_total`·`total`로 금액 구성을 이미 나눠 두었고(1판은 조정 0), 쿠폰·배송비는 주문 라인과 분리된 **조정 라인**(`OrderAdjustment`)으로 더하면 `OrderLine`의 스냅숏·재고 차감 대상이 흔들리지 않는다. `resolve_order`는 `total`만 돌려주므로 M9와의 연결도 그대로다. 가격 계산 훅이 조정 계산이 들어갈 자리다.
+- **3판 — 정기구독.** 주문 생성(`create_order`)을 주기마다 부르는 상위 개념(`Subscription`)이므로 `Order`·전이표를 바꾸지 않는다. 정기결제(빌링키)는 M9 범위 밖이어서 M9 쪽 확장이 먼저 필요하다.
+- **후보 — 손님 장바구니.** `Cart`의 사용자 칸을 null 허용 + 토큰으로 넓히면 된다(유일 제약은 사용자·토큰 각각). 1판에는 없고 다음 판 후보로만 둔다.
+- **Spring 은 다음.** 1판은 Django만이다.
+
 ---
 
 ## 5. 의존 그래프
@@ -1153,7 +1188,7 @@ core ──┬── audit ── perm ──┬── auth ── mcp
        │                   ├── storage ── documents ←─ notify
        │                   └── ai ←─ jobs(주기 규칙), notify, mcp(연결 목록)
        ├── notify
-       ├── jobs ──┬── payments(재조회·정산 마감)
+       ├── jobs ──┬── payments(재조회·정산 마감) ── commerce(결제 확정·환불)
        │          ├── privacy(파기·재암호화)
        │          └── ai(주기 규칙)
        └── ops ←─ jobs, notify, storage
@@ -1176,6 +1211,7 @@ ui ←─ spec/openapi (core 목록·audit·ai·sheets·storage)
 | storage | core, perm | — | — |
 | jobs | core | — | notify |
 | payments | core, audit, perm, jobs(재조회) | 정산서 → documents / 환불 승인 → ai | — |
+| commerce | core(Outbox·전이표·이벤트·Slot), audit, perm, payments | — | privacy(구매자 정보 마스킹) |
 | documents | storage, audit | 서명 요청 → notify | — |
 | privacy | core, audit, jobs(파기·재암호화) | 첨부 파기 → storage | — |
 | ops | core | 감시 알림 → notify(채널 설정만, 워커 비의존) | jobs, storage |
@@ -1292,6 +1328,28 @@ M0.1을 세우고 지금 있는 어댑터·등록부를 옮긴다. 차례는 사
 | K32 | 운영 템플릿: Dockerfile(`vendor/`만으로 설치)·compose(watchdog 포함)·`kit_check`(M0.1 시작 검사·바인딩·미확정 기록 계정 검사, `--health`)·백업/복원(`restore-check.sh` 순서 강제)·`kit_watchdog`, 데모를 빈 VM에 올려 워커 정지 알림까지 | K24, K15, K25, K31, X02, X04 |
 | K33 | 데모 공개(D5): `demo.example.com`에 K32 묶음으로 배포. 완료 조건 — ① 가짜 데이터만: `DEMO_MODE=1`에서 `kit_check --demo`가 fake 아닌 어댑터(M0.1 `DEMO_MODE` 검사)·실 키·실 수신 번호가 하나라도 있으면 실패, 시드는 가상 이름·`010-0000-xxxx`·`example.com` 메일만, ② 초기화: 매일 04:00 KST에 DB·저장소를 시드 스냅숏으로 되돌리는 `global` 작업, 화면 머리띠에 다음 초기화 시각, ③ 악용 방지: 공용 체험 계정(역할별) 로그인만·가입·비밀번호 변경·OAuth 클라이언트 등록·CIMD 조회 끔(claude.ai 고정 클라이언트만 허용), IP당 쓰기 분당 30·업로드 1MB·하루 20개, 자유 입력 텍스트는 다른 방문자 화면에 노출 안 되게 세션별 임시 테넌트(2시간 만료, 시드 복제)로 분리, PDF 렌더링 분당 5, 발송·결제·AI는 fake라 외부 비용 0, `robots.txt` 차단·`noindex`, ④ 시험: 공개 주소에 대해 Playwright 시나리오 1·2·3·5·7 통과(시나리오 1은 공개 모드에서 「공용 관리자 체험 계정 로그인 → 역할이 관리자로 보임」으로 치환 — 소셜 로그인·역할 배정은 꺼져 있으므로 「소셜 로그인 버튼 없음·가입 거부」도 함께 확인), 쓰기 한도 초과 시 429, 다음 날 초기화 뒤 방문자 데이터 0, 실 수신 번호 판정은 `PhoneNumber`(M0.2 ⑥). | K32, K31, K29, K23 |
 
+### 6.3b Django — M15 커머스 1판 (K33 뒤 — D9)
+
+K26(결제)·사슬 Y·X가 끝난 뒤의 새 사슬이다. 한 줄로 돈다(「앞 티켓」은 실제 의존, 실행은 번호 순). 상품·옵션·재고·장바구니·주문만이고 쿠폰·배송비·구독·손님 장바구니·다통화·세금·포인트·리뷰는 없다(「다음 판」 — M15 절). Spring은 이 사슬에 없다.
+
+공통 완료 조건(모든 C 티켓):
+
+- 단위 시험 + 데모 시나리오 시험(7절 11번의 그 티켓 몫) + `spec/modules/commerce.md`·`spec/events.md`·벡터(`spec/vectors/commerce/`) 갱신. 기반만 있는 코드를 두지 않는다.
+- **주문 상태는 전이표로만 바꾼다** — 상태를 쓰는 곳은 `StateMachine`(M0.2 ②) 한 군데이고, 전이표 시험(간선마다 성공·거부, 끝 상태 간선, `kinds` 빠짐없음)이 C01부터 있다. 전이표는 `spec/vectors/commerce/transitions.json`으로 내보낸다.
+- 시험은 외부 계정 없이 `fake`(결제 `fake` 어댑터, 판매 채널 `fake`)로 돈다. 테넌트 격리(`tools/check_tenancy.py`)·목록 규약(K03)·오류 갈래(M0.2 ①)를 따르고, 마이그레이션이 있는 티켓은 되돌림(`migrate kit_commerce <이전>`) 시험이 있다.
+- 경합·원자성 시험(동시 차감 등)은 PostgreSQL·MySQL에서 돌고 SQLite는 순차 시험만 돈다(M0.2 ②와 같은 꼴).
+
+| 티켓 | 조각 · 완료 조건 | 앞 티켓 |
+|---|---|---|
+| C01 | **끝에서 끝 한 줄**: `kit_commerce` 앱, `Product`·`Sku`(재고 칸)·`Order`·`OrderLine`(스냅숏)·`StockMovement`, 주문 전이표(상태 여섯·간선 `pay`·`oversold`·`fulfill`·`cancel`·`refund` 전부 선언 — 시험은 전부, 연결은 `pay`만), 서비스 `create_order`(재고 확인만·서버 금액), `resolve_order`, 구독자 `payments.payment.paid` → `pay` + 차감. 완료: 데모에서 상품 하나(옵션 없음)를 주문 → fake 결제 완료 → 주문 `paid`·재고 감소·같은 사건 재전달 시 재고 그대로 | K26, K04, Y05, Y17, X04 |
+| C02 | 옵션·SKU: `OptionAxis`(상품당 최대 3)·`OptionValue`·SKU = 값 조합 하나(조합 유일 제약·옵션 없는 상품은 SKU 하나 자동)·상품 `active`/`archived`·상품 목록 `ListSpec`(검색·필터·정렬, `cost`는 `read_scope`). 완료: 옵션 있는 교재(축 둘)와 없는 문구를 데모에 시드하고 SKU별로 주문되며 비활성 SKU는 주문 거부 | C01 |
+| C03 | 재고 기록·조정: `StockMovement` append-only(원인 `sale`·`adjust`·`restock`·`dedupe_key` 유일)·운영자 조정 서비스 함수(감사 `core.audit`)·재고 음수 막는 DB 제약·차감 한 곳(`stock >= 수량` 조건부 UPDATE, SKU id 순서). 완료: 동시 두 주문이 마지막 1개를 두고 경합해도 한쪽만 차감(PG·MySQL 시험), 조정 이력이 목록에 남음 | C01 |
+| C04 | 장바구니: `Cart`(로그인 사용자·테넌트당 하나, 유일 제약)·`CartLine`(SKU 유일)·담기·수량 변경·삭제·비우기·`checkout`(같은 `create_order`를 부르고 장바구니 비움은 주문 생성과 한 트랜잭션)·가격은 담을 때 저장하지 않고 주문 때 현재가. 완료: 담기 → 주문 생성 → 장바구니 빔, 타 사용자·타 테넌트 장바구니 접근 거부 | C02, C03 |
+| C05 | 초과 판매·환불: `oversold` 간선(결제 확정 때 조건부 UPDATE 0행 → 차감 전부 롤백 → `refund_required`)·환불 시작(Outbox → M9 환불 서비스 함수 경로)·구독자 `payments.refund.completed` → `refund` 간선 → `refunded`·재전달 멱등. 완료: 재고 1개에 두 주문 결제 → 뒤 주문 `refund_required` → fake 환불 완료 → `refunded`, 재고는 앞 주문 몫만 줄어 있음 | C03, K26 |
+| C06 | 취소·이행·조회: `cancel`(결제 대기만)·`fulfill`(운영자, `paid` → `fulfilled`)·`resolve_order`가 `pending_payment` 아닌 주문 거부·이벤트 `commerce.order.created`·`paid`·`oversold`·`fulfilled`·`cancelled`·`refunded`·주문 목록 `ListSpec`(내 주문·운영자 전체 — `read_scope`)·권한 스코프(K05). 완료: 취소된 주문 결제 시도 거부, 이행 후 취소·환불 거부(전이표 거부), 내 주문만 보임 | C05, K05 |
+| C07 | 판매 채널: Slot `commerce.channel`(keyed·`per_tenant`, 어댑터 `fake`만)·`ChannelSync`(상품·재고 변경 → Outbox → `push_product`·`push_stock`, 실패는 재시도·미확정 갈래)·채널별 마지막 반영 기록. 완료: 상품·재고가 바뀌면 fake 채널에 한 번씩 반영, 채널 실패가 주문·결제를 막지 않음, 실제 어댑터 없음 | C02, C03, Y04 |
+| C08 | 데모·마무리·**판 올림**: 데모 화면(상품 목록·장바구니·주문·내 주문)과 `demo_seed` 상품, 7절 11번 E2E 시험 하나가 한 바퀴 통과, `kit_check`가 `commerce.channel` 바인딩·`ALLOW_FAKE`를 점검, `spec/modules/commerce.md` 최종 정리, `django/pyproject.toml` 0.7.8 → **0.8.0**, `django/CHANGELOG.md` 0.8.0 항목 | C04, C06, C07 |
+
 ### 6.4 Spring(Kotlin)
 
 착수 조건(하나): Django 1차 묶음(K24)으로 실제 납품 1건이 나간 뒤. 각 티켓은 `spec/vectors/` 적합성 시험 통과 + `spring/example/`(같은 데모 백엔드, 같은 UI) 시나리오.
@@ -1321,7 +1379,7 @@ M0.1을 세우고 지금 있는 어댑터·등록부를 옮긴다. 차례는 사
 | L04 | LLM 실호출: anthropic·openai 키로 용도별 1회씩·사용량→비용 정산 대조·대체 모델, 녹화 교체, 월 한도 설정 | K18 · LLM 키 |
 | L05 | claude.ai 커넥터 수동 시험: 공개 데모 주소에 claude.ai 커넥터를 연결해 authorize→token→`list_bookings` 1회 | K33 |
 
-티켓 수: Django 33 + 코어 도메인 도구 18(Y01–Y18) + 코어 확장 4(X01–X04) + Spring 8 + 실연동 5 = **68**, 후속 1(X05 — 착수 조건 전에는 세지 않는다). 절 번호 6.2a·6.2b는 명세가 생긴 차례(6.2a = D6, 6.2b = D7)이고, 문서에서 6.2b를 6.2a 앞에 둔 것은 **실행 차례**(Y01–Y18이 X01–X04보다 먼저 — X가 Y의 오류 체계·전송기·등록 표를 쓴다)를 따른 것이다.
+티켓 수: Django 33 + 코어 도메인 도구 18(Y01–Y18) + 코어 확장 4(X01–X04) + 커머스 8(C01–C08) + Spring 8 + 실연동 5 = **76**, 후속 1(X05 — 착수 조건 전에는 세지 않는다). 절 번호 6.3b(커머스 1판, D9)는 K33 뒤에 붙는 새 사슬이다. 절 번호 6.2a·6.2b는 명세가 생긴 차례(6.2a = D6, 6.2b = D7)이고, 문서에서 6.2b를 6.2a 앞에 둔 것은 **실행 차례**(Y01–Y18이 X01–X04보다 먼저 — X가 Y의 오류 체계·전송기·등록 표를 쓴다)를 따른 것이다.
 
 옛 번호 → 새 번호(초안 1 → 2): K01–K12 그대로 / K13+K14 → K13(합침) / K15 → K14 / K25 → K15(1차로 당김) / K16 → K16 / K17 → K17 / K18 → K18 / K19 → K19 / K20 → K20 / K21 → K21 / K22 → K22 / K23 → K23 / K32(납품 묶음) → K24 / K24 → K25 / K26 → K26 / K27 → K27 / K28 → K28 / K29 → K29 / K30 → K30·K31(나눔) / K31 → K32. 초안 3에서 K33·L01–L05 추가(번호 변화 없음). D6에서 X01–X04 추가(K 번호 변화 없음 — 사슬 C·D가 이미 K 번호로 돌고 있어 끼워 넣지 않고 따로 붙인다).
 
@@ -1329,14 +1387,14 @@ M0.1을 세우고 지금 있는 어댑터·등록부를 옮긴다. 차례는 사
 
 | 항목 | 내용 |
 |---|---|
-| 주제 | booking-settlement(학원): 수업·수강생·예약·결제·환불·월 정산·알림·AI 자동화 — 1·2차 모듈을 모두 지나는 유일한 주제 |
+| 주제 | booking-settlement(학원): 수업·수강생·예약·결제·환불·월 정산·알림·AI 자동화, 교재·문구 상품·주문(M15) — 1·2차 모듈을 모두 지나는 유일한 주제 |
 | 위치 | `django/example/`(백엔드) + `django/example/web/`(Next.js, `@sandcorp-kit/ui`) |
 | 데이터 | 가상 학원 「한빛수학학원」 류 가상 이름, 번호 010-0000-xxxx, 2026-11 데이터. `manage.py demo_seed` |
 | 외부 연동 | 기본 전부 fake(문서 예시 고정본·녹화 재생). CI·K 티켓 완료 판정은 외부 계정 없이 끝난다(D3). `DEMO_LIVE=1`(토스 테스트 키·솔라피 시험 발신·LLM 키)은 L01–L04가 끝난 뒤에만 쓴다 — 공개 데모(K33)에서는 켜지 않는다 |
 | 공개 | `demo.example.com`(D5, K33): 가짜 데이터만·매일 04:00 KST 초기화·방문자별 임시 테넌트·쓰기 한도·가입/클라이언트 등록 끔 |
 | 타입 | 환경 변수 `KIT_THEME=t1-classic…t5-mobile` |
 
-**통합 시나리오** (pytest E2E 1 + Playwright 1, CI에서 fake로)
+**통합 시나리오** (pytest E2E 2 — 1–9번 한 시험, 11번 한 시험 — + Playwright 1, CI에서 fake로)
 
 1. 카카오(가짜) 첫 로그인 → 관리자 역할 배정 (공개 데모 `DEMO_MODE=1`에서는 공용 관리자 체험 계정 로그인으로 치환 — K33)
 2. 엑셀로 수강생 20명 가져오기(오류 2줄 미리보기 → 고쳐서 다시) → 확정
@@ -1348,6 +1406,7 @@ M0.1을 세우고 지금 있는 어댑터·등록부를 옮긴다. 차례는 사
 8. 계약서 서명 요청 → 코드 확인·동의 → 서명 → 완료본 교부 → `kit_documents verify` 통과
 9. 보관 기간 지난 수강생 파기 작업 → 딸린 AI 실행·메시지·첨부까지 파기, 결제 기록은 법정 보관으로 남음, 감사에 개인정보 없음
 10. 다섯 타입으로 화면 넷 캡처 — M8 판정 기준(기준 이미지 차이 ≤ 0.5%·필수 요소·가로 스크롤 없음·겹침 0·콘솔 오류 0) 모두 통과
+11. 교재 판매 한 바퀴(M15, pytest E2E 하나 — `example/tests/`, fake 결제): 상품 목록(옵션 있는 교재·옵션 없는 문구) → 장바구니 담기(SKU 둘, 한 줄 수량 변경) → 주문 생성(라인에 상품명·옵션명·단가 스냅숏, 서버가 금액 계산) → fake 결제 완료 → 주문 `paid`·재고 차감·재고 기록 한 줄씩 → **같은 결제 완료 사건 한 번 더 → 재고 그대로** → 재고 1개짜리 SKU를 두 주문이 결제 → 뒤 주문 `refund_required` → M9 환불(fake) 완료 → `refunded`. 판매 채널 fake에 상품·재고 동기화 기록이 남는다
 
 ## 8. 버전·배포
 
@@ -1376,7 +1435,7 @@ M0.1을 세우고 지금 있는 어댑터·등록부를 옮긴다. 차례는 사
 
 ## 10. 결정
 
-D1–D5 결정됨(대표, 2026-12-01, 항목 77). D6 결정됨(대표, 2026-12-01).
+D1–D5 결정됨(대표, 2026-12-01, 항목 77). D6 결정됨(대표, 2026-12-01). D9 판 나누기·원장 정본·1판 범위는 대표 결정(2026-12-04), 차감 시점 등 세부는 조율자 추정(M15 절에 표시).
 
 | # | 결정 | 결과 | 반영 위치 |
 |---|---|---|---|
@@ -1388,6 +1447,7 @@ D1–D5 결정됨(대표, 2026-12-01, 항목 77). D6 결정됨(대표, 2026-12-0
 | D6 | DDD용 공통 확장 | 코어에 확장 패키지(Slot·Slots·Adapter·Registry)를 한 벌 두고 기존 어댑터·등록부를 그리로 옮긴다. 별도 스펙(사슬 C 뒤·사슬 D 앞)이고, 사슬 D의 새 어댑터는 처음부터 이 꼴로 만든다. Spring도 이름과 뜻이 같은 개념을 둔다. 세부 규약은 M0.1. | M0.1, 6.2a |
 | D7 | 코어 도메인 도구(2026-12-01) | 코어에 여섯 가지를 한 벌 둔다 — 도메인 오류 체계(갈래 여섯과 HTTP·MCP·워커 변환 한 곳, 공개 경계별 계약), 상태 전이표(`ImportJob`·`JobRun`·`AiRun`·`Outbox` 넷 — 조건부 UPDATE, 임대 의미는 그대로), 안전한 외부 HTTP(SSRF 관문), 운영 설정 등록부, 이벤트 구독 멱등, `PhoneNumber` 값 객체. 기존 오류·상태 기계·외부 호출·전화번호 처리를 옮긴다. 넣지 않는 것: Repository 계층, 복식부기 원장, rate limit, 선언형 조건, plan-execute-undo. 사슬 C 뒤·Slot 사슬(D6) 앞. | M0.2, 6.2b Y01–Y18, M0·M0.1·M2·M5·M6·M7·M9·M10·M12·M13, K26·K30·K33 |
 | D8 | 키트 사용권의 폭 보강(D1 보강, 대표 2026-12-01) | 도급인은 결과물과, 도급인이 자기 내부 업무에만 쓰는 소프트웨어(계열사를 포함한 제3자에게 제공·판매하는 것은 제외)에 키트를 쓸 수 있다. 결과물이 아닌 소프트웨어의 구성요소로 넘기는 것은 금지. 계열사는 별도 계약. 키트 소스를 누구나 받을 수 있는 곳(공개 저장소·공개 배포물)에 올리는 것도 재배포로 금지한다. | 9절 ③·④ |
+| D9 | M15 커머스 판 나누기·원장 정본·차감 시점(대표 2026-12-04 + 조율자 추정) | **대표 결정**: 1판은 상품·옵션(조합 = SKU)·재고·장바구니·주문이고 M9와는 `resolve_order`·Slot `payments.gateway`로 잇는다. 상품·재고·주문의 정본(원장)은 키트가 갖고, 외부 판매 채널은 Slot/Adapter(M0.1)로 동기화한다. 첫 적용 앱은 키트 데모(`django/example`)만. 2판 = 쿠폰·배송비, 3판 = 정기구독. **조율자 추정**: 재고 차감은 결제 확정(`payments.payment.paid`) 때 한 번 — 장바구니·주문 생성은 예약하지 않고 주문 생성은 재고 확인만. 확정 때 모자라면 `refund_required`로 보내 M9 환불로 잇는다(초과 판매 처리 한 곳). 금액은 최소 단위 정수·KRW 하나. Django만(Spring은 다음). | M15, 6.3b C01–C08, 7절 11번 |
 
 D6 세부 결정(2026-12-01) — 대장: ① 대체 발송 사슬은 keyed Slot의 `fallback` 선언으로 두고, `Slots`는 「앱 하나의 자리 묶음」 한 뜻만 가진다. 최종 실패·문구·1회 정책은 M6. ② 운영 fake는 실행 중에도 막는다. 판정은 `DEBUG`가 아니라 명시 설정(`DEMO_MODE`·`ALLOW_FAKE`·`TESTING`)이고, 배포 점검(`check --deploy`·`kit_check`)도 그대로 둔다. ③ 테넌트별 DB 비밀은 미룬다 — `SlotBinding`은 계정 이름만, 셀프 온보딩은 K31 뒤 후속 X05. 조율자: ④ 차례는 사슬 C → 「코어 도메인 도구」 사슬 → Slot 사슬 → 사슬 D, Slot 오류는 도메인 도구 오류 체계 위. ⑤ 어댑터 직접 생성 AST 검사는 `tools/check_adapters.py` 별도 파일·같은 CI 단계, 실행 중 검증은 공통 해석 경계. ⑥ 티켓 번호는 X 접두어.
 
