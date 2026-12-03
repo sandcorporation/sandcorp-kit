@@ -9,7 +9,7 @@ PKCE 검증, OAuth 오류 응답, OIDC ID 토큰 서명(`at_hash`·`nonce`·`aut
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import timedelta
@@ -48,7 +48,7 @@ from sandcorp_kit.auth.models import (
     OAuthClient,
     RefreshToken,
 )
-from sandcorp_kit.auth.tokens import TokenRejected, validate_access_token
+from sandcorp_kit.auth.tokens import TokenRejected, scope_names, validate_access_token
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.conf import tenancy
 from sandcorp_kit.core.context import current_tenant_or_none
@@ -87,9 +87,9 @@ class KitClient(ClientMixin):
     def get_default_redirect_uri(self) -> None:
         return None  # `redirect_uri` 는 늘 요청에 있어야 한다(OAuth 2.1)
 
-    def get_allowed_scope(self, scope: str) -> str:
+    def get_allowed_scope(self, scope: str | None) -> str:
         allowed = {*self.row.allowed_scopes, OPENID}
-        return " ".join(s for s in scope.split() if s in allowed)
+        return " ".join(s for s in (scope or "").split() if s in allowed)
 
     def check_redirect_uri(self, redirect_uri: str) -> bool:
         return redirect_uri in self.row.redirect_uris
@@ -120,6 +120,22 @@ def _scopes_ok(client: OAuthClient, scope: str) -> bool:
     requested = scope.split()
     allowed = {*client.allowed_scopes, OPENID}
     return bool(requested) and all(s in allowed for s in requested)
+
+
+def _record_narrowed(client: OAuthClient, tenant: Tenant, asked: str, granted: str) -> None:
+    """청한 것보다 줄여 발급했으면 남긴다. 청한 값은 요청이 정하므로 길이를 자른다."""
+    requested = list(dict.fromkeys(asked.split()))
+    given = list(dict.fromkeys(granted.split()))
+    if set(requested) <= set(given):
+        return
+    record_change(
+        "auth.scope.narrowed",
+        target_type="kit_auth.client",
+        target_id=client.pk,
+        changes={"scopes": ([name[:100] for name in requested[:50]], [*given])},
+        meta={"client_id": client.client_id},
+        tenant_id=tenant.pk,
+    )
 
 
 def _resource_param(request: OAuth2Request) -> str | None:
@@ -185,7 +201,12 @@ class _CodeGrant(grants.AuthorizationCodeGrant):
             raise InvalidRequestError("PKCE S256 code_challenge is required", **where)
         if _resource_param(self.request) not in issuer.resources():
             raise InvalidTargetError("exactly one registered resource is required", **where)
-        if not _scopes_ok(cast(KitClient, self.request.client).row, payload.scope or ""):
+        client = cast(KitClient, self.request.client).row
+        # authlib 이 `request.scope` 에 청한 것과 허용 목록의 교집합을 넣었다. CIMD 클라이언트는
+        # 자원 메타데이터가 알린 목록(클라이언트와 무관)을 청하므로 겹치는 것만 낸다(RFC 6749
+        # 3.3). 등록한 클라이언트는 허용 밖이 하나라도 있으면 통째로 거부한다.
+        scope = self.request.scope if client.metadata_url else payload.scope or ""
+        if not _scopes_ok(client, scope):
             raise InvalidScopeError(**where)
         return redirect_uri
 
@@ -199,7 +220,7 @@ class _CodeGrant(grants.AuthorizationCodeGrant):
             user=user,
             tenant=self.kit_tenant,
             redirect_uri=request.payload.redirect_uri,
-            scope=request.payload.scope,
+            scope=request.scope,
             resource=cast(str, _resource_param(request)),
             nonce=data.get("nonce", "")[:255],
             code_challenge=data["code_challenge"],
@@ -207,6 +228,7 @@ class _CodeGrant(grants.AuthorizationCodeGrant):
             grant_version=issuer.current_grant_version(user.pk, client, self.kit_tenant),
             expires_at=now() + timedelta(seconds=issuer.CODE_TTL),
         )
+        _record_narrowed(client, self.kit_tenant, request.payload.scope, request.scope)
 
     def query_authorization_code(self, code: str, client: KitClient) -> _Code | None:
         row = (
@@ -579,7 +601,7 @@ def authorize(request: HttpRequest) -> HttpResponse:
         return cast(HttpResponse, server.handle_error_response(request, error))
     oauth = grant.request
     client = cast(KitClient, oauth.client).row
-    scope = oauth.payload.scope
+    scope = oauth.scope  # CIMD 는 줄인 목록 — 동의 화면·기억하는 동의도 이것이다
     if not _consented(user, client, tenant, scope):
         decision = request.POST.get("decision") if request.method == "POST" else None
         if decision is None:
@@ -641,7 +663,7 @@ def jwks(request: HttpRequest) -> JsonResponse:
 
 def metadata() -> dict[str, object]:
     base = issuer.issuer_url()
-    scopes = sorted({OPENID, *cast(Sequence[str], auth_settings().scopes)})
+    scopes = sorted({OPENID, *scope_names(auth_settings().scopes)})
     return {
         "issuer": base,
         "authorization_endpoint": base + "/oauth/authorize",
