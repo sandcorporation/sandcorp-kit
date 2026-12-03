@@ -10,6 +10,12 @@
 | `POST skus/<id>/active` | SKU 켜고 끄기 `{active: bool}` |
 | `POST skus/<id>/stock` | 재고 조정 `{delta, reason, restock?, dedupe_key?}` → 201 |
 | `GET stock-movements` | 재고 변동 장부(`ListSpec`, `commerce.stock`) |
+| `GET cart` | 내 장바구니(`commerce.order`) — 줄은 지금 가격으로 계산한 값을 함께 낸다 |
+| `POST cart/items` | 담기 `{sku, quantity}` → 201(같은 SKU 는 수량을 더한다) |
+| `POST cart/items/<sku>` | 수량 바꾸기 `{quantity}` |
+| `DELETE cart/items/<sku>` | 줄 지우기 → 204 |
+| `DELETE cart` | 비우기 → 204 |
+| `POST cart/checkout` | 장바구니로 주문 만들고 비우기 → 201(주문 `id`·`total`) |
 """
 
 from __future__ import annotations
@@ -17,13 +23,14 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping
 
-from django.http import HttpRequest, JsonResponse
+from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.urls import URLPattern, path
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
-from sandcorp_kit.commerce import catalog, stock
+from sandcorp_kit.commerce import cart, catalog, stock
 from sandcorp_kit.commerce.lists import PRODUCTS, STOCK_MOVEMENTS
-from sandcorp_kit.commerce.models import Product, Sku, StockMovement
+from sandcorp_kit.commerce.models import CartLine, Order, Product, Sku, StockMovement
+from sandcorp_kit.commerce.service import SCOPE_ORDER
 from sandcorp_kit.core.errors import InvalidArgs
 from sandcorp_kit.core.listing import list_response
 from sandcorp_kit.core.principal import Principal
@@ -63,6 +70,33 @@ def movement_json(movement: StockMovement) -> dict[str, object]:
         "actor": movement.actor,
         "reason": movement.reason,
         "created_at": movement.created_at.isoformat(),
+    }
+
+
+def cart_line_json(line: CartLine) -> dict[str, object]:
+    sku = line.sku
+    return {
+        "sku": sku.pk,
+        "product": sku.product.name,
+        "option": sku.name,
+        "unit_price": sku.price,
+        "quantity": line.quantity,
+        "amount": sku.price * line.quantity,
+        "available": sku.active and sku.product.status == "active",
+    }
+
+
+def cart_json(lines: list[CartLine]) -> dict[str, object]:
+    items = [cart_line_json(line) for line in lines]
+    return {"lines": items, "total": sum(int(str(item["amount"])) for item in items)}
+
+
+def order_json(order: Order) -> dict[str, object]:
+    return {
+        "id": order.pk,
+        "status": order.status,
+        "total": order.total,
+        "currency": order.currency,
     }
 
 
@@ -180,6 +214,44 @@ def commerce_urls(principal_of: PrincipalOf) -> list[URLPattern]:
         require(who, stock.SCOPE_STOCK)
         return list_response(STOCK_MOVEMENTS, request, who)
 
+    @require_GET
+    def cart_view(request: HttpRequest) -> JsonResponse:
+        who = principal_of(request)
+        return JsonResponse(cart_json(cart.lines_of(who)), json_dumps_params=_DUMPS)
+
+    @require_POST
+    def cart_add(request: HttpRequest) -> JsonResponse:
+        who = principal_of(request)
+        require(who, SCOPE_ORDER)
+        body = _body(request)
+        cart.add_item(who, body.get("sku"), body.get("quantity"))
+        return JsonResponse(cart_json(cart.lines_of(who)), status=201, json_dumps_params=_DUMPS)
+
+    @require_http_methods(["POST", "DELETE"])
+    def cart_item(request: HttpRequest, sku_id: str) -> HttpResponse:
+        who = principal_of(request)
+        require(who, SCOPE_ORDER)
+        if request.method == "DELETE":
+            cart.remove_item(who, sku_id)
+            return HttpResponse(status=204)
+        cart.set_quantity(who, sku_id, _body(request).get("quantity"))
+        return JsonResponse(cart_json(cart.lines_of(who)), json_dumps_params=_DUMPS)
+
+    @require_http_methods(["GET", "DELETE"])
+    def cart_root(request: HttpRequest) -> HttpResponse:
+        if request.method == "GET":
+            return cart_view(request)
+        who = principal_of(request)
+        require(who, SCOPE_ORDER)
+        cart.clear(who)
+        return HttpResponse(status=204)
+
+    @require_POST
+    def cart_checkout(request: HttpRequest) -> JsonResponse:
+        who = principal_of(request)
+        order = cart.checkout(who)
+        return JsonResponse(order_json(order), status=201, json_dumps_params=_DUMPS)
+
     def products(request: HttpRequest) -> JsonResponse:
         return product_create(request) if request.method == "POST" else product_list(request)
 
@@ -192,4 +264,8 @@ def commerce_urls(principal_of: PrincipalOf) -> list[URLPattern]:
         path("skus/<str:sku_id>/active", sku_active, name="kit-commerce-sku-active"),
         path("skus/<str:sku_id>/stock", sku_stock, name="kit-commerce-sku-stock"),
         path("stock-movements", stock_movements, name="kit-commerce-stock-movements"),
+        path("cart", cart_root, name="kit-commerce-cart"),
+        path("cart/items", cart_add, name="kit-commerce-cart-add"),
+        path("cart/items/<str:sku_id>", cart_item, name="kit-commerce-cart-item"),
+        path("cart/checkout", cart_checkout, name="kit-commerce-cart-checkout"),
     ]

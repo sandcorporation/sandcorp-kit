@@ -173,8 +173,130 @@ paths:
       responses:
         "200": {description: 장부 줄 목록}
         "403": {description: 스코프 없음}
+  /kit/commerce/cart:
+    get:
+      tags: [commerce]
+      operationId: getCart
+      summary: 내 장바구니
+      description: 스코프 `commerce.order`. 줄의 `unit_price` 는 지금 SKU 가격이다.
+      responses:
+        "200":
+          description: 장바구니
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Cart"}
+        "401": {description: 로그인 필요}
+        "403": {description: 스코프 없음}
+    delete:
+      tags: [commerce]
+      operationId: clearCart
+      summary: 장바구니 비우기
+      responses:
+        "204": {description: 비웠다}
+        "401": {description: 로그인 필요}
+        "403": {description: 스코프 없음}
+  /kit/commerce/cart/items:
+    post:
+      tags: [commerce]
+      operationId: addCartItem
+      summary: 담기 — 이미 있는 SKU 면 수량을 더한다
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sku, quantity]
+              properties:
+                sku: {type: string}
+                quantity: {type: integer, minimum: 1}
+      responses:
+        "201":
+          description: 장바구니
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Cart"}
+        "400": {description: "`quantity` 의 `invalid_quantity`, `sku` 의 `required`·`sku_unavailable`"}
+        "401": {description: 로그인 필요}
+        "403": {description: 스코프 없음}
+        "404": {description: 없는 SKU(다른 테넌트 포함)}
+  /kit/commerce/cart/items/{sku_id}:
+    post:
+      tags: [commerce]
+      operationId: setCartItemQuantity
+      summary: 수량 바꾸기
+      parameters:
+        - {name: sku_id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [quantity]
+              properties:
+                quantity: {type: integer, minimum: 1}
+      responses:
+        "200":
+          description: 장바구니
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Cart"}
+        "400": {description: "`quantity` 의 `invalid_quantity`"}
+        "401": {description: 로그인 필요}
+        "403": {description: 스코프 없음}
+        "404": {description: 장바구니에 없는 줄}
+    delete:
+      tags: [commerce]
+      operationId: removeCartItem
+      summary: 줄 지우기
+      parameters:
+        - {name: sku_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "204": {description: 지웠다}
+        "401": {description: 로그인 필요}
+        "403": {description: 스코프 없음}
+        "404": {description: 장바구니에 없는 줄}
+  /kit/commerce/cart/checkout:
+    post:
+      tags: [commerce]
+      operationId: checkoutCart
+      summary: 주문하기 — 주문을 만들고 장바구니를 비운다
+      description: >-
+        `create_order` 와 같은 규칙. 한 트랜잭션이라 거부되면 장바구니는 그대로다.
+      responses:
+        "201":
+          description: 만든 주문
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: string}
+                  status: {type: string}
+                  total: {type: integer}
+                  currency: {type: string}
+        "400": {description: "`lines` 의 `empty_cart`, `lines.N.sku` 의 `sku_unavailable`, `lines.N.quantity` 의 `out_of_stock`"}
+        "401": {description: 로그인 필요}
+        "403": {description: 스코프 없음}
 components:
   schemas:
+    Cart:
+      type: object
+      properties:
+        lines:
+          type: array
+          items:
+            type: object
+            properties:
+              sku: {type: string}
+              product: {type: string}
+              option: {type: string}
+              unit_price: {type: integer}
+              quantity: {type: integer}
+              amount: {type: integer}
+              available: {type: boolean}
+        total: {type: integer}
     StockMovement:
       type: object
       properties:

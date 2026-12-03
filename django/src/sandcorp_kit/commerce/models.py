@@ -1,4 +1,4 @@
-"""`Product`·`OptionAxis`·`OptionValue`·`Sku`·`SkuValue`·`Order`·`OrderLine`·`StockMovement`
+"""`Product`·`OptionAxis`·`OptionValue`·`Sku`·`SkuValue`·`Order`·`OrderLine`·`StockMovement`·`Cart`·`CartLine`
 (spec/modules/commerce.md 「모델」).
 
 `Order.status` 는 `service.COMMERCE` 전이표로만 쓰고(조건부 UPDATE), `Sku.stock` 은 `service` 의
@@ -257,3 +257,46 @@ class StockMovement(TenantScoped):
 
 class ImmutableRow(RuntimeError):
     """덧붙이기 전용 행을 고치거나 지우려 했다."""
+
+
+class Cart(TenantScoped):
+    """장바구니 — 로그인한 사용자 한 명에 테넌트당 하나(DB 유일). 비로그인 장바구니는 없다."""
+
+    id = models.CharField(primary_key=True, max_length=26, default=new_ulid, editable=False)
+    owner_id = models.CharField(max_length=191)
+    created_at = models.DateTimeField()
+
+    kit_fields: ClassVar[FieldRules] = {}
+    kit_display: ClassVar[str] = "id"
+
+    class Meta:
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(fields=["tenant", "owner_id"], name="kit_commerce_cart_user"),
+        ]
+
+    def __str__(self) -> str:
+        return str(self.pk)
+
+
+class CartLine(TenantScoped):
+    """장바구니 줄 — 가격은 담지 않는다(주문할 때 SKU 의 그때 가격). 재고도 잡지 않는다."""
+
+    id = models.CharField(primary_key=True, max_length=26, default=new_ulid, editable=False)
+    cart = models.ForeignKey(Cart, on_delete=models.CASCADE, related_name="lines")
+    sku = models.ForeignKey(Sku, on_delete=models.PROTECT, related_name="+")
+    quantity = models.PositiveIntegerField()
+    created_at = models.DateTimeField()
+
+    kit_fields: ClassVar[FieldRules] = {}
+    kit_display: ClassVar[str] = "id"
+
+    class Meta:
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(fields=["cart", "sku"], name="kit_commerce_cartline_sku"),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gt=0), name="kit_commerce_cartline_qty"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return str(self.pk)
