@@ -2,8 +2,8 @@
 # DB 칸의 정적 검사(ruff·mypy·키트 AST 검사)를 서로 겹쳐 돌린다. 하나라도 실패하면 실패. `django/` 에서 부른다.
 #   ci-static.sh bytecode  새 venv 의 .pyc 를 병렬로 미리 만든다(로컬 1초 안팎, CI 5초대). 새 러너의 venv 는 .pyc 가 없어
 #                          시험이 첫 import 마다 컴파일해 전체 시험이 약 10% 느렸다(로컬 8.5초, #161).
-#   ci-static.sh start     검사를 백그라운드로 띄운다 — 시험과 겹쳐 시험 앞 4~6초가 준다. 검사는 짧은 토막이고
-#                          러너 코어가 넷이다. 시험 CPU 한도는 CPU 초라 겹침에 안 걸린다.
+#   ci-static.sh start     검사를 백그라운드로 띄운다 — 시험과 겹쳐 시험 앞 4~6초가 준다. 검사는 가장 낮은 우선순위(nice 19)로
+#                          돌려 시험·DB 가 코어를 먼저 쓴다(검사 일곱이 코어 넷을 다퉈 시험이 늦지 않게, #227). 러너 코어가 넷이다. 시험 CPU 한도는 CPU 초라 겹침에 안 걸린다.
 #   ci-static.sh wait      `start` 한 검사가 끝나길 기다려 결과를 찍는다. 실패가 있으면 실패.
 #   ci-static.sh           (인자 없음) 위 둘을 이어서 — 앞에서 끝까지.
 set -u
@@ -37,7 +37,7 @@ run_all() {
   for i in "${!cmds[@]}"; do
     (
       start=$(date +%s%N)
-      bash -c "${cmds[$i]}" > "$dir/${names[$i]}.log" 2>&1
+      nice -n 19 bash -c "${cmds[$i]}" > "$dir/${names[$i]}.log" 2>&1
       code=$?
       echo "$code $(( ($(date +%s%N) - start) / 1000000 ))" > "$dir/${names[$i]}.status"
     ) &

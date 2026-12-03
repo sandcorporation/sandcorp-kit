@@ -140,11 +140,14 @@ jobs:
       # apt 설치(HarfBuzz 부분집합)는 시험 앞에서 기다리지 않는다 — conftest 가 문서 렌더러 자식을 처음 띄우는
       # 자리에서 상태 파일을 기다린다(KIT_TEST_APT_STATUS, 그 사이 다른 시험이 먼저 돈다, #192). 설치가
       # 실패했으면 그 자리의 시험이 실패한다.
+      # `--assert=plain`: pytest 의 assert 재작성(시험 모듈 이백오십여 개를 새 러너에서 처음부터 컴파일, 느린 러너
+      # 5초 안팎 — 캐시가 없다)을 끈다. 시험이 확인하는 것은 그대로이고 실패 메시지에서 비교 값 풀이만 빠진다 —
+      # 값은 로컬에서 같은 시험을 돌려 본다(#227).
       # PostgreSQL 16 칸만 상시 무작위 순서(pytest-random-order, 개발 의존성) — 모듈 범위 공유 준비(#192)가
       # 시험끼리 새는지 순서를 바꿔 본다. 시드는 로그 머리(`Using --random-order-seed=…`)에 찍힌다: 실패하면
       # `--random-order-seed=<값>` 으로 재현한다. 순서만 바뀌고 시험·칸은 그대로다.
       - run: >-
-          uv run --no-sync pytest -rs --durations=30 --junitxml=junit.xml
+          uv run --no-sync pytest -rs --durations=30 --junitxml=junit.xml --assert=plain
           ${{ matrix.db == '16' && '--random-order' || '' }}
         env:
           KIT_TEST_WAIT_DB: 127.0.0.1:${{ env.DB_PORT }}
