@@ -1,65 +1,136 @@
-"""모듈 범위 공유 준비 틀(`tests/shared.py`, #192) — 사례 파일을 하위 pytest 로 돌려 결과를 본다.
+"""모듈 범위 공유 준비 틀(`tests/shared.py`, #192) — 열고·닫고·지문으로 새는 시험을 잡는다.
 
-공유 행이 시험마다 깊은 복사로 가고, 세이브포인트 롤백으로 시험끼리 안 새고, transactional
-시험은 공유를 안 쓰고, 롤백되지 않는 쓰기는 지문 검사가 그 시험을 실패시킨다.
+틀의 훅은 이미 쓰는 모듈(`test_ai_queue` 등 스물 몇 개)이 매 실행마다 돌린다 — 여기서는
+`SharedRows` 를 직접 열어 바깥 트랜잭션·롤백·지문 검사를 본다. 공유를 연 채로는 다른 시험이 같은
+연결에 얹히면 안 되므로 시험은 transactional(`transaction=True`)이고, 밖으로 새어 나간 행은 시험이
+직접 지운다.
 """
 
 from __future__ import annotations
 
-import os
-import subprocess
-import sys
-import xml.etree.ElementTree as ET
-from pathlib import Path
+import copy
 
 import pytest
-from django.db import connection
+from django.db import connection, connections
+from django.db.utils import load_backend
 
-ROOT = Path(__file__).resolve().parents[1]
+from sandcorp_kit.audit.models import AuditEvent
+from sandcorp_kit.audit.record import record_change
+from sandcorp_kit.core.models import Tenant
+from tests.shared import SharedRows
+
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.skipif(
+        connection.vendor not in ("postgresql", "mysql"),
+        reason="공유 틀은 PostgreSQL·MySQL 에서만(다른 연결의 커밋을 본다)",
+    ),
+]
 
 
-@pytest.fixture(scope="module")
-def outcomes(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
-    junit = tmp_path_factory.mktemp("shared") / "junit.xml"
-    env = dict(os.environ)
-    # 이 시험의 DB 와 겹치지 않게 하위 pytest 는 시험 DB 이름을 따로 쓴다.
-    env["DB_NAME"] = f"{env.get('DB_NAME', 'shared_cases')}_shared_cases"
-    command = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", "--timeout=60"]
-    command += [f"--junitxml={junit}", "tests/shared_cases/cases_shared_rows.py"]
-    done = subprocess.run(
-        command,
-        cwd=ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
+def _build() -> list[Tenant]:
+    tenant = Tenant.objects.create(slug="shared-a", name="공유")
+    record_change("shared.built", target_type="tenant", target_id=tenant.pk, changes={})
+    return [tenant, Tenant.objects.create(slug="shared-b", name="둘")]
+
+
+def _other_connection_sql(sql: str) -> None:
+    """시험 연결과 따로 커밋되는 쓰기(롤백으로 안 돌아오는 쓰기)."""
+    settings_dict = dict(connection.settings_dict)
+    wrapper = load_backend(settings_dict["ENGINE"]).DatabaseWrapper(settings_dict, "shared_leak")
+    try:
+        with wrapper.cursor() as cursor:
+            cursor.execute(sql)
+    finally:
+        wrapper.close()
+
+
+@pytest.fixture
+def shared(request: pytest.FixtureRequest) -> SharedRows[list[Tenant]]:
+    rows: SharedRows[list[Tenant]] = SharedRows(_build, None, "rows", __name__)
+    request.addfinalizer(rows.close)
+    return rows
+
+
+def test_rows_live_in_an_outer_transaction_and_close_rolls_them_back(
+    shared: SharedRows[list[Tenant]], request: pytest.FixtureRequest
+) -> None:
+    assert not Tenant.objects.exists()
+
+    shared.open(request)
+
+    assert connection.in_atomic_block and shared.is_open
+    assert Tenant.objects.count() == 2 and shared.tables == sorted(shared.tables)
+    assert {"kit_core_tenant", "kit_audit_event", "kit_audit_chain_head"} <= set(shared.tables)
+    assert shared.changed() == []
+
+    shared.close()
+
+    assert not connection.in_atomic_block and not shared.is_open
+    assert not Tenant.objects.exists()  # 롤백됐다 — 공유 행은 어디에도 남지 않는다
+
+
+def test_the_copy_a_test_gets_is_independent_of_the_shared_value(
+    shared: SharedRows[list[Tenant]], request: pytest.FixtureRequest
+) -> None:
+    shared.open(request)
+    assert shared.value is not None
+
+    mine = copy.deepcopy(shared.value)
+    mine[0].name = "메모리만 바꿈"
+
+    assert shared.value[0].name == "공유"
+    assert Tenant.objects.get(slug="shared-a").name == "공유"
+
+
+def test_a_change_the_savepoint_does_not_undo_is_caught(
+    shared: SharedRows[list[Tenant]], request: pytest.FixtureRequest
+) -> None:
+    shared.open(request)
+    Tenant.objects.filter(slug="shared-a").update(name="바뀜")  # 시험 세이브포인트 밖의 쓰기
+
+    assert shared.changed() == ["kit_core_tenant"]
+
+
+def test_a_committed_write_from_another_connection_is_caught(
+    shared: SharedRows[list[Tenant]], request: pytest.FixtureRequest
+) -> None:
+    shared.open(request)
+    _other_connection_sql(
+        "INSERT INTO kit_core_tenant (id, slug, name, status, settings) "
+        "VALUES ('leaked-id', 'leaked', '새어 나감', 'active', '{}')"
     )
-    found: dict[str, str] = {}
-    for node in ET.parse(junit).getroot().iter("testcase"):
-        name = str(node.get("name"))
-        # 시험 본문이 통과해도 teardown 의 지문 검사가 실패시키면 error/failure 요소가 붙는다.
-        kinds = [child.tag for child in node if child.tag in ("failure", "error", "skipped")]
-        found[name] = "+".join(kinds) or "passed"
-    found["__stdout__"] = done.stdout
-    return found
+    try:
+        assert shared.changed() == ["kit_core_tenant"]
+    finally:
+        _other_connection_sql("DELETE FROM kit_core_tenant WHERE slug = 'leaked'")
 
 
-@pytest.mark.skipif(connection.vendor == "sqlite", reason="공유 틀은 PostgreSQL·MySQL 에서만")
-def test_well_behaved_tests_share_rows_without_leaking(outcomes: dict[str, str]) -> None:
-    for name in (
-        "test_one_sees_the_shared_row_and_changes_only_its_copy",
-        "test_two_gets_a_fresh_copy_and_not_the_other_tests_rows",
-        "test_three_sees_the_rows_back_as_built",
-        "test_four_without_shared_rows_sees_none",
-        "test_five_transactional_builds_its_own",
-        "test_seven_cleans_up_the_leak_without_shared_rows",
-        "test_eight_reopens_the_shared_rows_from_scratch_after_the_failure",
-    ):
-        assert outcomes[name] == "passed", (name, outcomes["__stdout__"][-1500:])
+def test_security_records_are_left_out_of_the_fingerprint(
+    shared: SharedRows[list[Tenant]], request: pytest.FixtureRequest
+) -> None:
+    """보안 기록은 별도 연결로 커밋돼 시험이 끝나도 남는다(다음 시험 앞에서 지운다) — 지문 밖."""
+    shared.open(request)
+    tenant = shared.value[0] if shared.value else None
+    assert tenant is not None
+    _other_connection_sql(
+        "INSERT INTO kit_audit_event (id, kind, at, actor_sub, actor_kind, actor_display, via, "
+        "action, target_type, target_id, changes, meta, request_id, ip, result, chain, prev_hash, "
+        "row_hash) VALUES ('sec-1', 'security', now(), '', '', '', '', 'x', '', '', '{}', '{}', "
+        "'', '', 'denied', '', '', '')"
+    )
+    try:
+        assert shared.changed() == []
+    finally:
+        _other_connection_sql("DELETE FROM kit_audit_event WHERE id = 'sec-1'")
+    assert AuditEvent.objects.filter(kind="change").exists()
 
 
-@pytest.mark.skipif(connection.vendor == "sqlite", reason="공유 틀은 PostgreSQL·MySQL 에서만")
-def test_a_committed_write_to_a_shared_table_fails_that_test(outcomes: dict[str, str]) -> None:
-    # 본문은 통과하고 끝의 지문 검사가 그 시험을 실패(error 로 보고)시킨다.
-    assert outcomes["test_six_leaks_a_committed_write_and_is_caught"] == "error"
-    assert "공유 표 kit_core_tenant" in outcomes["__stdout__"]
+def test_a_dead_connection_counts_as_changed(
+    shared: SharedRows[list[Tenant]], request: pytest.FixtureRequest
+) -> None:
+    shared.open(request)
+    connections["default"].close()  # 시험이 연결을 닫으면 바깥 트랜잭션의 행이 사라진다
+
+    assert shared.changed() != []
+    shared.close()
