@@ -618,6 +618,9 @@ def slot_keys(slot: Slot[Any]) -> list[str]:
             return []  # 쓰지 않는 자리 — 기본(암묵 fake)을 점검하지 않는다
         return [""]
     if slot.keys is not None:
+        if slot.active is not None and not slot.active():
+            # 쓰지 않는 닫힌 keyed — 설정에 적은 키만 본다(안 적은 키의 암묵 fake 는 안 본다)
+            return sorted(k for k in slot.keys if k in settings_bindings(slot))
         return sorted(slot.keys)
     named = set(settings_bindings(slot))
     if isinstance(slot.default, Mapping):

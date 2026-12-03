@@ -14,12 +14,12 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="stockmovement",
             name="actor",
-            field=models.CharField(blank=True, default="", max_length=191),
+            field=models.CharField(blank=True, db_default="", default="", max_length=191),
         ),
         migrations.AddField(
             model_name="stockmovement",
             name="reason",
-            field=models.CharField(blank=True, default="", max_length=200),
+            field=models.CharField(blank=True, db_default="", default="", max_length=200),
         ),
         migrations.AlterField(
             model_name="stockmovement",

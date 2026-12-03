@@ -6,6 +6,12 @@
 from sandcorp_kit.commerce.channel import ChannelAdapter
 from sandcorp_kit.core.ext import Slot, Slots
 
+
+def _never_implicit() -> bool:
+    """설정에 적지 않은 키는 쓰지 않는 자리다 — 암묵 fake 를 점검하지 않는다."""
+    return False
+
+
 channel: Slot[ChannelAdapter] = Slot(
     "commerce.channel",
     ChannelAdapter,
@@ -15,6 +21,7 @@ channel: Slot[ChannelAdapter] = Slot(
     fake="fake",
     adapters={"fake": "sandcorp_kit.commerce.fake_channel.FakeChannel"},
     per_tenant=True,
+    active=_never_implicit,
 )
 
 SLOTS = Slots("commerce", [channel])

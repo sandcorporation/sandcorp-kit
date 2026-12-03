@@ -27,8 +27,10 @@ class Product(TenantScoped):
 
     id = models.CharField(primary_key=True, max_length=26, default=new_ulid, editable=False)
     name = models.CharField(max_length=200)
-    description = models.TextField(blank=True, default="")
-    status = models.CharField(max_length=16, choices=Status.choices, default=Status.ACTIVE)
+    description = models.TextField(blank=True, default="", db_default="")
+    status = models.CharField(
+        max_length=16, choices=Status.choices, default=Status.ACTIVE, db_default="active"
+    )
     cost = models.PositiveBigIntegerField(null=True, blank=True)
     created_at = models.DateTimeField()
 
@@ -99,7 +101,7 @@ class Sku(TenantScoped):
     id = models.CharField(primary_key=True, max_length=26, default=new_ulid, editable=False)
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="skus")
     name = models.CharField(max_length=200, blank=True, default="")
-    combo_key = models.CharField(max_length=120, blank=True, default="")
+    combo_key = models.CharField(max_length=120, blank=True, default="", db_default="")
     price = models.PositiveBigIntegerField()
     stock = models.BigIntegerField(default=0)
     stock_revision = models.PositiveBigIntegerField(default=0)
@@ -223,8 +225,8 @@ class StockMovement(TenantScoped):
     cause = models.CharField(max_length=16, choices=Cause.choices)
     delta = models.BigIntegerField()
     dedupe_key = models.CharField(max_length=191)
-    actor = models.CharField(max_length=191, blank=True, default="")
-    reason = models.CharField(max_length=200, blank=True, default="")
+    actor = models.CharField(max_length=191, blank=True, default="", db_default="")
+    reason = models.CharField(max_length=200, blank=True, default="", db_default="")
     created_at = models.DateTimeField()
 
     kit_fields: ClassVar[FieldRules] = {}

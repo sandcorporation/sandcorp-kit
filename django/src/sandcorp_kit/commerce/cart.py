@@ -73,7 +73,7 @@ def add_item(principal: Principal, sku_id: object, quantity: object) -> CartLine
     _available(sku)
     with transaction.atomic():
         cart = _cart_or_create(principal)
-        line = cart.lines.select_for_update().filter(sku=sku).first()
+        line: CartLine | None = cart.lines.select_for_update().filter(sku=sku).first()
         if line is None:
             line = CartLine(cart=cart, sku=sku, quantity=added, created_at=now())
         else:

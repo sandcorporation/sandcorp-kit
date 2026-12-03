@@ -286,7 +286,7 @@ HTTP(스코프 `commerce.order`, 로그인 필요 → 아니면 401, 스코프 �
 
 ## 점검 — `kit_check`
 
-`commerce.channel` 바인딩은 Slot 일반 점검이 본다: 알 수 없는 어댑터는 `kit_core.E151`, `fake` 를 `ALLOW_FAKE` 없이 묶으면 `kit_core.E152`. `fake` 를 묶고 `ALLOW_FAKE` 가 켜져 있으면 통과하고 `demo_seed` 가 채널 작업을 쌓는다. 묶지 않으면 통과하고 작업은 없다(`django/tests/test_commerce_channel_check.py`).
+`commerce.channel` 바인딩은 Slot 일반 점검이 본다: 알 수 없는 어댑터는 `kit_core.E151`, `fake` 를 `ALLOW_FAKE` 없이 묶으면 `kit_core.E152`. `fake` 를 묶고 `ALLOW_FAKE` 가 켜져 있으면 통과하고 `demo_seed` 가 채널 작업을 쌓는다. 묶지 않은 키는 쓰지 않는 자리라 점검하지 않고(암묵 fake 의 `kit_core.E152` 없음) 작업도 없다(`django/tests/test_commerce_channel_check.py`).
 
 ## 데모(booking-settlement)
 

@@ -76,13 +76,14 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="product",
             name="description",
-            field=models.TextField(blank=True, default=""),
+            field=models.TextField(blank=True, db_default="", default=""),
         ),
         migrations.AddField(
             model_name="product",
             name="status",
             field=models.CharField(
                 choices=[("active", "Active"), ("archived", "Archived")],
+                db_default="active",
                 default="active",
                 max_length=16,
             ),
@@ -90,7 +91,7 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="sku",
             name="combo_key",
-            field=models.CharField(blank=True, default="", max_length=120),
+            field=models.CharField(blank=True, db_default="", default="", max_length=120),
         ),
         migrations.AddIndex(
             model_name="product",
