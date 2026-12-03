@@ -51,7 +51,7 @@ jobs:
           fi
           python3 tools/ci_gate.py plan < "$RUNNER_TEMP/changed"
       # 모든 작업이 3분 안(timeout-minutes ≤ 3)이어야 한다 — 새 작업이 빠뜨리면 여기서 실패.
-      # 임시 4분 예외는 tools/check_timeouts.py 의 목록에만(vendor #241, postgres·mysql #253). EVENT_NAME·DRAFT 는 위 plan 단계의 몫이다.
+      # 임시 4분 예외는 tools/check_timeouts.py 의 목록에만(postgres·mysql #253). EVENT_NAME·DRAFT 는 위 plan 단계의 몫이다.
       - run: python3 tools/check_timeouts.py
 
   postgres:
@@ -502,8 +502,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.vendor == 'true'
     runs-on: ubuntu-24.04
-    # 임시 4분(#241): 이미지 받기 편차로 2:35 까지 간다. 두 run 연속 3분 안이면 예외를 지운다.
-    timeout-minutes: 4
+    timeout-minutes: 3
     steps:
       - uses: actions/checkout@v7.0.1
       # 시험 이미지(Playwright 판, 이미지 받기가 길다)는 체크아웃 직후 백그라운드로 시작해 설치·묶음 만들기와

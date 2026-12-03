@@ -90,7 +90,6 @@ def one_exception(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_exception_list_is_whole_jobs_only_and_no_cell_gets_four_minutes() -> None:
     assert {
-        ("pr-check.yml", "vendor", ""),
         ("pr-check.yml", "postgres", ""),
         ("pr-check.yml", "mysql", ""),
     } == check._EXCEPTIONS
@@ -143,21 +142,21 @@ def test_other_cells_stay_at_three_minutes() -> None:
     assert _codes(_CELL % ("16", 4, 4), "pr-check.yml") == ["postgres:T003"]
 
 
-def test_vendor_job_has_a_temporary_four_minute_exception() -> None:
-    """납품 묶음의 임시 4분 예외(#241) — 5분은 안 된다."""
+def test_vendor_job_lost_its_exception() -> None:
+    """납품 묶음의 임시 4분 예외는 뺐다(#241) — 3분 한도."""
     four = "jobs:\n  vendor:\n    timeout-minutes: 4\n    steps: []\n"
-    assert _codes(four, "pr-check.yml") == []
-    assert _codes(four.replace("4", "5"), "pr-check.yml") == ["vendor:T003"]
+    assert _codes(four, "pr-check.yml") == ["vendor:T003"]
+    assert _codes(four.replace("4", "3"), "pr-check.yml") == []
 
 
 def test_whole_job_exception_allows_four_but_not_five(monkeypatch: pytest.MonkeyPatch) -> None:
     """작업 전체 예외의 꼴(예외 목록에 작업이 있을 때) — 지금은 목록이 비어 목록을 채워 본다."""
-    monkeypatch.setattr(check, "_EXCEPTIONS", frozenset({("pr-check.yml", "vendor", "")}))
-    four = "jobs:\n  vendor:\n    timeout-minutes: 4\n    steps: []\n"
+    monkeypatch.setattr(check, "_EXCEPTIONS", frozenset({("pr-check.yml", "mysql", "")}))
+    four = "jobs:\n  mysql:\n    timeout-minutes: 4\n    steps: []\n"
     five = four.replace("4", "5")
     assert _codes(four, "pr-check.yml") == []
-    assert _codes(five, "pr-check.yml") == ["vendor:T003"]
-    assert _codes(four.replace("vendor", "ui"), "pr-check.yml") == ["ui:T003"]
+    assert _codes(five, "pr-check.yml") == ["mysql:T003"]
+    assert _codes(four.replace("mysql", "ui"), "pr-check.yml") == ["ui:T003"]
 
 
 def test_web_job_lost_its_exception() -> None:
@@ -202,7 +201,6 @@ def test_exceptions_can_only_shrink() -> None:
     """임시 4분 예외(#161)는 빼는 것만 된다 — 더하려면 이 시험의 목록을 고쳐야 하니 리뷰에 걸린다.
     목록에 한 줄 더하고 워크플로를 4 로 바꾸면 검사(`check_timeouts.py`)만으로는 통과한다."""
     allowed: set[tuple[str, str, str]] = {
-        ("pr-check.yml", "vendor", ""),
         ("pr-check.yml", "postgres", ""),
         ("pr-check.yml", "mysql", ""),
     }
