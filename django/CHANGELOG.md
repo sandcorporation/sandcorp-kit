@@ -217,3 +217,18 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 - **등록은 그대로**: `FederatedClient.client_id`(`kit_clients federated add <iss> <client_id> …` 의 `<client_id>`)에는 **접두어 없는** `client_id` 클레임 값을 적는다. `client:` 를 붙여 등록한 행이 있으면 판정과 맞지 않으니 접두어를 뗀다(조회는 토큰의 `client_id` 클레임으로 한다).
 - 그런 발급자가 액세스 토큰 헤더 `typ` 을 `JWT` 로 내므로 `TRUSTED_ISSUERS[i]["typ"] = ["at+jwt", "JWT"]` 가 필요하다(이미 쓰고 있으면 그대로). 기계 토큰엔 테넌트 클레임이 없어 `X-Tenant` 헤더로 테넌트를 고른다.
 - 같은 고침이 0.7.1(main)에도 있다. 0.7.0 으로 올리는 앱은 0.7.1 로 올린다.
+
+## 0.6.3
+
+설정 OIDC 제공자가 `id_token_alg` 를 비우면 발견 문서를 보지 않고 RS256 으로 고정해 EdDSA 발급자 로그인이 실패하던 결함을 고치고(#205), 시험 도구 `FakeOidcIssuer` 에 EdDSA 서명을 더한 패치 판(#206). **0.7.2 과 같은 고침**이다(main). 마이그레이션·새 설정 키 없음.
+
+### 올릴 때
+
+- **동작 변화 — `id_token_alg` 를 비운 설정(#205)**: 이제 발견 문서의 `id_token_signing_alg_values_supported` 를 따른다. `RS256` 을 광고하면(광고 순서와 상관없이) 지금처럼 `RS256`, `RS256` 없이 `EdDSA` 를 광고하면 `EdDSA` 다. `id_token_alg` 를 설정한 앱은 바뀌지 않는다.
+- **겹치는 값 없음**: 목록에 `RS256`·`EdDSA` 가 둘 다 없으면(빈 목록·목록 아닌 값 포함) 로그인 시작·콜백이 400 `social_login_failed`(`reason: discovery`)다. 보안 기록 `meta.detail` = `no_common_id_token_alg`, 광고 목록은 경고 로그에 남는다. 기동 검사는 발견 문서를 받지 않으므로 이 경우를 잡지 못한다.
+- **발견 문서에 필드가 없을 때**: OIDC Discovery 는 REQUIRED 지만, 지금 로그인되던 발급자를 막지 않으려고 `RS256` 으로 두고 경고 로그를 남긴다. 다른 알고리즘으로 서명하는 발급자면 `id_token_alg` 를 적는다.
+- **설정과 발견 문서가 어긋날 때**: 설정값만 쓰고(동작 그대로), 발견 문서를 받았는데 그 목록에 설정값이 없으면 경고 로그(`sandcorp_kit.auth.social`)를 남긴다.
+- **발견 문서를 받지 않는 설정은 그대로**: `authorize_url`·`token_url`·`jwks_uri` 셋을 다 준 제공자는 지금처럼 발견 문서를 받지 않아 `id_token_alg` 를 비우면 `RS256` 이다. EdDSA 발급자면 `id_token_alg: "EdDSA"` 를 적는다.
+- **시험 도구(#206)**: `sandcorp_kit.auth.testing.FakeOidcIssuer(..., id_token_alg="EdDSA")`(기본 `"RS256"`). Ed25519 시험 전용 고정 키(`fixed_ed25519_pem`)로 ID 토큰을 서명하고, JWKS 가 그 공개키를, 발견 문서의 `id_token_signing_alg_values_supported` 가 그 값을 낸다. 기존 `tamper["id_token_alg"]` 는 그대로다(`"EdDSA"` 는 JWKS 에 없는 일회용 키 — 거부 시험용).
+- **공개 API 추가**: `sandcorp_kit.auth.discovery.Discovery.id_token_algs`(`tuple[str, ...] | None`, 기본 `None`).
+- 0.6.2 에서 올릴 때 위 항목 말고 따로 할 일은 없다. 규약 정본은 `spec/modules/auth.md`(「설정 OIDC 제공자」).
