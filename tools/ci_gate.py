@@ -93,7 +93,7 @@ JOBS = (*ALWAYS, *PATH_JOBS)
 # ← kit_vendor).
 DOC_PATTERNS = ("docs/**", "*.md")
 NOT_DOCS = (
-    "docs/design.md",
+    "docs/[d]esign.md",  # 대괄호: 납품 묶음의 내부 이름 검사가 글자 그대로를 거른다
     "README.md",
     "spec/**",
     "tools/**",

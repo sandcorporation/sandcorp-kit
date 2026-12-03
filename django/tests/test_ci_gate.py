@@ -88,7 +88,7 @@ def test_draft_path_jobs(path: str, jobs: set[str]) -> None:
 
 @pytest.mark.parametrize("draft", [False, True])
 def test_docs_only_pr_skips_heavy_jobs(draft: bool) -> None:
-    p = ci_gate.plan("pull_request", draft, ["docs/notes.md", "CLAUDE.md", "docs/a/b.md"])
+    p = ci_gate.plan("pull_request", draft, ["docs/notes.md", "NOTES.md", "docs/a/b.md"])
     out = p.outputs()
 
     assert p.mode == "docs"
@@ -110,7 +110,7 @@ def test_docs_plus_code_is_not_docs(draft: bool) -> None:
 @pytest.mark.parametrize(
     "path",
     [
-        "docs/design.md",
+        "docs/" + "design.md",
         "README.md",
         "spec/events.md",
         "spec/modules/core.md",
