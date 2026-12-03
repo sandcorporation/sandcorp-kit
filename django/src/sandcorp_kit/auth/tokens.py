@@ -8,6 +8,7 @@ authkit 과 다른 점: issuer 가 하나가 아니라 설정의 허용 목록(`
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import cast
@@ -18,7 +19,7 @@ from django.core.exceptions import ImproperlyConfigured
 from sandcorp_kit.auth.conf import RESOURCE_SERVER, auth_settings, modes
 from sandcorp_kit.auth.jwks import jwks_cache
 from sandcorp_kit.core.clock import now
-from sandcorp_kit.core.scopes import is_pattern
+from sandcorp_kit.core.scopes import covers, covers_all, is_pattern
 
 EXP_LEEWAY_SECONDS = 30
 ACCESS_TOKEN_TYP = "at+jwt"
@@ -26,6 +27,8 @@ ACCESS_TOKEN_TYP = "at+jwt"
 MACHINE_SUB_PREFIX = "client:"
 ACCOUNT_KIND_CLAIM = "acct"
 MACHINE_ACCOUNT = "machine"
+# RFC 6750 3 `scope-token` — 공백·`"`·`\\`·비 ASCII 는 이스케이프하는 길이 없다(값에 둘 수 없다).
+_SCOPE_TOKEN = re.compile(r"[\x21\x23-\x5b\x5d-\x7e]+")
 REQUIRED_CLAIMS = ("iss", "sub", "aud", "exp", "iat", "jti", "client_id")
 
 
@@ -52,6 +55,8 @@ class TrustedIssuer:
     key_source: Callable[[str], jwt.PyJWK | None] | None = field(default=None, compare=False)
     # 발급자 스코프 문자열 → 키트 스코프 패턴(평면 스코프를 `<자원>.<동작>` 으로). 이 발급자에만.
     scope_map: Mapping[str, tuple[str, ...]] = field(default_factory=dict, compare=False)
+    # 보호 자원 메타데이터·`WWW-Authenticate` 에 알리는 **발급자 쪽** 스코프 이름.
+    scopes_supported: tuple[str, ...] = field(default=(), compare=False)
 
     def __post_init__(self) -> None:
         # 예전 모양(`typ="at+jwt"`)이나 대소문자 섞인 값이 와도 `in` 이 부분 문자열 검사로 빠지지
@@ -77,6 +82,50 @@ class TrustedIssuer:
         for scope in raw:
             mapped.update(self.scope_map.get(scope, (scope,)))
         return frozenset(mapped)
+
+    def outside_scope(self, wanted: str) -> str | None:
+        """키트 스코프 `wanted` 를 이 발급자에게 청할 때의 이름. 하나로 못 정하면 None.
+
+        `scope_map`·`scopes_supported` 가 둘 다 없으면 이름이 같다. 있으면 알린 이름
+        (`scopes_supported`, 없으면 `scope_map` 키) 가운데 `wanted` 를 덮는 가장 좁은 것 하나."""
+        if not self.scope_map and not self.scopes_supported:
+            return wanted
+        effective = {
+            name: self.scope_map.get(name, (name,))
+            for name in self.scopes_supported or self.scope_map
+            if is_scope_token(name)
+        }
+        found = [name for name, held in effective.items() if covers(held, wanted)]
+        narrowest = [
+            name
+            for name in found
+            if not any(
+                covers_all(effective[name], effective[other])
+                and not covers_all(effective[other], effective[name])
+                for other in found
+            )
+        ]
+        return narrowest[0] if len(narrowest) == 1 else None
+
+
+def is_scope_token(value: object) -> bool:
+    """`WWW-Authenticate` 의 `scope="…"` 에 그대로 실을 수 있는 이름인가(RFC 6750 3)."""
+    return isinstance(value, str) and _SCOPE_TOKEN.fullmatch(value) is not None
+
+
+def parse_scopes_supported(raw: object) -> tuple[str, ...]:
+    """`TRUSTED_ISSUERS[i]["scopes_supported"]` 읽기: 없으면 빈 튜플, `scope-token` 문자열 목록만.
+    틀리면 `ImproperlyConfigured`."""
+    if raw is None:
+        return ()
+    if isinstance(raw, str) or not isinstance(raw, Sequence):
+        raise ImproperlyConfigured("scopes_supported 는 스코프 이름 목록이어야 한다")
+    bad = [v for v in raw if not is_scope_token(v)]
+    if bad:
+        raise ImproperlyConfigured(
+            f"scopes_supported 의 이름에는 공백·따옴표·역슬래시·비 ASCII 를 둘 수 없다: {bad!r}"
+        )
+    return tuple(dict.fromkeys(cast(Sequence[str], raw)))
 
 
 def normalize_typ(value: str) -> str:
@@ -189,6 +238,7 @@ def trusted_issuers() -> list[TrustedIssuer]:
                 typ=parse_typ(entry.get("typ")),
                 check_nbf=parse_check_nbf(entry.get("check_nbf")),
                 scope_map=parse_scope_map(entry.get("scope_map")),
+                scopes_supported=parse_scopes_supported(entry.get("scopes_supported")),
             )
         )
     extra = (issuer() for issuer in _extra_issuers)
