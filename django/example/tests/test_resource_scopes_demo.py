@@ -6,7 +6,6 @@ import copy
 import urllib.parse
 from collections.abc import Iterator
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import cast
 
 import pytest
@@ -23,13 +22,14 @@ from sandcorp_kit.core.models import Tenant
 from tests.mcp import post, rpc
 from tests.oauth import https, post_form, redirect_query, sign_in
 from tests.people import member
+from tests.vectors import VECTORS
 
 pytestmark = pytest.mark.django_db
 
 ISS = "https://idp.academy.test"
 MCP = "https://api.academy.test/mcp"
 API = "https://api.academy.test/api"
-DOCUMENT = Path(__file__).resolve().parents[3] / "spec/vectors/auth/cimd/claude-ai.json"
+DOCUMENT = VECTORS / "auth/cimd/claude-ai.json"
 CONNECTOR = "https://claude.ai/oauth/mcp-oauth-client-metadata"
 CALLBACK = "https://claude.ai/api/mcp/auth_callback"
 
