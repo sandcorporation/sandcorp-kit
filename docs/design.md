@@ -1728,13 +1728,13 @@ D6 세부 결정(2026-12-01) — 대장: ① 대체 발송 사슬은 keyed Slot�
 
 | # | 지적 | 처리 |
 |---|---|---|
-| :1159 | `pay` 0행을 삼켜 취소 뒤 늦은 결제가 사라짐 | :1162 「멱등」 0행이면 주문을 다시 읽어 넷으로 가름(중복·`late_pay`·추가 결제·`NeedsHuman`), :1158 `late_pay` 간선(`cancelled → refund_required`, 재고 차감 없음), :1164 시스템 전액 환불, C06(:1354) 결제 대 취소 경합 시험 |
-| :1160 | 한 주문의 다른 결제를 중복과 구별 못 함 | :1158 `Order.payment_id` 결속·`pay`는 `payment_id IS NULL`만, :1162 ⓐ 같은 id만 중복·ⓒ 다른 id는 추가 결제 → 시스템 전액 환불, :1164 고정 멱등 키 |
-| :1161 | 부분 환불 완료가 주문 전체를 `refunded`로 만듦 | :1166 부분 환불을 환불 진입(M9 정책 훅)에서 거부, :1167 완료 구독자가 결속 결제 확인·완료 환불 합계 = 결제 금액일 때만 `refund` 간선 |
-| :1166 | 환불 사건이 결제 사건보다 먼저 와도 수렴하는가 | :1166 ③ 주문 상태로 환불 시작을 문지기(결속 결제 없으면 거부), :1167 순서가 뒤바뀌면 `Conflict`(곧바로 dead)가 아니라 `Transient` Outbox 재시도, 끝내 안 맞으면 M9 정본 대조, :1176·C05(:1353) 시험 |
-| :1349 | 환불과 이행이 겹침 | :1158 `refunding` 상태·`refund_start`/`refund_fail_*`/`refund` 간선, :1166 같은 주문 잠금 안에서 `fulfilled`는 PG 호출 전 거부·`failed`는 `paid` 또는 `refund_required`로 복귀·`unknown`은 `refunding` 유지, :1047 M9 `payments.refund.failed`, C06(:1354) |
-| :1159 | 수량 양의 정수·같은 SKU 줄 합산 | :1157 「주문 생성 입력」 — 0·음수·정수 아님·`bool` 거부, 같은 SKU 줄은 합산, C01(:1349)·시험 기준(:1176) |
-| :1350 | C07 멱등 키·최종 효과 판정 | :1170 `push_stock(sku, stock, revision)`·(SKU id, `stock_revision`) 멱등 키·보낼 때 최신 재고 읽기, C07(:1355) 호출 횟수가 아니라 최종 효과로 판정 |
+| B1 | `pay` 0행을 삼켜 취소 뒤 늦은 결제가 사라짐 | :1162 「멱등」 0행이면 주문을 다시 읽어 넷으로 가름(중복·`late_pay`·추가 결제·`NeedsHuman`), :1158 `late_pay` 간선(`cancelled → refund_required`, 재고 차감 없음), :1164 시스템 전액 환불, C06(:1354) 결제 대 취소 경합 시험 |
+| B2 | 한 주문의 다른 결제를 중복과 구별 못 함 | :1158 `Order.payment_id` 결속·`pay`는 `payment_id IS NULL`만, :1162 ⓐ 같은 id만 중복·ⓒ 다른 id는 추가 결제 → 시스템 전액 환불, :1164 고정 멱등 키 |
+| B3 | 부분 환불 완료가 주문 전체를 `refunded`로 만듦 | :1166 부분 환불을 환불 진입(M9 정책 훅)에서 거부, :1167 완료 구독자가 결속 결제 확인·완료 환불 합계 = 결제 금액일 때만 `refund` 간선 |
+| B4 | 환불 사건이 결제 사건보다 먼저 와도 수렴하는가 | :1166 ③ 주문 상태로 환불 시작을 문지기(결속 결제 없으면 거부), :1167 순서가 뒤바뀌면 `Conflict`(곧바로 dead)가 아니라 `Transient` Outbox 재시도, 끝내 안 맞으면 M9 정본 대조, :1176·C05(:1353) 시험 |
+| B5 | 환불과 이행이 겹침 | :1158 `refunding` 상태·`refund_start`/`refund_fail_*`/`refund` 간선, :1166 같은 주문 잠금 안에서 `fulfilled`는 PG 호출 전 거부·`failed`는 `paid` 또는 `refund_required`로 복귀·`unknown`은 `refunding` 유지, :1047 M9 `payments.refund.failed`, C06(:1354) |
+| B6 | 수량 양의 정수·같은 SKU 줄 합산 | :1157 「주문 생성 입력」 — 0·음수·정수 아님·`bool` 거부, 같은 SKU 줄은 합산, C01(:1349)·시험 기준(:1176) |
+| B7 | C07 멱등 키·최종 효과 판정 | :1170 `push_stock(sku, stock, revision)`·(SKU id, `stock_revision`) 멱등 키·보낼 때 최신 재고 읽기, C07(:1355) 호출 횟수가 아니라 최종 효과로 판정 |
 | 고칠 것 | MySQL CHECK 근거 | :1160 조건부 UPDATE가 1차·CHECK는 2차 안전망, MySQL CHECK 집행은 8.0.16부터·키트 하한 8.0.17(`kit_core.E161`), C03(:1351) |
 | 고칠 것 | C05 환불 `failed`·`unknown` 처리 | :1166 `failed` 복귀·`unknown`은 M9 재조회로 확정, C05(:1353) 응답 유실 뒤 재요청해도 PG 취소 1회 시험 |
 | 고칠 것 | 롤백 범위·커밋 경계 | :1161 세이브포인트까지만 롤백, 전이·환불 Outbox·`ProcessedEvent`는 한 트랜잭션으로 함께 커밋, C05(:1353)·:1176 둘째 SKU가 모자란 시험 |
