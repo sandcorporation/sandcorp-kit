@@ -97,9 +97,10 @@ def deny(
 
     `reason` 은 `check` 의 거부 까닭(`scope`·`tenant`·`rule`)이다.
     """
-    return refuse(
-        InsufficientScope(message or f"{scope} 스코프가 없다"), scope, reason, target=target
-    )
+    error = InsufficientScope(message or InsufficientScope.sentence(scope))
+    if not message:  # 부른 쪽이 지은 문장은 바꾸지 않는다
+        error.scope = scope
+    return refuse(error, scope, reason, target=target)
 
 
 def on_kit_error(

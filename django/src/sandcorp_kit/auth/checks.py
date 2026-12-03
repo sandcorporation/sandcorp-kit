@@ -23,6 +23,7 @@ from sandcorp_kit.auth.conf import (
 )
 from sandcorp_kit.auth.tokens import (
     parse_check_nbf,
+    parse_local_scopes,
     parse_scope_map,
     parse_scopes_supported,
     parse_typ,
@@ -288,6 +289,19 @@ def check_issuer_scopes_supported(
         except ImproperlyConfigured as exc:
             found.append(Error(f"TRUSTED_ISSUERS[{index}]: {exc}", id="kit_auth.E011"))
     return found
+
+
+@register()
+def check_local_scopes(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """`AUTH["SCOPES"]` 는 RFC 6750 스코프 이름 목록이다(E013). 자원 메타데이터·401 `scope=`·인가
+    서버 메타데이터가 이 값을 싣는다."""
+    try:
+        parse_local_scopes(auth_settings().scopes)
+    except ImproperlyConfigured as exc:
+        return [Error(str(exc), id="kit_auth.E013")]
+    return []
 
 
 @register()

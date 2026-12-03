@@ -825,7 +825,7 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `invalid_filter` | 400 | 목록 쿼리 인자가 허용 밖·읽을 수 없는 필드·틀린 값이다 |
 | `invalid_args` | 400 | 요청 본문 인자가 틀렸다(`fields` 에 인자별 코드) |
 | `unauthenticated` | 401 | 로그인·토큰이 없다 |
-| `insufficient_scope` | 403 | 주체에게 그 동작의 스코프가 없다(보안 기록) |
+| `insufficient_scope` | 403 | 주체에게 그 동작의 스코프가 없다(보안 기록). 문장의 스코프 이름은 토큰 발급자 쪽 이름(auth.md 「보호 자원 메타데이터」 챌린지) |
 | `not_found` | 404 | 없는 행. 다른 테넌트의 행도 같다 |
 | `feature_unavailable` | 501 | 선택 모듈이 없다(본문에 `module`) |
 | `file_too_large` | 413 | 올린 파일·압축 해제 합계·항목 수가 한도를 넘었다(sheets) |
