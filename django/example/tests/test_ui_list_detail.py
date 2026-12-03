@@ -11,6 +11,8 @@ from django.core.management import call_command
 from django.http import FileResponse, StreamingHttpResponse
 from django.test import Client
 
+from tests.shared import shared_fixture
+
 if TYPE_CHECKING:
     from django.test.client import _MonkeyPatchedWSGIResponse as Response
 
@@ -45,9 +47,13 @@ def _text(response: "Response") -> str:
     return response.content.decode("utf-8-sig")
 
 
-@pytest.fixture
-def seeded() -> None:
+def _seed() -> bool:
+    """데모 씨앗을 모듈에서 한 번 심는다(`tests/shared.py`)."""
     call_command("demo_seed", password="pw-for-test")
+    return True
+
+
+seeded = shared_fixture(_seed, name="seeded")
 
 
 def _own_booking(client: Client) -> dict[str, str | int]:

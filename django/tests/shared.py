@@ -55,6 +55,7 @@ _TRANSACTIONAL_FIXTURES = frozenset(
         "live_server",
     }
 )
+_FAST_HASHER = "django.contrib.auth.hashers.MD5PasswordHasher"
 _opened_key = pytest.StashKey[list["SharedRows[Any]"]]()
 # 보안 기록은 별도 연결로 커밋돼 시험이 끝나도 남고(다음 시험 앞에서 conftest 의
 # `_forget_security_log` 가 모두 지운다) 공유 준비가 만든 것도 그때 지워진다 — 지문은 보안 기록을 뺀
@@ -111,13 +112,17 @@ class SharedRows[T]:
         self._blocker = request.getfixturevalue("django_db_blocker")
         with self._blocker.unblock():
             from django.db import connection, transaction
+            from django.test import override_settings
 
             atomic = transaction.atomic()
             atomic.__enter__()
             tracker = _Tracker()
             connection.execute_wrappers.append(tracker)
             try:
-                value = self.build()
+                # 시험마다 거는 `_fast_password_hasher`(conftest)와 같은 해시 — 씨앗의 비밀번호를
+                # 시험이 같은 해시로 확인한다. 공유 준비는 그 fixture 보다 먼저 돌아 그 밖이다.
+                with override_settings(PASSWORD_HASHERS=[_FAST_HASHER]):
+                    value = self.build()
             except BaseException:
                 connection.execute_wrappers.remove(tracker)
                 transaction.set_rollback(True)
