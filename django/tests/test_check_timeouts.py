@@ -82,40 +82,50 @@ _CELL = (
 )
 
 
+@pytest.fixture
+def one_exception(monkeypatch: pytest.MonkeyPatch) -> None:
+    """예외 목록이 비어 있어(#161 끝) 예외 꼴을 보는 시험은 목록에 칸 하나를 채워 본다."""
+    monkeypatch.setattr(check, "_EXCEPTIONS", frozenset({("pr-check.yml", "postgres", "db=16")}))
+
+
+def test_exception_list_is_empty_and_no_cell_gets_four_minutes() -> None:
+    assert not check._EXCEPTIONS
+    for db in ("15", "16", "17"):
+        assert _codes(_CELL % (db, 4, 3), "pr-check.yml") == ["postgres:T003"]
+
+
+@pytest.mark.usefixtures("one_exception")
 def test_exception_cell_gets_four_minutes() -> None:
-    assert _codes(_CELL % ("14", 4, 3), "pr-check.yml") == []
+    assert _codes(_CELL % ("16", 4, 3), "pr-check.yml") == []
 
 
+@pytest.mark.usefixtures("one_exception")
 def test_cell_outside_exceptions_cannot_get_four_minutes() -> None:
     assert _codes(_CELL % ("15", 4, 3), "pr-check.yml") == ["postgres:T003"]
 
 
 def test_chained_exception_cells_get_four_minutes_each(monkeypatch: pytest.MonkeyPatch) -> None:
-    """예외 칸이 여럿이면 이어 쓴 칸마다 4분이다(지금은 하나라 목록을 늘려 본다)."""
-    cells = {("pr-check.yml", "postgres", f"db={db}") for db in ("14", "16", "17")}
+    """예외 칸이 여럿이면 이어 쓴 칸마다 4분이다(예외가 없는 지금은 목록을 채워 본다)."""
+    cells = {("pr-check.yml", "postgres", f"db={db}") for db in ("16", "17")}
     monkeypatch.setattr(check, "_EXCEPTIONS", frozenset(cells))
     chain = (
         "jobs:\n  postgres:\n    timeout-minutes: "
-        "${{ matrix.db == '14' && 4 || matrix.db == '16' && 4 || matrix.db == '17' && 4 || 3 }}\n"
+        "${{ matrix.db == '16' && 4 || matrix.db == '17' && 4 || 3 }}\n"
         "    steps: []\n"
     )
     assert _codes(chain, "pr-check.yml") == []
-    assert _codes(chain.replace("'16'", "'15'"), "pr-check.yml") == ["postgres:T003"]
+    assert _codes(chain.replace("'17'", "'15'"), "pr-check.yml") == ["postgres:T003"]
     assert _codes(chain.replace("|| 3", "|| 4"), "pr-check.yml") == ["postgres:T003"]
 
 
-def test_postgres_16_and_17_cells_lost_their_exception() -> None:
-    """PostgreSQL 16·17 은 느린 러너 표본이 마감 안이라 예외에서 뺐다(#227) — 4분을 쓰면 걸린다."""
-    assert _codes(_CELL % ("16", 4, 3), "pr-check.yml") == ["postgres:T003"]
-    assert _codes(_CELL % ("17", 4, 3), "pr-check.yml") == ["postgres:T003"]
-
-
+@pytest.mark.usefixtures("one_exception")
 def test_exception_cell_cannot_get_five_minutes() -> None:
-    assert _codes(_CELL % ("14", 5, 3), "pr-check.yml") == ["postgres:T003"]
+    assert _codes(_CELL % ("16", 5, 3), "pr-check.yml") == ["postgres:T003"]
 
 
+@pytest.mark.usefixtures("one_exception")
 def test_other_cells_stay_at_three_minutes() -> None:
-    assert _codes(_CELL % ("14", 4, 4), "pr-check.yml") == ["postgres:T003"]
+    assert _codes(_CELL % ("16", 4, 4), "pr-check.yml") == ["postgres:T003"]
 
 
 def test_vendor_job_lost_its_exception() -> None:
@@ -181,7 +191,5 @@ def test_main_exits_nonzero_when_a_folder_file_has_no_jobs(tmp_path: Path) -> No
 def test_exceptions_can_only_shrink() -> None:
     """임시 4분 예외(#161)는 빼는 것만 된다 — 더하려면 이 시험의 목록을 고쳐야 하니 리뷰에 걸린다.
     목록에 한 줄 더하고 워크플로를 4 로 바꾸면 검사(`check_timeouts.py`)만으로는 통과한다."""
-    allowed = {
-        ("pr-check.yml", "postgres", "db=14"),
-    }
+    allowed: set[tuple[str, str, str]] = set()
     assert set(check._EXCEPTIONS) <= allowed

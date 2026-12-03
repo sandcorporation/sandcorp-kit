@@ -13,10 +13,10 @@ PR 검사의 작업 하나는 3분 안에 끝나야 한다(#151). 작업이 3분
   T004  job 을 읽을 수 없다(여러 줄 흐름 꼴·별칭)
 
 상한은 기본 3분. 태그 빌드(release.yml)는 PR 검사가 아니라 `_LIMITS` 에 파일별로 적는다.
-임시 예외: `_EXCEPTIONS` 에 적힌 작업(또는 matrix 칸)만 `EXCEPTION_LIMIT`(4분)까지 허용한다.
-matrix 칸은 `timeout-minutes: ${{ matrix.<키> == '<값>' && 4 || 3 }}` 꼴로 쓰고, 칸이 여럿이면
-`matrix.db == '14' && 4 || matrix.db == '16' && 4 || 3` 처럼 이어 쓴다. 목록이 비면
-`_EXCEPTIONS`·`EXCEPTION_LIMIT`·`_CELL` 과 `check_text` 의 예외 분기를 함께 지운다.
+임시 예외: `_EXCEPTIONS` 에 적힌 작업(또는 matrix 칸)만 `EXCEPTION_LIMIT`(4분)까지 허용한다 —
+지금은 비어 있다(#161 이 끝났다). 새 예외는 목록에 적어야 하니 리뷰에 걸린다. matrix 칸은
+`timeout-minutes: ${{ matrix.<키> == '<값>' && 4 || 3 }}` 꼴로 쓰고, 칸이 여럿이면
+`matrix.db == '16' && 4 || matrix.db == '17' && 4 || 3` 처럼 이어 쓴다.
 외부 의존성 없이 YAML 의 들여쓰기만 읽는다(`jobs:` 아래 첫 칸이 job, 그 아래 첫 칸이 키).
 """
 
@@ -32,14 +32,9 @@ DEFAULT_LIMIT = 3
 # PR 검사가 아닌 워크플로의 파일별 상한(분). 이 표에 없는 파일은 모두 DEFAULT_LIMIT.
 _LIMITS = {"release.yml": 15}
 
-# 임시 예외(#161 이 없앤다). (파일, 작업, 칸): 칸은 matrix "키=값", 빈 문자열은 작업 전체.
+# 임시 예외 — 지금은 없다(#161). (파일, 작업, 칸): 칸은 matrix "키=값", 빈 문자열은 작업 전체.
 EXCEPTION_LIMIT = 4
-_EXCEPTIONS = frozenset(
-    {
-        # #161 — 느린 러너(본문 CPU ≥72)의 시험 끝이 마감 160초에 3~10초 차로 닿는다(#227)
-        ("pr-check.yml", "postgres", "db=14"),
-    }
-)
+_EXCEPTIONS: frozenset[tuple[str, str, str]] = frozenset()
 _ARM = r"matrix\.([A-Za-z0-9_-]+)\s*==\s*'([^']+)'\s*&&\s*(\d+)\s*\|\|\s*"
 _CELL = re.compile(r"\$\{\{\s*((?:" + _ARM + r")+)(?P<lo>\d+)\s*\}\}")
 _CELL_ARM = re.compile(_ARM)

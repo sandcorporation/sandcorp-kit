@@ -103,12 +103,12 @@ tools/                납품 묶음 스크립트(kit-vendor)
 | M13 | 개인정보 보호 | `sandcorp_kit.privacy` (`kit_privacy`) | 2차 | `[privacy]` cryptography |
 | M14 | 납품 운영 템플릿 | `ops/` + `sandcorp_kit.core` 상태 엔드포인트 | 2차 | — |
 
-공통 Django 하한: Python ≥ 3.12. 지원 행렬(Django 공식 DB 지원표 기준)과 CI 조합:
+공통 Django 하한: Python ≥ 3.12. 지원 행렬(Django 공식 DB 지원표 기준, 단 PostgreSQL 은 키트가 **15 부터**만 지원한다 — 14 는 커뮤니티 지원이 끝났고 CI 에서도 뺐다, 0.7.8)과 CI 조합:
 
 | Django | PostgreSQL | MySQL | MariaDB | CI 조합 |
 |---|---|---|---|---|
-| 5.2 LTS | 14+ | 8.0.11+ | 10.5+ | Py 3.12 × PG 14, Py 3.13 × MySQL 8.0 |
-| 6.0 | 14+ | 8.0.11+ | 10.6+ | Py 3.13 × PG 16 |
+| 5.2 LTS | 15+ | 8.0.11+ | 10.5+ | Py 3.12 × PG 15, Py 3.13 × MySQL 8.0 |
+| 6.0 | 15+ | 8.0.11+ | 10.6+ | Py 3.13 × PG 16 |
 | 6.1 | 15+ | 8.4+ | 10.11+ | Py 3.14 × PG 17, Py 3.14 × MySQL 8.4 |
 
 PostgreSQL 우선, SQLite는 단위 시험만(`SKIP LOCKED`·잠금 시험은 PG에서 — 단 M0.2 전이 경합 시험(두 연결 같은 행 → 하나만)은 PostgreSQL·MySQL 두 백엔드에서 돈다). MariaDB는 지원표에만 있고 CI는 고객 요구 시 더한다. API 층은 첫 판에 django-ninja(원본 키트·사내 업무 앱과 같음) 어댑터 하나만 둔다. DRF 어댑터는 DRF를 쓰는 고객 납품이 생길 때 더한다 — 핵심 로직은 프레임워크 중립 서비스 함수라 어댑터만 늘면 된다.
