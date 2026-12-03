@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 from types import ModuleType
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -88,7 +90,10 @@ def test_cell_outside_exceptions_cannot_get_four_minutes() -> None:
     assert _codes(_CELL % ("15", 4, 3), "pr-check.yml") == ["postgres:T003"]
 
 
-def test_chained_exception_cells_get_four_minutes_each() -> None:
+def test_chained_exception_cells_get_four_minutes_each(monkeypatch: pytest.MonkeyPatch) -> None:
+    """예외 칸이 여럿이면 이어 쓴 칸마다 4분이다(지금은 하나라 목록을 늘려 본다)."""
+    cells = {("pr-check.yml", "postgres", f"db={db}") for db in ("14", "16", "17")}
+    monkeypatch.setattr(check, "_EXCEPTIONS", frozenset(cells))
     chain = (
         "jobs:\n  postgres:\n    timeout-minutes: "
         "${{ matrix.db == '14' && 4 || matrix.db == '16' && 4 || matrix.db == '17' && 4 || 3 }}\n"
@@ -99,6 +104,12 @@ def test_chained_exception_cells_get_four_minutes_each() -> None:
     assert _codes(chain.replace("|| 3", "|| 4"), "pr-check.yml") == ["postgres:T003"]
 
 
+def test_postgres_16_and_17_cells_lost_their_exception() -> None:
+    """PostgreSQL 16·17 은 느린 러너 표본이 마감 안이라 예외에서 뺐다(#227) — 4분을 쓰면 걸린다."""
+    assert _codes(_CELL % ("16", 4, 3), "pr-check.yml") == ["postgres:T003"]
+    assert _codes(_CELL % ("17", 4, 3), "pr-check.yml") == ["postgres:T003"]
+
+
 def test_exception_cell_cannot_get_five_minutes() -> None:
     assert _codes(_CELL % ("14", 5, 3), "pr-check.yml") == ["postgres:T003"]
 
@@ -107,14 +118,16 @@ def test_other_cells_stay_at_three_minutes() -> None:
     assert _codes(_CELL % ("14", 4, 4), "pr-check.yml") == ["postgres:T003"]
 
 
-def test_vendor_job_exception_allows_four_but_not_five() -> None:
+def test_vendor_job_lost_its_exception() -> None:
+    """납품 묶음의 임시 4분 예외는 뺐다(#227) — 3분 한도."""
     four = "jobs:\n  vendor:\n    timeout-minutes: 4\n    steps: []\n"
-    five = four.replace("4", "5")
-    assert _codes(four, "pr-check.yml") == []
-    assert _codes(five, "pr-check.yml") == ["vendor:T003"]
+    assert _codes(four, "pr-check.yml") == ["vendor:T003"]
+    assert _codes(four.replace("4", "3"), "pr-check.yml") == []
 
 
-def test_whole_job_exception_allows_four_but_not_five() -> None:
+def test_whole_job_exception_allows_four_but_not_five(monkeypatch: pytest.MonkeyPatch) -> None:
+    """작업 전체 예외의 꼴(예외 목록에 작업이 있을 때) — 지금은 목록이 비어 목록을 채워 본다."""
+    monkeypatch.setattr(check, "_EXCEPTIONS", frozenset({("pr-check.yml", "vendor", "")}))
     four = "jobs:\n  vendor:\n    timeout-minutes: 4\n    steps: []\n"
     five = four.replace("4", "5")
     assert _codes(four, "pr-check.yml") == []
@@ -170,8 +183,5 @@ def test_exceptions_can_only_shrink() -> None:
     목록에 한 줄 더하고 워크플로를 4 로 바꾸면 검사(`check_timeouts.py`)만으로는 통과한다."""
     allowed = {
         ("pr-check.yml", "postgres", "db=14"),
-        ("pr-check.yml", "postgres", "db=16"),
-        ("pr-check.yml", "postgres", "db=17"),
-        ("pr-check.yml", "vendor", ""),
     }
     assert set(check._EXCEPTIONS) <= allowed
