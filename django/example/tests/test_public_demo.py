@@ -8,6 +8,7 @@ IP 쓰기 한도, 업로드 크기·일 한도, PDF 한도, 방문자별 임시 
 import hashlib
 import re
 import runpy
+import time
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -557,3 +558,17 @@ def test_the_public_compose_environment_passes_the_demo_adapter_and_key_check(
         assert [f.message for f in deploy._demo_ai_routes()] == []
         assert [f.message for f in deploy._demo_keys()] == []
         assert loaded["SANDCORP_KIT"]["DEMO_MODE"] is True
+
+
+def test_reclaim_runs_on_the_first_request_even_right_after_boot(
+    public: dict[str, object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """단조 시계는 부팅 뒤 초 단위다 — 러너가 막 뜬 때(60초 안)에도 「아직 돈 적 없음」이면 돈다
+    (#192, 무작위 순서로 이 시험이 일찍 돌아 드러났다)."""
+    _fake_bytes()
+    FakeStorage().write("gone/tenant/orphan", b"orphan-bytes")
+    memory.forget_last_run()
+    monkeypatch.setattr(time, "monotonic", lambda: 5.0)
+
+    assert _browser().get("/healthz").status_code == 200
+    assert FakeStorage().read("gone/tenant/orphan") is None

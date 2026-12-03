@@ -18,7 +18,7 @@ from sandcorp_kit.storage.models import StoredFile
 
 log = logging.getLogger("public.memory")
 INTERVAL = 60.0  # 앱이 요청 중에 회수를 도는 간격(초)
-_last = 0.0
+_last = float("-inf")  # 아직 돈 적 없음 — 부팅 뒤 60초 안에도 첫 요청에서 돈다
 
 
 def used() -> int:
@@ -61,7 +61,7 @@ def reclaim_if_due() -> None:
 def forget_last_run() -> None:
     """시험용 — 다음 요청에서 바로 회수가 돌게 한다."""
     global _last
-    _last = 0.0
+    _last = float("-inf")
 
 
 def ensure_room(extra: int = 0) -> None:
