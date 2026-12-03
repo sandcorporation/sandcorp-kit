@@ -32,6 +32,7 @@ from pydantic import BaseModel, SecretStr, ValidationError
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.audit.record import build, current_tenant_id, save
 from sandcorp_kit.audit.security import record_security
+from sandcorp_kit.auth.resource import outside_scope_name
 from sandcorp_kit.core.errors import KitError, config_failure, error_body, tool_result
 from sandcorp_kit.core.logs import MASK, redact
 from sandcorp_kit.core.scopes import has_scope
@@ -86,11 +87,12 @@ def _result(message_id: object, result: Mapping[str, object]) -> Message:
 
 
 class ScopeChallenge(Exception):
-    """스코프 밖 도구. `response` 는 배치 안에서 쓸 JSON-RPC 오류."""
+    """스코프 밖 도구. `response` 는 배치 안에서 쓸 JSON-RPC 오류, `name` 은 본문과 헤더에 함께
+    싣는 스코프 이름(`outside_scope_name`, None 이면 싣지 않는다)."""
 
-    def __init__(self, scope: str, response: Message) -> None:
-        super().__init__(scope)
-        self.scope = scope
+    def __init__(self, name: str | None, response: Message) -> None:
+        super().__init__(name)
+        self.name = name
         self.response = response
 
 
@@ -217,13 +219,10 @@ def _call(message_id: object, params: Mapping[str, object], session: Session) ->
         record.end(
             "denied", "insufficient_scope", kit_row=False
         )  # 거부는 보안 기록만(키트 감사 행 없음)
-        response = error(
-            message_id,
-            FORBIDDEN,
-            "insufficient_scope",
-            {"error": "insufficient_scope", "scope": entry.scope},
-        )
-        raise ScopeChallenge(entry.scope, response)
+        name = outside_scope_name(context.request, entry.scope)
+        data = {"error": "insufficient_scope"} | ({} if name is None else {"scope": name})
+        response = error(message_id, FORBIDDEN, "insufficient_scope", data)
+        raise ScopeChallenge(name, response)
     if record.begin_failed:  # 호출 감사를 시작하지 못했다 — 도구를 실행하지 않는다
         record.fallback("audit_failed", "call_audit_failed", hook="begin_failed")
         return error(message_id, INTERNAL_ERROR, "Internal error")

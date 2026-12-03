@@ -24,14 +24,14 @@ from django.test import Client, override_settings
 
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
-from sandcorp_kit.core.errors import InsufficientScope, NotFound, NotPermitted
+from sandcorp_kit.core.errors import InsufficientScope, KitConfigError, NotFound, NotPermitted
 from sandcorp_kit.core.ext.adapter import AccountRef, make
 from sandcorp_kit.core.ext.errors import RecordedAccountMissing
 from sandcorp_kit.core.ext.testing import for_this_test
 from sandcorp_kit.core.models import Membership, Tenant
 from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
 from sandcorp_kit.perm.effective import membership_scopes
-from sandcorp_kit.storage import service, slots
+from sandcorp_kit.storage import checks, service, slots
 from sandcorp_kit.storage.backends import ObjectMissing
 from sandcorp_kit.storage.errors import UploadMismatch, UploadRejected
 from sandcorp_kit.storage.fake import FakeStorage
@@ -627,3 +627,96 @@ def test_sweep_retries_a_stale_upload_whose_delete_failed(world: World) -> None:
         storage.down = False
         assert service.sweep() == 1
     assert storage.read(upload.file.incoming_key) is None
+
+
+# --- 서명 주소의 기준 주소 `STORAGE["PUBLIC_BASE_URL"]`(#207) ---
+
+BASE = "https://example.test"
+
+
+def _based(value: object) -> override_settings:
+    return override_settings(SANDCORP_KIT={**_kit(), "STORAGE": {"PUBLIC_BASE_URL": value}})
+
+
+@pytest.mark.parametrize("value", [BASE, BASE + "/"])
+def test_public_base_url_makes_signed_urls_absolute(world: World, value: str) -> None:
+    with _based(value):
+        upload = _begin(world)  # 요청 밖(봇·도구 호출) — `Host` 머리가 없어도 설정에서만 온다
+        assert upload.url.startswith(f"{BASE}/kit/storage/o/")
+        assert _put(upload.url, BYTES).status_code == 200
+        stored = _complete(world, upload.file.pk)
+        with with_tenant(world.hanbit):
+            url = service.download_url(web(world.viewer), stored.pk)
+        assert url.startswith(f"{BASE}/kit/storage/o/")
+        got = Client().get(url)
+        assert got.status_code == 200
+        assert b"".join(got.streaming_content) == BYTES  # type: ignore[attr-defined]
+        assert Client().get(url + "x").status_code == 403
+
+
+@pytest.mark.parametrize("section", [{}, {"PUBLIC_BASE_URL": ""}, {"PUBLIC_BASE_URL": None}])
+def test_without_public_base_url_signed_urls_stay_relative(
+    world: World, section: dict[str, object]
+) -> None:
+    with override_settings(SANDCORP_KIT={**_kit(), "STORAGE": section}):
+        assert _begin(world).url.startswith("/kit/storage/o/")
+        assert checks.check_public_base_url() == []
+
+
+def test_public_base_url_does_not_change_what_is_signed(world: World) -> None:
+    key = f"{world.hanbit.pk}/_incoming/A1"
+    with use_clock(FixedClock()), with_tenant(world.hanbit):
+        relative = service.sign(world.fake, key, "GET", filename="a.txt")
+        with _based(BASE):
+            absolute = service.sign(world.fake, key, "GET", filename="a.txt")
+    assert absolute == BASE + relative
+
+
+def test_signed_url_verifies_whether_or_not_the_base_is_set(world: World) -> None:
+    """기준 주소는 서명 밖이다 — 설정을 켜거나 바꿔도 이미 낸 주소는 그대로 통한다."""
+    relative = _begin(world).url
+    with _based("https://other.example.test:8443"):
+        assert _put(relative, BYTES).status_code == 200
+        absolute = _begin(world).url
+    assert absolute.startswith("https://other.example.test:8443/kit/storage/o/")
+    assert _put(absolute, BYTES).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "http://example.test",
+        "http://localhost:8000",
+        "example.test",
+        "//example.test",
+        "https://",
+        "https://example.test/app",
+        "https://example.test//",
+        "https://example.test?x=1",
+        "https://example.test?",
+        "https://example.test#top",
+        "https://user:pw@example.test",
+        "https://example.test:99999",
+        "https://exa mple.test",
+        "https://example.test\n",
+        42,
+    ],
+)
+@pytest.mark.parametrize("debug", [False, True])
+def test_check_rejects_a_public_base_url_that_is_not_an_https_origin(
+    world: World, value: object, debug: bool
+) -> None:
+    with _based(value), override_settings(DEBUG=debug):
+        found = checks.check_public_base_url()
+        assert [m.id for m in found] == ["kit_storage.E001"]
+        assert "pw" not in found[0].msg
+        with pytest.raises(KitConfigError):  # 점검을 건너뛰어도 틀린 주소를 내지 않는다
+            _begin(world)
+
+
+@pytest.mark.parametrize(
+    "value", [BASE, BASE + "/", "https://files.example.test:8443", "https://[2001:db8::1]"]
+)
+def test_check_accepts_https_origins(value: str) -> None:
+    with _based(value):
+        assert checks.check_public_base_url() == []

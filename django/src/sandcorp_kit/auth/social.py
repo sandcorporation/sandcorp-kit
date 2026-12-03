@@ -32,7 +32,7 @@ from sandcorp_kit.audit.record import record_change
 from sandcorp_kit.audit.security import refuse
 from sandcorp_kit.auth import session
 from sandcorp_kit.auth.conf import auth_settings
-from sandcorp_kit.auth.discovery import DiscoveryFailed, discover
+from sandcorp_kit.auth.discovery import Discovery, DiscoveryFailed, discover
 from sandcorp_kit.auth.errors import (
     IdentityInUse,
     IdentityNotLinked,
@@ -109,6 +109,7 @@ class Provider:
     pin_issuer: bool = False
     issuers: tuple[str, ...] = ()
     jwks_uri: str = ""
+    # ID 토큰 헤더 `alg`·JWKS 키·검증 허용 목록이 모두 이 한 값을 따른다.
     id_token_alg: str = "RS256"
     # OIDC 가 아닌 제공자만.
     userinfo_url: str = ""
@@ -212,15 +213,18 @@ def client_for(request: HttpRequest, name: str) -> Client:
 def _oidc_provider(name: str, config: Mapping[str, object]) -> Provider:
     """설정 `{"type": "oidc", "issuer", ...}` 로 선언한 OIDC 제공자. `authorize_url`·`token_url`·
     `jwks_uri` 중 빠진 것은 발견 문서(`<issuer>/.well-known/openid-configuration`)에서 읽는다 —
-    발견이 실패하면 닫힌다(`discovery`). 검증은 구글과 같은 `_verify_id_token` 한 길이다."""
+    발견이 실패하면 닫힌다(`discovery`). ID 토큰 알고리즘은 `_id_token_alg` 가 정한다. 검증은
+    구글과 같은 `_verify_id_token` 한 길이다."""
     if config.get("type") != "oidc" or name in PRESETS:
         raise UnknownProvider(f"소셜 제공자 {name!r} 의 type 을 모른다")
     issuer = _str(config.get("issuer"))
-    alg = _str(config.get("id_token_alg")) or "RS256"
+    alg = _str(config.get("id_token_alg"))
     scope = _str(config.get("scope")) or "openid"
-    if not issuer or alg not in OIDC_ID_TOKEN_ALGS or "openid" not in scope.split():
+    bad_alg = bool(alg) and alg not in OIDC_ID_TOKEN_ALGS
+    if not issuer or bad_alg or "openid" not in scope.split():
         raise _reject("config", name)
     urls = {k: _str(config.get(k)) for k in ("authorize_url", "token_url", "jwks_uri")}
+    found = None
     if not all(urls.values()):
         try:
             found = discover(issuer)
@@ -238,8 +242,46 @@ def _oidc_provider(name: str, config: Mapping[str, object]) -> Provider:
         pin_issuer=True,
         issuers=(issuer,),
         jwks_uri=urls["jwks_uri"],
-        id_token_alg=alg,
+        id_token_alg=_id_token_alg(name, alg, found),
     )
+
+
+def _id_token_alg(name: str, configured: str, found: Discovery | None) -> str:
+    """설정값이 있으면 그 값만 쓴다(발견 문서의 목록에 없으면 경고). 비었으면 발견 문서의
+    `id_token_signing_alg_values_supported` 에 있는 값을 `OIDC_ID_TOKEN_ALGS` 순서로 고른다(RS256
+    먼저 — 광고 순서는 보지 않는다). 겹치는 값이 없으면 거부(`discovery`). 발견 문서를 읽지 않았거나
+    (끝점 셋을 설정으로 줌) 문서에 그 필드가 없으면 RS256(필드 없음은 경고)."""
+    advertised = None if found is None else found.id_token_algs
+    if configured:
+        if advertised is not None and configured not in advertised:
+            logger.warning(
+                "OIDC 제공자 %r: 설정 id_token_alg=%s 가 발견 문서의 "
+                "id_token_signing_alg_values_supported=%r 에 없다 — 설정값을 쓴다",
+                name,
+                configured,
+                advertised[:10],
+            )
+        return configured
+    if found is None:
+        return "RS256"
+    if advertised is None:
+        logger.warning(
+            "OIDC 제공자 %r: 발견 문서에 id_token_signing_alg_values_supported 가 없어 RS256 으로 "
+            "검증한다 — 다르면 설정 id_token_alg 를 적는다",
+            name,
+        )
+        return "RS256"
+    for alg in OIDC_ID_TOKEN_ALGS:
+        if alg in advertised:
+            return alg
+    logger.warning(
+        "OIDC 제공자 %r: 발견 문서의 id_token_signing_alg_values_supported=%r 에 지원하는 "
+        "알고리즘(%s)이 없어 로그인을 거부한다",
+        name,
+        advertised[:10],
+        "·".join(OIDC_ID_TOKEN_ALGS),
+    )
+    raise _reject("discovery", name, detail="no_common_id_token_alg")
 
 
 def transmitter_for(client: Client) -> Transmitter:
@@ -266,12 +308,12 @@ def transmitter_for(client: Client) -> Transmitter:
     )
 
 
-def _reject(reason: RejectReason, provider: str) -> SocialLoginFailed:
+def _reject(reason: RejectReason, provider: str, *, detail: str = "") -> SocialLoginFailed:
     return refuse(
         SocialLoginFailed("소셜 로그인에 실패했다", extra={"reason": reason}),
         "auth.login.failed",
         f"social_{reason}",
-        meta={"provider": provider},
+        meta={"provider": provider} | ({"detail": detail} if detail else {}),
     )
 
 

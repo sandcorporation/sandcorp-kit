@@ -28,7 +28,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 
 from sandcorp_kit.auth.cimd import SafeFetcher
-from sandcorp_kit.auth.social import PRESETS, Provider
+from sandcorp_kit.auth.social import OIDC_ID_TOKEN_ALGS, PRESETS, Provider
 from sandcorp_kit.core import ids
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.outbound import Network
@@ -419,16 +419,18 @@ class FakeIssuer:
 
 class FakeOidcIssuer:
     """가짜 설정 OIDC 발급자(`type: "oidc"` 제공자 시험) — 발견 문서·authorize 사람 쪽·토큰
-    끝점·JWKS 를 관문 `FakeNetwork` 위에서 낸다. RSA 시험 고정 키로 RS256 ID 토큰을 서명한다.
+    끝점·JWKS 를 관문 `FakeNetwork` 위에서 낸다. `id_token_alg`(`RS256` 기본·`EdDSA`)의 **시험
+    전용 고정 키**(RSA 또는 `fixed_ed25519_pem` 의 Ed25519)로 ID 토큰을 서명하고, JWKS 는 그
+    공개키를, 발견 문서의 `id_token_signing_alg_values_supported` 는 그 값을 낸다.
 
     `config(**덮기)` 가 `AUTH["PROVIDERS"][이름]` 에 넣을 dict 다(`discover=True` 면 끝점
     주소는 뺀다 — 발견 문서에서 읽게). 코드 1회·클라이언트·`client_secret`·`redirect_uri`·
     PKCE S256 을 실제 발급자처럼 검사한다.
 
     한 번만 쓰는 조작(`tamper`) — 다음 응답 하나를 바꾼다: `discovery`(문서 키 → 값, `None` 은
-    지움), `id_token`(클레임, `None` 은 지움), `id_token_alg`(`HS256`·`none`·`EdDSA`),
-    `bad_signature`(참이면 서명 첫 글자를 바꾼다), `id_token_exp_offset`(초),
-    `network_down`(연결 실패).
+    지움), `id_token`(클레임, `None` 은 지움), `id_token_alg`(`HS256`·`none`·`EdDSA` —
+    `EdDSA` 는 JWKS 에 없는 일회용 키), `bad_signature`(참이면 서명 첫 글자를 바꾼다),
+    `id_token_exp_offset`(초), `network_down`(연결 실패).
     """
 
     def __init__(
@@ -438,7 +440,11 @@ class FakeOidcIssuer:
         client_secret: str,
         *,
         net: FakeNetwork | None = None,
+        id_token_alg: str = "RS256",
     ) -> None:
+        if id_token_alg not in OIDC_ID_TOKEN_ALGS:
+            raise ValueError(f"id_token_alg 는 {'·'.join(OIDC_ID_TOKEN_ALGS)} 중 하나")
+        self.id_token_alg = id_token_alg
         self.issuer, self.client_id, self.client_secret = issuer, client_id, client_secret
         self.base = issuer.rstrip("/")
         self.authorize_url = f"{self.base}/oauth/authorize"
@@ -447,6 +453,21 @@ class FakeOidcIssuer:
         self.discovery_url = f"{self.base}/.well-known/openid-configuration"
         self.net = net or FakeNetwork()
         self.key = fixed_rsa_key()
+        # 서명 키·kid·JWKS 의 공개키 — 모두 시험 전용 고정 값이다.
+        self._signing_key: RSAPrivateKey | Ed25519PrivateKey = self.key
+        self._kid = TEST_RSA_KID
+        self._public_jwk = rsa_public_jwk(self.key, TEST_RSA_KID)
+        if id_token_alg == "EdDSA":
+            private = serialization.load_pem_private_key(fixed_ed25519_pem(), password=None)
+            assert isinstance(private, Ed25519PrivateKey)
+            self._signing_key, self._kid = private, TEST_ED25519_KID
+            jwk = jwt.get_algorithm_by_name("EdDSA").to_jwk(private.public_key(), as_dict=True)
+            self._public_jwk = {
+                **cast(dict[str, str], jwk),
+                "kid": TEST_ED25519_KID,
+                "alg": "EdDSA",
+                "use": "sig",
+            }
         self.codes: dict[str, _Grant] = {}
         self.tamper: dict[str, object] = {}
         _serve(self.net, self.discovery_url, self._discovery_handler)
@@ -521,7 +542,7 @@ class FakeOidcIssuer:
             "token_endpoint": self.token_url,
             "jwks_uri": self.jwks_uri,
             "response_types_supported": ["code"],
-            "id_token_signing_alg_values_supported": ["RS256"],
+            "id_token_signing_alg_values_supported": [self.id_token_alg],
         }
         for key, value in cast(Mapping[str, object], self.tamper.pop("discovery", {})).items():
             if value is None:
@@ -533,7 +554,7 @@ class FakeOidcIssuer:
     def _jwks_handler(self, request: Request) -> FakeReply:
         if self._down():
             return FakeReply(fail="connect")
-        return _reply(200, {"keys": [rsa_public_jwk(self.key, TEST_RSA_KID)]})
+        return _reply(200, {"keys": [self._public_jwk]})
 
     def _token_handler(self, request: Request) -> FakeReply:
         if self._down():
@@ -580,10 +601,10 @@ class FakeOidcIssuer:
                 claims.pop(key, None)
             else:
                 claims[key] = value
-        headers = {"kid": TEST_RSA_KID}
-        alg = self.tamper.pop("id_token_alg", "RS256")
-        if alg == "HS256":  # 공개키(JWK `n`)를 HMAC 비밀로 쓴 알고리즘 혼동
-            secret = rsa_public_jwk(self.key, TEST_RSA_KID)["n"]
+        headers = {"kid": self._kid}
+        alg = self.tamper.pop("id_token_alg", None)
+        if alg == "HS256":  # 공개키(JWK `n`·`x`)를 HMAC 비밀로 쓴 알고리즘 혼동
+            secret = self._public_jwk.get("n") or self._public_jwk["x"]
             return jwt.encode(claims, secret, algorithm="HS256", headers=headers)
         if alg == "none":
             return jwt.encode(claims, "", algorithm="none", headers=headers)
@@ -591,7 +612,7 @@ class FakeOidcIssuer:
             return jwt.encode(
                 claims, Ed25519PrivateKey.generate(), algorithm="EdDSA", headers=headers
             )
-        token = jwt.encode(claims, self.key, algorithm="RS256", headers=headers)
+        token = jwt.encode(claims, self._signing_key, algorithm=self.id_token_alg, headers=headers)
         if self.tamper.pop("bad_signature", False):
             head, _, signature = token.rpartition(".")
             flipped = "A" if signature[0] != "A" else "B"

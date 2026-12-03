@@ -15,8 +15,9 @@ from typing import TYPE_CHECKING
 import pytest
 from booking.attachments import PURPOSE
 from booking.models import Student, StudentAttachment
+from django.conf import settings as django_settings
 from django.core.exceptions import ValidationError
-from django.test import Client
+from django.test import Client, override_settings
 
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import with_tenant
@@ -267,6 +268,25 @@ def test_other_academy_sees_nothing(world: World) -> None:
     )
     # 내 학원의 수강생에게 내 학원의 파일을 붙이는 것은 된다.
     assert _attach(world.other_director, world.other_student, other_file, DASOM).status_code == 201
+
+
+def test_public_base_url_gives_absolute_upload_and_download_urls(world: World) -> None:
+    """저장소 기준 주소를 설정하면 HTTP 입구의 올리기·내려받기 주소가 절대 주소다(봇 클라이언트)."""
+    base = "https://example.test"
+    kit = {**django_settings.SANDCORP_KIT, "STORAGE": {"PUBLIC_BASE_URL": base}}
+    with override_settings(SANDCORP_KIT=kit):
+        begin = _begin(world.director).json()
+        assert begin["upload"]["url"].startswith(f"{base}/kit/storage/o/")
+        file_id = _upload(world.director)
+        item = _attach(world.director, world.student, file_id, HANBIT).json()
+        for path in (
+            f"/api/students/{world.student.pk}/attachments/{item['id']}",
+            f"/kit/storage/files/{file_id}/download",
+        ):
+            url = world.director.get(path, headers=HANBIT).json()["url"]
+            assert url.startswith(f"{base}/kit/storage/o/")
+            got = Client().get(url)
+            assert b"".join(got.streaming_content) == PDF  # type: ignore[attr-defined]
 
 
 def _upload_in(client: Client, headers: dict[str, str]) -> str:

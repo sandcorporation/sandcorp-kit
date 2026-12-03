@@ -149,7 +149,7 @@
           "auth.token.rejected"
         ],
         "headers": {
-          "WWW-Authenticate": "Bearer error=\"invalid_token\", resource_metadata=\"https://api.academy.test/.well-known/oauth-protected-resource/api\""
+          "WWW-Authenticate": "Bearer error=\"invalid_token\", scope=\"booking.read booking.update inquiry.read inquiry.reply payments.refund\", resource_metadata=\"https://api.academy.test/.well-known/oauth-protected-resource/api\""
         }
       }
     },
@@ -167,7 +167,7 @@
           "auth.token.rejected"
         ],
         "headers": {
-          "WWW-Authenticate": "Bearer error=\"invalid_token\", resource_metadata=\"https://api.academy.test/.well-known/oauth-protected-resource/mcp\""
+          "WWW-Authenticate": "Bearer error=\"invalid_token\", scope=\"booking.read booking.update inquiry.read inquiry.reply payments.refund\", resource_metadata=\"https://api.academy.test/.well-known/oauth-protected-resource/mcp\""
         }
       }
     },

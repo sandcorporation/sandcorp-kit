@@ -27,15 +27,17 @@ SANDCORP_KIT["AUTH"] = {
         {"iss": "https://idp.example", "jwks_uri": "https://idp.example/jwks.json",
          "audience": "https://api.example/api", "tenant_claim": "tenant",
          "algorithms": ["EdDSA", "RS256"], "typ": "at+jwt", "check_nbf": True,   # 뒤 셋은 기본값. typ 은 목록도 된다 ["at+jwt", "JWT"]
-         "scope_map": {"admin": ["booking.*"], "editor": "booking.update"}},  # (선택) 평면 스코프 → 키트 스코프
+         "scope_map": {"admin": ["booking.*"], "editor": "booking.update"},   # (선택) 평면 스코프 → 키트 스코프
+         "scopes_supported": ["admin", "editor"]},  # (선택) 메타데이터·401 에 알리는 발급자 쪽 이름
     ],
     "ON_FIRST_FEDERATED_LOGIN": "app.auth.first_federated",  # (선택) access -> user | None
+    "ALLOW_FEDERATED_USER": "app.auth.allow_federated",  # (선택) 사람 연합 토큰의 요청마다 access -> bool. True 만 들인다
     "ON_BEARER_REJECTED": "app.auth.bearer_rejected",  # (선택) (request, reason) -> None — 401 사유를 받는다
     "PROTECTED_PATHS": ["/api", "/mcp"],  # (선택) Bearer 를 검증할 경로 접두. 없거나 비면 전 경로
     # 인가 서버(MODES 에 authorization_server)
     "ISSUER": "https://<고객 도메인>",       # iss·메타데이터 주소의 바탕
     "RESOURCES": ["https://<고객 도메인>/api", "https://<고객 도메인>/mcp"],  # RFC 8707 자원 = aud
-    "SCOPES": ["booking.read", ...],      # 메타데이터 scopes_supported(openid 는 늘 들어간다)
+    "SCOPES": ["booking.read", ...],      # 인가 서버·보호 자원 메타데이터 scopes_supported(openid 는 인가 서버 쪽에만 늘 들어간다)
     "LOGIN_URL": "/kit/auth/login/",      # authorize 가 로그인 안 한 사람을 보내는 곳
     "CONSENT_TEMPLATE": "kit_auth/consent.html",  # (선택) 동의 화면
     "EXTRA_CLAIMS": "app.auth.extra_claims",      # (선택) (user, client) -> dict, ID 토큰에 더함
@@ -53,6 +55,8 @@ SANDCORP_KIT["AUTH"] = {
 경고 `kit_auth.W006`. `scope_map` 의 값이 스코프 패턴이 아니면 시스템 점검 오류 `kit_auth.E004`(기동 시).
 `PROTECTED_PATHS` 가 접두 목록이 아니면(문자열 하나, `/` 로 시작하지 않는 값) `kit_auth.E003`, `RESOURCES`·MCP `RESOURCE`·`TRUSTED_ISSUERS[i].audience`(절대 URI 일 때, `resource_server` 모드에서) 의 경로가 접두 밖이면 경고 `kit_auth.W007`(그 자원은 Bearer 를 받지 못한다).
 `ON_BEARER_REJECTED` 가 불러올 수 있는 함수 경로가 아니면 `kit_auth.E005`. `REFRESH_REUSE_GRACE` 가 0~300 의 정수가 아니면 `kit_auth.E006`. `TRUSTED_ISSUERS[i].typ` 이 문자열도 비어 있지 않은 문자열 목록도 아니면 `kit_auth.E007`, `TRUSTED_ISSUERS[i].check_nbf` 가 불리언이 아니면 `kit_auth.E008`.
+`TRUSTED_ISSUERS[i].scopes_supported` 가 스코프 이름(RFC 6750 `scope-token`) 목록이 아니면 `kit_auth.E011`, `ALLOW_FEDERATED_USER` 가 불러올 수 있는 함수 경로가 아니면 `kit_auth.E012`.
+`SCOPES` 가 목록(문자열 하나는 아니다)이 아니거나 원소가 RFC 6750 `scope-token` 이 아니면 `kit_auth.E013`.
 `ALLOW_SOCIAL_LOGIN` 이 불러올 수 있는 함수 경로가 아니면 `kit_auth.E009`. `PROVIDERS[이름]` 에 `type` 이 있는데 `"oidc"` 가 아니거나 프리셋 이름이거나, `issuer` 가 https 주소가 아니거나, `id_token_alg` 가 `RS256`·`EdDSA` 가 아니거나, `scope` 에 `openid` 가 없으면 `kit_auth.E010`.
 `LOGIN_ID_IN_AUDIT` 이 `raw`·`hash`·`omit` 이 아니면 기동 때 오류 `kit_auth.E002`
 (조회 시점이 아니다 — 검사를 건너뛰고 잘못된 값이 와도 원문은 남기지 않는다, 곧 `omit` 처럼 닫힌다).
@@ -133,16 +137,22 @@ authkit `login` 이식. 제공자마다 기능을 선언한다(`ProviderCaps(oid
 | `client_id`·`client_secret`·`redirect_uri` | 프리셋과 같다(`redirect_uri` 기본은 이 키트의 콜백 주소) |
 | `authorize_url`·`token_url`·`jwks_uri` | (선택) 직접 주는 끝점. 셋을 다 주면 발견 문서를 받지 않는다. 일부만 주면 나머지를 발견 문서에서 읽는다(준 값이 이긴다) |
 | `scope` | 기본 `openid`. `openid` 가 들어 있어야 한다 |
-| `id_token_alg` | `RS256`(기본) 또는 `EdDSA`. 이 밖의 값(`none`·HS 계열 포함)은 설정 오류 |
+| `id_token_alg` | (선택) `RS256` 또는 `EdDSA`. 이 밖의 값(`none`·HS 계열 포함)은 설정 오류. 비우면 아래 「ID 토큰 알고리즘」 |
 
 - 발견: `GET <issuer 끝 슬래시 뗀 것>/.well-known/openid-configuration`(관문 `configured` 전송기, issuer 와 같은 출처, 한도 `METADATA`). 문서의 `issuer` 는 설정의 `issuer` 와 글자 그대로 같아야 하고 `authorization_endpoint`·`token_endpoint`·`jwks_uri` 가 있어야 하며 모두 https 여야 한다(`OUTBOUND.ALLOW` 가 그 출처를 열어 둔 개발 환경만 http 가능). 받기는 전역 잠금 밖에서 하고 캐시 저장만 잠근다. 성공은 600초 캐시, 받기·모양·issuer 실패는 로그인을 닫는다(400 `social_login_failed`, 사유 `discovery`). 실패 뒤 60초는 다시 받지 않는다.
+- ID 토큰 알고리즘(제공자마다 하나 — 헤더 `alg`·JWKS 키·검증 허용 목록이 모두 이 값):
+  - `id_token_alg` 를 주면 그 값만 쓴다. 발견 문서를 받았고 그 `id_token_signing_alg_values_supported` 목록에 이 값이 없으면 경고 로그를 남긴다(값은 바꾸지 않는다).
+  - 비우고 발견 문서를 받으면, 그 목록에 있는 값을 `RS256`·`EdDSA` 순서로 고른다(광고 순서는 보지 않는다 — `RS256` 을 광고하면 `RS256`).
+  - 목록에 둘 다 없으면(빈 목록·목록 아닌 값 포함) 시작·콜백을 거부한다: 400 `social_login_failed` 사유 `discovery`, 보안 기록 `meta.detail` = `no_common_id_token_alg`, 경고 로그.
+  - 발견 문서에 필드가 없으면(OIDC Discovery 는 REQUIRED) `RS256` 으로 두고 경고 로그를 남긴다.
+  - 끝점 셋을 다 줘서 발견 문서를 받지 않으면 `RS256` 이다 — `EdDSA` 발급자는 `id_token_alg` 를 적는다.
 - 시작: `GET social/<이름>/start/?next=` — 위 「소셜 로그인」 시작과 같다. state·PKCE S256·`nonce` 를 모두 쓰고 `scope`·`code_challenge_method=S256` 을 싣는다. `next` 는 같은 호스트 상대 주소만(열린 리다이렉트 금지).
-- 콜백: 위 「소셜 로그인」 콜백 순서 그대로. ID 토큰은 구글과 같은 한 길(`social._verify_id_token`)로 검증한다 — 헤더 `alg` 가 `id_token_alg` 와 같고, `kid` 의 JWKS 키(RS256·EdDSA 키만, 같은 알고리즘)로 서명 → `iss` = 설정 `issuer`(글자 그대로) → `aud` 에 `client_id`(여럿이면 `azp` 도) → `exp`(30초 여유) → `nonce`(상수 시간). 서명 틀림·`alg: none`·HS 혼동·발견 문서와 토큰의 `iss` 불일치는 모두 거부(`token`). 신원은 `(이름, sub)`, `SocialProfile.issuer` 에 검증한 `iss` 가 실린다.
+- 콜백: 위 「소셜 로그인」 콜백 순서 그대로. ID 토큰은 구글과 같은 한 길(`social._verify_id_token`)로 검증한다 — 헤더 `alg` 가 위에서 정한 알고리즘과 같고, `kid` 의 JWKS 키(RS256·EdDSA 키만, 같은 알고리즘)로 서명 → `iss` = 설정 `issuer`(글자 그대로) → `aud` 에 `client_id`(여럿이면 `azp` 도) → `exp`(30초 여유) → `nonce`(상수 시간). 서명 틀림·`alg: none`·HS 혼동·발견 문서와 토큰의 `iss` 불일치는 모두 거부(`token`). 신원은 `(이름, sub)`, `SocialProfile.issuer` 에 검증한 `iss` 가 실린다.
 - 허용 훅 `ALLOW_SOCIAL_LOGIN(profile) -> bool`: 모든 소셜 **로그인**(`intent=login`)과 **연결**(`intent=link`) 둘 다에 불린다. 로그인은 연결 조회·`ON_FIRST_SOCIAL_LOGIN` 보다 먼저 부르고(`ON_FIRST_SOCIAL_LOGIN` 은 연결이 없을 때 한 번 가입 정책을 묻는다), 연결은 최근 인증을 본 뒤 연결 행을 찾기 전에 부른다. `profile.provider`·`profile.issuer`·`profile.sub` 로 판정한다. `True` 만 들인다 — `False`·그 밖의 값·예외는 거부해 세션(연결이면 `ExternalIdentity` 행)을 만들지 않고 401 `identity_not_linked`, 보안 기록 로그인 `auth.login.failed`·연결 `auth.identity.link_refused`, 둘 다 `meta.reason` = `not_allowed`(`meta` 에 `provider`·`issuer`, 그리고 `sub` 는 `LOGIN_ID_IN_AUDIT` 을 따라 `raw`=`sub`·`hash`=`sub_hash`·`omit`=없음 — 코드·토큰 원문은 남기지 않는다). 예외는 경고 로그 한 줄에 예외 클래스 이름만 남긴다(메시지·값 없음). 훅이 없으면 부르지 않는다(지금 동작).
 - 신원 식별: 연결 행은 `(이름, sub)` 로 찾고 `ExternalIdentity.issuer`(연결할 때 검증한 `iss`)를 함께 못 박는다. 찾은 행의 `issuer` 가 지금 설정 발급자와 다르면 — 같은 이름 아래 발급자를 바꿨거나 `issuer` 가 빈 옛 행 — 로그인(401 `identity_not_linked`)·연결(409 `identity_in_use`)을 거부하고 보안 기록 `meta.reason` = `issuer_changed`(`provider`·`issuer`·`linked_issuer`·`sub`(`LOGIN_ID_IN_AUDIT`))를 남긴다. 자동으로 다시 묶지 않고 행은 그대로다(옮기려면 앱이 행을 직접 고친다). 프리셋 제공자는 `issuer` 가 늘 빈 값이라 지금 동작 그대로.
 - 이메일이 같다고 기존 계정에 묶지 않는다(위 「소셜 로그인」 — 사유 `same_email`).
 - 소셜 길만 붙이기: 로그인이 설정 OIDC 제공자뿐인 앱은 `path("kit/auth/", include(social_urls()))`(`sandcorp_kit.auth.http.social_urls`)로 `social/<이름>/start/`·`callback/` 두 길만 연다 — 비밀번호 로그인·재설정·TOTP·연결 해제·`social/identities/` 는 붙지 않는다. route 이름(`kit-auth-social-start`·`kit-auth-social-callback`)은 `auth_urls()` 와 같고 `auth_urls()` 는 이 둘을 포함해 그대로다. `social_urls(link=False)` 면 로그인만 받는다 — `intent=link` 시작(콜백에서 `link` 로 끝나는 시도도)은 400 `invalid_args`(`fields.intent`: `["invalid"]`, 신원 없음), 보안 기록 `auth.identity.link_refused` `meta.reason` = `link_disabled`. 기본 `link=True` 는 지금 동작 그대로. `MODES` 에 `session` 이 없으면 이 두 길도 404 다.
-- 시험: `testing.FakeOidcIssuer(issuer, client_id, client_secret, net=)` — 발견 문서·authorize·토큰 끝점·JWKS 를 시험 고정 RSA 키로 낸다. `config(discover=)` 가 제공자 설정 dict, `tamper`(`discovery`·`id_token`·`id_token_alg`(`HS256`·`none`·`EdDSA`)·`bad_signature`·`id_token_exp_offset`·`network_down`)로 다음 응답 하나를 바꾼다.
+- 시험: `testing.FakeOidcIssuer(issuer, client_id, client_secret, net=, id_token_alg=)` — 발견 문서·authorize·토큰 끝점·JWKS 를 낸다. `id_token_alg`(`RS256` 기본·`EdDSA`)의 시험 전용 고정 키(RSA·Ed25519)로 ID 토큰을 서명하고, JWKS 는 그 공개키를, 발견 문서의 `id_token_signing_alg_values_supported` 는 그 값을 낸다. `config(discover=)` 가 제공자 설정 dict, `tamper`(`discovery`·`id_token`·`id_token_alg`(`HS256`·`none`·`EdDSA` — `EdDSA` 는 JWKS 에 없는 일회용 키)·`bad_signature`·`id_token_exp_offset`·`network_down`)로 다음 응답 하나를 바꾼다.
 
 ### 외부 신원
 
@@ -216,11 +226,17 @@ MCP 도구·`require_scope`·`check()` 는 `<자원>.<동작>` 스코프만 받�
 - **보호 경로.** `AUTH["PROTECTED_PATHS"]`(접두 목록)가 없거나 비어 있으면 지금처럼 전 경로에서 Bearer 를 검증한다. 있으면 **접두의 경로 경계에 맞는 경로**(`/api` 는 `/api`·`/api/x` 에 맞고 `/apiary` 에는 안 맞는다, 끝 `/` 는 무시, `/` 는 전부)에서만 검증·연결하고, **그 밖 경로의 Bearer 는 읽지 않고 통과**시킨다 — 거절·보안 기록·토큰 속성(`kit_access_token`)·연합 주체 생성이 모두 없다. `/oauth/`·`/.well-known/` 제외는 접두와 무관하게 먼저다.
   - `CredentialBoundary`(「세션 경계」)도 같은 규칙이다: 보호 밖 경로의 Bearer 는 없는 것과 같아서 세션과 함께 와도 400 이 아니고 CSRF 도 면제하지 않는다.
   - 보호 경로 밖의 MCP 엔드포인트는 토큰이 없는 요청과 똑같이 401(`WWW-Authenticate` 포함)을 낸다. `protected_resource_metadata` 는 설정과 무관하게 공개다.
-- 거부는 401 `invalid_token` + `WWW-Authenticate: Bearer error="invalid_token", resource_metadata="<보호 자원 메타데이터 주소>"`, 보안 기록 `auth.token.rejected`(`meta.reason`). 토큰 값은 기록·응답에 남기지 않는다.
+- 거부는 401 `invalid_token` + `WWW-Authenticate: Bearer error="invalid_token", scope="<그 자원의 scopes_supported>", resource_metadata="<보호 자원 메타데이터 주소>"`(`scope=` 는 「보호 자원 메타데이터」의 목록이 비어 있지 않을 때만), 보안 기록 `auth.token.rejected`(`meta.reason`). 토큰 값은 기록·응답에 남기지 않는다.
 - **거절 사유 훅 `AUTH["ON_BEARER_REJECTED"]`**(선택, `모듈.함수`) — 401 을 내기 직전에 `hook(request, reason)` 을 **한 번** 부른다. 앱이 미들웨어를 감싸지 않고 거절 사유를 로그·계측에 남기는 자리다.
   - `reason` 은 닫힌 목록이다: 위 「토큰 검증」 표의 사유(`malformed`·`untrusted_issuer`·`typ`·`alg`·`unknown_kid`·`claims`·`signature`·`issuer`·`audience`·`expired`·`not_yet_valid`), 주체 해석의 `unmapped_subject`·`inactive_user`·`unknown_client`, 키트 인가 서버가 발급한 토큰의 회수 `revoked`(「인가 서버」 `register_check`), 공개 `register_check` 가 이 목록 밖의 사유로 거부한 토큰의 `other`(보안 기록 `meta.reason` 에는 원래 사유가 남고 훅에는 `other` 한 값으로 바꿔 넘긴다 — 목록은 닫혀 있다), MCP 입구가 검증된 토큰을 못 받은 때의 `missing`(Bearer 없음)·`outside_protected_paths`(Bearer 가 왔지만 `PROTECTED_PATHS` 밖이라 읽히지 않았다)·`unverified`(보호 경로 안인데 `BearerMiddleware` 가 없다). `missing`·`outside_protected_paths`·`unverified`·`other` 를 뺀 나머지는 보안 기록 `auth.token.rejected` 의 `meta.reason` 과 같은 문자열이다. **토큰 원문·클레임 값은 넘기지 않는다**(요청 객체는 앱 것이다).
   - **응답은 그대로다** — 본문·헤더에 사유를 더하지 않는다. 훅이 없으면(기본) 동작은 이전과 같다. 훅이 던지거나 경로가 풀리지 않아도 응답은 바뀌지 않는다(`sandcorp_kit.auth` 로거에 경고 한 줄, 예외 **클래스 이름만** — 문장에는 자격 증명이 섞일 수 있다). 훅은 동기 함수이고 DB·네트워크에 오래 매달리지 않는다(async 엔드포인트에서는 동기 구간에서 돈다).
   - **입구**: HTTP `BearerMiddleware`(검증 실패·`unmapped_subject`·`inactive_user`·`unknown_client`) · MCP 동기·async 엔드포인트(`missing`·`outside_protected_paths`·`unverified`·`aud` ≠ `MCP["RESOURCE"]` 의 `audience`) — 두 MCP 입구가 같은 본체라 같은 사유를 낸다. `PROTECTED_PATHS` 밖 HTTP 경로의 Bearer 는 거절이 아니라 무시라 훅이 없다(MCP 만 401 이라 `outside_protected_paths`). `MCP["PRINCIPAL_RESOLVER"]` 가 켜져 있으면 인증은 앱 몫이라 Bearer 훅은 불리지 않는다.
+- **요청별 허용 판정 `AUTH["ALLOW_FEDERATED_USER"]`**(선택, `모듈.함수`) — 외부 발급자의 **사람** 토큰이 검증을 통과한 요청마다 `hook(access) -> bool` 을 부른다. `ON_FIRST_FEDERATED_LOGIN` 은 `(iss, sub)` 의 첫 연결에만 불리므로, 허용 목록에서 뺀 사람을 막는 자리는 이것이다.
+  - `True` 만 들인다. `False`·`None`·그 밖의 값, 훅의 예외, 경로가 풀리지 않는 것은 모두 403 `forbidden`(core 오류 형식, `WWW-Authenticate` 없음)과 보안 기록 `auth.federated.refused`(`meta.reason` = `not_allowed`, 발급자와 `LOGIN_ID_IN_AUDIT` 을 따른 `sub`)다. 예외는 `sandcorp_kit.auth` 로거에 **클래스 이름만** 남긴다.
+  - 가입 정책보다 **먼저** 부른다 — 거부된 첫 요청은 `ON_FIRST_FEDERATED_LOGIN` 을 부르지 않고 `FederatedSubject` 도 만들지 않는다.
+  - 묻지 않는 토큰: 클라이언트 토큰(`AccessToken.is_client`), 키트 자신이 발급한 토큰, 검증에 실패한 토큰(지금처럼 401). 401 이 아니라 `ON_BEARER_REJECTED` 도 불리지 않는다.
+  - 훅이 없으면 동작은 이전과 같다. 요청마다 도는 동기 함수라 DB·네트워크에 오래 매달리지 않는다(바깥 조회는 앱이 캐시한다).
+  - 입구: `federated_user()` 한 곳이라 `BearerMiddleware` 를 거치는 모든 경로(REST `/api`, MCP 동기·async)가 같다.
 - 사람 토큰: `FederatedSubject(iss, sub)` → 사용자. 다른 issuer 의 같은 `sub` 는 다른 사람. 매핑이 없으면 `ON_FIRST_FEDERATED_LOGIN(access)`(없거나 `None` 이면 `unmapped_subject`), 비활성 사용자는 `inactive_user`.
   - **첫 연결 경합.** 같은 `(iss, sub)` 의 첫 요청 둘이 동시에 오면(워커 둘 이상) 훅은 **잠금 밖에서 둘 다 돌 수 있다** — 그래서 `ON_FIRST_FEDERATED_LOGIN` 은 **멱등**이어야 한다(같은 `access` 에 같은 사용자를 돌려준다. 호출마다 새 사용자를 만들면 경합에서 진 쪽의 사용자는 쓰이지 못하고 남는다). 행 만들기는 `transaction.atomic()` 안에서 하고, 유일 제약 위반(`IntegrityError`)이면 `(iss, sub)` 를 **다시 읽는다**(잠금 읽기 — **MySQL** `REPEATABLE READ` 의 옛 스냅숏에 가리지 않게. **PostgreSQL** 은 바깥 트랜잭션이 `REPEATABLE READ` 이면 다시 읽기가 옛 스냅숏이라 행이 안 보이고 `IntegrityError` 가 그대로 올라간다 — 기본 `READ COMMITTED` 에서는 안전하니 요청 바깥에서 격리 수준을 올리지 않는다). 이긴 행의 사용자가 이 요청의 훅 사용자와 **같으면 그 사용자를 쓰고** 둘 다 성공한다(`FederatedSubject` 는 1행), **다르면** `unmapped_subject` 로 거절한다(401, 이긴 쪽 사용자로 처리하지 않는다). 다시 읽어도 행이 없으면(다른 까닭의 위반) 오류를 그대로 올린다. 비활성 사용자·훅이 `None` 은 위 규칙 그대로.
   주체는 `iss`·`sub` 그대로, `kind=user`, `via=api`, 실효 스코프 = 토큰 스코프 ∩ 문맥 테넌트 역할(`delegated_scopes`). 멤버십이 없거나 활성이 아니면 403 `tenant_forbidden`.
@@ -269,7 +285,19 @@ MCP 도구·`require_scope`·`check()` 는 `<자원>.<동작>` 스코프만 받�
 ### 보호 자원 메타데이터
 
 RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected-resource[/<경로>]` 를 연다. 자원은 `TRUSTED_ISSUERS[*].audience` 와 인가 서버의 `RESOURCES`, 경로는 그 주소의 경로 부분이다.
-응답: `resource`, `authorization_servers`(그 자원을 audience 로 둔 issuer 들 — 키트 자신의 `ISSUER` 가 먼저), `bearer_methods_supported: ["header"]`. 없는 자원은 404.
+응답: `resource`, `authorization_servers`(그 자원을 audience 로 둔 issuer 들 — 키트 자신의 `ISSUER` 가 먼저), `bearer_methods_supported: ["header"]`, `scopes_supported`(아래). 없는 자원은 404. 경로 끝의 `/` 는 있든 없든 같은 응답이다.
+
+`scopes_supported` — 클라이언트가 이 자원에 청할 스코프 이름. 목록이 비면 필드를 내지 않는다.
+
+- 키트 자신이 발급하는 자원(`RESOURCES`): `AUTH["SCOPES"]`.
+- 신뢰 발급자의 자원: `TRUSTED_ISSUERS[i]["scopes_supported"]` — **발급자 쪽 바깥 이름**을 적는다(`scope_map` 을 거친 키트 이름이 아니다). 없으면 그 발급자의 몫은 없다. 이름은 RFC 6750 `scope-token`(공백·`"`·`\`·비 ASCII 없음, `kit_auth.E011`)이라 이스케이프하지 않는다. `AUTH["SCOPES"]`(`kit_auth.E013`)와 코드(`register_issuer`)로 넣은 issuer 의 값에서 그 꼴이 아닌 것은 빠진다. 목록이 아닌 값(문자열 하나)은 아무것도 알리지 않는다 — 인가 서버 메타데이터 `scopes_supported` 도 같다(`openid` 만 남는다).
+- 한 경로를 여러 발급자가 같이 쓰면 **합집합**(중복 없이 정렬)이다. 발급자마다 이름이 다르면 클라이언트가 목록 전체를 한 인가 서버에 청해 `invalid_scope` 를 받을 수 있으니 자원을 나누거나 이름을 맞춘다.
+- 목록은 클라이언트와 무관하다. 키트 인가 서버의 CIMD 클라이언트가 통째로 청하면 허용된 것만 발급한다(아래 「CIMD」 스코프 축소). 등록한 클라이언트는 허용되지 않은 스코프가 하나라도 섞인 요청을 거부한다.
+
+**챌린지.** 401 의 `WWW-Authenticate` 는 같은 목록을 `scope="a b"` 로 싣는다(목록이 비면 `scope=` 없음). 403 `insufficient_scope` 에 싣는 스코프 이름은 **토큰 발급자가 아는 이름**뿐이다. 자리 셋이 같은 이름을 쓴다: MCP 의 `scope=`·JSON-RPC `data.scope`(mcp.md 「스코프」), REST 오류 본문의 `message`(`<이름> 스코프가 없다`, 이름을 못 정하면 `스코프가 없다`). 토큰은 요청에 붙은 검증된 것(`BearerMiddleware`)이고, 없으면 키트 스코프 그대로다. REST 에서 앱이 직접 지은 문장은 바꾸지 않는다. 보안 기록의 동작 이름은 키트 스코프다.
+
+- `scope_map`·`scopes_supported` 가 없는 발급자와 키트 자신: 이름이 같으니 요구 스코프 그대로.
+- 둘 중 하나라도 있는 발급자: 알린 이름(`scopes_supported`, 없으면 `scope_map` 의 키) 가운데 매핑 뒤 값이 요구 스코프를 덮는 **가장 좁은 것 하나**. 덮는 이름이 없거나, 서로 더 좁지 않은 것이 둘 이상이거나, 고른 이름이 `scope-token` 이 아니면 싣지 않는다(키트 이름으로 되돌아가지 않는다).
 
 `BearerMiddleware` 는 요청 경로가 속한 `RESOURCES` 항목(경로 접두가 가장 긴 것)을 audience 로 검증한다 — `/api` 용 토큰은 `/mcp` 에서 `audience` 로 거부. `/oauth/`·`/.well-known/` 은 건너뛴다.
 
@@ -299,7 +327,7 @@ RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected
 | authorize: 클라이언트·`redirect_uri`(등록값과 정확히 같음) | 400 `invalid_client`·`invalid_request`(리다이렉트하지 않음) |
 | authorize: `code_challenge_method=S256` 와 `code_challenge` | 리다이렉트 `invalid_request` |
 | authorize: `resource` 가 정확히 하나이고 `RESOURCES` 안 | 리다이렉트 `invalid_target` |
-| authorize: 스코프가 클라이언트 `allowed_scopes`(+`openid`) 안 | 리다이렉트 `invalid_scope` |
+| authorize: 스코프가 클라이언트 `allowed_scopes`(+`openid`) 안. CIMD 클라이언트는 겹치는 것이 하나라도 있으면 된다(「CIMD」 스코프 축소). `scope` 가 없거나 비면 거부 | 리다이렉트 `invalid_scope` |
 | authorize: 동의 거부 | 리다이렉트 `access_denied` |
 | token: 코드 1회(5분), 클라이언트·`redirect_uri` 같음, `code_verifier` | 400 `invalid_grant`. 쓴 코드를 다시 내면 그 grant 를 회수한다 |
 | token: `resource` 는 선택(RFC 8707). 없으면 authorize 때 묶인 자원을 쓴다. 주면 정확히 하나이고 authorize 때와 같아야 한다(코드·리프레시 모두) — 등록 안 된 값도 다른 값이다 | 400 `invalid_target` |
@@ -359,6 +387,8 @@ RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected
 
 OAuth Client ID Metadata Document. `CIMD: True` 면 `client_id` 가 `https://` 주소인 요청은 그 주소의 문서로 공개 클라이언트(`OAuthClient`, `allowed_scopes = CIMD_SCOPES`, 제3자)를 만든다/고친다. 문서는 `Cache-Control: max-age`(최대 24시간)만큼 다시 받지 않는다.
 
+**스코프 축소**(RFC 6749 3.3). CIMD 클라이언트의 authorize 는 청한 스코프와 `allowed_scopes`(+`openid`)의 **교집합**으로 줄여 발급한다. 교집합이 비면 `invalid_scope`. 동의 화면·기억하는 동의·인가 코드·토큰 응답의 `scope`·액세스 토큰은 모두 줄인 목록이다. 리프레시는 줄인 목록 안에서만 청할 수 있다(밖이면 `invalid_scope`). 줄였으면 코드를 낼 때마다 `auth.scope.narrowed` 를 남긴다. 등록한 클라이언트(`OAuthClient` 를 직접 만든 것)는 줄이지 않는다.
+
 받기(`cimd.SafeFetcher` — 관문 `core.outbound.public(Limits.METADATA)`, core.md 「안전한 외부 HTTP」) — 단계와 거부 사유:
 
 | 검사 | 사유 |
@@ -415,6 +445,7 @@ OAuth Client ID Metadata Document. `CIMD: True` 면 `client_id` 가 `https://` �
 | `auth.token.reuse_detected` | 보안 기록, `meta.reason` = `refresh_reuse`(`meta.client_id`, `meta.family`) |
 | `auth.token.rotation_undone` | 보안 기록, `meta.reason` = `rotation_undone`(`meta.family`) — redis·memory 에서 응답을 못 낸 회전을 되돌렸다(「상태 백엔드」 「회전과 DB 트랜잭션」). 토큰·해시는 담지 않는다 |
 | `auth.consent.granted`·`auth.consent.revoked` | 변경 기록(대상 `consent`, `changes.scopes`, `meta.client_id`) |
+| `auth.scope.narrowed` | 변경 기록(대상 `client`, `changes.scopes` = [청한 것, 발급한 것], `meta.client_id`). 청한 것은 앞 50개, 이름마다 100자까지 |
 | `auth.key.revoked` | 변경 기록(대상 `signingkey` kid, `meta.alg`) |
 | `auth.cimd.rejected` | 보안 기록, `meta.reason` = 「CIMD」 표의 사유(`meta.client_id`) |
 
