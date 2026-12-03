@@ -13,6 +13,8 @@ import jwt
 import pytest
 from django.conf import settings
 from django.core.checks import run_checks
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import override_settings
 
 from sandcorp_kit.audit.models import AuditEvent
@@ -21,7 +23,16 @@ from sandcorp_kit.auth.models import Consent, OAuthClient
 from sandcorp_kit.auth.testing import install_test_keys, pkce_pair, recorded_cimd
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.models import Membership, Tenant
-from tests.oauth import MCP, https, oauth_client, post_form, redirect_query, sign_in
+from tests.oauth import (
+    MCP,
+    https,
+    issue,
+    oauth_client,
+    post_form,
+    redirect_query,
+    refresh,
+    sign_in,
+)
 from tests.people import member
 
 if TYPE_CHECKING:
@@ -237,3 +248,76 @@ def test_without_scopes_a_request_without_scope_is_still_refused(owner: Membersh
     with _cimd_conf(SCOPES=[]):
         answered = redirect_query(_ask(sign_in(owner.user_id), None))
     assert answered["error"] == "invalid_scope"
+
+
+# ── 갱신 때의 스코프(#221) ───────────────────────────────────────────────────
+
+
+def _error(response: "Response") -> tuple[int, str]:
+    return response.status_code, response.json()["error"]
+
+
+def test_refresh_does_not_reissue_a_scope_the_setting_no_longer_allows(owner: Membership) -> None:
+    with _cimd_conf(CIMD_SCOPES=["*"]):
+        tokens = _exchange(_allow(sign_in(owner.user_id), "*"))
+    assert tokens["scope"] == "*"
+    with _cimd_conf(CIMD_SCOPES=["booking.read"]):
+        assert _error(_refresh(tokens["refresh_token"])) == (400, "invalid_grant")
+
+
+def test_refresh_narrows_the_grant_and_it_stays_narrowed(owner: Membership) -> None:
+    tokens = _exchange(_allow(sign_in(owner.user_id), " ".join(GRANTED)))
+    with _cimd_conf(CIMD_SCOPES=["booking.read"]):
+        narrowed = _refresh(tokens["refresh_token"]).json()
+    assert narrowed["scope"] == _claim(narrowed["access_token"]) == "booking.read"
+    (row,) = _narrowed()
+    assert row.changes == {"scopes": [GRANTED, ["booking.read"]]}
+
+    # 설정을 다시 넓혀도 줄인 grant 는 넓어지지 않는다
+    wider = _refresh(narrowed["refresh_token"], scope="booking.update")
+    assert _error(wider) == (400, "invalid_scope")
+    again = _refresh(narrowed["refresh_token"]).json()
+    assert again["scope"] == _claim(again["access_token"]) == "booking.read"
+    assert len(_narrowed()) == 1
+
+
+def test_asking_only_for_a_removed_scope_is_invalid_grant(owner: Membership) -> None:
+    tokens = _exchange(_allow(sign_in(owner.user_id), " ".join(GRANTED)))
+    with _cimd_conf(CIMD_SCOPES=["booking.read"]):
+        refused = _refresh(tokens["refresh_token"], scope="booking.update")
+        assert _error(refused) == (400, "invalid_grant")
+        # 거부는 회전보다 앞이다 — 같은 토큰이 남은 스코프로 통한다
+        assert _refresh(tokens["refresh_token"]).json()["scope"] == "booking.read"
+
+
+def test_asking_for_a_subset_does_not_shrink_the_grant(owner: Membership) -> None:
+    tokens = _exchange(_allow(sign_in(owner.user_id), " ".join(GRANTED)))
+    part = _refresh(tokens["refresh_token"], scope="booking.read").json()
+    assert part["scope"] == "booking.read"
+    assert _refresh(part["refresh_token"]).json()["scope"] == " ".join(GRANTED)
+    assert _narrowed() == []
+
+
+def test_registered_client_refresh_follows_its_allowed_scopes(owner: Membership) -> None:
+    app = oauth_client()
+    tokens = issue(sign_in(owner.user_id), scope="booking.read booking.update")
+
+    def allow(*scopes: str) -> None:
+        OAuthClient.objects.filter(pk=app.pk).update(allowed_scopes=list(scopes))
+
+    allow("booking.read")
+    narrowed = refresh(https(), tokens["refresh_token"]).json()
+    assert narrowed["scope"] == _claim(narrowed["access_token"]) == "booking.read"
+    assert [row.meta["client_id"] for row in _narrowed()] == [app.client_id]
+    allow("booking.read", "booking.update")
+    again = refresh(https(), narrowed["refresh_token"]).json()
+    assert again["scope"] == "booking.read"
+    allow()
+    assert _error(refresh(https(), again["refresh_token"])) == (400, "invalid_grant")
+
+
+def test_allow_scope_on_a_cimd_row_is_refused(owner: Membership) -> None:
+    assert _ask(sign_in(owner.user_id), "booking.read").status_code == 200
+    with pytest.raises(CommandError, match="CIMD_SCOPES"):
+        call_command("kit_clients", "allow-scope", CLIENT_ID, "payments.refund")
+    assert OAuthClient.objects.get().allowed_scopes == GRANTED

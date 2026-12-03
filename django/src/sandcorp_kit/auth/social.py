@@ -467,12 +467,17 @@ def _verify_id_token(client: Client, tokens: Mapping[str, str], nonce: str) -> S
         raise _reject("token", provider.name) from error
     kid = header.get("kid")
     if header.get("alg") != provider.id_token_alg:
+        hint = (
+            "발급자가 그 알고리즘으로 서명하면 설정 id_token_alg 를 적는다"
+            if header.get("alg") in OIDC_ID_TOKEN_ALGS
+            else "지원하지 않는 alg 다"
+        )
         logger.warning(
-            "OIDC 제공자 %r: ID 토큰 헤더 alg=%r 가 검증에 고른 %s 와 다르다 — 발급자가 그 "
-            "알고리즘으로 서명하면 설정 id_token_alg 를 적는다",
+            "OIDC 제공자 %r: ID 토큰 헤더 alg=%r 가 검증에 고른 %s 와 다르다 — %s",
             provider.name,
             str(header.get("alg"))[:20],
             provider.id_token_alg,
+            hint,
         )
         raise _reject("token", provider.name, detail="alg_mismatch")
     if not isinstance(kid, str):
