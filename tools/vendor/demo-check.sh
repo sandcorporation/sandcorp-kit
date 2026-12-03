@@ -57,10 +57,16 @@ for theme in $themes_list; do origins="$origins${origins:+,}http://localhost:$(p
 # 서버를 받는다(키트 저장소 `web` 잡과 같은 길, #227). 백엔드 시험이 끝난 뒤라 시험과 코어를 다투지 않는다.
 DJANGO_PORT=8765 DEMO_WEB_ORIGINS="$origins" setsid ./e2e/serve-django.sh > /tmp/django.log 2>&1 &
 django=$!
-# 공개 레지스트리 요청이 멈추면 작업 한도(3분)까지 먹는다(#229) — 요청 하나는 20초에서 끊고 세 번 다시 한다.
+# 컨테이너는 --rm 이라 미리 띄운 서버의 로그는 실패 때 여기서 찍지 않으면 사라진다.
+dump_logs() {
+  echo "== django.log (끝 60줄)"; tail -60 /tmp/django.log 2>/dev/null || true
+  for t in $themes_list; do echo "== next-$t.log (끝 20줄)"; tail -20 "/tmp/next-$t.log" 2>/dev/null || true; done
+}
+# 공개 레지스트리 요청이 멈추면 작업 한도(3분)까지 먹는다(#229) — 요청 하나는 20초에서 끊고 한 번만 다시 한다.
+# 최악은 20 + 1(대기) + 20 = 41초라 한도 안에 실패로 끝나 로그가 남는다(재시도 3회면 91초).
 # 어느 요청에서 기다렸는지 남기도록 http 수준으로 적는다.
 if [ "$mode" = online ]; then
-  npm ci --no-audit --no-fund --fetch-timeout=20000 --fetch-retries=3 --fetch-retry-mintimeout=1000 \
+  npm ci --no-audit --no-fund --fetch-timeout=20000 --fetch-retries=1 --fetch-retry-mintimeout=1000 \
     --fetch-retry-maxtimeout=5000 --loglevel=http
 else
   npm ci --offline --no-audit --no-fund --cache ../vendor/npm-cache
@@ -74,6 +80,7 @@ DJANGO_URL=http://127.0.0.1:8765 npm run build
 for theme in $themes_list; do
   DJANGO_URL=http://127.0.0.1:8765 KIT_THEME="$theme" setsid npx next start -p "$(port_of "$theme")" \
     > "/tmp/next-$theme.log" 2>&1 &
+  echo $! > "/tmp/next-$theme.pid"
 done
 wait "$check" || { cat /tmp/check.log; exit 1; }
 cat /tmp/check.log
@@ -86,16 +93,21 @@ for _ in $(seq 240); do
   kill -0 "$django" 2>/dev/null || break
   sleep 0.5
 done
-[ -n "$ready" ] || { tail -40 /tmp/django.log; exit 1; }
+[ -n "$ready" ] || { dump_logs; exit 1; }
 for theme in $themes_list; do
   ready=""
   for _ in $(seq 240); do
     probe "http://localhost:$(port_of "$theme")/login" && ready=1 && break
+    # 서버가 벌써 죽었으면 작업 한도까지 기다리지 않고 로그를 찍고 끝낸다.
+    kill -0 "$(cat "/tmp/next-$theme.pid")" 2>/dev/null || break
     sleep 0.5
   done
-  [ -n "$ready" ] || { tail -40 "/tmp/next-$theme.log"; exit 1; }
+  [ -n "$ready" ] || { echo "Next 서버($theme)가 응답하지 않는다"; dump_logs; exit 1; }
 done
 stage 서버준비
-KIT_THEMES=$themes KIT_VISUAL=0 KIT_E2E_DJANGO_UP=1 KIT_E2E_NEXT_UP=1 npx playwright test
+KIT_THEMES=$themes KIT_VISUAL=0 KIT_E2E_DJANGO_UP=1 KIT_E2E_NEXT_UP=1 npx playwright test || {
+  dump_logs
+  exit 1
+}
 stage 브라우저시험
 echo "== 프런트 빌드·브라우저 시험 통과($mode)"
