@@ -423,6 +423,8 @@ class _RefreshGrant(grants.RefreshTokenGrant):
     TOKEN_ENDPOINT_AUTH_METHODS: ClassVar[list[str]] = AUTH_METHODS
     INCLUDE_NEW_REFRESH_TOKEN = True
     kit_parties: _Parties
+    kit_scope: str  # 이번 액세스 토큰의 스코프
+    kit_kept: str  # 패밀리에 남길 스코프
 
     def authenticate_refresh_token(self, refresh_token: str) -> _Refresh | None:
         found = issuer.find_refresh_token(refresh_token, cast(KitClient, self.request.client).row)
@@ -436,6 +438,13 @@ class _RefreshGrant(grants.RefreshTokenGrant):
         if parties is None or not parties.client.active:
             raise InvalidGrantError()
         self.kit_parties = parties
+        # 지금 허용 목록으로 다시 거른다(#221) — 설정·`allowed_scopes` 를 줄인 뒤의 갱신이 옛 넓은
+        # 스코프를 다시 찍지 않는다. 남는 것이 없으면 이 grant 로는 낼 것이 없다(회전보다 앞).
+        allowed = KitClient(parties.client)
+        self.kit_kept = allowed.get_allowed_scope(family.scope)
+        self.kit_scope = allowed.get_allowed_scope(self.request.payload.scope or family.scope)
+        if not self.kit_scope:
+            raise InvalidGrantError()
         self.request.kit_grant_version = issuer.lock_grant_version(
             parties.user.pk, parties.client, parties.tenant
         )
@@ -462,11 +471,15 @@ class _RefreshGrant(grants.RefreshTokenGrant):
         ):  # 확인과 회전 사이에 다른 요청이 먼저 썼다(재사용이면 패밀리는 폐기됐다)
             raise InvalidGrantError()
         parties = self.kit_parties
+        held = presented.family.scope
+        if self.kit_kept != held:  # 줄인 것을 패밀리에 남겨 다음 갱신이 다시 넓어지지 않는다
+            state.refresh_store().narrow_family(presented.family.id, self.kit_kept)
+            _record_narrowed(parties.client, parties.tenant, held, self.kit_kept)
         return _token_response(
             parties.user,
             parties.client,
             parties.tenant,
-            scope or presented.family.scope,
+            self.kit_scope,
             presented.family.resource,
             rotated[1],
             self.request,

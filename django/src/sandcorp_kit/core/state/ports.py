@@ -111,6 +111,11 @@ class RefreshTokenStore(Protocol):
         요청의 롤백이 되돌리므로 항상 False."""
         ...
 
+    def narrow_family(self, family_id: str, scope: str) -> None:
+        """패밀리의 스코프를 `scope` 로 바꾼다 — 갱신 때 지금 허용 목록으로 줄인 것을 남긴다. 토큰·
+        수명은 그대로이고, 없는 패밀리를 만들지 않는다."""
+        ...
+
     def revoke_family(self, family_id: str, *, reason: str, at: datetime) -> bool:
         """이미 폐기된 패밀리는 그대로 두고 False."""
         ...

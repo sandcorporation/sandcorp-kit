@@ -148,7 +148,7 @@ authkit `login` 이식. 제공자마다 기능을 선언한다(`ProviderCaps(oid
   - 발견 문서에 필드가 없으면(OIDC Discovery 는 REQUIRED) `RS256` 으로 두고 경고 로그를 남긴다.
   - 끝점 셋을 다 줘서 발견 문서를 받지 않으면 `RS256` 이다 — `EdDSA` 발급자는 `id_token_alg` 를 적는다.
   - 위 경고 로그(설정값이 목록에 없음·필드 없음·겹치는 값 없음)는 발견 문서를 받을 때마다 한 번이다 — 캐시의 같은 문서를 시작·콜백이 다시 읽어도 남기지 않는다. 거부의 보안 기록은 요청마다 남는다.
-  - ID 토큰 헤더 `alg` 가 고른 알고리즘과 다르면 거부(`token`)하고 보안 기록 `meta.detail` = `alg_mismatch`, 경고 로그에 헤더 `alg`(앞 20자)·고른 알고리즘·「`id_token_alg` 를 적는다」 안내를 남긴다.
+  - ID 토큰 헤더 `alg` 가 고른 알고리즘과 다르면 거부(`token`)하고 보안 기록 `meta.detail` = `alg_mismatch`, 경고 로그에 헤더 `alg`(앞 20자)·고른 알고리즘을 남긴다. 헤더 `alg` 가 `RS256`·`EdDSA` 면 「`id_token_alg` 를 적는다」 안내를, 아니면 「지원하지 않는 alg」를 붙인다.
 - 시작: `GET social/<이름>/start/?next=` — 위 「소셜 로그인」 시작과 같다. state·PKCE S256·`nonce` 를 모두 쓰고 `scope`·`code_challenge_method=S256` 을 싣는다. `next` 는 같은 호스트 상대 주소만(열린 리다이렉트 금지).
 - 콜백: 위 「소셜 로그인」 콜백 순서 그대로. ID 토큰은 구글과 같은 한 길(`social._verify_id_token`)로 검증한다 — 헤더 `alg` 가 위에서 정한 알고리즘과 같고, `kid` 의 JWKS 키(RS256·EdDSA 키만, 같은 알고리즘)로 서명 → `iss` = 설정 `issuer`(글자 그대로) → `aud` 에 `client_id`(여럿이면 `azp` 도) → `exp`(30초 여유) → `nonce`(상수 시간). 서명 틀림·`alg: none`·HS 혼동·발견 문서와 토큰의 `iss` 불일치는 모두 거부(`token`). 신원은 `(이름, sub)`, `SocialProfile.issuer` 에 검증한 `iss` 가 실린다.
 - 허용 훅 `ALLOW_SOCIAL_LOGIN(profile) -> bool`: 모든 소셜 **로그인**(`intent=login`)과 **연결**(`intent=link`) 둘 다에 불린다. 로그인은 연결 조회·`ON_FIRST_SOCIAL_LOGIN` 보다 먼저 부르고(`ON_FIRST_SOCIAL_LOGIN` 은 연결이 없을 때 한 번 가입 정책을 묻는다), 연결은 최근 인증을 본 뒤 연결 행을 찾기 전에 부른다. `profile.provider`·`profile.issuer`·`profile.sub` 로 판정한다. `True` 만 들인다 — `False`·그 밖의 값·예외는 거부해 세션(연결이면 `ExternalIdentity` 행)을 만들지 않고 401 `identity_not_linked`, 보안 기록 로그인 `auth.login.failed`·연결 `auth.identity.link_refused`, 둘 다 `meta.reason` = `not_allowed`(`meta` 에 `provider`·`issuer`, 그리고 `sub` 는 `LOGIN_ID_IN_AUDIT` 을 따라 `raw`=`sub`·`hash`=`sub_hash`·`omit`=없음 — 코드·토큰 원문은 남기지 않는다). 예외는 경고 로그 한 줄에 예외 클래스 이름만 남긴다(메시지·값 없음). 훅이 없으면 부르지 않는다(지금 동작).
@@ -341,7 +341,8 @@ RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected
 
 - 액세스 토큰: `EdDSA` `at+jwt`, 10분. 클레임 `iss sub(사용자 pk) aud(resource 하나) scope client_id tenant(slug) jti iat exp gv`. 키트 안의 자원 서버는 `TrustedIssuer(key_source=keys.public_key)` 로 이것을 받는다(JWKS HTTP 없이 표에서 키를 읽는다).
 - ID 토큰(`openid` 를 청했을 때만): `RS256`(클라이언트 `id_token_signed_response_alg`), 헤더 `kid`·`typ: JWT`, 클레임 `iss sub aud(client_id) iat exp nonce at_hash auth_time` + `EXTRA_CLAIMS` 결과(예약 클레임은 덮지 못한다). ID 토큰은 `typ` 이 달라 API 에서 거부된다.
-- 리프레시 토큰: 불투명 30일, 쓸 때마다 회전. 이미 쓴 토큰을 다시 내면 패밀리 전체 폐기 + 보안 기록 `auth.token.reuse_detected`. 스코프는 처음 grant 와 같다.
+- 리프레시 토큰: 불투명 30일, 쓸 때마다 회전. 이미 쓴 토큰을 다시 내면 패밀리 전체 폐기 + 보안 기록 `auth.token.reuse_detected`. 스코프는 처음 grant 의 것이고, 지금 허용 목록에서 빠진 것만 줄어든다.
+  - **갱신 때의 스코프.** 갱신마다 청한 스코프(`scope=` 가 없으면 패밀리의 것)를 클라이언트의 지금 `allowed_scopes`(+`openid`)로 거른다 — authorize 와 같은 글자 그대로의 비교이고, CIMD·등록 클라이언트가 같다. 남는 것이 없으면 `invalid_grant`(회전·폐기 없음): 이 grant 로는 낼 것이 없어 클라이언트가 authorize 를 다시 해야 한다(`invalid_scope` 는 패밀리 밖을 청한 때다). 패밀리의 스코프에서 빠진 것이 있으면 줄인 값을 패밀리에 저장하고(`narrow_family`) `auth.scope.narrowed` 를 남긴다 — 허용 목록을 다시 넓혀도 그 grant 는 넓어지지 않는다. `scope=` 로 더 적게 청한 것은 패밀리를 줄이지 않는다.
   - 저장은 상태 백엔드(core.md 「상태 백엔드」 — `KIT_STATE_BACKEND` db·redis·memory)의 `RefreshTokenStore` 하나다. 어느 백엔드든 같은 계약(재사용 감지·다른 클라이언트 거부·만료·동시 회전은 하나만 성공)이고 토큰 원문은 저장하지 않는다. db 가 기본이며 지금 동작 그대로다.
   - **회전 유예** `REFRESH_REUSE_GRACE`(초, 기본 0). 0 이면 쓴 토큰의 재전송은 곧바로 재사용이다. 양수면 **회전한 시각부터 그 초 이내(경계 포함)** 에 같은 옛 토큰이 다시 오고 후속 토큰이 아직 쓰이지 않았을 때(네트워크 재시도 대비)는 재사용이 아니다 — 새 액세스 토큰과 **같은 후속 리프레시 토큰**을 돌려주고, 보안 기록·패밀리 폐기는 없다. 그 밖(유예 밖, 후속 토큰이 이미 쓰임, **그 패밀리의 클라이언트가 아닌 쪽이 냄**)은 재사용이라 패밀리 전체 폐기 + 보안 기록이다(유예 0 과 같다). 유예 안 재전송도 `resource` 규칙은 그대로다 — 다른 값은 `invalid_target`(폐기 없음), 생략하면 같은 후속 토큰.
   - 유예가 켜진 발급자에서 후속 토큰의 값은 옛 토큰에서 서버 비밀(HMAC)로 정해진다(저장은 해시만이라 같은 값을 다시 줄 방법이 이것뿐이다). 유예를 켜기 전에 만든 후속 토큰은 정해진 값이 아니라 유예 재전송이 되지 않는다.
@@ -381,7 +382,7 @@ RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected
 
 ### 클라이언트 관리
 
-`manage.py kit_clients list|add <client_id> --redirect-uri … [--scope …] [--confidential] [--first-party]|allow-scope <client_id> <scope>…|disable <client_id>`. 기밀 클라이언트 비밀은 `add` 때 한 번만 출력하고 해시로 저장한다.
+`manage.py kit_clients list|add <client_id> --redirect-uri … [--scope …] [--confidential] [--first-party]|allow-scope <client_id> <scope>…|disable <client_id>`. 기밀 클라이언트 비밀은 `add` 때 한 번만 출력하고 해시로 저장한다. `allow-scope` 는 CIMD 행(`metadata_url` 있음)을 거부한다 — 그 행은 `CIMD_SCOPES` 를 따른다.
 
 자원 서버의 서비스 클라이언트는 `federated` 하위 명령이다(「자원 서버 — 서비스 클라이언트 관리」의 서비스 함수를 그대로 부른다):
 `kit_clients federated add <iss> <client_id> <role> [--tenant <slug>] [--name <이름>]|remove-role <iss> <client_id> <role> [--tenant <slug>]|disable <iss> <client_id>|enable <iss> <client_id>|list [--iss <iss>]`. `--tenant` 를 생략하면 단일 테넌트 모드의 기본 테넌트이고 다중 모드에서는 오류다. 거부는 `CommandError`(종료 코드 1). 바뀐 것이 없는 호출은 `added`·`removed-role`·`disabled`·`enabled` 대신 `unchanged <iss> <client_id>[ <role>]` 를 찍는다.
@@ -390,9 +391,9 @@ RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected
 
 OAuth Client ID Metadata Document. `CIMD: True` 면 `client_id` 가 `https://` 주소인 요청은 그 주소의 문서로 공개 클라이언트(`OAuthClient`, `allowed_scopes = CIMD_SCOPES`, 제3자)를 만든다/고친다. 문서는 `Cache-Control: max-age`(최대 24시간)만큼 다시 받지 않는다.
 
-**스코프 축소**(RFC 6749 3.3). CIMD 클라이언트의 authorize 는 청한 스코프와 `allowed_scopes`(+`openid`)의 **교집합**으로 줄여 발급한다. 교집합이 비면 `invalid_scope`. 동의 화면·기억하는 동의·인가 코드·토큰 응답의 `scope`·액세스 토큰은 모두 줄인 목록이다. 리프레시는 줄인 목록 안에서만 청할 수 있다(밖이면 `invalid_scope`). 줄였으면 코드를 낼 때마다 `auth.scope.narrowed` 를 남긴다. 등록한 클라이언트(`OAuthClient` 를 직접 만든 것)는 줄이지 않는다.
+**스코프 축소**(RFC 6749 3.3). CIMD 클라이언트의 authorize 는 청한 스코프와 `allowed_scopes`(+`openid`)의 **교집합**으로 줄여 발급한다. 교집합이 비면 `invalid_scope`. 동의 화면·기억하는 동의·인가 코드·토큰 응답의 `scope`·액세스 토큰은 모두 줄인 목록이다. 리프레시는 줄인 목록 안에서만 청할 수 있다(밖이면 `invalid_scope`). 줄였으면 코드를 낼 때마다 `auth.scope.narrowed` 를 남긴다. 등록한 클라이언트(`OAuthClient` 를 직접 만든 것)는 authorize 에서 줄이지 않는다. 갱신 때의 축소는 둘 다 한다(「갱신 때의 스코프」).
 
-**`CIMD_SCOPES` 의 꼴.** 스코프 패턴 또는 `openid` 의 목록이다(`kit_auth.E014`). 점검을 지나지 않은 값도 닫는다: 목록이 아닌 값(문자열 하나·객체 포함)은 빈 목록이고 — 문자열을 글자로 펼치면 `*` 하나가 전부를 연다 — 목록 안의 그 꼴이 아닌 원소는 버린다. CIMD 행의 `allowed_scopes` 는 문서 캐시 동안에도 지금 설정을 따른다. 이미 낸 리프레시 토큰·동의의 스코프는 바꾸지 않는다.
+**`CIMD_SCOPES` 의 꼴.** 스코프 패턴 또는 `openid` 의 목록이다(`kit_auth.E014`). 점검을 지나지 않은 값도 닫는다: 목록이 아닌 값(문자열 하나·객체 포함)은 빈 목록이고 — 문자열을 글자로 펼치면 `*` 하나가 전부를 연다 — 목록 안의 그 꼴이 아닌 원소는 버린다. CIMD 행의 `allowed_scopes` 는 문서 캐시 동안에도 지금 설정을 따른다. 이미 낸 리프레시 토큰은 갱신 때 지금 허용 목록으로 줄인다(「갱신 때의 스코프」). 동의 기록과 이미 낸 인가 코드·액세스 토큰(만료까지)은 바꾸지 않는다.
 
 **`scope` 없는 요청**은 `SCOPES` 가 비어도 `invalid_scope` 다. `allowed_scopes` 를 기본값으로 채우지 않는다(RFC 6749 3.3 은 둘 다 허용) — 청하지 않은 클라이언트에게 허용 목록 전체를 주게 되고, 이것이 문제 되는 자리는 청할 목록을 알리지 않은 설정(`SCOPES` 빔)이라 설정에서 고친다: 기동 경고 `kit_auth.W008`.
 

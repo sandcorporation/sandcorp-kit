@@ -720,7 +720,7 @@ Django 설정 이름이며 `SANDCORP_KIT` 안이 아니다. Django `CACHES` 는 
 
 | 포트 | 하는 일 | 호출 |
 |---|---|---|
-| `RefreshTokenStore` | 발급·회전·재사용 감지·패밀리 폐기·만료 정리 | `start_family`·`lookup`·`find`·`rotate`·`undo_rotation`·`revoke_family`·`revoke_matching`·`client_pks_with_families`·`purge_expired` |
+| `RefreshTokenStore` | 발급·회전·재사용 감지·스코프 축소·패밀리 폐기·만료 정리 | `start_family`·`lookup`·`find`·`rotate`·`undo_rotation`·`narrow_family`·`revoke_family`·`revoke_matching`·`client_pks_with_families`·`purge_expired` |
 | `DistributedLock` | 이름 붙은 잠금, 소유자만 해제, 만료 | `acquire(name, ttl)`(기다리지 않는다)·`release(handle)`·`held(name, ttl, wait)` |
 | `KitCache` | 키트의 휘발 상태 — 값·TTL·원자 증가 | `get`·`set`·`add`(없을 때만)·`delete`·`incr`(고정 창 카운터) |
 
@@ -762,7 +762,7 @@ db 의 회전은 토큰 요청의 DB 트랜잭션 안에서 일어나 응답을 
 회전을 한 요청이 오류로 끝났다면 클라이언트는 새 토큰을 받지 못했으므로, 그 오류가 무엇이든(4xx 도 포함) 회전을 되돌려 같은 리프레시 토큰으로 다시 시도하게 한다. 클라이언트 잘못으로 나는 4xx 는 회전보다 앞(검증)에서 끝나 회전이 없으니 되돌릴 것도 없다 — 되돌림이 클라이언트가 만들어 낼 수 있는 입력으로 닿지는 않는다.
 되돌림은 **이 요청이 만든 회전만, 아직 아무도 후속을 받아 가지 않았을 때만** 한다. 같은 유예(`REFRESH_REUSE_GRACE`) 안에서는 후속 해시가 옛 토큰에서 정해져 요청마다 같으므로 `(옛 해시, 후속 해시)` 쌍으로는 어느 요청의 회전인지 가릴 수 없다 — 그래서 회전마다 표식을 두고 되돌림이 표식을 대조한다. 다른 요청이 유예 재생으로 그 후속을 받아 갔다면(재생이 옛 토큰에 「넘겨 줬다」 표시를 남긴다) 되돌리지 않는다: 회전한 요청은 실패했지만 후속은 재생을 받은 클라이언트에게 살아 있고, 실패한 요청의 클라이언트도 옛 토큰으로 다시 내면 같은 후속을 유예 재생으로 받는다. db 에서 롤백을 기다리다 같은 토큰을 회전한 다른 요청의 커밋도 지우지 않는다(db 의 `undo_rotation` 은 아무것도 안 한다).
 되돌림이 일어나면 보안 기록 `auth.token.rotation_undone`(`meta.family`, `meta.reason`=`rotation_undone`)을 남긴다 — 쓴 토큰을 다시 쓸 수 있게 하는 보안 상태 변경이라 사후에 추적할 단서가 필요하다. 토큰 원문·해시는 쓰지 않는다. 되돌리기 자체가 실패하면(백엔드 장애) 원래 실패를 가리지 않고 로그만 남긴다.
-redis 에서 `revoke_matching` 도 같은 성질이다(위): 되돌려지지 않는다.
+redis 에서 `revoke_matching` 도 같은 성질이다(위): 되돌려지지 않는다. `narrow_family`(갱신 때 패밀리 스코프 줄이기 — 스코프만 바꾸고, 없는 패밀리는 만들지 않는다)도 redis·memory 에서는 되돌려지지 않아 줄어든 채 남는다(안전한 쪽). 그때 감사 `auth.scope.narrowed` 는 DB 트랜잭션과 함께 사라질 수 있다.
 
 ### 행 없는 잠금과 연결 풀링
 
@@ -786,7 +786,7 @@ redis 를 고르면 리프레시 패밀리(`rt:` 키)와 외부 발급자의 서
 
 | 영역 | 항목 |
 |---|---|
-| `RefreshTokenStore` | 재사용 감지 → 패밀리 폐기 · 다른 클라이언트의 refresh 거부(남의 재생은 유예 안에서도 재사용) · 만료 · 동시 회전 둘 중 하나만 성공 · 유예 재생은 같은 후속 토큰 · 유예 밖 재사용은 패밀리 폐기 · 폐기 조건(`revoke_matching`) · 회전으로 첫 토큰의 수명을 넘겨 사는 패밀리도 `revoke_matching`·`client_pks_with_families` 가 찾는다 · 만료 뒤 쓴 토큰의 재사용은 패밀리 폐기 · `undo_rotation`(백엔드별 기대, 재생이 받아 간 후속·남의 회전·쓰인 후속은 되돌리지 않음) · 더 짧은 새 패밀리가 색인 TTL 을 줄이지 않음 |
+| `RefreshTokenStore` | 재사용 감지 → 패밀리 폐기 · 다른 클라이언트의 refresh 거부(남의 재생은 유예 안에서도 재사용) · 만료 · 동시 회전 둘 중 하나만 성공 · 유예 재생은 같은 후속 토큰 · 유예 밖 재사용은 패밀리 폐기 · 폐기 조건(`revoke_matching`) · 스코프 줄이기(`narrow_family` 는 스코프만, 없는 패밀리는 만들지 않음) · 회전으로 첫 토큰의 수명을 넘겨 사는 패밀리도 `revoke_matching`·`client_pks_with_families` 가 찾는다 · 만료 뒤 쓴 토큰의 재사용은 패밀리 폐기 · `undo_rotation`(백엔드별 기대, 재생이 받아 간 후속·남의 회전·쓰인 후속은 되돌리지 않음) · 더 짧은 새 패밀리가 색인 TTL 을 줄이지 않음 |
 | `DistributedLock` | 상호 배제 · 만료 뒤 새 주인 · 옛 핸들·남의 핸들 해제 불가 · 동시 잡기에 주인 하나 · `held` 대기 |
 | `KitCache` | 값·삭제 · `add` · TTL · 고정 창 카운터(창이 밀리지 않는다) · 동시 증가에 손실 없음 · 동시 `add` 에 하나 |
 

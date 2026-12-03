@@ -767,6 +767,15 @@ def test_alg_mismatch_is_named_in_audit_and_log(
     assert "'EdDSA'" in message and "id_token_alg" in message and "RS256" in message
 
 
+def test_unsupported_header_alg_is_not_told_to_configure_it(
+    kim: User, idp: FakeOidcIssuer, caplog: pytest.LogCaptureFixture
+) -> None:
+    with patch("jwt.get_unverified_header", return_value={"alg": "HS256", "kid": "k"}):
+        refused(login(Client(), idp), "token")
+    [message] = warnings_of(caplog)
+    assert "지원하지 않는 alg" in message and "id_token_alg" not in message
+
+
 def test_header_alg_is_cut_in_the_log(
     kim: User, idp: FakeOidcIssuer, caplog: pytest.LogCaptureFixture
 ) -> None:
