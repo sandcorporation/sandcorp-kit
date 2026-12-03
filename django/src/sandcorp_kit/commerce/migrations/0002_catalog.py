@@ -16,7 +16,7 @@ def archive_inactive(apps, schema_editor):  # type: ignore[no-untyped-def]
 class Migration(migrations.Migration):
     dependencies = [
         ("kit_commerce", "0001_initial"),
-        ("kit_core", "0006_slot_binding"),
+        ("kit_core", "0001_initial"),
     ]
 
     operations = [

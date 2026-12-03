@@ -9,7 +9,7 @@ import sandcorp_kit.core.ids
 class Migration(migrations.Migration):
     dependencies = [
         ("kit_commerce", "0004_cart"),
-        ("kit_core", "0006_slot_binding"),
+        ("kit_core", "0001_initial"),
     ]
 
     operations = [
