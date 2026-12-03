@@ -62,6 +62,11 @@ def teacher(hanbit: Tenant) -> Membership:
     return membership
 
 
+def _demo_scopes() -> list[str]:
+    auth = cast(dict[str, object], settings.SANDCORP_KIT["AUTH"])
+    return sorted(cast(list[str], auth["SCOPES"]))
+
+
 def _get(token: str, path: str = BOOKINGS, **headers: str) -> "Response":
     return Client().get(path, headers={"Authorization": f"Bearer {token}", **headers})
 
@@ -87,6 +92,7 @@ def test_rejection_answers_www_authenticate(idp: FakeIssuer, teacher: Membership
     assert (response.status_code, response.json()["error"]) == (401, "invalid_token")
     assert response["WWW-Authenticate"] == (
         'Bearer error="invalid_token", '
+        f'scope="{" ".join(_demo_scopes())}", '
         'resource_metadata="https://api.academy.test/.well-known/oauth-protected-resource/api"'
     )
     assert _rejected("expired")
@@ -339,6 +345,7 @@ def test_protected_resource_metadata(clock: FixedClock) -> None:
         "resource": AUD,
         "authorization_servers": ["https://api.academy.test", ISS],  # 키트 자신(K10)과 외부 IdP
         "bearer_methods_supported": ["header"],
+        "scopes_supported": _demo_scopes(),  # 키트 자신의 몫
     }
     assert Client().get("/.well-known/oauth-protected-resource/nope").status_code == 404
 

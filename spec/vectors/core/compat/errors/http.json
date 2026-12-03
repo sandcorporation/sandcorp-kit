@@ -601,7 +601,7 @@
           "fields": {}
         },
         "headers": {
-          "WWW-Authenticate": "Bearer error=\"invalid_token\", resource_metadata=\"https://api.example.test/.well-known/oauth-protected-resource/mcp\""
+          "WWW-Authenticate": "Bearer error=\"invalid_token\", scope=\"booking.read booking.update inquiry.read inquiry.reply payments.refund\", resource_metadata=\"https://api.example.test/.well-known/oauth-protected-resource/mcp\""
         },
         "security": false,
         "signal": 1

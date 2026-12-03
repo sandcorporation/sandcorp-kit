@@ -21,7 +21,12 @@ from sandcorp_kit.auth.conf import (
     protected_paths,
     refresh_reuse_grace,
 )
-from sandcorp_kit.auth.tokens import parse_check_nbf, parse_scope_map, parse_typ
+from sandcorp_kit.auth.tokens import (
+    parse_check_nbf,
+    parse_scope_map,
+    parse_scopes_supported,
+    parse_typ,
+)
 from sandcorp_kit.core.conf import kit_settings
 
 _CSRF = "django.middleware.csrf.CsrfViewMiddleware"
@@ -264,3 +269,41 @@ def check_oidc_providers(
             msg = f"AUTH['PROVIDERS'][{name!r}]: {', '.join(problems)} 여야 한다"
             found.append(Error(msg, id="kit_auth.E010"))
     return found
+
+
+@register()
+def check_issuer_scopes_supported(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """`TRUSTED_ISSUERS[i]["scopes_supported"]` 는 RFC 6750 스코프 이름 목록이다(E011)."""
+    issuers = auth_settings().trusted_issuers or []
+    if not isinstance(issuers, Sequence) or isinstance(issuers, str):
+        return []
+    found: list[CheckMessage] = []
+    for index, entry in enumerate(issuers):
+        if not isinstance(entry, Mapping):
+            continue
+        try:
+            parse_scopes_supported(entry.get("scopes_supported"))
+        except ImproperlyConfigured as exc:
+            found.append(Error(f"TRUSTED_ISSUERS[{index}]: {exc}", id="kit_auth.E011"))
+    return found
+
+
+@register()
+def check_allow_federated_user(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """`AUTH["ALLOW_FEDERATED_USER"]` 는 불러올 수 있는 `모듈.함수` 경로다(E012). 못 불러오면
+    외부 발급자의 사람 토큰이 모두 거부된다 — 기동 때 잡는다."""
+    path = auth_settings().allow_federated_user
+    if not path:
+        return []
+    try:
+        hook = import_string(str(path))
+    except ImportError:
+        hook = None
+    if not callable(hook):
+        msg = f"SANDCORP_KIT['AUTH']['ALLOW_FEDERATED_USER'] 를 함수로 불러올 수 없다: {path!r}"
+        return [Error(msg, id="kit_auth.E012")]
+    return []

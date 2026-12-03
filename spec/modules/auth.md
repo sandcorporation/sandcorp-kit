@@ -27,15 +27,17 @@ SANDCORP_KIT["AUTH"] = {
         {"iss": "https://idp.example", "jwks_uri": "https://idp.example/jwks.json",
          "audience": "https://api.example/api", "tenant_claim": "tenant",
          "algorithms": ["EdDSA", "RS256"], "typ": "at+jwt", "check_nbf": True,   # 뒤 셋은 기본값. typ 은 목록도 된다 ["at+jwt", "JWT"]
-         "scope_map": {"admin": ["booking.*"], "editor": "booking.update"}},  # (선택) 평면 스코프 → 키트 스코프
+         "scope_map": {"admin": ["booking.*"], "editor": "booking.update"},   # (선택) 평면 스코프 → 키트 스코프
+         "scopes_supported": ["admin", "editor"]},  # (선택) 메타데이터·401 에 알리는 발급자 쪽 이름
     ],
     "ON_FIRST_FEDERATED_LOGIN": "app.auth.first_federated",  # (선택) access -> user | None
+    "ALLOW_FEDERATED_USER": "app.auth.allow_federated",  # (선택) 사람 연합 토큰의 요청마다 access -> bool. True 만 들인다
     "ON_BEARER_REJECTED": "app.auth.bearer_rejected",  # (선택) (request, reason) -> None — 401 사유를 받는다
     "PROTECTED_PATHS": ["/api", "/mcp"],  # (선택) Bearer 를 검증할 경로 접두. 없거나 비면 전 경로
     # 인가 서버(MODES 에 authorization_server)
     "ISSUER": "https://<고객 도메인>",       # iss·메타데이터 주소의 바탕
     "RESOURCES": ["https://<고객 도메인>/api", "https://<고객 도메인>/mcp"],  # RFC 8707 자원 = aud
-    "SCOPES": ["booking.read", ...],      # 메타데이터 scopes_supported(openid 는 늘 들어간다)
+    "SCOPES": ["booking.read", ...],      # 인가 서버·보호 자원 메타데이터 scopes_supported(openid 는 인가 서버 쪽에만 늘 들어간다)
     "LOGIN_URL": "/kit/auth/login/",      # authorize 가 로그인 안 한 사람을 보내는 곳
     "CONSENT_TEMPLATE": "kit_auth/consent.html",  # (선택) 동의 화면
     "EXTRA_CLAIMS": "app.auth.extra_claims",      # (선택) (user, client) -> dict, ID 토큰에 더함
@@ -53,6 +55,7 @@ SANDCORP_KIT["AUTH"] = {
 경고 `kit_auth.W006`. `scope_map` 의 값이 스코프 패턴이 아니면 시스템 점검 오류 `kit_auth.E004`(기동 시).
 `PROTECTED_PATHS` 가 접두 목록이 아니면(문자열 하나, `/` 로 시작하지 않는 값) `kit_auth.E003`, `RESOURCES`·MCP `RESOURCE`·`TRUSTED_ISSUERS[i].audience`(절대 URI 일 때, `resource_server` 모드에서) 의 경로가 접두 밖이면 경고 `kit_auth.W007`(그 자원은 Bearer 를 받지 못한다).
 `ON_BEARER_REJECTED` 가 불러올 수 있는 함수 경로가 아니면 `kit_auth.E005`. `REFRESH_REUSE_GRACE` 가 0~300 의 정수가 아니면 `kit_auth.E006`. `TRUSTED_ISSUERS[i].typ` 이 문자열도 비어 있지 않은 문자열 목록도 아니면 `kit_auth.E007`, `TRUSTED_ISSUERS[i].check_nbf` 가 불리언이 아니면 `kit_auth.E008`.
+`TRUSTED_ISSUERS[i].scopes_supported` 가 스코프 이름(RFC 6750 `scope-token`) 목록이 아니면 `kit_auth.E011`, `ALLOW_FEDERATED_USER` 가 불러올 수 있는 함수 경로가 아니면 `kit_auth.E012`.
 `ALLOW_SOCIAL_LOGIN` 이 불러올 수 있는 함수 경로가 아니면 `kit_auth.E009`. `PROVIDERS[이름]` 에 `type` 이 있는데 `"oidc"` 가 아니거나 프리셋 이름이거나, `issuer` 가 https 주소가 아니거나, `id_token_alg` 가 `RS256`·`EdDSA` 가 아니거나, `scope` 에 `openid` 가 없으면 `kit_auth.E010`.
 `LOGIN_ID_IN_AUDIT` 이 `raw`·`hash`·`omit` 이 아니면 기동 때 오류 `kit_auth.E002`
 (조회 시점이 아니다 — 검사를 건너뛰고 잘못된 값이 와도 원문은 남기지 않는다, 곧 `omit` 처럼 닫힌다).
@@ -222,11 +225,17 @@ MCP 도구·`require_scope`·`check()` 는 `<자원>.<동작>` 스코프만 받�
 - **보호 경로.** `AUTH["PROTECTED_PATHS"]`(접두 목록)가 없거나 비어 있으면 지금처럼 전 경로에서 Bearer 를 검증한다. 있으면 **접두의 경로 경계에 맞는 경로**(`/api` 는 `/api`·`/api/x` 에 맞고 `/apiary` 에는 안 맞는다, 끝 `/` 는 무시, `/` 는 전부)에서만 검증·연결하고, **그 밖 경로의 Bearer 는 읽지 않고 통과**시킨다 — 거절·보안 기록·토큰 속성(`kit_access_token`)·연합 주체 생성이 모두 없다. `/oauth/`·`/.well-known/` 제외는 접두와 무관하게 먼저다.
   - `CredentialBoundary`(「세션 경계」)도 같은 규칙이다: 보호 밖 경로의 Bearer 는 없는 것과 같아서 세션과 함께 와도 400 이 아니고 CSRF 도 면제하지 않는다.
   - 보호 경로 밖의 MCP 엔드포인트는 토큰이 없는 요청과 똑같이 401(`WWW-Authenticate` 포함)을 낸다. `protected_resource_metadata` 는 설정과 무관하게 공개다.
-- 거부는 401 `invalid_token` + `WWW-Authenticate: Bearer error="invalid_token", resource_metadata="<보호 자원 메타데이터 주소>"`, 보안 기록 `auth.token.rejected`(`meta.reason`). 토큰 값은 기록·응답에 남기지 않는다.
+- 거부는 401 `invalid_token` + `WWW-Authenticate: Bearer error="invalid_token", scope="<그 자원의 scopes_supported>", resource_metadata="<보호 자원 메타데이터 주소>"`(`scope=` 는 「보호 자원 메타데이터」의 목록이 비어 있지 않을 때만), 보안 기록 `auth.token.rejected`(`meta.reason`). 토큰 값은 기록·응답에 남기지 않는다.
 - **거절 사유 훅 `AUTH["ON_BEARER_REJECTED"]`**(선택, `모듈.함수`) — 401 을 내기 직전에 `hook(request, reason)` 을 **한 번** 부른다. 앱이 미들웨어를 감싸지 않고 거절 사유를 로그·계측에 남기는 자리다.
   - `reason` 은 닫힌 목록이다: 위 「토큰 검증」 표의 사유(`malformed`·`untrusted_issuer`·`typ`·`alg`·`unknown_kid`·`claims`·`signature`·`issuer`·`audience`·`expired`·`not_yet_valid`), 주체 해석의 `unmapped_subject`·`inactive_user`·`unknown_client`, 키트 인가 서버가 발급한 토큰의 회수 `revoked`(「인가 서버」 `register_check`), 공개 `register_check` 가 이 목록 밖의 사유로 거부한 토큰의 `other`(보안 기록 `meta.reason` 에는 원래 사유가 남고 훅에는 `other` 한 값으로 바꿔 넘긴다 — 목록은 닫혀 있다), MCP 입구가 검증된 토큰을 못 받은 때의 `missing`(Bearer 없음)·`outside_protected_paths`(Bearer 가 왔지만 `PROTECTED_PATHS` 밖이라 읽히지 않았다)·`unverified`(보호 경로 안인데 `BearerMiddleware` 가 없다). `missing`·`outside_protected_paths`·`unverified`·`other` 를 뺀 나머지는 보안 기록 `auth.token.rejected` 의 `meta.reason` 과 같은 문자열이다. **토큰 원문·클레임 값은 넘기지 않는다**(요청 객체는 앱 것이다).
   - **응답은 그대로다** — 본문·헤더에 사유를 더하지 않는다. 훅이 없으면(기본) 동작은 이전과 같다. 훅이 던지거나 경로가 풀리지 않아도 응답은 바뀌지 않는다(`sandcorp_kit.auth` 로거에 경고 한 줄, 예외 **클래스 이름만** — 문장에는 자격 증명이 섞일 수 있다). 훅은 동기 함수이고 DB·네트워크에 오래 매달리지 않는다(async 엔드포인트에서는 동기 구간에서 돈다).
   - **입구**: HTTP `BearerMiddleware`(검증 실패·`unmapped_subject`·`inactive_user`·`unknown_client`) · MCP 동기·async 엔드포인트(`missing`·`outside_protected_paths`·`unverified`·`aud` ≠ `MCP["RESOURCE"]` 의 `audience`) — 두 MCP 입구가 같은 본체라 같은 사유를 낸다. `PROTECTED_PATHS` 밖 HTTP 경로의 Bearer 는 거절이 아니라 무시라 훅이 없다(MCP 만 401 이라 `outside_protected_paths`). `MCP["PRINCIPAL_RESOLVER"]` 가 켜져 있으면 인증은 앱 몫이라 Bearer 훅은 불리지 않는다.
+- **요청별 허용 판정 `AUTH["ALLOW_FEDERATED_USER"]`**(선택, `모듈.함수`) — 외부 발급자의 **사람** 토큰이 검증을 통과한 요청마다 `hook(access) -> bool` 을 부른다. `ON_FIRST_FEDERATED_LOGIN` 은 `(iss, sub)` 의 첫 연결에만 불리므로, 허용 목록에서 뺀 사람을 막는 자리는 이것이다.
+  - `True` 만 들인다. `False`·`None`·그 밖의 값, 훅의 예외, 경로가 풀리지 않는 것은 모두 403 `forbidden`(core 오류 형식, `WWW-Authenticate` 없음)과 보안 기록 `auth.federated.refused`(`meta.reason` = `not_allowed`, 발급자와 `LOGIN_ID_IN_AUDIT` 을 따른 `sub`)다. 예외는 `sandcorp_kit.auth` 로거에 **클래스 이름만** 남긴다.
+  - 가입 정책보다 **먼저** 부른다 — 거부된 첫 요청은 `ON_FIRST_FEDERATED_LOGIN` 을 부르지 않고 `FederatedSubject` 도 만들지 않는다.
+  - 묻지 않는 토큰: 클라이언트 토큰(`AccessToken.is_client`), 키트 자신이 발급한 토큰, 검증에 실패한 토큰(지금처럼 401). 401 이 아니라 `ON_BEARER_REJECTED` 도 불리지 않는다.
+  - 훅이 없으면 동작은 이전과 같다. 요청마다 도는 동기 함수라 DB·네트워크에 오래 매달리지 않는다(바깥 조회는 앱이 캐시한다).
+  - 입구: `federated_user()` 한 곳이라 `BearerMiddleware` 를 거치는 모든 경로(REST `/api`, MCP 동기·async)가 같다.
 - 사람 토큰: `FederatedSubject(iss, sub)` → 사용자. 다른 issuer 의 같은 `sub` 는 다른 사람. 매핑이 없으면 `ON_FIRST_FEDERATED_LOGIN(access)`(없거나 `None` 이면 `unmapped_subject`), 비활성 사용자는 `inactive_user`.
   - **첫 연결 경합.** 같은 `(iss, sub)` 의 첫 요청 둘이 동시에 오면(워커 둘 이상) 훅은 **잠금 밖에서 둘 다 돌 수 있다** — 그래서 `ON_FIRST_FEDERATED_LOGIN` 은 **멱등**이어야 한다(같은 `access` 에 같은 사용자를 돌려준다. 호출마다 새 사용자를 만들면 경합에서 진 쪽의 사용자는 쓰이지 못하고 남는다). 행 만들기는 `transaction.atomic()` 안에서 하고, 유일 제약 위반(`IntegrityError`)이면 `(iss, sub)` 를 **다시 읽는다**(잠금 읽기 — **MySQL** `REPEATABLE READ` 의 옛 스냅숏에 가리지 않게. **PostgreSQL** 은 바깥 트랜잭션이 `REPEATABLE READ` 이면 다시 읽기가 옛 스냅숏이라 행이 안 보이고 `IntegrityError` 가 그대로 올라간다 — 기본 `READ COMMITTED` 에서는 안전하니 요청 바깥에서 격리 수준을 올리지 않는다). 이긴 행의 사용자가 이 요청의 훅 사용자와 **같으면 그 사용자를 쓰고** 둘 다 성공한다(`FederatedSubject` 는 1행), **다르면** `unmapped_subject` 로 거절한다(401, 이긴 쪽 사용자로 처리하지 않는다). 다시 읽어도 행이 없으면(다른 까닭의 위반) 오류를 그대로 올린다. 비활성 사용자·훅이 `None` 은 위 규칙 그대로.
   주체는 `iss`·`sub` 그대로, `kind=user`, `via=api`, 실효 스코프 = 토큰 스코프 ∩ 문맥 테넌트 역할(`delegated_scopes`). 멤버십이 없거나 활성이 아니면 403 `tenant_forbidden`.
@@ -275,7 +284,19 @@ MCP 도구·`require_scope`·`check()` 는 `<자원>.<동작>` 스코프만 받�
 ### 보호 자원 메타데이터
 
 RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected-resource[/<경로>]` 를 연다. 자원은 `TRUSTED_ISSUERS[*].audience` 와 인가 서버의 `RESOURCES`, 경로는 그 주소의 경로 부분이다.
-응답: `resource`, `authorization_servers`(그 자원을 audience 로 둔 issuer 들 — 키트 자신의 `ISSUER` 가 먼저), `bearer_methods_supported: ["header"]`. 없는 자원은 404.
+응답: `resource`, `authorization_servers`(그 자원을 audience 로 둔 issuer 들 — 키트 자신의 `ISSUER` 가 먼저), `bearer_methods_supported: ["header"]`, `scopes_supported`(아래). 없는 자원은 404. 경로 끝의 `/` 는 있든 없든 같은 응답이다.
+
+`scopes_supported` — 클라이언트가 이 자원에 청할 스코프 이름. 목록이 비면 필드를 내지 않는다.
+
+- 키트 자신이 발급하는 자원(`RESOURCES`): `AUTH["SCOPES"]`.
+- 신뢰 발급자의 자원: `TRUSTED_ISSUERS[i]["scopes_supported"]` — **발급자 쪽 바깥 이름**을 적는다(`scope_map` 을 거친 키트 이름이 아니다). 없으면 그 발급자의 몫은 없다. 이름은 RFC 6750 `scope-token`(공백·`"`·`\`·비 ASCII 없음, `kit_auth.E011`)이라 이스케이프하지 않는다. `AUTH["SCOPES"]` 에서 그 꼴이 아닌 값은 빠진다.
+- 한 경로를 여러 발급자가 같이 쓰면 **합집합**(중복 없이 정렬)이다. 발급자마다 이름이 다르면 클라이언트가 목록 전체를 한 인가 서버에 청해 `invalid_scope` 를 받을 수 있으니 자원을 나누거나 이름을 맞춘다.
+- 키트 인가 서버는 클라이언트에게 허용되지 않은 스코프가 하나라도 섞인 요청을 거부한다. CIMD 클라이언트가 목록 전체를 청한다면 `CIMD_SCOPES` 가 `SCOPES` 를 덮어야 한다.
+
+**챌린지.** 401 의 `WWW-Authenticate` 는 같은 목록을 `scope="a b"` 로 싣는다(목록이 비면 `scope=` 없음). 403 `insufficient_scope`(MCP, mcp.md 「스코프」)의 `scope=` 는 **토큰 발급자가 아는 이름**만 싣는다.
+
+- `scope_map`·`scopes_supported` 가 없는 발급자와 키트 자신: 이름이 같으니 요구 스코프 그대로.
+- 둘 중 하나라도 있는 발급자: 알린 이름(`scopes_supported`, 없으면 `scope_map` 의 키) 가운데 매핑 뒤 값이 요구 스코프를 덮는 **가장 좁은 것 하나**. 덮는 이름이 없거나, 서로 더 좁지 않은 것이 둘 이상이면 `scope=` 를 싣지 않는다(키트 이름으로 되돌아가지 않는다).
 
 `BearerMiddleware` 는 요청 경로가 속한 `RESOURCES` 항목(경로 접두가 가장 긴 것)을 audience 로 검증한다 — `/api` 용 토큰은 `/mcp` 에서 `audience` 로 거부. `/oauth/`·`/.well-known/` 은 건너뛴다.
 
