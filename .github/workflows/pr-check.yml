@@ -50,14 +50,14 @@ jobs:
           fi
           python3 tools/ci_gate.py plan < "$RUNNER_TEMP/changed"
       # 모든 작업이 3분 안(timeout-minutes ≤ 3)이어야 한다 — 새 작업이 빠뜨리면 여기서 실패.
-      # 임시 예외 넷(PostgreSQL 14·16·17·납품 묶음, 4분)은 tools/check_timeouts.py(#161). EVENT_NAME·DRAFT 는 위 plan 단계의 몫이다.
+      # 임시 예외 하나(PostgreSQL 14, 4분)은 tools/check_timeouts.py(#161). EVENT_NAME·DRAFT 는 위 plan 단계의 몫이다.
       - run: python3 tools/check_timeouts.py
 
   postgres:
     name: Py ${{ matrix.python }} / Django ${{ matrix.django }} / PostgreSQL ${{ matrix.db }}
     needs: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.db == '14' && 4 || matrix.db == '16' && 4 || matrix.db == '17' && 4 || 3 }} # 임시 예외 PostgreSQL 14·16·17 (#161)
+    timeout-minutes: ${{ matrix.db == '14' && 4 || 3 }} # 임시 예외 PostgreSQL 14 (#161)
     strategy:
       fail-fast: false
       matrix:
@@ -84,7 +84,7 @@ jobs:
       - name: DB 띄우기(백그라운드)
         working-directory: .
         run: |
-          echo "KIT_TEST_DEADLINE=$(( $(date +%s) + ${{ matrix.db == '14' && 220 || matrix.db == '16' && 220 || matrix.db == '17' && 220 || 160 }} ))" >> "$GITHUB_ENV"  # 한도 - 20초
+          echo "KIT_TEST_DEADLINE=$(( $(date +%s) + ${{ matrix.db == '14' && 220 || 160 }} ))" >> "$GITHUB_ENV"  # 한도 - 20초
           mkdir -m 777 "$RUNNER_TEMP/dbsock"
           echo "DB_HOST=$RUNNER_TEMP/dbsock" >> "$GITHUB_ENV"
           (docker run -d --name ci-db --network host --tmpfs /var/lib/postgresql/data \
@@ -140,11 +140,14 @@ jobs:
       # apt 설치(HarfBuzz 부분집합)는 시험 앞에서 기다리지 않는다 — conftest 가 문서 렌더러 자식을 처음 띄우는
       # 자리에서 상태 파일을 기다린다(KIT_TEST_APT_STATUS, 그 사이 다른 시험이 먼저 돈다, #192). 설치가
       # 실패했으면 그 자리의 시험이 실패한다.
+      # `--assert=plain`: pytest 의 assert 재작성(시험 모듈 이백오십여 개를 새 러너에서 처음부터 컴파일, 느린 러너
+      # 5초 안팎 — 캐시가 없다)을 끈다. 시험이 확인하는 것은 그대로이고 실패 메시지에서 비교 값 풀이만 빠진다 —
+      # 값은 로컬에서 같은 시험을 돌려 본다(#227).
       # PostgreSQL 16 칸만 상시 무작위 순서(pytest-random-order, 개발 의존성) — 모듈 범위 공유 준비(#192)가
       # 시험끼리 새는지 순서를 바꿔 본다. 시드는 로그 머리(`Using --random-order-seed=…`)에 찍힌다: 실패하면
       # `--random-order-seed=<값>` 으로 재현한다. 순서만 바뀌고 시험·칸은 그대로다.
       - run: >-
-          uv run --no-sync pytest -rs --durations=30 --junitxml=junit.xml
+          uv run --no-sync pytest -rs --durations=30 --junitxml=junit.xml --assert=plain
           ${{ matrix.db == '16' && '--random-order' || '' }}
         env:
           KIT_TEST_WAIT_DB: 127.0.0.1:${{ env.DB_PORT }}
@@ -471,7 +474,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.vendor == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 4 # 임시 예외 (#161)
+    timeout-minutes: 3
     steps:
       - uses: actions/checkout@v7.0.1
       # 시험 이미지(Playwright 판, 이미지 받기가 길다)는 체크아웃 직후 백그라운드로 시작해 설치·묶음 만들기와
