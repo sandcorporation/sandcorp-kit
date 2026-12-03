@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
@@ -18,6 +19,7 @@ from sandcorp_kit.commerce.models import Order, Sku
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.payments import fake
+from tests.shared import shared_fixture
 
 pytestmark = pytest.mark.django_db
 
@@ -26,12 +28,19 @@ PW = "pw-for-test"
 CART = "/kit/commerce/cart"
 
 
-@pytest.fixture
-def hanbit() -> Iterator[Tenant]:
-    fake.PG.reset()
+def _build() -> Tenant:
     call_command("demo_seed", password=PW)
-    yield Tenant.objects.get(slug="hanbit")
+    return Tenant.objects.get(slug="hanbit")
+
+
+@contextmanager
+def _enter(tenant: Tenant) -> Iterator[Tenant]:
     fake.PG.reset()
+    yield tenant
+    fake.PG.reset()
+
+
+hanbit = shared_fixture(_build, _enter, name="hanbit")
 
 
 def login(username: str) -> Client:

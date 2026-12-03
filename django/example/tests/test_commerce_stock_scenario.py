@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 from io import StringIO
 from typing import Any
 
@@ -28,6 +29,7 @@ from sandcorp_kit.core.errors import NotPermitted
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.payments import fake
 from tests.payments_helpers import principal
+from tests.shared import shared_fixture
 
 pytestmark = pytest.mark.django_db
 
@@ -35,12 +37,19 @@ HANBIT = {"X-Tenant": "hanbit"}
 PW = "pw-for-test"
 
 
-@pytest.fixture
-def hanbit() -> Iterator[Tenant]:
-    fake.PG.reset()
+def _build() -> Tenant:
     call_command("demo_seed", password=PW)
-    yield Tenant.objects.get(slug="hanbit")
+    return Tenant.objects.get(slug="hanbit")
+
+
+@contextmanager
+def _enter(tenant: Tenant) -> Iterator[Tenant]:
     fake.PG.reset()
+    yield tenant
+    fake.PG.reset()
+
+
+hanbit = shared_fixture(_build, _enter, name="hanbit")
 
 
 def login(username: str) -> Client:
