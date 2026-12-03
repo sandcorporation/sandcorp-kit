@@ -4,11 +4,17 @@
 서명은 (어댑터 계정 ID, 메서드, 키, 만료, 형식, 길이, 이름)을 덮는다 — 어느 하나라도
 바꾸면 `verify` 가 거부한다. 비밀은 계정 옵션 `SIGNING_KEY`, 없으면 `SECRET_KEY` 에서 소금을 쳐
 뽑는다(`salted_hmac`). 비밀·서명은 로그·오류 본문에 넣지 않는다.
+
+주소는 상대 경로다. `STORAGE["PUBLIC_BASE_URL"]` 이 있으면 앞에 붙여 절대 주소로 낸다. 요청의
+`Host` 머리에서 만들지 않는다. 기준 주소는 서명에 넣지 않는다 — 서버가 클라이언트가 쓴 origin 을
+믿을 만하게 알 길이 없고, 호스트를 바꿔 써도 권한이 늘지 않는다.
 """
 
 from __future__ import annotations
 
 import hmac
+import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from urllib.parse import quote, urlencode
 
@@ -17,10 +23,28 @@ from django.urls import reverse
 from django.utils.crypto import salted_hmac
 
 from sandcorp_kit.core.clock import now
-from sandcorp_kit.core.errors import NotPermitted
+from sandcorp_kit.core.conf import kit_settings
+from sandcorp_kit.core.errors import KitConfigError, NotPermitted
 from sandcorp_kit.storage.backends import Method, PutLimits
 
 SALT = "sandcorp_kit.storage.signing"
+# https origin 만(host 와 port). userinfo·경로·쿼리·fragment 는 없다. 끝의 `/` 하나는 받아서 뗀다.
+_ORIGIN = re.compile(r"(https://(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(?::([0-9]{1,5}))?)/?")
+
+
+def public_base_url() -> str:
+    """서명 주소 앞에 붙일 origin. 설정이 없거나 비었으면 `""`, 틀렸으면 `KitConfigError`."""
+    conf = kit_settings().get("STORAGE", {})
+    value = conf.get("PUBLIC_BASE_URL") if isinstance(conf, Mapping) else None
+    if value is None or value == "":
+        return ""
+    match = _ORIGIN.fullmatch(value) if isinstance(value, str) else None
+    if match is None or int(match[2] or 0) > 65535:
+        # 값은 싣지 않는다 — userinfo 에 비밀이 있을 수 있다
+        raise KitConfigError(
+            "STORAGE.PUBLIC_BASE_URL 은 https origin 이어야 한다 — 경로·쿼리·fragment·계정 없이"
+        )
+    return match[1]
 
 
 class BadSignature(NotPermitted):
@@ -89,7 +113,7 @@ def sign(
     if filename:
         query["fn"] = filename
     base = reverse("kit-storage-object", kwargs={"key": key})
-    return f"{quote(base, safe='/')}?{urlencode(query)}"
+    return f"{public_base_url()}{quote(base, safe='/')}?{urlencode(query)}"
 
 
 def verify(signing_key: str, account: str, key: str, query: dict[str, str]) -> Signed:

@@ -95,7 +95,7 @@ paths:
                 type: object
                 required: [url, expires_in]
                 properties:
-                  url: {type: string}
+                  url: {type: string, description: '서명된 GET 주소. local·fake 는 상대 경로, STORAGE.PUBLIC_BASE_URL 이 있으면 절대 주소'}
                   expires_in: {type: integer, example: 300}
         "401": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
@@ -201,7 +201,7 @@ components:
           type: object
           required: [url, method, headers]
           properties:
-            url: {type: string, description: 임시 키에만 쓰는 서명된 PUT 주소(300초)}
+            url: {type: string, description: '임시 키에만 쓰는 서명된 PUT 주소(300초). local·fake 는 상대 경로, STORAGE.PUBLIC_BASE_URL 이 있으면 절대 주소'}
             method: {type: string, enum: [PUT]}
             headers:
               type: object

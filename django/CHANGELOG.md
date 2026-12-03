@@ -246,7 +246,7 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 
 ## 0.7.2
 
-설정 OIDC 제공자가 `id_token_alg` 를 비우면 발견 문서를 보지 않고 RS256 으로 고정해 EdDSA 발급자 로그인이 실패하던 결함을 고치고(#205), 시험 도구 `FakeOidcIssuer` 에 EdDSA 서명을 더한 패치 판(#206). **0.6.3 과 같은 고침**이다(0.6 유지 브랜치 `release/django-0.6`). 마이그레이션·새 설정 키 없음.
+설정 OIDC 제공자가 `id_token_alg` 를 비우면 발견 문서를 보지 않고 RS256 으로 고정해 EdDSA 발급자 로그인이 실패하던 결함을 고치고(#205), 시험 도구 `FakeOidcIssuer` 에 EdDSA 서명을 더한 패치 판(#206). local·fake 저장소의 서명 주소를 절대 주소로 낼 설정도 더했다(#207). **0.6.3 과 같은 고침**이다(0.6 유지 브랜치 `release/django-0.6`). 마이그레이션 없음. 새 설정 키는 `STORAGE.PUBLIC_BASE_URL` 하나(선택)다.
 
 ### 올릴 때
 
@@ -257,4 +257,7 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 - **발견 문서를 받지 않는 설정은 그대로**: `authorize_url`·`token_url`·`jwks_uri` 셋을 다 준 제공자는 지금처럼 발견 문서를 받지 않아 `id_token_alg` 를 비우면 `RS256` 이다. EdDSA 발급자면 `id_token_alg: "EdDSA"` 를 적는다.
 - **시험 도구(#206)**: `sandcorp_kit.auth.testing.FakeOidcIssuer(..., id_token_alg="EdDSA")`(기본 `"RS256"`). Ed25519 시험 전용 고정 키(`fixed_ed25519_pem`)로 ID 토큰을 서명하고, JWKS 가 그 공개키를, 발견 문서의 `id_token_signing_alg_values_supported` 가 그 값을 낸다. 기존 `tamper["id_token_alg"]` 는 그대로다(`"EdDSA"` 는 JWKS 에 없는 일회용 키 — 거부 시험용).
 - **공개 API 추가**: `sandcorp_kit.auth.discovery.Discovery.id_token_algs`(`tuple[str, ...] | None`, 기본 `None`).
-- 0.7.1 에서 올릴 때 위 항목 말고 따로 할 일은 없다. 규약 정본은 `spec/modules/auth.md`(「설정 OIDC 제공자」).
+- **새 설정 키 `SANDCORP_KIT["STORAGE"]["PUBLIC_BASE_URL"]`(#207, 선택)**: local·fake 어댑터의 서명 PUT·읽기 주소(`begin_upload` 의 `upload.url`, `download_url`)는 상대 경로라 브라우저 밖의 클라이언트(봇·도구 호출)가 그대로 쓸 수 없었다. `https://example.test` 처럼 적으면 절대 주소로 낸다. 없거나 비우면 지금처럼 상대 주소다. 요청의 `Host` 머리에서 만들지 않는다. `s3` 는 원래 절대 주소라 영향이 없다.
+- **받는 값**: https origin(host 와 port)만. 끝의 `/` 하나는 떼고 쓴다. http(`DEBUG` 의 localhost 포함)·경로·쿼리·fragment·계정이 붙은 값은 기동 검사 `kit_storage.E001`(Error)이고, 서명할 때도 `KitConfigError` 다. 개발 서버에서는 비워 둔다. 하위 경로 배포의 접두어는 지금처럼 URL 설정·`FORCE_SCRIPT_NAME` 이 낸다.
+- **서명은 그대로**: 기준 주소는 서명 대상이 아니다. 설정을 켜거나 바꿔도 이미 낸 주소는 만료까지 통한다.
+- 0.7.1 에서 올릴 때 위 항목 말고 따로 할 일은 없다. 규약 정본은 `spec/modules/auth.md`(「설정 OIDC 제공자」)·`storage.md`(「서명 주소의 기준 주소」).
