@@ -19,6 +19,11 @@
   있거나, 걸린 모듈이 전체의 절반을 넘거나, PR 이 아닌 사건(main push·수동 실행)이면 인자가 비고
   전체(`testpaths`, 데모 시나리오 포함)가 돈다. 모듈 그래프는 코드의 import 에서 뽑는다
   (`module_graph`) — 손으로 적은 표가 없다.
+  데모 시나리오(`django/example/tests/test_*.py`)도 같은 표로 고른다(`example_graph`): 시험 파일이
+  import 로 닿는 키트 모듈(example 앱 코드·`tests/` 도우미 import 를 따라가고, 문자열로 부르는
+  관리 명령 `demo_seed` 도 그 파일을 거친다. 설정·URL 인 `config` 는 모든 모듈을 늘어놓아 따라가지
+  않고, 코어는 바닥 층이라 세지 않는다)이 걸린 모듈에 들면 그 파일이 같이 돈다. example 앱 코드·
+  설정·시험 파일 자체가 바뀌면 전체다.
 
 판정(`verdict`, 필수 검사 `pr-check`):
   full   모든 잡이 success. 건너뜀(skipped)도 실패.
@@ -32,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import functools
 import json
 import os
 import re
@@ -173,6 +179,13 @@ ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = "sandcorp_kit"
 SRC = "django/src/sandcorp_kit"
 TESTS = "django/tests"
+DJANGO = "django"
+EXAMPLE_TESTS = "example/tests"  # django/ 기준(pytest 가 도는 자리)
+# pytest 의 `pythonpath = ["example", "."]` — 시험이 `booking.models`·`tests.people` 로 부르는 자리.
+_LOCAL_ROOTS = ("django/example", "django")
+# 시험이 닿아도 따라가지 않는 곳: 설정·URL 은 모든 모듈을 늘어놓아 모든 시험을 걸어 버린다. 이 곳이
+# 바뀌면 `select_tests` 가 전체를 고른다(tests 밖의 example 경로).
+_UNTRACED = ("config",)
 # 바뀌면 모든 모듈이 흔들리는 모듈 — 이 모듈만 바뀌어도 전체.
 UNIVERSAL = "core"
 SHARED = "shared"  # 여러 모듈에 걸친 시험·설정·명세 벡터·저장소 검사. 늘 돈다.
@@ -219,6 +232,33 @@ def _imports(tree: ast.AST, package: tuple[str, ...]) -> Iterable[str]:
             yield m
 
 
+def _stamp(path: Path) -> tuple[str, int, int]:
+    st = path.stat()
+    return (str(path), st.st_mtime_ns, st.st_size)
+
+
+@functools.cache
+def _kit_imports(stamp: tuple[str, int, int], package: tuple[str, ...]) -> frozenset[str]:
+    """`_imports` 의 결과를 파일(경로·수정 시각·크기)마다 한 번만 만든다."""
+    path = Path(stamp[0])
+    return frozenset(
+        _imports(ast.parse(path.read_text(encoding="utf-8"), filename=stamp[0]), package)
+    )
+
+
+@functools.cache
+def _scan(
+    stamp: tuple[str, int, int], package: tuple[str, ...]
+) -> tuple[frozenset[str], frozenset[str]]:
+    """한 파일이 닿는 점 찍힌 이름들과 문자열 상수들(관리 명령 이름 찾기용)."""
+    path = Path(stamp[0])
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=stamp[0])
+    strings = {
+        n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)
+    }
+    return frozenset(_dotted_names(tree, package)), frozenset(strings)
+
+
 def module_graph(root: Path = ROOT) -> dict[str, frozenset[str]]:
     """모듈(`django/src/sandcorp_kit/<모듈>/`)마다 그 모듈이 쓰는 다른 모듈. import 에서 뽑는다."""
     base = root / SRC
@@ -229,11 +269,108 @@ def module_graph(root: Path = ROOT) -> dict[str, frozenset[str]]:
     for module in modules:
         for path in sorted((base / module).rglob("*.py")):
             rel = path.relative_to(base)
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            uses[module].update(_imports(tree, rel.parts[:-1]))
+            uses[module].update(_kit_imports(_stamp(path), rel.parts[:-1]))
         uses[module] &= set(modules)
         uses[module].discard(module)
     return {m: frozenset(v) for m, v in uses.items()}
+
+
+_DOTTED_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
+
+
+def _dotted_names(tree: ast.AST, package: tuple[str, ...]) -> Iterable[str]:
+    """한 파일이 닿는 점 찍힌 이름들(절대). 상대 import 는 `package` 로 풀고, `from a import b` 는
+    `a` 와 `a.b`(b 가 하위 모듈일 수 있다) 를 둘 다 낸다. import_string 에 넘기는 문자열도 센다."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                yield alias.name
+        elif isinstance(node, ast.ImportFrom):
+            if node.level == 0:
+                base = tuple((node.module or "").split(".")) if node.module else ()
+            else:
+                keep = len(package) - (node.level - 1)
+                if keep < 0:
+                    continue
+                base = (*package[:keep], *((node.module or "").split(".") if node.module else ()))
+            if base:
+                yield ".".join(base)
+            for alias in node.names:
+                yield ".".join((*base, alias.name))
+        elif (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and _DOTTED_NAME.fullmatch(node.value)
+        ):
+            yield node.value
+
+
+def _local_file(root: Path, parts: tuple[str, ...]) -> Path | None:
+    """`booking.notify` → `…/example/booking/notify.py`, 패키지면 `__init__.py`. 없으면 None."""
+    if parts[0] in _UNTRACED:
+        return None
+    for base in _LOCAL_ROOTS:
+        stem = root.joinpath(base, *parts)
+        if stem.with_suffix(".py").is_file():
+            return stem.with_suffix(".py")
+        if (stem / "__init__.py").is_file():
+            return stem / "__init__.py"
+    return None
+
+
+def _commands(root: Path) -> dict[str, Path]:
+    """example 앱의 관리 명령(`call_command("demo_seed")` 로 부르는 것): 이름 → 파일."""
+    found = (root / "django/example").glob("*/management/commands/[a-z]*.py")
+    return {p.stem: p for p in sorted(found)}
+
+
+def _file_package(root: Path, path: Path) -> tuple[str, ...]:
+    for base in _LOCAL_ROOTS:
+        try:
+            return path.relative_to(root / base).parts[:-1]
+        except ValueError:
+            continue
+    return ()
+
+
+def _reach(root: Path, start: Path, files: dict[tuple[str, ...], Path | None]) -> frozenset[str]:
+    """`start` 시험 파일이 (example 앱 코드·시험 도우미를 거쳐) 닿는 키트 모듈. 코어는 뺀다."""
+    kit: set[str] = set()
+    seen = {start}
+    queue = [start]
+    commands = _commands(root)
+    while queue:
+        path = queue.pop()
+        names, strings = _scan(_stamp(path), _file_package(root, path))
+        for text in strings & commands.keys():  # 문자열로 부르는 관리 명령은 그 파일을 거쳐 간다
+            if commands[text] not in seen:
+                seen.add(commands[text])
+                queue.append(commands[text])
+        for dotted in sorted(names):
+            parts = tuple(dotted.split("."))
+            if parts[0] == PACKAGE:
+                if len(parts) > 1:
+                    kit.add(parts[1])
+                continue
+            for n in range(1, len(parts) + 1):  # 앞쪽 패키지(`booking/__init__.py`)도 닿는다
+                if parts[:n] not in files:  # 같은 이름은 한 번만 찾는다
+                    files[parts[:n]] = _local_file(root, parts[:n])
+                target = files[parts[:n]]
+                if target is not None and target not in seen:
+                    seen.add(target)
+                    queue.append(target)
+    return frozenset(kit - {UNIVERSAL})
+
+
+def example_graph(root: Path = ROOT) -> dict[str, frozenset[str]]:
+    """데모 시나리오 시험 파일(`django/example/tests/*.py`)마다 그 파일이 닿는 키트 모듈."""
+    base = root / DJANGO / EXAMPLE_TESTS
+    if not base.is_dir():
+        return {}
+    files: dict[tuple[str, ...], Path | None] = {}
+    return {
+        f"{EXAMPLE_TESTS}/{p.name}": _reach(root, p, files) for p in sorted(base.glob("test_*.py"))
+    }
 
 
 def dependents(graph: Mapping[str, frozenset[str]], changed: Iterable[str]) -> frozenset[str]:
@@ -278,7 +415,8 @@ def select_tests(changed: Iterable[str], root: Path = ROOT) -> tuple[str, ...]:
     ):  # 절반을 넘게 걸리면 고르는 이득이 없다 — 데모 시나리오까지 전체
         return ()
     folders = [f"tests/{m}" for m in sorted(chosen) if (root / TESTS / m).is_dir()]
-    return (*folders, f"tests/{SHARED}")
+    scenarios = [f for f, uses in example_graph(root).items() if uses & chosen]
+    return (*folders, *scenarios, f"tests/{SHARED}")
 
 
 @dataclass(frozen=True)

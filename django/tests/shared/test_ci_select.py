@@ -18,6 +18,12 @@ SRC = "django/src/sandcorp_kit"
 TESTS = "django/tests"
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _warm_parse_cache() -> None:
+    """실제 저장소 소스를 처음 읽는 비용(파싱 캐시)은 시험 본문 밖에서 치른다."""
+    ci_gate.select_tests([f"{SRC}/commerce/x.py"], ROOT)
+
+
 def _kit(root: Path, **modules: str) -> Path:
     """`{모듈: 소스}` 로 작은 키트 트리와 시험 폴더를 만든다."""
     for name, source in modules.items():
@@ -192,7 +198,10 @@ def test_ready_pr_with_module_only_changes_gets_pytest_args() -> None:
 
     assert p.mode == "full"
     assert set(p.selected) == set(ci_gate.JOBS)  # 잡 수·행렬은 그대로
-    assert p.outputs()["pytest_args"] == "tests/commerce tests/shared"
+    assert p.outputs()["pytest_args"].split()[:: len(p.outputs()["pytest_args"].split()) - 1] == [
+        "tests/commerce",
+        "tests/shared",
+    ]  # 처음은 시험 폴더, 끝은 shared — 사이는 데모 시나리오 파일
     assert len(json.loads(p.outputs()["postgres"])) == 3
 
 
@@ -200,7 +209,7 @@ def test_draft_pr_with_module_only_changes_gets_pytest_args_too() -> None:
     p = ci_gate.plan("pull_request", True, MODULE_ONLY)
 
     assert p.mode == "light"
-    assert p.outputs()["pytest_args"] == "tests/commerce tests/shared"
+    assert p.outputs()["pytest_args"].startswith("tests/commerce ")
 
 
 @pytest.mark.parametrize("event", ["push", "workflow_dispatch", "release"])
@@ -217,8 +226,9 @@ def test_pr_with_a_common_path_runs_everything() -> None:
 def test_pr_pytest_args_are_real_folders() -> None:
     args = ci_gate.plan("pull_request", False, MODULE_ONLY).outputs()["pytest_args"].split()
 
-    assert args and all((ROOT / "django" / a).is_dir() for a in args)
-    assert all(re.fullmatch(r"tests/[a-z0-9_]+", a) for a in args)  # 셸에 그대로 넣어도 안전
+    assert args and all((ROOT / "django" / a).exists() for a in args)
+    # 셸에 그대로 넣어도 안전: 시험 폴더 아니면 데모 시나리오 파일
+    assert all(re.fullmatch(r"tests/[a-z0-9_]+|example/tests/test_[a-z0-9_]+\.py", a) for a in args)
 
 
 # ── 배선: 워크플로·설정 ───────────────────────────────────────────────────────
@@ -238,3 +248,170 @@ def test_pytest_imports_by_path_so_equal_file_names_in_two_folders_do_not_clash(
     text = (ROOT / "django/pyproject.toml").read_text(encoding="utf-8")
 
     assert "--import-mode=importlib" in text
+
+
+# ── 데모 시나리오(example/tests)도 같은 표로 ──────────────────────────────────
+
+EXAMPLE = "django/example"
+SCENARIOS = f"{EXAMPLE}/tests"
+
+
+def _example(root: Path, files: dict[str, str]) -> Path:
+    """`{django/ 기준 경로: 소스}` 를 쓴다."""
+    for rel, source in files.items():
+        target = root / "django" / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(source, encoding="utf-8")
+    return root
+
+
+@pytest.fixture
+def demo(tree: Path) -> Path:
+    return _example(
+        tree,
+        {
+            # 시험이 키트 모듈을 곧바로 쓴다
+            "example/tests/test_direct.py": "from sandcorp_kit.sheets.x import a\n",
+            # example 앱 코드를 거친다: 시험 → booking.models → payments
+            "example/tests/test_via_app.py": "from booking.models import Booking\n",
+            "example/booking/__init__.py": "",
+            "example/booking/models.py": "from . import helpers\n",
+            "example/booking/helpers.py": "from sandcorp_kit.payments import service\n",
+            # 시험 도우미(tests/*.py)를 거친다: 시험 → tests.people → notify
+            "example/tests/test_via_helper.py": "from tests.people import member\n",
+            "tests/people.py": "import sandcorp_kit.notify.x\n",
+            # 문자열로 부르는 관리 명령을 거친다: demo_seed → booking → storage
+            "example/tests/test_seed.py": 'call_command("demo_seed")\n',
+            "example/booking/management/commands/demo_seed.py": (
+                "from sandcorp_kit.storage import x\n"
+            ),
+            # 코어만 닿는 시험
+            "example/tests/test_core_only.py": "from sandcorp_kit.core.models import M\n",
+            # 설정·URL 은 따라가지 않는다(모든 모듈이 늘어서 있다)
+            "example/tests/test_config.py": "from config import settings\n",
+            "example/config/settings.py": "from sandcorp_kit import ai, sheets, storage\n",
+        },
+    )
+
+
+def _scenarios(root: Path, *paths: str) -> list[str]:
+    return [a for a in _tests(root, *paths) if a.startswith("example/")]
+
+
+def test_scenario_reaching_the_changed_module_directly_runs(demo: Path) -> None:
+    assert _scenarios(demo, f"{SRC}/sheets/a.py") == ["example/tests/test_direct.py"]
+
+
+def test_scenario_reaching_it_through_example_app_code_runs(demo: Path) -> None:
+    # payments 는 booking 이 쓴다 — 시험은 booking 만 import 한다
+    assert "example/tests/test_via_app.py" in _scenarios(demo, f"{SRC}/payments/service.py")
+
+
+def test_scenario_reaching_it_through_a_test_helper_runs(demo: Path) -> None:
+    assert _scenarios(demo, f"{SRC}/notify/send.py") == ["example/tests/test_via_helper.py"]
+
+
+def test_scenario_reaching_it_through_a_management_command_runs(demo: Path) -> None:
+    assert _scenarios(demo, f"{SRC}/storage/a.py") == ["example/tests/test_seed.py"]
+
+
+def test_scenario_follows_users_of_the_changed_module(demo: Path) -> None:
+    # payments 를 commerce 가 쓴다 — payments 만 바뀌어도 payments 를 쓰는 시험이 돈다(역방향)
+    found = _scenarios(demo, f"{TESTS}/payments/test_a.py")
+
+    assert found == ["example/tests/test_via_app.py"]
+    assert _tests(demo, f"{TESTS}/payments/test_a.py")[-1] == "tests/shared"
+
+
+def test_unrelated_module_selects_no_scenario(demo: Path) -> None:
+    assert _scenarios(demo, f"{SRC}/documents/a.py") == []
+    assert _scenarios(demo, f"{SRC}/mcp/a.py") == []
+
+
+def test_core_is_not_a_reason_to_pick_a_scenario(demo: Path) -> None:
+    # payments 가 바뀌면 그것을 쓰는 core 의 시험 폴더는 돈다. core 만 쓰는 데모 시험은 아니다
+    assert "tests/core" in _tests(demo, f"{SRC}/payments/service.py")
+    assert "example/tests/test_core_only.py" not in _scenarios(demo, f"{SRC}/payments/service.py")
+
+
+def test_config_is_not_traced(demo: Path) -> None:
+    assert "example/tests/test_config.py" not in _scenarios(demo, f"{SRC}/ai/a.py")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        f"{EXAMPLE}/booking/models.py",  # example 앱 코드
+        f"{EXAMPLE}/booking/management/commands/demo_seed.py",
+        f"{EXAMPLE}/public/reset.py",
+        f"{EXAMPLE}/policies.py",
+        f"{EXAMPLE}/config/settings.py",  # 설정
+        f"{EXAMPLE}/config/urls.py",
+        f"{SCENARIOS}/test_direct.py",  # 시험 파일 자체
+    ],
+)
+def test_example_app_change_runs_the_whole_example(demo: Path, path: str) -> None:
+    # 빈 인자 = pytest `testpaths` 전체(example/tests 포함)
+    assert _tests(demo, path) == ()
+    assert _tests(demo, f"{SRC}/sheets/a.py", path) == ()
+
+
+def test_scenarios_come_between_module_folders_and_shared(demo: Path) -> None:
+    assert _tests(demo, f"{SRC}/sheets/a.py") == (
+        "tests/sheets",
+        "example/tests/test_direct.py",
+        "tests/shared",
+    )
+
+
+def test_relative_imports_inside_example_code_are_followed(tmp_path: Path) -> None:
+    root = _kit(
+        tmp_path,
+        core="",
+        a="from sandcorp_kit.core import x\n",
+        b="from sandcorp_kit.core import y\n",
+    )
+    _example(
+        root,
+        {
+            "example/tests/test_x.py": "from booking import services\n",
+            "example/booking/__init__.py": "",
+            "example/booking/services.py": "from .sub import deep\n",
+            "example/booking/sub/__init__.py": "",
+            "example/booking/sub/deep.py": "from sandcorp_kit.b import z\n",
+        },
+    )
+
+    assert _scenarios(root, f"{SRC}/b/x.py") == ["example/tests/test_x.py"]
+    assert _scenarios(root, f"{SRC}/a/x.py") == []
+
+
+# 실제 저장소 — 예: 커머스만·결제만 바뀔 때
+
+
+def test_real_repo_every_scenario_file_is_read() -> None:
+    graph = ci_gate.example_graph(ROOT)
+    files = sorted(p.name for p in (ROOT / "django" / "example" / "tests").glob("test_*.py"))
+
+    assert sorted(Path(f).name for f in graph) == files
+    assert graph["example/tests/test_commerce_scenario.py"] >= {"commerce"}
+    assert graph["example/tests/test_booking_payment.py"] >= {"payments"}  # booking 을 거쳐서
+    assert "core" not in {m for uses in graph.values() for m in uses}
+
+
+def test_real_repo_commerce_only_picks_the_scenarios_that_reach_commerce() -> None:
+    picked = _scenarios(ROOT, f"{SRC}/commerce/service.py")
+    graph = ci_gate.example_graph(ROOT)
+
+    assert picked == [f for f, uses in graph.items() if "commerce" in uses]
+    assert "example/tests/test_commerce_scenario.py" in picked
+    assert "example/tests/test_healthz.py" not in picked
+    assert 0 < len(picked) < len(graph)
+
+
+def test_real_repo_payments_only_picks_payments_and_its_users() -> None:
+    picked = set(_scenarios(ROOT, f"{SRC}/payments/service.py"))
+    graph = ci_gate.example_graph(ROOT)
+
+    assert picked == {f for f, uses in graph.items() if uses & {"payments", "commerce"}}
+    assert picked >= set(_scenarios(ROOT, f"{SRC}/commerce/service.py"))
