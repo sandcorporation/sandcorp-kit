@@ -16,7 +16,7 @@ from sandcorp_kit.auth.jwks import clear_jwks_caches
 from sandcorp_kit.auth.models import FederatedSubject
 from sandcorp_kit.auth.outbound import use_network
 from sandcorp_kit.auth.testing import FakeIssuer
-from sandcorp_kit.core.clock import FixedClock, use_clock
+from sandcorp_kit.core.clock import FixedClock, now, use_clock
 from sandcorp_kit.core.models import Tenant
 from tests.mcp import post, rpc
 from tests.people import member
@@ -31,9 +31,7 @@ MCP = "https://api.academy.test/mcp"
 def test_flat_scope_idp_reaches_api_and_mcp_through_scope_map() -> None:
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
     teacher = member(hanbit, "teacher", "staff")
-    FederatedSubject.objects.create(
-        iss=ISS, sub="hq-7", user=teacher.user, created_at=datetime.now(UTC)
-    )
+    FederatedSubject.objects.create(iss=ISS, sub="hq-7", user=teacher.user, created_at=now())
     idp = FakeIssuer(ISS, ISS + "/.well-known/jwks.json", audience=AUD, tenant_claim="academy")
     kit = copy.deepcopy(settings.SANDCORP_KIT)
     issuer = cast(list[dict[str, object]], cast(dict[str, object], kit["AUTH"])["TRUSTED_ISSUERS"])[

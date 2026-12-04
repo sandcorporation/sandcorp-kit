@@ -62,7 +62,10 @@ test("고객: 수량을 잇달아 바꾸면 늦게 온 옛 장바구니가 새 �
     fetched = resolve;
   });
   let calls = 0;
-  let answered = false;
+  let done: () => void = () => {};
+  const answered = new Promise<void>((resolve) => {
+    done = resolve;
+  });
   await page.route("**/kit/commerce/cart/items/*", async (route) => {
     calls += 1;
     if (calls > 1) {
@@ -74,7 +77,7 @@ test("고객: 수량을 잇달아 바꾸면 늦게 온 옛 장바구니가 새 �
     fetched();
     await held;
     await route.fulfill({ response });
-    answered = true;
+    done();
   });
   await quantity.fill("3");
   await quantity.blur();
@@ -82,7 +85,7 @@ test("고객: 수량을 잇달아 바꾸면 늦게 온 옛 장바구니가 새 �
   await quantity.blur();
   await expect(page.getByText("합계 2,000원")).toBeVisible();
   release();
-  await expect.poll(() => answered).toBe(true);
+  await answered;
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
   await expect(page.getByText("합계 2,000원")).toBeVisible();
 });

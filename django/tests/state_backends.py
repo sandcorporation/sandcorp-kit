@@ -117,6 +117,7 @@ def wait_for(condition: Callable[[], bool], *, timeout: float = 5.0, every: floa
     while not condition():
         if time.monotonic() >= deadline:
             return False
+        # wait-allow — 서버(Redis) 만료는 알림이 없어 되묻는다
         time.sleep(every)
     return True
 

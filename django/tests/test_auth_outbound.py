@@ -1,7 +1,6 @@
 """`kit_auth` 바깥 호출의 관문 입구 — 소셜 전송기(FormField·bearer)·JWKS 전송기 고르기."""
 
 import urllib.parse
-from datetime import UTC, datetime
 
 import pytest
 from django.contrib.auth.models import User
@@ -12,6 +11,7 @@ from sandcorp_kit.auth.outbound import jwks_transmitter, use_network
 from sandcorp_kit.auth.social import PRESETS, transmitter_for
 from sandcorp_kit.auth.social import Client as SocialClient
 from sandcorp_kit.auth.testing import FakeProviders
+from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.outbound import Limits, OutboundRefused
 from sandcorp_kit.core.outbound.testing import FakeNetwork
 from tests.social import RECORDED, clients, social_login
@@ -29,7 +29,7 @@ def test_client_secret_only_on_token_request_bearer_only_on_userinfo() -> None:
     fakes = FakeProviders(RECORDED, clients(), net=net)
     user = User.objects.create_user("kim")
     ExternalIdentity.objects.create(
-        user=user, provider="kakao", provider_sub="1001", linked_at=datetime.now(UTC)
+        user=user, provider="kakao", provider_sub="1001", linked_at=now()
     )
     with use_network(net.network):
         assert social_login(Client(), fakes, "kakao", "1001").json()["status"] == "ok"

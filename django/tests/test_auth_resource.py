@@ -17,7 +17,7 @@ from sandcorp_kit.auth.outbound import use_network
 from sandcorp_kit.auth.resource import metadata_url
 from sandcorp_kit.auth.testing import FakeIssuer
 from sandcorp_kit.auth.tokens import AccessToken, TrustedIssuer
-from sandcorp_kit.core.clock import FixedClock, use_clock
+from sandcorp_kit.core.clock import FixedClock, now, use_clock
 from sandcorp_kit.core.models import Membership, Tenant
 from sandcorp_kit.perm.models import Role
 from tests.people import member
@@ -57,7 +57,7 @@ def hanbit() -> Tenant:
 def teacher(hanbit: Tenant) -> Membership:
     membership = member(hanbit, "teacher", "staff")
     FederatedSubject.objects.create(
-        iss=ISS, sub="idp-teacher", user=membership.user, created_at=datetime.now(UTC)
+        iss=ISS, sub="idp-teacher", user=membership.user, created_at=now()
     )
     return membership
 
@@ -190,7 +190,7 @@ def test_client_token_uses_assignments(idp: FakeIssuer, hanbit: Tenant) -> None:
         client=client,
         tenant=hanbit,
         role=Role.objects.get(key="viewer", tenant__isnull=True),
-        granted_at=datetime.now(UTC),
+        granted_at=now(),
     )
     assert _get(token).status_code == 200
     stranger = idp.token("bot-x", client_id="bot-x", scope="booking.read", tenant="hanbit")
@@ -243,7 +243,7 @@ def test_prefixed_machine_token_maps_to_the_client_principal(
         client=client,
         tenant=hanbit,
         role=Role.objects.get(key="viewer", tenant__isnull=True),
-        granted_at=datetime.now(UTC),
+        granted_at=now(),
     )
     assert _get(token, **where).status_code == 200
     # 등록되지 않은 기계 클라이언트는 사람 매핑이 아니라 unknown_client.

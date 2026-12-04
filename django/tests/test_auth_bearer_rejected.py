@@ -23,7 +23,7 @@ from sandcorp_kit.auth.outbound import use_network
 from sandcorp_kit.auth.resource import BEARER_REJECTION_REASONS
 from sandcorp_kit.auth.testing import FakeIssuer, install_test_keys
 from sandcorp_kit.auth.tokens import AccessToken
-from sandcorp_kit.core.clock import FixedClock, use_clock
+from sandcorp_kit.core.clock import FixedClock, now, use_clock
 from sandcorp_kit.core.models import Membership, Tenant
 from tests.bearer_hook import BOOM, HOOK, seen
 from tests.mcp import ENTRY_PATH, app_mcp, rpc, send
@@ -62,7 +62,7 @@ def teacher() -> Membership:
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
     membership = member(hanbit, "teacher", "staff")
     FederatedSubject.objects.create(
-        iss=ISS, sub="idp-teacher", user=membership.user, created_at=datetime.now(UTC)
+        iss=ISS, sub="idp-teacher", user=membership.user, created_at=now()
     )
     return membership
 

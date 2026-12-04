@@ -19,7 +19,7 @@ from sandcorp_kit.auth.jwks import clear_jwks_caches
 from sandcorp_kit.auth.models import ExternalIdentity
 from sandcorp_kit.auth.outbound import use_network
 from sandcorp_kit.auth.testing import FakeOidcIssuer
-from sandcorp_kit.core.clock import FixedClock, use_clock
+from sandcorp_kit.core.clock import FixedClock, now, use_clock
 from tests.oidc_hooks import seen
 
 if TYPE_CHECKING:
@@ -64,7 +64,7 @@ def kim() -> User:
         provider="company",
         provider_sub="u-kim",
         issuer=ISSUER,
-        linked_at=datetime.now(UTC),
+        linked_at=now(),
     )
     return user
 
@@ -290,7 +290,7 @@ def test_hook_denial_makes_no_session_and_audits_without_secrets(
     kim: User, idp: FakeOidcIssuer
 ) -> None:
     ExternalIdentity.objects.create(
-        user=kim, provider="company", provider_sub="u-lee", linked_at=datetime.now(UTC)
+        user=kim, provider="company", provider_sub="u-lee", linked_at=now()
     )  # 연결돼 있어도 훅이 먼저다
     with with_hook(idp, "allow_kim"):
         client = Client()
@@ -420,7 +420,7 @@ def test_changed_issuer_does_not_inherit_the_old_identity(
 def test_identity_without_issuer_under_oidc_provider_is_refused(idp: FakeOidcIssuer) -> None:
     user = User.objects.create_user("old", "old@example.test", "correct-horse-battery")
     ExternalIdentity.objects.create(
-        user=user, provider="company", provider_sub="u-old", linked_at=datetime.now(UTC)
+        user=user, provider="company", provider_sub="u-old", linked_at=now()
     )
     client = Client()
     assert login(client, idp, sub="u-old").status_code == 401

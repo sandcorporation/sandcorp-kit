@@ -4,7 +4,7 @@ claude.ai(CIMD 녹화 문서) → 원장 동의 → `resource=…/mcp` 토큰 �
 `list_bookings`. `/api` 용 토큰은 MCP 에서 401, MCP 토큰은 `/api` 에서 401(토큰 전달 금지).
 """
 
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -15,7 +15,7 @@ from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.auth import cimd
 from sandcorp_kit.auth.models import OAuthClient
 from sandcorp_kit.auth.testing import install_test_keys, pkce_pair, recorded_cimd
-from sandcorp_kit.core.clock import FixedClock, use_clock
+from sandcorp_kit.core.clock import FixedClock, now, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.outbound.testing import FakeNetwork
@@ -168,7 +168,7 @@ def test_claude_pages_bookings_and_updates_memo_with_confirm() -> None:
             browser, MCP, "e" * 43, scope="booking.read booking.update", token_resource=MCP
         )
     claude = Client(headers={"X-Tenant": "hanbit"})
-    clock = FixedClock(datetime.now(UTC))
+    clock = FixedClock(now())
 
     with use_clock(clock):
         # keyset cursor 로 두 쪽
@@ -239,14 +239,14 @@ def test_cimd_clients_stop_at_capacity_until_operator_raises_it() -> None:
     install_test_keys()
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
     director = member(hanbit, "director", "owner")
-    live = datetime.now(UTC) + timedelta(days=1)
+    live = now() + timedelta(days=1)
     OAuthClient.objects.create(  # 아직 살아 있는 다른 CIMD 커넥터가 한 칸을 차지한다
         client_id="https://other.example/meta",
         name="other",
         type=OAuthClient.Type.PUBLIC,
         metadata_url="https://other.example/meta",
         metadata_expires_at=live,
-        created_at=datetime.now(UTC),
+        created_at=now(),
     )
     browser = https(**{"X-Tenant": "hanbit"})
     browser.force_login(director.user)

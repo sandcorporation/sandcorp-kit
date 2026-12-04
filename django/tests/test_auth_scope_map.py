@@ -26,7 +26,7 @@ from sandcorp_kit.auth.tokens import (
     trusted_issuers,
     validate_access_token,
 )
-from sandcorp_kit.core.clock import FixedClock, use_clock
+from sandcorp_kit.core.clock import FixedClock, now, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.principal import Principal
@@ -77,7 +77,7 @@ def hanbit() -> Tenant:
 def teacher(hanbit: Tenant) -> None:
     membership = member(hanbit, "teacher", "staff")
     FederatedSubject.objects.create(
-        iss=ISS, sub="idp-teacher", user=membership.user, created_at=datetime.now(UTC)
+        iss=ISS, sub="idp-teacher", user=membership.user, created_at=now()
     )
 
 

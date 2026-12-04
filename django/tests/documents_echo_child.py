@@ -54,6 +54,7 @@ if mode == "sleep":
     if pidfile:
         with open(pidfile.group(1), "w") as handle:
             handle.write(str(child.pid))
+    # wait-allow — 멈춘 자식 흉내(부모가 시간 한도로 죽인다)
     time.sleep(60)
 elif mode == "crash":
     os.kill(os.getpid(), signal.SIGSEGV)

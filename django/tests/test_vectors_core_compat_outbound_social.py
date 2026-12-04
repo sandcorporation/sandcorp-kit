@@ -14,7 +14,7 @@ from sandcorp_kit.auth.jwks import clear_jwks_caches
 from sandcorp_kit.auth.models import ExternalIdentity
 from sandcorp_kit.auth.outbound import use_network
 from sandcorp_kit.auth.testing import FakeProviders
-from sandcorp_kit.core.clock import FixedClock, use_clock
+from sandcorp_kit.core.clock import FixedClock, now, use_clock
 from sandcorp_kit.core.outbound.errors import Stage
 from sandcorp_kit.core.outbound.testing import FakeNetwork
 from tests.social import RECORDED, clients, social_login
@@ -61,7 +61,7 @@ def test_social_compat(case: Case) -> None:
     provider = case["provider"]
     user = User.objects.create_user("kim")
     ExternalIdentity.objects.create(
-        user=user, provider=provider, provider_sub=SUBS[provider], linked_at=datetime.now(UTC)
+        user=user, provider=provider, provider_sub=SUBS[provider], linked_at=now()
     )
     dns = case.get("dns", {})
     net = FakeNetwork(dns)

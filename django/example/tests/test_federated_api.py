@@ -20,7 +20,7 @@ from sandcorp_kit.auth.models import FederatedSubject
 from sandcorp_kit.auth.outbound import use_network
 from sandcorp_kit.auth.testing import FakeIssuer
 from sandcorp_kit.core import ops
-from sandcorp_kit.core.clock import FixedClock, use_clock
+from sandcorp_kit.core.clock import FixedClock, now, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
 from tests.mcp import MCP_RESOURCE, post, rpc
@@ -42,7 +42,7 @@ def test_teacher_app_and_settlement_bot_call_the_api() -> None:
             student=Student.objects.create(name="가상 학생", phone="010-0000-0001"),
         )
     FederatedSubject.objects.create(
-        iss="https://idp.academy.test", sub="hq-7", user=teacher.user, created_at=datetime.now(UTC)
+        iss="https://idp.academy.test", sub="hq-7", user=teacher.user, created_at=now()
     )
     clients.register_client(
         ISS, "settlement-bot", "viewer", tenant=hanbit, name="정산 봇", principal=CLI
@@ -134,7 +134,7 @@ def test_hq_token_waits_for_its_not_before() -> None:
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
     teacher = member(hanbit, "teacher", "staff")
     FederatedSubject.objects.create(
-        iss="https://idp.academy.test", sub="hq-7", user=teacher.user, created_at=datetime.now(UTC)
+        iss="https://idp.academy.test", sub="hq-7", user=teacher.user, created_at=now()
     )
     idp = FakeIssuer(
         "https://idp.academy.test",

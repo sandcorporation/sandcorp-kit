@@ -27,6 +27,7 @@ export async function signInThroughForm(page: Page, username: string, next = "/"
   await page.getByLabel("아이디").fill(username);
   await page.getByLabel("비밀번호").fill(PASSWORD);
   // 로그인 POST 가 응답 없이 멈추는 간헐 실패를 잡으려고 응답·시간을 따로 본다.
+  // clock-allow — 실패 메시지에 싣는 걸린 시간
   const started = Date.now();
   const answered = page.waitForResponse(
     (r) => r.url().endsWith("/kit/auth/login/") && r.request().method() === "POST",
@@ -34,8 +35,10 @@ export async function signInThroughForm(page: Page, username: string, next = "/"
   );
   await page.getByRole("button", { name: "로그인" }).click();
   const response = await answered.catch((error: unknown) => {
+    // clock-allow — 실패 메시지에 싣는 걸린 시간
     throw new Error(`로그인 POST 응답 없음(${Date.now() - started}ms, ${username}): ${error}`);
   });
+  // clock-allow — 실패 메시지에 싣는 걸린 시간
   expect(response.status(), `로그인 POST ${response.status()} (${Date.now() - started}ms)`).toBe(
     200,
   );

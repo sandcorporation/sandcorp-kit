@@ -24,7 +24,7 @@ from sandcorp_kit.auth.outbound import use_network
 from sandcorp_kit.auth.resource import ACCESS_TOKEN_ATTR, outside_scope_name, www_authenticate
 from sandcorp_kit.auth.testing import FakeIssuer
 from sandcorp_kit.auth.tokens import TrustedIssuer, register_issuer, trusted_issuers
-from sandcorp_kit.core.clock import FixedClock, use_clock
+from sandcorp_kit.core.clock import FixedClock, now, use_clock
 from sandcorp_kit.core.models import Membership, Tenant
 from sandcorp_kit.mcp import registry
 from sandcorp_kit.mcp.registry import Tool, ToolContext
@@ -90,7 +90,7 @@ def hanbit() -> Tenant:
 def teacher(hanbit: Tenant) -> Membership:
     membership = member(hanbit, "teacher", "staff")
     FederatedSubject.objects.create(
-        iss=ISS, sub="idp-teacher", user=membership.user, created_at=datetime.now(UTC)
+        iss=ISS, sub="idp-teacher", user=membership.user, created_at=now()
     )
     return membership
 
@@ -564,7 +564,7 @@ def test_machine_and_kit_tokens_are_not_asked(
         client=client,
         tenant=hanbit,
         role=Role.objects.get(key="viewer", tenant__isnull=True),
-        granted_at=datetime.now(UTC),
+        granted_at=now(),
     )
     machine = idp.token(
         "client:report-bot", client_id="report-bot", scope="booking.read", tenant="hanbit"

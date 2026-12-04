@@ -5,7 +5,6 @@ from __future__ import annotations
 import copy
 import urllib.parse
 from collections.abc import Mapping
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast
 
 from django.conf import settings
@@ -14,6 +13,7 @@ from django.test import Client, override_settings
 
 from sandcorp_kit.auth.models import OAuthClient
 from sandcorp_kit.auth.testing import pkce_pair
+from sandcorp_kit.core.clock import now
 
 if TYPE_CHECKING:
     from django.test.client import _MonkeyPatchedWSGIResponse as Response
@@ -58,7 +58,7 @@ def oauth_client(
         redirect_uris=list(redirect_uris),
         allowed_scopes=list(scopes),
         first_party=first_party,
-        created_at=datetime.now(UTC),
+        created_at=now(),
     )
 
 

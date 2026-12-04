@@ -125,7 +125,7 @@ jobs:
           path: django/.mypy_cache
           key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ hashFiles('django/uv.lock') }}
           restore-keys: mypy-${{ matrix.python }}-${{ matrix.django }}-
-      # 정적 검사 일곱(ruff·mypy·키트 AST 검사)은 시험과 겹쳐 돈다(시험 앞 4~6초가 준다, #161) — 결과는 시험 뒤에
+      # 정적 검사(ruff·mypy·키트 AST 검사 등)은 시험과 겹쳐 돈다(시험 앞 4~6초가 준다, #161) — 결과는 시험 뒤에
       # 확인한다. 새 venv 의 .pyc 는 시험 전에 먼저 만든다(시험이 첫 import 마다 컴파일하지 않게) — 정적 검사와 같이
       # 돌리면 코어를 다퉈 7초, 혼자여도 CI 에서 5초대다.
       - run: ../tools/ci-static.sh bytecode
@@ -242,7 +242,7 @@ jobs:
           path: django/.mypy_cache
           key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ hashFiles('django/uv.lock') }}
           restore-keys: mypy-${{ matrix.python }}-${{ matrix.django }}-
-      # 정적 검사 일곱(ruff·mypy·키트 AST 검사)은 시험과 겹쳐 돈다 — 결과는 시험 뒤에 확인한다(PostgreSQL 칸과
+      # 정적 검사(ruff·mypy·키트 AST 검사 등)은 시험과 겹쳐 돈다 — 결과는 시험 뒤에 확인한다(PostgreSQL 칸과
       # 같다). 시험 앞에 두면 24초를 그대로 더했다(#253). 새 venv 의 .pyc 만 시험 전에 만든다.
       - run: ../tools/ci-static.sh bytecode
       - run: ../tools/ci-static.sh start

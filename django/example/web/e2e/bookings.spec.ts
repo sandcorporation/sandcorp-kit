@@ -146,11 +146,14 @@ test("원장: 늦게 온 AI 검색 답은 그 뒤 손으로 바꾼 조건을 덮
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
-  let answered = false;
+  let done: () => void = () => {};
+  const answered = new Promise<void>((resolve) => {
+    done = resolve;
+  });
   await page.route("**/api/bookings/search", async (route) => {
     await held;
     await route.fulfill({ json: { query: { q: "가상 학생 김" }, ai_run: "late" } });
-    answered = true;
+    done();
   });
   await page.getByRole("textbox", { name: "AI 검색" }).fill("김 학생");
   await page.getByRole("button", { name: "AI 검색" }).click();
@@ -158,7 +161,7 @@ test("원장: 늦게 온 AI 검색 답은 그 뒤 손으로 바꾼 조건을 덮
   await page.getByRole("button", { name: "검색", exact: true }).click();
   await expect(table.getByRole("row")).toHaveCount(2);
   release();
-  await expect.poll(() => answered).toBe(true);
+  await answered;
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
   await expect(page.getByRole("searchbox", { name: "검색" })).toHaveValue("가상 학생 정");
   await expect(table.getByRole("row")).toHaveCount(2);
