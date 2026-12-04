@@ -62,7 +62,6 @@ jobs:
     timeout-minutes: 3
     permissions:
       contents: read
-      actions: write # 첫 실패 때 실행 취소
     strategy:
       fail-fast: false
       matrix:
@@ -172,13 +171,6 @@ jobs:
         with:
           path: django/.mypy_cache
           key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ hashFiles('django/uv.lock') }}
-      # 첫 실패에서 실행 전체를 취소한다(남은 칸의 Actions 분 절약). 토큰 권한이 없는 fork PR 에서는 아무 일도 없다.
-      - name: 첫 실패 — 실행 취소
-        if: failure() && github.event_name == 'pull_request'
-        working-directory: .
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }} || true
 
   mysql:
     if: needs.plan.outputs.mode != 'docs'
@@ -188,7 +180,6 @@ jobs:
     timeout-minutes: 3
     permissions:
       contents: read
-      actions: write # 첫 실패 때 실행 취소
     strategy:
       fail-fast: false
       matrix:
@@ -282,13 +273,6 @@ jobs:
         with:
           path: django/.mypy_cache
           key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ hashFiles('django/uv.lock') }}
-      # 첫 실패에서 실행 전체를 취소한다(남은 칸의 Actions 분 절약). 토큰 권한이 없는 fork PR 에서는 아무 일도 없다.
-      - name: 첫 실패 — 실행 취소
-        if: failure() && github.event_name == 'pull_request'
-        working-directory: .
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }} || true
 
   # extras 조합마다 그 조합만 깔고 앱 켜기·import·시스템 점검(tools/check_extras.py).
   extras:
@@ -299,7 +283,6 @@ jobs:
     timeout-minutes: 3
     permissions:
       contents: read
-      actions: write # 첫 실패 때 실행 취소
     strategy:
       fail-fast: false
       matrix:
@@ -314,13 +297,6 @@ jobs:
           python-version: "3.12"
       - run: uv sync --locked --no-default-groups ${{ matrix.extras }}
       - run: uv run --no-sync python ../tools/check_extras.py ${{ matrix.combo }}
-      # 첫 실패에서 실행 전체를 취소한다(남은 칸의 Actions 분 절약). 토큰 권한이 없는 fork PR 에서는 아무 일도 없다.
-      - name: 첫 실패 — 실행 취소
-        if: failure() && github.event_name == 'pull_request'
-        working-directory: .
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }} || true
 
   # 설계 명세 §9 인용과 묶음 계약 문구의 대조 시험 하나. 명세만 바뀐 PR(docs 모드)이 이 잡만 돈다.
   # DB 서비스·브라우저 없이 SQLite 메모리(시험 기본값)로 돈다. full 에서도 돈다(건너뜀 불허).
@@ -332,7 +308,6 @@ jobs:
     timeout-minutes: 3
     permissions:
       contents: read
-      actions: write # 첫 실패 때 실행 취소
     defaults:
       run:
         working-directory: django
@@ -343,13 +318,6 @@ jobs:
           python-version: "3.12"
       - run: uv sync --locked --no-default-groups --group dev
       - run: uv run --no-sync pytest tests/test_kit_vendor.py -k design_section_9 --assert=plain
-      # 첫 실패에서 실행 전체를 취소한다(남은 칸의 Actions 분 절약). 토큰 권한이 없는 fork PR 에서는 아무 일도 없다.
-      - name: 첫 실패 — 실행 취소
-        if: failure() && github.event_name == 'pull_request'
-        working-directory: .
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }} || true
 
   # 관리자 UI 키트(npm @sandcorp-kit/ui) — pnpm 잠금 그대로 설치. 판은 ui/package.json 의 packageManager(corepack).
   # 패키지 저장소(store)는 pnpm-lock.yaml 해시를 키로 캐시한다(setup-node 의 cache: pnpm 은 잠금 판 밖 pnpm 의 store 경로를 잡아 쓰지 않는다).
@@ -361,7 +329,6 @@ jobs:
     timeout-minutes: 3
     permissions:
       contents: read
-      actions: write # 첫 실패 때 실행 취소
     defaults:
       run:
         working-directory: ui
@@ -387,13 +354,6 @@ jobs:
       - run: pnpm test
       - run: pnpm build
       - run: pnpm build-storybook
-      # 첫 실패에서 실행 전체를 취소한다(남은 칸의 Actions 분 절약). 토큰 권한이 없는 fork PR 에서는 아무 일도 없다.
-      - name: 첫 실패 — 실행 취소
-        if: failure() && github.event_name == 'pull_request'
-        working-directory: .
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }} || true
 
   # 데모 프런트(django/example/web, Next.js) + 데모 Django 로 브라우저 시나리오(타입 다섯).
   web:
@@ -404,7 +364,6 @@ jobs:
     timeout-minutes: 3
     permissions:
       contents: read
-      actions: write # 첫 실패 때 실행 취소
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.0
@@ -574,13 +533,6 @@ jobs:
             django/example/web/playwright-report-public
             django/example/web/test-results
           retention-days: 7
-      # 첫 실패에서 실행 전체를 취소한다(남은 칸의 Actions 분 절약). 토큰 권한이 없는 fork PR 에서는 아무 일도 없다.
-      - name: 첫 실패 — 실행 취소
-        if: failure() && github.event_name == 'pull_request'
-        working-directory: .
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }} || true
 
   # 납품 묶음(K24, spec/vendor.md): 데모를 고객 저장소 꼴로 묶어 ① 공개 레지스트리만 ② 완전 차단에서 빌드·시험.
   vendor:
@@ -591,7 +543,6 @@ jobs:
     timeout-minutes: 3
     permissions:
       contents: read
-      actions: write # 첫 실패 때 실행 취소
     steps:
       - uses: actions/checkout@v7.0.1
       # 시험 이미지(Playwright 판, 이미지 받기가 길다)는 체크아웃 직후 백그라운드로 시작해 설치·묶음 만들기와
@@ -659,13 +610,6 @@ jobs:
           { echo '### 납품 묶음 단계'; echo '```'; cat "$RUNNER_TEMP/bundle-steps.log" 2>/dev/null
             grep -h '\[이미지\]' "$RUNNER_TEMP/image.log" 2>/dev/null
             grep -h '\[단계\]' "$RUNNER_TEMP/vendor-steps.log" 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
-      # 첫 실패에서 실행 전체를 취소한다(남은 칸의 Actions 분 절약). 토큰 권한이 없는 fork PR 에서는 아무 일도 없다.
-      - name: 첫 실패 — 실행 취소
-        if: failure() && github.event_name == 'pull_request'
-        working-directory: .
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }} || true
 
   # 운영 묶음(K32, spec/modules/ops.md): 납품 묶음에 든 ops/ 로 이미지를 만들고 compose 로 올려
   # 설정 점검·시드·백업·복원 점검·워커 정지 알림(짧은 대기)을 돈다.
@@ -677,7 +621,6 @@ jobs:
     timeout-minutes: 3
     permissions:
       contents: read
-      actions: write # 첫 실패 때 실행 취소
     steps:
       - uses: actions/checkout@v7.0.1
       # 이미지 받기(약 12초)는 설치·묶음 만들기와 겹친다. 올릴 때는 이미 받아 둔 이미지를 쓴다.
@@ -748,13 +691,112 @@ jobs:
           E2E_ALERT_WAIT: "60"
           KIT_WATCHDOG_INTERVAL: "3"
         run: ops/e2e.sh
-      # 첫 실패에서 실행 전체를 취소한다(남은 칸의 Actions 분 절약). 토큰 권한이 없는 fork PR 에서는 아무 일도 없다.
-      - name: 첫 실패 — 실행 취소
-        if: failure() && github.event_name == 'pull_request'
-        working-directory: .
-        env:
+
+  # 첫 실패에서 실행 전체를 취소한다(남은 칸의 Actions 분 절약). 실패한 잡 자신은 이미 끝나 있어 failure 로 남는다.
+  # 판정 잡 pr-check 의 needs 에는 넣지 않는다. 토큰 권한이 없는 fork PR 에서는 아무 일도 없다.
+  cancel-on-fail-postgres:
+    name: 취소 (postgres)
+    needs: postgres
+    if: failure() && github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    permissions:
+      actions: write
+    steps:
+      - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }} || true
+        run: gh run cancel ${{ github.run_id }} -R ${{ github.repository }} || true
+
+  cancel-on-fail-mysql:
+    name: 취소 (mysql)
+    needs: mysql
+    if: failure() && github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel ${{ github.run_id }} -R ${{ github.repository }} || true
+
+  cancel-on-fail-extras:
+    name: 취소 (extras)
+    needs: extras
+    if: failure() && github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel ${{ github.run_id }} -R ${{ github.repository }} || true
+
+  cancel-on-fail-ui:
+    name: 취소 (ui)
+    needs: ui
+    if: failure() && github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel ${{ github.run_id }} -R ${{ github.repository }} || true
+
+  cancel-on-fail-web:
+    name: 취소 (web)
+    needs: web
+    if: failure() && github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel ${{ github.run_id }} -R ${{ github.repository }} || true
+
+  cancel-on-fail-vendor:
+    name: 취소 (vendor)
+    needs: vendor
+    if: failure() && github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel ${{ github.run_id }} -R ${{ github.repository }} || true
+
+  cancel-on-fail-ops:
+    name: 취소 (ops)
+    needs: ops
+    if: failure() && github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel ${{ github.run_id }} -R ${{ github.repository }} || true
+
+  cancel-on-fail-design-contract:
+    name: 취소 (design-contract)
+    needs: design-contract
+    if: failure() && github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel ${{ github.run_id }} -R ${{ github.repository }} || true
 
   # 행렬 전체의 결과를 모은 필수 검사 하나. 초안은 계획 밖 잡의 건너뜀을 허용, ready 는 불허.
   pr-check:

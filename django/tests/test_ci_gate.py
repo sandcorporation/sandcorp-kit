@@ -469,3 +469,20 @@ def test_the_real_workflow_passes_the_timeout_check() -> None:
     spec.loader.exec_module(module)
 
     assert module.check_dir(ROOT / ".github" / "workflows") == []
+
+
+def test_first_failure_cancel_lives_in_follower_jobs_not_in_test_jobs() -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    tests = ("postgres", "mysql", "extras", "ui", "web", "vendor", "ops", "design-contract")
+
+    assert text.count("gh run cancel") == len(tests)
+    verdict_needs = text.split("\n  pr-check:\n", 1)[1].split("needs: [", 1)[1].split("]", 1)[0]
+    for job in tests:
+        block = text.split(f"\n  cancel-on-fail-{job}:\n", 1)[1].split("\n\n", 1)[0]
+        assert f"needs: {job}\n" in block
+        assert "if: failure() && github.event_name == 'pull_request'" in block
+        assert "timeout-minutes: 1" in block
+        assert "actions: write" in block
+        assert "checkout" not in block
+        assert f"cancel-on-fail-{job}" not in verdict_needs
+    assert text.count("actions: write") == len(tests)
