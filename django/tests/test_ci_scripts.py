@@ -1,4 +1,4 @@
-"""CI 셸 스크립트(`tools/pgtpl.sh`·`tools/ci-wait-apt.sh`) — 가짜 `docker` 로 망 없이 본다."""
+"""CI 셸 스크립트(`tools/pgtpl.sh`·`mytpl.sh`·`ci-wait-apt.sh`) — 가짜 `docker` 로 망 없이 본다."""
 
 import os
 import stat
@@ -13,7 +13,8 @@ STUB = """#!/usr/bin/env bash
 echo "$*" >> "$STUB_LOG"
 case "$*" in
   *pg_restore*) cat >/dev/null ;;
-  *pg_dump*) printf 'dump-bytes' ;;
+  *pg_dump*|*mysqldump*) printf 'dump-bytes' ;;
+  *"exec -i"*" mysql "*) cat >/dev/null ;;
   *"SELECT datname"*) echo kit_tpl_half ;;
 esac
 [ -z "${STUB_FAIL:-}" ] || case "$*" in *"$STUB_FAIL"*) exit 3 ;; esac
@@ -122,3 +123,44 @@ def test_wait_apt_returns_the_install_result(
 
     assert done.returncode == code
     assert "apt-log-line" in done.stdout
+
+
+def test_mytpl_restore_without_a_dump_only_writes_the_status(
+    env: dict[str, str], tmp_path: Path
+) -> None:
+    status = tmp_path / "status"
+
+    done = _run(env, "mytpl.sh", "restore", "db", str(tmp_path / "dump"), str(status), "test_x")
+
+    assert done.returncode == 0 and status.exists()
+    assert _calls(env) == ""
+
+
+def test_mytpl_save_then_restore(env: dict[str, str], tmp_path: Path) -> None:
+    folder, status = tmp_path / "dump", tmp_path / "status"
+
+    assert _run(env, "mytpl.sh", "save", "db", str(folder), "test_x").returncode == 0
+    assert (folder / "template.sql").read_text() == "dump-bytes"
+    done = _run(env, "mytpl.sh", "restore", "db", str(folder), str(status), "test_x")
+
+    assert done.returncode == 0 and status.exists()
+    assert "CREATE DATABASE `test_x`" in _calls(env) and "DROP DATABASE" not in _calls(env)
+
+
+def test_mytpl_failed_restore_drops_the_half_database(env: dict[str, str], tmp_path: Path) -> None:
+    (tmp_path / "template.sql").write_text("broken")
+    status = tmp_path / "status"
+    failing = {**env, "STUB_FAIL": "exec -i"}
+
+    done = _run(failing, "mytpl.sh", "restore", "db", str(tmp_path), str(status), "test_x")
+
+    assert done.returncode == 0 and status.exists()
+    assert "DROP DATABASE IF EXISTS `test_x`" in _calls(env)
+
+
+def test_mytpl_failed_save_leaves_no_dump(env: dict[str, str], tmp_path: Path) -> None:
+    failing = {**env, "STUB_FAIL": "mysqldump"}
+
+    done = _run(failing, "mytpl.sh", "save", "db", str(tmp_path), "test_x")
+
+    assert done.returncode == 0 and list(tmp_path.glob("template.sql*")) == []

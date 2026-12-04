@@ -531,3 +531,19 @@ def test_workflow_postgresql_cells_restore_a_template_dump_before_tests() -> Non
     order = ["pgtpl.sh restore ci-db", "uv run --no-sync pytest", "pgtpl.sh save ci-db"]
     assert [pg.index(step) for step in order] == sorted(pg.index(step) for step in order)
     assert "KIT_TEST_DB_TEMPLATE_STATUS: ${{ runner.temp }}/pgtpl.status" in pg
+
+
+def test_workflow_mysql_cells_load_a_database_dump_before_tests() -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    my = text[text.index("\n  mysql:") : text.index("\n  extras:")]
+
+    assert 'KIT_TEST_DB_TEMPLATE: "1"' in my
+    assert "key: mytpl-${{ matrix.db }}-" in my and "steps.mytpl.outputs.fp" in my
+    order = [
+        "mytpl.sh restore ci-db",
+        "uv run --no-sync pytest",
+        "path: ${{ runner.temp }}/mytpl\n",
+    ]
+    assert my.index(order[0]) < my.index(order[1]) < my.rindex(order[2])
+    assert "KIT_TEST_DB_TEMPLATE_STATUS: ${{ runner.temp }}/mytpl.status" in my
+    assert "test_sandcorp_kit" in my  # 싣는 DB 이름 = Django 가 정하는 시험 DB 이름

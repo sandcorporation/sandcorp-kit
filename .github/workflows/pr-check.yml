@@ -234,6 +234,8 @@ jobs:
       EXPECT_PYTHON: ${{ matrix.python }}
       EXPECT_DJANGO: ${{ matrix.django }}
       EXPECT_DB: mysql:${{ matrix.db }}
+      # 시험 DB 를 덤프에서 싣는다(tests/db_template.py) — 칸마다 migrate 약 6초를 건너뛴다.
+      KIT_TEST_DB_TEMPLATE: "1"
     defaults:
       run:
         working-directory: django
@@ -284,6 +286,18 @@ jobs:
           headers() { sudo apt-get install -yq --no-install-recommends pkg-config default-libmysqlclient-dev; }
           headers || { sudo apt-get update -q && headers; }
           sync
+      # 시험 DB 덤프(tools/mytpl.sh): 키에 스키마를 정하는 파일의 해시 — 낡은 덤프는 쓰이지 않는다. 싣기는
+      # DB 가 뜨는 대로 백그라운드에서 하고, 덤프가 없으면 pytest 가 migrate 로 만든다.
+      - id: mytpl
+        run: echo "fp=$(uv run --no-sync python -m tests.db_template)" >> "$GITHUB_OUTPUT"
+      - id: mytpl-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/mytpl
+          key: mytpl-${{ matrix.db }}-${{ matrix.django }}-${{ matrix.python }}-${{ steps.mytpl.outputs.fp }}
+      - run: >-
+          (../tools/mytpl.sh restore ci-db "$RUNNER_TEMP/mytpl" "$RUNNER_TEMP/mytpl.status" test_sandcorp_kit
+          > "$RUNNER_TEMP/mytpl.log" 2>&1 &)
       # mypy 증분 캐시 — 바뀐 파일만 다시 검사한다(캐시가 없으면 전부). 저장은 시험이 끝난 뒤(실패여도)에 한다.
       - id: mypy
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -307,8 +321,14 @@ jobs:
         env:
           KIT_TEST_WAIT_DB: 127.0.0.1:${{ env.DB_PORT }}
           KIT_TEST_APT_STATUS: ${{ runner.temp }}/apt.status
+          KIT_TEST_DB_TEMPLATE_STATUS: ${{ runner.temp }}/mytpl.status
+          KIT_TEST_DB_CONTAINER: ci-db
+          # 덤프는 main 에서, 캐시에 없을 때만 남긴다(migrate 직후).
+          KIT_TEST_DB_DUMP_DIR: >-
+            ${{ github.event_name != 'pull_request' && steps.mytpl-cache.outputs.cache-hit != 'true'
+            && format('{0}/mytpl', runner.temp) || '' }}
       - if: failure()
-        run: cat "$RUNNER_TEMP/ci-db.log"; docker ps -a; docker logs ci-db 2>&1 | tail -20
+        run: cat "$RUNNER_TEMP/ci-db.log" "$RUNNER_TEMP/mytpl.log"; docker ps -a; docker logs ci-db 2>&1 | tail -20
       - if: always()
         run: >-
           python3 ../tools/junit_report.py junit.xml --top 10 --deadline "$KIT_TEST_DEADLINE" --watch
@@ -324,6 +344,12 @@ jobs:
           key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ hashFiles('django/uv.lock') }}
 
   # extras 조합마다 그 조합만 깔고 앱 켜기·import·시스템 점검(tools/check_extras.py).
+      - if: github.event_name != 'pull_request' && steps.mytpl-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/mytpl
+          key: ${{ steps.mytpl-cache.outputs.cache-primary-key }}
+
   extras:
     if: needs.plan.outputs.mode != 'docs'
     name: extras ${{ matrix.combo }}

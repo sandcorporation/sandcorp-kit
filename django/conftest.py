@@ -706,8 +706,9 @@ def django_db_modify_db_settings(
 ) -> None:
     """`KIT_TEST_WAIT_DB` 이면 시험 DB 를 만들기 전에 실제 연결이 될 때까지 다시 잰다(포트는 수집
     뒤에 이미 열려 있다). CI 는 DB 기동과 pytest 기동·수집을 겹친다(#161).
-    `KIT_TEST_DB_TEMPLATE=1`(PostgreSQL)이면 시험 DB 를 템플릿에서 복제한다(tests/db_template.py).
-    `KIT_TEST_DB_TEMPLATE_STATUS=<파일>` 은 덤프 되살리기(tools/pgtpl.sh)가 끝날 때 생긴다."""
+    `KIT_TEST_DB_TEMPLATE=1` 이면 시험 DB 를 템플릿(PostgreSQL)·덤프(MySQL)에서 만든다
+    (tests/db_template.py). `KIT_TEST_DB_TEMPLATE_STATUS=<파일>` 은 덤프 되살리기(tools/pgtpl.sh·
+    mytpl.sh)가 끝날 때 생긴다."""
     from django.db import connection
 
     if os.environ.get("KIT_TEST_WAIT_DB"):
@@ -722,12 +723,23 @@ def django_db_modify_db_settings(
                     if time.monotonic() > deadline:
                         raise
                     time.sleep(0.2)  # wait-allow — DB 가 뜰 때까지 다시 재는 간격
-    if os.environ.get("KIT_TEST_DB_TEMPLATE") and connection.vendor == "postgresql":
+    if os.environ.get("KIT_TEST_DB_TEMPLATE") and connection.vendor in ("postgresql", "mysql"):
         from tests import db_template
 
         _await_file(os.environ.get("KIT_TEST_DB_TEMPLATE_STATUS"))
+        use = db_template.use if connection.vendor == "postgresql" else db_template.use_mysql
         with django_db_blocker.unblock():
-            db_template.use(connection)
+            use(connection)
+
+
+@pytest.fixture(scope="session")
+def django_db_keepdb(django_db_keepdb: bool) -> bool:
+    """MySQL 덤프 길에서는 이미 만들어진 시험 DB 를 그대로 쓴다(지우고 다시 만들면 헛일이다)."""
+    from django.db import connection
+
+    return django_db_keepdb or bool(
+        os.environ.get("KIT_TEST_DB_TEMPLATE") and connection.vendor == "mysql"
+    )
 
 
 def _await_file(path: str | None) -> None:

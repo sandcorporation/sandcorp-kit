@@ -1,4 +1,4 @@
-"""PostgreSQL 시험 DB 를 마이그레이션하지 않고 템플릿에서 복제한다.
+"""시험 DB 를 마이그레이션하지 않고 만든다: PostgreSQL 은 템플릿 복제, MySQL 은 덤프 싣기.
 
 시험 DB 만들기의 거의 전부는 마이그레이션 상태 렌더링(파이썬 CPU)이다 — 로컬 4.7초,
 템플릿에서 복제하면 0.2초. `KIT_TEST_DB_TEMPLATE=1` 이고 PostgreSQL 일 때만 쓴다.
@@ -7,6 +7,9 @@
 템플릿은 복제만 되고 시험은 거기에 쓰지 않는다(`--reuse-db` 가 아니다).
 CI 는 `tools/pgtpl.sh` 가 지난 덤프를 되살리고 main 에서만 새 덤프를 저장한다.
 
+MySQL 은 `tools/mytpl.sh` 가 덤프를 시험 DB 이름에 바로 싣고, 그 DB 를 그대로 쓴다(keepdb). 덤프는
+migrate 직후(시험이 자료를 건드리기 전)에 남긴다. 로컬 6.5초 → 0.8초.
+
 `python -m tests.db_template` 은 해시를 찍는다(CI 의 캐시 키).
 """
 
@@ -14,6 +17,8 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import os
+import subprocess
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -92,24 +97,46 @@ def _exists(connection: Any, name: str) -> bool:
         return cursor.fetchone() is not None
 
 
-def _build(connection: Any, name: str) -> None:
-    """Django 의 보통 길(CREATE → migrate)을 템플릿 이름으로 한 번 돈다. 다 된 뒤에 이름을 바꿔
-    중간에 실패한 반쪽 DB 가 템플릿 이름을 갖지 않게 한다."""
+def _create(connection: Any, name: str | None, **kwargs: Any) -> None:
+    """Django 의 보통 길(CREATE → migrate)을 한 번 돌고 연결 설정을 되돌린다."""
     from django.conf import settings
 
-    building = f"{name}_new"
-    quote = connection.ops.quote_name
     test = connection.settings_dict["TEST"]
     original, original_test = connection.settings_dict["NAME"], test.get("NAME")
-    test["NAME"] = building
+    test["NAME"] = name or original_test
     # 5.2 는 기본이 직렬화라 끄고, 6.0 부터는 기본이 안 하며 인자를 주면 폐기 경고(=오류)다.
-    options: dict[str, Any] = {"serialize": False} if django.VERSION < (6, 0) else {}
+    if django.VERSION < (6, 0):
+        kwargs["serialize"] = False
     try:
-        connection.creation.create_test_db(verbosity=0, autoclobber=True, **options)
+        connection.creation.create_test_db(verbosity=0, **kwargs)
     finally:
         connection.close()
         connection.settings_dict["NAME"] = settings.DATABASES[connection.alias]["NAME"] = original
         test["NAME"] = original_test
+
+
+def use_mysql(connection: Any) -> None:
+    """시험 DB 가 이미 있으면(덤프에서 실렸다) 그대로 두고, 없으면 만들어 덤프를 남긴다. 부르는
+    쪽은 pytest 가 이 DB 를 지우고 다시 만들지 않게 keepdb 를 켠다."""
+    name = connection.creation._get_test_db_name()
+    with connection._nodb_cursor() as cursor:
+        cursor.execute("SELECT 1 FROM information_schema.schemata WHERE schema_name = %s", [name])
+        if cursor.fetchone() is not None:
+            return
+    _create(connection, None, keepdb=True)
+    folder = os.environ.get("KIT_TEST_DB_DUMP_DIR")
+    if folder:
+        script = str(ROOT.parent / "tools" / "mytpl.sh")
+        container = os.environ["KIT_TEST_DB_CONTAINER"]
+        subprocess.run(["bash", script, "save", container, folder, name], check=False)
+
+
+def _build(connection: Any, name: str) -> None:
+    """템플릿 이름으로 한 번 만든다. 다 된 뒤에 이름을 바꿔 중간에 실패한 반쪽 DB 가 템플릿 이름을
+    갖지 않게 한다."""
+    building = f"{name}_new"
+    quote = connection.ops.quote_name
+    _create(connection, building, autoclobber=True)
     with connection._nodb_cursor() as cursor:
         cursor.execute(f"ALTER DATABASE {quote(building)} RENAME TO {quote(name)}")
 
