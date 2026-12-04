@@ -91,7 +91,7 @@ jobs:
           echo "DB_HOST=$RUNNER_TEMP/dbsock" >> "$GITHUB_ENV"
           (docker run -d --name ci-db --network host --tmpfs /var/lib/postgresql/data \
           -v "$RUNNER_TEMP/dbsock:/var/run/postgresql" -e POSTGRES_HOST_AUTH_METHOD=trust postgres:${{ matrix.db }} \
-          -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c jit=off \
+          -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c jit=off -c deadlock_timeout=50ms \
           >"$RUNNER_TEMP/ci-db.log" 2>&1 &)
       # Redis 서비스 컨테이너(상태 백엔드 계약 시험용, 새 작업·칸 없음). 같은 방식으로 백그라운드에 띄운다.
       - name: Redis 띄우기(백그라운드)
@@ -130,9 +130,9 @@ jobs:
       - run: ../tools/ci-static.sh start
       - name: Redis 준비 기다리기
         run: |
-          for _ in $(seq 120); do
+          for _ in $(seq 600); do
             [ "$(docker exec ci-redis redis-cli ping 2>/dev/null)" = PONG ] && exit 0
-            sleep 0.5
+            sleep 0.1
           done
           cat "$RUNNER_TEMP/ci-redis.log"; docker ps -a; docker logs ci-redis 2>&1 | tail -20; exit 1
       # 느린 시험 30 개(--durations)와 칸별 시험 수·본문 CPU 상위(junit)를 로그·요약에 남긴다(#150).
@@ -441,17 +441,17 @@ jobs:
       - name: Django·Next 준비 기다리기
         run: |
           ready=
-          for _ in $(seq 120); do
+          for _ in $(seq 600); do
             curl -sf -o /dev/null http://127.0.0.1:8765/healthz && ready=1 && break
             kill -0 "$(cat "$RUNNER_TEMP/django.pid")" 2>/dev/null || break
-            sleep 0.5
+            sleep 0.1
           done
           [ -n "$ready" ] || { tail -40 "$RUNNER_TEMP/django.log"; exit 1; }
           for theme_port in t1-classic:3101 t2-minimal:3102 t3-dark:3103 t4-dense:3104 t5-mobile:3105; do
             ready=
-            for _ in $(seq 120); do
+            for _ in $(seq 600); do
               curl -sf -o /dev/null "http://localhost:${theme_port#*:}/login" && ready=1 && break
-              sleep 0.5
+              sleep 0.1
             done
             [ -n "$ready" ] || { tail -40 "$RUNNER_TEMP/next-${theme_port%%:*}.log"; exit 1; }
           done
@@ -464,13 +464,13 @@ jobs:
       # 같은 포트(빌드에 박힌 넘길 곳)를 쓰므로 위 Django 를 먼저 내린다.
       - run: |
           kill -- -"$(cat "$RUNNER_TEMP/django.pid")"
-          for _ in $(seq 120); do [ -f "$RUNNER_TEMP/public.status" ] && break; sleep 0.5; done
+          for _ in $(seq 600); do [ -f "$RUNNER_TEMP/public.status" ] && break; sleep 0.1; done
           [ "$(cat "$RUNNER_TEMP/public.status")" = 0 ] || { cat "$RUNNER_TEMP/public.log"; exit 1; }
           # 미리 띄운 공개 모드 Next(3201)도 응답할 때까지(고정 sleep 없이) — 설정이 받는 서버다.
           ready=
-          for _ in $(seq 120); do
+          for _ in $(seq 600); do
             curl -sf -o /dev/null http://localhost:3201/login && ready=1 && break
-            sleep 0.5
+            sleep 0.1
           done
           [ -n "$ready" ] || { tail -40 "$RUNNER_TEMP/next-public.log"; exit 1; }
           npx playwright test -c playwright.public.config.ts
@@ -479,6 +479,14 @@ jobs:
           KIT_E2E_PUBLIC: prepared
           KIT_E2E_NEXT_UP: "1"
       # 프로젝트·spec 별 시간 합을 PR 요약에(웹 칸 크리티컬 패스, #192). 요약이 실패해도 작업은 실패하지 않는다.
+      # 띄워 둔 서버를 직접 내린다 — 남겨 두면 러너가 잡 끝에서 고아 프로세스를 정리하느라 수십 초를 더 쓴다(run 47236111909:
+      # 단계는 160초에 끝났는데 잡은 3분을 넘겨 취소됐다).
+      - if: always()
+        run: |
+          pkill -f 'next start' || true
+          pkill -f 'next-server' || true
+          pkill -f 'serve-django' || true
+          pkill -f 'manage.py' || true
       - if: always()
         working-directory: django/example/web
         run: python3 ../../../tools/playwright_report.py playwright-report.json >> "$GITHUB_STEP_SUMMARY" || true
@@ -547,9 +555,9 @@ jobs:
         run: KIT_VENDOR_DEPS_CACHE="$HOME/.cache/kit-vendor-deps" tools/kit-vendor demo "$RUNNER_TEMP/demo" --with-deps
       - name: 시험 이미지 기다리기
         run: |
-          for _ in $(seq 240); do
+          for _ in $(seq 1200); do
             [ -f "$RUNNER_TEMP/image.status" ] && break
-            sleep 0.5
+            sleep 0.1
           done
           cat "$RUNNER_TEMP/image.log"
           [ "$(cat "$RUNNER_TEMP/image.status")" = 0 ]
@@ -574,6 +582,12 @@ jobs:
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@v7.0.1
+      # 이미지 받기(약 12초)는 설치·묶음 만들기와 겹친다. 올릴 때는 이미 받아 둔 이미지를 쓴다.
+      - name: 이미지 미리 받기(백그라운드)
+        run: |
+          for image in postgres:16 caddy:2 mailhog/mailhog python:3.12-slim docker/dockerfile:1; do
+            docker pull -q "$image" > /dev/null 2>&1 &
+          done
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: "3.12"
@@ -581,14 +595,31 @@ jobs:
         with:
           node-version: "22"
       - run: corepack enable
-      - uses: actions/cache@v6.1.0
+      # 납품 묶음 잡과 같은 두 캐시(키 공유): 묶음 만들기의 ui 빌드·제3자 의존성 받기를 건너뛴다.
+      - id: uidist
+        uses: actions/cache@v6.1.0
+        with:
+          path: ui/dist
+          key: ui-dist-node22-${{ hashFiles('ui/**', '!ui/node_modules/**', '!ui/dist/**', '!ui/test/**', '!ui/visual/**') }}
+      - if: steps.uidist.outputs.cache-hit != 'true'
+        uses: actions/cache@v6.1.0
         with:
           path: |
             ~/.local/share/pnpm/store
             ~/.cache/node/corepack
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
+      - id: week
+        run: echo "week=$(date +%G-W%V)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6.1.0
+        with:
+          path: ~/.cache/kit-vendor-deps
+          key: vendor-deps-${{ steps.week.outputs.week }}-${{ hashFiles('django/pyproject.toml', 'django/example/**/package.json', 'tools/kit_vendor.py') }}
+          restore-keys: vendor-deps-${{ steps.week.outputs.week }}-
       - run: bash -n ops/backup.sh ops/restore-check.sh ops/e2e.sh
-      - run: tools/kit-vendor demo "$RUNNER_TEMP/demo" --with-deps
+      - name: 묶음 만들기
+        env:
+          KIT_VENDOR_UI_DIST: ${{ steps.uidist.outputs.cache-hit == 'true' && 'reuse' || '' }}
+        run: KIT_VENDOR_DEPS_CACHE="$HOME/.cache/kit-vendor-deps" tools/kit-vendor demo "$RUNNER_TEMP/demo" --with-deps
       - name: .env 만들기
         working-directory: ${{ runner.temp }}/demo
         run: |

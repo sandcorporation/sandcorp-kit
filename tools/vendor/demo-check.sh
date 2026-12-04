@@ -26,20 +26,8 @@ stage 네트워크확인
 echo "== SHA256SUMS"
 stage SHA256SUMS
 
-export TEST_CPU_LIMIT=1.5 GIT_SSH_COMMAND=false
-if [ "$mode" = online ]; then
-  rm -rf vendor/wheelhouse vendor/npm-cache
-  uv sync --locked
-else
-  # uv sync 는 잠금의 PyPI 주소로만 받는다 — 잠금을 그대로(판·해시) 내보내 휠하우스에서 깐다.
-  uv export --frozen --format requirements-txt --all-groups --no-emit-project -q -o /tmp/requirements.txt
-  uv venv -q
-  uv pip sync --offline --no-index --find-links vendor/wheelhouse /tmp/requirements.txt
-fi
-# .pyc 를 미리 만든다(새 venv 라 시험이 첫 import 마다 컴파일한다, #161).
-uv run --no-sync python -m compileall -q -j 0 . > /dev/null 2>&1 || true
-stage 파이썬설치
-# npm 설치는 백엔드 시험과 겹친다 — 시험은 코어 하나라 두 컨테이너가 코어 넷을 나눠도 남는다(#241). 로그는
+if [ "$mode" = online ]; then rm -rf vendor/wheelhouse vendor/npm-cache; fi
+# npm 설치는 파이썬 설치·백엔드 시험과 겹친다 — 시험은 코어 하나라 코어 넷을 나눠도 남는다(#241). 로그는
 # 따로 받아 끝난 뒤에 찍는다.
 (cd web && if [ "$mode" = online ]; then
   # 공개 레지스트리 요청이 멈추면 작업 한도(3분)까지 먹는다(#229) — 요청 하나는 20초에서 끊고 한 번만 다시 한다.
@@ -51,6 +39,18 @@ else
   npm ci --offline --no-audit --no-fund --cache ../vendor/npm-cache
 fi) > /tmp/npm.log 2>&1 &
 npm_pid=$!
+export TEST_CPU_LIMIT=1.5 GIT_SSH_COMMAND=false
+if [ "$mode" = online ]; then
+  uv sync --locked
+else
+  # uv sync 는 잠금의 PyPI 주소로만 받는다 — 잠금을 그대로(판·해시) 내보내 휠하우스에서 깐다.
+  uv export --frozen --format requirements-txt --all-groups --no-emit-project -q -o /tmp/requirements.txt
+  uv venv -q
+  uv pip sync --offline --no-index --find-links vendor/wheelhouse /tmp/requirements.txt
+fi
+# .pyc 를 미리 만든다(새 venv 라 시험이 첫 import 마다 컴파일한다, #161).
+uv run --no-sync python -m compileall -q -j 0 . > /dev/null 2>&1 || true
+stage 파이썬설치
 # 데모 pytest 전체는 완전 차단 모드에서만 돈다 — 두 모드는 같은 잠금(판·해시)을 깔고, 휠하우스로 까는 쪽이
 # 더 빡빡하다. 공개 레지스트리 쪽은 설정 점검과 시험 수집(import 가능)만 본다(#241).
 if [ "$mode" = online ]; then
@@ -103,19 +103,19 @@ stage 린트타입빌드
 # 미리 띄운 서버가 응답할 때까지 기다린다 — 아직 응답하지 않는 서버를 Playwright 가 또 띄우려다 포트가
 # 부딪치지 않게 여기서 먼저 확인한다. 고정 sleep 은 없다.
 ready=""
-for _ in $(seq 240); do
+for _ in $(seq 1200); do
   probe http://127.0.0.1:8765/healthz && ready=1 && break
   kill -0 "$django" 2>/dev/null || break
-  sleep 0.5
+  sleep 0.1
 done
 [ -n "$ready" ] || { dump_logs; exit 1; }
 for theme in $themes_list; do
   ready=""
-  for _ in $(seq 240); do
+  for _ in $(seq 1200); do
     probe "http://localhost:$(port_of "$theme")/login" && ready=1 && break
     # 서버가 벌써 죽었으면 작업 한도까지 기다리지 않고 로그를 찍고 끝낸다.
     kill -0 "$(cat "/tmp/next-$theme.pid")" 2>/dev/null || break
-    sleep 0.5
+    sleep 0.1
   done
   [ -n "$ready" ] || { echo "Next 서버($theme)가 응답하지 않는다"; dump_logs; exit 1; }
 done

@@ -209,14 +209,16 @@ def test_expired_visitor_space_is_gone_and_swept(public: dict[str, object]) -> N
     assert Student._base_manager.count() == 0  # check_tenancy: allow
 
 
-def test_forged_visitor_cookie_is_ignored(public: dict[str, object]) -> None:
+def test_forged_visitor_cookie_is_ignored(public: dict[str, object], bare_seed: None) -> None:
     browser = _browser()
     browser.cookies[conf.COOKIE] = "hanbit"
     call_command("demo_seed", password=PASSWORD)
     assert browser.get("/api/bookings", headers={"X-Tenant": "hanbit"}).status_code in DENIED
 
 
-def test_tenant_header_alone_never_picks_a_tenant(public: dict[str, object]) -> None:
+def test_tenant_header_alone_never_picks_a_tenant(
+    public: dict[str, object], bare_seed: None
+) -> None:
     call_command("demo_seed", password=PASSWORD)
     response = _browser().get("/api/bookings", headers={"X-Tenant": "hanbit"})
     assert response.status_code in DENIED
