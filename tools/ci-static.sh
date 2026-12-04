@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# DB 칸의 정적 검사(ruff·mypy·키트 AST 검사·시험의 대기/시계·마이그레이션 누락)를 서로 겹쳐 돌린다. 하나라도 실패하면 실패. `django/` 에서 부른다.
+# DB 칸의 정적 검사(ruff·mypy·부수효과 AST 검사·마이그레이션 누락)를 서로 겹쳐 돌린다. 하나라도 실패하면 실패. `django/` 에서 부른다.
 #   ci-static.sh bytecode  새 venv 의 .pyc 를 병렬로 미리 만든다(로컬 1초 안팎, CI 5초대). 새 러너의 venv 는 .pyc 가 없어
 #                          시험이 첫 import 마다 컴파일해 전체 시험이 약 10% 느렸다(로컬 8.5초, #161).
 #   ci-static.sh start     검사를 백그라운드로 띄운다 — 시험과 겹쳐 시험 앞 4~6초가 준다. 검사는 가장 낮은 우선순위(nice 19)로
@@ -15,17 +15,15 @@ need_runner_temp() {
   [ -n "${RUNNER_TEMP:-}" ] || { echo "ci-static.sh $mode 는 RUNNER_TEMP 가 필요하다" >&2; exit 2; }
   dir="$RUNNER_TEMP/ci-static"
 }
-names=(ruff-check ruff-format mypy tenancy transitions effects adapters clients test-time migrations)
+# 테넌트 격리·상태 쓰기·어댑터·클라이언트·시험 대기/시계 검사는 여기 두지 않는다 — 같은 칸의 pytest 가 저장소
+# 전체를 같은 검사기로 훑는다(`tests/test_ci_scripts.py` 가 그 시험이 있는지 본다). 두 번 돌리면 pytest 기동·수집과
+# 코어를 다툰다.
+names=(ruff-check ruff-format mypy effects migrations)
 cmds=(
   "uv run --no-sync ruff check . ../tools"
   "uv run --no-sync ruff format --check . ../tools"
   "uv run --no-sync mypy"
-  "uv run --no-sync python ../tools/check_tenancy.py src example"
-  "uv run --no-sync python ../tools/check_transitions.py src example"
   "uv run --no-sync python ../tools/check_effects.py src example"
-  "uv run --no-sync python ../tools/check_adapters.py src example"
-  "uv run --no-sync python ../tools/check_clients.py src example"
-  "uv run --no-sync python ../tools/check_test_time.py"
   # 모델과 마이그레이션이 어긋나면 실패. DB 칸의 접속 환경을 지우고 SQLite 메모리로 본다(서버 없이).
   "env -u DB_NAME DB_ENGINE=sqlite PYTHONPATH=example:. uv run --no-sync python -m django makemigrations --check --dry-run --skip-checks --settings=tests.settings"
 )

@@ -26,10 +26,7 @@ def test_playwright_version_is_one_value() -> None:
 
 
 def test_test_images_are_pinned_by_digest() -> None:
-    """DB·Redis·납품 시험 이미지.
-
-    납품되는 `ops/` 의 compose 는 고객이 판을 갱신하므로 대상이 아니다.
-    """
+    """DB·Redis·납품 시험 이미지."""
     dockerfile = _read("tools/vendor/Dockerfile")
     refs = re.findall(r"^FROM (\S+)", dockerfile, re.M)
     refs += re.findall(r"^COPY --from=(\S+)", dockerfile, re.M)
@@ -40,3 +37,41 @@ def test_test_images_are_pinned_by_digest() -> None:
     assert [ref for ref in [*refs, *redis] if not DIGEST.search(ref)] == []
     # DB 컨테이너의 이미지는 행렬 칸(tools/ci_gate.py)이 준다.
     assert workflow.count("${{ matrix.image }}") == 2
+
+
+def test_ops_images_are_pinned_and_ci_pulls_the_same_digests() -> None:
+    """운영 묶음의 이미지. `minio/minio` 는 공개 레지스트리에서 더 받을 수 없어 고정할 digest 가
+    없다."""
+    compose = _read("ops/django/compose.yml") + _read("ops/django/compose.e2e.yml")
+    refs = [
+        re.sub(r"^\$\{\w+:-(.*)\}$", r"\1", ref)
+        for ref in re.findall(r"^\s+(?:image|PYTHON_IMAGE): (\S+)$", compose, re.M)
+        if "KIT_IMAGE" not in ref and ref != "minio/minio"
+    ]
+    dockerfile = _read("ops/django/Dockerfile")
+    refs += re.findall(r"^ARG PYTHON_IMAGE=(\S+)", dockerfile, re.M)
+    workflow = _read(".github/workflows/pr-check.yml")
+    mirrored = re.findall(r"^\s+KIT_\w+_IMAGE: mirror\.gcr\.io/(?:library/)?(\S+)$", workflow, re.M)
+
+    assert [ref for ref in re.findall(r"^FROM (\S+)", dockerfile, re.M)] == ["${PYTHON_IMAGE}"] * 2
+    assert len(refs) == 5 and [ref for ref in refs if not DIGEST.search(ref)] == []
+    assert sorted(mirrored) == sorted(set(refs))
+
+
+def test_actions_are_pinned_by_commit_and_checkout_drops_the_token() -> None:
+    for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+        text = path.read_text(encoding="utf-8")
+        uses = re.findall(r"uses: (\S+)", text)
+        assert uses, path.name
+        assert [ref for ref in uses if not re.search(r"@[0-9a-f]{40}$", ref)] == [], path.name
+        assert text.count("persist-credentials: false") == text.count("uses: actions/checkout@")
+        assert re.search(r"^permissions:\n  contents: read$", text, re.M), path.name
+
+
+def test_ci_prunes_the_uv_cache_and_checks_browser_libraries() -> None:
+    workflow = _read(".github/workflows/pr-check.yml")
+    setups = workflow.count("uses: astral-sh/setup-uv@")
+
+    assert setups > 0 and workflow.count("prune-cache: true") == setups
+    install = workflow.index("npx playwright install --only-shell chromium")
+    assert 'libs="$(ldd "$shell")"' in workflow[install : install + 600]

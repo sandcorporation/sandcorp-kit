@@ -92,6 +92,25 @@ def test_pgtpl_failed_save_leaves_no_dump(env: dict[str, str], tmp_path: Path) -
     assert list(tmp_path.glob("template.dump*")) == []
 
 
+# `ci-static.sh` 가 돌리지 않는 검사기 → 저장소 전체를 훑는 시험.
+REPOSITORY_SCANS = {
+    "check_tenancy": "test_kit_and_demo_code_have_no_violations",
+    "check_transitions": "test_repo_state_writes_match_moves_list",
+    "check_adapters": "test_repository_is_clean",
+    "check_clients": "test_the_repository_passes",
+    "check_test_time": "test_repository_tests_do_not_depend_on_time",
+}
+
+
+@pytest.mark.parametrize(("checker", "scan"), sorted(REPOSITORY_SCANS.items()))
+def test_checker_left_out_of_ci_static_is_run_by_a_repository_scan(checker: str, scan: str) -> None:
+    static = (TOOLS / "ci-static.sh").read_text(encoding="utf-8")
+    tests = (Path(__file__).parent / f"test_{checker}.py").read_text(encoding="utf-8")
+
+    assert f"{checker}.py" not in static
+    assert f"def {scan}(" in tests
+
+
 @pytest.mark.parametrize(("status", "code"), [("0", 0), ("100", 1)])
 def test_wait_apt_returns_the_install_result(
     env: dict[str, str], tmp_path: Path, status: str, code: int

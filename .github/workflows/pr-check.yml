@@ -45,8 +45,9 @@ jobs:
           case "$HEAD_REF" in
             exp/*) echo "::error::exp/ 갈래는 실험용이라 병합하지 않는다 — 평소 갈래에서 PR 을 다시 낸다"; exit 1 ;;
           esac
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 2
       - id: plan
         env:
@@ -128,18 +129,21 @@ jobs:
               > "$RUNNER_TEMP/apt.log" 2>&1
             echo $? > "$RUNNER_TEMP/apt.status"
           ) > /dev/null 2>&1 &
-      - uses: actions/checkout@v7.0.1
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: ${{ matrix.python }}
           save-cache: ${{ github.event_name != 'pull_request' }}
+          prune-cache: true
       - run: uv sync --locked --no-default-groups --group dev --group ${{ matrix.group }} --group postgres
       # 템플릿 덤프(tools/pgtpl.sh): 키에 스키마를 정하는 파일의 해시 — 낡은 덤프는 쓰이지 않는다. 되살리기는
       # DB 가 뜨는 대로 백그라운드에서 하고, 덤프가 없으면 pytest 가 migrate 로 템플릿을 만든다.
       - id: pgtpl
         run: echo "fp=$(uv run --no-sync python -m tests.db_template)" >> "$GITHUB_OUTPUT"
       - id: pgtpl-cache
-        uses: actions/cache/restore@v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/pgtpl
           key: pgtpl-${{ matrix.db }}-${{ matrix.django }}-${{ matrix.python }}-${{ steps.pgtpl.outputs.fp }}
@@ -149,7 +153,7 @@ jobs:
       # mypy 증분 캐시 — 바뀐 파일만 다시 검사한다(캐시가 없으면 전부). 저장은 검사 결과를 확인한 뒤(시험 뒤) always() 라서
       # 시험이 실패·시간 초과여도 남는다.
       - id: mypy
-        uses: actions/cache/restore@v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: django/.mypy_cache
           key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ hashFiles('django/uv.lock') }}
@@ -197,7 +201,7 @@ jobs:
         name: 정적 검사 결과
         run: ../tools/ci-static.sh wait
       - if: always() && github.event_name != 'pull_request' && steps.mypy.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: django/.mypy_cache
           key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ hashFiles('django/uv.lock') }}
@@ -205,7 +209,7 @@ jobs:
         name: 시험 DB 템플릿 덤프
         run: ../tools/pgtpl.sh save ci-db "$RUNNER_TEMP/pgtpl" "kit_tpl_${{ steps.pgtpl.outputs.fp }}"
       - if: github.event_name != 'pull_request' && steps.pgtpl-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/pgtpl
           key: ${{ steps.pgtpl-cache.outputs.cache-primary-key }}
@@ -250,35 +254,39 @@ jobs:
           --skip-log-bin --performance-schema=OFF --innodb-flush-log-at-trx-commit=0 \
           --innodb-doublewrite=OFF --skip-name-resolve \
           >"$RUNNER_TEMP/ci-db.log" 2>&1 &)
-      # mysqlclient 를 빌드할 헤더와 문서 렌더러의 HarfBuzz 부분집합 라이브러리(아래 PostgreSQL 칸과 같은
-      # 까닭) — 러너 이미지의 패키지 목록으로 먼저 깔고, 안 되면 목록을 새로 받아 다시 깐다. 체크아웃·uv
-      # 설치와 겹쳐 백그라운드로 돈다(uv 가 휠을 빌드할 때와 시험 앞에서 기다린다).
+      # 문서 렌더러의 HarfBuzz 부분집합 라이브러리(위 PostgreSQL 칸과 같은 까닭) — 러너 이미지의 패키지 목록으로
+      # 먼저 깔고, 안 되면 목록을 새로 받아 다시 깐다. mysqlclient 를 빌드할 헤더는 여기서 깔지 않는다: 휠이 uv
+      # 캐시에 있으면 필요 없고, 설치가 MySQL 초기화·pytest 기동과 겹쳐 코어·디스크를 다툰다.
       - name: apt 설치(백그라운드)
         working-directory: .
         run: |
-          pkgs="pkg-config default-libmysqlclient-dev libharfbuzz-subset0"
-          # shellcheck disable=SC2086 # pkgs 는 낱말로 나눈다
           (
-            (sudo apt-get install -yq --no-install-recommends $pkgs \
-              || (sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends $pkgs)) \
+            (sudo apt-get install -yq --no-install-recommends libharfbuzz-subset0 \
+              || (sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends libharfbuzz-subset0)) \
               > "$RUNNER_TEMP/apt.log" 2>&1
             echo $? > "$RUNNER_TEMP/apt.status"
           ) > /dev/null 2>&1 &  # 단계가 하위 셸의 출력을 기다리지 않게(그대로 두면 6초를 막았다)
-      - uses: actions/checkout@v7.0.1
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: ${{ matrix.python }}
           save-cache: ${{ github.event_name != 'pull_request' }}
+          prune-cache: true
       # mysqlclient 휠이 uv 캐시에 있으면 헤더 없이 깔린다(러너에 libmysqlclient.so.21 이 있다). 새로 빌드해야
-      # 해서 실패할 때만 apt 를 기다려 다시 한다.
-      - name: uv sync(apt 는 휠을 빌드할 때만 기다린다)
+      # 해서 실패할 때만 헤더를 받아 다시 한다(앞의 apt 가 끝난 뒤 — dpkg 잠금).
+      - name: uv sync(빌드 헤더는 휠을 빌드할 때만 받는다)
         run: |
           sync() { uv sync --locked --no-default-groups --group dev --group ${{ matrix.group }} --group mysql; }
           sync && exit 0
-          ../tools/ci-wait-apt.sh && sync
+          ../tools/ci-wait-apt.sh
+          headers() { sudo apt-get install -yq --no-install-recommends pkg-config default-libmysqlclient-dev; }
+          headers || { sudo apt-get update -q && headers; }
+          sync
       # mypy 증분 캐시 — 바뀐 파일만 다시 검사한다(캐시가 없으면 전부). 저장은 시험이 끝난 뒤(실패여도)에 한다.
       - id: mypy
-        uses: actions/cache/restore@v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: django/.mypy_cache
           key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ hashFiles('django/uv.lock') }}
@@ -310,7 +318,7 @@ jobs:
         name: 정적 검사 결과
         run: ../tools/ci-static.sh wait
       - if: always() && github.event_name != 'pull_request' && steps.mypy.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: django/.mypy_cache
           key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ hashFiles('django/uv.lock') }}
@@ -332,11 +340,14 @@ jobs:
       run:
         working-directory: django
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: "3.12"
           save-cache: ${{ github.event_name != 'pull_request' }}
+          prune-cache: true
       - run: uv sync --locked --no-default-groups ${{ matrix.extras }}
       - run: uv run --no-sync python ../tools/check_extras.py ${{ matrix.combo }}
 
@@ -354,11 +365,14 @@ jobs:
       run:
         working-directory: django
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: "3.12"
           save-cache: ${{ github.event_name != 'pull_request' }}
+          prune-cache: true
       - run: uv sync --locked --no-default-groups --group dev
       - run: uv run --no-sync pytest tests/test_kit_vendor.py -k design_section_9 --assert=plain
 
@@ -376,14 +390,16 @@ jobs:
       run:
         working-directory: ui
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
       - run: corepack enable
       # 캐시 저장은 PR 이 아닌 실행(main)만 — PR 은 복원만 한다.
       - id: pnpm
-        uses: actions/cache/restore@v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.local/share/pnpm/store
@@ -395,7 +411,7 @@ jobs:
           echo "COREPACK_ENABLE_NETWORK=0" >> "$GITHUB_ENV"
       - run: pnpm install --frozen-lockfile
       - if: github.event_name != 'pull_request' && steps.pnpm.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.local/share/pnpm/store
@@ -417,11 +433,14 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: "3.13"
           save-cache: ${{ github.event_name != 'pull_request' }}
+          prune-cache: true
       # 시험용 Django(마이그레이션·씨앗)를 맨 먼저 띄운다 — 뒤의 Node 설치·캐시 복원·빌드와 겹친다(이 준비가 20초 안팎으로
       # 잡의 가장 긴 줄이다). 공개 모드 Django 의 파일 DB(씨앗·점검)도 미리 만들어 둔다. 값은 playwright.config.ts 와
       # 같다. 씨앗과 서버는 데모 시각 기준점(DEMO_STARTED)을 나눠 쓴다.
@@ -437,7 +456,7 @@ jobs:
           echo $! > "$RUNNER_TEMP/django.pid"
           (KIT_E2E_PUBLIC=prepare django/example/web/e2e/serve-public.sh > "$RUNNER_TEMP/public.log" 2>&1;
             echo $? > "$RUNNER_TEMP/public.status") &
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
       - run: corepack enable
@@ -451,7 +470,7 @@ jobs:
       # 키가 바뀐 첫 run 의 빌드 캐시가 그 키의 것으로 남는다.
       # 저장은 PR 이 아닌 실행(main)만, 시험이 통과한 뒤 — 그때 Next 빌드 캐시까지 담긴다.
       - id: tools
-        uses: actions/cache/restore@v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.local/share/pnpm/store
@@ -471,7 +490,7 @@ jobs:
       # 옛 UI 로 도는 것을 막는다(그 PR 은 npm ci 약 17초를 낸다. 복사본만 따로 깔면 npm 이 ui/ 를 묶는
       # 규칙(files·의존성)을 흉내 내야 해서 키 쪽이 안전하다).
       - id: nm
-        uses: actions/cache/restore@v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: django/example/web/node_modules
           key: web-nm-node22-${{ hashFiles('django/example/web/package-lock.json') }}-${{ hashFiles('ui/**', '!ui/node_modules/**', '!ui/dist/**', '!ui/test/**', '!ui/visual/**') }}
@@ -495,11 +514,15 @@ jobs:
             setsid django/example/web/e2e/ci-build.sh > "$RUNNER_TEMP/ci-build.log" 2>&1 &
           fi
           (cd django/example/web && npx playwright install --only-shell chromium)
+          # 러너에 시스템 의존성을 깔지 않으므로, 빠진 라이브러리는 여기서 이름으로 드러낸다(시험 실패 전에).
+          shell="$(echo ~/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell)"
+          libs="$(ldd "$shell")"
+          if grep 'not found' <<< "$libs"; then echo "브라우저의 시스템 라이브러리가 없다"; exit 1; fi
           wait "$fonts"
           [ "$(cat "$RUNNER_TEMP/fonts.status")" = 0 ] || { cat "$RUNNER_TEMP/fonts.log"; exit 1; }
           echo "FONTCONFIG_FILE=$(cat "$RUNNER_TEMP/fonts.out")" >> "$GITHUB_ENV"
       - if: github.event_name != 'pull_request' && steps.nm.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: django/example/web/node_modules
           key: ${{ steps.nm.outputs.cache-primary-key }}
@@ -566,7 +589,7 @@ jobs:
           KIT_E2E_PUBLIC: prepared
           KIT_E2E_NEXT_UP: "1"
       - if: github.event_name != 'pull_request' && steps.tools.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.local/share/pnpm/store
@@ -590,7 +613,7 @@ jobs:
       - if: failure()
         run: tail -60 "$RUNNER_TEMP/django.log" || true
       - if: failure()
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-report
           # 시각 기준선이 어긋나면 test-results 의 *-actual.png 로 기준선을 바꾼다(대표 승인).
@@ -610,18 +633,21 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # 시험 이미지(Playwright 판, 이미지 받기가 길다)는 체크아웃 직후 백그라운드로 시작해 설치·묶음 만들기와
       # 겹친다. 두 모드(공개 레지스트리·완전 차단)도 컨테이너가 따로라 한 번에 돈다.
       - name: 시험 이미지 만들기(백그라운드)
         run: >-
           (tools/vendor-check.sh --image > "$RUNNER_TEMP/image.log" 2>&1;
           echo $? > "$RUNNER_TEMP/image.status") > /dev/null 2>&1 &
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: "3.12"
           save-cache: ${{ github.event_name != 'pull_request' }}
-      - uses: actions/setup-node@v7.1.0
+          prune-cache: true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
       - run: corepack enable
@@ -630,13 +656,13 @@ jobs:
       # npm 캐시, 레지스트리 왕복 약 20초) — 고객 잠금 해시가 같으면 복사한다(tools/kit_vendor.py `add_deps`). 새
       # 의존성 릴리스가 잠금을 바꾸면 해시가 달라 다시 받고, 이 캐시는 주 단위 키라 오래 묵지 않는다.
       - id: uidist
-        uses: actions/cache/restore@v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ui/dist
           key: ui-dist-node22-${{ hashFiles('ui/**', '!ui/node_modules/**', '!ui/dist/**', '!ui/test/**', '!ui/visual/**') }}
       - id: pnpm
         if: steps.uidist.outputs.cache-hit != 'true'
-        uses: actions/cache/restore@v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.local/share/pnpm/store
@@ -652,7 +678,7 @@ jobs:
         run: echo "week=$(date +%G-W%V)" >> "$GITHUB_OUTPUT"
       # PR 은 저장하지 않으므로 이번 주 항목이 아직 없으면 지난 주 것도 받는다(복사는 잠금 해시가 같을 때만).
       - id: deps
-        uses: actions/cache/restore@v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/kit-vendor-deps
           key: vendor-deps-${{ steps.week.outputs.week }}-${{ hashFiles('django/pyproject.toml', 'django/example/**/package.json', 'tools/kit_vendor.py') }}
@@ -666,21 +692,21 @@ jobs:
         run: KIT_VENDOR_DEPS_CACHE="$HOME/.cache/kit-vendor-deps" tools/kit-vendor demo "$RUNNER_TEMP/demo" --with-deps
       # 묶음 만들기가 채운 캐시를 저장한다 — PR 이 아닌 실행만.
       - if: github.event_name != 'pull_request' && steps.uidist.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ui/dist
           key: ${{ steps.uidist.outputs.cache-primary-key }}
       - if: >-
           github.event_name != 'pull_request' && steps.uidist.outputs.cache-hit != 'true'
           && steps.pnpm.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.local/share/pnpm/store
             ~/.cache/node/corepack
           key: ${{ steps.pnpm.outputs.cache-primary-key }}
       - if: github.event_name != 'pull_request' && steps.deps.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/kit-vendor-deps
           key: ${{ steps.deps.outputs.cache-primary-key }}
@@ -713,31 +739,40 @@ jobs:
     timeout-minutes: 3
     permissions:
       contents: read
+    # compose 의 digest 그대로 Docker Hub 대신 미러에서 받는다.
+    env:
+      KIT_PYTHON_IMAGE: mirror.gcr.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+      KIT_POSTGRES_IMAGE: mirror.gcr.io/library/postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+      KIT_CADDY_IMAGE: mirror.gcr.io/library/caddy:2@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
+      KIT_MAILHOG_IMAGE: mirror.gcr.io/mailhog/mailhog:latest@sha256:8d76a3d4ffa32a3661311944007a415332c4bb855657f4f6c57996405c009bea
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # 이미지 받기(약 12초)는 설치·묶음 만들기와 겹친다. 올릴 때는 이미 받아 둔 이미지를 쓴다.
       - name: 이미지 미리 받기(백그라운드)
         run: |
-          for image in postgres:16 caddy:2 mailhog/mailhog python:3.12-slim; do
+          for image in "$KIT_POSTGRES_IMAGE" "$KIT_CADDY_IMAGE" "$KIT_MAILHOG_IMAGE" "$KIT_PYTHON_IMAGE"; do
             docker pull -q "$image" > /dev/null 2>&1 &
           done
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: "3.12"
           save-cache: ${{ github.event_name != 'pull_request' }}
-      - uses: actions/setup-node@v7.1.0
+          prune-cache: true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
       - run: corepack enable
       # 납품 묶음 잡과 같은 두 캐시(키 공유): 묶음 만들기의 ui 빌드·제3자 의존성 받기를 건너뛴다.
       - id: uidist
-        uses: actions/cache/restore@v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ui/dist
           key: ui-dist-node22-${{ hashFiles('ui/**', '!ui/node_modules/**', '!ui/dist/**', '!ui/test/**', '!ui/visual/**') }}
       - id: pnpm
         if: steps.uidist.outputs.cache-hit != 'true'
-        uses: actions/cache/restore@v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.local/share/pnpm/store
@@ -753,7 +788,7 @@ jobs:
         run: echo "week=$(date +%G-W%V)" >> "$GITHUB_OUTPUT"
       # PR 은 저장하지 않으므로 이번 주 항목이 아직 없으면 지난 주 것도 받는다(복사는 잠금 해시가 같을 때만).
       - id: deps
-        uses: actions/cache/restore@v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/kit-vendor-deps
           key: vendor-deps-${{ steps.week.outputs.week }}-${{ hashFiles('django/pyproject.toml', 'django/example/**/package.json', 'tools/kit_vendor.py') }}
@@ -767,21 +802,21 @@ jobs:
         run: KIT_VENDOR_DEPS_CACHE="$HOME/.cache/kit-vendor-deps" tools/kit-vendor demo "$RUNNER_TEMP/demo" --with-deps
       # 묶음 만들기가 채운 캐시를 저장한다 — PR 이 아닌 실행만.
       - if: github.event_name != 'pull_request' && steps.uidist.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ui/dist
           key: ${{ steps.uidist.outputs.cache-primary-key }}
       - if: >-
           github.event_name != 'pull_request' && steps.uidist.outputs.cache-hit != 'true'
           && steps.pnpm.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.local/share/pnpm/store
             ~/.cache/node/corepack
           key: ${{ steps.pnpm.outputs.cache-primary-key }}
       - if: github.event_name != 'pull_request' && steps.deps.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/kit-vendor-deps
           key: ${{ steps.deps.outputs.cache-primary-key }}
@@ -924,9 +959,10 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 3
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: always()
         with:
+          persist-credentials: false
           sparse-checkout: tools/ci_gate.py
           sparse-checkout-cone-mode: false
       - if: always()
