@@ -17,7 +17,7 @@ from tests.test_ui_list_detail import HANBIT, browser, write
 from sandcorp_kit.ai.providers import FakeProvider, LlmResponse, Usage
 from sandcorp_kit.ai.slots import llm_provider
 from sandcorp_kit.core.clock import FixedClock, use_clock
-from tests.shared import shared_fixture
+from tests.shared_rows import shared_fixture
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -28,7 +28,7 @@ NOW = datetime.fromisoformat("2026-11-28T18:00:00+09:00")
 
 
 def _seed() -> bool:
-    """데모 씨앗을 모듈에서 한 번 심는다(`tests/shared.py`) — 시계는 시험마다 건다."""
+    """데모 씨앗을 모듈에서 한 번 심는다(`shared_rows.py`) — 시계는 시험마다 건다."""
     with use_clock(FixedClock(NOW)):
         call_command("demo_seed", password="pw-for-test")
     return True

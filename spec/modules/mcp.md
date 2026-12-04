@@ -328,7 +328,7 @@ ModelToolset(
 
 ## 시험 도구
 
-`tests/mcp.py`(저장소 시험): `mcp_settings(mcp, resources)`, `kit_token(user, client, tenant, scope=, resource=)`(동의 화면 없이 키트 발급 토큰), `rpc(method, params)`, `post(client, body, token=)`.
+`tests/mcp_helpers.py`(저장소 시험): `mcp_settings(mcp, resources)`, `kit_token(user, client, tenant, scope=, resource=)`(동의 화면 없이 키트 발급 토큰), `rpc(method, params)`, `post(client, body, token=)`.
 두 입구 공용 시험 표: `send(entry, body, …)`(`entry` = `sync`·`async`), 루트 `conftest.py` 의 `mcp_entry` 매개변수가 `ENTRIES` 로 시험을 두 번 돌린다. `app_mcp(**설정)`·`send_as(entry, body, scopes)` 는 주체 해석기로 토큰 없이 주체를 정한다(`tests/mcp_principal.py`).
 `sandcorp_kit.mcp.registry.registered(*tools)` 는 도구를 잠깐 더한다(시험 전용).
 

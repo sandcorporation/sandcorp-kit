@@ -55,7 +55,8 @@ conflicts = [[{ group = "django52" }, { group = "django60" }, { group = "django6
 DJANGO_SETTINGS_MODULE = "tests.settings"
 pythonpath = ["example", "."]
 testpaths = ["tests", "example/tests"]
-addopts = "--strict-markers --strict-config"
+# importlib: 시험 파일을 경로로 불러 모듈 폴더끼리 파일 이름이 같아도 부딪치지 않는다.
+addopts = "--strict-markers --strict-config --import-mode=importlib"
 # 멈춤 방지용 벽시계 한도. 본문 CPU 한도는 conftest.py.
 timeout = 10
 filterwarnings = ["error"]

@@ -32,7 +32,7 @@ from sandcorp_kit.notify.fake import FakeChannel
 from sandcorp_kit.notify.models import Message
 from sandcorp_kit.perm.effective import membership_scopes
 from tests.people import login, member
-from tests.shared import shared_fixture
+from tests.shared_rows import shared_fixture
 
 HANBIT = {"X-Tenant": "hanbit"}
 NOW = datetime(2026, 3, 2, 0, 0, tzinfo=UTC)  # 서울 09:00
@@ -49,7 +49,7 @@ class World:
 
 
 def _build_world() -> World:
-    """DB 행을 모듈에서 한 번 만든다(`tests/shared.py`) — 시계·채널은 시험마다 건다."""
+    """DB 행을 모듈에서 한 번 만든다(`shared_rows.py`) — 시계·채널은 시험마다 건다."""
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
     director = member(hanbit, "director", "admin")
     with with_tenant(hanbit):

@@ -23,7 +23,7 @@ from sandcorp_kit.core import ops
 from sandcorp_kit.core.clock import FixedClock, now, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
-from tests.mcp import MCP_RESOURCE, post, rpc
+from tests.mcp_helpers import MCP_RESOURCE, post, rpc
 from tests.people import member
 
 pytestmark = pytest.mark.django_db

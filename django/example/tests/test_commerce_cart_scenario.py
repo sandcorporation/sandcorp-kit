@@ -19,7 +19,7 @@ from sandcorp_kit.commerce.models import Order, Sku
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.payments import fake
-from tests.shared import shared_fixture
+from tests.shared_rows import shared_fixture
 
 pytestmark = pytest.mark.django_db
 

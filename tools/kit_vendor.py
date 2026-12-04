@@ -590,7 +590,7 @@ DEMO_TEST_HELPERS = (
     "social.py",
     "oidc_hooks.py",
     "oauth.py",
-    "mcp.py",
+    "mcp_helpers.py",
     "mail.py",
     "smtp.py",
     "fake_http.py",
@@ -599,7 +599,7 @@ DEMO_TEST_HELPERS = (
     "late_job.py",
     "documents_echo_child.py",
     "payments_helpers.py",  # 커머스 시나리오 시험이 쓰는 주체·결제 준비
-    "shared.py",  # 모듈 범위 공유 준비 틀(`example/tests` 가 쓴다 — conftest 가 플러그인으로 건다)
+    "shared_rows.py",  # 모듈 범위 공유 준비 틀(`example/tests` 가 쓴다 — conftest 가 건다)
 )
 
 

@@ -6,13 +6,14 @@
 
 ```sh
 uv sync                                  # 기본: Django 5.2 + 개발 도구
-uv run pytest path/to/test_x.py -k name  # 바꾼 부분의 시험만
+uv run pytest tests/<모듈>               # 바꾼 모듈의 시험만(예: tests/commerce). 한 파일은 tests/<모듈>/test_x.py -k name
 uv run ruff check . ../tools && uv run ruff format --check . ../tools
 uv run mypy                              # strict (../tools 포함)
 uv run python ../tools/check_tenancy.py src example   # 테넌트 격리 AST 검사
 ```
 
 - 시험 전체와 지원 행렬은 로컬에서 돌리지 않고 PR 검사(`.github/workflows/pr-check.yml`)에 맡긴다.
+- 모듈 폴더(`src/sandcorp_kit/<모듈>/`·`tests/<모듈>/`)만 바뀐 PR 은 DB 칸이 그 모듈과 그것을 쓰는 모듈(import 에서 뽑은 그래프, `tools/ci_gate.py`)·`tests/shared` 만 돈다. 코어·마이그레이션·공용(conftest·설정·`tests/shared`·`kit_testapp`·워크플로)이 걸리면 전체이고, main push 도 전체다. 데모 시나리오(`example/tests`)는 모듈만 바뀐 PR 에서는 돌지 않는다.
 - 병합 조건: ready 뒤 마지막 tip 에서 전체 행렬 초록(필수 검사 `pr-check`). 초안 PR 은 가벼운 칸(PG16·MySQL 8.4·`extras none`·`ui`)과 경로에 걸린 Playwright·납품 묶음만 돈다 — 계획·판정은 `tools/ci_gate.py`.
 - Actions 분은 run 마다 든다. 사슬 작업자는 티켓 경계에서만 push 한다(조각마다 push 하지 않는다).
 - 기본 DB 는 SQLite 메모리(단위 시험만). `SKIP LOCKED`·잠금 시험은 PostgreSQL 에서 돈다. `DB_ENGINE=postgres|mysql` 과 `DB_NAME`·`DB_USER`·`DB_PASSWORD`·`DB_HOST`·`DB_PORT` 로 바꾸고, 드라이버는 `uv sync --group postgres|mysql`.
@@ -42,7 +43,7 @@ pnpm lint && pnpm typecheck && pnpm test
 |---|---|
 | `spec/` | 언어 중립 규약(정본). `modules/`·`vectors/<모듈>/`·`openapi/`·`events.md` |
 | `django/src/sandcorp_kit/<모듈>/` | Python 배포물. 앱 라벨 `kit_<모듈>` |
-| `django/tests/` | 키트 단위·벡터 시험 |
+| `django/tests/<모듈>/` | 모듈별 키트 단위·벡터 시험(src 와 같은 모양). 여러 모듈에 걸친 시험·저장소 검사·설정은 `tests/shared/`. 공용 도우미(`mcp_helpers.py`·`shared_rows.py` 등)·`settings.py`·`kit_testapp/` 는 `tests/` 바로 아래 |
 | `django/example/` | 데모(booking-settlement), 시나리오 시험은 `example/tests/` |
 | `tools/` | 저장소 검사 스크립트(`check_tenancy.py`). ruff·mypy 는 `django/` 설정을 쓴다 |
 | `spring/`·`ui/`·`ops/` | 처음 쓰는 티켓에서 만든다(§1) |

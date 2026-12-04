@@ -23,7 +23,7 @@ from sandcorp_kit.core.models import Membership, Outbox, Tenant
 from sandcorp_kit.notify.models import Message
 from tests.mail import failing_mail
 from tests.people import login, member
-from tests.shared import shared_fixture
+from tests.shared_rows import shared_fixture
 
 HANBIT = {"X-Tenant": "hanbit"}
 
@@ -39,7 +39,7 @@ class World:
 
 @dataclass
 class Rows:
-    """모듈에서 한 번 만드는 DB 행(`tests/shared.py`) — 시계·로그인 `Client` 는 시험마다 만든다."""
+    """모듈에서 한 번 만드는 DB 행(`shared_rows.py`) — 시계·로그인 `Client` 는 시험마다 만든다."""
 
     hanbit: Tenant
     booking: Booking

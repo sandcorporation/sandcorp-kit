@@ -26,7 +26,7 @@ from sandcorp_kit.payments import fake
 from sandcorp_kit.payments.models import Payment
 from tests.payments_helpers import principal
 from tests.people import login, member
-from tests.shared import shared_fixture
+from tests.shared_rows import shared_fixture
 
 if TYPE_CHECKING:
     from django.test.client import _MonkeyPatchedWSGIResponse as Response

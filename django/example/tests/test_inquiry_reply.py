@@ -28,10 +28,10 @@ from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Membership, Tenant
 from sandcorp_kit.notify.models import Message
-from tests.mcp import kit_token, post, rpc
+from tests.mcp_helpers import kit_token, post, rpc
 from tests.oauth import oauth_client
 from tests.people import login, member
-from tests.shared import shared_fixture
+from tests.shared_rows import shared_fixture
 
 HANBIT = {"X-Tenant": "hanbit"}
 NOON = datetime(2026, 3, 10, 3, 0, tzinfo=UTC)
@@ -47,7 +47,7 @@ class World:
 
 
 def _build_world() -> World:
-    """DB 행을 모듈에서 한 번 만든다(`tests/shared.py`) — 시계·AI 제공자는 시험마다 건다."""
+    """DB 행을 모듈에서 한 번 만든다(`shared_rows.py`) — 시계·AI 제공자는 시험마다 건다."""
     with use_clock(FixedClock(NOON)), llm_provider.override({"fake": FakeProvider()}):
         hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
         alice = member(hanbit, "alice", "counselor")

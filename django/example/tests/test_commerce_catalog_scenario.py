@@ -20,7 +20,7 @@ from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import Rejected
 from sandcorp_kit.core.models import Tenant
 from tests.payments_helpers import principal
-from tests.shared import shared_fixture
+from tests.shared_rows import shared_fixture
 
 pytestmark = pytest.mark.django_db
 

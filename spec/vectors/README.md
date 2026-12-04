@@ -35,45 +35,45 @@
 
 | 파일 | 고정하는 것 | Django 실행기 |
 |---|---|---|
-| `core/tenant-isolation.json` | `TenantScoped` 우회·교차 FK | `django/tests/test_vectors_core_isolation.py` |
-| `core/tenant-resolution.json` | 요청 테넌트 문맥 해석·멤버십 | `django/tests/test_vectors_core_resolution.py` |
-| `core/list-query.json` | 목록 쿼리·필드 공개(검색·필터·정렬·집계의 필드 권한) | `django/tests/test_vectors_core_list.py` |
-| `core/outbox-retry.json` | Outbox 재시도 간격과 dead 시점 | `django/tests/test_core_outbox.py` |
-| `core/errors.json` | 오류 갈래 다섯(Rejected·NotFound·Conflict·NotPermitted·Transient)의 HTTP 응답·`Retry-After` | `django/tests/test_vectors_core_compat_errors.py` |
-| `core/compat/errors/http.json` | 옮기기 전 키트 오류 클래스마다 HTTP 응답(상태·본문·머리·보안·신호) | `django/tests/test_vectors_core_compat_errors.py` |
-| `core/compat/errors/mcp-tool.json` | 옮기기 전 MCP 도구 오류 결과와 감사 | `django/tests/test_vectors_core_compat_errors.py` |
-| `core/compat/errors/worker.json` | 옮기기 전 Outbox·JobRun 이 예외를 받았을 때의 상태·재시도, 만료 회수·재시도 대기 행의 `lookup` 구별(E1 #80 회귀) | `django/tests/test_vectors_core_compat_errors.py` |
-| `core/compat/errors/direct.json` | 옮기기 전 웹훅·readyz 직접 오류 응답 | `django/tests/test_vectors_core_compat_errors.py` |
-| `core/compat/notify-message/message.json` | Message 보존 계약 — notify.send 처리기의 send·lookup·failed 가 Message·Outbox 에 남기는 결과(전이표 밖) | `django/tests/test_vectors_core_compat_notify_message.py` |
-| `core/compat/transitions/outbox.json` | 옮기기 전 Outbox 집기 경계(만료 정각·1ms 뒤·due 경계), 임대 5분, 늦은 마감 쓰기·묶음 임대 넘김(E2 #81 회귀) | `django/tests/test_vectors_core_compat_transitions.py` |
-| `core/compat/transitions/jobrun.json` | 옮기기 전 JobRun 집기 경계(재시도 대기·만료·부모 무임대), 임대 길이(본문 `LEASE_MARGIN + timeout`·부모·미등록 `LEASE_MARGIN`) | `django/tests/test_vectors_core_compat_transitions.py` |
-| `core/outbox/transitions.json` | Outbox 전이표 `as_table()`(`requeue` 수동 간선 포함) | `django/tests/test_core_transitions_outbox_jobrun.py` |
-| `jobs/transitions.json` | JobRun 전이표 `as_table()` | `django/tests/test_core_transitions_outbox_jobrun.py` |
-| `payments/prorate.json` | 일할 계산 입력 → `{used, refundable}`, 오류 입력 | `django/tests/test_payments_prorate.py` |
-| `payments/transitions-payment.json`·`payments/transitions-refund.json` | Payment·Refund 전이표 `as_table()` | `django/tests/test_payments_transitions.py` |
-| `documents/transitions.json` | Document 전이표 `as_table()` | `django/tests/test_documents_transitions.py` |
-| `documents/render.json`·`documents/boundary.json` | 내장 견적서·정산서의 글자·쪽 수·글꼴(`pypdf` 추출), 바깥 자원 정책 사례(`file:`·`http:`·`data:`·경로 탈출·남의 파일) | `django/tests/test_documents_render.py` |
-| `core/transitions/kit-testapp-ticket.json` | 전이표 `as_table()` 모양 — 시험 모델 Ticket(임대 만료 회수·ANY·manual) | `django/tests/test_core_transitions.py` |
-| `notify/sms-length.json` | SMS·LMS 길이(EUC-KR 바이트)·인코딩 불가 글자 위치 | `django/tests/test_vectors_notify_length.py` |
-| `notify/solapi-webhook.json` | 솔라피 결과 웹훅 서명·시각 창·테넌트·중복 → 상태 조회·대체 발송 | `django/tests/test_notify_solapi.py` |
-| `jobs/cron.json` | cron 식의 직전·다음 회차·틀린 식 거부 | `django/tests/test_vectors_jobs_cron.py` |
-| `ai/cost.json` | AI 비용(usage × 단가 × 환율, 0.0001원 올림)·최대 비용 예약액·한도 달(`BUDGET_TZ`) | `django/tests/test_vectors_ai_cost.py` |
-| `sheets/export-cells.json` | 내보내기 칸 규칙·수식 방지(xlsx 문자열 칸, CSV `'`) | `django/tests/test_vectors_sheets_export.py` |
-| `sheets/import-cells.json` | 가져오기 칸 읽기(전화·엑셀 일련번호·`1,000원`·수식 칸 거부) | `django/tests/test_vectors_sheets_import.py` |
-| `sheets/import-files.json` | 오류 좌표 — `import/*.xlsx` 마다 `[{row, column, code}]` 집합 | `django/tests/test_vectors_sheets_import.py` |
-| `audit/hash-chain.json` | 감사 해시 사슬의 해시 입력(정규 JSON)과 `row_hash` | `django/tests/test_audit_chain.py` |
-| `privacy/masking.json` | 개인정보 종류별 마스킹(`mask`)·글 속 번호 걸러내기(`scrub_text`)·마스킹 값 되올림 판별(`looks_masked`) | `django/tests/test_vectors_privacy_masking.py` |
-| `privacy/encrypted-field.json` | 필드 암호화 — 봉인 값 모양(`enc1:<kid>:…`)·고정 nonce 값·블라인드 인덱스 정규화와 `<id>:<hex>` | `django/tests/test_vectors_privacy_encrypted_field.py` |
-| `audit/nul-replace.json` | 감사 쓰기 직전 문자열(키·값, 중첩)의 NUL → `\u0000` 치환, 바꾼 뒤 같아지는 키의 `#2` 접미 | `django/tests/test_audit_chain.py` |
-| `perm/scopes.json` | 스코프 문법·보유·덮음·교집합 | `django/tests/test_vectors_perm_scopes.py` |
-| `perm/roles.json` | 역할 배정·복제·고치기·보호 규칙과 보안 기록 | `django/tests/test_vectors_perm_roles.py` |
-| `auth/totp.json` | TOTP 코드(RFC 6238 값)와 칸 받기·재생 거부 | `django/tests/test_vectors_auth_totp.py` |
-| `auth/social.json` | 소셜 로그인 콜백 — 제공자 셋 성공과 단계별 거부 | `django/tests/test_vectors_auth_social.py` |
-| `auth/resource-token.json` | 자원 서버 액세스 토큰 검증 — 받음과 거부 사유 | `django/tests/test_vectors_auth_resource.py` |
-| `auth/authorization.json` | 인가 서버 authorize·token·refresh — PKCE·`resource` 결속·코드/리프레시 재사용, CIMD 스코프 교집합 | `django/tests/test_vectors_auth_authorization.py` |
-| `auth/cimd-fetch.json` | CIMD 문서 받기 — SSRF 방어와 문서 검사 사유 | `django/tests/test_vectors_auth_cimd.py` |
-| `mcp/2025-11-25/transport.json` | MCP 전송 — 판 협상·202·405·배치·판 헤더·Origin·`aud`·413, 도구 목록 거르기·호출, 403 의 바깥 스코프 이름 | `django/tests/test_vectors_mcp.py` |
-| `mcp/2025-11-25/model-tools.json` | 모델 도구 — keyset cursor(NULL 끝·위조·다른 쿼리)·쓰기 허용 목록·테넌트 격리·`confirm_token`(인자·사용자 결속, 300초, 1회) | `django/tests/test_vectors_mcp_model_tools.py` |
+| `core/tenant-isolation.json` | `TenantScoped` 우회·교차 FK | `django/tests/core/test_vectors_core_isolation.py` |
+| `core/tenant-resolution.json` | 요청 테넌트 문맥 해석·멤버십 | `django/tests/core/test_vectors_core_resolution.py` |
+| `core/list-query.json` | 목록 쿼리·필드 공개(검색·필터·정렬·집계의 필드 권한) | `django/tests/core/test_vectors_core_list.py` |
+| `core/outbox-retry.json` | Outbox 재시도 간격과 dead 시점 | `django/tests/core/test_core_outbox.py` |
+| `core/errors.json` | 오류 갈래 다섯(Rejected·NotFound·Conflict·NotPermitted·Transient)의 HTTP 응답·`Retry-After` | `django/tests/core/test_vectors_core_compat_errors.py` |
+| `core/compat/errors/http.json` | 옮기기 전 키트 오류 클래스마다 HTTP 응답(상태·본문·머리·보안·신호) | `django/tests/core/test_vectors_core_compat_errors.py` |
+| `core/compat/errors/mcp-tool.json` | 옮기기 전 MCP 도구 오류 결과와 감사 | `django/tests/core/test_vectors_core_compat_errors.py` |
+| `core/compat/errors/worker.json` | 옮기기 전 Outbox·JobRun 이 예외를 받았을 때의 상태·재시도, 만료 회수·재시도 대기 행의 `lookup` 구별(E1 #80 회귀) | `django/tests/core/test_vectors_core_compat_errors.py` |
+| `core/compat/errors/direct.json` | 옮기기 전 웹훅·readyz 직접 오류 응답 | `django/tests/core/test_vectors_core_compat_errors.py` |
+| `core/compat/notify-message/message.json` | Message 보존 계약 — notify.send 처리기의 send·lookup·failed 가 Message·Outbox 에 남기는 결과(전이표 밖) | `django/tests/notify/test_vectors_core_compat_notify_message.py` |
+| `core/compat/transitions/outbox.json` | 옮기기 전 Outbox 집기 경계(만료 정각·1ms 뒤·due 경계), 임대 5분, 늦은 마감 쓰기·묶음 임대 넘김(E2 #81 회귀) | `django/tests/core/test_vectors_core_compat_transitions.py` |
+| `core/compat/transitions/jobrun.json` | 옮기기 전 JobRun 집기 경계(재시도 대기·만료·부모 무임대), 임대 길이(본문 `LEASE_MARGIN + timeout`·부모·미등록 `LEASE_MARGIN`) | `django/tests/core/test_vectors_core_compat_transitions.py` |
+| `core/outbox/transitions.json` | Outbox 전이표 `as_table()`(`requeue` 수동 간선 포함) | `django/tests/core/test_core_transitions_outbox_jobrun.py` |
+| `jobs/transitions.json` | JobRun 전이표 `as_table()` | `django/tests/core/test_core_transitions_outbox_jobrun.py` |
+| `payments/prorate.json` | 일할 계산 입력 → `{used, refundable}`, 오류 입력 | `django/tests/payments/test_payments_prorate.py` |
+| `payments/transitions-payment.json`·`payments/transitions-refund.json` | Payment·Refund 전이표 `as_table()` | `django/tests/payments/test_payments_transitions.py` |
+| `documents/transitions.json` | Document 전이표 `as_table()` | `django/tests/documents/test_documents_transitions.py` |
+| `documents/render.json`·`documents/boundary.json` | 내장 견적서·정산서의 글자·쪽 수·글꼴(`pypdf` 추출), 바깥 자원 정책 사례(`file:`·`http:`·`data:`·경로 탈출·남의 파일) | `django/tests/documents/test_documents_render.py` |
+| `core/transitions/kit-testapp-ticket.json` | 전이표 `as_table()` 모양 — 시험 모델 Ticket(임대 만료 회수·ANY·manual) | `django/tests/core/test_core_transitions.py` |
+| `notify/sms-length.json` | SMS·LMS 길이(EUC-KR 바이트)·인코딩 불가 글자 위치 | `django/tests/notify/test_vectors_notify_length.py` |
+| `notify/solapi-webhook.json` | 솔라피 결과 웹훅 서명·시각 창·테넌트·중복 → 상태 조회·대체 발송 | `django/tests/notify/test_notify_solapi.py` |
+| `jobs/cron.json` | cron 식의 직전·다음 회차·틀린 식 거부 | `django/tests/jobs/test_vectors_jobs_cron.py` |
+| `ai/cost.json` | AI 비용(usage × 단가 × 환율, 0.0001원 올림)·최대 비용 예약액·한도 달(`BUDGET_TZ`) | `django/tests/ai/test_vectors_ai_cost.py` |
+| `sheets/export-cells.json` | 내보내기 칸 규칙·수식 방지(xlsx 문자열 칸, CSV `'`) | `django/tests/sheets/test_vectors_sheets_export.py` |
+| `sheets/import-cells.json` | 가져오기 칸 읽기(전화·엑셀 일련번호·`1,000원`·수식 칸 거부) | `django/tests/sheets/test_vectors_sheets_import.py` |
+| `sheets/import-files.json` | 오류 좌표 — `import/*.xlsx` 마다 `[{row, column, code}]` 집합 | `django/tests/sheets/test_vectors_sheets_import.py` |
+| `audit/hash-chain.json` | 감사 해시 사슬의 해시 입력(정규 JSON)과 `row_hash` | `django/tests/audit/test_audit_chain.py` |
+| `privacy/masking.json` | 개인정보 종류별 마스킹(`mask`)·글 속 번호 걸러내기(`scrub_text`)·마스킹 값 되올림 판별(`looks_masked`) | `django/tests/privacy/test_vectors_privacy_masking.py` |
+| `privacy/encrypted-field.json` | 필드 암호화 — 봉인 값 모양(`enc1:<kid>:…`)·고정 nonce 값·블라인드 인덱스 정규화와 `<id>:<hex>` | `django/tests/privacy/test_vectors_privacy_encrypted_field.py` |
+| `audit/nul-replace.json` | 감사 쓰기 직전 문자열(키·값, 중첩)의 NUL → `\u0000` 치환, 바꾼 뒤 같아지는 키의 `#2` 접미 | `django/tests/audit/test_audit_chain.py` |
+| `perm/scopes.json` | 스코프 문법·보유·덮음·교집합 | `django/tests/perm/test_vectors_perm_scopes.py` |
+| `perm/roles.json` | 역할 배정·복제·고치기·보호 규칙과 보안 기록 | `django/tests/perm/test_vectors_perm_roles.py` |
+| `auth/totp.json` | TOTP 코드(RFC 6238 값)와 칸 받기·재생 거부 | `django/tests/auth/test_vectors_auth_totp.py` |
+| `auth/social.json` | 소셜 로그인 콜백 — 제공자 셋 성공과 단계별 거부 | `django/tests/auth/test_vectors_auth_social.py` |
+| `auth/resource-token.json` | 자원 서버 액세스 토큰 검증 — 받음과 거부 사유 | `django/tests/auth/test_vectors_auth_resource.py` |
+| `auth/authorization.json` | 인가 서버 authorize·token·refresh — PKCE·`resource` 결속·코드/리프레시 재사용, CIMD 스코프 교집합 | `django/tests/auth/test_vectors_auth_authorization.py` |
+| `auth/cimd-fetch.json` | CIMD 문서 받기 — SSRF 방어와 문서 검사 사유 | `django/tests/auth/test_vectors_auth_cimd.py` |
+| `mcp/2025-11-25/transport.json` | MCP 전송 — 판 협상·202·405·배치·판 헤더·Origin·`aud`·413, 도구 목록 거르기·호출, 403 의 바깥 스코프 이름 | `django/tests/mcp/test_vectors_mcp.py` |
+| `mcp/2025-11-25/model-tools.json` | 모델 도구 — keyset cursor(NULL 끝·위조·다른 쿼리)·쓰기 허용 목록·테넌트 격리·`confirm_token`(인자·사용자 결속, 300초, 1회) | `django/tests/mcp/test_vectors_mcp_model_tools.py` |
 
 ### `core/tenant-isolation.json`
 
@@ -219,6 +219,6 @@ MCP 벡터는 규격 판 폴더(`mcp/<판>/`) 아래에 둔다 — `vector` 값�
 
 `notify/recorded/solapi/` 는 대행사 응답 고정본이다(문서 예시를 옮긴 것, 실계정 녹화는 L02).
 
-`payments/recorded/portone/` 는 포트원 V2 응답 고정본이다(문서 예시를 옮긴 것, 실계정 녹화는 L01). 결제 조회(준비·결제됨·부분 취소·취소됨·실패·가상계좌 발급·취소 진행), 취소 응답, 오류(`PAYMENT_NOT_FOUND`·`PAYMENT_ALREADY_CANCELLED`·`CANCEL_AMOUNT_EXCEEDS_CANCELLABLE_AMOUNT`·인증 실패), 웹훅 본문을 담고 `django/tests/test_payments_portone.py` 가 `FakeNetwork` 로 재생한다.
+`payments/recorded/portone/` 는 포트원 V2 응답 고정본이다(문서 예시를 옮긴 것, 실계정 녹화는 L01). 결제 조회(준비·결제됨·부분 취소·취소됨·실패·가상계좌 발급·취소 진행), 취소 응답, 오류(`PAYMENT_NOT_FOUND`·`PAYMENT_ALREADY_CANCELLED`·`CANCEL_AMOUNT_EXCEEDS_CANCELLABLE_AMOUNT`·인증 실패), 웹훅 본문을 담고 `django/tests/payments/test_payments_portone.py` 가 `FakeNetwork` 로 재생한다.
 
-`payments/recorded/toss/` 는 토스페이먼츠 응답 고정본이다(문서 예시를 옮긴 것, 실계정·샌드박스 녹화는 L01). 승인·재조회·취소 응답, 오류 코드(`ALREADY_PROCESSED_PAYMENT`·`NOT_FOUND_PAYMENT`·`EXCEED_CANCEL_AMOUNT`·인증 실패), 상태 웹훅 본문을 담고 `django/tests/test_payments_toss.py` 가 `FakeNetwork` 로 재생한다.
+`payments/recorded/toss/` 는 토스페이먼츠 응답 고정본이다(문서 예시를 옮긴 것, 실계정·샌드박스 녹화는 L01). 승인·재조회·취소 응답, 오류 코드(`ALREADY_PROCESSED_PAYMENT`·`NOT_FOUND_PAYMENT`·`EXCEED_CANCEL_AMOUNT`·인증 실패), 상태 웹훅 본문을 담고 `django/tests/payments/test_payments_toss.py` 가 `FakeNetwork` 로 재생한다.

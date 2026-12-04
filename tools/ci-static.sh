@@ -18,7 +18,7 @@ need_runner_temp() {
   dir="$RUNNER_TEMP/ci-static"
 }
 # 테넌트 격리·상태 쓰기·어댑터·클라이언트·시험 대기/시계 검사는 여기 두지 않는다 — 같은 칸의 pytest 가 저장소
-# 전체를 같은 검사기로 훑는다(`tests/test_ci_scripts.py` 가 그 시험이 있는지 본다). 두 번 돌리면 pytest 기동·수집과
+# 전체를 같은 검사기로 훑는다(`tests/shared/test_ci_scripts.py` 가 그 시험이 있는지 본다). 두 번 돌리면 pytest 기동·수집과
 # 코어를 다툰다.
 names=(ruff-check ruff-format mypy effects migrations)
 cmds=(

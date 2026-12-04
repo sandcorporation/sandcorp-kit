@@ -28,7 +28,7 @@ from sandcorp_kit.storage.fake import FakeStorage
 from sandcorp_kit.storage.models import StoredFile
 from sandcorp_kit.storage.policy import PURPOSES, Purpose
 from tests.people import login, member
-from tests.shared import shared_fixture
+from tests.shared_rows import shared_fixture
 
 if TYPE_CHECKING:
     from django.test.client import _MonkeyPatchedWSGIResponse as Response
@@ -55,7 +55,7 @@ class World:
 
 @dataclass
 class Rows:
-    """모듈에서 한 번 만드는 DB 행(`tests/shared.py`) — 로그인한 `Client` 는 시험마다 만든다."""
+    """모듈에서 한 번 만드는 DB 행(`shared_rows.py`) — 로그인한 `Client` 는 시험마다 만든다."""
 
     hanbit: Tenant
     dasom: Tenant

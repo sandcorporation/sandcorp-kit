@@ -28,7 +28,7 @@ from sandcorp_kit.payments import fake, jobs, service
 from sandcorp_kit.payments.models import Payment, Refund, SettlementLine
 from sandcorp_kit.payments.settlement import FEE_RULES, LineDraft
 from tests.people import login, member
-from tests.shared import shared_fixture
+from tests.shared_rows import shared_fixture
 
 pytestmark = pytest.mark.django_db
 
@@ -48,7 +48,7 @@ class World:
 
 
 def _build_world() -> World:
-    """DB 행을 모듈에서 한 번 만든다(`tests/shared.py`) — 시계·가짜 PG 는 시험마다 건다."""
+    """DB 행을 모듈에서 한 번 만든다(`shared_rows.py`) — 시계·가짜 PG 는 시험마다 건다."""
     with use_clock(FixedClock(PAID_AT)):
         hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
         staff = member(hanbit, "teacher", "staff")
