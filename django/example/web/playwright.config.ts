@@ -40,7 +40,14 @@ export default defineConfig({
   reporter: process.env.CI
     ? [["list"], ["html", { open: "never" }], ["json", { outputFile: "playwright-report.json" }]]
     : "list",
-  use: { trace: "retain-on-failure", locale: "ko-KR", timezoneId: "Asia/Seoul" },
+  // 흔적은 실패한 시험만 남기되 화면·DOM 스냅샷은 싣지 않는다(동작·네트워크·콘솔만) — 스냅샷을 모두 찍으면 시험마다
+  // CPU 가 든다(잡 3분 안, #241). 실패 화면은 `screenshot` 한 장이 대신한다.
+  use: {
+    trace: { mode: "retain-on-failure", snapshots: false, screenshots: false },
+    screenshot: "only-on-failure",
+    locale: "ko-KR",
+    timezoneId: "Asia/Seoul",
+  },
   // 시각 기준선(M8 판정 ①, `ui/visual/baseline/<타입>-<화면>.png`). 씨앗 그대로일 때 찍도록
   // 캡처 프로젝트를 먼저 돌리고, 자료를 바꾸는 시나리오 프로젝트는 그 뒤에 돈다.
   snapshotPathTemplate: "../../../ui/visual/baseline/{arg}{ext}",

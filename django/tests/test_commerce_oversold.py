@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -18,7 +17,8 @@ from sandcorp_kit.core.models import ProcessedEvent
 from sandcorp_kit.payments import fake
 from sandcorp_kit.payments.models import Payment, Refund
 from sandcorp_kit.payments.service import PAYMENT_PAID
-from tests.commerce_helpers import Store, open_store
+from tests.commerce_helpers import Store, build_store, enter_store
+from tests.shared import shared_fixture
 
 pytestmark = pytest.mark.django_db
 
@@ -26,9 +26,7 @@ PG = fake.PG
 GROUP = "commerce.order_paid"
 
 
-@pytest.fixture
-def store() -> Iterator[Store]:
-    yield from open_store()
+store = shared_fixture(build_store, enter_store, name="store")
 
 
 def handle_paid(store: Store, row: Payment) -> None:

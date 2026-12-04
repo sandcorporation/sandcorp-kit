@@ -25,7 +25,10 @@ if [ "${1:-}" = --image ]; then
   echo "[이미지] 짓기 $(( $(date +%s) - t1 ))s"
   exit 0
 fi
-docker build -q -t "$image" "$here/vendor" >/dev/null
+# CI 는 이미지를 `--image` 로 미리 만들어 두고 이 값을 켠다 — 같은 이미지를 한 번 더 짓지 않는다(#241).
+if [ "${KIT_VENDOR_IMAGE_READY:-}" != 1 ]; then
+  docker build -q -t "$image" "$here/vendor" >/dev/null
+fi
 
 demo="$(cd "$1" && pwd)"
 shift

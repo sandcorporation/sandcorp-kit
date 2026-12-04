@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import itertools
 import logging
-from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -27,16 +26,15 @@ from sandcorp_kit.core.events import EventEnvelope, emit
 from sandcorp_kit.core.models import Outbox, Tenant
 from sandcorp_kit.payments.models import Payment
 from sandcorp_kit.payments.service import PAYMENT_PAID
-from tests.commerce_helpers import Store, open_store
+from tests.commerce_helpers import Store, build_store, enter_store
+from tests.shared import shared_fixture
 
 pytestmark = pytest.mark.django_db
 
 _counter = itertools.count(1)
 
 
-@pytest.fixture
-def store() -> Iterator[Store]:
-    yield from open_store()
+store = shared_fixture(build_store, enter_store, name="store")
 
 
 @pytest.fixture

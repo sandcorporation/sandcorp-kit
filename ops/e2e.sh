@@ -72,7 +72,7 @@ step "백업 → 새 DB 복원 → 점검"
   --ledger "$ledger"
 
 step "워커 정지 → 알림 1통"
-"${compose[@]}" stop worker
+"${compose[@]}" stop -t 1 worker
 if [ "$fast" = 1 ]; then
   # 워커가 90초 넘게 박동이 없는 상태를 시각만 돌려 만든다. 감시가 박동 기록을 읽어 알리는 길은 그대로다.
   "${compose[@]}" exec -T app python manage.py shell -c 'from datetime import timedelta
@@ -85,7 +85,7 @@ fi
 deadline=$((SECONDS + alert_wait))
 until [ "$(mails 워커)" -ge 1 ]; do
   [ $SECONDS -lt $deadline ] || { dump; die "${alert_wait}초 안에 워커 알림이 오지 않았다"; }
-  sleep 1
+  sleep 0.2
 done
 [ "$(mails 워커)" = 1 ] || { dump; die "워커 알림이 한 통이 아니다"; }
 
@@ -96,7 +96,7 @@ if [ "$fast" = 1 ]; then
   deadline=$((SECONDS + 120))
   until [ "$(cycles)" -ge "$target" ]; do
     [ $SECONDS -lt $deadline ] || { dump; die "감시가 ${quiet_cycles}바퀴를 돌지 않았다"; }
-    sleep 1
+    sleep 0.5
   done
 else
   step "조용함 ${quiet_wait}초"
@@ -106,8 +106,8 @@ fi
 
 step "감시 정지 — /readyz 는 그대로"
 ready_before="$(code /readyz)"
-"${compose[@]}" stop watchdog
+"${compose[@]}" stop -t 1 watchdog
 [ "$(code /readyz)" = "$ready_before" ] || die "/readyz 가 감시 정지로 바뀌었다"
 
 echo "e2e 통과"
-"${compose[@]}" down -v
+"${compose[@]}" down -v -t 1

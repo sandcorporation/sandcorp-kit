@@ -65,7 +65,7 @@ sandcorp-kit = { path = "vendor/python/sandcorp_kit-<판>-py3-none-any.whl" }
 | ① 공개 레지스트리 | PyPI·npm 열림. GitHub·GitHub Packages·ghcr 이름은 막음, ssh 키·git 자격 없음, `GIT_SSH_COMMAND=false` | 제3자 의존성 지우고 시작 | 들어가기 전에 PyPI·npm 은 닿고 GitHub·GitHub Packages 는 안 닿는지 잰다 |
 | ② 완전 차단 | `--network none` | `wheelhouse/`·`npm-cache/` 로만 | 들어가기 전에 PyPI 가 안 닿는지 잰다 |
 
-두 번 모두: `sha256sum -c` → 백엔드 설치 → 데모 pytest 전체 → `npm ci` → lint·타입 → `next build` → Playwright 시나리오(`KIT_VISUAL=0` — 시각 기준선은 키트 저장소 `web` 잡에서만). 타입 다섯은 두 모드가 나눠 돈다: ① `t1-classic`·`t2-minimal`·`t3-dark`, ② `t4-dense`·`t5-mobile`(`KIT_THEMES`) — 타입 사이의 차이는 설치 길과 무관하고 타입 다섯 전부는 `web` 잡이 본다.
+두 번 모두: `sha256sum -c` → 백엔드 설치 → (`npm ci` 는 백엔드 시험과 겹쳐 돈다) → `next build` → Playwright 시나리오(`KIT_VISUAL=0` — 시각 기준선은 키트 저장소 `web` 잡에서만). 데모 pytest 전체와 lint·타입은 완전 차단 쪽에서만 돈다 — 두 모드는 같은 잠금(판·해시)과 같은 소스를 쓰고 휠하우스로 까는 쪽이 더 빡빡하다. 공개 레지스트리 쪽은 `DEMO_MODE=1 manage.py check` 와 시험 수집만 본다(#241). 타입 다섯은 두 모드가 나눠 돈다: ① `t1-classic`·`t2-minimal`·`t3-dark`, ② `t4-dense`·`t5-mobile`(`KIT_THEMES`) — 타입 사이의 차이는 설치 길과 무관하고 타입 다섯 전부는 `web` 잡이 본다.
 
 두 컨테이너는 서로 아무것도 나누지 않고(컨테이너 안 설치 캐시 없음 — 설치는 매번 빈 캐시에서 레지스트리·`vendor/` 로만) 한 러너에서 동시에 돈다. 컨테이너 밖 묶음 만들기(`kit-vendor demo`)는 러너의 uv 캐시를 쓸 수 있고 차단 판정과 무관하다. 시험 이미지 만들기는 묶음 만들기와 겹쳐 돈다. 브라우저 시나리오의 Django 는 비밀번호 해시만 싼 `config.settings_e2e` 로 뜬다(시나리오마다 로그인한다 — 운영 설정은 그대로). 이 설정은 e2e 전용이라 운영·개발에 쓰지 않으며, `KIT_E2E=1`(`serve-django.sh` 가 설정)이 없으면 import 가 `ImproperlyConfigured` 로 멈춘다.
 

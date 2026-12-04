@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -24,15 +23,14 @@ from sandcorp_kit.core.errors import (
 from sandcorp_kit.core.events import emit
 from sandcorp_kit.payments.errors import OrderNotPayable
 from sandcorp_kit.payments.orders import RESOLVERS
-from tests.commerce_helpers import Store, open_store
+from tests.commerce_helpers import Store, build_store, enter_store
 from tests.payments_helpers import principal
+from tests.shared import shared_fixture
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
-def store() -> Iterator[Store]:
-    yield from open_store()
+store = shared_fixture(build_store, enter_store, name="store")
 
 
 @pytest.fixture

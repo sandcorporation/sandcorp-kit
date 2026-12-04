@@ -13,6 +13,7 @@ from sandcorp_kit.core.fields import field_rule, install_pii_policy, pii_policy
 from sandcorp_kit.core.listing import ListSpec
 from sandcorp_kit.core.models import Tenant, TenantScoped
 from sandcorp_kit.core.principal import Principal
+from tests.shared import shared_fixture
 from tests.vectors import Case, cases, load
 
 VECTOR = load("core/list-query.json")
@@ -70,6 +71,9 @@ class World:
         return self.names[(model, pk)]
 
 
+world = shared_fixture(World, name="world")
+
+
 def _spec(name: str) -> ListSpec:
     given = VECTOR["fixtures"]["lists"][name]
     assert given.keys() == {"model", "fields", "search", "filters", "sorts", "group_by"}
@@ -100,8 +104,7 @@ def _key_name(world: World, spec: ListSpec, path: str, value: object) -> object:
 
 
 @pytest.mark.parametrize("case", cases(VECTOR, {"context", "scopes", "list", "query"}))
-def test_list_query_vector(case: Case) -> None:
-    world = World()
+def test_list_query_vector(case: Case, world: World) -> None:
     spec = _spec(case["list"])
     principal = Principal(
         iss="kit:test", sub="1", kind="user", via="api", scopes=frozenset(case["scopes"])

@@ -558,8 +558,9 @@ def _watch(act: Callable[[int], None], html: str = GIANT, **options: object) -> 
                 try:  # 앞 렌더링의 자식이 막 끝났을 수 있다
                     limits = Path(f"/proc/{pid}/limits").read_text()
                     space = limits.split("Max address space")[1].split("\n")[0]
-                    if "unlimited" in space:
-                        continue  # 아직 한도를 걸기 전
+                    cpu = limits.split("Max cpu time")[1].split("\n")[0]
+                    if "unlimited" in space or "unlimited" in cpu:
+                        continue  # 아직 한도를 걸기 전(메모리 한도 다음에 CPU 한도를 건다)
                     seen.update(
                         child=pid,
                         session=os.getsid(pid),

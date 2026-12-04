@@ -49,6 +49,22 @@ def public(settings: Any) -> dict[str, object]:
     return section
 
 
+@pytest.fixture
+def bare_seed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """방문자 테넌트에 직원 계정·역할만 둔다 — 한도·업로드 시험은 수업·예약·상품·규칙 시드가
+    필요 없다(시드 하나가 쿼리 800개라 로그인마다 0.3초씩 들었다)."""
+    from booking import automation
+    from booking.management.commands import demo_seed
+
+    from sandcorp_kit.ai import rules
+
+    for name in ("install_templates", "_seed_bookings", "_seed_catalog", "_seed_summary"):
+        monkeypatch.setattr(demo_seed, name, lambda *a, **k: None)
+    monkeypatch.setattr(automation, "install_rules", lambda *a, **k: None)
+    monkeypatch.setattr(automation, "fire_unpaid", lambda *a, **k: None)
+    monkeypatch.setattr(rules, "process_due", lambda *a, **k: None)
+
+
 def _browser(ip: str = "10.0.0.1") -> Client:
     return Client(REMOTE_ADDR=ip)
 
@@ -153,6 +169,7 @@ def test_shared_accounts_log_in_each_in_their_own_tenant(public: dict[str, objec
 
 def test_wrong_password_never_creates_a_session_but_only_one_visitor_per_browser(
     public: dict[str, object],
+    bare_seed: None,
 ) -> None:
     browser = _browser()
     bad = browser.post(
@@ -192,20 +209,22 @@ def test_expired_visitor_space_is_gone_and_swept(public: dict[str, object]) -> N
     assert Student._base_manager.count() == 0  # check_tenancy: allow
 
 
-def test_forged_visitor_cookie_is_ignored(public: dict[str, object]) -> None:
+def test_forged_visitor_cookie_is_ignored(public: dict[str, object], bare_seed: None) -> None:
     browser = _browser()
     browser.cookies[conf.COOKIE] = "hanbit"
     call_command("demo_seed", password=PASSWORD)
     assert browser.get("/api/bookings", headers={"X-Tenant": "hanbit"}).status_code in DENIED
 
 
-def test_tenant_header_alone_never_picks_a_tenant(public: dict[str, object]) -> None:
+def test_tenant_header_alone_never_picks_a_tenant(
+    public: dict[str, object], bare_seed: None
+) -> None:
     call_command("demo_seed", password=PASSWORD)
     response = _browser().get("/api/bookings", headers={"X-Tenant": "hanbit"})
     assert response.status_code in DENIED
 
 
-def test_visitor_spaces_are_capped(public: dict[str, object]) -> None:
+def test_visitor_spaces_are_capped(public: dict[str, object], bare_seed: None) -> None:
     public["MAX_VISITORS"] = 1
     assert _login(_browser("10.0.0.1")) == 200
     full = _browser("10.0.0.2").post(
@@ -217,7 +236,7 @@ def test_visitor_spaces_are_capped(public: dict[str, object]) -> None:
 
 
 # --- 한도 ---
-def test_write_limit_per_ip_then_429(public: dict[str, object]) -> None:
+def test_write_limit_per_ip_then_429(public: dict[str, object], bare_seed: None) -> None:
     public["WRITE_PER_MINUTE"] = 3
     with use_clock(FixedClock(now().replace(second=5))):
         browser = _browser("10.0.0.7")
@@ -236,7 +255,7 @@ def test_write_limit_per_ip_then_429(public: dict[str, object]) -> None:
         assert browser.post("/api/demo/status", {}, content_type=JSON).status_code != 429
 
 
-def test_counters_hold_a_hash_not_the_ip(public: dict[str, object]) -> None:
+def test_counters_hold_a_hash_not_the_ip(public: dict[str, object], bare_seed: None) -> None:
     _login(_browser("203.0.113.9"))
     assert Counter.objects.exists()
     assert not any("203.0.113.9" in key for key in Counter.objects.values_list("key", flat=True))
@@ -256,7 +275,9 @@ def _begin(client: Client, size: int) -> Any:
     )
 
 
-def test_upload_over_1mb_is_refused_before_any_work(public: dict[str, object]) -> None:
+def test_upload_over_1mb_is_refused_before_any_work(
+    public: dict[str, object], bare_seed: None
+) -> None:
     browser = _browser()
     _login(browser)
     too_big = _begin(browser, conf.UPLOAD_MAX_BYTES + 1)
@@ -266,7 +287,7 @@ def test_upload_over_1mb_is_refused_before_any_work(public: dict[str, object]) -
     assert not StoredFile._base_manager.exists()  # check_tenancy: allow
 
 
-def test_signed_put_body_over_1mb_is_refused(public: dict[str, object]) -> None:
+def test_signed_put_body_over_1mb_is_refused(public: dict[str, object], bare_seed: None) -> None:
     browser = _browser()
     _login(browser)
     response = browser.put(
@@ -278,7 +299,7 @@ def test_signed_put_body_over_1mb_is_refused(public: dict[str, object]) -> None:
     assert _error(response) == "upload_rejected"
 
 
-def test_uploads_per_day_per_ip(public: dict[str, object]) -> None:
+def test_uploads_per_day_per_ip(public: dict[str, object], bare_seed: None) -> None:
     public["UPLOADS_PER_DAY"] = 2
     browser = _browser()
     _login(browser)
@@ -292,7 +313,7 @@ def test_uploads_per_day_per_ip(public: dict[str, object]) -> None:
     assert _begin(other, 10).status_code != 429
 
 
-def test_pdf_rendering_is_limited_per_minute(public: dict[str, object]) -> None:
+def test_pdf_rendering_is_limited_per_minute(public: dict[str, object], bare_seed: None) -> None:
     public["PDF_PER_MINUTE"] = 2
     browser = _browser()
     _login(browser)
@@ -318,6 +339,7 @@ def test_pdf_rendering_is_limited_per_minute(public: dict[str, object]) -> None:
 
 def test_pdf_rendering_is_refused_before_the_fake_store_would_overflow(
     public: dict[str, object],
+    bare_seed: None,
 ) -> None:
     """PDF 입구는 사용량에 만들어질 PDF 의 예약분을 더해 상한을 본다 — 넘으면 만들기 전에 503."""
     _fake_bytes()
@@ -336,7 +358,9 @@ def test_pdf_rendering_is_refused_before_the_fake_store_would_overflow(
     _fake_bytes()
 
 
-def test_sheets_import_shares_the_upload_size_and_day_limits(public: dict[str, object]) -> None:
+def test_sheets_import_shares_the_upload_size_and_day_limits(
+    public: dict[str, object], bare_seed: None
+) -> None:
     from django.core.files.uploadedfile import SimpleUploadedFile
 
     public["UPLOADS_PER_DAY"] = 2
@@ -354,7 +378,7 @@ def test_sheets_import_shares_the_upload_size_and_day_limits(public: dict[str, o
     assert _error(third) == "rate_limited"
 
 
-def test_document_retry_shares_the_pdf_limit(public: dict[str, object]) -> None:
+def test_document_retry_shares_the_pdf_limit(public: dict[str, object], bare_seed: None) -> None:
     public["PDF_PER_MINUTE"] = 2
     browser = _browser()
     _login(browser)
@@ -379,7 +403,9 @@ def _fake_bytes() -> None:
     STORE.clear()
 
 
-def test_orphan_fake_bytes_are_reclaimed_by_the_app_process(public: dict[str, object]) -> None:
+def test_orphan_fake_bytes_are_reclaimed_by_the_app_process(
+    public: dict[str, object], bare_seed: None
+) -> None:
     _fake_bytes()
     browser = _browser()
     _login(browser)
@@ -409,7 +435,9 @@ def test_the_app_reclaims_orphan_bytes_while_serving_requests(public: dict[str, 
     assert backend.read("gone/tenant/orphan") is None
 
 
-def test_uploads_are_refused_when_the_fake_store_is_full(public: dict[str, object]) -> None:
+def test_uploads_are_refused_when_the_fake_store_is_full(
+    public: dict[str, object], bare_seed: None
+) -> None:
     _fake_bytes()
     public["MAX_STORE_BYTES"] = 100
     browser = _browser()
@@ -476,7 +504,7 @@ def test_reset_keeps_tenants_outside_visitors_and_seed(public: dict[str, object]
     assert Booking._base_manager.filter(tenant=other).count() == 7  # check_tenancy: allow
 
 
-def test_reset_discards_stored_files_too(public: dict[str, object]) -> None:
+def test_reset_discards_stored_files_too(public: dict[str, object], bare_seed: None) -> None:
     browser = _browser()
     _login(browser)
     assert _begin(browser, 10).status_code == 201
