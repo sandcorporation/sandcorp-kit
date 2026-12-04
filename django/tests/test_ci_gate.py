@@ -406,14 +406,16 @@ def test_workflow_web_starts_next_servers_after_the_build_and_playwright_reuses_
     web = text[text.index("\n  web:") : text.index("\n  vendor:")]
     config = (ROOT / "django/example/web/playwright.config.ts").read_text(encoding="utf-8")
 
-    build = web.split("npm run build\n")[1].split('wait "$check"')[0]
+    build = web.split("Next 서버 띄우기(빌드 끝나면)")[1].split("검사 결과·Django·Next")[0]
     assert 'setsid npx next start -p "$port"' in build and "port=3101" in build
     for theme in ("t1-classic", "t2-minimal", "t3-dark", "t4-dense", "t5-mobile"):
         assert theme in build
         assert f'"{theme}"' in config  # 설정의 타입 순서(포트 = 3101 + 순번)와 같다
     assert web.count('KIT_E2E_NEXT_UP: "1"') == 2  # 시나리오 시험·공개 모드 시험
     # 떠 있는 서버를 받으려면 응답할 때까지 먼저 기다린다 — 다섯 포트와 공개 모드 3201(sleep 없이).
-    ready = web[web.index("Django·Next 준비 기다리기") : web.index("npx playwright test\n")]
+    ready = web[
+        web.index("검사 결과·Django·Next 준비 기다리기") : web.index("npx playwright test\n")
+    ]
     for port in range(3101, 3106):
         assert f"t{port - 3100}-" in ready and f"{port}" in ready
     assert 'curl -sf -o /dev/null "http://localhost:${theme_port#*:}/login"' in ready
@@ -422,6 +424,11 @@ def test_workflow_web_starts_next_servers_after_the_build_and_playwright_reuses_
     assert "sleep 5" not in web and "sleep 2\n" not in web  # 고정 대기는 없다
     assert 'process.env.KIT_E2E_NEXT_UP === "1"' in config
     assert "reuseExistingServer: nextUp" in config
+    # 시험용 Django 는 Node 설치보다 먼저 띄우고, 린트·타입·빌드는 브라우저 설치와 겹쳐 시작한다.
+    assert web.index("e2e/serve-django.sh") < web.index("actions/setup-node")
+    assert web.count("setsid django/example/web/e2e/ci-build.sh") == 2  # 캐시 적중 / 미스
+    script = (ROOT / "django/example/web/e2e/ci-build.sh").read_text(encoding="utf-8")
+    assert "npm run build" in script and "npm run lint" in script and "build.status" in script
     # 공개 모드의 Next(3201)도 미리 띄우고 그 설정이 받는다. Django 는 같은 포트라 따로 뜬다.
     public = (ROOT / "django/example/web/playwright.public.config.ts").read_text(encoding="utf-8")
     assert "DEMO_PUBLIC=1 KIT_THEME=t1-classic" in build and "next start -p 3201" in build

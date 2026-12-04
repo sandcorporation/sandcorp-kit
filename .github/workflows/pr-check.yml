@@ -353,6 +353,20 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: "3.13"
+      # 시험용 Django(마이그레이션·씨앗)를 맨 먼저 띄운다 — 뒤의 Node 설치·캐시 복원·빌드와 겹친다(이 준비가 20초 안팎으로
+      # 잡의 가장 긴 줄이다). 공개 모드 Django 의 파일 DB(씨앗·점검)도 미리 만들어 둔다. 값은 playwright.config.ts 와
+      # 같다. 씨앗과 서버는 데모 시각 기준점(DEMO_STARTED)을 나눠 쓴다.
+      - name: Django 준비(설치·마이그레이션·씨앗을 뒤 단계와 겹쳐)
+        run: |
+          (cd django && uv sync --locked)
+          export DEMO_STARTED="$(date +%s)"
+          echo "DEMO_STARTED=$DEMO_STARTED" >> "$GITHUB_ENV"
+          DJANGO_PORT=8765 \
+          DEMO_WEB_ORIGINS=http://localhost:3101,http://localhost:3102,http://localhost:3103,http://localhost:3104,http://localhost:3105 \
+          setsid django/example/web/e2e/serve-django.sh > "$RUNNER_TEMP/django.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/django.pid"
+          (KIT_E2E_PUBLIC=prepare django/example/web/e2e/serve-public.sh > "$RUNNER_TEMP/public.log" 2>&1;
+            echo $? > "$RUNNER_TEMP/public.status") &
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: "22"
@@ -384,21 +398,15 @@ jobs:
         with:
           path: django/example/web/node_modules
           key: web-nm-node22-${{ hashFiles('django/example/web/package-lock.json') }}-${{ hashFiles('ui/**', '!ui/node_modules/**', '!ui/dist/**', '!ui/test/**', '!ui/visual/**') }}
-      # 시험용 Django(마이그레이션·씨앗)를 설치·빌드와 겹쳐 띄우고, 공개 모드 Django 의 파일 DB(씨앗·점검)도
-      # 미리 만들어 둔다. 값은 playwright.config.ts 와 같다. 씨앗과 서버는 데모 시각 기준점(DEMO_STARTED)을 나눠 쓴다.
-      - name: 설치(Django 를 UI 설치·빌드와 겹쳐)
+      # node_modules 가 캐시에서 오면 린트·타입 검사·빌드를 바로 백그라운드로 시작한다 — 브라우저·글꼴 설치와 겹친다
+      # (`e2e/ci-build.sh`, 종료 코드는 `$RUNNER_TEMP/{build,check}.status`). 캐시가 없으면 아래 설치 뒤에 시작한다.
+      - if: steps.nm.outputs.cache-hit == 'true'
+        name: 린트·타입·빌드 시작(백그라운드)
+        run: setsid django/example/web/e2e/ci-build.sh > "$RUNNER_TEMP/ci-build.log" 2>&1 &
+      - name: 설치(브라우저·글꼴)
         env:
           NM_HIT: ${{ steps.nm.outputs.cache-hit }}
         run: |
-          (cd django && uv sync --locked)
-          export DEMO_STARTED="$(date +%s)"
-          echo "DEMO_STARTED=$DEMO_STARTED" >> "$GITHUB_ENV"
-          DJANGO_PORT=8765 \
-          DEMO_WEB_ORIGINS=http://localhost:3101,http://localhost:3102,http://localhost:3103,http://localhost:3104,http://localhost:3105 \
-          setsid django/example/web/e2e/serve-django.sh > "$RUNNER_TEMP/django.log" 2>&1 &
-          echo $! > "$RUNNER_TEMP/django.pid"
-          (KIT_E2E_PUBLIC=prepare django/example/web/e2e/serve-public.sh > "$RUNNER_TEMP/public.log" 2>&1;
-            echo $? > "$RUNNER_TEMP/public.status") &
           (tools/pw-fonts.sh ~/.cache/kit-pw-fonts > "$RUNNER_TEMP/fonts.out" 2> "$RUNNER_TEMP/fonts.log";
             echo $? > "$RUNNER_TEMP/fonts.status") &
           fonts=$!
@@ -407,6 +415,7 @@ jobs:
           if [ "$NM_HIT" != true ]; then
             (cd ui && pnpm install --frozen-lockfile && pnpm build)
             (cd django/example/web && npm ci --no-audit --no-fund)
+            setsid django/example/web/e2e/ci-build.sh > "$RUNNER_TEMP/ci-build.log" 2>&1 &
           fi
           (cd django/example/web && npx playwright install --only-shell chromium)
           wait "$fonts"
@@ -417,16 +426,16 @@ jobs:
         with:
           path: django/example/web/node_modules
           key: ${{ steps.nm.outputs.cache-primary-key }}
-      - name: lint·타입·빌드
+      # 빌드가 끝나는 대로 Next 서버 여섯을 띄운다 — 린트·타입 검사 기다림과 겹친다. Playwright 는 `KIT_E2E_NEXT_UP` 이면
+      # 떠 있는 서버를 받는다(playwright.config.ts 의 reuseExistingServer, #192). 포트·타입은 그 설정과 같다.
+      - name: Next 서버 띄우기(빌드 끝나면)
         working-directory: django/example/web
         env:
           DJANGO_URL: http://127.0.0.1:8765
         run: |
-          (npm run lint && npm run typecheck) > "$RUNNER_TEMP/check.log" 2>&1 &
-          check=$!
-          npm run build
-          # Next 서버 다섯을 빌드 직후 띄워 린트·타입 기다림과 겹친다 — Playwright 는 `KIT_E2E_NEXT_UP` 이면 떠 있는
-          # 서버를 받는다(playwright.config.ts 의 reuseExistingServer, #192). 포트·타입은 그 설정과 같다.
+          for _ in $(seq 1800); do [ -f "$RUNNER_TEMP/build.status" ] && break; sleep 0.1; done
+          cat "$RUNNER_TEMP/build.log"
+          [ "$(cat "$RUNNER_TEMP/build.status" 2>/dev/null)" = 0 ] || { echo "빌드 실패"; cat "$RUNNER_TEMP/ci-build.log"; exit 1; }
           port=3101
           for theme in t1-classic t2-minimal t3-dark t4-dense t5-mobile; do
             KIT_THEME="$theme" setsid npx next start -p "$port" > "$RUNNER_TEMP/next-$theme.log" 2>&1 &
@@ -434,12 +443,13 @@ jobs:
           done
           # 공개 모드 시험(playwright.public.config.ts)의 Next 도 같이 — 그 Django 만 위 Django 를 내린 뒤 뜬다.
           DEMO_PUBLIC=1 KIT_THEME=t1-classic setsid npx next start -p 3201 > "$RUNNER_TEMP/next-public.log" 2>&1 &
-          wait "$check" || { cat "$RUNNER_TEMP/check.log"; exit 1; }
-          cat "$RUNNER_TEMP/check.log"
-      # Django 와 미리 띄운 Next 다섯이 응답할 때까지 기다린다 — Playwright 의 `reuseExistingServer` 는 떠 있는 서버가
-      # 아직 응답하지 않으면 자기가 또 띄우려다 포트 충돌로 실패하므로 여기서 먼저 확인한다(#192). 고정 sleep 은 없다.
-      - name: Django·Next 준비 기다리기
+      # 린트·타입 검사 결과, Django 와 미리 띄운 Next 다섯이 응답할 때까지 기다린다 — Playwright 의 `reuseExistingServer` 는
+      # 떠 있는 서버가 아직 응답하지 않으면 자기가 또 띄우려다 포트 충돌로 실패하므로 여기서 먼저 확인한다(#192). 고정 sleep 은 없다.
+      - name: 검사 결과·Django·Next 준비 기다리기
         run: |
+          for _ in $(seq 1800); do [ -f "$RUNNER_TEMP/check.status" ] && break; sleep 0.1; done
+          cat "$RUNNER_TEMP/check.log"
+          [ "$(cat "$RUNNER_TEMP/check.status" 2>/dev/null)" = 0 ] || { echo "린트·타입 검사 실패"; exit 1; }
           ready=
           for _ in $(seq 600); do
             curl -sf -o /dev/null http://127.0.0.1:8765/healthz && ready=1 && break
