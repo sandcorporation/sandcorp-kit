@@ -10,7 +10,8 @@ CI 는 `tools/pgtpl.sh` 가 지난 덤프를 되살리고 main 에서만 새 덤
 MySQL 은 `tools/mytpl.sh` 가 덤프를 시험 DB 이름에 바로 싣고, 그 DB 를 그대로 쓴다(keepdb). 덤프는
 migrate 직후(시험이 자료를 건드리기 전)에 남긴다. 로컬 6.5초 → 0.8초.
 
-`python -m tests.db_template` 은 해시를 찍는다(CI 의 캐시 키).
+`python -m tests.db_template` 은 해시를 찍는다(CI 의 캐시 키). `build` 를 붙이면 덤프가 없을 때
+pytest 보다 먼저 다른 프로세스에서 시험 DB(PostgreSQL 은 템플릿)를 만든다.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ import ast
 import hashlib
 import os
 import subprocess
+import sys
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -149,5 +151,18 @@ def use(connection: Any) -> None:
     connection.settings_dict["TEST"]["TEMPLATE"] = name
 
 
+def build_ahead() -> None:
+    """pytest 밖에서 `use`·`use_mysql` 을 부른다. 경로·설정은 pytest 설정과 같다."""
+    sys.path.insert(0, str(ROOT / "example"))
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tests.settings")
+    django.setup()
+    from django.db import connection
+
+    {"postgresql": use, "mysql": use_mysql}[connection.vendor](connection)
+
+
 if __name__ == "__main__":
-    print(fingerprint())
+    if sys.argv[1:] == ["build"]:
+        build_ahead()
+    else:
+        print(fingerprint())

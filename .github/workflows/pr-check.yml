@@ -138,8 +138,11 @@ jobs:
           save-cache: ${{ github.event_name != 'pull_request' }}
           prune-cache: true
       - run: uv sync --locked --no-default-groups --group dev --group ${{ matrix.group }} --group postgres
+      # 새 venv 의 .pyc 를 여기부터 백그라운드로 만든다 — 아래 해시 계산·캐시 복원과 겹치고, 정적 검사 앞에서 기다린다.
+      - run: ../tools/ci-static.sh bytecode-start
       # 템플릿 덤프(tools/pgtpl.sh): 키에 스키마를 정하는 파일의 해시 — 낡은 덤프는 쓰이지 않는다. 되살리기는
-      # DB 가 뜨는 대로 백그라운드에서 하고, 덤프가 없으면 pytest 가 migrate 로 템플릿을 만든다.
+      # DB 가 뜨는 대로 백그라운드에서 하고, 덤프가 없으면(PR 의 첫 스키마 변경) 같은 자리에서 migrate 로
+      # 템플릿을 미리 만든다 — pytest 기동·수집과 겹친다.
       - id: pgtpl
         run: echo "fp=$(uv run --no-sync python -m tests.db_template)" >> "$GITHUB_OUTPUT"
       - id: pgtpl-cache
@@ -150,6 +153,8 @@ jobs:
       - run: >-
           (../tools/pgtpl.sh restore ci-db "$RUNNER_TEMP/pgtpl" "$RUNNER_TEMP/pgtpl.status"
           > "$RUNNER_TEMP/pgtpl.log" 2>&1 &)
+        env:
+          KIT_TEST_DB_BUILD: uv run --no-sync python -W error -m tests.db_template build
       # mypy 증분 캐시 — 바뀐 파일만 다시 검사한다(캐시가 없으면 전부). 저장은 검사 결과를 확인한 뒤(시험 뒤) always() 라서
       # 시험이 실패·시간 초과여도 남는다.
       - id: mypy
@@ -161,7 +166,7 @@ jobs:
       # 정적 검사(ruff·mypy·키트 AST 검사 등)은 시험과 겹쳐 돈다(시험 앞 4~6초가 준다, #161) — 결과는 시험 뒤에
       # 확인한다. 새 venv 의 .pyc 는 시험 전에 먼저 만든다(시험이 첫 import 마다 컴파일하지 않게) — 정적 검사와 같이
       # 돌리면 코어를 다퉈 7초, 혼자여도 CI 에서 5초대다.
-      - run: ../tools/ci-static.sh bytecode
+      - run: ../tools/ci-static.sh bytecode-wait
       - run: ../tools/ci-static.sh start
       - name: Redis 준비 기다리기
         run: |
@@ -286,8 +291,9 @@ jobs:
           headers() { sudo apt-get install -yq --no-install-recommends pkg-config default-libmysqlclient-dev; }
           headers || { sudo apt-get update -q && headers; }
           sync
+      - run: ../tools/ci-static.sh bytecode-start
       # 시험 DB 덤프(tools/mytpl.sh): 키에 스키마를 정하는 파일의 해시 — 낡은 덤프는 쓰이지 않는다. 싣기는
-      # DB 가 뜨는 대로 백그라운드에서 하고, 덤프가 없으면 pytest 가 migrate 로 만든다.
+      # DB 가 뜨는 대로 백그라운드에서 하고, 덤프가 없으면 같은 자리에서 migrate 로 미리 만든다(PostgreSQL 칸과 같다).
       - id: mytpl
         run: echo "fp=$(uv run --no-sync python -m tests.db_template)" >> "$GITHUB_OUTPUT"
       - id: mytpl-cache
@@ -298,6 +304,13 @@ jobs:
       - run: >-
           (../tools/mytpl.sh restore ci-db "$RUNNER_TEMP/mytpl" "$RUNNER_TEMP/mytpl.status" test_sandcorp_kit
           > "$RUNNER_TEMP/mytpl.log" 2>&1 &)
+        env:
+          KIT_TEST_DB_BUILD: uv run --no-sync python -W error -m tests.db_template build
+          KIT_TEST_DB_CONTAINER: ci-db
+          # 덤프는 main 에서, 캐시에 없을 때만 남긴다(migrate 직후).
+          KIT_TEST_DB_DUMP_DIR: >-
+            ${{ github.event_name != 'pull_request' && steps.mytpl-cache.outputs.cache-hit != 'true'
+            && format('{0}/mytpl', runner.temp) || '' }}
       # mypy 증분 캐시 — 바뀐 파일만 다시 검사한다(캐시가 없으면 전부). 저장은 시험이 끝난 뒤(실패여도)에 한다.
       - id: mypy
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -307,7 +320,7 @@ jobs:
           restore-keys: mypy-${{ matrix.python }}-${{ matrix.django }}-
       # 정적 검사(ruff·mypy·키트 AST 검사 등)은 시험과 겹쳐 돈다 — 결과는 시험 뒤에 확인한다(PostgreSQL 칸과
       # 같다). 시험 앞에 두면 24초를 그대로 더했다(#253). 새 venv 의 .pyc 만 시험 전에 만든다.
-      - run: ../tools/ci-static.sh bytecode
+      - run: ../tools/ci-static.sh bytecode-wait
       - run: ../tools/ci-static.sh start
       # 느린 시험 30 개(--durations)와 칸별 시험 수·본문 CPU 상위(junit)를 로그·요약에 남긴다(#150).
       # DB 준비는 따로 기다리지 않는다 — conftest 가 수집이 끝난 뒤(pytest_collection_finish, 시험 밖

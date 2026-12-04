@@ -639,6 +639,7 @@ def _fast_transactional_teardown(django_test_environment: None) -> Generator[Non
 
 
 _DB_WAIT_SECONDS = 120
+_DB_BUILD_SECONDS = 60
 
 
 def _wait_db_port() -> float:
@@ -668,6 +669,8 @@ def pytest_collection_finish(session: pytest.Session) -> None:
     시험 하나의 시간 한도(10초)에 걸린다 — 느린 러너의 MySQL 8.0 은 기동에 30초가 든다(#161)."""
     _wait_db_port()
     if not session.config.option.collectonly:
+        # 되살리기·미리 만들기(migrate)를 기다리는 것도 시험 밖에서 — 위와 같은 까닭이다.
+        _await_file(os.environ.get("KIT_TEST_DB_TEMPLATE_STATUS"), _DB_BUILD_SECONDS)
         _load_urlconf()
     _quiet_gc()
     if not session.config.option.collectonly:
@@ -742,11 +745,11 @@ def django_db_keepdb(django_db_keepdb: bool) -> bool:
     )
 
 
-def _await_file(path: str | None) -> None:
+def _await_file(path: str | None, seconds: float = 5) -> None:
     """백그라운드 단계가 끝나며 남기는 파일을 기다린다. 끝내 없으면 그냥 간다(느려질 뿐이다)."""
     if not path:
         return
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + seconds
     while not Path(path).exists() and time.monotonic() < deadline:
         time.sleep(0.05)  # wait-allow — 다른 프로세스가 만드는 파일은 사건으로 받을 길이 없다
 

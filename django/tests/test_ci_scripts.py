@@ -164,3 +164,69 @@ def test_mytpl_failed_save_leaves_no_dump(env: dict[str, str], tmp_path: Path) -
     done = _run(failing, "mytpl.sh", "save", "db", str(tmp_path), "test_x")
 
     assert done.returncode == 0 and list(tmp_path.glob("template.sql*")) == []
+
+
+@pytest.mark.parametrize(("script", "db"), [("pgtpl.sh", ()), ("mytpl.sh", ("test_x",))])
+def test_restore_without_a_dump_builds_before_writing_the_status(
+    env: dict[str, str], tmp_path: Path, script: str, db: tuple[str, ...]
+) -> None:
+    status, seen = tmp_path / "status", tmp_path / "seen"
+    build = f'[ -f "{status}" ] && echo late > "{seen}" || echo first > "{seen}"'
+
+    done = _run(
+        {**env, "KIT_TEST_DB_BUILD": build},
+        script,
+        "restore",
+        "db",
+        str(tmp_path / "dump"),
+        str(status),
+        *db,
+    )
+
+    assert done.returncode == 0 and status.exists()
+    assert seen.read_text() == "first\n"
+
+
+@pytest.mark.parametrize(
+    ("script", "dump", "fail", "db"),
+    [
+        ("pgtpl.sh", "template.dump", "pg_restore", ()),
+        ("mytpl.sh", "template.sql", "exec -i", ("test_x",)),
+    ],
+)
+def test_restore_builds_only_when_the_dump_does_not_load(
+    env: dict[str, str], tmp_path: Path, script: str, dump: str, fail: str, db: tuple[str, ...]
+) -> None:
+    (tmp_path / dump).write_text("dump")
+    built = tmp_path / "built"
+    building = {**env, "KIT_TEST_DB_BUILD": f'touch "{built}"'}
+    args = ("restore", "db", str(tmp_path), str(tmp_path / "status"), *db)
+
+    assert _run(building, script, *args).returncode == 0
+    assert not built.exists()
+    assert _run({**building, "STUB_FAIL": fail}, script, *args).returncode == 0
+    assert built.exists()
+
+
+def test_restore_survives_a_failed_build(env: dict[str, str], tmp_path: Path) -> None:
+    status = tmp_path / "status"
+    failing = {**env, "KIT_TEST_DB_BUILD": "exit 3"}
+
+    done = _run(failing, "pgtpl.sh", "restore", "db", str(tmp_path / "dump"), str(status))
+
+    assert done.returncode == 0 and status.exists() and "pytest 가 만든다" in done.stdout
+
+
+def test_bytecode_wait_returns_once_the_background_compile_is_done(
+    env: dict[str, str], tmp_path: Path
+) -> None:
+    uv = tmp_path / "bin" / "uv"
+    uv.write_text('#!/usr/bin/env bash\necho "$*" >> "$STUB_LOG"\n', encoding="utf-8")
+    uv.chmod(uv.stat().st_mode | stat.S_IXUSR)
+
+    assert _run(env, "ci-static.sh", "bytecode-start").returncode == 0
+    done = _run(env, "ci-static.sh", "bytecode-wait")
+
+    assert done.returncode == 0 and "::warning::" not in done.stdout
+    assert (tmp_path / "bytecode.done").exists()
+    assert "compileall" in _calls(env)

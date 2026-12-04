@@ -2,6 +2,8 @@
 # DB 칸의 정적 검사(ruff·mypy·부수효과 AST 검사·마이그레이션 누락)를 서로 겹쳐 돌린다. 하나라도 실패하면 실패. `django/` 에서 부른다.
 #   ci-static.sh bytecode  새 venv 의 .pyc 를 병렬로 미리 만든다(로컬 1초 안팎, CI 5초대). 새 러너의 venv 는 .pyc 가 없어
 #                          시험이 첫 import 마다 컴파일해 전체 시험이 약 10% 느렸다(로컬 8.5초, #161).
+#                          `-x` 로 mypy·mypyc 는 뺀다(시험이 import 하지 않는다).
+#   ci-static.sh bytecode-start·bytecode-wait  같은 일을 백그라운드로 — 캐시 복원·시험 DB 해시 계산과 겹친다.
 #   ci-static.sh start     검사를 백그라운드로 띄운다 — 시험과 겹쳐 시험 앞 4~6초가 준다. 검사는 가장 낮은 우선순위(nice 19)로
 #                          돌려 시험·DB 가 코어를 먼저 쓴다(검사 여럿이 코어 넷을 다퉈 시험이 늦지 않게, #227). 러너 코어가 넷이다. 시험 CPU 한도는 CPU 초라 겹침에 안 걸린다.
 #   ci-static.sh wait      `start` 한 검사가 끝나길 기다려 결과를 찍는다. 실패가 있으면 실패.
@@ -30,7 +32,8 @@ cmds=(
 
 bytecode() {
   # compileall 은 문법 오류가 있는 파일(시험 자료)이 있으면 0 이 아니게 끝난다 — 미리 만들기일 뿐이다.
-  uv run --no-sync python -m compileall -q -j 0 .venv/lib src tests example ../tools > /dev/null 2>&1 || true
+  uv run --no-sync python -m compileall -q -j 0 -x '/site-packages/(mypy|mypyc)/' \
+    .venv/lib src tests example ../tools > /dev/null 2>&1 || true
 }
 
 run_all() {
@@ -64,6 +67,19 @@ report() {
 
 case "$mode" in
   bytecode) bytecode ;;
+  bytecode-start)
+    need_runner_temp
+    rm -f "$RUNNER_TEMP/bytecode.done"
+    (bytecode; touch "$RUNNER_TEMP/bytecode.done") > /dev/null 2>&1 &
+    ;;
+  bytecode-wait)
+    need_runner_temp
+    for _ in $(seq 600); do
+      [ -f "$RUNNER_TEMP/bytecode.done" ] && exit 0
+      sleep 0.1
+    done
+    echo "::warning::.pyc 미리 만들기가 60초 안에 끝나지 않았다 — 그대로 간다"
+    ;;
   start)
     need_runner_temp
     rm -rf "$dir" && mkdir -p "$dir"
@@ -86,7 +102,7 @@ case "$mode" in
     report
     ;;
   *)
-    echo "사용: ci-static.sh [bytecode|start|wait]" >&2
+    echo "사용: ci-static.sh [bytecode|bytecode-start|bytecode-wait|start|wait]" >&2
     exit 2
     ;;
 esac

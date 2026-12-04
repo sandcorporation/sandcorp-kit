@@ -547,3 +547,24 @@ def test_workflow_mysql_cells_load_a_database_dump_before_tests() -> None:
     assert my.index(order[0]) < my.index(order[1]) < my.rindex(order[2])
     assert "KIT_TEST_DB_TEMPLATE_STATUS: ${{ runner.temp }}/mytpl.status" in my
     assert "test_sandcorp_kit" in my  # 싣는 DB 이름 = Django 가 정하는 시험 DB 이름
+
+
+@pytest.mark.parametrize(
+    ("job", "end", "script"), [("postgres", "mysql", "pgtpl.sh"), ("mysql", "extras", "mytpl.sh")]
+)
+def test_workflow_db_cells_overlap_bytecode_and_build_the_database_ahead(
+    job: str, end: str, script: str
+) -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    cell = text[text.index(f"\n  {job}:") : text.index(f"\n  {end}:")]
+
+    order = [
+        "uv sync --locked",
+        "ci-static.sh bytecode-start",
+        f"{script} restore ci-db",
+        "ci-static.sh bytecode-wait",
+        "ci-static.sh start",
+        "uv run --no-sync pytest",
+    ]
+    assert [cell.index(step) for step in order] == sorted(cell.index(step) for step in order)
+    assert "KIT_TEST_DB_BUILD: uv run --no-sync python -W error -m tests.db_template build" in cell
