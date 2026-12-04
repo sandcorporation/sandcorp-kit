@@ -3,8 +3,6 @@
 가짜 네이버·카카오(녹화 고정본 재생)로 돌고, 브라우저처럼 CSRF 를 검사한다.
 """
 
-from datetime import UTC, datetime
-
 import pytest
 from booking.models import Booking, Course, Student
 from django.test import Client
@@ -14,6 +12,7 @@ from sandcorp_kit.auth.jwks import clear_jwks_caches
 from sandcorp_kit.auth.models import ExternalIdentity
 from sandcorp_kit.auth.outbound import use_network
 from sandcorp_kit.auth.testing import FakeProviders
+from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.outbound.testing import FakeNetwork
@@ -80,7 +79,7 @@ def test_kakao_profile_host_resolving_to_private_address_is_never_reached() -> N
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
     director = member(hanbit, "director", "admin")
     ExternalIdentity.objects.create(
-        user=director.user, provider="kakao", provider_sub="2002", linked_at=datetime.now(UTC)
+        user=director.user, provider="kakao", provider_sub="2002", linked_at=now()
     )
     net = FakeNetwork({"kapi.kakao.com": ["10.20.0.5"]})
     fakes = FakeProviders(RECORDED, clients(), net=net)

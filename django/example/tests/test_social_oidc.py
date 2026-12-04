@@ -4,7 +4,6 @@
 `sub`) 로 들일 사람을 정하며, 미리 연결된 원장만 세션을 받는다.
 """
 
-from datetime import UTC, datetime
 from typing import cast
 
 import pytest
@@ -17,6 +16,7 @@ from sandcorp_kit.auth.jwks import clear_jwks_caches
 from sandcorp_kit.auth.models import ExternalIdentity
 from sandcorp_kit.auth.outbound import use_network
 from sandcorp_kit.auth.testing import FakeOidcIssuer
+from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
 from tests.people import member
@@ -34,7 +34,7 @@ def test_director_signs_in_with_company_idp_and_hook_decides() -> None:
         provider="company",
         provider_sub="u-director",
         issuer=ISSUER,
-        linked_at=datetime.now(UTC),
+        linked_at=now(),
     )
     with with_tenant(hanbit):
         Booking.objects.create(
@@ -47,7 +47,7 @@ def test_director_signs_in_with_company_idp_and_hook_decides() -> None:
         provider="company",
         provider_sub="u-stranger",
         issuer=ISSUER,
-        linked_at=datetime.now(UTC),
+        linked_at=now(),
     )
     idp = FakeOidcIssuer(ISSUER, "demo-company", "demo-secret")
     kit: dict[str, object] = {**django_settings.SANDCORP_KIT}
@@ -101,7 +101,7 @@ def test_director_signs_in_with_eddsa_only_idp_without_alg_setting() -> None:
         provider="company",
         provider_sub="u-director",
         issuer=ISSUER,
-        linked_at=datetime.now(UTC),
+        linked_at=now(),
     )
     idp = FakeOidcIssuer(ISSUER, "demo-company", "demo-secret", id_token_alg="EdDSA")
     kit: dict[str, object] = {**django_settings.SANDCORP_KIT}

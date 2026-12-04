@@ -12,7 +12,7 @@ from sandcorp_kit.auth.jwks import JwksCache
 from sandcorp_kit.auth.models import ExternalIdentity, TotpDevice
 from sandcorp_kit.auth.social import SocialProfile, kakao_profile, naver_profile
 from sandcorp_kit.auth.testing import FakeProviders
-from sandcorp_kit.core.clock import FixedClock, use_clock
+from sandcorp_kit.core.clock import FixedClock, now, use_clock
 from tests.social import callback, fake_providers, social_login, start
 
 pytestmark = pytest.mark.django_db
@@ -155,7 +155,7 @@ def test_first_login_policy_creates_user(fakes: FakeProviders) -> None:
 
 def test_totp_user_still_needs_code(kim: User, fakes: FakeProviders) -> None:
     ExternalIdentity.objects.create(
-        user=kim, provider="kakao", provider_sub="1001", linked_at=datetime.now(UTC)
+        user=kim, provider="kakao", provider_sub="1001", linked_at=now()
     )
     TotpDevice.objects.create(user=kim, secret_encrypted="x", confirmed=True)
     client = Client()
@@ -164,9 +164,7 @@ def test_totp_user_still_needs_code(kim: User, fakes: FakeProviders) -> None:
 
 
 def test_inactive_user_is_refused(kim: User, fakes: FakeProviders) -> None:
-    ExternalIdentity.objects.create(
-        user=kim, provider="naver", provider_sub="n", linked_at=datetime.now(UTC)
-    )
+    ExternalIdentity.objects.create(user=kim, provider="naver", provider_sub="n", linked_at=now())
     kim.is_active = False
     kim.save()
     assert social_login(Client(), fakes, "naver", "n").status_code == 401
@@ -174,9 +172,7 @@ def test_inactive_user_is_refused(kim: User, fakes: FakeProviders) -> None:
 
 
 def test_next_only_same_host(kim: User, fakes: FakeProviders) -> None:
-    ExternalIdentity.objects.create(
-        user=kim, provider="naver", provider_sub="n", linked_at=datetime.now(UTC)
-    )
+    ExternalIdentity.objects.create(user=kim, provider="naver", provider_sub="n", linked_at=now())
     client = Client()
     url = start(client, "naver", next_url="/admin/")
     response = callback(client, "naver", fakes.authorize(url, sub="n"))
@@ -198,9 +194,7 @@ EVIL_NEXT = (
 
 @pytest.mark.parametrize("evil", EVIL_NEXT)
 def test_next_refuses_open_redirect_samples(kim: User, fakes: FakeProviders, evil: str) -> None:
-    ExternalIdentity.objects.create(
-        user=kim, provider="naver", provider_sub="n", linked_at=datetime.now(UTC)
-    )
+    ExternalIdentity.objects.create(user=kim, provider="naver", provider_sub="n", linked_at=now())
     client = Client()
     url = start(client, "naver", next_url=evil)
     assert client.session["kit_auth.social"]["next"] == ""
@@ -209,9 +203,7 @@ def test_next_refuses_open_redirect_samples(kim: User, fakes: FakeProviders, evi
 
 
 def test_callback_rechecks_next_from_session(kim: User, fakes: FakeProviders) -> None:
-    ExternalIdentity.objects.create(
-        user=kim, provider="naver", provider_sub="n", linked_at=datetime.now(UTC)
-    )
+    ExternalIdentity.objects.create(user=kim, provider="naver", provider_sub="n", linked_at=now())
     client = Client()
     url = start(client, "naver", next_url="/admin/")
     session = client.session
@@ -235,7 +227,7 @@ def test_start_sends_caps(fakes: FakeProviders) -> None:
 
 def test_tokens_never_reach_records_or_responses(kim: User, fakes: FakeProviders) -> None:
     ExternalIdentity.objects.create(
-        user=kim, provider="kakao", provider_sub="1001", linked_at=datetime.now(UTC)
+        user=kim, provider="kakao", provider_sub="1001", linked_at=now()
     )
     client = Client()
     response = social_login(client, fakes, "kakao", "1001")

@@ -28,7 +28,7 @@ from sandcorp_kit.auth.outbound import use_network
 from sandcorp_kit.auth.resource import authenticate, federated_user
 from sandcorp_kit.auth.testing import FakeIssuer
 from sandcorp_kit.auth.tokens import validate_access_token
-from sandcorp_kit.core.clock import FixedClock, use_clock
+from sandcorp_kit.core.clock import FixedClock, now, use_clock
 from sandcorp_kit.core.errors import KitError
 from sandcorp_kit.core.models import Tenant
 from tests.federated_hook import WAIT, hook
@@ -76,9 +76,7 @@ def _lose_to(winner: User) -> Callable[[User | None], None]:
     """훅이 도는 사이 다른 요청이 먼저 행을 만들어 둔 것처럼."""
 
     def make(user: User | None) -> None:
-        FederatedSubject.objects.create(
-            iss=ISS, sub="newcomer", user=winner, created_at=datetime.now(UTC)
-        )
+        FederatedSubject.objects.create(iss=ISS, sub="newcomer", user=winner, created_at=now())
 
     return make
 
@@ -136,9 +134,7 @@ def test_hook_none_and_known_subject_are_unchanged(idp: FakeIssuer) -> None:
         action="auth.token.rejected", meta__reason="unmapped_subject"
     ).exists()
     teacher = _staff(hanbit, "teacher")
-    FederatedSubject.objects.create(
-        iss=ISS, sub="known", user=teacher, created_at=datetime.now(UTC)
-    )
+    FederatedSubject.objects.create(iss=ISS, sub="known", user=teacher, created_at=now())
     known = idp.token("known", scope="booking.read", tenant="hanbit")
     assert Client().get("/api/bookings", headers=_bearer(known)).status_code == 200
     assert hook.calls == 1  # 아는 주체는 훅을 부르지 않는다
@@ -255,9 +251,7 @@ def test_loser_in_an_outer_transaction_still_sees_the_winner(
 
     def commit_in_other_connection(_: User | None) -> None:
         def win() -> None:
-            FederatedSubject.objects.create(
-                iss=ISS, sub="newcomer", user=teacher, created_at=datetime.now(UTC)
-            )
+            FederatedSubject.objects.create(iss=ISS, sub="newcomer", user=teacher, created_at=now())
             connections.close_all()
 
         other = threading.Thread(target=win)

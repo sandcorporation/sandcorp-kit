@@ -49,9 +49,9 @@ def test_draft_runs_light_cells_only() -> None:
 
     assert p.mode == "light"
     assert set(p.selected) == {"plan", "postgres", "mysql", "extras", "ui"}
-    assert json.loads(out["postgres"]) == [
-        {"python": "3.13", "django": "6.0", "group": "django60", "db": "16"}
-    ]
+    [cell] = json.loads(out["postgres"])
+    assert cell.pop("image").startswith("mirror.gcr.io/library/postgres:16@sha256:")
+    assert cell == {"python": "3.13", "django": "6.0", "group": "django60", "db": "16"}
     assert [r["db"] for r in json.loads(out["mysql"])] == ["8.4"]
     assert json.loads(out["extras"]) == [{"combo": "none", "extras": ""}]
     assert out["web"] == out["vendor"] == out["ops"] == "false"
@@ -393,10 +393,9 @@ def test_workflow_web_keeps_the_next_cache_in_the_one_tools_cache() -> None:
 
     assert "django/example/web/.next/cache" in web.split("key: web-tools-")[0]
     assert "key: next-" not in web
-    # 캐시 단계는 도구 한 항목 + node_modules 복원·저장(셋)뿐이다.
-    assert web.count("uses: actions/cache@") == 1
-    assert web.count("uses: actions/cache/restore@") == 1
-    assert web.count("uses: actions/cache/save@") == 1
+    # 캐시 단계는 도구 한 항목과 node_modules 의 복원·저장(넷)뿐이다.
+    assert web.count("uses: actions/cache/restore@") == 2
+    assert web.count("uses: actions/cache/save@") == 2
 
 
 def test_workflow_web_starts_next_servers_after_the_build_and_playwright_reuses_them() -> None:
@@ -496,3 +495,76 @@ def test_workflow_matrix_jobs_fail_fast_only_on_pull_requests() -> None:
         block = text.split(f"\n  {job}:\n", 1)[1].split("\n    env:", 1)[0]
         assert "fail-fast: ${{ github.event_name == 'pull_request' }}" in block
     assert "fail-fast: false" not in text
+
+
+def test_workflow_caches_are_saved_only_outside_pull_requests() -> None:
+    """PR 은 복원만 한다 — 저장은 main push·수동 실행의 몫이다."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+
+    assert "uses: actions/cache@" not in text
+    steps = text.split("\n      - ")
+    saves = [step for step in steps if "uses: actions/cache/save@" in step]
+    assert saves
+    for step in saves:
+        assert "github.event_name != 'pull_request'" in step.split("uses:")[0], step
+    uv = [step for step in steps if "uses: astral-sh/setup-uv@" in step]
+    assert uv
+    for step in uv:
+        assert "save-cache: ${{ github.event_name != 'pull_request' }}" in step, step
+
+
+def test_workflow_blocks_experiment_branches_and_split_tests() -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    plan = text.split("\n  plan:\n", 1)[1].split("\n  postgres:\n", 1)[0]
+
+    assert "exp/*)" in plan and "exit 1" in plan
+    assert "python3 .github/scripts/split-lint.py ." in plan
+    assert "runs-on: ubuntu-slim" in plan
+
+
+def test_workflow_postgresql_cells_restore_a_template_dump_before_tests() -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    pg = text[text.index("\n  postgres:") : text.index("\n  mysql:")]
+
+    assert 'KIT_TEST_DB_TEMPLATE: "1"' in pg
+    assert "key: pgtpl-${{ matrix.db }}-" in pg and "steps.pgtpl.outputs.fp" in pg
+    order = ["pgtpl.sh restore ci-db", "uv run --no-sync pytest", "pgtpl.sh save ci-db"]
+    assert [pg.index(step) for step in order] == sorted(pg.index(step) for step in order)
+    assert "KIT_TEST_DB_TEMPLATE_STATUS: ${{ runner.temp }}/pgtpl.status" in pg
+
+
+def test_workflow_mysql_cells_load_a_database_dump_before_tests() -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    my = text[text.index("\n  mysql:") : text.index("\n  extras:")]
+
+    assert 'KIT_TEST_DB_TEMPLATE: "1"' in my
+    assert "key: mytpl-${{ matrix.db }}-" in my and "steps.mytpl.outputs.fp" in my
+    order = [
+        "mytpl.sh restore ci-db",
+        "uv run --no-sync pytest",
+        "path: ${{ runner.temp }}/mytpl\n",
+    ]
+    assert my.index(order[0]) < my.index(order[1]) < my.rindex(order[2])
+    assert "KIT_TEST_DB_TEMPLATE_STATUS: ${{ runner.temp }}/mytpl.status" in my
+    assert "test_sandcorp_kit" in my  # 싣는 DB 이름 = Django 가 정하는 시험 DB 이름
+
+
+@pytest.mark.parametrize(
+    ("job", "end", "script"), [("postgres", "mysql", "pgtpl.sh"), ("mysql", "extras", "mytpl.sh")]
+)
+def test_workflow_db_cells_overlap_bytecode_and_build_the_database_ahead(
+    job: str, end: str, script: str
+) -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    cell = text[text.index(f"\n  {job}:") : text.index(f"\n  {end}:")]
+
+    order = [
+        "uv sync --locked",
+        "ci-static.sh bytecode-start",
+        f"{script} restore ci-db",
+        "ci-static.sh bytecode-wait",
+        "ci-static.sh start",
+        "uv run --no-sync pytest",
+    ]
+    assert [cell.index(step) for step in order] == sorted(cell.index(step) for step in order)
+    assert "KIT_TEST_DB_BUILD: uv run --no-sync python -W error -m tests.db_template build" in cell

@@ -52,8 +52,9 @@ def test_waits_until_the_install_finishes_then_remembers(
     written: list[float] = []
 
     def finish_install() -> None:
-        status.write_text("0\n")
+        # 적고 나서 쓴다 — 기다림은 쓰자마자 돌아올 수 있다.
         written.append(time.monotonic())
+        status.write_text("0\n")
 
     timer = threading.Timer(0.15, finish_install)
     timer.start()

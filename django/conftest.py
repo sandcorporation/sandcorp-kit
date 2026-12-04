@@ -49,6 +49,7 @@ def pytest_runtest_call(item: pytest.Item) -> Generator[None, None, None]:
 
 
 def pytest_runtest_logfinish(nodeid: str, location: tuple[str, int | None, str]) -> None:
+    # clock-allow — CI 작업 한도(유닉스 시각)와 견준다
     if _DEADLINE and time.time() > _DEADLINE and _session is not None:
         _session.shouldstop = (
             f"시험 마감(KIT_TEST_DEADLINE)을 넘어 {nodeid} 뒤에서 멈췄다 — 작업 한도 전에 끝내"
@@ -327,6 +328,7 @@ def _await_documents_runtime() -> None:
                 code = status.read_text().strip() if status.exists() else ""
                 if code:
                     break
+                # wait-allow — 다른 프로세스가 쓰는 상태 파일은 사건으로 받을 길이 없다
                 time.sleep(0.05)
             if code == "0":
                 _apt_outcome = ""
@@ -637,6 +639,7 @@ def _fast_transactional_teardown(django_test_environment: None) -> Generator[Non
 
 
 _DB_WAIT_SECONDS = 120
+_DB_BUILD_SECONDS = 60
 
 
 def _wait_db_port() -> float:
@@ -657,6 +660,7 @@ def _wait_db_port() -> float:
         except OSError:
             if time.monotonic() > deadline:
                 raise RuntimeError(f"시험 DB 가 120초 안에 뜨지 않았다: {target}") from None
+            # wait-allow — 뜨는 중인 DB 포트를 다시 재는 간격
             time.sleep(0.2)
 
 
@@ -664,6 +668,10 @@ def pytest_collection_finish(session: pytest.Session) -> None:
     """DB 기동을 수집이 끝난 뒤 시험 밖에서 기다린다. 시험 DB 를 만드는 첫 시험의 준비에서 기다리면
     시험 하나의 시간 한도(10초)에 걸린다 — 느린 러너의 MySQL 8.0 은 기동에 30초가 든다(#161)."""
     _wait_db_port()
+    if not session.config.option.collectonly:
+        # 되살리기·미리 만들기(migrate)를 기다리는 것도 시험 밖에서 — 위와 같은 까닭이다.
+        _await_file(os.environ.get("KIT_TEST_DB_TEMPLATE_STATUS"), _DB_BUILD_SECONDS)
+        _load_urlconf()
     _quiet_gc()
     if not session.config.option.collectonly:
         # DB 와 무관한 긴 준비(서브프로세스)를 시험 DB 를 만드는 동안 먼저 돌리게 하는 자리.
@@ -671,6 +679,14 @@ def pytest_collection_finish(session: pytest.Session) -> None:
             start = getattr(module, "kit_prestart", None)
             if callable(start):
                 start()
+
+
+def _load_urlconf() -> None:
+    """URLconf 는 첫 요청에서야 읽힌다 — 그 비용(라우터 import)을 처음 요청을 보내는 시험 하나가
+    내지 않게 시험 밖에서 읽는다."""
+    from django.urls import get_resolver
+
+    assert get_resolver().url_patterns
 
 
 def _quiet_gc() -> None:
@@ -692,22 +708,50 @@ def django_db_modify_db_settings(
     django_db_modify_db_settings: None, django_db_blocker: DjangoDbBlocker
 ) -> None:
     """`KIT_TEST_WAIT_DB` 이면 시험 DB 를 만들기 전에 실제 연결이 될 때까지 다시 잰다(포트는 수집
-    뒤에 이미 열려 있다). CI 는 DB 기동과 pytest 기동·수집을 겹친다(#161)."""
-    if not os.environ.get("KIT_TEST_WAIT_DB"):
-        return
+    뒤에 이미 열려 있다). CI 는 DB 기동과 pytest 기동·수집을 겹친다(#161).
+    `KIT_TEST_DB_TEMPLATE=1` 이면 시험 DB 를 템플릿(PostgreSQL)·덤프(MySQL)에서 만든다
+    (tests/db_template.py). `KIT_TEST_DB_TEMPLATE_STATUS=<파일>` 은 덤프 되살리기(tools/pgtpl.sh·
+    mytpl.sh)가 끝날 때 생긴다."""
     from django.db import connection
 
-    deadline = _wait_db_port()
-    with django_db_blocker.unblock():
-        while True:
-            try:
-                connection.ensure_connection()
-                connection.close()
-                return
-            except Exception:
-                if time.monotonic() > deadline:
-                    raise
-                time.sleep(0.2)
+    if os.environ.get("KIT_TEST_WAIT_DB"):
+        deadline = _wait_db_port()
+        with django_db_blocker.unblock():
+            while True:
+                try:
+                    connection.ensure_connection()
+                    connection.close()
+                    break
+                except Exception:
+                    if time.monotonic() > deadline:
+                        raise
+                    time.sleep(0.2)  # wait-allow — DB 가 뜰 때까지 다시 재는 간격
+    if os.environ.get("KIT_TEST_DB_TEMPLATE") and connection.vendor in ("postgresql", "mysql"):
+        from tests import db_template
+
+        _await_file(os.environ.get("KIT_TEST_DB_TEMPLATE_STATUS"))
+        use = db_template.use if connection.vendor == "postgresql" else db_template.use_mysql
+        with django_db_blocker.unblock():
+            use(connection)
+
+
+@pytest.fixture(scope="session")
+def django_db_keepdb(django_db_keepdb: bool) -> bool:
+    """MySQL 덤프 길에서는 이미 만들어진 시험 DB 를 그대로 쓴다(지우고 다시 만들면 헛일이다)."""
+    from django.db import connection
+
+    return django_db_keepdb or bool(
+        os.environ.get("KIT_TEST_DB_TEMPLATE") and connection.vendor == "mysql"
+    )
+
+
+def _await_file(path: str | None, seconds: float = 5) -> None:
+    """백그라운드 단계가 끝나며 남기는 파일을 기다린다. 끝내 없으면 그냥 간다(느려질 뿐이다)."""
+    if not path:
+        return
+    deadline = time.monotonic() + seconds
+    while not Path(path).exists() and time.monotonic() < deadline:
+        time.sleep(0.05)  # wait-allow — 다른 프로세스가 만드는 파일은 사건으로 받을 길이 없다
 
 
 def _no_outside(host: str, port: int) -> list[str]:

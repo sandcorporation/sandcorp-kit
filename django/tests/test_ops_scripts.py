@@ -246,6 +246,7 @@ def test_backup_keeps_seven_daily_four_weekly_six_monthly(
 ) -> None:
     folder = tmp_path / "backups"
     folder.mkdir()
+    # clock-allow — 바깥 셸 스크립트가 실제 시각으로 보존 기간을 판정한다
     today = datetime.now(UTC).replace(hour=3, minute=0, second=0, microsecond=0)
     # 최근 열흘은 하루에 두 번(03시·15시), 그 뒤 8개월은 닷새마다 한 번.
     moments = [today - timedelta(days=d, hours=-12 * h) for d in range(1, 11) for h in (0, 1)]
@@ -272,6 +273,7 @@ def test_backup_keeps_seven_daily_four_weekly_six_monthly(
 def test_backup_failure_does_not_prune_older_backups(stub: dict[str, str], tmp_path: Path) -> None:
     folder = tmp_path / "backups"
     folder.mkdir()
+    # clock-allow — 바깥 셸 스크립트가 실제 시각으로 보존 기간을 판정한다
     old = datetime.now(UTC) - timedelta(days=300)
     stamp = _old_backup(folder, old)
 

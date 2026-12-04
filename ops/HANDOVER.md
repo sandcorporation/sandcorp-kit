@@ -14,6 +14,8 @@
 | `caddy` | TLS 종단 |
 | `minio` | 선택: `--profile minio` |
 
+이미지는 digest 로 고정돼 있다. 판을 올릴 때는 `ops/django/compose*.yml`·`Dockerfile` 의 digest 를 함께 바꾼다(`docker buildx imagetools inspect <이미지:태그>`).
+
 ## 올리기
 
 1. 저장소 루트에 `vendor/`(납품 묶음)·`pyproject.toml`·`uv.lock` 이 있어야 한다. 이미지는 `vendor/` 의 휠로만 깐다.

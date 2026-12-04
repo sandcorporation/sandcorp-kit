@@ -195,6 +195,7 @@ def test_demo_clock_starts_at_demo_now_and_keeps_moving(monkeypatch: pytest.Monk
     from booking.clock import DemoClock
 
     monkeypatch.setenv("DEMO_NOW", "2026-11-28T18:00:00+09:00")
+    # clock-allow — 데모 시계가 프로세스 시작의 실제 시각에서 흐른다
     monkeypatch.setenv("DEMO_STARTED", str(time.time() - 5))
     first = DemoClock().now()
     assert NOW + timedelta(seconds=4) < first < NOW + timedelta(seconds=60)

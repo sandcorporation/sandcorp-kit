@@ -571,6 +571,7 @@ def _watch(act: Callable[[int], None], html: str = GIANT, **options: object) -> 
                     continue
                 act(pid)
                 return
+            # wait-allow — /proc 에 렌더러 자식이 나타나길 되묻는다
             time.sleep(0.005)
 
     reason: str | None = None

@@ -20,7 +20,7 @@ from sandcorp_kit.auth.models import FederatedSubject
 from sandcorp_kit.auth.outbound import use_network
 from sandcorp_kit.auth.testing import FakeIssuer
 from sandcorp_kit.auth.tokens import AccessToken
-from sandcorp_kit.core.clock import FixedClock, use_clock
+from sandcorp_kit.core.clock import FixedClock, now, use_clock
 from sandcorp_kit.core.models import Tenant
 from tests.people import member
 
@@ -59,7 +59,7 @@ def test_new_teacher_connects_once_even_when_the_first_requests_overlap(
             user = original(access)  # 같은 사번의 다른 요청이 먼저 행을 만들었다
             if user is not None:
                 FederatedSubject.objects.create(
-                    iss=ISS, sub=access.sub, user=cast(User, user), created_at=datetime.now(UTC)
+                    iss=ISS, sub=access.sub, user=cast(User, user), created_at=now()
                 )
             return user
 
@@ -71,9 +71,7 @@ def test_new_teacher_connects_once_even_when_the_first_requests_overlap(
         other: User = member(hanbit, "someone-else", "staff").user
 
         def wrong_user(access: AccessToken) -> AbstractBaseUser | None:
-            FederatedSubject.objects.create(
-                iss=ISS, sub=access.sub, user=other, created_at=datetime.now(UTC)
-            )
+            FederatedSubject.objects.create(iss=ISS, sub=access.sub, user=other, created_at=now())
             return original(access)
 
         member(hanbit, "hq-11", "staff")

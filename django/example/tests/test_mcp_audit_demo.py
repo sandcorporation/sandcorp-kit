@@ -5,7 +5,6 @@
 """
 
 import copy
-from datetime import UTC, datetime
 from typing import Any, cast
 
 import pytest
@@ -16,7 +15,7 @@ from django.test import Client, override_settings
 from sandcorp_kit.ai.models import Proposal
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.auth.testing import install_test_keys
-from sandcorp_kit.core.clock import FixedClock, use_clock
+from sandcorp_kit.core.clock import FixedClock, now, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
 from tests.mcp import kit_token, post, rpc
@@ -58,7 +57,7 @@ def test_audit_keeps_ids_and_drops_bodies() -> None:
     mcp["AUDIT_ARGS"] = {"update_booking": ["id"], "reply_inquiry": ["inquiry"], "*": []}
     mcp["AUDIT_READ_TOOLS"] = "off"
     claude = Client(headers={"X-Tenant": "hanbit"})
-    with override_settings(SANDCORP_KIT=kit), use_clock(FixedClock(datetime.now(UTC))):
+    with override_settings(SANDCORP_KIT=kit), use_clock(FixedClock(now())):
         assert _call(claude, token, "list_bookings")["result"]["isError"] is False
         change = {"id": booking.pk, "memo": MEMO}
         asked = _call(claude, token, "update_booking", **change)["result"]["structuredContent"]

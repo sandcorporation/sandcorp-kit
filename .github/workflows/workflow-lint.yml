@@ -1,0 +1,26 @@
+name: workflow-lint
+
+# 파싱이 깨진 pr-check.yml 은 어떤 잡도 뜨지 않아 PR 에 까닭이 안 보인다 — 별개 파일로 검사한다. 필수 검사는 아니다.
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/**"
+      - "tools/actionlint.sh"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workflow-lint-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-slim
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: tools/actionlint.sh

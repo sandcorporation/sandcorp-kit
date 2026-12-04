@@ -107,10 +107,12 @@ def test_main_prints_the_warning_after_the_report(tmp_path: Path, capsys: object
 
     path = tmp_path / "junit.xml"
     path.write_text(JUNIT, encoding="utf-8")
+    # clock-allow — 하위 프로세스가 실제 시각으로 마감을 견준다
     late = time.time() - 150 + 160  # 시작이 150초 전
     assert report.main([str(path), "--deadline", str(late)]) == 0
     out = capsys.readouterr().out  # type: ignore[attr-defined]
     assert out.rstrip().splitlines()[-1].startswith("::warning::")
+    # clock-allow — 하위 프로세스가 실제 시각으로 마감을 견준다
     fresh = time.time() - 10 + 160
     assert report.main([str(path), "--deadline", str(fresh)]) == 0
     assert "::warning::" not in capsys.readouterr().out  # type: ignore[attr-defined]
