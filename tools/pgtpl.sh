@@ -12,7 +12,7 @@ dump="$dir/template.dump"
 
 case "$cmd" in
   restore)
-    trap 'echo done > "$last"' EXIT
+    trap 'echo ok > "$last"' EXIT
     [ -s "$dump" ] || { echo "pgtpl: 덤프 없음"; exit 0; }
     # 초기화 중의 임시 서버는 TCP 를 열지 않는다 — TCP 로 확인해야 본 서버를 기다린다.
     for _ in $(seq 600); do

@@ -33,15 +33,65 @@ from typing import Literal
 
 Mode = Literal["docs", "light", "full"]
 
+# DB 시험 이미지는 Docker Hub 대신 미러에서 digest 로 받는다(판을 올릴 때 digest 도 같이,
+# `docker buildx imagetools inspect <태그>`).
+_DIGESTS = {
+    "postgres:15": "868b5ee219026c0f34c99d696d4494ccb3705cf1a18bed1e0b9de64d9c011ccd",
+    "postgres:16": "ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a",
+    "postgres:17": "97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9",
+    "mysql:8.0": "7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b",
+    "mysql:8.4": "dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5",
+}
+
+
+def _image(ref: str) -> str:
+    return f"mirror.gcr.io/library/{ref}@sha256:{_DIGESTS[ref]}"
+
+
 # 지원 행렬(설계 명세 §3). light 는 각 표에서 light=True 인 칸만.
 POSTGRES = (
-    {"python": "3.12", "django": "5.2", "group": "django52", "db": "15", "light": False},
-    {"python": "3.13", "django": "6.0", "group": "django60", "db": "16", "light": True},
-    {"python": "3.14", "django": "6.1", "group": "django61", "db": "17", "light": False},
+    {
+        "python": "3.12",
+        "django": "5.2",
+        "group": "django52",
+        "db": "15",
+        "image": _image("postgres:15"),
+        "light": False,
+    },
+    {
+        "python": "3.13",
+        "django": "6.0",
+        "group": "django60",
+        "db": "16",
+        "image": _image("postgres:16"),
+        "light": True,
+    },
+    {
+        "python": "3.14",
+        "django": "6.1",
+        "group": "django61",
+        "db": "17",
+        "image": _image("postgres:17"),
+        "light": False,
+    },
 )
 MYSQL = (
-    {"python": "3.13", "django": "5.2", "group": "django52", "db": "8.0", "light": False},
-    {"python": "3.14", "django": "6.1", "group": "django61", "db": "8.4", "light": True},
+    {
+        "python": "3.13",
+        "django": "5.2",
+        "group": "django52",
+        "db": "8.0",
+        "image": _image("mysql:8.0"),
+        "light": False,
+    },
+    {
+        "python": "3.14",
+        "django": "6.1",
+        "group": "django61",
+        "db": "8.4",
+        "image": _image("mysql:8.4"),
+        "light": True,
+    },
 )
 EXTRAS = (
     {"combo": "none", "extras": "", "light": True},

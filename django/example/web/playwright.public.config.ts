@@ -11,7 +11,7 @@ const nextUp = process.env.KIT_E2E_NEXT_UP === "1";
 
 export default defineConfig({
   testDir: "e2e-public",
-  timeout: 60_000,
+  timeout: 3_000,
   fullyParallel: false,
   workers: 1,
   forbidOnly: !!process.env.CI,
@@ -23,6 +23,12 @@ export default defineConfig({
     ...devices["Desktop Chrome"],
     viewport: { width: 1440, height: 900 },
     baseURL,
+    // 바깥 주소(`PUBLIC_URL`)를 볼 때가 아니면 127.0.0.1·localhost 밖의 이름 풀이를 바로 실패시킨다.
+    launchOptions: {
+      args: external
+        ? []
+        : ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost"],
+    },
     trace: { mode: "retain-on-failure", snapshots: false, screenshots: false },
     screenshot: "only-on-failure",
     locale: "ko-KR",

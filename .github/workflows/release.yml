@@ -17,11 +17,13 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: "3.12"
+          save-cache: false
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: "22"
       - run: corepack enable
-      - uses: actions/cache@v6.1.0
+      # 태그 실행에서 저장한 캐시는 다른 실행이 못 읽는다 — 복원만 한다.
+      - uses: actions/cache/restore@v6.1.0
         with:
           path: |
             ~/.local/share/pnpm/store

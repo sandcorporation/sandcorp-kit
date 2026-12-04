@@ -31,7 +31,7 @@ export async function signInThroughForm(page: Page, username: string, next = "/"
   const started = Date.now();
   const answered = page.waitForResponse(
     (r) => r.url().endsWith("/kit/auth/login/") && r.request().method() === "POST",
-    { timeout: 15_000 },
+    { timeout: 2_000 }, // 시험 한도(3초)보다 먼저 끝나 아래 메시지가 남게
   );
   await page.getByRole("button", { name: "로그인" }).click();
   const response = await answered.catch((error: unknown) => {

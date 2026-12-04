@@ -23,7 +23,7 @@ jobs:
   # 행렬 칸과 경로 조건 잡을 고른다. 머지 커밋(HEAD)의 첫 부모가 기준 브랜치 끝이다.
   plan:
     name: 계획
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 3
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
@@ -36,6 +36,15 @@ jobs:
       ops: ${{ steps.plan.outputs.ops }}
       design-contract: ${{ steps.plan.outputs.design-contract }}
     steps:
+      # 실험 갈래(exp/…)는 병합하지 않는다 — 계획 잡이 실패하면 판정 pr-check 가 빨강이다.
+      - name: exp/ 갈래 차단
+        if: github.event_name == 'pull_request'
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          case "$HEAD_REF" in
+            exp/*) echo "::error::exp/ 갈래는 실험용이라 병합하지 않는다 — 평소 갈래에서 PR 을 다시 낸다"; exit 1 ;;
+          esac
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 2
@@ -53,6 +62,8 @@ jobs:
       # 모든 작업이 3분 안(timeout-minutes ≤ 3)이어야 한다 — 새 작업이 빠뜨리면 여기서 실패.
       # 임시 4분 예외는 tools/check_timeouts.py 의 목록에만(지금은 없다). EVENT_NAME·DRAFT 는 위 plan 단계의 몫이다.
       - run: python3 tools/check_timeouts.py
+      # 시험 쪼개기(matrix 샤드·동적 matrix·xdist·--shard·병렬 일꾼)를 막는다 — 시험을 줄여 맞춘다.
+      - run: python3 .github/scripts/split-lint.py .
 
   postgres:
     if: needs.plan.outputs.mode != 'docs'
@@ -65,6 +76,7 @@ jobs:
     strategy:
       fail-fast: ${{ github.event_name == 'pull_request' }}
       matrix:
+        # allow-split: 지원 행렬 — 칸마다 같은 시험 전체(나눈 조각이 아니다)
         include: ${{ fromJSON(needs.plan.outputs.postgres) }}
     env:
       DB_ENGINE: postgres
@@ -76,6 +88,8 @@ jobs:
       EXPECT_DB: postgresql:${{ matrix.db }}
       # 상태 백엔드 redis 계약 시험(#168)은 이 작업에서만 돈다 — 아래 ci-redis 컨테이너.
       KIT_TEST_REDIS_URL: redis://127.0.0.1:6379/0
+      # 시험 DB 를 migrate 대신 템플릿에서 복제한다(django/tests/db_template.py).
+      KIT_TEST_DB_TEMPLATE: "1"
     defaults:
       run:
         working-directory: django
@@ -92,14 +106,16 @@ jobs:
           mkdir -m 777 "$RUNNER_TEMP/dbsock"
           echo "DB_HOST=$RUNNER_TEMP/dbsock" >> "$GITHUB_ENV"
           (docker run -d --name ci-db --network host --tmpfs /var/lib/postgresql/data \
-          -v "$RUNNER_TEMP/dbsock:/var/run/postgresql" -e POSTGRES_HOST_AUTH_METHOD=trust postgres:${{ matrix.db }} \
+          -v "$RUNNER_TEMP/dbsock:/var/run/postgresql" -e POSTGRES_HOST_AUTH_METHOD=trust ${{ matrix.image }} \
           -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c jit=off -c deadlock_timeout=50ms \
           >"$RUNNER_TEMP/ci-db.log" 2>&1 &)
       # Redis 서비스 컨테이너(상태 백엔드 계약 시험용, 새 작업·칸 없음). 같은 방식으로 백그라운드에 띄운다.
       - name: Redis 띄우기(백그라운드)
         working-directory: .
+        env:
+          REDIS_IMAGE: mirror.gcr.io/library/redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         run: >-
-          (docker run -d --name ci-redis --network host redis:7-alpine --save "" --appendonly no
+          (docker run -d --name ci-redis --network host "$REDIS_IMAGE" --save "" --appendonly no
           >"$RUNNER_TEMP/ci-redis.log" 2>&1 &)
       # 문서 렌더러의 글꼴 부분집합 — WeasyPrint 는 libharfbuzz-subset 이 있으면 HarfBuzz 로, 없으면 fontTools
       # 로 만든다(렌더링 한 번 0.03 대 0.5초, #161). 러너에는 없어 백그라운드로 깔고 시험 앞에서 기다린다.
@@ -116,7 +132,20 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: ${{ matrix.python }}
+          save-cache: ${{ github.event_name != 'pull_request' }}
       - run: uv sync --locked --no-default-groups --group dev --group ${{ matrix.group }} --group postgres
+      # 템플릿 덤프(tools/pgtpl.sh): 키에 스키마를 정하는 파일의 해시 — 낡은 덤프는 쓰이지 않는다. 되살리기는
+      # DB 가 뜨는 대로 백그라운드에서 하고, 덤프가 없으면 pytest 가 migrate 로 템플릿을 만든다.
+      - id: pgtpl
+        run: echo "fp=$(uv run --no-sync python -m tests.db_template)" >> "$GITHUB_OUTPUT"
+      - id: pgtpl-cache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ runner.temp }}/pgtpl
+          key: pgtpl-${{ matrix.db }}-${{ matrix.django }}-${{ matrix.python }}-${{ steps.pgtpl.outputs.fp }}
+      - run: >-
+          (../tools/pgtpl.sh restore ci-db "$RUNNER_TEMP/pgtpl" "$RUNNER_TEMP/pgtpl.status"
+          > "$RUNNER_TEMP/pgtpl.log" 2>&1 &)
       # mypy 증분 캐시 — 바뀐 파일만 다시 검사한다(캐시가 없으면 전부). 저장은 검사 결과를 확인한 뒤(시험 뒤) always() 라서
       # 시험이 실패·시간 초과여도 남는다.
       - id: mypy
@@ -156,8 +185,9 @@ jobs:
         env:
           KIT_TEST_WAIT_DB: 127.0.0.1:${{ env.DB_PORT }}
           KIT_TEST_APT_STATUS: ${{ runner.temp }}/apt.status
+          KIT_TEST_DB_TEMPLATE_STATUS: ${{ runner.temp }}/pgtpl.status
       - if: failure()
-        run: cat "$RUNNER_TEMP/ci-db.log"; docker ps -a; docker logs ci-db 2>&1 | tail -20
+        run: cat "$RUNNER_TEMP/ci-db.log" "$RUNNER_TEMP/pgtpl.log"; docker ps -a; docker logs ci-db 2>&1 | tail -20
       - if: always()
         run: >-
           python3 ../tools/junit_report.py junit.xml --top 10 --deadline "$KIT_TEST_DEADLINE" --watch
@@ -166,11 +196,19 @@ jobs:
       - if: always()
         name: 정적 검사 결과
         run: ../tools/ci-static.sh wait
-      - if: always() && steps.mypy.outputs.cache-hit != 'true'
+      - if: always() && github.event_name != 'pull_request' && steps.mypy.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0
         with:
           path: django/.mypy_cache
           key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ hashFiles('django/uv.lock') }}
+      - if: github.event_name != 'pull_request' && steps.pgtpl-cache.outputs.cache-hit != 'true'
+        name: 시험 DB 템플릿 덤프
+        run: ../tools/pgtpl.sh save ci-db "$RUNNER_TEMP/pgtpl" "kit_tpl_${{ steps.pgtpl.outputs.fp }}"
+      - if: github.event_name != 'pull_request' && steps.pgtpl-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ runner.temp }}/pgtpl
+          key: ${{ steps.pgtpl-cache.outputs.cache-primary-key }}
 
   mysql:
     if: needs.plan.outputs.mode != 'docs'
@@ -183,6 +221,7 @@ jobs:
     strategy:
       fail-fast: ${{ github.event_name == 'pull_request' }}
       matrix:
+        # allow-split: 지원 행렬 — 칸마다 같은 시험 전체(나눈 조각이 아니다)
         include: ${{ fromJSON(needs.plan.outputs.mysql) }}
     env:
       DB_ENGINE: mysql
@@ -207,7 +246,7 @@ jobs:
           echo "DB_HOST=$RUNNER_TEMP/dbsock/mysqld.sock" >> "$GITHUB_ENV"
           (docker run -d --name ci-db --network host --tmpfs /var/lib/mysql \
           -v "$RUNNER_TEMP/dbsock:/var/run/mysqld" \
-          -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -e MYSQL_DATABASE=sandcorp_kit mysql:${{ matrix.db }} \
+          -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -e MYSQL_DATABASE=sandcorp_kit ${{ matrix.image }} \
           --skip-log-bin --performance-schema=OFF --innodb-flush-log-at-trx-commit=0 \
           --innodb-doublewrite=OFF --skip-name-resolve \
           >"$RUNNER_TEMP/ci-db.log" 2>&1 &)
@@ -218,6 +257,7 @@ jobs:
         working-directory: .
         run: |
           pkgs="pkg-config default-libmysqlclient-dev libharfbuzz-subset0"
+          # shellcheck disable=SC2086 # pkgs 는 낱말로 나눈다
           (
             (sudo apt-get install -yq --no-install-recommends $pkgs \
               || (sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends $pkgs)) \
@@ -228,6 +268,7 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: ${{ matrix.python }}
+          save-cache: ${{ github.event_name != 'pull_request' }}
       # mysqlclient 휠이 uv 캐시에 있으면 헤더 없이 깔린다(러너에 libmysqlclient.so.21 이 있다). 새로 빌드해야
       # 해서 실패할 때만 apt 를 기다려 다시 한다.
       - name: uv sync(apt 는 휠을 빌드할 때만 기다린다)
@@ -268,7 +309,7 @@ jobs:
       - if: always()
         name: 정적 검사 결과
         run: ../tools/ci-static.sh wait
-      - if: always() && steps.mypy.outputs.cache-hit != 'true'
+      - if: always() && github.event_name != 'pull_request' && steps.mypy.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0
         with:
           path: django/.mypy_cache
@@ -295,6 +336,7 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: "3.12"
+          save-cache: ${{ github.event_name != 'pull_request' }}
       - run: uv sync --locked --no-default-groups ${{ matrix.extras }}
       - run: uv run --no-sync python ../tools/check_extras.py ${{ matrix.combo }}
 
@@ -316,6 +358,7 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: "3.12"
+          save-cache: ${{ github.event_name != 'pull_request' }}
       - run: uv sync --locked --no-default-groups --group dev
       - run: uv run --no-sync pytest tests/test_kit_vendor.py -k design_section_9 --assert=plain
 
@@ -338,7 +381,9 @@ jobs:
         with:
           node-version: "22"
       - run: corepack enable
-      - uses: actions/cache@v6.1.0
+      # 캐시 저장은 PR 이 아닌 실행(main)만 — PR 은 복원만 한다.
+      - id: pnpm
+        uses: actions/cache/restore@v6.1.0
         with:
           path: |
             ~/.local/share/pnpm/store
@@ -349,6 +394,13 @@ jobs:
           timeout 30 corepack install
           echo "COREPACK_ENABLE_NETWORK=0" >> "$GITHUB_ENV"
       - run: pnpm install --frozen-lockfile
+      - if: github.event_name != 'pull_request' && steps.pnpm.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: |
+            ~/.local/share/pnpm/store
+            ~/.cache/node/corepack
+          key: ${{ steps.pnpm.outputs.cache-primary-key }}
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
@@ -369,13 +421,15 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: "3.13"
+          save-cache: ${{ github.event_name != 'pull_request' }}
       # 시험용 Django(마이그레이션·씨앗)를 맨 먼저 띄운다 — 뒤의 Node 설치·캐시 복원·빌드와 겹친다(이 준비가 20초 안팎으로
       # 잡의 가장 긴 줄이다). 공개 모드 Django 의 파일 DB(씨앗·점검)도 미리 만들어 둔다. 값은 playwright.config.ts 와
       # 같다. 씨앗과 서버는 데모 시각 기준점(DEMO_STARTED)을 나눠 쓴다.
       - name: Django 준비(설치·마이그레이션·씨앗을 뒤 단계와 겹쳐)
         run: |
           (cd django && uv sync --locked)
-          export DEMO_STARTED="$(date +%s)"
+          DEMO_STARTED="$(date +%s)"
+          export DEMO_STARTED
           echo "DEMO_STARTED=$DEMO_STARTED" >> "$GITHUB_ENV"
           DJANGO_PORT=8765 \
           DEMO_WEB_ORIGINS=http://localhost:3101,http://localhost:3102,http://localhost:3103,http://localhost:3104,http://localhost:3105 \
@@ -395,7 +449,9 @@ jobs:
       # 키에 잠금·글꼴 스크립트의 해시가 다 들어 있어 어느 하나가 바뀌면 통째로 새로 받는다. Next 빌드 캐시
       # (`.next/cache`)는 따로 복원·저장하지 않는다(빌드 3~4초에 복원·저장 단계가 그만큼 들었다, #192) —
       # 키가 바뀐 첫 run 의 빌드 캐시가 그 키의 것으로 남는다.
-      - uses: actions/cache@v6.1.0
+      # 저장은 PR 이 아닌 실행(main)만, 시험이 통과한 뒤 — 그때 Next 빌드 캐시까지 담긴다.
+      - id: tools
+        uses: actions/cache/restore@v6.1.0
         with:
           path: |
             ~/.local/share/pnpm/store
@@ -442,7 +498,7 @@ jobs:
           wait "$fonts"
           [ "$(cat "$RUNNER_TEMP/fonts.status")" = 0 ] || { cat "$RUNNER_TEMP/fonts.log"; exit 1; }
           echo "FONTCONFIG_FILE=$(cat "$RUNNER_TEMP/fonts.out")" >> "$GITHUB_ENV"
-      - if: steps.nm.outputs.cache-hit != 'true'
+      - if: github.event_name != 'pull_request' && steps.nm.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0
         with:
           path: django/example/web/node_modules
@@ -509,6 +565,16 @@ jobs:
         env:
           KIT_E2E_PUBLIC: prepared
           KIT_E2E_NEXT_UP: "1"
+      - if: github.event_name != 'pull_request' && steps.tools.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: |
+            ~/.local/share/pnpm/store
+            ~/.cache/node/corepack
+            ~/.cache/ms-playwright
+            ~/.cache/kit-pw-fonts
+            django/example/web/.next/cache
+          key: ${{ steps.tools.outputs.cache-primary-key }}
       # 프로젝트·spec 별 시간 합을 PR 요약에(웹 칸 크리티컬 패스, #192). 요약이 실패해도 작업은 실패하지 않는다.
       # 띄워 둔 서버를 직접 내린다 — 남겨 두면 러너가 잡 끝에서 고아 프로세스를 정리하느라 수십 초를 더 쓴다(run 47236111909:
       # 단계는 160초에 끝났는데 잡은 3분을 넘겨 취소됐다).
@@ -554,6 +620,7 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: "3.12"
+          save-cache: ${{ github.event_name != 'pull_request' }}
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: "22"
@@ -563,12 +630,13 @@ jobs:
       # npm 캐시, 레지스트리 왕복 약 20초) — 고객 잠금 해시가 같으면 복사한다(tools/kit_vendor.py `add_deps`). 새
       # 의존성 릴리스가 잠금을 바꾸면 해시가 달라 다시 받고, 이 캐시는 주 단위 키라 오래 묵지 않는다.
       - id: uidist
-        uses: actions/cache@v6.1.0
+        uses: actions/cache/restore@v6.1.0
         with:
           path: ui/dist
           key: ui-dist-node22-${{ hashFiles('ui/**', '!ui/node_modules/**', '!ui/dist/**', '!ui/test/**', '!ui/visual/**') }}
-      - if: steps.uidist.outputs.cache-hit != 'true'
-        uses: actions/cache@v6.1.0
+      - id: pnpm
+        if: steps.uidist.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v6.1.0
         with:
           path: |
             ~/.local/share/pnpm/store
@@ -582,16 +650,40 @@ jobs:
           echo "COREPACK_ENABLE_NETWORK=0" >> "$GITHUB_ENV"
       - id: week
         run: echo "week=$(date +%G-W%V)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v6.1.0
+      # PR 은 저장하지 않으므로 이번 주 항목이 아직 없으면 지난 주 것도 받는다(복사는 잠금 해시가 같을 때만).
+      - id: deps
+        uses: actions/cache/restore@v6.1.0
         with:
           path: ~/.cache/kit-vendor-deps
           key: vendor-deps-${{ steps.week.outputs.week }}-${{ hashFiles('django/pyproject.toml', 'django/example/**/package.json', 'tools/kit_vendor.py') }}
-          restore-keys: vendor-deps-${{ steps.week.outputs.week }}-
+          restore-keys: |
+            vendor-deps-${{ steps.week.outputs.week }}-
+            ${{ github.event_name == 'pull_request' && 'vendor-deps-' || '' }}
       - name: 묶음 만들기
         env:
           KIT_VENDOR_TIMING_LOG: ${{ runner.temp }}/bundle-steps.log
           KIT_VENDOR_UI_DIST: ${{ steps.uidist.outputs.cache-hit == 'true' && 'reuse' || '' }}
         run: KIT_VENDOR_DEPS_CACHE="$HOME/.cache/kit-vendor-deps" tools/kit-vendor demo "$RUNNER_TEMP/demo" --with-deps
+      # 묶음 만들기가 채운 캐시를 저장한다 — PR 이 아닌 실행만.
+      - if: github.event_name != 'pull_request' && steps.uidist.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ui/dist
+          key: ${{ steps.uidist.outputs.cache-primary-key }}
+      - if: >-
+          github.event_name != 'pull_request' && steps.uidist.outputs.cache-hit != 'true'
+          && steps.pnpm.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: |
+            ~/.local/share/pnpm/store
+            ~/.cache/node/corepack
+          key: ${{ steps.pnpm.outputs.cache-primary-key }}
+      - if: github.event_name != 'pull_request' && steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ~/.cache/kit-vendor-deps
+          key: ${{ steps.deps.outputs.cache-primary-key }}
       - name: 시험 이미지 기다리기
         run: |
           for _ in $(seq 1200); do
@@ -632,18 +724,20 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: "3.12"
+          save-cache: ${{ github.event_name != 'pull_request' }}
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: "22"
       - run: corepack enable
       # 납품 묶음 잡과 같은 두 캐시(키 공유): 묶음 만들기의 ui 빌드·제3자 의존성 받기를 건너뛴다.
       - id: uidist
-        uses: actions/cache@v6.1.0
+        uses: actions/cache/restore@v6.1.0
         with:
           path: ui/dist
           key: ui-dist-node22-${{ hashFiles('ui/**', '!ui/node_modules/**', '!ui/dist/**', '!ui/test/**', '!ui/visual/**') }}
-      - if: steps.uidist.outputs.cache-hit != 'true'
-        uses: actions/cache@v6.1.0
+      - id: pnpm
+        if: steps.uidist.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v6.1.0
         with:
           path: |
             ~/.local/share/pnpm/store
@@ -657,16 +751,40 @@ jobs:
           echo "COREPACK_ENABLE_NETWORK=0" >> "$GITHUB_ENV"
       - id: week
         run: echo "week=$(date +%G-W%V)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v6.1.0
+      # PR 은 저장하지 않으므로 이번 주 항목이 아직 없으면 지난 주 것도 받는다(복사는 잠금 해시가 같을 때만).
+      - id: deps
+        uses: actions/cache/restore@v6.1.0
         with:
           path: ~/.cache/kit-vendor-deps
           key: vendor-deps-${{ steps.week.outputs.week }}-${{ hashFiles('django/pyproject.toml', 'django/example/**/package.json', 'tools/kit_vendor.py') }}
-          restore-keys: vendor-deps-${{ steps.week.outputs.week }}-
+          restore-keys: |
+            vendor-deps-${{ steps.week.outputs.week }}-
+            ${{ github.event_name == 'pull_request' && 'vendor-deps-' || '' }}
       - run: bash -n ops/backup.sh ops/restore-check.sh ops/e2e.sh
       - name: 묶음 만들기
         env:
           KIT_VENDOR_UI_DIST: ${{ steps.uidist.outputs.cache-hit == 'true' && 'reuse' || '' }}
         run: KIT_VENDOR_DEPS_CACHE="$HOME/.cache/kit-vendor-deps" tools/kit-vendor demo "$RUNNER_TEMP/demo" --with-deps
+      # 묶음 만들기가 채운 캐시를 저장한다 — PR 이 아닌 실행만.
+      - if: github.event_name != 'pull_request' && steps.uidist.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ui/dist
+          key: ${{ steps.uidist.outputs.cache-primary-key }}
+      - if: >-
+          github.event_name != 'pull_request' && steps.uidist.outputs.cache-hit != 'true'
+          && steps.pnpm.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: |
+            ~/.local/share/pnpm/store
+            ~/.cache/node/corepack
+          key: ${{ steps.pnpm.outputs.cache-primary-key }}
+      - if: github.event_name != 'pull_request' && steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ~/.cache/kit-vendor-deps
+          key: ${{ steps.deps.outputs.cache-primary-key }}
       - name: .env 만들기
         working-directory: ${{ runner.temp }}/demo
         run: |
@@ -698,7 +816,7 @@ jobs:
     name: 취소 (postgres)
     needs: postgres
     if: always() && needs.postgres.result == 'failure' && github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 1
     permissions:
       actions: write
@@ -711,7 +829,7 @@ jobs:
     name: 취소 (mysql)
     needs: mysql
     if: always() && needs.mysql.result == 'failure' && github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 1
     permissions:
       actions: write
@@ -724,7 +842,7 @@ jobs:
     name: 취소 (extras)
     needs: extras
     if: always() && needs.extras.result == 'failure' && github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 1
     permissions:
       actions: write
@@ -737,7 +855,7 @@ jobs:
     name: 취소 (ui)
     needs: ui
     if: always() && needs.ui.result == 'failure' && github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 1
     permissions:
       actions: write
@@ -750,7 +868,7 @@ jobs:
     name: 취소 (web)
     needs: web
     if: always() && needs.web.result == 'failure' && github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 1
     permissions:
       actions: write
@@ -763,7 +881,7 @@ jobs:
     name: 취소 (vendor)
     needs: vendor
     if: always() && needs.vendor.result == 'failure' && github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 1
     permissions:
       actions: write
@@ -776,7 +894,7 @@ jobs:
     name: 취소 (ops)
     needs: ops
     if: always() && needs.ops.result == 'failure' && github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 1
     permissions:
       actions: write
@@ -789,7 +907,7 @@ jobs:
     name: 취소 (design-contract)
     needs: design-contract
     if: always() && needs.design-contract.result == 'failure' && github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 1
     permissions:
       actions: write
@@ -803,7 +921,7 @@ jobs:
     name: pr-check
     if: always()
     needs: [plan, postgres, mysql, extras, ui, web, vendor, ops, design-contract]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@v7.0.1

@@ -31,7 +31,8 @@ const visual = process.env.KIT_VISUAL !== "0";
 
 export default defineConfig({
   testDir: "e2e",
-  timeout: 30_000,
+  // 시험 하나 3초, 재시도 없음, 일꾼 하나. 넘으면 한도를 올리지 않고 원인을 줄인다.
+  timeout: 3_000,
   fullyParallel: false,
   workers: 1,
   forbidOnly: !!process.env.CI,
@@ -43,6 +44,10 @@ export default defineConfig({
   // 흔적은 실패한 시험만 남기되 화면·DOM 스냅샷은 싣지 않는다(동작·네트워크·콘솔만) — 스냅샷을 모두 찍으면 시험마다
   // CPU 가 든다(잡 3분 안, #241). 실패 화면은 `screenshot` 한 장이 대신한다.
   use: {
+    // 127.0.0.1·localhost 밖의 이름 풀이는 바로 실패시킨다 — 시험이 바깥 망에 기대거나 거기서 기다리지 않는다.
+    launchOptions: {
+      args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost"],
+    },
     trace: { mode: "retain-on-failure", snapshots: false, screenshots: false },
     screenshot: "only-on-failure",
     locale: "ko-KR",
