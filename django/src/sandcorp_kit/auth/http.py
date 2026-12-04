@@ -26,7 +26,6 @@ from typing import Concatenate
 
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.urls import URLPattern, path
-from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
@@ -35,6 +34,7 @@ from sandcorp_kit.auth import session, social
 from sandcorp_kit.auth.conf import SESSION, modes
 from sandcorp_kit.auth.models import ExternalIdentity, TotpDevice
 from sandcorp_kit.core.errors import InvalidArgs, NotFound
+from sandcorp_kit.core.redirect import safe_next
 
 
 def _body(
@@ -164,11 +164,7 @@ def social_start(request: HttpRequest, provider: str, allow_link: bool = True) -
         raise InvalidArgs("intent 는 login 또는 link", fields={"intent": ["invalid"]})
     if intent == "link" and not allow_link:
         raise _link_disabled()
-    next_url = request.GET.get("next", "")
-    if not url_has_allowed_host_and_scheme(
-        next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
-    ):
-        next_url = ""
+    next_url = safe_next(request.GET.get("next"), "")
     return HttpResponseRedirect(social.start(request, provider, intent, next_url))  # type: ignore[arg-type]
 
 
@@ -182,8 +178,10 @@ def social_callback(request: HttpRequest, provider: str, allow_link: bool = True
         status = "linked"
     else:
         status = social.sign_in(request, result.profile)
-    if result.next_url and status != "totp_required":
-        return HttpResponseRedirect(result.next_url)
+    # 시작 때 이미 거른 값이지만 세션에서 꺼낸 값도 다시 거른다.
+    target = safe_next(result.next_url, "")
+    if target and status != "totp_required":
+        return HttpResponseRedirect(target)
     return _json({"status": status, "provider": provider})
 
 

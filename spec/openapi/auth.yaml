@@ -195,7 +195,7 @@ paths:
       parameters:
         - {name: provider, in: path, required: true, schema: {type: string, enum: [google, kakao, naver]}}
         - {name: intent, in: query, schema: {type: string, enum: [login, link], default: login}}
-        - {name: next, in: query, description: 같은 호스트 상대 주소만(아니면 무시), schema: {type: string}}
+        - {name: next, in: query, description: 같은 사이트 상대 경로(`/…`)만(절대 주소·`//`·`\\`·제어 문자는 무시), schema: {type: string}}
       responses:
         "302": {description: 제공자 authorize 주소}
         "400": {$ref: "#/components/responses/Error"}

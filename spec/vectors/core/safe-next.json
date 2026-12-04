@@ -1,0 +1,171 @@
+{
+  "about": "core.redirect.safe_next(value, default) — 같은 사이트 상대 경로(`/…`)만 통과, 나머지는 default. spec/modules/core.md 「리다이렉트 대상」.",
+  "default": "/safe",
+  "cases": [
+    {
+      "why": "루트",
+      "input": "/",
+      "output": "/"
+    },
+    {
+      "why": "경로",
+      "input": "/dashboard/",
+      "output": "/dashboard/"
+    },
+    {
+      "why": "쿼리",
+      "input": "/orders?placed=01H&x=1",
+      "output": "/orders?placed=01H&x=1"
+    },
+    {
+      "why": "해시",
+      "input": "/a/b#frag",
+      "output": "/a/b#frag"
+    },
+    {
+      "why": "비 ASCII 경로",
+      "input": "/한글/경로",
+      "output": "/한글/경로"
+    },
+    {
+      "why": "가운데 공백은 브라우저가 인코딩한다",
+      "input": "/a b",
+      "output": "/a b"
+    },
+    {
+      "why": "가운데 이중 슬래시",
+      "input": "/a//b",
+      "output": "/a//b"
+    },
+    {
+      "why": "쿼리 안의 주소",
+      "input": "/search?next=https://x.example/",
+      "output": "/search?next=https://x.example/"
+    },
+    {
+      "why": "프로토콜 상대",
+      "input": "//evil.example",
+      "output": "/safe"
+    },
+    {
+      "why": "슬래시 셋",
+      "input": "///evil.example",
+      "output": "/safe"
+    },
+    {
+      "why": "`/\\` 는 `//` 로 읽힌다",
+      "input": "/\\evil.example",
+      "output": "/safe"
+    },
+    {
+      "why": "백슬래시 둘",
+      "input": "\\\\evil.example",
+      "output": "/safe"
+    },
+    {
+      "why": "백슬래시 하나",
+      "input": "\\evil.example",
+      "output": "/safe"
+    },
+    {
+      "why": "가운데 백슬래시",
+      "input": "/a\\b",
+      "output": "/safe"
+    },
+    {
+      "why": "스킴·호스트",
+      "input": "http://other.example/x",
+      "output": "/safe"
+    },
+    {
+      "why": "스킴·호스트(https)",
+      "input": "https://other.example/",
+      "output": "/safe"
+    },
+    {
+      "why": "javascript 스킴",
+      "input": "javascript:alert(1)",
+      "output": "/safe"
+    },
+    {
+      "why": "data 스킴",
+      "input": "data:text/html,x",
+      "output": "/safe"
+    },
+    {
+      "why": "탭은 브라우저가 지운다",
+      "input": "/\t/evil.example",
+      "output": "/safe"
+    },
+    {
+      "why": "개행",
+      "input": "/\n/evil.example",
+      "output": "/safe"
+    },
+    {
+      "why": "복귀",
+      "input": "/\r/evil.example",
+      "output": "/safe"
+    },
+    {
+      "why": "NUL",
+      "input": "/\u0000x",
+      "output": "/safe"
+    },
+    {
+      "why": "DEL",
+      "input": "/x",
+      "output": "/safe"
+    },
+    {
+      "why": "C1 제어",
+      "input": "/x",
+      "output": "/safe"
+    },
+    {
+      "why": "앞 공백",
+      "input": " /x",
+      "output": "/safe"
+    },
+    {
+      "why": "뒤 공백",
+      "input": "/x ",
+      "output": "/safe"
+    },
+    {
+      "why": "앞 탭",
+      "input": "\t/x",
+      "output": "/safe"
+    },
+    {
+      "why": "뒤 개행",
+      "input": "/x\n",
+      "output": "/safe"
+    },
+    {
+      "why": "앞 NBSP",
+      "input": " /x",
+      "output": "/safe"
+    },
+    {
+      "why": "빈 값",
+      "input": "",
+      "output": "/safe"
+    },
+    {
+      "why": "상대 경로(슬래시 없음)",
+      "input": "x",
+      "output": "/safe"
+    },
+    {
+      "why": "호스트만",
+      "input": "evil.example/x",
+      "output": "/safe"
+    },
+    {
+      "why": "쿼리만",
+      "input": "?next=/x",
+      "output": "/safe"
+    }
+  ]
+}

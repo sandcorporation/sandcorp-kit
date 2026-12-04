@@ -847,6 +847,24 @@ db 회전의 행 잠금 범위는 PostgreSQL·MySQL 에서 실제 스레드로 �
 | 마스킹 `pii="phone"`(K30) | 규칙 `phone.mask` — `test_notify_phone.py::test_mask_rule`, 적용은 `vectors/privacy/masking.json`(`test_vectors_privacy_masking.py`)·`example/tests/test_privacy_demo.py` | 거부하지 않는다 — 못 읽는 값은 끝 4자리만 |
 | 전자서명 연락처(M10)·데모 실번호 검사(K33) | 해당 없음 — M10·K33 | 해당 없음 — M10·K33 |
 
+## 리다이렉트 대상
+
+`sandcorp_kit.core.redirect.safe_next(value, default="/")` — 바깥이 준 이동 대상(`next`·`redirect_to`·`return_to` 등)을 따르기 전에 거치는 곳은 이 함수 하나다. 벡터 `vectors/core/safe-next.json`.
+
+- 같은 사이트의 상대 경로(`/` 로 시작, `//` 로 시작하지 않음)만 통과한다. 문자열이 아니거나 아래에 걸리면 `default`(입구가 정한다 — 이동하지 않는 입구는 `""`).
+- 거부: 스킴·호스트가 있는 값(`http://…`·`javascript:`·`data:`), `//`·`/\` 로 시작하는 값, 백슬래시가 든 값(브라우저가 `\` 를 `/` 로 읽는다), 제어 문자(탭·개행은 브라우저가 지워 `/<탭>/host` 가 `//host` 가 된다), 앞뒤 공백. 마지막으로 Django `url_has_allowed_host_and_scheme(value, allowed_hosts=None)` 을 한 번 더 거친다.
+- 키트 밖(브라우저) 쪽 짝은 `@sandcorp-kit/ui` 의 `sameOriginPath`(`ui/src/nav/redirect.ts`).
+
+### 입구
+
+| 입구 | 성공 | 거부 |
+|---|---|---|
+| `GET auth/social/<제공자>/start/?next=` | `test_auth_social.py::test_next_only_same_host`, `test_auth_social_oidc.py::test_next_relative_redirects_and_external_is_dropped` | `test_auth_social.py::test_next_refuses_open_redirect_samples`(세션에 `""`) |
+| `GET auth/social/<제공자>/callback/` 의 302 | 같은 시험 | `test_auth_social.py::test_callback_rechecks_next_from_session`(세션 값을 바꿔도 JSON) |
+| `social.start(next_url=)` 직접 호출 | `test_next_only_same_host` | 같은 시험 — 세션에 두기 전에 거른다 |
+| `GET oauth/authorize` 의 `LOGIN_URL?next=` | 해당 없음 — 값을 바깥에서 받지 않고 `request.get_full_path()`(이 서버의 경로)를 Django `redirect_to_login` 으로 싣는다 | 해당 없음 |
+| 아웃바운드 HTTP 3xx 따라가기 | 해당 없음 — 사용자 브라우저 이동이 아니라 서버 호출이며 `core.outbound` 가 홉마다 주소를 다시 검사한다 | 해당 없음 |
+
 ## 안전한 외부 HTTP
 
 `sandcorp_kit.core.outbound` — 키트에서 바깥으로 나가는 HTTP 는 모두 전송기를 거친다. 규칙의 정본은 design.md §4 M0.2 ③, 주소 벡터 `vectors/core/outbound-addresses.json`, 옮긴 입구의 호환 벡터 `vectors/core/compat/outbound/`(`cimd.json`·`social.json`·`jwks.json`·`password-reset.json`).
