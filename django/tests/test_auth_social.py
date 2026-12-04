@@ -185,6 +185,44 @@ def test_next_only_same_host(kim: User, fakes: FakeProviders) -> None:
     assert callback(client, "naver", fakes.authorize(url, sub="n")).status_code == 200
 
 
+EVIL_NEXT = (
+    "//evil.example/",
+    "/\\evil.example/",
+    "\\\\evil.example/",
+    "http://evil.example/",
+    "javascript:alert(1)",
+    "/\t/evil.example/",
+    "/ok\n",
+)
+
+
+@pytest.mark.parametrize("evil", EVIL_NEXT)
+def test_next_refuses_open_redirect_samples(kim: User, fakes: FakeProviders, evil: str) -> None:
+    ExternalIdentity.objects.create(
+        user=kim, provider="naver", provider_sub="n", linked_at=datetime.now(UTC)
+    )
+    client = Client()
+    url = start(client, "naver", next_url=evil)
+    assert client.session["kit_auth.social"]["next"] == ""
+    response = callback(client, "naver", fakes.authorize(url, sub="n"))
+    assert (response.status_code, "Location" in response) == (200, False)
+
+
+def test_callback_rechecks_next_from_session(kim: User, fakes: FakeProviders) -> None:
+    ExternalIdentity.objects.create(
+        user=kim, provider="naver", provider_sub="n", linked_at=datetime.now(UTC)
+    )
+    client = Client()
+    url = start(client, "naver", next_url="/admin/")
+    session = client.session
+    attempt = dict(session["kit_auth.social"])
+    attempt["next"] = "//evil.example/"
+    session["kit_auth.social"] = attempt
+    session.save()
+    response = callback(client, "naver", fakes.authorize(url, sub="n"))
+    assert (response.status_code, "Location" in response) == (200, False)
+
+
 def test_start_sends_caps(fakes: FakeProviders) -> None:
     client = Client()
     google, kakao, naver = (start(client, p) for p in ("google", "kakao", "naver"))

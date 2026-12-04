@@ -125,7 +125,7 @@ authkit `login` 이식. 제공자마다 기능을 선언한다(`ProviderCaps(oid
 - 콜백 순서: 시도를 꺼낸다(뒤가 실패해도 사라진다) → 제공자·`state` → 600초 → `error` → `code` → 토큰 교환(`client_secret_post`, 200·JSON·`access_token`·`token_type` Bearer, 64KB·5초) → ID 토큰 또는 프로필 API.
 - 거부는 400 `social_login_failed`, `reason` 은 단계 이름(`config`·`discovery`·`state`·`expired`·`denied`·`exchange`·`token`·`profile`). 보안 기록 `auth.login.failed`, `meta.reason` = `social_<단계>`.
 - 로그인: `(provider, provider_sub)` 로 연결된 사용자 → 세션 로그인과 같은 길(TOTP 가 켜졌으면 그 단계, `auth.login.succeeded` `meta.method` = `social:<제공자>`). 연결이 없으면 `ON_FIRST_SOCIAL_LOGIN(profile)` — 없거나 `None` 이면 401 `identity_not_linked`(보안 기록 `not_linked`, 같은 이메일 사용자가 있으면 `same_email`). 자동 병합 없음. 비활성 사용자는 `inactive`.
-- `next`: 같은 호스트 상대 주소만 받고 콜백 뒤 302. 아니면 JSON.
+- `next`: `core.redirect.safe_next` 를 통과한 같은 사이트 상대 경로(`/…`)만 받고 콜백 뒤 302(콜백에서 한 번 더 거른다). 절대 주소·`//`·`\`·제어 문자는 버려 JSON.
 
 ### 설정 OIDC 제공자
 
@@ -149,7 +149,7 @@ authkit `login` 이식. 제공자마다 기능을 선언한다(`ProviderCaps(oid
   - 끝점 셋을 다 줘서 발견 문서를 받지 않으면 `RS256` 이다 — `EdDSA` 발급자는 `id_token_alg` 를 적는다.
   - 위 경고 로그(설정값이 목록에 없음·필드 없음·겹치는 값 없음)는 발견 문서를 받을 때마다 한 번이다 — 캐시의 같은 문서를 시작·콜백이 다시 읽어도 남기지 않는다. 거부의 보안 기록은 요청마다 남는다.
   - ID 토큰 헤더 `alg` 가 고른 알고리즘과 다르면 거부(`token`)하고 보안 기록 `meta.detail` = `alg_mismatch`, 경고 로그에 헤더 `alg`(앞 20자)·고른 알고리즘을 남긴다. 헤더 `alg` 가 `RS256`·`EdDSA` 면 「`id_token_alg` 를 적는다」 안내를, 아니면 「지원하지 않는 alg」를 붙인다.
-- 시작: `GET social/<이름>/start/?next=` — 위 「소셜 로그인」 시작과 같다. state·PKCE S256·`nonce` 를 모두 쓰고 `scope`·`code_challenge_method=S256` 을 싣는다. `next` 는 같은 호스트 상대 주소만(열린 리다이렉트 금지).
+- 시작: `GET social/<이름>/start/?next=` — 위 「소셜 로그인」 시작과 같다. state·PKCE S256·`nonce` 를 모두 쓰고 `scope`·`code_challenge_method=S256` 을 싣는다. `next` 는 `safe_next` 를 통과한 상대 경로만(열린 리다이렉트 금지).
 - 콜백: 위 「소셜 로그인」 콜백 순서 그대로. ID 토큰은 구글과 같은 한 길(`social._verify_id_token`)로 검증한다 — 헤더 `alg` 가 위에서 정한 알고리즘과 같고, `kid` 의 JWKS 키(RS256·EdDSA 키만, 같은 알고리즘)로 서명 → `iss` = 설정 `issuer`(글자 그대로) → `aud` 에 `client_id`(여럿이면 `azp` 도) → `exp`(30초 여유) → `nonce`(상수 시간). 서명 틀림·`alg: none`·HS 혼동·발견 문서와 토큰의 `iss` 불일치는 모두 거부(`token`). 신원은 `(이름, sub)`, `SocialProfile.issuer` 에 검증한 `iss` 가 실린다.
 - 허용 훅 `ALLOW_SOCIAL_LOGIN(profile) -> bool`: 모든 소셜 **로그인**(`intent=login`)과 **연결**(`intent=link`) 둘 다에 불린다. 로그인은 연결 조회·`ON_FIRST_SOCIAL_LOGIN` 보다 먼저 부르고(`ON_FIRST_SOCIAL_LOGIN` 은 연결이 없을 때 한 번 가입 정책을 묻는다), 연결은 최근 인증을 본 뒤 연결 행을 찾기 전에 부른다. `profile.provider`·`profile.issuer`·`profile.sub` 로 판정한다. `True` 만 들인다 — `False`·그 밖의 값·예외는 거부해 세션(연결이면 `ExternalIdentity` 행)을 만들지 않고 401 `identity_not_linked`, 보안 기록 로그인 `auth.login.failed`·연결 `auth.identity.link_refused`, 둘 다 `meta.reason` = `not_allowed`(`meta` 에 `provider`·`issuer`, 그리고 `sub` 는 `LOGIN_ID_IN_AUDIT` 을 따라 `raw`=`sub`·`hash`=`sub_hash`·`omit`=없음 — 코드·토큰 원문은 남기지 않는다). 예외는 경고 로그 한 줄에 예외 클래스 이름만 남긴다(메시지·값 없음). 훅이 없으면 부르지 않는다(지금 동작).
 - 신원 식별: 연결 행은 `(이름, sub)` 로 찾고 `ExternalIdentity.issuer`(연결할 때 검증한 `iss`)를 함께 못 박는다. 찾은 행의 `issuer` 가 지금 설정 발급자와 다르면 — 같은 이름 아래 발급자를 바꿨거나 `issuer` 가 빈 옛 행 — 로그인(401 `identity_not_linked`)·연결(409 `identity_in_use`)을 거부하고 보안 기록 `meta.reason` = `issuer_changed`(`provider`·`issuer`·`linked_issuer`·`sub`(`LOGIN_ID_IN_AUDIT`))를 남긴다. 자동으로 다시 묶지 않고 행은 그대로다(옮기려면 앱이 행을 직접 고친다). 프리셋 제공자는 `issuer` 가 늘 빈 값이라 지금 동작 그대로.

@@ -1,6 +1,6 @@
 "use client";
 
-import { KitApiError } from "@sandcorp-kit/ui";
+import { KitApiError, useLatestGate } from "@sandcorp-kit/ui";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { type Cart, type OrderRow, won } from "@/lib/commerce";
@@ -13,23 +13,30 @@ export default function CartPage() {
   const [cart, setCart] = useState<Cart | null>(null);
   const [error, setError] = useState("");
 
+  // 수량을 빨리 바꾸거나 다시 읽기가 겹치면 응답 순서가 뒤집힌다 — 마지막 요청의 장바구니만 쓴다.
+  const gate = useLatestGate();
   const load = useCallback(async () => {
+    const current = gate();
     try {
-      setCart(await kit.get<Cart>("/kit/commerce/cart"));
+      const got = await kit.get<Cart>("/kit/commerce/cart");
+      if (current()) setCart(got);
     } catch (e) {
-      setError(message(e));
+      if (current()) setError(message(e));
     }
-  }, []);
+  }, [gate]);
   useEffect(() => {
     void load();
   }, [load]);
 
   const setQuantity = async (sku: string, quantity: number) => {
+    const current = gate();
     try {
-      setCart(await kit.post<Cart>(`/kit/commerce/cart/items/${sku}`, { quantity }));
+      const got = await kit.post<Cart>(`/kit/commerce/cart/items/${sku}`, { quantity });
+      if (!current()) return;
+      setCart(got);
       setError("");
     } catch (e) {
-      setError(message(e));
+      if (current()) setError(message(e));
     }
   };
 

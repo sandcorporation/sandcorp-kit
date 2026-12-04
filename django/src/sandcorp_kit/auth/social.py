@@ -56,6 +56,7 @@ from sandcorp_kit.core.outbound import (
     configured,
     parse,
 )
+from sandcorp_kit.core.redirect import safe_next
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import User as AbstractBaseUser
@@ -357,7 +358,7 @@ def start(request: HttpRequest, name: str, intent: Intent = "login", next_url: s
     attempt = {
         "provider": name,
         "intent": intent,
-        "next": next_url,
+        "next": safe_next(next_url, ""),
         "state": ids.token_urlsafe(32),
         "verifier": ids.token_urlsafe(64) if caps.pkce else "",
         "nonce": ids.token_urlsafe(32) if caps.nonce else "",

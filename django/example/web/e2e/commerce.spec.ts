@@ -36,3 +36,47 @@ test("원장: 상품 → 장바구니 → 주문 → 내 주문", async ({ page 
   await page.screenshot({ path: `test-results/commerce-${info.project.name}-orders.png` });
   expect(errors).toEqual([]);
 });
+
+test("고객: 수량을 잇달아 바꾸면 늦게 온 옛 장바구니가 새 값을 덮지 않는다", async ({ page }) => {
+  await signIn(page, "director", "/shop");
+  const pen = page.getByRole("listitem").filter({ hasText: "볼펜" }).first();
+  await pen.getByRole("button", { name: "담기" }).click();
+  await expect(page.getByText("볼펜 1개를 담았습니다")).toBeVisible();
+  await page.goto("/cart");
+  const quantity = page.getByRole("spinbutton", { name: /볼펜.*수량/ });
+  await expect(quantity).toBeVisible();
+
+  // 첫 요청(3개)은 서버가 먼저 처리하되 답만 붙잡아 두고, 둘째(2개)가 먼저 도착하게 한다.
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let fetched: () => void = () => {};
+  const firstProcessed = new Promise<void>((resolve) => {
+    fetched = resolve;
+  });
+  let calls = 0;
+  let answered = false;
+  await page.route("**/kit/commerce/cart/items/*", async (route) => {
+    calls += 1;
+    if (calls > 1) {
+      await firstProcessed;
+      await route.continue();
+      return;
+    }
+    const response = await route.fetch();
+    fetched();
+    await held;
+    await route.fulfill({ response });
+    answered = true;
+  });
+  await quantity.fill("3");
+  await quantity.blur();
+  await quantity.fill("2");
+  await quantity.blur();
+  await expect(page.getByText("합계 2,000원")).toBeVisible();
+  release();
+  await expect.poll(() => answered).toBe(true);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+  await expect(page.getByText("합계 2,000원")).toBeVisible();
+});

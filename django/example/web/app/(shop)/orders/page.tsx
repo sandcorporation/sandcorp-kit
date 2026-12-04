@@ -1,6 +1,6 @@
 "use client";
 
-import { KitApiError } from "@sandcorp-kit/ui";
+import { KitApiError, useLatestGate } from "@sandcorp-kit/ui";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { ORDER_STATUS, type OrderRow, won } from "@/lib/commerce";
@@ -13,14 +13,17 @@ function Orders() {
   const [rows, setRows] = useState<OrderRow[] | null>(null);
   const [error, setError] = useState("");
 
+  // 취소를 잇달아 누르면 다시 읽기가 겹쳐 응답 순서가 뒤집힌다 — 마지막 요청의 목록만 쓴다.
+  const gate = useLatestGate();
   const load = useCallback(async () => {
+    const current = gate();
     try {
       const got = await kit.get<{ items: OrderRow[] }>("/kit/commerce/orders?sort=-created_at");
-      setRows(got.items);
+      if (current()) setRows(got.items);
     } catch (e) {
-      setError(message(e));
+      if (current()) setError(message(e));
     }
-  }, []);
+  }, [gate]);
   useEffect(() => {
     void load();
   }, [load]);
