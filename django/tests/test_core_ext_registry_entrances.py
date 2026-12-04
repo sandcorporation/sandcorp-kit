@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 
@@ -49,17 +50,36 @@ def _run(entrance: str, fault: str | None) -> subprocess.CompletedProcess[str]:
     )
 
 
+CASES: list[tuple[str, str | None]] = [
+    (entrance, fault) for entrance in sorted(ENTRANCES) for fault in sorted(FAULTS)
+]
+CASES += [(entrance, None) for entrance in ("check", "wsgi")]
+
+
+@pytest.fixture(scope="module")
+def ran() -> dict[tuple[str, str | None], subprocess.CompletedProcess[str]]:
+    """입구 서브프로세스(시작에 각각 0.5초 안팎의 CPU)를 한 번에 겹쳐 돌린다 — 독립된 프로세스들이라
+    시험 본문·판정은 그대로고 벽시계만 준다."""
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = {case: pool.submit(_run, *case) for case in CASES}
+        return {case: future.result() for case, future in futures.items()}
+
+
 @pytest.mark.parametrize("entrance", sorted(ENTRANCES))
 @pytest.mark.parametrize("fault", sorted(FAULTS))
-def test_app_loading_fault_stops_every_entrance(entrance: str, fault: str) -> None:
-    done = _run(entrance, fault)
+def test_app_loading_fault_stops_every_entrance(
+    entrance: str, fault: str, ran: dict[tuple[str, str | None], subprocess.CompletedProcess[str]]
+) -> None:
+    done = ran[entrance, fault]
     assert done.returncode == 1, done.stdout + done.stderr
     assert FAULTS[fault][1] in done.stderr
 
 
 @pytest.mark.parametrize("entrance", ["check", "wsgi"])
-def test_entrances_start_without_fault(entrance: str) -> None:
-    done = _run(entrance, None)
+def test_entrances_start_without_fault(
+    entrance: str, ran: dict[tuple[str, str | None], subprocess.CompletedProcess[str]]
+) -> None:
+    done = ran[entrance, None]
     assert done.returncode == 0, done.stdout + done.stderr
 
 
