@@ -18,6 +18,8 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+import django
+
 ROOT = Path(__file__).resolve().parents[1]  # django/
 PREFIX = "kit_tpl_"
 
@@ -100,8 +102,10 @@ def _build(connection: Any, name: str) -> None:
     test = connection.settings_dict["TEST"]
     original, original_test = connection.settings_dict["NAME"], test.get("NAME")
     test["NAME"] = building
+    # 5.2 는 기본이 직렬화라 끄고, 6.0 부터는 기본이 안 하며 인자를 주면 폐기 경고(=오류)다.
+    options: dict[str, Any] = {"serialize": False} if django.VERSION < (6, 0) else {}
     try:
-        connection.creation.create_test_db(verbosity=0, autoclobber=True, serialize=False)
+        connection.creation.create_test_db(verbosity=0, autoclobber=True, **options)
     finally:
         connection.close()
         connection.settings_dict["NAME"] = settings.DATABASES[connection.alias]["NAME"] = original
