@@ -101,7 +101,7 @@ def test_deconstruct_drops_defaults() -> None:
     assert PhoneNumberField(pii="").deconstruct()[3] == {"pii": ""}
 
 
-@isolate_apps("kit_testapp")
+@isolate_apps("tests.kit_testapp")
 def test_w201_warns_pii_phone_without_phone_number_field() -> None:
     class Legacy(models.Model):  # noqa: DJ008  # 점검 대상만 있는 시험 모델
         phone = models.CharField(max_length=20)
