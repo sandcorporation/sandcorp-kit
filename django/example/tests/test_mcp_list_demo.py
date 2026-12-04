@@ -11,7 +11,7 @@ from django.test import Client
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.auth.testing import install_test_keys
 from sandcorp_kit.core.models import Tenant
-from tests.mcp import base_mcp, kit_token, mcp_settings, post, rpc
+from tests.mcp_helpers import base_mcp, kit_token, mcp_settings, post, rpc
 from tests.oauth import oauth_client
 from tests.people import member
 

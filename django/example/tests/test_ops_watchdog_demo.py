@@ -17,7 +17,7 @@ from django.test import Client, override_settings
 from sandcorp_kit.core import watchdog
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.models import Outbox
-from tests.shared import shared_fixture
+from tests.shared_rows import shared_fixture
 
 pytestmark = pytest.mark.django_db
 
@@ -26,7 +26,7 @@ OPERATOR = "ops@example.com"
 
 
 def _seed() -> bool:
-    """데모 씨앗을 모듈에서 한 번 심는다(`tests/shared.py`)."""
+    """데모 씨앗을 모듈에서 한 번 심는다(`shared_rows.py`)."""
     call_command("demo_seed", password="pw-for-test")
     return True
 

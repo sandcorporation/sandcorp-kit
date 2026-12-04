@@ -18,7 +18,7 @@ from sandcorp_kit.auth.outbound import use_network
 from sandcorp_kit.auth.testing import FakeIssuer
 from sandcorp_kit.core.clock import FixedClock, now, use_clock
 from sandcorp_kit.core.models import Tenant
-from tests.mcp import post, rpc
+from tests.mcp_helpers import post, rpc
 from tests.people import member
 
 pytestmark = pytest.mark.django_db

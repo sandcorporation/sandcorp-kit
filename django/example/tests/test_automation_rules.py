@@ -31,7 +31,7 @@ from sandcorp_kit.jobs.registry import JobContext
 from sandcorp_kit.notify.models import Message
 from sandcorp_kit.perm.effective import membership_scopes
 from tests.people import login, member
-from tests.shared import shared_fixture
+from tests.shared_rows import shared_fixture
 
 HANBIT = {"X-Tenant": "hanbit"}
 NOON = datetime(2026, 3, 10, 3, 0, tzinfo=UTC)
@@ -63,7 +63,7 @@ def web(m: Membership) -> Principal:
 
 
 def _build_world() -> World:
-    """DB 행을 모듈에서 한 번 만든다(`tests/shared.py`) — 시계·AI 제공자·테넌트는 시험마다 건다."""
+    """DB 행을 모듈에서 한 번 만든다(`shared_rows.py`) — 시계·AI 제공자·테넌트는 시험마다 건다."""
     clock = FixedClock(NOON)
     fake = FakeProvider()
     with use_clock(clock), llm_provider.override({"fake": fake}):

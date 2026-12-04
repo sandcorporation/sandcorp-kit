@@ -45,6 +45,14 @@ class Case:
     def module(self) -> str:
         return self.name.split("::", 1)[0]
 
+    @property
+    def folder(self) -> str:
+        """시험 폴더 — `tests.<모듈>.test_x` 는 `tests/<모듈>`, 데모는 `example/tests`."""
+        parts = self.module.split(".")
+        if parts[0] == "tests":
+            return f"tests/{parts[1]}" if len(parts) > 2 else "tests"
+        return "/".join(parts[:-1]).replace(".", "/") or self.module
+
 
 def _property(node: ET.Element, name: str) -> float | None:
     return next(
@@ -111,6 +119,16 @@ def by_module(cases: Sequence[Case]) -> list[tuple[str, int, float, float, float
     return sorted(rows, key=lambda r: -(r[2] + r[3] + r[4]))
 
 
+def by_folder(cases: Sequence[Case]) -> list[tuple[str, int, float]]:
+    """시험 폴더별 (폴더, 시험 수, 벽시계 합 — setup·teardown 포함) — 시간 큰 순."""
+    table: dict[str, list[float]] = {}
+    for c in cases:
+        row = table.setdefault(c.folder, [0, 0.0])
+        row[0] += 1
+        row[1] += c.wall
+    return sorted(((f, int(r[0]), r[1]) for f, r in table.items()), key=lambda r: -r[2])
+
+
 def render(
     cases: Sequence[Case],
     top: int,
@@ -143,6 +161,8 @@ def render(
             f" {m_tear:5.2f} · CPU {m_cpu:5.2f}) 시험 {n:4d}  {name}"
             for name, n, m_setup, m_call, m_tear, m_cpu in by_module(cases)[:top]
         ]
+    lines.append("폴더별 (벽시계 합 · 시험 수) — 바뀐 모듈만 도는 PR 은 그 폴더들의 합만 돈다")
+    lines += [f"  {wall:7.2f}초  시험 {n:4d}  {folder}" for folder, n, wall in by_folder(cases)]
     for part in watch:
         hit = [c for c in cases if part in c.name]
         if not hit:

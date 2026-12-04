@@ -1,4 +1,4 @@
-"""시험용 운영 설정 선언(`tests/test_core_ops.py`)."""
+"""시험용 운영 설정 선언(`tests/core/test_core_ops.py`)."""
 
 from datetime import timedelta
 

@@ -782,7 +782,7 @@ redis 를 고르면 리프레시 패밀리(`rt:` 키)와 외부 발급자의 서
 
 ### 계약 시험
 
-`tests/test_state_*_contract.py` 가 같은 묶음을 백엔드를 매개변수로 돌린다(db 는 PostgreSQL·MySQL 에서, redis 는 CI 의 Redis 컨테이너에서, memory 는 어디서나). 동시성은 실제 스레드와 실제 DB·Redis 에 `Barrier` 로 맞춘다.
+`tests/core/test_state_*_contract.py` 가 같은 묶음을 백엔드를 매개변수로 돌린다(db 는 PostgreSQL·MySQL 에서, redis 는 CI 의 Redis 컨테이너에서, memory 는 어디서나). 동시성은 실제 스레드와 실제 DB·Redis 에 `Barrier` 로 맞춘다.
 
 | 영역 | 항목 |
 |---|---|
@@ -1003,7 +1003,7 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 
 ## 오류 계약표
 
-정본은 이 표다. 계약의 단위는 클래스가 아니라 **(경계, code, 상태)** 다. 계약 대조 시험(`django/tests/test_core_error_contract.py`)이 키트 오류 클래스·직접 응답 자리·래퍼·동적 code 를 이 표와 대조하고, 행마다 벡터가 있는지 본다.
+정본은 이 표다. 계약의 단위는 클래스가 아니라 **(경계, code, 상태)** 다. 계약 대조 시험(`django/tests/core/test_core_error_contract.py`)이 키트 오류 클래스·직접 응답 자리·래퍼·동적 code 를 이 표와 대조하고, 행마다 벡터가 있는지 본다.
 
 | 경계 | 뜻 |
 |---|---|

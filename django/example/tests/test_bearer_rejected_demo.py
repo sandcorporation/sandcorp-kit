@@ -14,7 +14,7 @@ from sandcorp_kit.auth.jwks import clear_jwks_caches
 from sandcorp_kit.auth.outbound import use_network
 from sandcorp_kit.auth.testing import FakeIssuer
 from sandcorp_kit.core.clock import FixedClock, use_clock
-from tests.mcp import post, rpc
+from tests.mcp_helpers import post, rpc
 
 pytestmark = pytest.mark.django_db
 

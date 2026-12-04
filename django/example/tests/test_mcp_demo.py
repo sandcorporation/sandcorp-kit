@@ -19,7 +19,7 @@ from sandcorp_kit.core.clock import FixedClock, now, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.outbound.testing import FakeNetwork
-from tests.mcp import post, rpc
+from tests.mcp_helpers import post, rpc
 from tests.oauth import auth_settings, https, post_form, redirect_query
 from tests.people import member
 from tests.vectors import VECTORS

@@ -15,7 +15,7 @@ from django.test import Client, override_settings
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
-from tests.mcp import post, rpc
+from tests.mcp_helpers import post, rpc
 from tests.people import member
 
 pytestmark = pytest.mark.django_db

@@ -20,7 +20,7 @@ from sandcorp_kit.auth.outbound import use_network
 from sandcorp_kit.auth.testing import FakeIssuer, install_test_keys, pkce_pair, recorded_cimd
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.models import Tenant
-from tests.mcp import post, rpc
+from tests.mcp_helpers import post, rpc
 from tests.oauth import https, post_form, redirect_query, sign_in
 from tests.people import member
 from tests.vectors import VECTORS

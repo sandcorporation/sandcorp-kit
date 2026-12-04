@@ -11,7 +11,7 @@ from django.core.management import call_command
 from django.http import FileResponse, StreamingHttpResponse
 from django.test import Client
 
-from tests.shared import shared_fixture
+from tests.shared_rows import shared_fixture
 
 if TYPE_CHECKING:
     from django.test.client import _MonkeyPatchedWSGIResponse as Response
@@ -48,7 +48,7 @@ def _text(response: "Response") -> str:
 
 
 def _seed() -> bool:
-    """데모 씨앗을 모듈에서 한 번 심는다(`tests/shared.py`)."""
+    """데모 씨앗을 모듈에서 한 번 심는다(`shared_rows.py`)."""
     call_command("demo_seed", password="pw-for-test")
     return True
 

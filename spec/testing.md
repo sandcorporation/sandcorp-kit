@@ -40,7 +40,13 @@
 - 해석 못 한 문장(DDL·COPY·WITH 문 등)·여러 DB·`reset_sequences`·`serialized_rollback`·`available_apps` 도 전체 flush 로 돌아간다.
 - 비운 뒤 확인 질의 하나(표마다: 시작 때 빈 표는 행 없음, 행이 있던 표는 같은 행 수)가 어긋나면 — 추적이 놓친 쓰기 — 전체 flush 로 돌아간다.
 - `KIT_TEST_FULL_FLUSH=1` 이면 이 방식을 끈다(비교·진단용). 요약 줄 「transactional teardown — 쓴 표만 N · 전체 flush M」 이 칸마다 남는다.
-- 새 방식과 전체 flush 의 뒤 상태(표별 행 수)는 `django/tests/test_fast_flush.py` 가 대조한다. 한 가지 다른 점: 전체 flush 는 post_migrate 가 다시 안 만드는 마이그레이션 자료(`kit_core_opssettings` 한 행)를 지운다 — 새 방식은 쓰지 않은 그 행을 그대로 둔다.
+- 새 방식과 전체 flush 의 뒤 상태(표별 행 수)는 `django/tests/shared/test_fast_flush.py` 가 대조한다. 한 가지 다른 점: 전체 flush 는 post_migrate 가 다시 안 만드는 마이그레이션 자료(`kit_core_opssettings` 한 행)를 지운다 — 새 방식은 쓰지 않은 그 행을 그대로 둔다.
+
+## 시험 폴더와 바뀐 모듈만 도는 PR 검사
+
+- 키트 시험은 `django/tests/<모듈>/` 에 `src/sandcorp_kit/<모듈>/` 과 같은 모양으로 둔다. 여러 모듈에 걸친 시험(저장소 검사 `check_*`·CI·납품 묶음·마이그레이션 같은 설정·계측)은 `tests/shared/`. 시험 파일 이름은 폴더가 달라도 겹치지 않게 하지만, pytest 가 경로로 불러(`--import-mode=importlib`) 겹쳐도 깨지지 않는다.
+- 폴더 바로 아래의 `settings.py`·`kit_testapp/`·`mcp_helpers.py`·`shared_rows.py` 같은 공용 도우미는 `tests/` 에 두고 `tests.<이름>` 으로 부른다(납품 묶음이 일부를 복사한다 — `kit_vendor.DEMO_TEST_HELPERS`). 모듈 폴더 이름과 같은 도우미 이름은 쓰지 않는다.
+- 개발 중에는 바꾼 모듈 폴더만(`uv run pytest tests/<모듈>`). PR 검사도 모듈 폴더(`src`·`tests`)만 바뀐 PR 이면 `tools/ci_gate.py` 가 그 모듈 + 그것을 쓰는 모듈 + `tests/shared` 만 pytest 에 넘긴다. 모듈 사이 의존은 `src/sandcorp_kit` 의 import(와 `sandcorp_kit.…` 점 경로 문자열)에서 읽어 만든다. 코어(바닥 층)·마이그레이션·`tests/shared`·`kit_testapp`·conftest·설정·워크플로·spec 등이 걸리거나 걸린 모듈이 절반을 넘으면 전체, main push·수동 실행도 전체. 데모 시나리오(`example/tests`)는 모듈만 바뀐 PR 에서는 돌지 않는다.
 
 ## 시험당 고정 비용·실시간 기다림
 
@@ -49,7 +55,7 @@
 
 ## 모듈 범위 공유 준비와 격리
 
-같은 테넌트·사용자·멤버십·시드를 시험마다 다시 만들던 `world` 류 fixture 를 모듈에서 한 번만 만든다(`django/tests/shared.py`, `shared_fixture(build, enter, name=…)`).
+같은 테넌트·사용자·멤버십·시드를 시험마다 다시 만들던 `world` 류 fixture 를 모듈에서 한 번만 만든다(`django/tests/shared_rows.py`, `shared_fixture(build, enter, name=…)`).
 
 - 모듈의 첫 시험이 `db` fixture 를 돌리기 바로 앞에서 바깥 `atomic()` 을 열고 `build()` 가 행을 만든다. 시험마다의 `db` 는 그 안에서 세이브포인트로 돈다(Django `TestCase.setUpClass` 와 같은 꼴). 모듈이 끝나면(또는 아래에서 닫으면) 롤백한다.
 - **DB 행만 공유한다.** 시계(`FixedClock`)·`with_tenant` 같은 컨텍스트 변수는 `enter` 가 시험마다 다시 건다. 시험에는 공유 값의 깊은 복사를 준다.
@@ -58,7 +64,7 @@
 - **무작위 순서**: PostgreSQL 16 칸이 `pytest-random-order`(개발 의존성, MIT — 런타임·extras 에 넣지 않는다)로 상시 무작위 순서로 돈다. 시드는 로그 머리에 나오고 `--random-order-seed=<값>` 으로 재현한다. 섞는 것은 Django 와 같은 묶음(롤백 시험 → transactional 시험 → DB 안 쓰는 시험) 안에서만이다 — transactional 시험의 flush 가 마이그레이션 자료를 지운다.
 - transactional 시험은 `kit_core_opssettings` 전역 행의 유무를 가정하지 않는다 — 전체 flush 가 이 마이그레이션 행을 지우고, 무작위 순서에서는 앞서 도는 시험에 따라 있기도 없기도 하다(필요한 시험은 스스로 `get_or_create(scope_key="*")` 한다).
 - 시험이 `settings` 를 직접 대입하면 그것을 시험 끝에 걷는 것은 시험마다 거는 `_fast_password_hasher` 의 `override_settings` 겹이다 — 세션 fixture 로 올리지 않는다.
-- `world` 류 fixture 를 틀 위로 옮긴 모듈은 `django/tests` 와 `example/tests` 에 걸친다(`example/tests` 는 납품 묶음에도 들어가므로 `tests/shared.py` 도 `kit_vendor.DEMO_TEST_HELPERS` 로 함께 간다). 로그인한 `Client`·가짜 시계·가짜 채널·`override` 같은 메모리 객체는 모듈에서 만들지 않고 `enter` 가 시험마다 만든다. 별도 연결·스레드를 쓰는 시험(`transaction=True`)은 `shared_fixture` 의 새로 만들기 길을 탄다.
+- `world` 류 fixture 를 틀 위로 옮긴 모듈은 `django/tests` 와 `example/tests` 에 걸친다(`example/tests` 는 납품 묶음에도 들어가므로 `tests/shared_rows.py` 도 `kit_vendor.DEMO_TEST_HELPERS` 로 함께 간다). 로그인한 `Client`·가짜 시계·가짜 채널·`override` 같은 메모리 객체는 모듈에서 만들지 않고 `enter` 가 시험마다 만든다. 별도 연결·스레드를 쓰는 시험(`transaction=True`)은 `shared_fixture` 의 새로 만들기 길을 탄다.
 
 ## 데모 웹 칸의 고정 단계
 

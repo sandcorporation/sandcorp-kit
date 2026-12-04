@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from sandcorp_kit.auth.testing import install_test_keys
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.mcp.registry import TOOLS, Tool, ToolContext
-from tests.mcp import kit_token, post, rpc
+from tests.mcp_helpers import kit_token, post, rpc
 from tests.oauth import oauth_client
 from tests.people import member
 

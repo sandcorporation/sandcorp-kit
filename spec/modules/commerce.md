@@ -281,7 +281,7 @@ HTTP(스코프 `commerce.order`, 로그인 필요 → 아니면 401, 스코프 �
 ## 시험·벡터
 
 - [`vectors/commerce/transitions.json`](../vectors/commerce/transitions.json) — `COMMERCE.as_table()`. 시험은 표 모양 일치, 모든 간선의 성공·거부, 끝 상태에서 나가는 간선 0, `kinds` 가 `Order.status` 선택지와 같음을 본다.
-- 서비스(`create_order`)·해석기·구독자(성공·재전달·ⓐ–ⓓ·초과 판매·테넌트·금액·`Transient`)는 `django/tests/test_commerce_*.py`, 데모 시나리오는 `django/example/tests/`. 모두 `fake` 어댑터로 돈다.
+- 서비스(`create_order`)·해석기·구독자(성공·재전달·ⓐ–ⓓ·초과 판매·테넌트·금액·`Transient`)는 `django/tests/commerce/test_commerce_*.py`, 데모 시나리오는 `django/example/tests/`. 모두 `fake` 어댑터로 돈다.
 - 재고(`test_commerce_stock.py`): 조건부 UPDATE·SKU id 순서·`stock_revision`, 조정 성공·거부(0·bool·`restock` 음수·사유·키 길이·재고 부족), 같은 키 재전송·충돌, 감사, 목록, HTTP·관리 명령 입구, 교착 분류·재시도 규칙. 데모 시나리오는 `example/tests/test_commerce_stock_scenario.py`.
 - 동시성(`test_commerce_stock_race.py`): 실제 PostgreSQL·MySQL 에서 두 연결을 `Barrier` 로 맞춘다(SQLite 는 건너뜀). 마지막 한 개를 두고 판매 둘이 다투면 하나만 차감, 판매와 조정이 다투면 하나만 통과, 같은 키 두 요청은 한 번만 반영, SKU 를 반대 순서로 잠가 낸 실제 교착은 다시 시도해 둘 다 끝나고 시도가 없으면 `Transient`(재고 부족 아님), 재고 부족은 다시 시도하지 않는다.
 - 초과 판매(`test_commerce_oversold.py`): 전이·감사·`ProcessedEvent` 가 함께 커밋, 둘째 SKU 부족 시 첫 SKU 되돌림·`sale` 0, 환불 시작 없음, 늦은 결제·추가 결제 알림. 환불 훅·구독자(`test_commerce_refund_hook.py`): 훅의 통과·거절 전부(부분·미결속·`fulfilled`·`refunded`·추가 결제·타 테넌트·멱등 재요청에는 호출 안 됨), 구독자의 닫기·재전달·건너뜀·`NeedsHuman`, `failed` 뒤 재요청, 응답 유실 뒤 같은 키로 PG 취소 1회, M9 재조회의 `unknown` 환불 알림(결제 `paid` 포함)·24시간 미만은 알리지 않음. 동시성(`test_commerce_refund_race.py`): PostgreSQL·MySQL 에서 훅이 주문 잠금을 트랜잭션 끝까지 쥠, 같은 결제의 환불 요청 둘이 한 줄로 서서 하나만 예약, 바깥 트랜잭션 안의 세이브포인트 되돌림. 데모 시나리오는 `example/tests/test_commerce_refund_scenario.py`.
@@ -292,7 +292,7 @@ HTTP(스코프 `commerce.order`, 로그인 필요 → 아니면 401, 스코프 �
 
 ## 점검 — `kit_check`
 
-`commerce.channel` 바인딩은 Slot 일반 점검이 본다: 알 수 없는 어댑터는 `kit_core.E151`, `fake` 를 `ALLOW_FAKE` 없이 묶으면 `kit_core.E152`. `fake` 를 묶고 `ALLOW_FAKE` 가 켜져 있으면 통과하고 `demo_seed` 가 채널 작업을 쌓는다. 묶지 않은 키는 쓰지 않는 자리라 점검하지 않고(암묵 fake 의 `kit_core.E152` 없음) 작업도 없다(`django/tests/test_commerce_channel_check.py`).
+`commerce.channel` 바인딩은 Slot 일반 점검이 본다: 알 수 없는 어댑터는 `kit_core.E151`, `fake` 를 `ALLOW_FAKE` 없이 묶으면 `kit_core.E152`. `fake` 를 묶고 `ALLOW_FAKE` 가 켜져 있으면 통과하고 `demo_seed` 가 채널 작업을 쌓는다. 묶지 않은 키는 쓰지 않는 자리라 점검하지 않고(암묵 fake 의 `kit_core.E152` 없음) 작업도 없다(`django/tests/commerce/test_commerce_channel_check.py`).
 
 ## 데모(booking-settlement)
 

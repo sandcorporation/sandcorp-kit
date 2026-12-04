@@ -29,7 +29,7 @@ from sandcorp_kit.jobs.registry import JobContext
 from sandcorp_kit.payments import fake, jobs
 from sandcorp_kit.storage import service as storage
 from tests.people import login, member
-from tests.shared import shared_fixture
+from tests.shared_rows import shared_fixture
 
 if TYPE_CHECKING:
     from django.test.client import _MonkeyPatchedWSGIResponse as Response
@@ -58,7 +58,7 @@ class World:
 
 
 def _build_world() -> World:
-    """DB 행을 모듈에서 한 번 만든다(`tests/shared.py`) — 시계·렌더러·가짜 PG 는 시험마다 건다."""
+    """DB 행을 모듈에서 한 번 만든다(`shared_rows.py`) — 시계·렌더러·가짜 PG 는 시험마다 건다."""
     with use_clock(FixedClock(PAID_AT)), render.use_command(ECHO_COMMAND):
         hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
         dasom = Tenant.objects.create(slug="dasom", name="다솜")

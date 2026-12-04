@@ -29,7 +29,7 @@ from sandcorp_kit.core.errors import NotPermitted
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.payments import fake
 from tests.payments_helpers import principal
-from tests.shared import shared_fixture
+from tests.shared_rows import shared_fixture
 
 pytestmark = pytest.mark.django_db
 

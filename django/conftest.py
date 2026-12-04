@@ -122,10 +122,10 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    """모듈 범위 공유 준비 틀(`tests/shared.py`, #192)을 플러그인으로 건다. 틀이 없는 곳
+    """모듈 범위 공유 준비 틀(`tests/shared_rows.py`, #192)을 플러그인으로 건다. 틀이 없는 곳
     (납품 묶음)은 건너뛴다."""
     try:
-        from tests import shared
+        from tests import shared_rows as shared
     except ImportError:
         return
     config.pluginmanager.register(shared, "kit-shared-rows")
@@ -794,7 +794,7 @@ def _fresh_purge_ledger() -> Generator[None]:
 def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
     """`mcp_entry` 를 받는 시험은 MCP 의 모든 입구(동기·비동기 엔드포인트)로 돈다."""
     if "mcp_entry" in metafunc.fixturenames:
-        from tests.mcp import ENTRIES
+        from tests.mcp_helpers import ENTRIES
 
         metafunc.parametrize("mcp_entry", ENTRIES)
 

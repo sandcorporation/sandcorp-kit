@@ -13,7 +13,7 @@ from sandcorp_kit.core.context import default_tenant, with_tenant
 from sandcorp_kit.core.errors import InvalidArgs
 from sandcorp_kit.core.models import Membership, Tenant
 from tests.people import login, member
-from tests.shared import shared_fixture
+from tests.shared_rows import shared_fixture
 
 pytestmark = pytest.mark.django_db
 
