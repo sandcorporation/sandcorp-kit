@@ -415,6 +415,37 @@ def _cached_pem_loading() -> Generator[None]:
         yield
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _cached_django_model_check(django_test_environment: None) -> Generator[None]:
+    """`run_checks()` 를 부르는 점검 시험 226번이 매번 Django 내장 모델 점검(`check_all_models`,
+    모델 전부의 필드·색인·제약 훑기)을 20ms 씩 다시 돌렸다. 같은 모델 집합이면 결과가 같으므로
+    (필드 정의는 시험 중 바뀌지 않는다) 모델 집합·DB 별칭별로 한 번만 돌린다. 키트 점검(`kit_` id)
+    은 따로 등록돼 있어 그대로 매번 돈다."""
+    from django.apps import apps
+    from django.core.checks import registry
+    from django.core.checks.model_checks import check_all_models
+
+    seen: dict[tuple[object, ...], list[Any]] = {}
+
+    def cached(app_configs: Any, **kwargs: Any) -> list[Any]:
+        if app_configs is not None:
+            return list(check_all_models(app_configs, **kwargs))
+        key = (tuple(apps.get_models()), tuple(kwargs.get("databases") or ()))
+        if key not in seen:
+            seen[key] = check_all_models(app_configs, **kwargs)
+        return list(seen[key])
+
+    registered: Any = registry.registry.registered_checks
+    cached.tags = check_all_models.tags  # type: ignore[attr-defined]
+    registered.discard(check_all_models)
+    registered.add(cached)
+    try:
+        yield
+    finally:
+        registered.discard(cached)
+        registered.add(check_all_models)
+
+
 # ── transactional 시험의 teardown: 쓴 표만 비운다(#192) ──────────────────────────────────────────
 # `transaction=True` 시험은 끝에 전 테이블 TRUNCATE 와 post_migrate(ContentType·권한 다시 만들기)를
 # 돈다 — 시험당 약 70ms. 시험 중 모든 연결의 `execute_wrapper` 로 쓴 표(INSERT·UPDATE·DELETE)를 모아
@@ -634,6 +665,12 @@ def pytest_collection_finish(session: pytest.Session) -> None:
     시험 하나의 시간 한도(10초)에 걸린다 — 느린 러너의 MySQL 8.0 은 기동에 30초가 든다(#161)."""
     _wait_db_port()
     _quiet_gc()
+    if not session.config.option.collectonly:
+        # DB 와 무관한 긴 준비(서브프로세스)를 시험 DB 를 만드는 동안 먼저 돌리게 하는 자리.
+        for module in {getattr(item, "module", None) for item in session.items}:
+            start = getattr(module, "kit_prestart", None)
+            if callable(start):
+                start()
 
 
 def _quiet_gc() -> None:

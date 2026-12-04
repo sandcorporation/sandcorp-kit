@@ -20,15 +20,19 @@ from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import Rejected
 from sandcorp_kit.core.models import Tenant
 from tests.payments_helpers import principal
+from tests.shared import shared_fixture
 
 pytestmark = pytest.mark.django_db
 
 HANBIT = {"X-Tenant": "hanbit"}
 
 
-def _seed() -> Tenant:
+def _build() -> Tenant:
     call_command("demo_seed", password="pw-for-test")
     return Tenant.objects.get(slug="hanbit")
+
+
+hanbit = shared_fixture(_build, name="hanbit")
 
 
 def _login(username: str) -> Client:
@@ -45,8 +49,7 @@ def _login(username: str) -> Client:
     return client
 
 
-def test_seed_makes_book_with_two_axes_and_pen_without_options() -> None:
-    hanbit = _seed()
+def test_seed_makes_book_with_two_axes_and_pen_without_options(hanbit: Tenant) -> None:
     call_command("demo_seed", password="pw-for-test")  # 다시 돌려도 같다
     with with_tenant(hanbit):
         book = Product.objects.get(name="수학 교재")
@@ -62,8 +65,7 @@ def test_seed_makes_book_with_two_axes_and_pen_without_options() -> None:
         assert Product.objects.count() == 2
 
 
-def test_seed_adds_products_to_a_demo_database_that_already_has_courses() -> None:
-    hanbit = _seed()
+def test_seed_adds_products_to_a_demo_database_that_already_has_courses(hanbit: Tenant) -> None:
     with with_tenant(hanbit):
         for model in (SkuValue, Sku, OptionValue, OptionAxis, Product):
             model.objects.all().delete()  # 수업은 있고 상품만 없는 기존 데모 DB
@@ -75,8 +77,7 @@ def test_seed_adds_products_to_a_demo_database_that_already_has_courses() -> Non
         assert Sku.objects.count() == 5
 
 
-def test_order_per_sku_then_archived_and_inactive_are_rejected() -> None:
-    hanbit = _seed()
+def test_order_per_sku_then_archived_and_inactive_are_rejected(hanbit: Tenant) -> None:
     staff = principal(hanbit, "commerce.order", user="teacher")
     boss = principal(hanbit, "commerce.product", user="director")
     with with_tenant(hanbit):
@@ -104,8 +105,7 @@ def test_order_per_sku_then_archived_and_inactive_are_rejected() -> None:
         assert create_order(staff, [{"sku": pen.pk, "quantity": 3}]).total == 3000
 
 
-def test_cost_is_visible_only_with_cost_scope() -> None:
-    _seed()
+def test_cost_is_visible_only_with_cost_scope(hanbit: Tenant) -> None:
     director = _login("director")  # 역할 admin — commerce.* 를 가진다
     listed = director.get("/kit/commerce/products?sort=name", headers=HANBIT)
     assert listed.status_code == 200
@@ -115,10 +115,9 @@ def test_cost_is_visible_only_with_cost_scope() -> None:
     }
 
 
-def test_a_buyer_role_reads_products_without_cost_and_cannot_change_them() -> None:
+def test_a_buyer_role_reads_products_without_cost_and_cannot_change_them(hanbit: Tenant) -> None:
     """구매자(역할 staff — `commerce.order` 만)로 도는 시험. 브라우저 E2E 는 director(admin)로만
     돌아 구매자의 403 을 못 잡았다."""
-    _seed()
     teacher = _login("teacher")
     listed = teacher.get("/kit/commerce/products?sort=name", headers=HANBIT)
     assert listed.status_code == 200
@@ -138,8 +137,7 @@ def test_a_buyer_role_reads_products_without_cost_and_cannot_change_them() -> No
     assert made.status_code == 403
 
 
-def test_cost_filter_is_refused_without_cost_scope() -> None:
-    hanbit = _seed()
+def test_cost_filter_is_refused_without_cost_scope(hanbit: Tenant) -> None:
     from sandcorp_kit.commerce.lists import PRODUCTS
     from sandcorp_kit.core.errors import InvalidFilter
 

@@ -18,12 +18,17 @@
 - `tools/pytest_probe.py`(로컬·수동, CI 기본 경로에 넣지 않는다): 연결 계측(질의 종류·단계·모양별 건수·시간), fixture 별 자기 몫과 질의 수, 함수 범위 `autouse` fixture 의 시험당 고정 비용, 시험 앞 시간. `PYTHONPATH=../tools pytest -p pytest_probe` 로 켜면 터미널 요약과 `probe.json` 이 나온다.
 - 데모 웹 칸은 Playwright JSON 보고서(`playwright-report.json`)를 `tools/playwright_report.py` 로 프로젝트·spec 별 합으로 요약해 PR 요약에 싣는다.
 - 납품 묶음 칸은 묶음 만들기 명령별 시간(`KIT_VENDOR_TIMING_LOG`)과 컨테이너 두 개의 단계 시각(`demo-check.sh` 의 `[단계]` 줄, `KIT_VENDOR_LOG`)을 PR 요약에 싣는다.
+- 시험 마감(`KIT_TEST_DEADLINE` = 작업 시작 + 160초) 앞 여유의 마지막 20%(시작 뒤 128초)에 시험이 끝나면 `junit_report.py --deadline` 이 `::warning::` 한 줄을 낸다 — 마감에 잘리기 전에 느려진 것을 먼저 보게 하는 경고일 뿐 실패시키지 않는다(마감·잡 한도는 올리지 않는다).
 - 한 칸의 시간은 한 run 으로 판정하지 않는다. 같은 tip 의 전체 행렬을 세 번(자동 1 + 재실행 2) 돌려 칸별 최악 값을 쓴다.
 
 ## 시험 앞 시간
 
 - DB 칸의 apt 설치(HarfBuzz 부분집합, 문서 렌더러 전용)는 시험 시작 앞에서 기다리지 않는다. conftest 의 문(`_await_documents_runtime`)이 문서 렌더러 자식을 처음 띄우는 자리(`render._env()`, 자식을 띄우는 세 곳 모두)에서 상태 파일(`KIT_TEST_APT_STATUS`, CI 는 `$RUNNER_TEMP/apt.status`)을 기다린다 — 그 사이 다른 시험이 먼저 돈다. 설치가 실패했거나 120초 안에 끝나지 않으면 그 자리의 시험이 실패한다(조용히 느린 글꼴 길로 넘어가지 않는다).
 - 미리 띄운 렌더러(forkserver)는 문서를 쓰는 시험 모듈의 첫 시험 앞(본문 CPU 한도 밖)에서 띄운다 — 문을 지나므로 apt 가 끝난 뒤에 뜨고, 문서 시험이 아닌 시험은 그동안 먼저 돈다.
+
+- DB 와 무관한 긴 준비(서브프로세스 몇 개)는 시험 모듈이 `kit_prestart()` 를 두면 conftest 가 수집이 끝난 직후 불러, 시험 DB 를 만드는 동안(수 초) 먼저 돌린다(`test_core_ext_registry_entrances`). 시험 본문·판정은 그대로고 벽시계만 준다.
+- `run_checks()` 를 부르는 점검 시험은 Django 내장 모델 점검(`check_all_models`)을 같은 모델 집합이면 한 번만 돌린다(conftest `_cached_django_model_check`). 키트 점검(`kit_` id)은 매번 돈다.
+- 같은 데모 시드를 시험마다 다시 만들지 않는다 — 시나리오 시험은 `shared_fixture` 로 모듈에서 한 번 만들고(시험은 세이브포인트 안에서 돈다), 채널·결제 가짜처럼 DB 밖 상태는 `enter` 가 시험마다 시드 직후 모습으로 되돌린다.
 
 ## transactional 시험의 teardown
 

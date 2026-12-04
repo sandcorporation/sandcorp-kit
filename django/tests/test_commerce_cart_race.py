@@ -14,11 +14,11 @@ from sandcorp_kit.commerce import cart, service
 from sandcorp_kit.commerce.models import Order
 from sandcorp_kit.core.context import with_tenant
 from tests.commerce_helpers import Store, open_store
+from tests.state_backends import wait_blocked
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 WAIT = 10
-BLOCKED = 0.5  # 담기가 잠금에 막혔는지 가리는 한도 — 이 안에 끝나면 막히지 않은 것이다
 
 
 @pytest.fixture
@@ -63,9 +63,9 @@ def test_a_line_added_while_checking_out_survives(
     checkout.start()
     assert read.wait(WAIT)
     adding.start()
-    adding.join(
-        BLOCKED
-    )  # 잠금이 있으면 여기서 막히고, 없으면 바로 끝나 줄이 지워질 자리에 들어간다
+    # 잠금이 있으면 담기가 서버의 잠금 대기로 보이고(사건), 없으면 바로 끝나
+    # 줄이 지워질 자리에 들어간다
+    wait_blocked(lambda: not adding.is_alive(), timeout=WAIT)
     release.set()
     checkout.join(WAIT)
     adding.join(WAIT)
