@@ -128,7 +128,7 @@ def test_two_modules_union_and_order_is_stable(tree: Path) -> None:
 
 
 def test_docs_beside_a_module_do_not_force_full(tree: Path) -> None:
-    assert _tests(tree, "docs/design.md", f"{SRC}/sheets/a.py") == ("tests/sheets", "tests/shared")
+    assert _tests(tree, "docs/notes.md", f"{SRC}/sheets/a.py") == ("tests/sheets", "tests/shared")
 
 
 # ── 선택: 전체가 되는 경우 ────────────────────────────────────────────────────
