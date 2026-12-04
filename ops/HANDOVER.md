@@ -12,7 +12,7 @@
 | `worker` | `kit_worker`. 외부 효과를 내보낸다 |
 | `watchdog` | `kit_watchdog`. 워커와 다른 컨테이너에서 돌며 운영자에게 메일·문자를 보낸다. 멈춰도 `/readyz` 는 그대로 |
 | `caddy` | TLS 종단 |
-| `minio` | 선택: `--profile minio` |
+| `minio` | 선택: `--profile minio`. S3 호환 RustFS(Apache-2.0), API 9000 번·콘솔 없음. 앱은 `ENDPOINT_URL=http://minio:9000`, 자격은 `MINIO_ROOT_USER`·`MINIO_ROOT_PASSWORD`. 버킷은 처음 한 번 만든다(`create_bucket`) |
 
 이미지는 digest 로 고정돼 있다. 판을 올릴 때는 `ops/django/compose*.yml`·`Dockerfile` 의 digest 를 함께 바꾼다(`docker buildx imagetools inspect <이미지:태그>`).
 

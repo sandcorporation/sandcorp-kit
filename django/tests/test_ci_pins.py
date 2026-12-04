@@ -40,22 +40,24 @@ def test_test_images_are_pinned_by_digest() -> None:
 
 
 def test_ops_images_are_pinned_and_ci_pulls_the_same_digests() -> None:
-    """운영 묶음의 이미지. `minio/minio` 는 공개 레지스트리에서 더 받을 수 없어 고정할 digest 가
-    없다."""
+    """운영 묶음의 이미지(선택 프로필 minio 의 S3 호환 이미지 포함)."""
     compose = _read("ops/django/compose.yml") + _read("ops/django/compose.e2e.yml")
     refs = [
         re.sub(r"^\$\{\w+:-(.*)\}$", r"\1", ref)
         for ref in re.findall(r"^\s+(?:image|PYTHON_IMAGE): (\S+)$", compose, re.M)
-        if "KIT_IMAGE" not in ref and ref != "minio/minio"
+        if "KIT_IMAGE" not in ref
     ]
+    s3 = re.search(r"^  minio:\n    image: (\S+)$", compose, re.M)
     dockerfile = _read("ops/django/Dockerfile")
     refs += re.findall(r"^ARG PYTHON_IMAGE=(\S+)", dockerfile, re.M)
     workflow = _read(".github/workflows/pr-check.yml")
     mirrored = re.findall(r"^\s+KIT_\w+_IMAGE: mirror\.gcr\.io/(?:library/)?(\S+)$", workflow, re.M)
 
     assert [ref for ref in re.findall(r"^FROM (\S+)", dockerfile, re.M)] == ["${PYTHON_IMAGE}"] * 2
-    assert len(refs) == 5 and [ref for ref in refs if not DIGEST.search(ref)] == []
-    assert sorted(mirrored) == sorted(set(refs))
+    assert s3 and s3.group(1) in refs
+    assert len(refs) == 6 and [ref for ref in refs if not DIGEST.search(ref)] == []
+    # CI 는 선택 프로필 minio 를 올리지 않으므로 그 이미지만 미러 목록에 없다.
+    assert sorted(mirrored) == sorted(set(refs) - {s3.group(1)})
 
 
 def test_actions_are_pinned_by_commit_and_checkout_drops_the_token() -> None:

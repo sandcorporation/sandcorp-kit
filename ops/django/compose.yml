@@ -99,15 +99,18 @@ services:
     depends_on:
       app: {condition: service_healthy}
 
-  # 선택: 파일 저장소를 S3 호환으로 둘 때.
+  # 선택: 파일 저장소를 S3 호환으로 둘 때(RustFS, Apache-2.0). 서비스·프로필 이름은 명세대로 minio 를 둔다.
+  # S3 API 는 9000 번(앱은 ENDPOINT_URL=http://minio:9000). 버킷은 처음에 한 번 만든다(ops/HANDOVER.md).
   minio:
-    image: minio/minio
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
     profiles: [minio]
     restart: always
-    command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-kit}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-}
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ENABLE: "false"
+      RUSTFS_ACCESS_KEY: ${MINIO_ROOT_USER:-kit}
+      RUSTFS_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-}
     volumes:
       - minio-data:/data
 
