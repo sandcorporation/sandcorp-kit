@@ -22,6 +22,7 @@ TESTS = "django/tests"
 def _warm_parse_cache() -> None:
     """실제 저장소 소스를 처음 읽는 비용(파싱 캐시)은 시험 본문 밖에서 치른다."""
     ci_gate.select_tests([f"{SRC}/commerce/x.py"], ROOT)
+    ci_gate.select_tests(["django/example/booking/models.py"], ROOT)
 
 
 def _kit(root: Path, **modules: str) -> Path:
@@ -154,7 +155,7 @@ def test_docs_beside_a_module_do_not_force_full(tree: Path) -> None:
         "django/conftest.py",
         "django/pyproject.toml",
         "django/uv.lock",
-        "django/example/booking/models.py",
+        "django/example/web/app/page.tsx",  # 데모 프런트(npm)
         f"{SRC}/__init__.py",
         f"{SRC}/unknown_module/x.py",
         "spec/vectors/auth/totp.json",
@@ -227,8 +228,14 @@ def test_pr_pytest_args_are_real_folders() -> None:
     args = ci_gate.plan("pull_request", False, MODULE_ONLY).outputs()["pytest_args"].split()
 
     assert args and all((ROOT / "django" / a).exists() for a in args)
-    # 셸에 그대로 넣어도 안전: 시험 폴더 아니면 데모 시나리오 파일
-    assert all(re.fullmatch(r"tests/[a-z0-9_]+|example/tests/test_[a-z0-9_]+\.py", a) for a in args)
+    # 셸에 그대로 넣어도 안전: 시험 폴더·키트 시험 파일·데모 시나리오
+    assert all(
+        re.fullmatch(
+            r"tests/[a-z0-9_]+|tests/[a-z0-9_]+/test_[a-z0-9_]+\.py|example/tests(/test_[a-z0-9_]+\.py)?",
+            a,
+        )
+        for a in args
+    )
 
 
 # ── 배선: 워크플로·설정 ───────────────────────────────────────────────────────
@@ -285,6 +292,14 @@ def demo(tree: Path) -> Path:
             "example/booking/management/commands/demo_seed.py": (
                 "from sandcorp_kit.storage import x\n"
             ),
+            # 키트 시험 중 example 앱을 import 하는 것: 앱 코드를 거쳐 payments 에 닿는다
+            "tests/documents/test_app.py": "from booking.models import Booking\n",
+            # 문자열로 부르는 시드를 거치는 키트 시험
+            "tests/mcp/test_seeded.py": 'call_command("demo_seed")\n',
+            # example 앱을 import 하지 않는 키트 시험(권한 이름이 앱 패키지 이름을 닮았을 뿐)
+            "tests/documents/test_plain.py": (
+                'from sandcorp_kit.documents import x\nS = "booking.read"\n'
+            ),
             # 코어만 닿는 시험
             "example/tests/test_core_only.py": "from sandcorp_kit.core.models import M\n",
             # 설정·URL 은 따라가지 않는다(모든 모듈이 늘어서 있다)
@@ -338,6 +353,14 @@ def test_config_is_not_traced(demo: Path) -> None:
     assert "example/tests/test_config.py" not in _scenarios(demo, f"{SRC}/ai/a.py")
 
 
+EXAMPLE_ONLY = (
+    "tests/documents/test_app.py",
+    "tests/mcp/test_seeded.py",
+    "example/tests",  # 데모 시나리오는 통째로
+    "tests/shared",
+)
+
+
 @pytest.mark.parametrize(
     "path",
     [
@@ -350,10 +373,45 @@ def test_config_is_not_traced(demo: Path) -> None:
         f"{SCENARIOS}/test_direct.py",  # 시험 파일 자체
     ],
 )
-def test_example_app_change_runs_the_whole_example(demo: Path, path: str) -> None:
-    # 빈 인자 = pytest `testpaths` 전체(example/tests 포함)
-    assert _tests(demo, path) == ()
-    assert _tests(demo, f"{SRC}/sheets/a.py", path) == ()
+def test_example_app_change_runs_the_whole_example_and_the_kit_tests_that_import_it(
+    demo: Path, path: str
+) -> None:
+    assert _tests(demo, path) == EXAMPLE_ONLY
+
+
+def test_kit_tests_that_do_not_import_the_example_app_are_not_picked(demo: Path) -> None:
+    picked = _tests(demo, f"{EXAMPLE}/booking/models.py")
+
+    assert "tests/documents/test_plain.py" not in picked  # 권한 이름 문자열은 import 가 아니다
+    assert not any(a.startswith("tests/core") or a == "tests/documents" for a in picked)
+
+
+def test_example_change_with_a_module_change_runs_both(demo: Path) -> None:
+    assert _tests(demo, f"{SRC}/sheets/a.py", f"{EXAMPLE}/booking/models.py") == (
+        "tests/sheets",
+        "tests/documents/test_app.py",
+        "tests/mcp/test_seeded.py",
+        "example/tests",
+        "tests/shared",
+    )
+
+
+def test_kit_test_importing_the_example_app_runs_when_a_module_it_reaches_through_it_changes(
+    demo: Path,
+) -> None:
+    # test_app.py 는 booking 을 거쳐 payments 에 닿는다 — documents 는 payments 를 안 쓴다
+    picked = _tests(demo, f"{SRC}/payments/service.py")
+
+    assert "tests/documents/test_app.py" in picked
+    assert "tests/documents/test_plain.py" not in picked
+    assert "tests/mcp/test_seeded.py" not in picked  # 시드는 storage 에 닿는다
+
+
+def test_kit_test_file_is_not_repeated_when_its_folder_runs(demo: Path) -> None:
+    picked = _tests(demo, f"{SRC}/notify/send.py")  # documents 가 notify 를 쓴다
+
+    assert "tests/documents" in picked
+    assert not any(a.startswith("tests/documents/") for a in picked)
 
 
 def test_scenarios_come_between_module_folders_and_shared(demo: Path) -> None:
@@ -415,3 +473,22 @@ def test_real_repo_payments_only_picks_payments_and_its_users() -> None:
 
     assert picked == {f for f, uses in graph.items() if uses & {"payments", "commerce"}}
     assert picked >= set(_scenarios(ROOT, f"{SRC}/commerce/service.py"))
+
+
+def test_real_repo_kit_tests_reaching_the_example_app_are_read() -> None:
+    graph = ci_gate.tests_graph(ROOT)
+
+    assert graph["tests/audit/test_audit_track.py"] >= {"audit"}
+    assert all(re.fullmatch(r"tests/[a-z0-9_]+/test_[a-z0-9_]+\.py", f) for f in graph)
+    assert not any(f.startswith("tests/shared/") for f in graph)  # 늘 도는 폴더
+    # 앱을 import 하지 않는 시험은 싣지 않는다
+    assert "tests/commerce/test_commerce_cart.py" not in graph
+    assert "tests/audit/test_audit_ip.py" not in graph
+
+
+def test_real_repo_example_only_change_picks_the_example_and_the_files_importing_it() -> None:
+    picked = _tests(ROOT, "django/example/booking/models.py")
+    graph = ci_gate.tests_graph(ROOT)
+
+    assert picked == (*graph, "example/tests", "tests/shared")
+    assert 0 < len(graph) < len(list((ROOT / "django/tests").glob("*/test_*.py")))
