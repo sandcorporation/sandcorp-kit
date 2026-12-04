@@ -480,7 +480,10 @@ def test_first_failure_cancel_lives_in_follower_jobs_not_in_test_jobs() -> None:
     for job in tests:
         block = text.split(f"\n  cancel-on-fail-{job}:\n", 1)[1].split("\n\n", 1)[0]
         assert f"needs: {job}\n" in block
-        assert "if: failure() && github.event_name == 'pull_request'" in block
+        assert (
+            f"if: always() && needs.{job}.result == 'failure' && github.event_name == 'pull_request'"
+            in block
+        )
         assert "timeout-minutes: 1" in block
         assert "actions: write" in block
         assert "checkout" not in block
