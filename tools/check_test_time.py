@@ -38,6 +38,9 @@ _CLOCKS = frozenset(
         "time.time_ns",
     }
 )
+# 금지 호출이 있을 수 없는 파일은 파싱하지 않는다(파싱이 검사 시간의 대부분이다). 별칭으로 들여도
+# 원래 이름은 import 줄에 남는다.
+_PY_MAYBE = re.compile(r"\b(?:sleep|now|utcnow|today|time_ns)\b|\btime\s*\(|from\s+time\s+import")
 _TS_RULES = (
     (
         "W001",
@@ -95,6 +98,8 @@ def _qualified(node: ast.expr, aliases: dict[str, str]) -> str | None:
 
 
 def check_python(path: str, text: str) -> Iterator[Violation]:
+    if not _PY_MAYBE.search(text):
+        return
     tree = ast.parse(text, filename=path)
     aliases = _aliases(tree)
     lines = text.splitlines()

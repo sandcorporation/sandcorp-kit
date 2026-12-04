@@ -1,0 +1,105 @@
+"""CI 셸 스크립트(`tools/pgtpl.sh`·`tools/ci-wait-apt.sh`) — 가짜 `docker` 로 망 없이 본다."""
+
+import os
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+
+TOOLS = Path(__file__).resolve().parents[2] / "tools"
+
+STUB = """#!/usr/bin/env bash
+echo "$*" >> "$STUB_LOG"
+case "$*" in
+  *pg_restore*) cat >/dev/null ;;
+  *pg_dump*) printf 'dump-bytes' ;;
+  *"SELECT datname"*) echo kit_tpl_half ;;
+esac
+[ -z "${STUB_FAIL:-}" ] || case "$*" in *"$STUB_FAIL"*) exit 3 ;; esac
+exit 0
+"""
+
+
+@pytest.fixture
+def env(tmp_path: Path) -> dict[str, str]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    docker = bin_dir / "docker"
+    docker.write_text(STUB, encoding="utf-8")
+    docker.chmod(docker.stat().st_mode | stat.S_IXUSR)
+    found = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "STUB_LOG": str(tmp_path / "docker.log"),
+        "RUNNER_TEMP": str(tmp_path),
+    }
+    found.pop("STUB_FAIL", None)
+    return found
+
+
+def _run(env: dict[str, str], script: str, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", str(TOOLS / script), *args], env=env, capture_output=True, text=True, check=False
+    )
+
+
+def _calls(env: dict[str, str]) -> str:
+    log = Path(env["STUB_LOG"])
+    return log.read_text(encoding="utf-8") if log.exists() else ""
+
+
+def test_pgtpl_restore_without_a_dump_only_writes_the_status(
+    env: dict[str, str], tmp_path: Path
+) -> None:
+    status = tmp_path / "status"
+
+    done = _run(env, "pgtpl.sh", "restore", "db", str(tmp_path / "dump"), str(status))
+
+    assert done.returncode == 0 and status.exists()
+    assert _calls(env) == ""
+
+
+def test_pgtpl_save_then_restore(env: dict[str, str], tmp_path: Path) -> None:
+    folder, status = tmp_path / "dump", tmp_path / "status"
+
+    assert _run(env, "pgtpl.sh", "save", "db", str(folder), "kit_tpl_x").returncode == 0
+    assert (folder / "template.dump").read_text() == "dump-bytes"
+    assert _run(env, "pgtpl.sh", "restore", "db", str(folder), str(status)).returncode == 0
+
+    assert status.exists()
+    assert "pg_restore" in _calls(env) and "dropdb" not in _calls(env)
+
+
+def test_pgtpl_failed_restore_drops_the_half_template(env: dict[str, str], tmp_path: Path) -> None:
+    (tmp_path / "template.dump").write_text("broken")
+    status = tmp_path / "status"
+
+    done = _run(
+        {**env, "STUB_FAIL": "pg_restore"}, "pgtpl.sh", "restore", "db", str(tmp_path), str(status)
+    )
+
+    assert done.returncode == 0 and status.exists()
+    assert "dropdb -U postgres kit_tpl_half" in _calls(env)
+
+
+def test_pgtpl_failed_save_leaves_no_dump(env: dict[str, str], tmp_path: Path) -> None:
+    done = _run(
+        {**env, "STUB_FAIL": "pg_dump"}, "pgtpl.sh", "save", "db", str(tmp_path), "kit_tpl_x"
+    )
+
+    assert done.returncode == 0
+    assert list(tmp_path.glob("template.dump*")) == []
+
+
+@pytest.mark.parametrize(("status", "code"), [("0", 0), ("100", 1)])
+def test_wait_apt_returns_the_install_result(
+    env: dict[str, str], tmp_path: Path, status: str, code: int
+) -> None:
+    (tmp_path / "apt.status").write_text(status)
+    (tmp_path / "apt.log").write_text("apt-log-line\n")
+
+    done = _run(env, "ci-wait-apt.sh")
+
+    assert done.returncode == code
+    assert "apt-log-line" in done.stdout
