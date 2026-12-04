@@ -60,6 +60,9 @@ jobs:
     needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: write # 첫 실패 때 실행 취소
     strategy:
       fail-fast: false
       matrix:
@@ -169,6 +172,13 @@ jobs:
         with:
           path: django/.mypy_cache
           key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ hashFiles('django/uv.lock') }}
+      # 첫 실패에서 실행 전체를 취소한다(남은 칸의 Actions 분 절약). 토큰 권한이 없는 fork PR 에서는 아무 일도 없다.
+      - name: 첫 실패 — 실행 취소
+        if: failure() && github.event_name == 'pull_request'
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }} || true
 
   mysql:
     if: needs.plan.outputs.mode != 'docs'
@@ -176,6 +186,9 @@ jobs:
     needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: write # 첫 실패 때 실행 취소
     strategy:
       fail-fast: false
       matrix:
@@ -269,6 +282,13 @@ jobs:
         with:
           path: django/.mypy_cache
           key: mypy-${{ matrix.python }}-${{ matrix.django }}-${{ hashFiles('django/uv.lock') }}
+      # 첫 실패에서 실행 전체를 취소한다(남은 칸의 Actions 분 절약). 토큰 권한이 없는 fork PR 에서는 아무 일도 없다.
+      - name: 첫 실패 — 실행 취소
+        if: failure() && github.event_name == 'pull_request'
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }} || true
 
   # extras 조합마다 그 조합만 깔고 앱 켜기·import·시스템 점검(tools/check_extras.py).
   extras:
@@ -277,6 +297,9 @@ jobs:
     needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: write # 첫 실패 때 실행 취소
     strategy:
       fail-fast: false
       matrix:
@@ -291,6 +314,13 @@ jobs:
           python-version: "3.12"
       - run: uv sync --locked --no-default-groups ${{ matrix.extras }}
       - run: uv run --no-sync python ../tools/check_extras.py ${{ matrix.combo }}
+      # 첫 실패에서 실행 전체를 취소한다(남은 칸의 Actions 분 절약). 토큰 권한이 없는 fork PR 에서는 아무 일도 없다.
+      - name: 첫 실패 — 실행 취소
+        if: failure() && github.event_name == 'pull_request'
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }} || true
 
   # 설계 명세 §9 인용과 묶음 계약 문구의 대조 시험 하나. 명세만 바뀐 PR(docs 모드)이 이 잡만 돈다.
   # DB 서비스·브라우저 없이 SQLite 메모리(시험 기본값)로 돈다. full 에서도 돈다(건너뜀 불허).
@@ -300,6 +330,9 @@ jobs:
     needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: write # 첫 실패 때 실행 취소
     defaults:
       run:
         working-directory: django
@@ -310,6 +343,13 @@ jobs:
           python-version: "3.12"
       - run: uv sync --locked --no-default-groups --group dev
       - run: uv run --no-sync pytest tests/test_kit_vendor.py -k design_section_9 --assert=plain
+      # 첫 실패에서 실행 전체를 취소한다(남은 칸의 Actions 분 절약). 토큰 권한이 없는 fork PR 에서는 아무 일도 없다.
+      - name: 첫 실패 — 실행 취소
+        if: failure() && github.event_name == 'pull_request'
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }} || true
 
   # 관리자 UI 키트(npm @sandcorp-kit/ui) — pnpm 잠금 그대로 설치. 판은 ui/package.json 의 packageManager(corepack).
   # 패키지 저장소(store)는 pnpm-lock.yaml 해시를 키로 캐시한다(setup-node 의 cache: pnpm 은 잠금 판 밖 pnpm 의 store 경로를 잡아 쓰지 않는다).
@@ -319,6 +359,9 @@ jobs:
     needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: write # 첫 실패 때 실행 취소
     defaults:
       run:
         working-directory: ui
@@ -334,12 +377,23 @@ jobs:
             ~/.local/share/pnpm/store
             ~/.cache/node/corepack
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
+      # 잠금 판 pnpm 은 캐시에서(없으면 30초 안에 받는다) — 뒤 단계는 네트워크로 pnpm 을 받지 않는다.
+      - run: |
+          timeout 30 corepack install
+          echo "COREPACK_ENABLE_NETWORK=0" >> "$GITHUB_ENV"
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
       - run: pnpm build-storybook
+      # 첫 실패에서 실행 전체를 취소한다(남은 칸의 Actions 분 절약). 토큰 권한이 없는 fork PR 에서는 아무 일도 없다.
+      - name: 첫 실패 — 실행 취소
+        if: failure() && github.event_name == 'pull_request'
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }} || true
 
   # 데모 프런트(django/example/web, Next.js) + 데모 Django 로 브라우저 시나리오(타입 다섯).
   web:
@@ -348,6 +402,9 @@ jobs:
     if: needs.plan.outputs.web == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: write # 첫 실패 때 실행 취소
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.0
@@ -388,6 +445,11 @@ jobs:
             ~/.cache/kit-pw-fonts
             django/example/web/.next/cache
           key: web-tools-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml', 'django/example/web/package-lock.json', 'tools/pw-fonts.sh') }}
+      # 잠금 판 pnpm 은 캐시에서(없으면 30초 안에 받는다) — 뒤 단계는 네트워크로 pnpm 을 받지 않는다.
+      - working-directory: ui
+        run: |
+          timeout 30 corepack install
+          echo "COREPACK_ENABLE_NETWORK=0" >> "$GITHUB_ENV"
       # 데모 프런트의 node_modules 를 통째로 캐시한다(잠금 파일이 같으면 npm ci 를 건너뛴다). 저장은 설치
       # 직후에 해서 뒤 단계가 실패·시간 초과여도 남는다. `.npmrc` 의 install-links=true 라서
       # node_modules/@sandcorp-kit/ui 는 ui/ 의 복사본이다 — 키에 ui/ 의 내용 해시를 넣어, ui/ 만 바뀐 PR 이
@@ -512,6 +574,13 @@ jobs:
             django/example/web/playwright-report-public
             django/example/web/test-results
           retention-days: 7
+      # 첫 실패에서 실행 전체를 취소한다(남은 칸의 Actions 분 절약). 토큰 권한이 없는 fork PR 에서는 아무 일도 없다.
+      - name: 첫 실패 — 실행 취소
+        if: failure() && github.event_name == 'pull_request'
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }} || true
 
   # 납품 묶음(K24, spec/vendor.md): 데모를 고객 저장소 꼴로 묶어 ① 공개 레지스트리만 ② 완전 차단에서 빌드·시험.
   vendor:
@@ -520,6 +589,9 @@ jobs:
     if: needs.plan.outputs.vendor == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: write # 첫 실패 때 실행 취소
     steps:
       - uses: actions/checkout@v7.0.1
       # 시험 이미지(Playwright 판, 이미지 받기가 길다)는 체크아웃 직후 백그라운드로 시작해 설치·묶음 만들기와
@@ -551,6 +623,12 @@ jobs:
             ~/.local/share/pnpm/store
             ~/.cache/node/corepack
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
+      # 잠금 판 pnpm 은 캐시에서(없으면 30초 안에 받는다) — 뒤 단계는 네트워크로 pnpm 을 받지 않는다.
+      - if: steps.uidist.outputs.cache-hit != 'true'
+        working-directory: ui
+        run: |
+          timeout 30 corepack install
+          echo "COREPACK_ENABLE_NETWORK=0" >> "$GITHUB_ENV"
       - id: week
         run: echo "week=$(date +%G-W%V)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v6.1.0
@@ -581,6 +659,13 @@ jobs:
           { echo '### 납품 묶음 단계'; echo '```'; cat "$RUNNER_TEMP/bundle-steps.log" 2>/dev/null
             grep -h '\[이미지\]' "$RUNNER_TEMP/image.log" 2>/dev/null
             grep -h '\[단계\]' "$RUNNER_TEMP/vendor-steps.log" 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
+      # 첫 실패에서 실행 전체를 취소한다(남은 칸의 Actions 분 절약). 토큰 권한이 없는 fork PR 에서는 아무 일도 없다.
+      - name: 첫 실패 — 실행 취소
+        if: failure() && github.event_name == 'pull_request'
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }} || true
 
   # 운영 묶음(K32, spec/modules/ops.md): 납품 묶음에 든 ops/ 로 이미지를 만들고 compose 로 올려
   # 설정 점검·시드·백업·복원 점검·워커 정지 알림(짧은 대기)을 돈다.
@@ -590,12 +675,15 @@ jobs:
     if: needs.plan.outputs.ops == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: write # 첫 실패 때 실행 취소
     steps:
       - uses: actions/checkout@v7.0.1
       # 이미지 받기(약 12초)는 설치·묶음 만들기와 겹친다. 올릴 때는 이미 받아 둔 이미지를 쓴다.
       - name: 이미지 미리 받기(백그라운드)
         run: |
-          for image in postgres:16 caddy:2 mailhog/mailhog python:3.12-slim docker/dockerfile:1; do
+          for image in postgres:16 caddy:2 mailhog/mailhog python:3.12-slim; do
             docker pull -q "$image" > /dev/null 2>&1 &
           done
       - uses: astral-sh/setup-uv@v10.4.0
@@ -618,6 +706,12 @@ jobs:
             ~/.local/share/pnpm/store
             ~/.cache/node/corepack
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
+      # 잠금 판 pnpm 은 캐시에서(없으면 30초 안에 받는다) — 뒤 단계는 네트워크로 pnpm 을 받지 않는다.
+      - if: steps.uidist.outputs.cache-hit != 'true'
+        working-directory: ui
+        run: |
+          timeout 30 corepack install
+          echo "COREPACK_ENABLE_NETWORK=0" >> "$GITHUB_ENV"
       - id: week
         run: echo "week=$(date +%G-W%V)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v6.1.0
@@ -654,6 +748,13 @@ jobs:
           E2E_ALERT_WAIT: "60"
           KIT_WATCHDOG_INTERVAL: "3"
         run: ops/e2e.sh
+      # 첫 실패에서 실행 전체를 취소한다(남은 칸의 Actions 분 절약). 토큰 권한이 없는 fork PR 에서는 아무 일도 없다.
+      - name: 첫 실패 — 실행 취소
+        if: failure() && github.event_name == 'pull_request'
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }} || true
 
   # 행렬 전체의 결과를 모은 필수 검사 하나. 초안은 계획 밖 잡의 건너뜀을 허용, ready 는 불허.
   pr-check:
@@ -664,10 +765,12 @@ jobs:
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@v7.0.1
+        if: always()
         with:
           sparse-checkout: tools/ci_gate.py
           sparse-checkout-cone-mode: false
-      - run: >-
+      - if: always()
+        run: >-
           python3 tools/ci_gate.py verdict --mode "$MODE" --selected "$SELECTED"
           plan="$PLAN" postgres="$POSTGRES" mysql="$MYSQL" extras="$EXTRAS"
           ui="$UI" web="$WEB" vendor="$VENDOR" ops="$OPS"

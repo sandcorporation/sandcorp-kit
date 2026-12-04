@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # 고객 저장소 루트를 문맥으로 빌드한다: docker compose -f ops/django/compose.yml build
 # 키트는 vendor/ 의 휠로만 깐다(vendor/wheelhouse 가 있으면 인터넷 없이 — 폐쇄망).
 # 앱은 pyproject.toml 의 dependency group `ops`(gunicorn·psycopg)를 쓴다.
