@@ -494,5 +494,5 @@ def test_workflow_matrix_jobs_fail_fast_only_on_pull_requests() -> None:
 
     for job in ("postgres", "mysql", "extras"):
         block = text.split(f"\n  {job}:\n", 1)[1].split("\n    env:", 1)[0]
-        assert "fail-fast: ${{ github.event_name != 'pull_request' }}" in block
+        assert "fail-fast: ${{ github.event_name == 'pull_request' }}" in block
     assert "fail-fast: false" not in text
