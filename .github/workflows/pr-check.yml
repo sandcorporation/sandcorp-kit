@@ -160,7 +160,7 @@ jobs:
         run: cat "$RUNNER_TEMP/ci-db.log"; docker ps -a; docker logs ci-db 2>&1 | tail -20
       - if: always()
         run: >-
-          python3 ../tools/junit_report.py junit.xml --top 10 --watch
+          python3 ../tools/junit_report.py junit.xml --top 10 --deadline "$KIT_TEST_DEADLINE" --watch
           test_outbox_gave_up_receiver_exception_keeps_dead test_repository_is_clean
           test_kit_and_demo_code_have_no_violations | tee -a "$GITHUB_STEP_SUMMARY"
       - if: always()
@@ -262,7 +262,7 @@ jobs:
         run: cat "$RUNNER_TEMP/ci-db.log"; docker ps -a; docker logs ci-db 2>&1 | tail -20
       - if: always()
         run: >-
-          python3 ../tools/junit_report.py junit.xml --top 10 --watch
+          python3 ../tools/junit_report.py junit.xml --top 10 --deadline "$KIT_TEST_DEADLINE" --watch
           test_outbox_gave_up_receiver_exception_keeps_dead test_repository_is_clean
           test_kit_and_demo_code_have_no_violations | tee -a "$GITHUB_STEP_SUMMARY"
       - if: always()

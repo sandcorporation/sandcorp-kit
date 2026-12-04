@@ -9,7 +9,7 @@ import os
 import subprocess
 import sys
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 
@@ -56,13 +56,29 @@ CASES: list[tuple[str, str | None]] = [
 CASES += [(entrance, None) for entrance in ("check", "wsgi")]
 
 
-@pytest.fixture(scope="module")
-def ran() -> dict[tuple[str, str | None], subprocess.CompletedProcess[str]]:
+def _run_all() -> dict[tuple[str, str | None], subprocess.CompletedProcess[str]]:
     """입구 서브프로세스(시작에 각각 0.5초 안팎의 CPU)를 한 번에 겹쳐 돌린다 — 독립된 프로세스들이라
     시험 본문·판정은 그대로고 벽시계만 준다."""
     with ThreadPoolExecutor(max_workers=4) as pool:
         futures = {case: pool.submit(_run, *case) for case in CASES}
         return {case: future.result() for case, future in futures.items()}
+
+
+_early: Future[dict[tuple[str, str | None], subprocess.CompletedProcess[str]]] | None = None
+
+
+def kit_prestart() -> None:
+    """수집이 끝나면 conftest 가 부른다 — 서브프로세스는 DB 와 무관해 시험 DB 를 만드는 동안(수 초)
+    먼저 돌려 둔다. 첫 시험은 이미 끝난 결과를 받는다."""
+    global _early
+    pool = ThreadPoolExecutor(max_workers=1)
+    _early = pool.submit(_run_all)
+    pool.shutdown(wait=False)
+
+
+@pytest.fixture(scope="module")
+def ran() -> dict[tuple[str, str | None], subprocess.CompletedProcess[str]]:
+    return _early.result() if _early is not None else _run_all()
 
 
 @pytest.mark.parametrize("entrance", sorted(ENTRANCES))

@@ -1,6 +1,7 @@
 """junit 산출물에서 칸별 시험 수와 느린 시험을 읽어 로그에 남긴다(#150, #151).
 
-    python tools/junit_report.py <junit.xml> [--top N] [--step-seconds S] [--watch 시험이름 ...]
+    python tools/junit_report.py <junit.xml> [--top N] [--step-seconds S] [--deadline 에폭초]
+        [--watch 시험이름 ...]
 
 - 시험 수: 수집(총)·통과·건너뜀·실패 — 칸마다 같은 수가 나오는지 전·후로 비교한다.
 - 본문 CPU 상위 N 개(`cpu_seconds` — conftest.py) 와 벽시계(`time`, setup·teardown 포함) 상위 N 개.
@@ -8,6 +9,9 @@
   러너 속도를 지우고 준비·대기의 효율만 본다; `--step-seconds` 로 pytest 단계 시간을 주면
   그것도 나눈다, #192).
 - `--watch` 로 이름을 준 시험은 상위가 아니어도 값을 적는다(이름의 부분 일치).
+- `--deadline` 은 작업 시작에 정한 시험 마감(`KIT_TEST_DEADLINE`, 시작 + 160초). 시험이 끝난 지금이
+  마감 앞 여유의 마지막 20%(시작 뒤 128초)에 들어왔으면 `::warning::` 한 줄을 낸다 — 시험이 마감에
+  잘리기 전에 느려지는 것을 먼저 보게 한다.
 출력만 한다 — 기준을 넘겨도 실패시키지 않는다(한도는 conftest.py 의 TEST_CPU_LIMIT).
 """
 
@@ -15,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -150,14 +155,42 @@ def render(
     return "\n".join(lines)
 
 
+DEADLINE_SECONDS = 160.0  # 작업 시작부터 시험 마감까지(워크플로의 `+ 160` 과 같다)
+MARGIN_SHARE = 0.2  # 마감 앞 여유 — 시작 뒤 이 몫을 남기고 끝나야 한다
+
+
+def deadline_warning(
+    deadline: float,
+    now: float,
+    total: float = DEADLINE_SECONDS,
+    share: float = MARGIN_SHARE,
+) -> str | None:
+    """시험이 끝난 시각 `now` 가 마감 `deadline`(에폭초) 여유의 마지막 `share` 안이면 경고 한 줄."""
+    started = deadline - total
+    limit = total * (1 - share)
+    elapsed = now - started
+    if elapsed <= limit:
+        return None
+    return (
+        f"::warning::시험이 작업 시작 뒤 {elapsed:.0f}초에 끝났다 — 마감 {total:.0f}초 앞 여유의 "
+        f"마지막 {share:.0%}(시작 뒤 {limit:.0f}초) 안이다. 느린 시험을 먼저 줄인다"
+        "(마감·잡 한도는 올리지 않는다)"
+    )
+
+
 def main(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else "")
     parser.add_argument("junit")
     parser.add_argument("--top", type=int, default=10)
     parser.add_argument("--step-seconds", type=float, default=None)
+    parser.add_argument("--deadline", type=float, default=None)
     parser.add_argument("--watch", nargs="*", default=[])
     args = parser.parse_args(argv)
     print(render(read(args.junit), args.top, args.watch, args.step_seconds))
+    if args.deadline is not None:
+        warning = deadline_warning(args.deadline, time.time())
+        if warning:
+            print(warning)
     return 0
 
 

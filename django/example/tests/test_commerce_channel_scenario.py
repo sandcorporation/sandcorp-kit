@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Iterator
+from contextlib import contextmanager
 from io import StringIO
 from typing import Any
 
@@ -31,6 +32,7 @@ from sandcorp_kit.core.errors import NotPermitted, Transient
 from sandcorp_kit.core.models import Outbox, Tenant
 from sandcorp_kit.payments import fake
 from tests.payments_helpers import principal
+from tests.shared import shared_fixture
 
 pytestmark = pytest.mark.django_db
 
@@ -38,18 +40,40 @@ HANBIT = {"X-Tenant": "hanbit"}
 PW = "pw-for-test"
 
 
-@pytest.fixture
-def hanbit() -> Iterator[Tenant]:
+def _conf() -> dict[str, Any]:
     conf: dict[str, Any] = dict(copy.deepcopy(settings.SANDCORP_KIT))
     conf["SLOTS"] = {**conf.get("SLOTS", {}), "commerce.channel": {"market": "fake"}}
+    return conf
+
+
+_pushed: dict[str, Any] = {}  # 시드 작업을 비운 뒤 채널이 가진 값 — 시험마다 이 상태에서 시작한다
+
+
+def _build() -> Tenant:
     fake.PG.reset()
     fake_channel.reset()
-    with override_settings(SANDCORP_KIT=conf):
+    with override_settings(SANDCORP_KIT=_conf()):
         call_command("demo_seed", password=PW)
         worker.run_once("w0")  # 시드가 쌓은 상품·재고 작업을 먼저 비운다
-        yield Tenant.objects.get(slug="hanbit")
+    _pushed["shops"] = copy.deepcopy(fake_channel.SHOPS)
+    _pushed["journal"] = list(fake_channel.JOURNAL)
+    return Tenant.objects.get(slug="hanbit")
+
+
+@contextmanager
+def _enter(tenant: Tenant) -> Iterator[Tenant]:
     fake.PG.reset()
     fake_channel.reset()
+    if _pushed:
+        fake_channel.SHOPS.update(copy.deepcopy(_pushed["shops"]))
+        fake_channel.JOURNAL.extend(_pushed["journal"])
+    with override_settings(SANDCORP_KIT=_conf()):
+        yield tenant
+    fake.PG.reset()
+    fake_channel.reset()
+
+
+hanbit = shared_fixture(_build, _enter, name="hanbit")
 
 
 def login(username: str) -> Client:
