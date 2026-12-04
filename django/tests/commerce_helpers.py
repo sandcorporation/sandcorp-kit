@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from sandcorp_kit.commerce.models import Order, Product, Sku
@@ -62,8 +63,8 @@ class Store:
             return Order.objects.get(pk=order.pk)
 
 
-def open_store() -> Iterator[Store]:
-    fake.PG.reset()
+def build_store() -> Store:
+    """상점 행을 만든다(공유 준비의 `build` — 메모리 PG 는 건드리지 않는다)."""
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
     dasom = Tenant.objects.create(slug="dasom", name="다솜")
     with with_tenant(hanbit):
@@ -73,5 +74,19 @@ def open_store() -> Iterator[Store]:
         pen = Sku.objects.create(product=pen_product, name="", price=1000, stock=5)
         note = Sku.objects.create(product=note_product, name="A5", price=3000, stock=2)
         inactive = Sku.objects.create(product=off_product, name="", price=500, stock=9)
-    yield Store(hanbit, dasom, pen, note, inactive)
+    return Store(hanbit, dasom, pen, note, inactive)
+
+
+@contextmanager
+def enter_store(store: Store) -> Iterator[Store]:
+    """시험마다 메모리 PG 를 비우고 건넨다(공유 준비의 `enter`)."""
     fake.PG.reset()
+    try:
+        yield store
+    finally:
+        fake.PG.reset()
+
+
+def open_store() -> Iterator[Store]:
+    with enter_store(build_store()) as store:
+        yield store

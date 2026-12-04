@@ -22,6 +22,7 @@ from sandcorp_kit.core.models import Tenant
 from tests.mcp import kit_token, post, rpc
 from tests.oauth import oauth_client
 from tests.people import member
+from tests.shared import shared_fixture
 from tests.vectors import Case, cases, load
 
 VECTOR = load("mcp/2025-11-25/model-tools.json")
@@ -67,6 +68,9 @@ def _world() -> tuple[dict[str, int], dict[str, str]]:
     return ids, tokens
 
 
+world = shared_fixture(_world, name="world")
+
+
 def _resolve(value: Any, ids: dict[str, int], answers: list[dict[str, Any]]) -> Any:  # Any: JSON
     if isinstance(value, dict):
         return {key: _resolve(one, ids, answers) for key, one in value.items()}
@@ -98,8 +102,8 @@ def _subset(expected: Any, actual: Any) -> None:  # Any: JSON
 
 
 @pytest.mark.parametrize("case", cases(VECTOR, {"steps"}))
-def test_mcp_model_tools(case: Case) -> None:
-    ids, tokens = _world()
+def test_mcp_model_tools(case: Case, world: tuple[dict[str, int], dict[str, str]]) -> None:
+    ids, tokens = world
     names = {pk: key for key, pk in ids.items()}
     claude = Client(headers={"X-Tenant": "hanbit"})
     clock = FixedClock(datetime(2026, 3, 1, tzinfo=UTC))

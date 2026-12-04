@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import itertools
 import logging
-from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any
 
@@ -30,8 +29,9 @@ from sandcorp_kit.payments.orders import RESOLVERS
 from sandcorp_kit.payments.orders import Order as PayOrder
 from sandcorp_kit.payments.policy import POLICIES, refund_policy
 from sandcorp_kit.payments.service import REFUND_COMPLETED
-from tests.commerce_helpers import Store, open_store
+from tests.commerce_helpers import Store, build_store, enter_store
 from tests.payments_helpers import principal, result
+from tests.shared import shared_fixture
 
 pytestmark = pytest.mark.django_db
 
@@ -39,9 +39,7 @@ PG = fake.PG
 _counter = itertools.count(1)
 
 
-@pytest.fixture
-def store() -> Iterator[Store]:
-    yield from open_store()
+store = shared_fixture(build_store, enter_store, name="store")
 
 
 @pytest.fixture

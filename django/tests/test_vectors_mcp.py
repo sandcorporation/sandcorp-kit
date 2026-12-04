@@ -26,6 +26,7 @@ from sandcorp_kit.perm.models import Role, RoleAssignment
 from tests.mcp import kit_token, mcp_settings
 from tests.oauth import oauth_client
 from tests.people import member
+from tests.shared import shared_fixture
 from tests.vectors import Case, cases, load
 
 if TYPE_CHECKING:
@@ -101,10 +102,8 @@ def _check_jsonrpc(expected: Any, actual: Any) -> None:  # Any: JSON
         assert actual["result"] == expected["result"], actual
 
 
-@pytest.mark.parametrize("case", cases(VECTOR, KEYS))
-def test_mcp_transport(case: Case) -> None:
+def _build() -> tuple[Tenant, Any, Any]:  # Any: Membership·OAuth 클라이언트
     install_test_keys()
-    server = FIXTURES["server"]
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
     everything = Role.objects.create(
         tenant=hanbit, key="all", name="all", scopes=FIXTURES["role_scopes"]
@@ -112,6 +111,20 @@ def test_mcp_transport(case: Case) -> None:
     user = member(hanbit, "agent")
     RoleAssignment.objects.create(membership=user, role=everything)
     app = oauth_client("claude", scopes=("thing.read", "thing.write"))
+    for spec in FIXTURES["external_issuers"].values():
+        FederatedSubject.objects.create(
+            iss=spec["iss"], sub=spec["sub"], user=user.user, created_at=now()
+        )
+    return hanbit, user, app
+
+
+world = shared_fixture(_build, name="world")
+
+
+@pytest.mark.parametrize("case", cases(VECTOR, KEYS))
+def test_mcp_transport(case: Case, world: tuple[Tenant, Any, Any]) -> None:
+    hanbit, user, app = world
+    server = FIXTURES["server"]
     mcp = {
         "RESOURCE": server["resource"],
         "ALLOWED_ORIGINS": server["allowed_origins"],
@@ -128,9 +141,6 @@ def test_mcp_transport(case: Case) -> None:
         trusted.append(
             {k: spec[k] for k in ("iss", "jwks_uri", "scope_map")}
             | {"audience": server["resource"]}
-        )
-        FederatedSubject.objects.create(
-            iss=spec["iss"], sub=spec["sub"], user=user.user, created_at=now()
         )
     clear_jwks_caches()
     with (

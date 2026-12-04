@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import itertools
-from collections.abc import Iterator
 from io import StringIO
 from typing import TYPE_CHECKING, Any, cast
 
@@ -27,9 +26,10 @@ from sandcorp_kit.core.transitions import IllegalTransition
 from sandcorp_kit.payments import fake
 from sandcorp_kit.payments.errors import OrderNotPayable
 from sandcorp_kit.payments.models import Payment, Refund
-from tests.commerce_helpers import Store, open_store
+from tests.commerce_helpers import Store, build_store, enter_store
 from tests.payments_helpers import principal
 from tests.people import login, member
+from tests.shared import shared_fixture
 from tests.test_commerce_refund_hook import paid_order, refund_rows, request
 
 if TYPE_CHECKING:
@@ -43,9 +43,7 @@ _keys = itertools.count(1)
 IDS: list[str] = []  # emitted 가 본 event_id
 
 
-@pytest.fixture
-def store() -> Iterator[Store]:
-    yield from open_store()
+store = shared_fixture(build_store, enter_store, name="store")
 
 
 @pytest.fixture

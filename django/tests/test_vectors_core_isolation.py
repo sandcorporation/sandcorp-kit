@@ -19,6 +19,7 @@ from sandcorp_kit.core.scoped import (
     scoped_bulk_update,
     scoped_update,
 )
+from tests.shared import shared_fixture
 from tests.vectors import Case, cases, load
 
 VECTOR = load("core/tenant-isolation.json")
@@ -83,6 +84,9 @@ class World:
 
     def count(self) -> int:
         return sum(m._base_manager.count() for m in MODELS.values())
+
+
+world = shared_fixture(World, name="world")
 
 
 def run(world: World, case: Case) -> dict[str, object]:
@@ -157,8 +161,7 @@ def _save(obj: TenantScoped) -> dict[str, object]:
         {"tenancy", "context", "op", "model", "target", "values", "relation", "filter", "reason"},
     ),
 )
-def test_tenant_isolation_vector(case: Case) -> None:
-    world = World()
+def test_tenant_isolation_vector(case: Case, world: World) -> None:
     before, count = world.snapshot(), world.count()
     context: AbstractContextManager[object] = (
         nullcontext() if case["context"] is None else with_tenant(world.tenants[case["context"]])

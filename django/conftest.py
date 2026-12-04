@@ -633,6 +633,21 @@ def pytest_collection_finish(session: pytest.Session) -> None:
     """DB 기동을 수집이 끝난 뒤 시험 밖에서 기다린다. 시험 DB 를 만드는 첫 시험의 준비에서 기다리면
     시험 하나의 시간 한도(10초)에 걸린다 — 느린 러너의 MySQL 8.0 은 기동에 30초가 든다(#161)."""
     _wait_db_port()
+    _quiet_gc()
+
+
+def _quiet_gc() -> None:
+    """수집 뒤 읽어 둔 모듈·모델은 순환 GC 가 훑지 않게 얼리고(`gc.freeze`), 젊은 세대 수거를 드물게
+    한다. 시험 DB 생성(마이그레이션 상태 렌더링)과 시험 본문이 객체를 많이 만들어 순환 GC 가
+    도는 몫을 줄인다(전체 실행에서 약 3%, #253).
+    `KIT_TEST_GC=1` 이면 건드리지 않는다(비교·진단용)."""
+    import gc
+
+    if os.environ.get("KIT_TEST_GC") == "1":
+        return
+    gc.collect()
+    gc.freeze()
+    gc.set_threshold(100_000, 20, 100)
 
 
 @pytest.fixture(scope="session")
