@@ -27,6 +27,11 @@ jobs:
             ~/.local/share/pnpm/store
             ~/.cache/node/corepack
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
+      # 잠금 판 pnpm 은 캐시에서(없으면 30초 안에 받는다) — 뒤 단계는 네트워크로 pnpm 을 받지 않는다.
+      - working-directory: ui
+        run: |
+          timeout 30 corepack install
+          echo "COREPACK_ENABLE_NETWORK=0" >> "$GITHUB_ENV"
       - run: tools/kit-vendor build "$RUNNER_TEMP/out"
       - uses: actions/upload-artifact@v7.0.2
         with:
