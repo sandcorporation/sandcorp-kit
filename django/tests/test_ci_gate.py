@@ -480,9 +480,19 @@ def test_first_failure_cancel_lives_in_follower_jobs_not_in_test_jobs() -> None:
     for job in tests:
         block = text.split(f"\n  cancel-on-fail-{job}:\n", 1)[1].split("\n\n", 1)[0]
         assert f"needs: {job}\n" in block
-        assert "if: failure() && github.event_name == 'pull_request'" in block
+        cond = f"always() && needs.{job}.result == 'failure'"
+        assert f"if: {cond} && github.event_name == 'pull_request'" in block
         assert "timeout-minutes: 1" in block
         assert "actions: write" in block
         assert "checkout" not in block
         assert f"cancel-on-fail-{job}" not in verdict_needs
     assert text.count("actions: write") == len(tests)
+
+
+def test_workflow_matrix_jobs_fail_fast_only_on_pull_requests() -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
+
+    for job in ("postgres", "mysql", "extras"):
+        block = text.split(f"\n  {job}:\n", 1)[1].split("\n    env:", 1)[0]
+        assert "fail-fast: ${{ github.event_name == 'pull_request' }}" in block
+    assert "fail-fast: false" not in text
