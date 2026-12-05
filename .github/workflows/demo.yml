@@ -1,0 +1,147 @@
+name: demo
+
+# main push → PR 검사 ∥ 예제 앱 데모 이미지 → production 브랜치 fast-forward 승격. production 머리 = 운영에 올릴 버전.
+# 배포 도구는 production push 만 보고 이미지(아래 태그)를 받아 교체한다. 운영 서버에서는 빌드하지 않는다.
+# production 은 fast-forward 로만 앞으로 간다(tools/promote.sh) — 강제 push 는 없다.
+# 이미지: ghcr.io/<소유자>/sandcorp-kit-demo (linux/amd64), 태그 <커밋 sha 40자>, 승격된 머리에만 latest.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 한 번에 하나, 끊지 않고 줄 세운다(승격이 순서대로 가도록).
+concurrency:
+  group: demo
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/sandcorp-kit-demo
+
+jobs:
+  # 불린 파일의 잡이 요청하는 만큼(contents, 첫 실패 때 실행을 끊는 잡의 actions). 상한이 모자라면 시작 실패로 안 돈다.
+  check:
+    uses: ./.github/workflows/pr-check.yml
+    permissions:
+      contents: read
+      actions: write
+
+  # 예제 앱 + 이 커밋의 키트 소스(납품 묶음 demo)로 이미지를 굽는다. 의존성 캐시는 PR 검사가 저장한 것을 복원만 한다.
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+          save-cache: false
+          prune-cache: true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - run: corepack enable
+      - id: uidist
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ui/dist
+          key: ui-dist-node22-${{ hashFiles('ui/**', '!ui/node_modules/**', '!ui/dist/**', '!ui/test/**', '!ui/visual/**') }}
+      - id: pnpm
+        if: steps.uidist.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.local/share/pnpm/store
+            ~/.cache/node/corepack
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
+      - if: steps.uidist.outputs.cache-hit != 'true'
+        working-directory: ui
+        run: |
+          timeout 30 corepack install
+          echo "COREPACK_ENABLE_NETWORK=0" >> "$GITHUB_ENV"
+      - id: week
+        run: echo "week=$(date +%G-W%V)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/kit-vendor-deps
+          key: vendor-deps-${{ steps.week.outputs.week }}-${{ hashFiles('django/pyproject.toml', 'django/example/**/package.json', 'tools/kit_vendor.py') }}
+          restore-keys: |
+            vendor-deps-${{ steps.week.outputs.week }}-
+            vendor-deps-
+      - name: 묶음 만들기
+        env:
+          KIT_VENDOR_UI_DIST: ${{ steps.uidist.outputs.cache-hit == 'true' && 'reuse' || '' }}
+        run: KIT_VENDOR_DEPS_CACHE="$HOME/.cache/kit-vendor-deps" tools/kit-vendor demo "$RUNNER_TEMP/demo" --with-deps
+      # 이미지에 들 것만 문맥에 둔다(ops/django/.dockerignore: 시험·프런트·운영 파일·.env 제외).
+      - run: cp "$RUNNER_TEMP/demo/ops/django/.dockerignore" "$RUNNER_TEMP/demo/.dockerignore"
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # 기본 이미지는 Dockerfile 과 같은 digest 를 미러에서 받는다(Docker Hub 한도 회피).
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: ${{ runner.temp }}/demo
+          file: ${{ runner.temp }}/demo/ops/django/Dockerfile
+          platforms: linux/amd64
+          build-args: |
+            PYTHON_IMAGE=mirror.gcr.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+          push: true
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache
+          cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache,mode=max,compression=zstd
+
+  # 검사와 이미지가 모두 초록일 때만. 직접 실행(workflow_dispatch)은 main 에서 돌린 것만 승격한다.
+  promote:
+    needs: [check, image]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.check.result == 'success' && needs.image.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      head: ${{ steps.ff.outputs.head }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # 조상 관계를 보려면 이력이 있어야 한다
+      - id: ff
+        name: production fast-forward
+        env:
+          SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh auth setup-git
+          bash tools/promote.sh ff "$SHA"
+          echo "head=$(git ls-remote --heads origin refs/heads/production | cut -f1)" >> "$GITHUB_OUTPUT"
+
+  # production 머리가 이 커밋일 때만 latest 를 옮긴다(늦게 끝난 옛 실행이 latest 를 되돌리지 않게).
+  latest:
+    needs: promote
+    if: ${{ needs.promote.outputs.head == github.sha }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE:$GITHUB_SHA"

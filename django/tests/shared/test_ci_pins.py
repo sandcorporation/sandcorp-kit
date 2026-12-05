@@ -63,7 +63,8 @@ def test_ops_images_are_pinned_and_ci_pulls_the_same_digests() -> None:
 def test_actions_are_pinned_by_commit_and_checkout_drops_the_token() -> None:
     for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
         text = path.read_text(encoding="utf-8")
-        uses = re.findall(r"uses: (\S+)", text)
+        # 같은 저장소의 재사용 워크플로(`./.github/workflows/…`)는 커밋 고정 대상이 아니다.
+        uses = [ref for ref in re.findall(r"uses: (\S+)", text) if not ref.startswith("./")]
         assert uses, path.name
         assert [ref for ref in uses if not re.search(r"@[0-9a-f]{40}$", ref)] == [], path.name
         assert text.count("persist-credentials: false") == text.count("uses: actions/checkout@")

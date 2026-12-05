@@ -1,0 +1,26 @@
+# 공개 데모를 운영 서버에 올리는 겹침 파일: 미리 구운 이미지를 받아 쓴다(운영 서버에서는 빌드하지 않는다).
+#   docker compose -f ops/django/compose.yml -f ops/django/compose.public.yml -f ops/django/compose.demo.yml up -d --no-build --wait
+# 보통은 ops/django/deploy-demo.sh 가 부른다. TLS·도메인은 서버 앞단 프록시의 일이라 caddy 는 올리지 않는다
+# (프로필 proxy 에 두었다). 앱은 서버 안(127.0.0.1)에서만 열린다. 이미지는 KIT_IMAGE 로 준다.
+x-demo-image: &demo-image
+  build: !reset null
+  pull_policy: missing
+
+services:
+  migrate:
+    <<: *demo-image
+    image: ${KIT_IMAGE:?KIT_IMAGE 가 필요하다(받을 데모 이미지)}
+  app:
+    <<: *demo-image
+    image: ${KIT_IMAGE:?KIT_IMAGE 가 필요하다(받을 데모 이미지)}
+    ports:
+      - "127.0.0.1:${KIT_DEMO_PORT:-18700}:8000"
+  worker:
+    <<: *demo-image
+    image: ${KIT_IMAGE:?KIT_IMAGE 가 필요하다(받을 데모 이미지)}
+  watchdog:
+    <<: *demo-image
+    image: ${KIT_IMAGE:?KIT_IMAGE 가 필요하다(받을 데모 이미지)}
+  # 앞단 프록시가 TLS 를 끝낸다. 필요하면 --profile proxy 로만 올라온다.
+  caddy:
+    profiles: [proxy]

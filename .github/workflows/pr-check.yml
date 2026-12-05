@@ -6,8 +6,9 @@ name: PR 검사
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-  push:
-    branches: [main]
+  # main push 는 demo.yml 이 이 파일을 불러 돈다(검사 ∥ 데모 이미지 → production 승격). 여기서 따로 push 로 돌리지 않는다 —
+  # 둘이 같은 동시성 묶음(pr-check-<ref>)에서 서로를 취소한다. 불린 실행의 사건 이름은 push 그대로다.
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -891,7 +892,7 @@ jobs:
           restore-keys: |
             vendor-deps-${{ steps.week.outputs.week }}-
             ${{ github.event_name == 'pull_request' && 'vendor-deps-' || '' }}
-      - run: bash -n ops/backup.sh ops/restore-check.sh ops/e2e.sh
+      - run: bash -n ops/backup.sh ops/restore-check.sh ops/e2e.sh ops/django/deploy-demo.sh
       - name: 묶음 만들기
         env:
           KIT_VENDOR_UI_DIST: ${{ steps.uidist.outputs.cache-hit == 'true' && 'reuse' || '' }}
