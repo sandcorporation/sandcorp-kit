@@ -14,7 +14,7 @@ PR 검사의 작업 하나는 3분 안에 끝나야 한다(#151). 작업이 3분
 
 상한은 기본 3분. 태그 빌드(release.yml)는 PR 검사가 아니라 `_LIMITS` 에 파일별로 적는다.
 임시 예외: `_EXCEPTIONS` 에 적힌 작업(또는 matrix 칸)만 `EXCEPTION_LIMIT`(4분)까지 허용한다 —
-지금은 없다(vendor #241·postgres·mysql #253 은 지웠다).
+지금은 DB 시험 칸 둘(postgres·mysql — 칸 다섯)뿐이다(대표 결정 12-05: 4분).
 새 예외는 목록에 적어야 하니 리뷰에 걸린다. matrix 칸은
 `timeout-minutes: ${{ matrix.<키> == '<값>' && 4 || 3 }}` 꼴로 쓰고, 칸이 여럿이면
 `matrix.db == '16' && 4 || matrix.db == '17' && 4 || 3` 처럼 이어 쓴다.
@@ -33,9 +33,12 @@ DEFAULT_LIMIT = 3
 # PR 검사가 아닌 워크플로의 파일별 상한(분). 이 표에 없는 파일은 모두 DEFAULT_LIMIT.
 _LIMITS = {"release.yml": 15}
 
-# 임시 예외 — 지금은 없다(#161). (파일, 작업, 칸): 칸은 matrix "키=값", 빈 문자열은 작업 전체.
+# 예외 — DB 시험 칸(대표 결정 12-05: 4분).
+# (파일, 작업, 칸): 칸은 matrix "키=값", 빈 문자열은 작업 전체.
 EXCEPTION_LIMIT = 4
-_EXCEPTIONS: frozenset[tuple[str, str, str]] = frozenset()
+_EXCEPTIONS: frozenset[tuple[str, str, str]] = frozenset(
+    {("pr-check.yml", "postgres", ""), ("pr-check.yml", "mysql", "")}
+)
 _ARM = r"matrix\.([A-Za-z0-9_-]+)\s*==\s*'([^']+)'\s*&&\s*(\d+)\s*\|\|\s*"
 _CELL = re.compile(r"\$\{\{\s*((?:" + _ARM + r")+)(?P<lo>\d+)\s*\}\}")
 _CELL_ARM = re.compile(_ARM)

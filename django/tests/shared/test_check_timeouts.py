@@ -88,8 +88,12 @@ def one_exception(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(check, "_EXCEPTIONS", frozenset({("pr-check.yml", "postgres", "db=16")}))
 
 
-def test_exception_list_is_empty_and_no_cell_gets_four_minutes() -> None:
-    assert frozenset() == check._EXCEPTIONS
+def test_exceptions_are_the_db_cell_jobs_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """DB 시험 칸(postgres·mysql)만 4분이다(대표 결정 12-05). 칸 단위 예외는 없다."""
+    assert frozenset({("pr-check.yml", "postgres", ""), ("pr-check.yml", "mysql", "")}) == (
+        check._EXCEPTIONS
+    )
+    monkeypatch.setattr(check, "_EXCEPTIONS", frozenset())
     for db in ("15", "16", "17"):
         assert _codes(_CELL % (db, 4, 3), "pr-check.yml") == ["postgres:T003"]
 
@@ -138,9 +142,12 @@ def test_whole_job_exception_allows_four_but_not_five(monkeypatch: pytest.Monkey
     assert _codes(four.replace("vendor", "ui"), "pr-check.yml") == ["ui:T003"]
 
 
-def test_jobs_lost_their_exceptions() -> None:
-    """임시 4분 예외는 모두 뺐다(web #192, vendor #241, postgres·mysql #253) — 3분 한도."""
-    for job in ("web", "vendor", "postgres", "mysql"):
+def test_db_cell_jobs_get_four_minutes_and_the_rest_stay_at_three() -> None:
+    for job in ("postgres", "mysql"):
+        four = f"jobs:\n  {job}:\n    timeout-minutes: 4\n    steps: []\n"
+        assert _codes(four, "pr-check.yml") == []
+        assert _codes(four.replace("4", "5"), "pr-check.yml") == [f"{job}:T003"]
+    for job in ("web", "vendor", "nodb"):
         four = f"jobs:\n  {job}:\n    timeout-minutes: 4\n    steps: []\n"
         assert _codes(four, "pr-check.yml") == [f"{job}:T003"]
         assert _codes(four.replace("4", "3"), "pr-check.yml") == []
@@ -180,5 +187,5 @@ def test_main_exits_nonzero_when_a_folder_file_has_no_jobs(tmp_path: Path) -> No
 def test_exceptions_can_only_shrink() -> None:
     """임시 4분 예외(#161)는 빼는 것만 된다 — 더하려면 이 시험의 목록을 고쳐야 하니 리뷰에 걸린다.
     목록에 한 줄 더하고 워크플로를 4 로 바꾸면 검사(`check_timeouts.py`)만으로는 통과한다."""
-    allowed: set[tuple[str, str, str]] = set()
+    allowed = {("pr-check.yml", "postgres", ""), ("pr-check.yml", "mysql", "")}
     assert set(check._EXCEPTIONS) <= allowed
