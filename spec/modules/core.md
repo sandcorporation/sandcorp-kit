@@ -426,6 +426,7 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 |---|---|
 | `kinds` | 상태마다 분류 하나 — `open`·`leased`·`done`·`failed`·`needs_human`. 열거형(choices)과 같은 집합 |
 | `initial` | 새 행이 가질 수 있는 상태(`check_initial`) |
+| `imported` | 앱 이전 가져오기만 새 행으로 쓸 수 있는 상태 — 기본 빈 집합. `check_initial(state, obj, imported=True)` 만 `initial` 에 더해 허용한다. `as_table()`·벡터에는 싣지 않는다 |
 | `edges` | 이름 → `Edge(from_, to, where=, manual=)`. 도착 상태는 하나. `from_=ANY` 는 상태 조건 없음 |
 | `where` | 상태 밖 적격 조건(지금 코드의 식 그대로). 시각은 `NOW`(전이 때 시계 값) |
 | `manual` | 관리 명령만 쓰는 간선. 끝 상태(`done`·`failed`·`needs_human`)에서 나가는 간선은 이것뿐 |
@@ -441,6 +442,7 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 - `mirror(obj, edge, **fields)` — 이미 쓴 전이를 메모리의 행에 옮긴다(DB 쓰기 없음). 같은 행을 이어 쓰는 헬퍼가 새 `attempts` 를 주인 표지로 쓰게 한다.
 - 선언: Outbox `core.outbox.OUTBOX`(위 「Outbox·워커」), JobRun `jobs.runner.RUNS`(spec/modules/jobs.md), ImportJob `sheets.importing.IMPORT`(spec/modules/sheets.md), AiRun `ai.budget.AI_RUNS`(spec/modules/ai.md).
 - `check_initial(state, obj=None)` — `obj` 를 주면 저장 전 행의 상태 칸을 그 상태로 채운다(받은 새 인스턴스를 `save(force_insert=True)` 하는 `ai.budget.reserve`).
+- `check_initial(state, obj=None, *, imported=False)` — `imported=True` 면 `initial` 에 선언한 `imported` 상태도 허용한다(문의함 `import_record` 의 처리됨·닫힘 행. 전이표를 우회하는 한 곳이라 호출한 쪽이 시각·상태 결속을 검사한다). 선언의 모르는 `imported` 상태는 `problems()` 의 `imported 의 모르는 상태 …`.
 - 아직 옮기지 않은 대상 `core.transitions.UNMOVED` 는 비었다(넷 모두 옮김).
 
 ### 입구
@@ -450,6 +452,7 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 | 선언·내보내기 `as_table` | `test_core_transitions.py::test_registered_and_table_matches_vector`, 대상마다 `test_core_transitions_outbox_jobrun.py::test_table_matches_vector`·`test_core_transitions_import_ai.py::test_table_matches_vector` | `test_duplicate_registration_refused`(같은 (모델, 필드) 두 번 → `KitConfigError`) |
 | 시작 검사 `kit_core.E111` | `test_e111_clean_with_registered_machines` | `test_problems_and_e111` |
 | `can`·`check` | `test_can_and_check` | `test_unknown_edge_is_config_error` |
+| `check_initial(..., imported=True)` | `test_check_initial_imported_states_only_for_import` | 같은 시험 — 선언 밖 상태·보통 호출의 `imported` 상태 → `IllegalTransition`, 모르는 `imported` 상태는 `test_unknown_imported_state_is_a_problem` |
 | `check_initial(state, obj=None)` | `test_check_initial`, `test_outbox_enqueue_only_initial_state`·`test_jobrun_create_only_initial_states`·`test_import_created_only_validated`·`test_airun_created_only_pending_or_budget_exceeded` | `test_check_initial` 과 위 넷 — initial 밖 상태 → `IllegalTransition`(`edge=create`) |
 | `transition` | `test_transition_writes_target_and_fields`·`test_claim_reclaims_only_expired_lease`·`test_now_follows_clock`·`test_any_edge_from_terminal` | `test_transition_wrong_source_changes_nothing`·`test_transition_guard_mismatch_changes_nothing`(0행), `test_state_field_in_fields_is_config_error`(`fields` 에 상태 칸) |
 | `transition_or_raise` | `test_transition_or_raise` | 같은 시험(`NotFound`·`IllegalTransition` 409) |
@@ -1071,6 +1074,7 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | http | `invalid_phone` | 400 | `core.phone.InvalidPhone` |  |  |  | `core/compat/errors/http.json#core_phone_InvalidPhone` |
 | http | `outbound_refused` | 400 | `core.outbound.errors.OutboundRefused` |  |  | `reason` | `core/compat/errors/http.json#core_outbound_errors_OutboundRefused` |
 | http | `outbound_failed` | 503 | `core.outbound.errors.OutboundFailed` |  |  | `stage`·`effect`·`reason` | `core/compat/errors/http.json#core_outbound_errors_OutboundFailed` |
+| http | `idempotency_conflict` | 409 | `inquiry.errors.IdempotencyConflict` |  |  |  | `core/compat/errors/http.json#inquiry_errors_IdempotencyConflict` |
 | http | `rate_limited` | 429 | `inquiry.errors.RateLimited` | `Retry-After` |  |  | `core/compat/errors/http.json#inquiry_errors_RateLimited` |
 | http | `call_not_queued` | 409 | `jobs.calls.CallNotQueued` |  |  |  | `core/compat/errors/http.json#jobs_calls_CallNotQueued` |
 | http | `invalid_confirm_token` | 400 | `mcp.confirm.ConfirmRejected` |  |  |  | `core/compat/errors/http.json#mcp_confirm_ConfirmRejected` |

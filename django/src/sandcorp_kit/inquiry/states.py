@@ -14,6 +14,8 @@ INQUIRIES = StateMachine(
     Inquiry,
     kinds={_S.OPEN: OPEN, _S.ANSWERED: OPEN, _S.CLOSED: DONE},
     initial={_S.OPEN},
+    # 앱 이전 가져오기(`imports.import_record`)가 이력 그대로 들여오는 처리 뒤 상태.
+    imported={_S.ANSWERED, _S.CLOSED},
     edges={
         # 직원이 처리했다고 표시한다(메일이 나갔다는 뜻이 아니다).
         "answer": Edge({_S.OPEN}, _S.ANSWERED),

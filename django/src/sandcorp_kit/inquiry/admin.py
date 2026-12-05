@@ -86,6 +86,8 @@ class ReplyStatusFilter(admin.SimpleListFilter):
 class InquiryAdmin(ReadOnlyAdmin):
     # 봉인 열은 어느 칸에도 올리지 않는다 — 화면에는 마스킹한 표시 칸만.
     exclude = SEALED
+    # 전이표가 쓰는 열 — 실제 칸 목록은 `get_readonly_fields`(스코프에 따라 줄인다)가 정한다.
+    readonly_fields = ("status", "answered_at", "closed_at", "handled_by")
     search_fields = ()
     list_filter = ("status", "kind", ReplyStatusFilter, ("received_at", admin.DateFieldListFilter))
     ordering = ("-received_at", "-id")

@@ -18,6 +18,7 @@
 | `answered_at`·`closed_at` | 처리 표시·닫은 시각(UTC, 없으면 null) |
 | `handled_by` | 처리 표시한 주체 `sub`(처리 전·답 없이 닫은 문의는 빈 문자열) |
 | `reply_message_id` | 지금 이 문의의 답장 메일(notify `Message` id, 없으면 null). 외래 키가 아니라 정수 — `reply` 만 쓴다(재전송이면 새 메일로 바뀐다) |
+| `external_ref` | 앱 이전으로 들어온 행의 옛 행 번호(문자열 1–191자). 접수한 행은 null. **(테넌트, `external_ref`) 유일**(DB 제약 `kit_inquiry_external_ref` — null 은 겹치지 않는다) |
 
 `FieldRule`: `name`·`email`·`phone` 은 `read_scope="inquiry.read_contact"` + `pii=name·email·phone`, `body` 는 `pii=text`(통째 `***`, [privacy.md](privacy.md) 「표시와 훅」).
 
@@ -121,6 +122,7 @@ honeypot + IP 제한. 키트는 일반 rate limit 도구를 두지 않는다 —
 | `inquiry.read` | 목록. 없으면 403(로그인이 없으면 401). `name`·`email`·`phone` 필드는 없다. 본문은 마스킹 값 |
 | `inquiry.handle` | `answer`·`close`·`reply`. 없으면 403(로그인이 없으면 401) |
 | `inquiry.read_contact` | 이름·이메일·전화의 **마스킹한** 값. 없으면 그 필드가 출력·검색·필터·정렬 모두에서 빠진다 |
+| `inquiry.import` | 앱 이전 `import_record`(HTTP 입구 없음 — 서비스·일회 명령). 없으면 403 |
 
 - 필터: `kind`(`exact`·`in`)·`status`(`exact`·`in`)·`received_at`(`gte`·`lte`)·`submitter_sub`(`exact`)·`reply_status`(`exact`·`in`, 파생 값). 출력에는 `reply_status` 가 실린다. 정렬: `received_at`·`kind`·`status`, 기본 `-received_at`.
 - 봉인 열(이름·이메일·전화·본문)로 필터·정렬하면 400 `invalid_filter`, 본문 검색 `q` 도 400(빈 결과가 아니다).
@@ -139,6 +141,7 @@ honeypot + IP 제한. 키트는 일반 rate limit 도구를 두지 않는다 —
 | HTTP 목록 | `view` — `count` = 보인 행 수, `target_id` 비움, `detail.fields` = 마스킹해 내보낸 칸 |
 | HTTP 상세·MCP `get`/처리 도구 | `view` — `count` 1, `target_id` = 문의 id |
 | MCP `list` 도구 | `view` — 목록과 같다 |
+| 앱 이전 `import_record` | `import` — 가져온 행마다 한 줄, `count` 1, `target_id` = 새 문의 id, `detail` = `{"source": "import_record"}`. 건너뛴 행·거부된 행은 줄이 없다 |
 | HTTP·MCP·admin 처리 | `update` — `target_id` = 문의 id, `detail` = `{"edge": "answer"\|"close"\|"reply"}`(서비스 함수가 남긴다) |
 | admin 목록·상세 | `view` — 목록은 `count`, 상세는 `target_id`. `detail.fields` 는 그 주체가 보는 칸만 |
 | `privacy.reveal` | `reveal` — 칸 이름과 사유(원문 없음). 복호 실패는 `NeedsHuman`, 줄 없음 |
@@ -162,6 +165,45 @@ Django admin `InquiryAdmin`(`ReadOnlyAdmin` 바탕, `django.contrib.admin` 이 �
 - **앱이 더하는 파기 연결**: 문의의 사본·파생물을 다른 표에 두는 앱은 `inquiry.retention.LINKS`(Registry, 앱 적재 때만 등록)에 `문의 → 파기할 행들(DeleteRows·ScrubRows·DeleteFiles)` 함수를 사본을 만드는 변경과 같은 변경에서 더한다. 파기 원장 줄의 `links` 에 연결 종류(모델)별로 남는다. 모듈은 앱의 표를 모른다 — 더하지 않은 사본은 문의가 지워져도 남는다.
 - 파기 원장·`PurgeLog`·감사·접속기록에는 개인정보가 없다.
 
+## 앱 이전 길
+
+옛 앱의 평문 문의 표를 한 번 옮기는 길. 입구는 `inquiry.imports.import_record(principal, record)` 한 곳이고, 앱의 일회 명령이 옛 행마다 부른다. 접수·처리와 달리 **이력의 시각·상태를 주어진 대로** 한 번에 쓰므로(전이표를 우회하는 새 행 생성) 스코프와 아래 검사가 그 길을 지킨다.
+
+`ImportedInquiry`(frozen dataclass): `external_ref`·`name`·`body`·`kind`·`received_at` 필수, `email`·`phone`(기본 빈 문자열)·`status`(기본 `open`)·`answered_at`·`closed_at`(기본 None). 시각은 시간대가 있는 값이다.
+
+`import_record` 는 `Imported(inquiry, created)` 를 돌려준다.
+
+- **권한**: 스코프 `inquiry.import`(`inquiry.*` 가 포함). 없으면 `NotPermitted`(403)와 보안 감사 — 값 검사보다 먼저다.
+- **쓰는 것**: 문의 한 행(이름·이메일·전화·본문은 봉인, `status`·`received_at`·`answered_at`·`closed_at` 는 주어진 대로, `handled_by` 는 빈 값), 감사 `inquiry.imported`(meta `{"kind"}` — 원문 없음), 접속기록 `import`. 같은 한 트랜잭션이다.
+- **쓰지 않는 것**: 사건(`inquiry.received` 등)·접수 알림·답장 메일·IP 한도·`SubmitAttempt`. 옛 문의를 새 접수로 알리지 않는다.
+- **멱등**: 같은 테넌트에 같은 `external_ref` 가 이미 있으면 아무것도 쓰지 않고 그 행을 `created=False` 로 돌려준다(건너뜀 — 이미 있는 행의 값은 바뀌지 않는다). 동시에 같은 `external_ref` 를 가져와도 한 행이다(PostgreSQL·MySQL) — 첫 문장이 INSERT 이고 유일 제약이 막는다.
+- **전이표**: 새 행 생성은 `INQUIRIES.check_initial(status, 행, imported=True)` 를 거친다 — 선언 `imported={answered, closed}`([core.md 「상태 전이표」](core.md)). 가져온 뒤의 문의는 보통의 전이표를 따른다(`closed` 에서 `answer` 는 `IllegalTransition`, `open` 은 `close` 가능).
+- **보관·목록**: 가져온 행은 접수한 행과 같다 — 목록·상세는 마스킹과 `view` 접속기록, 보관은 `received_at` 기준(옛 행은 가져온 직후 파기 대상일 수 있다).
+
+### 가져오기 검사
+
+틀린 칸은 모두 모아 `Rejected(fields={칸: [사유…]})` 한 번 — 그 행만 거부되고 저장·보정은 없다(호출한 쪽이 사유를 모아 다음 행을 계속한다). 감사·접속기록도 남지 않는다.
+
+| 칸 | 사유 | 조건 |
+|---|---|---|
+| `external_ref` | `required`·`too_long` | 비었음·191자 초과 |
+| `kind` | `invalid` | 비었거나 `INQUIRY["KINDS"]` 에 없음 |
+| `name`·`email`·`phone`·`body` | 접수와 같다(`required`·`too_long`·`invalid`) | 이메일 형식·전화 표기·본문 길이 |
+| `received_at`·`answered_at`·`closed_at` | `invalid` | 시간대 없는 시각 |
+| `received_at` | `future` | 지금보다 5분 넘게 뒤 |
+| `answered_at`·`closed_at` | `before_received` | 접수 시각보다 앞 |
+| `closed_at` | `before_answered` | 처리 시각보다 앞 |
+| `status` | `invalid` | `open`·`answered`·`closed` 밖 |
+| `answered_at`·`closed_at` | `not_allowed` | `open` 인데 있음, `answered` 인데 `closed_at` 있음 |
+| `answered_at` | `required` | `answered` 인데 없음 |
+| `closed_at` | `required` | `closed` 인데 없음(`closed` 의 `answered_at` 은 없어도 된다 — 처리 없이 닫은 문의) |
+
+값 정리는 접수와 같은 공백·소문자·전화 표기뿐이고, 긴 본문을 자르지 않는다.
+
+### 일회 명령 견본
+
+앱이 `example/` 처럼 일회 명령을 만든다(견본: `booking` 앱의 `import_legacy_inquiries` — 옛 평문 표 `LegacyInquiry` → `import_record`). 순서: ① 가져오는 사람의 `Principal`(스코프 `inquiry.import`)을 멤버십에서 만들고 테넌트 안에서 연다 ② 옛 행을 기본 키 순으로 읽어 `ImportedInquiry` 로 바꾼다(`external_ref` = 옛 기본 키, 처리 시각이 있으면 `answered`, 옛 분류 이름은 `INQUIRY["KINDS"]` 값으로) ③ 행마다 `import_record` — `Rejected` 는 사유를 모아 다음 행으로 ④ `imported=N skipped=M rejected=K` 를 출력하고 거부가 있으면 오류로 끝낸다(다시 돌려도 이미 들어온 행은 건너뛴다). 옛 표는 가져온 뒤 앱이 직접 비운다 — 모듈은 옛 표를 모른다.
+
 ## 이 판에 없는 것
 
-앱 이전은 뒤 티켓이다. 첨부·스레드·SLA·담당자·AI 답변·다국어는 이 모듈의 범위가 아니다.
+첨부·스레드·SLA·담당자·AI 답변·다국어는 이 모듈의 범위가 아니다.

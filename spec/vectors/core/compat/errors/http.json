@@ -1072,6 +1072,35 @@
       }
     },
     {
+      "name": "inquiry_errors_IdempotencyConflict",
+      "class": "sandcorp_kit.inquiry.errors.IdempotencyConflict",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "idempotency_conflict",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          }
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
       "name": "inquiry_errors_RateLimited",
       "class": "sandcorp_kit.inquiry.errors.RateLimited",
       "args": [

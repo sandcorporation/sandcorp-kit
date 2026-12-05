@@ -116,6 +116,8 @@ SANDCORP_KIT = {
     # 백업 보관 기간은 키 폐기(`kit_privacy destroy`)의 대기 기간. 키는 환경 변수
     # `KIT_ENCRYPTION_KEYS`·`KIT_BLIND_INDEX_KEY` — 없으면 데모·시험에서만 개발 키.
     "PRIVACY": {"ACCESS_LOG_RETENTION": "1y", "REQUIRE_REASON": True, "BACKUP_RETENTION": "6m"},
+    # 문의함 종류 — 옛 앱의 분류를 `booking.legacy_inquiries.KINDS` 가 옮긴다.
+    "INQUIRY": {"KINDS": ["general", "enrollment", "payment", "schedule"]},
     "EMAIL_BACKEND": "django.core.mail.backends.console.EmailBackend",
     # 관리자 로그인(spec/modules/auth.md). 재설정 메일은 콘솔로 나간다.
     "AUTH": {

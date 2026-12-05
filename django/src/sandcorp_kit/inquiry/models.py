@@ -19,6 +19,7 @@ from sandcorp_kit.core.models import TenantScoped
 SCOPE_READ = "inquiry.read"
 SCOPE_READ_CONTACT = "inquiry.read_contact"
 SCOPE_HANDLE = "inquiry.handle"
+SCOPE_IMPORT = "inquiry.import"
 
 
 class Inquiry(TenantScoped):
@@ -43,6 +44,9 @@ class Inquiry(TenantScoped):
     handled_by = models.CharField(max_length=191, blank=True, default="", db_default="")
     # 답장 메일의 notify `Message` id(FK 아님 — notify 가 없어도 모델은 선다). 비면 메일 없음.
     reply_message_id = models.BigIntegerField(null=True, blank=True)
+    # 옛 앱에서 옮겨 온 행의 옛 행 번호 — 접수한 문의는 null. 테넌트 안 유일(다시 가져와도 한 행).
+    # 빈 글자가 아니라 null 인 까닭: 유일 제약이 접수한 행들(옛 번호 없음)끼리 부딪히면 안 된다.
+    external_ref = models.CharField(max_length=191, null=True, blank=True)  # noqa: DJ001
 
     # 연락처(이름·이메일·전화)는 `inquiry.read_contact` 가 있어야 보인다. 모두 마스킹해 내보낸다.
     kit_fields: ClassVar[FieldRules] = {
@@ -53,6 +57,11 @@ class Inquiry(TenantScoped):
     }
 
     class Meta:
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(
+                fields=["tenant", "external_ref"], name="kit_inquiry_external_ref"
+            ),
+        ]
         indexes = [  # noqa: RUF012 — Django Meta
             models.Index(fields=["tenant", "status", "received_at"], name="kit_inquiry_status"),
             models.Index(fields=["tenant", "received_at"], name="kit_inquiry_received"),

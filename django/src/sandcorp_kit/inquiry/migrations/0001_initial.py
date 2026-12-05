@@ -50,6 +50,7 @@ class Migration(migrations.Migration):
                     models.CharField(blank=True, db_default="", default="", max_length=191),
                 ),
                 ("reply_message_id", models.BigIntegerField(blank=True, null=True)),
+                ("external_ref", models.CharField(blank=True, max_length=191, null=True)),
                 (
                     "tenant",
                     models.ForeignKey(
@@ -60,6 +61,11 @@ class Migration(migrations.Migration):
                 ),
             ],
             options={
+                "constraints": [
+                    models.UniqueConstraint(
+                        fields=("tenant", "external_ref"), name="kit_inquiry_external_ref"
+                    ),
+                ],
                 "indexes": [
                     models.Index(
                         fields=["tenant", "status", "received_at"], name="kit_inquiry_status"

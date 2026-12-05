@@ -105,6 +105,7 @@ def _table(machine: StateMachine) -> tuple[object, ...]:
         tuple(sorted(machine.kinds.items())),
         machine.initial,
         tuple(sorted(machine.edges.items())),
+        machine.imported,
     )
 
 
@@ -128,12 +129,15 @@ class StateMachine:
         kinds: Mapping[str, Kind],
         initial: Iterable[str],
         edges: Mapping[str, Edge],
+        imported: Iterable[str] = (),
     ) -> None:
         self.model: type[models.Model] = model
         self.field: str = field
         self.error = error
         self.kinds = dict(kinds)
         self.initial = frozenset(initial)
+        # 다른 시스템에서 옮겨 온 새 행이 더 가질 수 있는 상태 — 이력이 이미 정해진 행.
+        self.imported = frozenset(imported)
         self.edges = dict(edges)
         MACHINES.register((model._meta.label, field), self)
 
@@ -156,10 +160,14 @@ class StateMachine:
         if not self.can(current, edge):
             raise self._illegal(current, edge)
 
-    def check_initial(self, state: str, obj: models.Model | None = None) -> None:
+    def check_initial(
+        self, state: str, obj: models.Model | None = None, *, imported: bool = False
+    ) -> None:
         """새 행이 이 상태로 만들어져도 되는가(`initial`). `obj` 를 주면 저장 전 행의 상태 칸을
-        그 상태로 채운다(부른 쪽이 받은 새 인스턴스를 그대로 `save(force_insert=True)` 할 때)."""
-        if state not in self.initial:
+        그 상태로 채운다(부른 쪽이 받은 새 인스턴스를 그대로 `save(force_insert=True)` 할 때).
+        `imported=True` 는 앱 이전 가져오기 — 선언한 `imported` 상태도 허용한다."""
+        allowed = self.initial | self.imported if imported else self.initial
+        if state not in allowed:
             raise self.error(
                 f"{self.model.__name__}: {state} 로 만들 수 없다",
                 extra={"current": state, "edge": "create"},
@@ -266,6 +274,7 @@ class StateMachine:
             )
         found += [f"모르는 분류 {k}: {v}" for k, v in sorted(self.kinds.items()) if v not in KINDS]
         found += [f"initial 의 모르는 상태 {s}" for s in sorted(self.initial - states)]
+        found += [f"imported 의 모르는 상태 {s}" for s in sorted(self.imported - states)]
         for name, e in sorted(self.edges.items()):
             if e.to not in states:
                 found.append(f"간선 {name}: 모르는 도착 상태 {e.to}")
