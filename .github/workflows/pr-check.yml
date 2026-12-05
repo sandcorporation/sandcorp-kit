@@ -470,6 +470,13 @@ jobs:
       - run: uv run --no-sync pytest ${{ needs.plan.outputs.pytest_args }} --kit-scope nodb -rs --durations=30 --junitxml=junit.xml --assert=plain
         env:
           KIT_TEST_APT_STATUS: ${{ runner.temp }}/apt.status
+      # 락은 최신판을 잡는다 — 지원 최저판은 matrix 칸 없이 바탕 시험만 한 번 더. 판이 다르면 시험이 실패한다.
+      - name: django-ninja 최저판(1.7.0) 바탕 시험
+        run: |
+          uv pip install django-ninja==1.7.0
+          uv run --no-sync pytest tests/core/test_core_api.py --kit-scope nodb
+        env:
+          KIT_EXPECT_NINJA: 1.7.0
       - if: always()
         run: python3 ../tools/junit_report.py junit.xml --top 10 | tee -a "$GITHUB_STEP_SUMMARY"
 

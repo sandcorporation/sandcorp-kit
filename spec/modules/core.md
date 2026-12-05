@@ -8,6 +8,7 @@ Outbox·워커는 「Outbox·워커」 절. HTTP 규약: [`openapi/core.yaml`](.
 ```python
 SANDCORP_KIT = {
     "TENANCY": "single",          # single | multi. 다른 값은 시스템 점검 오류 kit_core.E003
+    "URL_NAMESPACE": "api-1.0.0",  # 「HTTP(django-ninja)」 URL 되짚기. 생략하면 하나뿐인 마운트를 고른다
     "TENANT_RESOLVERS": [...],    # 생략하면 token → header → subdomain
     "TENANT_DOMAIN": "academy.test",  # 서브도메인 해석의 바탕. 없으면 서브도메인 해석 끔
     "OUTBOX_MAX_LAG": 600,        # 초. 이보다 오래 밀린 pending 행이 있으면 /readyz 503
@@ -147,6 +148,7 @@ T001–T003 의 금지 이름(`RawSQL`·`raw`·`extra`·`cursor`·`add_extra`·`
 | `kit_core.E172` | `EncryptedField` 를 쓰는 모델이 있는데 `cryptography` 가 없다(extras `privacy`) |
 | `kit_core.E173` | 암호화 키 묶음 설정이 틀렸다(키 없음·형식·묶음 id 겹침). 키 값은 메시지에 없다 |
 | `kit_core.W181` | `SANDCORP_KIT` 에 지금은 읽지 않는 옛 키가 남아 있다(`AUTH.HTTP_TRANSPORT`·`AI.PROVIDERS`·`NOTIFY.CHANNELS`). 경고 없이 무시되던 것을 알린다. 설정만 읽는다 |
+| `kit_core.E191` | 키트 Router 를 붙인 `NinjaAPI` 에 `install(api)` 가 없다(「HTTP(django-ninja)」). `ROOT_URLCONF` 의 URL 만 읽는다 |
 | `kit_core.E201` | `KIT_STATE_BACKEND` 가 `db`·`redis`·`memory` 가 아니다(「상태 백엔드」) |
 | `kit_core.E202` | `KIT_STATE_BACKENDS` 가 `{포트: 백엔드}` dict 가 아니거나 포트(`refresh`·`lock`·`cache`)·백엔드 이름이 틀렸다 |
 | `kit_core.E203` | 어느 포트가 `memory` 인데 `DEBUG` 가 꺼져 있다 |
@@ -261,6 +263,61 @@ HTTP 쪽은 offset 쪽 넘김이라 넘기는 사이에 행이 더해지거나 �
 MCP 쪽(K11·K12)은 같은 정의를 keyset `cursor` 로 감싸 정렬 키가 바뀐 행만 빠지거나 다시 보일 수 있다.
 
 벡터: `vectors/core/list-query.json`, keyset cursor 는 `vectors/mcp/2025-11-25/model-tools.json`.
+
+## HTTP(django-ninja)
+
+키트의 HTTP 는 django-ninja 연산이다(extra `ninja = django-ninja>=1.7,<2`). ninja 는 HTTP 모듈만 import 한다 — 서비스·미들웨어·시스템 점검은 ninja 없이 적재된다.
+
+```python
+api = NinjaAPI()
+install(api)                                     # sandcorp_kit.core.api
+api.add_router("kit/audit/", router(principal_of))  # sandcorp_kit.audit.http
+urlpatterns = [..., path("", api.urls)]          # 뿌리 마운트 — 앱 URL 뒤
+```
+
+- 경로는 `kit/…` 그대로다. `api/` 같은 접두 아래에 마운트하면 경로 접두를 쓰는 설정(보호 경로·사용량 경로)과 밖에 등록한 주소(웹훅·OAuth `redirect_uri`·MCP 자원·`.well-known`)가 함께 바뀐다.
+- `install(api)` 는 키트 길에만 적용한다. 앱 길의 예외는 앱이 `api` 에 건 처리기(등록 순서와 무관)가 받는다.
+- 앱이 `NinjaAPI` 의 renderer·parser 를 바꿨으면 키트 길에도 걸린다 — 그런 앱은 키트용 `NinjaAPI` 를 따로 만든다.
+
+### 오류
+
+오류 본문은 core.yaml `Error` 이고 **422 는 나가지 않는다**.
+
+| 상황 | 응답 |
+|---|---|
+| `KitError` | 갈래의 상태·code·머리 그대로 |
+| 칸이 틀림 | 400 `invalid_args`(필터면 `invalid_filter`). `fields` 의 code: 없음 `required`, 모르는 칸 `not_allowed`, 키트가 정한 code, 그 밖 `invalid`. 틀린 칸을 모두 싣는다 |
+| JSON 이 아닌 본문 | 400 `invalid_args` 「JSON 본문이 필요하다」 |
+| 객체가 아닌 본문(`[]`·`null`·`"a"`) | 400 `invalid_args` 「JSON 객체가 필요하다」, `fields: {}`. 빈 본문은 `{}` 다 |
+| `ImproperlyConfigured` | 500 `internal_error` + 알림 |
+| Django `ValidationError`·`Http404`·`PermissionDenied` | 400·404·403 키트 오류 |
+
+`ATOMIC_REQUESTS` 이면 요청 트랜잭션을 되돌린 뒤 `TenantMiddleware` 가 답한다.
+
+### 요청과 응답
+
+- `auth` 는 본문 파싱·검증보다 먼저 돈다 — 권한이 없으면 본문이 틀려도 401·403.
+- JSON 본문 Schema 는 strict(문자열 `"1"` 을 수로 받지 않는다). 질의·경로·머리·폼은 strict 가 아니다.
+- 모르는·반복 질의 키를 거부하는 곳은 400 `invalid_filter`.
+- 응답 Schema 에 없는 키가 나오면 실패하고, 조건부 키는 키째 빠진다.
+- 모든 연산은 `auth`·`throttle=[]`·`response`·`operation_id`·URL 이름을 명시한다(앱 전역 설정을 물려받지 않는다).
+
+### CSRF·405·모드 꺼짐
+
+- 면제로 정한 길 밖의 unsafe 요청은 토큰이 없으면 403(Django `CSRF_FAILURE_VIEW`) — `CsrfViewMiddleware` 가 없어도. 405·404 보다 먼저다. Bearer 요청의 면제는 지금처럼 `CredentialBoundary` 가 한다.
+- 선언하지 않은 메서드는 본문 없는 405 + `Allow`.
+- 로그인 모드가 꺼진 길은 메서드와 상관없이 404.
+
+### URL 되짚기
+
+URL 이름은 `kit-*` 이고 API 네임스페이스(기본 `api-1.0.0`) 아래에 있다. `core.reverse.kit_reverse(name, args=None, kwargs=None, request=None, namespace=None)` 가 위에서부터 고른다.
+
+1. 명시한 `namespace`.
+2. 요청의 `resolver_match.namespace`(그 이름이 거기 있을 때).
+3. `SANDCORP_KIT["URL_NAMESPACE"]`(중첩이면 `outer:api-1.0.0`).
+4. 그 이름이 있는 네임스페이스가 하나뿐이면 그것.
+
+1·3 의 네임스페이스에 이름이 없거나 후보가 없으면 `NoReverseMatch`, 후보가 여럿이면 후보를 적은 `ImproperlyConfigured`.
 
 ## Outbox·워커
 

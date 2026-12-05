@@ -7,9 +7,12 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
 from django.apps import AppConfig, apps
+from django.conf import settings as django_settings
 from django.core.checks import CheckMessage, Error, Tags, Warning, register
 from django.db.models import Model
+from django.urls import URLPattern, URLResolver, get_resolver
 
+from sandcorp_kit.core.apimarks import KIT_INSTALLED, KIT_PATH_VIEW
 from sandcorp_kit.core.conf import kit_settings
 from sandcorp_kit.core.dbfields import unsupported_mysql
 from sandcorp_kit.core.errors import kit_error_classes, shared_codes
@@ -501,3 +504,38 @@ def check_encrypted_fields(
     except Exception as error:  # 설정 오류 — 키 값은 메시지에 없다
         errors.append(Error(str(error), id="kit_core.E173"))
     return errors
+
+
+@register(Tags.urls)
+def check_ninja_install(
+    app_configs: Sequence[AppConfig] | None = None, **kwargs: object
+) -> list[CheckMessage]:
+    """키트 Router 를 붙인 `NinjaAPI` 에 `install(api)` 가 없다(`kit_core.E191`)."""
+    if not getattr(django_settings, "ROOT_URLCONF", None):
+        return []
+    missing = sorted(
+        {
+            str(view.operations[0].api.urls_namespace)
+            for view in _kit_path_views(get_resolver())
+            if not getattr(view.operations[0].api, KIT_INSTALLED, False)
+        }
+    )
+    return [
+        Error(
+            f"키트 Router 를 붙인 NinjaAPI({namespace})에 install(api) 가 없다 — "
+            "키트 오류가 오류 형식으로 나가지 않는다.",
+            hint="from sandcorp_kit.core.api import install 뒤 install(api) 를 부른다.",
+            id="kit_core.E191",
+        )
+        for namespace in missing
+    ]
+
+
+def _kit_path_views(resolver: URLResolver) -> Iterable[Any]:
+    for pattern in resolver.url_patterns:
+        if isinstance(pattern, URLResolver):
+            yield from _kit_path_views(pattern)
+        elif isinstance(pattern, URLPattern):
+            view = getattr(pattern.callback, KIT_PATH_VIEW, None)
+            if view is not None:
+                yield view

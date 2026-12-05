@@ -3,7 +3,7 @@
 extras 조합 하나만 깔린 환경에서 그 조합이 약속한 앱을 켜고 모듈을 import 한 뒤 시스템 점검을 돈다.
 CI `extras` 잡이 조합마다 `uv sync --locked --no-default-groups [--extra …]` 뒤에 부른다.
 
-    python tools/check_extras.py none|auth|mcp|auth+mcp|documents|privacy
+    python tools/check_extras.py none|auth|mcp|auth+mcp|documents|privacy|ninja
 """
 
 from __future__ import annotations
@@ -24,6 +24,9 @@ BASE_APPS = (
 BASE_MODULES = (
     "sandcorp_kit.core.listing",
     "sandcorp_kit.core.middleware",
+    # HTTP 층(`ninja` extra) 없이도 적재된다 — 서비스·URL 되짚기·점검은 ninja 를 import 하지 않는다.
+    "sandcorp_kit.core.reverse",
+    "sandcorp_kit.audit.history",
     "sandcorp_kit.audit.middleware",
     "sandcorp_kit.audit.record",
     "sandcorp_kit.perm.check",
@@ -61,20 +64,20 @@ COMBOS = {
         (*BASE_APPS, "sandcorp_kit.privacy"),
         (),
         (*BASE_MODULES, *PRIVACY_MODULES),
-        ("jwt", "authlib", "pydantic", "boto3", "weasyprint", "cryptography", "redis"),
+        ("jwt", "authlib", "pydantic", "ninja", "boto3", "weasyprint", "cryptography", "redis"),
     ),
     "auth": Combo(
         (*BASE_APPS, "sandcorp_kit.auth"),
         ("session", "authorization_server", "resource_server"),
         (*BASE_MODULES, *AUTH_MODULES, "sandcorp_kit.auth.server"),
-        ("pydantic",),
+        ("pydantic", "ninja"),
     ),
     # MCP 는 자원 서버로만 토큰을 검증한다 — 인가 서버(authlib) 없이 돈다.
     "mcp": Combo(
         (*BASE_APPS, "sandcorp_kit.auth", "sandcorp_kit.mcp"),
         ("session", "resource_server"),
         (*BASE_MODULES, *AUTH_MODULES, "sandcorp_kit.mcp.http", "sandcorp_kit.mcp.toolset"),
-        ("authlib",),
+        ("authlib", "ninja"),
     ),
     # 문서 PDF 는 렌더러(weasyprint)만 extra 로 들어온다 — 부모는 그것을 import 하지 않는다.
     "documents": Combo(
@@ -86,14 +89,14 @@ COMBOS = {
             "sandcorp_kit.documents.render",
             "sandcorp_kit.documents.http",
         ),
-        ("jwt", "authlib", "pydantic", "boto3"),
+        ("jwt", "authlib", "pydantic", "ninja", "boto3"),
     ),
     # 필드 암호화(cryptography)만 extra 로 들어온다 — 봉인·풀기가 실제로 돈다(아래 `run`).
     "privacy": Combo(
         (*BASE_APPS, "sandcorp_kit.privacy"),
         (),
         (*BASE_MODULES, *PRIVACY_MODULES),
-        ("jwt", "authlib", "pydantic", "boto3", "weasyprint"),
+        ("jwt", "authlib", "pydantic", "ninja", "boto3", "weasyprint"),
     ),
     "auth+mcp": Combo(
         (*BASE_APPS, "sandcorp_kit.auth", "sandcorp_kit.mcp"),
@@ -105,7 +108,14 @@ COMBOS = {
             "sandcorp_kit.mcp.http",
             "sandcorp_kit.mcp.toolset",
         ),
+        ("ninja",),
+    ),
+    # django-ninja 만 extra 로 들어온다 — 모듈의 HTTP 층(`<모듈>.http`)이 다른 extra 없이 적재된다.
+    "ninja": Combo(
+        BASE_APPS,
         (),
+        (*BASE_MODULES, "sandcorp_kit.core.api", "sandcorp_kit.audit.http"),
+        ("jwt", "authlib", "boto3", "weasyprint", "cryptography", "redis"),
     ),
 }
 

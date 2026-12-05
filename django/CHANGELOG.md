@@ -411,3 +411,23 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 - `manage.py migrate kit_inquiry`(0004 — 빈 열만 더한다. 기존 행은 `contact` 가 빈 문자열이다).
 - 접수 폼·어댑터에서 연락처 원문을 받으려면 접수 본문과 `Submission`·`ImportedInquiry` 에 **`contact`** 필드로 넘긴다. 넘기지 않으면 이전과 같다.
 - 연락처 원문을 직원이 보게 하려면 그 역할에 이미 있는 `inquiry.read_contact`(마스킹 값)와 `privacy.reveal`(원문, 사유 필수)을 쓴다 — 새 스코프는 없다.
+
+## 다음 판(번호 미정)
+
+- HTTP 를 django-ninja 연산으로 옮긴다(#302). 이번에 옮긴 모듈: audit(`/kit/audit/{type}/{id}/`). 바탕: `core.api.install`, `core.reverse.kit_reverse`, 설정 `SANDCORP_KIT["URL_NAMESPACE"]`, 점검 `kit_core.E191`.
+
+### 깨지는 변경
+
+- `sandcorp_kit.audit.history.audit_urls` 를 지웠다. `audit.http.router` 를 `NinjaAPI` 에 붙인다.
+- 응답 JSON 은 앱 `NinjaAPI` 의 renderer 가 쓴다(기본: `application/json; charset=utf-8`, 한글은 `\uXXXX` 로 — 값은 같다).
+- 면제로 정한 길 밖의 키트 길은 `CsrfViewMiddleware` 가 없는 앱에서도 CSRF 가 걸린다.
+- 키트 길의 Django `ValidationError`·`Http404`·`PermissionDenied` 는 core.yaml `Error` 로 나간다.
+
+### 올릴 때
+
+1. extra 설치: `sandcorp-kit[ninja]`.
+2. `NinjaAPI` 를 만들고 `install(api)`(`sandcorp_kit.core.api`).
+3. `api.add_router("kit/audit/", router(current_principal))`.
+4. 옛 `path("kit/audit/", include(audit_urls(…)))` 를 지운다.
+5. `path("", api.urls)` — 뿌리에, 앱 URL 뒤에 마운트한다(경로가 지금과 같다).
+

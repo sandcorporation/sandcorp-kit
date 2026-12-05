@@ -9,6 +9,22 @@ KIT_ALLOW_FAKE=1 uv run python example/manage.py runserver   # GET /healthz — 
 
 시험: `uv run pytest`. 린트: `uv run ruff check . && uv run mypy`.
 
+## HTTP (django-ninja)
+
+extra `ninja` 를 깔고 앱의 `NinjaAPI` 에 모듈 Router 를 붙인다. 규약은 `spec/modules/core.md` 「HTTP(django-ninja)」.
+
+```python
+from sandcorp_kit.audit.http import router as audit_router
+from sandcorp_kit.core.api import install
+
+api = NinjaAPI()
+install(api)  # 빠뜨리면 kit_core.E191
+api.add_router("kit/audit/", audit_router(current_principal))
+urlpatterns = [..., path("", api.urls)]  # 뿌리 마운트는 앱 URL 뒤
+```
+
+아직 Router 로 옮기지 않은 모듈은 `include(<모듈>_urls(…))` 로 붙인다.
+
 ## 상태 백엔드
 
 리프레시 토큰·이름 붙은 잠금·휘발 캐시를 어디에 둘지 고른다. Django 설정 이름이고 Django `CACHES` 는 따르지 않는다.
