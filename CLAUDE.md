@@ -56,3 +56,11 @@ pnpm lint && pnpm typecheck && pnpm test
 - 시험·데모는 외부 계정 없이 `fake` 어댑터로 돈다.
 - 비밀값·실제 호스트·도메인을 커밋하지 않는다.
 - 키트의 런타임 의존성·extras 에 GPL/AGPL 을 넣지 않는다(§8). `mysql` 의존성 그룹(mysqlclient)은 시험 전용이다.
+
+## git
+
+이슈·명세·브랜치·커밋·PR 규칙은 project-bootstrap references/6-git-conventions.md 를 따른다.
+
+예외:
+- 사슬 브랜치는 `farrar142/sandcorp-kit-chain-<x>`.
+- 판 태그 `django-vX.Y.Z`·`ui-vX.Y.Z` 를 찍으면 `release.yml` 이 release 를 만든다.
