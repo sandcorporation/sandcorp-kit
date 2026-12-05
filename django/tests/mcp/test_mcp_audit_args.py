@@ -44,7 +44,7 @@ SECRET_MEMO = "메모-원문-내용"
 
 class _Args(BaseModel):
     title: str = ""
-    body: str = ""
+    note: str = ""
     tags: list[str] = []
     count: int = 0
     password: SecretStr = SecretStr("")
@@ -182,7 +182,7 @@ def _everything_stored() -> str:
 def _args() -> dict[str, object]:
     return {
         "title": "제목",
-        "body": SECRET_BODY,
+        "note": SECRET_BODY,
         "tags": ["a", "b"],
         "count": 7,
         "password": "hunter2-secret",
@@ -198,7 +198,7 @@ def test_only_listed_keys_keep_their_values(token: str) -> None:
     (event,) = _events("t_write")
     assert event.meta["args"] == {
         "title": "제목",
-        "body": {"len": len(SECRET_BODY)},
+        "note": {"len": len(SECRET_BODY)},
         "tags": {"len": 2},
         "count": {"len": 0},
         "password": "***",  # 이름이 `password` 인 값은 감사 계층이 어느 모양이든 가린다
@@ -228,7 +228,7 @@ def test_without_entries_args_are_stored_as_today(token: str) -> None:
     with _mcp(AUDIT_ARGS={"t_other": ["title"]}):  # 이 도구의 항목도 `*` 도 없다
         _post(token, _call("t_write", _args()))
     (event,) = _events("t_write")
-    assert event.meta["args"]["body"] == SECRET_BODY
+    assert event.meta["args"]["note"] == SECRET_BODY
     assert event.meta["args"]["password"] == "***"  # 지금과 같다
 
 
@@ -242,14 +242,14 @@ def test_empty_list_hides_every_value(token: str) -> None:
 
 # 감사를 남기는 길마다 — 일반 예외·설정 오류·키트 오류·인자 거부·확인 발급·확인 거부
 PATHS: list[tuple[str, dict[str, object], str]] = [
-    ("t_write", {"body": SECRET_BODY}, "ok"),
-    ("t_write_crash", {"body": SECRET_BODY}, "tool_error"),
-    ("t_write_misconfig", {"body": SECRET_BODY}, "tool_error"),
-    ("t_write_kit_error", {"body": SECRET_BODY}, "not_found"),
-    ("t_write", {"body": SECRET_BODY, "count": "숫자가 아님"}, "invalid_args"),
-    ("t_write", {"body": SECRET_BODY, "unknown_key": SECRET_MEMO}, "invalid_args"),
-    ("t_confirm", {"body": SECRET_BODY}, "confirm_issued"),
-    ("t_confirm", {"body": SECRET_BODY, "confirm_token": "garbage"}, "confirm_rejected"),
+    ("t_write", {"note": SECRET_BODY}, "ok"),
+    ("t_write_crash", {"note": SECRET_BODY}, "tool_error"),
+    ("t_write_misconfig", {"note": SECRET_BODY}, "tool_error"),
+    ("t_write_kit_error", {"note": SECRET_BODY}, "not_found"),
+    ("t_write", {"note": SECRET_BODY, "count": "숫자가 아님"}, "invalid_args"),
+    ("t_write", {"note": SECRET_BODY, "unknown_key": SECRET_MEMO}, "invalid_args"),
+    ("t_confirm", {"note": SECRET_BODY}, "confirm_issued"),
+    ("t_confirm", {"note": SECRET_BODY, "confirm_token": "garbage"}, "confirm_rejected"),
 ]
 
 
@@ -275,21 +275,21 @@ def test_no_stored_record_has_unlisted_values_in_a_batch(token: str) -> None:
 
 
 def test_invalid_args_never_show_values_even_for_listed_keys(token: str) -> None:
-    with _mcp(AUDIT_ARGS={"*": ["body"]}):
-        _post(token, _call("t_write", {"body": SECRET_BODY, "count": "x"}))
+    with _mcp(AUDIT_ARGS={"*": ["note"]}):
+        _post(token, _call("t_write", {"note": SECRET_BODY, "count": "x"}))
     (event,) = _events("t_write")
     assert event.meta["outcome"] == "invalid_args"
     assert event.meta["args"] == {
-        "body": "***",
+        "note": "***",
         "count": "***",
     }  # 검사 전 값은 목록에 있어도 안 남긴다
 
 
 def test_confirm_preview_response_is_unchanged_but_audit_is_limited(token: str) -> None:
     with _mcp(AUDIT_ARGS={"*": ["title"]}):
-        body = _post(token, _call("t_confirm", {"title": "제목", "body": SECRET_BODY})).json()
+        body = _post(token, _call("t_confirm", {"title": "제목", "note": SECRET_BODY})).json()
     # 응답(미리보기)은 호출자에게 가는 것이라 그대로이고, 감사에만 제한이 걸린다.
-    assert body["result"]["structuredContent"]["preview"]["body"] == SECRET_BODY
+    assert body["result"]["structuredContent"]["preview"]["note"] == SECRET_BODY
     (event,) = _events("t_confirm")
     assert event.meta["outcome"] == "confirm_issued"
     assert SECRET_BODY not in _everything_stored()
@@ -356,7 +356,7 @@ def test_scope_denial_security_record_is_independent(token: str) -> None:
 
 def test_audit_rows_stay_in_their_tenant(token: str) -> None:
     with _mcp(AUDIT_ARGS={"*": ["title"]}):
-        _post(token, _call("t_write", {"title": "제목", "body": SECRET_BODY}))
+        _post(token, _call("t_write", {"title": "제목", "note": SECRET_BODY}))
     hanbit = Tenant.objects.get(slug="hanbit")
     (event,) = _events("t_write")
     assert str(event.tenant_id) == str(hanbit.pk)
@@ -394,10 +394,10 @@ def test_bad_audit_setting_still_runs_audits_and_alerts_once(
 
 def test_bad_audit_args_narrows_every_key_to_its_size(token: str, alerts: list[str]) -> None:
     with _mcp(AUDIT_ARGS=BAD_AUDIT_ARGS):
-        _post(token, _call("t_effect", {"title": "제목", "body": SECRET_BODY, "tags": ["a"]}))
+        _post(token, _call("t_effect", {"title": "제목", "note": SECRET_BODY, "tags": ["a"]}))
     (event,) = _events("t_effect")
     assert event.meta["args"]["title"] == {"len": 2}  # 목록에 있었어도 값은 안 남긴다
-    assert event.meta["args"]["body"] == {"len": len(SECRET_BODY)}
+    assert event.meta["args"]["note"] == {"len": len(SECRET_BODY)}
     assert event.meta["args"]["tags"] == {"len": 1}
     assert SECRET_BODY not in _everything_stored()
     assert alerts == ["mcp-tool"]

@@ -4,6 +4,7 @@
 |---|---|
 | `POST submit/` | 접수(익명 허용) `{name, email?, phone?, body, kind?, <honeypot>?}` → 201 · 429 |
 | `GET ` | 관리 목록(`ListSpec`) — `inquiry.read`, 연락처 필드는 `inquiry.read_contact` |
+| `GET <id>/` | 상세 한 건 — 목록과 같은 필드·마스킹 → 200 · 404 |
 | `POST <id>/answer` | 처리 표시 `open → answered` — `inquiry.handle` → 200 · 404 · 409 |
 | `POST <id>/close` | 닫기 `open`·`answered → closed` — `inquiry.handle` → 200 · 404 · 409 |
 | `POST <id>/reply` | 처리+메일 답장 `{body, idempotency_key}` — `inquiry.handle` → 200·404·409·501|
@@ -131,6 +132,18 @@ def inquiry_urls(principal_of: PrincipalOf) -> list[URLPattern]:
             raise InvalidFilter(INVALID_QUERY_MESSAGE, fields={"q": ["invalid_filter"]})
         return JsonResponse(lists.run(who, params), json_dumps_params={"ensure_ascii": False})
 
+    @require_GET
+    def detail_view(request: HttpRequest, inquiry_id: str) -> JsonResponse:
+        who = principal_of(request)
+        require(who, SCOPE_READ)
+        if request.GET:  # 상세는 질의 값이 없다
+            raise InvalidFilter(
+                INVALID_QUERY_MESSAGE, fields={key: ["invalid_filter"] for key in request.GET}
+            )
+        return JsonResponse(
+            lists.detail(who, inquiry_id), json_dumps_params={"ensure_ascii": False}
+        )
+
     @require_POST
     def answer_view(request: HttpRequest, inquiry_id: str) -> JsonResponse:
         return _handled(answer(principal_of(request), inquiry_id))
@@ -149,6 +162,7 @@ def inquiry_urls(principal_of: PrincipalOf) -> list[URLPattern]:
     return [
         path("submit/", submit_view, name="kit-inquiry-submit"),
         path("", list_view, name="kit-inquiry-list"),
+        re_path(r"^(?P<inquiry_id>[^/]+)/?$", detail_view, name="kit-inquiry-detail"),
         re_path(r"^(?P<inquiry_id>[^/]+)/answer/?$", answer_view, name="kit-inquiry-answer"),
         re_path(r"^(?P<inquiry_id>[^/]+)/close/?$", close_view, name="kit-inquiry-close"),
         re_path(r"^(?P<inquiry_id>[^/]+)/reply/?$", reply_view, name="kit-inquiry-reply"),

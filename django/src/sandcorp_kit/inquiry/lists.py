@@ -9,7 +9,7 @@
 import re
 from collections.abc import Mapping
 
-from sandcorp_kit.core.errors import InvalidFilter
+from sandcorp_kit.core.errors import InvalidFilter, NotFound
 from sandcorp_kit.core.listing import INVALID_QUERY_MESSAGE, GroupPage, ListPage, ListSpec
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.inquiry import reply_status
@@ -17,7 +17,19 @@ from sandcorp_kit.inquiry.models import Inquiry
 
 INQUIRIES = ListSpec(
     Inquiry,
-    fields=["kind", "status", "received_at", "submitter_sub", "name", "email", "phone", "body"],
+    fields=[
+        "kind",
+        "status",
+        "received_at",
+        "answered_at",
+        "closed_at",
+        "handled_by",
+        "submitter_sub",
+        "name",
+        "email",
+        "phone",
+        "body",
+    ],
     filters={
         "kind": ["exact", "in"],
         "status": ["exact", "in"],
@@ -62,3 +74,20 @@ def run(principal: Principal, params: Mapping[str, str]) -> ListPage | GroupPage
             reply_status.NONE if message_id is None else state.get(message_id, reply_status.NONE)
         )
     return page
+
+
+def detail(principal: Principal, inquiry_id: str) -> dict[str, object]:
+    """상세 한 건 — 목록과 같은 필드 공개·마스킹이고 접속기록 `view` 한 줄에 `target_id` 를 싣는다.
+
+    없는 문의·다른 테넌트의 문의는 `NotFound`(문맥 테넌트의 기본 매니저로 찾는다)."""
+    shown = INQUIRIES.output_fields(principal.scopes)
+    found = Inquiry.objects.filter(pk=inquiry_id).values(*shown).first()
+    if found is None:
+        raise NotFound(f"문의 {inquiry_id} 이(가) 없다")
+    item = INQUIRIES.present(principal, [dict(found)], shown, target_id=inquiry_id)[0]
+    linked = (
+        Inquiry.objects.filter(pk=inquiry_id).values_list("reply_message_id", flat=True).first()
+    )
+    state = reply_status.by_message([linked])
+    item["reply_status"] = reply_status.NONE if linked is None else state.get(linked, "none")
+    return item

@@ -60,7 +60,7 @@
 
 - **원문 없음**: 어떤 열에도 개인정보 원문을 넣지 않는다. `repr`·`str` 에는 사유·상세도 싣지 않는다.
 - **NUL**: 사유·대상·세부의 NUL(`\x00`)은 해시를 내기 전에 `\u0000`(6글자)로 바꿔 쓴다 — PostgreSQL `text`·`jsonb` 가 저장하지 못한다. 감사 기록(`audit.record.save`)과 같은 치환이고, 저장하는 값과 해시가 같다.
-- **마스킹한 상세도 조회**: 마스킹한 개인정보를 내보내는 입구(목록·상세·MCP·내보내기)는 모두 조회 한 줄을 남긴다. 단건 상세는 `PiiPolicy.on_read(principal, model, fields, 1)` 로 목록(`present`)과 같다.
+- **마스킹한 상세도 조회**: 마스킹한 개인정보를 내보내는 입구(목록·상세·MCP·내보내기)는 모두 조회 한 줄을 남긴다. 단건 상세는 `PiiPolicy.on_read(principal, model, fields, 1, target_id=<기본 키>)` 로 목록(`ListSpec.present`)과 같은 길이고 `target_id` 가 실린다(목록은 비운다).
 - **추가만**: 저장된 행을 다시 `save`·`delete` 하거나 질의 집합의 `update`·`delete`·`bulk_update`·`update_or_create` 를 부르면 `AccessLogImmutable`(코드 오류, HTTP 로 나가지 않는다).
 - **해시 사슬**: 감사의 `HASH_CHAIN` 설정과 무관하게 **늘** 켜져 있다. 입력은 감사와 같은 정규 JSON(`audit.chain.canonical`) + 열 목록 `id·tenant·at·user_id·actor_kind·actor_display·ip·action·target_type·target_id·count·reason·detail·request_id·chain_seq·prev_hash`. 쓰기는 사슬 머리(`AccessChainHead`, 키 `access:<테넌트>`)를 잠가 줄을 세운다.
 - **검증**: `access.verify()` / `kit_privacy verify` — 닻부터 끝까지 칸 번호·`prev_hash`·`row_hash`·머리의 끝 행을 본다. 고친 행·중간·끝 행 삭제를 찾는다.

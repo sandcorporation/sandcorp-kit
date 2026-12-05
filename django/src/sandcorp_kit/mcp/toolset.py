@@ -181,7 +181,7 @@ class ModelToolset:
         row = self.model._default_manager.filter(pk=pk).values(*shown).first()
         if row is None:
             raise NotFound("없다")
-        return self.list_spec.present(principal, [dict(row)], shown)[0]
+        return self.list_spec.present(principal, [dict(row)], shown, target_id=pk)[0]
 
     def _list_tool(self) -> Tool:
         spec = self.list_spec

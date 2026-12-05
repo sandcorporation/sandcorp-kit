@@ -465,8 +465,16 @@ class ListSpec:
                 found[path] = kind
         return found
 
-    def present(self, principal: Principal, rows: list[Row], shown: Sequence[str]) -> list[Row]:
+    def present(
+        self,
+        principal: Principal,
+        rows: list[Row],
+        shown: Sequence[str],
+        *,
+        target_id: object = "",
+    ) -> list[Row]:
         """개인정보 표시 필드를 마스킹하고 접속기록(조회)을 남긴다. privacy 앱이 없으면 그대로.
+        한 건의 상세는 `target_id` 를 넘겨 그 줄에 싣는다(목록은 건수만).
 
         풀 수 없는 봉인 값(`Unreadable`)은 언제나 표지 `[unreadable]` 로 바꾼다(출력 어댑터)."""
         self._report_unreadable(rows, shown)
@@ -481,7 +489,7 @@ class ListSpec:
                         if isinstance(value, Unreadable)
                         else (policy.mask(kind, value))
                     )
-            policy.on_read(principal, self.model, list(kinds), len(rows))
+            policy.on_read(principal, self.model, list(kinds), len(rows), target_id=target_id)
         for row in rows:  # 마스킹 대상이 아닌 칸의 풀 수 없는 값도 표지로
             for path in shown:
                 row[path] = shown_value(row[path])

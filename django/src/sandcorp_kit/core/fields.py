@@ -112,9 +112,15 @@ class PiiPolicy(Protocol):
         ...
 
     def on_read(
-        self, principal: "Principal", model: type[models.Model], fields: Sequence[str], count: int
+        self,
+        principal: "Principal",
+        model: type[models.Model],
+        fields: Sequence[str],
+        count: int,
+        *,
+        target_id: object = "",
     ) -> None:
-        """개인정보 필드가 든 목록을 읽었다 — 접속기록(조회)."""
+        """개인정보 필드가 든 목록·상세를 읽었다 — 접속기록(조회). 상세는 `target_id` 를 싣는다."""
         ...
 
     def on_export(

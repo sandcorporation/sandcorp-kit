@@ -106,6 +106,7 @@ honeypot + IP 제한. 키트는 일반 rate limit 도구를 두지 않는다 —
 |---|---|
 | `POST /kit/inquiry/submit/` | 접수. 익명 허용. 본문 JSON `{name, email?, phone?, body, kind?, <honeypot>?}`(모르는 키 `not_allowed`, 문자열 아닌 값 `invalid` — 400; honeypot 이 차 있으면 입력 검사 없이 201). 201 `{"status": "received"}` — 접수 번호를 주지 않는다. 한 IP 가 창 안 한도를 넘으면 429 `rate_limited` + `Retry-After` |
 | `GET /kit/inquiry/` | 관리 목록(`ListSpec`) |
+| `GET /kit/inquiry/<id>/` | 상세 한 건 — 목록과 같은 필드·마스킹에 `reply_status`. 질의 값은 400 `invalid_filter` · 401 · 403 · 404 |
 | `POST /kit/inquiry/<id>/answer` | 처리 표시(끝 빗금 있어도 된다). 200 `{id, status, answered_at, closed_at, handled_by}`(이름·연락처·본문은 없다) · 401 · 403 · 404 · 409 |
 | `POST /kit/inquiry/<id>/close` | 닫기. 응답 같음 |
 | `POST /kit/inquiry/<id>/reply` | 메일 답장. 본문 JSON `{body, idempotency_key}`(모르는 키 `not_allowed`·문자열 아닌 값 `invalid` — 400, 빈 값·너무 긴 키 `rejected` 400). 200 `answer` 응답 + `{reply_message_id, reply_status}`(받는 주소·본문은 없다) · 401 · 403 · 404 · 409(`illegal_transition`·`idempotency_conflict`) · 500 `needs_human` · 501(notify 없음) |
@@ -123,12 +124,44 @@ honeypot + IP 제한. 키트는 일반 rate limit 도구를 두지 않는다 —
 
 - 필터: `kind`(`exact`·`in`)·`status`(`exact`·`in`)·`received_at`(`gte`·`lte`)·`submitter_sub`(`exact`)·`reply_status`(`exact`·`in`, 파생 값). 출력에는 `reply_status` 가 실린다. 정렬: `received_at`·`kind`·`status`, 기본 `-received_at`.
 - 봉인 열(이름·이메일·전화·본문)로 필터·정렬하면 400 `invalid_filter`, 본문 검색 `q` 도 400(빈 결과가 아니다).
-- 목록 조회는 `AccessLog` 에 `view` 한 줄(건수)을 남긴다. 다른 테넌트의 문의는 보이지 않는다.
+- 목록 조회는 `AccessLog` 에 `view` 한 줄(건수)을 남긴다. 다른 테넌트의 문의는 보이지 않는다. 입구마다 남는 줄은 아래 「열람 기록」.
 
 ## 오류
 
 입력 `Rejected` / 없는 문의·다른 테넌트의 문의 `NotFound` / 그 간선을 쓸 수 없는 상태 `IllegalTransition`(`Conflict`) / 같은 notify 키가 다른 대상에 쓰임 `IdempotencyConflict`(`Conflict`, 409 `idempotency_conflict`) / 복호 실패한 이메일·보냈는지 모르는 앞 메일 `NeedsHuman` / notify 없는 `reply` `FeatureUnavailable`(501) / 스코프 없음·세션 CSRF 실패 `NotPermitted` / 틀린 질의 `InvalidFilter`(400) / 틀린 본문 `InvalidArgs` / 접수 한도 `RateLimited`(`Transient` 갈래, 429 `rate_limited`, `Retry-After`) / 바깥 `atomic` 안 `submit` 은 설정 오류 `KitConfigError`(응답은 500 `internal_error`).
 
+## 열람 기록
+
+개인정보가 나가거나 바뀌는 입구마다 `AccessLog`(M13, 해시 사슬)에 한 줄. 원문은 어느 줄에도 없고 `detail` 은 칸 이름·간선 이름뿐이다. 거부된 시도는 열람 기록이 아니라 보안 감사로 남는다.
+
+| 입구 | 줄 |
+|---|---|
+| HTTP 목록 | `view` — `count` = 보인 행 수, `target_id` 비움, `detail.fields` = 마스킹해 내보낸 칸 |
+| HTTP 상세·MCP `get`/처리 도구 | `view` — `count` 1, `target_id` = 문의 id |
+| MCP `list` 도구 | `view` — 목록과 같다 |
+| HTTP·MCP·admin 처리 | `update` — `target_id` = 문의 id, `detail` = `{"edge": "answer"\|"close"\|"reply"}`(서비스 함수가 남긴다) |
+| admin 목록·상세 | `view` — 목록은 `count`, 상세는 `target_id`. `detail.fields` 는 그 주체가 보는 칸만 |
+| `privacy.reveal` | `reveal` — 칸 이름과 사유(원문 없음). 복호 실패는 `NeedsHuman`, 줄 없음 |
+
+공통 상세 입구(`ListSpec.present` → `PiiPolicy.on_read(..., target_id=)`)가 한 곳이라 HTTP·MCP 가 같은 줄을 낸다.
+
+## 관리 화면
+
+Django admin `InquiryAdmin`(`ReadOnlyAdmin` 바탕, `django.contrib.admin` 이 설치된 때만 등록).
+
+- 칸: 종류·상태·접수·처리·닫은 시각·처리자·답장 메일 상태(`reply_status`), 그리고 이름·이메일·전화·본문의 **마스킹한 표시 칸**(`*_masked`) 뿐이다. 암호문·원문 칸·검색 칸은 없고, 복호 실패는 표지 `[unreadable]`.
+- 거르기: `status`·`kind`·`reply_status`·접수 기간. 정렬 `-received_at`. 봉인 열은 `search_fields`·`list_filter`·`ordering`·액션 어디에도 없다. 내보내기 액션은 없다.
+- 액션: `answer_selected`(처리 표시)·`close_selected`(닫기) — 서비스 함수를 불러 감사·접속기록 `update`·사건이 HTTP 와 같다. 이미 처리된 문의는 건너뛰고 건수를 알린다. 추가·수정·삭제·메일 답장은 없다.
+- 권한: Django 권한 **그리고** 키트 스코프. 목록·상세 `inquiry.read`, 연락처 칸은 칸마다 `inquiry.read_contact`(없으면 그 칸이 목록·상세에서 빠진다), 액션 `inquiry.handle`. 스코프 없는 staff 는 보안 감사와 함께 거부된다. 세션 주체와 스코프는 `inquiry.admin.admin_principal` 한 곳(`request.user` → 멤버십의 역할 → 실효 스코프)이 정하고 모든 판단이 그것을 쓴다.
+
+## 보관
+
+`RetentionPolicy("inquiry.keep")`(M13)을 앱 `ready()` 가 등록한다 — 기준 `received_at`, 기본 **1년**(`INQUIRY["RETENTION"]` 으로 바꾼다), 동작 `delete`, 상태와 무관하다. 주기 작업 `kit_jobs` 가 없으면 M13 의 등록 오류.
+
+- 모듈이 아는 딸린 행: 그 문의에 묶인 notify `Message`(접수 알림·답장, `related` 로 찾는다).
+- **앱이 더하는 파기 연결**: 문의의 사본·파생물을 다른 표에 두는 앱은 `inquiry.retention.LINKS`(Registry, 앱 적재 때만 등록)에 `문의 → 파기할 행들(DeleteRows·ScrubRows·DeleteFiles)` 함수를 사본을 만드는 변경과 같은 변경에서 더한다. 파기 원장 줄의 `links` 에 연결 종류(모델)별로 남는다. 모듈은 앱의 표를 모른다 — 더하지 않은 사본은 문의가 지워져도 남는다.
+- 파기 원장·`PurgeLog`·감사·접속기록에는 개인정보가 없다.
+
 ## 이 판에 없는 것
 
-보관, admin, MCP, 앱 이전은 뒤 티켓이다. 첨부·스레드·SLA·담당자·AI 답변·다국어는 이 모듈의 범위가 아니다.
+앱 이전은 뒤 티켓이다. 첨부·스레드·SLA·담당자·AI 답변·다국어는 이 모듈의 범위가 아니다.

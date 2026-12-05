@@ -52,11 +52,18 @@ class Policy:
         retention.check_held(principal, instance)
 
     def on_read(
-        self, principal: Principal, model: type[models.Model], fields: Sequence[str], count: int
+        self,
+        principal: Principal,
+        model: type[models.Model],
+        fields: Sequence[str],
+        count: int,
+        *,
+        target_id: object = "",
     ) -> None:
         access.record(
             AccessLog.Action.VIEW,
             target_type=model._meta.label,
+            target_id=target_id,
             count=count,
             detail={"fields": list(fields)},
             principal=principal,
