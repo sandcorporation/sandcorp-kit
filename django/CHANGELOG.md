@@ -414,7 +414,7 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 
 ## 다음 판(번호 미정)
 
-- HTTP 를 django-ninja 연산으로 옮긴다(#302). 이번에 옮긴 모듈: audit(`/kit/audit/{type}/{id}/`), perm(`/kit/perm/`), privacy(`/kit/privacy/`), core(`/healthz`·`/readyz`·`/kit/ops/settings`), ai(`/kit/ai/`), usage(`/kit/usage/`), commerce(`/kit/commerce/`), payments(`/kit/payments/`, 웹훅 제외). 바탕: `core.api.install`, `core.reverse.kit_reverse`, 설정 `SANDCORP_KIT["URL_NAMESPACE"]`, 점검 `kit_core.E191`.
+- HTTP 를 django-ninja 연산으로 옮긴다(#302). 이번에 옮긴 모듈: audit(`/kit/audit/{type}/{id}/`), perm(`/kit/perm/`), privacy(`/kit/privacy/`), core(`/healthz`·`/readyz`·`/kit/ops/settings`), ai(`/kit/ai/`), usage(`/kit/usage/`), commerce(`/kit/commerce/`), payments(`/kit/payments/`, 웹훅 제외), documents(`/kit/documents/`, 서명 길 포함). 바탕: `core.api.install`, `core.reverse.kit_reverse`, 설정 `SANDCORP_KIT["URL_NAMESPACE"]`, 점검 `kit_core.E191`.
 
 ### 깨지는 변경
 
@@ -422,6 +422,10 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 - `perm.http.perm_urls`·`privacy.http.privacy_urls`·`core.ops_http.ops_urls`·`core.urls` 를 지웠다. `perm.http.router`·`privacy.http.router`·`core.http.ops_router`·`core.http.health_router` 를 붙인다.
 - `ai.http.ai_urls`·`usage.http.usage_urls` 를 지웠다. `ai.http.router`·`usage.http.router` 를 붙인다.
 - `commerce.http.commerce_urls`·`payments.http.payments_urls` 를 지웠다. `commerce.http.router`·`payments.http.router` 를 붙인다. 웹훅 `payments.webhooks.webhook_urls` 는 그대로다.
+- `documents.http.documents_urls`·`documents.sign_http.sign_urls` 를 지웠다. `documents.http.router` 하나를 붙인다(서명 길 포함). HTTP 를 쓰면 `documents` extra 와 함께 `ninja` extra 가 있어야 한다.
+- `documents.http.document_json`·`documents.sign_http.request_json` 은 `documents.serialize` 로 옮겼다.
+- `/kit/documents/documents` 와 `/kit/documents/documents/<id>/sign-requests` 에 틀린 메서드를 보내면 405 의 `Allow` 가 `GET` 이 아니라 `POST, GET` 이다.
+- documents 본문에서 틀린 칸이 여럿이면 `fields` 에 모두 실릴 수 있다(문장은 첫 칸의 것).
 - `/kit/commerce/products` 에 틀린 메서드를 보내면 405 의 `Allow` 가 `GET` 이 아니라 `GET, POST` 다.
 - commerce·payments 본문에서 모양이 틀린 칸이 여럿이면 `fields` 에 모두 실릴 수 있다(문장은 첫 칸의 것).
 - `ai.http.proposal_json`·`ai.http.action_label` 은 `ai.serialize` 로, `usage.http.krw` 는 `usage.values.krw` 로 옮겼다.
@@ -436,7 +440,7 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 1. extra 설치: `sandcorp-kit[ninja]`.
 2. `NinjaAPI` 를 만들고 `install(api)`(`sandcorp_kit.core.api`).
 3. `api.add_router("kit/audit/", router(current_principal))`.
-   perm·privacy·ai·usage·commerce·payments 는 `"kit/perm/"`·`"kit/privacy/"`·`"kit/ai/"`·`"kit/usage/"`·`"kit/commerce/"`·`"kit/payments/"`, 코어는 `api.add_router("", health_router())`·`api.add_router("kit/ops/", ops_router(current_principal))`.
+   perm·privacy·ai·usage·commerce·payments·documents 는 `"kit/perm/"`·`"kit/privacy/"`·`"kit/ai/"`·`"kit/usage/"`·`"kit/commerce/"`·`"kit/payments/"`·`"kit/documents/"`, 코어는 `api.add_router("", health_router())`·`api.add_router("kit/ops/", ops_router(current_principal))`.
 4. 옛 `path(…, include(<모듈>_urls(…)))` 와 `include("sandcorp_kit.core.urls")` 를 지운다.
 5. `path("", api.urls)` — 뿌리에, 앱 URL 뒤에 마운트한다(경로가 지금과 같다).
 

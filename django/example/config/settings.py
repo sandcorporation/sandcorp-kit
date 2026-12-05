@@ -113,7 +113,7 @@ SANDCORP_KIT = {
             else {}
         ),
     },
-    # 서명 링크의 바깥 주소 — `documents_urls` 를 붙인 곳(placeholder, 실제 주소는 배포가 정한다).
+    # 서명 링크의 바깥 주소 — documents Router 를 붙인 곳(placeholder, 실제 주소는 배포가 정한다).
     "DOCUMENTS": {"SIGN_BASE_URL": "https://demo.example.com/kit/documents"},
     # 개인정보 접속기록(spec/modules/privacy.md) — 보관 1년, 내보내기엔 사유를 받는다.
     # 백업 보관 기간은 키 폐기(`kit_privacy destroy`)의 대기 기간. 키는 환경 변수

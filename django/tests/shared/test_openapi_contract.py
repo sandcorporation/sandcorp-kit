@@ -49,25 +49,6 @@ PENDING = frozenset(
         "GET /oauth/consents",
         "POST /oauth/consents/{id}/revoke",
         "GET /.well-known/oauth-authorization-server",
-        # documents.yaml
-        "POST /kit/documents/documents",
-        "GET /kit/documents/documents",
-        "GET /kit/documents/documents/{id}",
-        "GET /kit/documents/documents/{id}/download",
-        "POST /kit/documents/documents/{id}/retry",
-        "POST /kit/documents/documents/{id}/void",
-        "POST /kit/documents/documents/{id}/sign-requests",
-        "GET /kit/documents/documents/{id}/sign-requests",
-        "GET /kit/documents/sign-requests/{id}",
-        "GET /kit/documents/sign-requests/{id}/completed",
-        "GET /kit/documents/sign/{token}",
-        "POST /kit/documents/sign/{token}/code",
-        "POST /kit/documents/sign/{token}/verify",
-        "GET /kit/documents/sign/{token}/document",
-        "POST /kit/documents/sign/{token}/sign",
-        "POST /kit/documents/sign/{token}/decline",
-        "GET /kit/documents/sign/{token}/page",
-        "GET /kit/documents/completed/{token}",
         # inquiry.yaml
         "POST /kit/inquiry/submit/",
         "GET /kit/inquiry/",
@@ -106,10 +87,16 @@ EXCEPTIONS: dict[tuple[str, str], str] = {
     ("GET /kit/commerce/products", "query"): "동적 목록 규약 문법(서비스 파서)",
     ("GET /kit/commerce/stock-movements", "query"): "동적 목록 규약 문법(서비스 파서)",
     ("GET /kit/commerce/orders", "query"): "동적 목록 규약 문법(서비스 파서)",
+    ("GET /kit/documents/sign/{token}/document", "200 application/pdf"): "PDF 바이트",
+    ("GET /kit/documents/completed/{token}", "200 application/pdf"): "PDF 바이트",
+    ("GET /kit/documents/sign/{token}/page", "200 text/html"): "HTML + CSP",
 }
 
 # CSRF 를 걸지 않는 unsafe 연산(「메서드 경로」) → 까닭.
-CSRF_EXEMPT: dict[str, str] = {}
+CSRF_EXEMPT: dict[str, str] = {
+    f"POST /kit/documents/sign/{{token}}/{step}": "서명자 길 — 로그인·쿠키 없이 토큰이 입장권"
+    for step in ("code", "verify", "sign", "decline")
+}
 
 # 칸 모양: 잎은 None, 객체는 {칸: (required, 모양)}, 배열은 ("[]", 모양), 자유 키 객체는
 # ("{}", 모양), 서로 다른 갈래는 ("|", 갈래들).

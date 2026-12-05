@@ -89,7 +89,7 @@ COMBOS = {
             *BASE_MODULES,
             "sandcorp_kit.documents.service",
             "sandcorp_kit.documents.render",
-            "sandcorp_kit.documents.http",
+            "sandcorp_kit.documents.serialize",
         ),
         ("jwt", "authlib", "pydantic", "ninja", "boto3"),
     ),
@@ -121,6 +121,8 @@ COMBOS = {
             "sandcorp_kit.ai",
             "sandcorp_kit.payments",
             "sandcorp_kit.commerce",
+            "sandcorp_kit.storage",
+            "sandcorp_kit.documents",
         ),
         (),
         (
@@ -134,6 +136,7 @@ COMBOS = {
             "sandcorp_kit.ai.http",
             "sandcorp_kit.payments.http",
             "sandcorp_kit.commerce.http",
+            "sandcorp_kit.documents.http",
         ),
         ("jwt", "authlib", "boto3", "weasyprint", "cryptography", "redis"),
     ),
@@ -187,9 +190,11 @@ def run(name: str) -> None:
         # 서명 요청 점검(알림 앱·서명 주소·감사 사슬)은 서명을 쓰는 설치의 몫 — 여긴 적재만 본다.
         SILENCED_SYSTEM_CHECKS=(
             ["kit_documents.W002", "kit_documents.W003", "kit_documents.W004"]
-            if name == "documents"
+            if "sandcorp_kit.documents" in combo.apps
             else []
-        ),
+        )
+        # ninja 조합에는 렌더러·pypdf(`documents` extra)가 없다 — HTTP 층이 적재되는지만 본다.
+        + (["kit_documents.W001", "kit_documents.W005"] if name == "ninja" else []),
         **mail,
     )
     django.setup()

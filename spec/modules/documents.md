@@ -46,6 +46,10 @@ Pretendard(Regular·Bold OTF, SIL OFL)를 휠에 내장하고 `kit-static:` 으�
 - `data` 는 JSON 객체여야 하고 직렬화 256KB 이하. `required` 칸이 없거나(`null`·`""`·`[]` 포함) `file_fields` 칸이 ULID 가 아니면 `InvalidArgs`(400) — `fields` 에 칸 이름만 싣는다(값은 싣지 않는다).
 - 내장: `contract`(계약서, 접두어 `C`, 필수 `title`·`customer`·`issuer`·`clauses`(문자열 목록), 선택 `period`·`amount`·`note`, 파일 칸 `logo`)·`quote`(견적서, 접두어 `Q`, 필수 `customer`·`issuer`·`lines`, 파일 칸 `logo`)·`settlement`(정산서, 접두어 `S`, 필수 `period`·`issuer`·`lines`, 파일 칸 `logo`). `lines` 의 견적 줄은 `{name, qty, unit_price}`, 정산 줄은 `{target, payment_count, gross, refunded, fee, payout}`.
 
+## HTTP
+
+`ninja` extra 가 있어야 한다. `api.add_router("kit/documents/", sandcorp_kit.documents.http.router(<요청 → 주체>))` 하나에 발행자 길과 서명자 길이 모두 있다([`core.md`](core.md) 「HTTP(django-ninja)」). 서명자 길은 앱 `NinjaAPI` 의 전역 `auth`·`throttle` 을 물려받지 않고 CSRF 를 걸지 않으며, 성공 응답에 `Cache-Control: no-store`·`Referrer-Policy: no-referrer`·`X-Robots-Tag: noindex` 를 싣는다. 열람 증표는 `X-Sign-Access` 머리로 받는다(없으면 403). PDF 두 길과 서명 화면(HTML + CSP)은 JSON 이 아닌 직접 응답이다. 앱 뷰가 같은 모양을 내려면 `documents.serialize.document_json`·`request_json`(ninja 없이 import)을 쓴다.
+
 ## 모델 `Document`
 
 `TenantScoped`. `id`(ULID)·`type`(템플릿 key)·`key`(멱등 키)·`year`·`seq`·`number`·`ref`(앱이 찾는 값)·`template_version`·`data`(JSON 스냅숏, secret)·`status`·`file`(`StoredFile`)·`sha256`·`pages`·`render_attempts`·`render_error`·`created_by`·`created_at`·`issued_at`·`void_at`·`void_reason`.
@@ -58,7 +62,7 @@ Pretendard(Regular·Bold OTF, SIL OFL)를 휠에 내장하고 `kit-static:` 으�
 
 ### 전이표
 
-`draft`(번호를 받음, PDF 없음) → `issued`(PDF·해시 있음), `issued` → `issued`(`reissue`, 판이 오름), `issued` → `signed`(서명 완료본이 만들어짐), `draft`·`issued`·`signed` → `void`(번호는 남고 다시 쓰이지 않는다). 표: [`vectors/documents/transitions.json`](../vectors/documents/transitions.json). 상태는 조건부 UPDATE 로만 쓴다.
+`draft`(번호를 받음, PDF 없음) → `issued`(PDF·해시 있음), `issued` → `issued`(`reissue`, 판이 오름), `issued` → `signed`(서명 완료본이 만들어짐), `draft`·`issued` → `void`(번호는 남고 다시 쓰이지 않는다, 서명을 마친 문서는 무효로 하지 않는다). 표: [`vectors/documents/transitions.json`](../vectors/documents/transitions.json). 상태는 조건부 UPDATE 로만 쓴다.
 
 ## 발행 `issue(principal, type, data, *, key, ref="")`
 
