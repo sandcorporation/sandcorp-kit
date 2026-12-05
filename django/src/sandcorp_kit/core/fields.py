@@ -29,7 +29,17 @@ if TYPE_CHECKING:
 
 KIT_FIELDS_ATTR = "kit_fields"
 # 개인정보 표시 종류(M13). 마스킹 규칙은 privacy 앱이 가진다.
-PII_KINDS: tuple[str, ...] = ("name", "phone", "email", "address", "birth", "account", "rrn")
+# `text` 는 자유 서술(문의 본문 등) — 통째로 가린다(길이도 드러내지 않는다).
+PII_KINDS: tuple[str, ...] = (
+    "name",
+    "phone",
+    "email",
+    "address",
+    "birth",
+    "account",
+    "rrn",
+    "text",
+)
 
 
 @dataclass(frozen=True, slots=True)

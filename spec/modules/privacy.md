@@ -4,7 +4,7 @@
 
 ## 표시와 훅
 
-필드에 `FieldRule(pii=<종류>)` — 종류는 `name`·`phone`·`email`·`address`·`birth`·`account`·`rrn`. `read_scope`·`secret` 과 함께 둘 수 있다(`secret` 과는 시스템 점검 오류 `kit_privacy.E003` — 어떤 출력에도 나가지 않는 필드에 표시가 필요 없다). 읽기 스코프(M0 「필드 공개」)가 먼저 걸리고, 읽을 수 있는 필드만 마스킹이 걸린다.
+필드에 `FieldRule(pii=<종류>)` — 종류는 `name`·`phone`·`email`·`address`·`birth`·`account`·`rrn`·`text`(자유 서술 — 통째로 `***`). `read_scope`·`secret` 과 함께 둘 수 있다(`secret` 과는 시스템 점검 오류 `kit_privacy.E003` — 어떤 출력에도 나가지 않는 필드에 표시가 필요 없다). 읽기 스코프(M0 「필드 공개」)가 먼저 걸리고, 읽을 수 있는 필드만 마스킹이 걸린다.
 
 코어는 `PiiPolicy`(`mask`·`scrub_input`·`is_masked`·`on_read`·`on_export`)만 알고, 앱 `kit_privacy` 가 `ready()` 에서 한 번(여러 번 불러도 같은 정책) 설치한다. **privacy 를 설치하지 않으면 표시는 아무 일도 하지 않고** M0 필드 공개 규칙만 돈다(벡터 `core/list-query.json`·`mcp/2025-11-25/model-tools-fields.json` 은 정책 없이 도는 쪽을 고정한다).
 
@@ -33,6 +33,7 @@
 | `birth` | 연도만(여덟 자리 이상), 짧은 꼴은 앞 두 자리 | `1990-**-**` |
 | `account` | 뒤 4자리만, 네 자리 이하는 모두 가림 | `***-***-**6789` |
 | `rrn` | 생년월일 6자리만 | `900101-*******` |
+| `text` | 자유 서술(문의 본문 등) — 통째로 가림, 길이도 드러내지 않는다 | `***` |
 
 ## 해제 — `reveal`
 

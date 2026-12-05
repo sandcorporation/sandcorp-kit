@@ -1,0 +1,172 @@
+openapi: 3.1.0
+info:
+  title: sandcorp-kit inquiry — 문의 접수·관리 목록
+  version: 0.1.0
+  description: >-
+    규약 본문은 spec/modules/inquiry.md. 접수는 익명을 받고(세션 쿠키가 실렸을 때만 CSRF 검사),
+    목록은 스코프 `inquiry.read`(연락처 필드는 `inquiry.read_contact`)가 있어야 한다. 이름·이메일·전화·본문은
+    봉인돼 있어 목록에는 마스킹 값만 나가고, 그 열로는 검색·필터·정렬할 수 없다. 오류 형식은 core.yaml 과 같다.
+tags:
+  - name: inquiry
+paths:
+  /kit/inquiry/submit/:
+    post:
+      tags: [inquiry]
+      operationId: submitInquiry
+      summary: 문의 접수
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Submission"}
+            example: {name: 김하나, email: hana@example.com, body: 수강 일정이 궁금합니다}
+      responses:
+        "201":
+          description: 접수됨(접수 번호는 주지 않는다)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string, const: received}
+        "400":
+          description: >-
+            `rejected`(입력 틀림 — `fields` 에 칸별 `required`·`too_long`·`invalid`) 또는 `invalid_args`
+            (JSON 이 아님·모르는 키 `not_allowed`·문자열 아닌 값 `invalid`) 또는 테넌트 문맥 없음
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403":
+          description: 세션 쿠키가 실렸는데 CSRF 검사를 못 지남(`csrf_failed`)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "405": {description: POST 만 받는다}
+  /kit/inquiry/:
+    get:
+      tags: [inquiry]
+      operationId: listInquiries
+      summary: 문의 관리 목록(최신순)
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - name: filter[kind]
+          in: query
+          required: false
+          schema: {type: string}
+        - name: filter[status]
+          in: query
+          required: false
+          schema: {type: string, enum: [open, answered, closed]}
+        - name: filter[received_at__gte]
+          in: query
+          required: false
+          schema: {type: string, format: date-time}
+        - name: filter[received_at__lte]
+          in: query
+          required: false
+          schema: {type: string, format: date-time}
+        - name: filter[submitter_sub]
+          in: query
+          required: false
+          schema: {type: string}
+        - name: sort
+          in: query
+          required: false
+          description: "`received_at`·`kind`·`status`(앞에 `-` 이면 내림차순). 기본 `-received_at`"
+          schema: {type: string}
+        - name: page
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1}
+        - name: page_size
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1}
+      responses:
+        "200":
+          description: >-
+            마스킹한 값만. `name`·`email`·`phone` 은 `inquiry.read_contact` 가 있을 때만 들어 있다.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/InquiryPage"}
+              example:
+                items:
+                  - id: 01JEXAMPLE0000000000000000
+                    kind: general
+                    status: open
+                    received_at: "2026-12-05T01:00:00Z"
+                    submitter_sub: ""
+                    name: 김*나
+                    email: ha***@example.com
+                    phone: 010-****-5678
+                    body: "***"
+                total: 1
+                page: 1
+                page_size: 50
+        "400":
+          description: >-
+            `invalid_filter` — 봉인 열(`name`·`email`·`phone`·`body`)이나 읽을 수 없는 필드로 필터·정렬,
+            선언하지 않은 키, `q`
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401": {description: 로그인이 없다}
+        "403":
+          description: 스코프 `inquiry.read` 가 없다
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+components:
+  parameters:
+    X-Tenant:
+      name: X-Tenant
+      in: header
+      required: false
+      description: 다중 테넌트에서 테넌트 slug(spec/modules/core.md 「요청 해석」)
+      schema: {type: string}
+  schemas:
+    Error:
+      type: object
+      required: [error, message, fields]
+      properties:
+        error: {type: string}
+        message: {type: string}
+        fields:
+          type: object
+          additionalProperties: {type: array, items: {type: string}}
+    Submission:
+      type: object
+      required: [name, body]
+      additionalProperties: false
+      description: 이메일·전화 중 하나는 있어야 한다
+      properties:
+        name: {type: string, minLength: 1, maxLength: 100}
+        email: {type: string}
+        phone: {type: string}
+        body: {type: string, minLength: 1}
+        kind: {type: string}
+    InquiryPage:
+      type: object
+      required: [items, total, page, page_size]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, kind, status, received_at, submitter_sub, body]
+            properties:
+              id: {type: string}
+              kind: {type: string}
+              status: {type: string, enum: [open, answered, closed]}
+              received_at: {type: string, format: date-time}
+              submitter_sub: {type: string}
+              name: {type: string, description: "마스킹 값 — `inquiry.read_contact` 일 때만"}
+              email: {type: string, description: "마스킹 값 — `inquiry.read_contact` 일 때만"}
+              phone: {type: string, description: "마스킹 값 — `inquiry.read_contact` 일 때만"}
+              body: {type: string, description: 마스킹 값(`***`)}
+        total: {type: integer}
+        page: {type: integer}
+        page_size: {type: integer}

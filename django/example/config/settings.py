@@ -28,6 +28,7 @@ INSTALLED_APPS = [
     "sandcorp_kit.commerce",
     "sandcorp_kit.documents",
     "sandcorp_kit.privacy",
+    "sandcorp_kit.inquiry",
     "booking",
     "public",
 ]

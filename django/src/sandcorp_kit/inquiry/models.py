@@ -1,0 +1,54 @@
+"""`Inquiry`(spec/modules/inquiry.md 「모델」).
+
+이름·이메일·전화·본문은 처음부터 봉인한 열(`EncryptedField`)이다 — 평문이 어느 열에도 없다.
+`status` 는 `states.INQUIRIES` 전이표로만 쓴다. 회원 모델 FK 를 두지 않는다(`submitter_sub`).
+"""
+
+from __future__ import annotations
+
+from typing import ClassVar
+
+from django.db import models
+
+from sandcorp_kit.core.encfields import EncryptedField
+from sandcorp_kit.core.fields import FieldRule, FieldRules
+from sandcorp_kit.core.ids import new_ulid
+from sandcorp_kit.core.models import TenantScoped
+
+SCOPE_READ = "inquiry.read"
+SCOPE_READ_CONTACT = "inquiry.read_contact"
+
+
+class Inquiry(TenantScoped):
+    class Status(models.TextChoices):
+        OPEN = "open"
+        ANSWERED = "answered"
+        CLOSED = "closed"
+
+    id = models.CharField(primary_key=True, max_length=26, default=new_ulid, editable=False)
+    # 회원이면 주체 `sub`, 익명이면 빈 글자.
+    submitter_sub = models.CharField(max_length=191, blank=True, default="")
+    name = EncryptedField(blank=True, default="")
+    email = EncryptedField(blank=True, default="")
+    phone = EncryptedField(blank=True, default="")
+    body = EncryptedField(blank=True, default="")
+    kind = models.CharField(max_length=32)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.OPEN)
+    received_at = models.DateTimeField()
+
+    # 연락처(이름·이메일·전화)는 `inquiry.read_contact` 가 있어야 보인다. 모두 마스킹해 내보낸다.
+    kit_fields: ClassVar[FieldRules] = {
+        "name": FieldRule(read_scope=SCOPE_READ_CONTACT, pii="name"),
+        "email": FieldRule(read_scope=SCOPE_READ_CONTACT, pii="email"),
+        "phone": FieldRule(read_scope=SCOPE_READ_CONTACT, pii="phone"),
+        "body": FieldRule(pii="text"),
+    }
+
+    class Meta:
+        indexes = [  # noqa: RUF012 — Django Meta
+            models.Index(fields=["tenant", "status", "received_at"], name="kit_inquiry_status"),
+            models.Index(fields=["tenant", "received_at"], name="kit_inquiry_received"),
+        ]
+
+    def __str__(self) -> str:
+        return self.pk

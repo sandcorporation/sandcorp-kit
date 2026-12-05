@@ -93,6 +93,11 @@ def mask_rrn(value: str) -> str:
     return _star_digits_after(value, 6)
 
 
+def mask_text(value: str) -> str:
+    """자유 서술(문의 본문 등) — 통째로 `***` (길이도 드러내지 않는다)."""
+    return "***"
+
+
 RULES: dict[str, Rule] = {
     "name": mask_name,
     "phone": mask_phone,
@@ -101,6 +106,7 @@ RULES: dict[str, Rule] = {
     "birth": mask_birth,
     "account": mask_account,
     "rrn": mask_rrn,
+    "text": mask_text,
 }
 assert set(RULES) == set(PII_KINDS)
 
