@@ -1,4 +1,4 @@
-"""시스템 점검 — `kit_usage.E001`(규칙 선언)·`E002`(캐시 길)·`E003`(HTTP 경로 표)
+"""시스템 점검 — `kit_usage.E001`(규칙 선언)·`E002`(캐시 길)·`E003`(HTTP 경로 표)·`E004`(표시 환율)
 (spec/modules/usage.md)."""
 
 from __future__ import annotations
@@ -12,7 +12,12 @@ from django.core.exceptions import ImproperlyConfigured
 
 from sandcorp_kit.core.state import conf as state_conf
 from sandcorp_kit.usage import routes
-from sandcorp_kit.usage.conf import BACKEND_CACHE, REQUESTS_BACKENDS, usage_settings
+from sandcorp_kit.usage.conf import (
+    BACKEND_CACHE,
+    REQUESTS_BACKENDS,
+    display_krw_per_usd,
+    usage_settings,
+)
 from sandcorp_kit.usage.rules import load
 
 
@@ -58,3 +63,14 @@ def check_requests_backend(
 def check_routes(app_configs: Sequence[AppConfig] | None, **kwargs: object) -> list[CheckMessage]:
     """경로 표 항목의 칸·`prefix`·`keys` 출처."""
     return [Error(message, id="kit_usage.E003") for message in routes.table_problems()]
+
+
+@register()
+def check_display_rate(
+    app_configs: Sequence[AppConfig] | None, **kwargs: object
+) -> list[CheckMessage]:
+    """`DISPLAY_KRW_PER_USD` 는 설정했다면 0 보다 큰 수 — 표시용 환율일 뿐이다."""
+    if "DISPLAY_KRW_PER_USD" not in usage_settings() or display_krw_per_usd() is not None:
+        return []
+    value = usage_settings()["DISPLAY_KRW_PER_USD"]
+    return [Error(f"USAGE['DISPLAY_KRW_PER_USD'] 는 0 보다 큰 수: {value!r}", id="kit_usage.E004")]

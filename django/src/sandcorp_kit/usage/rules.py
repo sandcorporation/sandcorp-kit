@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from fnmatch import fnmatchcase
 from typing import Any, cast
 
@@ -237,7 +237,43 @@ def rules() -> list[Rule]:
     return effective
 
 
-def limit_of(rule: Rule) -> int:
-    """지금 적용되는 한도 값. 테넌트별 값(`UsageLimit`)이 없는 이 판에서는 규칙의 기본값이다 —
-    읽기 순서 테넌트 → 설정 → 코드의 자리(설정 덮어쓰기는 `load` 가 이미 규칙에 반영했다)."""
-    return rule.limit
+@dataclass(frozen=True, slots=True)
+class Applied:
+    """테넌트에 적용되는 규칙 하나 — 값(`limit`·`mode`·`enabled`)과 그 출처.
+
+    읽기 순서는 테넌트 행(`UsageLimit`) → 설정(`USAGE["RULES"]`) → 코드 기본값이다. 앞 둘째·셋째는
+    `load` 가 이미 `rule` 에 합쳤으므로 여기서는 테넌트 행이 있느냐만 가른다.
+    """
+
+    rule: Rule
+    enabled: bool
+    source: str  # `tenant`(테넌트 행) | `default`(설정·코드)
+    version: int
+
+
+SOURCE_TENANT = "tenant"
+SOURCE_DEFAULT = "default"
+
+
+def applied() -> list[Applied]:
+    """효과 규칙에 문맥 테넌트의 값을 덮은 목록(꺼진 규칙 포함) — 규칙 key 순서.
+
+    한도는 호출마다 읽으므로 값을 바꾸면 다음 호출부터 적용된다. 테넌트 값 읽기는 한 번의
+    질의(테넌트 행 전부)다."""
+    from sandcorp_kit.usage.models import UsageLimit
+
+    tenant_rows = {row.rule_key: row for row in UsageLimit.objects.all()}
+    found: list[Applied] = []
+    for rule in rules():
+        row = tenant_rows.get(rule.key)
+        if row is None:
+            found.append(Applied(rule, True, SOURCE_DEFAULT, 0))
+        else:
+            overridden = replace(rule, limit=row.limit, mode=row.mode)
+            found.append(Applied(overridden, row.enabled, SOURCE_TENANT, row.version))
+    return found
+
+
+def active_rules() -> list[Rule]:
+    """한도가 지금 이 테넌트에 걸리는 규칙 — 테넌트 값을 덮고 꺼진 규칙은 뺀다."""
+    return [entry.rule for entry in applied() if entry.enabled]

@@ -69,6 +69,8 @@ class UsageCounter(TenantScoped):
     used = models.BigIntegerField(default=0)
     # 창이 끝나는 시각 — `Retry-After`·`prune` 의 기준. 누적 창은 없음.
     window_end = models.DateTimeField(null=True)
+    # soft 규칙이 이 창에서 한도를 넘어 경보를 낸 시각 — 창마다 한 번(`NULL` 인 행만 표시한다).
+    warned_at = models.DateTimeField(null=True)
 
     class Meta:
         constraints = [  # noqa: RUF012 — Django Meta
@@ -80,3 +82,28 @@ class UsageCounter(TenantScoped):
 
     def __str__(self) -> str:
         return f"{self.rule_key}/{self.scope_key}/{self.window_key}: {self.used}"
+
+
+class UsageLimit(TenantScoped):
+    """테넌트별 한도 값 — 규칙의 모양(범위·측정값·창)은 배포 선언이고 **값**만 테넌트마다 바꾼다.
+
+    `(tenant, rule_key)` 유일. 읽기 순서는 이 행 → 설정(`USAGE["RULES"]`) → 코드 기본값이고
+    한도는 호출마다 읽어서 쓰므로 바꾸면 다음 호출부터 적용된다. 쓰기는 `limits.set_limit` 하나 —
+    행 잠금 → `version + 1` → 감사 한 행(같은 트랜잭션).
+    """
+
+    rule_key = models.CharField(max_length=100)
+    # 규칙이 세는 값의 단위(요청 수·토큰·마이크로달러) — `Rule.limit` 과 같다.
+    limit = models.BigIntegerField()
+    mode = models.CharField(max_length=8)
+    enabled = models.BooleanField(default=True)
+    version = models.PositiveIntegerField(default=1)
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(fields=["tenant", "rule_key"], name="kit_usage_limit_key")
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.rule_key}: {self.limit} {self.mode}{'' if self.enabled else ' (off)'}"

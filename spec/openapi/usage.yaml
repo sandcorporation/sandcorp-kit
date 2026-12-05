@@ -1,0 +1,204 @@
+openapi: 3.1.0
+info:
+  title: sandcorp-kit usage — 사용량 집계·한도 값
+  version: 0.1.0
+  description: >-
+    규약 본문은 spec/modules/usage.md. 데모(django/example)는 `/kit/usage/` 아래에 둔다.
+    한도 값 쓰기는 키트 웹 세션·OAuth 로 로그인한 사람만 — AI·MCP·작업 주체는 403 `forbidden`.
+    `*_krw` 는 설정 `USAGE["DISPLAY_KRW_PER_USD"]` 가 있을 때만 붙는 표시용 값이다. 오류 형식은 core.yaml 과 같다.
+tags:
+  - name: usage
+paths:
+  /kit/usage/summary:
+    get:
+      tags: [usage]
+      operationId: getUsageSummary
+      summary: 일 버킷 집계(합계 또는 묶음별 합)
+      description: "`usage.read` 필요"
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - name: "filter[date__gte]"
+          in: query
+          required: false
+          schema: {type: string, format: date}
+        - name: "filter[date__lte]"
+          in: query
+          required: false
+          schema: {type: string, format: date}
+        - name: "filter[call_type]"
+          in: query
+          required: false
+          schema: {type: string}
+        - name: "filter[model]"
+          in: query
+          required: false
+          schema: {type: string}
+        - name: "filter[subject]"
+          in: query
+          required: false
+          schema: {type: string}
+        - name: "filter[source]"
+          in: query
+          required: false
+          schema: {type: string}
+        - name: group_by
+          in: query
+          required: false
+          description: 쉼표로 이은 묶음 칸. `sort` 와 같이 쓰면 400 `invalid_filter`.
+          schema: {type: string, example: "date,call_type,model"}
+      responses:
+        "200":
+          description: 합계와(`group_by` 가 있으면) 묶음별 합
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [total]
+                properties:
+                  total: {$ref: "#/components/schemas/Totals"}
+                  groups:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: "#/components/schemas/Totals"
+                        - type: object
+                          required: [key]
+                          properties:
+                            key:
+                              type: object
+                              additionalProperties: {type: [string, "null"]}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /kit/usage/limits:
+    get:
+      tags: [usage]
+      operationId: listUsageLimits
+      summary: 효과 규칙·값·출처와 테넌트 범위 카운터
+      description: "`usage.read` 필요"
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+      responses:
+        "200":
+          description: 규칙 목록과 지금 창의 카운터
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, counters]
+                properties:
+                  data: {type: array, items: {$ref: "#/components/schemas/Rule"}}
+                  counters: {type: array, items: {$ref: "#/components/schemas/Counter"}}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /kit/usage/limits/{rule_key}:
+    put:
+      tags: [usage]
+      operationId: putUsageLimit
+      summary: 테넌트의 규칙 값을 바꾼다(감사 한 행)
+      description: >-
+        `usage.manage` 필요. 값이 그대로면 쓰지 않는다. `version` 을 주면 읽은 판과 다를 때 409
+        `usage_limit_conflict`(값이 아직 없으면 0).
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - name: rule_key
+          in: path
+          required: true
+          schema: {type: string, example: chat.tenant.day}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [limit, reason]
+              additionalProperties: false
+              properties:
+                limit: {type: integer, minimum: 0}
+                mode: {type: string, enum: [hard, soft], description: 생략하면 지금 모드}
+                enabled: {type: boolean, default: true}
+                reason: {type: string, minLength: 1, maxLength: 200}
+                version: {type: integer, minimum: 0}
+      responses:
+        "200":
+          description: 바뀐(또는 그대로인) 값
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LimitValue"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+components:
+  parameters:
+    X-Tenant:
+      name: X-Tenant
+      in: header
+      required: false
+      description: 다중 테넌트에서 테넌트 slug(spec/modules/core.md 「요청 해석」)
+      schema: {type: string}
+  responses:
+    Error:
+      description: 오류 형식(core.yaml)
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+          example: {error: insufficient_scope, message: 권한이 없다, fields: {}}
+  schemas:
+    Error:
+      type: object
+      required: [error, message, fields]
+      properties:
+        error: {type: string}
+        message: {type: string}
+        fields:
+          type: object
+          additionalProperties: {type: array, items: {type: string}}
+    Totals:
+      type: object
+      required:
+        [requests, input_tokens, output_tokens, cached_tokens, cost_usd, unpriced_requests, incomplete]
+      properties:
+        requests: {type: integer}
+        input_tokens: {type: integer}
+        output_tokens: {type: integer}
+        cached_tokens: {type: integer}
+        cost_usd: {type: string, description: USD 10진 문자열(단가 없는 호출은 더하지 않는다), example: "0.004200"}
+        unpriced_requests: {type: integer, description: 단가를 몰라 비용을 더하지 못한 호출 수}
+        incomplete: {type: boolean, description: 가져온 불완전 행이 합에 들어 있으면 참}
+        cost_krw: {type: string, description: 표시용 원 단위 환산(설정이 있을 때만), example: "6"}
+    Rule:
+      type: object
+      required: [rule, scope, measure, window, entry, limit, mode, enabled, source, version]
+      properties:
+        rule: {type: string}
+        scope: {type: string}
+        measure: {type: string}
+        window: {type: string, enum: [minute, day, month, total]}
+        entry: {type: [string, "null"]}
+        call_types: {type: [array, "null"], items: {type: string}}
+        models: {type: [array, "null"], items: {type: string}}
+        limit: {type: integer}
+        mode: {type: string, enum: [hard, soft]}
+        enabled: {type: boolean}
+        source: {type: string, enum: [tenant, default]}
+        version: {type: integer, description: 테넌트 값이 없으면 0}
+    Counter:
+      type: object
+      required: [rule, window, window_key, used, window_end]
+      properties:
+        rule: {type: string}
+        window: {type: string}
+        window_key: {type: string}
+        used: {type: integer}
+        window_end: {type: [string, "null"], format: date-time}
+    LimitValue:
+      type: object
+      required: [rule, limit, mode, enabled, version, updated_at]
+      properties:
+        rule: {type: string}
+        limit: {type: integer}
+        mode: {type: string, enum: [hard, soft]}
+        enabled: {type: boolean}
+        version: {type: integer}
+        updated_at: {type: string, format: date-time}

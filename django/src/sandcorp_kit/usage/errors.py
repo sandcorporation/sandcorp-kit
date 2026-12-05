@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from sandcorp_kit.core.errors import FieldErrors, Rejected, Transient
+from sandcorp_kit.core.errors import Conflict, FieldErrors, Rejected, Transient
 
 
 class UsageLimitExceeded(Rejected):
@@ -82,3 +82,17 @@ class UsageUnavailable(Transient):
         extra: Mapping[str, str] | None = None,
     ) -> None:
         super().__init__(message, code=code, fields=fields, extra=extra, retry_after=1)
+
+
+class UnknownRule(Rejected):
+    """`set_limit` 의 규칙 `key` 가 선언에 없다 — 400 `unknown_rule`(`fields.rule_key`)."""
+
+    code = "unknown_rule"
+    status = 400
+
+
+class LimitConflict(Conflict):
+    """`set_limit` 의 `version` 이 지금 값과 다르다(남이 먼저 바꿈) — 409 `usage_limit_conflict`."""
+
+    code = "usage_limit_conflict"
+    status = 409

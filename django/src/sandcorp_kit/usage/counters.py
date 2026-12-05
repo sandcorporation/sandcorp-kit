@@ -35,7 +35,7 @@ from sandcorp_kit.usage.conf import BACKEND_CACHE, requests_backend
 from sandcorp_kit.usage.context import NONE_KEY, Call, scope_key
 from sandcorp_kit.usage.errors import LimitKeyMissing, UsageLimitExceeded
 from sandcorp_kit.usage.models import UsageCounter
-from sandcorp_kit.usage.rules import ENTRY_CALL, REQUESTS, SOFT, Rule, limit_of, rules
+from sandcorp_kit.usage.rules import ENTRY_CALL, REQUESTS, SOFT, Rule, active_rules
 from sandcorp_kit.usage.windows import MINUTE, retry_after, window_of
 
 TENANT_SCOPE_KEY = NONE_KEY
@@ -45,7 +45,7 @@ def _applicable(entry: str, call_type: str, model: str) -> list[Rule]:
     """이 입구가 세는 요청 수 규칙 중 이 호출에 맞는 것 — 규칙 키 순서."""
     return [
         rule
-        for rule in rules()
+        for rule in active_rules()
         if rule.measure == REQUESTS and rule.entry == entry and rule.counts(call_type, model)
     ]
 
@@ -65,7 +65,7 @@ def _hits(entry: str, call: Call, moment: datetime) -> list[Hit]:
                 continue
             raise LimitKeyMissing("한도 키가 없다", rule=rule.key)
         window = window_of(rule.window, moment)
-        found.append(Hit(rule, key, window, limit_of(rule), cached and rule.window == MINUTE))
+        found.append(Hit(rule, key, window, rule.limit, cached and rule.window == MINUTE))
     return sorted(found, key=lambda hit: (hit.rule.key, hit.scope_key))
 
 
@@ -108,6 +108,9 @@ def consume(
         for hit in fast:  # 캐시는 마지막 — 실패하면 위의 DB 쪽이 롤백된다
             if not cachepath.count(hit):
                 raise _exceeded(hit, moment)
+        for hit in stored:  # 경보는 마지막 — 롤백될 호출은 경보도 내지 않는다
+            if hit.soft:
+                _warn_once(hit)
 
 
 def _consume_one(hit: Hit) -> bool:
@@ -125,6 +128,14 @@ def _consume_one(hit: Hit) -> bool:
     return bool(scoped_update(rows, used=F("used") + 1))
 
 
+def _warn_once(hit: Hit) -> None:
+    """soft 규칙이 이 창에서 한도를 처음 넘었으면 `warned_at` 을 표시하고 경보 한 번. 표시는 조건부
+    UPDATE 한 문장이라(`warned_at IS NULL AND used > limit`) 동시 호출 중 하나만 1행을 얻는다."""
+    rows = UsageCounter.objects.filter(**_key(hit), warned_at__isnull=True, used__gt=hit.limit)
+    if scoped_update(rows, warned_at=now()):
+        cachepath.warn(hit)
+
+
 def observe(call_type: str, model: str, *, at: datetime, subject: str = "") -> None:
     """`record` 쪽 — `entry=call` 요청 수 규칙의 카운터에 조건 없이 1 을 더한다."""
     for hit in _hits(ENTRY_CALL, Call(call_type, model, subject), at):
@@ -132,6 +143,8 @@ def observe(call_type: str, model: str, *, at: datetime, subject: str = "") -> N
             cachepath.observed(hit)
         else:
             add(UsageCounter, _key(hit), {"used": 1}, defaults={"window_end": hit.window.end})
+            if hit.soft:
+                _warn_once(hit)
 
 
 def check(

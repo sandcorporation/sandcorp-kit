@@ -80,3 +80,10 @@
 
 - `privacy.data.revealed` — 단건: `model`(`app.Model`), `fields`(필드 이름), `id`(내부 기본 키). 묶음(내보내기 원문 `reveal=1`): `model`, `fields`, `count`(`id` 없음). 접속기록·감사 행과 한 트랜잭션 안. 단건은 aggregate 가 대상 행, actor 는 열람한 주체. 원문·사유는 싣지 않는다. 이름은 `<모듈>.<대상>.<과거형>` 규칙 때문에 설계의 `privacy.revealed` 를 세 마디로 늘렸다.
 - `privacy.data.purged` — `policy`(보관 정책 이름, 법정 보관 만료분은 `legal_hold.expired`), `model`(`app.Model`, 만료분은 `*`), `count`. 정책별 파기 한 배치의 DB 트랜잭션 안. 정보주체 식별자·값은 싣지 않는다(원장에만 내부 키가 있다).
+
+## 사용량 신호 — 동기 Django 신호 (`emit` 아님)
+
+`sandcorp_kit.usage.signals` 의 신호다. 같은 트랜잭션 안에서 보내고 outbox·저장소 사건 흐름을 타지 않는다(spec/modules/usage.md).
+
+- `usage.limit.warned` — `tenant_id`, `rule`(규칙 key), `scope_key`, `window`, `window_key`. soft 규칙이 한도를 넘은 순간, 창마다 한 번(DB 길은 `UsageCounter.warned_at` 조건부 UPDATE 가 1행일 때, 캐시 길은 `KitCache.add` 가 참일 때). 받는 쪽 오류는 호출을 막지 않는다.
+- `usage.limit.changed` — `tenant_id`, `rule`, `before`·`after`(`{limit, mode, enabled}`), `version`, `by`(쓴 주체 `sub`). `set_limit` 이 값을 바꾼 트랜잭션 안(값이 그대로면 보내지 않는다). 감사 행(`usage.limit.changed`)과 한 쌍이다.

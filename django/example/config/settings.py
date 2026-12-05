@@ -216,6 +216,8 @@ SANDCORP_KIT = {
     # 사용량·한도(spec/modules/usage.md). 규칙 선언은 앱의 `usage.py`(`booking/usage.py`).
     "USAGE": {
         "TZ": "Asia/Seoul",
+        # 응답의 원화 칸(`*_krw`) 표시용 환율 하나 — 저장·한도·집계는 USD(실시간 환율 조회는 없다).
+        "DISPLAY_KRW_PER_USD": 1400,
         # USD / 100만 토큰. 표에 없는 모델은 비용을 모른다(`unpriced_requests`).
         "PRICES": {
             "fake:demo-small": {"input": 3, "output": 15, "cached": 0.3},
@@ -301,6 +303,8 @@ SANDCORP_KIT = {
                     "ai.read",
                     "ai.approve",
                     "ai.manage",
+                    "usage.read",
+                    "usage.manage",
                     "inquiry.*",
                     "payments.*",
                     "commerce.*",

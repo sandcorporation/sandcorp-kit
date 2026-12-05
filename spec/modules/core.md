@@ -1101,6 +1101,8 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | http | `usage_limit_exceeded` | 429 | `usage.errors.UsageLimitExceeded` | `Retry-After`(누적 창은 없음) |  | `rule`, `window` | `core/compat/errors/http.json#usage_errors_UsageLimitExceeded` |
 | http | `limit_key_missing` | 400 | `usage.errors.LimitKeyMissing` |  |  | `rule` | `core/compat/errors/http.json#usage_errors_LimitKeyMissing` |
 | http | `usage_unavailable` | 503 | `usage.errors.UsageUnavailable` | `Retry-After: 1` |  |  | `core/compat/errors/http.json#usage_errors_UsageUnavailable` |
+| http | `unknown_rule` | 400 | `usage.errors.UnknownRule` |  |  |  | `core/compat/errors/http.json#usage_errors_UnknownRule` |
+| http | `usage_limit_conflict` | 409 | `usage.errors.LimitConflict` |  |  |  | `core/compat/errors/http.json#usage_errors_LimitConflict` |
 | http | `internal_error` | 500 | `직접: core/errors.py` |  | 운영 로그·알림 `kit_ops_alert` |  | `core/config-errors.json#http_config_error` |
 | webhook | `invalid_signature` | 401 | `직접: notify/webhooks.py` |  | 보안 기록 `notify.webhook` |  | `core/compat/errors/direct.json#webhook_bad_signature` |
 | webhook | `not_found` | 404 | `직접: notify/webhooks.py` |  |  |  | `core/compat/errors/direct.json#webhook_unknown_endpoint` |

@@ -14,15 +14,18 @@ from typing import Any
 import pytest
 from django.db import connection
 
+from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import Transient
 from sandcorp_kit.core.models import Tenant
+from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.usage import add as add_module
-from sandcorp_kit.usage import counters, service
-from sandcorp_kit.usage.errors import UsageLimitExceeded
-from sandcorp_kit.usage.models import UsageBucket, UsageCounter
+from sandcorp_kit.usage import counters, limits, service
+from sandcorp_kit.usage.errors import LimitConflict, UsageLimitExceeded
+from sandcorp_kit.usage.models import UsageBucket, UsageCounter, UsageLimit
 from sandcorp_kit.usage.rules import ENTRY_HTTP, Rule
+from sandcorp_kit.usage.signals import limit_warned
 from tests.usage_helpers import NOON, principal, usage_rules
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -173,3 +176,89 @@ def test_concurrent_multi_counter_consumes_roll_back_as_a_whole(hanbit: Tenant) 
     assert [r for r in results if r is not None] == []
     assert (outcomes.count("pass"), outcomes.count("block")) == (5, THREADS - 5)
     assert used == {"a.tenant.day": 5, "b.tenant.month": 5}
+
+
+def _admin(tenant: Tenant) -> Principal:
+    return Principal(
+        iss="kit:session",
+        sub="admin",
+        kind="user",
+        via="web",
+        user_id="admin",
+        tenant_id=tenant.pk,
+        scopes=frozenset({"usage.manage"}),
+    )
+
+
+def test_concurrent_first_set_limit_makes_one_row_and_one_audit_per_change(
+    hanbit: Tenant,
+) -> None:
+    """행이 아직 없는 규칙에 값이 다른 쓰기가 동시에 — 행은 하나, 판은 쓰기 수, 감사도 그만큼."""
+    rule = Rule("chat.tenant.day", limit=2, entry="http")
+    who = _admin(hanbit)
+    counter = iter(range(10, 10 + THREADS))
+    values: dict[int, int] = {}
+    lock = threading.Lock()
+
+    def write() -> None:
+        with lock:  # 교착으로 다시 불려도 스레드마다 값은 하나
+            me = threading.get_ident()
+            if me not in values:
+                values[me] = next(counter)
+            value = values[me]
+        limits.set_limit(who, "chat.tenant.day", limit=value, reason="경합")
+
+    with usage_rules(rule):
+        results = _parallel(hanbit, write)
+        with with_tenant(hanbit):
+            row = UsageLimit.objects.get()
+            audits = AuditEvent.objects.filter(action=limits.ACTION).count()
+    assert [r for r in results if r is not None] == []
+    assert (row.version, audits) == (THREADS, THREADS)
+
+
+def test_concurrent_first_set_limit_with_version_zero_lets_exactly_one_through(
+    hanbit: Tenant,
+) -> None:
+    rule = Rule("chat.tenant.day", limit=2, entry="http")
+    who = _admin(hanbit)
+    counter = iter(range(10, 10 + THREADS))
+    values: dict[int, int] = {}
+    lock = threading.Lock()
+
+    def write() -> None:
+        with lock:  # 교착으로 다시 불려도 스레드마다 값은 하나
+            me = threading.get_ident()
+            if me not in values:
+                values[me] = next(counter)
+            value = values[me]
+        limits.set_limit(who, "chat.tenant.day", limit=value, reason="경합", version=0)
+
+    with usage_rules(rule):
+        results = _parallel(hanbit, write)
+        with with_tenant(hanbit):
+            row = UsageLimit.objects.get()
+    assert [r for r in results if r is None] != []
+    assert all(r is None or isinstance(r, LimitConflict) for r in results)
+    assert sum(r is None for r in results) == 1 and row.version == 1
+
+
+def test_concurrent_soft_consumes_alert_exactly_once(hanbit: Tenant) -> None:
+    soft = Rule("chat.tenant.day", limit=3, entry="http", mode="soft")
+    seen: list[str] = []
+    lock = threading.Lock()
+
+    def receiver(sender: object, **kwargs: Any) -> None:
+        with lock:
+            seen.append(kwargs["rule"])
+
+    limit_warned.connect(receiver)
+    try:
+        with usage_rules(soft):
+            results = _parallel(hanbit, lambda: counters.consume(ENTRY_HTTP, "chat"))
+            with with_tenant(hanbit):
+                used = UsageCounter.objects.get().used
+    finally:
+        limit_warned.disconnect(receiver)
+    assert [r for r in results if r is not None] == []
+    assert (used, seen) == (THREADS, ["chat.tenant.day"])

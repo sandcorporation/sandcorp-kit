@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from decimal import Decimal, InvalidOperation
 from typing import cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -38,3 +39,17 @@ def requests_backend() -> str:
     로 센다). 모르는 값은 `kit_usage.E002` 가 기동 때 잡고, 그래도 오면 DB(정본 쪽)로 읽는다."""
     value = usage_settings().get("REQUESTS_BACKEND", BACKEND_DB)
     return BACKEND_CACHE if value == BACKEND_CACHE else BACKEND_DB
+
+
+def display_krw_per_usd() -> Decimal | None:
+    """`USAGE["DISPLAY_KRW_PER_USD"]` — 응답에 원화 칸(`*_krw`)을 더하는 표시용 환율 하나.
+    없으면 `None`(원화 칸을 내지 않는다). 저장·한도 판정·집계는 모두 USD 이고 실시간 환율 조회는
+    없다. 틀린 값은 `kit_usage.E004` 가 기동 때 잡고, 그래도 오면 `None` 으로 읽는다."""
+    value = usage_settings().get("DISPLAY_KRW_PER_USD")
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        rate = Decimal(str(value))
+    except InvalidOperation:
+        return None
+    return rate if rate.is_finite() and rate > 0 else None

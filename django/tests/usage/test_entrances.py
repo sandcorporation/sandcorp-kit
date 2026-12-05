@@ -50,6 +50,26 @@ ENTRANCES = {
         "test_entrances.py::test_record_succeeds_and_is_never_rejected",
         "test_entrances.py::test_record_succeeds_and_is_never_rejected",
     ),
+    "값 쓰기 `set_limit`": (
+        "test_usage_limits.py::test_human_with_manage_scope_writes_and_one_audit_row_remains",
+        "test_usage_limits.py::test_machines_cannot_write_even_with_the_scope",
+    ),
+    "`PUT /kit/usage/limits/{규칙 key}`": (
+        "test_usage_limits_http.py::test_put_writes_the_value_with_one_audit_row",
+        "test_usage_limits_http.py::test_put_needs_the_manage_scope_and_a_login",
+    ),
+    "`kit_usage limit set`": (
+        "test_usage_limits_http.py::test_command_set_writes_as_system_with_one_audit_row",
+        "test_usage_limits_http.py::test_command_refusals_write_nothing",
+    ),
+    "`GET /kit/usage/summary`": (
+        "test_usage_limits_http.py::test_summary_total_has_requests_cost_unpriced_and_krw",
+        "test_usage_limits_http.py::test_summary_needs_the_read_scope_and_a_login",
+    ),
+    "`GET /kit/usage/limits`": (
+        "test_usage_limits_http.py::test_limits_list_shows_values_sources_and_the_current_counter",
+        "test_usage_limits_http.py::test_limits_list_needs_the_read_scope",
+    ),
 }
 
 # 입구 → 해당 없음인 이유(이 티켓에는 없는 입구)
@@ -57,7 +77,6 @@ LATER = {
     "ai 호출 `ai.service.run`": "해당 없음 — U05",
     "`usage.reserve` 직접": "해당 없음 — U04",
     "관리 명령·주기 작업": "해당 없음 — U04·U07",
-    "값 쓰기 `set_limit`": "해당 없음 — U03",
 }
 
 HTTP = Rule("chat.tenant.day", limit=2, entry="http", call_types=("chat",))

@@ -17,6 +17,7 @@ from sandcorp_kit.perm.http import perm_urls
 from sandcorp_kit.privacy.http import privacy_urls
 from sandcorp_kit.sheets.http import import_urls
 from sandcorp_kit.storage.http import storage_urls
+from sandcorp_kit.usage.http import usage_urls
 
 urlpatterns = [
     path("", include("sandcorp_kit.core.urls")),
@@ -41,4 +42,5 @@ urlpatterns = [
     path("kit/privacy/", include(privacy_urls(current_principal))),
     path("kit/sheets/", include(import_urls(current_principal))),
     path("kit/storage/", include(storage_urls(current_principal))),
+    path("kit/usage/", include(usage_urls(current_principal))),
 ]
