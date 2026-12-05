@@ -1,7 +1,7 @@
 """`tools/check_clients.py` — 서비스 클라이언트 행의 「유일한 입구」(#175)."""
 
+import ast
 import importlib.util
-import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -86,12 +86,5 @@ def test_allowed_places_are_not_scanned(tmp_path: Path) -> None:
     assert [v.rule for v in check_clients.check_paths([tmp_path])] == ["K001"]
 
 
-def test_the_repository_passes() -> None:
-    done = subprocess.run(
-        [sys.executable, str(ROOT / "tools/check_clients.py"), "src", "example"],
-        cwd=DJANGO,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert (done.returncode, done.stdout) == (0, "")
+def test_the_repository_passes(kit_and_demo_parsed: dict[Path, tuple[str, ast.Module]]) -> None:
+    assert check_clients.check_parsed(kit_and_demo_parsed) == []

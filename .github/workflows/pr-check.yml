@@ -1,6 +1,7 @@
 name: PR 검사
 
 # 문서만 바뀐 PR 은 계획 잡만, 초안 PR 은 가벼운 잡과 경로에 걸린 잡만, 그 밖의 ready PR·main push·수동 실행은 전체 행렬(tools/ci_gate.py).
+# DB 칸은 DB 에 닿는 시험만 돈다(--kit-scope db). DB 없는 시험은 `nodb` 잡이 한 번 돈다(--kit-scope nodb).
 # 모듈 폴더(src·tests)만 바뀐 PR 은 DB 칸의 pytest 가 그 모듈과 그것을 쓰는 모듈·tests/shared 만 돈다(plan 의 pytest_args). 잡·행렬은 그대로.
 on:
   pull_request:
@@ -191,7 +192,7 @@ jobs:
       # 시험끼리 새는지 순서를 바꿔 본다. 시드는 로그 머리(`Using --random-order-seed=…`)에 찍힌다: 실패하면
       # `--random-order-seed=<값>` 으로 재현한다. 순서만 바뀌고 시험·칸은 그대로다.
       - run: >-
-          uv run --no-sync pytest ${{ needs.plan.outputs.pytest_args }} -rs --durations=30 --junitxml=junit.xml --assert=plain
+          uv run --no-sync pytest ${{ needs.plan.outputs.pytest_args }} --kit-scope ${{ matrix.scope }} -rs --durations=30 --junitxml=junit.xml --assert=plain
           ${{ matrix.db == '16' && '--random-order' || '' }}
         env:
           KIT_TEST_WAIT_DB: 127.0.0.1:${{ env.DB_PORT }}
@@ -332,7 +333,7 @@ jobs:
       # 자리에서 상태 파일을 기다린다(KIT_TEST_APT_STATUS, 그 사이 다른 시험이 먼저 돈다, #192). 설치가
       # 실패했으면 그 자리의 시험이 실패한다.
       # `--assert=plain`: assert 재작성(시험 모듈 이백오십여 개의 첫 컴파일)을 끈다(PostgreSQL 칸과 같다, #227).
-      - run: uv run --no-sync pytest ${{ needs.plan.outputs.pytest_args }} -rs --durations=30 --junitxml=junit.xml --assert=plain
+      - run: uv run --no-sync pytest ${{ needs.plan.outputs.pytest_args }} --kit-scope ${{ matrix.scope }} -rs --durations=30 --junitxml=junit.xml --assert=plain
         env:
           KIT_TEST_WAIT_DB: 127.0.0.1:${{ env.DB_PORT }}
           KIT_TEST_APT_STATUS: ${{ runner.temp }}/apt.status
@@ -416,6 +417,60 @@ jobs:
           prune-cache: true
       - run: uv sync --locked --no-default-groups --group dev
       - run: uv run --no-sync pytest tests/shared/test_kit_vendor.py -k design_section_9 --assert=plain
+
+  # DB 에 닿지 않는 시험(--kit-scope nodb)을 한 번 돈다 — DB 칸 다섯은 DB 에 닿는 시험만 돈다(--kit-scope db).
+  # SQLite 메모리(시험 기본값)라 DB 서비스가 없다. Redis·apt(HarfBuzz)는 DB 칸과 같게 백그라운드로 띄운다.
+  nodb:
+    if: needs.plan.outputs.mode != 'docs'
+    name: DB 없는 시험
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    env:
+      KIT_TEST_REDIS_URL: redis://127.0.0.1:6379/0
+    defaults:
+      run:
+        working-directory: django
+    steps:
+      - name: Redis 띄우기(백그라운드)
+        working-directory: .
+        env:
+          REDIS_IMAGE: mirror.gcr.io/library/redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        run: |
+          echo "KIT_TEST_DEADLINE=$(( $(date +%s) + 160 ))" >> "$GITHUB_ENV"  # 한도 3분 - 20초
+          (docker run -d --name ci-redis --network host "$REDIS_IMAGE" --save "" --appendonly no >"$RUNNER_TEMP/ci-redis.log" 2>&1 &)
+      - name: apt 설치(백그라운드)
+        working-directory: .
+        run: |
+          (
+            (sudo apt-get install -yq --no-install-recommends libharfbuzz-subset0 \
+              || (sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends libharfbuzz-subset0)) \
+              > "$RUNNER_TEMP/apt.log" 2>&1
+            echo $? > "$RUNNER_TEMP/apt.status"
+          ) > /dev/null 2>&1 &
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+          save-cache: ${{ github.event_name != 'pull_request' }}
+          prune-cache: true
+      - run: uv sync --locked --no-default-groups --group dev
+      - name: Redis 준비 기다리기
+        run: |
+          for _ in $(seq 600); do
+            [ "$(docker exec ci-redis redis-cli ping 2>/dev/null)" = PONG ] && exit 0
+            sleep 0.1
+          done
+          cat "$RUNNER_TEMP/ci-redis.log"; docker ps -a; exit 1
+      - run: uv run --no-sync pytest ${{ needs.plan.outputs.pytest_args }} --kit-scope nodb -rs --durations=30 --junitxml=junit.xml --assert=plain
+        env:
+          KIT_TEST_APT_STATUS: ${{ runner.temp }}/apt.status
+      - if: always()
+        run: python3 ../tools/junit_report.py junit.xml --top 10 --deadline "$KIT_TEST_DEADLINE" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # 관리자 UI 키트(npm @sandcorp-kit/ui) — pnpm 잠금 그대로 설치. 판은 ui/package.json 의 packageManager(corepack).
   # 패키지 저장소(store)는 pnpm-lock.yaml 해시를 키로 캐시한다(setup-node 의 cache: pnpm 은 잠금 판 밖 pnpm 의 store 경로를 잡아 쓰지 않는다).
@@ -992,11 +1047,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh run cancel ${{ github.run_id }} -R ${{ github.repository }} || true
 
+  cancel-on-fail-nodb:
+    name: 취소 (nodb)
+    needs: nodb
+    if: always() && needs.nodb.result == 'failure' && github.event_name == 'pull_request'
+    runs-on: ubuntu-slim
+    timeout-minutes: 1
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel ${{ github.run_id }} -R ${{ github.repository }} || true
+
   # 행렬 전체의 결과를 모은 필수 검사 하나. 초안은 계획 밖 잡의 건너뜀을 허용, ready 는 불허.
   pr-check:
     name: pr-check
     if: always()
-    needs: [plan, postgres, mysql, extras, ui, web, vendor, ops, design-contract]
+    needs: [plan, postgres, mysql, extras, ui, nodb, web, vendor, ops, design-contract]
     runs-on: ubuntu-slim
     timeout-minutes: 3
     steps:
@@ -1010,7 +1078,7 @@ jobs:
         run: >-
           python3 tools/ci_gate.py verdict --mode "$MODE" --selected "$SELECTED"
           plan="$PLAN" postgres="$POSTGRES" mysql="$MYSQL" extras="$EXTRAS"
-          ui="$UI" web="$WEB" vendor="$VENDOR" ops="$OPS"
+          ui="$UI" nodb="$NODB" web="$WEB" vendor="$VENDOR" ops="$OPS"
           design-contract="$DESIGN_CONTRACT"
         env:
           MODE: ${{ needs.plan.outputs.mode || 'full' }}
@@ -1020,6 +1088,7 @@ jobs:
           MYSQL: ${{ needs.mysql.result }}
           EXTRAS: ${{ needs.extras.result }}
           UI: ${{ needs.ui.result }}
+          NODB: ${{ needs.nodb.result }}
           WEB: ${{ needs.web.result }}
           VENDOR: ${{ needs.vendor.result }}
           OPS: ${{ needs.ops.result }}

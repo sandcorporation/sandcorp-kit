@@ -275,7 +275,8 @@ def test_version_increments_and_each_change_is_one_audit_row(hanbit: Tenant) -> 
         third = _set(hanbit, 5)
     assert (first.pk, second.pk, third.pk) == (first.pk,) * 3
     assert (first.version, second.version, third.version) == (1, 2, 3)
-    assert [a.changes["limit"] for a in _audits()] == [[2, 3], [3, 4], [4, 5]]
+    # 감사 표에는 정렬이 없다 — 행 순서(ULID 가 한 ms 안에서 섞인다)에 기대지 않고 값으로 맞춘다
+    assert sorted(a.changes["limit"] for a in _audits()) == [[2, 3], [3, 4], [4, 5]]
 
 
 def test_same_values_write_nothing_and_send_nothing(hanbit: Tenant) -> None:

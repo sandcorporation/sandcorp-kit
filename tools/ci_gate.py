@@ -9,13 +9,17 @@
          들어 있으면 그 문서의 가벼운 잡(design-contract)도 돈다.
   full   그 밖의 초안 아닌 PR(opened·reopened·ready_for_review·synchronize), `main` push,
          workflow_dispatch. 지원 행렬 전체와 web·vendor 를 돌린다.
-  light  초안 PR. PostgreSQL 16 칸·MySQL 8.4 칸·`extras none`·`ui` 만, 그리고 바뀐 경로가 걸린
+  light  초안 PR. PostgreSQL 16·MySQL 8.4 칸·`extras none`·`ui`·`nodb` 만, 그리고 바뀐 경로가 걸린
          web(데모 웹 Playwright)·vendor(납품 묶음).
+
+DB 칸(`scope`): PostgreSQL·MySQL 칸은 DB 에 닿는 시험만 돈다(`pytest --kit-scope db`, 표시로 수집
+  때 가른다). DB 에 닿지 않는 시험은 DB 칸이 아니라 `nodb` 잡(SQLite 메모리, 서비스 없음)에서 한 번
+  돈다(`--kit-scope nodb`). 초안에서도 돈다.
 
 바뀐 모듈만(`select_tests`, PR 의 모든 모드에서 Django 시험 칸에 걸린다):
   바뀐 파일이 `django/src/sandcorp_kit/<모듈>/**`·`django/tests/<모듈>/**`·문서뿐이면 그 모듈과
   그 모듈을 (거쳐서) 쓰는 모듈의 시험 폴더, 그리고 `tests/shared` 만 돈다(`pytest_args` 출력).
-  코어·마이그레이션·`tests/shared`·`kit_testapp`·conftest·설정·워크플로 같은 그 밖의 경로가 하나라도
+  코어(마이그레이션 포함)·`tests/shared`·`kit_testapp`·conftest·설정·워크플로 같은 경로가 하나라도
   있거나, 걸린 모듈이 전체의 절반을 넘거나, PR 이 아닌 사건(main push·수동 실행)이면 인자가 비고
   전체(`testpaths`, 데모 시나리오 포함)가 돈다. 모듈 그래프는 코드의 import 에서 뽑는다
   (`module_graph`) — 손으로 적은 표가 없다.
@@ -76,6 +80,7 @@ POSTGRES = (
         "group": "django52",
         "db": "15",
         "image": _image("postgres:15"),
+        "scope": "db",
         "light": False,
     },
     {
@@ -84,6 +89,7 @@ POSTGRES = (
         "group": "django60",
         "db": "16",
         "image": _image("postgres:16"),
+        "scope": "db",
         "light": True,
     },
     {
@@ -92,6 +98,7 @@ POSTGRES = (
         "group": "django61",
         "db": "17",
         "image": _image("postgres:17"),
+        "scope": "db",
         "light": False,
     },
 )
@@ -102,6 +109,7 @@ MYSQL = (
         "group": "django52",
         "db": "8.0",
         "image": _image("mysql:8.0"),
+        "scope": "db",
         "light": False,
     },
     {
@@ -110,6 +118,7 @@ MYSQL = (
         "group": "django61",
         "db": "8.4",
         "image": _image("mysql:8.4"),
+        "scope": "db",
         "light": True,
     },
 )
@@ -122,7 +131,7 @@ EXTRAS = (
     {"combo": "privacy", "extras": "--extra privacy", "light": False},
 )
 
-ALWAYS = ("plan", "postgres", "mysql", "extras", "ui")
+ALWAYS = ("plan", "postgres", "mysql", "extras", "ui", "nodb")
 PATH_JOBS: Mapping[str, tuple[str, ...]] = {
     # 시각 기준선은 ui/visual/baseline 에 있다(django/example/web/playwright.config.ts).
     "web": ("ui/**", "django/example/web/**"),
@@ -193,6 +202,7 @@ _LOCAL_ROOTS = ("django/example", "django")
 _UNTRACED = ("config",)
 # 바뀌면 모든 모듈이 흔들리는 모듈 — 이 모듈만 바뀌어도 전체.
 UNIVERSAL = "core"
+CHANGELOG = "django/CHANGELOG.md"
 SHARED = "shared"  # 여러 모듈에 걸친 시험·설정·명세 벡터·저장소 검사. 늘 돈다.
 _MODULE_PATH = re.compile(
     rf"^(?:{re.escape(SRC)}|{re.escape(TESTS)})/(?P<mod>[a-z][a-z0-9_]*)/(?P<rest>.+)$"
@@ -268,6 +278,16 @@ def _scan(
     return frozenset(imported), frozenset(dotted), frozenset(strings)
 
 
+_MIGRATION_LABEL = re.compile(r"""["']kit_([a-z][a-z0-9_]*)["']""")
+
+
+@functools.cache
+def _migration_labels(stamp: tuple[str, int, int]) -> frozenset[str]:
+    """마이그레이션 파일이 앱 라벨(`kit_<모듈>`)로 가리키는 모듈 이름들."""
+    text = Path(stamp[0]).read_text(encoding="utf-8")
+    return frozenset(_MIGRATION_LABEL.findall(text))
+
+
 def module_graph(root: Path = ROOT) -> dict[str, frozenset[str]]:
     """모듈(`django/src/sandcorp_kit/<모듈>/`)마다 그 모듈이 쓰는 다른 모듈. import 에서 뽑는다."""
     base = root / SRC
@@ -279,6 +299,8 @@ def module_graph(root: Path = ROOT) -> dict[str, frozenset[str]]:
         for path in sorted((base / module).rglob("*.py")):
             rel = path.relative_to(base)
             uses[module].update(_kit_imports(_stamp(path), rel.parts[:-1]))
+            if "migrations" in rel.parts:  # 마이그레이션 의존 `("kit_<모듈>", …)` 도 쓰는 관계
+                uses[module].update(_migration_labels(_stamp(path)))
         uses[module] &= set(modules)
         uses[module].discard(module)
     return {m: frozenset(v) for m, v in uses.items()}
@@ -444,15 +466,13 @@ def select_tests(changed: Iterable[str], root: Path = ROOT) -> tuple[str, ...]:
     for path in changed:
         if is_doc(path):
             continue
+        if path == CHANGELOG:  # 시험이 읽지 않는다(납품 묶음은 PATH_JOBS 가 따로 본다)
+            continue
         if path.startswith(EXAMPLE_APP) and not path.startswith(EXAMPLE_WEB):
             example = True
             continue
         hit = _MODULE_PATH.match(path)
         if hit is None or hit["mod"] == UNIVERSAL or hit["mod"] == SHARED:
-            return ()
-        if path.startswith(SRC) and (
-            hit["rest"].startswith("migrations/") or "/migrations/" in hit["rest"]
-        ):
             return ()
         modules.add(hit["mod"])
     graph = module_graph(root)
