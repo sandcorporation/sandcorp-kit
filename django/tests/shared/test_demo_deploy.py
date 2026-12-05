@@ -254,10 +254,12 @@ def test_jenkinsfile_deploys_the_demo_from_production_with_its_own_dir_variable(
     assert re.search(
         r"imageWaitHint: 'https://[\w.]+/[\w-]+/sandcorp-kit/actions/workflows/demo\.yml'", code
     )
-    # 다른 앱이 쓰는 전역 DEPLOY_DIR 은 쓰지 않고, KIT_DEMO_DIR 이 비면 멈춘다. withEnv 로 감싸지 않는다
-    # (라이브러리가 pipeline 을 여므로 바깥 환경이 sh 단계에 이어진다는 보장이 없다 — 전역 변수를 스크립트가 직접 읽는다).
+    # 다른 앱이 쓰는 전역 DEPLOY_DIR 은 쓰지 않고, KIT_DEMO_DIR 이 비면 멈춘다.
+    # withEnv 로 감싸지 않는다: 라이브러리가 pipeline 을 여므로 바깥 환경이 sh 단계에 이어진다는
+    # 보장이 없다 — 전역 변수를 스크립트가 직접 읽는다.
     assert "DEPLOY_DIR" not in code and "deployDir" not in code and "withEnv" not in code
-    assert "if (!env.KIT_DEMO_DIR?.trim())" in code and "error('KIT_DEMO_DIR 이 비었다')" in code
+    assert "if (!env.KIT_DEMO_DIR?.trim())" in code
+    assert "error('KIT_DEMO_DIR 이 비었다')" in code
     assert "if (!env.DEPLOY_AGENT?.trim())" in code
     # 파일에는 값이 없다(경로).
     assert not re.search(r"['\"]/\w", code)
