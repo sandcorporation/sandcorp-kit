@@ -162,6 +162,7 @@ def test_social_provider_sub_case_is_kept() -> None:
     assert ExternalIdentity.objects.get(provider="naver", provider_sub="aBc").user == second
 
 
+@pytest.mark.django_db  # MySQL 의 열 정의는 서버 판을 묻는다(연결이 필요)
 def test_only_mysql_gets_a_collation() -> None:
     """PostgreSQL·SQLite 의 열 정의는 그대로 — 이진 collation 은 MySQL 에만."""
     field = FederatedSubject._meta.get_field("sub")
