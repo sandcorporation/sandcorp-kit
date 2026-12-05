@@ -1,9 +1,11 @@
 """접속기록 질의 검증(`privacy.http`) — 거부는 서비스에 닿기 전이라 DB 없이 본다."""
 
 from collections.abc import Iterator
+from dataclasses import replace
 from types import ModuleType
 
 import pytest
+from django.http import HttpRequest
 from django.test import Client, override_settings
 from django.urls import path
 from ninja import NinjaAPI
@@ -21,9 +23,16 @@ _READER = Principal(
     scopes=frozenset({"privacy.read"}),
 )
 
+
+def _principal_of(request: HttpRequest) -> Principal:
+    if "X-No-Scope" in request.headers:
+        return replace(_READER, scopes=frozenset())
+    return _READER
+
+
 _API = NinjaAPI(urls_namespace="kt-privacy-query", docs_url=None)
 install(_API)
-_API.add_router("kit/privacy/", router(lambda request: _READER))
+_API.add_router("kit/privacy/", router(_principal_of))
 _URLS = ModuleType("kit_privacy_query_urls")
 _URLS.urlpatterns = [path("", _API.urls)]  # type: ignore[attr-defined]
 
@@ -76,3 +85,9 @@ def test_page_two_of_empty_log() -> None:
     reader = Client().get("/kit/privacy/access-log?page=2")
     assert reader.status_code == 200
     assert reader.json() == {"items": [], "total": 0, "page": 2, "page_size": 50}
+
+
+@pytest.mark.django_db
+def test_scope_is_checked_before_the_query() -> None:
+    response = Client().get("/kit/privacy/access-log?page=0", headers={"X-No-Scope": "1"})
+    assert (response.status_code, response.json()["error"]) == (403, "insufficient_scope")
