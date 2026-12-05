@@ -156,9 +156,9 @@ SMS·LMS 길이는 EUC-KR 바이트로 센다(한글 2, ASCII 1). 90바이트 �
 
 ## 결과 웹훅
 
-`POST /kit/notify/webhooks/solapi/<endpoint id>/` (데모 URL. `notify.webhooks.webhook_urls()` 를 붙인다)
+`POST /kit/notify/webhooks/solapi/<endpoint id>/` (데모 URL. `api.add_router("kit/notify/webhooks/", webhook_router())` — `notify.http`, extra `ninja`. CSRF 를 보지 않는다)
 
-1. 엔드포인트가 없으면 404.
+1. 엔드포인트가 없으면 404. 1 과 2 의 거절 가운데 본문이 필요 없는 것(404·`signature_missing`·`signature_malformed`·`signature_expired`)은 본문을 읽기 전에 답한다 — 본문이 커도 같은 상태·보안 기록이다.
 2. 헤더 `X-Solapi-Signature: t=<유닉스 초>,v1=<hex>` 를 검사한다. `v1 = HMAC-SHA256(key = hex(SHA1(secret)), msg = "<t>.<원본 본문 바이트>")`. 서명이 없거나 옛 방식(`X-Solapi-Secret`)뿐이면 `signature_missing`, `|지금 − t| > 300초` 면 `signature_expired`, 다르면 `signature_invalid` — 모두 401 `invalid_signature` 와 보안 기록(`notify.webhook`, `meta.reason`). `t` 가 ASCII 숫자가 아니거나 `v1` 에 비 ASCII 글자가 있으면 400 `invalid_args`(보안 기록 `signature_malformed`).
 3. 본문(배열)의 `messageId` 마다, 엔드포인트의 (테넌트, 어댑터, 계정 `ID`) 안에서 `provider_id` 가 같은 메시지를 찾는다. 없으면(다른 테넌트·다른 계정 것 포함, 계정 없는 엔드포인트) 보안 기록 `unknown_message`, 바꾸지 않는다. 계정을 옮긴 뒤 옛 엔드포인트로 온 웹훅은 옛 계정 기록에만 붙고, 재조회는 그 기록의 계정으로 한다.
 4. 찾은 메시지는 **본문의 상태를 믿지 않고** `notify.status` 행을 바로 쌓는다(멱등 키 `webhook:<endpoint>:<messageId>:<서명된 본문 항목의 sha256 앞 32자>` — 같은 웹훅이 다시 와도 행 하나. 서명 밖 머리 `X-Solapi-Event-Name` 은 키에 넣지 않는다). 처리는 위 「전달 확인」과 같고 다음 단계를 잇지 않는다.

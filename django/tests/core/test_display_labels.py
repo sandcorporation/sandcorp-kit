@@ -7,8 +7,8 @@ from booking.models import READ_CONTACT, Booking, Course, Student
 
 from sandcorp_kit.ai import actions
 from sandcorp_kit.ai.connections import Connection, shown
-from sandcorp_kit.ai.http import action_label
 from sandcorp_kit.ai.labels import label, ro
+from sandcorp_kit.ai.serialize import action_label
 from sandcorp_kit.audit.history import _related_display, _Shower
 from sandcorp_kit.audit.tracking import label_of, tracked_by_label
 from sandcorp_kit.core.context import with_tenant

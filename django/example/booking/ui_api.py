@@ -17,8 +17,8 @@ from booking import dashboard
 from booking.lists import BOOKINGS
 from booking.models import READ_BOOKING, REMIND_BOOKING, Booking, Student
 from sandcorp_kit.ai import queue, service
-from sandcorp_kit.ai.http import proposal_json
 from sandcorp_kit.ai.models import AiRun, Proposal, RuleRun
+from sandcorp_kit.ai.serialize import proposal_json
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.errors import InvalidArgs, NotFound
 from sandcorp_kit.core.principal import Principal

@@ -49,6 +49,8 @@
 | `core/compat/transitions/jobrun.json` | 옮기기 전 JobRun 집기 경계(재시도 대기·만료·부모 무임대), 임대 길이(본문 `LEASE_MARGIN + timeout`·부모·미등록 `LEASE_MARGIN`) | `django/tests/core/test_vectors_core_compat_transitions.py` |
 | `core/outbox/transitions.json` | Outbox 전이표 `as_table()`(`requeue` 수동 간선 포함) | `django/tests/core/test_core_transitions_outbox_jobrun.py` |
 | `jobs/transitions.json` | JobRun 전이표 `as_table()` | `django/tests/core/test_core_transitions_outbox_jobrun.py` |
+| `commerce/request-bodies.json` | 상품·SKU·재고·장바구니 HTTP 본문 → 서비스에 넘기는 값 또는 오류 칸(DB 없음) | `django/tests/commerce/test_vectors_commerce_bodies.py` |
+| `payments/request-bodies.json` | 결제 시작·승인·수동 승인·정산 조정 HTTP 본문 → 서비스에 넘기는 값 또는 오류 칸(DB 없음) | `django/tests/payments/test_vectors_payments_bodies.py` |
 | `payments/prorate.json` | 일할 계산 입력 → `{used, refundable}`, 오류 입력 | `django/tests/payments/test_payments_prorate.py` |
 | `payments/transitions-payment.json`·`payments/transitions-refund.json` | Payment·Refund 전이표 `as_table()` | `django/tests/payments/test_payments_transitions.py` |
 | `documents/transitions.json` | Document 전이표 `as_table()` | `django/tests/documents/test_documents_transitions.py` |
@@ -219,6 +221,10 @@ MCP 벡터는 규격 판 폴더(`mcp/<판>/`) 아래에 둔다 — `vector` 값�
 
 걸음의 `expect`: `error_code`·`fields`(JSON-RPC 오류와 `data.fields`), `tool_error`(`isError: true` 의 `error`),
 `ids`·`next`(목록 항목의 예약 이름 순서, `next_cursor` 가 있는지), `structured`(`structuredContent` 에 들어 있어야 할 부분). `null` 인 키는 보지 않는다.
+
+### `commerce/request-bodies.json`·`payments/request-bodies.json`
+
+사례: `op`(부르는 서비스 함수), `body`(문자열이면 날 바이트, 아니면 JSON). `expect` 는 `{"call": {…}}`(서비스에 넘긴 인자) 또는 `{"error", "fields"}`. 실행기는 그 연산의 HTTP 길로 보내고 서비스는 DB 에 닿기 전에 끊는다(서비스의 값 검사는 실제로 돈다). 견줄 때 `true` 와 `1` 을 다르게 본다.
 
 `notify/recorded/solapi/` 는 대행사 응답 고정본이다(문서 예시를 옮긴 것, 실계정 녹화는 L02).
 

@@ -25,7 +25,6 @@ from typing import TYPE_CHECKING, Literal, cast
 import jwt
 from django.db import IntegrityError, transaction
 from django.http import HttpRequest
-from django.urls import reverse
 from django.utils.module_loading import import_string
 
 from sandcorp_kit.audit.record import record_change
@@ -57,6 +56,7 @@ from sandcorp_kit.core.outbound import (
     parse,
 )
 from sandcorp_kit.core.redirect import safe_next
+from sandcorp_kit.core.reverse import kit_reverse
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import User as AbstractBaseUser
@@ -204,7 +204,7 @@ def client_for(request: HttpRequest, name: str) -> Client:
             raise UnknownProvider(f"소셜 제공자 {name!r} 가 설정에 없다")
         provider = preset
     redirect = _str(config.get("redirect_uri")) or request.build_absolute_uri(
-        reverse("kit-auth-social-callback", args=[name])
+        kit_reverse("kit-auth-social-callback", args=[name], request=request)
     )
     return Client(
         provider, _str(config.get("client_id")), _str(config.get("client_secret")), redirect

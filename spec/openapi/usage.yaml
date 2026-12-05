@@ -134,10 +134,10 @@ paths:
               additionalProperties: false
               properties:
                 limit: {type: integer, minimum: 0}
-                mode: {type: string, enum: [hard, soft], description: 생략하면 지금 모드}
+                mode: {type: [string, "null"], enum: [hard, soft, null], description: 생략하면 지금 모드}
                 enabled: {type: boolean, default: true}
                 reason: {type: string, minLength: 1, maxLength: 200}
-                version: {type: integer, minimum: 0}
+                version: {type: [integer, "null"], minimum: 0}
       responses:
         "200":
           description: 바뀐(또는 그대로인) 값
@@ -189,7 +189,7 @@ components:
         cost_krw: {type: string, description: 표시용 원 단위 환산(설정이 있을 때만), example: "6"}
     Rule:
       type: object
-      required: [rule, scope, measure, window, entry, limit, mode, enabled, source, version]
+      required: [rule, scope, measure, window, entry, call_types, models, limit, mode, enabled, source, version]
       properties:
         rule: {type: string}
         scope: {type: string}

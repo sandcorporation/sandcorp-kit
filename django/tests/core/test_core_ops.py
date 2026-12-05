@@ -3,9 +3,11 @@
 
 import json
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import timedelta
 from io import StringIO
+from typing import cast
+from uuid import uuid4
 
 import pytest
 from django.contrib import admin
@@ -16,16 +18,21 @@ from django.core.management.base import CommandError
 from django.db import IntegrityError, OperationalError, connection, transaction
 from django.db.migrations.executor import MigrationExecutor
 from django.db.models import Model, QuerySet
+from django.http import HttpRequest
+from django.http.response import HttpResponseBase
 from django.test import Client, RequestFactory
+from django.urls import URLPattern
+from ninja import NinjaAPI
 
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.core import ops
 from sandcorp_kit.core.admin import OpsSettingsAdmin, ReadOnlyAdmin
+from sandcorp_kit.core.api import PrincipalOf
 from sandcorp_kit.core.checks import check_ops_settings_migrated, state_admin_problems
 from sandcorp_kit.core.errors import KitConfigError, NotPermitted, Transient
+from sandcorp_kit.core.http import ops_router
 from sandcorp_kit.core.integrity import constraint_name, deadlock_as_transient, is_violation
 from sandcorp_kit.core.models import Membership, OpsSettingChange, OpsSettings, Tenant
-from sandcorp_kit.core.ops_http import ops_urls
 from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
 from sandcorp_kit.core.signals import kit_ops_setting_changed
 from sandcorp_kit.perm.effective import membership_scopes
@@ -35,6 +42,14 @@ from tests.people import login, member
 
 URL = "/kit/ops/settings"
 HANBIT = {"X-Tenant": "hanbit"}
+
+
+def _ops_view(principal_of: PrincipalOf) -> Callable[[HttpRequest], HttpResponseBase]:
+    """`kit/ops/settings` 뷰 하나 — `install` 하지 않아 연산이 올린 오류가 그대로 나온다."""
+    api = NinjaAPI(urls_namespace=f"ops-direct-{uuid4().hex}")
+    api.add_router("kit/ops/", ops_router(principal_of))
+    found = next(p for p in api.urls[0] if getattr(p, "name", "") == "kit-ops-settings")
+    return cast(Callable[[HttpRequest], HttpResponseBase], cast(URLPattern, found).callback)
 
 
 @pytest.fixture
@@ -262,10 +277,11 @@ def test_non_human_without_trusted_entry_is_refused(hanbit: Tenant, kind: str, v
 
 def test_system_principal_in_http_view_is_refused(hanbit: Tenant) -> None:
     """`system` 주체 + `via=cli` 를 HTTP 뷰에서 흉내 — 뷰는 진입점 표지를 넘기지 않는다."""
-    view = ops_urls(lambda request: ops.system_principal("cli:fake", "cli"))[0].callback
+    view = _ops_view(lambda request: ops.system_principal("cli:fake", "cli"))
     request = RequestFactory().patch(
         URL, json.dumps({"values": {"testapp.limit": 1}, "tenant": "hanbit"}), "application/json"
     )
+    request._dont_enforce_csrf_checks = True  # type: ignore[attr-defined]
     with pytest.raises(NotPermitted):
         view(request)
     assert _history() == []

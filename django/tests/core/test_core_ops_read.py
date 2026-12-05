@@ -4,28 +4,34 @@
 
 import asyncio
 import contextvars
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from io import StringIO
+from typing import cast
+from uuid import uuid4
 
 import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection, transaction
 from django.http import HttpRequest, HttpResponse
+from django.http.response import HttpResponseBase
 from django.test import Client, RequestFactory
 from django.test.utils import CaptureQueriesContext
+from django.urls import URLPattern
+from ninja import NinjaAPI
 
 from sandcorp_kit.core import ops, outbox, worker
+from sandcorp_kit.core.api import PrincipalOf
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.commands import KitCommand
 from sandcorp_kit.core.context import current_tenant, with_tenant
 from sandcorp_kit.core.errors import NotFound
 from sandcorp_kit.core.ext.testing import for_this_test
+from sandcorp_kit.core.http import ops_router
 from sandcorp_kit.core.middleware import TenantMiddleware
 from sandcorp_kit.core.models import OpsSettings, Outbox, Tenant
-from sandcorp_kit.core.ops_http import ops_urls
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.jobs import registry
 from sandcorp_kit.jobs.registry import JobContext, periodic
@@ -35,6 +41,14 @@ from tests.people import login, member
 
 URL = "/kit/ops/settings"
 SLOT = datetime(2026, 3, 1, 17, 0, tzinfo=UTC)
+
+
+def _ops_view(principal_of: PrincipalOf) -> Callable[[HttpRequest], HttpResponseBase]:
+    """`kit/ops/settings` 뷰 하나 — `install` 하지 않아 연산이 올린 오류가 그대로 나온다."""
+    api = NinjaAPI(urls_namespace=f"ops-direct-{uuid4().hex}")
+    api.add_router("kit/ops/", ops_router(principal_of))
+    found = next(p for p in api.urls[0] if getattr(p, "name", "") == "kit-ops-settings")
+    return cast(Callable[[HttpRequest], HttpResponseBase], cast(URLPattern, found).callback)
 
 
 @pytest.fixture
@@ -380,7 +394,7 @@ def test_get_refusals(hanbit: Tenant, dasan: Tenant) -> None:
     assert "settings" not in other.json()
     # 미들웨어를 지나도(주체 함수가 다른 테넌트 주체를 준다) 뷰가 404 로 막는다
     stranger = Principal(iss="t", sub="x", kind="user", via="api", tenant_id=dasan.pk)
-    view = ops_urls(lambda request: stranger)[0].callback
+    view = _ops_view(lambda request: stranger)
     with with_tenant(hanbit), pytest.raises(NotFound):
         view(RequestFactory().get(URL))
 

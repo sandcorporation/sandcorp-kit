@@ -3,7 +3,7 @@
 extras 조합 하나만 깔린 환경에서 그 조합이 약속한 앱을 켜고 모듈을 import 한 뒤 시스템 점검을 돈다.
 CI `extras` 잡이 조합마다 `uv sync --locked --no-default-groups [--extra …]` 뒤에 부른다.
 
-    python tools/check_extras.py none|auth|mcp|auth+mcp|documents|privacy
+    python tools/check_extras.py none|auth|mcp|auth+mcp|documents|privacy|ninja
 """
 
 from __future__ import annotations
@@ -23,14 +23,19 @@ BASE_APPS = (
 )
 BASE_MODULES = (
     "sandcorp_kit.core.listing",
+    # /readyz 판정과 watchdog 이 같이 쓴다 — HTTP 층 없이 적재된다.
+    "sandcorp_kit.core.health",
+    "sandcorp_kit.core.watchdog",
     "sandcorp_kit.core.middleware",
+    # HTTP 층(`ninja` extra) 없이도 적재된다 — 서비스·URL 되짚기·점검은 ninja 를 import 하지 않는다.
+    "sandcorp_kit.core.reverse",
+    "sandcorp_kit.audit.history",
     "sandcorp_kit.audit.middleware",
     "sandcorp_kit.audit.record",
     "sandcorp_kit.perm.check",
     "sandcorp_kit.perm.effective",
 )
 PRIVACY_MODULES = (
-    "sandcorp_kit.privacy.http",
     "sandcorp_kit.privacy.reveal",
     "sandcorp_kit.privacy.review",
     "sandcorp_kit.privacy.masking",
@@ -41,7 +46,6 @@ PRIVACY_MODULES = (
     "sandcorp_kit.privacy.retention",
 )
 AUTH_MODULES = (
-    "sandcorp_kit.auth.http",
     "sandcorp_kit.auth.resource",
     "sandcorp_kit.auth.session",
 )
@@ -61,20 +65,20 @@ COMBOS = {
         (*BASE_APPS, "sandcorp_kit.privacy"),
         (),
         (*BASE_MODULES, *PRIVACY_MODULES),
-        ("jwt", "authlib", "pydantic", "boto3", "weasyprint", "cryptography", "redis"),
+        ("jwt", "authlib", "pydantic", "ninja", "boto3", "weasyprint", "cryptography", "redis"),
     ),
     "auth": Combo(
         (*BASE_APPS, "sandcorp_kit.auth"),
         ("session", "authorization_server", "resource_server"),
         (*BASE_MODULES, *AUTH_MODULES, "sandcorp_kit.auth.server"),
-        ("pydantic",),
+        ("pydantic", "ninja"),
     ),
     # MCP 는 자원 서버로만 토큰을 검증한다 — 인가 서버(authlib) 없이 돈다.
     "mcp": Combo(
         (*BASE_APPS, "sandcorp_kit.auth", "sandcorp_kit.mcp"),
         ("session", "resource_server"),
-        (*BASE_MODULES, *AUTH_MODULES, "sandcorp_kit.mcp.http", "sandcorp_kit.mcp.toolset"),
-        ("authlib",),
+        (*BASE_MODULES, *AUTH_MODULES, "sandcorp_kit.mcp.protocol", "sandcorp_kit.mcp.toolset"),
+        ("authlib", "ninja"),
     ),
     # 문서 PDF 는 렌더러(weasyprint)만 extra 로 들어온다 — 부모는 그것을 import 하지 않는다.
     "documents": Combo(
@@ -84,16 +88,16 @@ COMBOS = {
             *BASE_MODULES,
             "sandcorp_kit.documents.service",
             "sandcorp_kit.documents.render",
-            "sandcorp_kit.documents.http",
+            "sandcorp_kit.documents.serialize",
         ),
-        ("jwt", "authlib", "pydantic", "boto3"),
+        ("jwt", "authlib", "pydantic", "ninja", "boto3"),
     ),
     # 필드 암호화(cryptography)만 extra 로 들어온다 — 봉인·풀기가 실제로 돈다(아래 `run`).
     "privacy": Combo(
         (*BASE_APPS, "sandcorp_kit.privacy"),
         (),
         (*BASE_MODULES, *PRIVACY_MODULES),
-        ("jwt", "authlib", "pydantic", "boto3", "weasyprint"),
+        ("jwt", "authlib", "pydantic", "ninja", "boto3", "weasyprint"),
     ),
     "auth+mcp": Combo(
         (*BASE_APPS, "sandcorp_kit.auth", "sandcorp_kit.mcp"),
@@ -102,10 +106,53 @@ COMBOS = {
             *BASE_MODULES,
             *AUTH_MODULES,
             "sandcorp_kit.auth.server",
-            "sandcorp_kit.mcp.http",
+            "sandcorp_kit.mcp.protocol",
             "sandcorp_kit.mcp.toolset",
         ),
-        (),
+        ("ninja",),
+    ),
+    # 모듈의 HTTP 층(`<모듈>.http`)이 django-ninja 로 적재된다. 다른 extra 는 그 모듈 자신이 쓰는
+    # 것(`sheets` 의 openpyxl)만 깔고, 아래 배포물은 없어도 된다.
+    "ninja": Combo(
+        (
+            *BASE_APPS,
+            "sandcorp_kit.privacy",
+            "sandcorp_kit.usage",
+            "sandcorp_kit.ai",
+            "sandcorp_kit.payments",
+            "sandcorp_kit.commerce",
+            "sandcorp_kit.storage",
+            "sandcorp_kit.documents",
+            "sandcorp_kit.sheets",
+            "sandcorp_kit.auth",
+            "sandcorp_kit.jobs",
+            "sandcorp_kit.inquiry",
+            "sandcorp_kit.mcp",
+            "sandcorp_kit.notify",
+        ),
+        ("session",),
+        (
+            *BASE_MODULES,
+            "sandcorp_kit.core.api",
+            "sandcorp_kit.core.http",
+            "sandcorp_kit.audit.http",
+            "sandcorp_kit.perm.http",
+            "sandcorp_kit.privacy.http",
+            "sandcorp_kit.usage.http",
+            "sandcorp_kit.ai.http",
+            "sandcorp_kit.payments.http",
+            "sandcorp_kit.commerce.http",
+            "sandcorp_kit.documents.http",
+            "sandcorp_kit.storage.http",
+            "sandcorp_kit.sheets.http",
+            "sandcorp_kit.auth.http",
+            "sandcorp_kit.inquiry.http",
+            "sandcorp_kit.mcp.http",
+            "sandcorp_kit.notify.http",
+        ),
+        # `auth.http` 의 소셜 로그인이 `auth` extra(pyjwt)를 쓴다. `mcp.http` 는 pydantic(ninja 가
+        # 데려온다)·pyjwt 만 쓴다.
+        ("boto3", "weasyprint", "redis"),
     ),
 }
 
@@ -128,8 +175,9 @@ def run(name: str) -> None:
             "RESOURCES": ["https://api.example.test/mcp"],
             "KEY_ENCRYPTION_KEY": "extras-check",
         }
-    if "sandcorp_kit.storage" in combo.apps or name == "privacy":
-        kit["ALLOW_FAKE"] = True  # 파일 저장소 기본 어댑터는 fake 다(실제 어댑터는 앱이 고른다)
+    if {"sandcorp_kit.storage", "sandcorp_kit.payments"} & set(combo.apps) or name == "privacy":
+        # 파일 저장소·결제의 기본 어댑터는 fake 다(실제 어댑터는 앱이 고른다)
+        kit["ALLOW_FAKE"] = True
     # 기본 메일 연결은 구독자 메일 가드(kit_core.E141). 6.1 은 MAILERS, 그 전은 EMAIL_BACKEND.
     guarded = "sandcorp_kit.core.mail.GuardedBackend"
     mail: dict[str, object] = (
@@ -156,7 +204,14 @@ def run(name: str) -> None:
         # 서명 요청 점검(알림 앱·서명 주소·감사 사슬)은 서명을 쓰는 설치의 몫 — 여긴 적재만 본다.
         SILENCED_SYSTEM_CHECKS=(
             ["kit_documents.W002", "kit_documents.W003", "kit_documents.W004"]
-            if name == "documents"
+            if "sandcorp_kit.documents" in combo.apps
+            else []
+        )
+        # ninja 조합에는 렌더러·pypdf(`documents` extra)가 없다 — HTTP 층이 적재되는지만 본다.
+        # 메일 연결의 시간 한도·TLS(`kit_notify.W001`·`W002`)도 같다.
+        + (
+            ["kit_documents.W001", "kit_documents.W005", "kit_notify.W001", "kit_notify.W002"]
+            if name == "ninja"
             else []
         ),
         **mail,

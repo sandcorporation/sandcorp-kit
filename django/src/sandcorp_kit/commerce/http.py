@@ -1,4 +1,6 @@
-"""상품 HTTP — `path("kit/commerce/", include(commerce_urls(<요청 → 주체>)))`.
+"""상품 HTTP(spec/openapi/commerce.yaml, `ninja` extra).
+
+`api.add_router("kit/commerce/", router(<요청 → 주체>))`.
 
 | 길 | 뜻 |
 |---|---|
@@ -24,34 +26,263 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable, Mapping
+from typing import Annotated, Any
 
-from django.http import HttpRequest, HttpResponse, JsonResponse
-from django.urls import URLPattern, path
-from django.views.decorators.http import require_GET, require_http_methods, require_POST
+from django.http import HttpRequest
+from ninja import Router
+from ninja.responses import Status
+from pydantic import ConfigDict, Field, WithJsonSchema, field_validator
 
 from sandcorp_kit.commerce import cart, catalog, service, stock
 from sandcorp_kit.commerce.lists import ORDERS, PRODUCTS, STOCK_MOVEMENTS
 from sandcorp_kit.commerce.models import CartLine, Order, Product, Sku, StockMovement
 from sandcorp_kit.commerce.service import SCOPE_ORDER
-from sandcorp_kit.core.errors import InvalidArgs
-from sandcorp_kit.core.listing import list_response
+from sandcorp_kit.core.api import (
+    JsonBody,
+    KitIn,
+    KitOut,
+    PrincipalOf,
+    errors,
+    field_error,
+    kit_router,
+    list_page,
+    object_body,
+    seal,
+)
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.perm.check import Denied, check, require
 
-PrincipalOf = Callable[[HttpRequest], Principal]
-_DUMPS = {"ensure_ascii": False}
+# 값 검사는 서비스가 한다(칸 code 도 서비스 것) — 타입은 문서에만 싣는다.
+_Text = Annotated[Any, WithJsonSchema({"type": "string"})]
+_Amount = Annotated[Any, WithJsonSchema({"type": "integer", "minimum": 0})]
+_Quantity = Annotated[Any, WithJsonSchema({"type": "integer", "minimum": 1})]
+_Axes = Annotated[
+    Any,
+    WithJsonSchema(
+        {
+            "type": "array",
+            "maxItems": 3,
+            "items": {
+                "type": "object",
+                "required": ["name", "values"],
+                "properties": {
+                    "name": {"type": "string"},
+                    "values": {"type": "array", "items": {"type": "string"}},
+                },
+            },
+        }
+    ),
+]
+_Values = Annotated[
+    Any, WithJsonSchema({"type": "object", "additionalProperties": {"type": "string"}})
+]
+_Flag = Annotated[Any, WithJsonSchema({"type": "boolean"})]
+
+_DateTime = Annotated[str, Field(json_schema_extra={"format": "date-time"})]
+_ProductStatus = Annotated[
+    str, WithJsonSchema({"type": "string", "enum": list(Product.Status.values)})
+]
+_OrderStatus = Annotated[str, WithJsonSchema({"type": "string", "enum": list(Order.Status.values)})]
+_Cause = Annotated[
+    str, WithJsonSchema({"type": "string", "enum": list(StockMovement.Cause.values)})
+]
 
 
-def _body(request: HttpRequest) -> dict[str, object]:
-    try:
-        value = json.loads(request.body or b"{}")
-    except ValueError:
-        raise InvalidArgs("JSON 본문이 필요하다") from None
-    if not isinstance(value, dict):
-        raise InvalidArgs("JSON 객체가 필요하다")
-    return value
+class KitCommerceProductIn(KitIn):
+    model_config = ConfigDict(json_schema_extra={"required": ["name"]})
+
+    name: _Text = None
+    description: Annotated[str, WithJsonSchema({"type": "string"})] = ""
+    cost: _Amount = None
+    price: _Amount = None
+    stock: _Amount = 0
+    axes: _Axes = None
+
+    @field_validator("description", mode="before")
+    @classmethod
+    def _as_text(cls, value: object) -> str:
+        return str(value or "")
+
+    @field_validator("axes")
+    @classmethod
+    def _list(cls, value: object) -> object:
+        if value is not None and not isinstance(value, list):
+            raise field_error("invalid", "axes 는 목록")
+        return value
+
+
+class KitCommerceSkuIn(KitIn):
+    model_config = ConfigDict(json_schema_extra={"required": ["values", "price"]})
+
+    values: _Values = Field(default=None, validate_default=True)
+    price: _Amount = None
+    stock: _Amount = 0
+
+    @field_validator("values")
+    @classmethod
+    def _mapping(cls, value: object) -> dict[str, str]:
+        if not isinstance(value, Mapping):
+            raise field_error("invalid", "values 는 {축: 값}")
+        return {str(k): str(v) for k, v in value.items()}
+
+
+class KitCommerceSkuActiveIn(KitIn):
+    model_config = ConfigDict(json_schema_extra={"required": ["active"]})
+
+    active: _Flag = Field(default=None, validate_default=True)
+
+    @field_validator("active")
+    @classmethod
+    def _boolean(cls, value: object) -> object:
+        if not isinstance(value, bool):
+            raise field_error("invalid", "active 는 참·거짓")
+        return value
+
+
+class KitCommerceStockIn(KitIn):
+    model_config = ConfigDict(json_schema_extra={"required": ["delta", "reason"]})
+
+    delta: Annotated[Any, WithJsonSchema({"type": "integer"})] = None
+    reason: Annotated[Any, WithJsonSchema({"type": "string", "minLength": 1, "maxLength": 200})] = (
+        None
+    )
+    restock: _Flag = False
+    dedupe_key: Annotated[
+        Any, WithJsonSchema({"type": "string", "minLength": 1, "maxLength": 191})
+    ] = None
+
+    @field_validator("restock")
+    @classmethod
+    def _boolean(cls, value: object) -> object:
+        if not isinstance(value, bool):
+            raise field_error("invalid", "restock 은 참·거짓")
+        return value
+
+
+class KitCommerceCartAddIn(KitIn):
+    model_config = ConfigDict(json_schema_extra={"required": ["sku", "quantity"]})
+
+    sku: _Text = None
+    quantity: _Quantity = None
+
+
+class KitCommerceQuantityIn(KitIn):
+    model_config = ConfigDict(json_schema_extra={"required": ["quantity"]})
+
+    quantity: _Quantity = None
+
+
+class KitCommerceSku(KitOut):
+    id: str
+    name: str
+    price: int
+    stock: int
+    active: bool
+
+
+class KitCommerceAxis(KitOut):
+    name: str
+    values: list[str]
+
+
+class KitCommerceProduct(KitOut):
+    id: str
+    name: str
+    description: str
+    status: _ProductStatus
+    created_at: _DateTime
+    axes: list[KitCommerceAxis]
+    skus: list[KitCommerceSku]
+    cost: int | None = None  # `commerce.cost` 가 없으면 키째 빠진다
+
+
+class KitCommerceProductRow(KitOut):
+    id: str
+    name: str
+    description: str
+    status: _ProductStatus
+    created_at: _DateTime
+    cost: int | None = None  # `commerce.cost` 가 없으면 키째 빠진다
+
+
+class KitCommerceProductPage(KitOut):
+    items: list[KitCommerceProductRow]
+    total: int
+    page: int
+    page_size: int
+
+
+class KitCommerceMovement(KitOut):
+    id: str
+    sku: str
+    order: str | None
+    cause: _Cause
+    delta: int
+    actor: str
+    reason: str
+    created_at: _DateTime
+
+
+class KitCommerceMovementRow(KitCommerceMovement):
+    dedupe_key: str
+
+
+class KitCommerceMovementPage(KitOut):
+    items: list[KitCommerceMovementRow]
+    total: int
+    page: int
+    page_size: int
+
+
+class KitCommerceCartLine(KitOut):
+    sku: str
+    product: str
+    option: str
+    unit_price: int
+    quantity: int
+    amount: int
+    available: bool
+
+
+class KitCommerceCart(KitOut):
+    lines: list[KitCommerceCartLine]
+    total: int
+
+
+class KitCommerceOrder(KitOut):
+    id: str
+    status: _OrderStatus
+    total: int
+    currency: str
+
+
+class KitCommerceOrderLine(KitOut):
+    sku: str
+    product: str
+    option: str
+    unit_price: int
+    quantity: int
+
+
+class KitCommerceOrderDetail(KitCommerceOrder):
+    buyer: str
+    payment: str | None
+    created_at: _DateTime
+    lines: list[KitCommerceOrderLine]
+
+
+class KitCommerceOrderRow(KitCommerceOrder):
+    buyer_id: str
+    payment_id: str | None
+    created_at: _DateTime
+
+
+class KitCommerceOrderPage(KitOut):
+    items: list[KitCommerceOrderRow]
+    total: int
+    page: int
+    page_size: int
 
 
 def sku_json(sku: Sku) -> dict[str, object]:
@@ -140,181 +371,306 @@ def product_json(product: Product, principal: Principal) -> dict[str, object]:
     return body
 
 
-def commerce_urls(principal_of: PrincipalOf) -> list[URLPattern]:
-    @require_GET
-    def product_list(request: HttpRequest) -> JsonResponse:
-        who = principal_of(request)
-        catalog.require_read(who)
-        return list_response(PRODUCTS, request, who)
+def router(principal_of: PrincipalOf) -> Router:
+    routes = kit_router("kit-commerce")
 
-    @require_POST
-    def product_create(request: HttpRequest) -> JsonResponse:
-        who = principal_of(request)  # 본문보다 먼저 — 로그인 안 한 요청은 401
-        require(who, catalog.SCOPE_PRODUCT)  # 스코프 없는 요청은 본문과 무관하게 403
-        body = _body(request)
-        axes = body.get("axes")
-        if axes is not None and not isinstance(axes, list):
-            raise InvalidArgs("axes 는 목록", fields={"axes": ["invalid"]})
+    def who(request: HttpRequest) -> Principal:
+        return request.auth  # type: ignore[attr-defined, no-any-return]  # `auth` 결과
+
+    def scoped(scope: str) -> Callable[[HttpRequest], Principal]:
+        """본문보다 먼저 — 로그인 안 한 요청은 401, 스코프 없는 요청은 본문과 무관하게 403."""
+
+        def authorize(request: HttpRequest) -> Principal:
+            principal = principal_of(request)
+            require(principal, scope)
+            return principal
+
+        return authorize
+
+    def reader(request: HttpRequest) -> Principal:
+        principal = principal_of(request)
+        catalog.require_read(principal)
+        return principal
+
+    product_writer = scoped(catalog.SCOPE_PRODUCT)
+    stock_keeper = scoped(stock.SCOPE_STOCK)
+    buyer = scoped(SCOPE_ORDER)
+
+    @routes.get(
+        "products",
+        auth=reader,
+        throttle=[],
+        response={200: KitCommerceProductPage, **errors(400, 401, 403)},
+        operation_id="listProducts",
+        url_name="kit-commerce-products",
+        summary="상품 목록",
+    )
+    def product_list(request: HttpRequest) -> dict[str, object]:
+        # 질의는 목록 규약(`PRODUCTS`)의 동적 문법이라 서비스 파서가 읽는다.
+        return list_page(PRODUCTS, request, who(request))
+
+    @routes.post(
+        "products",
+        auth=product_writer,
+        throttle=[],
+        response={201: KitCommerceProduct, **errors(400, 401, 403)},
+        operation_id="createProduct",
+        url_name="kit-commerce-products",
+        summary="상품 만들기",
+    )
+    def product_create(
+        request: HttpRequest, payload: JsonBody[KitCommerceProductIn] = object_body()
+    ) -> Status[dict[str, object]]:
         product = catalog.create_product(
-            who,
-            name=body.get("name"),  # type: ignore[arg-type]  # 서비스가 검사한다
-            description=str(body.get("description") or ""),
-            cost=body.get("cost"),  # type: ignore[arg-type]
-            axes=axes,
-            price=body.get("price"),  # type: ignore[arg-type]
-            stock=body.get("stock", 0),  # type: ignore[arg-type]
+            who(request),
+            name=payload.name,
+            description=payload.description,
+            cost=payload.cost,
+            axes=payload.axes,
+            price=payload.price,
+            stock=payload.stock,
         )
-        return JsonResponse(product_json(product, who), status=201, json_dumps_params=_DUMPS)
+        return Status(201, product_json(product, who(request)))
 
-    @require_GET
-    def product_detail(request: HttpRequest, product_id: str) -> JsonResponse:
-        who = principal_of(request)
-        product = catalog.get_product(who, product_id)
-        return JsonResponse(product_json(product, who), json_dumps_params=_DUMPS)
+    @routes.get(
+        "products/{product_id}",
+        auth=principal_of,
+        throttle=[],
+        response={200: KitCommerceProduct, **errors(401, 403, 404)},
+        operation_id="getProduct",
+        url_name="kit-commerce-product",
+        summary="상품 하나(축·SKU 포함)",
+    )
+    def product_detail(request: HttpRequest, product_id: str) -> dict[str, object]:
+        return product_json(catalog.get_product(who(request), product_id), who(request))
 
-    @require_POST
-    def product_archive(request: HttpRequest, product_id: str) -> JsonResponse:
-        who = principal_of(request)
-        product = catalog.archive_product(who, product_id)
-        return JsonResponse(product_json(product, who), json_dumps_params=_DUMPS)
+    @routes.post(
+        "products/{product_id}/archive",
+        auth=principal_of,
+        throttle=[],
+        response={200: KitCommerceProduct, **errors(401, 403, 404)},
+        operation_id="archiveProduct",
+        url_name="kit-commerce-archive",
+        summary="상품 보관 — 주문을 받지 않는다",
+    )
+    def product_archive(request: HttpRequest, product_id: str) -> dict[str, object]:
+        return product_json(catalog.archive_product(who(request), product_id), who(request))
 
-    @require_POST
-    def product_restore(request: HttpRequest, product_id: str) -> JsonResponse:
-        who = principal_of(request)
-        product = catalog.restore_product(who, product_id)
-        return JsonResponse(product_json(product, who), json_dumps_params=_DUMPS)
+    @routes.post(
+        "products/{product_id}/restore",
+        auth=principal_of,
+        throttle=[],
+        response={200: KitCommerceProduct, **errors(401, 403, 404)},
+        operation_id="restoreProduct",
+        url_name="kit-commerce-restore",
+        summary="보관 해제",
+    )
+    def product_restore(request: HttpRequest, product_id: str) -> dict[str, object]:
+        return product_json(catalog.restore_product(who(request), product_id), who(request))
 
-    @require_POST
-    def sku_create(request: HttpRequest, product_id: str) -> JsonResponse:
-        who = principal_of(request)
-        require(who, catalog.SCOPE_PRODUCT)
-        body = _body(request)
-        values = body.get("values")
-        if not isinstance(values, Mapping):
-            raise InvalidArgs("values 는 {축: 값}", fields={"values": ["invalid"]})
+    @routes.post(
+        "products/{product_id}/skus",
+        auth=product_writer,
+        throttle=[],
+        response={201: KitCommerceSku, **errors(400, 401, 403, 404)},
+        operation_id="createSku",
+        url_name="kit-commerce-sku-create",
+        summary="SKU 만들기(옵션 조합 하나)",
+    )
+    def sku_create(
+        request: HttpRequest,
+        product_id: str,
+        payload: JsonBody[KitCommerceSkuIn] = object_body(),
+    ) -> Status[dict[str, object]]:
         sku = catalog.create_sku(
-            who,
+            who(request),
             product_id,
-            values={str(k): str(v) for k, v in values.items()},
-            price=body.get("price"),  # type: ignore[arg-type]
-            stock=body.get("stock", 0),  # type: ignore[arg-type]
+            values=payload.values,
+            price=payload.price,
+            stock=payload.stock,
         )
-        return JsonResponse(sku_json(sku), status=201, json_dumps_params=_DUMPS)
+        return Status(201, sku_json(sku))
 
-    @require_POST
-    def sku_active(request: HttpRequest, sku_id: str) -> JsonResponse:
-        who = principal_of(request)
-        require(who, catalog.SCOPE_PRODUCT)
-        flag = _body(request).get("active")
-        if not isinstance(flag, bool):
-            raise InvalidArgs("active 는 참·거짓", fields={"active": ["invalid"]})
-        return JsonResponse(
-            sku_json(catalog.set_sku_active(who, sku_id, flag)), json_dumps_params=_DUMPS
-        )
+    @routes.post(
+        "skus/{sku_id}/active",
+        auth=product_writer,
+        throttle=[],
+        response={200: KitCommerceSku, **errors(400, 401, 403, 404)},
+        operation_id="setSkuActive",
+        url_name="kit-commerce-sku-active",
+        summary="SKU 켜고 끄기 — 꺼진 SKU 는 주문을 받지 않는다",
+    )
+    def sku_active(
+        request: HttpRequest,
+        sku_id: str,
+        payload: JsonBody[KitCommerceSkuActiveIn] = object_body(),
+    ) -> dict[str, object]:
+        return sku_json(catalog.set_sku_active(who(request), sku_id, payload.active))
 
-    @require_POST
-    def sku_stock(request: HttpRequest, sku_id: str) -> JsonResponse:
-        who = principal_of(request)
-        require(who, stock.SCOPE_STOCK)
-        body = _body(request)
-        restock = body.get("restock", False)
-        if not isinstance(restock, bool):
-            raise InvalidArgs("restock 은 참·거짓", fields={"restock": ["invalid"]})
+    @routes.post(
+        "skus/{sku_id}/stock",
+        auth=stock_keeper,
+        throttle=[],
+        response={201: KitCommerceMovement, **errors(400, 401, 403, 404, 409)},
+        operation_id="adjustStock",
+        url_name="kit-commerce-sku-stock",
+        summary="재고 조정 — 변동 장부에 한 줄을 남긴다",
+    )
+    def sku_stock(
+        request: HttpRequest,
+        sku_id: str,
+        payload: JsonBody[KitCommerceStockIn] = object_body(),
+    ) -> Status[dict[str, object]]:
         movement = stock.adjust_stock(
-            who,
+            who(request),
             sku_id,
-            body.get("delta"),
-            reason=body.get("reason"),
-            restock=restock,
-            dedupe_key=body.get("dedupe_key"),
+            payload.delta,
+            reason=payload.reason,
+            restock=payload.restock,
+            dedupe_key=payload.dedupe_key,
         )
-        return JsonResponse(movement_json(movement), status=201, json_dumps_params=_DUMPS)
+        return Status(201, movement_json(movement))
 
-    @require_GET
-    def stock_movements(request: HttpRequest) -> JsonResponse:
-        who = principal_of(request)
-        require(who, stock.SCOPE_STOCK)
-        return list_response(STOCK_MOVEMENTS, request, who)
+    @routes.get(
+        "stock-movements",
+        auth=stock_keeper,
+        throttle=[],
+        response={200: KitCommerceMovementPage, **errors(400, 401, 403)},
+        operation_id="listStockMovements",
+        url_name="kit-commerce-stock-movements",
+        summary="변동 장부 목록",
+    )
+    def stock_movements(request: HttpRequest) -> dict[str, object]:
+        return list_page(STOCK_MOVEMENTS, request, who(request))
 
-    @require_GET
-    def cart_view(request: HttpRequest) -> JsonResponse:
-        who = principal_of(request)
-        return JsonResponse(cart_json(cart.lines_of(who)), json_dumps_params=_DUMPS)
+    @routes.get(
+        "cart",
+        auth=principal_of,
+        throttle=[],
+        response={200: KitCommerceCart, **errors(401, 403)},
+        operation_id="getCart",
+        url_name="kit-commerce-cart",
+        summary="내 장바구니",
+    )
+    def cart_view(request: HttpRequest) -> dict[str, object]:
+        return cart_json(cart.lines_of(who(request)))
 
-    @require_POST
-    def cart_add(request: HttpRequest) -> JsonResponse:
-        who = principal_of(request)
-        require(who, SCOPE_ORDER)
-        body = _body(request)
-        cart.add_item(who, body.get("sku"), body.get("quantity"))
-        return JsonResponse(cart_json(cart.lines_of(who)), status=201, json_dumps_params=_DUMPS)
+    @routes.delete(
+        "cart",
+        auth=buyer,
+        throttle=[],
+        response={204: None, **errors(401, 403)},
+        operation_id="clearCart",
+        url_name="kit-commerce-cart",
+        summary="장바구니 비우기",
+    )
+    def cart_clear(request: HttpRequest) -> Status[None]:
+        cart.clear(who(request))
+        return Status(204, None)
 
-    @require_http_methods(["POST", "DELETE"])
-    def cart_item(request: HttpRequest, sku_id: str) -> HttpResponse:
-        who = principal_of(request)
-        require(who, SCOPE_ORDER)
-        if request.method == "DELETE":
-            cart.remove_item(who, sku_id)
-            return HttpResponse(status=204)
-        cart.set_quantity(who, sku_id, _body(request).get("quantity"))
-        return JsonResponse(cart_json(cart.lines_of(who)), json_dumps_params=_DUMPS)
+    @routes.post(
+        "cart/items",
+        auth=buyer,
+        throttle=[],
+        response={201: KitCommerceCart, **errors(400, 401, 403, 404)},
+        operation_id="addCartItem",
+        url_name="kit-commerce-cart-add",
+        summary="담기 — 이미 있는 SKU 면 수량을 더한다",
+    )
+    def cart_add(
+        request: HttpRequest, payload: JsonBody[KitCommerceCartAddIn] = object_body()
+    ) -> Status[dict[str, object]]:
+        cart.add_item(who(request), payload.sku, payload.quantity)
+        return Status(201, cart_json(cart.lines_of(who(request))))
 
-    @require_http_methods(["GET", "DELETE"])
-    def cart_root(request: HttpRequest) -> HttpResponse:
-        if request.method == "GET":
-            return cart_view(request)
-        who = principal_of(request)
-        require(who, SCOPE_ORDER)
-        cart.clear(who)
-        return HttpResponse(status=204)
+    @routes.post(
+        "cart/items/{sku_id}",
+        auth=buyer,
+        throttle=[],
+        response={200: KitCommerceCart, **errors(400, 401, 403, 404)},
+        operation_id="setCartItemQuantity",
+        url_name="kit-commerce-cart-item",
+        summary="수량 바꾸기",
+    )
+    def cart_set(
+        request: HttpRequest,
+        sku_id: str,
+        payload: JsonBody[KitCommerceQuantityIn] = object_body(),
+    ) -> dict[str, object]:
+        cart.set_quantity(who(request), sku_id, payload.quantity)
+        return cart_json(cart.lines_of(who(request)))
 
-    @require_POST
-    def cart_checkout(request: HttpRequest) -> JsonResponse:
-        who = principal_of(request)
-        order = cart.checkout(who)
-        return JsonResponse(order_json(order), status=201, json_dumps_params=_DUMPS)
+    @routes.delete(
+        "cart/items/{sku_id}",
+        auth=buyer,
+        throttle=[],
+        response={204: None, **errors(401, 403, 404)},
+        operation_id="removeCartItem",
+        url_name="kit-commerce-cart-item",
+        summary="줄 지우기",
+    )
+    def cart_remove(request: HttpRequest, sku_id: str) -> Status[None]:
+        cart.remove_item(who(request), sku_id)
+        return Status(204, None)
 
-    @require_GET
-    def order_list(request: HttpRequest) -> JsonResponse:
-        who = principal_of(request)
-        return list_response(ORDERS, request, who, service.orders_of(who))
+    @routes.post(
+        "cart/checkout",
+        auth=principal_of,
+        throttle=[],
+        response={201: KitCommerceOrder, **errors(400, 401, 403)},
+        operation_id="checkoutCart",
+        url_name="kit-commerce-cart-checkout",
+        summary="주문하기 — 주문을 만들고 장바구니를 비운다",
+    )
+    def cart_checkout(request: HttpRequest) -> Status[dict[str, object]]:
+        return Status(201, order_json(cart.checkout(who(request))))
 
-    @require_GET
-    def order_detail(request: HttpRequest, order_id: str) -> JsonResponse:
-        who = principal_of(request)
-        order = service.get_order(who, order_id)
-        return JsonResponse(order_detail_json(order), json_dumps_params=_DUMPS)
+    @routes.get(
+        "orders",
+        auth=principal_of,
+        throttle=[],
+        response={200: KitCommerceOrderPage, **errors(400, 401, 403)},
+        operation_id="listOrders",
+        url_name="kit-commerce-orders",
+        summary="주문 목록",
+    )
+    def order_list(request: HttpRequest) -> dict[str, object]:
+        return list_page(ORDERS, request, who(request), service.orders_of(who(request)))
 
-    @require_POST
-    def order_cancel(request: HttpRequest, order_id: str) -> JsonResponse:
-        who = principal_of(request)
-        order = service.cancel(who, order_id)
-        return JsonResponse(order_json(order), json_dumps_params=_DUMPS)
+    @routes.get(
+        "orders/{order_id}",
+        auth=principal_of,
+        throttle=[],
+        response={200: KitCommerceOrderDetail, **errors(401, 403, 404)},
+        operation_id="getOrder",
+        url_name="kit-commerce-order",
+        summary="주문 하나 — 줄 포함",
+    )
+    def order_detail(request: HttpRequest, order_id: str) -> dict[str, object]:
+        return order_detail_json(service.get_order(who(request), order_id))
 
-    @require_POST
-    def order_fulfill(request: HttpRequest, order_id: str) -> JsonResponse:
-        who = principal_of(request)
-        order = service.fulfill(who, order_id)
-        return JsonResponse(order_json(order), json_dumps_params=_DUMPS)
+    @routes.post(
+        "orders/{order_id}/cancel",
+        auth=principal_of,
+        throttle=[],
+        response={200: KitCommerceOrder, **errors(401, 403, 404, 409)},
+        operation_id="cancelOrder",
+        url_name="kit-commerce-order-cancel",
+        summary="결제 대기 주문 취소",
+    )
+    def order_cancel(request: HttpRequest, order_id: str) -> dict[str, object]:
+        return order_json(service.cancel(who(request), order_id))
 
-    def products(request: HttpRequest) -> JsonResponse:
-        return product_create(request) if request.method == "POST" else product_list(request)
+    @routes.post(
+        "orders/{order_id}/fulfill",
+        auth=principal_of,
+        throttle=[],
+        response={200: KitCommerceOrder, **errors(401, 403, 404, 409)},
+        operation_id="fulfillOrder",
+        url_name="kit-commerce-order-fulfill",
+        summary="결제된 주문 이행",
+    )
+    def order_fulfill(request: HttpRequest, order_id: str) -> dict[str, object]:
+        return order_json(service.fulfill(who(request), order_id))
 
-    return [
-        path("products", products, name="kit-commerce-products"),
-        path("products/<str:product_id>", product_detail, name="kit-commerce-product"),
-        path("products/<str:product_id>/archive", product_archive, name="kit-commerce-archive"),
-        path("products/<str:product_id>/restore", product_restore, name="kit-commerce-restore"),
-        path("products/<str:product_id>/skus", sku_create, name="kit-commerce-sku-create"),
-        path("skus/<str:sku_id>/active", sku_active, name="kit-commerce-sku-active"),
-        path("skus/<str:sku_id>/stock", sku_stock, name="kit-commerce-sku-stock"),
-        path("stock-movements", stock_movements, name="kit-commerce-stock-movements"),
-        path("cart", cart_root, name="kit-commerce-cart"),
-        path("cart/items", cart_add, name="kit-commerce-cart-add"),
-        path("cart/items/<str:sku_id>", cart_item, name="kit-commerce-cart-item"),
-        path("cart/checkout", cart_checkout, name="kit-commerce-cart-checkout"),
-        path("orders", order_list, name="kit-commerce-orders"),
-        path("orders/<str:order_id>", order_detail, name="kit-commerce-order"),
-        path("orders/<str:order_id>/cancel", order_cancel, name="kit-commerce-order-cancel"),
-        path("orders/<str:order_id>/fulfill", order_fulfill, name="kit-commerce-order-fulfill"),
-    ]
+    return seal(routes)

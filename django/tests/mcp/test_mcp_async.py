@@ -257,7 +257,7 @@ def test_settle_inside_a_running_loop_raises_a_clear_error() -> None:
 
     async def inside_loop() -> None:
         awaited = coroutine()
-        with pytest.raises(ImproperlyConfigured, match="async_endpoint"):
+        with pytest.raises(ImproperlyConfigured, match="asynchronous=True"):
             protocol._settle(awaited)  # 루프를 막는 대신 거절 — 안 기다린 코루틴 경고도 없다
 
     async_to_sync(inside_loop)()

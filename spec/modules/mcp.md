@@ -22,7 +22,7 @@ SANDCORP_KIT["MCP"] = {
 
 `RESOURCE` 가 없으면 요청 때 `ImproperlyConfigured`. 설정은 부를 때마다 읽는다. 엔드포인트(동기·async 모두)는 `RESOURCE` 의 경로 접두 안에 단다 — 밖이면 Bearer `aud` 가 맞지 않아 401(「비동기」, 검사 `kit_mcp.W003`).
 
-Django: 앱 `sandcorp_kit.mcp`(라벨 `kit_mcp`), 주소 `path("", include(mcp_urls()))` → `/mcp`. ASGI 로 서비스하고 처리기가 코루틴이면 `mcp_urls(asynchronous=True)` — 「비동기」.
+Django: 앱 `sandcorp_kit.mcp`(라벨 `kit_mcp`), 주소 `api.add_router("", router())`(`mcp.http`, extra `ninja`) → `/mcp`. ASGI 로 서비스하고 처리기가 코루틴이면 `api.add_router("", router("mcp/async", asynchronous=True))` — 「비동기」. POST 는 CSRF 를 보지 않는다. POST 밖의 메서드는 본문 없는 405 와 `Allow: POST` 다.
 앱 준비 때 설치된 앱마다 `mcp_tools` 모듈을 읽어 도구를 등록한다.
 
 ## 전송
@@ -76,22 +76,22 @@ Streamable HTTP 한 엔드포인트. POST 한 번에 JSON 한 답 — SSE·세�
 
 키트는 도구를 트랜잭션으로 감싸지 않는다(「도구 호출」). 그래서 입구별로 앱의 `ATOMIC_REQUESTS=True` 가 이렇게 닿는다.
 
-- **동기 `endpoint`**: Django 가 요청 전체를 `atomic` 으로 감싼다 — 도구·감사 쓰기가 그 안이다(앱이 바란 것). 보안 기록·`CALL_AUDIT` 훅은 각자 자기 규칙(별도 연결 등)을 따른다.
-- **`async_endpoint`**: `transaction.non_atomic_requests` 를 달아 두었다. Django 는 async 뷰를 `ATOMIC_REQUESTS` 로 감쌀 수 없어 `RuntimeError`("You cannot use ATOMIC_REQUESTS with async views")를 내고, 달지 않으면 그 설정의 앱은 async 입구의 모든 요청이 500 이다. 도구가 트랜잭션이 필요하면 서비스 함수가 스스로 `atomic` 을 연다.
+- **동기 길**: Django 가 요청 전체를 `atomic` 으로 감싼다 — 도구·감사 쓰기가 그 안이다(앱이 바란 것). 보안 기록·`CALL_AUDIT` 훅은 각자 자기 규칙(별도 연결 등)을 따른다.
+- **async 길**(`router(asynchronous=True)`): `transaction.non_atomic_requests` 를 달아 두었다. Django 는 async 뷰를 `ATOMIC_REQUESTS` 로 감쌀 수 없어 `RuntimeError`("You cannot use ATOMIC_REQUESTS with async views")를 내고, 달지 않으면 그 설정의 앱은 async 입구의 모든 요청이 500 이다. 도구가 트랜잭션이 필요하면 서비스 함수가 스스로 `atomic` 을 연다.
 - 두 입구 모두 `ATOMIC_REQUESTS=True` 에서 200 으로 답한다(시험 `test_mcp_atomic_requests`).
 
-### 비동기 `async_endpoint`
+### 비동기 길
 
 ASGI 로 서비스하고 `Tool.handler`·`preview` 가 코루틴인 앱을 위한 입구. **처리기를 동기·코루틴 어느 쪽으로 써도 되고**(코루틴 함수면 await), 두 엔드포인트가 같은 규칙을 같은 응답으로 낸다.
 
-- **입구는 `RESOURCE` 경로(접두) 안에 단다.** 키트 Bearer 경로는 토큰의 `aud` 를 요청 경로가 속한 자원(`AUTH["RESOURCES"]` 항목의 경로 접두)과 `MCP["RESOURCE"]` 로 가린다. `RESOURCE` 가 `https://<도메인>/mcp` 면 `/mcp`·`/mcp/async` 는 안이고 `/async-mcp` 는 **밖** — 밖의 입구는 요청이 모두 401(닫힘)이다. 동기·async 어느 입구든 같다(해석기를 쓰면 `aud` 를 보지 않아 해당 없음). 기동 검사 `kit_mcp.W003`(Warning)이 `kit-mcp`·`kit-mcp-async` 의 주소가 `RESOURCE` 경로 밖이면 알린다(해석기가 설정되면 검사하지 않는다).
-- `http.async_endpoint`(`mcp_urls(asynchronous=True)` 의 뷰, 이름 `kit-mcp-async`)는 `endpoint` 와 **같은 본체**(`_serve`)를 `sync_to_async(thread_sensitive=True)` 한 곳에서 돌린다. 앞단 검사 1~8·주체 해석기·목록 정책·확인·승인 큐·감사(`AUDIT_ARGS`·`AUDIT_READ_TOOLS`·`CALL_AUDIT`)·인자 제한·배치가 두 입구에서 같은 코드다.
+- **입구는 `RESOURCE` 경로(접두) 안에 단다.** 키트 Bearer 경로는 토큰의 `aud` 를 요청 경로가 속한 자원(`AUTH["RESOURCES"]` 항목의 경로 접두)과 `MCP["RESOURCE"]` 로 가린다. `RESOURCE` 가 `https://<도메인>/mcp` 면 `/mcp`·`/mcp/async` 는 안이고 `/async-mcp` 는 **밖** — 밖의 입구는 요청이 모두 401(닫힘)이다. 동기·async 어느 입구든 같다(해석기를 쓰면 `aud` 를 보지 않아 해당 없음). 기동 검사 `kit_mcp.W003`(Warning)이 `kit-mcp`·`kit-mcp-async` 의 주소(모든 네임스페이스·마운트, 후보마다)가 `RESOURCE` 경로 밖이면 알린다(해석기가 설정되면 검사하지 않는다).
+- async 길(`router("mcp/async", asynchronous=True)`, URL 이름 `kit-mcp-async`)은 동기 길과 **같은 본체**(`_serve`)를 `sync_to_async(thread_sensitive=True)` 한 곳에서 돌린다. 앞단 검사 1~8·주체 해석기·목록 정책·확인·승인 큐·감사(`AUDIT_ARGS`·`AUDIT_READ_TOOLS`·`CALL_AUDIT`)·인자 제한·배치가 두 입구에서 같은 코드다.
 - DB 를 만지는 부분(감사 저장·보안 기록·테넌트 문맥·확인 토큰)과 동기 훅(`PRINCIPAL_RESOLVER`·`CALL_AUDIT`)은 그 작업 스레드에서 불린다. `thread_sensitive` 스레드는 Django 가 요청 끝(`request_finished`)에 DB 연결을 닫는 바로 그 스레드라, 키트가 따로 스레드·연결을 열어 남기지 않는다.
 - 코루틴 처리기·미리보기는 요청의 **이벤트 루프에서** await 한다(작업 스레드가 `async_to_sync` 로 루프에 넘긴다). 처리기 안의 ORM 은 앱이 `sync_to_async` 로 부른다.
 - 요청마다 주체·테넌트·감사 문맥(`contextvars`)이 따로다 — 동시 요청 둘이 처리기 안에 함께 있어도 서로 섞이지 않는다. 같은 `ToolContext` 칸(`request`·`state`·`access`)을 본다.
 - 처리기 예외는 동기판과 같다: `result.isError` + `internal_error`(예외 문장 없음), 감사 `tool_error`.
 
-**동기 `endpoint` 가 코루틴 처리기를 만났을 때**: 이벤트 루프가 없는 스레드(WSGI·Django 가 ASGI 에서 동기 뷰를 돌리는 작업 스레드)면 `async_to_sync` 로 실행한다 — 코루틴은 그 호출을 넘겨받은 이벤트 루프(없으면 새 루프)에서 돈다. **이벤트 루프가 이미 도는 스레드에서 불렸으면**(루프를 막으면 데드락) 기다리지 않고 설정 오류 `ImproperlyConfigured`("`async_endpoint` 를 쓴다")로 거절한다 — 처리기 안의 설정 오류와 같은 길이라 `result.isError` + `internal_error`, 운영 알림(경계 `mcp-tool`), 감사 `tool_error`.
+**동기 길이 코루틴 처리기를 만났을 때**: 이벤트 루프가 없는 스레드(WSGI·Django 가 ASGI 에서 동기 뷰를 돌리는 작업 스레드)면 `async_to_sync` 로 실행한다 — 코루틴은 그 호출을 넘겨받은 이벤트 루프(없으면 새 루프)에서 돈다. **이벤트 루프가 이미 도는 스레드에서 불렸으면**(루프를 막으면 데드락) 기다리지 않고 설정 오류 `ImproperlyConfigured`("`router(asynchronous=True)` 를 쓴다")로 거절한다 — 처리기 안의 설정 오류와 같은 길이라 `result.isError` + `internal_error`, 운영 알림(경계 `mcp-tool`), 감사 `tool_error`.
 
 ## 프로토콜
 

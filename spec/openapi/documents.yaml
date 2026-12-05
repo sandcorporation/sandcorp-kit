@@ -168,6 +168,11 @@ paths:
         "401": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
+        "409":
+          description: 서명을 마친 문서는 무효로 하지 못한다(`illegal_transition`)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /kit/documents/documents/{id}/sign-requests:
     post:
       tags: [documents]
@@ -203,6 +208,17 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+        "501":
+          description: >-
+            서명에 필요한 설정이 없다(`feature_unavailable` — notify 앱 또는 감사 해시 사슬)
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/Error"}
+                  - type: object
+                    properties:
+                      module: {type: string}
     get:
       tags: [documents]
       operationId: listSignRequests
@@ -446,6 +462,7 @@ paths:
             text/html:
               schema: {type: string}
         "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
   /kit/documents/completed/{token}:
     get:
       tags: [sign]

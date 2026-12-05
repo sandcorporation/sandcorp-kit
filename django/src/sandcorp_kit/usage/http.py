@@ -1,4 +1,6 @@
-"""사용량 HTTP — `path("kit/usage/", include(usage_urls(<요청 → 주체>)))`.
+"""사용량 HTTP(spec/openapi/usage.yaml, `ninja` extra).
+
+`api.add_router("kit/usage/", router(<요청 → 주체>))`.
 
 - `GET summary?filter[date__gte]=&group_by=date,call_type,model,subject` (`usage.read`):
   일 버킷 집계(목록 규약 `ListSpec`) — 합계·`unpriced_requests`·`incomplete`·표시 환산 `*_krw`.
@@ -18,30 +20,41 @@
 
 from __future__ import annotations
 
-import json
-from collections.abc import Callable, Mapping
-from decimal import ROUND_HALF_UP, Decimal
-from typing import Any, Final
+from collections.abc import Mapping
+from datetime import date
+from decimal import Decimal
+from typing import Annotated, Any, Final
 
 from django.db.models import Count, Q, Sum
-from django.http import HttpRequest, HttpResponse, JsonResponse
-from django.urls import URLPattern, path
-from django.views.decorators.http import require_GET, require_http_methods
+from django.http import HttpRequest, HttpResponse
+from ninja import Router
+from pydantic import ConfigDict, Field, WithJsonSchema, field_validator
 
+from sandcorp_kit.core.api import (
+    TENANT_HEADER,
+    JsonBody,
+    KitIn,
+    KitOut,
+    PrincipalOf,
+    errors,
+    field_error,
+    headers,
+    kit_router,
+    object_body,
+    seal,
+)
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import current_tenant
-from sandcorp_kit.core.errors import InvalidArgs, InvalidFilter, NotFound
+from sandcorp_kit.core.errors import InvalidFilter, NotFound
 from sandcorp_kit.core.listing import INVALID_QUERY_MESSAGE, ListSpec
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.perm.check import require
 from sandcorp_kit.usage import exporting, limits
 from sandcorp_kit.usage.conf import display_krw_per_usd
 from sandcorp_kit.usage.models import UsageBucket, UsageCounter, UsageLimit
-from sandcorp_kit.usage.rules import TENANT, Applied, applied
+from sandcorp_kit.usage.rules import HARD, SOFT, TENANT, Applied, applied
+from sandcorp_kit.usage.values import krw
 from sandcorp_kit.usage.windows import window_of
-
-PrincipalOf = Callable[[HttpRequest], Principal]
-_WON: Final = Decimal(1)
 
 # 집계 응답은 묶는 키(`group_by`)와 합이다 — 행 목록이 아니다.
 SUMMARY = ListSpec(
@@ -83,15 +96,99 @@ _SUMS: Final = {
     "unpriced_requests": Sum("unpriced_requests"),
 }
 _ALIAS: Final = {name: f"sum_{name}" for name in _SUMS}
-_LIMIT_BODY = {"limit", "mode", "enabled", "reason", "version"}
 
 
-def _json(data: Mapping[str, object]) -> JsonResponse:
-    return JsonResponse(data, json_dumps_params={"ensure_ascii": False})
+_DateTime = Annotated[str, Field(json_schema_extra={"format": "date-time"})]
+_MODES = [HARD, SOFT]
+_Mode = Annotated[str, WithJsonSchema({"type": "string", "enum": _MODES})]
+_Window = Annotated[
+    str, WithJsonSchema({"type": "string", "enum": ["minute", "day", "month", "total"]})
+]
+_Source = Annotated[str, WithJsonSchema({"type": "string", "enum": ["tenant", "default"]})]
 
 
-def krw(usd: Decimal, rate: Decimal) -> str:
-    return str((usd * rate).quantize(_WON, rounding=ROUND_HALF_UP))
+class KitUsageLimitPutIn(KitIn):
+    # `reason` 은 서비스가 빈 글을 거부한다 — 필수는 문서에 따로 적는다.
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"required": ["limit", "reason"]})
+
+    limit: int = Field(json_schema_extra={"minimum": 0})
+    mode: Annotated[
+        str | None, WithJsonSchema({"type": ["string", "null"], "enum": [*_MODES, None]})
+    ] = None
+    enabled: bool = True  # PUT 은 통째로 바꾼다 — 생략하면 켠다
+    reason: Annotated[
+        str | None, WithJsonSchema({"type": "string", "minLength": 1, "maxLength": 200})
+    ] = None
+    version: int | None = None
+
+    @field_validator("limit", "enabled", mode="before")
+    @classmethod
+    def _not_null(cls, value: object) -> object:
+        if value is None:
+            raise field_error("required")
+        return value
+
+
+class KitUsageTotals(KitOut):
+    requests: int
+    input_tokens: int
+    output_tokens: int
+    cached_tokens: int
+    cost_usd: str
+    estimated_cost_usd: str
+    unpriced_requests: int
+    incomplete: bool
+    # 표시 환율이 있을 때만 붙는다 — 없으면 키째 빠지고 null 은 나가지 않는다.
+    cost_krw: Annotated[str | None, WithJsonSchema({"type": "string"})] = None
+
+
+class KitUsageGroup(KitUsageTotals):
+    key: dict[str, str | None]
+
+
+class KitUsageSummary(KitOut):
+    total: KitUsageTotals
+    groups: list[KitUsageGroup] = Field(default_factory=list)  # `group_by` 없으면 키째 빠진다
+
+
+class KitUsageRule(KitOut):
+    rule: str
+    scope: str
+    measure: str
+    window: _Window
+    entry: str | None
+    call_types: list[str] | None
+    models: list[str] | None
+    limit: int
+    mode: _Mode
+    enabled: bool
+    source: _Source
+    version: int
+
+
+class KitUsageCounter(KitOut):
+    rule: str
+    window: str
+    window_key: str
+    used: int
+    reserved: int
+    window_end: Annotated[
+        str | None, WithJsonSchema({"type": ["string", "null"], "format": "date-time"})
+    ]
+
+
+class KitUsageLimits(KitOut):
+    data: list[KitUsageRule]
+    counters: list[KitUsageCounter]
+
+
+class KitUsageLimitValue(KitOut):
+    rule: str
+    limit: int
+    mode: _Mode
+    enabled: bool
+    version: int
+    updated_at: _DateTime
 
 
 def _totals(row: Mapping[str, object], rate: Decimal | None) -> dict[str, object]:
@@ -103,7 +200,13 @@ def _totals(row: Mapping[str, object], rate: Decimal | None) -> dict[str, object
     out["incomplete"] = bool(row["incomplete_rows"])
     if rate is not None:
         out["cost_krw"] = krw(Decimal(str(out["cost_usd"])), rate)
+    for name in ("cost_usd", "estimated_cost_usd"):
+        out[name] = str(out[name])
     return out
+
+
+def _key_text(value: object) -> object:
+    return value.isoformat() if isinstance(value, date) else value
 
 
 def summary(principal: Principal, params: Mapping[str, str]) -> dict[str, object]:
@@ -128,7 +231,7 @@ def summary(principal: Principal, params: Mapping[str, str]) -> dict[str, object
     if keys:
         grouped = rows.values(*keys).annotate(**aggregates).order_by(*keys)
         body["groups"] = [
-            {"key": {k: row[k] for k in keys}, **_totals(row, rate)} for row in grouped
+            {"key": {k: _key_text(row[k]) for k in keys}, **_totals(row, rate)} for row in grouped
         ]
     return body
 
@@ -174,54 +277,6 @@ def _counters(entries: list[Applied]) -> list[dict[str, object]]:
             }
         )
     return found
-
-
-def _body(request: HttpRequest) -> Mapping[str, object]:
-    try:
-        body = json.loads(request.body or b"{}")
-    except ValueError as error:
-        raise InvalidArgs("JSON 본문이 필요하다") from error
-    if not isinstance(body, dict):
-        raise InvalidArgs("JSON 객체가 필요하다")
-    if unknown := body.keys() - _LIMIT_BODY:
-        raise InvalidArgs("모르는 키가 있다", fields={k: ["not_allowed"] for k in unknown})
-    return body
-
-
-def _bad(key: str, value: object) -> InvalidArgs:
-    return InvalidArgs(
-        f"{key} 값이 틀렸다", fields={key: ["required" if value is None else "invalid"]}
-    )
-
-
-def _optional_int(body: Mapping[str, object], key: str) -> int | None:
-    value = body.get(key)
-    if value is None:
-        return None
-    if not isinstance(value, int) or isinstance(value, bool):
-        raise _bad(key, value)
-    return value
-
-
-def _optional_text(body: Mapping[str, object], key: str) -> str | None:
-    value = body.get(key)
-    if value is not None and not isinstance(value, str):
-        raise _bad(key, value)
-    return value
-
-
-def _required_limit(body: Mapping[str, object]) -> int:
-    value = _optional_int(body, "limit")
-    if value is None:
-        raise _bad("limit", None)
-    return value
-
-
-def _flag(body: Mapping[str, object], key: str) -> bool:
-    value = body.get(key, True)  # PUT 은 통째로 바꾼다 — 생략하면 켠다
-    if not isinstance(value, bool):
-        raise _bad(key, value)
-    return value
 
 
 def _row_json(row: UsageLimit) -> dict[str, object]:
@@ -270,42 +325,90 @@ def metrics_text() -> tuple[str, str]:
     return exporter.resolve(keys[0]).render(metric_rows(), current_tenant().slug), CONTENT_TYPE
 
 
-def usage_urls(principal_of: PrincipalOf) -> list[URLPattern]:
-    @require_GET
-    def summary_view(request: HttpRequest) -> JsonResponse:
+def router(principal_of: PrincipalOf) -> Router:
+    routes = kit_router("kit-usage")
+    tenant = headers(TENANT_HEADER)
+
+    def who(request: HttpRequest) -> Principal:
+        return request.auth  # type: ignore[attr-defined, no-any-return]  # `auth` 결과
+
+    def reader(request: HttpRequest) -> Principal:
         principal = principal_of(request)
         require(principal, limits.READ_SCOPE)
-        return _json(summary(principal, request.GET.dict()))
+        return principal
 
-    @require_GET
-    def limits_view(request: HttpRequest) -> JsonResponse:
-        require(principal_of(request), limits.READ_SCOPE)
+    def scraper(request: HttpRequest) -> Principal:
+        principal = principal_of(request)
+        require(principal, limits.METRICS_SCOPE)
+        return principal
+
+    @routes.get(
+        "summary",
+        auth=reader,
+        throttle=[],
+        response={200: KitUsageSummary, **errors(400, 401, 403)},
+        operation_id="getUsageSummary",
+        url_name="kit-usage-summary",
+        summary="일 버킷 집계(합계 또는 묶음별 합)",
+        openapi_extra=tenant,
+    )
+    def summary_view(request: HttpRequest) -> dict[str, object]:
+        # 질의는 목록 규약(`SUMMARY`)의 동적 문법이라 서비스 파서가 읽는다.
+        return summary(who(request), request.GET.dict())
+
+    @routes.get(
+        "limits",
+        auth=reader,
+        throttle=[],
+        response={200: KitUsageLimits, **errors(401, 403)},
+        operation_id="listUsageLimits",
+        url_name="kit-usage-limits",
+        summary="효과 규칙·값·출처와 테넌트 범위 카운터",
+        openapi_extra=tenant,
+    )
+    def limits_view(request: HttpRequest) -> dict[str, object]:
         entries = applied()
-        return _json({"data": [limit_json(e) for e in entries], "counters": _counters(entries)})
+        return {"data": [limit_json(e) for e in entries], "counters": _counters(entries)}
 
-    @require_GET
+    @routes.get(
+        "metrics",
+        auth=scraper,
+        throttle=[],
+        response={200: None, **errors(401, 403, 404)},
+        operation_id="getUsageMetrics",
+        url_name="kit-usage-metrics",
+        summary="버킷 합계를 노출 형식(Prometheus 텍스트)으로",
+        openapi_extra={
+            **tenant,
+            "responses": {200: {"content": {"text/plain": {"schema": {"type": "string"}}}}},
+        },
+    )
     def metrics_view(request: HttpRequest) -> HttpResponse:
-        require(principal_of(request), limits.METRICS_SCOPE)
         body, content_type = metrics_text()
         return HttpResponse(body, content_type=content_type)
 
-    @require_http_methods(["PUT"])
-    def limit_view(request: HttpRequest, rule_key: str) -> JsonResponse:
-        body = _body(request)
+    @routes.put(
+        "limits/{rule_key}",
+        auth=principal_of,
+        throttle=[],
+        response={200: KitUsageLimitValue, **errors(400, 401, 403, 409)},
+        operation_id="putUsageLimit",
+        url_name="kit-usage-limit",
+        summary="테넌트의 규칙 값을 바꾼다(감사 한 행)",
+        openapi_extra=tenant,
+    )
+    def limit_view(
+        request: HttpRequest, rule_key: str, payload: JsonBody[KitUsageLimitPutIn] = object_body()
+    ) -> dict[str, object]:
         row = limits.set_limit(
-            principal_of(request),
+            who(request),
             rule_key,
-            limit=_required_limit(body),
-            mode=_optional_text(body, "mode"),
-            enabled=_flag(body, "enabled"),
-            reason=_optional_text(body, "reason") or "",
-            version=_optional_int(body, "version"),
+            limit=payload.limit,
+            mode=payload.mode,
+            enabled=payload.enabled,
+            reason=payload.reason or "",
+            version=payload.version,
         )
-        return _json(_row_json(row))
+        return _row_json(row)
 
-    return [
-        path("summary", summary_view),
-        path("limits", limits_view),
-        path("metrics", metrics_view),
-        path("limits/<str:rule_key>", limit_view),
-    ]
+    return seal(routes)

@@ -139,7 +139,7 @@ components:
           additionalProperties: {type: array, items: {type: string}}
     ImportJob:
       type: object
-      required: [id, spec, file_name, status, total, valid, invalid, errors, created_at]
+      required: [id, spec, file_name, status, total, valid, invalid, errors, commit_mode, created_at, committed_at]
       properties:
         id: {type: string}
         spec: {type: string}

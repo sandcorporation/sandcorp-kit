@@ -13,18 +13,24 @@ import json
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from io import StringIO
+from types import ModuleType
 from typing import TYPE_CHECKING
 
 import pytest
 from django.conf import settings
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.test import Client, override_settings
+from django.urls import include
+from django.urls import path as url_path
+from ninja import NinjaAPI
 
 from sandcorp_kit.audit.models import AuditEvent
+from sandcorp_kit.core.api import install
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.ext.testing import accounts
 from sandcorp_kit.jobs.registry import JobContext
 from sandcorp_kit.payments import fake, service
+from sandcorp_kit.payments.http import webhook_router
 from sandcorp_kit.payments.models import Payment, PaymentEvent, WebhookEndpoint
 from sandcorp_kit.payments.webhooks import MAX_BODY
 from tests.payments_helpers import GATEWAY, Shop, open_shop
@@ -40,6 +46,17 @@ ACCOUNT = "fake-test"  # `accounts()` 의 계정 ID — 가짜 PG 주문의 계�
 SECRET = "whsec-test"
 HANBIT = {"X-Tenant": "hanbit"}
 DASOM = {"X-Tenant": "dasom"}
+
+ONE = NinjaAPI(urls_namespace="pay-one", docs_url=None)
+TWO = NinjaAPI(urls_namespace="pay-two", docs_url=None)
+for _api, _prefix in ((ONE, "one/"), (TWO, "two/")):
+    install(_api)
+    _api.add_router(_prefix, webhook_router())
+MOUNTED_TWICE = ModuleType("kit_payments_mounted_twice")
+MOUNTED_TWICE.urlpatterns = [  # type: ignore[attr-defined]
+    url_path("", ONE.urls),
+    url_path("o/", include(([url_path("", TWO.urls)], "outer"))),
+]
 
 
 @pytest.fixture(autouse=True)
@@ -295,6 +312,13 @@ def test_webhook_too_large_body_is_400(shop: Shop) -> None:
     assert PG.calls == []
 
 
+@override_settings(MIDDLEWARE=[], DATA_UPLOAD_MAX_MEMORY_SIZE=1)
+def test_webhook_bad_token_is_404_before_the_body_is_read() -> None:
+    """Django 본문 한도를 넘는 본문이어도 주소 거절이 먼저다(JSON 404, 400 HTML 이 아니다)."""
+    got = post_hook("nope.secret", b"{}")
+    assert (got.status_code, got.json()["error"]) == (404, "not_found")
+
+
 def test_webhook_malformed_body_is_401(shop: Shop) -> None:
     _, token = token_for("hanbit")
     body = b"[1, 2]"
@@ -383,3 +407,27 @@ def test_periodic_job_refetches_open_payments(shop: Shop) -> None:
         report = refetch(run)
     assert report == {"checked": 1, "changed": 1, "stuck": 0}
     assert Payment._base_manager.get(pk=payment.pk).status == "paid"  # check_tenancy: allow
+
+
+def test_webhook_does_not_ask_for_a_csrf_token(shop: Shop) -> None:
+    _, token = token_for("hanbit")
+    body = hook_body("none", "evt-csrf")
+    got = Client(enforce_csrf_checks=True).post(
+        f"/kit/payments/webhooks/{GATEWAY}/{token}/", body, content_type="application/json"
+    )
+    assert (got.status_code, b"CSRF" in got.content) == (401, False)
+
+
+def test_command_webhook_prints_the_address_of_the_chosen_mount(shop: Shop) -> None:
+    def printed(**kit: object) -> str:
+        out = StringIO()
+        with override_settings(
+            ROOT_URLCONF=MOUNTED_TWICE, SANDCORP_KIT={**settings.SANDCORP_KIT, **kit}
+        ):
+            call_command("kit_payments", "webhook", GATEWAY, "--tenant", "hanbit", stdout=out)
+        return out.getvalue()
+
+    with pytest.raises(CommandError, match="URL_NAMESPACE"):
+        printed()
+    assert f": /one/{GATEWAY}/" in printed(URL_NAMESPACE="pay-one")
+    assert f": /o/two/{GATEWAY}/" in printed(URL_NAMESPACE="outer:pay-two")

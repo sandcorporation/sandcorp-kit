@@ -401,7 +401,7 @@ def test_kit_code_matches_contract() -> None:
             id="direct_response_variable_code",
         ),
         pytest.param(
-            "core.views",
+            "core.http",
             "JsonResponse({'status': 'x'}, status=status)",
             "리터럴이 아니다",
             id="direct_response_variable_status",
@@ -454,7 +454,7 @@ def test_scanner_passes_registered_shapes() -> None:
         ("mcp.http", 'error_response("origin_forbidden", "x", 403)'),
         ("mcp.http", "_json({}, 400)"),
         ("mcp.http", "def _json(body, status=200):\n    return JsonResponse(body, status=status)"),
-        ("core.views", "JsonResponse({'status': 'x'}, status=200 if ok else 503)"),
+        ("core.http", "JsonResponse({'status': 'x'}, status=200 if ok else 503)"),
         ("perm.http", "JsonResponse({'a': 1})"),
     ]
     for module, source in ok:

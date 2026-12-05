@@ -9,6 +9,74 @@ KIT_ALLOW_FAKE=1 uv run python example/manage.py runserver   # GET /healthz — 
 
 시험: `uv run pytest`. 린트: `uv run ruff check . && uv run mypy`.
 
+## HTTP (django-ninja)
+
+extra `ninja`(`django-ninja>=1.7,<2`)를 깔고 앱의 `NinjaAPI` 에 모듈 Router 를 붙인다.
+
+```toml
+dependencies = ["sandcorp-kit[ninja,auth]"]  # 쓰는 모듈의 extra 도 함께(아래 표)
+```
+
+```python
+# config/urls.py
+from django.urls import path
+from ninja import NinjaAPI
+
+from sandcorp_kit.audit.http import router as audit_router
+from sandcorp_kit.core.api import install
+from sandcorp_kit.core.http import health_router, ops_router
+from sandcorp_kit.perm.check import current_principal
+from sandcorp_kit.perm.http import router as perm_router
+
+api = NinjaAPI(docs_url="/api/docs", openapi_url="/api/openapi.json")
+install(api)  # 키트 오류 형식. 빠뜨리면 점검 kit_core.E191
+api.add_router("", health_router())
+api.add_router("kit/ops/", ops_router(current_principal))
+api.add_router("kit/perm/", perm_router(current_principal))
+api.add_router("kit/audit/", audit_router(current_principal))
+
+urlpatterns = [
+    # 앱 URL
+    path("", api.urls),  # 뿌리 마운트 — 앱 URL 뒤
+]
+```
+
+| 모듈 | extra(`ninja` 에 더해) | 붙이는 법 |
+|---|---|---|
+| `core.http` | — | `api.add_router("", health_router())`(`/healthz`·`/readyz`) · `api.add_router("kit/ops/", ops_router(current_principal))` |
+| `audit.http` | — | `api.add_router("kit/audit/", router(current_principal))` |
+| `auth.http` 로그인 | `auth` | `api.add_router("kit/auth/", router())` · `api.add_router("kit/auth/", social_router())`(소셜만 쓰면 뒤 것만) |
+| `auth.http` OAuth | `auth` | `api.add_router("", oauth_router())`(인가 서버) · `api.add_router("", resource_router())`(보호 자원 메타데이터) |
+| `mcp.http` | `mcp` | `api.add_router("", router())`(`/mcp`) · `api.add_router("", router("mcp/async", asynchronous=True))` |
+| `perm.http` | — | `api.add_router("kit/perm/", router(current_principal))` |
+| `privacy.http` | `privacy` | `api.add_router("kit/privacy/", router(current_principal))` |
+| `ai.http` | — | `api.add_router("kit/ai/", router(current_principal))` |
+| `usage.http` | — | `api.add_router("kit/usage/", router(current_principal))` |
+| `storage.http` | S3 면 `s3` | `api.add_router("kit/storage/", router(current_principal))` |
+| `sheets.http` | `sheets` | `api.add_router("kit/sheets/", router(current_principal))` |
+| `inquiry.http` | — | `api.add_router("kit/inquiry/", router(current_principal))` |
+| `commerce.http` | — | `api.add_router("kit/commerce/", router(current_principal))` |
+| `documents.http` | `documents` | `api.add_router("kit/documents/", router(current_principal))`(서명 길 포함) |
+| `payments.http` | — | `api.add_router("kit/payments/", router(current_principal))` · `api.add_router("kit/payments/webhooks/", webhook_router())` |
+| `notify.http` | — | `api.add_router("kit/notify/webhooks/", webhook_router())` |
+
+- 경로 `kit/…`·`/oauth/…`·`/mcp` 는 뿌리 마운트일 때의 것이다. 앱의 API 가 `api/` 아래에 있으면 키트용 `NinjaAPI(urls_namespace="kit")` 를 따로 만들어 뿌리에 붙인다.
+- URL 이름 `kit-*` 는 네임스페이스 아래에 있다. 되짚을 때는 `sandcorp_kit.core.reverse.kit_reverse("kit-…")`. 같은 Router 를 두 곳에 마운트하면 `SANDCORP_KIT["URL_NAMESPACE"]` 로 고른다.
+- 응답 JSON 은 그 `NinjaAPI` 의 renderer 가 쓴다. 기본은 한글을 `\uXXXX` 로 낸다(값은 같다). 원문 UTF-8 로 내려면:
+
+  ```python
+  from ninja.renderers import JSONRenderer
+
+
+  class Utf8Renderer(JSONRenderer):
+      json_dumps_params = {"ensure_ascii": False}
+
+
+  api = NinjaAPI(renderer=Utf8Renderer())
+  ```
+
+규약은 `spec/modules/core.md` 「HTTP(django-ninja)」, 0.9 에서 올리는 법은 `CHANGELOG.md` 0.10.0.
+
 ## 상태 백엔드
 
 리프레시 토큰·이름 붙은 잠금·휘발 캐시를 어디에 둘지 고른다. Django 설정 이름이고 Django `CACHES` 는 따르지 않는다.

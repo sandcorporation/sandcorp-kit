@@ -159,7 +159,7 @@ track(Booking, fields=["course", "student", "status", "memo"], exclude=[], label
 - 문맥 테넌트의 `kind=change` 행만. 다른 테넌트 객체는 빈 목록(존재를 드러내지 않는다).
 - 보는 주체가 읽을 수 없는 필드(`read_scope` 미보유)는 `changes` 에서 키째 빠진다. `secret` 은 저장 때 이미 `***`.
 - `<type>` 이 `track` label 이 아니면 404 `not_found`, 로그인이 없으면 401 `unauthenticated`, `audit.read` 스코프가 없으면 403 `insufficient_scope`(보안 기록).
-- Django: `path("kit/audit/", include(audit_urls(<요청 → Principal>)))` — 주체 함수는 스코프를 채운 주체를 낸다.
+- Django(extra `ninja`): `api.add_router("kit/audit/", router(<요청 → Principal>))`(`sandcorp_kit.audit.http`, core.md 「HTTP(django-ninja)」) — 주체 함수는 스코프를 채운 주체를 낸다.
 
 ## 해시 사슬
 
