@@ -91,39 +91,136 @@ def pytest_runtest_makereport(
 _security_writes_seen = 0
 
 
-@pytest.hookimpl(trylast=True)
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    """무작위 순서(`--random-order`)를 켜도 pytest-django 의 순서(Django 와 같다: 롤백 시험 →
-    transactional 시험 → DB 안 쓰는 시험)는 지킨다 — transactional 시험의 flush 가 마이그레이션 자료
-    (`kit_core_opssettings` 전역 행 등)를 지우므로 그 뒤에 도는 롤백 시험이 이 행에 기대면 안 된다.
-    섞는 것은 그 묶음 안에서만이다(안정 정렬이라 섞이지 않은 실행에서는 아무것도 바꾸지 않는다)."""
+def _db_rank(item: pytest.Item) -> int:
+    """0 롤백 시험 · 1 transactional 시험 · 2 DB 안 쓰는 시험."""
     from django.test import TestCase, TransactionTestCase
 
-    def rank(item: pytest.Item) -> int:
-        cls = getattr(item, "cls", None)
-        if cls is not None and issubclass(cls, TransactionTestCase):
-            return 0 if issubclass(cls, TestCase) else 1
-        marker = item.get_closest_marker("django_db")
-        names = getattr(item, "fixturenames", [])
-        transactional = "transactional_db" in names or "live_server" in names
-        uses_db = "db" in names
-        if marker is not None:
-            uses_db = True
-            args = {**dict(zip(("transaction", "reset_sequences"), marker.args, strict=False))}
-            args.update(marker.kwargs)
-            transactional = transactional or bool(
-                args.get("transaction") or args.get("reset_sequences")
-            )
-        if transactional:
-            return 1
-        return 0 if uses_db else 2
+    cls = getattr(item, "cls", None)
+    if cls is not None and issubclass(cls, TransactionTestCase):
+        return 0 if issubclass(cls, TestCase) else 1
+    marker = item.get_closest_marker("django_db")
+    names = getattr(item, "fixturenames", [])
+    transactional = "transactional_db" in names or "live_server" in names
+    uses_db = "db" in names
+    if marker is not None:
+        uses_db = True
+        args = {**dict(zip(("transaction", "reset_sequences"), marker.args, strict=False))}
+        args.update(marker.kwargs)
+        transactional = transactional or bool(
+            args.get("transaction") or args.get("reset_sequences")
+        )
+    if transactional:
+        return 1
+    return 0 if uses_db else 2
 
-    items.sort(key=rank)
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--kit-scope",
+        choices=("all", "db", "nodb"),
+        default=os.environ.get("KIT_TEST_SCOPE", "all"),
+        help="all: 전부 · db: DB 에 닿는 시험만 · nodb: DB 에 닿지 않는 시험만(표시로 가른다)",
+    )
+
+
+# 표시 없이 DB 연결이 필요한 시험: 시스템 검사를 돌리거나(MySQL 은 서버 판을 묻는다) `manage.py` 를
+# 서브프로세스로 띄우는 시험 모듈. 수집 때 `kit_db_connection` 표시를 달아 DB 칸으로 보낸다.
+_CHECK_RUNNERS = (
+    "run_checks",
+    "readyz",
+    "manage.py",
+    'call_command("check"',
+    "import_module(",
+    "django.setup",
+)
+_runs_checks_cache: dict[str, bool] = {}
+
+
+def _runs_system_checks(item: pytest.Item) -> bool:
+    path = str(item.path)
+    if path not in _runs_checks_cache:
+        try:
+            text = Path(path).read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+        _runs_checks_cache[path] = any(token in text for token in _CHECK_RUNNERS)
+    return _runs_checks_cache[path]
+
+
+def _touches_db(item: pytest.Item) -> bool:
+    return _db_rank(item) != 2 or item.get_closest_marker("kit_db_connection") is not None
+
+
+_scope_counts: list[int] = [0, 0]
+
+
+def pytest_report_collectionfinish(config: pytest.Config) -> str | None:
+    scope = config.getoption("kit_scope")
+    if scope == "all":
+        return None
+    return f"kit-scope {scope}: 도는 시험 {_scope_counts[0]} · 뺀 시험 {_scope_counts[1]}"
+
+
+def _scope_split(
+    items: list[pytest.Item], scope: str
+) -> tuple[list[pytest.Item], list[pytest.Item]]:
+    """(돌릴 것, 뺄 것). DB 에 닿는지는 표시(`_db_rank`)로만 가른다 — 손으로 적은 목록이 없다.
+    DB 칸(`db`)과 DB 없는 쪽(`nodb`)은 서로소이고 합이 전체(`all`)다."""
+    if scope == "all":
+        return items, []
+    run = [item for item in items if _touches_db(item) == (scope == "db")]
+    kept = {id(item) for item in run}
+    return run, [item for item in items if id(item) not in kept]
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """DB 를 안 쓰는 시험을 맨 앞에 둔다 — CI 는 DB 기동·덤프 싣기가 끝나길 기다려야 하는데
+    (MySQL 8.0 은 시험 시작이 PostgreSQL 보다 10초 늦다) 그 동안 DB 없는 시험을 먼저 돌린다.
+    무작위 순서(`--random-order`)를 켜도 pytest-django 의 순서(Django 와 같다: 롤백 시험 →
+    transactional 시험)는 지킨다 — transactional 시험의 flush 가 마이그레이션 자료
+    (`kit_core_opssettings` 전역 행 등)를 지우므로 그 뒤에 도는 롤백 시험이 이 행에 기대면 안 된다.
+    섞는 것은 그 묶음 안에서만이다(안정 정렬이라 섞이지 않은 실행에서는 아무것도 바꾸지 않는다).
+
+    `--kit-scope`(`KIT_TEST_SCOPE`): DB 칸은 DB 에 닿는 시험만, DB 없는 시험은 한 칸에서만 돈다."""
+    for item in items:
+        if _db_rank(item) == 2 and _runs_system_checks(item):
+            item.add_marker("kit_db_connection")
+    before = {item.nodeid for item in items}
+    run, dropped = _scope_split(items, config.getoption("kit_scope"))
+    ran = {item.nodeid for item in run}
+    left = {item.nodeid for item in dropped}
+    if ran | left != before or ran & left:  # 가른 두 쪽의 합이 전체이고 겹치지 않아야 한다
+        raise pytest.UsageError(
+            "--kit-scope 가 시험 집합을 나누지 못했다 — 합이 전체와 다르거나 겹친다"
+        )
+    _scope_counts[:] = [len(run), len(dropped)]
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+    items[:] = run
+
+    # DB 표시 없는 시험 중 맨 뒤: 문서를 렌더링하는 시험(apt 설치를 기다린다)과 DB 연결이 필요한
+    # 시험(앞 시험이 연결을 열어 둬야 통과한다).
+    def key(item: pytest.Item) -> int:
+        rank = _db_rank(item)
+        if rank != 2:
+            return rank
+        late = _renders_documents(item) or item.get_closest_marker("kit_db_connection")
+        return 2 if late else -1
+
+    items.sort(key=key)
+
+
+_db_awaited = False
 
 
 def pytest_configure(config: pytest.Config) -> None:
     """모듈 범위 공유 준비 틀(`tests/shared_rows.py`, #192)을 플러그인으로 건다. 틀이 없는 곳
     (납품 묶음)은 건너뛴다."""
+    config.addinivalue_line(
+        "markers",
+        "kit_db_connection: DB 표시 없이 DB 연결이 필요한 시험(수집 때 달린다) — DB 칸에서 돈다",
+    )
     try:
         from tests import shared_rows as shared
     except ImportError:
@@ -368,6 +465,14 @@ def pytest_runtest_protocol(
     `pytest-timeout`(시험 하나 10초)의 시계가 돌기 전에 기다려, 무작위 순서로 문서 시험이 일찍 와도
     기다림이 시험 시간에 들지 않는다(#192). 설치가 실패했으면 여기서는 넘기고, 렌더러 자식을 띄우는
     자리의 문이 그 시험을 실패시킨다."""
+    global _db_awaited
+    if not _db_awaited and _db_rank(item) != 2:
+        # DB 를 쓰는 첫 시험 앞에서 DB 기동·덤프 싣기를 기다린다 — DB 없는 시험이 그 동안 먼저 돈다
+        # (`pytest_collection_modifyitems`). MySQL 8.0 은 기동이 PostgreSQL 보다 10초 늦다(#161).
+        _db_awaited = True
+        _wait_db_port()
+        _await_file(os.environ.get("KIT_TEST_DB_TEMPLATE_STATUS"), _DB_BUILD_SECONDS)
+        _prestart()
     if _renders_documents(item):
         with contextlib.suppress(RuntimeError):
             _await_documents_runtime()
@@ -699,20 +804,25 @@ def _wait_db_port() -> float:
 
 
 def pytest_collection_finish(session: pytest.Session) -> None:
-    """DB 기동을 수집이 끝난 뒤 시험 밖에서 기다린다. 시험 DB 를 만드는 첫 시험의 준비에서 기다리면
-    시험 하나의 시간 한도(10초)에 걸린다 — 느린 러너의 MySQL 8.0 은 기동에 30초가 든다(#161)."""
-    _wait_db_port()
+    """DB 기동 기다리기는 DB 를 쓰는 첫 시험 앞으로 미뤘다(`pytest_runtest_protocol`)."""
     if not session.config.option.collectonly:
-        # 되살리기·미리 만들기(migrate)를 기다리는 것도 시험 밖에서 — 위와 같은 까닭이다.
-        _await_file(os.environ.get("KIT_TEST_DB_TEMPLATE_STATUS"), _DB_BUILD_SECONDS)
         _load_urlconf()
     _quiet_gc()
     if not session.config.option.collectonly:
-        # DB 와 무관한 긴 준비(서브프로세스)를 시험 DB 를 만드는 동안 먼저 돌리게 하는 자리.
-        for module in {getattr(item, "module", None) for item in session.items}:
-            start = getattr(module, "kit_prestart", None)
-            if callable(start):
-                start()
+        global _prestart_modules
+        _prestart_modules = {getattr(item, "module", None) for item in session.items}
+
+
+_prestart_modules: set[object] = set()
+
+
+def _prestart() -> None:
+    """긴 준비(서브프로세스)를 먼저 띄워 시험과 겹치게 한다. 서브프로세스도 DB 에 연결한다
+    (MySQL 은 검사가 서버 판을 묻는다) — DB 기동을 기다린 직후에 띄운다."""
+    for module in _prestart_modules:
+        start = getattr(module, "kit_prestart", None)
+        if callable(start):
+            start()
 
 
 def _load_urlconf() -> None:

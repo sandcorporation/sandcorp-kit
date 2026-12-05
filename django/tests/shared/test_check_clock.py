@@ -1,5 +1,6 @@
 """`tools/check_clock.py`·ruff TID251 — 시각·난수 직접 사용 금지의 모든 입구(#65)."""
 
+import ast
 import importlib.util
 import subprocess
 import sys
@@ -75,8 +76,14 @@ def test_clock_and_ids_modules_are_allowed(tmp_path: Path) -> None:
     assert check_clock.check_paths([tmp_path]) == []
 
 
-def test_kit_code_has_no_violations() -> None:
-    assert check_clock.check_paths([DJANGO / "src/sandcorp_kit"]) == []
+def test_kit_code_has_no_violations(
+    kit_and_demo_parsed: dict[Path, tuple[str, ast.Module]],
+) -> None:
+    kit = DJANGO / "src/sandcorp_kit"
+    assert (
+        check_clock.check_parsed({p: v for p, v in kit_and_demo_parsed.items() if kit in p.parents})
+        == []
+    )
 
 
 @pytest.mark.parametrize(

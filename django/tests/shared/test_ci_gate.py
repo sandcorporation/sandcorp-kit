@@ -48,10 +48,16 @@ def test_draft_runs_light_cells_only() -> None:
     out = p.outputs()
 
     assert p.mode == "light"
-    assert set(p.selected) == {"plan", "postgres", "mysql", "extras", "ui"}
+    assert set(p.selected) == {"plan", "postgres", "mysql", "extras", "ui", "nodb"}
     [cell] = json.loads(out["postgres"])
     assert cell.pop("image").startswith("mirror.gcr.io/library/postgres:16@sha256:")
-    assert cell == {"python": "3.13", "django": "6.0", "group": "django60", "db": "16"}
+    assert cell == {
+        "python": "3.13",
+        "django": "6.0",
+        "group": "django60",
+        "db": "16",
+        "scope": "db",
+    }
     assert [r["db"] for r in json.loads(out["mysql"])] == ["8.4"]
     assert json.loads(out["extras"]) == [{"combo": "none", "extras": ""}]
     assert out["web"] == out["vendor"] == out["ops"] == "false"
@@ -83,7 +89,7 @@ def test_draft_runs_light_cells_only() -> None:
 def test_draft_path_jobs(path: str, jobs: set[str]) -> None:
     p = ci_gate.plan("pull_request", True, [path])
 
-    assert set(p.selected) - {"plan", "postgres", "mysql", "extras", "ui"} == jobs
+    assert set(p.selected) - {"plan", "postgres", "mysql", "extras", "ui", "nodb"} == jobs
 
 
 @pytest.mark.parametrize("draft", [False, True])
@@ -196,7 +202,7 @@ def test_workflow_design_contract_runs_one_test_without_db_or_browser() -> None:
 def test_workflow_gates_heavy_jobs_on_docs_mode() -> None:
     text = WORKFLOW.read_text(encoding="utf-8")
 
-    for job in ("postgres", "mysql", "extras", "ui"):
+    for job in ("postgres", "mysql", "extras", "ui", "nodb"):
         block = text.split(f"\n  {job}:\n", 1)[1].split("\n    name:", 1)[0]
         assert "needs.plan.outputs.mode != 'docs'" in block
 
@@ -204,12 +210,15 @@ def test_workflow_gates_heavy_jobs_on_docs_mode() -> None:
 def test_light_allows_skipped_outside_plan() -> None:
     results = {**ALL_GREEN, "web": "skipped", "vendor": "skipped", "ops": "skipped"}
 
-    assert ci_gate.verdict("light", ["plan", "postgres", "mysql", "extras", "ui"], results) == []
+    assert (
+        ci_gate.verdict("light", ["plan", "postgres", "mysql", "extras", "ui", "nodb"], results)
+        == []
+    )
 
 
 def test_light_requires_path_job_it_selected() -> None:
     results = {**ALL_GREEN, "web": "skipped", "vendor": "skipped", "ops": "skipped"}
-    selected = ["plan", "postgres", "mysql", "extras", "ui", "web"]
+    selected = ["plan", "postgres", "mysql", "extras", "ui", "nodb", "web"]
 
     assert ci_gate.verdict("light", selected, results) == ["web: skipped"]
 
@@ -218,7 +227,7 @@ def test_light_requires_path_job_it_selected() -> None:
 def test_light_fails_on_failure(bad: str) -> None:
     results = {**ALL_GREEN, "web": bad}
 
-    assert ci_gate.verdict("light", ["plan", "postgres", "mysql", "extras", "ui"], results)
+    assert ci_gate.verdict("light", ["plan", "postgres", "mysql", "extras", "ui", "nodb"], results)
 
 
 def test_full_green_only_when_every_job_succeeds() -> None:
@@ -242,7 +251,7 @@ def test_full_refuses_light_plan_and_missing_results() -> None:
 
 def test_cli_exit_codes() -> None:
     script = str(ROOT / "tools/ci_gate.py")
-    light = ",".join(["plan", "postgres", "mysql", "extras", "ui"])
+    light = ",".join(["plan", "postgres", "mysql", "extras", "ui", "nodb"])
     args = [f"{k}={'skipped' if k in ('web', 'vendor') else 'success'}" for k in ci_gate.JOBS]
 
     def run(mode: str) -> int:
@@ -354,7 +363,7 @@ def test_workflow_db_cells_use_a_socket_and_stop_before_the_job_limit() -> None:
     # MySQL 의 uv sync 가 휠을 빌드할 때만 스크립트를 쓴다.
     assert "      - run: ../tools/ci-wait-apt.sh\n" not in text
     assert text.count("../tools/ci-wait-apt.sh") == 1
-    assert text.count("KIT_TEST_APT_STATUS: ${{ runner.temp }}/apt.status") == 2
+    assert text.count("KIT_TEST_APT_STATUS: ${{ runner.temp }}/apt.status") == 3
 
 
 def test_workflow_runs_only_the_postgresql_16_cell_in_random_order() -> None:
@@ -472,7 +481,7 @@ def test_the_real_workflow_passes_the_timeout_check() -> None:
 
 def test_first_failure_cancel_lives_in_follower_jobs_not_in_test_jobs() -> None:
     text = WORKFLOW.read_text(encoding="utf-8")
-    tests = ("postgres", "mysql", "extras", "ui", "web", "vendor", "ops", "design-contract")
+    tests = ("postgres", "mysql", "extras", "ui", "nodb", "web", "vendor", "ops", "design-contract")
 
     assert text.count("gh run cancel") == len(tests)
     verdict_needs = text.split("\n  pr-check:\n", 1)[1].split("needs: [", 1)[1].split("]", 1)[0]
@@ -568,3 +577,25 @@ def test_workflow_db_cells_overlap_bytecode_and_build_the_database_ahead(
     ]
     assert [cell.index(step) for step in order] == sorted(cell.index(step) for step in order)
     assert "KIT_TEST_DB_BUILD: uv run --no-sync python -W error -m tests.db_template build" in cell
+
+
+@pytest.mark.parametrize("draft", [True, False])
+def test_db_cells_run_only_db_tests_and_the_nodb_job_runs_the_rest(draft: bool) -> None:
+    """DB 칸은 DB 에 닿는 시험만 돈다(`--kit-scope db`). 닿지 않는 시험은 `nodb` 잡이 한 번 돌며,
+    그 잡은 초안(가벼운 행렬)에서도 계획에 든다 — 시험이 빠지지 않게."""
+    plan = ci_gate.plan("pull_request", draft, ["django/src/sandcorp_kit/sheets/a.py"])
+    out = plan.outputs()
+    cells = [*json.loads(out["postgres"]), *json.loads(out["mysql"])]
+
+    assert {cell["scope"] for cell in cells} == {"db"}
+    assert "nodb" in plan.selected
+    text = WORKFLOW.read_text(encoding="utf-8")
+    block = text.split("\n  nodb:\n", 1)[1].split("\n\n", 1)[0]
+    assert "--kit-scope nodb" in block and "services:" not in block
+
+
+def test_every_db_cell_passes_its_scope_to_pytest() -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
+
+    assert text.count("--kit-scope ${{ matrix.scope }}") == 2
+    assert text.count(" --kit-scope nodb -rs") == 1

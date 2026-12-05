@@ -25,10 +25,13 @@ def _same_series(actual: str, expected: str) -> bool:
     return actual == expected or actual.startswith(f"{expected}.")
 
 
+# 행렬 칸(DB 칸)마다 도는 확인이라 DB 칸에서 돈다(`--kit-scope db`) — DB 없는 잡은 EXPECT_* 가 없다.
+@pytest.mark.kit_db_connection
 def test_python_matches_matrix() -> None:
     assert _same_series(platform.python_version(), _expected("EXPECT_PYTHON"))
 
 
+@pytest.mark.kit_db_connection
 def test_django_matches_matrix() -> None:
     assert _same_series(django.get_version(), _expected("EXPECT_DJANGO"))
 
