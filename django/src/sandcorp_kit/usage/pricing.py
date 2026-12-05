@@ -39,6 +39,20 @@ def price(model: str, provider: str | None = None) -> Price | None:
     return None
 
 
+def price_by_name(name: str) -> Price | None:
+    """`provider:model` 이름 하나로 찾는다 — 이름 그대로 → `:` 뒤의 모델 이름 순서."""
+    unit = price(name)
+    if unit is None and ":" in name:
+        provider, _, model = name.partition(":")
+        unit = price(model, provider)
+    return unit
+
+
+def micro(amount: Decimal) -> int:
+    """USD → 마이크로달러(10⁻⁶ USD) 정수 — 카운터가 비용을 세는 눈금. 소수 6자리 아래는 올린다."""
+    return int((amount * _PER).to_integral_value(rounding=ROUND_CEILING))
+
+
 def _price_of(name: str, row: Mapping[str, object]) -> Price:
     try:
         given = Decimal(str(row["input"]))

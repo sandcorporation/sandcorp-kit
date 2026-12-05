@@ -50,6 +50,7 @@ SUMMARY = ListSpec(
         "output_tokens",
         "cached_tokens",
         "cost_usd",
+        "estimated_cost_usd",
         "unpriced_requests",
         "source",
         "complete",
@@ -72,6 +73,7 @@ _SUMS: Final = {
     "output_tokens": Sum("output_tokens"),
     "cached_tokens": Sum("cached_tokens"),
     "cost_usd": Sum("cost_usd"),
+    "estimated_cost_usd": Sum("estimated_cost_usd"),
     "unpriced_requests": Sum("unpriced_requests"),
 }
 _ALIAS: Final = {name: f"sum_{name}" for name in _SUMS}
@@ -89,7 +91,7 @@ def _krw(usd: Decimal, rate: Decimal) -> str:
 def _totals(row: Mapping[str, object], rate: Decimal | None) -> dict[str, object]:
     """집계 한 줄 — 합(없으면 0)·`incomplete`(가져온 불완전 행이 합에 들어 있음)·`*_krw`."""
     out: dict[str, object] = {
-        name: row[alias] or (Decimal(0) if name == "cost_usd" else 0)
+        name: row[alias] or (Decimal(0) if name.endswith("cost_usd") else 0)
         for name, alias in _ALIAS.items()
     }
     out["incomplete"] = bool(row["incomplete_rows"])
@@ -144,7 +146,7 @@ def limit_json(entry: Applied) -> dict[str, object]:
 
 
 def _counters(entries: list[Applied]) -> list[dict[str, object]]:
-    """테넌트 범위 규칙의 지금 창 카운터 — `used`·`window_end`(그 창에 아직 센 것이 없으면 0)."""
+    """테넌트 범위 규칙의 지금 창 카운터 — `used`·`reserved`·`window_end`(센 것이 없으면 0)."""
     moment = now()
     found: list[dict[str, object]] = []
     for entry in entries:
@@ -161,6 +163,7 @@ def _counters(entries: list[Applied]) -> list[dict[str, object]]:
                 "window": window.name,
                 "window_key": window.key,
                 "used": 0 if row is None else row.used,
+                "reserved": 0 if row is None else row.reserved,
                 "window_end": None if window.end is None else window.end.isoformat(),
             }
         )

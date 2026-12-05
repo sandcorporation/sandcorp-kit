@@ -25,3 +25,11 @@ declare(
 declare("chat.tenant.day", limit=20, entry="http", call_types=["chat"])
 # 앱이 부른 LLM 호출(`usage.record`·`usage.check`)은 테넌트당 하루 200번까지 — 호출 입구가 센다.
 declare("llm.tenant.day", limit=200, entry="call", call_types=["chat", "summary.*"])
+# LLM 호출 비용은 테넌트당 한 달 5달러까지 — `usage.reserve` 가 상한을 잡고 정산이 확정한다.
+declare(
+    "llm.cost.month",
+    limit=5_000_000,
+    measure="cost_usd",
+    window="month",
+    call_types=["chat", "summary.*"],
+)

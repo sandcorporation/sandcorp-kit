@@ -87,3 +87,4 @@
 
 - `usage.limit.warned` — `tenant_id`, `rule`(규칙 key), `scope_key`, `window`, `window_key`. soft 규칙이 한도를 넘은 순간, 창마다 한 번(DB 길은 `UsageCounter.warned_at` 조건부 UPDATE 가 1행일 때, 캐시 길은 `KitCache.add` 가 참일 때). 받는 쪽 오류는 호출을 막지 않는다.
 - `usage.limit.changed` — `tenant_id`, `rule`, `before`·`after`(`{limit, mode, enabled}`), `version`, `by`(쓴 주체 `sub`). `set_limit` 이 값을 바꾼 트랜잭션 안(값이 그대로면 보내지 않는다). 감사 행(`usage.limit.changed`)과 한 쌍이다.
+- `usage.reservation.expired` — `tenant_id`, `reservation`(예약 id), `call_type`, `model`, `subject`, `amounts`(`{requests, tokens, cost_usd}`). `expire` 가 열린 채 시한이 지난 예약을 예약액으로 확정한 트랜잭션 안(예약 행을 먼저 닫은 뒤라 정산과 겹치지 않는다). 받는 쪽 오류는 그 예약의 확정을 롤백하고 다음 `expire` 가 다시 한다.

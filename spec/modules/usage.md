@@ -2,7 +2,7 @@
 
 설계 근거는 design.md M17. 오류 계약표는 [`core.md`](core.md) 「오류」, 이벤트는 [`events.md`](../events.md).
 
-Django 앱 `sandcorp_kit.usage`(라벨 `kit_usage`). 호출 하나를 일 버킷에 쌓고(`record`), 한도 규칙의 카운터로 막는다(`@usage_limited`·`check`). 이 문서는 **지금 구현된 범위**를 적는다 — 토큰·비용 측정값, 예약·정산은 뒤 티켓에서 이 문서에 더해진다(M17 절 참고).
+Django 앱 `sandcorp_kit.usage`(라벨 `kit_usage`). 호출 하나를 일 버킷에 쌓고(`record`), 한도 규칙의 카운터로 막는다(`@usage_limited`·`check`). 호출 앞에 상한을 잡고 뒤에 확정하는 예약·정산(`reserve`·`settle`)도 있다. 이 문서는 **지금 구현된 범위**를 적는다 — ai 합침·이식·단가 대조는 뒤 티켓에서 이 문서에 더해진다(M17 절 참고).
 
 ## 설정
 
@@ -34,7 +34,7 @@ SANDCORP_KIT = {
 
 ## 데이터 모델
 
-셋 다 `TenantScoped`(기본 매니저가 테넌트로 거른다, 교차 테넌트 FK 없음).
+넷 다 `TenantScoped`(기본 매니저가 테넌트로 거른다, 교차 테넌트 FK 없음).
 
 ### UsageBucket — 일 집계(보고용)
 
@@ -46,6 +46,7 @@ SANDCORP_KIT = {
 | `model` | `provider:model`(제공자를 알 때) 또는 호출자가 준 이름(160자) |
 | `requests`·`input_tokens`·`output_tokens`·`cached_tokens` | 합(BigInteger) |
 | `cost_usd` | 합, `Decimal(18, 6)`. 단가를 모르는 호출은 더하지 않는다 |
+| `estimated_cost_usd` | 합, `Decimal(18, 6)`. 정산이 끝내 오지 않아 **예약액으로 확정한** 비용 — `cost_usd`(토큰 × 단가)와 따로 센다 |
 | `unpriced_requests` | 단가를 몰라 비용을 더하지 못한 호출 수 |
 | `source` | `record`(기본) |
 | `complete` | 요청·토큰 열이 다 있는 행이면 참(기본) |
@@ -54,7 +55,11 @@ SANDCORP_KIT = {
 
 ### UsageCounter — 한도를 읽는 카운터
 
-`(tenant, rule_key, scope_key, window_key)` 유일(`kit_usage_counter_key`). `scope_key` 는 범위의 값(아래 「범위」), `window_key` 는 창 키(아래 「창」), `used`(BigInteger — 요청 수. 비용 규칙이 생기면 micro-USD 정수), `window_end`(창이 끝나는 순간, UTC. 누적 창은 `NULL`), `warned_at`(soft 경보를 낸 순간 — `NULL` 이면 아직 안 냈다). 행은 처음 쓸 때 만든다.
+`(tenant, rule_key, scope_key, window_key)` 유일(`kit_usage_counter_key`). `scope_key` 는 범위의 값(아래 「범위」), `window_key` 는 창 키(아래 「창」), `used`(BigInteger — 측정값의 단위: 요청 수·토큰 수·마이크로달러 정수), `reserved`(BigInteger, 기본 0 — 열린 예약이 잡은 양. 한도 판정은 `used + reserved`), `window_end`(창이 끝나는 순간, UTC. 누적 창은 `NULL`), `warned_at`(soft 경보를 낸 순간 — `NULL` 이면 아직 안 냈다). 행은 처음 쓸 때 만든다.
+
+### UsageReservation — 호출 앞에 잡은 상한
+
+`status`(`open`·`settled`·`released`·`expired`, 기본 `open`)·`call_type`·`model`·`subject`·`amounts`(요청받은 원래 상한 `{"requests", "tokens", "cost_usd"(문자열)}`)·`bucket_date`(예약한 순간의 `USAGE["TZ"]` 날짜 — 정산·만료가 이 날짜 버킷에 쓴다)·`holds`(카운터마다 얼마를 잡았는지 `[{"rule", "scope", "window", "measure", "amount"}]` — 맞는 규칙이 없으면 비어도 행은 만든다)·`created_at`·`expires_at`·`closed_at`(닫은 순간, 열려 있으면 `NULL`). 인덱스 `kit_usage_resv_due`(`tenant`, `status`, `expires_at`). 전이표 벡터: `spec/vectors/usage/transitions.json`(`open → settled·released·expired`, 만료는 `expires_at <= 지금` 일 때만).
 
 ### UsageLimit — 테넌트별 값
 
@@ -92,10 +97,10 @@ SANDCORP_KIT = {
 | 칸 | 이 판이 받는 값 |
 |---|---|
 | `scope` | `tenant`·`subject`·`call_type`·`model`·`key:<이름>`(아래 「범위」) |
-| `measure` | `requests` |
+| `measure` | `requests`(요청 수)·`tokens`(input + output + cached)·`cost_usd`(마이크로달러 정수 — 비용을 올림해 센다) |
 | `window` | `minute`·`day`·`month`·`total` |
 | `mode` | `hard`(넘으면 막음)·`soft`(막지 않고 센다 — 아래 「soft」) |
-| `entry` | `http` 또는 `call`(요청 수 규칙만, 생략하면 `call`) |
+| `entry` | `http` 또는 `call`(요청 수 규칙만, 생략하면 `call`). 토큰·비용 규칙은 `record`·`reserve` 가 센다 |
 | `call_types`·`models` | 글롭(`fnmatch`, 생략하면 전부). `models` 는 `provider:model` 이름과 맞춘다 |
 
 선언은 코드와 설정에서 온다. 코드는 앱의 `usage.py` 에서 `sandcorp_kit.usage.rules.declare(...)` 로 Registry `usage.rules` 에 등록(앱 적재 때 자동으로 읽는다. 같은 `key` 를 다른 값으로 또 선언하면 `RegistryConflict`), 설정은 `USAGE["RULES"]`. 겹친 `key` 는 **설정이 필드 단위로 이긴다**. 효과 규칙은 `key` 순서다. 한도 값은 호출마다 읽는다 — 읽기 순서의 자리는 `limit_of(rule)` 하나다(뒤 티켓이 테넌트 값을 앞에 더한다).
@@ -152,17 +157,21 @@ limits.effective(rule_key) -> Applied(rule, enabled, source, version)   # source
 | 요청 | 스코프 | 뜻 |
 |---|---|---|
 | `GET /kit/usage/summary` | `usage.read` | 일 버킷 집계. 목록 규약(`ListSpec`)의 `filter[date__gte]`·`filter[call_type]`·`filter[model]`·`filter[subject]`·`filter[source]`(`__in`·`__lte` 포함)·`search`. `group_by`(쉼표, `date`·`call_type`·`model`·`subject`)가 없으면 합계 하나, 있으면 묶음마다 합. `group_by` 와 `sort` 는 같이 쓰지 못한다 |
-| `GET /kit/usage/limits` | `usage.read` | `data`: 효과 규칙마다 `rule`·`scope`·`measure`·`window`·`entry`·`call_types`·`models`·`limit`·`mode`·`enabled`·`source`(`tenant`·`default`)·`version`(`default` 면 0). `counters`: 테넌트 범위 규칙의 지금 창 `rule`·`window`·`window_key`·`used`·`window_end` |
+| `GET /kit/usage/limits` | `usage.read` | `data`: 효과 규칙마다 `rule`·`scope`·`measure`·`window`·`entry`·`call_types`·`models`·`limit`·`mode`·`enabled`·`source`(`tenant`·`default`)·`version`(`default` 면 0). `counters`: 테넌트 범위 규칙의 지금 창 `rule`·`window`·`window_key`·`used`·`reserved`·`window_end` |
 | `PUT /kit/usage/limits/{규칙 key}` | `usage.manage` | 본문 `{limit, mode?, enabled?, reason, version?}`(모르는 키 400). PUT 이라 `enabled` 를 생략하면 켠다. 응답 `{rule, limit, mode, enabled, version, updated_at}` |
 
-집계 응답: `{"total": {...}, "groups": [{"key": {<group_by 칸>: 값}, ...}]}` — `total`·각 묶음은 `requests`·`input_tokens`·`output_tokens`·`cached_tokens`·`cost_usd`(Decimal 문자열)·`unpriced_requests`(단가를 몰라 비용을 못 더한 호출 수 — 0 원으로 감추지 않는다)·`incomplete`(합에 가져온 불완전 행(`complete=false`)이 들어 있으면 참)·`cost_krw`. `cost_krw` 는 설정 `DISPLAY_KRW_PER_USD` 가 있을 때만 — `cost_usd × 환율` 을 원 단위 반올림(0.5 올림)한 문자열이다. 표시용일 뿐 저장·한도·집계는 USD 다. 묶음은 `group_by` 순서로 정렬한다.
+집계 응답: `{"total": {...}, "groups": [{"key": {<group_by 칸>: 값}, ...}]}` — `total`·각 묶음은 `requests`·`input_tokens`·`output_tokens`·`cached_tokens`·`cost_usd`·`estimated_cost_usd`(Decimal 문자열)·`unpriced_requests`(단가를 몰라 비용을 못 더한 호출 수 — 0 원으로 감추지 않는다)·`incomplete`(합에 가져온 불완전 행(`complete=false`)이 들어 있으면 참)·`cost_krw`. `cost_krw` 는 설정 `DISPLAY_KRW_PER_USD` 가 있을 때만 — `cost_usd × 환율` 을 원 단위 반올림(0.5 올림)한 문자열이다. 표시용일 뿐 저장·한도·집계는 USD 다. 묶음은 `group_by` 순서로 정렬한다.
 
 ## 관리 명령
 
 ```
 kit_usage limit set <규칙 key> --tenant <slug> --limit <값> [--mode hard|soft] [--disable] --reason <까닭>
 kit_usage limit list --tenant <slug>
+kit_usage expire [--tenant <slug>]
+kit_usage prune [--tenant <slug>]
 ```
+
+`expire`·`prune` 은 `--tenant` 를 빼면 모든 테넌트를 차례로 돌고 테넌트마다 한 줄(`<slug> expired=… skipped=… failed=… mismatches=…`·`<slug> pruned=…`)을 낸다 — 주기 작업(`usage.expire`·`usage.prune`)과 같은 일을 `kit_jobs` 없이 바깥 cron 으로 돌릴 때 쓴다.
 
 `set` 은 `system` 주체(신뢰된 진입점)로 `set_limit` 을 부른다 — 감사 한 행(`via=cli`). `list` 는 효과 규칙·값·출처(`tenant`·`default`)·판을 한 줄씩 낸다. 없는 테넌트·규칙·값·까닭은 `CommandError`.
 
@@ -171,6 +180,41 @@ kit_usage limit list --tenant <slug>
 `@usage_limited` 의 소비는 조건부 UPDATE 한 문장이다: `UPDATE counter SET used = used + 1 WHERE <키> AND used < :limit`. 영향 0행이면 행이 없거나 한도에 닿은 것이다 — 행이 있으면 초과, 없으면 세이브포인트 안 `INSERT`(유일 위반이면 있는 것으로 보고 넘어감) 뒤 한 번 더 한다. 행 잠금이 같은 카운터의 동시 소비를 한 줄로 세우므로 **동시 호출의 합이 한도를 넘을 수 없다**(PostgreSQL·MySQL 에서 경합 시험). 한 호출에 맞는 카운터가 여럿이면 한 `atomic` 안에서 `(규칙 key, scope_key)` 순서로 올리고(같은 순서라 교착이 줄어든다) 하나라도 막히면 통째로 롤백한다(거절된 시도는 한도를 쓰지 않는다). 동시 호출 시험(PostgreSQL·MySQL): 한도 7·5 두 카운터를 20 이 동시에 올리면 통과 정확히 5 건, 두 카운터 모두 5.
 
 `record` 는 이미 일어난 호출이라 조건 없이 더한다(막지 못한다). `check` 는 읽기만 한다.
+
+## 예약·정산·정리
+
+호출 앞에 상한을 잡고(`reserve`), 끝나면 실제 값으로 확정하거나(`settle`) 아무것도 쓰지 않았으면 돌려준다(`release`). 정산이 안 오면 시한 뒤 `expire` 가 예약액으로 확정한다. 모두 `sandcorp_kit.usage.service` 에서 부른다.
+
+```python
+reserve(principal, *, call_type, model, amounts=Amounts(requests=1, tokens=0, cost_usd=0),
+        subject=None, ttl=15분, at=None) -> Reservation(id, tenant_id, amounts, expires_at)
+settle(reservation, usage, *, charge_reserved=False) -> bool
+release(reservation) -> bool
+expire(*, limit=500) -> ExpireReport(expired, skipped, failed, mismatches)
+reconcile() -> list[Mismatch]
+prune(*, at=None) -> int
+```
+
+**`reserve`** — `amounts` 는 호출이 넘을 수 없는 **상한**(요청 수·토큰 수·최대 비용 USD)이다. 맞는 규칙(`entry=call`, `call_types`·`models` 글롭)마다 한 `atomic` 안에서 `(규칙 key, scope_key)` 순서로 카운터에 조건부 UPDATE 한 문장 `UPDATE counter SET reserved = reserved + :a WHERE <키> AND used + reserved + :a <= :limit` 를 건다. 행 잠금이 같은 카운터의 동시 예약을 한 줄로 세우므로 **합이 한도를 넘을 수 없다**. 하나라도 0행이면(행이 아직 없으면 세이브포인트 안 `INSERT` 뒤 한 번 더) `UsageLimitExceeded` 이고 앞서 올린 것은 모두 롤백된다(거절된 시도는 한도를 쓰지 않는다). soft 규칙은 막지 않고 올리며, 올린 뒤 `used + reserved` 가 한도를 처음 넘기면 경보를 낸다. 맞는 규칙이 하나도 없어도 예약 행(`holds=[]`)은 만든다 — 만료 때 버킷에 쌓을 귀속이 필요해서다.
+
+- 비용(`cost_usd`) **hard** 규칙이 걸리는 호출의 모델에 단가가 없으면 상한을 알 수 없어 `UnpricedModel`(설정 오류, `KitConfigError` 하위)이고 카운터는 그대로다 — 한도 없이 통과시키지 않는다.
+- 호출 앞 예약은 자기 트랜잭션으로 커밋해야 호출이 나간 뒤 바깥이 롤백돼도 남는다 — **바깥 `transaction.atomic` 안에서 부르면 `KitConfigError`**(시험 설정 `TESTING` 은 제외). `settle`·`release` 는 바깥 안에서 불러도 된다.
+- 교착·잠금 시간 초과(PostgreSQL 40P01·40001·55P03, MySQL 1213·1205)는 모듈 안에서 다시 하지 않고 `Transient`(503)로 올린다. 다시 하는 것은 부른 쪽의 일이다.
+- 입력 검사: `amounts` 0 이상(비용은 유한한 수)·`ttl` 0 보다 김·`call_type`·`model`·`subject` 길이·`at` 은 시간대가 있는 시각 — 어기면 `InvalidArgs`. 다른 테넌트의 주체는 `NotPermitted`.
+
+**`settle`** — 한 `atomic` 안에서 먼저 예약 행을 `open → settled` 로 조건부 전이한 **뒤**에 카운터를 쓴다: `holds` 마다 `reserved -= 잡은 양`, `used += 실제 값`(조건 없음 — 이미 일어난 일), 일 버킷에 요청 수·토큰·비용(`record` 와 같은 계산). 실제 값은 `requests` 는 `amounts.requests`, `tokens` 는 `usage` 의 합, `cost_usd` 는 단가로 올림한 마이크로달러(단가를 모르면 잡은 양)다. 이미 끝난 예약(두 번째 정산·해제·만료가 먼저)이면 아무것도 바꾸지 않고 `False`. `charge_reserved=True` 는 응답을 잃어 실제 값을 모를 때 예약액으로 확정한다 — 카운터는 `holds` 만큼, 버킷은 `amounts`·`bucket_date` 대로 요청 수와 **`estimated_cost_usd`** 를 올린다(토큰은 상한 추정이라 버킷 토큰에 더하지 않고 `cost_usd` 도 건드리지 않는다).
+
+**`release`** — 요청이 나가지 않았다. `open → released` 로 전이한 뒤 `holds` 만큼 `reserved` 를 돌려주고 버킷에는 쓰지 않는다. 끝난 예약이면 `False`.
+
+**`expire`** — 문맥 테넌트에서 `expires_at` 이 지난 열린 예약(한 번에 최대 `limit`)을 **예약 하나씩 한 트랜잭션**으로 예약액 확정한다: `open → expired`(조건 `expires_at <= 지금`)로 먼저 전이하고, `reserved -= 잡은 양`·`used += 잡은 양`, 버킷에 요청 수와 `estimated_cost_usd`, 동기 신호 `usage.reservation.expired`, 운영 로그. 한도는 검사하지 않는다(이미 일어났을 수 있는 호출이다). 교착은 그 예약만 미루고(`skipped`) 다음 회차가 다시 한다. 신호를 받는 쪽의 오류는 그 예약의 확정을 롤백하고 `failed` 로 센다. 끝에 `reconcile` 로 카운터와 열린 예약을 대조한다.
+
+**`reconcile`** — 카운터의 `reserved` 와 열린 예약 `holds` 의 합이 다른 카운터를 `Mismatch(rule, scope, window, counter, reservations)` 로 돌려준다. 두 번 읽어도 같은 것만 어긋남으로 본다(그사이 오간 예약을 거르려고). 운영 알림만 내고 **자동으로 고치지 않는다**.
+
+**`prune`** — 창이 끝난 지 2일 넘은 카운터 중 열린 예약이 없는(`reserved = 0`) 행을 지운다. 누적 창(끝 없음)과 일 버킷은 지우지 않는다. 닫힌 예약 행은 지우지 않는다.
+
+주기 작업(`kit_jobs` 가 있으면 앱 적재 때 자동 등록, 테넌트별): `usage.expire`(5분마다, 놓친 회차는 건너뜀)·`usage.prune`(하루 한 번, 놓치면 한 번 따라잡음). 관리 명령 `kit_usage expire`·`prune` 이 같은 일을 한다.
+
+**경합 규칙** — 같은 예약을 `settle`·`release`·`expire` 가 동시에 닫으려 해도 예약 행의 조건부 전이를 이긴 한 쪽만 카운터를 쓴다(진 쪽은 `False`·0행이고 아무것도 바뀌지 않는다). 만료가 먼저면 늦은 정산은 `False`, 정산이 먼저면 `expire` 는 그 예약을 건너뛴다(`expired` 에 세지 않는다).
 
 ## 고빈도 요청 제한 길 (`REQUESTS_BACKEND="cache"`)
 
@@ -211,13 +255,17 @@ record(principal, *, call_type, model, provider=None, usage=Usage(input=0, outpu
 | `kit_usage limit set` | — | `system` 주체(이력 `via=cli`)로 `set_limit` | `CommandError`(없는 테넌트·규칙·값·까닭) | 구현 |
 | `GET /kit/usage/summary` | — | 읽기(`usage.read`) — 일 버킷 집계 | 401·403·400 `invalid_filter` | 구현 |
 | `GET /kit/usage/limits` | — | 읽기(`usage.read`) — 효과 규칙·값·출처·카운터 | 401·403 | 구현 |
-| `usage.reserve` 직접 | 전부 | — | — | 해당 없음 — U04 |
+| `usage.reserve` 직접 | `entry=call` 전부(요청 수·토큰·비용) | 맞는 카운터마다 조건부 UPDATE 로 `reserved` 를 올린다. 바깥 `atomic` 밖에서만 | `UsageLimitExceeded`(카운터 불변), 단가 없는 모델의 비용 hard 규칙 `UnpricedModel`, 바깥 `atomic` 안 `KitConfigError`, 교착 `Transient` | 구현 |
+| `usage.settle`·`release`·`expire` | 예약이 잡은 카운터 | 예약 행을 먼저 닫고 카운터·버킷을 쓴다 | 이미 닫힌 예약 `False`(아무것도 안 바뀜) | 구현 |
 | ai 호출 `ai.service.run` | 전부 | — | — | 해당 없음 — U05 |
-| 관리 명령·주기 작업 | — | — | — | 해당 없음 — U04·U07 |
+| 주기 작업 `usage.expire`·`usage.prune`·`kit_usage expire`·`prune` | — | 만료 확정·카운터 행 정리(테넌트마다) | 없는 테넌트 `CommandError` | 구현 |
+| 관리 명령 `prices-diff`·`recompute` | — | — | — | 해당 없음 — U07 |
 
 같은 경로를 미들웨어와 `@usage_limited` 가 같은 규칙으로 두 번 세지 않게 한다 — 규칙의 `call_types` 로 가르거나 한쪽만 쓴다.
 
 ## 오류
+
+`UnpricedModel(KitConfigError)` — 비용 hard 규칙이 걸린 호출의 모델에 단가가 없다(`reserve`). 배포 설정의 잘못이라 호출을 다시 보내도 같다 — `USAGE["PRICES"]` 에 넣는다.
 
 `UsageLimitExceeded(Rejected)` — `code="usage_limit_exceeded"`, HTTP 429, `headers()` 가 `Retry-After`(창이 끝날 때까지 올림 초, 최소 1). 같은 입력을 지금 다시 보내면 같은 결과(창이 끝나야 달라진다)라 `Rejected` 이고 워커는 재시도로 바꾸지 않는다. `extra` 는 `rule`·`window` 뿐이다 — 한도 값·사용량은 응답에 내지 않는다. 누적 창은 `Retry-After` 가 없다. 계약표 행·벡터: `core.md` 「오류」, `spec/vectors/core/compat/errors/http.json#usage_errors_UsageLimitExceeded`.
 
@@ -239,4 +287,4 @@ record(principal, *, call_type, model, provider=None, usage=Usage(input=0, outpu
 
 ## 시험 기준
 
-위치 `django/tests/usage/`. 벡터(`usage/cost`·`usage/window`), 기록·단가 없는 모델·막지 않음·입력 검사, 규칙 합치기·`kit_usage.E001`·`E002`·`E003`·`E004`, 범위·창·soft(`test_usage_scopes`), 입구마다 성공·거부(`test_entrances`·`test_usage_http`·`test_usage_mcp`), 캐시 길(`test_usage_cache` — 캐시 오류 닫힘·soft 한 번 경보·거절도 셈), 여러 카운터의 순서·롤백(`test_usage_atomic`), 테넌트 값(`test_usage_limits` — 읽기 순서·A 만 통과·권한 행렬·감사 한 행과 롤백·`version` 충돌·검사·신호·soft 경보 한 번)과 조회·명령(`test_usage_limits_http`), 테넌트 격리, 마이그레이션 되돌림, 경합(PostgreSQL·MySQL 에서 `record` 20 동시 → 합 20, 한도 N 에 동시 M 호출 → 정확히 N 통과, 두 카운터 동시 → 둘 다 정확히, 첫 `set_limit` 동시 20 → 행 하나·판 20·감사 20, `version=0` 동시 → 정확히 하나, soft 동시 호출 → 경보 정확히 한 번; SQLite 는 순차 시험만).
+위치 `django/tests/usage/`. 벡터(`usage/cost`·`usage/window`), 기록·단가 없는 모델·막지 않음·입력 검사, 규칙 합치기·`kit_usage.E001`·`E002`·`E003`·`E004`, 범위·창·soft(`test_usage_scopes`), 입구마다 성공·거부(`test_entrances`·`test_usage_http`·`test_usage_mcp`), 캐시 길(`test_usage_cache` — 캐시 오류 닫힘·soft 한 번 경보·거절도 셈), 여러 카운터의 순서·롤백(`test_usage_atomic`), 테넌트 값(`test_usage_limits` — 읽기 순서·A 만 통과·권한 행렬·감사 한 행과 롤백·`version` 충돌·검사·신호·soft 경보 한 번)과 조회·명령(`test_usage_limits_http`), 예약·정산·정리(`test_usage_reservation` — 전이표 벡터·넘침 없음·롤백·`holds` 없는 예약·`charge_reserved`·이중 정산·만료와 정산의 결정적 겹침 두 순서·`UnpricedModel`·바깥 `atomic`·`prune`·`reconcile`·격리·명령·작업)와 예약 경합(`test_usage_reservation_race` — 한도 직전 동시 예약 10건 장벽·두 카운터 반대 순서 교착이 `Transient`), 테넌트 격리, 마이그레이션 되돌림, 경합(PostgreSQL·MySQL 에서 `record` 20 동시 → 합 20, 한도 N 에 동시 M 호출 → 정확히 N 통과, 두 카운터 동시 → 둘 다 정확히, 첫 `set_limit` 동시 20 → 행 하나·판 20·감사 20, `version=0` 동시 → 정확히 하나, soft 동시 호출 → 경보 정확히 한 번; SQLite 는 순차 시험만).

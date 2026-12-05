@@ -38,6 +38,9 @@ class UsageBucket(TenantScoped):
     output_tokens = models.BigIntegerField(default=0)
     cached_tokens = models.BigIntegerField(default=0)
     cost_usd = models.DecimalField(max_digits=18, decimal_places=6, default=Decimal(0))
+    # 정산이 끝내 오지 않아 예약액으로 확정한 비용 — `cost_usd`(토큰 × 단가)와 따로 둔다
+    # (다시 계산은 앞의 것만).
+    estimated_cost_usd = models.DecimalField(max_digits=18, decimal_places=6, default=Decimal(0))
     unpriced_requests = models.BigIntegerField(default=0)
     source = models.CharField(max_length=16, default=SOURCE_RECORD)
     # 요청·토큰 열이 다 있던 행이면 참(비용만 있던 옛 행은 거짓 — 토큰 0 은 「모름」).
@@ -67,6 +70,8 @@ class UsageCounter(TenantScoped):
     scope_key = models.CharField(max_length=200)
     window_key = models.CharField(max_length=32)
     used = models.BigIntegerField(default=0)
+    # 열린 예약이 잡은 양 — 한도 판정은 `used + reserved`.
+    reserved = models.BigIntegerField(default=0)
     # 창이 끝나는 시각 — `Retry-After`·`prune` 의 기준. 누적 창은 없음.
     window_end = models.DateTimeField(null=True)
     # soft 규칙이 이 창에서 한도를 넘어 경보를 낸 시각 — 창마다 한 번(`NULL` 인 행만 표시한다).
@@ -107,3 +112,42 @@ class UsageLimit(TenantScoped):
 
     def __str__(self) -> str:
         return f"{self.rule_key}: {self.limit} {self.mode}{'' if self.enabled else ' (off)'}"
+
+
+class UsageReservation(TenantScoped):
+    """호출 앞에 잡은 상한 — `open → settled·released·expired`(전이표 `reservation.RESERVATIONS`).
+
+    `amounts` 는 요청받은 원래 상한(요청 수·토큰·최대 비용), `holds` 는 어느 카운터에 얼마를
+    잡았는지 — 맞는 규칙이 없어 `holds` 가 비어도 행은 만든다(만료 때 `amounts`·`bucket_date`
+    대로 버킷에 쌓는다).
+    `bucket_date`·`call_type`·`model`·`subject` 는 정산·만료가 버킷에 더할 귀속이다(월 경계를 넘긴
+    호출도 예약한 날짜·달에 정산한다).
+    """
+
+    class Status(models.TextChoices):
+        OPEN = "open"
+        SETTLED = "settled"
+        RELEASED = "released"
+        EXPIRED = "expired"
+
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.OPEN)
+    call_type = models.CharField(max_length=CALL_TYPE_MAX)
+    model = models.CharField(max_length=MODEL_MAX)
+    subject = models.CharField(max_length=SUBJECT_MAX, blank=True, default="")
+    # {"requests": int, "tokens": int, "cost_usd": "<소수 6자리>"}
+    amounts = models.JSONField(default=dict)
+    bucket_date = models.DateField()
+    # [{"rule": 규칙 key, "scope": scope_key, "window": window_key,
+    #   "measure": 측정값, "amount": 정수}]
+    holds = models.JSONField(default=list)
+    created_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    closed_at = models.DateTimeField(null=True)
+
+    class Meta:
+        indexes = [  # noqa: RUF012 — Django Meta
+            models.Index(fields=["tenant", "status", "expires_at"], name="kit_usage_resv_due")
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.pk} {self.call_type} {self.model}: {self.status}"

@@ -64,7 +64,8 @@ def _bump(
     model: type[TenantScoped], key: Mapping[str, object], deltas: Mapping[str, Number]
 ) -> bool:
     rows = model._default_manager.filter(**key)
-    return bool(scoped_update(rows, **{name: F(name) + by for name, by in deltas.items()}))
+    changes = {name: F(name) + by for name, by in deltas.items()}
+    return bool(scoped_update(rows, **changes))  # transitions: not-target UsageBucket — 합계 열
 
 
 def _insert(
@@ -76,7 +77,9 @@ def _insert(
     """세이브포인트 안 `INSERT`. 같은 키를 다른 호출이 먼저 만들었으면 거짓."""
     try:
         with transaction.atomic():
-            model._default_manager.create(**key, **defaults, **deltas)
+            model._default_manager.create(  # transitions: not-target UsageBucket — 합계 열
+                **key, **defaults, **deltas
+            )
     except IntegrityError as error:
         if is_violation(error, model, _unique_name(model)):
             return False

@@ -1,9 +1,15 @@
-"""사용량 운영 명령 — `kit_usage limit set|list`(spec/modules/usage.md 「관리 명령」).
+"""사용량 운영 명령 — `kit_usage limit set|list`·`expire`·`prune`.
+
+(spec/modules/usage.md 「관리 명령」)
 
 - `kit_usage limit set <규칙 key> --tenant <slug> --limit <값> [--mode hard|soft] [--disable]
   --reason <까닭>`: 테넌트별 한도 값을 쓴다. 관리 명령은 `system` 주체(신뢰된 진입점, 이력
   `via=cli`)라 한도를 거치지 않고 값만 쓴다. 감사 한 행.
 - `kit_usage limit list --tenant <slug>`: 효과 규칙·값·출처(`tenant`·`default`).
+- `kit_usage expire [--tenant <slug>]`: 시한이 지난 열린 예약을 예약액으로 확정하고 카운터와
+  열린 예약을 대조한다(주기 작업 `usage.expire` 와 같은 일 — `kit_jobs` 없이 바깥 cron 으로).
+- `kit_usage prune [--tenant <slug>]`: 창이 끝난 지 2일 넘은 카운터 행을 지운다.
+  `--tenant` 를 빼면 모든 테넌트를 차례로 돈다.
 """
 
 from __future__ import annotations
@@ -17,7 +23,7 @@ from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import NotFound
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.ops import system_principal, trusted_entry
-from sandcorp_kit.usage import limits
+from sandcorp_kit.usage import limits, reservation
 from sandcorp_kit.usage.rules import applied
 
 
@@ -28,8 +34,14 @@ def _tenant(slug: str) -> Tenant:
     return tenant
 
 
+def _tenants(slug: object) -> list[Tenant]:
+    if slug:
+        return [_tenant(str(slug))]
+    return list(Tenant.objects.order_by("slug"))
+
+
 class Command(KitCommand):
-    help = "사용량·한도: limit set|list --tenant <slug>"
+    help = "사용량·한도: limit set|list --tenant <slug> · expire|prune [--tenant <slug>]"
 
     def add_arguments(self, parser: ArgumentParser) -> None:
         sub = parser.add_subparsers(dest="action", required=True)
@@ -41,13 +53,35 @@ class Command(KitCommand):
         limit.add_argument("--mode", choices=limits.MODES, default=None)
         limit.add_argument("--disable", action="store_true", help="규칙을 끈다(한도를 걸지 않음)")
         limit.add_argument("--reason", default="")
+        for name, text in (
+            ("expire", "시한이 지난 열린 예약을 확정"),
+            ("prune", "끝난 창의 카운터 행을 지움"),
+        ):
+            sweep = sub.add_parser(name, help=text)
+            sweep.add_argument("--tenant", default="", help="테넌트 slug(없으면 모두)")
 
     def handle(self, *args: object, **options: object) -> None:
+        action = options["action"]
+        if action in ("expire", "prune"):
+            self._sweep(str(action), options["tenant"])
+            return
         with with_tenant(_tenant(str(options["tenant"]))):
             if options["what"] == "list":
                 self._list()
             else:
                 self._set(options)
+
+    def _sweep(self, action: str, slug: object) -> None:
+        for tenant in _tenants(slug):
+            with with_tenant(tenant):
+                if action == "prune":
+                    self.stdout.write(f"{tenant.slug} pruned={reservation.prune()}")
+                    continue
+                report = reservation.expire()
+                self.stdout.write(
+                    f"{tenant.slug} expired={report.expired} skipped={report.skipped} "
+                    f"failed={report.failed} mismatches={len(report.mismatches)}"
+                )
 
     def _list(self) -> None:
         for entry in applied():

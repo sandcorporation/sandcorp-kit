@@ -5,8 +5,9 @@
 오고, 겹친 `key` 는 설정이 이긴다(필드 단위로 덮는다).
 
 이 판이 받는 값은 `SUPPORTED` 가 정한다 — 범위 `tenant`·`subject`·`call_type`·`model`·`key:<이름>`,
-측정값 `requests`, 창 `minute`·`day`·`month`·`total`, 모드 `hard`·`soft`. 선언 검사
-`kit_usage.E001` 이 그 밖의 값을 거절하고, 뒤 티켓이 이 표를 넓힌다.
+측정값 `requests`·`tokens`·`cost_usd`(`limit` 은 요청 수·토큰 수·마이크로달러), 창
+`minute`·`day`·`month`·`total`, 모드 `hard`·`soft`. 선언 검사 `kit_usage.E001` 이 그
+밖의 값을 거절하고, 뒤 티켓이 이 표를 넓힌다.
 """
 
 from __future__ import annotations
@@ -28,6 +29,8 @@ CALL_TYPE = "call_type"
 MODEL = "model"
 KEY_PREFIX = "key:"
 REQUESTS = "requests"
+TOKENS = "tokens"
+COST_USD = "cost_usd"
 HARD = "hard"
 SOFT = "soft"
 ENTRY_HTTP = "http"
@@ -35,7 +38,7 @@ ENTRY_CALL = "call"
 
 SUPPORTED: Mapping[str, frozenset[str]] = {
     "scope": frozenset({TENANT, SUBJECT, CALL_TYPE, MODEL}),  # + `key:<이름>`(`KEY_SCOPE`)
-    "measure": frozenset({REQUESTS}),
+    "measure": frozenset({REQUESTS, TOKENS, COST_USD}),
     "window": WINDOWS,
     "mode": frozenset({HARD, SOFT}),
     "entry": frozenset({ENTRY_HTTP, ENTRY_CALL}),
@@ -48,7 +51,8 @@ _GLOB = re.compile(r"[\w.:\-*?\[\]/]+")
 
 @dataclass(frozen=True, slots=True)
 class Rule:
-    """한도 규칙 하나. `limit` 은 측정값의 단위(요청 수)로, 테넌트별 값이 없을 때의 기본이다."""
+    """한도 규칙 하나. `limit` 은 측정값의 단위(요청 수·토큰·마이크로달러 — 비용은 10⁻⁶ USD 정수)로,
+    테넌트별 값이 없을 때의 기본이다."""
 
     key: str
     limit: int

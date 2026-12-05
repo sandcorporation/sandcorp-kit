@@ -1,4 +1,4 @@
-"""`kit_usage.0001_initial` 되돌림 — 표 셋이 사라지고 다시 올리면 돌아온다."""
+"""`kit_usage.0001_initial` 되돌림 — 표 넷이 사라지고 다시 올리면 돌아온다."""
 
 from __future__ import annotations
 
@@ -8,7 +8,12 @@ from django.db.migrations.executor import MigrationExecutor
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-TABLES = {"kit_usage_usagebucket", "kit_usage_usagecounter", "kit_usage_usagelimit"}
+TABLES = {
+    "kit_usage_usagebucket",
+    "kit_usage_usagecounter",
+    "kit_usage_usagelimit",
+    "kit_usage_usagereservation",
+}
 
 
 def _tables() -> set[str]:

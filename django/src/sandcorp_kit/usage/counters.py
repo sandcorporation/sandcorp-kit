@@ -19,8 +19,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
+from dataclasses import dataclass
 from datetime import datetime
 
 from django.db import transaction
@@ -35,8 +36,16 @@ from sandcorp_kit.usage.conf import BACKEND_CACHE, requests_backend
 from sandcorp_kit.usage.context import NONE_KEY, Call, scope_key
 from sandcorp_kit.usage.errors import LimitKeyMissing, UsageLimitExceeded
 from sandcorp_kit.usage.models import UsageCounter
-from sandcorp_kit.usage.rules import ENTRY_CALL, REQUESTS, SOFT, Rule, active_rules
-from sandcorp_kit.usage.windows import MINUTE, retry_after, window_of
+from sandcorp_kit.usage.rules import (
+    ENTRY_CALL,
+    REQUESTS,
+    SOFT,
+    TOKENS,
+    Rule,
+    active_rules,
+)
+from sandcorp_kit.usage.values import Amounts
+from sandcorp_kit.usage.windows import MINUTE, Window, retry_after, window_of
 
 TENANT_SCOPE_KEY = NONE_KEY
 
@@ -130,21 +139,133 @@ def _consume_one(hit: Hit) -> bool:
 
 def _warn_once(hit: Hit) -> None:
     """soft 규칙이 이 창에서 한도를 처음 넘었으면 `warned_at` 을 표시하고 경보 한 번. 표시는 조건부
-    UPDATE 한 문장이라(`warned_at IS NULL AND used > limit`) 동시 호출 중 하나만 1행을 얻는다."""
-    rows = UsageCounter.objects.filter(**_key(hit), warned_at__isnull=True, used__gt=hit.limit)
+    UPDATE 한 문장이라(`warned_at IS NULL AND used + reserved > limit`) 동시 호출 중 하나만 1행을
+    얻는다."""
+    rows = UsageCounter.objects.filter(
+        **_key(hit), warned_at__isnull=True, used__gt=hit.limit - F("reserved")
+    )
     if scoped_update(rows, warned_at=now()):
         cachepath.warn(hit)
 
 
-def observe(call_type: str, model: str, *, at: datetime, subject: str = "") -> None:
-    """`record` 쪽 — `entry=call` 요청 수 규칙의 카운터에 조건 없이 1 을 더한다."""
-    for hit in _hits(ENTRY_CALL, Call(call_type, model, subject), at):
-        if hit.cached:
-            cachepath.observed(hit)
+@dataclass(frozen=True, slots=True)
+class Held:
+    """한 호출이 닿는 카운터 하나와 올릴 양(`measure` 의 단위 — 요청 수·토큰·마이크로달러)."""
+
+    hit: Hit
+    measure: str
+    amount: int
+
+    @property
+    def stored(self) -> bool:
+        """DB 카운터 쪽인가(분 창 요청 수의 캐시 길이 아니면)."""
+        return not self.hit.cached
+
+
+def _amount(rule: Rule, amounts: Amounts) -> int:
+    if rule.measure == REQUESTS:
+        return amounts.requests
+    if rule.measure == TOKENS:
+        return amounts.tokens
+    return amounts.cost_micro  # COST_USD
+
+
+def call_hits(
+    call_type: str, model: str, moment: datetime, amounts: Amounts, *, subject: str = ""
+) -> list[Held]:
+    """`reserve`·`record`·`check` 가 닿는 카운터 — `entry=call` 요청 수 규칙과 토큰·비용 규칙 중 이
+    호출에 맞고 올릴 양이 0 이 아닌 것. `(규칙 key, scope_key)` 순서(잠금 순서)."""
+    cached = requests_backend() == BACKEND_CACHE
+    call = Call(call_type, model, subject)
+    found: list[Held] = []
+    for rule in active_rules():
+        if not rule.counts(call_type, model):
+            continue
+        if rule.measure == REQUESTS and rule.entry != ENTRY_CALL:
+            continue
+        amount = _amount(rule, amounts)
+        key = scope_key(rule, call)
+        if amount <= 0 or key is None:
+            continue
+        window = window_of(rule.window, moment)
+        fast = cached and rule.window == MINUTE and rule.measure == REQUESTS
+        found.append(Held(Hit(rule, key, window, rule.limit, fast), rule.measure, amount))
+    return sorted(found, key=lambda held: (held.hit.rule.key, held.hit.scope_key))
+
+
+def hold(helds: Sequence[Held], moment: datetime) -> None:
+    """DB 카운터마다 예약량을 `reserved` 에 올린다 — hard 는 조건부 UPDATE 한 문장
+    (`used + reserved + :a <= :limit`)이고 0행이면 `UsageLimitExceeded`. 부르는 쪽이 한 `atomic` 을
+    쥔다(하나라도 막히면 앞서 올린 것이 통째로 롤백된다). soft 는 막지 않고 올린다."""
+    for held in helds:
+        if held.stored and not _hold_one(held):
+            raise _exceeded(held.hit, moment)
+
+
+def _hold_one(held: Held) -> bool:
+    hit, amount = held.hit, held.amount
+    key = _key(hit)
+    defaults = {"window_end": hit.window.end}
+    if hit.rule.mode == SOFT:  # 막지 않고 센다
+        add(UsageCounter, key, {"reserved": amount}, defaults=defaults)
+        return True
+    # used + reserved + amount <= limit  ⟺  used <= limit - amount - reserved
+    rows = UsageCounter.objects.filter(**key, used__lte=hit.limit - amount - F("reserved"))
+    if scoped_update(rows, reserved=F("reserved") + amount):
+        return True
+    if UsageCounter.objects.filter(**key).exists():
+        return False  # 행은 있는데 조건이 안 맞았다 — 한도 초과
+    add(UsageCounter, key, {"reserved": 0}, defaults=defaults)  # 행만 보장한다
+    return bool(scoped_update(rows, reserved=F("reserved") + amount))
+
+
+def hold_cached(helds: Sequence[Held], moment: datetime) -> None:
+    """캐시 길 카운터(분 창 요청 수) — DB 쪽을 다 올린 **뒤** 같은 `atomic` 의 끝에서 센다."""
+    for held in helds:
+        if not held.stored and not cachepath.count(held.hit):
+            raise _exceeded(held.hit, moment)
+
+
+def warn_held(helds: Sequence[Held]) -> None:
+    """경보는 마지막 — 롤백될 호출은 경보도 내지 않는다."""
+    for held in helds:
+        if held.stored and held.hit.soft:
+            _warn_once(held.hit)
+
+
+def warn_settled(holds: Sequence[Mapping[str, object]]) -> None:
+    """정산 뒤 soft 카운터의 경보 — 실제 값이 예약량을 넘어 한도를 넘었을 수 있다."""
+    soft = {rule.key: rule for rule in active_rules() if rule.mode == SOFT}
+    for entry in holds:
+        rule = soft.get(str(entry["rule"]))
+        if rule is not None:
+            window = Window(rule.window, str(entry["window"]), None)
+            _warn_once(Hit(rule, str(entry["scope"]), window, rule.limit, False))
+
+
+def observe(
+    call_type: str,
+    model: str,
+    *,
+    at: datetime,
+    subject: str = "",
+    amounts: Amounts = Amounts(),  # noqa: B008 — 불변 값
+) -> None:
+    """`record` 쪽 — `entry=call` 요청 수·토큰·비용 규칙의 카운터 `used` 에 조건 없이 더한다
+    (이미 일어난 호출이라 못 막는다 — 관측 전용)."""
+    for held in call_hits(call_type, model, at, amounts, subject=subject):
+        if held.hit.cached:
+            cachepath.observed(held.hit)
         else:
-            add(UsageCounter, _key(hit), {"used": 1}, defaults={"window_end": hit.window.end})
-            if hit.soft:
-                _warn_once(hit)
+            key = _key(held.hit)
+            add(
+                UsageCounter,
+                key,
+                {"used": held.amount},
+                defaults={"window_end": held.hit.window.end},
+            )
+            if held.hit.soft:
+                _warn_once(held.hit)
 
 
 def check(
@@ -153,17 +274,20 @@ def check(
     *,
     at: datetime | None = None,
     subject: str = "",
+    amounts: Amounts = Amounts(),  # noqa: B008 — 불변 값
 ) -> None:
-    """`entry=call` 요청 수 규칙을 읽기만 한다 — 다음 한 건이 한도를 넘으면 `UsageLimitExceeded`.
-    soft 규칙은 막지 않는다."""
+    """읽기만 한다 — 다음 한 건(`amounts`)이 `used + reserved` 위에 얹혀 한도를 넘으면
+    `UsageLimitExceeded`. soft 규칙은 막지 않는다."""
     moment = at or now()
-    for hit in _hits(ENTRY_CALL, Call(call_type, model, subject), moment):
+    for held in call_hits(call_type, model, moment, amounts, subject=subject):
+        hit = held.hit
         if hit.soft:
             continue
         if hit.cached:
             used = cachepath.used(hit)
+            reserved = 0
         else:
-            rows = UsageCounter.objects.filter(**_key(hit)).values_list("used", flat=True)
-            used = rows.first() or 0
-        if used is not None and used + 1 > hit.limit:
+            row = UsageCounter.objects.filter(**_key(hit)).values_list("used", "reserved").first()
+            used, reserved = row or (0, 0)
+        if used is not None and used + reserved + held.amount > hit.limit:
             raise _exceeded(hit, moment)

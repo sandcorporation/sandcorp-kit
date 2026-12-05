@@ -12,41 +12,37 @@ from decimal import Decimal
 from django.db import transaction
 
 from sandcorp_kit.core.clock import now
-from sandcorp_kit.core.context import current_tenant
-from sandcorp_kit.core.errors import InvalidArgs, NotPermitted
 from sandcorp_kit.core.principal import Principal
-from sandcorp_kit.usage import counters
+from sandcorp_kit.usage import counters, validation
 from sandcorp_kit.usage.add import add, lock_to_transient
-from sandcorp_kit.usage.models import CALL_TYPE_MAX, MODEL_MAX, SUBJECT_MAX, UsageBucket
+from sandcorp_kit.usage.models import UsageBucket
 from sandcorp_kit.usage.pricing import cost, price
-from sandcorp_kit.usage.values import Recorded, Usage
+from sandcorp_kit.usage.reservation import expire, prune, release, reserve, settle
+from sandcorp_kit.usage.values import Amounts, Recorded, Reservation, Usage
 from sandcorp_kit.usage.windows import local_date
 
-__all__ = ["Recorded", "Usage", "check", "record"]
-
-
-def _guard(principal: Principal) -> None:
-    if principal.tenant_id is not None and principal.tenant_id != current_tenant().pk:
-        raise NotPermitted("다른 테넌트의 주체로는 쓸 수 없다")
-
-
-def _invalid(field: str, code: str, message: str) -> InvalidArgs:
-    return InvalidArgs(message, fields={field: [code]})
+__all__ = [
+    "Amounts",
+    "Recorded",
+    "Reservation",
+    "Usage",
+    "check",
+    "expire",
+    "prune",
+    "record",
+    "release",
+    "reserve",
+    "settle",
+]
 
 
 def _validate(
     call_type: str, model: str, name: str, subject: str, usage: Usage, at: datetime
 ) -> None:
-    if not call_type or len(call_type) > CALL_TYPE_MAX:
-        raise _invalid("call_type", "invalid", f"call_type 은 1–{CALL_TYPE_MAX}자")
-    if not model or len(name) > MODEL_MAX:
-        raise _invalid("model", "invalid", f"model 은 1–{MODEL_MAX}자")
-    if len(subject) > SUBJECT_MAX:
-        raise _invalid("subject", "invalid", f"subject 는 {SUBJECT_MAX}자까지")
+    validation.check_names(call_type, model, name, subject)
     if min(usage.input, usage.output, usage.cached) < 0:
-        raise _invalid("usage", "invalid", "토큰은 0 이상")
-    if at.tzinfo is None:
-        raise _invalid("at", "invalid", "at 은 시간대가 있는 시각")
+        raise validation.invalid("usage", "invalid", "토큰은 0 이상")
+    validation.check_moment(at)
 
 
 def record(
@@ -65,7 +61,7 @@ def record(
     비용 0 이 아니라 `unpriced_requests` 를 올린다. 같은 호출을 두 번 `record` 하면 두 번
     더해진다(중복 제거 키는 두지 않는다). 바깥 `atomic` 안이면 그것이 롤백될 때 함께 롤백된다.
     """
-    _guard(principal)
+    validation.guard(principal)
     moment = at or now()
     name = f"{provider}:{model}" if provider else model
     who = subject or ""
@@ -85,7 +81,15 @@ def record(
     key = {"date": local_date(moment), "subject": who, "call_type": call_type, "model": name}
     with lock_to_transient(), transaction.atomic():
         add(UsageBucket, key, deltas)
-        counters.observe(call_type, name, at=moment, subject=who)
+        counters.observe(
+            call_type,
+            name,
+            at=moment,
+            subject=who,
+            amounts=Amounts(
+                requests=1, tokens=usage.tokens, cost_usd=Decimal(0) if spent is None else spent
+            ),
+        )
     return Recorded(cost_usd=spent, unpriced=spent is None)
 
 
@@ -95,10 +99,11 @@ def check(
     call_type: str,
     model: str = "",
     subject: str | None = None,
+    amounts: Amounts = Amounts(),  # noqa: B008 — 불변 값
     at: datetime | None = None,
 ) -> None:
-    """읽기만 한다(소비 없음) — `entry=call` 요청 수 규칙을 다음 한 건이 넘으면
-    `UsageLimitExceeded`(soft 는 막지 않는다). 확정은 뒤의 `record` 의 몫이다. `subject` 는
-    `scope=subject` 규칙이 읽는다."""
-    _guard(principal)
-    counters.check(call_type, model, at=at, subject=subject or "")
+    """읽기만 한다(소비 없음) — `entry=call` 요청 수 규칙과, `amounts` 를 주면 토큰·비용 규칙을 다음
+    한 건(`used + reserved + amounts`)이 넘으면 `UsageLimitExceeded`(soft 는 막지 않는다). 확정은
+    뒤의 `reserve`·`record` 의 몫이다. `subject` 는 `scope=subject` 규칙이 읽는다."""
+    validation.guard(principal)
+    counters.check(call_type, model, at=at, subject=subject or "", amounts=amounts)

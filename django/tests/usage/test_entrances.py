@@ -66,6 +66,18 @@ ENTRANCES = {
         "test_usage_limits_http.py::test_summary_total_has_requests_cost_unpriced_and_krw",
         "test_usage_limits_http.py::test_summary_needs_the_read_scope_and_a_login",
     ),
+    "`usage.reserve` 직접": (
+        "test_usage_reservation.py::test_reserve_holds_every_matching_counter_without_touching_used",
+        "test_usage_reservation.py::test_reserve_over_the_limit_is_rejected_and_leaves_nothing",
+    ),
+    "`usage.settle`·`release`·`expire`": (
+        "test_usage_reservation.py::test_settle_moves_reserved_to_used_with_the_actual_values",
+        "test_usage_reservation.py::test_settling_twice_is_a_noop_the_second_time",
+    ),
+    "주기 작업 `usage.expire`·`usage.prune`·`kit_usage expire`·`prune`": (
+        "test_usage_reservation.py::test_the_expire_and_prune_jobs_are_registered_and_run_the_same_work",
+        "test_usage_reservation.py::test_the_commands_sweep_one_tenant_or_all",
+    ),
     "`GET /kit/usage/limits`": (
         "test_usage_limits_http.py::test_limits_list_shows_values_sources_and_the_current_counter",
         "test_usage_limits_http.py::test_limits_list_needs_the_read_scope",
@@ -75,8 +87,7 @@ ENTRANCES = {
 # 입구 → 해당 없음인 이유(이 티켓에는 없는 입구)
 LATER = {
     "ai 호출 `ai.service.run`": "해당 없음 — U05",
-    "`usage.reserve` 직접": "해당 없음 — U04",
-    "관리 명령·주기 작업": "해당 없음 — U04·U07",
+    "관리 명령 `prices-diff`·`recompute`": "해당 없음 — U07",
 }
 
 HTTP = Rule("chat.tenant.day", limit=2, entry="http", call_types=("chat",))

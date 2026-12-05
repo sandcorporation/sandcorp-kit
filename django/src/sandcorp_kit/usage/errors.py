@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from sandcorp_kit.core.errors import Conflict, FieldErrors, Rejected, Transient
+from sandcorp_kit.core.errors import Conflict, FieldErrors, KitConfigError, Rejected, Transient
 
 
 class UsageLimitExceeded(Rejected):
@@ -96,3 +96,12 @@ class LimitConflict(Conflict):
 
     code = "usage_limit_conflict"
     status = 409
+
+
+class UnpricedModel(KitConfigError):
+    """비용 hard 규칙이 걸리는 호출을 단가표에 없는 모델로 `reserve` 하려 했다 — 설정 오류.
+
+    상한을 모르는 호출을 한도 없이 통과시키지 않는다. 호출자에게는 HTTP 500 `internal_error`
+    (내용은 지우고 운영 알림에 클래스·메시지가 남는다)이고 카운터는 그대로다. 고칠 사람은 배포자다 —
+    `USAGE["PRICES"]` 에 그 모델의 단가를 넣는다.
+    """
