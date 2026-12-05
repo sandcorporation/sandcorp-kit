@@ -435,23 +435,17 @@ def test_processed_events_migration_rollback_then_forward() -> None:
     사전 점검(E141 포함)이 막지 않는다."""
     from django.db.migrations.executor import MigrationExecutor
 
+    from tests.migration_helpers import restore, rollback
+
     table = ProcessedEvent._meta.db_table
-    # `migrate()` 로 되돌리면 프로젝트 전체 마이그레이션의 상태를 모델로 다 그려(렌더) CPU 가 1초
-    # 넘게 든다. 되돌릴 계획은 그대로 받고, 마이그레이션마다 그것의 조상만으로 만든 직전 상태에서
-    # 되돌린다(`sqlmigrate --backwards` 와 같은 방식).
-    executor = MigrationExecutor(connection)
-    plan = executor.migration_plan([("kit_core", "0003_ops_settings")])
-    assert ("kit_core", "0004_processed_events") in {(m.app_label, m.name) for m, _ in plan}
     # 되돌리는 것은 kit_core 뿐 아니라 그것에 기대는 앱(kit_notify 0005~)도 있다 — 끝에 전부
     # 원래 끝점으로 되돌려 뒤 시험의 DB 를 어질러 두지 않는다.
-    for migration, backwards in plan:
-        assert backwards
-        before = executor.loader.project_state((migration.app_label, migration.name), at_end=False)
-        executor.unapply_migration(before, migration)
+    plan = rollback(MigrationExecutor(connection), [("kit_core", "0003_ops_settings")])
+    assert ("kit_core", "0004_processed_events") in {(m.app_label, m.name) for m, _ in plan}
     try:
         assert table not in connection.introspection.table_names()
     finally:
-        call_command("migrate", verbosity=0, skip_checks=False)  # 되돌린 앱 전부 — 각자 끝점으로
+        restore(plan)  # 되돌린 앱 전부 — 각자 끝점으로(사전 점검 포함)
     assert table in connection.introspection.table_names()
     applied = MigrationExecutor(connection).loader.applied_migrations
     missing = [(m.app_label, m.name) for m, _ in plan if (m.app_label, m.name) not in applied]

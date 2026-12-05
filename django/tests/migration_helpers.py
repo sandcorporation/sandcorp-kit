@@ -1,0 +1,40 @@
+"""마이그레이션 되돌림 시험의 도우미 — 되돌린 마이그레이션을 비싸지 않게 다시 앞으로 보낸다."""
+
+from __future__ import annotations
+
+from django.core.management import call_command
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
+from django.db.migrations.migration import Migration
+
+Plan = list[tuple[Migration, bool]]
+
+
+def rollback(executor: MigrationExecutor, targets: list[tuple[str, str]]) -> Plan:
+    """`targets` 까지 되돌린다 — 마이그레이션마다 그 조상만으로 만든 직전 상태에서 되돌린다.
+
+    `executor.migrate` 는 프로젝트 전체 마이그레이션의 상태를 모델로 다 그려(렌더) CPU 가 1초 넘게
+    든다(`sqlmigrate --backwards` 와 같은 방식으로 줄인다)."""
+    plan = executor.migration_plan(targets)
+    for migration, backwards in plan:
+        assert backwards
+        before = executor.loader.project_state((migration.app_label, migration.name), at_end=False)
+        executor.unapply_migration(before, migration)
+    return plan
+
+
+def restore(plan: Plan) -> None:
+    """`rollback` 이 되돌린 것을 원래 끝점으로 되돌린다.
+
+    `migrate` 의 사전 점검(`databases` 와 함께 도는 검사)은 `check` 로 그대로 돌린다. 마이그레이션은
+    되돌릴 때처럼 각자의 조상만으로 만든 직전 상태에서 적용한다 — `migrate` 는 전체 상태를
+    마이그레이션마다 다시 그려 CPU 가 1초를 넘었다."""
+    try:
+        call_command("check", databases=["default"])
+    finally:
+        executor = MigrationExecutor(connection)
+        for migration, _ in reversed(plan):
+            before = executor.loader.project_state(
+                (migration.app_label, migration.name), at_end=False
+            )
+            executor.apply_migration(before, migration)
