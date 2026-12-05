@@ -3,7 +3,7 @@ from django.shortcuts import render
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET
 
-from public import conf, reset, resolver, visitors
+from public import conf, josa, reset, resolver, visitors
 from sandcorp_kit.core.clock import now
 
 ROBOTS = "User-agent: *\nDisallow: /\n"
@@ -40,7 +40,7 @@ def home(request: HttpRequest) -> HttpResponse:
     """
     if not conf.enabled():
         raise Http404
-    accounts = [{"username": k, "label": v} for k, v in conf.ACCOUNTS.items()]
+    accounts = [{"username": k, "button": f"{josa.euro(v)} 체험"} for k, v in conf.ACCOUNTS.items()]
     return render(
         request, "public/home.html", {"accounts": accounts, "password": conf.limits().password}
     )
