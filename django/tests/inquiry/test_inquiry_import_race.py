@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import dataclasses
 import threading
-import time
 from collections import Counter
 from datetime import UTC, datetime
 
@@ -19,7 +18,7 @@ from sandcorp_kit.inquiry import imports, service
 from sandcorp_kit.inquiry.imports import AUDIT_IMPORTED, ImportedInquiry, import_record
 from sandcorp_kit.inquiry.models import SCOPE_IMPORT, Inquiry
 from sandcorp_kit.privacy.models import AccessLog
-from tests.inquiry.test_inquiry_race import _lock_waiters
+from tests.inquiry.test_inquiry_race import wait_for_lock_wait
 from tests.inquiry_helpers import BODY, EMAIL, NAME, Sites, principal
 
 pytestmark = [
@@ -106,10 +105,7 @@ def test_forced_overlap_the_second_waits_for_the_first_commit_then_skips(
         real_audit(action, inquiry)
         if inquiry.external_ref == RECORD.external_ref:
             held.set()  # 행을 썼고 아직 커밋 전이다
-            deadline = time.monotonic() + 8
-            while _lock_waiters() == 0 and time.monotonic() < deadline:
-                threading.Event().wait(0.01)
-            waited.append(_lock_waiters() > 0)
+            waited.append(wait_for_lock_wait())
 
     monkeypatch.setattr(imports, "_audit", audited)
     verdicts: dict[str, object] = {}

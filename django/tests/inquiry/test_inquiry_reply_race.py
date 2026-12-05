@@ -2,7 +2,7 @@
 어긋나지 않는다(규약: spec/modules/inquiry.md 「답장」). 경합은 PostgreSQL·MySQL 에서만 약속한다.
 
 겹침은 고정 대기 없이 만든다 — 둘째 연결이 첫 연결의 잠금을 기다리기 시작한 것을 보고서야 첫 연결이
-커밋하거나(`_lock_waiters`), 두 연결이 같은 지점(Message 를 쌓은 뒤, UPDATE 전)에 모일 때까지
+커밋하거나(`wait_for_lock_wait`), 두 연결이 같은 지점(Message 를 쌓은 뒤, UPDATE 전)에 모일 때까지
 장벽으로 기다린다. (ⓐ) reply 대 close 두 순서 (ⓑ) 다른 키 reply 대 reply
 (ⓒ) 실패한 메일의 동시 재전송(다른 새 키).
 """
@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import threading
-import time
 from collections.abc import Callable
 
 import pytest
@@ -30,7 +29,7 @@ from sandcorp_kit.inquiry.service import Submission, answer, close, reply, reply
 from sandcorp_kit.notify.delivery import TOPIC as NOTIFY_TOPIC
 from sandcorp_kit.notify.fake import FakeChannel
 from sandcorp_kit.notify.models import Message
-from tests.inquiry.test_inquiry_race import _lock_waiters
+from tests.inquiry.test_inquiry_race import wait_for_lock_wait
 from tests.inquiry_helpers import BODY, EMAIL, NAME, Sites, principal, received
 
 pytestmark = [
@@ -151,10 +150,7 @@ def test_reply_commits_first_then_close_waiting_on_the_row_also_succeeds(
         real_audit(action, inquiry)
         if action == service.AUDIT_REPLIED and inquiry.pk == target.pk:
             held.set()
-            deadline = time.monotonic() + WAIT
-            while _lock_waiters() == 0 and time.monotonic() < deadline:
-                threading.Event().wait(0.01)
-            waited.append(_lock_waiters() > 0)
+            waited.append(wait_for_lock_wait(WAIT))
 
     monkeypatch.setattr(service, "_audit", audited)
     verdicts: dict[str, object] = {}

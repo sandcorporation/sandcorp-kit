@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import threading
-import time
 from collections import Counter
 
 import pytest
@@ -22,6 +21,7 @@ from sandcorp_kit.inquiry.models import SCOPE_HANDLE, Inquiry
 from sandcorp_kit.inquiry.service import Submission, answer, close
 from sandcorp_kit.privacy.models import AccessLog
 from tests.inquiry_helpers import BODY, EMAIL, NAME, Sites, principal, received
+from tests.state_backends import lock_waiters, wait_for
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -116,17 +116,11 @@ def test_overlapping_answer_and_close_end_closed_with_one_success_per_edge(
         assert sent[("inquiry.inquiry.answered", inquiry.pk)] == int(inquiry.pk in answered)
 
 
-def _lock_waiters() -> int:
-    """행 잠금을 기다리는 트랜잭션 수(PostgreSQL·MySQL)."""
-    sql = (
-        "SELECT count(*) FROM pg_locks WHERE NOT granted"
-        if connection.vendor == "postgresql"
-        else "SELECT count(*) FROM performance_schema.data_lock_waits"
-    )
-    with connection.cursor() as cursor:
-        cursor.execute(sql)
-        row = cursor.fetchone()
-    return int(row[0]) if row else 0
+def wait_for_lock_wait(timeout: float = 8.0) -> bool:
+    """다른 연결이 행 잠금을 기다리기 시작할 때까지 사건으로 기다린다(PostgreSQL·MySQL).
+    잠금 대기는 새 연결로 묻는다 — MySQL 은 `innodb_trx` 캐시 때문에 0.15초 간격."""
+    every = 0.15 if connection.vendor == "mysql" else 0.01
+    return wait_for(lambda: lock_waiters() > 0, timeout=timeout, every=every)
 
 
 @pytest.mark.parametrize(("first", "second"), [("answer", "close"), ("close", "answer")])
@@ -148,10 +142,7 @@ def test_forced_overlap_first_holds_the_row_and_the_second_waits_then_decides(
         real_audit(action, inquiry)
         if action == hold_action and inquiry.pk == target:
             held.set()  # UPDATE 를 썼고 아직 커밋 전이다
-            deadline = time.monotonic() + 8
-            while _lock_waiters() == 0 and time.monotonic() < deadline:
-                threading.Event().wait(0.01)
-            waited.append(_lock_waiters() > 0)
+            waited.append(wait_for_lock_wait())
 
     monkeypatch.setattr(service, "_audit", audited)
     verdicts: dict[str, str] = {}
