@@ -10,14 +10,15 @@ from __future__ import annotations
 
 import hashlib
 import io
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from django.core.handlers.wsgi import WSGIRequest
 from django.core.management import call_command
 from django.db import models
 from django.test import Client, override_settings
@@ -32,7 +33,7 @@ from sandcorp_kit.core.models import Membership, Tenant
 from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
 from sandcorp_kit.perm.effective import membership_scopes
 from sandcorp_kit.storage import checks, service, slots
-from sandcorp_kit.storage.backends import ObjectMissing
+from sandcorp_kit.storage.backends import CHUNK, ObjectMissing
 from sandcorp_kit.storage.errors import UploadMismatch, UploadRejected
 from sandcorp_kit.storage.fake import FakeStorage
 from sandcorp_kit.storage.fields import KitFileField, attach
@@ -402,6 +403,26 @@ def test_http_mismatch_is_409(world: World) -> None:
     )
     assert (got.status_code, got.json()["error"]) == (409, "upload_mismatch")
     assert got.json()["reason"] == "sha256"
+
+
+def test_object_put_never_loads_the_whole_body(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = b"x" * (CHUNK + 10)
+    with PURPOSES.override({"docs": replace(DOCS, max_size=len(data))}):
+        upload = _begin(world, data)
+    sizes: list[int] = []
+
+    def put(backend: FakeStorage, key: str, stream: Iterable[bytes], content_type: str) -> None:
+        sizes.extend(len(chunk) for chunk in stream)
+
+    def whole(request: WSGIRequest) -> bytes:
+        raise AssertionError("본문 전체를 읽었다")
+
+    monkeypatch.setattr(FakeStorage, "put", put)
+    monkeypatch.setattr(WSGIRequest, "body", property(whole))
+    got = Client(enforce_csrf_checks=True).put(upload.url, data=data, content_type="text/plain")
+    assert (got.status_code, sizes) == (200, [CHUNK, 10])
 
 
 # --- 관리 명령 ---

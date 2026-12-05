@@ -83,7 +83,7 @@ BOOKING_SHEET = SheetSpec("bookings", BOOKINGS, title="예약", columns=[
 
 ## 가져오기
 
-HTTP(`path("kit/sheets/", include(import_urls(<요청 → 주체>)))`, 데모 `/kit/sheets/`):
+HTTP(`api.add_router("kit/sheets/", router(<요청 → 주체>))`, `sheets.http`, `ninja` extra, 데모 `/kit/sheets/`):
 
 | 길 | 뜻 |
 |---|---|
@@ -91,6 +91,8 @@ HTTP(`path("kit/sheets/", include(import_urls(<요청 → 주체>)))`, 데모 `/
 | `GET imports/<id>` | 작업 |
 | `POST imports/<id>/commit` | 확정 `{"mode": "all_or_nothing"(기본)·"valid_only"}` → 200 작업(`committed`) |
 | `GET imports/<id>/errors.xlsx` | 오류 파일 |
+
+- 올리기의 검사 순서는 시트 404 → 로그인·권한 → `file` 누락(400 `invalid_args`) → 읽기 전 크기(413). 확정의 빈 본문은 기본 mode, 객체가 아닌 본문은 `mode` 의 `invalid_choice`.
 
 - 올리기·확정은 `sheets.import` 스코프. 작업은 **올린 사람** 또는 `sheets.import` 보유자만(그 밖 403 `insufficient_scope`, 보안 기록). 다른 테넌트의 작업은 404.
 - 가져오기 출구(작업 본문 = 미리보기 `errors[]`, 오류 파일)는 내보내기와 같은 필드 공개(`visible_columns`)를 따른다 — 보는 사람이 읽을 수 없는 열의 `errors[].value` 는 `""`, 오류 파일에서는 그 열을 뺀다.

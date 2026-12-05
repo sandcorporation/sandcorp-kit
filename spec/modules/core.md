@@ -1236,7 +1236,6 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 |---|---|
 | `mcp.http._json` | 200·400·403 |
 | `auth.http._json` | 200·201·202 |
-| `sheets.http._answer` | 200·201 |
 
 ### 동적 code
 

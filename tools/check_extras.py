@@ -112,7 +112,8 @@ COMBOS = {
         ),
         ("ninja",),
     ),
-    # django-ninja 만 extra 로 들어온다 — 모듈의 HTTP 층(`<모듈>.http`)이 다른 extra 없이 적재된다.
+    # 모듈의 HTTP 층(`<모듈>.http`)이 django-ninja 로 적재된다. 다른 extra 는 그 모듈 자신이 쓰는
+    # 것(`sheets` 의 openpyxl)만 깔고, 아래 배포물은 없어도 된다.
     "ninja": Combo(
         (
             *BASE_APPS,
@@ -123,6 +124,7 @@ COMBOS = {
             "sandcorp_kit.commerce",
             "sandcorp_kit.storage",
             "sandcorp_kit.documents",
+            "sandcorp_kit.sheets",
         ),
         (),
         (
@@ -137,6 +139,8 @@ COMBOS = {
             "sandcorp_kit.payments.http",
             "sandcorp_kit.commerce.http",
             "sandcorp_kit.documents.http",
+            "sandcorp_kit.storage.http",
+            "sandcorp_kit.sheets.http",
         ),
         ("jwt", "authlib", "boto3", "weasyprint", "cryptography", "redis"),
     ),

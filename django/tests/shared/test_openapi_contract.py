@@ -63,19 +63,6 @@ PENDING = frozenset(
         "POST /kit/notify/webhooks/solapi/{endpoint_id}/",
         # payments.yaml
         "POST /kit/payments/webhooks/{gateway}/{token}/",
-        # sheets.yaml
-        "POST /kit/sheets/specs/{key}/imports",
-        "GET /kit/sheets/imports/{id}",
-        "POST /kit/sheets/imports/{id}/commit",
-        "GET /kit/sheets/imports/{id}/errors.xlsx",
-        # storage.yaml
-        "POST /kit/storage/uploads",
-        "POST /kit/storage/files/{id}/complete",
-        "GET /kit/storage/files/{id}",
-        "DELETE /kit/storage/files/{id}",
-        "GET /kit/storage/files/{id}/download",
-        "GET /kit/storage/o/{key}",
-        "PUT /kit/storage/o/{key}",
     }
 )
 
@@ -90,13 +77,21 @@ EXCEPTIONS: dict[tuple[str, str], str] = {
     ("GET /kit/documents/sign/{token}/document", "200 application/pdf"): "PDF 바이트",
     ("GET /kit/documents/completed/{token}", "200 application/pdf"): "PDF 바이트",
     ("GET /kit/documents/sign/{token}/page", "200 text/html"): "HTML + CSP",
+    ("GET /kit/storage/o/{key}", "query"): "서명 값 — 질의 전체를 서명 검증에 넣는다",
+    ("PUT /kit/storage/o/{key}", "query"): "서명 값 — 질의 전체를 서명 검증에 넣는다",
+    ("PUT /kit/storage/o/{key}", "body"): "파일 바이트를 조각으로 흘려 저장한다",
+    ("GET /kit/storage/o/{key}", "200 application/octet-stream"): "파일 스트리밍",
+    (
+        "GET /kit/sheets/imports/{id}/errors.xlsx",
+        "200 application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ): "xlsx 파일",
 }
 
 # CSRF 를 걸지 않는 unsafe 연산(「메서드 경로」) → 까닭.
 CSRF_EXEMPT: dict[str, str] = {
     f"POST /kit/documents/sign/{{token}}/{step}": "서명자 길 — 로그인·쿠키 없이 토큰이 입장권"
     for step in ("code", "verify", "sign", "decline")
-}
+} | {"PUT /kit/storage/o/{key}": "서명 주소 — 세션·토큰 없이 서명이 입장권"}
 
 # 칸 모양: 잎은 None, 객체는 {칸: (required, 모양)}, 배열은 ("[]", 모양), 자유 키 객체는
 # ("{}", 모양), 서로 다른 갈래는 ("|", 갈래들).

@@ -18,8 +18,8 @@ from sandcorp_kit.payments.webhooks import webhook_urls as payments_webhook_urls
 from sandcorp_kit.perm.check import current_principal
 from sandcorp_kit.perm.http import router as perm_router
 from sandcorp_kit.privacy.http import router as privacy_router
-from sandcorp_kit.sheets.http import import_urls
-from sandcorp_kit.storage.http import storage_urls
+from sandcorp_kit.sheets.http import router as sheets_router
+from sandcorp_kit.storage.http import router as storage_router
 from sandcorp_kit.usage.http import router as usage_router
 
 # 키트 HTTP(django-ninja). 문서는 `/api/docs`.
@@ -34,6 +34,8 @@ api.add_router("kit/ops/", ops_router(current_principal))
 api.add_router("kit/payments/", payments_router(current_principal))
 api.add_router("kit/perm/", perm_router(current_principal))
 api.add_router("kit/privacy/", privacy_router(current_principal))
+api.add_router("kit/sheets/", sheets_router(current_principal))
+api.add_router("kit/storage/", storage_router(current_principal))
 api.add_router("kit/usage/", usage_router(current_principal))
 
 urlpatterns = [
@@ -49,8 +51,6 @@ urlpatterns = [
     path("kit/notify/webhooks/", include(webhook_urls())),
     path("kit/payments/webhooks/", include(payments_webhook_urls())),
     path("kit/inquiry/", include(inquiry_urls(current_principal))),
-    path("kit/sheets/", include(import_urls(current_principal))),
-    path("kit/storage/", include(storage_urls(current_principal))),
     # API 를 뿌리에 붙인다(경로가 `kit/…` 그대로). ninja 의 뿌리 안내 길이 있어 앱 URL 뒤에 둔다.
     path("", api.urls),
 ]
