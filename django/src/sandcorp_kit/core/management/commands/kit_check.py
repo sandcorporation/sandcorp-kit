@@ -59,7 +59,7 @@ class Command(KitCommand):
 
     def _deploy(self) -> list[str]:
         failures: list[str] = []
-        for found in deploy.findings():
+        for found in [*deploy.findings(), *deploy.template_findings()]:
             line = f"배포 {found.name}: {found.message}"
             if found.warning:
                 self.stderr.write(f"경고: {line}")

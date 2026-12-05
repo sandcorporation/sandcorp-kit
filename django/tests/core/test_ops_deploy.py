@@ -23,6 +23,7 @@ GOOD_SECRET = "k7Qm2xVb9Lw4Zr8Tn3Yc6Hd1Jf5Sg0PaUe7XoIvBtNiMzCqAyRkDhEwGlFj"
 def _kit(tmp_path: Path, **extra: object) -> dict[str, object]:
     kit: dict[str, object] = {
         **settings.SANDCORP_KIT,
+        "AUDIT": {"TRUSTED_PROXIES": ["10.0.0.0/8"]},  # 문의함 점검(프록시 뒤 IP) 경고가 끼지 않게
         "BACKUP": {
             "STATUS_FILE": str(tmp_path / "status.json"),
             "DESTINATION": str(tmp_path / "b"),

@@ -204,6 +204,30 @@ Django admin `InquiryAdmin`(`ReadOnlyAdmin` 바탕, `django.contrib.admin` 이 �
 
 앱이 `example/` 처럼 일회 명령을 만든다(견본: `booking` 앱의 `import_legacy_inquiries` — 옛 평문 표 `LegacyInquiry` → `import_record`). 순서: ① 가져오는 사람의 `Principal`(스코프 `inquiry.import`)을 멤버십에서 만들고 테넌트 안에서 연다 ② 옛 행을 기본 키 순으로 읽어 `ImportedInquiry` 로 바꾼다(`external_ref` = 옛 기본 키, 처리 시각이 있으면 `answered`, 옛 분류 이름은 `INQUIRY["KINDS"]` 값으로) ③ 행마다 `import_record` — `Rejected` 는 사유를 모아 다음 행으로 ④ `imported=N skipped=M rejected=K` 를 출력하고 거부가 있으면 오류로 끝낸다(다시 돌려도 이미 들어온 행은 건너뛴다). 옛 표는 가져온 뒤 앱이 직접 비운다 — 모듈은 옛 표를 모른다.
 
+## 운영 점검
+
+`manage.py kit_check --deploy`(`core.deploy.findings`·`template_findings`)가 문의함 설정을 본다. 오류가 하나라도 있으면 종료 코드 1.
+
+| 이름 | 갈래 | 조건 |
+|---|---|---|
+| `inquiry_allow_atomic` | 오류 | `INQUIRY["LIMIT"]["ALLOW_ATOMIC"]` 가 참 — 운영에서는 시험 설정뿐이어야 한다(IP 한도가 바깥 `atomic` 안에서 풀린다) |
+| `inquiry_limit` | 오류 | `LIMIT` 의 `WINDOW`·`MAX` 가 1 이상의 정수가 아님(불리언 포함) |
+| `inquiry_kinds` | 오류 | `KINDS` 가 비었거나 중복·빈 문자열·문자열 아님 |
+| `inquiry_notify` | 오류 | `NOTIFY` 에 `TEMPLATE`·`TO` 중 하나만 있음 |
+| `inquiry_template` | 오류 | `REPLY_TEMPLATE`·`NOTIFY["TEMPLATE"]` 가 테넌트의 notify 템플릿에 없음(테넌트마다 한 줄 — DB 를 읽는다) |
+| `inquiry_trusted_proxies` | **경고** | `AUDIT["TRUSTED_PROXIES"]` 가 비었음 — 프록시 뒤라면 모든 방문자가 한 IP 로 셈된다(한도가 전체에 걸린다). 프록시 없이 직접 받는 배포는 그대로 둔다 |
+
+봉인 키(`KIT_ENCRYPTION_KEYS`·`KIT_BLIND_INDEX_KEY`)는 privacy 의 기존 점검이 본다.
+
+## 앱 어댑터(AI 초안·답장)
+
+모듈은 AI 를 모른다. 견본: 데모 `booking/inquiries.py`.
+
+1. 직원이 사유를 적어 본문을 연다(`reveal`, 접속기록 `reveal`). 키를 잃은 본문(`Unreadable`)은 AI 로 보내지 않고 사람에게 넘긴다.
+2. AI 입력은 본문뿐이다(이름·연락처는 열지도 않는다). 승인 제안의 판(`version_of`)은 봉인한 열을 풀어 쓴 값으로 만든다 — 같은 행을 다시 읽어도 같다.
+3. 다른 직원이 승인하면(본인 승인 403) 실행 주체 `proposal:<id>` 가 모듈 `reply` 를 부르고, 호출자 키는 승인 id 다 — 같은 승인의 재실행은 새 메일 없이 앞 결과를 돌려준다.
+4. `AiRun`·`Proposal` 은 문의의 사본이다. 어댑터는 사본을 만드는 같은 변경에서 `inquiry.retention.LINKS` 에 파기 연결을 등록해야 하고(보관 절), 연결이 지우는 칸은 `AiRun.input_text`·`output`·`error`, `Proposal.payload`·`draft_text`·`reason`·`decision_note` 다.
+
 ## 이 판에 없는 것
 
-첨부·스레드·SLA·담당자·AI 답변·다국어는 이 모듈의 범위가 아니다.
+첨부·스레드·SLA·담당자·다국어는 이 모듈의 범위가 아니다. AI 답변은 모듈에 없고 위 어댑터 견본으로만 있다.

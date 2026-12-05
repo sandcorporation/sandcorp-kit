@@ -339,3 +339,25 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 - **마이그레이션**: `kit_commerce` 0001–0005 가 새로 생긴다. 다른 앱의 마이그레이션은 바뀌지 않는다.
 - **데모**: `demo_seed` 가 상품(교재·볼펜)과 재고를 만들고 `DEMO_MODE` 에서 `commerce.channel` `market` 을 `fake` 로 묶는다. 화면 상품·장바구니·내 주문(`example/web`).
 - 올릴 때: 0.7.8 에서 올리면 `migrate` 를 돌린다. `commerce` 를 쓰지 않는 앱은 다른 할 일이 없다 — M9 의 두 변경은 위 줄 그대로다.
+
+## 다음 판 (0.9.0 예정 — 버전 올림은 따로)
+
+- **새 모듈 `kit_inquiry`(M16 문의함)**: 익명·회원 문의 접수(이름·이메일·전화·본문을 봉인해 저장), honeypot 과 IP 시도 표(`SubmitAttempt`)로 스팸 제한, 처리 표시·닫기와 사건(`inquiry.received`·`answered`·`closed`), 접수 알림과 메일 답장(`reply`, 멱등 키), 직원 목록·상세(마스킹·접속기록 `view`)·본문 원문 열람(`reveal`), Django admin `InquiryAdmin`, 보관(`inquiry.keep`), 옛 앱 이전 길(`import_record`). 규약 정본은 `spec/modules/inquiry.md`, HTTP 는 `spec/openapi/inquiry.yaml`.
+- **복호 실패를 견디는 봉인 필드**: `EncryptedField(on_failure="unreadable")` — 키를 잃은 값은 `Unreadable` 표지로 읽히고, 그 행을 다시 저장해도 원본 암호문이 그대로 남는다. 기본 `raise` 는 그대로다.
+- **커스텀 `PiiPolicy` 를 만든 앱**: `on_read` 가 키워드 `target_id`(기본 `""`)를 더 받는다 — 상세 조회의 접속기록이 대상 행을 싣는다. 받지 않는 구현은 상세 조회에서 `TypeError` 가 난다. 키트의 privacy 정책은 이미 받는다.
+- **`body` 는 키트 전체의 개인정보 이름**이 됐다(`kit_inquiry` 를 설치하면): 문의 본문이 개인정보 종류 `text` 로 표시되어, 로그·감사 메타·AI 변수·입력 정리가 이름이 `body` 인 값을 모두 `***` 로 가린다(`name` 과 같은 규칙 — 다른 앱의 `body` 열도 포함). 자유 서술을 `body` 라는 이름으로 AI 변수에 넘기던 앱은 다른 이름(`message` 등)으로 바꾼다. 문의함을 설치하지 않으면 그대로다.
+- **새 HTTP 상세**: `GET /kit/inquiry/<id>` — 열람 기록 `view`(대상 id 포함). 목록 `GET /kit/inquiry/` 와 같은 마스킹이다.
+- **`INQUIRY["RETENTION"]`**: 보관 기간(기본 `1y`).
+- **`inquiry.retention.LINKS`**: 문의의 사본·파생물을 다른 표에 두는 앱이 파기 연결을 등록하는 Registry(앱 `ready()` 에서만 등록). 사본을 만드는 변경과 파기 연결은 한 쌍으로 두고, 복사 시험과 파기 시험을 함께 둔다(견본: 데모 `booking/inquiries.py` 의 `kit_copies` 와 `example/tests/test_inquiry_adapter.py`). 더하지 않은 사본은 문의가 지워져도 남는다.
+- **`ai.actions.version_of`**: 봉인한 열(`EncryptedField`)은 풀어 쓴 값으로 판을 만든다. 앞서는 봉인할 때마다 달라지는 직렬화 값으로 해시를 만들어, 봉인 열이 있는 행을 대상으로 한 제안이 승인 뒤 항상 `target_changed` 가 됐다. 봉인 열이 없는 대상의 판은 그대로다.
+- **운영 점검(`kit_check --deploy`)**: `inquiry_allow_atomic`(운영에서 `LIMIT.ALLOW_ATOMIC` 참 = 오류)·`inquiry_limit`·`inquiry_kinds`·`inquiry_notify`·`inquiry_template`(테넌트마다 템플릿 있는지 — DB 를 읽는다)는 오류, `inquiry_trusted_proxies`(`AUDIT["TRUSTED_PROXIES"]` 가 비면 프록시 뒤에서 모든 방문자가 한 IP 로 셈된다)는 경고다. 문의함을 쓰지 않는 앱의 결과는 그대로다.
+- **마이그레이션**: `kit_inquiry` 0001–0003 이 새로 생긴다(다른 키트 앱은 바뀌지 않는다). 시험 앱 `tests.kit_testapp` 0001 은 시험에서만 쓴다. 데모 `booking` 0017(옛 문의 표 `LegacyInquiry`).
+- **데모**: 문의 접수 폼(honeypot 칸)·직원 목록·처리 표시, AI 답장 초안(`booking/inquiries.py` — 사유를 적어 본문을 열고 다른 직원이 승인하면 모듈 `reply` 로 메일)과 시나리오 시험 12번(`example/tests/test_inquiry_scenario.py`).
+- 올릴 때, 문의함을 쓰는 앱이 할 일:
+  1. `INSTALLED_APPS` 에 `sandcorp_kit.inquiry`(와 `privacy`·`perm`·`audit`, 알림·답장이면 `notify`)를 넣는다.
+  2. 설정 `SANDCORP_KIT["INQUIRY"]`: `KINDS`(필수), `LIMIT`(`WINDOW`·`MAX`), 필요하면 `REPLY_TEMPLATE`·`NOTIFY`(`TEMPLATE`·`TO`·`ADMIN_URL`)·`RETENTION`. `AUDIT["TRUSTED_PROXIES"]` 는 프록시 뒤라면 반드시 둔다.
+  3. 역할에 스코프 `inquiry.read`·`inquiry.read_contact`·`inquiry.handle`·`privacy.reveal` 을 준다. 옛 표를 옮기면 `inquiry.import`.
+  4. `migrate` 를 돌린다(`kit_inquiry` 0001–0003).
+  5. 봉인 키(`KIT_ENCRYPTION_KEYS`)와 막대 색인 키(`KIT_BLIND_INDEX_KEY`)를 둔다. 키를 잃어도 목록은 깨지지 않고 표지로 보이지만 원문은 되살릴 수 없다.
+  6. `kit_check --deploy` 가 오류 없이 끝나는지 본다.
+- 문의함을 쓰지 않는 앱은 0.8.0 에서 올릴 때 따로 할 일이 없다(위 `PiiPolicy`·`body`·`version_of` 항목만 확인).

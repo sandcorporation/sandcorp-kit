@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 from django.conf import LazySettings
@@ -37,6 +38,13 @@ QUIET: dict[str, object] = {"ALLOW_ATOMIC": True, "MAX": 10_000}
 def _allow_atomic(settings: LazySettings) -> None:
     """시험은 TestCase 의 바깥 `atomic` 안에서 돈다 — 시험 설정에서만 접수 한도 거부를 푼다.
     감지·롤백 시험(`transaction=True`)은 `strict_atomic` 으로 되돌려 돈다."""
+    kit: dict[str, Any] = dict(settings.SANDCORP_KIT)
+    demo: dict[str, Any] = dict(
+        kit.get("INQUIRY", {})
+    )  # 데모가 켠 알림·답장 템플릿은 시험마다 스스로 켠다
+    for key in ("REPLY_TEMPLATE", "NOTIFY"):
+        demo.pop(key, None)
+    settings.SANDCORP_KIT = {**kit, "INQUIRY": demo}
     settings.SANDCORP_KIT = inquiry_settings(limit=QUIET)
 
 
