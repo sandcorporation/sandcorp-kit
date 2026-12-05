@@ -139,3 +139,16 @@ def test_rows_stay_in_their_tenant(in_hanbit: Sites) -> None:
 
 def test_system_check_passes_with_the_required_apps() -> None:
     assert [m for m in run_checks() if (m.id or "").startswith("kit_inquiry")] == []
+
+
+def test_a_body_that_looks_like_a_sealed_value_is_stored_as_plain_text(
+    in_hanbit: Sites, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`enc1:` 로 시작하는 평문은 암호문으로 오인되지 않는다 — 접수되고 같은 글로 읽히고 안 샌다."""
+    shaped = "enc1:x@y:secret-looking-part"
+    with caplog.at_level("DEBUG"):
+        made = received(entry(body=shaped), ip=IP)
+        loaded = Inquiry.objects.get(pk=made.pk)
+    assert loaded.body == shaped
+    assert "secret-looking-part" not in caplog.text and "x@y" not in caplog.text
+    assert shaped not in raw_text()  # 저장된 것은 그 글의 봉인이지 그 글이 아니다

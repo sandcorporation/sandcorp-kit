@@ -344,7 +344,7 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 
 - **새 모듈 `kit_inquiry`(M16 문의함)**: 익명·회원 문의 접수(이름·이메일·전화·본문을 봉인해 저장), honeypot 과 IP 시도 표(`SubmitAttempt`)로 스팸 제한, 처리 표시·닫기와 사건(`inquiry.received`·`answered`·`closed`), 접수 알림과 메일 답장(`reply`, 멱등 키), 직원 목록·상세(마스킹·접속기록 `view`)·본문 원문 열람(`reveal`), Django admin `InquiryAdmin`, 보관(`inquiry.keep`), 옛 앱 이전 길(`import_record`). 규약 정본은 `spec/modules/inquiry.md`, HTTP 는 `spec/openapi/inquiry.yaml`.
 - **복호 실패를 견디는 봉인 필드**: `EncryptedField(on_failure="unreadable")` — 키를 잃은 값은 `Unreadable` 표지로 읽히고, 그 행을 다시 저장해도 원본 암호문이 그대로 남는다. 기본 `raise` 는 그대로다.
-- **커스텀 `PiiPolicy` 를 만든 앱**: `on_read` 가 키워드 `target_id`(기본 `""`)를 더 받는다 — 상세 조회의 접속기록이 대상 행을 싣는다. 받지 않는 구현은 상세 조회에서 `TypeError` 가 난다. 키트의 privacy 정책은 이미 받는다.
+- **커스텀 `PiiPolicy` 를 만든 앱(호환)**: `on_read` 가 키워드 `target_id`(기본 `""`)를 받으면 상세 조회의 접속기록이 대상 행을 싣는다. 받지 않는 옛 서명은 그대로 돈다(정책을 등록할 때 서명을 한 번 보고, `target_id` 없이 부른다). 고칠 것은 없다. 키트의 privacy 정책은 이미 받는다.
 - **`body` 는 키트 전체의 개인정보 이름**이 됐다(`kit_inquiry` 를 설치하면): 문의 본문이 개인정보 종류 `text` 로 표시되어, 로그·감사 메타·AI 변수·입력 정리가 이름이 `body` 인 값을 모두 `***` 로 가린다(`name` 과 같은 규칙 — 다른 앱의 `body` 열도 포함). 자유 서술을 `body` 라는 이름으로 AI 변수에 넘기던 앱은 다른 이름(`message` 등)으로 바꾼다. 문의함을 설치하지 않으면 그대로다.
 - **새 HTTP 상세**: `GET /kit/inquiry/<id>` — 열람 기록 `view`(대상 id 포함). 목록 `GET /kit/inquiry/` 와 같은 마스킹이다.
 - **`INQUIRY["RETENTION"]`**: 보관 기간(기본 `1y`).

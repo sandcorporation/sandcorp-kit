@@ -15,6 +15,7 @@ class Student(TenantScoped):
 ```
 """
 
+import inspect
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
@@ -52,6 +53,8 @@ class FieldRule:
     pii: str | None = None
     # 주민등록번호(`rrn`)를 저장할 수 있는 법령 근거(법령명·조문). 없으면 시스템 점검 오류.
     legal_basis: str | None = None
+    # 이 필드의 단건 원문 열람은 전역 `REQUIRE_REVEAL_REASON` 과 무관하게 사유가 필수다.
+    reveal_reason: bool = False
 
     def __post_init__(self) -> None:
         if self.secret and self.read_scope:
@@ -146,11 +149,39 @@ class PiiPolicy(Protocol):
 
 
 _policy: PiiPolicy | None = None
+_takes_target_id = False
+
+
+def _accepts_target_id(function: object) -> bool:
+    """`on_read` 가 키워드 `target_id`(또는 `**kwargs`)를 받나 — 옛 서명의 커스텀 정책은 아니다."""
+    try:
+        parameters = inspect.signature(function).parameters  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return False
+    return "target_id" in parameters or any(
+        p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters.values()
+    )
 
 
 def install_pii_policy(policy: PiiPolicy | None) -> None:
-    global _policy
+    global _policy, _takes_target_id
     _policy = policy
+    _takes_target_id = policy is not None and _accepts_target_id(policy.on_read)  # 등록 때 한 번
+
+
+def call_on_read(
+    policy: PiiPolicy,
+    principal: "Principal",
+    model: type[models.Model],
+    fields: Sequence[str],
+    count: int,
+    target_id: object = "",
+) -> None:
+    """`policy.on_read` 를 부른다 — `target_id` 를 받는 정책에만 넘긴다(옛 서명은 그대로 돈다)."""
+    if _takes_target_id:
+        policy.on_read(principal, model, fields, count, target_id=target_id)
+    else:
+        policy.on_read(principal, model, fields, count)
 
 
 def pii_policy() -> PiiPolicy | None:

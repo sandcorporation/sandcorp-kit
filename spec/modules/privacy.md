@@ -95,7 +95,8 @@
 주민번호·보호자 연락처·웹훅 비밀처럼 DB 에서도 읽히면 안 되는 열은 `EncryptedField`(텍스트 열) 로 선언한다. 저장값은 봉인한 문자열이다.
 
 - 값 모양 `enc1:<kid>:<base64url(nonce 12바이트 ‖ 암호문 ‖ 태그 16바이트)>` — AES-256-GCM. 연관 데이터(AAD)는 소문자 `<앱 라벨>.<모델>.<필드>` 라서 암호문을 다른 열로 옮기면 열리지 않는다. 봉인마다 새 nonce. 벡터: `vectors/privacy/encrypted-field.json`(nonce 를 고정한 봉인·열기).
-- 봉인 전의 옛 평문(`enc1:` 로 시작하지 않는 값)은 그대로 읽힌다 — `kit_privacy rotate` 가 봉인한다. 빈 문자열은 봉인하지 않는다.
+- **앱이 저장하는 문자열은 접두어와 무관하게 늘 평문으로 봉인한다**(`enc1:…` 꼴의 글도 평문 — 암호문으로 오인해 풀지 않는다). 이미 봉인된 값은 `Unreadable` 표지로만 가린다. 봉인된 값의 모양(`is_sealed`)은 접두어·키 id 형식·base64url 몸통을 모두 갖춘 것이고, 복호 오류 메시지는 형식을 검증한 키 id 만 싣는다.
+- 봉인 전의 옛 평문(봉인된 값의 모양이 아닌 값)은 그대로 읽힌다 — `kit_privacy rotate` 가 봉인한다. 빈 문자열은 봉인하지 않는다.
 - 키 묶음은 환경 변수(또는 `SANDCORP_KIT["CRYPTO"]` 의 `KEYS`·`RECOVERY_KEYS`·`INDEX_KEY`). 키는 base64url 로 쓴 32바이트, 키 id 는 `[a-z0-9][a-z0-9_-]{0,31}`.
 
 | 환경 변수 | 뜻 |
@@ -132,7 +133,7 @@
 | 읽기(`from_db_value`) | `Unreadable`. 새 값을 대입하면 정상 봉인 |
 | 저장(`get_prep_value`) | `Unreadable` 이면 원본 암호문을 그대로 쓴다 — 같은 행을 `save()` 해도 바이트가 그대로 |
 | 직렬화(`value_to_string`) | 원본 암호문을 싣는다. 표지는 싣지 않는다 |
-| 역직렬화(`to_python`: `loaddata`·폼·`full_clean`) | 풀 수 없는 `enc1:` 봉투를 오류 없이 원본 암호문을 든 `Unreadable` 로 받는다 — 키 없는 상태의 `dumpdata`→`loaddata` 가 암호문을 잃지 않고, 키를 복구하면 다시 읽힌다 |
+| 역직렬화(`to_python`: `loaddata`) | 풀 수 없는 `enc1:` 봉투를 오류 없이 원본 암호문을 든 `Unreadable` 로 받는다 — 키 없는 상태의 `dumpdata`→`loaddata` 가 암호문을 잃지 않고, 키를 복구하면 다시 읽힌다 |
 | 짝 `BlindIndexField` | 원본이 `Unreadable` 이면 다시 계산하지 않고 저장값을 둔다(`reindex` 도 건너뜀) |
 | 출력(목록 `present`·MCP `run_keyset`·엑셀·집계 키) | 값 자리에 표지 `[unreadable]` 만 — 마스킹 규칙을 타지 않고 원문·암호문이 없다. `looks_masked(표지)` 는 참이라 가져오기가 표지를 값으로 받지 않는다 |
 | `reveal` | `NeedsHuman`(500 `needs_human`, 접속기록 없음) — 표지를 원문처럼 내주지 않는다. 키를 복구한 뒤 다시 연다 |

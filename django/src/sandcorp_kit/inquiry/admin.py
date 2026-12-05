@@ -12,8 +12,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Mapping
+from typing import Any, ClassVar
 
 from django.apps import apps
 from django.contrib import admin, messages
@@ -93,6 +93,21 @@ class InquiryAdmin(ReadOnlyAdmin):
     ordering = ("-received_at", "-id")
     actions = ("answer_selected", "close_selected")
     list_select_related = False
+
+    # 화면 거르기는 비봉인 칸(종류·상태·접수 시각)과 답장 상태로만 — 직접 만든 URL 도 같다.
+    _LOOKUPS: ClassVar[Mapping[str, frozenset[str]]] = {
+        "kind": frozenset({"exact"}),
+        "status": frozenset({"exact"}),
+        "received_at": frozenset({"gte", "lt"}),
+    }
+
+    def lookup_allowed(
+        self, lookup: str, value: object, request: HttpRequest | None = None
+    ) -> bool:
+        if lookup == ReplyStatusFilter.parameter_name:
+            return True
+        field, _, operator = lookup.partition("__")
+        return operator in self._LOOKUPS.get(field, frozenset())
 
     # --- 표시 칸(마스킹) ---
 

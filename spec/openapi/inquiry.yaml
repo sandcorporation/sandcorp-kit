@@ -77,10 +77,6 @@ paths:
           in: query
           required: false
           schema: {type: string, format: date-time}
-        - name: filter[submitter_sub]
-          in: query
-          required: false
-          schema: {type: string}
         - name: filter[reply_status]
           in: query
           required: false

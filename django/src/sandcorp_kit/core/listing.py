@@ -44,7 +44,7 @@ from sandcorp_kit.core.encfields import (
 )
 from sandcorp_kit.core.encfields import shown as shown_value
 from sandcorp_kit.core.errors import InvalidCursor, InvalidFilter
-from sandcorp_kit.core.fields import can_read, is_secret, pii_kind, pii_policy
+from sandcorp_kit.core.fields import call_on_read, can_read, is_secret, pii_kind, pii_policy
 from sandcorp_kit.core.principal import Principal
 
 Lookup = Literal["exact", "in", "gte", "lte"]
@@ -489,7 +489,7 @@ class ListSpec:
                         if isinstance(value, Unreadable)
                         else (policy.mask(kind, value))
                     )
-            policy.on_read(principal, self.model, list(kinds), len(rows), target_id=target_id)
+            call_on_read(policy, principal, self.model, list(kinds), len(rows), target_id)
         for row in rows:  # 마스킹 대상이 아닌 칸의 풀 수 없는 값도 표지로
             for path in shown:
                 row[path] = shown_value(row[path])

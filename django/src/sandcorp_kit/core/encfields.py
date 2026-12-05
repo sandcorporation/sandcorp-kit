@@ -217,9 +217,9 @@ class EncryptedField(_TextBase):
         value = models.Field.get_prep_value(self, value)
         if value is None:
             return None
-        value = str(value)
-        # 봉인된 글은 풀어서 다시 봉인한다(이중 봉인 방지). 풀 수 없으면 오류 — 저장을 막는다.
-        plain = crypto.unseal(value, self.aad()) if crypto.is_sealed(value) else value
+        plain = str(value)
+        # 앱이 넣는 값은 접두어와 무관하게 늘 평문이다 — `enc1:` 로 시작해도 암호문으로 보지 않는다.
+        # 이미 봉인된 값은 문자열이 아니라 `Unreadable`(위)로만 온다.
         return plain if plain == "" else crypto.seal(plain, self.aad())
 
     def to_python(self, value: object) -> str | Unreadable | None:
@@ -231,6 +231,14 @@ class EncryptedField(_TextBase):
         if isinstance(value, str) and crypto.is_sealed(value):
             return self._unseal(value)
         return None if value is None else str(value)
+
+    def clean(self, value: object, model_instance: models.Model | None) -> object:
+        """폼·`full_clean` 의 값은 사람이 넣은 평문이다 — `to_python` 의 파일 풀기를 안 거친다."""
+        if isinstance(value, str):
+            self.validate(value, model_instance)
+            self.run_validators(value)
+            return value
+        return super().clean(value, model_instance)
 
     def value_to_string(self, obj: models.Model) -> str:
         """직렬화(`dumpdata`)에는 봉인한 값을 싣는다 — 평문이 파일로 나가지 않는다.

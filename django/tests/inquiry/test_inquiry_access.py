@@ -17,8 +17,9 @@ from django.test import Client
 
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.core.context import with_tenant
-from sandcorp_kit.core.errors import NeedsHuman, NotPermitted
-from sandcorp_kit.inquiry import service
+from sandcorp_kit.core.errors import InvalidArgs, NeedsHuman, NotPermitted
+from sandcorp_kit.core.fields import install_pii_policy, pii_policy
+from sandcorp_kit.inquiry import lists, service
 from sandcorp_kit.inquiry.lists import INQUIRIES
 from sandcorp_kit.inquiry.models import SCOPE_HANDLE, SCOPE_READ, Inquiry
 from sandcorp_kit.inquiry.service import Submission
@@ -132,6 +133,58 @@ def test_http_detail_of_unknown_other_tenant_or_with_a_query_leaves_no_view_line
     assert logs(sites, "view") == []
 
 
+class OldSignaturePolicy:
+    """`target_id` 가 생기기 전의 커스텀 정책 — `on_read` 가 키워드를 받지 않는다."""
+
+    def __init__(self, inner: Any) -> None:
+        self.inner = inner
+        self.reads: list[tuple[object, ...]] = []
+
+    def on_read(self, principal: Any, model: Any, fields: Any, count: int) -> None:
+        self.reads.append((model, count))
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.inner, name)
+
+
+class NewSignaturePolicy(OldSignaturePolicy):
+    def on_read(
+        self, principal: Any, model: Any, fields: Any, count: int, *, target_id: object = ""
+    ) -> None:
+        self.reads.append((model, count, target_id))
+
+
+def test_a_custom_policy_with_the_old_on_read_signature_still_lists_and_shows_one(
+    sites: Sites,
+) -> None:
+    created = made(sites)
+    who = principal(sites.hanbit, *CONTACT, sub="reader")
+    previous = pii_policy()
+    try:
+        old = OldSignaturePolicy(previous)
+        install_pii_policy(old)  # type: ignore[arg-type]
+        with with_tenant(sites.hanbit):
+            assert lists.run(who, {})["items"]  # type: ignore[typeddict-item]
+            assert lists.detail(who, created.pk)["id"] == created.pk
+        assert [r[1] for r in old.reads] == [1, 1]
+        new = NewSignaturePolicy(previous)
+        install_pii_policy(new)
+        with with_tenant(sites.hanbit):
+            lists.run(who, {})
+            lists.detail(who, created.pk)
+        assert [r[2:] for r in new.reads] == [("",), (created.pk,)]  # 상세만 target_id 를 받는다
+    finally:
+        install_pii_policy(previous)
+
+
+def test_http_list_refuses_filtering_by_the_submitter(sites: Sites) -> None:
+    made(sites)
+    reader = sites.staff(*CONTACT)
+    asked = reader.get(f"{LIST}?filter[submitter_sub]=u1", headers=HANBIT)
+    assert (asked.status_code, asked.json()["error"]) == (400, "invalid_filter")
+    assert logs(sites, "view") == []
+
+
 def test_http_handling_logs_an_update_line_and_is_refused_without_the_scope(
     sites: Sites,
 ) -> None:
@@ -162,6 +215,22 @@ def test_reveal_logs_the_fields_and_never_the_values(sites: Sites) -> None:
         {"fields": ["name", "body"]},
     )
     no_plain(line.detail, line.reason)
+
+
+def test_reveal_of_a_sealed_column_needs_a_reason_whatever_the_global_setting(
+    sites: Sites,
+) -> None:
+    created = made(sites)
+    who = principal(sites.hanbit, "inquiry.read_contact", "privacy.reveal", sub="boss")
+    with with_tenant(sites.hanbit):
+        for field in ("name", "email", "phone", "body"):
+            for reason in ("", "  "):
+                with pytest.raises(InvalidArgs):
+                    reveal(who, created, [field], reason=reason)
+        assert logs(sites, "reveal") == []  # 거부는 접속기록을 남기지 않는다
+        reveal(who, created, ["body"], reason="고객 확인 전화")
+    (line,) = logs(sites, "reveal")
+    assert line.reason == "고객 확인 전화"
 
 
 def test_reveal_is_refused_without_the_scope_or_when_the_value_is_unreadable(

@@ -292,3 +292,59 @@ def test_the_losing_resend_retried_with_its_own_key_is_still_refused_not_sent(
             reply(who, target.pk, TEXT, idempotency_key="kc")  # 승자 메일은 queued
         assert refused.value.code == "illegal_transition"
         assert len(reply_messages()) == 2
+
+
+# --- (ⓓ) 같은 키 reply 대 reply — MySQL REPEATABLE READ 에서도 패자가 승자의 결과를 본다 ---
+
+
+@pytest.fixture
+def repeatable_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """새로 여는 연결(두 스레드)을 MySQL REPEATABLE READ 로 연다 — 첫 읽기에서 스냅숏이 굳는다.
+    Django 기본(READ COMMITTED)에서는 드러나지 않는 옛 스냅숏 재조회를 잡는다."""
+    if connection.vendor == "mysql":
+        options = {
+            **connection.settings_dict.get("OPTIONS", {}),
+            "isolation_level": "repeatable read",
+        }
+        monkeypatch.setitem(connection.settings_dict, "OPTIONS", options)
+
+
+def test_same_key_replies_overlapping_under_repeatable_read_both_return_the_one_message(
+    sites: Sites, listening: None, repeatable_read: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """첫 호출이 쓰고 커밋 전에 멈춘 사이 둘째가 같은 키 INSERT 로 잠금을 기다린다 — 첫 호출이
+    커밋하면 둘째는 유일 충돌·0행 UPDATE 를 거쳐도 커밋된 승자를 읽어 같은 결과를 돌려준다."""
+    target, who = prime(sites)
+    held = threading.Event()
+    waited: list[bool] = []
+    real_audit = service._audit
+
+    def audited(action: str, inquiry: Inquiry) -> None:
+        real_audit(action, inquiry)
+        if action == service.AUDIT_REPLIED and inquiry.pk == target.pk:
+            held.set()
+            waited.append(wait_for_lock_wait(WAIT))
+
+    monkeypatch.setattr(service, "_audit", audited)
+    verdicts: dict[str, object] = {}
+
+    def call() -> object:
+        return reply(who, target.pk, TEXT, idempotency_key="same")
+
+    one = threading.Thread(target=run_in, args=(sites, verdicts, "one", call))
+    one.start()
+    assert held.wait(WAIT)
+    two = threading.Thread(target=run_in, args=(sites, verdicts, "two", call))
+    two.start()
+    one.join(timeout=WAIT * 2)
+    two.join(timeout=WAIT * 2)
+    assert waited == [True]  # 둘째가 정말 잠금을 기다렸다
+    assert len(verdicts) == 2 and not any(
+        isinstance(v, (str, BaseException)) for v in verdicts.values()
+    ), verdicts
+    with with_tenant(sites.hanbit):
+        (message,) = reply_messages()  # 답장 메일 1통
+        assert {v.message.pk for v in verdicts.values()} == {message.pk}  # type: ignore[attr-defined]
+        assert queued_message_ids() == {message.pk}
+        row = Inquiry.objects.get(pk=target.pk)
+        assert (row.status, row.reply_message_id) == ("answered", message.pk)

@@ -49,11 +49,12 @@ class Inquiry(TenantScoped):
     external_ref = models.CharField(max_length=191, null=True, blank=True)  # noqa: DJ001
 
     # 연락처(이름·이메일·전화)는 `inquiry.read_contact` 가 있어야 보인다. 모두 마스킹해 내보낸다.
+    # 봉인 열의 원문 열람은 전역 설정과 무관하게 사유가 필수다(`reveal_reason`).
     kit_fields: ClassVar[FieldRules] = {
-        "name": FieldRule(read_scope=SCOPE_READ_CONTACT, pii="name"),
-        "email": FieldRule(read_scope=SCOPE_READ_CONTACT, pii="email"),
-        "phone": FieldRule(read_scope=SCOPE_READ_CONTACT, pii="phone"),
-        "body": FieldRule(pii="text"),
+        "name": FieldRule(read_scope=SCOPE_READ_CONTACT, pii="name", reveal_reason=True),
+        "email": FieldRule(read_scope=SCOPE_READ_CONTACT, pii="email", reveal_reason=True),
+        "phone": FieldRule(read_scope=SCOPE_READ_CONTACT, pii="phone", reveal_reason=True),
+        "body": FieldRule(pii="text", reveal_reason=True),
     }
 
     class Meta:

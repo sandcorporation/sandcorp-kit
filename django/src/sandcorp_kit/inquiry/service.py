@@ -125,9 +125,10 @@ def submit(
     `ip` 는 필수(빈 값은 `unknown` 한 칸)이고 같은 IP 가 창(기본 15분) 안에 한도(기본 5회)를 넘으면
     `RateLimited`. honeypot 이 차 있으면 시도엔 세고 아무것도 저장하지 않은 채 None 을 돌려준다
     (호출자는 정상과 같은 응답을 준다)."""
-    if connection.in_atomic_block and not conf.allow_atomic():
+    if (connection.in_atomic_block or not connection.get_autocommit()) and not conf.allow_atomic():
         raise KitConfigError(
-            "inquiry.submit 은 바깥 트랜잭션(atomic) 안에서 부를 수 없다 — 시도 셈이 바깥 롤백과 "
+            "inquiry.submit 은 바깥 트랜잭션(atomic·자동 커밋 끔) 안에서 못 부른다 — "
+            "시도 셈이 바깥 롤백과 "
             "함께 사라져 한도가 무력해진다(ATOMIC_REQUESTS 앱은 뷰를 non_atomic_requests 로 둔다)"
         )
     retry = attempts.hit(ip)  # 자동 커밋 — 아래 접수가 롤백돼도 남는다
@@ -306,8 +307,10 @@ def reply(principal: Principal, inquiry_id: str, body: str, *, idempotency_key: 
     return Replied(fresh, message)
 
 
-def _load(inquiry_id: str) -> Inquiry:
+def _load(inquiry_id: str, *, lock: bool = False) -> Inquiry:
     try:
+        if lock:
+            return get_scoped(Inquiry, inquiry_id, lock=True)
         return get_scoped(Inquiry, inquiry_id)
     except Inquiry.DoesNotExist:
         raise NotFound(f"문의 {inquiry_id} 이(가) 없다") from None
@@ -416,11 +419,13 @@ def _lost(inquiry_id: str, key: str, email: str, body: str) -> Replied:
     결과를, 아니면 지금 상태로 `Conflict`(패자의 메일은 커밋되지 않는다)."""
     from sandcorp_kit.notify.models import Message
 
-    current = _load(inquiry_id)
+    # 잠금 읽기 — REPEATABLE READ 의 일반 읽기는 옛 스냅숏이라 방금 커밋된 승자가
+    # 안 보인다. 잠금 읽기는 늘 커밋된 최신 행을 읽는다.
+    current = _load(inquiry_id, lock=True)
     won = (
         None
         if current.reply_message_id is None
-        else Message.objects.filter(pk=current.reply_message_id).first()
+        else Message.objects.select_for_update().filter(pk=current.reply_message_id).first()
     )
     if won is not None and won.idempotency_key == key and _bound(won, current, email, body):
         return Replied(current, won)

@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from django.conf import LazySettings
 from django.contrib import admin
+from django.contrib.admin.exceptions import DisallowedModelAdminLookup
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.messages.storage.cookie import CookieStorage
@@ -270,6 +271,32 @@ def test_filters_by_status_kind_reply_status_and_received_range(
     assert pks(reply_status="bogus") == sorted([one.pk, two.pk, three.pk])
     (failed,) = [r for r in listed(boss, reply_status="failed")]
     assert model_admin().reply_status_display(failed) == "failed"
+
+
+REFUSED = (
+    "submitter_sub",
+    "submitter_sub__exact",
+    "body__isnull",
+    "body__startswith",
+    "name__startswith",
+    "email__exact",
+    "phone__contains",
+    "handled_by__exact",
+    "status__startswith",
+    "received_at__isnull",
+    "received_at__year",
+)
+
+
+def test_the_admin_refuses_any_lookup_outside_kind_status_reply_and_received_range(
+    sites: Sites,
+) -> None:
+    make(sites)
+    boss = staff(sites, SCOPE_READ, SCOPE_HANDLE)
+    for param in REFUSED:
+        with pytest.raises(DisallowedModelAdminLookup):
+            listed(boss, **{param: "False"})
+    assert logs("view") == []  # 거부된 질의는 접속기록을 남기지 않는다
 
 
 # --- 상세 ---

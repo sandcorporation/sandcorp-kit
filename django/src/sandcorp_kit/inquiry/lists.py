@@ -1,4 +1,4 @@
-"""관리 목록 정의 — 종류·상태·접수 기간·접수자로만 거른다.
+"""관리 목록 정의 — 종류·상태·접수 기간(·파생 답장 상태)으로만 거른다(접수자로는 거르지 않는다).
 
 이름·이메일·전화·본문은 봉인한 열이라 출력(마스킹)에만 있고 검색·필터·정렬에는 없다
 (쓰면 400 `invalid_filter`). 본문 검색 `q` 도 없다.
@@ -34,7 +34,6 @@ INQUIRIES = ListSpec(
         "kind": ["exact", "in"],
         "status": ["exact", "in"],
         "received_at": ["gte", "lte"],
-        "submitter_sub": ["exact"],
     },
     sorts=["received_at", "kind", "status"],
     default_sort=["-received_at"],

@@ -181,8 +181,13 @@ def _b64(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
+_SEALED = re.compile(rf"{PREFIX}:{KID_PATTERN.pattern}:[A-Za-z0-9_-]+={{0,2}}")
+
+
 def is_sealed(value: object) -> bool:
-    return isinstance(value, str) and value.startswith(PREFIX + ":")
+    """봉인된 값 *모양* — 접두어·키 id 형식·base64url 몸통. 앱이 넣는 평문을 가르는 데 쓰지 않는다
+    (`EncryptedField.get_prep_value` 는 문자열이면 늘 평문으로 봉인한다)."""
+    return isinstance(value, str) and _SEALED.fullmatch(value) is not None
 
 
 def key_id_of(token: str) -> str | None:

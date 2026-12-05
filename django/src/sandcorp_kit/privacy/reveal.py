@@ -16,7 +16,7 @@ from sandcorp_kit.audit.record import build, current_tenant_id, save
 from sandcorp_kit.core.encfields import Unreadable, report_unreadable
 from sandcorp_kit.core.errors import InvalidArgs, NeedsHuman, NotFound
 from sandcorp_kit.core.events import declare_event, emit
-from sandcorp_kit.core.fields import can_read, pii_kind
+from sandcorp_kit.core.fields import can_read, field_rule, pii_kind
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.perm.check import require
 from sandcorp_kit.privacy import access
@@ -67,7 +67,11 @@ def reveal(
             kinds[name] = kind
     if problems:
         raise InvalidArgs("원문을 볼 수 없는 필드다", fields=problems)
-    if ALWAYS_REASON & set(kinds.values()) or access.reason_required_for_reveal():
+    if (
+        ALWAYS_REASON & set(kinds.values())
+        or any(field_rule(model, n).reveal_reason for n in names)
+        or access.reason_required_for_reveal()
+    ):
         reason = require_reason(reason)
     if getattr(obj, "tenant_id", None) != principal.tenant_id and principal.tenant_id is not None:
         raise NotFound("대상이 없다")  # 방어 — `require` 가 이미 거른다

@@ -52,7 +52,7 @@
 
 이메일이 없으면 `Rejected`(`fields.email=["required"]`, 상태 그대로 — `answer` 만 된다), 복호 실패한 이메일은 `NeedsHuman`(메일 0). 템플릿이 없으면 `KitConfigError`. `REPLY_TEMPLATE` 가 없으면 `KitConfigError`, notify 모듈이 없으면 `FeatureUnavailable`(501) — `answer`·`close` 는 그대로 된다.
 
-**경합.** 메일(`Message`·Outbox)과 조건부 UPDATE 는 한 savepoint 안이다. UPDATE 가 0행이면(그 사이 `close` 가 먼저 커밋됐거나 다른 키의 `reply` 가 먼저 `reply_message_id` 를 바꿨다) savepoint 를 롤백해 **이번 호출의 `Message`·Outbox 를 지운 뒤** 문의를 다시 읽는다 — 이미 성공한 같은 키의 호출이면 그 결과를, 아니면 지금 상태로 `IllegalTransition`(`Conflict`). 그래서 ⓐ `reply` 대 `close` 는 close 가 먼저면 `reply` `Conflict`·커밋된 답장 메일 0·`reply_message_id` 비어 있음, `reply` 가 먼저면 메일 1통 + `close` 성공 ⓑ 다른 키의 `reply` 둘은 하나만 성공하고 `related` 가 걸린 답장 `Message` 는 정확히 1건(패자 키의 `Message`·Outbox 는 없다) ⓒ 실패한 메일의 동시 재전송(다른 새 키)도 하나만 성공하고 새 `Message` 는 승자 1건뿐이다. 경합은 PostgreSQL·MySQL 에서만 약속한다.
+**경합.** 메일(`Message`·Outbox)과 조건부 UPDATE 는 한 savepoint 안이다. UPDATE 가 0행이면(그 사이 `close` 가 먼저 커밋됐거나 다른 키의 `reply` 가 먼저 `reply_message_id` 를 바꿨다) savepoint 를 롤백해 **이번 호출의 `Message`·Outbox 를 지운 뒤** 문의를 다시 읽는다 — 이미 성공한 같은 키의 호출이면 그 결과를, 아니면 지금 상태로 `IllegalTransition`(`Conflict`). 그래서 ⓐ `reply` 대 `close` 는 close 가 먼저면 `reply` `Conflict`·커밋된 답장 메일 0·`reply_message_id` 비어 있음, `reply` 가 먼저면 메일 1통 + `close` 성공 ⓑ 다른 키의 `reply` 둘은 하나만 성공하고 `related` 가 걸린 답장 `Message` 는 정확히 1건(패자 키의 `Message`·Outbox 는 없다) ⓒ 실패한 메일의 동시 재전송(다른 새 키)도 하나만 성공하고 새 `Message` 는 승자 1건뿐이다. 경합은 PostgreSQL·MySQL 에서만 약속한다. 같은 키의 겹침(유일 충돌 뒤 notify 의 재조회, 롤백 뒤의 문의·승자 `Message` 재조회)은 잠금 읽기(`FOR UPDATE`)라 MySQL REPEATABLE READ 의 옛 스냅숏이 아니라 커밋된 승자를 읽는다 — 패자도 같은 `Message` 를 돌려받는다.
 
 같은 트랜잭션에 감사 `inquiry.replied`(재전송은 `inquiry.reply_resent`, id·`kind` 만), 접속기록 `update` 한 줄(`detail={"edge": "reply", "resend": <재전송인가>}`), 첫 답장이면 사건 `answered` 를 쓴다(재전송은 사건 없음).
 
@@ -97,7 +97,7 @@ honeypot + IP 제한. 키트는 일반 rate limit 도구를 두지 않는다 —
 - **설정** `INQUIRY["LIMIT"] = {"WINDOW": 900, "MAX": 5}`(기본 15분 5회). `ALLOW_ATOMIC`(기본 `False`)은 시험 설정에서만 켠다 — `TESTING` 이 아닌데 켜져 있으면 `kit_inquiry.E003`. `WINDOW`·`MAX` 가 1 이상의 정수가 아니면 `kit_inquiry.E002`.
 - **IP 해석**은 audit 의 규칙(`audit.ip.client_ip`, `AUDIT["TRUSTED_PROXIES"]` 밖에서 온 `X-Forwarded-For` 는 믿지 않는다)을 그대로 쓴다 — 제한용으로 따로 해석하지 않는다.
 - **원본 IP 는 어디에도 없다**: 키는 IP 의 HMAC(`SECRET_KEY` + 고정 문자열) 24자이고, `SubmitAttempt`·모듈의 로그·오류에는 해시만 있다. 접수 감사 `inquiry.submitted` 에 실리는 IP 는 audit `IP_STORAGE`(기본 `raw`)를 **그대로 따른다** — 원본을 남기지 않으려면 앱이 `IP_STORAGE` 를 `hash`·`truncate`·`omit` 로 둔다(모듈이 감사 설정을 덮지 않는다).
-- **트랜잭션 경계**: 시도는 입력 오류로 접수가 롤백돼도 남아야 하므로 접수 트랜잭션보다 먼저 자동 커밋으로 센다. 그래서 `submit` 은 **바깥 `atomic` 안에서 부를 수 없다** — `connection.in_atomic_block` 이면 시도를 늘리기 전에 `KitConfigError`. 공개 HTTP 뷰는 `non_atomic_requests` 라 `ATOMIC_REQUESTS=True` 앱에서도 429 가 시도를 되돌리지 않는다. 시험은 TestCase 의 바깥 `atomic` 때문에 `ALLOW_ATOMIC=True` 로 돌고, 감지·롤백 시험만 `transaction=True` 로 `False` 에서 돈다.
+- **트랜잭션 경계**: 시도는 입력 오류로 접수가 롤백돼도 남아야 하므로 접수 트랜잭션보다 먼저 자동 커밋으로 센다. 그래서 `submit` 은 **바깥 `atomic` 안에서 부를 수 없다** — `connection.in_atomic_block` 이거나 자동 커밋을 끈 연결(`get_autocommit()` 거짓)이면 시도를 늘리기 전에 `KitConfigError`. 공개 HTTP 뷰는 `non_atomic_requests` 라 `ATOMIC_REQUESTS=True` 앱에서도 429 가 시도를 되돌리지 않는다. 시험은 TestCase 의 바깥 `atomic` 때문에 `ALLOW_ATOMIC=True` 로 돌고, 감지·롤백 시험만 `transaction=True` 로 `False` 에서 돈다.
 - 만료한 행은 주기 작업 `inquiry.attempts.purge`(M12, 테넌트별, 매일)가 지운다.
 - 공개 데모의 쓰기 한도(`public/limits.py`)는 전역 표라 그대로 예제에 둔다. 예제의 `public.errors.RateLimited` 는 같은 code 를 두 클래스가 선언할 수 없어(`kit_core.E101`) 이 모듈의 `RateLimited` 의 하위로 둔다(응답은 그대로).
 
@@ -124,7 +124,7 @@ honeypot + IP 제한. 키트는 일반 rate limit 도구를 두지 않는다 —
 | `inquiry.read_contact` | 이름·이메일·전화의 **마스킹한** 값. 없으면 그 필드가 출력·검색·필터·정렬 모두에서 빠진다 |
 | `inquiry.import` | 앱 이전 `import_record`(HTTP 입구 없음 — 서비스·일회 명령). 없으면 403 |
 
-- 필터: `kind`(`exact`·`in`)·`status`(`exact`·`in`)·`received_at`(`gte`·`lte`)·`submitter_sub`(`exact`)·`reply_status`(`exact`·`in`, 파생 값). 출력에는 `reply_status` 가 실린다. 정렬: `received_at`·`kind`·`status`, 기본 `-received_at`.
+- 필터: `kind`(`exact`·`in`)·`status`(`exact`·`in`)·`received_at`(`gte`·`lte`)·`reply_status`(`exact`·`in`, 파생 값). 출력에는 `reply_status` 가 실린다. 정렬: `received_at`·`kind`·`status`, 기본 `-received_at`.
 - 봉인 열(이름·이메일·전화·본문)로 필터·정렬하면 400 `invalid_filter`, 본문 검색 `q` 도 400(빈 결과가 아니다).
 - 목록 조회는 `AccessLog` 에 `view` 한 줄(건수)을 남긴다. 다른 테넌트의 문의는 보이지 않는다. 입구마다 남는 줄은 아래 「열람 기록」.
 
@@ -144,7 +144,7 @@ honeypot + IP 제한. 키트는 일반 rate limit 도구를 두지 않는다 —
 | 앱 이전 `import_record` | `import` — 가져온 행마다 한 줄, `count` 1, `target_id` = 새 문의 id, `detail` = `{"source": "import_record"}`. 건너뛴 행·거부된 행은 줄이 없다 |
 | HTTP·MCP·admin 처리 | `update` — `target_id` = 문의 id, `detail` = `{"edge": "answer"\|"close"\|"reply"}`(서비스 함수가 남긴다) |
 | admin 목록·상세 | `view` — 목록은 `count`, 상세는 `target_id`. `detail.fields` 는 그 주체가 보는 칸만 |
-| `privacy.reveal` | `reveal` — 칸 이름과 사유(원문 없음). 복호 실패는 `NeedsHuman`, 줄 없음 |
+| `privacy.reveal` | `reveal` — 칸 이름과 사유(원문 없음). 문의 봉인 열(이름·이메일·전화·본문)의 열람은 전역 `REQUIRE_REVEAL_REASON` 과 무관하게 사유가 필수(`FieldRule.reveal_reason`, 없으면 `invalid_args`·접속기록 0). 복호 실패는 `NeedsHuman`, 줄 없음 |
 
 공통 상세 입구(`ListSpec.present` → `PiiPolicy.on_read(..., target_id=)`)가 한 곳이라 HTTP·MCP 가 같은 줄을 낸다.
 

@@ -179,7 +179,8 @@ def send(
             with transaction.atomic():
                 return queue_message(message, at)
         except IntegrityError:
-            return Message.objects.filter(same).get()
+            # 잠금 읽기 — REPEATABLE READ 의 옛 스냅숏이 아니라 방금 커밋된 승자의 행을 읽는다
+            return Message.objects.select_for_update().filter(same).get()
 
 
 def queue_message(message: Message, at: datetime) -> Message:

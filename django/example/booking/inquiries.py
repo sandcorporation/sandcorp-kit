@@ -53,11 +53,8 @@ def draft_reply(principal: Principal, inquiry_id: int) -> Proposal:
         service.run(
             principal,
             PURPOSE,
-            variables={
-                "student": inquiry.student.name,
-                "subject": inquiry.subject,
-                "body": inquiry.body,
-            },
+            # 이름·연락처는 보내지 않는다. 본문은 `message` — `body` 는 pii 이름이라 `***` 가 된다.
+            variables={"subject": inquiry.subject, "message": inquiry.body},
             input_ref=f"inquiry:{inquiry.pk}",
         )
     )

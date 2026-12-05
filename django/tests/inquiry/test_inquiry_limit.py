@@ -324,6 +324,21 @@ def test_inside_an_outer_atomic_is_a_config_error_with_no_attempt(sites: Sites) 
 
 
 @pytest.mark.django_db(transaction=True)
+def test_autocommit_off_outer_transaction_is_a_config_error_with_no_attempt(sites: Sites) -> None:
+    """`atomic` 이 아니어도 자동 커밋을 끈 바깥 트랜잭션이면 시도 셈이 롤백된다 — 같은 거부."""
+    with override_settings(SANDCORP_KIT=inquiry_settings(limit=STRICT)), with_tenant(sites.hanbit):
+        connection.set_autocommit(False)
+        try:
+            with pytest.raises(KitConfigError):
+                submit(entry(), ip=IP)
+        finally:
+            connection.rollback()
+            connection.set_autocommit(True)
+        assert total_count() == 0
+        assert Inquiry.objects.count() == 0
+
+
+@pytest.mark.django_db(transaction=True)
 def test_outside_atomic_a_rolled_back_submission_keeps_the_attempt(
     sites: Sites, monkeypatch: pytest.MonkeyPatch
 ) -> None:
