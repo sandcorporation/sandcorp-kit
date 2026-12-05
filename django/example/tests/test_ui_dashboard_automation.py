@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
+from booking.demo_ai import DemoFakeProvider
 from django.core.management import call_command
 from django.test import Client
 from tests.test_ui_list_detail import HANBIT, browser, write
@@ -72,7 +73,14 @@ def test_dashboard_fields_follow_scopes(seeded: None) -> None:
     assert viewer["summary"]["text"].count("\n") == 2
 
 
-def test_dashboard_summary_round_trip(seeded: None) -> None:
+@pytest.fixture
+def demo_ai() -> "Iterator[None]":
+    """공개 데모(DEMO_MODE)는 `fake` 이름표가 데모 가짜 AI 다(`booking.apps`) — 시험은 넣어 쓴다."""
+    with llm_provider.override({"fake": DemoFakeProvider()}):
+        yield
+
+
+def test_dashboard_summary_round_trip(seeded: None, demo_ai: None) -> None:
     teacher = browser("teacher")
     made = write(teacher, "post", "/api/dashboard/summary", {})
     assert made.status_code == 201
@@ -123,7 +131,7 @@ def test_natural_language_search_keeps_only_allowed_filters(seeded: None) -> Non
     assert anon.post("/api/bookings/search", {}, headers=HANBIT).status_code in (401, 403)
 
 
-def test_demo_fake_ai_turns_common_sentences_into_list_filters(seeded: None) -> None:
+def test_demo_fake_ai_turns_common_sentences_into_list_filters(seeded: None, demo_ai: None) -> None:
     director = browser("director")
     cancelled = write(director, "post", "/api/bookings/search", {"text": "취소된 예약"})
     assert cancelled.json()["query"] == {"filter": {"status": "cancelled"}}
