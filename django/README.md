@@ -27,6 +27,7 @@ urlpatterns = [..., path("", api.urls)]  # 뿌리 마운트는 앱 URL 뒤
 |---|---|
 | `core.http` | `api.add_router("", health_router())`(`/healthz`·`/readyz`) · `api.add_router("kit/ops/", ops_router(current_principal))` |
 | `audit.http` | `api.add_router("kit/audit/", router(current_principal))` |
+| `auth.http` | `api.add_router("kit/auth/", router())` · `api.add_router("kit/auth/", social_router())`(소셜만 쓰면 뒤 것만) |
 | `perm.http` | `api.add_router("kit/perm/", router(current_principal))` |
 | `privacy.http` | `api.add_router("kit/privacy/", router(current_principal))` |
 | `ai.http` | `api.add_router("kit/ai/", router(current_principal))` |

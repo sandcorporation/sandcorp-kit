@@ -11,10 +11,12 @@ import pytest
 from django.contrib.auth.models import User
 from django.core.checks import Error
 from django.test import Client, override_settings
+from django.urls import resolve
 
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.auth import checks, discovery
 from sandcorp_kit.auth.discovery import clear_discovery_cache
+from sandcorp_kit.auth.http import social_router
 from sandcorp_kit.auth.jwks import clear_jwks_caches
 from sandcorp_kit.auth.models import ExternalIdentity
 from sandcorp_kit.auth.outbound import use_network
@@ -576,12 +578,38 @@ def test_link_without_hook_is_unchanged(idp: FakeOidcIssuer) -> None:
 SOCIAL_ONLY = override_settings(ROOT_URLCONF="tests.social_only_urls")
 
 
-def test_social_urls_return_only_the_two_social_routes() -> None:
-    from sandcorp_kit.auth.http import social_urls
+def test_social_router_without_link_has_only_the_two_login_routes() -> None:
+    def names(*, link: bool) -> list[str]:
+        router = social_router(link=link)
+        return [o.url_name for view in router.path_operations.values() for o in view.operations]
 
-    names = [route.name for route in social_urls()]
-    assert names == ["kit-auth-social-start", "kit-auth-social-callback"]
-    assert [route.name for route in social_urls(link=False)] == names
+    login_only = ["kit-auth-social-start", "kit-auth-social-callback"]
+    assert names(link=False) == login_only
+    assert names(link=True) == [
+        *login_only,
+        "kit-auth-social-identities",
+        "kit-auth-social-unlink",
+    ]
+
+
+@pytest.mark.parametrize("mount", ["only", "nolink"])
+def test_callback_address_is_under_the_mount_of_the_start_request(
+    idp: FakeOidcIssuer, mount: str
+) -> None:
+    with SOCIAL_ONLY:
+        url = Client().get(f"/{mount}/social/company/start/")["Location"]
+        redirect = parse_qs(urlsplit(url).query)["redirect_uri"][0]
+        assert urlsplit(redirect).path == f"/{mount}/social/company/callback/"
+        assert resolve(urlsplit(redirect).path).url_name == "kit-auth-social-callback"
+        assert resolve(urlsplit(redirect).path).namespace == f"kt-social-{mount}"
+
+
+def test_configured_redirect_uri_wins_over_the_mounted_path(idp: FakeOidcIssuer) -> None:
+    fixed = "https://app.example.test/login/company"
+    config = idp.config() | {"redirect_uri": fixed}
+    with override_settings(**auth(PROVIDERS={"company": config})), SOCIAL_ONLY:
+        url = Client().get("/only/social/company/start/")["Location"]
+    assert parse_qs(urlsplit(url).query)["redirect_uri"] == [fixed]
 
 
 def test_social_only_urlconf_has_no_password_entry(idp: FakeOidcIssuer) -> None:

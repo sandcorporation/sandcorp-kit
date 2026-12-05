@@ -49,7 +49,7 @@ SANDCORP_KIT["AUTH"] = {
 }
 ```
 
-`MODES` 는 켜는 것을 정한다. `session` 이 없으면 세션 HTTP(`auth_urls()`) 전부 404, `authorization_server` 가
+`MODES` 는 켜는 것을 정한다. `session` 이 없으면 세션 HTTP(`auth.http.router`·`social_router`) 전부 404(메서드와 상관없이), `authorization_server` 가
 없으면 인가 서버 끝점 404·키트 자신의 토큰 불신, `resource_server` 가 없으면 `TRUSTED_ISSUERS` 를 무시한다.
 모르는 값·목록 아닌 값은 시스템 점검 오류 `kit_auth.E001`, `resource_server` 없이 `TRUSTED_ISSUERS` 만 있으면
 경고 `kit_auth.W006`. `scope_map` 의 값이 스코프 패턴이 아니면 시스템 점검 오류 `kit_auth.E004`(기동 시).
@@ -154,7 +154,7 @@ authkit `login` 이식. 제공자마다 기능을 선언한다(`ProviderCaps(oid
 - 허용 훅 `ALLOW_SOCIAL_LOGIN(profile) -> bool`: 모든 소셜 **로그인**(`intent=login`)과 **연결**(`intent=link`) 둘 다에 불린다. 로그인은 연결 조회·`ON_FIRST_SOCIAL_LOGIN` 보다 먼저 부르고(`ON_FIRST_SOCIAL_LOGIN` 은 연결이 없을 때 한 번 가입 정책을 묻는다), 연결은 최근 인증을 본 뒤 연결 행을 찾기 전에 부른다. `profile.provider`·`profile.issuer`·`profile.sub` 로 판정한다. `True` 만 들인다 — `False`·그 밖의 값·예외는 거부해 세션(연결이면 `ExternalIdentity` 행)을 만들지 않고 401 `identity_not_linked`, 보안 기록 로그인 `auth.login.failed`·연결 `auth.identity.link_refused`, 둘 다 `meta.reason` = `not_allowed`(`meta` 에 `provider`·`issuer`, 그리고 `sub` 는 `LOGIN_ID_IN_AUDIT` 을 따라 `raw`=`sub`·`hash`=`sub_hash`·`omit`=없음 — 코드·토큰 원문은 남기지 않는다). 예외는 경고 로그 한 줄에 예외 클래스 이름만 남긴다(메시지·값 없음). 훅이 없으면 부르지 않는다(지금 동작).
 - 신원 식별: 연결 행은 `(이름, sub)` 로 찾고 `ExternalIdentity.issuer`(연결할 때 검증한 `iss`)를 함께 못 박는다. 찾은 행의 `issuer` 가 지금 설정 발급자와 다르면 — 같은 이름 아래 발급자를 바꿨거나 `issuer` 가 빈 옛 행 — 로그인(401 `identity_not_linked`)·연결(409 `identity_in_use`)을 거부하고 보안 기록 `meta.reason` = `issuer_changed`(`provider`·`issuer`·`linked_issuer`·`sub`(`LOGIN_ID_IN_AUDIT`))를 남긴다. 자동으로 다시 묶지 않고 행은 그대로다(옮기려면 앱이 행을 직접 고친다). 프리셋 제공자는 `issuer` 가 늘 빈 값이라 지금 동작 그대로.
 - 이메일이 같다고 기존 계정에 묶지 않는다(위 「소셜 로그인」 — 사유 `same_email`).
-- 소셜 길만 붙이기: 로그인이 설정 OIDC 제공자뿐인 앱은 `path("kit/auth/", include(social_urls()))`(`sandcorp_kit.auth.http.social_urls`)로 `social/<이름>/start/`·`callback/` 두 길만 연다 — 비밀번호 로그인·재설정·TOTP·연결 해제·`social/identities/` 는 붙지 않는다. route 이름(`kit-auth-social-start`·`kit-auth-social-callback`)은 `auth_urls()` 와 같고 `auth_urls()` 는 이 둘을 포함해 그대로다. `social_urls(link=False)` 면 로그인만 받는다 — `intent=link` 시작(콜백에서 `link` 로 끝나는 시도도)은 400 `invalid_args`(`fields.intent`: `["invalid"]`, 신원 없음), 보안 기록 `auth.identity.link_refused` `meta.reason` = `link_disabled`. 기본 `link=True` 는 지금 동작 그대로. `MODES` 에 `session` 이 없으면 이 두 길도 404 다.
+- 소셜 길만 붙이기: 로그인이 설정 OIDC 제공자뿐인 앱은 `api.add_router("kit/auth/", social_router())`(`sandcorp_kit.auth.http.social_router`)만 붙인다 — 비밀번호 로그인·재설정·TOTP 길(`router()`)은 열리지 않는다. 기본(`link=True`)은 `social/<이름>/start/`·`callback/` 과 `social/identities/`(목록·끊기)다. 세션 로그인까지 쓰는 앱은 `router()` 와 `social_router()` 를 같은 접두에 둘 다 붙인다. URL 이름 `kit-auth-*` 는 그대로고, `redirect_uri` 를 설정하지 않으면 콜백 주소는 시작 요청이 지난 마운트의 `kit-auth-social-callback`(`kit_reverse`)이다. `social_router(link=False)` 면 `start/`·`callback/` 두 길만 열고 로그인만 받는다 — `intent=link` 시작(콜백에서 `link` 로 끝나는 시도도)은 400 `invalid_args`(`fields.intent`: `["invalid"]`, 신원 없음), 보안 기록 `auth.identity.link_refused` `meta.reason` = `link_disabled`. `MODES` 에 `session` 이 없으면 이 길들도 404 다.
 - 시험: `testing.FakeOidcIssuer(issuer, client_id, client_secret, net=, id_token_alg=)` — 발견 문서·authorize·토큰 끝점·JWKS 를 낸다. `id_token_alg`(`RS256` 기본·`EdDSA`)의 시험 전용 고정 키(RSA·Ed25519)로 ID 토큰을 서명하고, JWKS 는 그 공개키를, 발견 문서의 `id_token_signing_alg_values_supported` 는 그 값을 낸다. `config(discover=)` 가 제공자 설정 dict, `tamper`(`discovery`·`id_token`·`id_token_alg`(`HS256`·`none`·`EdDSA` — `EdDSA` 는 JWKS 에 없는 일회용 키)·`bad_signature`·`id_token_exp_offset`·`network_down`)로 다음 응답 하나를 바꾼다.
 
 ### 외부 신원
@@ -448,7 +448,7 @@ OAuth Client ID Metadata Document. `CIMD: True` 면 `client_id` 가 `https://` �
 | `auth.refresh.revoked` | 변경 기록(대상 `user`), 비밀번호가 바뀌어 리프레시 패밀리 폐기. `meta.reason`=`password_changed`, `meta.families`=폐기 수 |
 | `auth.totp.enabled`·`auth.totp.disabled` | 변경 기록(대상 `user`). 확인된 TOTP 위에 다시 설정해 꺼지면 `auth.totp.disabled` 에 `meta.reason` = `reset` |
 | `auth.identity.linked`·`auth.identity.unlinked` | 변경 기록(대상 `user`, `meta.provider`) |
-| `auth.identity.link_refused` | 보안 기록, `meta.reason` = `in_use`·`issuer_changed`·`not_allowed`(`ALLOW_SOCIAL_LOGIN` 거부)·`link_disabled`(`social_urls(link=False)`) |
+| `auth.identity.link_refused` | 보안 기록, `meta.reason` = `in_use`·`issuer_changed`·`not_allowed`(`ALLOW_SOCIAL_LOGIN` 거부)·`link_disabled`(`social_router(link=False)`) |
 | `auth.token.rejected` | 보안 기록, `meta.reason` = 「토큰 검증」 표의 사유, `unmapped_subject`·`inactive_user`·`unknown_client`·`revoked` |
 | `auth.token.reuse_detected` | 보안 기록, `meta.reason` = `refresh_reuse`(`meta.client_id`, `meta.family`) |
 | `auth.token.rotation_undone` | 보안 기록, `meta.reason` = `rotation_undone`(`meta.family`) — redis·memory 에서 응답을 못 낸 회전을 되돌렸다(「상태 백엔드」 「회전과 DB 트랜잭션」). 토큰·해시는 담지 않는다 |

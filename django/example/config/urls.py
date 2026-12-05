@@ -3,7 +3,8 @@ from ninja import NinjaAPI
 
 from sandcorp_kit.ai.http import router as ai_router
 from sandcorp_kit.audit.http import router as audit_router
-from sandcorp_kit.auth.http import auth_urls
+from sandcorp_kit.auth.http import router as auth_router
+from sandcorp_kit.auth.http import social_router as auth_social_router
 from sandcorp_kit.auth.resource import resource_urls
 from sandcorp_kit.auth.server import oauth_urls
 from sandcorp_kit.commerce.http import router as commerce_router
@@ -28,6 +29,8 @@ install(api)
 api.add_router("", health_router())
 api.add_router("kit/ai/", ai_router(current_principal))
 api.add_router("kit/audit/", audit_router(current_principal))
+api.add_router("kit/auth/", auth_router())
+api.add_router("kit/auth/", auth_social_router())
 api.add_router("kit/commerce/", commerce_router(current_principal))
 api.add_router("kit/documents/", documents_router(current_principal))
 api.add_router("kit/ops/", ops_router(current_principal))
@@ -41,7 +44,6 @@ api.add_router("kit/usage/", usage_router(current_principal))
 urlpatterns = [
     path("", include("booking.urls")),
     path("", include("public.urls")),
-    path("kit/auth/", include(auth_urls())),
     path("", include(resource_urls())),
     path("", include(oauth_urls())),
     path("", include(mcp_urls())),

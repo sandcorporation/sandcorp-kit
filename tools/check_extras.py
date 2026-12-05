@@ -46,7 +46,6 @@ PRIVACY_MODULES = (
     "sandcorp_kit.privacy.retention",
 )
 AUTH_MODULES = (
-    "sandcorp_kit.auth.http",
     "sandcorp_kit.auth.resource",
     "sandcorp_kit.auth.session",
 )
@@ -125,8 +124,9 @@ COMBOS = {
             "sandcorp_kit.storage",
             "sandcorp_kit.documents",
             "sandcorp_kit.sheets",
+            "sandcorp_kit.auth",
         ),
-        (),
+        ("session",),
         (
             *BASE_MODULES,
             "sandcorp_kit.core.api",
@@ -141,8 +141,10 @@ COMBOS = {
             "sandcorp_kit.documents.http",
             "sandcorp_kit.storage.http",
             "sandcorp_kit.sheets.http",
+            "sandcorp_kit.auth.http",
         ),
-        ("jwt", "authlib", "boto3", "weasyprint", "cryptography", "redis"),
+        # `auth.http` 의 소셜 로그인이 `auth` extra(pyjwt)를 쓴다.
+        ("boto3", "weasyprint", "redis"),
     ),
 }
 

@@ -5,6 +5,7 @@ info:
   description: >-
     규약 본문은 spec/modules/auth.md. 데모(django/example)는 `/kit/auth/` 아래에 둔다.
     세션 쿠키로 보내는 POST·DELETE 는 CSRF 토큰(`X-CSRFToken`)이 필요하다. 오류 형식은 core.yaml 과 같다.
+    `MODES` 에 `session` 이 없으면 `auth-session`·`auth-social` 의 모든 길은 메서드와 상관없이 404 다.
 tags:
   - name: auth-session
   - name: auth-social
@@ -59,6 +60,7 @@ paths:
           content:
             application/json:
               schema: {type: object, required: [status], properties: {status: {const: ok}}}
+        "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
         "429": {$ref: "#/components/responses/Error"}
   /kit/auth/logout/:
@@ -104,7 +106,9 @@ paths:
                 code: {type: string}
       responses:
         "204": {description: 갱신}
+        "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
   /kit/auth/password/:
     post:
       tags: [auth-session]
@@ -136,6 +140,7 @@ paths:
           content:
             application/json:
               schema: {type: object, required: [status], properties: {status: {const: sent}}}
+        "400": {$ref: "#/components/responses/Error"}
   /kit/auth/password/reset/confirm/:
     post:
       tags: [auth-session]
@@ -187,13 +192,14 @@ paths:
       responses:
         "204": {description: 켜짐}
         "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
   /kit/auth/social/{provider}/start/:
     get:
       tags: [auth-social]
       operationId: startSocial
       summary: 제공자 authorize 로 보낸다. 연결(`link`)은 로그인·최근 인증
       parameters:
-        - {name: provider, in: path, required: true, schema: {type: string, enum: [google, kakao, naver]}}
+        - {name: provider, in: path, required: true, description: 프리셋(`google`·`kakao`·`naver`) 또는 설정 `PROVIDERS` 의 OIDC 제공자 이름, schema: {type: string}}
         - {name: intent, in: query, schema: {type: string, enum: [login, link], default: login}}
         - {name: next, in: query, description: 같은 사이트 상대 경로(`/…`)만(절대 주소·`//`·`\\`·제어 문자는 무시), schema: {type: string}}
       responses:
@@ -225,6 +231,7 @@ paths:
         "302": {description: "`next` 로"}
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
   /kit/auth/social/identities/:
     get:

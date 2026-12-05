@@ -23,22 +23,6 @@ UNSAFE = ("POST", "PUT", "PATCH", "DELETE")
 PENDING = frozenset(
     {
         # auth.yaml
-        "GET /kit/auth/csrf/",
-        "POST /kit/auth/login/",
-        "POST /kit/auth/login/totp/",
-        "POST /kit/auth/logout/",
-        "GET /kit/auth/session/",
-        "POST /kit/auth/reauth/",
-        "POST /kit/auth/password/",
-        "POST /kit/auth/password/reset/",
-        "POST /kit/auth/password/reset/confirm/",
-        "POST /kit/auth/totp/",
-        "DELETE /kit/auth/totp/",
-        "POST /kit/auth/totp/confirm/",
-        "GET /kit/auth/social/{provider}/start/",
-        "GET /kit/auth/social/{provider}/callback/",
-        "GET /kit/auth/social/identities/",
-        "DELETE /kit/auth/social/identities/{id}/",
         "GET /.well-known/oauth-protected-resource/{path}",
         "GET /oauth/authorize",
         "POST /oauth/authorize",
@@ -74,6 +58,10 @@ EXCEPTIONS: dict[tuple[str, str], str] = {
     ("GET /kit/commerce/products", "query"): "동적 목록 규약 문법(서비스 파서)",
     ("GET /kit/commerce/stock-movements", "query"): "동적 목록 규약 문법(서비스 파서)",
     ("GET /kit/commerce/orders", "query"): "동적 목록 규약 문법(서비스 파서)",
+    (
+        "GET /kit/auth/social/{provider}/callback/",
+        "query",
+    ): "제공자가 보낸 값 전체를 어댑터에 넘긴다",
     ("GET /kit/documents/sign/{token}/document", "200 application/pdf"): "PDF 바이트",
     ("GET /kit/documents/completed/{token}", "200 application/pdf"): "PDF 바이트",
     ("GET /kit/documents/sign/{token}/page", "200 text/html"): "HTML + CSP",
