@@ -164,6 +164,18 @@ PATH_JOBS: Mapping[str, tuple[str, ...]] = {
         "tools/kit_vendor.py",
         ".github/workflows/**",
     ),
+    # 공개 데모(앱·화면 이미지를 짓고 compose 로 올려 web/e2e-public 한 번):
+    # 이미지·compose·배포 스크립트, 데모 앱의 화면·공개 모드·시드·설정.
+    "demo": (
+        "ops/django/**",
+        "django/example/web/**",
+        "django/example/public/**",
+        "django/example/booking/management/**",
+        "django/example/config/**",
+        "tools/vendor/**",
+        "tools/kit_vendor.py",
+        ".github/workflows/**",
+    ),
 }
 # 문서이지만 시험이 읽는 것: 이 문서만(다른 문서와 함께) 바뀐 PR 은 docs 모드에서 그 잡 하나만 돈다.
 # 대괄호: 납품 묶음의 내부 이름 검사가 글자 그대로를 거른다. full 에서도 이 잡은 돈다(읽는 시험이

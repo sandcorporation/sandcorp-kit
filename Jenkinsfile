@@ -19,7 +19,10 @@ sandcorpDeploy(
   name: 'Kit Demo',
   deployFrom: 'production',
   deployNode: env.DEPLOY_AGENT,
-  images: [[repo: 'ghcr.io/sandcorporation/sandcorp-kit-demo', envVar: 'APP_IMAGE']],
+  images: [
+    [repo: 'ghcr.io/sandcorporation/sandcorp-kit-demo', envVar: 'APP_IMAGE'],
+    [repo: 'ghcr.io/sandcorporation/sandcorp-kit-demo-web', envVar: 'WEB_IMAGE'],
+  ],
   imageWaitHint: 'https://github.com/sandcorporation/sandcorp-kit/actions/workflows/demo.yml',
   composeProject: 'kit-demo',
   deployScript: 'ops/django/deploy-demo.sh',

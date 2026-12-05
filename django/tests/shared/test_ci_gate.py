@@ -40,7 +40,7 @@ def test_ready_pr_main_push_and_dispatch_run_full_matrix(event: str, draft: bool
     assert [r["db"] for r in json.loads(out["postgres"])] == ["15", "16", "17"]
     assert [r["db"] for r in json.loads(out["mysql"])] == ["8.0", "8.4"]
     assert len(json.loads(out["extras"])) == 6
-    assert out["web"] == out["vendor"] == out["ops"] == "true"
+    assert out["web"] == out["vendor"] == out["ops"] == out["demo"] == "true"
 
 
 def test_draft_runs_light_cells_only() -> None:
@@ -60,7 +60,7 @@ def test_draft_runs_light_cells_only() -> None:
     }
     assert [r["db"] for r in json.loads(out["mysql"])] == ["8.4"]
     assert json.loads(out["extras"]) == [{"combo": "none", "extras": ""}]
-    assert out["web"] == out["vendor"] == out["ops"] == "false"
+    assert out["web"] == out["vendor"] == out["ops"] == out["demo"] == "false"
 
 
 @pytest.mark.parametrize(
@@ -68,20 +68,22 @@ def test_draft_runs_light_cells_only() -> None:
     [
         ("ui/src/Button.tsx", {"web"}),
         ("ui/visual/baseline/booking-list.png", {"web"}),
-        ("django/example/web/app/page.tsx", {"web"}),
+        ("django/example/web/app/page.tsx", {"web", "demo"}),
         ("ui/package.json", {"web", "vendor"}),
         ("ui/pnpm-lock.yaml", {"web", "vendor"}),
-        ("django/example/web/package-lock.json", {"web", "vendor"}),
-        ("tools/vendor/Dockerfile", {"vendor", "ops"}),
-        ("tools/kit_vendor.py", {"vendor", "ops"}),
+        ("django/example/web/package-lock.json", {"web", "vendor", "demo"}),
+        ("tools/vendor/Dockerfile", {"vendor", "ops", "demo"}),
+        ("tools/kit_vendor.py", {"vendor", "ops", "demo"}),
         ("ops/backup.sh", {"ops"}),
-        ("ops/django/compose.yml", {"ops"}),
+        ("ops/django/compose.yml", {"ops", "demo"}),
         ("django/src/sandcorp_kit/core/watchdog.py", {"ops"}),
         ("tools/vendor-check.sh", {"vendor"}),
         ("django/pyproject.toml", {"vendor"}),
         ("django/uv.lock", {"vendor"}),
-        (".github/workflows/pr-check.yml", {"vendor", "ops"}),
+        (".github/workflows/pr-check.yml", {"vendor", "ops", "demo"}),
         ("django/example/booking/models.py", set()),
+        ("django/example/public/views.py", {"demo"}),
+        ("django/example/booking/management/commands/demo_seed.py", {"demo"}),
         ("tools/check_tenancy.py", set()),
         ("docs/notes.md", set()),
     ],
@@ -99,7 +101,7 @@ def test_docs_only_pr_skips_heavy_jobs(draft: bool) -> None:
 
     assert p.mode == "docs"
     assert p.selected == ("plan",)
-    assert out["web"] == out["vendor"] == out["ops"] == "false"
+    assert out["web"] == out["vendor"] == out["ops"] == out["demo"] == "false"
     assert [json.loads(out[k]) for k in ("postgres", "mysql", "extras")] == [[], [], []]
     skipped = {**ALL_GREEN, **{j: "skipped" for j in ci_gate.JOBS if j != "plan"}}
     assert ci_gate.verdict("docs", p.selected, skipped) == []
@@ -208,7 +210,13 @@ def test_workflow_gates_heavy_jobs_on_docs_mode() -> None:
 
 
 def test_light_allows_skipped_outside_plan() -> None:
-    results = {**ALL_GREEN, "web": "skipped", "vendor": "skipped", "ops": "skipped"}
+    results = {
+        **ALL_GREEN,
+        "web": "skipped",
+        "vendor": "skipped",
+        "ops": "skipped",
+        "demo": "skipped",
+    }
 
     assert (
         ci_gate.verdict("light", ["plan", "postgres", "mysql", "extras", "ui", "nodb"], results)
@@ -217,7 +225,13 @@ def test_light_allows_skipped_outside_plan() -> None:
 
 
 def test_light_requires_path_job_it_selected() -> None:
-    results = {**ALL_GREEN, "web": "skipped", "vendor": "skipped", "ops": "skipped"}
+    results = {
+        **ALL_GREEN,
+        "web": "skipped",
+        "vendor": "skipped",
+        "ops": "skipped",
+        "demo": "skipped",
+    }
     selected = ["plan", "postgres", "mysql", "extras", "ui", "nodb", "web"]
 
     assert ci_gate.verdict("light", selected, results) == ["web: skipped"]
@@ -481,7 +495,18 @@ def test_the_real_workflow_passes_the_timeout_check() -> None:
 
 def test_first_failure_cancel_lives_in_follower_jobs_not_in_test_jobs() -> None:
     text = WORKFLOW.read_text(encoding="utf-8")
-    tests = ("postgres", "mysql", "extras", "ui", "nodb", "web", "vendor", "ops", "design-contract")
+    tests = (
+        "postgres",
+        "mysql",
+        "extras",
+        "ui",
+        "nodb",
+        "web",
+        "vendor",
+        "ops",
+        "demo",
+        "design-contract",
+    )
 
     assert text.count("gh run cancel") == len(tests)
     verdict_needs = text.split("\n  pr-check:\n", 1)[1].split("needs: [", 1)[1].split("]", 1)[0]

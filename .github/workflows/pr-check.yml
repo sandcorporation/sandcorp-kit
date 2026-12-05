@@ -38,6 +38,7 @@ jobs:
       web: ${{ steps.plan.outputs.web }}
       vendor: ${{ steps.plan.outputs.vendor }}
       ops: ${{ steps.plan.outputs.ops }}
+      demo: ${{ steps.plan.outputs.demo }}
       design-contract: ${{ steps.plan.outputs.design-contract }}
     steps:
       # 실험 갈래(exp/…)는 병합하지 않는다 — 계획 잡이 실패하면 판정 pr-check 가 빨강이다.
@@ -942,6 +943,142 @@ jobs:
           KIT_WATCHDOG_INTERVAL: "3"
         run: ops/e2e.sh
 
+  # 공개 데모(화면까지): 납품 묶음에서 앱·화면 이미지를 짓고 배포 스크립트로 compose 에 올린 뒤,
+  # 바깥 포트 하나(화면)에 대해 web/e2e-public 을 한 번 돈다 — 이미지·라우팅·시드 날짜가 어긋나면 여기서 잡힌다.
+  # 운영 묶음 잡(ops)과 따로 둔 까닭은 잡 한도 10분이다(ops 는 감시 대기로 이미 길다).
+  demo:
+    name: 공개 데모 (이미지·e2e-public)
+    needs: plan
+    if: needs.plan.outputs.demo == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      KIT_PYTHON_IMAGE: mirror.gcr.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+      KIT_NODE_IMAGE: mirror.gcr.io/library/node:22-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+      KIT_POSTGRES_IMAGE: mirror.gcr.io/library/postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+      KIT_DEMO_PORT: "18700"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # 이미지 받기는 설치·묶음 만들기와 겹친다.
+      - name: 이미지 미리 받기(백그라운드)
+        run: |
+          for image in "$KIT_POSTGRES_IMAGE" "$KIT_PYTHON_IMAGE" "$KIT_NODE_IMAGE"; do
+            docker pull -q "$image" > /dev/null 2>&1 &
+          done
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+          save-cache: ${{ github.event_name != 'pull_request' }}
+          prune-cache: true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - run: corepack enable
+      # 묶음 만들기의 캐시 둘은 납품 묶음 잡·운영 묶음 잡과 키를 같이 쓴다(복원만 — 저장은 그 잡들의 몫).
+      - id: uidist
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ui/dist
+          key: ui-dist-node22-${{ hashFiles('ui/**', '!ui/node_modules/**', '!ui/dist/**', '!ui/test/**', '!ui/visual/**') }}
+      - id: pnpm
+        if: steps.uidist.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.local/share/pnpm/store
+            ~/.cache/node/corepack
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
+      - if: steps.uidist.outputs.cache-hit != 'true'
+        working-directory: ui
+        run: |
+          timeout 30 corepack install
+          echo "COREPACK_ENABLE_NETWORK=0" >> "$GITHUB_ENV"
+      - id: week
+        run: echo "week=$(date +%G-W%V)" >> "$GITHUB_OUTPUT"
+      - id: deps
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/kit-vendor-deps
+          key: vendor-deps-${{ steps.week.outputs.week }}-${{ hashFiles('django/pyproject.toml', 'django/example/**/package.json', 'tools/kit_vendor.py') }}
+          restore-keys: |
+            vendor-deps-${{ steps.week.outputs.week }}-
+            ${{ github.event_name == 'pull_request' && 'vendor-deps-' || '' }}
+      # 브라우저는 @playwright/test 판에 묶인다 — 데모 프런트 잠금이 같으면 그대로 쓴다(저장은 main 만).
+      - id: browser
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: demo-browser-${{ runner.os }}-${{ hashFiles('django/example/web/package-lock.json') }}
+      - name: 묶음 만들기
+        env:
+          KIT_VENDOR_UI_DIST: ${{ steps.uidist.outputs.cache-hit == 'true' && 'reuse' || '' }}
+        run: KIT_VENDOR_DEPS_CACHE="$HOME/.cache/kit-vendor-deps" tools/kit-vendor demo "$RUNNER_TEMP/demo" --with-deps
+      # 이미지 둘을 함께 짓는다(앱: ops/django/.dockerignore 를 루트로, 화면: Dockerfile.web 옆의 .dockerignore 가 먼저 읽힌다).
+      - name: 이미지 짓기(앱·화면)
+        working-directory: ${{ runner.temp }}/demo
+        run: |
+          cp ops/django/.dockerignore .dockerignore
+          docker build -q -f ops/django/Dockerfile --build-arg PYTHON_IMAGE="$KIT_PYTHON_IMAGE" -t kit-demo-app:ci . > "$RUNNER_TEMP/app.build" 2>&1 &
+          app=$!
+          docker build -q -f ops/django/Dockerfile.web --build-arg NODE_IMAGE="$KIT_NODE_IMAGE" -t kit-demo-web:ci . > "$RUNNER_TEMP/web.build" 2>&1 &
+          web=$!
+          status=0
+          wait "$app" || { cat "$RUNNER_TEMP/app.build"; status=1; }
+          wait "$web" || { cat "$RUNNER_TEMP/web.build"; status=1; }
+          exit "$status"
+      - name: .env 만들기
+        working-directory: ${{ runner.temp }}/demo
+        run: |
+          cp ops/django/.env.example ops/django/.env
+          {
+            echo "DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1"
+            echo "DJANGO_SECRET_KEY=$(openssl rand -base64 48 | tr -d '\n')"
+            echo "DB_PASSWORD=$(openssl rand -hex 16)"
+            echo "KIT_ALLOW_FAKE=1"
+            echo "KIT_ENCRYPTION_KEYS=k1:$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')"
+            echo "KIT_BLIND_INDEX_KEY=b1:$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')"
+            echo "KIT_WATCHDOG_EMAIL=ops@example.com"
+            echo "KIT_WATCHDOG_TENANT=hanbit"
+            echo "DEMO_WEB_ORIGINS=http://localhost:$KIT_DEMO_PORT"
+          } >> ops/django/.env
+      - name: 올리기(deploy-demo.sh)
+        working-directory: ${{ runner.temp }}/demo
+        env:
+          KIT_DEMO_DIR: ${{ runner.temp }}/demo/ops/django
+          APP_IMAGE: kit-demo-app:ci
+          WEB_IMAGE: kit-demo-web:ci
+        run: ops/django/deploy-demo.sh
+      # 데모 프런트(고객 쪽과 같은 npm 설치)와 브라우저. 시험은 뜬 compose 의 바깥 포트 하나에만 붙는다.
+      - name: 시험 설치(npm·브라우저)
+        working-directory: ${{ runner.temp }}/demo/web
+        run: |
+          npm ci --offline --no-audit --no-fund --cache ../vendor/npm-cache
+          npx playwright install --only-shell chromium
+      - if: github.event_name != 'pull_request' && steps.browser.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.browser.outputs.cache-primary-key }}
+      - name: e2e-public (데모 compose)
+        working-directory: ${{ runner.temp }}/demo/web
+        env:
+          CI: "true"
+          PUBLIC_URL: http://localhost:${{ env.KIT_DEMO_PORT }}
+        run: npx playwright test -c playwright.public.config.ts
+      - if: failure()
+        working-directory: ${{ runner.temp }}/demo/ops/django
+        env:
+          KIT_ENV_FILE: ${{ runner.temp }}/demo/ops/django/.env
+          KIT_IMAGE: kit-demo-app:ci
+          KIT_WEB_IMAGE: kit-demo-web:ci
+        run: >-
+          docker compose --env-file .env -p kit-demo -f compose.yml -f compose.public.yml -f compose.demo.yml
+          logs --no-color --tail=40 app web || true
+
   # 첫 실패에서 실행 전체를 취소한다(남은 칸의 Actions 분 절약). 실패한 잡 자신은 이미 끝나 있어 failure 로 남는다.
   # 판정 잡 pr-check 의 needs 에는 넣지 않는다. 토큰 권한이 없는 fork PR 에서는 아무 일도 없다.
   cancel-on-fail-postgres:
@@ -1035,6 +1172,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh run cancel ${{ github.run_id }} -R ${{ github.repository }} || true
 
+  cancel-on-fail-demo:
+    name: 취소 (demo)
+    needs: demo
+    if: always() && needs.demo.result == 'failure' && github.event_name == 'pull_request'
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel ${{ github.run_id }} -R ${{ github.repository }} || true
+
   cancel-on-fail-design-contract:
     name: 취소 (design-contract)
     needs: design-contract
@@ -1065,7 +1215,7 @@ jobs:
   pr-check:
     name: pr-check
     if: always()
-    needs: [plan, postgres, mysql, extras, ui, nodb, web, vendor, ops, design-contract]
+    needs: [plan, postgres, mysql, extras, ui, nodb, web, vendor, ops, demo, design-contract]
     runs-on: ubuntu-slim
     timeout-minutes: 10
     steps:
@@ -1079,7 +1229,7 @@ jobs:
         run: >-
           python3 tools/ci_gate.py verdict --mode "$MODE" --selected "$SELECTED"
           plan="$PLAN" postgres="$POSTGRES" mysql="$MYSQL" extras="$EXTRAS"
-          ui="$UI" nodb="$NODB" web="$WEB" vendor="$VENDOR" ops="$OPS"
+          ui="$UI" nodb="$NODB" web="$WEB" vendor="$VENDOR" ops="$OPS" demo="$DEMO"
           design-contract="$DESIGN_CONTRACT"
         env:
           MODE: ${{ needs.plan.outputs.mode || 'full' }}
@@ -1093,4 +1243,5 @@ jobs:
           WEB: ${{ needs.web.result }}
           VENDOR: ${{ needs.vendor.result }}
           OPS: ${{ needs.ops.result }}
+          DEMO: ${{ needs.demo.result }}
           DESIGN_CONTRACT: ${{ needs.design-contract.result }}
