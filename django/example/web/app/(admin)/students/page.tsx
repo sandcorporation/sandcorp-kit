@@ -28,6 +28,7 @@ function Link({ href, children, ...rest }: LinkProps) {
 
 export default function StudentsPage() {
   const me = useMe();
+  const canRead = hasScope(me.scopes, "student.read");
   const [filter, setFilter] = useState<FilterValue>({ q: "", chips: {} });
   const [sort, setSort] = useState("name");
   const [pageNo, setPageNo] = useState(1);
@@ -43,6 +44,7 @@ export default function StudentsPage() {
   // 검색을 빨리 바꾸면 응답 순서가 뒤집힐 수 있다 — 마지막 요청의 응답만 쓴다.
   const gate = useLatestGate();
   const load = useCallback(async () => {
+    if (!canRead) return;
     const current = gate();
     try {
       const got = await kit.list("/api/students", query);
@@ -52,7 +54,7 @@ export default function StudentsPage() {
     } catch (e) {
       if (current()) setError(e instanceof KitApiError ? e.message : String(e));
     }
-  }, [query, gate]);
+  }, [query, gate, canRead]);
 
   useEffect(() => {
     void load();
@@ -71,19 +73,21 @@ export default function StudentsPage() {
           />
         ) : null}
       </div>
-      <FilterBar
-        value={filter}
-        onChange={(next) => {
-          setFilter(next);
-          setPageNo(1);
-        }}
-      />
+      {canRead ? (
+        <FilterBar
+          value={filter}
+          onChange={(next) => {
+            setFilter(next);
+            setPageNo(1);
+          }}
+        />
+      ) : null}
       {error ? (
         <p role="alert" className="text-kit-bad">
           {error}
         </p>
       ) : null}
-      {page ? (
+      {canRead && page ? (
         <DataTable
           caption="수강생 목록"
           columns={STUDENT_COLUMNS}
@@ -104,7 +108,11 @@ export default function StudentsPage() {
           title="수강생 일괄 등록"
           onCommitted={() => void load()}
         />
-      ) : null}
+      ) : (
+        <p className="rounded-kit bg-kit-surface p-6 text-kit-muted shadow-kit">
+          일괄 등록 권한이 없습니다
+        </p>
+      )}
     </section>
   );
 }
