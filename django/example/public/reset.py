@@ -174,5 +174,5 @@ def reset_all() -> dict[str, int]:
     Tenant.objects.filter(pk__in=visitor_ids)._raw_delete(Tenant.objects.db)
     Session.objects.all().delete()
     Counter.objects.all().delete()
-    seed(TENANT_SLUG, TENANT_NAME, conf.limits().password)
+    seed(TENANT_SLUG, TENANT_NAME, conf.limits().password, today=conf.seed_day())
     return {"visitors": len(visitor_ids)}

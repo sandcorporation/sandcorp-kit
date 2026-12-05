@@ -419,3 +419,14 @@ if os.environ.get("KIT_WATCHDOG_EMAIL"):
 # 데모 프런트(`example/web`, Next.js)가 `/kit/*`·`/api/*` 를 이 서버로 넘긴다.
 # 브라우저 Origin 은 프런트 주소다(쉼표로 여럿).
 CSRF_TRUSTED_ORIGINS = [o for o in os.environ.get("DEMO_WEB_ORIGINS", "").split(",") if o]
+if DEMO_PUBLIC:
+    # 공개 데모는 화면(Next)이 `/kit/*`·`/api/*` 를 compose 망 안의 이 서버(`app`)로 넘긴다.
+    # 그 요청의 Host 는 안쪽 이름(`app:8000`), 브라우저 Origin 은 공개 주소다(쿠키·CSRF 는 그대로).
+    ALLOWED_HOSTS.append("app")
+    if not CSRF_TRUSTED_ORIGINS and os.environ.get("DJANGO_BEHIND_PROXY") == "1":
+        # TLS 는 앞단 프록시가 끝낸다: 공개 주소 = https + 허용 호스트(점 시작은 하위 이름 전체).
+        CSRF_TRUSTED_ORIGINS = [
+            f"https://*{h}" if h.startswith(".") else f"https://{h}"
+            for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "").split(",")
+            if h
+        ]

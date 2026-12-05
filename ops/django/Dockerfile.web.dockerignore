@@ -1,0 +1,12 @@
+# Dockerfile.web 의 빌드 문맥(고객 저장소 루트)에서 뺄 것 — 프런트(web/)와 vendor/npm·npm-cache 만 든다.
+**
+!web
+!vendor
+web/node_modules
+web/.next
+web/.e2e
+web/test-results
+web/playwright-report*
+vendor/python
+vendor/wheelhouse
+vendor/src

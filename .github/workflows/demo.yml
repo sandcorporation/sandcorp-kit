@@ -3,7 +3,10 @@ name: demo
 # main push → PR 검사 ∥ 예제 앱 데모 이미지 → production 브랜치 fast-forward 승격. production 머리 = 운영에 올릴 버전.
 # 배포 도구는 production push 만 보고 이미지(아래 태그)를 받아 교체한다. 운영 서버에서는 빌드하지 않는다.
 # production 은 fast-forward 로만 앞으로 간다(tools/promote.sh) — 강제 push 는 없다.
-# 이미지: ghcr.io/<소유자>/sandcorp-kit-demo (linux/amd64), 태그 <커밋 sha 40자>, 승격된 머리에만 latest.
+# 이미지 둘(linux/arm64 — 운영 서버가 arm64 라 amd64 는 굽지 않는다), 태그 <커밋 sha 40자>, 승격된 머리에만 latest:
+#   ghcr.io/<소유자>/sandcorp-kit-demo      앱(Django)
+#   ghcr.io/<소유자>/sandcorp-kit-demo-web  화면(Next) — 브라우저가 만나는 쪽, /kit·/api 는 앱으로 넘긴다
+# 둘이 다 초록이어야 승격한다.
 on:
   push:
     branches: [main]
@@ -19,6 +22,7 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/sandcorp-kit-demo
+  WEB_IMAGE: ghcr.io/${{ github.repository_owner }}/sandcorp-kit-demo-web
 
 jobs:
   # 불린 파일의 잡이 요청하는 만큼(contents, 첫 실패 때 실행을 끊는 잡의 actions). 상한이 모자라면 시작 실패로 안 돈다.
@@ -28,13 +32,29 @@ jobs:
       contents: read
       actions: write
 
-  # 예제 앱 + 이 커밋의 키트 소스(납품 묶음 demo)로 이미지를 굽는다. 의존성 캐시는 PR 검사가 저장한 것을 복원만 한다.
-  image:
-    runs-on: ubuntu-24.04
+  # 예제 앱 + 이 커밋의 키트 소스(납품 묶음 demo)로 이미지 둘(앱·화면)을 굽는다 — 갈래마다 한 이미지, 병렬로.
+  # 네이티브 arm64 러너에서 굽는다(에뮬레이션 없음). 갈래마다 묶음을 따로 만든다(잡 한도 10분 안에 들게 갈라 둔 값).
+  # 납품 묶음의 휠·npm 캐시는 묶음을 만드는 기계(arm64)의 것이라 PR 검사(amd64)의 의존성 캐시와 키가 다르다.
+  # 레지스트리 캐시 태그는 이미지마다 따로(`buildcache-arm64`, 이미지 저장소 안).
+  image-arm64:
+    name: image-arm64 (${{ matrix.name }})
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     permissions:
       contents: read
       packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: app
+            image: ghcr.io/${{ github.repository_owner }}/sandcorp-kit-demo
+            dockerfile: ops/django/Dockerfile
+            build-arg: PYTHON_IMAGE=mirror.gcr.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+          - name: web
+            image: ghcr.io/${{ github.repository_owner }}/sandcorp-kit-demo-web
+            dockerfile: ops/django/Dockerfile.web
+            build-arg: NODE_IMAGE=mirror.gcr.io/library/node:22-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,18 +88,19 @@ jobs:
           echo "COREPACK_ENABLE_NETWORK=0" >> "$GITHUB_ENV"
       - id: week
         run: echo "week=$(date +%G-W%V)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/kit-vendor-deps
-          key: vendor-deps-${{ steps.week.outputs.week }}-${{ hashFiles('django/pyproject.toml', 'django/example/**/package.json', 'tools/kit_vendor.py') }}
+          key: vendor-deps-arm64-${{ steps.week.outputs.week }}-${{ hashFiles('django/pyproject.toml', 'django/example/**/package.json', 'tools/kit_vendor.py') }}
           restore-keys: |
-            vendor-deps-${{ steps.week.outputs.week }}-
-            vendor-deps-
+            vendor-deps-arm64-${{ steps.week.outputs.week }}-
+            vendor-deps-arm64-
       - name: 묶음 만들기
         env:
           KIT_VENDOR_UI_DIST: ${{ steps.uidist.outputs.cache-hit == 'true' && 'reuse' || '' }}
         run: KIT_VENDOR_DEPS_CACHE="$HOME/.cache/kit-vendor-deps" tools/kit-vendor demo "$RUNNER_TEMP/demo" --with-deps
-      # 이미지에 들 것만 문맥에 둔다(ops/django/.dockerignore: 시험·프런트·운영 파일·.env 제외).
+      # 이미지에 들 것만 문맥에 둔다(앱: ops/django/.dockerignore 를 루트로 — 시험·프런트·운영 파일·.env 제외.
+      # 화면: Dockerfile.web 옆의 Dockerfile.web.dockerignore 가 먼저 읽힌다 — web/·vendor/ 만).
       - run: cp "$RUNNER_TEMP/demo/ops/django/.dockerignore" "$RUNNER_TEMP/demo/.dockerignore"
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
         with:
@@ -93,19 +114,18 @@ jobs:
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: ${{ runner.temp }}/demo
-          file: ${{ runner.temp }}/demo/ops/django/Dockerfile
-          platforms: linux/amd64
-          build-args: |
-            PYTHON_IMAGE=mirror.gcr.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+          file: ${{ runner.temp }}/demo/${{ matrix.dockerfile }}
+          platforms: linux/arm64
+          build-args: ${{ matrix.build-arg }}
           push: true
-          tags: ${{ env.IMAGE }}:${{ github.sha }}
-          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache
-          cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache,mode=max,compression=zstd
+          tags: ${{ matrix.image }}:${{ github.sha }}
+          cache-from: type=registry,ref=${{ matrix.image }}:buildcache-arm64
+          cache-to: type=registry,ref=${{ matrix.image }}:buildcache-arm64,mode=max,compression=zstd
 
-  # 검사와 이미지가 모두 초록일 때만. 직접 실행(workflow_dispatch)은 main 에서 돌린 것만 승격한다.
+  # 검사와 이미지 둘(앱·화면)이 모두 초록일 때만. 직접 실행(workflow_dispatch)은 main 에서 돌린 것만 승격한다.
   promote:
-    needs: [check, image]
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.check.result == 'success' && needs.image.result == 'success' }}
+    needs: [check, image-arm64]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.check.result == 'success' && needs.image-arm64.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -144,4 +164,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - run: docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE:$GITHUB_SHA"
+      - run: |
+          for image in "$IMAGE" "$WEB_IMAGE"; do
+            docker buildx imagetools create -t "$image:latest" "$image:$GITHUB_SHA"
+          done

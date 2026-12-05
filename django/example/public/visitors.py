@@ -44,7 +44,7 @@ def create() -> VisitorTenant:
     at = now()
     if VisitorTenant.objects.filter(expires_at__gt=at).count() >= limits.max_visitors:
         raise DemoFull("체험 공간이 가득 찼다 — 잠시 뒤에 다시 시도한다", retry_after=60)
-    tenant = seed(f"v{token_hex(8)}", NAME, limits.password)
+    tenant = seed(f"v{token_hex(8)}", NAME, limits.password, today=conf.seed_day())
     return VisitorTenant.objects.create(
         tenant=tenant, expires_at=at + timedelta(seconds=limits.visitor_ttl), created_at=at
     )

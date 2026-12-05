@@ -102,9 +102,9 @@ SANDCORP_KIT = {
 | 파일 | 내용 |
 |---|---|
 | `django/Dockerfile` | 고객 저장소 루트를 문맥으로. 키트는 `vendor/` 에서만(휠하우스가 있으면 인터넷 없이), 서버는 `ops` 의존성 그룹(gunicorn·psycopg), 비루트 |
-| `django/compose.yml` | `db`·`migrate`(마이그레이션 뒤 `kit_check --deploy`)·`app`·`worker`·`watchdog`·`caddy`, `--profile minio` |
+| `django/compose.yml` | `db`·`migrate`(마이그레이션 뒤 `kit_check --deploy`)·`app`(healthcheck: 컨테이너 안 `/healthz`)·`worker`(healthcheck: 그 워커의 박동이 90초 안)·`watchdog`(워커가 healthy 가 된 뒤 뜬다)·`caddy`, `--profile minio` |
 | `django/compose.e2e.yml` | MailHog 겹침 파일(시험 전용) |
-| `django/compose.public.yml` | 공개 데모 겹침 파일(K33) — `DEMO_PUBLIC=1`·앱 프로세스 하나·`kit_check --demo` |
+| `django/compose.public.yml` | 공개 데모 겹침 파일(K33) — `DEMO_PUBLIC=1`·앱 프로세스 하나·`kit_check --demo`·`watchdog` 만 백업 점검 끔(`KIT_BACKUP_STATUS_FILE` 비움) |
 | `django/.env.example` | 환경 변수 목록(값 비움) |
 | `backup.sh`·`restore-check.sh`·`e2e.sh` | 위 절 |
 | `systemd/` | 백업 타이머, 컨테이너 감시를 쓰지 않는 호스트용 감시 타이머 |

@@ -12,12 +12,13 @@ import time
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from booking.models import Booking, Student
 from django.core.management import call_command
 from django.test import Client
-from public import conf, memory, reset
+from public import conf, josa, memory, reset, visitors
 from public.models import Counter, VisitorTenant
 
 from sandcorp_kit.core.clock import FixedClock, now, use_clock
@@ -104,6 +105,59 @@ def test_robots_blocks_everything_and_responses_are_noindex(public: dict[str, ob
     browser = _browser()
     assert browser.get("/robots.txt").content.decode() == "User-agent: *\nDisallow: /\n"
     assert browser.get("/api/demo/status")["X-Robots-Tag"] == "noindex, nofollow"
+
+
+def test_status_gives_one_login_button_text_per_account_with_the_right_particle(
+    public: dict[str, object],
+) -> None:
+    body = _browser().get("/api/demo/status").json()
+    assert [a["button"] for a in body["accounts"]] == [
+        "원장으로 체험",
+        "관리자로 체험",
+        "강사로 체험",
+        "열람자로 체험",
+    ]
+    assert body["password"] == PASSWORD
+
+
+def test_josa_euro_picks_ro_or_euro_by_final_consonant() -> None:
+    assert josa.euro("관리자") == "관리자로"  # 받침 없음
+    assert josa.euro("서울") == "서울로"  # ㄹ 받침
+    assert josa.euro("원장") == "원장으로"  # 그 밖의 받침
+    assert josa.euro("회원") == "회원으로"
+    assert josa.euro("admin") == "admin로" and josa.euro("") == "로"  # 한글이 아님
+
+
+def test_seed_is_dated_by_today_in_public_mode_so_dashboard_and_summary_agree(
+    public: dict[str, object],
+) -> None:
+    from booking import dashboard
+    from booking.ui_api import _summary
+
+    at = now().replace(hour=10, minute=0, second=0, microsecond=0)
+    with use_clock(FixedClock(at)):
+        assert conf.seed_day() == at.astimezone(ZoneInfo("Asia/Seoul")).date()
+        visitors.create()
+        tenant = Tenant.objects.exclude(slug="hanbit").get()
+        with with_tenant(tenant):
+            counts = dashboard.today_counts()
+            summary = _summary(str(counts["date"]))
+    # 오늘 화면에 볼거리가 있다: 오늘 예약 넷(확정 대기 1·확정 2·취소 1), 확정 대기 전체는 셋.
+    assert (counts["total"], counts["requested"], counts["confirmed"], counts["cancelled"]) == (
+        4,
+        1,
+        2,
+        1,
+    )
+    assert summary is not None
+    assert "확정 대기 3건" in str(summary["text"])
+
+
+def test_seed_keeps_fixed_dates_when_the_demo_clock_is_pinned(
+    public: dict[str, object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DEMO_NOW", "2026-11-28T18:00:00+09:00")
+    assert conf.seed_day() is None
 
 
 def test_next_reset_is_04_kst() -> None:
