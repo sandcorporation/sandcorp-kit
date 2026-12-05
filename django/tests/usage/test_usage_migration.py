@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-from django.core.management import call_command
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 
@@ -33,4 +32,5 @@ def test_initial_migration_rolls_back_and_forward() -> None:
         executor.migrate([("kit_usage", "0001_initial")])
         assert _tables() == TABLES
     finally:
-        call_command("migrate", verbosity=0)  # 되돌린 앱 전부 끝점으로
+        executor.loader.build_graph()  # 되돌린 앱 전부 끝점으로(post_migrate 신호 없이 — CPU)
+        executor.migrate(list(executor.loader.graph.leaf_nodes()))
