@@ -7,13 +7,14 @@ LLM 호출을 한 곳으로 모아 모델 교체·비용·프롬프트 판을 �
 ```python
 SANDCORP_KIT["AI"] = {
     "ROUTES": {"summary.daily": ["anthropic:claude-…", "openai:gpt-…"]},  # 앞이 기본, 뒤는 대체
-    "PRICES": {"anthropic:claude-…": {"input": 3, "output": 15, "cached": 0.3}},  # USD / 100만 토큰
-    "KRW_PER_USD": 1400,
-    "MONTHLY_LIMIT_KRW": 50000,  # 테넌트별 달 한도
-    "BUDGET_TZ": "Asia/Seoul",   # 달 경계
     "MAX_TOKENS": 1024,          # 프롬프트 판 params 에 없을 때
     "STORE_INPUT": False,        # 입력 원문 저장. 기본은 해시(input_digest)만
     "RULE_MAX_DEPTH": 3,         # 규칙 연쇄 깊이 상한(넘는 걸림은 skipped: chain_too_deep)
+}
+# 단가표(USD / 100만 토큰)와 월 한도는 사용량 모듈의 것이다(아래 「비용」)
+SANDCORP_KIT["USAGE"] = {
+    "PRICES": {"anthropic:claude-…": {"input": 3, "output": 15, "cached": 0.3}},
+    "RULES": [{"key": "ai.monthly.cost", "limit": 36_000_000}],  # 마이크로달러 — 기본 USD 36
 }
 # 제공자는 자리 `ai.provider`(core.md 「확장」) — 경로 `이름:모델` 의 이름이 키(바인딩 없으면 같은 이름 어댑터)
 SANDCORP_KIT["SLOTS"] = {"ai.provider": {"mine": {"adapter": "openai", "account": "main"}}}  # 별칭(선택)
@@ -24,7 +25,7 @@ SANDCORP_KIT["ADAPTERS"] = {"ai.provider": {
 ```
 
 - 용도 `a.b` 의 경로가 없으면 `a` 를 찾는다. 둘 다 없으면 `ai_not_configured`.
-- 시스템 점검: 모르는 제공자 `kit_ai.E001`, 경로 모델의 단가 없음 `kit_ai.E002`. 경로가 부르는 제공자 바인딩은 `ai.provider` 의 `used_keys` 로 코어 점검(`kit_core.E151` 구조·`E152` 정책 — `DEMO_MODE` 에서 원격 제공자, 「fake 허용」 없이 `fake`)이 본다.
+- 시스템 점검: 모르는 제공자 `kit_ai.E001`, 경로 모델의 단가 없음(`USAGE["PRICES"]`) `kit_ai.E002`, 옛 월 예산 키(`AI` 의 `PRICES`·`MONTHLY_LIMIT_KRW`·`KRW_PER_USD`·`BUDGET_TZ`) `kit_ai.E301`, 사용량 앱(`sandcorp_kit.usage`)이 `INSTALLED_APPS` 에 없음 `kit_ai.E302`. 경로가 부르는 제공자 바인딩은 `ai.provider` 의 `used_keys` 로 코어 점검(`kit_core.E151` 구조·`E152` 정책 — `DEMO_MODE` 에서 원격 제공자, 「fake 허용」 없이 `fake`)이 본다.
 - 제공자는 `llm_provider.resolve(이름)` 으로만 얻는다(해석마다 새 인스턴스). `service.run` 은 예약·`AiRun` 기록 전에 용도 경로의 모든 모델(대체 포함)의 제공자를 해석한다 — 설정 오류(`KitConfigError`)면 행·예약액 0, HTTP 500 `internal_error`, 워커 `ai.rules` 는 걸림 `failed`·`misconfigured`(운영 알림). 시험은 `llm_provider.override({"fake": FakeProvider()})`.
 
 ## LlmProvider
@@ -64,37 +65,39 @@ SANDCORP_KIT["ADAPTERS"] = {"ai.provider": {
 
 ## AiRun
 
-`id`(ULID), `tenant`, `purpose`, `prompt_version`, `provider`, `model`, `input_ref`(대상), `input_digest`(sha256(system + 빈 줄 두 개 + 렌더한 입력)), `input_text`(STORE_INPUT 일 때만), `output{text, model, json?, tool_calls?}`, `usage{in, out, cached}`, `cost_krw`, `reserved_krw`, `month`, `latency_ms`, `status`, `error`, `error_code`(`provider_uncertain` 또는 빈 값), `principal`(내부 사용자 id, 없으면 `iss sub`), `principal_kind`, `fallback_from`, `created_at`, `settled_at`.
+`id`(ULID), `tenant`, `purpose`, `prompt_version`, `provider`, `model`, `input_ref`(대상), `input_digest`(sha256(system + 빈 줄 두 개 + 렌더한 입력)), `input_text`(STORE_INPUT 일 때만), `output{text, model, json?, tool_calls?}`, `usage{in, out, cached}`, `cost_usd`(실제 비용, 정산 전 0 — 소수 6자리), `usage_reservation`(FK, 널 — 잡은 사용량 예약), `month`, `latency_ms`, `status`, `error`, `error_code`(`provider_uncertain`·`usage_limit:<규칙 key>` 또는 빈 값), `principal`(내부 사용자 id, 없으면 `iss sub`), `principal_kind`, `fallback_from`, `created_at`, `settled_at`.
 
 | 상태 | 뜻 |
 |---|---|
 | `pending` | 예약하고 호출 중(정산 전) |
 | `ok` | 답을 받아 정산 |
 | `refused` | 모델이 거절. 받은 usage 로 정산 |
-| `error` | 제공자 오류, 또는 15분 넘게 정산되지 않아 워커가 확정(`error` 가 `unsettled: …`) |
-| `budget_exceeded` | 예약이 한도를 넘어 호출하지 않음(비용 0) |
+| `error` | 제공자 오류, 또는 예약 시한(15분)이 지나도 정산되지 않아 사용량 `expire` 가 예약액으로 확정(`error` 가 `unsettled: …`) |
+| `budget_exceeded` | 사용량 한도(`ai.*` 호출에 걸린 규칙)를 넘어 호출하지 않음(비용 0, 예약 없음, `error_code=usage_limit:<규칙 key>`) |
 
 ## 비용
 
-- 원화 비용 = (in × 입력 단가 + out × 출력 단가 + cached × 캐시 단가) ÷ 100만 × `KRW_PER_USD`, 0.0001원 단위 올림. 캐시 단가가 없으면 입력 단가.
+- 단가표 `USAGE["PRICES"]`, 월 한도 규칙 `ai.monthly.cost`(`kit_ai` 가 코드로 선언 — 테넌트·월·`cost_usd`·hard·`call_types=["ai.*"]`, 기본 USD 36)는 사용량 모듈(spec/modules/usage.md)이 갖는다. 값은 `USAGE["RULES"]`·테넌트별 `UsageLimit` 로 바꾼다. 달은 `USAGE["TZ"]` 달력 월.
+- 비용(USD) = (in × 입력 단가 + out × 출력 단가 + cached × 캐시 단가) ÷ 100만, 소수 6자리 올림. 캐시 단가가 없으면 입력 단가.
 - 예약액(최대 비용) = 입력 추정 × 입력 단가 + `max_tokens` × 출력 단가. 입력 추정 = (system + 메시지 + 스키마·도구 글자)의 UTF-8 바이트 ÷ 2, 올림(한글 한 자 1.5, 영문 한 자 0.5 토큰으로 넉넉히).
-- 예약: `AiBudget(tenant, month)` 행을 `SELECT … FOR UPDATE` 로 잠그고 `spent + reserved + 예약액 > 한도` 면 `budget_exceeded`(호출 0), 아니면 `reserved += 예약액`. 달은 `BUDGET_TZ` 달력 월(`YYYY-MM`).
-- 정산: 같은 행을 잠그고 `settled_at IS NULL` 인 실행만 조건부로 끝낸다(두 번 정산 없음) — `reserved −= 예약액`, `spent += 실제 비용`. 월 경계를 넘긴 호출도 예약한 달(`AiRun.month`)에 정산.
-- 실패: 응답 온 오류는 받은 usage 만큼(없으면 0), 응답 없는 오류는 예약액 전부.
-- 워커 `ai.settle_stale`(5분마다, 테넌트마다): 15분 넘게 `pending` 인 실행을 예약액으로 확정(`error`, `unsettled`). 호출 중 프로세스가 죽은 경우다.
+- 예약: 호출 앞에 `usage.reserve(principal, call_type="ai.<용도>", model="<제공자>:<모델>", amounts=Amounts(requests=1, tokens=입력 추정 + max_tokens, cost_usd=예약액), subject="<kind>:<sub>")`. 넘으면 예약 없이 `budget_exceeded` `AiRun` 행(호출 0)과 `AiBudgetExceeded`. 예약은 자기 트랜잭션으로 커밋하므로 `run` 을 바깥 `atomic` 안에서 부르면 `KitConfigError`(시험 제외). 같은 한도를 동시에 치는 호출은 `usage` 의 조건부 UPDATE 로 넘침이 없다.
+- 정산: `usage.settle(reservation, usage)` — **예약 행을 먼저** 닫고 `AiRun`(`settled_at IS NULL` 조건)을 나중에 잠근다. 월 경계를 넘긴 호출도 예약이 잡은 카운터(`holds`)에 정산.
+- 실패: 응답 온 오류는 받은 usage 만큼(없으면 0). 보낸 뒤 응답을 잃으면(`effect=possible`) `charge_reserved=True` 로 예약액 전부 확정. 요청이 나가지 않았으면(`effect=none` — 연결 실패·사설 주소·http 주소 등) `usage.release` 로 전액 돌려주고 비용 0. 대체 모델로 넘어가면 새로 예약한다.
+- 만료: 시한(예약 TTL, 기본 15분)이 지나도 정산이 안 온 예약은 `usage.expire` 가 예약액으로 확정하고, `usage.reservation.expired` 구독(`budget.expire_run`)이 그 예약의 열린 `AiRun` 을 `error`(`unsettled`, 비용 = 예약액)로 닫는다. 잠금 순서는 예약 행 → `AiRun`. 옛 주기 작업 `ai.settle_stale` 은 없다.
+- 표시 환산 `*_krw` 는 설정 `USAGE["DISPLAY_KRW_PER_USD"]` 가 있을 때만 응답에 더한다.
 - 벡터: `spec/vectors/ai/cost.json`.
-- 전이표 `ai.budget.AI_RUNS`(spec/modules/core.md 「상태 전이표」, 벡터 [`vectors/ai/transitions.json`](../vectors/ai/transitions.json)): 생성 `pending`·`budget_exceeded`(`reserve` — `check_initial`), `settle_ok`·`settle_refused`·`settle_error` 는 출발 상태 조건 없이 guard `settled_at IS NULL` 만(두 번째 정산은 0행 → `settle` 이 거짓). `settle_stale` 은 `settle_error` 를 부른다. 다른 도착 상태로 `settle` 하면 `KitConfigError`.
+- 전이표 `ai.budget.AI_RUNS`(spec/modules/core.md 「상태 전이표」, 벡터 [`vectors/ai/transitions.json`](../vectors/ai/transitions.json)): 생성 `pending`·`budget_exceeded`(`reserve` — `check_initial`), `settle_ok`·`settle_refused`·`settle_error` 는 출발 상태 조건 없이 guard `settled_at IS NULL` 만(두 번째 정산은 0행 → `settle` 이 거짓). 만료 구독(`expire_run`)은 `settle_error` 를 부른다. 다른 도착 상태로 `settle` 하면 `KitConfigError`.
 
 ## 흐름
 
 `run(principal, purpose, variables=…, input_ref=…, prompt_key=None) -> AiRun`
 
 1. 프롬프트 키(기본은 용도)의 활성 판을 고르고 변수를 넣는다.
-2. 용도 경로의 앞 모델부터: 예약 → 호출 → 정산. 한도에 걸리면 거기서 끝(`budget_exceeded`, 대체로 넘어가지 않음).
+2. 용도 경로의 앞 모델부터: 예약 → 호출 → 정산. 한도에 걸리면 거기서 끝(`budget_exceeded`, 대체로 넘어가지 않음). 요청이 나가지 않은 오류(`effect=none`)는 예약을 돌려주고 다음 모델로.
 3. 제공자 오류면 다음 모델로 넘어가 **새로 예약**한다(`fallback_from` 이 앞 실행). 모델마다 한 번. 단 「불확실」(보낸 뒤 응답 잃음)은 과금됐을 수 있어 넘어가지 않는다 — 예약액으로 정산하고 `error_code=provider_uncertain`, `raise_for` 는 503.
 4. 끝난 실행마다 `ai.run.completed`.
 
-`raise_for(run)`: ok 가 아니면 `ai_budget_exceeded`(429)·`ai_refused`(422)·`ai_unavailable`(503).
+`raise_for(run)`: ok 가 아니면 `ai_budget_exceeded`(429 — `UsageLimitExceeded` 의 하위, `Retry-After` 는 창 끝까지, `extra` 는 `rule`·`window`·`ai_run`)·`ai_refused`(422)·`ai_unavailable`(503).
 
 privacy 모듈이 설치돼 있으면 변수를 `scrub_input` 으로 거른 사본으로 프롬프트를 렌더한다 — `pii` 표시 필드 이름의 키는 종류 규칙으로 마스킹, 나머지 글 속 주민번호·전화·메일 꼴은 `scrub_text`. 모델에 보내는 입력·`input_digest`·`input_text` 모두 거른 글이다(원문이 이 모듈을 나가지 않는다). 설치하지 않으면 변수 그대로(규약은 spec/modules/privacy.md 「표시와 훅」).
 
@@ -271,7 +274,7 @@ edited}}`. 실행 감사 meta `ai_draft: true`(제안에 `ai_run` 이 있을 때
 | 길 | 스코프 | 답 |
 |---|---|---|
 | `GET runs?purpose=&status=` | `ai.read` | `{"data": [실행…]}` 새것부터 50건 |
-| `GET budget` | `ai.read` | `{"month", "limit_krw", "spent_krw", "reserved_krw"}` 이번 달 |
+| `GET budget` | `ai.read` | `{"month", "limit_usd", "spent_usd", "reserved_usd"}` 이번 달(문자열, 소수 6자리) — `USAGE["DISPLAY_KRW_PER_USD"]` 가 있으면 `limit_krw`·`spent_krw`·`reserved_krw`(원 단위 반올림)도 |
 | `GET proposals?filter[status]=` | `ai.approve` | `{"data": [제안…]}` 새것부터 50건. 제안에 `preview`(동작의 표시용)·`ai_draft` |
 | `POST proposals/{id}/approve {draft_text?, version?, note?}` | `ai.approve` + 동작 | 실행 뒤 제안 |
 | `POST proposals/{id}/reject {note, version?}` | `ai.approve` | 반려된 제안. `note` 필수 |
@@ -282,7 +285,7 @@ edited}}`. 실행 감사 meta `ai_draft: true`(제안에 `ai_run` 이 있을 때
 
 ## 데모
 
-대시보드 `/dashboard`(스코프 `booking.read`) — 오늘(서울) 예약 수(전체·요청·확정·취소)와 수강생 수, 「요약 만들기」 버튼(`POST /dashboard/summary`)이 `summary.daily` 를 `fake` 제공자로 부른다. 한도를 넘으면 같은 화면에 429 와 `ai_budget_exceeded`. 실행 기록·예산은 원장(`ai.read`)만. 시나리오 시험 `example/tests/test_dashboard_ai.py`.
+대시보드 `/dashboard`(스코프 `booking.read`) — 오늘(서울) 예약 수(전체·요청·확정·취소)와 수강생 수, 「요약 만들기」 버튼(`POST /dashboard/summary`)이 `summary.daily` 를 `fake` 제공자로 부른다. 한도(`ai.monthly.cost`)를 넘으면 같은 화면에 429 와 `ai_budget_exceeded`(제공자 호출 0). 실행 기록·예산은 원장(`ai.read`)만. 시나리오 시험 `example/tests/test_dashboard_ai.py`.
 
 문의 답장(`Inquiry`) — 상담 역할(`counselor`: `inquiry.read`·`inquiry.reply`·`ai.approve`) 직원 A 가
 `POST /api/inquiries/{id}/draft` 하면 `reply.inquiry`(fake) 초안으로 `inquiry.reply` 제안(pending, 201).

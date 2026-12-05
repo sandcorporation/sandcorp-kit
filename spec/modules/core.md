@@ -964,7 +964,7 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `render_failed` | 500 | PDF 를 만들지 못했다 — `reason` ∈ timeout·memory·crashed·render_error·output·font_fallback·file·unavailable. 문서는 번호를 가진 draft 로 남는다(documents) |
 | `unknown_template` | 400 | 등록하지 않은 문서 템플릿 key·판이다(documents) |
 | `document_conflict` | 409 | 문서를 이 상태·값으로 다룰 수 없다 — `reason` ∈ state·void·key·number·closed·expired·stale·locked·rate_limited·no_code·not_viewed·tampered(documents) |
-| `ai_budget_exceeded` | 429 | 이번 달 AI 한도를 넘어 호출하지 않았다. `run` 은 실행 id(ai) |
+| `ai_budget_exceeded` | 429 | AI 사용 한도(`ai.*` 호출에 걸린 규칙)를 넘어 호출하지 않았다. `UsageLimitExceeded` 의 하위 — `rule`·`window`·`ai_run`(실행 id), `Retry-After` 는 창 끝까지(ai) |
 | `ai_refused` | 422 | 모델이 답을 거절했다(ai) |
 | `ai_unavailable` | 503 | 용도 경로의 모든 모델이 실패했다(ai) |
 | `ai_not_configured` | 500 | 용도 경로나 모델 단가가 설정에 없다(ai) |
@@ -1040,7 +1040,7 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | http | `self_approval` | 403 | `ai.queue.SelfApproval` |  | `security` |  | `core/compat/errors/http.json#ai_queue_SelfApproval` |
 | http | `session_required` | 403 | `ai.queue.SessionRequired` |  | `security` |  | `core/compat/errors/http.json#ai_queue_SessionRequired` |
 | http | `rule_scope_exceeds_owner` | 403 | `ai.rules.RuleScopeExceedsOwner` |  | `security` |  | `core/compat/errors/http.json#ai_rules_RuleScopeExceedsOwner` |
-| http | `ai_budget_exceeded` | 429 | `ai.service.AiBudgetExceeded` |  |  | `run` | `core/compat/errors/http.json#ai_service_AiBudgetExceeded` |
+| http | `ai_budget_exceeded` | 429 | `ai.service.AiBudgetExceeded` | `Retry-After`(누적 창은 없음) |  | `rule`, `window`, `ai_run` | `core/compat/errors/http.json#ai_service_AiBudgetExceeded` |
 | http | `ai_refused` | 422 | `ai.service.AiRefused` |  |  |  | `core/compat/errors/http.json#ai_service_AiRefused` |
 | http | `ai_unavailable` | 503 | `ai.service.AiUnavailable` |  |  |  | `core/compat/errors/http.json#ai_service_AiUnavailable` |
 | http | `ambiguous_credentials` | 400 | `auth.errors.AmbiguousCredentials` |  | `security` |  | `core/compat/errors/http.json#auth_errors_AmbiguousCredentials` |

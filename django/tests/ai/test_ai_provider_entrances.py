@@ -53,30 +53,29 @@ FAKE_NOTIFY = {"notify.channel": dict.fromkeys(("email", "sms", "lms", "alimtalk
 
 
 def ai(name: str) -> dict[str, Any]:  # Any: 설정
+    """`AI`(경로)와 `USAGE`(단가표) — 설정 사전에 `**` 로 펼친다."""
     return {
-        "ROUTES": {"summary.daily": [f"{name}:m"]},
-        "PRICES": {f"{name}:m": {"input": 1, "output": 1}},
-        "KRW_PER_USD": 1400,
-        "MONTHLY_LIMIT_KRW": 1000,
+        "AI": {"ROUTES": {"summary.daily": [f"{name}:m"]}},
+        "USAGE": {"PRICES": {f"{name}:m": {"input": 1, "output": 1}}},
     }
 
 
 # 규칙 → (설정 SANDCORP_KIT, DEBUG, 오류 클래스, check id)
 RULES: dict[str, tuple[dict[str, Any], bool, type[Exception], str]] = {  # Any: 설정
     "demo_remote": (
-        {"DEMO_MODE": True, "SLOTS": FAKE_NOTIFY, "AI": ai("anthropic")},
+        {"DEMO_MODE": True, "SLOTS": FAKE_NOTIFY, **ai("anthropic")},
         False,
         DemoModeViolation,
         "kit_core.E152",
     ),
     "fake_not_allowed": (
-        {"TESTING": False, "AI": ai("fake")},
+        {"TESTING": False, **ai("fake")},
         True,
         FakeNotAllowed,
         "kit_core.E152",
     ),
     "unknown_adapter": (
-        {"AI": ai("anthropic"), "SLOTS": {"ai.provider": {"anthropic": "pigeon"}}},
+        {**ai("anthropic"), "SLOTS": {"ai.provider": {"anthropic": "pigeon"}}},
         False,
         UnknownAdapter,
         "kit_core.E151",
@@ -116,18 +115,18 @@ LIVE_STORAGE: dict[str, Any] = {  # Any: 설정
 LIVE_CRYPTO = {"KEYS": f"k1:{crypto.new_key()}", "INDEX_KEY": f"i1:{crypto.new_key()}"}
 # 통과: 공개 데모(fake) / 운영(anthropic 계정) / 운영(별칭 이름 `mine` 을 openai 의 `main` 계정에)
 GOOD: dict[str, dict[str, Any]] = {  # Any: 설정
-    "demo_fake": {"DEMO_MODE": True, "SLOTS": FAKE_NOTIFY, "AI": ai("fake")},
+    "demo_fake": {"DEMO_MODE": True, "SLOTS": FAKE_NOTIFY, **ai("fake")},
     "live_remote": {
         "TESTING": False,
         "CRYPTO": LIVE_CRYPTO,
-        "AI": ai("anthropic"),
+        **ai("anthropic"),
         "SLOTS": LIVE_STORAGE_SLOT,
         "ADAPTERS": accounts("ai.provider", {"anthropic": {"API_KEY": "k-a"}}) | LIVE_STORAGE,
     },
     "live_alias": {
         "TESTING": False,
         "CRYPTO": LIVE_CRYPTO,
-        "AI": ai("mine"),
+        **ai("mine"),
         "SLOTS": {"ai.provider": {"mine": {"adapter": "openai", "account": "main"}}}
         | LIVE_STORAGE_SLOT,
         "ADAPTERS": {"ai.provider": {"openai": {"main": {"ID": "org-main", "OPTIONS": {}}}}}
@@ -406,7 +405,7 @@ def test_adapter_made_outside_boundary_refused_unless_testing(testing: bool) -> 
     made_by_name = getattr(
         importlib.import_module("sandcorp_kit.ai.providers"), "Anthropic" + "Provider"
     )
-    with override_settings(SANDCORP_KIT={"TESTING": testing, "AI": ai("anthropic")}):
+    with override_settings(SANDCORP_KIT={"TESTING": testing, **ai("anthropic")}):
         if testing:
             assert type(made_by_name({}, account=ref)) is AnthropicProvider
             return
@@ -417,7 +416,7 @@ def test_adapter_made_outside_boundary_refused_unless_testing(testing: bool) -> 
 @pytest.mark.parametrize("value", ["false", "0", "1", 1])
 def test_policy_flags_take_only_booleans(value: object) -> None:
     """`bool("false")` 는 참이다 — 문자열·숫자 깃발은 fake 를 허용하지 않고 설정 오류로 막는다."""
-    kit = {"TESTING": False, "ALLOW_FAKE": value, "AI": ai("fake")}
+    kit = {"TESTING": False, "ALLOW_FAKE": value, **ai("fake")}
     with (
         override_settings(SANDCORP_KIT=kit),
         pytest.raises(SlotMisconfigured, match=r"ALLOW_FAKE.. 는 True·False"),

@@ -184,12 +184,6 @@ SANDCORP_KIT = {
             "contact.absent": ["fake:demo-small", "fake:demo-backup"],
             "search.booking": ["fake:demo-small"],
         },
-        "PRICES": {
-            "fake:demo-small": {"input": 3, "output": 15, "cached": 0.3},
-            "fake:demo-backup": {"input": 1, "output": 5},
-        },
-        "KRW_PER_USD": 1400,
-        "MONTHLY_LIMIT_KRW": 1000,
         # 자동화 화면의 사람 읽는 이름(spec/modules/ai.md 「표시 이름」).
         "LABELS": {
             "booking.created": "새 예약이 들어오면",
@@ -223,6 +217,8 @@ SANDCORP_KIT = {
             "fake:demo-small": {"input": 3, "output": 15, "cached": 0.3},
             "fake:demo-backup": {"input": 1, "output": 5},
         },
+        # AI 월 예산(규칙 `ai.monthly.cost`, 기본 USD 36)은 데모에서 USD 1 로 낮춘다 — 마이크로달러.
+        "RULES": [{"key": "ai.monthly.cost", "limit": 1_000_000}],
         # 채팅 앞문 — 방문자·IP 키는 `key:<이름>` 범위 규칙(`booking/usage.py`)이 읽는다. IP 는 감사
         # 신뢰 프록시 규칙(`AUDIT["TRUSTED_PROXIES"]`)으로만 얻는다(날 `X-Forwarded-For` 무시).
         "HTTP": {

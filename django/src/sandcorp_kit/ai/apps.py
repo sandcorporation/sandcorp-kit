@@ -13,5 +13,11 @@ class AiConfig(AppConfig):
 
         rules.register_defaults()  # 기본 조건 연산자(봉인 전에)
 
+        # 시한이 지나 예약액으로 확정된 사용량 예약의 `AiRun` 을 닫는다(`usage.expire` 의 신호)
+        from sandcorp_kit.ai import budget
+        from sandcorp_kit.usage.signals import reservation_expired
+
+        reservation_expired.connect(budget.expire_run, dispatch_uid="kit_ai.expire_run", weak=False)
+
         # 앱마다 `prompts.py`(기본 판)·`actions.py`(`@action`)를 읽는다
         autodiscover_modules("prompts", "actions")

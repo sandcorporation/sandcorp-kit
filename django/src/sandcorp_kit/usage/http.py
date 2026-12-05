@@ -84,7 +84,7 @@ def _json(data: Mapping[str, object]) -> JsonResponse:
     return JsonResponse(data, json_dumps_params={"ensure_ascii": False})
 
 
-def _krw(usd: Decimal, rate: Decimal) -> str:
+def krw(usd: Decimal, rate: Decimal) -> str:
     return str((usd * rate).quantize(_WON, rounding=ROUND_HALF_UP))
 
 
@@ -96,7 +96,7 @@ def _totals(row: Mapping[str, object], rate: Decimal | None) -> dict[str, object
     }
     out["incomplete"] = bool(row["incomplete_rows"])
     if rate is not None:
-        out["cost_krw"] = _krw(Decimal(str(out["cost_usd"])), rate)
+        out["cost_krw"] = krw(Decimal(str(out["cost_usd"])), rate)
     return out
 
 

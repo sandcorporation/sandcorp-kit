@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
+from typing import Any, cast
 
 import pytest
 from booking.models import Student
@@ -54,16 +55,14 @@ def test_policy_is_installed_by_the_app() -> None:
 
 
 def test_ai_input_and_stored_text_are_scrubbed(tenant: Tenant) -> None:
-    ai = {
-        "ROUTES": {"privacy.note": ["fake:main"]},
+    ai = {"ROUTES": {"privacy.note": ["fake:main"]}, "STORE_INPUT": True}
+    usage = {
+        **cast(dict[str, Any], settings.SANDCORP_KIT["USAGE"]),
         "PRICES": {"fake:main": {"input": 3, "output": 15}},
-        "KRW_PER_USD": 1400,
-        "MONTHLY_LIMIT_KRW": 100000,
-        "STORE_INPUT": True,
     }
     fake = FakeProvider()
     with (
-        override_settings(SANDCORP_KIT={**settings.SANDCORP_KIT, "AI": ai}),
+        override_settings(SANDCORP_KIT={**settings.SANDCORP_KIT, "AI": ai, "USAGE": usage}),
         llm_provider.override({"fake": fake}),
     ):
         run = service.run(
@@ -85,15 +84,13 @@ def test_ai_input_is_untouched_when_the_policy_is_not_installed(tenant: Tenant) 
     previous = pii_policy()
     install_pii_policy(None)
     try:
-        ai = {
-            "ROUTES": {"privacy.note": ["fake:main"]},
+        ai = {"ROUTES": {"privacy.note": ["fake:main"]}, "STORE_INPUT": True}
+        usage = {
+            **cast(dict[str, Any], settings.SANDCORP_KIT["USAGE"]),
             "PRICES": {"fake:main": {"input": 3, "output": 15}},
-            "KRW_PER_USD": 1400,
-            "MONTHLY_LIMIT_KRW": 100000,
-            "STORE_INPUT": True,
         }
         with (
-            override_settings(SANDCORP_KIT={**settings.SANDCORP_KIT, "AI": ai}),
+            override_settings(SANDCORP_KIT={**settings.SANDCORP_KIT, "AI": ai, "USAGE": usage}),
             llm_provider.override({"fake": FakeProvider()}),
         ):
             run = service.run(

@@ -257,7 +257,7 @@ record(principal, *, call_type, model, provider=None, usage=Usage(input=0, outpu
 | `GET /kit/usage/limits` | — | 읽기(`usage.read`) — 효과 규칙·값·출처·카운터 | 401·403 | 구현 |
 | `usage.reserve` 직접 | `entry=call` 전부(요청 수·토큰·비용) | 맞는 카운터마다 조건부 UPDATE 로 `reserved` 를 올린다. 바깥 `atomic` 밖에서만 | `UsageLimitExceeded`(카운터 불변), 단가 없는 모델의 비용 hard 규칙 `UnpricedModel`, 바깥 `atomic` 안 `KitConfigError`, 교착 `Transient` | 구현 |
 | `usage.settle`·`release`·`expire` | 예약이 잡은 카운터 | 예약 행을 먼저 닫고 카운터·버킷을 쓴다 | 이미 닫힌 예약 `False`(아무것도 안 바뀜) | 구현 |
-| ai 호출 `ai.service.run` | 전부 | — | — | 해당 없음 — U05 |
+| ai 호출 `ai.service.run` | `entry=call`, `call_type=ai.<용도>`(월 비용 규칙 `ai.monthly.cost`·앱이 더한 `ai.*` 규칙) | 제공자 `complete` 앞에 `reserve`(요청 1·토큰·비용 상한), 뒤에 `settle`(응답을 잃으면 예약액, 요청이 나가지 않았으면 `release`). 대체 모델은 새 예약. 바깥 `atomic` 밖에서만 | `AiRun` `budget_exceeded` + `AiBudgetExceeded`(`UsageLimitExceeded` 하위, 429 + `Retry-After`) — 제공자 호출 0 | 구현 |
 | 주기 작업 `usage.expire`·`usage.prune`·`kit_usage expire`·`prune` | — | 만료 확정·카운터 행 정리(테넌트마다) | 없는 테넌트 `CommandError` | 구현 |
 | 관리 명령 `prices-diff`·`recompute` | — | — | — | 해당 없음 — U07 |
 

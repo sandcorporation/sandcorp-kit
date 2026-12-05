@@ -30,9 +30,11 @@ NAMES = {
 def kit(case: Case) -> dict[str, Any]:  # Any: 설정
     ai: dict[str, Any] = {  # Any: 설정
         "ROUTES": case.get("routes", {}),
-        "PRICES": case.get("prices", {}),
     }
-    kit: dict[str, Any] = {"AI": ai}  # Any: 설정
+    kit: dict[str, Any] = {  # Any: 설정
+        "AI": ai,
+        "USAGE": {"PRICES": case.get("prices", {})},
+    }
     if "account" in case:
         kit["ADAPTERS"] = accounts("ai.provider", {case["provider"]: dict(case["account"])})
     return kit

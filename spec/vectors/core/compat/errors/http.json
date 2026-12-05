@@ -214,10 +214,16 @@
         "시험 메시지"
       ],
       "kwargs": {
+        "rule": "ai.monthly.cost",
+        "window": "month",
+        "retry_after": 86400,
         "fields": {
           "title": [
             "required"
           ]
+        },
+        "extra": {
+          "ai_run": "01TEST"
         }
       },
       "expect": {
@@ -229,9 +235,14 @@
             "title": [
               "required"
             ]
-          }
+          },
+          "rule": "ai.monthly.cost",
+          "window": "month",
+          "ai_run": "01TEST"
         },
-        "headers": {},
+        "headers": {
+          "Retry-After": "86400"
+        },
         "security": false,
         "signal": 1
       }

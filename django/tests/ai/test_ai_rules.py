@@ -414,8 +414,11 @@ def test_inactive_owner_and_budget_and_prompt_failures(world: World) -> None:
     make_rule(world)
     [budget_run] = fire(world)
     kit = settings.SANDCORP_KIT
-    limited = {**cast(dict[str, object], kit["AI"]), "MONTHLY_LIMIT_KRW": 0}
-    with override_settings(SANDCORP_KIT={**kit, "AI": limited}):
+    usage = {
+        **cast(dict[str, object], kit["USAGE"]),
+        "RULES": [{"key": "ai.monthly.cost", "limit": 0}],
+    }
+    with override_settings(SANDCORP_KIT={**kit, "USAGE": usage}):
         assert rules.process(budget_run.pk).failure == "ai_budget_exceeded"  # type: ignore[union-attr]
     [missing] = rules.fire(EVENT, fields={"status": "x"})
     assert rules.process(missing.pk).failure == "prompt_variable_missing"  # type: ignore[union-attr]
@@ -644,8 +647,11 @@ def _worker_kit(rule: str) -> dict[str, Any]:  # Any: 설정
         return {**kit, "TESTING": False, "ALLOW_FAKE": False, "DEMO_MODE": False}
     ai = dict(kit["AI"])
     ai["ROUTES"] = {**ai["ROUTES"], "classify.booking": ["anthropic:demo-small"]}
-    ai["PRICES"] = {**ai["PRICES"], "anthropic:demo-small": {"input": 3, "output": 15}}
     kit["AI"] = ai
+    kit["USAGE"] = {
+        **kit["USAGE"],
+        "PRICES": {**kit["USAGE"]["PRICES"], "anthropic:demo-small": {"input": 3, "output": 15}},
+    }
     if rule == "demo_remote":
         kit["DEMO_MODE"] = True
     else:  # unknown_adapter — 구조 규칙

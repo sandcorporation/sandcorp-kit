@@ -78,6 +78,10 @@ ENTRANCES = {
         "test_usage_reservation.py::test_the_expire_and_prune_jobs_are_registered_and_run_the_same_work",
         "test_usage_reservation.py::test_the_commands_sweep_one_tenant_or_all",
     ),
+    "ai 호출 `ai.service.run`": (
+        "../ai/test_ai_run.py::test_run_records_version_usage_cost",
+        "../ai/test_ai_run.py::test_over_limit_calls_nothing",
+    ),
     "`GET /kit/usage/limits`": (
         "test_usage_limits_http.py::test_limits_list_shows_values_sources_and_the_current_counter",
         "test_usage_limits_http.py::test_limits_list_needs_the_read_scope",
@@ -86,7 +90,6 @@ ENTRANCES = {
 
 # 입구 → 해당 없음인 이유(이 티켓에는 없는 입구)
 LATER = {
-    "ai 호출 `ai.service.run`": "해당 없음 — U05",
     "관리 명령 `prices-diff`·`recompute`": "해당 없음 — U07",
 }
 
