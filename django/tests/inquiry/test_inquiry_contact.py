@@ -108,6 +108,27 @@ def test_contact_that_reads_as_email_or_phone_fills_that_column_and_stays(
     assert (row.email, row.phone, row.contact) == (email, phone, text.strip())
 
 
+# 0.9.0 이 이메일·전화를 필수로 조여 채택 앱의 기존 자유 글 연락처를 거절했고 0.9.1 에서 고쳤다.
+# 검증기를 다시 조일 때 이 표본(가짜 값)이 먼저 통과해야 한다 — 읽히지 않아도 원문 그대로 받는다.
+_LEGACY_FREE_TEXT = [
+    "카톡 hong_gd",
+    "평일 저녁 010-1234-5678 로 전화 주세요",
+    "hong at example dot com",
+    "인스타 @hong_gd / 문자 가능",
+    "02-123-4567 (내선 12)",
+    "연락처는 본문에 적었습니다",
+    "ＨＯＮＧ＠ｅｘａｍｐｌｅ．ｃｏｍ",
+]
+
+
+@pytest.mark.parametrize("text", _LEGACY_FREE_TEXT, ids=range(len(_LEGACY_FREE_TEXT)))
+def test_old_free_text_contacts_from_adopting_apps_are_still_accepted_as_is(
+    in_hanbit: Sites, text: str
+) -> None:
+    row = row_of(received(only(contact=text), ip=IP).pk)
+    assert row.contact == text.strip()
+
+
 def test_the_given_email_or_phone_is_never_overwritten_by_the_contact(in_hanbit: Sites) -> None:
     row = row_of(received(only(email=EMAIL, contact="other@example.com"), ip=IP).pk)
     assert (row.email, row.phone, row.contact) == (EMAIL, "", "other@example.com")

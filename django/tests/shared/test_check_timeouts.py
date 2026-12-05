@@ -123,3 +123,36 @@ def test_workflow_without_any_job_fails() -> None:
 def test_main_exits_nonzero_when_a_folder_file_has_no_jobs(tmp_path: Path) -> None:
     (tmp_path / "a.yml").write_text("on: push\n", encoding="utf-8")
     assert check.main([str(tmp_path)]) == 1
+
+
+# --- 시험 마감(KIT_TEST_DEADLINE)은 작업 한도보다 앞선다, 값은 한 곳 ---
+
+_DEADLINE_LINE = '          echo "KIT_TEST_DEADLINE=$(( $(date +%s) + {secs} ))" >> "$GITHUB_ENV"\n'
+
+
+def _deadline_wf(env_secs: str | None, used: str, minutes: int = 10) -> str:
+    env = f'env:\n  KIT_DEADLINE_SECS: "{env_secs}"\n' if env_secs is not None else ""
+    return (
+        f"on: push\n{env}jobs:\n  a:\n    runs-on: ubuntu-24.04\n    timeout-minutes: {minutes}\n"
+        f"    steps:\n      - run: |\n{_DEADLINE_LINE.format(secs=used)}"
+    )
+
+
+def test_deadline_at_or_over_the_job_limit_is_flagged() -> None:
+    assert _codes(_deadline_wf("600", "KIT_DEADLINE_SECS")) == ["-:T006"]
+    assert _codes(_deadline_wf("581", "KIT_DEADLINE_SECS")) == ["-:T006"]
+    assert _codes(_deadline_wf("580", "KIT_DEADLINE_SECS", minutes=9)) == ["-:T006"]
+
+
+def test_deadline_with_margin_from_the_single_env_value_passes() -> None:
+    assert _codes(_deadline_wf("580", "KIT_DEADLINE_SECS")) == []
+
+
+def test_deadline_number_written_in_a_step_or_missing_env_is_flagged() -> None:
+    assert _codes(_deadline_wf("580", "580")) == ["-:T005"]
+    assert _codes(_deadline_wf(None, "KIT_DEADLINE_SECS")) == ["-:T005"]
+
+
+def test_workflow_without_a_deadline_is_not_asked_for_one() -> None:
+    text = "on: push\njobs:\n  a:\n    runs-on: x\n    timeout-minutes: 10\n    steps: []\n"
+    assert _codes(text) == []

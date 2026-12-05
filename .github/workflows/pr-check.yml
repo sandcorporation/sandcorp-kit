@@ -20,6 +20,8 @@ concurrency:
 
 env:
   TEST_CPU_LIMIT: "1.5"
+  # 시험 마감(KIT_TEST_DEADLINE) = 작업 시작 + 이 초. 작업 한도(10분)보다 20초 앞 — tools/check_timeouts.py 가 지킨다.
+  KIT_DEADLINE_SECS: "580"
 
 # 지원 행렬: docs/design.md §3. DB 서버는 시험용이며 러너 안에서만 열린다(비밀번호 없음).
 jobs:
@@ -103,12 +105,12 @@ jobs:
       # DB 는 서비스 컨테이너 대신 첫 단계에서 백그라운드로 띄워 설치·정적 검사와 겹친다(이미지 받기·기동
       # 10초가 사라진다). 자료 폴더는 tmpfs·fsync 끔 — 트랜잭션 시험의 teardown(flush 의 TRUNCATE)이
       # 1초 → 0.1초, 시험 DB 만들기 6초 → 2.4초(로컬 실측). 시험은 유닉스 소켓으로 붙는다(질의마다 TCP 보다
-      # 짧다, #161). 시험 마감(KIT_TEST_DEADLINE, conftest)은 작업 한도(10분)보다 20초 앞(580초) — 잘리기 전에 멈춰
+      # 짧다, #161). 시험 마감(KIT_TEST_DEADLINE, conftest)은 작업 한도(10분)보다 20초 앞(env KIT_DEADLINE_SECS) — 잘리기 전에 멈춰
       # 느린 시험 목록·junit 을 남긴다.
       - name: DB 띄우기(백그라운드)
         working-directory: .
         run: |
-          echo "KIT_TEST_DEADLINE=$(( $(date +%s) + 580 ))" >> "$GITHUB_ENV"  # 한도 10분 - 20초
+          echo "KIT_TEST_DEADLINE=$(( $(date +%s) + KIT_DEADLINE_SECS ))" >> "$GITHUB_ENV"
           mkdir -m 777 "$RUNNER_TEMP/dbsock"
           echo "DB_HOST=$RUNNER_TEMP/dbsock" >> "$GITHUB_ENV"
           (docker run -d --name ci-db --network host --tmpfs /var/lib/postgresql/data \
@@ -257,7 +259,7 @@ jobs:
       - name: DB 띄우기(백그라운드)
         working-directory: .
         run: |
-          echo "KIT_TEST_DEADLINE=$(( $(date +%s) + 580 ))" >> "$GITHUB_ENV"  # 한도 10분 - 20초
+          echo "KIT_TEST_DEADLINE=$(( $(date +%s) + KIT_DEADLINE_SECS ))" >> "$GITHUB_ENV"
           mkdir -m 777 "$RUNNER_TEMP/dbsock"
           echo "DB_HOST=$RUNNER_TEMP/dbsock/mysqld.sock" >> "$GITHUB_ENV"
           (docker run -d --name ci-db --network host --tmpfs /var/lib/mysql \
@@ -441,7 +443,7 @@ jobs:
         env:
           REDIS_IMAGE: mirror.gcr.io/library/redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         run: |
-          echo "KIT_TEST_DEADLINE=$(( $(date +%s) + 580 ))" >> "$GITHUB_ENV"  # 한도 10분 - 20초
+          echo "KIT_TEST_DEADLINE=$(( $(date +%s) + KIT_DEADLINE_SECS ))" >> "$GITHUB_ENV"
           (docker run -d --name ci-redis --network host "$REDIS_IMAGE" --save "" --appendonly no >"$RUNNER_TEMP/ci-redis.log" 2>&1 &)
       - name: apt 설치(백그라운드)
         working-directory: .
