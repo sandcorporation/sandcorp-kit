@@ -15,7 +15,6 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from django.core.checks import run_checks
 from django.db import connection, transaction
-from django.db.migrations.executor import MigrationExecutor
 from django.test import Client, override_settings
 
 from sandcorp_kit.audit.models import AuditEvent
@@ -391,20 +390,6 @@ def test_purge_job_is_registered_and_drops_only_expired_rows_of_the_tenant(sites
             assert SubmitAttempt.objects.count() == 1
         with with_tenant(sites.dasom):
             assert SubmitAttempt.objects.count() == 1  # 다른 테넌트의 행은 그 테넌트 몫
-
-
-@pytest.mark.django_db(transaction=True)
-def test_attempt_table_migration_rolls_back_and_forward() -> None:
-    executor = MigrationExecutor(connection)
-    try:
-        executor.migrate([("kit_inquiry", "0002_sealed_unreadable")])
-        names = connection.introspection.table_names()
-        assert "kit_inquiry_submitattempt" not in names
-        assert "kit_inquiry_inquiry" in names  # 앞 표는 그대로
-    finally:
-        executor = MigrationExecutor(connection)
-        executor.migrate(executor.loader.graph.leaf_nodes("kit_inquiry"))
-    assert "kit_inquiry_submitattempt" in connection.introspection.table_names()
 
 
 # --- 동시 경합(PostgreSQL·MySQL) ---

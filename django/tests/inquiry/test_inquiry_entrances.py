@@ -224,9 +224,14 @@ def test_a_non_member_cannot_read_another_tenants_list(sites: Sites) -> None:
 def test_migration_rolls_back_and_forward() -> None:
     executor = MigrationExecutor(connection)
     try:
+        executor.migrate([("kit_inquiry", "0002_sealed_unreadable")])  # 접수 시도 표만 되돌린다
+        names = connection.introspection.table_names()
+        assert "kit_inquiry_submitattempt" not in names and "kit_inquiry_inquiry" in names
+        executor = MigrationExecutor(connection)  # 적용 기록을 다시 읽는다
         executor.migrate([("kit_inquiry", None)])
         assert "kit_inquiry_inquiry" not in connection.introspection.table_names()
     finally:
         executor = MigrationExecutor(connection)
         executor.migrate(executor.loader.graph.leaf_nodes("kit_inquiry"))
-    assert "kit_inquiry_inquiry" in connection.introspection.table_names()
+    names = connection.introspection.table_names()
+    assert "kit_inquiry_inquiry" in names and "kit_inquiry_submitattempt" in names
