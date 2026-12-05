@@ -106,6 +106,25 @@ def test_robots_blocks_everything_and_responses_are_noindex(public: dict[str, ob
     assert browser.get("/api/demo/status")["X-Robots-Tag"] == "noindex, nofollow"
 
 
+def test_home_is_the_first_screen_with_one_login_button_per_demo_account(
+    public: dict[str, object],
+) -> None:
+    browser = _browser()
+
+    page = browser.get("/")
+    html = page.content.decode()
+
+    assert page.status_code == 200 and page["X-Robots-Tag"] == "noindex, nofollow"
+    assert "csrftoken" in page.cookies  # 쓰기(로그인) 요청이 실을 토큰
+    assert re.findall(r'data-demo-login="(\w+)"', html) == list(conf.ACCOUNTS)
+    assert f'data-password="{PASSWORD}"' in html
+    assert "/kit/auth/login/" in html and "/dashboard" in html
+
+
+def test_home_does_not_exist_outside_the_public_demo() -> None:
+    assert _browser().get("/").status_code == 404
+
+
 def test_next_reset_is_04_kst() -> None:
     from datetime import datetime
     from zoneinfo import ZoneInfo

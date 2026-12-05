@@ -3,6 +3,7 @@
 import os
 import re
 import shutil
+import socket
 import subprocess
 from pathlib import Path
 
@@ -163,6 +164,74 @@ def test_demo_compose_pulls_the_image_and_binds_one_configurable_address() -> No
     assert re.search(r"env_file: !override\n\s+- \$\{KIT_ENV_FILE:\?", text)
 
 
+def _code(text: str) -> str:
+    """주석을 뺀 본문 — 주석에 적은 설명이 판정에 끼지 않게."""
+    return re.sub(r"^\s*#.*$", "", text, flags=re.M)
+
+
+def test_demo_compose_keeps_the_worker_beat_and_the_daily_reset_on() -> None:
+    base = (ROOT / "ops/django/compose.yml").read_text(encoding="utf-8")
+    public = (ROOT / "ops/django/compose.public.yml").read_text(encoding="utf-8")
+    demo = (ROOT / "ops/django/compose.demo.yml").read_text(encoding="utf-8")
+
+    # 워커는 kit_worker(박동을 쓰고 예약 작업 `demo.public.reset` 을 돈다)이고 겹침이 안 바꾼다.
+    assert "command: python manage.py kit_worker" in _job(base, "worker")
+    assert "command:" not in _job(public, "worker") + _job(demo, "worker")
+    # 공개 모드가 켜져야 초기화 작업이 일한다(`conf.enabled()`) — 워커도 같은 환경을 받는다.
+    assert "environment: *public" in _job(public, "worker") and "DEMO_PUBLIC" in public
+    # 워커는 자기 박동이 90초 안일 때만 건강하고, 감시는 그것이 건강해진 뒤에 뜬다 —
+    # 새 데이터베이스에서 감시가 박동보다 먼저 돌아 「박동이 한 번도 없다」를 알리지 않게.
+    assert "WorkerHeartbeat" in _job(base, "worker") and "healthcheck:" in _job(base, "worker")
+    assert "worker: {condition: service_healthy}" in _job(base, "watchdog")
+
+
+def test_worker_healthcheck_passes_only_with_its_own_fresh_beat(
+    django_db_setup: None, db: None
+) -> None:
+    from datetime import timedelta
+
+    from sandcorp_kit.core.clock import now
+    from sandcorp_kit.core.models import WorkerHeartbeat
+
+    base = (ROOT / "ops/django/compose.yml").read_text(encoding="utf-8")
+    folded = _job(base, "worker").split("- >-\n", 1)[1].split("\n      interval", 1)[0]
+    probe = " ".join(line.strip() for line in folded.splitlines())
+
+    def run() -> int:
+        with pytest.raises(SystemExit) as done:
+            exec(probe, {})  # 컨테이너가 `python -c` 로 돌리는 그 한 줄
+        return int(str(done.value.code))
+
+    me = socket.gethostname()
+    assert run() == 1  # 박동 없음
+    WorkerHeartbeat.objects.create(worker_id=f"other:{1}", at=now())
+    assert run() == 1  # 다른 컨테이너의 박동은 세지 않는다
+    WorkerHeartbeat.objects.create(worker_id=f"{me}:1", at=now() - timedelta(seconds=120))
+    assert run() == 1  # 오래된 박동
+    WorkerHeartbeat.objects.filter(worker_id=f"{me}:1").update(at=now())
+    assert run() == 0
+
+
+def test_demo_watchdog_skips_the_backup_check_and_other_services_keep_the_setting() -> None:
+    public = (ROOT / "ops/django/compose.public.yml").read_text(encoding="utf-8")
+    base = (ROOT / "ops/django/compose.yml").read_text(encoding="utf-8")
+
+    assert 'KIT_BACKUP_STATUS_FILE: ""' in _job(public, "watchdog")
+    for service in ("migrate", "app", "worker"):  # `kit_check --deploy` 는 백업 설정을 요구한다
+        assert "KIT_BACKUP_STATUS_FILE" not in _job(public, service)
+    assert "KIT_BACKUP_STATUS_FILE: /backup/status.json" in base  # 다른 겹침은 그대로
+
+
+def test_watchdog_without_backup_status_file_reports_no_backup_problem(settings: object) -> None:
+    from sandcorp_kit.core import watchdog
+    from sandcorp_kit.core.clock import now
+
+    kit = {k: v for k, v in settings.SANDCORP_KIT.items() if k != "BACKUP"}  # type: ignore[attr-defined]
+    settings.SANDCORP_KIT = kit  # type: ignore[attr-defined]
+
+    assert watchdog.check_backup(now()) == []
+
+
 def _script() -> str:
     return DEPLOY.read_text(encoding="utf-8")
 
@@ -190,6 +259,25 @@ def test_deploy_script_exit_codes_are_zero_one_and_two() -> None:
     # 교체(swap) 뒤의 실패는 모두 2 — 되돌림 성공·실패·되돌릴 앞 이미지 없음.
     after_swap = code[code.index('step "교체"') :]
     assert "exit 1" not in after_swap and after_swap.count("exit 2") == 3
+
+
+def test_deploy_script_judges_health_by_container_healthchecks_not_a_host_address() -> None:
+    # Jenkins 실행기는 호스트가 아니라 컨테이너 안에서 돈다 — 그 안의 127.0.0.1 은 호스트가 아니다.
+    text = _script()
+    code = _code(text).split("set -euo pipefail")[1]
+
+    assert "curl" not in code and "KIT_DEMO_HEALTH" not in text and "wget" not in code
+    assert "http://" not in code and "$KIT_DEMO_PORT/" not in code
+    # 컨테이너의 healthcheck 상태(app 은 /healthz, worker 는 박동)를 본다. 기다림은 `up --wait`.
+    healthy = re.search(r"^healthy\(\) \{\n(.*?)^\}", code, re.M | re.S)
+    assert healthy and ".State.Health.Status" in healthy.group(1)
+    assert "for service in app worker" in healthy.group(1)
+    # 교체와 되돌림이 같은 swap(= up --wait 뒤 healthy)을 쓴다.
+    assert re.search(r"^swap\(\) \{.*--wait --wait-timeout .*&& healthy; \}$", code, re.M)
+    assert code.count("if swap; then") == 2
+    # app 서비스의 healthcheck 가 컨테이너 안에서 /healthz 를 본다.
+    app = _job((ROOT / "ops/django/compose.yml").read_text(encoding="utf-8"), "app")
+    assert "127.0.0.1:8000/healthz" in app
 
 
 def test_deploy_script_failure_output_leaks_no_path_address_or_logs() -> None:

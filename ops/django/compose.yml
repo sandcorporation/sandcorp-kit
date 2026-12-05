@@ -72,6 +72,24 @@ services:
     volumes:
       - storage:/data/storage
       - ledger:/data/ledger
+    # 이 워커가 박동을 쓰고(30초마다) 90초 안이면 건강하다 — 첫 박동 전에 감시가 「박동 없음」을 알리지 않게
+    # 감시는 이것이 건강해진 뒤에 뜬다. 박동은 시계 주입(`core.clock`)을 따른다.
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import datetime, socket, sys, django; django.setup();
+          from sandcorp_kit.core.clock import now;
+          from sandcorp_kit.core.models import WorkerHeartbeat;
+          beats = WorkerHeartbeat.objects.filter(worker_id__startswith=socket.gethostname() + ':',
+          at__gte=now() - datetime.timedelta(seconds=90));
+          sys.exit(0 if beats.exists() else 1)
+      interval: 10s
+      timeout: 10s
+      retries: 6
+      start_period: 30s
 
   # 워커와 다른 컨테이너 — 워커가 죽어도 알린다. 백업 폴더는 읽기만(`status.json`).
   watchdog:
@@ -80,6 +98,7 @@ services:
     restart: always
     depends_on:
       migrate: {condition: service_completed_successfully}
+      worker: {condition: service_healthy}
     volumes:
       - watchdog-state:/state
       - ${KIT_BACKUP_DIR:-./backups}:/backup:ro

@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# 공개 데모 이미지를 받아 교체한다: 받기 → 데이터베이스 → 마이그레이션·시드·데모 점검 → 교체 → 헬스 확인.
+# 공개 데모 이미지를 받아 교체한다: 받기 → 데이터베이스 → 마이그레이션·시드·데모 점검 → 교체(컨테이너 헬스를 기다린다).
 # 헬스가 실패하면 앞에 떠 있던 이미지로 되돌린다. 운영 서버에서는 빌드하지 않는다.
 # Jenkinsfile(sandcorpDeploy)이 배포 에이전트에서 부른다. compose 파일은 체크아웃(이 스크립트 옆)의 것이고,
 # 설정(비밀값)은 KIT_DEMO_DIR(Jenkins 전역 변수, 필수 — 기본값 없음)의 .env 를 compose 에 --env-file 로 넘긴다.
 # 다른 앱이 쓰는 전역 변수와 섞이지 않게 이 앱 전용 이름만 읽는다.
+# 헬스는 컨테이너 기준이다 — 앱의 /healthz(compose 의 app healthcheck)와 워커 박동(worker healthcheck).
+# Jenkins 실행기는 호스트가 아니라 컨테이너 안에서 돌 수 있어 호스트 포트(127.0.0.1:<포트>)로는 닿지 않는다.
 #
 #   APP_IMAGE=<이미지 참조> ops/django/deploy-demo.sh      (Jenkins 가 준다. KIT_IMAGE 도 된다)
 #   ops/django/deploy-demo.sh <이미지 참조>                 예) <레지스트리>/<이름>:<커밋 sha>
@@ -13,8 +15,7 @@
 #   KIT_PROJECT      compose 프로젝트 이름(기본 kit-demo). 바꾸면 떠 있는 묶음과 다른 묶음이 생긴다.
 #   KIT_DEMO_BIND    앱 포트를 여는 호스트 주소(기본 127.0.0.1). 모든 인터페이스(0.0.0.0)는 거부한다.
 #   KIT_DEMO_PORT    앱 포트(기본 18700)
-#   KIT_DEMO_HEALTH  헬스 확인 주소(기본 http://<바인드 주소>:<포트>/healthz)
-#   KIT_DEMO_WAIT    헬스 확인을 기다리는 초(기본 90)
+#   KIT_DEMO_WAIT    교체한 컨테이너가 healthy 가 되기를 기다리는 초(기본 90)
 #
 # 종료 코드: 0 교체 완료, 1 교체 전에 실패(떠 있던 서비스는 그대로),
 #           2 교체 중·뒤에 실패(앞 이미지로 되돌리는 데 성공했든 못 했든 — 어느 쪽인지는 출력의 마지막 줄을 본다).
@@ -47,19 +48,21 @@ export KIT_DEMO_BIND="${bind:-127.0.0.1}" KIT_DEMO_PORT="${port:-18700}"
 case "$KIT_DEMO_BIND" in
   0.0.0.0 | :: | "[::]") echo "KIT_DEMO_BIND 에 모든 인터페이스는 쓰지 않는다" >&2; exit 1 ;;
 esac
-health="${KIT_DEMO_HEALTH:-http://${KIT_DEMO_BIND}:${KIT_DEMO_PORT}/healthz}"
 wait_seconds="${KIT_DEMO_WAIT:-90}"
 
 step() { echo "== $*"; }
 [ -n "${KIT_TRUSTED_PROXIES:-$(env_value KIT_TRUSTED_PROXIES)}" ] \
   || echo "경고: KIT_TRUSTED_PROXIES 가 비어 있다 — 앞단 프록시 뒤의 방문자가 모두 한 IP 로 보여 한도가 함께 걸린다" >&2
 
-# 헬스: 앱이 /healthz 에 200 을 줄 때까지 기다린다.
+# 헬스: 교체한 app·worker 컨테이너의 healthcheck 가 healthy 인가(docker inspect — 호스트 포트에 붙지 않는다).
+# 기다림은 swap 의 `up --wait` 가 한다 — 여기는 그 결과를 한 번 확인할 뿐이다(unhealthy 면 바로 실패).
 healthy() {
-  local deadline=$((SECONDS + wait_seconds))
-  until curl -fsS -o /dev/null --max-time 3 "$health"; do
-    [ $SECONDS -lt "$deadline" ] || return 1
-    sleep 2
+  local service container state
+  for service in app worker; do
+    container="$("${compose[@]}" ps -q "$service" 2>/dev/null | head -1)"
+    [ -n "$container" ] || return 1
+    state="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$container" 2>/dev/null)" || return 1
+    [ "$state" = healthy ] || return 1
   done
 }
 
@@ -81,8 +84,8 @@ step "마이그레이션·시드·데모 점검"
 "${compose[@]}" run --rm --no-deps migrate || { echo "마이그레이션·점검 실패 — 교체하지 않았다" >&2; exit 1; }
 
 step "교체"
-swap() { "${compose[@]}" up -d --no-build --no-deps --wait --wait-timeout "$wait_seconds" app worker watchdog; }
-if swap && healthy; then
+swap() { "${compose[@]}" up -d --no-build --no-deps --wait --wait-timeout "$wait_seconds" app worker watchdog && healthy; }
+if swap; then
   echo "== 완료: $image"
   exit 0
 fi
@@ -94,7 +97,7 @@ if [ -z "$previous" ] || [ "$previous" = "$image" ]; then
 fi
 step "앞 이미지로 되돌림"
 export KIT_IMAGE="$previous"
-if swap && healthy; then
+if swap; then
   echo "되돌렸다: $previous" >&2
   exit 2
 fi
