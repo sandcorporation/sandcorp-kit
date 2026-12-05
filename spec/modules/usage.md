@@ -2,7 +2,7 @@
 
 설계 근거는 design.md M17. 오류 계약표는 [`core.md`](core.md) 「오류」, 이벤트는 [`events.md`](../events.md).
 
-Django 앱 `sandcorp_kit.usage`(라벨 `kit_usage`). 호출 하나를 일 버킷에 쌓고(`record`), 한도 규칙의 카운터로 막는다(`@usage_limited`·`check`). 호출 앞에 상한을 잡고 뒤에 확정하는 예약·정산(`reserve`·`settle`)도 있다. 이 문서는 **지금 구현된 범위**를 적는다 — ai 합침·이식·단가 대조는 뒤 티켓에서 이 문서에 더해진다(M17 절 참고).
+Django 앱 `sandcorp_kit.usage`(라벨 `kit_usage`). 호출 하나를 일 버킷에 쌓고(`record`), 한도 규칙의 카운터로 막는다(`@usage_limited`·`check`). 호출 앞에 상한을 잡고 뒤에 확정하는 예약·정산(`reserve`·`settle`)도 있다. ai 월 예산(`ai.monthly.cost`)을 이 모듈이 맡는다(「예약·정산·정리」·「ai 데이터 이전」). 비용은 USD 로 저장하고 원화는 표시 때만 곱한다.
 
 ## 설정
 
@@ -314,6 +314,8 @@ record(principal, *, call_type, model, provider=None, usage=Usage(input=0, outpu
 
 같은 경로를 미들웨어와 `@usage_limited` 가 같은 규칙으로 두 번 세지 않게 한다 — 규칙의 `call_types` 로 가르거나 한쪽만 쓴다.
 
+LLM 제공자의 `complete` 를 부르는 길은 키트 안에서 `ai/service.py` 한 곳이다 — 그 앞뒤에 `reserve`·`settle` 이 있다. 소스를 AST 로 훑어 지키는 시험이 `django/tests/usage/test_entrances_ast.py` 다(제공자 호출이 늘면 입구 표와 시험에 먼저 더한다).
+
 ## 오류
 
 `UnpricedModel(KitConfigError)` — 비용 hard 규칙이 걸린 호출의 모델에 단가가 없다(`reserve`). 배포 설정의 잘못이라 호출을 다시 보내도 같다 — `USAGE["PRICES"]` 에 넣는다.
@@ -336,6 +338,8 @@ record(principal, *, call_type, model, provider=None, usage=Usage(input=0, outpu
 
 관리 화면 없이 HTTP 로: 원장(`admin`)이 `PUT /kit/usage/limits/chat.tenant.day` 로 한 학원의 하루 한도를 올리면 그 학원만 통과하고(다른 학원은 그대로 429) 다음 호출부터 적용되며 감사가 한 행 남는다. 강사(`staff`)는 403, AI 주체의 쓰기는 `NotPermitted`. `GET /kit/usage/summary?group_by=call_type,model,date` 는 용도·모델·날짜별 합과 `unpriced_requests` 를 낸다. 시나리오: `example/tests/test_usage_limits_scenario.py`.
 
+한 바퀴(시나리오 13): `example/tests/test_usage_scenario.py` 가 AI 요약·단가 없는 호출 → 요약 합 → 방문자 분당 한도 429 → 원장의 값 올림(한 학원만 통과, 감사 한 행, AI 주체 거부) → 월 비용 한도 직전 `budget_exceeded` + 429(제공자 호출 0) → 정산이 오지 않은 호출의 만료 확정(`estimated_cost_usd`, `AiRun` `error`) → 가격 대조(표는 그대로)·다시 계산(dry-run 쓰기 0, `--apply` 는 비용만)을 한 시험으로 지난다. 옛 원화 모양 데이터를 이전한 뒤 같은 달 합이 USD 로 맞는지는 마이그레이션을 되돌렸다 올려야 해서 `example/tests/test_usage_migration_demo.py` 가 맡는다. `manage.py demo_seed` 는 지난 사흘의 사용량(`usage.record` — 단가표에 없는 모델 한 종류 포함)을 일 버킷에 채운다. `kit_check` 는 `usage.price_source`·`usage.exporter` 바인딩과 `ALLOW_FAKE`(`kit_core.E151`·`E152`)를 보고, `manage.py check` 는 `kit_usage.E001`–`E004` 를 낸다(`tests/usage/test_usage_kit_check.py`).
+
 ## 시험 기준
 
-위치 `django/tests/usage/`. 벡터(`usage/cost`·`usage/window`), 기록·단가 없는 모델·막지 않음·입력 검사, 규칙 합치기·`kit_usage.E001`·`E002`·`E003`·`E004`, 범위·창·soft(`test_usage_scopes`), 입구마다 성공·거부(`test_entrances`·`test_usage_http`·`test_usage_mcp`), 캐시 길(`test_usage_cache` — 캐시 오류 닫힘·soft 한 번 경보·거절도 셈), 여러 카운터의 순서·롤백(`test_usage_atomic`), 테넌트 값(`test_usage_limits` — 읽기 순서·A 만 통과·권한 행렬·감사 한 행과 롤백·`version` 충돌·검사·신호·soft 경보 한 번)과 조회·명령(`test_usage_limits_http`), 예약·정산·정리(`test_usage_reservation` — 전이표 벡터·넘침 없음·롤백·`holds` 없는 예약·`charge_reserved`·이중 정산·만료와 정산의 결정적 겹침 두 순서·`UnpricedModel`·바깥 `atomic`·`prune`·`reconcile`·격리·명령·작업)와 예약 경합(`test_usage_reservation_race` — 한도 직전 동시 예약 10건 장벽·두 카운터 반대 순서 교착이 `Transient`), 테넌트 격리, 마이그레이션 되돌림, ai 데이터 이전(`django/tests/ai/test_usage_migration.py` — 이전·비율 없음·옛 pending·기존 카운터·저장된 비율·이어 돌리기·`0007` 직전 지문 검사와 `aborted`·되돌림·다시 앞으로·`kit_ai` 없는 설치), 경합(PostgreSQL·MySQL 에서 `record` 20 동시 → 합 20, 한도 N 에 동시 M 호출 → 정확히 N 통과, 두 카운터 동시 → 둘 다 정확히, 첫 `set_limit` 동시 20 → 행 하나·판 20·감사 20, `version=0` 동시 → 정확히 하나, soft 동시 호출 → 경보 정확히 한 번; SQLite 는 순차 시험만).
+위치 `django/tests/usage/`. 벡터(`usage/cost`·`usage/window`), 기록·단가 없는 모델·막지 않음·입력 검사, 규칙 합치기·`kit_usage.E001`·`E002`·`E003`·`E004`, 범위·창·soft(`test_usage_scopes`), 입구마다 성공·거부(`test_entrances`·`test_usage_http`·`test_usage_mcp`)와 제공자 호출 한 곳(`test_entrances_ast`), `kit_check` 바인딩·`ALLOW_FAKE`·점검 `E001`–`E003`(`test_usage_kit_check`), 캐시 길(`test_usage_cache` — 캐시 오류 닫힘·soft 한 번 경보·거절도 셈), 여러 카운터의 순서·롤백(`test_usage_atomic`), 테넌트 값(`test_usage_limits` — 읽기 순서·A 만 통과·권한 행렬·감사 한 행과 롤백·`version` 충돌·검사·신호·soft 경보 한 번)과 조회·명령(`test_usage_limits_http`), 예약·정산·정리(`test_usage_reservation` — 전이표 벡터·넘침 없음·롤백·`holds` 없는 예약·`charge_reserved`·이중 정산·만료와 정산의 결정적 겹침 두 순서·`UnpricedModel`·바깥 `atomic`·`prune`·`reconcile`·격리·명령·작업)와 예약 경합(`test_usage_reservation_race` — 한도 직전 동시 예약 10건 장벽·두 카운터 반대 순서 교착이 `Transient`), 테넌트 격리, 마이그레이션 되돌림, ai 데이터 이전(`django/tests/ai/test_usage_migration.py` — 이전·비율 없음·옛 pending·기존 카운터·저장된 비율·이어 돌리기·`0007` 직전 지문 검사와 `aborted`·되돌림·다시 앞으로·`kit_ai` 없는 설치), 경합(PostgreSQL·MySQL 에서 `record` 20 동시 → 합 20, 한도 N 에 동시 M 호출 → 정확히 N 통과, 두 카운터 동시 → 둘 다 정확히, 첫 `set_limit` 동시 20 → 행 하나·판 20·감사 20, `version=0` 동시 → 정확히 하나, soft 동시 호출 → 경보 정확히 한 번; SQLite 는 순차 시험만).
