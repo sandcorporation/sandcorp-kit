@@ -1,39 +1,51 @@
 #!/usr/bin/env bash
 # 공개 데모 이미지를 받아 교체한다: 받기 → 데이터베이스 → 마이그레이션·시드·데모 점검 → 교체 → 헬스 확인.
 # 헬스가 실패하면 앞에 떠 있던 이미지로 되돌린다. 운영 서버에서는 빌드하지 않는다.
+# Jenkinsfile(sandcorpDeploy)이 배포 에이전트에서 부른다. compose 파일은 체크아웃(이 스크립트 옆)의 것이고,
+# 설정(비밀값)은 DEPLOY_DIR(Jenkins 설정, 없으면 이 스크립트 폴더)의 .env 를 compose 에 --env-file 로 넘긴다.
 #
-#   ops/django/deploy-demo.sh <이미지 참조>          예) <레지스트리>/<이름>:<커밋 sha>
-#   APP_IMAGE=<이미지 참조> ops/django/deploy-demo.sh   (KIT_IMAGE 도 된다)
+#   APP_IMAGE=<이미지 참조> ops/django/deploy-demo.sh      (Jenkins 가 준다. KIT_IMAGE 도 된다)
+#   ops/django/deploy-demo.sh <이미지 참조>                 예) <레지스트리>/<이름>:<커밋 sha>
 #
-# 환경 변수(모두 선택):
+# 환경 변수(모두 선택, .env 에 있어도 된다):
+#   DEPLOY_DIR       .env 가 있는 폴더(기본 이 스크립트 폴더)
 #   KIT_PROJECT      compose 프로젝트 이름(기본 kit-demo). 바꾸면 떠 있는 묶음과 다른 묶음이 생긴다.
-#   KIT_DEMO_PORT    앱이 127.0.0.1 에서 여는 포트(기본 18700). .env 에 있어도 된다.
-#   KIT_DEMO_HEALTH  헬스 확인 주소(기본 http://127.0.0.1:<포트>/healthz)
+#   KIT_DEMO_BIND    앱 포트를 여는 호스트 주소(기본 127.0.0.1). 모든 인터페이스(0.0.0.0)는 거부한다.
+#   KIT_DEMO_PORT    앱 포트(기본 18700)
+#   KIT_DEMO_HEALTH  헬스 확인 주소(기본 http://<바인드 주소>:<포트>/healthz)
 #   KIT_DEMO_WAIT    헬스 확인을 기다리는 초(기본 90)
-# 설정(비밀값)은 ops/django/.env 에 둔다(.env.example 참고) — 이 스크립트는 값을 읽어 찍지 않는다.
 #
-# 종료 코드: 0 교체 완료, 1 교체 전에 실패(떠 있던 서비스는 그대로), 2 교체 뒤 실패하여 앞 이미지로 되돌림,
-#           3 교체 뒤 실패했고 되돌리지도 못함(손으로 본다).
+# 종료 코드: 0 교체 완료, 1 교체 전에 실패(떠 있던 서비스는 그대로),
+#           2 교체 중·뒤에 실패(앞 이미지로 되돌리는 데 성공했든 못 했든 — 어느 쪽인지는 출력의 마지막 줄을 본다).
+# 실패 출력은 공개 PR 댓글에 실릴 수 있다 — 경로·주소·환경 값을 찍지 않는다(앱 로그도 덤프하지 않는다).
 # 마이그레이션은 되돌리지 않는다 — 앞 이미지로 돌아가도 데이터베이스는 새 판 그대로다(데모는 매일 초기화된다).
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 image="${1:-${APP_IMAGE:-${KIT_IMAGE:-}}}"
-[ -n "$image" ] || { echo "쓰는 법: $0 <이미지 참조>  (또는 APP_IMAGE=…)" >&2; exit 1; }
+[ -n "$image" ] || { echo "이미지 참조가 없다(APP_IMAGE 또는 첫 인자)" >&2; exit 1; }
 case "$image" in *[[:space:]]*) echo "이미지 참조에 공백이 있다" >&2; exit 1 ;; esac
-[ -f "$here/.env" ] || { echo "$here/.env 가 없다(.env.example 을 복사해 채운다)" >&2; exit 1; }
+envdir="$(cd "${DEPLOY_DIR:-$here}" 2>/dev/null && pwd)" || { echo "DEPLOY_DIR 에 들어갈 수 없다" >&2; exit 1; }
+envfile="$envdir/.env"
+[ -f "$envfile" ] || { echo "DEPLOY_DIR 에 .env 가 없다" >&2; exit 1; }
 
 export KIT_PROJECT="${KIT_PROJECT:-kit-demo}"
+# compose 의 서비스 env_file 도 같은 파일을 쓴다(compose.demo.yml).
+export KIT_ENV_FILE="$envfile"
 unset COMPOSE_PROJECT_NAME COMPOSE_FILE
-compose=(docker compose
+compose=(docker compose --env-file "$envfile"
   -f "$here/compose.yml" -f "$here/compose.public.yml" -f "$here/compose.demo.yml")
 
 # .env 에서 값 하나(없으면 빈 값). source 하지 않는다 — 값에 쉘 기호가 있어도 안전하다.
-env_value() { sed -n "s/^$1=//p" "$here/.env" | tail -1; }
+env_value() { sed -n "s/^$1=//p" "$envfile" | tail -1; }
 
+bind="${KIT_DEMO_BIND:-$(env_value KIT_DEMO_BIND)}"
 port="${KIT_DEMO_PORT:-$(env_value KIT_DEMO_PORT)}"
-export KIT_DEMO_PORT="${port:-18700}"
-health="${KIT_DEMO_HEALTH:-http://127.0.0.1:${KIT_DEMO_PORT}/healthz}"
+export KIT_DEMO_BIND="${bind:-127.0.0.1}" KIT_DEMO_PORT="${port:-18700}"
+case "$KIT_DEMO_BIND" in
+  0.0.0.0 | :: | "[::]") echo "KIT_DEMO_BIND 에 모든 인터페이스는 쓰지 않는다" >&2; exit 1 ;;
+esac
+health="${KIT_DEMO_HEALTH:-http://${KIT_DEMO_BIND}:${KIT_DEMO_PORT}/healthz}"
 wait_seconds="${KIT_DEMO_WAIT:-90}"
 
 step() { echo "== $*"; }
@@ -74,10 +86,9 @@ if swap && healthy; then
 fi
 
 echo "교체 뒤 헬스 확인 실패" >&2
-"${compose[@]}" logs --tail=40 app >&2 || true
 if [ -z "$previous" ] || [ "$previous" = "$image" ]; then
   echo "되돌릴 앞 이미지가 없다" >&2
-  exit 3
+  exit 2
 fi
 step "앞 이미지로 되돌림"
 export KIT_IMAGE="$previous"
@@ -86,4 +97,4 @@ if swap && healthy; then
   exit 2
 fi
 echo "되돌리기도 실패했다 — 손으로 본다" >&2
-exit 3
+exit 2
