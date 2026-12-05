@@ -51,7 +51,13 @@ def test_draft_runs_light_cells_only() -> None:
     assert set(p.selected) == {"plan", "postgres", "mysql", "extras", "ui"}
     [cell] = json.loads(out["postgres"])
     assert cell.pop("image").startswith("mirror.gcr.io/library/postgres:16@sha256:")
-    assert cell == {"python": "3.13", "django": "6.0", "group": "django60", "db": "16"}
+    assert cell == {
+        "python": "3.13",
+        "django": "6.0",
+        "group": "django60",
+        "db": "16",
+        "scope": "db",
+    }
     assert [r["db"] for r in json.loads(out["mysql"])] == ["8.4"]
     assert json.loads(out["extras"]) == [{"combo": "none", "extras": ""}]
     assert out["web"] == out["vendor"] == out["ops"] == "false"
@@ -568,3 +574,21 @@ def test_workflow_db_cells_overlap_bytecode_and_build_the_database_ahead(
     ]
     assert [cell.index(step) for step in order] == sorted(cell.index(step) for step in order)
     assert "KIT_TEST_DB_BUILD: uv run --no-sync python -W error -m tests.db_template build" in cell
+
+
+@pytest.mark.parametrize("draft", [True, False])
+def test_one_db_cell_runs_the_tests_that_never_touch_the_db(draft: bool) -> None:
+    """DB 칸은 DB 에 닿는 시험만 돈다(`--kit-scope db`). 닿지 않는 시험은 scope 가 all 인 한 칸에서
+    한 번 돈다 — 초안(가벼운 행렬)에서도 그 칸이 있어야 시험이 빠지지 않는다."""
+    out = ci_gate.plan("pull_request", draft, ["django/src/sandcorp_kit/sheets/a.py"]).outputs()
+    cells = [*json.loads(out["postgres"]), *json.loads(out["mysql"])]
+
+    assert [cell["scope"] for cell in cells].count("all") == 1
+    assert {cell["scope"] for cell in cells} == {"all", "db"}
+    assert all("scope" in cell for cell in cells)
+
+
+def test_every_db_cell_passes_its_scope_to_pytest() -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
+
+    assert text.count("--kit-scope ${{ matrix.scope }}") == 2

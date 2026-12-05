@@ -1,6 +1,7 @@
 name: PR 검사
 
 # 문서만 바뀐 PR 은 계획 잡만, 초안 PR 은 가벼운 잡과 경로에 걸린 잡만, 그 밖의 ready PR·main push·수동 실행은 전체 행렬(tools/ci_gate.py).
+# DB 칸은 DB 에 닿는 시험만 돈다(--kit-scope db). DB 없는 시험은 scope 가 all 인 한 칸(MySQL 8.4)에서만 돈다.
 # 모듈 폴더(src·tests)만 바뀐 PR 은 DB 칸의 pytest 가 그 모듈과 그것을 쓰는 모듈·tests/shared 만 돈다(plan 의 pytest_args). 잡·행렬은 그대로.
 on:
   pull_request:
@@ -191,7 +192,7 @@ jobs:
       # 시험끼리 새는지 순서를 바꿔 본다. 시드는 로그 머리(`Using --random-order-seed=…`)에 찍힌다: 실패하면
       # `--random-order-seed=<값>` 으로 재현한다. 순서만 바뀌고 시험·칸은 그대로다.
       - run: >-
-          uv run --no-sync pytest ${{ needs.plan.outputs.pytest_args }} -rs --durations=30 --junitxml=junit.xml --assert=plain
+          uv run --no-sync pytest ${{ needs.plan.outputs.pytest_args }} --kit-scope ${{ matrix.scope }} -rs --durations=30 --junitxml=junit.xml --assert=plain
           ${{ matrix.db == '16' && '--random-order' || '' }}
         env:
           KIT_TEST_WAIT_DB: 127.0.0.1:${{ env.DB_PORT }}
@@ -332,7 +333,7 @@ jobs:
       # 자리에서 상태 파일을 기다린다(KIT_TEST_APT_STATUS, 그 사이 다른 시험이 먼저 돈다, #192). 설치가
       # 실패했으면 그 자리의 시험이 실패한다.
       # `--assert=plain`: assert 재작성(시험 모듈 이백오십여 개의 첫 컴파일)을 끈다(PostgreSQL 칸과 같다, #227).
-      - run: uv run --no-sync pytest ${{ needs.plan.outputs.pytest_args }} -rs --durations=30 --junitxml=junit.xml --assert=plain
+      - run: uv run --no-sync pytest ${{ needs.plan.outputs.pytest_args }} --kit-scope ${{ matrix.scope }} -rs --durations=30 --junitxml=junit.xml --assert=plain
         env:
           KIT_TEST_WAIT_DB: 127.0.0.1:${{ env.DB_PORT }}
           KIT_TEST_APT_STATUS: ${{ runner.temp }}/apt.status

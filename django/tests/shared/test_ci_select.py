@@ -138,6 +138,36 @@ def test_docs_beside_a_module_do_not_force_full(tree: Path) -> None:
     assert _tests(tree, "docs/notes.md", f"{SRC}/sheets/a.py") == ("tests/sheets", "tests/shared")
 
 
+def test_a_module_migration_selects_that_module_and_its_users_only(tree: Path) -> None:
+    (tree / SRC / "sheets" / "migrations").mkdir()
+    (tree / SRC / "sheets" / "migrations" / "0002_x.py").write_text(
+        'dependencies = [("kit_core", "0001_initial")]\n', encoding="utf-8"
+    )
+
+    assert _tests(tree, f"{SRC}/sheets/migrations/0002_x.py") == ("tests/sheets", "tests/shared")
+
+
+def test_a_migration_that_names_another_module_makes_that_module_a_user(tree: Path) -> None:
+    (tree / SRC / "documents" / "migrations").mkdir()
+    (tree / SRC / "documents" / "migrations" / "0001_initial.py").write_text(
+        'dependencies = [("kit_storage", "0001_initial")]\n', encoding="utf-8"
+    )
+
+    assert ci_gate.module_graph(tree)["documents"] >= {"storage"}
+    assert _tests(tree, f"{SRC}/storage/models.py") == (
+        "tests/documents",
+        "tests/storage",
+        "tests/shared",
+    )
+
+
+def test_the_changelog_alone_does_not_force_everything(tree: Path) -> None:
+    assert _tests(tree, "django/CHANGELOG.md", f"{SRC}/sheets/a.py") == (
+        "tests/sheets",
+        "tests/shared",
+    )
+
+
 # ── 선택: 전체가 되는 경우 ────────────────────────────────────────────────────
 
 
@@ -146,8 +176,7 @@ def test_docs_beside_a_module_do_not_force_full(tree: Path) -> None:
     [
         f"{SRC}/core/models.py",  # 코어
         f"{TESTS}/core/test_core_ops.py",
-        f"{SRC}/sheets/migrations/0002_x.py",  # 마이그레이션
-        f"{SRC}/payments/migrations/0001_initial.py",
+        f"{SRC}/core/migrations/0002_x.py",  # 코어 마이그레이션
         f"{TESTS}/shared/test_ci_gate.py",  # 공용 시험
         f"{TESTS}/kit_testapp/models.py",
         f"{TESTS}/settings.py",

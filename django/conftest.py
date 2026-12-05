@@ -114,26 +114,17 @@ def _db_rank(item: pytest.Item) -> int:
     return 0 if uses_db else 2
 
 
-@pytest.hookimpl(trylast=True)
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    """DB 를 안 쓰는 시험을 맨 앞에 둔다 — CI 는 DB 기동·덤프 싣기가 끝나길 기다려야 하는데
-    (MySQL 8.0 은 시험 시작이 PostgreSQL 보다 10초 늦다) 그 동안 DB 없는 시험을 먼저 돌린다.
-    무작위 순서(`--random-order`)를 켜도 pytest-django 의 순서(Django 와 같다: 롤백 시험 →
-    transactional 시험)는 지킨다 — transactional 시험의 flush 가 마이그레이션 자료
-    (`kit_core_opssettings` 전역 행 등)를 지우므로 그 뒤에 도는 롤백 시험이 이 행에 기대면 안 된다.
-    섞는 것은 그 묶음 안에서만이다(안정 정렬이라 섞이지 않은 실행에서는 아무것도 바꾸지 않는다)."""
-
-    # DB 표시 없는 시험 중 맨 뒤: 문서를 렌더링하는 시험(apt 설치를 기다린다)과 시스템 검사를
-    # 돌리는 시험(MySQL 은 서버 판을 물어 연결이 필요한데, 앞 시험이 연결을 열어 둬야 통과한다).
-    def key(item: pytest.Item) -> int:
-        rank = _db_rank(item)
-        if rank != 2:
-            return rank
-        return 2 if _renders_documents(item) or _runs_system_checks(item) else -1
-
-    items.sort(key=key)
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--kit-scope",
+        choices=("all", "db", "nodb"),
+        default=os.environ.get("KIT_TEST_SCOPE", "all"),
+        help="all: 전부 · db: DB 에 닿는 시험만 · nodb: DB 에 닿지 않는 시험만(표시로 가른다)",
+    )
 
 
+# 표시 없이 DB 연결이 필요한 시험: 시스템 검사를 돌리거나(MySQL 은 서버 판을 묻는다) `manage.py` 를
+# 서브프로세스로 띄우는 시험 모듈. 수집 때 `kit_db_connection` 표시를 달아 DB 칸으로 보낸다.
 _CHECK_RUNNERS = (
     "run_checks",
     "readyz",
@@ -156,12 +147,80 @@ def _runs_system_checks(item: pytest.Item) -> bool:
     return _runs_checks_cache[path]
 
 
+def _touches_db(item: pytest.Item) -> bool:
+    return _db_rank(item) != 2 or item.get_closest_marker("kit_db_connection") is not None
+
+
+_scope_counts: list[int] = [0, 0]
+
+
+def pytest_report_collectionfinish(config: pytest.Config) -> str | None:
+    scope = config.getoption("kit_scope")
+    if scope == "all":
+        return None
+    return f"kit-scope {scope}: 도는 시험 {_scope_counts[0]} · 뺀 시험 {_scope_counts[1]}"
+
+
+def _scope_split(
+    items: list[pytest.Item], scope: str
+) -> tuple[list[pytest.Item], list[pytest.Item]]:
+    """(돌릴 것, 뺄 것). DB 에 닿는지는 표시(`_db_rank`)로만 가른다 — 손으로 적은 목록이 없다.
+    DB 칸(`db`)과 DB 없는 쪽(`nodb`)은 서로소이고 합이 전체(`all`)다."""
+    if scope == "all":
+        return items, []
+    run = [item for item in items if _touches_db(item) == (scope == "db")]
+    kept = {id(item) for item in run}
+    return run, [item for item in items if id(item) not in kept]
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """DB 를 안 쓰는 시험을 맨 앞에 둔다 — CI 는 DB 기동·덤프 싣기가 끝나길 기다려야 하는데
+    (MySQL 8.0 은 시험 시작이 PostgreSQL 보다 10초 늦다) 그 동안 DB 없는 시험을 먼저 돌린다.
+    무작위 순서(`--random-order`)를 켜도 pytest-django 의 순서(Django 와 같다: 롤백 시험 →
+    transactional 시험)는 지킨다 — transactional 시험의 flush 가 마이그레이션 자료
+    (`kit_core_opssettings` 전역 행 등)를 지우므로 그 뒤에 도는 롤백 시험이 이 행에 기대면 안 된다.
+    섞는 것은 그 묶음 안에서만이다(안정 정렬이라 섞이지 않은 실행에서는 아무것도 바꾸지 않는다).
+
+    `--kit-scope`(`KIT_TEST_SCOPE`): DB 칸은 DB 에 닿는 시험만, DB 없는 시험은 한 칸에서만 돈다."""
+    for item in items:
+        if _db_rank(item) == 2 and _runs_system_checks(item):
+            item.add_marker("kit_db_connection")
+    before = {item.nodeid for item in items}
+    run, dropped = _scope_split(items, config.getoption("kit_scope"))
+    ran = {item.nodeid for item in run}
+    left = {item.nodeid for item in dropped}
+    if ran | left != before or ran & left:  # 가른 두 쪽의 합이 전체이고 겹치지 않아야 한다
+        raise pytest.UsageError(
+            "--kit-scope 가 시험 집합을 나누지 못했다 — 합이 전체와 다르거나 겹친다"
+        )
+    _scope_counts[:] = [len(run), len(dropped)]
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+    items[:] = run
+
+    # DB 표시 없는 시험 중 맨 뒤: 문서를 렌더링하는 시험(apt 설치를 기다린다)과 DB 연결이 필요한
+    # 시험(앞 시험이 연결을 열어 둬야 통과한다).
+    def key(item: pytest.Item) -> int:
+        rank = _db_rank(item)
+        if rank != 2:
+            return rank
+        late = _renders_documents(item) or item.get_closest_marker("kit_db_connection")
+        return 2 if late else -1
+
+    items.sort(key=key)
+
+
 _db_awaited = False
 
 
 def pytest_configure(config: pytest.Config) -> None:
     """모듈 범위 공유 준비 틀(`tests/shared_rows.py`, #192)을 플러그인으로 건다. 틀이 없는 곳
     (납품 묶음)은 건너뛴다."""
+    config.addinivalue_line(
+        "markers",
+        "kit_db_connection: DB 표시 없이 DB 연결이 필요한 시험(수집 때 달린다) — DB 칸에서 돈다",
+    )
     try:
         from tests import shared_rows as shared
     except ImportError:
