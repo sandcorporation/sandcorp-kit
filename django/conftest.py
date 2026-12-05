@@ -406,6 +406,7 @@ def pytest_runtest_protocol(
         _db_awaited = True
         _wait_db_port()
         _await_file(os.environ.get("KIT_TEST_DB_TEMPLATE_STATUS"), _DB_BUILD_SECONDS)
+        _prestart()
     if _renders_documents(item):
         with contextlib.suppress(RuntimeError):
             _await_documents_runtime()
@@ -742,11 +743,20 @@ def pytest_collection_finish(session: pytest.Session) -> None:
         _load_urlconf()
     _quiet_gc()
     if not session.config.option.collectonly:
-        # DB 와 무관한 긴 준비(서브프로세스)를 시험 DB 를 만드는 동안 먼저 돌리게 하는 자리.
-        for module in {getattr(item, "module", None) for item in session.items}:
-            start = getattr(module, "kit_prestart", None)
-            if callable(start):
-                start()
+        global _prestart_modules
+        _prestart_modules = {getattr(item, "module", None) for item in session.items}
+
+
+_prestart_modules: set[object] = set()
+
+
+def _prestart() -> None:
+    """긴 준비(서브프로세스)를 먼저 띄워 시험과 겹치게 한다. 서브프로세스도 DB 에 연결하므로(MySQL 은
+    검사가 서버 판을 묻는다) DB 기동을 기다린 직후에 띄운다."""
+    for module in _prestart_modules:
+        start = getattr(module, "kit_prestart", None)
+        if callable(start):
+            start()
 
 
 def _load_urlconf() -> None:
