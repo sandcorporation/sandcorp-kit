@@ -17,6 +17,7 @@ SANDCORP_KIT = {
             {"key": "chat.tenant.day", "limit": 50},
         ],
         "DISPLAY_KRW_PER_USD": 1400,              # 선택 — 조회 응답의 표시용 원화 환산(저장·한도는 USD)
+        "MIGRATE_KRW_PER_USD": 1400,              # 이전 때만 — 옛 ai 원화 데이터를 USD 로 옮기는 비율(아래 「ai 데이터 이전」)
         "REQUESTS_BACKEND": "db",                 # 분 창 요청 수 규칙의 길: "db"(기본) | "cache"
         "HTTP": {"ROUTES": [                      # UsageGuardMiddleware 의 경로 표
             {"prefix": "/api/chat", "call_type": "chat",
@@ -34,7 +35,7 @@ SANDCORP_KIT = {
 
 ## 데이터 모델
 
-넷 다 `TenantScoped`(기본 매니저가 테넌트로 거른다, 교차 테넌트 FK 없음).
+모두 `TenantScoped`(기본 매니저가 테넌트로 거른다, 교차 테넌트 FK 없음). 앞 넷 외에 이전 상태 표 `UsageMigration`(아래 「ai 데이터 이전」)이 있다.
 
 ### UsageBucket — 일 집계(보고용)
 
@@ -216,6 +217,31 @@ prune(*, at=None) -> int
 
 **경합 규칙** — 같은 예약을 `settle`·`release`·`expire` 가 동시에 닫으려 해도 예약 행의 조건부 전이를 이긴 한 쪽만 카운터를 쓴다(진 쪽은 `False`·0행이고 아무것도 바뀌지 않는다). 만료가 먼저면 늦은 정산은 `False`, 정산이 먼저면 `expire` 는 그 예약을 건너뛴다(`expired` 에 세지 않는다).
 
+## ai 데이터 이전
+
+옛 `kit_ai` 가 원화(KRW)로 센 월 예산·실행 비용을 USD 로 옮긴다 — `kit_usage.0002_from_ai`(앞 방향·되돌림)와 `kit_ai.0007_drop_krw`(옛 칸·표 제거 + 가드). 두 마이그레이션은 **데이터 이전**이라 새 파일이다. `kit_ai` 가 설치돼 있지 않으면 `0002_from_ai` 는 아무 일도 하지 않고 `kit_ai` 에 걸리지도 않는다.
+
+**순서**(`migrate` 한 번): `kit_usage.0001`(표 다섯 — `UsageMigration` 포함) → `kit_ai.0006_usage_link`(`AiRun.cost_usd`·`usage_reservation` 더하기, 옛 칸·표는 그대로) → `kit_usage.0002_from_ai`(데이터) → `kit_ai.0007_drop_krw`(가드 + `cost_krw`·`reserved_krw` 제거 + `AiBudget` 삭제). `cost_usd` 는 `NOT NULL default 0`(`db_default`)이라 「아직 안 옮긴 행」은 `cost_krw > 0 AND cost_usd = 0` 이다.
+
+**`UsageMigration`** — 테넌트마다 한 행 `(tenant, name="from_ai")` 유일: `status`(`copying`·`done`·`aborted`), `ratio`(원/달러, 소수 6자리 — 이전을 시작할 때 정한 값 하나), `fingerprint`(시작 때 잰 옛 쓰기 지문: 테넌트의 `AiRun` 행 수·원화가 0 이 아닌 행 수·`cost_krw` 합·`reserved_krw` 합·`AiBudget` 행 수·`spent` 합·`reserved` 합), `reason`, `updated_at`. 옮길 행(`AiBudget`, 또는 `cost_krw`·`reserved_krw` 가 0 이 아닌 `AiRun`)이 있으면 `AiRun`·`AiBudget` 행이 있는 모든 테넌트에 만든다.
+
+**멈춘 배포 전용.** 배포 순서: ① 옛 코드의 쓰기를 멈춘다(ai 호출·옛 `ai.settle_stale` 워커 포함) ② 옛 pending `AiRun` 이 정산될 때까지(또는 옛 만료로) 배출한다 ③ 쓰기 정지를 유지한 채 DB 덤프를 뜬다 ④ `USAGE["MIGRATE_KRW_PER_USD"]` 를 정하고 `migrate` ⑤ 새 코드를 띄운다. 옛·새 코드가 같은 DB 에 동시에 쓰는 롤링 이전은 지원하지 않는다(가드가 흔적으로 잡는다).
+
+**환산 비율의 출처.** `USAGE["MIGRATE_KRW_PER_USD"]`(0 보다 큰 수, 소수 6자리까지)가 먼저, 없으면 설정에 **명시된** `AI["KRW_PER_USD"]` 다(코드 기본값은 쓰지 않는다 — 단 옛 키가 남아 있으면 점검 `kit_ai.E301` 이 `migrate` 를 막으므로 실제로는 `MIGRATE_KRW_PER_USD` 로 옮긴다). 표시용 `DISPLAY_KRW_PER_USD` 와 별개다. 정한 비율은 상태 행에 저장하고 재개·되돌림은 **저장된 비율만** 쓴다 — 설정에 비율이 있는데 저장된 것과 다르면 멈춘다(설정을 되돌려 재개하거나 이전을 되돌린 뒤 새 비율로 다시). 설정이 없으면 저장된 값을 쓴다. 상태 행이 없는 되돌림(새 설치에서 쌓인 USD 값을 원화로 되돌림)은 설정 비율이 필요하고 없으면 멈춘다. 올림은 USD 소수 6자리.
+
+**앞 방향.**
+1. 시작 가드 — 쓰기 전에 전부 확인하고 하나라도 걸리면 `RuntimeError`, 아무 표도 안 바뀐다: 상태가 `aborted` 인 행이 있음 · 옮길 행이 있는데 비율이 없거나 0 이하·숫자 아님(「옛 ai 데이터 N행을 옮기려면 `USAGE["MIGRATE_KRW_PER_USD"]` 가 필요하다」 — 옮길 행이 없으면 비율 없이 지나간다) · 옛 pending 예약(`status=pending AND settled_at IS NULL` 인 `AiRun`, `reserved ≠ 0` 인 `AiBudget`) · 상태 행 없는 테넌트에 대상 카운터 `ai.monthly.cost` 가 이미 있음(새 코드가 돈 것) · 저장된 비율과 설정이 다름.
+2. 상태 행 만들기(`copying`·비율·지문) — 커밋.
+3. `AiRun.cost_usd = ceil6(cost_krw / 비율)` — `cost_usd = 0` 인 행만, 행마다 `UPDATE … WHERE pk AND cost_usd = 0`(값은 Python `Decimal`, 1,000행씩 키 순서로 끊어 커밋).
+4. `AiBudget(테넌트, 월)` 마다 카운터 `ai.monthly.cost`(`scope_key="-"`, `window_key` = 그 달, `used = ceil6(spent / 비율)` 마이크로달러, `reserved = 0`, `window_end` = 그 달 끝)를 만든다 — 이미 있으면 덮지 않는다(재개). 테넌트 하나를 끝내면 상태를 `done`.
+옛 pending 을 새 예약으로 잇는 길은 없다. 멈춘 뒤 다시 돌려도 이미 채운 값은 덮지 않는다(`copying` 상태에서 재개).
+
+**`kit_ai.0007` 가드.** 지우기 전에 — `aborted` 행이 있거나 `copying` 이 남았으면 멈춘다. 옛 pending·`AiBudget.reserved ≠ 0`·테넌트 지문이 시작 값과 다르면(= 이전 뒤 옛 writer 가 썼다) **먼저 상태를 `aborted` 로 적어 커밋한 뒤** `RuntimeError` 를 낸다(`atomic = False` 마이그레이션 — 아무것도 지우지 않았고 KRW 원본·USD 산출물은 그대로). 이후 `migrate` 는 `aborted` 를 보고 지문을 다시 잡지 않은 채 같은 오류로 멈춘다 — **자동 복구는 없다**. 복구: 옛 writer 를 멈추고 pending 을 배출한 뒤, 쓰기를 멈춘 상태에서 `migrate` 앞에 뜬 DB 덤프로 되돌려 처음부터 다시 한다(그 덤프 뒤에는 쓰기가 없었으니 잃는 정산이 없다. 멈추기 전에 뜬 덤프는 쓰지 않는다). 그 밖에 `cost_usd` 가 비어 있는(`cost_krw > 0 AND cost_usd = 0`) `AiRun`·맞는 카운터가 없는 `AiBudget` 이 있으면 남은 수를 적어 멈춘다(`aborted` 가 아니다 — 고치고 다시 돌린다).
+
+**되돌림**(`migrate kit_ai 0005` 가 `0007` → `0002_from_ai` → `0006` 순으로). `0007` 되돌림은 칸·표를 다시 만든다(값 0·빈 표). `0002_from_ai` 되돌림: **저장된 비율**을 쓴다(설정이 다르면 멈춤) → 열린 `ai.*` 예약이 있으면 멈춘다(`kit_usage expire` 로 비운 뒤 다시) → 같은 (테넌트, 월) `AiBudget` 이 이미 있으면 덮지 않고 멈춘다 → `AiRun.cost_krw = ceil4(cost_usd × 비율)`(`cost_krw = 0 AND cost_usd > 0` 일 때만) → 카운터 `ai.monthly.cost` 마다 `AiBudget(spent = ceil4(used × 비율), reserved = 0)` → **옮긴 것만** 지운다: `AiRun.usage_reservation` 을 비우고 `ai.monthly.cost` 카운터·`ai.*` 예약·상태 행을 삭제(다른 규칙의 카운터·예약은 그대로). 왕복(KRW → USD → KRW)은 근사다 — 큰 쪽으로만 비율 × 10⁻⁶ + 10⁻⁴ 원 이내(비율 1,400 이면 약 0.0015 원). 다시 앞으로 돌리면 앞 방향의 같은 결과가 나온다.
+
+**앱이 할 일**: 옛 설정 키(`AI` 의 `MONTHLY_LIMIT_KRW`·`PRICES`·`KRW_PER_USD`·`BUDGET_TZ`)를 새 자리로 옮기고(`kit_ai.E301`), `USAGE["MIGRATE_KRW_PER_USD"]` 를 정해 넣고, 위 배포 순서로 `migrate` 한다.
+
 ## 고빈도 요청 제한 길 (`REQUESTS_BACKEND="cache"`)
 
 분 창 요청 수 규칙(훅 `BACKEND_CACHE` 가 켜졌을 때 `window=minute` 인 것)은 DB 가 아니라 `KitCache.incr` 로 센다. 키 `usage:<테넌트>:<규칙 key>:<scope_key>:<창 키>`, TTL = 60초 + 여유 60초. 고정 창이라 **거절된 시도도 센다**(DB 길은 롤백으로 세지 않는다). 일·월·누적 창은 늘 DB 다. 한 호출에 둘이 섞이면 DB 카운터를 먼저, 캐시를 같은 `atomic` 의 마지막에 올린다.
@@ -287,4 +313,4 @@ record(principal, *, call_type, model, provider=None, usage=Usage(input=0, outpu
 
 ## 시험 기준
 
-위치 `django/tests/usage/`. 벡터(`usage/cost`·`usage/window`), 기록·단가 없는 모델·막지 않음·입력 검사, 규칙 합치기·`kit_usage.E001`·`E002`·`E003`·`E004`, 범위·창·soft(`test_usage_scopes`), 입구마다 성공·거부(`test_entrances`·`test_usage_http`·`test_usage_mcp`), 캐시 길(`test_usage_cache` — 캐시 오류 닫힘·soft 한 번 경보·거절도 셈), 여러 카운터의 순서·롤백(`test_usage_atomic`), 테넌트 값(`test_usage_limits` — 읽기 순서·A 만 통과·권한 행렬·감사 한 행과 롤백·`version` 충돌·검사·신호·soft 경보 한 번)과 조회·명령(`test_usage_limits_http`), 예약·정산·정리(`test_usage_reservation` — 전이표 벡터·넘침 없음·롤백·`holds` 없는 예약·`charge_reserved`·이중 정산·만료와 정산의 결정적 겹침 두 순서·`UnpricedModel`·바깥 `atomic`·`prune`·`reconcile`·격리·명령·작업)와 예약 경합(`test_usage_reservation_race` — 한도 직전 동시 예약 10건 장벽·두 카운터 반대 순서 교착이 `Transient`), 테넌트 격리, 마이그레이션 되돌림, 경합(PostgreSQL·MySQL 에서 `record` 20 동시 → 합 20, 한도 N 에 동시 M 호출 → 정확히 N 통과, 두 카운터 동시 → 둘 다 정확히, 첫 `set_limit` 동시 20 → 행 하나·판 20·감사 20, `version=0` 동시 → 정확히 하나, soft 동시 호출 → 경보 정확히 한 번; SQLite 는 순차 시험만).
+위치 `django/tests/usage/`. 벡터(`usage/cost`·`usage/window`), 기록·단가 없는 모델·막지 않음·입력 검사, 규칙 합치기·`kit_usage.E001`·`E002`·`E003`·`E004`, 범위·창·soft(`test_usage_scopes`), 입구마다 성공·거부(`test_entrances`·`test_usage_http`·`test_usage_mcp`), 캐시 길(`test_usage_cache` — 캐시 오류 닫힘·soft 한 번 경보·거절도 셈), 여러 카운터의 순서·롤백(`test_usage_atomic`), 테넌트 값(`test_usage_limits` — 읽기 순서·A 만 통과·권한 행렬·감사 한 행과 롤백·`version` 충돌·검사·신호·soft 경보 한 번)과 조회·명령(`test_usage_limits_http`), 예약·정산·정리(`test_usage_reservation` — 전이표 벡터·넘침 없음·롤백·`holds` 없는 예약·`charge_reserved`·이중 정산·만료와 정산의 결정적 겹침 두 순서·`UnpricedModel`·바깥 `atomic`·`prune`·`reconcile`·격리·명령·작업)와 예약 경합(`test_usage_reservation_race` — 한도 직전 동시 예약 10건 장벽·두 카운터 반대 순서 교착이 `Transient`), 테넌트 격리, 마이그레이션 되돌림, ai 데이터 이전(`django/tests/ai/test_usage_migration.py` — 이전·비율 없음·옛 pending·기존 카운터·저장된 비율·이어 돌리기·`0007` 직전 지문 검사와 `aborted`·되돌림·다시 앞으로·`kit_ai` 없는 설치), 경합(PostgreSQL·MySQL 에서 `record` 20 동시 → 합 20, 한도 N 에 동시 M 호출 → 정확히 N 통과, 두 카운터 동시 → 둘 다 정확히, 첫 `set_limit` 동시 20 → 행 하나·판 20·감사 20, `version=0` 동시 → 정확히 하나, soft 동시 호출 → 경보 정확히 한 번; SQLite 는 순차 시험만).

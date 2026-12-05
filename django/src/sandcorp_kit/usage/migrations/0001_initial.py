@@ -174,4 +174,47 @@ class Migration(migrations.Migration):
                 ],
             },
         ),
+        migrations.CreateModel(
+            name="UsageMigration",
+            fields=[
+                (
+                    "id",
+                    models.BigAutoField(
+                        auto_created=True, primary_key=True, serialize=False, verbose_name="ID"
+                    ),
+                ),
+                ("name", models.CharField(max_length=32)),
+                (
+                    "status",
+                    models.CharField(
+                        choices=[
+                            ("copying", "Copying"),
+                            ("done", "Done"),
+                            ("aborted", "Aborted"),
+                        ],
+                        default="copying",
+                        max_length=16,
+                    ),
+                ),
+                ("ratio", models.DecimalField(decimal_places=6, max_digits=18)),
+                ("fingerprint", models.JSONField(default=dict)),
+                ("reason", models.TextField(blank=True, default="")),
+                ("updated_at", models.DateTimeField()),
+                (
+                    "tenant",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.PROTECT,
+                        related_name="+",
+                        to="kit_core.tenant",
+                    ),
+                ),
+            ],
+            options={
+                "constraints": [
+                    models.UniqueConstraint(
+                        fields=("tenant", "name"), name="kit_usage_migration_key"
+                    )
+                ],
+            },
+        ),
     ]

@@ -1,4 +1,4 @@
-"""`PromptVersion`·`AiRun`·`AiBudget`·`Proposal`·`Rule`·`RuleRun`·`AiAuthored`(spec/modules/ai.md)."""
+"""`PromptVersion`·`AiRun`·`Proposal`·`Rule`·`RuleRun`·`AiAuthored`(spec/modules/ai.md)."""
 
 from __future__ import annotations
 
@@ -42,26 +42,6 @@ class PromptVersion(models.Model):
         return f"{self.key}@{self.version}"
 
 
-class AiBudget(TenantScoped):
-    """**옛 표 — 더는 쓰지 않는다**(월 예산은 `kit_usage` 의 규칙 `ai.monthly.cost` 가 센다).
-
-    원화 값이 남은 채 데이터 이전(U06 `kit_usage.*_from_ai`)을 기다린다 — 이전과 `kit_ai.0007` 이
-    표를 지운다. 그때까지 코드는 읽지도 쓰지도 않는다.
-    """
-
-    month = models.CharField(max_length=7)
-    spent = models.DecimalField(max_digits=14, decimal_places=4, default=Decimal(0))
-    reserved = models.DecimalField(max_digits=14, decimal_places=4, default=Decimal(0))
-
-    class Meta:
-        constraints = [  # noqa: RUF012 — Django Meta
-            models.UniqueConstraint(fields=["tenant", "month"], name="kit_ai_budget_month")
-        ]
-
-    def __str__(self) -> str:
-        return f"{self.month}: {self.spent}+{self.reserved}"
-
-
 class AiRun(TenantScoped):
     """LLM 호출 한 번. 대체 모델로 넘어가면 새 행(`fallback_from`)이다.
 
@@ -93,9 +73,6 @@ class AiRun(TenantScoped):
     input_text = models.TextField(blank=True, default="")
     output = models.JSONField(null=True, blank=True)
     usage = models.JSONField(default=dict, blank=True)
-    # 옛 원화 칸 — 쓰지 않는다(이전 뒤 `kit_ai.0007` 이 지운다).
-    cost_krw = models.DecimalField(max_digits=14, decimal_places=4, default=Decimal(0))
-    reserved_krw = models.DecimalField(max_digits=14, decimal_places=4, default=Decimal(0))
     # 실제(또는 예약액으로 확정한) 비용 — USD, 소수 6자리. 원화는 표시 때만 곱한다.
     # `db_default` — 롤링 배포 중 옛 코드가 이 열을 모르고 INSERT 해도 깨지지 않는다.
     cost_usd = models.DecimalField(
