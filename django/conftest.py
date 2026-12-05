@@ -122,12 +122,31 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     transactional 시험)는 지킨다 — transactional 시험의 flush 가 마이그레이션 자료
     (`kit_core_opssettings` 전역 행 등)를 지우므로 그 뒤에 도는 롤백 시험이 이 행에 기대면 안 된다.
     섞는 것은 그 묶음 안에서만이다(안정 정렬이라 섞이지 않은 실행에서는 아무것도 바꾸지 않는다)."""
-    # 문서를 렌더링하는 시험은 apt 설치(`_await_documents_runtime`)를 기다리니 맨 뒤에 둔다.
-    items.sort(
-        key=lambda item: (
-            2 if _renders_documents(item) else -1 if (rank := _db_rank(item)) == 2 else rank
-        )
-    )
+
+    # DB 표시 없는 시험 중 맨 뒤: 문서를 렌더링하는 시험(apt 설치를 기다린다)과 시스템 검사를
+    # 돌리는 시험(MySQL 은 서버 판을 물어 연결이 필요한데, 앞 시험이 연결을 열어 둬야 통과한다).
+    def key(item: pytest.Item) -> int:
+        rank = _db_rank(item)
+        if rank != 2:
+            return rank
+        return 2 if _renders_documents(item) or _runs_system_checks(item) else -1
+
+    items.sort(key=key)
+
+
+_CHECK_RUNNERS = ("run_checks", "readyz", 'call_command("check"', "import_module(", "django.setup")
+_runs_checks_cache: dict[str, bool] = {}
+
+
+def _runs_system_checks(item: pytest.Item) -> bool:
+    path = str(item.path)
+    if path not in _runs_checks_cache:
+        try:
+            text = Path(path).read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+        _runs_checks_cache[path] = any(token in text for token in _CHECK_RUNNERS)
+    return _runs_checks_cache[path]
 
 
 _db_awaited = False
