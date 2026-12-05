@@ -177,3 +177,12 @@ def test_students_list_searches_and_masks_and_needs_the_read_scope(seeded: None)
     # 읽는 스코프가 없는 역할(강사·열람자)은 목록을 받지 못한다.
     assert browser("teacher").get("/api/students", headers=HANBIT).status_code == 403
     assert browser("viewer").get("/api/students", headers=HANBIT).status_code == 403
+
+
+def test_seeded_summary_masks_student_names_like_the_list_head(seeded: None) -> None:
+    director = browser("director")
+    head = director.get("/api/students", {"q": "0105"}, headers=HANBIT).json()["items"][0]["name"]
+    runs = director.get("/kit/ai/runs?purpose=summary.daily", headers=HANBIT).json()["data"]
+    text = runs[0]["output"]["text"]
+    assert f"첫 취소({head})" in text  # 요약 글의 이름도 목록 머리와 같은 글자
+    assert "가상 학생" not in text

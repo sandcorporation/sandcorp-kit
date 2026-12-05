@@ -11,7 +11,7 @@ from sandcorp_kit.audit.chain import format_at
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.audit.tracking import Tracked, label_of, tracked_by_label
 from sandcorp_kit.core.context import current_tenant
-from sandcorp_kit.core.fields import can_read, field_rule, pii_kind, pii_policy
+from sandcorp_kit.core.fields import can_read, field_rule, masked_value
 from sandcorp_kit.core.scopes import has_scope
 
 
@@ -66,8 +66,7 @@ def _related_display(target: type[models.Model], pk: object, held: frozenset[str
     if found in (None, ""):
         return str(pk)
     # 개인정보 표시 필드는 목록·상세와 같은 마스킹 함수로 — 이력에만 원문이 나오지 않게.
-    kind, policy = pii_kind(target, name), pii_policy()
-    return str(policy.mask(kind, found)) if kind is not None and policy is not None else str(found)
+    return str(masked_value(target, name, found))
 
 
 class _Shower:

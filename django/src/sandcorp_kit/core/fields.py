@@ -188,3 +188,10 @@ def call_on_read(
 
 def pii_policy() -> PiiPolicy | None:
     return _policy
+
+
+def masked_value(model: type[models.Model], name: str, value: object) -> object:
+    """`model.name` 값을 목록·상세와 같은 개인정보 마스킹을 거쳐 돌려준다. 개인정보 필드가 아니거나
+    정책이 없으면 그대로 — 이력·요약처럼 목록 밖에서 같은 값을 보일 때 쓴다."""
+    kind, policy = pii_kind(model, name), pii_policy()
+    return policy.mask(kind, value) if kind is not None and policy is not None else value
