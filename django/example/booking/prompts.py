@@ -9,7 +9,7 @@ SUMMARY_DAILY = default_prompt(
         "{{ date }} 수업 예약 현황\n"
         "- 이 날 수업 {{ total }}건: 요청 {{ requested }}, 확정 {{ confirmed }}, "
         "취소 {{ cancelled }}\n"
-        "- 전체 확정 대기 {{ pending }}건, 수강생 {{ students }}명"
+        "- 날짜 상관없이 확정 대기 {{ pending }}건, 수강생 {{ students }}명"
     ),
     params={"max_tokens": 300, "temperature": 0.2},
 )

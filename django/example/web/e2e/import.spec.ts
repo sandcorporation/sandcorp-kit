@@ -27,8 +27,8 @@ test("원장: 엑셀 올리기 → 오류 미리보기·오류 파일 → 정상
   expect(errors).toEqual([]);
 });
 
-test("강사: 일괄 등록 권한이 없다", async ({ page }) => {
+test("강사: 목록 읽기 권한이 없다", async ({ page }) => {
   await signIn(page, "teacher", "/students");
-  await expect(page.getByText("일괄 등록 권한이 없습니다")).toBeVisible();
+  await expect(page.getByText("수강생 목록을 볼 권한이 없습니다")).toBeVisible();
   await expect(page.getByRole("region", { name: "수강생 일괄 등록" })).toHaveCount(0);
 });

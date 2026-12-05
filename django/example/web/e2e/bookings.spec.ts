@@ -25,17 +25,17 @@ test("원장: 예약 목록 — 연락처 열·검색·상태 칩·엑셀 내보
   await expect(table.getByRole("link", { name: "가*****조" })).toBeVisible();
   await expect(table.getByRole("row")).toHaveCount(2);
 
-  const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "엑셀 내보내기" }).click();
-  // 개인정보 열이 든 목록이라 서버가 사유를 묻는다.
+  // 사유 칸은 처음부터 보이고, 비어 있으면 내보내기 버튼이 눌리지 않는다.
+  const exportButton = page.getByRole("button", { name: "엑셀 내보내기" });
+  await expect(exportButton).toBeDisabled();
   await page.getByRole("textbox", { name: "내보내기 사유" }).fill("월말 정산");
-  await page.getByRole("button", { name: "내려받기" }).click();
+  const download = page.waitForEvent("download");
+  await exportButton.click();
   expect((await download).suggestedFilename()).toMatch(/\.xlsx$/);
 
   await expectNoHorizontalOverflow(page);
-  // 사유 없는 첫 요청의 400 한 건만 있다(서버가 사유를 묻는 응답).
-  expect(errors.filter((text) => !/status of 400/.test(text))).toEqual([]);
-  expect(errors.filter((text) => /status of 400/.test(text))).toHaveLength(1);
+  // 사유를 실어 보내므로 400 이 한 건도 없다.
+  expect(errors).toEqual([]);
 });
 
 test("강사: 연락처 없는 목록 → 상세 메모 고치기 → 이력, 확정은 서버가 거부", async ({
