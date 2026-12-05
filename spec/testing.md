@@ -18,7 +18,7 @@
 - `tools/pytest_probe.py`(로컬·수동, CI 기본 경로에 넣지 않는다): 연결 계측(질의 종류·단계·모양별 건수·시간), fixture 별 자기 몫과 질의 수, 함수 범위 `autouse` fixture 의 시험당 고정 비용, 시험 앞 시간. `PYTHONPATH=../tools pytest -p pytest_probe` 로 켜면 터미널 요약과 `probe.json` 이 나온다.
 - 데모 웹 칸은 Playwright JSON 보고서(`playwright-report.json`)를 `tools/playwright_report.py` 로 프로젝트·spec 별 합으로 요약해 PR 요약에 싣는다.
 - 납품 묶음 칸은 묶음 만들기 명령별 시간(`KIT_VENDOR_TIMING_LOG`)과 컨테이너 두 개의 단계 시각(`demo-check.sh` 의 `[단계]` 줄, `KIT_VENDOR_LOG`)을 PR 요약에 싣는다.
-- 시험 마감(`KIT_TEST_DEADLINE` = 작업 시작 + 한도 − 20초 = 580초)을 넘으면 `conftest.py` 가 남은 시험을 멈추고 junit·느린 시험 목록을 남긴다 — 멈춘 시험만 끊는 장치이고, 끝난 시각으로 시험을 판정하는 경고·실패는 두지 않는다.
+- 시험 마감(`KIT_TEST_DEADLINE` = 작업 시작 + `KIT_DEADLINE_SECS`(워크플로 env 한 곳, 한도 − 20초 = 580)초)을 넘으면 `conftest.py` 가 남은 시험을 멈추고 junit·느린 시험 목록을 남긴다 — 멈춘 시험만 끊는 장치이고, 끝난 시각으로 시험을 판정하는 경고·실패는 두지 않는다.
 - 한 칸의 시간은 한 run 으로 판정하지 않는다. 같은 tip 의 전체 행렬을 세 번(자동 1 + 재실행 2) 돌려 칸별 최악 값을 쓴다.
 
 ## 시험 앞 시간
@@ -71,3 +71,7 @@
 - `node_modules` 캐시(키에 `ui/` 내용 해시)가 적중하면 `ui` 설치·빌드와 `npm ci` 를 건너뛴다 — 복사된 `@sandcorp-kit/ui`(빌드 결과 포함)가 그 캐시에 있다.
 - Next 빌드 캐시(`.next/cache`)는 웹 도구 캐시 한 항목(pnpm 저장소·브라우저·글꼴)에 든다 — 따로 복원·저장하는 단계 둘이 없다.
 - Next 서버 다섯(타입마다 하나, 포트 3101~)을 빌드 직후 린트·타입 기다림과 겹쳐 띄우고, Playwright 는 `KIT_E2E_NEXT_UP=1` 일 때 떠 있는 서버를 받는다(`reuseExistingServer`). 시험·타입 다섯·`workers: 1` 은 그대로다.
+
+## 공용 검증기를 조일 때
+
+공용 검증기(연락처·이메일·전화 같은 입력 검사)를 조이면, 채택 앱이 이미 가진 입력 표본(가짜 값)을 먼저 통과시키는 시험을 둔다. 0.9.0 이 연락처 검증을 조여 앱의 기존 자유 글 연락처를 거절했고 0.9.1 에서 고쳤다 — 표본은 `django/tests/inquiry/test_inquiry_contact.py` 의 `_LEGACY_FREE_TEXT`.

@@ -12,6 +12,9 @@ PR 검사의 작업 하나는 10분 안에 끝나야 한다(#151, 대표 결정 
   T002  `timeout-minutes` 가 정수가 아니다(표현식·소수) — 값을 읽을 수 없다
   T003  `timeout-minutes` 가 상한을 넘는다
   T004  job 을 읽을 수 없다(여러 줄 흐름 꼴·별칭)
+  T005  시험 마감이 한 곳(`env.KIT_DEADLINE_SECS`)에서 정해지지 않았다 —
+        `KIT_TEST_DEADLINE` 줄에 숫자가 박혔거나 그 env 가 없다
+  T006  `KIT_DEADLINE_SECS` 가 가장 짧은 작업 한도 − 20초보다 크다
 
 상한은 기본 10분(잡 한도는 멈춘 잡만 끊는 안전선이다 — 시간으로 시험을 판정하지
 않는다). 태그 빌드(release.yml)는 PR 검사가 아니라 `_LIMITS` 에 파일별로 적는다.
@@ -35,6 +38,10 @@ _LIMITS = {"release.yml": 15}
 _ARM = r"matrix\.([A-Za-z0-9_-]+)\s*==\s*'([^']+)'\s*&&\s*(\d+)\s*\|\|\s*"
 _CELL = re.compile(r"\$\{\{\s*((?:" + _ARM + r")+)(?P<lo>\d+)\s*\}\}")
 _CELL_ARM = re.compile(_ARM)
+
+DEADLINE_MARGIN = 20  # 초 — 마감은 작업 한도보다 이만큼 앞서야 junit·느린 시험 목록을 남긴다
+_DEADLINE_USE = re.compile(r"KIT_TEST_DEADLINE=\$\(\(\s*\$\(date \+%s\)\s*\+\s*(\S+?)\s*\)\)")
+_DEADLINE_ENV = re.compile(r"^\s*KIT_DEADLINE_SECS:\s*[\"']?(\d+)[\"']?\s*(?:#.*)?$", re.M)
 
 _ENTRY = re.compile(r"""^["']?([A-Za-z0-9_-]+)["']?:\s*(.*)$""")
 _COMMENT = re.compile(r"\s+#.*$")
@@ -129,6 +136,7 @@ def check_text(file: str, text: str) -> list[Violation]:
     limit = _LIMITS.get(file, DEFAULT_LIMIT)
     found: list[Violation] = []
     count = 0
+    minutes: list[int] = []
     for job, keys in _jobs(text):
         count += 1
         if "<unreadable>" in keys:
@@ -143,6 +151,7 @@ def check_text(file: str, text: str) -> list[Violation]:
             found.append(Violation(file, job, "T001", f"timeout-minutes 가 없다(상한 {limit}분)"))
             continue
         value = raw.strip("\"'")
+        minutes += [int(n) for n in re.findall(r"\d+", value)]
         cell = _CELL.fullmatch(value)
         if cell:  # matrix 칸별 값: 적힌 칸만 `hi`, 나머지는 마지막 값 `lo`
             arms = [
@@ -170,8 +179,41 @@ def check_text(file: str, text: str) -> list[Violation]:
                         file, job, "T003", f"timeout-minutes {raw} 가 상한 {allowed}분을 넘는다"
                     )
                 )
+    found += _check_deadline(file, text, minutes)
     if count == 0:  # 한 job 도 못 읽으면 검사가 아무것도 안 본 것이다 — 통과로 치지 않는다
         found.append(Violation(file, "-", "T000", "job 을 하나도 찾지 못했다"))
+    return found
+
+
+def _check_deadline(file: str, text: str, minutes: list[int]) -> list[Violation]:
+    """`KIT_TEST_DEADLINE` 를 쓰는 파일은 마감 초를 `env.KIT_DEADLINE_SECS` 한 곳에서만 정하고,
+    그 값이 가장 짧은 작업 한도 − 20초 이하여야 한다."""
+    uses = _DEADLINE_USE.findall(text)
+    if not uses and "KIT_TEST_DEADLINE" not in text:
+        return []
+    found: list[Violation] = []
+    if any(u != "KIT_DEADLINE_SECS" for u in uses) or not uses:
+        found.append(
+            Violation(
+                file,
+                "-",
+                "T005",
+                "KIT_TEST_DEADLINE 의 초를 숫자로 적지 말고 KIT_DEADLINE_SECS 로 쓴다",
+            )
+        )
+    env = _DEADLINE_ENV.search(text)
+    if env is None:
+        found.append(Violation(file, "-", "T005", "env.KIT_DEADLINE_SECS(정수)가 없다"))
+    elif minutes and int(env.group(1)) > min(minutes) * 60 - DEADLINE_MARGIN:
+        found.append(
+            Violation(
+                file,
+                "-",
+                "T006",
+                f"KIT_DEADLINE_SECS {env.group(1)} 가 작업 한도 {min(minutes)}분"
+                f" − {DEADLINE_MARGIN}초보다 크다",
+            )
+        )
     return found
 
 
