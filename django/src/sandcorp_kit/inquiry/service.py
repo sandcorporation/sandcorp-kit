@@ -2,27 +2,39 @@
 
 순서: ① 바깥 `atomic` 안이면 `KitConfigError` ② IP 시도 셈(자동 커밋 — 넘으면 `RateLimited`)
 ③ honeypot 이 차 있으면 저장 없이 끝 ④ 검증(본문 길이는 봉인 전 평문으로) → 저장(이름·이메일·전화·
-본문은 봉인) → 감사 `inquiry.submitted`(id 만)를 한 트랜잭션으로. 사건은 뒤 티켓(Q04)이 더한다.
+본문은 봉인) → 감사 `inquiry.submitted`(id 만)·사건 `received`(id 만)를 한 트랜잭션으로.
+
+처리(`answer`·`close`)는 스코프 `inquiry.handle` → 전이표 조건부 UPDATE → 감사·접속기록 `update`·
+사건(`answered`·`closed`)을 한 트랜잭션으로 한다.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import Any
 
-from django.apps import apps
 from django.db import connection, transaction
 
+from sandcorp_kit.audit.record import record_change
 from sandcorp_kit.core.clock import now
-from sandcorp_kit.core.errors import KitConfigError, Rejected
+from sandcorp_kit.core.errors import KitConfigError, NotFound, Rejected
+from sandcorp_kit.core.events import emit
 from sandcorp_kit.core.phone import InvalidPhone, parse
 from sandcorp_kit.core.principal import Principal
+from sandcorp_kit.core.scoped import get_scoped
 from sandcorp_kit.inquiry import attempts, conf
 from sandcorp_kit.inquiry.errors import RateLimited
-from sandcorp_kit.inquiry.models import Inquiry
+from sandcorp_kit.inquiry.events import ANSWERED, CLOSED, RECEIVED
+from sandcorp_kit.inquiry.models import SCOPE_HANDLE, Inquiry
 from sandcorp_kit.inquiry.states import INQUIRIES
+from sandcorp_kit.perm.check import require
+from sandcorp_kit.privacy import access
+from sandcorp_kit.privacy.models import AccessLog
 
 AUDIT_SUBMITTED = "inquiry.submitted"
+AUDIT_ANSWERED = "inquiry.answered"
+AUDIT_CLOSED = "inquiry.closed"
 NAME_MAX = 100
 EMAIL_MAX = 254
 _EMAIL = re.compile(r"[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+")
@@ -120,18 +132,72 @@ def submit(
         )
         INQUIRIES.check_initial(Inquiry.Status.OPEN, created)
         created.save(force_insert=True)
-        _audit(created)
+        _audit(AUDIT_SUBMITTED, created)
+        emit(RECEIVED, payload={"id": created.pk}, aggregate=created, actor=principal)
     return created
 
 
-def _audit(inquiry: Inquiry) -> None:
-    if not apps.is_installed("sandcorp_kit.audit"):
-        return
-    from sandcorp_kit.audit.record import record_change
+def answer(principal: Principal, inquiry_id: str) -> Inquiry:
+    """직원이 처리했다고 표시한다(`open → answered`) — `answered_at`·`handled_by` 를 한 UPDATE 로.
 
+    스코프 `inquiry.handle`. 메일이 나갔다는 뜻이 아니다. 이미 답했거나 닫힌 문의는 `Conflict`
+    (`IllegalTransition`), 없는 문의·다른 테넌트의 문의는 `NotFound`."""
+    return _handle(
+        principal,
+        inquiry_id,
+        "answer",
+        AUDIT_ANSWERED,
+        ANSWERED,
+        answered_at=now(),
+        handled_by=principal.sub,
+    )
+
+
+def close(principal: Principal, inquiry_id: str) -> Inquiry:
+    """더 처리하지 않는다(`open`·`answered → closed`) — `closed_at`. 답 없이도 닫는다(스팸·중복).
+
+    스코프 `inquiry.handle`. 이미 닫힌 문의는 `Conflict`, 없는 문의·다른 테넌트의 문의는
+    `NotFound`."""
+    return _handle(principal, inquiry_id, "close", AUDIT_CLOSED, CLOSED, closed_at=now())
+
+
+def _handle(
+    principal: Principal,
+    inquiry_id: str,
+    edge: str,
+    audit_action: str,
+    event: str,
+    **fields: Any,  # Any: 전이가 쓰는 열 값(시각·처리자)
+) -> Inquiry:
+    """전이 하나 — 조건부 UPDATE 가 한 행을 한 번만 바꾼다. 같은 트랜잭션에 감사·접속기록·사건."""
+    require(principal, SCOPE_HANDLE)
+    with transaction.atomic():
+        changed = INQUIRIES.transition(Inquiry.objects, inquiry_id, edge, **fields)
+        try:
+            row = get_scoped(Inquiry, inquiry_id)
+        except Inquiry.DoesNotExist:
+            raise NotFound(f"문의 {inquiry_id} 이(가) 없다") from None
+        if not changed:  # 지금 상태에서 쓸 수 없는 간선 — 경합에 진 쪽도 여기다
+            raise INQUIRIES.error(
+                f"Inquiry: {row.status} 에서 {edge} 할 수 없다",
+                extra={"current": row.status, "edge": edge},
+            )
+        _audit(audit_action, row)
+        access.record(
+            AccessLog.Action.UPDATE,
+            target_type=Inquiry._meta.label,
+            target_id=row.pk,
+            detail={"edge": edge},
+            principal=principal,
+        )
+        emit(event, payload={"id": row.pk}, aggregate=row, actor=principal)
+    return row
+
+
+def _audit(action: str, inquiry: Inquiry) -> None:
     # 개인정보가 감사에 들어가지 않게 id·종류만 싣는다(값 diff 를 남기지 않는다).
     record_change(
-        AUDIT_SUBMITTED,
+        action,
         target_type="inquiry",
         target_id=inquiry.pk,
         changes={},

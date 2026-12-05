@@ -46,6 +46,14 @@
 - `storage.file.ready` — `file`(`StoredFile` pk), `purpose`. `complete` 가 `pending → ready` 를 쓴 트랜잭션 안. aggregate `kit_storage.StoredFile`, actor 는 올린 주체(spec/modules/storage.md 「올리기」).
 - `storage.file.deleted` — `file`, `purpose`. `delete_file`·`kit_storage_sweep` 이 `deleted` 를 쓴 트랜잭션 안. 정리(sweep)는 actor 없음.
 
+## 문의함 사건 — `declare_event` 로 선언
+
+동기 신호가 없다(처음부터 `emit`). 구독 그룹마다 Outbox `core.event` 행 하나를 쓰고, 구독자는 커밋 뒤에만 배달받는다. **`payload` 는 `id`(`Inquiry` pk) 뿐** — 이름·연락처·본문·종류는 봉투에 넣지 않는다(원문은 앱이 `privacy.reveal` 로 받는다). aggregate 는 `kit_inquiry.Inquiry`.
+
+- `inquiry.inquiry.received` — `submit` 이 저장·감사를 쓴 트랜잭션 안(honeypot·입력 오류는 사건 없음). actor 는 접수한 회원(익명이면 없음).
+- `inquiry.inquiry.answered` — `answer` 가 `open → answered` 를 쓴 트랜잭션 안. actor 는 처리한 주체.
+- `inquiry.inquiry.closed` — `close` 가 `→ closed` 를 쓴 트랜잭션 안. actor 는 닫은 주체.
+
 ## 결제 사건 — `declare_event` 로 선언
 
 처음부터 `emit` 이다. `payload` 는 id·금액만 — PG 거래 id·영수증 주소·카드 정보는 넣지 않는다(spec/modules/payments.md).

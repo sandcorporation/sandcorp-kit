@@ -328,7 +328,7 @@ def test_inside_an_outer_atomic_is_a_config_error_with_no_attempt(sites: Sites) 
 def test_outside_atomic_a_rolled_back_submission_keeps_the_attempt(
     sites: Sites, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def broken(_inquiry: Inquiry) -> None:
+    def broken(_action: str, _inquiry: Inquiry) -> None:
         raise RuntimeError("감사 기록 실패")
 
     with override_settings(SANDCORP_KIT=inquiry_settings(limit=STRICT)), with_tenant(sites.hanbit):

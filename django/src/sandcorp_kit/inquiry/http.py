@@ -4,6 +4,8 @@
 |---|---|
 | `POST submit/` | 접수(익명 허용) `{name, email?, phone?, body, kind?, <honeypot>?}` → 201 · 429 |
 | `GET ` | 관리 목록(`ListSpec`) — `inquiry.read`, 연락처 필드는 `inquiry.read_contact` |
+| `POST <id>/answer` | 처리 표시 `open → answered` — `inquiry.handle` → 200 · 404 · 409 |
+| `POST <id>/close` | 닫기 `open`·`answered → closed` — `inquiry.handle` → 200 · 404 · 409 |
 
 접수 응답은 접수 번호를 주지 않는다(익명이 번호로 다른 접수를 더듬지 못하게). 세션 쿠키가 실린
 요청은 CSRF 를 지나야 하고 못 지나면 403 이다(익명으로 떨어뜨려 받지 않는다).
@@ -18,7 +20,7 @@ from django.conf import settings
 from django.db.transaction import non_atomic_requests
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.middleware.csrf import CsrfViewMiddleware
-from django.urls import URLPattern, path
+from django.urls import URLPattern, path, re_path
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
@@ -29,8 +31,8 @@ from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.tenancy import request_principal
 from sandcorp_kit.inquiry import conf
 from sandcorp_kit.inquiry.lists import INQUIRIES
-from sandcorp_kit.inquiry.models import SCOPE_READ
-from sandcorp_kit.inquiry.service import Submission, submit
+from sandcorp_kit.inquiry.models import SCOPE_READ, Inquiry
+from sandcorp_kit.inquiry.service import Submission, answer, close, submit
 from sandcorp_kit.perm.check import require
 
 PrincipalOf = Callable[[HttpRequest], Principal]
@@ -67,6 +69,19 @@ def _submission(request: HttpRequest) -> Submission:
     return Submission(**{key: body.get(key, "") for key in _FIELDS})
 
 
+def _handled(row: Inquiry) -> JsonResponse:
+    """처리 응답 — 상태·시각·처리자뿐(이름·연락처·본문은 없다)."""
+    return JsonResponse(
+        {
+            "id": row.pk,
+            "status": row.status,
+            "answered_at": row.answered_at,
+            "closed_at": row.closed_at,
+            "handled_by": row.handled_by,
+        }
+    )
+
+
 def inquiry_urls(principal_of: PrincipalOf) -> list[URLPattern]:
     @non_atomic_requests  # 시도 셈이 자동 커밋이어야 한다 — `ATOMIC_REQUESTS` 앱에서도 돈다
     @csrf_exempt  # 세션 쿠키가 있을 때만 `session_csrf` 가 직접 검사한다
@@ -85,7 +100,17 @@ def inquiry_urls(principal_of: PrincipalOf) -> list[URLPattern]:
             raise InvalidFilter(INVALID_QUERY_MESSAGE, fields={"q": ["invalid_filter"]})
         return JsonResponse(INQUIRIES.run(who, params), json_dumps_params={"ensure_ascii": False})
 
+    @require_POST
+    def answer_view(request: HttpRequest, inquiry_id: str) -> JsonResponse:
+        return _handled(answer(principal_of(request), inquiry_id))
+
+    @require_POST
+    def close_view(request: HttpRequest, inquiry_id: str) -> JsonResponse:
+        return _handled(close(principal_of(request), inquiry_id))
+
     return [
         path("submit/", submit_view, name="kit-inquiry-submit"),
         path("", list_view, name="kit-inquiry-list"),
+        re_path(r"^(?P<inquiry_id>[^/]+)/answer/?$", answer_view, name="kit-inquiry-answer"),
+        re_path(r"^(?P<inquiry_id>[^/]+)/close/?$", close_view, name="kit-inquiry-close"),
     ]

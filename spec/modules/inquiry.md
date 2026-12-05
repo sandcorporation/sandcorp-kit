@@ -15,6 +15,8 @@
 | `kind` | 설정 `INQUIRY["KINDS"]` 의 값 |
 | `status` | `open`·`answered`·`closed` |
 | `received_at` | 접수 시각(UTC) |
+| `answered_at`·`closed_at` | 처리 표시·닫은 시각(UTC, 없으면 null) |
+| `handled_by` | 처리 표시한 주체 `sub`(처리 전·답 없이 닫은 문의는 빈 문자열) |
 
 `FieldRule`: `name`·`email`·`phone` 은 `read_scope="inquiry.read_contact"` + `pii=name·email·phone`, `body` 는 `pii=text`(통째 `***`, [privacy.md](privacy.md) 「표시와 훅」).
 
@@ -25,11 +27,22 @@
 | `answer` | `open` → `answered` |
 | `close` | `open`·`answered` → `closed` |
 
-`kinds`: OPEN = `open`·`answered`, DONE = `closed`. 끝 상태에서 나가는 간선은 없다. 접수는 `open` 으로만 시작한다(`check_initial`). 순수 함수 `can(status, edge)`. 간선의 서비스 연결(`answer`·`close`)은 뒤 티켓이다.
+`kinds`: OPEN = `open`·`answered`, DONE = `closed`. 끝 상태에서 나가는 간선은 없다. 접수는 `open` 으로만 시작한다(`check_initial`). 순수 함수 `can(status, edge)`. 서비스 연결은 아래 「처리」.
+
+## 처리
+
+`answer(principal, inquiry_id)`·`close(principal, inquiry_id)` — 스코프 `inquiry.handle`(없으면 403, 거부는 보안 기록). 전이표 조건부 UPDATE 하나가 한 행을 한 번만 바꾼다(`answer`: `status`·`answered_at`·`handled_by`, `close`: `status`·`closed_at` — 닫기는 `handled_by` 를 건드리지 않는다). 같은 트랜잭션에 ① 감사 `inquiry.answered`·`inquiry.closed`(id·`kind` 만) ② 접속기록 `update` 한 줄(`detail={"edge": …}`, 원문 없음) ③ 사건(아래)을 쓴다. 없는 문의·다른 테넌트의 문의는 `NotFound`(상태를 드러내지 않는다), 그 간선을 쓸 수 없는 상태(이미 답했거나 닫힘)는 `IllegalTransition`(`Conflict`, 409 `illegal_transition`)이고 거부된 시도는 사건·감사·접속기록을 남기지 않는다.
+
+- `answer` 뒤 `close` 는 정상 흐름이라 연속 성공이다. 두 연결이 같은 행에 `answer`·`close` 를 겹치면 (a) 둘 다 성공 또는 (b) `close` 성공 + `answer` `Conflict` 둘 중 하나이고 최종은 `closed`, 같은 간선이 두 번 성공하거나 둘 다 `Conflict` 인 일은 없다(version guard 없음).
+- 처리 표시는 메일이 나갔다는 뜻이 아니다.
+
+## 사건
+
+[events.md 「문의함 사건」](../events.md). 업무 트랜잭션 안에서 `emit` 한다(롤백되면 사건 행도 없다). **payload 는 `{"id": <문의 id>}` 뿐** — 이름·연락처·본문·`kind` 도 봉투에 없다. 앱이 구독자(`subscribers.py`)를 달아 원하는 일(다른 사이트로 전달·채팅 알림)을 하고, 원문이 필요하면 `privacy.reveal`(스코프 + 사유, 접속기록 `reveal`)을 지난다. 같은 사건을 다시 배달받아도 구독자 효과는 한 번이다(`ProcessedEvent`).
 
 ## 접수
 
-`submit(submission, *, ip, principal=None)` 한 곳이 모든 접수의 입구다. ① 바깥 `atomic` 안이면 `KitConfigError` → ② IP 시도 셈(자동 커밋, 한도를 넘으면 `RateLimited`) → ③ honeypot 이 차 있으면 저장 없이 `None` → ④ 검증 → 봉인 저장 → 감사 `inquiry.submitted` 를 한 트랜잭션으로. 감사에는 id·`kind` 만 싣고 값 diff 는 남기지 않는다. 접수가 없었으면(honeypot) 반환은 `None` 이고 호출자는 정상과 같은 응답을 준다. `ip` 는 필수(빈 값은 `unknown` 한 칸).
+`submit(submission, *, ip, principal=None)` 한 곳이 모든 접수의 입구다. ① 바깥 `atomic` 안이면 `KitConfigError` → ② IP 시도 셈(자동 커밋, 한도를 넘으면 `RateLimited`) → ③ honeypot 이 차 있으면 저장 없이 `None` → ④ 검증 → 봉인 저장 → 감사 `inquiry.submitted`·사건 `received` 를 한 트랜잭션으로. 감사에는 id·`kind` 만 싣고 값 diff 는 남기지 않는다. 접수가 없었으면(honeypot) 반환은 `None` 이고 호출자는 정상과 같은 응답을 준다. `ip` 는 필수(빈 값은 `unknown` 한 칸).
 
 | 입력 | 규칙 | 틀리면 `Rejected.fields` |
 |---|---|---|
@@ -63,6 +76,8 @@ honeypot + IP 제한. 키트는 일반 rate limit 도구를 두지 않는다 —
 |---|---|
 | `POST /kit/inquiry/submit/` | 접수. 익명 허용. 본문 JSON `{name, email?, phone?, body, kind?, <honeypot>?}`(모르는 키 `not_allowed`, 문자열 아닌 값 `invalid` — 400; honeypot 이 차 있으면 입력 검사 없이 201). 201 `{"status": "received"}` — 접수 번호를 주지 않는다. 한 IP 가 창 안 한도를 넘으면 429 `rate_limited` + `Retry-After` |
 | `GET /kit/inquiry/` | 관리 목록(`ListSpec`) |
+| `POST /kit/inquiry/<id>/answer` | 처리 표시(끝 빗금 있어도 된다). 200 `{id, status, answered_at, closed_at, handled_by}`(이름·연락처·본문은 없다) · 401 · 403 · 404 · 409 |
+| `POST /kit/inquiry/<id>/close` | 닫기. 응답 같음 |
 
 - **CSRF**: 세션 쿠키가 실린 요청은 CSRF 경계를 지나고 못 지나면 403 `csrf_failed`. 쿠키 없는 익명 요청은 검사할 것이 없다.
 - 다중 테넌트에서 테넌트 문맥이 없으면 400.
@@ -72,6 +87,7 @@ honeypot + IP 제한. 키트는 일반 rate limit 도구를 두지 않는다 —
 | 스코프 | 뜻 |
 |---|---|
 | `inquiry.read` | 목록. 없으면 403(로그인이 없으면 401). `name`·`email`·`phone` 필드는 없다. 본문은 마스킹 값 |
+| `inquiry.handle` | `answer`·`close`. 없으면 403(로그인이 없으면 401) |
 | `inquiry.read_contact` | 이름·이메일·전화의 **마스킹한** 값. 없으면 그 필드가 출력·검색·필터·정렬 모두에서 빠진다 |
 
 - 필터: `kind`(`exact`·`in`)·`status`(`exact`·`in`)·`received_at`(`gte`·`lte`)·`submitter_sub`(`exact`). 정렬: `received_at`·`kind`·`status`, 기본 `-received_at`.
@@ -80,8 +96,8 @@ honeypot + IP 제한. 키트는 일반 rate limit 도구를 두지 않는다 —
 
 ## 오류
 
-입력 `Rejected` / 스코프 없음·세션 CSRF 실패 `NotPermitted` / 틀린 질의 `InvalidFilter`(400) / 틀린 본문 `InvalidArgs` / 접수 한도 `RateLimited`(`Transient` 갈래, 429 `rate_limited`, `Retry-After`) / 바깥 `atomic` 안 `submit` 은 설정 오류 `KitConfigError`(응답은 500 `internal_error`).
+입력 `Rejected` / 없는 문의·다른 테넌트의 문의 `NotFound` / 그 간선을 쓸 수 없는 상태 `IllegalTransition`(`Conflict`) / 스코프 없음·세션 CSRF 실패 `NotPermitted` / 틀린 질의 `InvalidFilter`(400) / 틀린 본문 `InvalidArgs` / 접수 한도 `RateLimited`(`Transient` 갈래, 429 `rate_limited`, `Retry-After`) / 바깥 `atomic` 안 `submit` 은 설정 오류 `KitConfigError`(응답은 500 `internal_error`).
 
 ## 이 판에 없는 것
 
-접수 사건, `answer`·`close`·답장의 서비스·HTTP, 알림, 보관, admin, 앱 이전은 뒤 티켓이다.
+답장, 알림, 보관, admin, MCP, 앱 이전은 뒤 티켓이다.

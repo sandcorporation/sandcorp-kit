@@ -18,6 +18,7 @@ from sandcorp_kit.core.models import TenantScoped
 
 SCOPE_READ = "inquiry.read"
 SCOPE_READ_CONTACT = "inquiry.read_contact"
+SCOPE_HANDLE = "inquiry.handle"
 
 
 class Inquiry(TenantScoped):
@@ -36,6 +37,10 @@ class Inquiry(TenantScoped):
     kind = models.CharField(max_length=32)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.OPEN)
     received_at = models.DateTimeField()
+    # 처리 표시·닫기 시각과 처리한 주체 `sub` — 전이표 간선이 같은 UPDATE 에서 쓴다.
+    answered_at = models.DateTimeField(null=True, blank=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+    handled_by = models.CharField(max_length=191, blank=True, default="", db_default="")
 
     # 연락처(이름·이메일·전화)는 `inquiry.read_contact` 가 있어야 보인다. 모두 마스킹해 내보낸다.
     kit_fields: ClassVar[FieldRules] = {

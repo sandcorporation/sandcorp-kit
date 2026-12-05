@@ -7,4 +7,4 @@ class InquiryConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"
 
     def ready(self) -> None:
-        from sandcorp_kit.inquiry import checks, states  # noqa: F401 — 점검·전이표 적재가 등록
+        from sandcorp_kit.inquiry import checks, events, states  # noqa: F401 — 점검·사건 선언·전이표

@@ -43,6 +43,12 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 ("received_at", models.DateTimeField()),
+                ("answered_at", models.DateTimeField(blank=True, null=True)),
+                ("closed_at", models.DateTimeField(blank=True, null=True)),
+                (
+                    "handled_by",
+                    models.CharField(blank=True, db_default="", default="", max_length=191),
+                ),
                 (
                     "tenant",
                     models.ForeignKey(
