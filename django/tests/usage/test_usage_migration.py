@@ -26,8 +26,10 @@ def _tables() -> set[str]:
 
 def test_initial_migration_rolls_back_and_forward() -> None:
     assert _tables() == TABLES
-    # kit_usage 에 기대는 kit_ai 0006~ 도 함께 되돌아간다
-    plan = rollback(MigrationExecutor(connection), [("kit_usage", None)])
+    # kit_usage 에 기대는 kit_ai 0006~ 도 함께 되돌아간다(그 표의 외래키가 kit_usage 표를 가리킨다)
+    plan = rollback(
+        MigrationExecutor(connection), [("kit_usage", None)], real_apps={"kit_usage", "kit_ai"}
+    )
     try:
         assert _tables() == set()
     finally:
