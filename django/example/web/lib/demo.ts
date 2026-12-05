@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-export type DemoAccount = { username: string; label: string };
+export type DemoAccount = { username: string; label: string; button: string };
 export type DemoStatus = {
   public: boolean;
   next_reset_at?: string;

@@ -50,14 +50,19 @@ def test_ops_images_are_pinned_and_ci_pulls_the_same_digests() -> None:
     s3 = re.search(r"^  minio:\n    image: (\S+)$", compose, re.M)
     dockerfile = _read("ops/django/Dockerfile")
     refs += re.findall(r"^ARG PYTHON_IMAGE=(\S+)", dockerfile, re.M)
+    web_dockerfile = _read("ops/django/Dockerfile.web")  # 공개 데모의 화면 이미지
+    refs += re.findall(r"^ARG NODE_IMAGE=(\S+)", web_dockerfile, re.M)
     workflow = _read(".github/workflows/pr-check.yml")
     mirrored = re.findall(r"^\s+KIT_\w+_IMAGE: mirror\.gcr\.io/(?:library/)?(\S+)$", workflow, re.M)
 
     assert [ref for ref in re.findall(r"^FROM (\S+)", dockerfile, re.M)] == ["${PYTHON_IMAGE}"] * 2
+    froms = re.findall(r"^FROM (\S+)", web_dockerfile, re.M)
+    assert froms == ["${NODE_IMAGE}"] * 2
     assert s3 and s3.group(1) in refs
-    assert len(refs) == 6 and [ref for ref in refs if not DIGEST.search(ref)] == []
+    assert len(refs) == 7 and [ref for ref in refs if not DIGEST.search(ref)] == []
     # CI 는 선택 프로필 minio 를 올리지 않으므로 그 이미지만 미러 목록에 없다.
-    assert sorted(mirrored) == sorted(set(refs) - {s3.group(1)})
+    # 같은 이미지를 쓰는 잡(운영 묶음·공개 데모)은 각자 적으므로 중복은 한 번으로 센다.
+    assert sorted(set(mirrored)) == sorted(set(refs) - {s3.group(1)})
 
 
 def test_actions_are_pinned_by_commit_and_checkout_drops_the_token() -> None:

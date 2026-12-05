@@ -4,12 +4,16 @@
 
 다시 돌려도 같은 상태가 된다(있으면 건너뛴다). 비밀번호 기본값은 `DEMO_PASSWORD` 환경 변수,
 없으면 데모 전용 값이다 — 운영에서 쓰지 않는다.
+
+예약 날짜: 기본은 고정 날짜(`BOOKINGS` — 시험·화면 캡처 기준선이 쓴다).
+공개 데모가 실제 시계로 돌 때는 `today`(오늘, 서울)를 받아 오늘·앞으로의 날짜로 깐다
+(`TODAY_PLAN`) — 매일 새로 까는 시드에 오늘 볼 것이 있다.
 """
 
 from __future__ import annotations
 
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
@@ -56,6 +60,20 @@ BOOKINGS = [
     ("가상 학생 강", "010-0000-0106", "심화 수학", "requested", "2026-11-06T19:30"),
     ("가상 학생 조", "010-0000-0107", "심화 수학", "expired", "2026-11-01T19:30"),
 ]
+# 공개 데모(`today` 가 있을 때)의 예약 일정 — `BOOKINGS` 와 같은 순서.
+# (오늘로부터 며칠 뒤, 시작 시각 KST). 오늘 넷(확정 대기·확정 둘·취소)과 앞으로 둘,
+# 사흘 전 만료 하나. 신청은 `CREATED_DAYS_AGO` 일 전 아침이다
+# (미납 규칙이 하루 뒤부터, 요약 첫 줄이 「사흘 넘게」라 4일 전).
+TODAY_PLAN = [
+    (0, "16:00"),
+    (0, "16:00"),
+    (1, "16:00"),
+    (0, "18:00"),
+    (0, "18:00"),
+    (2, "19:30"),
+    (-3, "19:30"),
+]
+CREATED_DAYS_AGO = 4
 # (며칠 전, 용도, 모델, 입력 토큰, 출력 토큰, 호출 수) — 지난 사흘의 가상 AI 사용량.
 # 마지막 줄은 단가표에 없는 모델이라 `unpriced_requests` 로 잡힌다(요약이 단가 없는 호출을 보인다).
 USAGE_DAYS = [
@@ -67,8 +85,9 @@ USAGE_DAYS = [
     (1, "chat", "demo-experimental", 300, 100, 2),
 ]
 # 오늘 AI 요약(이상 징후 세 줄) — 위 예약과 맞춘 가상의 글. 대시보드 기준선이 채운 카드를 담는다.
+# 첫 줄의 건수는 시드한 확정 대기 예약 수에서 센다(예약을 바꿔도 숫자가 어긋나지 않는다).
 SUMMARY = (
-    "확정 대기 3건이 모두 사흘 넘게 처리되지 않았습니다.\n"
+    "확정 대기 {requested}건이 모두 사흘 넘게 처리되지 않았습니다.\n"
     "수학 2반에서 이번 달 첫 취소(가상 학생 정)가 나왔습니다.\n"
     "심화 수학 가상 학생 조 예약이 만료된 뒤 다시 신청이 없습니다."
 )
@@ -81,12 +100,17 @@ class Command(BaseCommand):
         parser.add_argument("--password", default=os.environ.get("DEMO_PASSWORD", "demo-pass-1234"))
 
     def handle(self, *args: Any, **options: Any) -> None:
-        seed(TENANT_SLUG, TENANT_NAME, options["password"])
+        from public import conf  # 앱 사이 순환을 피해 늦게 부른다
+
+        seed(TENANT_SLUG, TENANT_NAME, options["password"], today=conf.seed_day())
         self.stdout.write(f"demo_seed: {TENANT_SLUG} 직원 {len(STAFF)}명, 예약 {len(BOOKINGS)}건")
 
 
-def seed(slug: str, name: str, password: str) -> Tenant:
-    """테넌트 하나를 시드로 채운다 — 공개 데모(K33)가 방문자 임시 테넌트를 만들 때도 쓴다."""
+def seed(slug: str, name: str, password: str, *, today: date | None = None) -> Tenant:
+    """테넌트 하나를 시드로 채운다 — 공개 데모(K33)가 방문자 임시 테넌트를 만들 때도 쓴다.
+
+    `today`(서울 기준 오늘)가 있으면 예약을 그날 기준으로 깐다. 없으면 고정 날짜.
+    """
     with transaction.atomic():
         tenant, _ = Tenant.objects.get_or_create(slug=slug, defaults={"name": name})
         for username, role_key in STAFF.items():
@@ -105,7 +129,7 @@ def seed(slug: str, name: str, password: str) -> Tenant:
                 # 규칙을 먼저 깔아 예약 저장 때 「신규 예약 분류」가 걸리게 한다.
                 install_templates()
                 automation.install_rules(_web(tenant, "director"))
-                _seed_bookings(tenant)
+                _seed_bookings(tenant, today)
             # 상품은 수업 시드와 따로 본다 — 수업만 있는 기존 데모 DB 에서 다시 돌려도 채워진다
             _seed_catalog(tenant)
     if fresh:
@@ -118,7 +142,7 @@ def seed(slug: str, name: str, password: str) -> Tenant:
     return tenant
 
 
-def _seed_bookings(tenant: Tenant) -> None:
+def _seed_bookings(tenant: Tenant, today: date | None = None) -> None:
     kst = timezone(timedelta(hours=9))
     courses = {}
     for name, instructor in COURSES.items():
@@ -126,7 +150,19 @@ def _seed_bookings(tenant: Tenant) -> None:
             Membership.objects.get(tenant=tenant, user__username=instructor) if instructor else None
         )
         courses[name] = Course.objects.create(name=name, instructor=teacher, fee=FEE)
-    for student_name, phone, course, status, starts in BOOKINGS:
+    for (student_name, phone, course, status, fixed), (offset, at) in zip(
+        BOOKINGS, TODAY_PLAN, strict=True
+    ):
+        if today is None:
+            starts_at = datetime.fromisoformat(fixed).replace(tzinfo=kst)
+            created_at = datetime(2026, 11, 1, 9, 0, tzinfo=kst)
+        else:
+            starts_at = datetime.combine(
+                today + timedelta(days=offset), time.fromisoformat(at), tzinfo=kst
+            )
+            created_at = datetime.combine(
+                today - timedelta(days=CREATED_DAYS_AGO), time(9, 0), tzinfo=kst
+            )
         student = Student.objects.create(
             name=student_name,
             phone=phone,
@@ -137,8 +173,8 @@ def _seed_bookings(tenant: Tenant) -> None:
             course=courses[course],
             student=student,
             status=status,
-            starts_at=datetime.fromisoformat(starts).replace(tzinfo=kst),
-            created_at=datetime(2026, 11, 1, 9, 0, tzinfo=kst),
+            starts_at=starts_at,
+            created_at=created_at,
         )
 
 
@@ -178,8 +214,9 @@ def _seed_summary(tenant: Tenant) -> None:
     )
     # 아침에 만든 요약으로 앞당긴다 — 얼린 시계에서도 뒤에 만든 요약이 최신이다
     # (같은 시각 ULID 는 순서가 없다).
+    text = SUMMARY.format(requested=Booking.objects.filter(status="requested").count())
     AiRun.objects.filter(pk=run.pk).update(
-        output={"text": SUMMARY, "model": run.model}, created_at=now() - timedelta(hours=1)
+        output={"text": text, "model": run.model}, created_at=now() - timedelta(hours=1)
     )
 
 

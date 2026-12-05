@@ -143,8 +143,13 @@ def test_demo_image_is_built_natively_for_arm64_only() -> None:
     assert text.count(":buildcache-arm64") == 2  # cache-from·cache-to
     assert ":buildcache," not in text and ":buildcache\n" not in text
     # 태그 규칙: 커밋 sha 로 올리고 latest 는 승격 뒤에만.
-    assert "tags: ${{ env.IMAGE }}:${{ github.sha }}" in image and "latest" not in image
-    assert 'imagetools create -t "$IMAGE:latest" "$IMAGE:$GITHUB_SHA"' in _job(text, "latest")
+    # 앱·화면 이미지는 같은 규칙(행렬 둘)이다 — 둘 다 올라야 promote 로 간다.
+    assert "tags: ${{ matrix.image }}:${{ github.sha }}" in image and "latest" not in image
+    assert [m for m in re.findall(r"^\s+- name: (\w+)$", image, re.M)] == ["app", "web"]
+    assert "ops/django/Dockerfile.web" in image and "fail-fast: false" in image
+    latest = _job(text, "latest")
+    assert 'for image in "$IMAGE" "$WEB_IMAGE"; do' in latest
+    assert 'imagetools create -t "$image:latest" "$image:$GITHUB_SHA"' in latest
     # 납품 묶음의 휠은 묶음을 만드는 기계의 것 — 다른 아키텍처의 의존성 캐시를 받지 않는다.
     assert "vendor-deps-arm64-" in image and "key: vendor-deps-${{" not in image
 
@@ -154,8 +159,9 @@ def test_demo_compose_pulls_the_image_and_binds_one_configurable_address() -> No
 
     assert "build: !reset null" in text
     assert re.findall(r'^\s+- "(.+)"$', text, re.M) == [
-        "${KIT_DEMO_BIND:-127.0.0.1}:${KIT_DEMO_PORT:-18700}:8000"
+        "${KIT_DEMO_BIND:-127.0.0.1}:${KIT_DEMO_PORT:-18700}:3000"  # 바깥 포트는 화면(web) 하나
     ]
+    assert "KIT_WEB_IMAGE" in text and "ports: !reset" not in text
     assert "0.0.0.0" not in re.sub(
         r"^\s*#.*$", "", text, flags=re.M
     )  # 모든 인터페이스로 열지 않는다
@@ -271,9 +277,12 @@ def test_deploy_script_judges_health_by_container_healthchecks_not_a_host_addres
     # 컨테이너의 healthcheck 상태(app 은 /healthz, worker 는 박동)를 본다. 기다림은 `up --wait`.
     healthy = re.search(r"^healthy\(\) \{\n(.*?)^\}", code, re.M | re.S)
     assert healthy and ".State.Health.Status" in healthy.group(1)
-    assert "for service in app worker" in healthy.group(1)
-    # 교체와 되돌림이 같은 swap(= up --wait 뒤 healthy)을 쓴다.
-    assert re.search(r"^swap\(\) \{.*--wait --wait-timeout .*&& healthy; \}$", code, re.M)
+    assert "for service in app worker web" in healthy.group(1)
+    # 교체와 되돌림이 같은 swap(= up --wait 뒤 healthy)을 쓴다. 앱이 먼저, 그다음 화면.
+    swap = re.search(r"^swap\(\) \{\n(.*?)^\}", code, re.M | re.S)
+    assert swap and swap.group(1).count("--wait --wait-timeout") == 2
+    assert swap.group(1).rstrip().endswith("&& healthy")
+    assert swap.group(1).index("app worker watchdog") < swap.group(1).index(" web")
     assert code.count("if swap; then") == 2
     # app 서비스의 healthcheck 가 컨테이너 안에서 /healthz 를 본다.
     app = _job((ROOT / "ops/django/compose.yml").read_text(encoding="utf-8"), "app")
@@ -295,7 +304,7 @@ def test_deploy_script_failure_output_leaks_no_path_address_or_logs() -> None:
 def _run_deploy(tmp_path: Path, **env: str) -> subprocess.CompletedProcess[str]:
     base = {"PATH": os.environ["PATH"], "HOME": str(tmp_path)}
     return subprocess.run(
-        ["bash", str(DEPLOY), "registry.test/app:abc"],
+        ["bash", str(DEPLOY), "registry.test/app:abc", "registry.test/web:abc"],
         env={**base, **env},
         capture_output=True,
         text=True,
@@ -335,9 +344,8 @@ def test_jenkinsfile_deploys_the_demo_from_production_with_its_own_dir_variable(
         "timeoutMinutes: 10",
     ):
         assert arg in code
-    assert re.search(
-        r"images: \[\[repo: '[\w.]+/[\w-]+/sandcorp-kit-demo', envVar: 'APP_IMAGE'\]\]", code
-    )
+    assert re.search(r"repo: '[\w.]+/[\w-]+/sandcorp-kit-demo', envVar: 'APP_IMAGE'", code)
+    assert re.search(r"repo: '[\w.]+/[\w-]+/sandcorp-kit-demo-web', envVar: 'WEB_IMAGE'", code)
     # 이미지 기다림 안내는 이 워크플로(demo.yml)의 실행 목록을 가리킨다.
     assert re.search(
         r"imageWaitHint: 'https://[\w.]+/[\w-]+/sandcorp-kit/actions/workflows/demo\.yml'", code

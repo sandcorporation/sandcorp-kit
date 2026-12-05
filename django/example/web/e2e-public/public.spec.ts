@@ -28,6 +28,9 @@ test("1(치환): 머리띠에 다음 초기화 시각, 공용 관리자 체험 �
   await expect(page.getByLabel("아이디")).toHaveCount(0);
   await expect(page.getByRole("link", { name: /가입|회원/ })).toHaveCount(0);
 
+  // 버튼 글의 조사는 받침에 맞는다(관리자로·원장으로).
+  await expect(page.getByTestId("demo-login-director")).toHaveText("관리자로 체험");
+  await expect(page.getByTestId("demo-login-owner")).toHaveText("원장으로 체험");
   await page.getByTestId("demo-login-director").click();
   await expect(page.getByRole("navigation", { name: "주 메뉴" })).toBeVisible();
   // 방문자 임시 테넌트 안에서, 관리자 역할만 보는 메뉴(자동화)가 있다.

@@ -1,0 +1,35 @@
+# 공개 데모의 화면(예제 앱 프런트 `web/`, Next.js)을 굽는다. 빌드 문맥 = 납품 묶음(고객 저장소) 루트.
+#   docker build -f ops/django/Dockerfile.web -t <이름> .
+# 데모 앱 이미지(`Dockerfile`)와 짝이다: 브라우저는 이 컨테이너 하나만 만나고, `/kit/*`·`/api/*` 는
+# 이 안의 Next 가 앱 컨테이너(`DJANGO_URL`)로 넘긴다(rewrites — 같은 출처라 세션·CSRF 쿠키가 그대로 선다).
+# 넘길 곳은 빌드 때 정해진다(`next.config.mjs`) — compose 의 서비스 이름 `app`.
+# 의존성은 vendor/npm-cache 가 있으면 인터넷 없이(폐쇄망), 없으면 npm 레지스트리에서.
+# 문맥에서 뺄 것(앱 쪽 휠·소스·시험 …)은 `Dockerfile.web.dockerignore` (이 파일 옆 — BuildKit 이 루트 .dockerignore 보다 먼저 읽는다).
+
+ARG NODE_IMAGE=node:22-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+
+FROM ${NODE_IMAGE} AS build
+ENV NEXT_TELEMETRY_DISABLED=1
+WORKDIR /app/web
+# `@sandcorp-kit/ui` 는 vendor/npm 의 묶음 파일(file:../vendor/npm/…)로 깐다.
+COPY vendor /app/vendor
+COPY web/package.json web/package-lock.json ./
+RUN if [ -n "$(ls -A /app/vendor/npm-cache 2>/dev/null)" ]; then \
+      npm ci --offline --no-audit --no-fund --cache /app/vendor/npm-cache; \
+    else \
+      npm ci --no-audit --no-fund; \
+    fi
+COPY web ./
+ARG DJANGO_URL=http://app:8000
+RUN DJANGO_URL=${DJANGO_URL} npm run build \
+    && npm prune --omit=dev --no-audit --no-fund \
+    && rm -rf /app/vendor/npm-cache
+
+FROM ${NODE_IMAGE}
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
+WORKDIR /app/web
+COPY --from=build --chown=node:node /app/web /app/web
+USER node
+EXPOSE 3000
+# 공개 모드(`DEMO_PUBLIC`)·타입(`KIT_THEME`)은 요청 때 읽는다 — compose 가 준다.
+CMD ["node_modules/.bin/next", "start", "-p", "3000", "-H", "0.0.0.0"]

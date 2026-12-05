@@ -53,7 +53,7 @@ function LoginForm() {
             onClick={() => signIn(account.username, demo.password ?? "")}
             className="min-h-kit-row rounded-kit bg-kit-accent font-semibold text-kit-on-accent"
           >
-            {account.label}으로 체험
+            {account.button}
           </button>
         ))}
         {error && (
