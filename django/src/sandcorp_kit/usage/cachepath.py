@@ -85,12 +85,15 @@ def _warn_once(hit: Hit, key: str) -> None:
 
 def count(hit: Hit, amount: int = 1, *, undo: bool = False) -> bool:
     """`amount`(기본 1)를 한 번에 올린다. hard 규칙이 한도를 넘으면 `False`. 기본은 올린 값이 남는다
-    (거절된 시도도 센다 — 요청 한 건씩 오는 HTTP 입구). `undo=True`(`reserve`)는 넘으면 올린 만큼을
-    되돌리고 거절한다 — 큰 양의 거절이 창을 막아 두지 않게. soft 는 늘 `True`.
+    (거절된 시도도 센다 — 요청 한 건씩 오는 HTTP 입구). `undo=True`(`reserve`)는 한도 이하일 때만
+    올리는 한 연산(`incr_within`)이라 넘으면 아무것도 쓰지 않고 거절한다 — 큰 양의 거절이 창을
+    막아 두지도, 보상 감소가 다른 호출의 카운터를 깎지도 않는다. soft 는 늘 `True`.
     캐시 오류는 위 규약."""
     key = cache_key(hit)
     ttl = cache_ttl(hit.window)
     try:
+        if undo and not hit.soft:
+            return kit_cache().incr_within(key, ttl=ttl, by=amount, limit=hit.limit) is not None
         used = kit_cache().incr(key, ttl=ttl, by=amount)
     except Exception as error:
         _fail(hit, error)
@@ -99,13 +102,7 @@ def count(hit: Hit, amount: int = 1, *, undo: bool = False) -> bool:
         return True
     if hit.soft:
         _warn_once(hit, key)
-        return True
-    if undo:
-        try:
-            kit_cache().incr(key, ttl=ttl, by=-amount)
-        except Exception as error:
-            ops_log.error("사용량 캐시 길 되돌림 실패 rule=%s: %s", hit.rule.key, error)
-    return False
+    return hit.soft
 
 
 def observed(hit: Hit, amount: int = 1) -> None:

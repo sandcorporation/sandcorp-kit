@@ -393,6 +393,17 @@ return value
 """
 
 
+_INCR_WITHIN = """
+local raw = redis.call('GET', KEYS[1])
+local current = 0
+if raw then current = tonumber(raw) end
+if current + tonumber(ARGV[2]) > tonumber(ARGV[3]) then return false end
+local value = redis.call('INCRBY', KEYS[1], ARGV[2])
+if redis.call('PTTL', KEYS[1]) == -1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
+return value
+"""
+
+
 class RedisCache:
     """키트의 휘발 상태. TTL 은 Redis 가 센다(실시간). 한도 카운터는 Lua 한 번으로 원자적이다."""
 
@@ -400,6 +411,7 @@ class RedisCache:
         self._r = client
         self._p = f"{namespace}:cache:"
         self._incr = client.register_script(_INCR)
+        self._incr_within = client.register_script(_INCR_WITHIN)
 
     @staticmethod
     def _px(ttl: float) -> int:
@@ -419,6 +431,10 @@ class RedisCache:
 
     def incr(self, key: str, *, ttl: float, by: int = 1) -> int:
         return int(self._incr(keys=[self._p + key], args=[self._px(ttl), by]))
+
+    def incr_within(self, key: str, *, ttl: float, by: int, limit: int) -> int | None:
+        value = self._incr_within(keys=[self._p + key], args=[self._px(ttl), by, limit])
+        return None if value is None else int(value)
 
     def flush(self) -> None:
         """이 이름공간의 캐시 키를 모두 지운다(시험 정리용)."""

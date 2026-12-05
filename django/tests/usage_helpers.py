@@ -45,7 +45,7 @@ class BrokenCache:
     def _down(self, *args: object, **kwargs: object) -> NoReturn:
         raise ConnectionError("cache down")
 
-    get = set = add = delete = incr = _down
+    get = set = add = delete = incr = incr_within = _down
 
 
 @contextmanager

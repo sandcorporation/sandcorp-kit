@@ -250,7 +250,7 @@ prune(*, at=None) -> int
 
 **멈춘 배포 전용.** 배포 순서: ① 옛 코드의 쓰기를 멈춘다(ai 호출·옛 `ai.settle_stale` 워커 포함) ② 옛 pending `AiRun` 이 정산될 때까지(또는 옛 만료로) 배출한다 ③ 쓰기 정지를 유지한 채 DB 덤프를 뜬다 ④ `USAGE["MIGRATE_KRW_PER_USD"]` 를 정하고 `migrate` ⑤ 새 코드를 띄운다. 옛·새 코드가 같은 DB 에 동시에 쓰는 롤링 이전은 지원하지 않는다(가드가 흔적으로 잡는다).
 
-**환산 비율의 출처.** `USAGE["MIGRATE_KRW_PER_USD"]`(0 보다 큰 수, 소수 6자리까지)가 먼저, 없으면 설정에 **명시된** `AI["KRW_PER_USD"]` 다(코드 기본값은 쓰지 않는다 — 단 옛 키가 남아 있으면 점검 `kit_ai.E301` 이 `migrate` 를 막으므로 실제로는 `MIGRATE_KRW_PER_USD` 로 옮긴다). 표시용 `DISPLAY_KRW_PER_USD` 와 별개다. 정한 비율은 상태 행에 저장하고 재개·되돌림은 **저장된 비율만** 쓴다 — 설정에 비율이 있는데 저장된 것과 다르면 멈춘다(설정을 되돌려 재개하거나 이전을 되돌린 뒤 새 비율로 다시). 설정이 없으면 저장된 값을 쓴다. 상태 행이 없는 되돌림(새 설치에서 쌓인 USD 값을 원화로 되돌림)은 설정 비율이 필요하고 없으면 멈춘다. 올림은 USD 소수 6자리.
+**환산 비율의 출처.** `USAGE["MIGRATE_KRW_PER_USD"]`(100 이상인 수, 소수 6자리까지 — 100 밑이면 이전을 시작하기 전에 `KitConfigError`)가 먼저, 없으면 설정에 **명시된** `AI["KRW_PER_USD"]` 다(코드 기본값은 쓰지 않는다 — 단 옛 키가 남아 있으면 점검 `kit_ai.E301` 이 `migrate` 를 막으므로 실제로는 `MIGRATE_KRW_PER_USD` 로 옮긴다). 표시용 `DISPLAY_KRW_PER_USD` 와 별개다. 정한 비율은 상태 행에 저장하고 재개·되돌림은 **저장된 비율만** 쓴다 — 설정에 비율이 있는데 저장된 것과 다르면 멈춘다(설정을 되돌려 재개하거나 이전을 되돌린 뒤 새 비율로 다시). 설정이 없으면 저장된 값을 쓴다. 상태 행이 없는 되돌림(새 설치에서 쌓인 USD 값을 원화로 되돌림)은 설정 비율이 필요하고 없으면 멈춘다. 올림은 USD 소수 6자리.
 
 **앞 방향.**
 1. 시작 가드 — 쓰기 전에 전부 확인하고 하나라도 걸리면 `RuntimeError`, 아무 표도 안 바뀐다: 상태가 `aborted` 인 행이 있음 · 옮길 행이 있는데 비율이 없거나 0 이하·숫자 아님(「옛 ai 데이터 N행을 옮기려면 `USAGE["MIGRATE_KRW_PER_USD"]` 가 필요하다」 — 옮길 행이 없으면 비율 없이 지나간다) · 옛 pending 예약(`status=pending AND settled_at IS NULL` 인 `AiRun`, `reserved ≠ 0` 인 `AiBudget`) · 상태 행 없는 테넌트에 대상 카운터 `ai.monthly.cost` 가 이미 있음(새 코드가 돈 것) · 저장된 비율과 설정이 다름.
@@ -267,7 +267,7 @@ prune(*, at=None) -> int
 
 ## 고빈도 요청 제한 길 (`REQUESTS_BACKEND="cache"`)
 
-분 창 요청 수 규칙(훅 `BACKEND_CACHE` 가 켜졌을 때 `window=minute` 인 것)은 DB 가 아니라 `KitCache.incr` 로 센다. 키 `usage:<테넌트>:<규칙 key>:<scope_key>:<창 키>`, TTL = 60초 + 여유 60초. 고정 창이라 **거절된 시도도 센다**(DB 길은 롤백으로 세지 않는다). `reserve` 는 캐시 카운터를 `amounts.requests` 만큼 한 번에(원자 증가 `incr(by=n)`) 올려 그 값으로 판정하고 — `check` 와 같은 식(`used + amount <= limit`) — 넘으면 올린 만큼을 되돌리고 거절한다(큰 예약의 거절이 창을 막아 두지 않게. 이 길만 거절된 시도를 세지 않는다). 일·월·누적 창은 늘 DB 다. 한 호출에 둘이 섞이면 DB 카운터를 먼저, 캐시를 같은 `atomic` 의 마지막에 올린다.
+분 창 요청 수 규칙(훅 `BACKEND_CACHE` 가 켜졌을 때 `window=minute` 인 것)은 DB 가 아니라 `KitCache.incr` 로 센다. 키 `usage:<테넌트>:<규칙 key>:<scope_key>:<창 키>`, TTL = 60초 + 여유 60초. 고정 창이라 **거절된 시도도 센다**(DB 길은 롤백으로 세지 않는다). `reserve` 는 캐시 카운터를 `amounts.requests` 만큼 한 번에(원자 증가 `incr(by=n)`) 올려 한도 이하일 때만 올리는 한 연산(`incr_within`)으로 판정하고 — `check` 와 같은 식(`used + amount <= limit`) — 넘으면 아무것도 쓰지 않고 거절한다(큰 예약의 거절이 창을 막아 두지 않고, 보상 감소가 없어 키가 사라졌다 다시 생겨도 남의 카운터를 깎지 않는다. 이 길만 거절된 시도를 세지 않는다). 일·월·누적 창은 늘 DB 다. 한 호출에 둘이 섞이면 DB 카운터를 먼저, 캐시를 같은 `atomic` 의 마지막에 올린다.
 
 - **캐시 오류**: hard 규칙은 닫힌 쪽 — `UsageUnavailable`(503 `usage_unavailable`, `Retry-After: 1`)이고 같은 호출의 DB 쪽은 롤백된다. **DB 로 대신 세지 않는다**(정본이 둘이 되는 것을 막는다). soft 규칙은 통과(경보만 건너뜀). 어느 쪽이든 운영 로그. `record` 는 오류를 삼킨다(이미 일어난 호출).
 - **soft** 는 이 길에서 429 를 내지 않고, 넘으면 경보를 창마다 한 번 낸다(`KitCache.add("usage:warned:<키>")` 가 참인 호출 한 번).

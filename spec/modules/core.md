@@ -725,7 +725,7 @@ Django 설정 이름이며 `SANDCORP_KIT` 안이 아니다. Django `CACHES` 는 
 |---|---|---|
 | `RefreshTokenStore` | 발급·회전·재사용 감지·스코프 축소·패밀리 폐기·만료 정리 | `start_family`·`lookup`·`find`·`rotate`·`undo_rotation`·`narrow_family`·`revoke_family`·`revoke_matching`·`client_pks_with_families`·`purge_expired` |
 | `DistributedLock` | 이름 붙은 잠금, 소유자만 해제, 만료 | `acquire(name, ttl)`(기다리지 않는다)·`release(handle)`·`held(name, ttl, wait)` |
-| `KitCache` | 키트의 휘발 상태 — 값·TTL·원자 증가 | `get`·`set`·`add`(없을 때만)·`delete`·`incr(key, ttl, by=1)`(고정 창 카운터 — `by` 만큼 원자 증가, 음수면 되돌림) |
+| `KitCache` | 키트의 휘발 상태 — 값·TTL·원자 증가 | `get`·`set`·`add`(없을 때만)·`delete`·`incr(key, ttl, by=1)`(고정 창 카운터 — `by` 만큼 원자 증가, 음수면 되돌림)·`incr_within(key, ttl, by, limit)`(`현재값 + by <= limit` 일 때만 원자 증가, 넘으면 아무것도 쓰지 않고 `None` — Redis 는 Lua 한 번) |
 
 - 토큰은 원문이 아니라 해시(`auth.crypto.hash_secret`)로만 포트를 지난다. 어느 백엔드도 원문을 받지 않고, 로그·예외·감사 `meta` 에도 원문이 없다.
 - 시각은 부르는 쪽이 `at` 으로 넘긴다(코어 `now()`). 잠금·캐시의 TTL 은 백엔드의 실시간이다.

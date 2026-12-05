@@ -71,10 +71,14 @@ def test_drop_removes_the_old_columns_and_table_after_a_clean_copy(
 
 
 ODD_RATIO = Decimal("1399.99")  # 나누어 떨어지지 않는 비율 — 왕복의 올림이 드러난다
+FLOOR_EDGE_RATIO = Decimal(
+    "100.000001"
+)  # 하한(100) 바로 위 — KRW 한 단계가 1 마이크로달러에 가깝다
 
 
+@pytest.mark.parametrize("ratio", [ODD_RATIO, FLOOR_EDGE_RATIO])
 def test_a_real_round_trip_rounds_up_by_at_most_one_micro_dollar_per_row(
-    old_shape: Any, tenants: tuple[Tenant, Tenant]
+    old_shape: Any, tenants: tuple[Tenant, Tenant], ratio: Decimal
 ) -> None:
     """실제 그래프로 왕복한다 — 앞(0007) → 칸 삭제(0008) → 칸 재생성(0008 되돌림) → 되돌림(0007) →
     다시 앞. 되돌림은 비상 길이고 정본 복구는 덤프이므로 계약은 「왕복마다 행당 최대 1 마이크로달러
@@ -82,7 +86,7 @@ def test_a_real_round_trip_rounds_up_by_at_most_one_micro_dollar_per_row(
     a, b = tenants
     m = _models(old_shape)
     _seed(m, a, b)
-    with ratio_setting(ODD_RATIO):
+    with ratio_setting(ratio):
         _apply(FROM_AI, DROP)
         first_usd = dict(m.run.objects.values_list("pk", "cost_usd"))
         first_used = {

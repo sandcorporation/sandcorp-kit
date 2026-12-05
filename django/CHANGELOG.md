@@ -358,13 +358,13 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 - **`INSTALLED_APPS` 에 `sandcorp_kit.usage` 를 넣는다**(`kit_ai` 를 쓰는 앱은 필수 — 없으면 `kit_ai.E302`). `MIDDLEWARE` 에는 인증·테넌트 미들웨어 **뒤에** `sandcorp_kit.usage.middleware.UsageGuardMiddleware`(경로 표를 쓸 때), URL 에는 `usage_urls(current_principal)`(`/kit/usage/…`)를 단다. 규칙은 앱의 `usage.py` 에서 `declare(...)` 로 선언하고, 값·단가·시간대는 `SANDCORP_KIT["USAGE"]`(`TZ`·`PRICES`·`RULES`·`HTTP`) 에 둔다. 사람 역할에 `usage.read`·`usage.manage`(·`usage.metrics`)를 준다.
 - **옛 ai 설정 키를 옮긴다**: `AI["MONTHLY_LIMIT_KRW"]` → 규칙 `ai.monthly.cost` 의 `USAGE["RULES"]` 값(마이크로달러, 옛 원화 ÷ 환율 올림), `AI["PRICES"]` → `USAGE["PRICES"]`, `AI["BUDGET_TZ"]` → `USAGE["TZ"]`, `AI["KRW_PER_USD"]` → `USAGE["MIGRATE_KRW_PER_USD"]`(이전 때만). 옛 키가 남아 있으면 `kit_ai.E301` 이 `migrate` 를 막는다.
 - **원화 표시가 필요하면** `USAGE["DISPLAY_KRW_PER_USD"]` 를 둔다(저장·한도·이전 비율과 별개).
-- **분 창 요청 수를 캐시 길로 세려면**(`REQUESTS_BACKEND="cache"`) 상태 백엔드를 redis 로 둔다(`KIT_STATE_BACKEND="redis"` 또는 `KIT_STATE_BACKENDS={"cache": "redis"}` — 프로세스 안 `memory` 는 `DEBUG` 에서만 받는다, `kit_usage.E002`).
+- **분 창 요청 수를 캐시 길로 세려면**(`REQUESTS_BACKEND="cache"`) 상태 백엔드를 redis 로 둔다(`KIT_STATE_BACKEND="redis"` 또는 `KIT_STATE_BACKENDS={"cache": "redis"}` — 프로세스 안 `memory` 는 `DEBUG` 에서만 받는다, `kit_usage.E002`). 포트 `KitCache` 에 `incr_within(key, ttl, by, limit)`(한도 이하일 때만 증가, 넘으면 `None`)가 더해졌다 — 직접 만든 `KitCache` 구현은 이 메서드를 채운다(Redis 는 Lua 한 번). 예약의 캐시 길이 이것으로 판정해 보상 감소가 없다.
 - **주기 작업을 켠다**: `kit_jobs` 를 쓰면 워커(`kit_worker`)가 `usage.expire`(5분마다)·`usage.prune`(매일 새벽)을 돈다. 안 쓰면 cron 으로 `manage.py kit_usage expire`·`prune`.
 - **ai 월 예산 이전(원화→USD) — 멈춘 배포 전용, 이 순서로**:
   1. 옛 코드의 쓰기를 멈춘다(ai 호출·옛 `ai.settle_stale` 워커 포함).
   2. 옛 pending `AiRun` 을 정산·만료로 배출한다.
   3. 쓰기 정지를 유지한 채 DB 덤프를 뜬다.
-  4. `SANDCORP_KIT["USAGE"]["MIGRATE_KRW_PER_USD"]` 를 정해(소수 6자리까지) 넣고 `migrate`(`kit_ai.0007_usage_from_ai` → `kit_ai.0008_drop_krw`).
+  4. `SANDCORP_KIT["USAGE"]["MIGRATE_KRW_PER_USD"]` 를 정해(100 이상, 소수 6자리까지 — 밑이면 `migrate` 가 쓰기 전에 `KitConfigError`) 넣고 `migrate`(`kit_ai.0007_usage_from_ai` → `kit_ai.0008_drop_krw`).
   5. 새 코드를 띄운다.
 - **롤링 배포는 지원하지 않는다**: 옛 코드가 도는 채로 `migrate` 하면 옛 writer 의 쓰기가 이전 뒤에 섞여 이전을 믿을 수 없다 — `kit_ai.0008` 가드가 지문으로 잡는다. 가드가 걸려 이전이 `aborted` 로 멈추면 자동 복구는 없다: 쓰기를 멈춘 채 3 번의 덤프로 되돌려 처음부터 다시 한다.
 - 마이그레이션 되돌림은 비상 길이고 정본 복구는 DB 덤프다. 저장된 비율로 원화 값을 근사 복원한다(큰 쪽으로 올림) — 되돌렸다 다시 앞으로 돌리면 **왕복마다 행당 최대 1 마이크로달러** 올림 오차가 난다. 열린 `ai.*` 예약이 있으면 `kit_usage expire` 로 비운 뒤 한다.

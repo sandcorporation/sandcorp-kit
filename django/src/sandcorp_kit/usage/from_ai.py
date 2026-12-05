@@ -25,6 +25,7 @@ from django.db.models import Count, Q, Sum
 
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.conf import kit_settings
+from sandcorp_kit.core.errors import KitConfigError
 from sandcorp_kit.usage.conf import usage_settings
 from sandcorp_kit.usage.context import NONE_KEY
 from sandcorp_kit.usage.windows import MONTH, window_of
@@ -36,6 +37,9 @@ MICRO = 1_000_000
 CHUNK = 1000
 USD_QUANT = Decimal("0.000001")
 KRW_QUANT = Decimal("0.0001")
+# KRW 4자리 한 단계(0.0001)가 1 마이크로달러(0.000001) 이하가 되는 환율 — 이보다 낮으면 왕복의
+# 「행당 최대 1 마이크로달러 올림」 계약이 깨진다.
+MIN_RATIO = Decimal(100)  # = KRW_QUANT ÷ USD_QUANT
 SETTING = "MIGRATE_KRW_PER_USD"
 
 # Any: 마이그레이션 이력 모델(`apps.get_model`) — 정적 타입이 없다.
@@ -96,6 +100,17 @@ def _parse_ratio(value: object) -> Decimal | None:
     if not ratio.is_finite() or ratio <= 0 or ratio != ratio.quantize(USD_QUANT):
         return None
     return ratio
+
+
+def _checked_ratio(setting: object | None) -> Decimal | None:
+    """설정값을 읽고 하한 밑이면 `KitConfigError` — 이전을 시작하기 전이라 아무것도 쓰지 않았다."""
+    parsed = _parse_ratio(setting) if setting is not None else None
+    if parsed is not None and parsed < MIN_RATIO:
+        raise KitConfigError(
+            f"USAGE['{SETTING}'] 는 {MIN_RATIO} 이상이어야 한다(KRW 4자리 한 단계가 1 마이크로달러"
+            f"를 넘으면 되돌림 왕복의 올림이 행당 1 마이크로달러를 넘는다): {setting!r}"
+        )
+    return parsed
 
 
 def _stop(message: str) -> RuntimeError:
@@ -210,7 +225,7 @@ def forward(apps: Apps, schema_editor: Any) -> None:  # Any: 마이그레이션 
 def _decide_ratio(states: Iterable[_Model], movable: int) -> Decimal:
     stored = _stored_ratio(states)
     setting = _ratio_setting()
-    parsed = _parse_ratio(setting) if setting is not None else None
+    parsed = _checked_ratio(setting)
     if stored is not None:
         if setting is not None and parsed != stored:
             raise _stop(
@@ -326,7 +341,7 @@ def backward(apps: Apps, schema_editor: Any) -> None:  # Any: 마이그레이션
 def _backward_ratio(states: list[_Model], has_values: bool) -> Decimal | None:
     stored = _stored_ratio(states)
     setting = _ratio_setting()
-    parsed = _parse_ratio(setting) if setting is not None else None
+    parsed = _checked_ratio(setting)
     if stored is not None:
         if setting is not None and parsed != stored:
             raise _stop(

@@ -18,6 +18,7 @@ import pytest
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 
+from sandcorp_kit.core.errors import KitConfigError
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.usage import from_ai
 from tests.usage_migration_helpers import (
@@ -150,6 +151,27 @@ def test_invalid_ratio_stops_before_any_write(
     with ratio_setting(bad), pytest.raises(RuntimeError, match=r"MIGRATE_KRW_PER_USD"):
         _forward(old_shape)
     assert _untouched(m)
+
+
+@pytest.mark.parametrize("low", ["1.3", "99.999999"])
+def test_a_ratio_below_the_floor_is_a_config_error_before_any_write(
+    old_shape: Any, tenants: tuple[Tenant, Tenant], low: object
+) -> None:
+    """KRW 4자리 한 단계(0.0001)가 1 마이크로달러를 넘는 환율(< 100)은 왕복 계약(행당 최대 1
+    마이크로달러 올림)을 깬다 — 이전을 시작하기 전에 막는다."""
+    m = _models(old_shape)
+    _seed(m, *tenants)
+    with ratio_setting(low), pytest.raises(KitConfigError, match=r"MIGRATE_KRW_PER_USD.*100"):
+        _forward(old_shape)
+    assert _untouched(m)
+
+
+def test_the_floor_ratio_itself_is_accepted(old_shape: Any, tenants: tuple[Tenant, Tenant]) -> None:
+    m = _models(old_shape)
+    _seed(m, *tenants)
+    with ratio_setting(100):
+        _forward(old_shape)
+    assert m.state.objects.first().ratio == D("100")
 
 
 def test_explicit_legacy_ai_ratio_is_the_fallback(

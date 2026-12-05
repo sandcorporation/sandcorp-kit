@@ -256,3 +256,51 @@ def test_cache_path_reserved_sum_never_passes_the_limit(hanbit: Tenant) -> None:
             with pytest.raises(UsageLimitExceeded):
                 _reserve(hanbit, 1)
         assert int(kit_cache().get(_call_key(hanbit)) or 0) == 2
+
+
+class _EvictingCache:
+    """첫 쓰기 한 번 뒤에 키를 지우고 다른 호출을 끼운다 — 캐시 키 소실(eviction)과 겹친 호출."""
+
+    def __init__(self, inner: Any, key: str, between: Any) -> None:
+        self._inner, self._key, self._between = inner, key, between
+
+    def __getattr__(self, name: str) -> Any:
+        attr = getattr(self._inner, name)
+        if name not in ("incr", "incr_within"):
+            return attr
+
+        def write(*args: Any, **kwargs: Any) -> Any:
+            result = attr(*args, **kwargs)
+            between, self._between = self._between, None
+            if between is not None:
+                self._inner.delete(self._key)  # 이 쓰기 직후 키가 사라지고
+                between()  # 다른 호출이 새 키에 센다
+            return result
+
+        return write
+
+
+def test_a_rejected_reserve_cannot_push_a_regenerated_counter_below_zero(hanbit: Tenant) -> None:
+    """한도 2·기존 2: A(3) 거절 직후 키 소실 → B(2) 가 새 키에 승인 → A 의 뒷정리가 B 의 카운터에서
+    빼면 음수가 되어 C(3) 이 통과한다. 거절은 아무것도 쓰지 않으니 B+C 는 한도를 넘지 못한다."""
+    from unittest.mock import patch
+
+    outcome: dict[str, bool] = {}
+
+    def attempt(name: str, requests: int) -> None:
+        try:
+            _reserve(hanbit, requests)
+            outcome[name] = True
+        except UsageLimitExceeded:
+            outcome[name] = False
+
+    with usage_rules(CALL_MINUTE, config=CACHE), shared_cache(), with_tenant(hanbit):
+        with use_clock(FixedClock(NOON)):
+            _reserve(hanbit, 2)  # 기존 2 — 한도까지 찼다
+            key = _call_key(hanbit)
+            evicting = _EvictingCache(kit_cache(), key, lambda: attempt("B", 2))
+            with patch("sandcorp_kit.usage.cachepath.kit_cache", lambda: evicting):
+                attempt("A", 3)
+                attempt("C", 3)
+        assert outcome == {"A": False, "B": True, "C": False}
+        assert int(kit_cache().get(key) or 0) == 2  # B 의 2 만 — 0 아래도, 한도 위도 아니다

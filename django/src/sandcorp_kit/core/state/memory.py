@@ -298,3 +298,15 @@ class MemoryCache:
                 return by
             entry.value = str(int(entry.value) + by)
             return int(entry.value)
+
+    def incr_within(self, key: str, *, ttl: float, by: int, limit: int) -> int | None:
+        with self._guard:
+            entry = self._live(key)
+            current = 0 if entry is None else int(entry.value)
+            if current + by > limit:
+                return None
+            if entry is None:
+                self._entries[key] = _Entry(str(by), time.monotonic() + ttl)
+                return by
+            entry.value = str(current + by)
+            return current + by

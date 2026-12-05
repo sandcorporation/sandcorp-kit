@@ -191,6 +191,13 @@ class KitCache(Protocol):
         한도 카운터)."""
         ...
 
+    def incr_within(self, key: str, *, ttl: float, by: int, limit: int) -> int | None:
+        """`현재값 + by <= limit` 일 때만 원자 증가 → 증가한 값. 넘으면 아무것도 쓰지 않고(키도
+        만들지 않는다) `None`. 키가 새로 생길 때만 `ttl` 을 건다. 한도 판정과 증가가 한 연산이라
+        거절 뒤에 보상 감소가 필요 없다(그 사이 키가 사라졌다 다시 생겨도 남의 카운터를 건드리지
+        않는다)."""
+        ...
+
 
 def acquire_within(
     lock: DistributedLock, name: str, *, ttl: float, wait: float = 0.0
