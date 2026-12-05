@@ -12,11 +12,12 @@ from typing import Any, NoReturn
 
 import pytest
 from django.test import Client, override_settings
-from django.urls import include, path
+from django.urls import path
+from ninja import NinjaAPI
 
 from sandcorp_kit.commerce import cart, catalog, stock
-from sandcorp_kit.commerce.http import commerce_urls
-from sandcorp_kit.core.errors import KitError
+from sandcorp_kit.commerce.http import router
+from sandcorp_kit.core.api import install
 from sandcorp_kit.core.principal import Principal
 
 _VECTOR = json.loads(
@@ -33,7 +34,10 @@ _WHO = Principal(
     scopes=frozenset({"commerce.product", "commerce.order", "commerce.stock"}),
 )
 _URLS = ModuleType("kit_commerce_bodies_urls")
-_URLS.urlpatterns = [path("kit/commerce/", include(commerce_urls(lambda request: _WHO)))]  # type: ignore[attr-defined]
+_API = NinjaAPI(urls_namespace="kt-commerce-bodies", docs_url=None)
+install(_API)
+_API.add_router("kit/commerce/", router(lambda request: _WHO))
+_URLS.urlpatterns = [path("", _API.urls)]  # type: ignore[attr-defined]
 
 # op → (길, 서비스 모듈, 견줄 인자, DB 에 닿는 첫 자리 — None 이면 서비스 자체)
 _OPS: dict[str, tuple[str, ModuleType, tuple[str, ...], str | None]] = {
@@ -72,7 +76,10 @@ def _mounted() -> Iterator[None]:
 
 
 def _recording(
-    service: Callable[..., Any], names: tuple[str, ...], then: Callable[..., Any], into: dict
+    service: Callable[..., Any],
+    names: tuple[str, ...],
+    then: Callable[..., Any],
+    into: dict[str, object],
 ) -> Callable[..., Any]:
     def call(*args: object, **kwargs: object) -> object:
         bound = inspect.signature(service).bind(*args, **kwargs)
@@ -103,8 +110,6 @@ def test_request_body(case: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> 
         response = Client().post(f"/kit/commerce/{url}", body, content_type="application/json")
     except _Reached:
         found = {"call": seen}
-    except KitError as error:
-        found = {"error": error.code, "fields": error.fields}
     else:
         assert response.status_code == 400, response.content
         found = {"error": response.json()["error"], "fields": response.json().get("fields", {})}

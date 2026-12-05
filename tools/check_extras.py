@@ -114,7 +114,14 @@ COMBOS = {
     ),
     # django-ninja 만 extra 로 들어온다 — 모듈의 HTTP 층(`<모듈>.http`)이 다른 extra 없이 적재된다.
     "ninja": Combo(
-        (*BASE_APPS, "sandcorp_kit.privacy", "sandcorp_kit.usage", "sandcorp_kit.ai"),
+        (
+            *BASE_APPS,
+            "sandcorp_kit.privacy",
+            "sandcorp_kit.usage",
+            "sandcorp_kit.ai",
+            "sandcorp_kit.payments",
+            "sandcorp_kit.commerce",
+        ),
         (),
         (
             *BASE_MODULES,
@@ -125,6 +132,8 @@ COMBOS = {
             "sandcorp_kit.privacy.http",
             "sandcorp_kit.usage.http",
             "sandcorp_kit.ai.http",
+            "sandcorp_kit.payments.http",
+            "sandcorp_kit.commerce.http",
         ),
         ("jwt", "authlib", "boto3", "weasyprint", "cryptography", "redis"),
     ),
@@ -149,8 +158,9 @@ def run(name: str) -> None:
             "RESOURCES": ["https://api.example.test/mcp"],
             "KEY_ENCRYPTION_KEY": "extras-check",
         }
-    if "sandcorp_kit.storage" in combo.apps or name == "privacy":
-        kit["ALLOW_FAKE"] = True  # 파일 저장소 기본 어댑터는 fake 다(실제 어댑터는 앱이 고른다)
+    if {"sandcorp_kit.storage", "sandcorp_kit.payments"} & set(combo.apps) or name == "privacy":
+        # 파일 저장소·결제의 기본 어댑터는 fake 다(실제 어댑터는 앱이 고른다)
+        kit["ALLOW_FAKE"] = True
     # 기본 메일 연결은 구독자 메일 가드(kit_core.E141). 6.1 은 MAILERS, 그 전은 EMAIL_BACKEND.
     guarded = "sandcorp_kit.core.mail.GuardedBackend"
     mail: dict[str, object] = (

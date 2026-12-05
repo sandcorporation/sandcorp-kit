@@ -9,12 +9,13 @@ from typing import Any, NoReturn
 
 import pytest
 from django.test import Client, override_settings
-from django.urls import include, path
+from django.urls import path
+from ninja import NinjaAPI
 
-from sandcorp_kit.core.errors import KitError
+from sandcorp_kit.core.api import install
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.payments import service, settlement
-from sandcorp_kit.payments.http import payments_urls
+from sandcorp_kit.payments.http import router
 
 _VECTOR = json.loads(
     (Path(__file__).resolve().parents[3] / "spec/vectors/payments/request-bodies.json").read_text(
@@ -30,7 +31,10 @@ _WHO = Principal(
     scopes=frozenset({"payments.pay", "payments.settle"}),
 )
 _URLS = ModuleType("kit_payments_bodies_urls")
-_URLS.urlpatterns = [path("kit/payments/", include(payments_urls(lambda request: _WHO)))]  # type: ignore[attr-defined]
+_API = NinjaAPI(urls_namespace="kt-payments-bodies", docs_url=None)
+install(_API)
+_API.add_router("kit/payments/", router(lambda request: _WHO))
+_URLS.urlpatterns = [path("", _API.urls)]  # type: ignore[attr-defined]
 
 # op → (길, 서비스 모듈, 견줄 인자). 검사는 서비스에 닿기 전에 끝난다.
 _OPS: dict[str, tuple[str, ModuleType, tuple[str, ...]]] = {
@@ -79,8 +83,6 @@ def test_request_body(case: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> 
         response = Client().post(f"/kit/payments/{url}", body, content_type="application/json")
     except _Reached:
         found = {"call": seen}
-    except KitError as error:
-        found = {"error": error.code, "fields": error.fields}
     else:
         assert response.status_code == 400, response.content
         found = {"error": response.json()["error"], "fields": response.json().get("fields", {})}

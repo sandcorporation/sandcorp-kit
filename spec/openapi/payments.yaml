@@ -103,6 +103,16 @@ paths:
         "403": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
+        "501":
+          description: 수동 승인을 지원하지 않는 PG(`feature_unavailable`)
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Error"
+                  - type: object
+                    properties:
+                      module: {type: [string, "null"]}
   /kit/payments/payments/{id}:
     get:
       tags: [payments]
@@ -334,7 +344,7 @@ components:
         gateway: {type: string, example: toss}
     Payment:
       type: object
-      required: [id, order_ref, amount, currency, status, gateway, needs_review, created_at]
+      required: [id, order_ref, amount, currency, status, gateway, method, paid_at, receipt_url, cancelled_amount, needs_review, created_at]
       properties:
         id: {type: string, description: ULID — PG 에 넘기는 orderId}
         order_ref: {type: string}
@@ -352,7 +362,7 @@ components:
         created_at: {type: string, format: date-time}
     Checkout:
       type: object
-      required: [payment_id, amount, currency, name]
+      required: [payment_id, amount, currency, name, store_id, client_key]
       properties:
         payment_id: {type: string}
         amount: {type: integer}

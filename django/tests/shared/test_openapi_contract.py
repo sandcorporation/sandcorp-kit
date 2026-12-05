@@ -49,26 +49,6 @@ PENDING = frozenset(
         "GET /oauth/consents",
         "POST /oauth/consents/{id}/revoke",
         "GET /.well-known/oauth-authorization-server",
-        # commerce.yaml
-        "GET /kit/commerce/products",
-        "POST /kit/commerce/products",
-        "GET /kit/commerce/products/{product_id}",
-        "POST /kit/commerce/products/{product_id}/archive",
-        "POST /kit/commerce/products/{product_id}/restore",
-        "POST /kit/commerce/products/{product_id}/skus",
-        "POST /kit/commerce/skus/{sku_id}/active",
-        "POST /kit/commerce/skus/{sku_id}/stock",
-        "GET /kit/commerce/stock-movements",
-        "GET /kit/commerce/cart",
-        "DELETE /kit/commerce/cart",
-        "POST /kit/commerce/cart/items",
-        "POST /kit/commerce/cart/items/{sku_id}",
-        "DELETE /kit/commerce/cart/items/{sku_id}",
-        "POST /kit/commerce/cart/checkout",
-        "GET /kit/commerce/orders",
-        "GET /kit/commerce/orders/{order_id}",
-        "POST /kit/commerce/orders/{order_id}/cancel",
-        "POST /kit/commerce/orders/{order_id}/fulfill",
         # documents.yaml
         "POST /kit/documents/documents",
         "GET /kit/documents/documents",
@@ -101,14 +81,6 @@ PENDING = frozenset(
         # notify.yaml
         "POST /kit/notify/webhooks/solapi/{endpoint_id}/",
         # payments.yaml
-        "POST /kit/payments/prepare",
-        "POST /kit/payments/payments/{id}/complete",
-        "POST /kit/payments/payments/{id}/confirm",
-        "GET /kit/payments/payments/{id}",
-        "GET /kit/payments/settlements",
-        "GET /kit/payments/settlements/{id}",
-        "POST /kit/payments/settlements/{id}/close",
-        "POST /kit/payments/settlements/{id}/adjustments",
         "POST /kit/payments/webhooks/{gateway}/{token}/",
         # sheets.yaml
         "POST /kit/sheets/specs/{key}/imports",
@@ -131,6 +103,9 @@ PENDING = frozenset(
 EXCEPTIONS: dict[tuple[str, str], str] = {
     ("GET /kit/usage/summary", "query"): "동적 목록 규약 문법(서비스 파서)",
     ("GET /kit/usage/metrics", "200 text/plain"): "Prometheus 텍스트",
+    ("GET /kit/commerce/products", "query"): "동적 목록 규약 문법(서비스 파서)",
+    ("GET /kit/commerce/stock-movements", "query"): "동적 목록 규약 문법(서비스 파서)",
+    ("GET /kit/commerce/orders", "query"): "동적 목록 규약 문법(서비스 파서)",
 }
 
 # CSRF 를 걸지 않는 unsafe 연산(「메서드 경로」) → 까닭.

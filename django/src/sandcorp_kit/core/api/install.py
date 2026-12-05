@@ -97,6 +97,8 @@ def _invalid(found: Sequence[Mapping[str, Any]]) -> KitError:
         if item["type"] == KIT_CODE:
             code = str(item["ctx"]["code"])
             message = message or str(item["ctx"]["message"])
+            if item["ctx"].get("at"):
+                names = [*names, item["ctx"]["at"]]
         else:
             code = _PYDANTIC_CODES.get(item["type"], "invalid")
         codes = fields.setdefault(".".join(str(n) for n in names) or "__all__", [])

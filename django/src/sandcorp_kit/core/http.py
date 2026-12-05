@@ -29,7 +29,7 @@ from sandcorp_kit.core.api import (
     REQUEST_ID_HEADER,
     TENANT_HEADER,
     JsonBody,
-    KitErrorBody,
+    KitCoreError,
     KitIn,
     KitOut,
     PrincipalOf,
@@ -63,12 +63,6 @@ _Checks = Annotated[
         }
     ),
 ]
-
-
-class KitCoreError(KitErrorBody):
-    """core.yaml `Error` 전부 — `module` 은 `feature_unavailable`(501)에만 있다."""
-
-    module: str | None = None
 
 
 class KitHealth(KitOut):

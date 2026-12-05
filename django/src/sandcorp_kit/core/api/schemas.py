@@ -6,13 +6,16 @@ Schema 이름은 앱 문서의 components 에서 앱 것과 겹치지 않게 `Ki
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from typing import Any
 
+from django.db import models
 from django.http import HttpRequest
 from ninja import Schema
 from pydantic import ConfigDict
 
+from sandcorp_kit.core.listing import ListSpec, list_response
 from sandcorp_kit.core.principal import Principal
 
 PrincipalOf = Callable[[HttpRequest], Principal]
@@ -40,6 +43,23 @@ class KitErrorBody(Schema):
     error: str
     message: str
     fields: dict[str, list[str]]
+
+
+class KitCoreError(KitErrorBody):
+    """core.yaml `Error` 전부 — `module` 은 `feature_unavailable`(501)에만 있다."""
+
+    module: str | None = None
+
+
+def list_page(
+    spec: ListSpec,
+    request: HttpRequest,
+    principal: Principal,
+    queryset: models.QuerySet[models.Model] | None = None,
+) -> dict[str, Any]:
+    """`list_response` 의 본문을 응답 Schema 에 넘길 dict 로 — 값 모양(시각 `…Z`·밀리초)이 같다."""
+    body: dict[str, Any] = json.loads(list_response(spec, request, principal, queryset).content)
+    return body
 
 
 def errors(*statuses: int) -> dict[int, Any]:

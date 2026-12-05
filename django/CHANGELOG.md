@@ -414,13 +414,16 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 
 ## 다음 판(번호 미정)
 
-- HTTP 를 django-ninja 연산으로 옮긴다(#302). 이번에 옮긴 모듈: audit(`/kit/audit/{type}/{id}/`), perm(`/kit/perm/`), privacy(`/kit/privacy/`), core(`/healthz`·`/readyz`·`/kit/ops/settings`), ai(`/kit/ai/`), usage(`/kit/usage/`). 바탕: `core.api.install`, `core.reverse.kit_reverse`, 설정 `SANDCORP_KIT["URL_NAMESPACE"]`, 점검 `kit_core.E191`.
+- HTTP 를 django-ninja 연산으로 옮긴다(#302). 이번에 옮긴 모듈: audit(`/kit/audit/{type}/{id}/`), perm(`/kit/perm/`), privacy(`/kit/privacy/`), core(`/healthz`·`/readyz`·`/kit/ops/settings`), ai(`/kit/ai/`), usage(`/kit/usage/`), commerce(`/kit/commerce/`), payments(`/kit/payments/`, 웹훅 제외). 바탕: `core.api.install`, `core.reverse.kit_reverse`, 설정 `SANDCORP_KIT["URL_NAMESPACE"]`, 점검 `kit_core.E191`.
 
 ### 깨지는 변경
 
 - `sandcorp_kit.audit.history.audit_urls` 를 지웠다. `audit.http.router` 를 `NinjaAPI` 에 붙인다.
 - `perm.http.perm_urls`·`privacy.http.privacy_urls`·`core.ops_http.ops_urls`·`core.urls` 를 지웠다. `perm.http.router`·`privacy.http.router`·`core.http.ops_router`·`core.http.health_router` 를 붙인다.
 - `ai.http.ai_urls`·`usage.http.usage_urls` 를 지웠다. `ai.http.router`·`usage.http.router` 를 붙인다.
+- `commerce.http.commerce_urls`·`payments.http.payments_urls` 를 지웠다. `commerce.http.router`·`payments.http.router` 를 붙인다. 웹훅 `payments.webhooks.webhook_urls` 는 그대로다.
+- `/kit/commerce/products` 에 틀린 메서드를 보내면 405 의 `Allow` 가 `GET` 이 아니라 `GET, POST` 다.
+- commerce·payments 본문에서 모양이 틀린 칸이 여럿이면 `fields` 에 모두 실릴 수 있다(문장은 첫 칸의 것).
 - `ai.http.proposal_json`·`ai.http.action_label` 은 `ai.serialize` 로, `usage.http.krw` 는 `usage.values.krw` 로 옮겼다.
 - `PUT /kit/usage/limits/{rule_key}` 는 인증을 본문보다 먼저 본다 — 익명 + 잘못된 본문은 400 이 아니라 401.
 - `sandcorp_kit.core.views` 를 없앴다. 준비 판정은 `core.health`(`readiness`·`ops_ready`·`outbox_max_lag`·`HEARTBEAT_WITHIN`)에 있다.
@@ -433,7 +436,7 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 1. extra 설치: `sandcorp-kit[ninja]`.
 2. `NinjaAPI` 를 만들고 `install(api)`(`sandcorp_kit.core.api`).
 3. `api.add_router("kit/audit/", router(current_principal))`.
-   perm·privacy·ai·usage 는 `"kit/perm/"`·`"kit/privacy/"`·`"kit/ai/"`·`"kit/usage/"`, 코어는 `api.add_router("", health_router())`·`api.add_router("kit/ops/", ops_router(current_principal))`.
+   perm·privacy·ai·usage·commerce·payments 는 `"kit/perm/"`·`"kit/privacy/"`·`"kit/ai/"`·`"kit/usage/"`·`"kit/commerce/"`·`"kit/payments/"`, 코어는 `api.add_router("", health_router())`·`api.add_router("kit/ops/", ops_router(current_principal))`.
 4. 옛 `path(…, include(<모듈>_urls(…)))` 와 `include("sandcorp_kit.core.urls")` 를 지운다.
 5. `path("", api.urls)` — 뿌리에, 앱 URL 뒤에 마운트한다(경로가 지금과 같다).
 

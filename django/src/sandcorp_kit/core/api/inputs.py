@@ -20,12 +20,14 @@ KIT_CODE = "kit_code"
 Model = TypeVar("Model")
 
 
-def field_error(code: str, message: str = "") -> PydanticCustomError:
+def field_error(code: str, message: str = "", *, at: str = "") -> PydanticCustomError:
     """validator 가 올리는 칸 오류 — 응답의 `fields` 에 `code` 가 그대로 실린다.
 
     `message` 가 있으면 응답 문장이 된다. `invalid_filter` 는 응답 code 도 그것이다.
+    `at` 은 값 안의 칸 이름이다 — 자유 키 객체를 통째로 보는 validator 가 틀린 키를 가리킨다.
     """
-    return PydanticCustomError(KIT_CODE, "{message}", {"code": code, "message": message})
+    context = {"code": code, "message": message, "at": at}
+    return PydanticCustomError(KIT_CODE, "{message}", context)
 
 
 def _require_object(value: object) -> object:

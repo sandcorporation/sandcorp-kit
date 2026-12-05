@@ -78,6 +78,18 @@
 
 `confirm_manual(principal, payment_id, payment_token)` 은 `manual_confirm` 능력 어댑터에서 승인을 키트가 따로 호출하는 입구다(같은 규칙을 지난다).
 
+HTTP 입구: `api.add_router("kit/payments/", router(principal_of))`(`payments.http`, extra `ninja`). 웹훅 주소는 아래 절의 별도 `include` 다.
+
+## 본문 보정
+
+HTTP 본문의 공통 규칙: 빈 본문은 `{}`, JSON 이 아니거나 객체가 아니면 `invalid_args`, 모르는 키는 무시한다(승인 결과의 키는 모두 어댑터에 넘긴다). 로그인은 본문보다 먼저 보고, 조정은 스코프도 먼저 본다. 벡터: [`vectors/payments/request-bodies.json`](../vectors/payments/request-bodies.json).
+
+| 칸 | 넘기는 값 | 거부 |
+|---|---|---|
+| 시작 `order_ref`·`gateway`, 수동 승인 `payment_token`, 조정 `target`·`note` | 문자열 | 문자열이 아니거나 빈 값(누락 포함) → `invalid_args`(`<칸>: required`) |
+| 승인 결과의 모든 키 | 문자열은 그대로, 정수는 문자열로 | 그 밖(참·거짓·`null`·소수·객체·목록)은 첫 틀린 키만 `invalid_args`(`<키>: invalid`) |
+| 조정 `gross`·`refunded`·`fee` | 정수, 누락은 `0` | 참·거짓·`null`·문자열·소수 → `invalid_args`(`<칸>: invalid`) |
+
 ## 웹훅 `POST /kit/payments/webhooks/<gateway>/<token>/`
 
 - 인증은 ① 주소 토큰(해시 비교 — 틀리면 404) ② 어댑터 서명 확인(`verify_webhook`, 틀리면 401 과 보안 기록 `payments.webhook`·`invalid_signature`). 토스 상태 웹훅에는 서명 머리가 없다 — 주소의 비밀이 인증이고, 계정에 `WEBHOOK_SECRET` 이 있으면 `tosspayments-webhook-signature` 도 본다. fake 는 `X-Fake-Signature`(HMAC-SHA256 본문).

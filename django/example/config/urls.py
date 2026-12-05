@@ -6,14 +6,14 @@ from sandcorp_kit.audit.http import router as audit_router
 from sandcorp_kit.auth.http import auth_urls
 from sandcorp_kit.auth.resource import resource_urls
 from sandcorp_kit.auth.server import oauth_urls
-from sandcorp_kit.commerce.http import commerce_urls
+from sandcorp_kit.commerce.http import router as commerce_router
 from sandcorp_kit.core.api import install
 from sandcorp_kit.core.http import health_router, ops_router
 from sandcorp_kit.documents.http import documents_urls
 from sandcorp_kit.inquiry.http import inquiry_urls
 from sandcorp_kit.mcp.http import mcp_urls
 from sandcorp_kit.notify.webhooks import webhook_urls
-from sandcorp_kit.payments.http import payments_urls
+from sandcorp_kit.payments.http import router as payments_router
 from sandcorp_kit.payments.webhooks import webhook_urls as payments_webhook_urls
 from sandcorp_kit.perm.check import current_principal
 from sandcorp_kit.perm.http import router as perm_router
@@ -28,7 +28,9 @@ install(api)
 api.add_router("", health_router())
 api.add_router("kit/ai/", ai_router(current_principal))
 api.add_router("kit/audit/", audit_router(current_principal))
+api.add_router("kit/commerce/", commerce_router(current_principal))
 api.add_router("kit/ops/", ops_router(current_principal))
+api.add_router("kit/payments/", payments_router(current_principal))
 api.add_router("kit/perm/", perm_router(current_principal))
 api.add_router("kit/privacy/", privacy_router(current_principal))
 api.add_router("kit/usage/", usage_router(current_principal))
@@ -45,8 +47,6 @@ urlpatterns = [
     ),  # ASGI 서비스용 같은 규칙의 async 판
     path("kit/notify/webhooks/", include(webhook_urls())),
     path("kit/payments/webhooks/", include(payments_webhook_urls())),
-    path("kit/payments/", include(payments_urls(current_principal))),
-    path("kit/commerce/", include(commerce_urls(current_principal))),
     path("kit/documents/", include(documents_urls(current_principal))),
     path("kit/inquiry/", include(inquiry_urls(current_principal))),
     path("kit/sheets/", include(import_urls(current_principal))),
