@@ -3,7 +3,8 @@
 POST 한 번 → JSON 한 답(SSE 없음, 세션 ID 없음). 검사 순서:
 메서드(405) → `Origin`(403) → 본문 크기(413) → `MCP-Protocol-Version`(400) → Bearer·`aud`(401)
 → JSON(400) → 배치 규칙(400) → 메시지 처리(200·202·403).
-`endpoint`(동기)와 `async_endpoint`(ASGI)는 같은 본체(`_serve`)를 쓴다.
+`router()` 의 동기 길과 async 길(ASGI)은 같은 본체(`_serve`)를 쓴다. 본문·응답 바이트를 `_serve` 가
+직접 다룬다.
 """
 
 from __future__ import annotations
@@ -12,14 +13,12 @@ import json
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
-from typing import cast
+from typing import Any, Literal, cast
 
 from asgiref.sync import sync_to_async
 from django.core.exceptions import ImproperlyConfigured
-from django.db import transaction
 from django.http import HttpRequest, HttpResponse, JsonResponse
-from django.urls import URLPattern, path
-from django.views.decorators.csrf import csrf_exempt
+from ninja import Router
 
 from sandcorp_kit.audit.context import AuditContext, current_audit_context, enter
 from sandcorp_kit.audit.security import record_security
@@ -33,6 +32,14 @@ from sandcorp_kit.auth.resource import (
     www_authenticate,
 )
 from sandcorp_kit.auth.tokens import AccessToken
+from sandcorp_kit.core.api import (
+    TENANT_HEADER,
+    KitErrorBody,
+    KitOut,
+    headers,
+    kit_router,
+    seal,
+)
 from sandcorp_kit.core.clock import clock
 from sandcorp_kit.core.context import current_tenant_or_none
 from sandcorp_kit.core.errors import (
@@ -60,6 +67,21 @@ from sandcorp_kit.mcp.protocol import (
 from sandcorp_kit.mcp.registry import ToolContext
 
 VERSION_HEADER = "MCP-Protocol-Version"
+
+
+class KitMcpRpcError(KitOut):
+    code: int
+    message: str
+    data: dict[str, Any] | None = None
+
+
+class KitMcpResponse(KitOut):
+    """JSON-RPC 답 — 응답은 `_json` 이 만들고 이 Schema 는 문서에만 쓴다."""
+
+    jsonrpc: Literal["2.0"]
+    id: str | int | None
+    result: dict[str, Any] | None = None
+    error: KitMcpRpcError | None = None
 
 
 def _json(body: object, status: int = 200) -> JsonResponse:
@@ -151,7 +173,7 @@ def _version(request: HttpRequest) -> str | None:
 
 
 def _serve(request: HttpRequest) -> HttpResponse:
-    """엔드포인트 본체 — `endpoint`·`async_endpoint` 가 둘 다 이것 하나를 부른다. 앞단 검사·
+    """엔드포인트 본체 — 동기·async 길이 둘 다 이것 하나를 부른다. 앞단 검사·
     주체 해석·목록 정책·확인·감사·인자 제한·배치가 두 입구에서 같은 코드라 규칙이 갈릴 수 없다."""
     if request.method != "POST":
         response = HttpResponse(status=405)
@@ -189,26 +211,6 @@ def _serve(request: HttpRequest) -> HttpResponse:
         if isinstance(payload, list):
             return _batch(payload, session)
         return _single(payload, session)
-
-
-@csrf_exempt
-def endpoint(request: HttpRequest) -> HttpResponse:
-    return _serve(request)
-
-
-@csrf_exempt
-@transaction.non_atomic_requests
-async def async_endpoint(request: HttpRequest) -> HttpResponse:
-    """ASGI 용 async 뷰. 키트의 동기 부분(DB 접근 — 감사 저장·보안 기록·테넌트 문맥 — 과 동기 훅인
-    주체 해석기·`CALL_AUDIT`)은 `sync_to_async(thread_sensitive=True)` 한 곳에서 돌려 Django 가
-    그 스레드의 DB 연결을 요청 뒤 닫게 한다(키트가 스레드·연결을 따로 열지 않는다). 코루틴
-    처리기는 요청의 이벤트 루프에서 기다린다(`protocol._settle`).
-
-    `non_atomic_requests` — Django 는 async 뷰를 `ATOMIC_REQUESTS` 로 감쌀 수 없어(`RuntimeError`)
-    이것이 없으면 그 설정의 앱에서 모든 요청이 500 이다. 키트는 도구를 트랜잭션으로 감싸지
-    않는다(도구가 필요하면 스스로 `atomic`). 동기 `endpoint` 는 `ATOMIC_REQUESTS` 가
-    요청을 감싼다."""
-    return await sync_to_async(_serve, thread_sensitive=True)(request)
 
 
 def _single(payload: object, session: Session) -> HttpResponse:
@@ -261,9 +263,74 @@ def _audit_as(principal: Principal) -> Iterator[None]:
         yield
 
 
-def mcp_urls(route: str = "mcp", *, asynchronous: bool = False) -> list[URLPattern]:
-    """`path("", include(mcp_urls()))` — 기본 `/mcp`. ASGI 로 서비스하고 처리기가 코루틴이면
-    `asynchronous=True`(같은 규칙의 `async_endpoint`)."""
-    if asynchronous:
-        return [path(route, async_endpoint, name="kit-mcp-async")]
-    return [path(route, endpoint, name="kit-mcp")]
+_HEADERS = headers(
+    (VERSION_HEADER, "없으면 2025-03-26"),
+    ("Origin", "있으면 MCP ALLOWED_ORIGINS 안이어야 한다"),
+    TENANT_HEADER,
+)
+# 본문은 `_serve` 가 크기·판·인증 검사 뒤에 직접 읽는다 — 연산 인자로 받지 않는다.
+_MESSAGE_EXTRA: dict[str, Any] = {
+    **_HEADERS,
+    "requestBody": {"required": True, "content": {"application/json": {}}},
+    "responses": {200: {"content": {"application/json": {}}}},
+}
+_MESSAGE_RESPONSES: dict[int, Any] = {
+    200: None,  # JSON-RPC 답(배치면 배열)
+    202: None,
+    400: KitMcpResponse,
+    401: KitErrorBody,
+    403: KitErrorBody | KitMcpResponse,
+    413: None,
+}
+
+
+def _handler(asynchronous: bool) -> Callable[[HttpRequest], Any]:
+    """세 메서드가 같은 본체(`_serve`)를 부른다 — 연산마다 함수를 따로 만든다."""
+    if not asynchronous:
+
+        def handle_sync(request: HttpRequest) -> HttpResponse:
+            return _serve(request)
+
+        return handle_sync
+
+    async def handle_async(request: HttpRequest) -> HttpResponse:
+        return await sync_to_async(_serve, thread_sensitive=True)(request)
+
+    return handle_async
+
+
+def router(route: str = "mcp", *, asynchronous: bool = False) -> Router:
+    """`api.add_router("", router())` — 기본 `/mcp`. ASGI 로 서비스하고 처리기가 코루틴이면
+    `asynchronous=True`.
+
+    async 길에서 키트의 동기 부분(DB 접근 — 감사 저장·보안 기록·테넌트 문맥 — 과 동기 훅인 주체
+    해석기·`CALL_AUDIT`)은 `sync_to_async(thread_sensitive=True)` 한 곳에서 돌려 Django 가 그
+    스레드의 DB 연결을 요청 뒤 닫게 한다(키트가 스레드·연결을 따로 열지 않는다). 코루틴 처리기는
+    요청의 이벤트 루프에서 기다린다(`protocol._settle`). 그 길은 요청 트랜잭션 밖이다 — Django 는
+    async 뷰를 `ATOMIC_REQUESTS` 로 감쌀 수 없어(`RuntimeError`) 빼지 않으면 그 설정의 앱에서 모든
+    요청이 500 이다. 키트는 도구를 트랜잭션으로 감싸지 않는다(도구가 필요하면 스스로 `atomic`).
+    동기 길은 `ATOMIC_REQUESTS` 가 요청을 감싼다."""
+    mcp = kit_router("kit-mcp")
+    infix, name = ("Async", "kit-mcp-async") if asynchronous else ("", "kit-mcp")
+    operations: tuple[tuple[str, str, dict[int, Any], dict[str, Any] | None], ...] = (
+        ("POST", "Message", _MESSAGE_RESPONSES, _MESSAGE_EXTRA),
+        ("GET", "Get", {405: None}, None),
+        ("DELETE", "Delete", {405: None}, None),
+    )
+    for method, operation, response, extra in operations:
+        mcp.api_operation(
+            [method],
+            route,
+            auth=None,  # Bearer 는 `BearerMiddleware`, 주체는 `_principal`
+            throttle=[],
+            response=response,
+            operation_id=f"mcp{infix}{operation}",
+            url_name=name,
+            openapi_extra=extra,
+        )(_handler(asynchronous))
+    return seal(
+        mcp,
+        exempt=(route,),
+        non_atomic=(route,) if asynchronous else (),
+        allow={route: ("POST",)},
+    )

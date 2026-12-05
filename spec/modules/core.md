@@ -8,6 +8,7 @@ Outbox·워커는 「Outbox·워커」 절. HTTP 규약: [`openapi/core.yaml`](.
 ```python
 SANDCORP_KIT = {
     "TENANCY": "single",          # single | multi. 다른 값은 시스템 점검 오류 kit_core.E003
+    "URL_NAMESPACE": "api-1.0.0",  # 「HTTP(django-ninja)」 URL 되짚기. 생략하면 하나뿐인 마운트를 고른다
     "TENANT_RESOLVERS": [...],    # 생략하면 token → header → subdomain
     "TENANT_DOMAIN": "academy.test",  # 서브도메인 해석의 바탕. 없으면 서브도메인 해석 끔
     "OUTBOX_MAX_LAG": 600,        # 초. 이보다 오래 밀린 pending 행이 있으면 /readyz 503
@@ -147,6 +148,7 @@ T001–T003 의 금지 이름(`RawSQL`·`raw`·`extra`·`cursor`·`add_extra`·`
 | `kit_core.E172` | `EncryptedField` 를 쓰는 모델이 있는데 `cryptography` 가 없다(extras `privacy`) |
 | `kit_core.E173` | 암호화 키 묶음 설정이 틀렸다(키 없음·형식·묶음 id 겹침). 키 값은 메시지에 없다 |
 | `kit_core.W181` | `SANDCORP_KIT` 에 지금은 읽지 않는 옛 키가 남아 있다(`AUTH.HTTP_TRANSPORT`·`AI.PROVIDERS`·`NOTIFY.CHANNELS`). 경고 없이 무시되던 것을 알린다. 설정만 읽는다 |
+| `kit_core.E191` | 키트 Router 를 붙인 `NinjaAPI` 에 `install(api)` 가 없다(「HTTP(django-ninja)」). `ROOT_URLCONF` 의 URL 만 읽는다 |
 | `kit_core.E201` | `KIT_STATE_BACKEND` 가 `db`·`redis`·`memory` 가 아니다(「상태 백엔드」) |
 | `kit_core.E202` | `KIT_STATE_BACKENDS` 가 `{포트: 백엔드}` dict 가 아니거나 포트(`refresh`·`lock`·`cache`)·백엔드 이름이 틀렸다 |
 | `kit_core.E203` | 어느 포트가 `memory` 인데 `DEBUG` 가 꺼져 있다 |
@@ -262,6 +264,65 @@ MCP 쪽(K11·K12)은 같은 정의를 keyset `cursor` 로 감싸 정렬 키가 �
 
 벡터: `vectors/core/list-query.json`, keyset cursor 는 `vectors/mcp/2025-11-25/model-tools.json`.
 
+## HTTP(django-ninja)
+
+키트의 HTTP 는 django-ninja 연산이다(extra `ninja = django-ninja>=1.7,<2`). ninja 는 HTTP 모듈만 import 한다 — 서비스·미들웨어·시스템 점검은 ninja 없이 적재된다.
+
+```python
+api = NinjaAPI()
+install(api)                                     # sandcorp_kit.core.api
+api.add_router("kit/audit/", router(principal_of))  # sandcorp_kit.audit.http
+urlpatterns = [..., path("", api.urls)]          # 뿌리 마운트 — 앱 URL 뒤
+```
+
+- 경로는 `kit/…` 그대로다. `api/` 같은 접두 아래에 마운트하면 경로 접두를 쓰는 설정(보호 경로·사용량 경로)과 밖에 등록한 주소(웹훅·OAuth `redirect_uri`·MCP 자원·`.well-known`)가 함께 바뀐다.
+- `install(api)` 는 키트 길에만 적용한다. 앱 길의 예외는 앱이 `api` 에 건 처리기(등록 순서와 무관)가 받는다.
+- 앱이 `NinjaAPI` 의 renderer·parser 를 바꿨으면 키트 길에도 걸린다 — 그런 앱은 키트용 `NinjaAPI` 를 따로 만든다.
+- 성공 응답의 JSON 인코딩은 renderer 의 것이다(기본 renderer 는 ASCII 밖 글자를 `\uXXXX` 로 낸다 — 값은 같다). 오류 응답은 UTF-8 원문이다.
+- `/healthz`·`/readyz` 의 `HEAD` 는 문서에 싣지 않는 따로 연산이다(`operationId` 가 겹치지 않는다).
+
+### 오류
+
+오류 본문은 core.yaml `Error` 이고 **422 는 나가지 않는다**.
+
+| 상황 | 응답 |
+|---|---|
+| `KitError` | 갈래의 상태·code·머리 그대로 |
+| 칸이 틀림 | 400 `invalid_args`(필터면 `invalid_filter`). `fields` 의 code: 없음 `required`, 모르는 칸 `not_allowed`, 키트가 정한 code, 그 밖 `invalid`. 틀린 칸을 모두 싣는다 |
+| JSON 이 아닌 본문 | 400 `invalid_args` 「JSON 본문이 필요하다」 |
+| 객체가 아닌 본문(`[]`·`null`·`"a"`) | 400 `invalid_args` 「JSON 객체가 필요하다」, `fields: {}`. 빈 본문은 `{}` 다 |
+| `ImproperlyConfigured` | 500 `internal_error` + 알림 |
+| Django `ValidationError`·`Http404`·`PermissionDenied` | 400·404·403 키트 오류 |
+
+`ATOMIC_REQUESTS` 이면 요청 트랜잭션을 되돌린 뒤 `TenantMiddleware` 가 답한다.
+
+async 연산의 키트 오류는 이벤트 루프 밖(DB 스레드)에서 답한다 — 보안 기록이 DB 를 쓴다.
+
+### 요청과 응답
+
+- `auth` 는 본문 파싱·검증보다 먼저 돈다 — 권한이 없으면 본문이 틀려도 401·403.
+- JSON 본문 Schema 는 strict(문자열 `"1"` 을 수로 받지 않는다). 질의·경로·머리·폼은 strict 가 아니다.
+- 모르는·반복 질의 키를 거부하는 곳은 400 `invalid_filter`.
+- 응답 Schema 에 없는 키가 나오면 실패하고, 조건부 키는 키째 빠진다.
+- 모든 연산은 `auth`·`throttle=[]`·`response`·`operation_id`·URL 이름을 명시한다(앱 전역 설정을 물려받지 않는다).
+
+### CSRF·405·모드 꺼짐
+
+- 면제로 정한 길 밖의 unsafe 요청은 토큰이 없으면 403(Django `CSRF_FAILURE_VIEW`) — `CsrfViewMiddleware` 가 없어도. 405·404 보다 먼저다. Bearer 요청의 면제는 지금처럼 `CredentialBoundary` 가 한다.
+- 선언하지 않은 메서드는 본문 없는 405 + `Allow`. 405 를 답하는 연산을 둔 길은 `seal(allow=)` 로 `Allow` 를 정한다(MCP 는 `POST`).
+- 로그인 모드가 꺼진 길은 메서드와 상관없이 404.
+
+### URL 되짚기
+
+URL 이름은 `kit-*` 이고 API 네임스페이스(기본 `api-1.0.0`) 아래에 있다. `core.reverse.kit_reverse(name, args=None, kwargs=None, request=None, namespace=None)` 가 위에서부터 고른다.
+
+1. 명시한 `namespace`.
+2. 요청의 `resolver_match.namespace`(그 이름이 거기 있을 때).
+3. `SANDCORP_KIT["URL_NAMESPACE"]`(중첩이면 `outer:api-1.0.0`).
+4. 그 이름이 있는 네임스페이스가 하나뿐이면 그것.
+
+1·3 의 네임스페이스에 이름이 없거나 후보가 없으면 `NoReverseMatch`, 후보가 여럿이면 후보를 적은 `ImproperlyConfigured`.
+
 ## Outbox·워커
 
 커밋 뒤에 할 외부 효과(메일·문자·대행사 호출). 전달 보장은 **최소 한 번**.
@@ -341,6 +402,8 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 - 다른 모듈의 일거리는 `worker.add_step(step)` 으로 같은 바퀴에 붙는다(Outbox 뒤). `kit_jobs` 가 깔리면 예약 작업 실행이 붙는다(spec/modules/jobs.md).
 
 ### `/healthz`·`/readyz`
+
+`api.add_router("", health_router())`(`sandcorp_kit.core.http`, extra `ninja`). `GET`·`HEAD`, 인증 없음. 판정 `core.health.readiness` 는 ninja 없이 적재된다(`kit_watchdog`·시스템 점검이 같이 쓴다).
 
 | 경로 | 200 | 503 |
 |---|---|---|
@@ -564,6 +627,8 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 **보기** — `GET /kit/ops/settings` → `{"tenant": slug|null, "settings": [{name, label, scope, kind, value, source, hidden}]}`(이름 순). 테넌트는 요청 문맥이고, 주체의 테넌트가 다르면 404. `read_scope` 가 있는 값은 주체가 그 스코프가 없으면(perm 미설치면 늘) `value`·`source` 가 `null`, `hidden: true` — 이름·형식은 보인다. `value` 는 저장 모양(Decimal 글·Duration 초). `kit_ops list [--tenant <slug> | --global]` 은 `<범위> <이름>=<JSON 값> (<출처>)` 줄이고(빼면 단일 모드는 기본 테넌트, 다중 모드는 전역), 운영자 셸이라 숨기지 않는다.
 
 ### 입구
+
+HTTP 는 `api.add_router("kit/ops/", ops_router(principal_of))`(`sandcorp_kit.core.http`, extra `ninja`).
 
 | 입구 | 성공 시험 | 거부 시험 |
 |---|---|---|
@@ -1109,9 +1174,9 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | http | `unknown_rule` | 400 | `usage.errors.UnknownRule` |  |  |  | `core/compat/errors/http.json#usage_errors_UnknownRule` |
 | http | `usage_limit_conflict` | 409 | `usage.errors.LimitConflict` |  |  |  | `core/compat/errors/http.json#usage_errors_LimitConflict` |
 | http | `internal_error` | 500 | `직접: core/errors.py` |  | 운영 로그·알림 `kit_ops_alert` |  | `core/config-errors.json#http_config_error` |
-| webhook | `invalid_signature` | 401 | `직접: notify/webhooks.py` |  | 보안 기록 `notify.webhook` |  | `core/compat/errors/direct.json#webhook_bad_signature` |
-| webhook | `not_found` | 404 | `직접: notify/webhooks.py` |  |  |  | `core/compat/errors/direct.json#webhook_unknown_endpoint` |
-| webhook | `invalid_args` | 400 | `직접: notify/webhooks.py` |  |  |  | `core/compat/errors/direct.json#webhook_body_not_array` |
+| webhook | `invalid_signature` | 401 | `core.errors.Unauthenticated` |  | 보안 기록 `notify.webhook` |  | `core/compat/errors/direct.json#webhook_bad_signature` |
+| webhook | `not_found` | 404 | `core.errors.NotFound` |  |  |  | `core/compat/errors/direct.json#webhook_unknown_endpoint` |
+| webhook | `invalid_args` | 400 | `core.errors.InvalidArgs` |  |  |  | `core/compat/errors/direct.json#webhook_body_not_array` |
 | mcp-transport | `unauthenticated` | 401 | `직접: mcp/http.py` | `WWW-Authenticate`(`resource_metadata`) |  |  | `mcp/2025-11-25/transport.json#no_token_401` |
 | mcp-transport | `invalid_token` | 401 | `직접: mcp/http.py` | `WWW-Authenticate`(`invalid_token`) | 보안 기록 `auth.token.rejected` |  | `mcp/2025-11-25/transport.json#token_for_other_resource_401` |
 | mcp-transport | `origin_forbidden` | 403 | `직접: mcp/http.py` |  |  |  | `mcp/2025-11-25/transport.json#origin_not_allowed_403` |
@@ -1121,7 +1186,7 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | mcp-transport | `insufficient_scope` | 403 | `래퍼: mcp.http._json` | `WWW-Authenticate`(`insufficient_scope`) |  |  | `mcp/2025-11-25/transport.json#call_out_of_scope_403` |
 | mcp-tool | `*` | - | `키트 오류 전부(`tool_result`)` |  | 감사 `tool_error`·`denied` |  | `core/compat/errors/mcp-tool.json#kit_not_found` |
 | mcp-tool | `internal_error` | - | `직접: mcp/protocol.py` |  | 감사 `tool_error` |  | `core/compat/errors/mcp-tool.json#bug` |
-| probe | `-` | 503 | `직접: core/views.py` |  |  |  | `core/compat/errors/direct.json#readyz_worker_stale` |
+| probe | `-` | 503 | `직접: core/http.py` |  |  |  | `core/compat/errors/direct.json#readyz_worker_stale` |
 | oauth | `invalid_request` | 400 | `authlib` |  |  |  | `auth/authorization.json#token_missing_verifier` |
 | oauth | `invalid_client` | 400 | `authlib` |  |  |  | `auth/authorization.json#authorize_unknown_client` |
 | oauth | `invalid_grant` | 400 | `authlib` |  |  |  | `auth/authorization.json#token_wrong_verifier` |
@@ -1155,7 +1220,7 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | Outbox 처리기 `send` | `worker` | `test_core_worker_entrances.py::test_outbox_success_done_without_side_effects`·`compat/errors/worker.json#outbox_send_ok` | `compat/errors/worker.json#outbox_send_*`(갈래·설정 오류·버그), `test_core_worker_entrances.py::test_outbox_*`(재시도 0·보안 기록·알림·콜백 예외), Message 는 `compat/notify-message/message.json` |
 | `kit_jobs` 작업 본문 | `worker` | `test_core_worker_entrances.py::test_jobrun_success_ok`·`compat/errors/worker.json#jobrun_ok` | `compat/errors/worker.json#jobrun_*`, `test_core_worker_entrances.py::test_jobrun_*` |
 | 구독 배달 | `worker` | `test_core_events.py::test_first_delivery_calls_subscriber_once_and_records` | 수신 기한 밖 `EventTooOld` → `dead`(`test_core_events.py::test_kit_event_deadline_uses_occurred_at_with_400_day_boundary`), `SubscriberSideEffect` → `dead` + 알림(`test_core_effects.py::test_effect_through_helper_in_subscriber_is_refused`) |
-| 키트 ninja 라우터의 예외(`as_kit_error`·`http_answer`) | `http` | 해당 없음 — 키트에 ninja 어댑터가 아직 없다(설계 T1, 티켓 없음) | 해당 없음 — 같은 까닭 |
+| 키트 ninja 라우터의 예외(`install(api)` → `as_kit_error`·`http_answer`) | `http` | `test_core_api.py::test_query_strings_are_not_strict_and_unset_response_keys_are_left_out` | `test_core_api.py::test_django_and_configuration_errors_use_the_error_format`·`::test_bad_bodies_are_400_error_not_422`·`::test_atomic_requests_still_roll_back_before_the_error_answer` |
 | 기록 해석 `slot.resolve_recorded`·② `TENANTS` 밖(`core.slot.denied`) — 발송(첫·재시도) `failed`·`dead` + `config_failure` 알림, 조회(`lookup`·상태 조회)는 `unknown` + `config_failure` 알림, 계정 빈 옛 행은 `unknown` + 알림 | `worker`·`http` | `test_core_ext_bindings.py::test_retry_after_crash_keeps_the_pinned_account` | `test_core_ext_bindings.py::test_recorded_account_gone_is_unknown_and_fails_kit_check`·`::test_recorded_account_gone_on_lookup_alerts`·`::test_recorded_account_gone_on_status_lookup_alerts`·`::test_unpinned_old_row_is_not_resent_after_rebind`·`::test_http_resolve_outside_tenants_is_500`·`::test_worker_first_send_outside_tenants_fails_dead`·`::test_worker_retry_of_record_outside_tenants_fails_dead`·`::test_worker_lookup_of_record_outside_tenants_is_unknown`·`::test_status_lookup_of_record_outside_tenants_is_unknown` |
 | 바인딩 저장 `bind()`·`assign()`(`invalid_binding` 400·`account_not_allowed` 403) | `cli`(관리 화면이 생기면 `http`) | `test_core_ext_bindings.py::test_kit_slots_bind_accounts_unbind`·`::test_kit_slots_unassigned_and_assign` | `core/compat/errors/http.json#core_ext_errors_*`, `test_core_ext_bindings.py::test_kit_slots_bind_refusals_exit_1`·`::test_bind_other_tenants_account_is_refused`·`::test_bind_bad_input_is_invalid_binding`·`::test_single_tenant_refuses_bind_and_kit_check_flags_rows`(단일 테넌트 bind → `SingleTenantBinding`, 종료 1) |
 
@@ -1174,9 +1239,6 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | 래퍼 | 상태 |
 |---|---|
 | `mcp.http._json` | 200·400·403 |
-| `perm.http._json` | 200·201 |
-| `auth.http._json` | 200·201·202 |
-| `sheets.http._answer` | 200·201 |
 
 ### 동적 code
 
@@ -1185,3 +1247,4 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | code | 경계 | 자리 |
 |---|---|---|
 | `csrf_failed` | `http` | 문의 접수 `session_csrf` — 세션 쿠키가 실린 요청이 CSRF 검사를 못 지났다(`NotPermitted`, 403) — `test_inquiry_entrances.py` |
+| `invalid_signature` | `webhook` | notify 결과 웹훅 `receive_solapi` — 서명이 없거나 틀리거나 낡았다(`Unauthenticated`, 401) — `test_notify_solapi.py` |

@@ -35,8 +35,8 @@ from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.deploy import backup_status_file
 from sandcorp_kit.core.ext import health as health_rules
 from sandcorp_kit.core.ext.adapter import HealthStatus
+from sandcorp_kit.core.health import HEARTBEAT_WITHIN
 from sandcorp_kit.core.models import Outbox, Tenant, WorkerHeartbeat
-from sandcorp_kit.core.views import HEARTBEAT_WITHIN
 
 log = logging.getLogger("sandcorp_kit.watchdog")
 

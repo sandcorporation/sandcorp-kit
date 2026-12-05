@@ -8,11 +8,10 @@ from __future__ import annotations
 
 from argparse import ArgumentParser
 
-from django.urls import reverse
-
 from sandcorp_kit.core.commands import KitCommand
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
+from sandcorp_kit.core.reverse import kit_reverse
 from sandcorp_kit.payments import service, settlement
 from sandcorp_kit.payments.models import SettlementPeriod
 
@@ -42,7 +41,7 @@ class Command(KitCommand):
             for tenant in self._tenants(slug):
                 with with_tenant(tenant):
                     endpoint, token = service.create_webhook_endpoint(str(options["gateway"]))
-                path = reverse(
+                path = kit_reverse(
                     "kit-payments-webhook", kwargs={"gateway": endpoint.gateway, "token": token}
                 )
                 self.stdout.write(f"웹훅 주소(이번 한 번만 보인다): {path}")

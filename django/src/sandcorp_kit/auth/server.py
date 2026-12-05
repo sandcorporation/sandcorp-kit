@@ -8,12 +8,11 @@ PKCE 검증, OAuth 오류 응답, OIDC ID 토큰 서명(`at_hash`·`nonce`·`aut
 
 from __future__ import annotations
 
-import functools
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import TYPE_CHECKING, ClassVar, Concatenate, cast
+from typing import TYPE_CHECKING, ClassVar, cast
 
 from authlib.integrations.django_oauth2 import AuthorizationServer as DjangoServer
 from authlib.oauth2 import OAuth2Error
@@ -30,12 +29,9 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import check_password
 from django.contrib.auth.views import redirect_to_login
 from django.db import transaction
-from django.http import HttpRequest, HttpResponse, JsonResponse
+from django.http import HttpRequest, HttpResponse
 from django.shortcuts import render
-from django.urls import URLPattern, path
 from django.utils.module_loading import import_string
-from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from joserfc.jwk import OKPKey, RSAKey
 
 from sandcorp_kit.audit.record import record_change
@@ -527,7 +523,7 @@ server = KitAuthorizationServer()
 CodeChallenge.SUPPORTED_CODE_CHALLENGE_METHOD = ["S256"]
 
 
-# ── 뷰 ────────────────────────────────────────────────────────────────────
+# ── 끝점 본체(HTTP 연결은 `auth.http.oauth_router()`) ───────────────────
 
 
 def _tenant_for(user: AbstractBaseUser) -> Tenant:
@@ -605,7 +601,6 @@ def _auth_time(request: HttpRequest) -> int:
     return int(value) if isinstance(value, int | float) else int(now().timestamp())
 
 
-@require_http_methods(["GET", "POST"])
 def authorize(request: HttpRequest) -> HttpResponse:
     user = request.user
     if not user.is_authenticated:
@@ -634,8 +629,6 @@ def authorize(request: HttpRequest) -> HttpResponse:
         return cast(HttpResponse, server.create_authorization_response(request, user, grant))
 
 
-@csrf_exempt
-@require_POST
 def token(request: HttpRequest) -> HttpResponse:
     with issuer.rotation_guard() as guard:
         with transaction.atomic():
@@ -650,17 +643,15 @@ def token(request: HttpRequest) -> HttpResponse:
     return response
 
 
-@csrf_exempt
-@require_POST
 def revoke(request: HttpRequest) -> HttpResponse:
     with transaction.atomic():
         return cast(HttpResponse, server.create_endpoint_response("revocation", request))
 
 
-@csrf_exempt
-@require_http_methods(["GET", "POST"])
-def userinfo(request: HttpRequest) -> JsonResponse:
-    """OIDC UserInfo. 키트가 발급한 `openid` 토큰만(자원 하나에 결속돼 있으니 그 `aud` 로 검증)."""
+def userinfo_subject(request: HttpRequest) -> str:
+    """OIDC UserInfo 의 `sub`.
+
+    키트가 발급한 `openid` 토큰만 받는다(자원 하나에 결속돼 있으니 그 `aud` 로 검증)."""
     value = bearer_token(request)
     if value is None:
         raise Unauthenticated("토큰이 없다")
@@ -677,12 +668,7 @@ def userinfo(request: HttpRequest) -> JsonResponse:
         raise reject(getattr(error, "reason", "malformed")) from error
     if not access.issuer.local or OPENID not in access.scopes:
         raise reject("scope")
-    return JsonResponse({"sub": access.sub})
-
-
-@require_GET
-def jwks(request: HttpRequest) -> JsonResponse:
-    return JsonResponse(keys.jwks())
+    return access.sub
 
 
 def metadata() -> dict[str, object]:
@@ -707,19 +693,12 @@ def metadata() -> dict[str, object]:
     }
 
 
-@require_GET
-def server_metadata(request: HttpRequest) -> JsonResponse:
-    return JsonResponse(metadata())
-
-
-@require_GET
-def consents(request: HttpRequest) -> JsonResponse:
-    if not request.user.is_authenticated:
-        raise Unauthenticated("로그인이 필요하다")
-    rows = Consent.objects.filter(user_id=request.user.pk, revoked_at__isnull=True).select_related(
+def list_consents(user_id: int) -> list[dict[str, object]]:
+    """그 사람의 유효한 동의."""
+    rows = Consent.objects.filter(user_id=user_id, revoked_at__isnull=True).select_related(
         "client", "tenant"
     )
-    items = [
+    return [
         {
             "id": row.pk,
             "client_id": row.client.client_id,
@@ -730,49 +709,15 @@ def consents(request: HttpRequest) -> JsonResponse:
         }
         for row in rows.order_by("pk")
     ]
-    return JsonResponse({"items": items})
 
 
-@require_POST
-def consent_revoke(request: HttpRequest, consent_id: int) -> HttpResponse:
-    if not request.user.is_authenticated:
-        raise Unauthenticated("로그인이 필요하다")
+def revoke_own_consent(user_id: int, consent_id: int) -> None:
+    """자기 동의 철회 — 남의 것·없는 것·이미 철회한 것은 같은 `NotFound`."""
     row = (
         Consent.objects.select_related("client")
-        .filter(pk=consent_id, user_id=request.user.pk, revoked_at__isnull=True)
+        .filter(pk=consent_id, user_id=user_id, revoked_at__isnull=True)
         .first()
     )
     if row is None:
         raise NotFound("동의가 없다")
     revoke_consent(row)
-    return HttpResponse(status=204)
-
-
-def _server_mode[**P](
-    view: Callable[Concatenate[HttpRequest, P], HttpResponse],
-) -> Callable[Concatenate[HttpRequest, P], HttpResponse]:
-    """`MODES` 에 `authorization_server` 가 없으면 인가 서버 끝점은 없는 것과 같다(404)."""
-
-    @functools.wraps(view)
-    def gated(request: HttpRequest, /, *args: P.args, **kwargs: P.kwargs) -> HttpResponse:
-        if not issuer.enabled():
-            raise NotFound("인가 서버가 꺼져 있다")
-        return view(request, *args, **kwargs)
-
-    return gated
-
-
-def oauth_urls() -> list[URLPattern]:
-    """`path("", include(oauth_urls()))` — 사이트 뿌리에 둔다. `authorization_server` 모드에서만."""
-    routes: list[tuple[str, Callable[..., HttpResponse], str]] = [
-        ("oauth/authorize", authorize, "kit-oauth-authorize"),
-        ("oauth/token", token, "kit-oauth-token"),
-        ("oauth/revoke", revoke, "kit-oauth-revoke"),
-        ("oauth/userinfo", userinfo, "kit-oauth-userinfo"),
-        ("oauth/jwks.json", jwks, "kit-oauth-jwks"),
-        ("oauth/consents", consents, "kit-oauth-consents"),
-        ("oauth/consents/<int:consent_id>/revoke", consent_revoke, "kit-oauth-revoke-consent"),
-        (".well-known/openid-configuration", server_metadata, "kit-oidc-configuration"),
-        (".well-known/oauth-authorization-server", server_metadata, "kit-oauth-metadata"),
-    ]
-    return [path(route, _server_mode(view), name=name) for route, view, name in routes]

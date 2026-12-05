@@ -270,7 +270,9 @@ edited}}`. 실행 감사 meta `ai_draft: true`(제안에 `ai_run` 이 있을 때
 
 ## HTTP
 
-`path("kit/ai/", include(ai_urls(<요청 → 주체>)))`.
+`api.add_router("kit/ai/", router(<요청 → 주체>))`(`ai.http`, extra `ninja`). 모양은 `spec/openapi/ai.yaml`.
+approve·reject 는 최근 인증을 본문보다 먼저 보고, `PATCH rules/{id}` 는 모르는 키·타입 → `mode="auto"` 면 최근 인증 →
+`version` 타입 순으로 본다.
 
 | 길 | 스코프 | 답 |
 |---|---|---|

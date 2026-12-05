@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import ROUND_CEILING, Decimal
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
+
+
+def krw(usd: Decimal, rate: Decimal) -> str:
+    """표시용 원화 — 원 단위 반올림(0.5 올림) 문자열."""
+    return str((usd * rate).quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
 @dataclass(frozen=True, slots=True)

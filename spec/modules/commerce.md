@@ -35,7 +35,7 @@
 
 | 입구 | 길 |
 |---|---|
-| HTTP | `commerce_urls(principal_of)` — `GET·POST products`(읽기는 구매자도), `GET products/{id}`, `POST products/{id}/archive`·`restore`·`skus`, `POST skus/{id}/active`. 본문의 `cost` 는 `commerce.cost` 를 가진 주체에게만. [`openapi/commerce.yaml`](../openapi/commerce.yaml) |
+| HTTP | `api.add_router("kit/commerce/", router(principal_of))`(extra `ninja`) — `GET·POST products`(읽기는 구매자도), `GET products/{id}`, `POST products/{id}/archive`·`restore`·`skus`, `POST skus/{id}/active`. 본문의 `cost` 는 `commerce.cost` 를 가진 주체에게만. [`openapi/commerce.yaml`](../openapi/commerce.yaml) |
 | 관리 명령 | `kit_commerce product add·list·archive·restore`, `kit_commerce sku add·active` (`--tenant` 필수, `system` 주체) |
 | 관리 화면 | `django.contrib.admin` 이 설치돼 있으면 읽기 전용 목록(추가·고치기·지우기 없음, 원가 칸 제외) |
 | 데모 | `demo_seed` 가 교재(학년·권 두 축, SKU 4개)와 볼펜(옵션 없음)을 만든다 |
@@ -247,6 +247,20 @@ HTTP(스코프 `commerce.order`, 로그인 필요 → 아니면 401, 스코프 �
 | `POST /kit/commerce/cart/items/{sku}` | `{quantity}` 수량 변경 → 200 + 장바구니 |
 | `DELETE /kit/commerce/cart/items/{sku}` | 줄 지우기 → 204 |
 | `POST /kit/commerce/cart/checkout` | 주문하기 → 201 `{id, status, total, currency}` |
+
+## 본문 보정
+
+HTTP 본문의 공통 규칙: 빈 본문은 `{}`, JSON 이 아니거나 객체가 아니면 `invalid_args`, 모르는 키는 무시한다. 「누락」은 키가 없는 것이다. 로그인·스코프는 본문보다 먼저 본다(401·403). 장바구니 비우기·주문하기, 상품 보관·되살리기, 주문 취소·이행, 줄 지우기는 본문을 읽지 않는다. 벡터: [`vectors/commerce/request-bodies.json`](../vectors/commerce/request-bodies.json).
+
+| 칸 | 넘기는 값 | 거부 |
+|---|---|---|
+| 상품 `name`·`cost`·`price`, 담기 `sku`·`quantity`, 수량 `quantity`, 조정 `delta`·`reason`·`dedupe_key` | 온 값 그대로(누락은 `null`) — 서비스가 검사하고 칸 code 도 서비스 것 | 서비스 규칙 |
+| `stock` | 온 값 그대로, 누락은 `0`(`null` 은 `null`) | 서비스 규칙 |
+| `description` | `str(값 or "")` — 누락·`null`·`false`·`0`·빈 목록·빈 객체는 `""` | 없음 |
+| `axes` | 누락·`null` 은 `null` | 목록이 아니면 `invalid_args`(`axes: invalid`) |
+| `values` | `{str(축): str(값)}` | 객체가 아니면(누락 포함) `invalid_args`(`values: invalid`) |
+| `active` | 참·거짓 | 그 밖(누락 포함) `invalid_args`(`active: invalid`) |
+| `restock` | 누락은 `false` | 참·거짓이 아니면(`null` 포함) `invalid_args`(`restock: invalid`) |
 
 ## 이벤트
 

@@ -25,8 +25,8 @@ from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.errors import Rejected
 from sandcorp_kit.core.ext import health
 from sandcorp_kit.core.ext.adapter import Health, HealthStatus
+from sandcorp_kit.core.health import HEARTBEAT_WITHIN
 from sandcorp_kit.core.models import Outbox, Tenant, WorkerHeartbeat
-from sandcorp_kit.core.views import HEARTBEAT_WITHIN
 from sandcorp_kit.jobs.models import JobRun
 from sandcorp_kit.notify import slots
 from sandcorp_kit.notify.fake import FakeChannel

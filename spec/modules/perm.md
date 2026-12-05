@@ -97,6 +97,10 @@ def booking_list(request): ...
 - `filter` 는 같은 순서를 쿼리로: 스코프가 없으면 빈 쿼리셋, 규칙의 쿼리 필터를 모두 걸고,
   모델에 `tenant` 가 있으면 주체의 `tenant_id` 행만. 목록에서 빠지는 것은 거부가 아니라 기록하지 않는다.
 
+### HTTP — `perm.http.router(<요청 → 주체>)`
+
+`api.add_router("kit/perm/", router(principal_of))`(extra `ninja`, `spec/modules/core.md` 「HTTP(django-ninja)」). 규약: [`openapi/perm.yaml`](../openapi/perm.yaml). `auth` 는 로그인까지만이고 스코프는 서비스가 본다.
+
 ### 화면 메뉴
 
 `GET /kit/perm/me/` → `{"tenant", "scopes"}`(로그인만, 실효 스코프 정렬). 관리 화면(`@sandcorp-kit/ui` `AppShell`)은

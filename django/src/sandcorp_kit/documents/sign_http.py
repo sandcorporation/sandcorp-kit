@@ -1,15 +1,15 @@
-"""전자서명 HTTP — `documents_urls` 가 같은 접두 아래에 붙인다.
+"""전자서명 HTTP(`ninja` extra) — `documents.http.router` 가 같은 접두 아래에 붙인다.
 
 발행자(주체 필요):
 
 | 길 | 뜻 |
 |---|---|
-| `POST documents/<id>/sign-requests` | 요청 `{signer_name, signer_contact}` → 201 |
+| `POST documents/<id>/sign-requests` | 요청 `{signer_name, signer_contact, ttl_days?}` → 201 |
 | `GET documents/<id>/sign-requests` | 그 문서의 요청 목록 (`documents.read`) |
 | `GET sign-requests/<id>` | 요청 하나(토큰·연락처 원문 없음) |
 | `GET sign-requests/<id>/completed` | 완료본 내려받기 서명 주소 `{url}` |
 
-서명자(로그인 없음 — 토큰이 곧 입장권, 모든 응답 `no-store`):
+서명자(로그인·CSRF 없음 — 토큰이 곧 입장권, 성공 응답은 `no-store`):
 
 | 길 | 뜻 |
 |---|---|
@@ -25,64 +25,167 @@
 
 from __future__ import annotations
 
-import json
-from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Annotated, Any
 
-from django.http import HttpRequest, HttpResponse, JsonResponse
-from django.urls import URLPattern, path
-from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_GET, require_POST
+from django.http import HttpRequest, HttpResponse
+from ninja import Header, Router, Schema
+from ninja.responses import Status
+from pydantic import ConfigDict, Field, WithJsonSchema, field_validator
 
-from sandcorp_kit.core.errors import InvalidArgs
+from sandcorp_kit.core.api import (
+    TENANT_HEADER,
+    JsonBody,
+    KitCoreError,
+    KitIn,
+    KitOut,
+    PrincipalOf,
+    errors,
+    field_error,
+    headers,
+    object_body,
+)
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.documents import signing
-from sandcorp_kit.documents.models import SignRequest
+from sandcorp_kit.documents.schemas import (
+    ContactKind,
+    DateTime,
+    Filled,
+    NullableDateTime,
+    SignStatus,
+    Text,
+    string,
+)
+from sandcorp_kit.documents.serialize import request_json
 from sandcorp_kit.perm.check import require
-from sandcorp_kit.privacy.masking import mask_name
 
-PrincipalOf = Callable[[HttpRequest], Principal]
-_DUMPS = {"ensure_ascii": False}
 ACCESS_HEADER = "X-Sign-Access"
 _PAGE = Path(__file__).resolve().parent / "builtin" / "sign_page.html"
+_PAGE_CSP = (
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+    "img-src 'self' data: blob:; connect-src 'self'; frame-src blob:; object-src 'none'; "
+    "base-uri 'none'; form-action 'none'"
+)
+
+# 서명자 길 — CSRF 를 걸지 않는다(로그인·쿠키가 없다). `seal(exempt=…)` 가 받는 등록 경로.
+SIGNER_PATHS = (
+    "sign/{token}",
+    "sign/{token}/code",
+    "sign/{token}/verify",
+    "sign/{token}/document",
+    "sign/{token}/sign",
+    "sign/{token}/decline",
+    "sign/{token}/page",
+    "completed/{token}",
+)
+
+_Flag = Annotated[Any, WithJsonSchema({"type": "boolean"})]
+_Days = Annotated[Any, WithJsonSchema({"type": "integer", "minimum": 1, "maximum": 30})]
+_Name = Annotated[Any, Filled, string(maxLength=100)]
+_Required = Annotated[Any, Filled, string()]
+_Code = Annotated[Any, Filled, string(pattern="^[0-9]{6}$")]
+_Method = Annotated[Any, Filled, string(enum=["draw", "typed"])]
+_Optional = Annotated[Any, Text, string()]
 
 
-def request_json(req: SignRequest) -> dict[str, object]:
-    """발행자에게 보이는 요청 — 이름·연락처는 가린 힌트만(둘 다 secret), 토큰·해시·코드는 없다."""
-    return {
-        "id": req.pk,
-        "document": req.document_id,
-        "document_sha256": req.document_sha256,
-        "document_revision": req.document_revision,
-        "signer_name": mask_name(req.signer_name),
-        "contact_kind": req.contact_kind,
-        "contact_hint": signing.mask_contact(req.contact_kind, req.signer_contact),
-        "status": req.status,
-        "expires_at": req.expires_at.isoformat(),
-        "created_at": req.created_at.isoformat(),
-        "viewed_at": None if req.viewed_at is None else req.viewed_at.isoformat(),
-        "decided_at": None if req.decided_at is None else req.decided_at.isoformat(),
-        "completed": req.completed_file_id is not None,
-        "completed_sha256": req.completed_sha256,
-        "delivered_at": None if req.delivered_at is None else req.delivered_at.isoformat(),
-    }
+class KitSignRequestIn(KitIn):
+    model_config = ConfigDict(json_schema_extra={"required": ["signer_name", "signer_contact"]})
+
+    ttl_days: _Days = None
+    signer_name: _Name = Field("", validate_default=True)
+    signer_contact: _Required = Field("", validate_default=True)
+
+    @field_validator("ttl_days")
+    @classmethod
+    def _integer(cls, value: object) -> object:
+        if value is not None and (not isinstance(value, int) or isinstance(value, bool)):
+            raise field_error("invalid", "유효 기간은 정수")
+        return value
 
 
-def _body(request: HttpRequest) -> dict[str, object]:
-    try:
-        value = json.loads(request.body or b"{}")
-    except ValueError:
-        raise InvalidArgs("JSON 본문이 필요하다") from None
-    if not isinstance(value, dict):
-        raise InvalidArgs("JSON 객체가 필요하다")
-    return value
+class KitSignVerifyIn(KitIn):
+    model_config = ConfigDict(json_schema_extra={"required": ["code"]})
+
+    code: _Code = Field("", validate_default=True)
 
 
-def _text(body: Mapping[str, object], name: str, *, required: bool = True) -> str:
-    value = body.get(name, "")
-    if not isinstance(value, str) or (required and not value):
-        raise InvalidArgs(f"{name} 이 필요하다", fields={name: ["required"]})
-    return value
+class KitSignIn(KitIn):
+    model_config = ConfigDict(
+        json_schema_extra={"required": ["method", "consent", "consent_version"]}
+    )
+
+    method: _Method = Field("", validate_default=True)
+    consent: _Flag = None  # 참이 아니면 서비스가 거부한다
+    consent_version: _Required = Field("", validate_default=True)
+    image: _Optional = ""
+    typed_name: _Optional = ""
+
+
+class KitSignAccessHeader(Schema):
+    # 머리가 없으면 400 이 아니라 서비스의 403 이다 — 문서에만 필수로 싣는다.
+    model_config = ConfigDict(json_schema_extra={"required": [ACCESS_HEADER]})
+
+    access: str = Field("", alias="X-Sign-Access", description="코드 확인이 준 열람 증표")
+
+
+class KitSignRequest(KitOut):
+    id: str
+    document: str
+    document_sha256: str
+    document_revision: int
+    signer_name: str
+    contact_kind: ContactKind
+    contact_hint: str
+    status: SignStatus
+    expires_at: DateTime
+    created_at: DateTime
+    viewed_at: NullableDateTime
+    decided_at: NullableDateTime
+    completed: bool
+    completed_sha256: str
+    delivered_at: NullableDateTime
+
+
+class KitSignRequestList(KitOut):
+    sign_requests: list[KitSignRequest]
+
+
+class KitSignCompletedUrl(KitOut):
+    url: str
+
+
+class KitSignLink(KitOut):
+    request: str
+    status: str
+    number: str
+    type: str
+    pages: int
+    contact_kind: ContactKind
+    contact_hint: str
+    expires_at: DateTime
+    consent_text: str
+    consent_version: str
+    code_verified: bool
+
+
+class KitSignCodeSent(KitOut):
+    expires_at: DateTime
+    remaining: int
+
+
+class KitSignAccess(KitOut):
+    access: str
+    expires_at: DateTime
+
+
+class KitSignDone(KitOut):
+    request: str
+    signed_at: DateTime
+    completed: bool
+
+
+class KitSignDeclined(KitOut):
+    status: Annotated[str, WithJsonSchema({"type": "string", "enum": ["declined"]})]
 
 
 def _private[R: HttpResponse](response: R) -> R:
@@ -90,10 +193,6 @@ def _private[R: HttpResponse](response: R) -> R:
     response["Referrer-Policy"] = "no-referrer"
     response["X-Robots-Tag"] = "noindex"
     return response
-
-
-def _json(value: object) -> JsonResponse:
-    return _private(JsonResponse(value, json_dumps_params=_DUMPS, safe=False))
 
 
 def _client(request: HttpRequest) -> tuple[str, str]:
@@ -110,154 +209,242 @@ def _pdf(data: bytes, name: str) -> HttpResponse:
     return _private(response)
 
 
-def sign_urls(principal_of: PrincipalOf) -> list[URLPattern]:
+def _file(media: str, **schema: str) -> dict[str, Any]:
+    """JSON 이 아닌 200 응답의 문서 조각."""
+    return {"responses": {200: {"content": {media: {"schema": {"type": "string", **schema}}}}}}
+
+
+def add_operations(routes: Router, principal_of: PrincipalOf) -> None:
+    tenant = headers(TENANT_HEADER)
+
+    def who(request: HttpRequest) -> Principal:
+        return request.auth  # type: ignore[attr-defined, no-any-return]  # `auth` 결과
+
+    def requester(request: HttpRequest) -> Principal:
+        """본문보다 먼저 — 로그인 안 한 요청은 401, 스코프 없는 요청은 403."""
+        principal = principal_of(request)
+        require(principal, signing.SCOPE_SIGN)
+        return principal
+
     # --- 발행자 ---
 
-    @require_POST
-    def create(request: HttpRequest, document_id: str) -> JsonResponse:
-        who = principal_of(request)
-        require(who, signing.SCOPE_SIGN)
-        body = _body(request)
-        days = body.get("ttl_days")
-        if days is not None and (not isinstance(days, int) or isinstance(days, bool)):
-            raise InvalidArgs("유효 기간은 정수", fields={"ttl_days": ["invalid"]})
+    @routes.post(
+        "documents/{document_id}/sign-requests",
+        auth=requester,
+        throttle=[],
+        response={201: KitSignRequest, 501: KitCoreError, **errors(400, 401, 403, 404, 409)},
+        operation_id="createSignRequest",
+        url_name="kit-sign-requests",
+        summary="서명 요청 — 링크를 서명자에게 보낸다",
+        openapi_extra=tenant,
+    )
+    def create(
+        request: HttpRequest, document_id: str, payload: JsonBody[KitSignRequestIn] = object_body()
+    ) -> Status[dict[str, object]]:
         req = signing.request_signature(
-            who,
+            who(request),
             document_id,
-            signer_name=_text(body, "signer_name"),
-            signer_contact=_text(body, "signer_contact"),
-            ttl_days=days,
+            signer_name=payload.signer_name,
+            signer_contact=payload.signer_contact,
+            ttl_days=payload.ttl_days,
         )
-        return JsonResponse(request_json(req), status=201, json_dumps_params=_DUMPS)
+        return Status(201, request_json(req))
 
-    @require_GET
-    def listing(request: HttpRequest, document_id: str) -> JsonResponse:
-        found = signing.list_requests(principal_of(request), document_id)
-        return JsonResponse(
-            {"sign_requests": [request_json(r) for r in found]}, json_dumps_params=_DUMPS
-        )
+    @routes.get(
+        "documents/{document_id}/sign-requests",
+        auth=principal_of,
+        throttle=[],
+        response={200: KitSignRequestList, **errors(401, 403, 404)},
+        operation_id="listSignRequests",
+        url_name="kit-sign-requests",
+        summary="그 문서의 서명 요청 목록",
+        openapi_extra=tenant,
+    )
+    def listing(request: HttpRequest, document_id: str) -> dict[str, object]:
+        found = signing.list_requests(who(request), document_id)
+        return {"sign_requests": [request_json(r) for r in found]}
 
-    @require_GET
-    def detail(request: HttpRequest, request_id: str) -> JsonResponse:
-        req = signing.get_request(principal_of(request), request_id)
-        return JsonResponse(request_json(req), json_dumps_params=_DUMPS)
+    @routes.get(
+        "sign-requests/{request_id}",
+        auth=principal_of,
+        throttle=[],
+        response={200: KitSignRequest, **errors(401, 403, 404)},
+        operation_id="getSignRequest",
+        url_name="kit-sign-request",
+        summary="서명 요청 하나",
+        openapi_extra=tenant,
+    )
+    def detail(request: HttpRequest, request_id: str) -> dict[str, object]:
+        return request_json(signing.get_request(who(request), request_id))
 
-    @require_GET
-    def completed(request: HttpRequest, request_id: str) -> JsonResponse:
-        url = signing.completed_url(principal_of(request), request_id)
-        return JsonResponse({"url": url}, json_dumps_params=_DUMPS)
+    @routes.get(
+        "sign-requests/{request_id}/completed",
+        auth=principal_of,
+        throttle=[],
+        response={200: KitSignCompletedUrl, **errors(401, 403, 404, 409)},
+        operation_id="getSignedDocumentUrl",
+        url_name="kit-sign-completed",
+        summary="완료본 내려받기 서명 주소",
+        openapi_extra=tenant,
+    )
+    def completed(request: HttpRequest, request_id: str) -> dict[str, object]:
+        return {"url": signing.completed_url(who(request), request_id)}
 
     # --- 서명자 ---
 
-    @csrf_exempt
-    @require_GET
-    def info(request: HttpRequest, token: str) -> JsonResponse:
+    @routes.get(
+        "sign/{token}",
+        auth=None,
+        throttle=[],
+        response={200: KitSignLink, **errors(404, 409)},
+        operation_id="getSignLink",
+        url_name="kit-sign-info",
+        summary="서명자 — 링크 정보와 동의 문구",
+    )
+    def info(request: HttpRequest, response: HttpResponse, token: str) -> dict[str, object]:
         got = signing.link_info(token)
-        return _json(
-            {
-                "request": got.request,
-                "status": got.status,
-                "number": got.number,
-                "type": got.type,
-                "pages": got.pages,
-                "contact_kind": got.contact_kind,
-                "contact_hint": got.contact_hint,
-                "expires_at": got.expires_at.isoformat(),
-                "consent_text": got.consent_text,
-                "consent_version": got.consent_version,
-                "code_verified": got.code_verified,
-            }
-        )
+        _private(response)
+        return {
+            "request": got.request,
+            "status": got.status,
+            "number": got.number,
+            "type": got.type,
+            "pages": got.pages,
+            "contact_kind": got.contact_kind,
+            "contact_hint": got.contact_hint,
+            "expires_at": got.expires_at.isoformat(),
+            "consent_text": got.consent_text,
+            "consent_version": got.consent_version,
+            "code_verified": got.code_verified,
+        }
 
-    @csrf_exempt
-    @require_POST
-    def code(request: HttpRequest, token: str) -> JsonResponse:
+    @routes.post(
+        "sign/{token}/code",
+        auth=None,
+        throttle=[],
+        response={200: KitSignCodeSent, **errors(404, 409)},
+        operation_id="sendSignCode",
+        url_name="kit-sign-code",
+        summary="서명자 — 연락처로 확인 코드를 보낸다",
+    )
+    def code(request: HttpRequest, response: HttpResponse, token: str) -> dict[str, object]:
         sent = signing.send_code(token)
-        return _json({"expires_at": sent.expires_at.isoformat(), "remaining": sent.remaining})
+        _private(response)
+        return {"expires_at": sent.expires_at.isoformat(), "remaining": sent.remaining}
 
-    @csrf_exempt
-    @require_POST
-    def verify(request: HttpRequest, token: str) -> JsonResponse:
-        granted = signing.verify_code(token, _text(_body(request), "code"))
-        return _json({"access": granted.token, "expires_at": granted.expires_at.isoformat()})
+    @routes.post(
+        "sign/{token}/verify",
+        auth=None,
+        throttle=[],
+        response={200: KitSignAccess, **errors(400, 404, 409)},
+        operation_id="verifySignCode",
+        url_name="kit-sign-verify",
+        summary="서명자 — 코드를 확인하고 열람 증표를 받는다",
+    )
+    def verify(
+        request: HttpRequest,
+        response: HttpResponse,
+        token: str,
+        payload: JsonBody[KitSignVerifyIn] = object_body(),
+    ) -> dict[str, object]:
+        granted = signing.verify_code(token, payload.code)
+        _private(response)
+        return {"access": granted.token, "expires_at": granted.expires_at.isoformat()}
 
-    @csrf_exempt
-    @require_GET
-    def document(request: HttpRequest, token: str) -> HttpResponse:
-        data = signing.serve_document(token, request.headers.get(ACCESS_HEADER, ""))
-        return _pdf(data, "document.pdf")
+    @routes.get(
+        "sign/{token}/document",
+        auth=None,
+        throttle=[],
+        response={200: None, **errors(403, 404, 409)},
+        operation_id="getSignDocument",
+        url_name="kit-sign-document",
+        summary="서명자 — 서명할 PDF",
+        openapi_extra=_file("application/pdf", format="binary"),
+    )
+    def document(
+        request: HttpRequest, token: str, credentials: Header[KitSignAccessHeader]
+    ) -> HttpResponse:
+        return _pdf(signing.serve_document(token, credentials.access), "document.pdf")
 
-    @csrf_exempt
-    @require_POST
-    def sign(request: HttpRequest, token: str) -> JsonResponse:
-        body = _body(request)
+    @routes.post(
+        "sign/{token}/sign",
+        auth=None,
+        throttle=[],
+        response={200: KitSignDone, **errors(400, 403, 404, 409)},
+        operation_id="signDocument",
+        url_name="kit-sign-sign",
+        summary="서명자 — 동의하고 서명한다",
+    )
+    def sign(
+        request: HttpRequest,
+        response: HttpResponse,
+        token: str,
+        credentials: Header[KitSignAccessHeader],
+        payload: JsonBody[KitSignIn] = object_body(),
+    ) -> dict[str, object]:
         address, agent = _client(request)
         done = signing.sign(
             token,
-            request.headers.get(ACCESS_HEADER, ""),
-            method=_text(body, "method"),
-            consent_accepted=body.get("consent"),
-            consent_version=_text(body, "consent_version"),
-            image=_text(body, "image", required=False),
-            typed_name=_text(body, "typed_name", required=False),
+            credentials.access,
+            method=payload.method,
+            consent_accepted=payload.consent,
+            consent_version=payload.consent_version,
+            image=payload.image,
+            typed_name=payload.typed_name,
             ip=address,
             user_agent=agent,
         )
-        return _json(
-            {
-                "request": done.request,
-                "signed_at": done.signed_at.isoformat(),
-                "completed": done.completed,
-            }
-        )
+        _private(response)
+        return {
+            "request": done.request,
+            "signed_at": done.signed_at.isoformat(),
+            "completed": done.completed,
+        }
 
-    @csrf_exempt
-    @require_POST
-    def decline(request: HttpRequest, token: str) -> JsonResponse:
-        signing.decline(token, request.headers.get(ACCESS_HEADER, ""))
-        return _json({"status": "declined"})
+    @routes.post(
+        "sign/{token}/decline",
+        auth=None,
+        throttle=[],
+        response={200: KitSignDeclined, **errors(403, 404, 409)},
+        operation_id="declineSign",
+        url_name="kit-sign-decline",
+        summary="서명자 — 거절한다",
+    )
+    def decline(
+        request: HttpRequest,
+        response: HttpResponse,
+        token: str,
+        credentials: Header[KitSignAccessHeader],
+    ) -> dict[str, object]:
+        signing.decline(token, credentials.access)
+        _private(response)
+        return {"status": "declined"}
 
-    @csrf_exempt
-    @require_GET
+    @routes.get(
+        "sign/{token}/page",
+        auth=None,
+        throttle=[],
+        response={200: None, **errors(404, 409)},
+        operation_id="getSignPage",
+        url_name="kit-sign-page",
+        summary="서명자 — 서명 화면",
+        openapi_extra=_file("text/html"),
+    )
     def page(request: HttpRequest, token: str) -> HttpResponse:
         signing.link_info(token)  # 모양·해시·만료를 먼저 — 틀린 링크는 화면도 없다
         response = HttpResponse(_PAGE.read_text(encoding="utf-8"), content_type="text/html")
-        response["Content-Security-Policy"] = (
-            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-            "img-src 'self' data: blob:; connect-src 'self'; frame-src blob:; object-src 'none'; "
-            "base-uri 'none'; form-action 'none'"
-        )
+        response["Content-Security-Policy"] = _PAGE_CSP
         return _private(response)
 
-    @csrf_exempt
-    @require_GET
+    @routes.get(
+        "completed/{token}",
+        auth=None,
+        throttle=[],
+        response={200: None, **errors(404, 409)},
+        operation_id="downloadSignedDocument",
+        url_name="kit-sign-download",
+        summary="서명자 — 교부 링크로 완료본 PDF",
+        openapi_extra=_file("application/pdf", format="binary"),
+    )
     def download(request: HttpRequest, token: str) -> HttpResponse:
-        data, name = signing.completed_bytes(token)
-        return _pdf(data, name)
-
-    return [
-        path("documents/<str:document_id>/sign-requests", _by_method(create, listing)),
-        path("sign-requests/<str:request_id>/completed", completed, name="kit-sign-completed"),
-        path("sign-requests/<str:request_id>", detail, name="kit-sign-request"),
-        path("sign/<str:token>/code", code, name="kit-sign-code"),
-        path("sign/<str:token>/verify", verify, name="kit-sign-verify"),
-        path("sign/<str:token>/document", document, name="kit-sign-document"),
-        path("sign/<str:token>/sign", sign, name="kit-sign-sign"),
-        path("sign/<str:token>/decline", decline, name="kit-sign-decline"),
-        path("sign/<str:token>/page", page, name="kit-sign-page"),
-        path("sign/<str:token>", info, name="kit-sign-info"),
-        path("completed/<str:token>", download, name="kit-sign-download"),
-    ]
-
-
-def _by_method[A: Callable[..., HttpResponse]](post: A, get: A) -> A:
-    """같은 길에서 GET 은 목록, POST 는 요청."""
-
-    def view(request: HttpRequest, *args: object, **kwargs: object) -> HttpResponse:
-        return (
-            post(request, *args, **kwargs)
-            if request.method == "POST"
-            else get(request, *args, **kwargs)
-        )
-
-    return view  # type: ignore[return-value]
+        return _pdf(*signing.completed_bytes(token))

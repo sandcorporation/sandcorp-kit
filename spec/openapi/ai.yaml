@@ -52,7 +52,7 @@ paths:
                 required: [month, limit_usd, spent_usd, reserved_usd]
                 properties:
                   month: {type: string, example: "2026-03"}
-                  limit_usd: {type: string, example: "36.000000"}
+                  limit_usd: {type: [string, "null"], description: 규칙을 테넌트가 껐으면 null, example: "36.000000"}
                   spent_usd: {type: string, example: "1.234500"}
                   reserved_usd: {type: string, example: "0.000000"}
                   limit_krw: {type: string, description: 표시용 원 단위 환산(설정이 있을 때만), example: "50400"}
@@ -104,9 +104,9 @@ paths:
               type: object
               additionalProperties: false
               properties:
-                draft_text: {type: string, description: 고친 문장(다르면 edited=true)}
-                version: {type: integer}
-                note: {type: string}
+                draft_text: {type: [string, "null"], description: 고친 문장(다르면 edited=true)}
+                version: {type: [integer, "null"]}
+                note: {type: [string, "null"]}
       responses:
         "200":
           description: 결정·실행 뒤 제안(실행 실패면 status=failed 와 failure)
@@ -137,7 +137,7 @@ paths:
               additionalProperties: false
               properties:
                 note: {type: string}
-                version: {type: integer}
+                version: {type: [integer, "null"]}
       responses:
         "200":
           description: 반려된 제안
@@ -189,9 +189,9 @@ paths:
               type: object
               additionalProperties: false
               properties:
-                enabled: {type: boolean}
-                mode: {type: string, enum: [auto, approve]}
-                version: {type: integer}
+                enabled: {type: [boolean, "null"]}
+                mode: {type: [string, "null"], enum: [auto, approve, null]}
+                version: {type: [integer, "null"]}
       responses:
         "200":
           description: 바뀐 규칙
@@ -296,7 +296,8 @@ components:
           additionalProperties: {type: array, items: {type: string}}
     AiRun:
       type: object
-      required: [id, purpose, provider, model, status, cost_usd, created_at]
+      required:
+        [id, purpose, prompt_version, provider, model, input_ref, input_digest, output, usage, cost_usd, latency_ms, status, error, principal_kind, fallback_from, created_at]
       properties:
         id: {type: string}
         purpose: {type: string}
@@ -304,6 +305,7 @@ components:
           oneOf:
             - type: "null"
             - type: object
+              required: [key, version]
               properties:
                 key: {type: string}
                 version: {type: integer}
@@ -314,7 +316,8 @@ components:
         output: {}
         usage: {type: object}
         cost_usd: {type: string}
-        latency_ms: {type: [integer, "null"]}
+        cost_krw: {type: string, description: 표시용 원 단위 환산(설정이 있을 때만)}
+        latency_ms: {type: integer}
         status: {type: string, enum: [pending, ok, error, refused, budget_exceeded]}
         error: {type: string}
         principal_kind: {type: string}
@@ -325,7 +328,8 @@ components:
       enum: [pending, approved, rejected, expired, executing, executed, failed]
     Proposal:
       type: object
-      required: [id, action, action_label, status, version, origin, expires_at, created_at]
+      required:
+        [id, action, action_label, target, preview, draft_text, reason, ai_run, ai_draft, origin, rule, requested_by_user, requested_via, status, version, decision_kind, decided_by_user, decided_at, decision_note, edited, failure, result, expires_at, created_at]
       properties:
         id: {type: string}
         action: {type: string}
@@ -334,6 +338,7 @@ components:
           oneOf:
             - type: "null"
             - type: object
+              required: [type, id]
               properties:
                 type: {type: string}
                 id: {type: string}
@@ -359,7 +364,8 @@ components:
         created_at: {type: string, format: date-time}
     Rule:
       type: object
-      required: [id, name, trigger, trigger_label, purpose_label, action, action_label, mode, scopes, enabled, owner, version]
+      required:
+        [id, name, trigger, trigger_label, condition, purpose, purpose_label, action, action_label, mode, scopes, enabled, owner, version, runs_7d, auto_7d, pending, failed_7d, updated_at]
       properties:
         id: {type: integer}
         name: {type: string}
@@ -389,7 +395,7 @@ components:
         updated_at: {type: string, format: date-time}
     RuleRun:
       type: object
-      required: [id, event, status, attempts, created_at]
+      required: [id, event, status, failure, ai_run, proposal, attempts, created_at, finished_at]
       properties:
         id: {type: string, description: ULID}
         event: {type: string}

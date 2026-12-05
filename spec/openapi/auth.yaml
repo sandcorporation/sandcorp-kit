@@ -5,6 +5,7 @@ info:
   description: >-
     규약 본문은 spec/modules/auth.md. 데모(django/example)는 `/kit/auth/` 아래에 둔다.
     세션 쿠키로 보내는 POST·DELETE 는 CSRF 토큰(`X-CSRFToken`)이 필요하다. 오류 형식은 core.yaml 과 같다.
+    `MODES` 에 `session` 이 없으면 `auth-session`·`auth-social` 의 모든 길은 메서드와 상관없이 404 다.
 tags:
   - name: auth-session
   - name: auth-social
@@ -59,6 +60,7 @@ paths:
           content:
             application/json:
               schema: {type: object, required: [status], properties: {status: {const: ok}}}
+        "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
         "429": {$ref: "#/components/responses/Error"}
   /kit/auth/logout/:
@@ -104,7 +106,9 @@ paths:
                 code: {type: string}
       responses:
         "204": {description: 갱신}
+        "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
   /kit/auth/password/:
     post:
       tags: [auth-session]
@@ -136,6 +140,7 @@ paths:
           content:
             application/json:
               schema: {type: object, required: [status], properties: {status: {const: sent}}}
+        "400": {$ref: "#/components/responses/Error"}
   /kit/auth/password/reset/confirm/:
     post:
       tags: [auth-session]
@@ -187,13 +192,14 @@ paths:
       responses:
         "204": {description: 켜짐}
         "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
   /kit/auth/social/{provider}/start/:
     get:
       tags: [auth-social]
       operationId: startSocial
       summary: 제공자 authorize 로 보낸다. 연결(`link`)은 로그인·최근 인증
       parameters:
-        - {name: provider, in: path, required: true, schema: {type: string, enum: [google, kakao, naver]}}
+        - {name: provider, in: path, required: true, description: 프리셋(`google`·`kakao`·`naver`) 또는 설정 `PROVIDERS` 의 OIDC 제공자 이름, schema: {type: string}}
         - {name: intent, in: query, schema: {type: string, enum: [login, link], default: login}}
         - {name: next, in: query, description: 같은 사이트 상대 경로(`/…`)만(절대 주소·`//`·`\\`·제어 문자는 무시), schema: {type: string}}
       responses:
@@ -225,6 +231,7 @@ paths:
         "302": {description: "`next` 로"}
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
   /kit/auth/social/identities/:
     get:
@@ -266,26 +273,20 @@ paths:
   /.well-known/oauth-protected-resource/{path}:
     get:
       tags: [auth-resource]
+      operationId: protectedResourcePath
       summary: 보호 자원 메타데이터(RFC 9728). 경로 없는 자원은 `/.well-known/oauth-protected-resource`
       parameters:
         - {name: path, in: path, required: true, schema: {type: string}}
       responses:
-        "200":
-          description: 자원과 그 자원의 토큰을 내는 issuer
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [resource, authorization_servers, bearer_methods_supported]
-                properties:
-                  resource: {type: string, format: uri}
-                  authorization_servers: {type: array, items: {type: string, format: uri}}
-                  bearer_methods_supported: {type: array, items: {const: header}}
-                  scopes_supported:
-                    type: array
-                    minItems: 1
-                    items: {type: string}
-                    description: 청할 스코프 이름(발급자 쪽 바깥 이름). 알릴 것이 없으면 필드가 없다
+        "200": {$ref: "#/components/responses/ProtectedResource"}
+        "404": {$ref: "#/components/responses/Error"}
+  /.well-known/oauth-protected-resource:
+    get:
+      tags: [auth-resource]
+      operationId: protectedResource
+      summary: 경로 없는 자원의 메타데이터(끝 `/` 주소도 같다)
+      responses:
+        "200": {$ref: "#/components/responses/ProtectedResource"}
         "404": {$ref: "#/components/responses/Error"}
   /oauth/authorize:
     get:
@@ -303,9 +304,9 @@ paths:
         - {name: code_challenge_method, in: query, required: true, schema: {const: S256}}
         - {name: nonce, in: query, schema: {type: string}}
       responses:
-        "200": {description: 동의 화면}
-        "302": {description: "`code`·`state` 또는 `error`(invalid_request·invalid_target·invalid_scope·access_denied). CIMD 클라이언트는 청한 스코프를 허용 목록과의 교집합으로 줄이고, 비면 invalid_scope"}
-        "400": {$ref: "#/components/responses/OAuthError"}
+        "200": {$ref: "#/components/responses/ConsentPage"}
+        "302": {description: "`code`·`state` 또는 `error`(invalid_request·invalid_target·invalid_scope·access_denied). CIMD 클라이언트는 청한 스코프를 허용 목록과의 교집합으로 줄이고, 비면 invalid_scope. 비로그인은 로그인 화면으로"}
+        "400": {$ref: "#/components/responses/AuthorizeError"}
     post:
       tags: [auth-server]
       operationId: oauthConsent
@@ -320,7 +321,9 @@ paths:
               properties:
                 decision: {enum: [allow, deny]}
       responses:
-        "302": {description: "`code` 또는 `error=access_denied`"}
+        "200": {$ref: "#/components/responses/ConsentPage"}
+        "302": {description: "`code` 또는 `error=access_denied`. 비로그인은 로그인 화면으로"}
+        "400": {$ref: "#/components/responses/AuthorizeError"}
   /oauth/token:
     post:
       tags: [auth-server]
@@ -376,7 +379,12 @@ paths:
                 token_type_hint: {type: string}
                 client_id: {type: string}
       responses:
-        "200": {description: 폐기(또는 모르는 토큰)}
+        "200":
+          description: 폐기(또는 모르는 토큰)
+          content:
+            application/json:
+              schema: {type: object}
+        "400": {$ref: "#/components/responses/OAuthError"}
         "401": {$ref: "#/components/responses/OAuthError"}
   /oauth/userinfo:
     get:
@@ -384,11 +392,14 @@ paths:
       operationId: oauthUserinfo
       summary: 키트가 발급한 `openid` 토큰(Bearer)의 주체
       responses:
-        "200":
-          description: 주체
-          content:
-            application/json:
-              schema: {type: object, required: [sub], properties: {sub: {type: string}}}
+        "200": {$ref: "#/components/responses/Userinfo"}
+        "401": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [auth-server]
+      operationId: oauthUserinfoPost
+      summary: GET 과 같다(OIDC UserInfo 는 POST 도 받는다). CSRF 면제
+      responses:
+        "200": {$ref: "#/components/responses/Userinfo"}
         "401": {$ref: "#/components/responses/Error"}
   /oauth/jwks.json:
     get:
@@ -443,25 +454,17 @@ paths:
     get:
       tags: [auth-server]
       operationId: oauthServerMetadata
-      summary: RFC 8414 인가 서버 메타데이터(`/.well-known/openid-configuration` 도 같은 본문)
+      summary: RFC 8414 인가 서버 메타데이터
       responses:
-        "200":
-          description: 메타데이터
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [issuer, authorization_endpoint, token_endpoint, jwks_uri, code_challenge_methods_supported]
-                properties:
-                  issuer: {type: string, format: uri}
-                  authorization_endpoint: {type: string, format: uri}
-                  token_endpoint: {type: string, format: uri}
-                  revocation_endpoint: {type: string, format: uri}
-                  userinfo_endpoint: {type: string, format: uri}
-                  jwks_uri: {type: string, format: uri}
-                  scopes_supported: {type: array, items: {type: string}}
-                  code_challenge_methods_supported: {type: array, items: {const: S256}}
-                  client_id_metadata_document_supported: {type: boolean}
+        "200": {$ref: "#/components/responses/ServerMetadata"}
+        "404": {$ref: "#/components/responses/Error"}
+  /.well-known/openid-configuration:
+    get:
+      tags: [auth-server]
+      operationId: oauthOpenidConfiguration
+      summary: OIDC Discovery — `oauth-authorization-server` 와 같은 본문
+      responses:
+        "200": {$ref: "#/components/responses/ServerMetadata"}
         "404": {$ref: "#/components/responses/Error"}
 components:
   requestBodies:
@@ -495,13 +498,71 @@ components:
       description: RFC 6749 오류(`error_description` 은 ASCII)
       content:
         application/json:
+          schema: {$ref: "#/components/schemas/OAuthError"}
+    AuthorizeError:
+      description: 되돌릴 수 없는 RFC 6749 오류, 또는 테넌트를 고를 수 없음(`no_tenant_context`, 오류 형식)
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - {$ref: "#/components/schemas/OAuthError"}
+              - {$ref: "#/components/schemas/Error"}
+    ConsentPage:
+      description: 동의 화면
+      content:
+        text/html:
+          schema: {type: string}
+    Userinfo:
+      description: 주체
+      content:
+        application/json:
+          schema: {type: object, required: [sub], properties: {sub: {type: string}}}
+    ServerMetadata:
+      description: 메타데이터
+      content:
+        application/json:
           schema:
             type: object
-            required: [error]
+            required: [issuer, authorization_endpoint, token_endpoint, jwks_uri, code_challenge_methods_supported]
             properties:
-              error: {type: string}
-              error_description: {type: string}
+              issuer: {type: string, format: uri}
+              authorization_endpoint: {type: string, format: uri}
+              token_endpoint: {type: string, format: uri}
+              revocation_endpoint: {type: string, format: uri}
+              userinfo_endpoint: {type: string, format: uri}
+              jwks_uri: {type: string, format: uri}
+              scopes_supported: {type: array, items: {type: string}}
+              response_types_supported: {type: array, items: {type: string}}
+              grant_types_supported: {type: array, items: {type: string}}
+              code_challenge_methods_supported: {type: array, items: {const: S256}}
+              token_endpoint_auth_methods_supported: {type: array, items: {type: string}}
+              revocation_endpoint_auth_methods_supported: {type: array, items: {type: string}}
+              subject_types_supported: {type: array, items: {type: string}}
+              id_token_signing_alg_values_supported: {type: array, items: {type: string}}
+              client_id_metadata_document_supported: {type: boolean}
+    ProtectedResource:
+      description: 자원과 그 자원의 토큰을 내는 issuer
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [resource, authorization_servers, bearer_methods_supported]
+            properties:
+              resource: {type: string, format: uri}
+              authorization_servers: {type: array, items: {type: string, format: uri}}
+              bearer_methods_supported: {type: array, items: {const: header}}
+              scopes_supported:
+                type: array
+                minItems: 1
+                items: {type: string}
+                description: 청할 스코프 이름(발급자 쪽 바깥 이름). 알릴 것이 없으면 필드가 없다
   schemas:
+    OAuthError:
+      type: object
+      required: [error]
+      properties:
+        error: {type: string}
+        error_description: {type: string}
     Error:
       type: object
       required: [error, message, fields]

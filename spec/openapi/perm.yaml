@@ -67,12 +67,12 @@ paths:
           application/json:
             schema:
               type: object
-              required: [from, key]
+              required: [from, key, name]
               additionalProperties: false
               properties:
                 from: {type: string, description: 원본 역할 키}
                 key: {type: string, pattern: "^[a-z][a-z0-9_]{0,62}$"}
-                name: {type: string, minLength: 1, maxLength: 200, description: 없으면 원본 이름}
+                name: {type: string, minLength: 1, maxLength: 200}
             example: {from: staff, key: deputy, name: 부강사}
       responses:
         "201":

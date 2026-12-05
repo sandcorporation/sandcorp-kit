@@ -1,3 +1,8 @@
+"""`/healthz`·`/readyz` 의 판정 — ninja 없이 적재된다(시스템 점검·watchdog 이 함께 읽는다).
+
+HTTP 길은 `core.http.health_router`.
+"""
+
 from datetime import timedelta
 from functools import cache
 
@@ -5,8 +10,6 @@ from django.db import DatabaseError, transaction
 from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.recorder import MigrationRecorder
 from django.db.models import Max
-from django.http import HttpRequest, JsonResponse
-from django.views.decorators.http import require_safe
 
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.conf import kit_settings
@@ -15,12 +18,6 @@ from sandcorp_kit.core.models import GLOBAL_SCOPE, OpsSettings, Outbox, WorkerHe
 from sandcorp_kit.core.readiness import readiness_checks
 
 HEARTBEAT_WITHIN = timedelta(seconds=90)
-
-
-@require_safe
-def healthz(request: HttpRequest) -> JsonResponse:
-    """프로세스가 요청을 받는지만 알린다. DB 등 바깥 상태는 보지 않는다."""
-    return JsonResponse({"status": "ok"})
 
 
 def outbox_max_lag() -> timedelta:
@@ -51,9 +48,8 @@ def ops_ready() -> str:
     return "ok" if ready else "not_migrated"
 
 
-@require_safe
-def readyz(request: HttpRequest) -> JsonResponse:
-    """DB·Outbox 적체·워커 박동(90초 이내)·운영 설정 준비. 하나라도 나쁘면 503."""
+def readiness() -> tuple[bool, dict[str, str]]:
+    """(준비됨, 항목별 결과). DB·Outbox 적체·워커 박동(90초 이내)·운영 설정·등록한 검사."""
     checks: dict[str, str] = {}
     at = now()
     try:  # 첫 질의가 DB 확인을 겸한다
@@ -63,7 +59,7 @@ def readyz(request: HttpRequest) -> JsonResponse:
         checks["db"] = "ok"
     except Exception:  # DB 가 어떤 식으로 죽었든 준비 안 됨으로 답한다
         checks["db"] = "down"
-        return JsonResponse({"status": "unavailable", "checks": checks}, status=503)
+        return False, checks
     checks["outbox"] = "ok" if late == 0 else f"backlog:{late}"
     last = WorkerHeartbeat.objects.aggregate(last=Max("at"))["last"]
     checks["worker"] = "ok" if last is not None and at - last <= HEARTBEAT_WITHIN else "stale"
@@ -74,7 +70,4 @@ def readyz(request: HttpRequest) -> JsonResponse:
         except Exception:  # 검사가 죽으면 준비 안 됨 — 까닭은 로그에만(응답에 싣지 않는다)
             ops_log.exception("준비 검사 %s 실패", name)
             checks[name] = "error"
-    ok = all(v == "ok" for v in checks.values())
-    return JsonResponse(
-        {"status": "ok" if ok else "unavailable", "checks": checks}, status=200 if ok else 503
-    )
+    return all(v == "ok" for v in checks.values()), checks

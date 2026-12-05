@@ -81,7 +81,9 @@
 
 `review(since, until)`(기본 지난 30일, 반열린 구간) — 기록 수·`action` 별 건수·표시된 줄·사슬 검증. 표시: `bulk`(`view`·`download`·`export`·`reveal` 의 `count ≥ PRIVACY.REVIEW_BULK`, 기본 1000), `off_hours`(`PRIVACY.OFFICE_HOURS` 기본 `"09:00-18:00"` 밖이거나 주말, 시간대는 Django `TIME_ZONE`). 점검 주기는 고객 내부관리계획이 정한다(2025-10 개정으로 「월 1회」가 내부관리계획 사항, 납품 전 고시 원문 재확인). 명령은 `--since`·`--until`(`YYYY-MM-DD`)·`--json`·`--tenant`, 사슬이 끊겼으면 종료 코드 1.
 
-## HTTP — `privacy_urls(<요청 → 주체>)`
+## HTTP — `privacy.http.router(<요청 → 주체>)`
+
+`api.add_router("kit/privacy/", router(principal_of))`(extra `ninja`, `spec/modules/core.md` 「HTTP(django-ninja)」). 권한을 질의 검증보다 먼저 본다.
 
 | 길 | 스코프 | 뜻 |
 |---|---|---|

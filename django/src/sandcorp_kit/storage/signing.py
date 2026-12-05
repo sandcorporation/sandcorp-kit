@@ -1,6 +1,7 @@
 """Django 뷰가 받는 서명 주소(local·fake 어댑터) — HMAC-SHA256.
 
 주소: `<prefix>o/<key>?m=<GET|PUT>&e=<만료 epoch>&ct=<형식>&n=<길이>&fn=<내려받을 이름>&s=<서명>`.
+앞부분은 `kit-storage-object` 를 `kit_reverse` 로 만든다(마운트한 네임스페이스를 따른다).
 서명은 (어댑터 계정 ID, 메서드, 키, 만료, 형식, 길이, 이름)을 덮는다 — 어느 하나라도
 바꾸면 `verify` 가 거부한다. 비밀은 계정 옵션 `SIGNING_KEY`, 없으면 `SECRET_KEY` 에서 소금을 쳐
 뽑는다(`salted_hmac`). 비밀·서명은 로그·오류 본문에 넣지 않는다.
@@ -20,12 +21,12 @@ from dataclasses import dataclass
 from urllib.parse import quote, urlencode
 
 from django.conf import settings
-from django.urls import reverse
 from django.utils.crypto import salted_hmac
 
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.conf import kit_settings
 from sandcorp_kit.core.errors import KitConfigError, NotPermitted
+from sandcorp_kit.core.reverse import kit_reverse
 from sandcorp_kit.storage.backends import Method, PutLimits
 
 SALT = "sandcorp_kit.storage.signing"
@@ -129,7 +130,7 @@ def sign(
         query |= {"ct": limits.content_type, "n": str(limits.length)}
     if filename:
         query["fn"] = filename
-    base = reverse("kit-storage-object", kwargs={"key": key})
+    base = kit_reverse("kit-storage-object", kwargs={"key": key})
     return f"{public_base_url()}{quote(base, safe='/')}?{urlencode(query)}"
 
 

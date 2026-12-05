@@ -217,7 +217,8 @@ def test_http_list_shows_marker_on_the_lost_columns_only(sites: Sites) -> None:
         (item,) = shown.json()["items"]
         assert item["id"] == pk and item["kind"] == "general" and item["status"] == "open"
         assert [item[n] for n in SEALED] == [UNREADABLE_MARKER] * 4
-        assert "enc1:" not in shown.content.decode() and BODY not in shown.content.decode()
+        text = json.dumps(shown.json(), ensure_ascii=False)  # 응답의 `\\uXXXX` 를 풀고 찾는다
+        assert "enc1:" not in text and BODY not in text
     with recovered():  # 복구 키를 적재하면 다시 마스킹된 값으로 읽힌다
         (item,) = staff.get(LIST, headers=HANBIT).json()["items"]
         assert item["name"] == "홍*동" and item["body"] == "***"

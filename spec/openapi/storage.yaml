@@ -121,7 +121,8 @@ paths:
       tags: [storage]
       operationId: signedPut
       summary: local·fake 어댑터의 서명 PUT 끝점 — 임시 키에만
-      description: 본문 형식·길이가 서명과 다르면 403 `bad_signature`.
+      description: >-
+        본문 형식·길이가 서명과 다르면 403 `bad_signature`. 저장소 어댑터가 키트 뷰로 주고받지 않으면 404.
       security: []
       parameters:
         - $ref: "#/components/parameters/Key"
@@ -133,6 +134,7 @@ paths:
       responses:
         "200": {description: 저장됨}
         "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
 components:
   parameters:
     X-Tenant:

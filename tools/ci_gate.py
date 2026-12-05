@@ -129,6 +129,7 @@ EXTRAS = (
     {"combo": "auth+mcp", "extras": "--extra auth --extra mcp", "light": False},
     {"combo": "documents", "extras": "--extra documents", "light": False},
     {"combo": "privacy", "extras": "--extra privacy", "light": False},
+    {"combo": "ninja", "extras": "--extra ninja --extra sheets --extra auth", "light": False},
 )
 
 ALWAYS = ("plan", "postgres", "mysql", "extras", "ui", "nodb")

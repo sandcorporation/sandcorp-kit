@@ -9,8 +9,9 @@ from collections.abc import Sequence
 from django.apps import AppConfig
 from django.core.checks import CheckMessage, Error, Warning, register
 from django.core.exceptions import ImproperlyConfigured
-from django.urls import NoReverseMatch, reverse
+from django.urls import reverse
 
+from sandcorp_kit.core.reverse import kit_namespaces
 from sandcorp_kit.mcp import conf
 from sandcorp_kit.mcp.registry import all_tools
 
@@ -91,11 +92,12 @@ def check_entry_inside_resource(
     except ImproperlyConfigured:
         return []  # 값 검사는 요청 때·다른 검사가 맡는다
     found: list[CheckMessage] = []
-    for name in ("kit-mcp", "kit-mcp-async"):
-        try:
-            route = reverse(name)
-        except NoReverseMatch:
-            continue  # 안 단 입구
+    entries = [  # 안 단 입구는 비고, 여러 번 달면 달린 네임스페이스마다
+        (name, reverse(f"{namespace}:{name}" if namespace else name))
+        for name in ("kit-mcp", "kit-mcp-async")
+        for namespace in kit_namespaces(name)
+    ]
+    for name, route in entries:
         if resource_for_path(route) != resource:
             msg = (
                 f"MCP 입구 {name!r}({route})가 RESOURCE({resource}) 경로 밖이다 — "

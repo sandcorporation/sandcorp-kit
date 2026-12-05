@@ -53,7 +53,6 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
-        "405": {description: POST 만 받는다}
   /kit/inquiry/:
     get:
       tags: [inquiry]
@@ -130,12 +129,30 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
-        "401": {description: 로그인이 없다}
+        "401": {description: 로그인이 없다, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
         "403":
           description: 스코프 `inquiry.read` 가 없다
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+  /kit/inquiry/{id}:
+    get:
+      tags: [inquiry]
+      operationId: getInquiry
+      summary: 문의 상세 한 건(끝 빗금 있어도 된다)
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/InquiryId"
+      responses:
+        "200":
+          description: 목록의 항목과 같은 필드·마스킹
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/InquiryItem"}
+        "400": {description: "`invalid_filter` — 상세는 질의 값이 없다", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "401": {description: 로그인이 없다, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "403": {description: "스코프 `inquiry.read` 가 없다", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "404": {description: "없는 문의 또는 다른 테넌트의 문의(`not_found`)", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
   /kit/inquiry/{id}/answer:
     post:
       tags: [inquiry]
@@ -150,7 +167,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Handled"}
-        "401": {description: 로그인이 없다}
+        "401": {description: 로그인이 없다, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
         "403":
           description: 스코프 `inquiry.handle` 가 없다
           content:
@@ -166,7 +183,6 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
-        "405": {description: POST 만 받는다}
   /kit/inquiry/{id}/close:
     post:
       tags: [inquiry]
@@ -181,7 +197,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Handled"}
-        "401": {description: 로그인이 없다}
+        "401": {description: 로그인이 없다, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
         "403":
           description: 스코프 `inquiry.handle` 가 없다
           content:
@@ -197,7 +213,6 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
-        "405": {description: POST 만 받는다}
   /kit/inquiry/{id}/reply:
     post:
       tags: [inquiry]
@@ -229,7 +244,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
-        "401": {description: 로그인이 없다}
+        "401": {description: 로그인이 없다, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
         "403":
           description: 스코프 `inquiry.handle` 가 없다
           content:
@@ -258,8 +273,7 @@ paths:
           description: notify 모듈이 없다(`feature_unavailable`) — `answer`·`close` 는 된다
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/Error"}
-        "405": {description: POST 만 받는다}
+              schema: {$ref: "#/components/schemas/FeatureError"}
 components:
   parameters:
     X-Tenant:
@@ -334,27 +348,37 @@ components:
           description: >-
             honeypot 칸(이름은 `INQUIRY["HONEYPOT_FIELD"]`, 기본 `website`) — 사람 눈에 안 보이는 칸이다.
             비어 있지 않으면 저장 없이 정상과 같은 201(입력 검사도 하지 않는다)
+    InquiryItem:
+      type: object
+      required: [id, kind, status, received_at, answered_at, closed_at, handled_by, submitter_sub, body, reply_status]
+      properties:
+        id: {type: string}
+        kind: {type: string}
+        status: {type: string, enum: [open, answered, closed]}
+        received_at: {type: string, format: date-time}
+        answered_at: {type: [string, "null"], format: date-time}
+        closed_at: {type: [string, "null"], format: date-time}
+        handled_by: {type: string}
+        submitter_sub: {type: string}
+        name: {type: string, description: "마스킹 값 — `inquiry.read_contact` 일 때만"}
+        email: {type: string, description: "마스킹 값 — `inquiry.read_contact` 일 때만"}
+        phone: {type: string, description: "마스킹 값 — `inquiry.read_contact` 일 때만"}
+        contact: {type: string, description: "마스킹 값(`***`) — `inquiry.read_contact` 일 때만"}
+        body: {type: string, description: 마스킹 값(`***`)}
+        reply_status: {$ref: "#/components/schemas/ReplyStatus"}
+    FeatureError:
+      allOf:
+        - {$ref: "#/components/schemas/Error"}
+        - type: object
+          properties:
+            module: {type: string}
     InquiryPage:
       type: object
       required: [items, total, page, page_size]
       properties:
         items:
           type: array
-          items:
-            type: object
-            required: [id, kind, status, received_at, submitter_sub, body, reply_status]
-            properties:
-              id: {type: string}
-              kind: {type: string}
-              status: {type: string, enum: [open, answered, closed]}
-              received_at: {type: string, format: date-time}
-              submitter_sub: {type: string}
-              name: {type: string, description: "마스킹 값 — `inquiry.read_contact` 일 때만"}
-              email: {type: string, description: "마스킹 값 — `inquiry.read_contact` 일 때만"}
-              phone: {type: string, description: "마스킹 값 — `inquiry.read_contact` 일 때만"}
-              contact: {type: string, description: "마스킹 값(`***`) — `inquiry.read_contact` 일 때만"}
-              body: {type: string, description: 마스킹 값(`***`)}
-              reply_status: {$ref: "#/components/schemas/ReplyStatus"}
+          items: {$ref: "#/components/schemas/InquiryItem"}
         total: {type: integer}
         page: {type: integer}
         page_size: {type: integer}
