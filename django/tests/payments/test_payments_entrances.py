@@ -312,6 +312,13 @@ def test_webhook_too_large_body_is_400(shop: Shop) -> None:
     assert PG.calls == []
 
 
+@override_settings(MIDDLEWARE=[], DATA_UPLOAD_MAX_MEMORY_SIZE=1)
+def test_webhook_bad_token_is_404_before_the_body_is_read() -> None:
+    """Django 본문 한도를 넘는 본문이어도 주소 거절이 먼저다(JSON 404, 400 HTML 이 아니다)."""
+    got = post_hook("nope.secret", b"{}")
+    assert (got.status_code, got.json()["error"]) == (404, "not_found")
+
+
 def test_webhook_malformed_body_is_401(shop: Shop) -> None:
     _, token = token_for("hanbit")
     body = b"[1, 2]"

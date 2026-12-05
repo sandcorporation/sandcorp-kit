@@ -423,6 +423,7 @@ def webhook_router() -> Router:
         },
     )
     def receive_webhook(request: HttpRequest, gateway: str, token: str) -> dict[str, str]:
-        return {"status": webhooks.receive(gateway, token, request.headers, request.body)}
+        status = webhooks.receive(gateway, token, request.headers, lambda: request.body)
+        return {"status": status}
 
     return seal(routes, exempt=(WEBHOOK_PATH,))

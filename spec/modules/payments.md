@@ -94,7 +94,7 @@ HTTP 본문의 공통 규칙: 빈 본문은 `{}`, JSON 이 아니거나 객체�
 
 `api.add_router("kit/payments/webhooks/", webhook_router())`(`payments.http`, extra `ninja`). CSRF 를 보지 않는다.
 
-- 인증은 ① 주소 토큰(해시 비교 — 틀리면 404) ② 어댑터 서명 확인(`verify_webhook`, 틀리면 401 과 보안 기록 `payments.webhook`·`invalid_signature`). 토스 상태 웹훅에는 서명 머리가 없다 — 주소의 비밀이 인증이고, 계정에 `WEBHOOK_SECRET` 이 있으면 `tosspayments-webhook-signature` 도 본다. fake 는 `X-Fake-Signature`(HMAC-SHA256 본문).
+- 인증은 ① 주소 토큰(해시 비교 — 틀리면 404, 본문을 읽기 전에 답한다) ② 어댑터 서명 확인(`verify_webhook`, 틀리면 401 과 보안 기록 `payments.webhook`·`invalid_signature`). 토스 상태 웹훅에는 서명 머리가 없다 — 주소의 비밀이 인증이고, 계정에 `WEBHOOK_SECRET` 이 있으면 `tosspayments-webhook-signature` 도 본다. fake 는 `X-Fake-Signature`(HMAC-SHA256 본문).
 - 본문은 **다시 조회하라는 신호**일 뿐이다 — 상태·금액은 PG 재조회 결과로만 정한다. 본문 최대 64 KiB.
 - 결속은 주소가 정한 (테넌트, 어댑터, 계정 ID) 안의 결제 id 만. 다른 계정의 결제 id 는 `unknown_payment` 로 무시한다(200).
 - 안정된 `eventId` 가 있으면 `PaymentEvent` 로 같은 id 를 재조회 없이 버린다. 없으면 매번 재조회하되 저장은 멱등이다.

@@ -100,8 +100,8 @@ CSRF_EXEMPT: dict[str, str] = (
     }
 )
 
-# 칸 모양: 잎은 None, 객체는 {칸: (required, 모양)}, 배열은 ("[]", 모양), 자유 키 객체는
-# ("{}", 모양), 서로 다른 갈래는 ("|", 갈래들).
+# 칸 모양: 잎은 None, 객체는 {칸: (required, 모양)}(칸 없는 객체는 {}), 배열은 ("[]", 모양),
+# 자유 키 객체는 ("{}", 모양), 서로 다른 갈래는 ("|", 갈래들).
 Shape = Any
 
 
@@ -122,9 +122,11 @@ def _flatten(schema: Any, document: Mapping[str, Any]) -> dict[str, Any]:
     node = dict(_resolve(schema, document) or {})
     for part in node.pop("allOf", []):
         inner = _flatten(part, document)
-        properties = {**node.get("properties", {}), **inner.pop("properties", {})}
-        required = [*node.get("required", []), *inner.pop("required", [])]
-        node = {**inner, **node, "properties": properties, "required": required}
+        merged = {**inner, **node}
+        if "properties" in node or "properties" in inner:
+            merged["properties"] = {**node.get("properties", {}), **inner.get("properties", {})}
+        merged["required"] = [*node.get("required", []), *inner.get("required", [])]
+        node = merged
     return node
 
 
@@ -134,8 +136,14 @@ def shape(schema: Any, document: Mapping[str, Any], depth: int = 0) -> Shape:
     node = _flatten(schema, document)
     branches = node.get("oneOf") or node.get("anyOf")
     if branches:
-        # `null` 갈래는 잎이다 — `type: [x, "null"]` 과 같아진다.
-        found = {repr(s): s for b in branches if (s := shape(b, document, depth + 1)) is not None}
+        # `null` 갈래만 버린다 — `type: [x, "null"]` 과 같아진다. 빈 객체·잎 갈래는 남고,
+        # union 옆의 properties·required 는 갈래마다 더한다.
+        common = {key: node[key] for key in ("properties", "required") if key in node}
+        found: dict[str, Shape] = {}
+        for branch in branches:
+            if _flatten(branch, document).get("type") != "null":
+                inner = shape({"allOf": [branch, common]}, document, depth + 1)
+                found[repr(inner)] = inner
         if len(found) <= 1:
             return next(iter(found.values()), None)
         return ("|", tuple(found[key] for key in sorted(found)))
@@ -149,7 +157,7 @@ def shape(schema: Any, document: Mapping[str, Any], depth: int = 0) -> Shape:
         if isinstance(node.get(key), dict):
             inner = shape(node[key], document, depth + 1)
             return None if inner is None else (mark, inner)
-    return None
+    return {} if "properties" in node else None
 
 
 def _content(node: Any, document: Mapping[str, Any]) -> dict[str, Shape]:
@@ -402,6 +410,26 @@ def test_normalising_keeps_names_required_and_places() -> None:
     )
     assert written == made
     assert ("path", "1", True) in written["params"]
+
+
+def test_normalising_keeps_an_empty_object_branch_apart_from_null() -> None:
+    item = {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}
+    empty = {"type": "object", "properties": {}}
+    assert _shape({"anyOf": [item, empty]}) != _shape(item)
+    assert _shape({"anyOf": [item, {"type": "string"}]}) != _shape(item)
+    assert _shape({"anyOf": [item, {"type": "null"}]}) == _shape(item)
+    assert _shape({"allOf": [{"type": "string"}]}) is None
+
+
+def test_normalising_adds_properties_beside_a_union_to_every_branch() -> None:
+    union: dict[str, Any] = {"anyOf": [{"properties": {"a": {}}}, {"properties": {"b": {}}}]}
+    common = {"properties": {"must": {}}, "required": ["must"]}
+    assert _shape({**common, **union}) != _shape(union)
+    assert _shape({**common, **union}) == _shape(
+        {"anyOf": [{"allOf": [common, branch]} for branch in union["anyOf"]]}
+    )
+    nullable = {**common, "anyOf": [{"properties": {"a": {}}}, {"type": "null"}]}
+    assert _shape(nullable) == {"a": (False, None), "must": (True, None)}
 
 
 def test_an_exception_skips_only_the_schema_of_its_unit() -> None:

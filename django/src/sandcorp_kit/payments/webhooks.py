@@ -11,7 +11,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 from django.core.exceptions import ImproperlyConfigured
 
@@ -37,12 +37,15 @@ def _security(reason: str, endpoint: WebhookEndpoint, **meta: str) -> None:
     )
 
 
-def receive(gateway: str, token: str, headers: Mapping[str, str], body: bytes) -> str:
-    """웹훅 한 건을 처리하고 응답의 `status` 를 준다. `body` 는 받은 바이트 그대로(서명 검증),
-    `headers` 의 이름은 어댑터에 소문자로 넘긴다."""
+def receive(
+    gateway: str, token: str, headers: Mapping[str, str], read_body: Callable[[], bytes]
+) -> str:
+    """웹훅 한 건을 처리하고 응답의 `status` 를 준다. `read_body` 는 받은 바이트 그대로(서명 검증)를
+    주며 주소 토큰이 맞은 뒤에만 부른다. `headers` 의 이름은 어댑터에 소문자로 넘긴다."""
     endpoint = service.find_endpoint(gateway, token)
     if endpoint is None:
         raise NotFound("없는 웹훅 주소")
+    body = read_body()
     if len(body) > MAX_BODY:
         raise InvalidArgs("본문이 너무 크다")
     with with_tenant(endpoint.tenant):

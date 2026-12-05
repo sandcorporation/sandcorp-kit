@@ -43,7 +43,8 @@ def webhook_router() -> Router:
         openapi_extra=_SOLAPI_EXTRA,
     )
     def solapi(request: HttpRequest, endpoint_id: str) -> dict[str, str]:
-        receive_solapi(endpoint_id, request.headers.get("X-Solapi-Signature", ""), request.body)
+        signature = request.headers.get("X-Solapi-Signature", "")
+        receive_solapi(endpoint_id, signature, lambda: request.body)
         return {"status": "ok"}
 
     return seal(routes, exempt=(SOLAPI_PATH,))

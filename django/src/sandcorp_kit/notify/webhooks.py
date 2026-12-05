@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+from collections.abc import Callable
 
 from sandcorp_kit.core import ids, outbox
 from sandcorp_kit.core.clock import now
@@ -79,9 +80,9 @@ def _reject(reason: str, endpoint: WebhookEndpoint) -> Unauthenticated:
     return Unauthenticated("웹훅 서명을 받지 않았다", code="invalid_signature")
 
 
-def receive_solapi(endpoint_id: str, signature: str, body: bytes) -> None:
-    """Solapi 웹훅 한 건. `signature` 는 `X-Solapi-Signature`(없으면 빈 문자열), `body` 는 받은
-    바이트 그대로(HMAC)."""
+def receive_solapi(endpoint_id: str, signature: str, read_body: Callable[[], bytes]) -> None:
+    """Solapi 웹훅 한 건. `signature` 는 `X-Solapi-Signature`(없으면 빈 문자열), `read_body` 는 받은
+    바이트 그대로(HMAC)를 주며 본문 없이 되는 검사를 다 지난 뒤에만 부른다."""
     endpoint = (
         WebhookEndpoint.objects.filter(pk=endpoint_id, provider="solapi")
         .select_related("tenant")
@@ -99,6 +100,7 @@ def receive_solapi(endpoint_id: str, signature: str, body: bytes) -> None:
         raise InvalidArgs("서명 머리 모양이 틀렸다")
     if abs(now().timestamp() - int(t)) > SIGNATURE_WINDOW:
         raise _reject("signature_expired", endpoint)
+    body = read_body()
     if not hmac.compare_digest(webhook_signature(endpoint.secret, t, body), v1):
         raise _reject("signature_invalid", endpoint)
     try:

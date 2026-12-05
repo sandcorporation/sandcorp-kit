@@ -484,6 +484,38 @@ def test_malformed_signature_header_is_400(tenant: Tenant, header: str) -> None:
     assert AuditEvent.objects.filter(meta__reason="signature_malformed").count() == 1
 
 
+@pytest.mark.parametrize(
+    ("known", "header", "status", "code", "reason"),
+    [
+        (False, None, 404, "not_found", None),
+        (True, None, 401, "invalid_signature", "signature_missing"),
+        (True, "t=x,v1=abc", 400, "invalid_args", "signature_malformed"),
+        (True, f"t=1,v1={'0' * 64}", 401, "invalid_signature", "signature_expired"),
+    ],
+)
+def test_webhook_refusals_that_need_no_body_do_not_read_it(
+    tenant: Tenant,
+    known: bool,
+    header: str | None,
+    status: int,
+    code: str,
+    reason: str | None,
+) -> None:
+    """Django 본문 한도를 넘는 본문이어도 상태·JSON 오류·보안 기록이 그대로다."""
+    with with_tenant(tenant):
+        endpoint = register_endpoint()
+    with override_settings(MIDDLEWARE=[], DATA_UPLOAD_MAX_MEMORY_SIZE=1):
+        response = Client().post(
+            f"/kit/notify/webhooks/solapi/{endpoint.pk if known else 'nope'}/",
+            b"[]",
+            content_type="application/json",
+            headers={} if header is None else {"X-Solapi-Signature": header},
+        )
+    assert (response.status_code, response.json()["error"]) == (status, code)
+    found = AuditEvent.objects.filter(action="notify.webhook")
+    assert [event.meta["reason"] for event in found] == ([] if reason is None else [reason])
+
+
 def test_unsigned_event_name_cannot_bypass_dedupe(tenant: Tenant, fake: FakeChannel) -> None:
     """멱등 키는 서명된 본문에서만 — 서명 밖 `X-Solapi-Event-Name` 을 바꿔도 조회 한 번."""
     from sandcorp_kit.core.models import Outbox
