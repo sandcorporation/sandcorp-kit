@@ -114,7 +114,7 @@ tools/                납품 묶음 스크립트(kit-vendor)
 | 6.0 | 15+ | 8.0.11+ | 10.6+ | Py 3.13 × PG 16 |
 | 6.1 | 15+ | 8.4+ | 10.11+ | Py 3.14 × PG 17, Py 3.14 × MySQL 8.4 |
 
-PostgreSQL 우선, SQLite는 단위 시험만(`SKIP LOCKED`·잠금 시험은 PG에서 — 단 M0.2 전이 경합 시험(두 연결 같은 행 → 하나만)은 PostgreSQL·MySQL 두 백엔드에서 돈다). MariaDB는 지원표에만 있고 CI는 고객 요구 시 더한다. API 층은 첫 판에 django-ninja(원본 키트·사내 업무 앱과 같음) 어댑터 하나만 둔다. DRF 어댑터는 DRF를 쓰는 고객 납품이 생길 때 더한다 — 핵심 로직은 프레임워크 중립 서비스 함수라 어댑터만 늘면 된다.
+PostgreSQL 우선, SQLite는 단위 시험만(`SKIP LOCKED`·잠금 시험은 PG에서 — 단 M0.2 전이 경합 시험(두 연결 같은 행 → 하나만)은 PostgreSQL·MySQL 두 백엔드에서 돈다). MariaDB는 지원표에만 있고 CI는 고객 요구 시 더한다. API 층은 django-ninja(원본 키트·사내 업무 앱과 같음) 하나만 둔다 — HTTP 가 있는 모듈마다 `<모듈>.http` 가 `router` 공장을 내고(extra `ninja`), 앱은 자기 `NinjaAPI` 에 `install(api)` 와 `add_router` 로 붙인다(spec/modules/core.md 「HTTP(django-ninja)」, #302). DRF 어댑터는 DRF를 쓰는 고객 납품이 생길 때 더한다 — 핵심 로직은 프레임워크 중립 서비스 함수라 어댑터만 늘면 된다.
 
 설정은 하나:
 
@@ -482,7 +482,7 @@ SANDCORP_KIT = {
 | MCP 도구 실행 오류 | `ToolError`·`KitError` → `isError`, `ConfirmRejected` → 감사 `denied` | `tool_result` — `ToolError` 없앰(C3), `ConfirmRejected`의 `invalid_confirm_token`·감사 `denied`·기록 보존 |
 | 결과 웹훅 받기(`notify/webhooks.py`) | 직접 `error_response`: `invalid_signature` 401(보안 기록)·`not_found` 404·`invalid_args` 400 | 경계 `webhook` — 그대로, 계약표에 등록(직접 응답도 계약표 밖 code를 쓰면 시험 실패) |
 | Outbox·`kit_jobs`·구독 배달 | 모듈마다 예외 | `worker_outcome`(위 표) |
-| 준비 검사 `core.views.readyz` | 직접 `JsonResponse({"status": "unavailable", "checks": …}, status=503)` | 경계 `probe` — 비표준 본문 그대로(키트 오류 형식이 아니다). 계약표에 「비표준」 행으로 등록하고 벡터(200·503 본문 모양) |
+| 준비 검사 `readyz`(`core.http.health_router`) | 직접 `JsonResponse({"status": "unavailable", "checks": …}, status=503)` | 경계 `probe` — 비표준 본문 그대로(키트 오류 형식이 아니다). 계약표에 「비표준」 행으로 등록하고 벡터(200·503 본문 모양) |
 | OAuth authorize 리다이렉트 오류 | authlib가 `redirect_uri?error=…&state=…`로 302(본문 없음), 리다이렉트 주소를 못 믿을 때만 본문 오류 | 경계 `oauth-redirect` — 그대로. 계약표에 code만 등록, 벡터는 `Location`의 `error`·`state`와 「주소 못 믿음 → 본문 400」 |
 | 엑셀 가져오기 줄 오류 | `CellError`·`RowError` | 경계 `sheets-row` — `CellError`는 `Rejected` 하위, 줄 오류 목록 모양 그대로 |
 | 관리 명령 | 명령마다 | `cli_exit` |

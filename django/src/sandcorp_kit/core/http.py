@@ -128,8 +128,7 @@ class KitOpsSettingsWritten(KitOut):
 def health_router() -> Router:
     routes = kit_router("kit-health")
 
-    @routes.api_operation(
-        ["GET", "HEAD"],
+    @routes.get(
         "healthz",
         auth=None,
         throttle=[],
@@ -141,8 +140,7 @@ def health_router() -> Router:
     def healthz(request: HttpRequest) -> dict[str, str]:
         return {"status": "ok"}
 
-    @routes.api_operation(
-        ["GET", "HEAD"],
+    @routes.get(
         "readyz",
         auth=None,
         throttle=[],
@@ -155,6 +153,33 @@ def health_router() -> Router:
         ready, checks = readiness()
         status = "ok" if ready else "unavailable"
         return Status(200 if ready else 503, {"status": status, "checks": checks})
+
+    # `HEAD` 는 문서에 싣지 않는 따로 연산이다 — 한 연산에 메서드 둘이면 `operationId` 가 겹친다.
+    @routes.api_operation(
+        ["HEAD"],
+        "healthz",
+        auth=None,
+        throttle=[],
+        response={200: KitHealth},
+        operation_id="healthzHead",
+        url_name="kit-healthz",
+        include_in_schema=False,
+    )
+    def healthz_head(request: HttpRequest) -> dict[str, str]:
+        return healthz(request)
+
+    @routes.api_operation(
+        ["HEAD"],
+        "readyz",
+        auth=None,
+        throttle=[],
+        response={200: KitReady, 503: KitReady},
+        operation_id="readyzHead",
+        url_name="kit-readyz",
+        include_in_schema=False,
+    )
+    def readyz_head(request: HttpRequest) -> Status[dict[str, object]]:
+        return readyz(request)
 
     return seal(routes)
 

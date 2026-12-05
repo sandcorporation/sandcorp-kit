@@ -412,46 +412,52 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 - 접수 폼·어댑터에서 연락처 원문을 받으려면 접수 본문과 `Submission`·`ImportedInquiry` 에 **`contact`** 필드로 넘긴다. 넘기지 않으면 이전과 같다.
 - 연락처 원문을 직원이 보게 하려면 그 역할에 이미 있는 `inquiry.read_contact`(마스킹 값)와 `privacy.reveal`(원문, 사유 필수)을 쓴다 — 새 스코프는 없다.
 
-## 다음 판(번호 미정)
+## 0.10.0
 
-- HTTP 를 django-ninja 연산으로 옮긴다(#302). 이번에 옮긴 모듈: audit(`/kit/audit/{type}/{id}/`), perm(`/kit/perm/`), privacy(`/kit/privacy/`), core(`/healthz`·`/readyz`·`/kit/ops/settings`), ai(`/kit/ai/`), usage(`/kit/usage/`), commerce(`/kit/commerce/`), payments(`/kit/payments/`), documents(`/kit/documents/`, 서명 길 포함), storage(`/kit/storage/`), sheets(`/kit/sheets/`), auth 로그인·세션·소셜(`/kit/auth/`), inquiry(`/kit/inquiry/`), auth OAuth 인가 서버·보호 자원(`/oauth/`·`/.well-known/`), MCP(`/mcp`·`/mcp/async`), notify·payments 웹훅. 바탕: `core.api.install`, `core.reverse.kit_reverse`, 설정 `SANDCORP_KIT["URL_NAMESPACE"]`, 점검 `kit_core.E191`.
+키트의 HTTP 층을 django-ninja 연산으로 옮겼다(#302). HTTP 가 있는 15 모듈 전부(ai·audit·auth·commerce·core·documents·inquiry·mcp·notify·payments·perm·privacy·sheets·storage·usage, jobs 는 HTTP 가 없다)가 `router` 공장을 내고, 앱의 `NinjaAPI` 에 붙이면 `/api/docs` 에 요청·응답·오류 Schema 와 함께 뜬다. 경로·메서드·상태 코드·오류 형식·CSRF·권한은 아래에 적은 것 말고는 같다. 서비스 함수는 그대로다. 마이그레이션은 없다.
+
+- 바탕: `core.api.install`·`kit_router`·`seal`, `core.reverse.kit_reverse`, 설정 `SANDCORP_KIT["URL_NAMESPACE"]`, 점검 `kit_core.E191`, extra `ninja = django-ninja>=1.7,<2`.
+- `spec/openapi` 와 코드가 만드는 스키마를 PR 검사가 양방향으로 대조한다. 지금도 나가던 길·응답 가운데 빠져 있던 것을 `spec/openapi` 에 더했다.
 
 ### 깨지는 변경
 
-- `auth.server.oauth_urls`·`auth.resource.resource_urls`·`mcp.http.mcp_urls`·`notify.webhooks.webhook_urls`·`payments.webhooks.webhook_urls` 를 지웠다. `auth.http.oauth_router()`·`auth.http.resource_router()`·`mcp.http.router()`·`notify.http.webhook_router()`·`payments.http.webhook_router()` 를 `NinjaAPI` 에 붙인다. MCP·OAuth·웹훅을 HTTP 로 내려면 extra `ninja` 가 있어야 한다.
-- 뷰 함수 `mcp.http.endpoint`·`async_endpoint`, `auth.server.jwks`·`server_metadata`·`consents`·`consent_revoke`, 웹훅 뷰를 지웠다. 서비스 함수는 `payments.webhooks.receive`·`notify.webhooks.receive_solapi`·`auth.server.list_consents`·`revoke_own_consent`·`auth.resource.protected_resource_metadata` 다.
-- `kit_mcp.W003` 은 `/mcp`·`/mcp/async` 를 네임스페이스·마운트 후보마다 본다. `kit_payments webhook` 은 마운트가 여럿이면 `SANDCORP_KIT["URL_NAMESPACE"]` 를 요구한다. 동기 MCP 길에서 코루틴 처리기를 만난 설정 오류 문장은 `router(asynchronous=True)` 를 가리킨다.
-- `sandcorp_kit.audit.history.audit_urls` 를 지웠다. `audit.http.router` 를 `NinjaAPI` 에 붙인다.
-- `perm.http.perm_urls`·`privacy.http.privacy_urls`·`core.ops_http.ops_urls`·`core.urls` 를 지웠다. `perm.http.router`·`privacy.http.router`·`core.http.ops_router`·`core.http.health_router` 를 붙인다.
-- `ai.http.ai_urls`·`usage.http.usage_urls` 를 지웠다. `ai.http.router`·`usage.http.router` 를 붙인다.
-- `commerce.http.commerce_urls`·`payments.http.payments_urls` 를 지웠다. `commerce.http.router`·`payments.http.router` 를 붙인다. 웹훅은 아래 `payments.http.webhook_router` 로 옮겼다.
-- `documents.http.documents_urls`·`documents.sign_http.sign_urls` 를 지웠다. `documents.http.router` 하나를 붙인다(서명 길 포함). HTTP 를 쓰면 `documents` extra 와 함께 `ninja` extra 가 있어야 한다.
-- `documents.http.document_json`·`documents.sign_http.request_json` 은 `documents.serialize` 로 옮겼다.
-- `/kit/documents/documents` 와 `/kit/documents/documents/<id>/sign-requests` 에 틀린 메서드를 보내면 405 의 `Allow` 가 `GET` 이 아니라 `POST, GET` 이다.
-- documents 본문에서 틀린 칸이 여럿이면 `fields` 에 모두 실릴 수 있다(문장은 첫 칸의 것).
-- `/kit/commerce/products` 에 틀린 메서드를 보내면 405 의 `Allow` 가 `GET` 이 아니라 `GET, POST` 다.
-- commerce·payments 본문에서 모양이 틀린 칸이 여럿이면 `fields` 에 모두 실릴 수 있다(문장은 첫 칸의 것).
-- `storage.http.storage_urls`·`sheets.http.import_urls` 를 지웠다. `storage.http.router`·`sheets.http.router` 를 붙인다. 앱이 직접 쓰는 `sheets.export.export_response`·`template_response` 는 그대로다. HTTP 를 쓰면 `ninja` extra 가 있어야 한다.
-- 저장소 서명 주소의 경로는 `kit_reverse` 규칙으로 정한다 — `storage.http.router` 를 두 번 마운트하고 `SANDCORP_KIT["URL_NAMESPACE"]` 가 없으면 `ImproperlyConfigured`.
-- storage 올리기 시작 본문에서 틀린 칸이 여럿이면 `fields` 에 모두 실릴 수 있다(문장은 첫 칸의 것).
-- `sheets.importing` 은 `kit_sheets` 앱 적재 때 읽는다 — `kit_jobs` 없이 HTTP 만 붙여도 `RegistrySealed` 가 나지 않는다.
-- `ai.http.proposal_json`·`ai.http.action_label` 은 `ai.serialize` 로, `usage.http.krw` 는 `usage.values.krw` 로 옮겼다.
-- `PUT /kit/usage/limits/{rule_key}` 는 인증을 본문보다 먼저 본다 — 익명 + 잘못된 본문은 400 이 아니라 401.
-- `sandcorp_kit.core.views` 를 없앴다. 준비 판정은 `core.health`(`readiness`·`ops_ready`·`outbox_max_lag`·`HEARTBEAT_WITHIN`)에 있다.
-- `auth.http.auth_urls`·`social_urls` 를 지웠다. `auth.http.router`(비밀번호·세션·재설정·TOTP)와 `auth.http.social_router`(소셜·외부 신원)를 붙인다. HTTP 를 쓰면 `auth` extra 와 함께 `ninja` extra 가 있어야 한다.
-- `social_router()`(기본 `link=True`)는 옛 `social_urls()` 와 달리 `social/identities/`(목록·끊기)도 연다. `social_router(link=False)` 는 전처럼 `start/`·`callback/` 두 길뿐이다.
-- 소셜 콜백 주소(`redirect_uri` 설정이 없을 때)는 `kit_reverse` 규칙으로 정한다 — API 를 뿌리가 아닌 곳에 붙이면 제공자에 등록한 주소도 바꾼다.
-- `inquiry.http.inquiry_urls` 를 지웠다. `inquiry.http.router` 를 붙인다. HTTP 를 쓰면 `ninja` extra 가 있어야 한다.
-- 응답 JSON 은 앱 `NinjaAPI` 의 renderer 가 쓴다(기본: `application/json; charset=utf-8`, 한글은 `\uXXXX` 로 — 값은 같다).
-- 면제로 정한 길 밖의 키트 길은 `CsrfViewMiddleware` 가 없는 앱에서도 CSRF 가 걸린다.
-- 키트 길의 Django `ValidationError`·`Http404`·`PermissionDenied` 는 core.yaml `Error` 로 나간다.
+옛 연결(`path(…, include(…_urls()))`)은 남기지 않았다.
+
+| 지운 것 | 대신 |
+|---|---|
+| `include("sandcorp_kit.core.urls")`(`core.urls`)·`core.ops_http.ops_urls` | `core.http.health_router()`·`core.http.ops_router(principal_of)` |
+| `audit.history.audit_urls` | `audit.http.router(principal_of)` |
+| `perm.http.perm_urls`·`privacy.http.privacy_urls`·`ai.http.ai_urls`·`usage.http.usage_urls` | 각 모듈 `http.router(principal_of)` |
+| `commerce.http.commerce_urls`·`payments.http.payments_urls`·`inquiry.http.inquiry_urls` | 각 모듈 `http.router(principal_of)` |
+| `storage.http.storage_urls`·`sheets.http.import_urls` | `storage.http.router(principal_of)`·`sheets.http.router(principal_of)` |
+| `documents.http.documents_urls`·`documents.sign_http.sign_urls` | `documents.http.router(principal_of)` 하나(서명 길 포함) |
+| `auth.http.auth_urls`·`social_urls` | `auth.http.router()`·`auth.http.social_router()` |
+| `auth.server.oauth_urls`·`auth.resource.resource_urls` | `auth.http.oauth_router()`·`auth.http.resource_router()` |
+| `mcp.http.mcp_urls` | `mcp.http.router(route="mcp", asynchronous=False)` |
+| `notify.webhooks.webhook_urls`·`payments.webhooks.webhook_urls` | `notify.http.webhook_router()`·`payments.http.webhook_router()` |
+
+- 뷰 함수를 지웠다: `auth.http` 의 뷰(`login`·`password_reset` 등), `auth.server.jwks`·`server_metadata`·`userinfo`·`consents`·`consent_revoke`, `mcp.http.endpoint`·`async_endpoint`, `storage.http.object_view`, `notify.webhooks.solapi`, 결제 웹훅 뷰, `core.views` 의 `healthz`·`readyz`. 서비스 함수는 `payments.webhooks.receive`·`notify.webhooks.receive_solapi`·`auth.server.list_consents`·`revoke_own_consent`·`auth.resource.protected_resource_metadata` 다. 앱이 직접 쓰는 `sheets.export.export_response`·`template_response` 는 그대로다.
+- 이름을 옮겼다: `core.views` 의 준비 판정(`readiness`·`ops_ready`·`outbox_max_lag`·`HEARTBEAT_WITHIN`) → `core.health`, `documents.http.document_json`·`documents.sign_http.request_json` → `documents.serialize`, `ai.http.proposal_json`·`action_label` → `ai.serialize`, `usage.http.krw` → `usage.values.krw`, `audit.history.PrincipalOf` → `core.api.PrincipalOf`.
+- HTTP 를 내려면 extra `ninja` 가 있어야 한다(`auth`·`mcp`·`documents`·`sheets`·`privacy` 의 extra 와 함께).
+- URL 이름 `kit-*` 는 같지만 API 네임스페이스(기본 `api-1.0.0`) 아래로 들어갔다 — `reverse("kit-…")` 는 `NoReverseMatch` 다.
+- 응답 JSON 은 `NinjaAPI` 의 renderer 가 쓴다. 기본은 `Content-Type: application/json; charset=utf-8` 이고 성공 응답의 한글이 `\uXXXX` 로 나간다(JSON 값은 같다, 오류 본문은 원문 그대로). 원문 UTF-8 은 renderer 를 바꾼다(README 「HTTP」).
+- `CsrfViewMiddleware` 가 없는 앱에서도, 면제로 정한 길 밖의 키트 길은 CSRF 가 걸린다.
+- 키트 길의 Django `ValidationError`·`Http404`·`PermissionDenied` 는 core.yaml `Error`(400·404·403)로 나간다.
+- 본문의 틀린 칸이 여럿이면 `fields` 에 모두 실릴 수 있다(문장은 첫 칸의 것). 422 는 나가지 않는다.
+- `PUT /kit/usage/limits/{rule_key}` 는 인증을 본문보다 먼저 본다 — 익명이 틀린 본문을 보내면 400 이 아니라 401.
+- 틀린 메서드의 405 `Allow`: `/kit/commerce/products` 는 `GET` → `GET, POST`, `/kit/documents/documents` 와 `/kit/documents/documents/<id>/sign-requests` 는 `GET` → `POST, GET`.
+- `social_router()`(기본 `link=True`)는 옛 `social_urls()` 와 달리 `social/identities/`(목록·끊기)도 연다. `link=False` 는 `start/`·`callback/` 두 길뿐이다.
+- 소셜 콜백 주소(`redirect_uri` 설정이 없을 때)와 저장소 서명 주소는 실제 마운트 위치를 따른다(`kit_reverse`). `storage.http.router` 를 두 곳에 마운트하고 `URL_NAMESPACE` 가 없으면 `ImproperlyConfigured`.
+- `kit_payments webhook` 명령은 마운트가 여럿이면 `SANDCORP_KIT["URL_NAMESPACE"]` 를 요구한다. `kit_mcp.W003` 은 `/mcp`·`/mcp/async` 를 네임스페이스·마운트 후보마다 본다. 동기 MCP 길에서 코루틴 처리기를 만난 설정 오류 문장은 `router(asynchronous=True)` 를 가리킨다.
+- `sheets.importing` 은 `kit_sheets` 앱 적재 때 읽는다.
 
 ### 올릴 때
 
-1. extra 설치: `sandcorp-kit[ninja]`.
-2. `NinjaAPI` 를 만들고 `install(api)`(`sandcorp_kit.core.api`).
-3. `api.add_router("kit/audit/", router(current_principal))`.
-   auth 는 `api.add_router("kit/auth/", router())` 와 `api.add_router("kit/auth/", social_router())`. perm·privacy·ai·usage·commerce·payments·documents·storage·sheets 는 `"kit/perm/"`·`"kit/privacy/"`·`"kit/ai/"`·`"kit/usage/"`·`"kit/commerce/"`·`"kit/payments/"`·`"kit/documents/"`·`"kit/storage/"`·`"kit/sheets/"`, inquiry 는 `"kit/inquiry/"`, 코어는 `api.add_router("", health_router())`·`api.add_router("kit/ops/", ops_router(current_principal))`.
-4. 옛 `path(…, include(<모듈>_urls(…)))` 와 `include("sandcorp_kit.core.urls")` 를 지운다.
-5. `path("", api.urls)` — 뿌리에, 앱 URL 뒤에 마운트한다(경로가 지금과 같다).
-
+1. 의존성에 `sandcorp-kit[ninja,…]` 를 쓴다.
+2. `NinjaAPI` 를 만들고 `install(api)`(`sandcorp_kit.core.api`)를 부른다. 빠뜨리면 `check` 가 `kit_core.E191`.
+3. 쓰던 모듈마다 `api.add_router(…)` — 접두와 인자는 README 「HTTP」 표. 소셜만 쓰던 앱은 `social_router(link=False)` 가 전과 같다.
+4. 옛 `path(…, include(…_urls(…)))` 와 `include("sandcorp_kit.core.urls")` 를 지운다.
+5. 뿌리에, 앱 URL 뒤에 마운트한다(`path("", api.urls)`) — 경로가 지금과 같다. 앱의 API 가 `api/` 아래에 있으면 `NinjaAPI(urls_namespace="kit")` 를 따로 만들어 뿌리에 붙인다. 접두 아래에 붙이면 `PROTECTED_PATHS`·사용량 경로 설정과 밖에 등록한 주소(웹훅 URL·OAuth `redirect_uri`·MCP `RESOURCE`·`.well-known`)도 바꾼다.
+6. `reverse("kit-…")` 를 `core.reverse.kit_reverse("kit-…")` 로 바꾼다. 같은 Router 를 두 곳에 마운트하면 `SANDCORP_KIT["URL_NAMESPACE"]`.
+7. 지우거나 옮긴 이름(위)을 import 하던 곳을 고친다.
+8. 앱 `NinjaAPI` 의 전역 `auth`·`throttle` 은 키트 길에 상속되지 않는다. 전역 renderer·parser 는 걸리므로, 바꿔 쓰는 앱은 키트용 `NinjaAPI` 를 따로 만든다.

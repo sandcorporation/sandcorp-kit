@@ -1,12 +1,14 @@
 """`spec/openapi/*.yaml` 과 데모 `NinjaAPI` 가 만든 스키마를 양방향으로 대조한다. DB 없음.
 
 견주는 것: 경로·메서드·상태 코드·media type, 요청·응답의 칸 이름과 required(타입은 보지 않는다),
-query·path·header 인자의 (자리, 이름, required). `demo` 태그와 `HEAD` 는 뺀다.
+query·path·header 인자의 (자리, 이름, required). `demo` 태그와 `HEAD` 는 뺀다. 건너뛰는 것은 그
+밖에 `EXCEPTIONS` 의 칸뿐이다. CSRF 훑기와 모듈 대조는 문서에 숨긴 길까지 URL 에서 뽑는다.
 """
 
 import json
 import re
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -14,13 +16,15 @@ import pytest
 import yaml
 from config.urls import api
 from django.test import Client, override_settings
+from django.urls import URLPattern, URLResolver, get_resolver
+from ninja.operation import Operation
+
+import sandcorp_kit
+from sandcorp_kit.core.apimarks import KIT_PATH_VIEW
 
 SPEC = Path(__file__).resolve().parents[3] / "spec" / "openapi"
 METHODS = ("get", "post", "put", "patch", "delete")
 UNSAFE = ("POST", "PUT", "PATCH", "DELETE")
-
-# 아직 ninja 로 옮기지 않은 연산. 모듈 티켓이 자기 것만 지운다(다 옮기면 목록째 지운다).
-PENDING: frozenset[str] = frozenset()
 
 # 스키마 비교만 건너뛰는 칸: (「메서드 경로」, 단위) → 까닭. 단위는 요청의 "query"·"body" 또는
 # 응답의 "상태 media". 상태 코드·media type 의 있고 없음은 늘 본다.
@@ -231,23 +235,21 @@ def generated() -> dict[tuple[str, str], tuple[str, Any]]:
     return operations([schema])
 
 
-def test_pending_operations_are_still_written_and_not_yet_generated(
-    written: dict[tuple[str, str], tuple[str, Any]],
-    generated: dict[tuple[str, str], tuple[str, Any]],
-) -> None:
-    names = {name for name, _ in written.values()}
-    assert sorted(PENDING - names) == [], "yaml 에 없는 PENDING"
-    done = [name for key, (name, _) in written.items() if name in PENDING and key in generated]
-    assert done == [], "옮긴 연산은 PENDING 에서 지운다"
-
-
 def test_written_and_generated_operations_are_the_same_set(
     written: dict[tuple[str, str], tuple[str, Any]],
     generated: dict[tuple[str, str], tuple[str, Any]],
 ) -> None:
-    expected = {key for key, (name, _) in written.items() if name not in PENDING}
-    assert sorted(expected - set(generated)) == [], "yaml 에 있는데 코드에 없다"
-    assert sorted(set(generated) - expected) == [], "코드에 있는데 yaml 에 없다"
+    assert sorted(set(written) - set(generated)) == [], "yaml 에 있는데 코드에 없다"
+    assert sorted(set(generated) - set(written)) == [], "코드에 있는데 yaml 에 없다"
+
+
+def test_generated_operation_ids_are_unique() -> None:
+    ids = Counter(
+        op["operationId"]
+        for item in api.get_openapi_schema(path_prefix="")["paths"].values()
+        for op in item.values()
+    )
+    assert {name: count for name, count in ids.items() if count > 1} == {}
 
 
 def test_written_and_generated_shapes_match(
@@ -281,20 +283,57 @@ def test_every_exception_names_a_unit_that_exists(
         assert unit in units, (name, unit)
 
 
-@override_settings(MIDDLEWARE=[])
+def _mounted(
+    patterns: list[URLPattern | URLResolver], prefix: str = "/"
+) -> Iterator[tuple[str, Operation]]:
+    """URL 에 실제로 붙은 키트 연산 — 문서에 숨긴 길(`include_in_schema=False`)까지."""
+    for pattern in patterns:
+        route = prefix + str(pattern.pattern)
+        if isinstance(pattern, URLResolver):
+            yield from _mounted(pattern.url_patterns, route)
+        elif view := pattern.callback.__dict__.get(KIT_PATH_VIEW):
+            for found in view.operations:
+                yield route, found
+
+
+@pytest.fixture(scope="module")
+def mounted() -> list[tuple[str, Operation]]:
+    # 한 길의 `url_pattern` 은 연산 수만큼 겹쳐 나온다.
+    found = _mounted(get_resolver("config.urls").url_patterns)
+    return list({(route, id(op)): (route, op) for route, op in found}.values())
+
+
+def test_every_module_with_an_http_layer_is_mounted_in_the_demo_api(
+    mounted: list[tuple[str, Operation]],
+) -> None:
+    root = Path(sandcorp_kit.__file__).parent
+    layers = {found.parent.name for found in root.glob("*/http.py")}
+    assert {op.view_func.__module__.split(".")[1] for _, op in mounted} == layers
+
+
+@override_settings(ROOT_URLCONF="config.urls", MIDDLEWARE=[])
 def test_every_unsafe_operation_refuses_a_request_without_a_csrf_token(
+    mounted: list[tuple[str, Operation]],
     generated: dict[tuple[str, str], tuple[str, Any]],
 ) -> None:
+    exempt = {_key(*name.split(" ", 1)) for name in CSRF_EXEMPT}
     client = Client(enforce_csrf_checks=True)
-    passed = []
-    for (method, _path), (name, _shape_of) in generated.items():
-        if method not in UNSAFE or name in CSRF_EXEMPT:
-            continue
-        url = re.sub(r"\{[^}]*\}", "1", name.split(" ", 1)[1])
-        response = client.generic(method, url)
-        if response.status_code != 403 or b"CSRF" not in response.content:
-            passed.append(name)
+    seen, passed = set(), []
+    for route, found in mounted:
+        path = re.sub(r"<[^>]*>", "{}", route)
+        for method in set(found.methods) & set(UNSAFE):
+            keys = {(method, path)}
+            if not found.include_in_schema:  # 숨긴 끝 빗금 길은 보이는 길의 면제를 따른다
+                keys.add((method, path.rstrip("/")))
+            seen |= keys
+            if keys & exempt:
+                continue
+            response = client.generic(method, path.replace("{}", "1"))
+            if response.status_code != 403 or b"CSRF" not in response.content:
+                passed.append(f"{method} {path}")
     assert passed == []
+    # 훑기가 비지 않았다 — `seal` 을 빠뜨린 Router 의 연산은 여기서 드러난다.
+    assert {key for key in generated if key[0] in UNSAFE} - seen == set()
 
 
 _DOC: dict[str, Any] = {

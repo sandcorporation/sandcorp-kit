@@ -278,6 +278,8 @@ urlpatterns = [..., path("", api.urls)]          # 뿌리 마운트 — 앱 URL 
 - 경로는 `kit/…` 그대로다. `api/` 같은 접두 아래에 마운트하면 경로 접두를 쓰는 설정(보호 경로·사용량 경로)과 밖에 등록한 주소(웹훅·OAuth `redirect_uri`·MCP 자원·`.well-known`)가 함께 바뀐다.
 - `install(api)` 는 키트 길에만 적용한다. 앱 길의 예외는 앱이 `api` 에 건 처리기(등록 순서와 무관)가 받는다.
 - 앱이 `NinjaAPI` 의 renderer·parser 를 바꿨으면 키트 길에도 걸린다 — 그런 앱은 키트용 `NinjaAPI` 를 따로 만든다.
+- 성공 응답의 JSON 인코딩은 renderer 의 것이다(기본 renderer 는 ASCII 밖 글자를 `\uXXXX` 로 낸다 — 값은 같다). 오류 응답은 UTF-8 원문이다.
+- `/healthz`·`/readyz` 의 `HEAD` 는 문서에 싣지 않는 따로 연산이다(`operationId` 가 겹치지 않는다).
 
 ### 오류
 
@@ -1218,7 +1220,7 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | Outbox 처리기 `send` | `worker` | `test_core_worker_entrances.py::test_outbox_success_done_without_side_effects`·`compat/errors/worker.json#outbox_send_ok` | `compat/errors/worker.json#outbox_send_*`(갈래·설정 오류·버그), `test_core_worker_entrances.py::test_outbox_*`(재시도 0·보안 기록·알림·콜백 예외), Message 는 `compat/notify-message/message.json` |
 | `kit_jobs` 작업 본문 | `worker` | `test_core_worker_entrances.py::test_jobrun_success_ok`·`compat/errors/worker.json#jobrun_ok` | `compat/errors/worker.json#jobrun_*`, `test_core_worker_entrances.py::test_jobrun_*` |
 | 구독 배달 | `worker` | `test_core_events.py::test_first_delivery_calls_subscriber_once_and_records` | 수신 기한 밖 `EventTooOld` → `dead`(`test_core_events.py::test_kit_event_deadline_uses_occurred_at_with_400_day_boundary`), `SubscriberSideEffect` → `dead` + 알림(`test_core_effects.py::test_effect_through_helper_in_subscriber_is_refused`) |
-| 키트 ninja 라우터의 예외(`as_kit_error`·`http_answer`) | `http` | 해당 없음 — 키트에 ninja 어댑터가 아직 없다(설계 T1, 티켓 없음) | 해당 없음 — 같은 까닭 |
+| 키트 ninja 라우터의 예외(`install(api)` → `as_kit_error`·`http_answer`) | `http` | `test_core_api.py::test_query_strings_are_not_strict_and_unset_response_keys_are_left_out` | `test_core_api.py::test_django_and_configuration_errors_use_the_error_format`·`::test_bad_bodies_are_400_error_not_422`·`::test_atomic_requests_still_roll_back_before_the_error_answer` |
 | 기록 해석 `slot.resolve_recorded`·② `TENANTS` 밖(`core.slot.denied`) — 발송(첫·재시도) `failed`·`dead` + `config_failure` 알림, 조회(`lookup`·상태 조회)는 `unknown` + `config_failure` 알림, 계정 빈 옛 행은 `unknown` + 알림 | `worker`·`http` | `test_core_ext_bindings.py::test_retry_after_crash_keeps_the_pinned_account` | `test_core_ext_bindings.py::test_recorded_account_gone_is_unknown_and_fails_kit_check`·`::test_recorded_account_gone_on_lookup_alerts`·`::test_recorded_account_gone_on_status_lookup_alerts`·`::test_unpinned_old_row_is_not_resent_after_rebind`·`::test_http_resolve_outside_tenants_is_500`·`::test_worker_first_send_outside_tenants_fails_dead`·`::test_worker_retry_of_record_outside_tenants_fails_dead`·`::test_worker_lookup_of_record_outside_tenants_is_unknown`·`::test_status_lookup_of_record_outside_tenants_is_unknown` |
 | 바인딩 저장 `bind()`·`assign()`(`invalid_binding` 400·`account_not_allowed` 403) | `cli`(관리 화면이 생기면 `http`) | `test_core_ext_bindings.py::test_kit_slots_bind_accounts_unbind`·`::test_kit_slots_unassigned_and_assign` | `core/compat/errors/http.json#core_ext_errors_*`, `test_core_ext_bindings.py::test_kit_slots_bind_refusals_exit_1`·`::test_bind_other_tenants_account_is_refused`·`::test_bind_bad_input_is_invalid_binding`·`::test_single_tenant_refuses_bind_and_kit_check_flags_rows`(단일 테넌트 bind → `SingleTenantBinding`, 종료 1) |
 
