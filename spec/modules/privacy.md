@@ -4,7 +4,7 @@
 
 ## 표시와 훅
 
-필드에 `FieldRule(pii=<종류>)` — 종류는 `name`·`phone`·`email`·`address`·`birth`·`account`·`rrn`. `read_scope`·`secret` 과 함께 둘 수 있다(`secret` 과는 시스템 점검 오류 `kit_privacy.E003` — 어떤 출력에도 나가지 않는 필드에 표시가 필요 없다). 읽기 스코프(M0 「필드 공개」)가 먼저 걸리고, 읽을 수 있는 필드만 마스킹이 걸린다.
+필드에 `FieldRule(pii=<종류>)` — 종류는 `name`·`phone`·`email`·`address`·`birth`·`account`·`rrn`·`text`(자유 서술 — 통째로 `***`). `read_scope`·`secret` 과 함께 둘 수 있다(`secret` 과는 시스템 점검 오류 `kit_privacy.E003` — 어떤 출력에도 나가지 않는 필드에 표시가 필요 없다). 읽기 스코프(M0 「필드 공개」)가 먼저 걸리고, 읽을 수 있는 필드만 마스킹이 걸린다.
 
 코어는 `PiiPolicy`(`mask`·`scrub_input`·`is_masked`·`on_read`·`on_export`)만 알고, 앱 `kit_privacy` 가 `ready()` 에서 한 번(여러 번 불러도 같은 정책) 설치한다. **privacy 를 설치하지 않으면 표시는 아무 일도 하지 않고** M0 필드 공개 규칙만 돈다(벡터 `core/list-query.json`·`mcp/2025-11-25/model-tools-fields.json` 은 정책 없이 도는 쪽을 고정한다).
 
@@ -33,6 +33,7 @@
 | `birth` | 연도만(여덟 자리 이상), 짧은 꼴은 앞 두 자리 | `1990-**-**` |
 | `account` | 뒤 4자리만, 네 자리 이하는 모두 가림 | `***-***-**6789` |
 | `rrn` | 생년월일 6자리만 | `900101-*******` |
+| `text` | 자유 서술(문의 본문 등) — 통째로 가림, 길이도 드러내지 않는다 | `***` |
 
 ## 해제 — `reveal`
 
@@ -59,7 +60,7 @@
 
 - **원문 없음**: 어떤 열에도 개인정보 원문을 넣지 않는다. `repr`·`str` 에는 사유·상세도 싣지 않는다.
 - **NUL**: 사유·대상·세부의 NUL(`\x00`)은 해시를 내기 전에 `\u0000`(6글자)로 바꿔 쓴다 — PostgreSQL `text`·`jsonb` 가 저장하지 못한다. 감사 기록(`audit.record.save`)과 같은 치환이고, 저장하는 값과 해시가 같다.
-- **마스킹한 상세도 조회**: 마스킹한 개인정보를 내보내는 입구(목록·상세·MCP·내보내기)는 모두 조회 한 줄을 남긴다. 단건 상세는 `PiiPolicy.on_read(principal, model, fields, 1)` 로 목록(`present`)과 같다.
+- **마스킹한 상세도 조회**: 마스킹한 개인정보를 내보내는 입구(목록·상세·MCP·내보내기)는 모두 조회 한 줄을 남긴다. 단건 상세는 `PiiPolicy.on_read(principal, model, fields, 1, target_id=<기본 키>)` 로 목록(`ListSpec.present`)과 같은 길이고 `target_id` 가 실린다(목록은 비운다).
 - **추가만**: 저장된 행을 다시 `save`·`delete` 하거나 질의 집합의 `update`·`delete`·`bulk_update`·`update_or_create` 를 부르면 `AccessLogImmutable`(코드 오류, HTTP 로 나가지 않는다).
 - **해시 사슬**: 감사의 `HASH_CHAIN` 설정과 무관하게 **늘** 켜져 있다. 입력은 감사와 같은 정규 JSON(`audit.chain.canonical`) + 열 목록 `id·tenant·at·user_id·actor_kind·actor_display·ip·action·target_type·target_id·count·reason·detail·request_id·chain_seq·prev_hash`. 쓰기는 사슬 머리(`AccessChainHead`, 키 `access:<테넌트>`)를 잠가 줄을 세운다.
 - **검증**: `access.verify()` / `kit_privacy verify` — 닻부터 끝까지 칸 번호·`prev_hash`·`row_hash`·머리의 끝 행을 본다. 고친 행·중간·끝 행 삭제를 찾는다.
@@ -94,7 +95,8 @@
 주민번호·보호자 연락처·웹훅 비밀처럼 DB 에서도 읽히면 안 되는 열은 `EncryptedField`(텍스트 열) 로 선언한다. 저장값은 봉인한 문자열이다.
 
 - 값 모양 `enc1:<kid>:<base64url(nonce 12바이트 ‖ 암호문 ‖ 태그 16바이트)>` — AES-256-GCM. 연관 데이터(AAD)는 소문자 `<앱 라벨>.<모델>.<필드>` 라서 암호문을 다른 열로 옮기면 열리지 않는다. 봉인마다 새 nonce. 벡터: `vectors/privacy/encrypted-field.json`(nonce 를 고정한 봉인·열기).
-- 봉인 전의 옛 평문(`enc1:` 로 시작하지 않는 값)은 그대로 읽힌다 — `kit_privacy rotate` 가 봉인한다. 빈 문자열은 봉인하지 않는다.
+- **앱이 저장하는 문자열은 접두어와 무관하게 늘 평문으로 봉인한다**(`enc1:…` 꼴의 글도 평문 — 암호문으로 오인해 풀지 않는다). 이미 봉인된 값은 `Unreadable` 표지로만 가린다. 반대로 **DB·직렬화 파일에서 읽는 값**은 `enc1:` 로 시작하면 봉투로 본다 — 형식이 손상돼도(`enc1:old:AAAA!AAAA`) 평문이 아니라 복호 실패(`Unreadable`·원본 보존, `rotate` 는 실패로 세고 그대로 둠, `reveal` 은 `NeedsHuman`)이고 `status` 는 `by_kid["(corrupt)"]` 로 센다. 복호 오류 메시지·로그는 형식을 검증한 키 id 만 싣는다(`is_sealed` = 접두어·키 id 형식·base64url 몸통을 모두 갖춘 값).
+- 봉인 전의 옛 평문(봉인된 값의 모양이 아닌 값)은 그대로 읽힌다 — `kit_privacy rotate` 가 봉인한다. 빈 문자열은 봉인하지 않는다.
 - 키 묶음은 환경 변수(또는 `SANDCORP_KIT["CRYPTO"]` 의 `KEYS`·`RECOVERY_KEYS`·`INDEX_KEY`). 키는 base64url 로 쓴 32바이트, 키 id 는 `[a-z0-9][a-z0-9_-]{0,31}`.
 
 | 환경 변수 | 뜻 |
@@ -116,10 +118,29 @@
 | 명령 | 하는 일 |
 |---|---|
 | `kit_privacy keys` | 쓰기 키·묶음·키별 봉인 건수·봉인 안 된 평문 건수·인덱스가 빈 열 |
-| `kit_privacy rotate` | 새 키를 묶음 맨 앞에 둔 뒤 옛 키·평문 값을 쓰기 키로 다시 봉인(배치 200, 이어하기). `RotationRun` 에 진행률. 풀 수 없는 값이 있으면 그 행은 건너뛰고 `failed` — 복구 키를 적재해 다시 돌린다 |
+| `kit_privacy rotate` | 새 키를 묶음 맨 앞에 둔 뒤 옛 키·평문 값을 쓰기 키로 다시 봉인(배치 200, 이어하기). `RotationRun` 에 진행률. 풀 수 없는 값이 있으면 그 행은 건너뛰고(`on_failure` 와 무관) `failed` — 명령은 「건너뜀 N건」을 출력한다. 복구 키를 적재해 다시 돌린다 |
 | `kit_privacy retire <kid>` | 그 키로 봉인된 값이 남아 있으면 거부(`409`). 없으면 `retired_at` 을 적는다 — 이제 운영 묶음에서 뺀다 |
 | `kit_privacy destroy <kid>` | `retired_at` + `PRIVACY.BACKUP_RETENTION`(기본 `6m`) 전에는 거부 — 그 키로 된 마지막 백업이 사라진 뒤에만 |
 | `kit_privacy reindex` | 블라인드 인덱스를 지금의 인덱스 키로 다시 계산(`update()` 로 바꾼 행도 이 길로 맞춘다) |
+
+### 복호 실패 견딤 — `EncryptedField(on_failure="unreadable")`
+
+기본은 `on_failure="raise"`(풀 수 없으면 `DecryptionFailed` — 웹훅 비밀처럼 닫혀야 하는 열, 동작 그대로). `"unreadable"` 이면 풀 수 없는 값(키 없음·태그·AAD 불일치)을 읽을 때 오류 대신 `Unreadable` 값 객체를 돌려준다. 키 운영 제거·백업 복원·키 분실로 한 줄을 못 풀어도 목록 전체가 무너지지 않게 하는 옵션이다.
+
+| 자리 | 동작 |
+|---|---|
+| 값 객체 | 거짓 값. 원본 암호문(`raw`)을 들고 있다. `repr` 에는 키 id 만, `str()`·`format`·감사 `jsonable` 은 표지 `[unreadable]`, JSON(알림 `vars`)에는 못 들어간다 |
+| 읽기(`from_db_value`) | `Unreadable`. 새 값을 대입하면 정상 봉인 |
+| 저장(`get_prep_value`) | `Unreadable` 이면 원본 암호문을 그대로 쓴다 — 같은 행을 `save()` 해도 바이트가 그대로 |
+| 직렬화(`value_to_string`) | 원본 암호문을 싣는다. 표지는 싣지 않는다 |
+| 역직렬화(`to_python`: `loaddata`) | 풀 수 없는 `enc1:` 봉투를 오류 없이 원본 암호문을 든 `Unreadable` 로 받는다 — 키 없는 상태의 `dumpdata`→`loaddata` 가 암호문을 잃지 않고, 키를 복구하면 다시 읽힌다 |
+| 짝 `BlindIndexField` | 원본이 `Unreadable` 이면 다시 계산하지 않고 저장값을 둔다(`reindex` 도 건너뜀) |
+| 출력(목록 `present`·MCP `run_keyset`·엑셀·집계 키) | 값 자리에 표지 `[unreadable]` 만 — 마스킹 규칙을 타지 않고 원문·암호문이 없다. `looks_masked(표지)` 는 참이라 가져오기가 표지를 값으로 받지 않는다 |
+| `reveal` | `NeedsHuman`(500 `needs_human`, 접속기록 없음) — 표지를 원문처럼 내주지 않는다. 키를 복구한 뒤 다시 연다 |
+| 폼(admin) | 입력칸은 비어 보이고, 빈 칸 제출은 암호문을 지우지 않는다(`save_form_data`) |
+| 운영 로그 | 요청(`TenantMiddleware`)·작업 하나에 한 번 — 열·키 id·행 id 만(20행까지). 요청 밖에서는 보는 즉시 |
+
+열을 `on_failure` 로 바꾸는 마이그레이션은 `AlterField` 이고 DB 모양은 같다.
 
 백업은 재암호화하지 않는다. 복원할 때 복구 키를 일시 적재하고 `rotate` 로 현재 키로 바꾼다. `/readyz` 의 `privacy` 항목은 운영 묶음에 `retire` 한 키가 남았거나(`retired_key_in_use:<kid>`) 복구 묶음에 폐기한 키가 남았으면(`destroyed_key_present:<kid>`) 503.
 

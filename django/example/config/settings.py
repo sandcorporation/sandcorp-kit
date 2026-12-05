@@ -29,6 +29,7 @@ INSTALLED_APPS = [
     "sandcorp_kit.commerce",
     "sandcorp_kit.documents",
     "sandcorp_kit.privacy",
+    "sandcorp_kit.inquiry",
     "booking",
     "public",
 ]
@@ -118,6 +119,17 @@ SANDCORP_KIT = {
     # 백업 보관 기간은 키 폐기(`kit_privacy destroy`)의 대기 기간. 키는 환경 변수
     # `KIT_ENCRYPTION_KEYS`·`KIT_BLIND_INDEX_KEY` — 없으면 데모·시험에서만 개발 키.
     "PRIVACY": {"ACCESS_LOG_RETENTION": "1y", "REQUIRE_REASON": True, "BACKUP_RETENTION": "6m"},
+    # 문의함 종류 — 옛 앱의 분류를 `booking.legacy_inquiries.KINDS` 가 옮긴다.
+    # 접수 알림·답장 템플릿은 `booking.notify` 가 테넌트마다 깐다. 수신 주소는 자리 값이다.
+    "INQUIRY": {
+        "KINDS": ["general", "enrollment", "payment", "schedule"],
+        "REPLY_TEMPLATE": "inquiry.kit_reply",
+        "NOTIFY": {
+            "TEMPLATE": "inquiry.kit_received",
+            "TO": ["desk@example.com"],
+            "ADMIN_URL": "https://demo.example.com/inquiries?open={id}",
+        },
+    },
     "EMAIL_BACKEND": "django.core.mail.backends.console.EmailBackend",
     # 관리자 로그인(spec/modules/auth.md). 재설정 메일은 콘솔로 나간다.
     "AUTH": {
@@ -179,6 +191,7 @@ SANDCORP_KIT = {
         "ROUTES": {
             "summary.daily": ["fake:demo-small", "fake:demo-backup"],
             "reply.inquiry": ["fake:demo-small", "fake:demo-backup"],
+            "reply.kit_inquiry": ["fake:demo-small", "fake:demo-backup"],
             "classify.booking": ["fake:demo-small"],
             "remind.unpaid": ["fake:demo-small", "fake:demo-backup"],
             "contact.absent": ["fake:demo-small", "fake:demo-backup"],
@@ -195,6 +208,8 @@ SANDCORP_KIT = {
             "contact.absent": "결석 연락 문안",
             "summary.daily": "일일 요약",
             "reply.inquiry": "문의 답장",
+            "reply.kit_inquiry": "문의함 답장 초안",
+            "kit_inquiry.reply": "문의함 답장 보내기",
             "search.booking": "예약 검색 조건",
             "booking.classify": "예약에 분류 붙이기",
             "booking.remind_unpaid": "보호자에게 미납 안내 발송",
@@ -328,6 +343,17 @@ SANDCORP_KIT = {
             "registrar": {
                 "name": "교무",
                 "scopes": ["booking.read", "student.update", "student.read_contact"],
+            },
+            # 문의함 — 목록·처리·답장. 본문 원문은 사유를 적어 연다(AI 초안은 다른 직원이 승인).
+            "inquiry_desk": {
+                "name": "문의 담당",
+                "scopes": [
+                    "inquiry.read",
+                    "inquiry.read_contact",
+                    "inquiry.handle",
+                    "privacy.reveal",
+                    "ai.approve",
+                ],
             },
             # 문의 답장 — AI 초안을 올리고 다른 상담 직원의 초안을 승인한다(spec/modules/ai.md).
             "counselor": {

@@ -181,8 +181,18 @@ def _b64(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
-def is_sealed(value: object) -> bool:
+_SEALED = re.compile(rf"{PREFIX}:{KID_PATTERN.pattern}:[A-Za-z0-9_-]+={{0,2}}")
+
+
+def is_envelope(value: object) -> bool:
+    """DB·직렬화 파일에서 읽은 값이 봉투(`enc1:` 로 시작)인가 — 형식이 손상돼도 봉투로 본다
+    (복호 실패). 앱이 새로 넣는 값에는 쓰지 않는다(`get_prep_value` 는 문자열이면 늘 평문 봉인)."""
     return isinstance(value, str) and value.startswith(PREFIX + ":")
+
+
+def is_sealed(value: object) -> bool:
+    """봉인된 값 *모양* — 접두어·키 id 형식·base64url 몸통을 모두 갖춘 것(키 id 를 믿을 수 있다)."""
+    return isinstance(value, str) and _SEALED.fullmatch(value) is not None
 
 
 def key_id_of(token: str) -> str | None:
@@ -206,8 +216,8 @@ def seal(plain: str, aad: str, *, nonce: bytes | None = None) -> str:
 def unseal(token: str, aad: str) -> str:
     """봉인을 푼다. 운영·복구 묶음 어디에도 키가 없거나 값이 바뀌었으면 `DecryptionFailed`."""
     kid = key_id_of(token)
-    if kid is None:
-        raise DecryptionFailed("봉인된 값이 아니다")
+    if kid is None:  # 접두어만 있고 형식이 손상된 봉투도 여기다 — 입력 조각을 싣지 않는다
+        raise DecryptionFailed("봉인된 값이 아니거나 형식이 손상됐다")
     key = keys().key_for(kid)
     if key is None:
         raise DecryptionFailed(f"키 {kid} 를 모른다 — 복구 키를 적재했나")

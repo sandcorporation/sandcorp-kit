@@ -12,6 +12,7 @@ class BookingConfig(AppConfig):
             attachments,
             automation,
             followups,
+            inquiries,
             payments,
             retention,
             rules,
@@ -25,4 +26,9 @@ class BookingConfig(AppConfig):
         attachments.register_purpose()
         retention.register_policy()
         track(Inquiry, fields=["status", "reply", "answered_at"])
+        # 문의함 파기 연결 — 사본(`AiRun`·`Proposal`)을 만드는 `inquiries.draft_kit_reply` 와 한 쌍.
+        from sandcorp_kit.inquiry.retention import LINKS
+
+        if "booking.kit_copies" not in LINKS:  # 앱 적재가 시험 안에서 다시 돌아도 한 번만
+            LINKS.register("booking.kit_copies", inquiries.kit_copies)
         track(Student, fields=["name", "phone", "email", "course", "access_code_hash"])

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>문의하기</title>
+<style>.trap{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}label{display:block;margin:.6rem 0}</style></head>
+<body>
+<h1>문의하기</h1>
+<form id="inquiry-form" data-tenant="{{ tenant }}">{% csrf_token %}
+  <label>이름 <input name="name" required maxlength="100" autocomplete="name"></label>
+  <label>이메일 <input name="email" type="email" autocomplete="email"></label>
+  <label>전화 <input name="phone" type="tel" autocomplete="tel"></label>
+  <label>종류
+    <select name="kind">{% for kind in kinds %}<option value="{{ kind }}">{{ kind }}</option>{% endfor %}</select>
+  </label>
+  <label>내용 <textarea name="body" required rows="6"></textarea></label>
+  <div class="trap" aria-hidden="true"><label>웹사이트 <input name="{{ honeypot }}" tabindex="-1" autocomplete="off"></label></div>
+  <button type="submit">보내기</button>
+  <p id="result" role="status"></p>
+</form>
+<script>
+const form = document.getElementById("inquiry-form");
+const result = document.getElementById("result");
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const data = Object.fromEntries(new FormData(form));
+  delete data.csrfmiddlewaretoken;
+  const token = form.querySelector("[name=csrfmiddlewaretoken]").value;
+  const response = await fetch("/kit/inquiry/submit/", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: {"Content-Type": "application/json", "X-Tenant": form.dataset.tenant, "X-CSRFToken": token},
+    body: JSON.stringify(data),
+  });
+  const body = await response.json().catch(() => ({}));
+  if (response.ok) { result.textContent = "접수했습니다."; result.dataset.state = "received"; form.reset(); }
+  else if (response.status === 429) { result.textContent = "잠시 뒤 다시 보내 주세요."; result.dataset.state = "rate_limited"; }
+  else { result.textContent = "입력을 확인해 주세요."; result.dataset.state = body.error || "error"; }
+});
+</script>
+</body>
+</html>

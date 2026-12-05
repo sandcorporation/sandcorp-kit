@@ -1,0 +1,357 @@
+openapi: 3.1.0
+info:
+  title: sandcorp-kit inquiry — 문의 접수·관리 목록
+  version: 0.1.0
+  description: >-
+    규약 본문은 spec/modules/inquiry.md. 접수는 익명을 받고(세션 쿠키가 실렸을 때만 CSRF 검사),
+    목록은 스코프 `inquiry.read`(연락처 필드는 `inquiry.read_contact`), 처리 표시·닫기·메일 답장은 `inquiry.handle` 이 있어야 한다. 이름·이메일·전화·본문은
+    봉인돼 있어 목록에는 마스킹 값만 나가고, 그 열로는 검색·필터·정렬할 수 없다. 오류 형식은 core.yaml 과 같다.
+tags:
+  - name: inquiry
+paths:
+  /kit/inquiry/submit/:
+    post:
+      tags: [inquiry]
+      operationId: submitInquiry
+      summary: 문의 접수
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Submission"}
+            example: {name: 김하나, email: hana@example.com, body: 수강 일정이 궁금합니다}
+      responses:
+        "201":
+          description: 접수됨(접수 번호는 주지 않는다)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string, const: received}
+        "400":
+          description: >-
+            `rejected`(입력 틀림 — `fields` 에 칸별 `required`·`too_long`·`invalid`) 또는 `invalid_args`
+            (JSON 이 아님·모르는 키 `not_allowed`·문자열 아닌 값 `invalid`) 또는 테넌트 문맥 없음
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403":
+          description: 세션 쿠키가 실렸는데 CSRF 검사를 못 지남(`csrf_failed`)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          description: >-
+            같은 IP 가 창(`INQUIRY["LIMIT"]`, 기본 15분) 안에 한도(기본 5회)를 넘음(`rate_limited`).
+            다시 시도할 초가 `Retry-After`. honeypot 이 찬 요청도 시도로 센다
+          headers:
+            Retry-After: {schema: {type: integer}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "405": {description: POST 만 받는다}
+  /kit/inquiry/:
+    get:
+      tags: [inquiry]
+      operationId: listInquiries
+      summary: 문의 관리 목록(최신순)
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - name: filter[kind]
+          in: query
+          required: false
+          schema: {type: string}
+        - name: filter[status]
+          in: query
+          required: false
+          schema: {type: string, enum: [open, answered, closed]}
+        - name: filter[received_at__gte]
+          in: query
+          required: false
+          schema: {type: string, format: date-time}
+        - name: filter[received_at__lte]
+          in: query
+          required: false
+          schema: {type: string, format: date-time}
+        - name: filter[reply_status]
+          in: query
+          required: false
+          description: 답장 메일 발송 상태(`none`·`pending`·`sent`·`failed`·`needs_check`). 다른 값은 400 `invalid_filter`
+          schema: {$ref: "#/components/schemas/ReplyStatus"}
+        - name: filter[reply_status__in]
+          in: query
+          required: false
+          description: 쉼표로 이은 `reply_status` 여럿
+          schema: {type: string}
+        - name: sort
+          in: query
+          required: false
+          description: "`received_at`·`kind`·`status`(앞에 `-` 이면 내림차순). 기본 `-received_at`"
+          schema: {type: string}
+        - name: page
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1}
+        - name: page_size
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1}
+      responses:
+        "200":
+          description: >-
+            마스킹한 값만. `name`·`email`·`phone` 은 `inquiry.read_contact` 가 있을 때만 들어 있다.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/InquiryPage"}
+              example:
+                items:
+                  - id: 01JEXAMPLE0000000000000000
+                    kind: general
+                    status: open
+                    received_at: "2026-12-05T01:00:00Z"
+                    submitter_sub: ""
+                    name: 김*나
+                    email: ha***@example.com
+                    phone: 010-****-5678
+                    body: "***"
+                    reply_status: none
+                total: 1
+                page: 1
+                page_size: 50
+        "400":
+          description: >-
+            `invalid_filter` — 봉인 열(`name`·`email`·`phone`·`body`)이나 읽을 수 없는 필드로 필터·정렬,
+            선언하지 않은 키, `q`
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401": {description: 로그인이 없다}
+        "403":
+          description: 스코프 `inquiry.read` 가 없다
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /kit/inquiry/{id}/answer:
+    post:
+      tags: [inquiry]
+      operationId: answerInquiry
+      summary: 처리 표시(`open → answered`, 메일이 나갔다는 뜻이 아니다)
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/InquiryId"
+      responses:
+        "200":
+          description: 처리 표시됨 — 상태·시각·처리자만 준다(이름·연락처·본문은 없다)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Handled"}
+        "401": {description: 로그인이 없다}
+        "403":
+          description: 스코프 `inquiry.handle` 가 없다
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "404":
+          description: 없는 문의 또는 다른 테넌트의 문의(`not_found`)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409":
+          description: 이미 처리했거나 닫힌 문의(`illegal_transition` — `extra` 에 `current`·`edge`)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "405": {description: POST 만 받는다}
+  /kit/inquiry/{id}/close:
+    post:
+      tags: [inquiry]
+      operationId: closeInquiry
+      summary: 닫기(`open`·`answered → closed` — 답 없이도 닫는다)
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/InquiryId"
+      responses:
+        "200":
+          description: 닫음 — `answer` 와 같은 응답
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Handled"}
+        "401": {description: 로그인이 없다}
+        "403":
+          description: 스코프 `inquiry.handle` 가 없다
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "404":
+          description: 없는 문의 또는 다른 테넌트의 문의(`not_found`)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409":
+          description: 이미 닫힌 문의(`illegal_transition`)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "405": {description: POST 만 받는다}
+  /kit/inquiry/{id}/reply:
+    post:
+      tags: [inquiry]
+      operationId: replyInquiry
+      summary: 메일 답장 한 통 + 처리 표시(`open → answered`) 또는 실패한 메일의 재전송(새 키)
+      description: >-
+        notify 모듈이 필요하다(없으면 501). 이메일이 없는 문의는 `rejected`(`fields.email`), 복호 실패한
+        이메일은 `needs_human`, 닫힌 문의는 `illegal_transition`. 같은 `idempotency_key` 로 다시 불러도
+        메일은 한 통이고 앞 결과를 그대로 돌려준다(이미 `answered`·`closed` 여도).
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/InquiryId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ReplyInput"}
+            example: {body: 월요일 오전에 방문해 주세요, idempotency_key: reply-2026-12-05-a}
+      responses:
+        "200":
+          description: 답장을 쌓았다 — `answer` 응답에 메일 상태를 더한 것(받는 주소·본문은 없다)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Replied"}
+        "400":
+          description: >-
+            `rejected`(`fields` 에 `body`·`idempotency_key` 의 `required`·`too_long`, 이메일 없음 `email`)
+            또는 `invalid_args`(JSON 이 아님·모르는 키 `not_allowed`·문자열 아닌 값 `invalid`)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401": {description: 로그인이 없다}
+        "403":
+          description: 스코프 `inquiry.handle` 가 없다
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "404":
+          description: 없는 문의 또는 다른 테넌트의 문의(`not_found`)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409":
+          description: >-
+            `illegal_transition`(닫힌 문의, 메일 없이 처리만 된 문의, 앞 메일이 이미 나갔거나 나가는 중,
+            경합에 짐 — `extra` 에 `current`·`edge`) 또는 `idempotency_conflict`(같은 키가 다른 문의·
+            수신자·본문에 쓰였다 — 메일·전이 0)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "500":
+          description: >-
+            `needs_human` — 이메일을 복호하지 못했거나 앞 메일을 보냈는지 알 수 없다(`unknown`). 메일 0
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "501":
+          description: notify 모듈이 없다(`feature_unavailable`) — `answer`·`close` 는 된다
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "405": {description: POST 만 받는다}
+components:
+  parameters:
+    X-Tenant:
+      name: X-Tenant
+      in: header
+      required: false
+      description: 다중 테넌트에서 테넌트 slug(spec/modules/core.md 「요청 해석」)
+      schema: {type: string}
+    InquiryId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string}
+  schemas:
+    Handled:
+      type: object
+      required: [id, status, answered_at, closed_at, handled_by]
+      properties:
+        id: {type: string}
+        status: {type: string, enum: [answered, closed]}
+        answered_at: {type: [string, "null"], format: date-time}
+        closed_at: {type: [string, "null"], format: date-time}
+        handled_by: {type: string, description: 처리 표시한 주체 `sub`(답 없이 닫았으면 빈 문자열)}
+    ReplyStatus:
+      type: string
+      enum: [none, pending, sent, failed, needs_check]
+      description: >-
+        답장 메일 발송 상태 — `none`(답장 메일 없음), `pending`(queued·sending), `sent`(accepted·delivered),
+        `failed`(failed·cancelled), `needs_check`(unknown — 사람 확인)
+    ReplyInput:
+      type: object
+      required: [body, idempotency_key]
+      additionalProperties: false
+      properties:
+        body: {type: string, minLength: 1, description: 메일 본문(공백만이면 `required`)}
+        idempotency_key:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: 호출자 키 — 같은 키는 한 통(내부 키에 문의 id 가 붙어 다른 문의와 섞이지 않는다)
+    Replied:
+      allOf:
+        - {$ref: "#/components/schemas/Handled"}
+        - type: object
+          required: [reply_message_id, reply_status]
+          properties:
+            reply_message_id: {type: integer, description: 이 문의가 가리키는 답장 메일(notify Message) id}
+            reply_status: {$ref: "#/components/schemas/ReplyStatus"}
+    Error:
+      type: object
+      required: [error, message, fields]
+      properties:
+        error: {type: string}
+        message: {type: string}
+        fields:
+          type: object
+          additionalProperties: {type: array, items: {type: string}}
+    Submission:
+      type: object
+      required: [name, body]
+      additionalProperties: false
+      description: 이메일·전화 중 하나는 있어야 한다
+      properties:
+        name: {type: string, minLength: 1, maxLength: 100}
+        email: {type: string}
+        phone: {type: string}
+        body: {type: string, minLength: 1}
+        kind: {type: string}
+        website:
+          type: string
+          description: >-
+            honeypot 칸(이름은 `INQUIRY["HONEYPOT_FIELD"]`, 기본 `website`) — 사람 눈에 안 보이는 칸이다.
+            비어 있지 않으면 저장 없이 정상과 같은 201(입력 검사도 하지 않는다)
+    InquiryPage:
+      type: object
+      required: [items, total, page, page_size]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, kind, status, received_at, submitter_sub, body, reply_status]
+            properties:
+              id: {type: string}
+              kind: {type: string}
+              status: {type: string, enum: [open, answered, closed]}
+              received_at: {type: string, format: date-time}
+              submitter_sub: {type: string}
+              name: {type: string, description: "마스킹 값 — `inquiry.read_contact` 일 때만"}
+              email: {type: string, description: "마스킹 값 — `inquiry.read_contact` 일 때만"}
+              phone: {type: string, description: "마스킹 값 — `inquiry.read_contact` 일 때만"}
+              body: {type: string, description: 마스킹 값(`***`)}
+              reply_status: {$ref: "#/components/schemas/ReplyStatus"}
+        total: {type: integer}
+        page: {type: integer}
+        page_size: {type: integer}

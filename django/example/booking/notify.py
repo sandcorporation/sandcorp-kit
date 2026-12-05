@@ -5,6 +5,8 @@ from sandcorp_kit.notify.models import ChannelKind, Template
 BOOKING_CONFIRMED = "booking.confirmed"
 CLASS_REMINDER = "booking.reminder"
 INQUIRY_REPLY = "inquiry.reply"
+KIT_INQUIRY_REPLY = "inquiry.kit_reply"
+KIT_INQUIRY_RECEIVED = "inquiry.kit_received"
 UNPAID_REMINDER = "booking.unpaid"
 ABSENT_CONTACT = "booking.absent"
 
@@ -30,6 +32,20 @@ TEMPLATES = [
         "channel": ChannelKind.EMAIL,
         "subject": "문의하신 「#{subject}」 답변입니다",
         "body": "#{student} 님,\n\n#{body}",
+    },
+    {
+        # 문의함 답장 — 본문은 승인된 초안. 받는 이의 이름은 싣지 않는다.
+        "key": KIT_INQUIRY_REPLY,
+        "channel": ChannelKind.EMAIL,
+        "subject": "문의하신 내용에 대한 답변입니다 (#{id})",
+        "body": "#{body}",
+    },
+    {
+        # 문의함 접수 알림(직원용) — 번호·종류·시각·주소만, 이름·연락처·본문은 없다.
+        "key": KIT_INQUIRY_RECEIVED,
+        "channel": ChannelKind.EMAIL,
+        "subject": "새 문의 (#{kind})",
+        "body": "문의 #{id} 가 #{received_at} 에 접수됐습니다. #{url}",
     },
     {
         # 미납 독촉 — 규칙 초안을 사람이 승인한 뒤 보낸다.

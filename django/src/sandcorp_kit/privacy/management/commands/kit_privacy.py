@@ -82,6 +82,11 @@ class Command(KitCommand):
             elif action == "rotate":
                 run = keys.rotate()
                 self.stdout.write(f"rotate {run.status} {run.done}/{run.total} → {run.target_kid}")
+                if run.status == "failed":
+                    skipped = run.total - run.done
+                    self.stdout.write(
+                        f"건너뜀 {skipped}건 — 풀 수 없는 값, 복구 키를 적재한 뒤 다시 돌린다"
+                    )
                 if run.status != run.Status.DONE:
                     raise CommandError(
                         "풀 수 없는 값이 있다 — 복구 키를 적재하고 다시 돌린다", returncode=1

@@ -54,6 +54,7 @@ def findings() -> list[Finding]:
     found.extend(_tls())
     found.extend(_backup())
     found.extend(_watchdog())
+    found.extend(_inquiry())
     return found
 
 
@@ -151,6 +152,94 @@ def _watchdog() -> list[Finding]:
     if tenancy() != "multi":
         return []
     return [Finding("watchdog", 'SANDCORP_KIT["WATCHDOG"]["TENANT"] 가 필요하다(다중 테넌트)')]
+
+
+def _inquiry() -> list[Finding]:
+    """문의함(M16) 설정 — 접수 한도 범위·종류·`ALLOW_ATOMIC`·프록시 신뢰. 앱이 없으면 건너뛴다."""
+    if not apps.is_installed("sandcorp_kit.inquiry"):
+        return []
+    found: list[Finding] = []
+    raw = kit_settings().get("INQUIRY", {})
+    section = cast(Mapping[str, object], raw) if isinstance(raw, Mapping) else {}
+    limit_raw = section.get("LIMIT", {})
+    limit = cast(Mapping[str, object], limit_raw) if isinstance(limit_raw, Mapping) else {}
+    if limit.get("ALLOW_ATOMIC"):
+        found.append(
+            Finding(
+                "inquiry_allow_atomic",
+                'INQUIRY["LIMIT"]["ALLOW_ATOMIC"] 가 켜져 있다 — 시험 설정에서만 켠다'
+                "(바깥 롤백이 접수 시도 셈을 지워 한도가 무력해진다)",
+            )
+        )
+    for key in ("WINDOW", "MAX"):
+        value = limit.get(key, 1)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            found.append(Finding("inquiry_limit", f'INQUIRY["LIMIT"]["{key}"] 는 1 이상의 정수다'))
+    kinds = section.get("KINDS")
+    if kinds is not None and not _is_kind_list(kinds):
+        found.append(
+            Finding("inquiry_kinds", 'INQUIRY["KINDS"] 는 겹치지 않는 비지 않은 글자 목록이다')
+        )
+    notify = section.get("NOTIFY")
+    if isinstance(notify, Mapping) and bool(notify.get("TEMPLATE")) != bool(notify.get("TO")):
+        found.append(
+            Finding("inquiry_notify", 'INQUIRY["NOTIFY"] 는 TEMPLATE 과 TO 가 함께 있어야 한다')
+        )
+    audit = kit_settings().get("AUDIT", {})
+    proxies = audit.get("TRUSTED_PROXIES") if isinstance(audit, Mapping) else None
+    if not proxies:
+        found.append(
+            Finding(
+                "inquiry_trusted_proxies",
+                "AUDIT.TRUSTED_PROXIES 가 비어 있다 — 프록시 뒤라면 모든 방문자가 한 IP 로 셈된다"
+                "(접수 한도가 한 사람 몫이 된다)",
+                warning=True,
+            )
+        )
+    return found
+
+
+def _is_kind_list(value: object) -> bool:
+    if not isinstance(value, list | tuple) or not value:
+        return False
+    names = [v for v in value if isinstance(v, str) and v.strip()]
+    return len(names) == len(value) == len(set(names))
+
+
+def template_findings() -> list[Finding]:
+    """`REPLY_TEMPLATE`·`NOTIFY["TEMPLATE"]` 가 가리키는 notify 템플릿이 테넌트마다 있는가(DB)."""
+    if not (apps.is_installed("sandcorp_kit.inquiry") and apps.is_installed("sandcorp_kit.notify")):
+        return []
+    from sandcorp_kit.core.context import with_tenant
+    from sandcorp_kit.core.models import Tenant
+    from sandcorp_kit.inquiry import conf
+    from sandcorp_kit.notify.models import Template
+
+    wanted = {
+        name: key
+        for name, key in (
+            ("REPLY_TEMPLATE", conf.reply_template()),
+            ('NOTIFY["TEMPLATE"]', conf.notify_template()),
+        )
+        if key
+    }
+    found: list[Finding] = []
+    if not wanted:
+        return found
+    for tenant in Tenant.objects.order_by("pk"):
+        with with_tenant(tenant):
+            have = set(
+                Template.objects.filter(key__in=wanted.values()).values_list("key", flat=True)
+            )
+        for name, key in wanted.items():
+            if key not in have:
+                found.append(
+                    Finding(
+                        "inquiry_template",
+                        f"{name} 의 알림 템플릿 {key!r} 가 테넌트 {tenant.slug} 에 없다",
+                    )
+                )
+    return found
 
 
 def _ledger_apart_from_backup(destination: str) -> list[Finding]:

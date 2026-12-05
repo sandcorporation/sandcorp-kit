@@ -23,7 +23,7 @@ from django.db.models.functions import Cast
 
 from sandcorp_kit.core import crypto
 from sandcorp_kit.core.clock import now
-from sandcorp_kit.core.encfields import BlindIndexField, EncryptedField, blind_field
+from sandcorp_kit.core.encfields import BlindIndexField, EncryptedField, Unreadable, blind_field
 from sandcorp_kit.core.errors import Conflict
 from sandcorp_kit.privacy import access, retention
 from sandcorp_kit.privacy.models import KeyRecord, RotationRun
@@ -93,6 +93,9 @@ class Status:
     unindexed: list[str] = field(default_factory=list)
 
 
+CORRUPT = "(corrupt)"  # `Status.by_kid` 의 칸 — 키 id 를 믿을 수 없는 손상 봉투
+
+
 def status() -> Status:
     ring = crypto.keys()
     records = list(KeyRecord.objects.all())
@@ -106,7 +109,9 @@ def status() -> Status:
     for column in columns():
         for sealed in column.rows().exclude(_raw="").values_list("_raw", flat=True):
             kid = crypto.key_id_of(str(sealed))
-            if kid is None:
+            if kid is None and crypto.is_envelope(sealed):
+                found.by_kid[CORRUPT] = found.by_kid.get(CORRUPT, 0) + 1  # 형식이 손상된 봉투
+            elif kid is None:
                 found.plaintext += 1
             else:
                 found.by_kid[kid] = found.by_kid.get(kid, 0) + 1
@@ -150,7 +155,7 @@ def _rotate_column(column: Column, current: str, run: RotationRun) -> int:
         opened = 0
         for pk, raw in batch:
             try:
-                plain = crypto.unseal(raw, aad) if crypto.is_sealed(raw) else str(raw)
+                plain = crypto.unseal(raw, aad) if crypto.is_envelope(raw) else str(raw)
             except crypto.DecryptionFailed:
                 failed += 1
                 skip.append(pk)
@@ -216,6 +221,8 @@ def _reindex_field(model: type[models.Model], item: BlindIndexField) -> int:
         if not batch:
             return changed
         for pk, plain, current in batch:
+            if isinstance(plain, Unreadable):
+                continue  # 원본을 모른다 — 저장된 인덱스를 둔다(복구 키를 적재한 뒤 다시)
             want = item.index_for(plain)
             if want != current:
                 target = model._base_manager.filter(pk=pk)  # check_tenancy: allow — 모든 테넌트

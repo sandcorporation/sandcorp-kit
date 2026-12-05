@@ -142,6 +142,12 @@
    "expect": "900101*******"
   },
   {
+   "name": "text_whole",
+   "kind": "text",
+   "input": "수업 시간표를 알고 싶습니다. 010-1234-5678",
+   "expect": "***"
+  },
+  {
    "name": "empty_string",
    "kind": "name",
    "input": "",

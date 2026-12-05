@@ -18,3 +18,4 @@
 | [`documents.yaml`](documents.yaml) | 문서 PDF 발행·목록·상세·내려받기·다시 그리기·무효, 전자서명 요청·서명자 길 `/kit/documents/…` |
 | [`commerce.yaml`](commerce.yaml) | 상품·옵션·SKU 만들기·보관·켜고 끄기, 상품 목록 `/kit/commerce/…` |
 | [`usage.yaml`](usage.yaml) | 사용량 집계 `GET /kit/usage/summary`, 한도 값 목록·쓰기 `/kit/usage/limits…` |
+| [`inquiry.yaml`](inquiry.yaml) | 문의 접수 `POST /kit/inquiry/submit/`(익명·세션 CSRF)·관리 목록 `GET /kit/inquiry/`(마스킹) |

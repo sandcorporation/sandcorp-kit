@@ -41,7 +41,7 @@ EFFECTS: list[str] = []
 
 class _Args(BaseModel):
     title: str = ""
-    body: str = ""
+    note: str = ""
     count: int = 0
     password: SecretStr = SecretStr("")
 
@@ -259,7 +259,7 @@ def _everywhere(mcp_entry: str, secrets: tuple[str, ...], caplog: pytest.LogCapt
 def test_begin_arguments_are_restricted_like_kit_audit(
     mcp_entry: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    arguments = {"title": "공개-제목", "body": SECRET_BODY, "count": 3, "password": SECRET_PW}
+    arguments = {"title": "공개-제목", "note": SECRET_BODY, "count": 3, "password": SECRET_PW}
     with app_mcp(CALL_AUDIT=AUDITOR, AUDIT_ARGS={"write_ok": ["title"], "*": []}):
         _send(mcp_entry, _call("write_ok", arguments))
         _send(mcp_entry, _call("write_forbidden", arguments))  # 스코프 거부 호출도 같은 제한
@@ -267,11 +267,11 @@ def test_begin_arguments_are_restricted_like_kit_audit(
     ok, forbidden, invalid = (b.arguments for b in RECORDER.begun)
     assert ok == {
         "title": "공개-제목",
-        "body": {"len": len(SECRET_BODY)},
+        "note": {"len": len(SECRET_BODY)},
         "count": {"len": 0},
         "password": "***",  # 이름이 secret 인 키는 모양과 무관하게 가린다(키트 감사 행과 같다)
     }
-    assert forbidden["title"] == {"len": len("공개-제목")} and forbidden["body"] == {
+    assert forbidden["title"] == {"len": len("공개-제목")} and forbidden["note"] == {
         "len": len(SECRET_BODY)
     }  # `write_forbidden` 은 목록에 없어 `"*"` — 값은 모두 길이만
     assert set(invalid.values()) == {"***"}  # 검사 전 값은 목록에 있어도 남기지 않는다
@@ -282,9 +282,9 @@ def test_begin_arguments_are_restricted_like_kit_audit(
 def test_unrestricted_tools_pass_values_but_still_mask_secrets(mcp_entry: str) -> None:
     """`AUDIT_ARGS` 가 없으면 지금처럼 전체 — 단 `secret` 은 가린다."""
     with app_mcp(CALL_AUDIT=AUDITOR):
-        _send(mcp_entry, _call("write_ok", {"title": "t", "body": "b", "password": SECRET_PW}))
+        _send(mcp_entry, _call("write_ok", {"title": "t", "note": "b", "password": SECRET_PW}))
     arguments = RECORDER.begun[0].arguments
-    assert arguments["title"] == "t" and arguments["body"] == "b"
+    assert arguments["title"] == "t" and arguments["note"] == "b"
     assert SECRET_PW not in json.dumps(arguments, ensure_ascii=False)
 
 
@@ -325,7 +325,7 @@ def test_begin_exception_blocks_the_tool_but_keeps_a_kit_row(
 ) -> None:
     RECORDER.begin_raises = True
     alerts, stop = _watch_alerts()
-    arguments = {"title": "t", "body": SECRET_BODY}
+    arguments = {"title": "t", "note": SECRET_BODY}
     try:
         with (
             app_mcp(CALL_AUDIT=AUDITOR, AUDIT_ARGS={"*": ["title"]}),
@@ -352,7 +352,7 @@ def test_begin_exception_blocks_the_tool_but_keeps_a_kit_row(
     ]
     assert rows[0].meta["call_audit"] == "begin_failed"
     args = rows[0].meta["args"]
-    assert args["title"] == "t" and args["body"] == {"len": len(SECRET_BODY)}  # 제한 그대로
+    assert args["title"] == "t" and args["note"] == {"len": len(SECRET_BODY)}  # 제한 그대로
     assert SECRET_BODY not in json.dumps([r.meta for r in rows], ensure_ascii=False)
     assert alerts.count("mcp-call-audit") == 3
     assert CANARY not in single.content.decode()

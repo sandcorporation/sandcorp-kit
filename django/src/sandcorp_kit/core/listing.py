@@ -35,9 +35,16 @@ from django.db.models.expressions import OrderBy
 from django.http import HttpRequest, JsonResponse
 from django.utils import timezone
 
-from sandcorp_kit.core.encfields import EncryptedField, blind_field, blind_q
+from sandcorp_kit.core.encfields import (
+    EncryptedField,
+    Unreadable,
+    blind_field,
+    blind_q,
+    report_unreadable,
+)
+from sandcorp_kit.core.encfields import shown as shown_value
 from sandcorp_kit.core.errors import InvalidCursor, InvalidFilter
-from sandcorp_kit.core.fields import can_read, is_secret, pii_kind, pii_policy
+from sandcorp_kit.core.fields import call_on_read, can_read, is_secret, pii_kind, pii_policy
 from sandcorp_kit.core.principal import Principal
 
 Lookup = Literal["exact", "in", "gte", "lte"]
@@ -458,17 +465,45 @@ class ListSpec:
                 found[path] = kind
         return found
 
-    def present(self, principal: Principal, rows: list[Row], shown: Sequence[str]) -> list[Row]:
-        """개인정보 표시 필드를 마스킹하고 접속기록(조회)을 남긴다. privacy 앱이 없으면 그대로."""
+    def present(
+        self,
+        principal: Principal,
+        rows: list[Row],
+        shown: Sequence[str],
+        *,
+        target_id: object = "",
+    ) -> list[Row]:
+        """개인정보 표시 필드를 마스킹하고 접속기록(조회)을 남긴다. privacy 앱이 없으면 그대로.
+        한 건의 상세는 `target_id` 를 넘겨 그 줄에 싣는다(목록은 건수만).
+
+        풀 수 없는 봉인 값(`Unreadable`)은 언제나 표지 `[unreadable]` 로 바꾼다(출력 어댑터)."""
+        self._report_unreadable(rows, shown)
         policy = pii_policy()
         kinds = self.pii_paths(shown)
-        if policy is None or not kinds:
-            return rows
-        for row in rows:
-            for path, kind in kinds.items():
-                row[path] = policy.mask(kind, row[path])
-        policy.on_read(principal, self.model, list(kinds), len(rows))
+        if policy is not None and kinds:
+            for row in rows:
+                for path, kind in kinds.items():
+                    value = row[path]
+                    row[path] = (
+                        shown_value(value)
+                        if isinstance(value, Unreadable)
+                        else (policy.mask(kind, value))
+                    )
+            call_on_read(policy, principal, self.model, list(kinds), len(rows), target_id)
+        for row in rows:  # 마스킹 대상이 아닌 칸의 풀 수 없는 값도 표지로
+            for path in shown:
+                row[path] = shown_value(row[path])
         return rows
+
+    def _report_unreadable(self, rows: list[Row], shown: Sequence[str]) -> None:
+        for row in rows:
+            for path in shown:
+                value = row[path]
+                if isinstance(value, Unreadable):
+                    last_model, name = _resolve(self.model, path)[-1]
+                    report_unreadable(
+                        f"{last_model._meta.label_lower}.{name}", value.key_id, row.get("id", "")
+                    )
 
     def _groups(
         self, qs: QuerySet[models.Model], keys: list[str], principal: Principal
@@ -478,7 +513,7 @@ class ListSpec:
         total = 0
         for row in counted:
             count = int(row.pop("_kit_count"))
-            groups.append({"key": dict(row), "count": count})
+            groups.append({"key": {k: shown_value(v) for k, v in row.items()}, "count": count})
             total += count
         # 집계 키도 출력이다 — 개인정보 필드로 묶으면 키가 원문이 된다.
         kinds = self.pii_paths(keys)

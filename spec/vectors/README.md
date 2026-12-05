@@ -52,6 +52,7 @@
 | `payments/prorate.json` | 일할 계산 입력 → `{used, refundable}`, 오류 입력 | `django/tests/payments/test_payments_prorate.py` |
 | `payments/transitions-payment.json`·`payments/transitions-refund.json` | Payment·Refund 전이표 `as_table()` | `django/tests/payments/test_payments_transitions.py` |
 | `documents/transitions.json` | Document 전이표 `as_table()` | `django/tests/documents/test_documents_transitions.py` |
+| `inquiry/transitions.json` | Inquiry 전이표 `as_table()` | `django/tests/inquiry/test_inquiry_transitions.py` |
 | `documents/render.json`·`documents/boundary.json` | 내장 견적서·정산서의 글자·쪽 수·글꼴(`pypdf` 추출), 바깥 자원 정책 사례(`file:`·`http:`·`data:`·경로 탈출·남의 파일) | `django/tests/documents/test_documents_render.py` |
 | `core/transitions/kit-testapp-ticket.json` | 전이표 `as_table()` 모양 — 시험 모델 Ticket(임대 만료 회수·ANY·manual) | `django/tests/core/test_core_transitions.py` |
 | `notify/sms-length.json` | SMS·LMS 길이(EUC-KR 바이트)·인코딩 불가 글자 위치 | `django/tests/notify/test_vectors_notify_length.py` |

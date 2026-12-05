@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>문의 목록</title></head>
+<body data-tenant="{{ tenant }}">{% csrf_token %}
+<h1>문의</h1>
+<form id="filters">
+  <select name="status"><option value="">상태 전체</option><option>open</option><option>answered</option><option>closed</option></select>
+  <select name="kind"><option value="">종류 전체</option></select>
+  <button type="submit">거르기</button>
+</form>
+<table id="list"><thead><tr><th>접수</th><th>종류</th><th>상태</th><th>이름</th><th>본문</th><th>메일</th><th>처리</th></tr></thead><tbody></tbody></table>
+<p id="notice" role="status"></p>
+<script>
+const tenant = document.body.dataset.tenant;
+const csrf = document.querySelector("[name=csrfmiddlewaretoken]").value;
+const rows = document.querySelector("#list tbody");
+const notice = document.getElementById("notice");
+const headers = {"Content-Type": "application/json", "X-Tenant": tenant, "X-CSRFToken": csrf};
+async function call(url, options = {}) {
+  const response = await fetch(url, {credentials: "same-origin", headers, ...options});
+  const body = await response.json().catch(() => ({}));
+  notice.textContent = response.ok ? "" : (body.message || body.error || "실패");
+  return {ok: response.ok, body};
+}
+function button(label, action) {
+  const b = document.createElement("button");
+  b.type = "button"; b.textContent = label; b.addEventListener("click", action);
+  return b;
+}
+function cell(text) { const td = document.createElement("td"); td.textContent = text ?? ""; return td; }
+async function load() {
+  const query = new URLSearchParams();
+  for (const [key, value] of new FormData(document.getElementById("filters"))) {
+    if (value) query.set(`filter[${key}]`, value);
+  }
+  const {ok, body} = await call(`/kit/inquiry/?${query}`);
+  rows.replaceChildren();
+  if (!ok) return;
+  for (const item of body.items) {
+    const tr = document.createElement("tr");
+    tr.dataset.id = item.id;
+    for (const text of [item.received_at, item.kind, item.status, item.name, item.body, item.reply_status]) tr.append(cell(text));
+    const actions = document.createElement("td");
+    const text = document.createElement("textarea"); text.rows = 2; text.placeholder = "답장";
+    const reason = document.createElement("input"); reason.placeholder = "원문 열람 사유";
+    actions.append(
+      button("처리 표시", async () => { await call(`/kit/inquiry/${item.id}/answer`, {method: "POST"}); load(); }),
+      button("닫기", async () => { await call(`/kit/inquiry/${item.id}/close`, {method: "POST"}); load(); }),
+      button("메일 답장", async () => {
+        await call(`/kit/inquiry/${item.id}/reply`, {method: "POST", body: JSON.stringify({body: text.value, idempotency_key: crypto.randomUUID()})});
+        load();
+      }),
+      reason,
+      button("AI 초안", async () => {
+        const made = await call(`/api/kit-inquiries/${item.id}/draft`, {method: "POST", body: JSON.stringify({reason: reason.value})});
+        if (made.ok) notice.textContent = `초안을 승인 큐에 올렸습니다 (${made.body.id})`;
+      }),
+      text,
+    );
+    tr.append(actions);
+    rows.append(tr);
+  }
+}
+document.getElementById("filters").addEventListener("submit", (event) => { event.preventDefault(); load(); });
+load();
+</script>
+</body>
+</html>
