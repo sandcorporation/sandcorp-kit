@@ -1,0 +1,298 @@
+"""`reply` 겹침 셋 — 두 연결이 같은 문의에 겹쳐도 커밋된 답장 메일과 `reply_message_id` 가
+어긋나지 않는다(규약: spec/modules/inquiry.md 「답장」). 경합은 PostgreSQL·MySQL 에서만 약속한다.
+
+겹침은 고정 대기 없이 만든다 — 둘째 연결이 첫 연결의 잠금을 기다리기 시작한 것을 보고서야 첫 연결이
+커밋하거나(`_lock_waiters`), 두 연결이 같은 지점(Message 를 쌓은 뒤, UPDATE 전)에 모일 때까지
+장벽으로 기다린다. (ⓐ) reply 대 close 두 순서 (ⓑ) 다른 키 reply 대 reply
+(ⓒ) 실패한 메일의 동시 재전송(다른 새 키).
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable
+
+import pytest
+from django.db import connection
+
+from sandcorp_kit.core import events
+from sandcorp_kit.core.context import with_tenant
+from sandcorp_kit.core.errors import KitError
+from sandcorp_kit.core.events import EventEnvelope, subscriber
+from sandcorp_kit.core.ext.testing import for_this_test
+from sandcorp_kit.core.models import Outbox
+from sandcorp_kit.core.principal import Principal
+from sandcorp_kit.inquiry import service
+from sandcorp_kit.inquiry.events import ANSWERED, CLOSED
+from sandcorp_kit.inquiry.models import SCOPE_HANDLE, Inquiry
+from sandcorp_kit.inquiry.service import Submission, answer, close, reply, reply_key
+from sandcorp_kit.notify.delivery import TOPIC as NOTIFY_TOPIC
+from sandcorp_kit.notify.fake import FakeChannel
+from sandcorp_kit.notify.models import Message
+from tests.inquiry.test_inquiry_race import _lock_waiters
+from tests.inquiry_helpers import BODY, EMAIL, NAME, Sites, principal, received
+
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.skipif(connection.vendor == "sqlite", reason="경합 시험은 PostgreSQL·MySQL"),
+]
+
+ENTRY = Submission(name=NAME, email=EMAIL, body=BODY)
+TEXT = "안내드립니다."
+WAIT = 12
+
+
+@pytest.fixture
+def listening() -> None:
+    """사건 구독자 — 구독 행이 있어야 사건마다 Outbox 행이 생긴다."""
+    for_this_test(events.SUBSCRIBERS.override({}, clear=True))
+
+    def receive(envelope: EventEnvelope) -> None:
+        return None
+
+    for name in (ANSWERED, CLOSED):
+        subscriber(name, group="t.inquiry_reply_race")(receive)
+
+
+@pytest.fixture(autouse=True)
+def _mail(mail: FakeChannel) -> FakeChannel:
+    return mail
+
+
+def reply_messages() -> list[Message]:
+    found = Message.objects.filter(idempotency_key__startswith="inquiry.reply:")
+    return list(found.order_by("pk"))
+
+
+def queued_message_ids() -> set[int]:
+    """notify Outbox 에 쌓인 Message id."""
+    rows = Outbox.objects.filter(topic=NOTIFY_TOPIC)
+    return {int(r.payload["message_id"]) for r in rows}
+
+
+def run_in(
+    sites: Sites, verdicts: dict[str, object], name: str, call: Callable[[], object]
+) -> None:
+    """한 연결에서 호출 — 성공이면 결과, 키 오류면 그 코드를 `verdicts[name]` 에 둔다."""
+    try:
+        with with_tenant(sites.hanbit):
+            verdicts[name] = call()
+    except KitError as error:
+        verdicts[name] = error.code
+    except BaseException as error:  # 시험이 본다
+        verdicts[name] = error
+    finally:
+        connection.close()
+
+
+def prime(sites: Sites) -> tuple[Inquiry, Principal]:
+    """사슬 머리(감사·접속기록)를 먼저 만들고 대상 문의를 접수한다."""
+    who = principal(sites.hanbit, SCOPE_HANDLE, sub="kim")
+    with with_tenant(sites.hanbit):
+        answer(who, received(ENTRY, ip="198.51.100.2").pk)
+        return received(ENTRY, ip="198.51.100.1"), who
+
+
+# --- (ⓐ) reply 대 close ---
+
+
+def test_close_commits_between_reply_sending_and_writing_then_reply_is_a_conflict(
+    sites: Sites, listening: None, mail: FakeChannel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """순서 1 — reply 가 `open` 을 확인하고 Message 를 쌓은 뒤, UPDATE 전에 close 가 먼저 커밋."""
+    target, who = prime(sites)
+    sent, closed = threading.Event(), threading.Event()
+    real_send = service._send
+
+    def slow_send(*args: object, **kwargs: object) -> Message:
+        message = real_send(*args, **kwargs)  # type: ignore[arg-type]
+        sent.set()  # Message·Outbox 를 썼고 아직 커밋 전이다
+        assert closed.wait(WAIT)
+        return message
+
+    monkeypatch.setattr(service, "_send", slow_send)
+    verdicts: dict[str, object] = {}
+    one = threading.Thread(
+        target=run_in,
+        args=(sites, verdicts, "reply", lambda: reply(who, target.pk, TEXT, idempotency_key="k1")),
+    )
+    one.start()
+    assert sent.wait(WAIT)
+    with with_tenant(sites.hanbit):
+        close(who, target.pk)  # 먼저 커밋된다 — reply 는 행을 건드리지 않았다
+    closed.set()
+    one.join(timeout=WAIT)
+    assert verdicts["reply"] == "illegal_transition"
+    with with_tenant(sites.hanbit):
+        row = Inquiry.objects.get(pk=target.pk)
+        assert (row.status, row.reply_message_id, row.answered_at) == ("closed", None, None)
+        assert reply_messages() == []  # 커밋된 답장 메일 0
+        assert queued_message_ids() == set()  # 패자의 Outbox 도 없다
+    names = [
+        r.payload["envelope"]["name"]
+        for r in Outbox.objects.filter(topic=events.TOPIC)
+        if r.payload["envelope"]["payload"]["id"] == target.pk
+    ]
+    assert names == ["inquiry.inquiry.closed"]  # 닫힘 하나뿐, answered 없음
+    assert mail.sent == []  # 워커를 돌리지 않았고 메일도 쌓이지 않았다
+
+
+def test_reply_commits_first_then_close_waiting_on_the_row_also_succeeds(
+    sites: Sites, listening: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """순서 2 — reply 가 UPDATE 를 쓰고 커밋하기 전에 멈춘 사이 close 가 잠금을 기다린다."""
+    target, who = prime(sites)
+    held = threading.Event()
+    waited: list[bool] = []
+    real_audit = service._audit
+
+    def audited(action: str, inquiry: Inquiry) -> None:
+        real_audit(action, inquiry)
+        if action == service.AUDIT_REPLIED and inquiry.pk == target.pk:
+            held.set()
+            deadline = time.monotonic() + WAIT
+            while _lock_waiters() == 0 and time.monotonic() < deadline:
+                threading.Event().wait(0.01)
+            waited.append(_lock_waiters() > 0)
+
+    monkeypatch.setattr(service, "_audit", audited)
+    verdicts: dict[str, object] = {}
+    one = threading.Thread(
+        target=run_in,
+        args=(sites, verdicts, "reply", lambda: reply(who, target.pk, TEXT, idempotency_key="k1")),
+    )
+    one.start()
+    assert held.wait(WAIT)
+    two = threading.Thread(
+        target=run_in, args=(sites, verdicts, "close", lambda: close(who, target.pk))
+    )
+    two.start()
+    one.join(timeout=WAIT)
+    two.join(timeout=WAIT)
+    assert waited == [True]  # close 가 정말 잠금을 기다렸다
+    assert not isinstance(verdicts["reply"], (str, BaseException)), verdicts
+    assert getattr(verdicts["close"], "status", None) == "closed", verdicts
+    with with_tenant(sites.hanbit):
+        (message,) = reply_messages()  # 커밋된 답장 메일 1통
+        row = Inquiry.objects.get(pk=target.pk)
+        assert (row.status, row.reply_message_id) == ("closed", message.pk)
+        assert row.answered_at is not None and row.closed_at is not None
+        assert queued_message_ids() == {message.pk}
+
+
+# --- (ⓑ) 다른 키 reply 대 reply ---
+
+
+def both_sent_then_write(monkeypatch: pytest.MonkeyPatch, parties: int = 2) -> None:
+    """두 reply 가 모두 Message 를 쌓은 뒤에야 UPDATE 로 간다 — 둘의 `_send` 가 장벽에서 만난다."""
+    gate = threading.Barrier(parties, timeout=WAIT)
+    real_send = service._send
+
+    def meeting(*args: object, **kwargs: object) -> Message:
+        message = real_send(*args, **kwargs)  # type: ignore[arg-type]
+        gate.wait()
+        return message
+
+    monkeypatch.setattr(service, "_send", meeting)
+
+
+def test_two_replies_with_different_keys_commit_exactly_one_message(
+    sites: Sites, listening: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target, who = prime(sites)
+    both_sent_then_write(monkeypatch)
+    verdicts: dict[str, object] = {}
+    pair = [
+        threading.Thread(
+            target=run_in,
+            args=(
+                sites,
+                verdicts,
+                key,
+                lambda key=key: reply(who, target.pk, TEXT, idempotency_key=key),
+            ),
+        )
+        for key in ("ka", "kb")
+    ]
+    for thread in pair:
+        thread.start()
+    for thread in pair:
+        thread.join(timeout=WAIT * 2)
+    won = [k for k, v in verdicts.items() if not isinstance(v, (str, BaseException))]
+    lost = [k for k, v in verdicts.items() if v == "illegal_transition"]
+    assert len(verdicts) == 2 and len(won) == 1 and len(lost) == 1, verdicts
+    winner = verdicts[won[0]]
+    with with_tenant(sites.hanbit):
+        (message,) = reply_messages()  # `related` 가 걸린 답장 Message 는 정확히 1건
+        assert message.idempotency_key == reply_key(target.pk, won[0])
+        assert winner.message.pk == message.pk  # type: ignore[attr-defined]
+        row = Inquiry.objects.get(pk=target.pk)
+        assert (row.status, row.reply_message_id) == ("answered", message.pk)
+        assert not Message.objects.filter(idempotency_key=reply_key(target.pk, lost[0])).exists()
+        assert queued_message_ids() == {message.pk}  # 패자의 Outbox 도 없다
+    answered = [
+        r
+        for r in Outbox.objects.filter(topic=events.TOPIC)
+        if r.payload["envelope"]["name"] == "inquiry.inquiry.answered"
+        and r.payload["envelope"]["payload"]["id"] == target.pk
+    ]
+    assert len(answered) == 1  # 전이 사건도 한 번
+
+
+# --- (ⓒ) 실패한 메일의 동시 재전송 ---
+
+
+def test_two_resends_with_new_keys_commit_exactly_one_new_message(
+    sites: Sites, listening: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target, who = prime(sites)
+    with with_tenant(sites.hanbit):
+        first = reply(who, target.pk, TEXT, idempotency_key="k1").message
+        Message.objects.filter(pk=first.pk).update(status="failed")  # 영구 실패한 첫 메일
+    both_sent_then_write(monkeypatch)
+    verdicts: dict[str, object] = {}
+    pair = [
+        threading.Thread(
+            target=run_in,
+            args=(
+                sites,
+                verdicts,
+                key,
+                lambda key=key: reply(who, target.pk, TEXT, idempotency_key=key),
+            ),
+        )
+        for key in ("kb", "kc")
+    ]
+    for thread in pair:
+        thread.start()
+    for thread in pair:
+        thread.join(timeout=WAIT * 2)
+    won = [k for k, v in verdicts.items() if not isinstance(v, (str, BaseException))]
+    lost = [k for k, v in verdicts.items() if v == "illegal_transition"]
+    assert len(verdicts) == 2 and len(won) == 1 and len(lost) == 1, verdicts
+    with with_tenant(sites.hanbit):
+        messages = reply_messages()
+        assert len(messages) == 2  # 옛 failed + 승자 하나
+        newest = messages[-1]
+        assert (messages[0].pk, messages[0].status) == (first.pk, "failed")
+        assert newest.idempotency_key == reply_key(target.pk, won[0])
+        row = Inquiry.objects.get(pk=target.pk)
+        assert (row.status, row.reply_message_id) == ("answered", newest.pk)
+        assert not Message.objects.filter(idempotency_key=reply_key(target.pk, lost[0])).exists()
+        assert queued_message_ids() == {first.pk, newest.pk}
+
+
+def test_the_losing_resend_retried_with_its_own_key_is_still_refused_not_sent(
+    sites: Sites, listening: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """졌던 키로 다시 와도 승자의 메일이 이미 나가는 중(queued)이라 새 메일은 없다."""
+    target, who = prime(sites)
+    with with_tenant(sites.hanbit):
+        first = reply(who, target.pk, TEXT, idempotency_key="k1").message
+        Message.objects.filter(pk=first.pk).update(status="failed")
+        reply(who, target.pk, TEXT, idempotency_key="kb")
+        with pytest.raises(KitError) as refused:
+            reply(who, target.pk, TEXT, idempotency_key="kc")  # 승자 메일은 queued
+        assert refused.value.code == "illegal_transition"
+        assert len(reply_messages()) == 2

@@ -9,8 +9,6 @@ from __future__ import annotations
 import io
 import json
 import logging
-from collections.abc import Iterator
-from contextlib import AbstractContextManager, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -18,12 +16,10 @@ from pathlib import Path
 import pytest
 from booking.models import Student
 from django.apps import apps
-from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection, models
 from django.forms import modelform_factory
-from django.test import override_settings
 
 from sandcorp_kit.audit.record import jsonable
 from sandcorp_kit.core import crypto
@@ -36,7 +32,6 @@ from sandcorp_kit.core.encfields import (
     unreadable_scope,
 )
 from sandcorp_kit.core.errors import NeedsHuman, NotPermitted
-from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.inquiry.lists import INQUIRIES
 from sandcorp_kit.inquiry.models import Inquiry
 from sandcorp_kit.notify.models import WebhookEndpoint
@@ -44,48 +39,25 @@ from sandcorp_kit.privacy import keys, masking
 from sandcorp_kit.privacy.reveal import reveal
 from sandcorp_kit.sheets import export
 from sandcorp_kit.sheets.spec import Column
-from tests.inquiry_helpers import BODY, EMAIL, HANBIT, NAME, PHONE, Sites, principal
+from tests.inquiry_helpers import (
+    BODY,
+    EMAIL,
+    HANBIT,
+    NAME,
+    PHONE,
+    Sites,
+    lost_k1,
+    principal,
+    recovered,
+    sealed_with_k1,
+    store,
+)
 
 pytestmark = pytest.mark.django_db
 
-K1, K2, INDEX = crypto.new_key(), crypto.new_key(), crypto.new_key()
 LIST = "/kit/inquiry/"
 CONTACT = ("inquiry.read", "inquiry.read_contact")
 SEALED = ("name", "email", "phone", "body")
-
-
-@contextmanager
-def ring(operating: str, recovery: str = "") -> Iterator[None]:
-    conf = {"KEYS": operating, "RECOVERY_KEYS": recovery, "INDEX_KEY": f"i1:{INDEX}"}
-    with override_settings(SANDCORP_KIT={**settings.SANDCORP_KIT, "CRYPTO": conf}):
-        yield
-
-
-def lost_k1() -> AbstractContextManager[None]:
-    """운영 묶음에서 k1 을 뺀 상태 — k2 만 있다."""
-    return ring(f"k2:{K2}")
-
-
-def recovered() -> AbstractContextManager[None]:
-    return ring(f"k2:{K2}", f"k1:{K1}")
-
-
-def sealed_with_k1() -> AbstractContextManager[None]:
-    return ring(f"k1:{K1}")
-
-
-def store(tenant: Tenant) -> str:
-    """k1 으로 봉인한 문의 한 건(`kind` 는 평문 열)."""
-    with sealed_with_k1(), with_tenant(tenant):
-        row = Inquiry.objects.create(
-            name=NAME,
-            email=EMAIL,
-            phone=PHONE,
-            body=BODY,
-            kind="general",
-            received_at=datetime(2026, 12, 5, 9, 0, tzinfo=UTC),
-        )
-    return row.pk
 
 
 def stored(pk: str) -> dict[str, str]:

@@ -53,3 +53,32 @@ def limit_max() -> int:
 def allow_atomic() -> bool:
     """바깥 `atomic` 안의 접수를 허용(시험 설정만 — 운영에서 켜면 `kit_inquiry.E003`)."""
     return bool(limit_section().get("ALLOW_ATOMIC", False))
+
+
+REPLY_KEY_MAX = 100  # 호출자 멱등 키의 최대 길이
+
+
+def reply_template() -> str:
+    """답장 메일 템플릿 키(`INQUIRY["REPLY_TEMPLATE"]`). 없으면 빈 글자."""
+    return str(section().get("REPLY_TEMPLATE", ""))
+
+
+def notify_section() -> Mapping[str, object]:
+    value = section().get("NOTIFY", {})
+    return cast(Mapping[str, object], value) if isinstance(value, Mapping) else {}
+
+
+def notify_template() -> str:
+    """접수 알림 템플릿 키(`NOTIFY["TEMPLATE"]`). 없으면 빈 글자 — 알림을 보내지 않는다."""
+    return str(notify_section().get("TEMPLATE", ""))
+
+
+def notify_to() -> tuple[str, ...]:
+    """접수 알림을 받는 직원(`INQUIRY["NOTIFY"]["TO"]`)."""
+    value = notify_section().get("TO", ())
+    return tuple(str(v) for v in cast(list[object] | tuple[object, ...], value))
+
+
+def notify_admin_url() -> str:
+    """알림에 싣는 관리 화면 주소 틀(`NOTIFY["ADMIN_URL"]`, `{id}` 자리). 없으면 빈 글자."""
+    return str(notify_section().get("ADMIN_URL", ""))

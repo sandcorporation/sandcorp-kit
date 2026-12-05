@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sandcorp_kit.core.errors import Transient
+from sandcorp_kit.core.errors import Conflict, Transient
 
 
 class RateLimited(Transient):
@@ -10,3 +10,11 @@ class RateLimited(Transient):
 
     code = "rate_limited"
     status = 429
+
+
+class IdempotencyConflict(Conflict):
+    """같은 notify 키가 다른 문의·수신자·본문(또는 모듈 밖의 다른 `related`)으로 이미 쓰였다 —
+    메일도 전이도 없다."""
+
+    code = "idempotency_conflict"
+    status = 409

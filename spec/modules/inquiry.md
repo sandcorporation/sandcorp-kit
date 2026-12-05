@@ -2,7 +2,7 @@
 
 공개 사이트의 문의를 익명 또는 회원이 접수하면 이름·이메일·전화·본문을 봉인해 저장하고, 직원이 관리 목록에서 마스킹 값으로 본다. HTTP 규약: [`openapi/inquiry.yaml`](../openapi/inquiry.yaml). 전이표 벡터: [`vectors/inquiry/transitions.json`](../vectors/inquiry/transitions.json).
 
-필요한 앱: `kit_privacy`·`kit_perm`·`kit_audit`(하나라도 없으면 시스템 점검 `kit_inquiry.E001`).
+필요한 앱: `kit_privacy`·`kit_perm`·`kit_audit`(하나라도 없으면 시스템 점검 `kit_inquiry.E001`). 메일 답장·접수 알림은 `kit_notify` 가 있어야 한다(`REPLY_TEMPLATE`·`NOTIFY` 를 설정했는데 앱이 없으면 `kit_inquiry.E004`, 없이 `reply` 를 부르면 501).
 
 ## Inquiry
 
@@ -17,6 +17,7 @@
 | `received_at` | 접수 시각(UTC) |
 | `answered_at`·`closed_at` | 처리 표시·닫은 시각(UTC, 없으면 null) |
 | `handled_by` | 처리 표시한 주체 `sub`(처리 전·답 없이 닫은 문의는 빈 문자열) |
+| `reply_message_id` | 지금 이 문의의 답장 메일(notify `Message` id, 없으면 null). 외래 키가 아니라 정수 — `reply` 만 쓴다(재전송이면 새 메일로 바뀐다) |
 
 `FieldRule`: `name`·`email`·`phone` 은 `read_scope="inquiry.read_contact"` + `pii=name·email·phone`, `body` 는 `pii=text`(통째 `***`, [privacy.md](privacy.md) 「표시와 훅」).
 
@@ -34,7 +35,36 @@
 `answer(principal, inquiry_id)`·`close(principal, inquiry_id)` — 스코프 `inquiry.handle`(없으면 403, 거부는 보안 기록). 전이표 조건부 UPDATE 하나가 한 행을 한 번만 바꾼다(`answer`: `status`·`answered_at`·`handled_by`, `close`: `status`·`closed_at` — 닫기는 `handled_by` 를 건드리지 않는다). 같은 트랜잭션에 ① 감사 `inquiry.answered`·`inquiry.closed`(id·`kind` 만) ② 접속기록 `update` 한 줄(`detail={"edge": …}`, 원문 없음) ③ 사건(아래)을 쓴다. 없는 문의·다른 테넌트의 문의는 `NotFound`(상태를 드러내지 않는다), 그 간선을 쓸 수 없는 상태(이미 답했거나 닫힘)는 `IllegalTransition`(`Conflict`, 409 `illegal_transition`)이고 거부된 시도는 사건·감사·접속기록을 남기지 않는다.
 
 - `answer` 뒤 `close` 는 정상 흐름이라 연속 성공이다. 두 연결이 같은 행에 `answer`·`close` 를 겹치면 (a) 둘 다 성공 또는 (b) `close` 성공 + `answer` `Conflict` 둘 중 하나이고 최종은 `closed`, 같은 간선이 두 번 성공하거나 둘 다 `Conflict` 인 일은 없다(version guard 없음).
-- 처리 표시는 메일이 나갔다는 뜻이 아니다.
+- 처리 표시는 메일이 나갔다는 뜻이 아니다. 메일을 보내는 처리는 아래 「답장」.
+
+## 답장
+
+`reply(principal, inquiry_id, body, *, idempotency_key)` — 스코프 `inquiry.handle`. 문의의 이메일로 메일 한 통(M6 notify)을 쌓고 `open → answered` 를 **한 트랜잭션**으로 쓴다. 설정 `INQUIRY["REPLY_TEMPLATE"]`(notify 템플릿 키, 변수 `body`·`id`). 반환은 `Replied(inquiry, message)`.
+
+**멱등 키.** 호출자 키(1–100자, 필수)에서 notify 키 `inquiry.reply:<문의 id>:<호출자 키>` 를 만든다 — 같은 외부 키를 다른 문의에 써도 서로의 `Message` 를 돌려받지 않는다. 순서는 ① 권한·입력 ② **완료 기록을 상태 검사보다 먼저** 본다: 그 notify 키의 `Message` 가 이미 있고 테넌트·`related`(이 문의)·수신자·`vars`(`id`·`body`)가 맞으면 앞 `Message` 를 그대로 돌려준다 — 커밋 직후 응답이 사라진 뒤의 같은 재호출은 문의가 이미 `answered`(나중엔 `closed`)여도 `Conflict` 가 아니고 메일·전이·감사·사건은 늘지 않는다. 결속이 어긋나면(모듈 밖이 같은 키를 다른 `related` 로 먼저 썼거나, 같은 키에 다른 본문·바뀐 수신자) `IdempotencyConflict`(`Conflict`, 409 `idempotency_conflict`)이고 메일·전이는 0이다 ③ 없을 때만 상태를 본다.
+
+| 문의 상태 | 이 키가 새것일 때 |
+|---|---|
+| `open` | 첫 답장 — 메일 1통 + `answer` 간선(`answered_at`·`handled_by`·`reply_message_id` 를 같은 UPDATE 로) |
+| `answered` | 앞 메일(`reply_message_id`)이 `failed`·`cancelled` 면 **재전송** — 새 메일 1통, `reply_message_id` 만 새 메일로 바뀐다(옛 `Message` 는 남는다, 상태 전이·`answered` 사건 없음). `unknown` 이면 `NeedsHuman`(메일 0, notify 의 사람 확인으로 가린 뒤 다시). `queued`·`sending`·`accepted`·`delivered` 면 `IllegalTransition`(`Conflict`). 메일 없이 `answer` 만 된 문의도 `IllegalTransition` |
+| `closed` | `IllegalTransition`(`Conflict`) |
+
+이메일이 없으면 `Rejected`(`fields.email=["required"]`, 상태 그대로 — `answer` 만 된다), 복호 실패한 이메일은 `NeedsHuman`(메일 0). 템플릿이 없으면 `KitConfigError`. `REPLY_TEMPLATE` 가 없으면 `KitConfigError`, notify 모듈이 없으면 `FeatureUnavailable`(501) — `answer`·`close` 는 그대로 된다.
+
+**경합.** 메일(`Message`·Outbox)과 조건부 UPDATE 는 한 savepoint 안이다. UPDATE 가 0행이면(그 사이 `close` 가 먼저 커밋됐거나 다른 키의 `reply` 가 먼저 `reply_message_id` 를 바꿨다) savepoint 를 롤백해 **이번 호출의 `Message`·Outbox 를 지운 뒤** 문의를 다시 읽는다 — 이미 성공한 같은 키의 호출이면 그 결과를, 아니면 지금 상태로 `IllegalTransition`(`Conflict`). 그래서 ⓐ `reply` 대 `close` 는 close 가 먼저면 `reply` `Conflict`·커밋된 답장 메일 0·`reply_message_id` 비어 있음, `reply` 가 먼저면 메일 1통 + `close` 성공 ⓑ 다른 키의 `reply` 둘은 하나만 성공하고 `related` 가 걸린 답장 `Message` 는 정확히 1건(패자 키의 `Message`·Outbox 는 없다) ⓒ 실패한 메일의 동시 재전송(다른 새 키)도 하나만 성공하고 새 `Message` 는 승자 1건뿐이다. 경합은 PostgreSQL·MySQL 에서만 약속한다.
+
+같은 트랜잭션에 감사 `inquiry.replied`(재전송은 `inquiry.reply_resent`, id·`kind` 만), 접속기록 `update` 한 줄(`detail={"edge": "reply", "resend": <재전송인가>}`), 첫 답장이면 사건 `answered` 를 쓴다(재전송은 사건 없음).
+
+**`reply_status`.** 열이 아니라 연결된 `Message` 에서 읽는 파생 값이다 — `none`(답장 메일 없음), `pending`(queued·sending), `sent`(accepted·delivered), `failed`(failed·cancelled), `needs_check`(unknown). 목록 출력에 실리고 `filter[reply_status]`·`filter[reply_status__in]`(쉼표)으로 거른다(`failed` 인 문의를 찾아 새 키로 다시 `reply`). 다른 값은 400 `invalid_filter`.
+
+## 알림
+
+`INQUIRY["NOTIFY"] = {"TEMPLATE": "<notify 템플릿 키>", "TO": ["직원 주소", …], "ADMIN_URL": "https://…/{id}"}` 가 있으면(`TEMPLATE`·`TO` 둘 다 있어야 한다. `ADMIN_URL` 은 선택, `{id}` 자리) 모듈의 구독자 `inquiry.notify`(`received` 구독)가 받는 이마다 notify 한 건을 쌓는다. 설정이 없으면 아무 일도 하지 않는다.
+
+- **개인정보가 없다.** 템플릿 변수는 `id`·`kind`·`received_at`·`url` 뿐이고 구독자는 이름·이메일·전화·본문 열을 읽지도 않는다 — 제목·본문·`vars` 에 접수 필드가 하나도 없다.
+- **한 건.** notify 키 `inquiry.notify:<문의 id>:<받는 이 해시>` — 사건을 다시 배달받아도 받는 이마다 알림은 한 건이다. `related` 는 그 문의.
+- **실패.** 알림을 쌓지 못한 실패(템플릿 없음 등)는 구독 행이 재시도·`dead` 로 간다 — 접수 행·사건은 그대로이고 접수는 이미 성공했다. 쌓은 알림을 어댑터가 못 보낸 실패는 notify `Message` 가 재시도·`failed` 로 처리한다(구독 행은 끝난다).
+- 문의가 이미 지워졌으면(보관 파기) 알릴 것이 없어 끝낸다. notify 앱이 없으면 `KitConfigError`.
 
 ## 사건
 
@@ -55,7 +85,7 @@
 
 틀린 칸은 모두 모아 한 번에 돌려준다.
 
-설정(`SANDCORP_KIT["INQUIRY"]`): `KINDS`(기본 `["general"]`), `BODY_MAX`(기본 4000), `HONEYPOT_FIELD`(기본 `website`), `LIMIT`(아래).
+설정(`SANDCORP_KIT["INQUIRY"]`): `KINDS`(기본 `["general"]`), `BODY_MAX`(기본 4000), `HONEYPOT_FIELD`(기본 `website`), `LIMIT`(아래), `REPLY_TEMPLATE`·`NOTIFY`(위 「답장」·「알림」).
 
 ## 스팸 제한
 
@@ -78,6 +108,7 @@ honeypot + IP 제한. 키트는 일반 rate limit 도구를 두지 않는다 —
 | `GET /kit/inquiry/` | 관리 목록(`ListSpec`) |
 | `POST /kit/inquiry/<id>/answer` | 처리 표시(끝 빗금 있어도 된다). 200 `{id, status, answered_at, closed_at, handled_by}`(이름·연락처·본문은 없다) · 401 · 403 · 404 · 409 |
 | `POST /kit/inquiry/<id>/close` | 닫기. 응답 같음 |
+| `POST /kit/inquiry/<id>/reply` | 메일 답장. 본문 JSON `{body, idempotency_key}`(모르는 키 `not_allowed`·문자열 아닌 값 `invalid` — 400, 빈 값·너무 긴 키 `rejected` 400). 200 `answer` 응답 + `{reply_message_id, reply_status}`(받는 주소·본문은 없다) · 401 · 403 · 404 · 409(`illegal_transition`·`idempotency_conflict`) · 500 `needs_human` · 501(notify 없음) |
 
 - **CSRF**: 세션 쿠키가 실린 요청은 CSRF 경계를 지나고 못 지나면 403 `csrf_failed`. 쿠키 없는 익명 요청은 검사할 것이 없다.
 - 다중 테넌트에서 테넌트 문맥이 없으면 400.
@@ -87,17 +118,17 @@ honeypot + IP 제한. 키트는 일반 rate limit 도구를 두지 않는다 —
 | 스코프 | 뜻 |
 |---|---|
 | `inquiry.read` | 목록. 없으면 403(로그인이 없으면 401). `name`·`email`·`phone` 필드는 없다. 본문은 마스킹 값 |
-| `inquiry.handle` | `answer`·`close`. 없으면 403(로그인이 없으면 401) |
+| `inquiry.handle` | `answer`·`close`·`reply`. 없으면 403(로그인이 없으면 401) |
 | `inquiry.read_contact` | 이름·이메일·전화의 **마스킹한** 값. 없으면 그 필드가 출력·검색·필터·정렬 모두에서 빠진다 |
 
-- 필터: `kind`(`exact`·`in`)·`status`(`exact`·`in`)·`received_at`(`gte`·`lte`)·`submitter_sub`(`exact`). 정렬: `received_at`·`kind`·`status`, 기본 `-received_at`.
+- 필터: `kind`(`exact`·`in`)·`status`(`exact`·`in`)·`received_at`(`gte`·`lte`)·`submitter_sub`(`exact`)·`reply_status`(`exact`·`in`, 파생 값). 출력에는 `reply_status` 가 실린다. 정렬: `received_at`·`kind`·`status`, 기본 `-received_at`.
 - 봉인 열(이름·이메일·전화·본문)로 필터·정렬하면 400 `invalid_filter`, 본문 검색 `q` 도 400(빈 결과가 아니다).
 - 목록 조회는 `AccessLog` 에 `view` 한 줄(건수)을 남긴다. 다른 테넌트의 문의는 보이지 않는다.
 
 ## 오류
 
-입력 `Rejected` / 없는 문의·다른 테넌트의 문의 `NotFound` / 그 간선을 쓸 수 없는 상태 `IllegalTransition`(`Conflict`) / 스코프 없음·세션 CSRF 실패 `NotPermitted` / 틀린 질의 `InvalidFilter`(400) / 틀린 본문 `InvalidArgs` / 접수 한도 `RateLimited`(`Transient` 갈래, 429 `rate_limited`, `Retry-After`) / 바깥 `atomic` 안 `submit` 은 설정 오류 `KitConfigError`(응답은 500 `internal_error`).
+입력 `Rejected` / 없는 문의·다른 테넌트의 문의 `NotFound` / 그 간선을 쓸 수 없는 상태 `IllegalTransition`(`Conflict`) / 같은 notify 키가 다른 대상에 쓰임 `IdempotencyConflict`(`Conflict`, 409 `idempotency_conflict`) / 복호 실패한 이메일·보냈는지 모르는 앞 메일 `NeedsHuman` / notify 없는 `reply` `FeatureUnavailable`(501) / 스코프 없음·세션 CSRF 실패 `NotPermitted` / 틀린 질의 `InvalidFilter`(400) / 틀린 본문 `InvalidArgs` / 접수 한도 `RateLimited`(`Transient` 갈래, 429 `rate_limited`, `Retry-After`) / 바깥 `atomic` 안 `submit` 은 설정 오류 `KitConfigError`(응답은 500 `internal_error`).
 
 ## 이 판에 없는 것
 
-답장, 알림, 보관, admin, MCP, 앱 이전은 뒤 티켓이다.
+보관, admin, MCP, 앱 이전은 뒤 티켓이다. 첨부·스레드·SLA·담당자·AI 답변·다국어는 이 모듈의 범위가 아니다.

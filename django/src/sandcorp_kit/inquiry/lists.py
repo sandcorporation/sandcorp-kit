@@ -1,9 +1,18 @@
 """관리 목록 정의 — 종류·상태·접수 기간·접수자로만 거른다.
 
 이름·이메일·전화·본문은 봉인한 열이라 출력(마스킹)에만 있고 검색·필터·정렬에는 없다
-(쓰면 400 `invalid_filter`). 본문 검색 `q` 도 없다."""
+(쓰면 400 `invalid_filter`). 본문 검색 `q` 도 없다.
 
-from sandcorp_kit.core.listing import ListSpec
+`reply_status`(답장 메일 발송 상태 — 연결 Message 의 상태에서 읽는 파생 칸)는 열이 아니라
+`run` 이 각 행에 덧붙이고 `filter[reply_status]`·`filter[reply_status__in]` 으로 거른다."""
+
+import re
+from collections.abc import Mapping
+
+from sandcorp_kit.core.errors import InvalidFilter
+from sandcorp_kit.core.listing import INVALID_QUERY_MESSAGE, GroupPage, ListPage, ListSpec
+from sandcorp_kit.core.principal import Principal
+from sandcorp_kit.inquiry import reply_status
 from sandcorp_kit.inquiry.models import Inquiry
 
 INQUIRIES = ListSpec(
@@ -18,3 +27,38 @@ INQUIRIES = ListSpec(
     sorts=["received_at", "kind", "status"],
     default_sort=["-received_at"],
 )
+
+_REPLY_FILTER = re.compile(r"^filter\[reply_status(__in)?\]$")
+
+
+def run(principal: Principal, params: Mapping[str, str]) -> ListPage | GroupPage:
+    """관리 목록 — `ListSpec` 에 파생 칸 `reply_status`(출력·필터)를 더한다."""
+    rest: dict[str, str] = {}
+    wanted: list[str] | None = None
+    errors: dict[str, list[str]] = {}
+    for name, value in params.items():
+        match = _REPLY_FILTER.match(name)
+        if match is None:
+            rest[name] = value
+            continue
+        values = [v.strip() for v in value.split(",")] if match.group(1) else [value]
+        if any(v not in reply_status.ALL for v in values):
+            errors[name] = ["invalid_filter"]
+        else:
+            wanted = values if wanted is None else [v for v in wanted if v in values]
+    if errors:
+        raise InvalidFilter(INVALID_QUERY_MESSAGE, fields=errors)
+    queryset = None if wanted is None else Inquiry.objects.filter(reply_status.condition(wanted))
+    page = INQUIRIES.run(principal, rest, queryset)
+    if "items" not in page:  # 집계(`group_by`)는 행이 없다
+        return page
+    items = page["items"]
+    ids = [str(item["id"]) for item in items]
+    linked = dict(Inquiry.objects.filter(pk__in=ids).values_list("pk", "reply_message_id"))
+    state = reply_status.by_message(linked.values())
+    for item in items:
+        message_id = linked.get(str(item["id"]))
+        item["reply_status"] = (
+            reply_status.NONE if message_id is None else state.get(message_id, reply_status.NONE)
+        )
+    return page

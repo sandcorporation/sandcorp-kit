@@ -41,6 +41,8 @@ class Inquiry(TenantScoped):
     answered_at = models.DateTimeField(null=True, blank=True)
     closed_at = models.DateTimeField(null=True, blank=True)
     handled_by = models.CharField(max_length=191, blank=True, default="", db_default="")
+    # 답장 메일의 notify `Message` id(FK 아님 — notify 가 없어도 모델은 선다). 비면 메일 없음.
+    reply_message_id = models.BigIntegerField(null=True, blank=True)
 
     # 연락처(이름·이메일·전화)는 `inquiry.read_contact` 가 있어야 보인다. 모두 마스킹해 내보낸다.
     kit_fields: ClassVar[FieldRules] = {

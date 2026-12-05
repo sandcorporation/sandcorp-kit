@@ -1,4 +1,4 @@
-"""설정 점검 — privacy·perm·audit 앱이 깔려 있어야 하고, 접수 한도 설정이 맞아야 한다."""
+"""설정 점검 — privacy·perm·audit 앱이 깔려 있어야 하고, 접수 한도·알림 설정이 맞아야 한다."""
 
 from collections.abc import Mapping, Sequence
 
@@ -26,6 +26,15 @@ def check_inquiry(
         for name in ("sandcorp_kit.privacy", "sandcorp_kit.perm", "sandcorp_kit.audit")
         if not apps.is_installed(name)
     ]
+    wants_notify = bool(conf.reply_template() or conf.notify_template())
+    if wants_notify and not apps.is_installed("sandcorp_kit.notify"):
+        found.append(
+            checks.Error(
+                "SANDCORP_KIT['INQUIRY'] 의 REPLY_TEMPLATE·NOTIFY 는 kit_notify 앱이 필요하다",
+                hint="INSTALLED_APPS 에 'sandcorp_kit.notify' 를 넣는다",
+                id="kit_inquiry.E004",
+            )
+        )
     limit = conf.section().get("LIMIT", {})
     if not isinstance(limit, Mapping) or not all(
         _positive(limit.get(key, 1)) for key in ("WINDOW", "MAX")

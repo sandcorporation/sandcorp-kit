@@ -49,6 +49,7 @@ class Migration(migrations.Migration):
                     "handled_by",
                     models.CharField(blank=True, db_default="", default="", max_length=191),
                 ),
+                ("reply_message_id", models.BigIntegerField(blank=True, null=True)),
                 (
                     "tenant",
                     models.ForeignKey(
