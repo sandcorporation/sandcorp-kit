@@ -242,7 +242,7 @@ def _begin(m: _Models, tenants: set[int], ratio: Decimal) -> None:
                 ratio=ratio,
                 fingerprint=fingerprint(m, tenant_id),
                 updated_at=now(),
-            )
+            )  # transitions: not-target UsageMigration — 이전 진행 표
 
 
 def _copy_runs(m: _Models, tenant_ids: list[int], ratio: Decimal) -> None:
@@ -279,7 +279,9 @@ def _copy_budgets(m: _Models, state: _Model, ratio: Decimal) -> None:
                     "warned_at": None,
                 },
             )
-        m.q(m.states).filter(pk=state.pk).update(status="done", updated_at=now())
+        m.q(m.states).filter(pk=state.pk).update(
+            status="done", updated_at=now()
+        )  # transitions: not-target UsageMigration — 이전 진행 표
 
 
 # ── 되돌림(④ 뒤 방향) ────────────────────────────────────────────────────────
@@ -383,7 +385,7 @@ def drop_guard(apps: Apps, schema_editor: Any) -> None:  # Any: 마이그레이�
             with transaction.atomic(using=m.db):
                 m.q(m.states).filter(name=NAME).update(
                     status="aborted", reason=reason, updated_at=now()
-                )
+                )  # transitions: not-target UsageMigration — 이전 진행 표
         raise _stop(f"{reason} — 아무것도 지우지 않았다. 이전을 aborted 로 적었다(자동 복구 없음)")
     unfilled = m.q(m.runs).filter(cost_krw__gt=0, cost_usd=0).count()
     unmatched = sum(

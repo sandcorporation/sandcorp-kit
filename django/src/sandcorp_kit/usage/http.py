@@ -8,6 +8,11 @@
   쓰기 — 사람만(`limits.set_limit`).
 
 `*_krw` 는 설정 `USAGE["DISPLAY_KRW_PER_USD"]` 가 있을 때만 더한다(표시용 — 저장·한도·집계는 USD).
+- `GET metrics` (`usage.metrics`): 버킷 합계(`call_type`·`model` 별)를 내보내기 어댑터의
+  노출 형식으로
+  렌더한다(Slot `usage.exporter` 의 `prometheus` — pull). 프로세스 안 카운터를 읽지 않는다. 바인딩이
+  없으면 404.
+
 화면은 없다.
 """
 
@@ -16,19 +21,20 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Final
+from typing import Any, Final
 
 from django.db.models import Count, Q, Sum
-from django.http import HttpRequest, JsonResponse
+from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.urls import URLPattern, path
 from django.views.decorators.http import require_GET, require_http_methods
 
 from sandcorp_kit.core.clock import now
-from sandcorp_kit.core.errors import InvalidArgs, InvalidFilter
+from sandcorp_kit.core.context import current_tenant
+from sandcorp_kit.core.errors import InvalidArgs, InvalidFilter, NotFound
 from sandcorp_kit.core.listing import INVALID_QUERY_MESSAGE, ListSpec
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.perm.check import require
-from sandcorp_kit.usage import limits
+from sandcorp_kit.usage import exporting, limits
 from sandcorp_kit.usage.conf import display_krw_per_usd
 from sandcorp_kit.usage.models import UsageBucket, UsageCounter, UsageLimit
 from sandcorp_kit.usage.rules import TENANT, Applied, applied
@@ -229,6 +235,41 @@ def _row_json(row: UsageLimit) -> dict[str, object]:
     }
 
 
+def metric_rows() -> list[exporting.MetricRow]:
+    """지금 테넌트의 버킷 합계 — `(call_type, model)` 별. 주체·날짜는 묶어서 지운다."""
+    grouped = (
+        UsageBucket.objects.order_by()
+        .values("call_type", "model")
+        .annotate(**{_ALIAS[name]: expr for name, expr in _SUMS.items()})
+        .order_by("call_type", "model")
+    )
+    rows: list[Mapping[str, Any]] = list(grouped)
+    return [
+        exporting.MetricRow(
+            call_type=row["call_type"],
+            model=row["model"],
+            requests=row["sum_requests"] or 0,
+            input_tokens=row["sum_input_tokens"] or 0,
+            output_tokens=row["sum_output_tokens"] or 0,
+            cached_tokens=row["sum_cached_tokens"] or 0,
+            cost_usd=row["sum_cost_usd"] or Decimal(0),
+            unpriced_requests=row["sum_unpriced_requests"] or 0,
+        )
+        for row in rows
+    ]
+
+
+def metrics_text() -> tuple[str, str]:
+    """`(본문, 내용 형식)` — pull 능력이 있는 바인딩이 없으면 `NotFound`."""
+    from sandcorp_kit.usage.prometheus import CONTENT_TYPE
+    from sandcorp_kit.usage.slots import exporter
+
+    keys = exporting.bound_keys(exporting.PULL)
+    if not keys:
+        raise NotFound("지표 내보내기가 꺼져 있다")
+    return exporter.resolve(keys[0]).render(metric_rows(), current_tenant().slug), CONTENT_TYPE
+
+
 def usage_urls(principal_of: PrincipalOf) -> list[URLPattern]:
     @require_GET
     def summary_view(request: HttpRequest) -> JsonResponse:
@@ -241,6 +282,12 @@ def usage_urls(principal_of: PrincipalOf) -> list[URLPattern]:
         require(principal_of(request), limits.READ_SCOPE)
         entries = applied()
         return _json({"data": [limit_json(e) for e in entries], "counters": _counters(entries)})
+
+    @require_GET
+    def metrics_view(request: HttpRequest) -> HttpResponse:
+        require(principal_of(request), limits.METRICS_SCOPE)
+        body, content_type = metrics_text()
+        return HttpResponse(body, content_type=content_type)
 
     @require_http_methods(["PUT"])
     def limit_view(request: HttpRequest, rule_key: str) -> JsonResponse:
@@ -259,5 +306,6 @@ def usage_urls(principal_of: PrincipalOf) -> list[URLPattern]:
     return [
         path("summary", summary_view),
         path("limits", limits_view),
+        path("metrics", metrics_view),
         path("limits/<str:rule_key>", limit_view),
     ]

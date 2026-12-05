@@ -13,8 +13,9 @@ from django.db import transaction
 
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.principal import Principal
-from sandcorp_kit.usage import counters, validation
+from sandcorp_kit.usage import counters, exporting, validation
 from sandcorp_kit.usage.add import add, lock_to_transient
+from sandcorp_kit.usage.bucket_import import BucketRow, import_buckets
 from sandcorp_kit.usage.models import UsageBucket
 from sandcorp_kit.usage.pricing import cost, price
 from sandcorp_kit.usage.reservation import expire, prune, release, reserve, settle
@@ -23,11 +24,13 @@ from sandcorp_kit.usage.windows import local_date
 
 __all__ = [
     "Amounts",
+    "BucketRow",
     "Recorded",
     "Reservation",
     "Usage",
     "check",
     "expire",
+    "import_buckets",
     "prune",
     "record",
     "release",
@@ -78,7 +81,8 @@ def record(
         deltas["unpriced_requests"] = 1
     else:
         deltas["cost_usd"] = spent
-    key = {"date": local_date(moment), "subject": who, "call_type": call_type, "model": name}
+    day = local_date(moment)
+    key = {"date": day, "subject": who, "call_type": call_type, "model": name}
     with lock_to_transient(), transaction.atomic():
         add(UsageBucket, key, deltas)
         counters.observe(
@@ -89,6 +93,16 @@ def record(
             amounts=Amounts(
                 requests=1, tokens=usage.tokens, cost_usd=Decimal(0) if spent is None else spent
             ),
+        )
+        exporting.emit(
+            kind="record",
+            day=day,
+            call_type=call_type,
+            model=name,
+            subject=who,
+            requests=1,
+            usage=usage,
+            cost_usd=spent,
         )
     return Recorded(cost_usd=spent, unpriced=spent is None)
 

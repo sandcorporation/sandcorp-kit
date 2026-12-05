@@ -37,7 +37,7 @@ from sandcorp_kit.core.errors import KitConfigError, NotPermitted, Transient
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.scoped import scoped_update
 from sandcorp_kit.core.transitions import DONE, FAILED, NOW, OPEN, Edge, StateMachine
-from sandcorp_kit.usage import counters, validation
+from sandcorp_kit.usage import counters, exporting, validation
 from sandcorp_kit.usage.add import add, lock_to_transient
 from sandcorp_kit.usage.counters import Held
 from sandcorp_kit.usage.errors import UnpricedModel
@@ -270,6 +270,16 @@ def _settle_bucket(row: UsageReservation, amounts: Amounts, usage: Usage, spent:
     else:
         deltas["cost_usd"] = spent
     add(UsageBucket, _bucket_key(row), deltas)
+    exporting.emit(
+        kind="settle",
+        day=row.bucket_date,
+        call_type=row.call_type,
+        model=row.model,
+        subject=row.subject,
+        requests=amounts.requests,
+        usage=usage,
+        cost_usd=spent,
+    )
 
 
 def _charge_bucket(row: UsageReservation, amounts: Amounts) -> None:

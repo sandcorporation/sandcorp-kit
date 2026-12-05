@@ -86,12 +86,26 @@ ENTRANCES = {
         "test_usage_limits_http.py::test_limits_list_shows_values_sources_and_the_current_counter",
         "test_usage_limits_http.py::test_limits_list_needs_the_read_scope",
     ),
+    "`kit_usage prices-diff`": (
+        "test_usage_prices_diff.py::test_check_exits_1_only_when_there_is_a_difference",
+        "test_usage_prices_diff.py::test_reports_missing_different_and_ours_only_without_touching_the_table",
+    ),
+    "`kit_usage recompute`": (
+        "test_usage_recompute.py::test_apply_rewrites_cost_but_not_tokens_requests_estimates_or_counters",
+        "test_usage_recompute.py::test_tenants_are_isolated_and_bad_dates_are_refused",
+    ),
+    "`GET /kit/usage/metrics`": (
+        "test_usage_exporters.py::test_metrics_pull_renders_bucket_sums_without_subject_or_date",
+        "test_usage_exporters.py::test_metrics_is_closed_without_the_scope_unbound_and_across_tenants",
+    ),
+    "`usage.import_buckets`": (
+        "test_usage_import.py::test_import_marks_source_and_completeness",
+        "test_usage_import.py::test_one_existing_key_cancels_the_whole_import",
+    ),
 }
 
-# 입구 → 해당 없음인 이유(이 티켓에는 없는 입구)
-LATER = {
-    "관리 명령 `prices-diff`·`recompute`": "해당 없음 — U07",
-}
+# 입구 → 해당 없음인 이유(아직 생기지 않은 입구 — 지금은 없다)
+LATER: dict[str, str] = {}
 
 HTTP = Rule("chat.tenant.day", limit=2, entry="http", call_types=("chat",))
 CALL = Rule("llm.tenant.day", limit=2, entry="call", call_types=("chat",))

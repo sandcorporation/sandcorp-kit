@@ -91,6 +91,25 @@ paths:
                   counters: {type: array, items: {$ref: "#/components/schemas/Counter"}}
         "401": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
+  /kit/usage/metrics:
+    get:
+      tags: [usage]
+      operationId: getUsageMetrics
+      summary: 버킷 합계를 노출 형식(Prometheus 텍스트)으로
+      description: >-
+        `usage.metrics` 필요. 라벨은 `tenant`·`call_type`·`model` 뿐이다. Slot `usage.exporter` 의
+        `prometheus` 바인딩이 없으면 404.
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+      responses:
+        "200":
+          description: 노출 형식 본문
+          content:
+            text/plain:
+              schema: {type: string}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
   /kit/usage/limits/{rule_key}:
     put:
       tags: [usage]

@@ -23,6 +23,8 @@ documents = ["weasyprint>=70,<71", "pypdf>=6"]
 privacy = ["cryptography>=44"]
 # 상태 백엔드 redis(KIT_STATE_BACKEND) — redis 는 core/state/redis_backend.py 안에서 처음 쓸 때 import 한다.
 redis = ["redis>=5.0"]
+# 사용량 어댑터(LiteLLM 단가·Langfuse·Prometheus)는 키트 전송기(core.outbound)만 쓴다 — 추가 의존이 없는 자리.
+usage = []
 
 [dependency-groups]
 dev = [

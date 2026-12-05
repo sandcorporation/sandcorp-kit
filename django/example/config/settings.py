@@ -301,6 +301,7 @@ SANDCORP_KIT = {
                     "ai.manage",
                     "usage.read",
                     "usage.manage",
+                    "usage.metrics",
                     "inquiry.*",
                     "payments.*",
                     "commerce.*",

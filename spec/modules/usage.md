@@ -149,7 +149,7 @@ limits.effective(rule_key) -> Applied(rule, enabled, source, version)   # source
 
 ## 스코프
 
-`usage.read`(조회)·`usage.manage`(값 쓰기)·`usage.metrics`(뒤 티켓의 `GET /kit/usage/metrics`). 요구하는 스코프이므로 역할·토큰에 넣어 줘야 한다 — 데모 `admin` 은 `usage.read`·`usage.manage`.
+`usage.read`(조회)·`usage.manage`(값 쓰기)·`usage.metrics`(`GET /kit/usage/metrics` — Prometheus 가 긁는 토큰). 요구하는 스코프이므로 역할·토큰에 넣어 줘야 한다 — 데모 `admin` 은 `usage.read`·`usage.manage`·`usage.metrics`.
 
 ## HTTP
 
@@ -158,6 +158,7 @@ limits.effective(rule_key) -> Applied(rule, enabled, source, version)   # source
 | 요청 | 스코프 | 뜻 |
 |---|---|---|
 | `GET /kit/usage/summary` | `usage.read` | 일 버킷 집계. 목록 규약(`ListSpec`)의 `filter[date__gte]`·`filter[call_type]`·`filter[model]`·`filter[subject]`·`filter[source]`(`__in`·`__lte` 포함)·`search`. `group_by`(쉼표, `date`·`call_type`·`model`·`subject`)가 없으면 합계 하나, 있으면 묶음마다 합. `group_by` 와 `sort` 는 같이 쓰지 못한다 |
+| `GET /kit/usage/metrics` | `usage.metrics` | 버킷 합계(`call_type`·`model` 별 — 주체·날짜는 라벨이 아니다)를 Slot `usage.exporter` 의 `prometheus` 어댑터가 `kit_usage_requests_total{tenant,call_type,model}` 따위 노출 형식(`text/plain; version=0.0.4`)으로 렌더한다. 프로세스 안 카운터를 읽지 않아 여러 프로세스에서도 맞다. 바인딩이 없으면 404 |
 | `GET /kit/usage/limits` | `usage.read` | `data`: 효과 규칙마다 `rule`·`scope`·`measure`·`window`·`entry`·`call_types`·`models`·`limit`·`mode`·`enabled`·`source`(`tenant`·`default`)·`version`(`default` 면 0). `counters`: 테넌트 범위 규칙의 지금 창 `rule`·`window`·`window_key`·`used`·`reserved`·`window_end` |
 | `PUT /kit/usage/limits/{규칙 key}` | `usage.manage` | 본문 `{limit, mode?, enabled?, reason, version?}`(모르는 키 400). PUT 이라 `enabled` 를 생략하면 켠다. 응답 `{rule, limit, mode, enabled, version, updated_at}` |
 
@@ -170,11 +171,32 @@ kit_usage limit set <규칙 key> --tenant <slug> --limit <값> [--mode hard|soft
 kit_usage limit list --tenant <slug>
 kit_usage expire [--tenant <slug>]
 kit_usage prune [--tenant <slug>]
+kit_usage prices-diff [--source litellm] [--tolerance 1%] [--check]
+kit_usage recompute --from D --to D [--tenant <slug>] [--apply]
 ```
 
 `expire`·`prune` 은 `--tenant` 를 빼면 모든 테넌트를 차례로 돌고 테넌트마다 한 줄(`<slug> expired=… skipped=… failed=… mismatches=…`·`<slug> pruned=…`)을 낸다 — 주기 작업(`usage.expire`·`usage.prune`)과 같은 일을 `kit_jobs` 없이 바깥 cron 으로 돌릴 때 쓴다.
 
 `set` 은 `system` 주체(신뢰된 진입점)로 `set_limit` 을 부른다 — 감사 한 행(`via=cli`). `list` 는 효과 규칙·값·출처(`tenant`·`default`)·판을 한 줄씩 낸다. 없는 테넌트·규칙·값·까닭은 `CommandError`.
+
+### 단가 대조 `prices-diff`
+
+원천(Slot `usage.price_source` 의 `litellm`)의 표와 우리 `USAGE["PRICES"]` 를 **견주기만** 하고 표를 고치지 않는다. 줄은 셋이다: `missing <이름> remote=<입력/출력/캐시|unknown>`(최근 30일 버킷에 나온 모델인데 우리 표에 없음 — 모든 테넌트), `different <이름> ours=… remote=…`(양쪽에 있고 입력·출력·캐시 단가 중 하나가 허용 오차(기본 1%)를 넘게 다름), `ours_only <이름>`(우리 표에만 있음). 끝 줄 `missing=… different=… ours_only=…`. `--check` 면 하나라도 있을 때 종료 코드 1. 이름 맞춤은 `provider:model` → `model` 순서.
+
+### 다시 계산 `recompute`
+
+단가표를 고친 뒤 날짜 구간(`--from`·`--to`, 포함)의 일 버킷 `cost_usd`·`unpriced_requests` 를 **지금 단가표로** 다시 계산한다 — 버킷 합계 토큰으로 한 번 올림(호출별 올림의 합과 호출 수 × 10⁻⁶ USD 이내로 다르다), 단가를 모르면 `cost_usd=0`·`unpriced_requests=requests`. 기본은 dry-run(`<slug> scanned=… would_change=… skipped_import=… delta_usd=… dry-run`, 쓰기 0). `--apply` 는 버킷마다 `UPDATE … WHERE cost_usd·unpriced_requests·requests = :읽은 값` 으로 쓴다 — 읽은 뒤 `record` 가 더한 버킷은 덮지 않고 `changed_since_read` 로 보고한다(다시 돌리면 된다). `estimated_cost_usd`·토큰·요청 수와 **카운터는 그대로**다(버킷은 보고용 — 한도는 그때 센 값). `source="import"` 와 `complete=false`(토큰 열이 없던 행)는 건너뛰고 `skipped_import` 로 센다. 한도를 부르지 않는다.
+
+## 내보내기·단가 원천 Slot
+
+외부 효과만 Slot 이고 모두 fake 가 있다. 두 Slot 이 비어도(`required=False`, 암묵 fake — 운영에서 해석 거부) 모듈은 뜨고 빈 자리는 내보내지도 대조하지도 않는다. 어댑터 의존은 키트 전송기(`core.outbound` `configured`)뿐이라 extras `[usage]` 는 추가 패키지가 없다.
+
+- `usage.price_source`(keyed, 키 `litellm`, 어댑터 `litellm`·`fake`): `fetch() -> dict[str, Price]`(USD / 100만 토큰). `litellm` 은 계정 옵션 `URL`(운영자가 넣는다 — 코드에 고정하지 않음)의 JSON 목록을 읽는다.
+- `usage.exporter`(keyed, 키 `langfuse`·`prometheus`, 어댑터 `langfuse`·`prometheus`·`fake`, 능력 `push`·`pull`): `langfuse`(계정 옵션 `HOST`·`PUBLIC_KEY`·`SECRET_KEY`)는 push — `record`·`settle` 이 일 버킷을 쓴 **같은 트랜잭션**에 Outbox 행(topic `usage.export`, 멱등 키 `<키>:<사건 id>`)을 쓰고 워커가 `POST /api/public/ingestion` 으로 보낸다(바깥 실패는 행의 재시도로 흡수되고 기록·한도를 막지 않는다. 바깥 트랜잭션이 롤백되면 행도 없다). `prometheus` 는 pull — `GET /kit/usage/metrics`. 바인딩(설정·override)이 없는 키는 Outbox 행도 만들지 않는다.
+
+## 이식 `usage.import_buckets`
+
+`service.import_buckets(rows: Iterable[BucketRow], *, before: date | None = None) -> int` — 앱이 갖고 있던 옛 일 버킷 행을 데이터 마이그레이션이 옮겨 넣는 시스템 입구(지금 테넌트 문맥 안, 권한·한도 없음). **넣기만** 한다: 이미 있는 키(`date`·`subject`·`call_type`·`model`)가 하나라도 있으면 — 받은 행끼리 겹쳐도 — `Conflict` 로 통째로 취소하고 하나도 쓰지 않는다. 들어온 행은 `source="import"`, 요청 수·토큰 열을 모두 받았을 때만 `complete=true`(`BucketRow` 의 `None` 은 0 으로 넣고 거짓 — 토큰 0 은 「모름」). `before`(컷오버 날) 이후 날짜·음수는 `InvalidArgs`. **카운터는 건드리지 않고** `recompute` 는 수입 행을 건너뛴다.
 
 ## 카운터와 넘침 없음
 
@@ -285,7 +307,10 @@ record(principal, *, call_type, model, provider=None, usage=Usage(input=0, outpu
 | `usage.settle`·`release`·`expire` | 예약이 잡은 카운터 | 예약 행을 먼저 닫고 카운터·버킷을 쓴다 | 이미 닫힌 예약 `False`(아무것도 안 바뀜) | 구현 |
 | ai 호출 `ai.service.run` | `entry=call`, `call_type=ai.<용도>`(월 비용 규칙 `ai.monthly.cost`·앱이 더한 `ai.*` 규칙) | 제공자 `complete` 앞에 `reserve`(요청 1·토큰·비용 상한), 뒤에 `settle`(응답을 잃으면 예약액, 요청이 나가지 않았으면 `release`). 대체 모델은 새 예약. 바깥 `atomic` 밖에서만 | `AiRun` `budget_exceeded` + `AiBudgetExceeded`(`UsageLimitExceeded` 하위, 429 + `Retry-After`) — 제공자 호출 0 | 구현 |
 | 주기 작업 `usage.expire`·`usage.prune`·`kit_usage expire`·`prune` | — | 만료 확정·카운터 행 정리(테넌트마다) | 없는 테넌트 `CommandError` | 구현 |
-| 관리 명령 `prices-diff`·`recompute` | — | — | — | 해당 없음 — U07 |
+| `kit_usage prices-diff` | — | 원천(Slot `usage.price_source`)의 단가와 `USAGE["PRICES"]` 를 견주기만 한다(표를 고치지 않음) | `--check` 면 차이가 있을 때 종료 코드 1, 바인딩·원천 오류는 `CommandError` | 구현 |
+| `kit_usage recompute` | — | 기본 dry-run(쓰기 0), `--apply` 가 버킷마다 조건부 UPDATE. 카운터는 건드리지 않고 `source="import"`·`complete=false` 행은 건너뛴다. 한도를 부르지 않는다 | 잘못된 날짜 `CommandError`, 읽은 뒤 바뀐 버킷은 덮지 않고 보고 | 구현 |
+| `GET /kit/usage/metrics` | — | 읽기(`usage.metrics`) — 버킷 합계를 `prometheus`(pull) 어댑터가 렌더 | 401·403, 바인딩 없으면 404 | 구현 |
+| `usage.import_buckets` | — | 마이그레이션이 부르는 시스템 입구 — 넣기만, 카운터 불변 | 키가 하나라도 겹치면 `Conflict`(하나도 쓰지 않음), 컷오버 이후·음수 `InvalidArgs` | 구현 |
 
 같은 경로를 미들웨어와 `@usage_limited` 가 같은 규칙으로 두 번 세지 않게 한다 — 규칙의 `call_types` 로 가르거나 한쪽만 쓴다.
 
