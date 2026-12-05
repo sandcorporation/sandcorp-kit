@@ -1072,6 +1072,29 @@
       }
     },
     {
+      "name": "inquiry_errors_RateLimited",
+      "class": "sandcorp_kit.inquiry.errors.RateLimited",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "retry_after": 30
+      },
+      "expect": {
+        "status": 429,
+        "body": {
+          "error": "rate_limited",
+          "message": "시험 메시지",
+          "fields": {}
+        },
+        "headers": {
+          "Retry-After": "30"
+        },
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
       "name": "jobs_calls_CallNotQueued",
       "class": "sandcorp_kit.jobs.calls.CallNotQueued",
       "args": [

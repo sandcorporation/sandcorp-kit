@@ -99,7 +99,7 @@ SANDCORP_KIT = {
 | `scoped_update(qs, **values)` | `QuerySet.update` 대신. 문맥 테넌트 행만, FK 값은 같은 테넌트 행만, 테넌트 변경 거부 |
 | `scoped_bulk_update(model, objs, fields)` | `bulk_update` 대신. 모든 행이 DB 에서 문맥 테넌트 것이어야 하고 FK 대상도 같은 테넌트 |
 | `Model.unscoped(reason=…)` | 관리자 전용 우회의 유일한 길 — 테넌트로 거르지 않는 QuerySet(문맥 없어도 된다). `reason` 이 비면 `invalid_args`. 부를 때마다 감사 변경 기록 `core.unscoped` 1건(`target_type`=모델 라벨, `meta.reason`). `kit_audit` 이 없으면 설정 오류 |
-| `scoped_bulk_create(model, objs)` | `bulk_create` 대신. 테넌트가 비면 채우고, 다르면 거부, FK 대상 검사 |
+| `scoped_bulk_create(model, objs, *, ignore_conflicts=False)` | `bulk_create` 대신. 테넌트가 비면 채우고, 다르면 거부, FK 대상 검사. `ignore_conflicts` 는 유일 충돌을 무시(이미 있으면 만들지 않는다) |
 | `raw()`·`extra()`·`RawSQL` | 금지 |
 
 FK 대상 검사는 대상 행의 테넌트를 DB 에서 다시 읽어 비교한다(메모리의 객체를 믿지 않는다).
@@ -928,7 +928,7 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `Conflict` | `conflict` 409 | `OpsNotMigrated`·`IllegalTransition`(전이표)·`ProposalConflict`·`CallNotQueued`·`MessageNotQueued`·`ImportState`·`AlreadyImported`·`RevalidationFailed`·`IdentityInUse`·`LastIdentity` |
 | `NotPermitted` | `forbidden` 403 | `Unauthenticated`·`InvalidToken`·`InvalidCredentials`·`ReauthRequired`·`IdentityNotLinked`·`LoginLocked`·`InsufficientScope`·`TenantMismatch`(400)·`TenantForbidden`·`RoleProtected`·`SelfApproval`·`SessionRequired`·`RuleScopeExceedsOwner`·`AccountNotAllowed` |
 | `NeedsHuman` | `needs_human` 500 | `AiNotConfigured`·`PromptMissing` |
-| `Transient` | `unavailable` 503 | `AiUnavailable` |
+| `Transient` | `unavailable` 503 | `AiUnavailable`·`RateLimited`(문의함 — `rate_limited` 429) |
 
 `TenantError` 는 갈래가 아니라 테넌트 문맥 오류의 표지다(`NoTenantContext`·`CrossTenantReference`·`TenantMismatch`·`TenantForbidden` 이 함께 상속). `TenantMiddleware` 는 표지가 붙은 오류만 자체 거부로 답하고, 보안 기록 action 은 `tenant.resolve` 다.
 
@@ -1071,6 +1071,7 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | http | `invalid_phone` | 400 | `core.phone.InvalidPhone` |  |  |  | `core/compat/errors/http.json#core_phone_InvalidPhone` |
 | http | `outbound_refused` | 400 | `core.outbound.errors.OutboundRefused` |  |  | `reason` | `core/compat/errors/http.json#core_outbound_errors_OutboundRefused` |
 | http | `outbound_failed` | 503 | `core.outbound.errors.OutboundFailed` |  |  | `stage`·`effect`·`reason` | `core/compat/errors/http.json#core_outbound_errors_OutboundFailed` |
+| http | `rate_limited` | 429 | `inquiry.errors.RateLimited` | `Retry-After` |  |  | `core/compat/errors/http.json#inquiry_errors_RateLimited` |
 | http | `call_not_queued` | 409 | `jobs.calls.CallNotQueued` |  |  |  | `core/compat/errors/http.json#jobs_calls_CallNotQueued` |
 | http | `invalid_confirm_token` | 400 | `mcp.confirm.ConfirmRejected` |  |  |  | `core/compat/errors/http.json#mcp_confirm_ConfirmRejected` |
 | http | `message_too_long` | 400 | `notify.length.TooLong` |  |  | `bytes` | `core/compat/errors/http.json#notify_length_TooLong` |

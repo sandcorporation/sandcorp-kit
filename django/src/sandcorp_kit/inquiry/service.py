@@ -1,7 +1,8 @@
 """접수(spec/modules/inquiry.md 「접수」) — 모든 접수의 입구는 `submit` 한 곳이다.
 
-검증(본문 길이는 봉인 전 평문으로) → 저장(이름·이메일·전화·본문은 봉인) → 감사 `inquiry.submitted`
-(id 만)를 한 트랜잭션으로 한다. IP 한도·honeypot·사건은 뒤 티켓(Q03·Q04)이 이 함수 안에 더한다.
+순서: ① 바깥 `atomic` 안이면 `KitConfigError` ② IP 시도 셈(자동 커밋 — 넘으면 `RateLimited`)
+③ honeypot 이 차 있으면 저장 없이 끝 ④ 검증(본문 길이는 봉인 전 평문으로) → 저장(이름·이메일·전화·
+본문은 봉인) → 감사 `inquiry.submitted`(id 만)를 한 트랜잭션으로. 사건은 뒤 티켓(Q04)이 더한다.
 """
 
 from __future__ import annotations
@@ -10,13 +11,14 @@ import re
 from dataclasses import dataclass
 
 from django.apps import apps
-from django.db import transaction
+from django.db import connection, transaction
 
 from sandcorp_kit.core.clock import now
-from sandcorp_kit.core.errors import Rejected
+from sandcorp_kit.core.errors import KitConfigError, Rejected
 from sandcorp_kit.core.phone import InvalidPhone, parse
 from sandcorp_kit.core.principal import Principal
-from sandcorp_kit.inquiry import conf
+from sandcorp_kit.inquiry import attempts, conf
+from sandcorp_kit.inquiry.errors import RateLimited
 from sandcorp_kit.inquiry.models import Inquiry
 from sandcorp_kit.inquiry.states import INQUIRIES
 
@@ -35,6 +37,7 @@ class Submission:
     email: str = ""
     phone: str = ""
     kind: str = ""
+    honeypot: str = ""  # 사람 눈에 안 보이는 칸 — 차 있으면 봇이다
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,11 +88,24 @@ def validate(submission: Submission) -> Clean:
     return Clean(name=name, email=email, phone=canonical, body=body, kind=kind)
 
 
-def submit(submission: Submission, *, ip: str, principal: Principal | None = None) -> Inquiry:
+def submit(
+    submission: Submission, *, ip: str, principal: Principal | None = None
+) -> Inquiry | None:
     """문의 하나를 접수한다. `principal` 이 있으면 `submitter_sub` 를 채운다(없으면 익명).
 
-    `ip` 는 받아 두기만 한다 — 한도는 Q03 이 이 인자로 센다."""
-    del ip
+    `ip` 는 필수(빈 값은 `unknown` 한 칸)이고 같은 IP 가 창(기본 15분) 안에 한도(기본 5회)를 넘으면
+    `RateLimited`. honeypot 이 차 있으면 시도엔 세고 아무것도 저장하지 않은 채 None 을 돌려준다
+    (호출자는 정상과 같은 응답을 준다)."""
+    if connection.in_atomic_block and not conf.allow_atomic():
+        raise KitConfigError(
+            "inquiry.submit 은 바깥 트랜잭션(atomic) 안에서 부를 수 없다 — 시도 셈이 바깥 롤백과 "
+            "함께 사라져 한도가 무력해진다(ATOMIC_REQUESTS 앱은 뷰를 non_atomic_requests 로 둔다)"
+        )
+    retry = attempts.hit(ip)  # 자동 커밋 — 아래 접수가 롤백돼도 남는다
+    if retry is not None:
+        raise RateLimited("접수가 너무 잦다 — 잠시 뒤 다시 시도한다", retry_after=retry)
+    if submission.honeypot:
+        return None
     clean = validate(submission)
     with transaction.atomic():
         created = Inquiry(

@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
+from django.conf import settings
 from django.db import connection
 from django.test import Client
 
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
+from sandcorp_kit.inquiry.models import Inquiry
+from sandcorp_kit.inquiry.service import Submission, submit
 from sandcorp_kit.perm.models import Role
 from tests.people import login, member
 
@@ -57,3 +62,22 @@ def raw_rows() -> list[tuple[object, ...]]:
 
 def raw_text() -> str:
     return "\n".join(str(value) for row in raw_rows() for value in row)
+
+
+def inquiry_settings(
+    *, limit: Mapping[str, object] | None = None, **section: object
+) -> dict[str, Any]:
+    """`override_settings(SANDCORP_KIT=…)` 에 넘길 값 — `INQUIRY` 절을 바꾼다. `limit` 을 주면
+    `LIMIT` 절을 통째로 바꾼다(시험 설정의 `ALLOW_ATOMIC`·큰 `MAX` 도 — 필요하면 다시 적는다)."""
+    kit: dict[str, Any] = dict(settings.SANDCORP_KIT)  # Any: 설정 JSON 모양
+    merged: dict[str, Any] = {**kit.get("INQUIRY", {}), **section}
+    if limit is not None:
+        merged["LIMIT"] = dict(limit)
+    return {**kit, "INQUIRY": merged}
+
+
+def received(submission: Submission, *, ip: str, principal: Principal | None = None) -> Inquiry:
+    """`submit` 이 접수를 돌려줘야 하는 시험 — honeypot 이 아니면 None 이 아니다."""
+    made = submit(submission, ip=ip, principal=principal)
+    assert made is not None
+    return made

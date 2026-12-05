@@ -53,3 +53,22 @@ class Inquiry(TenantScoped):
 
     def __str__(self) -> str:
         return self.pk
+
+
+class SubmitAttempt(TenantScoped):
+    """접수 시도 표 — 창마다 한 행(`key` = `<IP 해시>:<창 번호>`). 원본 IP 는 어디에도 없다."""
+
+    key = models.CharField(max_length=64)
+    count = models.PositiveIntegerField(default=0)
+    expires_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [  # noqa: RUF012 — Django Meta
+            models.UniqueConstraint(fields=["tenant", "key"], name="kit_inquiry_attempt_key"),
+        ]
+        indexes = [  # noqa: RUF012 — Django Meta
+            models.Index(fields=["expires_at"], name="kit_inquiry_attempt_expires"),
+        ]
+
+    def __str__(self) -> str:
+        return self.key

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 
 import pytest
-from django.conf import settings
 from django.core.checks import run_checks
 from django.test import override_settings
 
@@ -21,9 +20,11 @@ from tests.inquiry_helpers import (
     NAME,
     PLAIN,
     Sites,
+    inquiry_settings,
     principal,
     raw_rows,
     raw_text,
+    received,
 )
 
 pytestmark = pytest.mark.django_db
@@ -36,7 +37,7 @@ def entry(**changes: str) -> Submission:
 
 
 def test_submit_seals_every_personal_column(in_hanbit: Sites) -> None:
-    made = submit(entry(), ip=IP)
+    made = received(entry(), ip=IP)
     assert (made.status, made.kind, made.submitter_sub) == ("open", "general", "")
     (row,) = raw_rows()
     sealed = [v for v in row if isinstance(v, str) and v.startswith("enc1:")]
@@ -54,11 +55,11 @@ def test_submit_seals_every_personal_column(in_hanbit: Sites) -> None:
 
 def test_member_submission_keeps_the_subject(in_hanbit: Sites) -> None:
     who = principal(in_hanbit.hanbit, sub="member-7")
-    assert submit(entry(), ip=IP, principal=who).submitter_sub == "member-7"
+    assert received(entry(), ip=IP, principal=who).submitter_sub == "member-7"
 
 
 def test_audit_row_has_no_personal_data(in_hanbit: Sites) -> None:
-    made = submit(entry(), ip=IP)
+    made = received(entry(), ip=IP)
     event = AuditEvent.objects.get(action="inquiry.submitted")
     assert (event.target_type, event.target_id) == ("inquiry", made.pk)
     dumped = json.dumps([event.changes, event.meta], ensure_ascii=False)
@@ -66,13 +67,13 @@ def test_audit_row_has_no_personal_data(in_hanbit: Sites) -> None:
 
 
 def test_email_is_lowercased_and_phone_is_canonical(in_hanbit: Sites) -> None:
-    made = submit(entry(email="  Hong@Example.COM "), ip=IP)
+    made = received(entry(email="  Hong@Example.COM "), ip=IP)
     assert (made.email, made.phone) == (EMAIL, "+821012345678")
 
 
 def test_one_contact_is_enough(in_hanbit: Sites) -> None:
-    assert submit(entry(phone=""), ip=IP).phone == ""
-    assert submit(entry(email=""), ip=IP).email == ""
+    assert received(entry(phone=""), ip=IP).phone == ""
+    assert received(entry(email=""), ip=IP).email == ""
 
 
 BAD = [
@@ -112,18 +113,17 @@ def test_every_bad_field_is_reported_at_once(in_hanbit: Sites) -> None:
 
 
 def test_body_length_is_checked_on_the_plain_text_before_sealing(in_hanbit: Sites) -> None:
-    assert submit(entry(body="가" * 4000), ip=IP).pk  # 봉인하면 열이 이보다 길다
-    with override_settings(SANDCORP_KIT={**settings.SANDCORP_KIT, "INQUIRY": {"BODY_MAX": 10}}):
-        assert submit(entry(body="가" * 10), ip=IP).pk
+    assert received(entry(body="가" * 4000), ip=IP).pk  # 봉인하면 열이 이보다 길다
+    with override_settings(SANDCORP_KIT=inquiry_settings(BODY_MAX=10)):
+        assert received(entry(body="가" * 10), ip=IP).pk
         with pytest.raises(Rejected):
             submit(entry(body="가" * 11), ip=IP)
 
 
 def test_kinds_come_from_the_setting(in_hanbit: Sites) -> None:
-    kinds = {"INQUIRY": {"KINDS": ["course", "etc"]}}
-    with override_settings(SANDCORP_KIT={**settings.SANDCORP_KIT, **kinds}):
-        assert submit(entry(kind=""), ip=IP).kind == "course"  # 비면 첫째
-        assert submit(entry(kind="etc"), ip=IP).kind == "etc"
+    with override_settings(SANDCORP_KIT=inquiry_settings(KINDS=["course", "etc"])):
+        assert received(entry(kind=""), ip=IP).kind == "course"  # 비면 첫째
+        assert received(entry(kind="etc"), ip=IP).kind == "etc"
         with pytest.raises(Rejected):
             submit(entry(kind="general"), ip=IP)
 

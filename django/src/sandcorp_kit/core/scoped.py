@@ -78,9 +78,15 @@ def scoped_bulk_update[S: TenantScoped](
 
 
 def scoped_bulk_create[S: TenantScoped](
-    model: type[S], objs: Sequence[S], batch_size: int | None = None
+    model: type[S],
+    objs: Sequence[S],
+    batch_size: int | None = None,
+    *,
+    ignore_conflicts: bool = False,
 ) -> list[S]:
-    """`bulk_create` 의 테넌트 판. 테넌트가 비었으면 문맥 테넌트로 채운다."""
+    """`bulk_create` 의 테넌트 판. 테넌트가 비었으면 문맥 테넌트로 채운다.
+
+    `ignore_conflicts` 는 유일 충돌을 무시한다(이미 있으면 만들지 않는다)."""
     tenant = current_tenant()
     for obj in objs:
         if obj.tenant_id is None:
@@ -89,5 +95,7 @@ def scoped_bulk_create[S: TenantScoped](
             raise CrossTenantReference("tenant: 문맥 테넌트와 다른 테넌트로 만들 수 없다")
     check_references(model, tenant.pk, objs)
     manager = model._default_manager
-    created = manager.bulk_create(objs, batch_size=batch_size)  # check_tenancy: allow — 위 검사 뒤
+    created = manager.bulk_create(  # check_tenancy: allow — 위 검사 뒤
+        objs, batch_size=batch_size, ignore_conflicts=ignore_conflicts
+    )
     return cast(list[S], created)
