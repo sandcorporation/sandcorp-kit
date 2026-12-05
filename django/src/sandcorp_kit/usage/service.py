@@ -85,14 +85,20 @@ def record(
     key = {"date": local_date(moment), "subject": who, "call_type": call_type, "model": name}
     with lock_to_transient(), transaction.atomic():
         add(UsageBucket, key, deltas)
-        counters.observe(call_type, name, at=moment)
+        counters.observe(call_type, name, at=moment, subject=who)
     return Recorded(cost_usd=spent, unpriced=spent is None)
 
 
 def check(
-    principal: Principal, *, call_type: str, model: str = "", at: datetime | None = None
+    principal: Principal,
+    *,
+    call_type: str,
+    model: str = "",
+    subject: str | None = None,
+    at: datetime | None = None,
 ) -> None:
     """읽기만 한다(소비 없음) — `entry=call` 요청 수 규칙을 다음 한 건이 넘으면
-    `UsageLimitExceeded`. 확정은 뒤의 `record` 의 몫이다."""
+    `UsageLimitExceeded`(soft 는 막지 않는다). 확정은 뒤의 `record` 의 몫이다. `subject` 는
+    `scope=subject` 규칙이 읽는다."""
     _guard(principal)
-    counters.check(call_type, model, at=at)
+    counters.check(call_type, model, at=at, subject=subject or "")

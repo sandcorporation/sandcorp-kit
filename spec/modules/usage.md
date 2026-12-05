@@ -1,8 +1,8 @@
 # usage — 사용량·한도
 
-설계 근거는 `docs/design.md` M17. 오류 계약표는 [`core.md`](core.md) 「오류」, 이벤트는 [`events.md`](../events.md).
+설계 근거는 design.md M17. 오류 계약표는 [`core.md`](core.md) 「오류」, 이벤트는 [`events.md`](../events.md).
 
-Django 앱 `sandcorp_kit.usage`(라벨 `kit_usage`). 호출 하나를 일 버킷에 쌓고(`record`), 한도 규칙의 카운터로 막는다(`@usage_limited`·`check`). 이 문서는 **지금 구현된 범위**를 적는다 — 분·월·누적 창, 주체·용도·모델·키 범위, 토큰·비용 측정값, soft 모드, 테넌트별 값, 예약·정산, HTTP 조회는 뒤 티켓에서 이 문서에 더해진다(M17 절 참고).
+Django 앱 `sandcorp_kit.usage`(라벨 `kit_usage`). 호출 하나를 일 버킷에 쌓고(`record`), 한도 규칙의 카운터로 막는다(`@usage_limited`·`check`). 이 문서는 **지금 구현된 범위**를 적는다 — 토큰·비용 측정값, 테넌트별 값, 예약·정산, HTTP 조회는 뒤 티켓에서 이 문서에 더해진다(M17 절 참고).
 
 ## 설정
 
@@ -16,12 +16,19 @@ SANDCORP_KIT = {
         "RULES": [                                # 새 규칙 또는 같은 key 의 필드 덮어쓰기
             {"key": "chat.tenant.day", "limit": 50},
         ],
+        "REQUESTS_BACKEND": "db",                 # 분 창 요청 수 규칙의 길: "db"(기본) | "cache"
+        "HTTP": {"ROUTES": [                      # UsageGuardMiddleware 의 경로 표
+            {"prefix": "/api/chat", "call_type": "chat",
+             "keys": {"visitor": "header:X-Visitor-Id", "ip": "ip"}},
+        ]},
     },
 }
 ```
 
 - 모르는 `TZ` 는 `KitConfigError`. 설정은 호출마다 읽는다.
-- 시스템 검사 `kit_usage.E001`: 규칙 선언 하나마다 — `key` 형식(`<영역>.<이름>…` 소문자)·겹침, `limit`(0 이상 정수), 모르는 칸, 이 판이 받는 값 밖의 `scope`·`measure`·`window`·`mode`·`entry`, `entry` 를 요청 수가 아닌 규칙에 씀, `call_types`·`models` 글롭 형식. 메시지에 규칙 `key`.
+- 시스템 검사 `kit_usage.E001`: 규칙 선언 하나마다 — `key` 형식(`<영역>.<이름>…` 소문자)·겹침, `limit`(0 이상 정수), 모르는 칸, 이 판이 받는 값 밖의 `scope`·`measure`·`window`·`mode`·`entry`, `entry` 를 요청 수가 아닌 규칙에 씀, 분 창에 요청 수가 아닌 측정값, `key:` 범위에 `entry=http` 가 아님·`key:<이름>` 의 이름 형식, `model` 범위에 `entry=http`, `call_types`·`models` 글롭 형식. 메시지에 규칙 `key`.
+- `kit_usage.E002`: `REQUESTS_BACKEND` 는 `db`·`cache` 중 하나. `cache` 는 상태 백엔드 `cache` 포트가 공유 백엔드(`redis`)일 때만 — 프로세스 안 `memory` 는 `DEBUG` 에서만 받는다.
+- `kit_usage.E003`: `USAGE["HTTP"]["ROUTES"]` 항목 — `prefix`(`/` 로 시작)·`call_type`(비지 않은 문자열)·`keys`(`{이름: 출처}`, 출처는 `ip`·`user`·`header:<이름>`)·모르는 칸.
 
 ## 데이터 모델
 
@@ -45,7 +52,7 @@ SANDCORP_KIT = {
 
 ### UsageCounter — 한도를 읽는 카운터
 
-`(tenant, rule_key, scope_key, window_key)` 유일(`kit_usage_counter_key`). `scope_key` 는 범위의 값(`tenant` 범위는 `"-"`), `window_key` 는 창 키(일 창은 `YYYY-MM-DD`), `used`(BigInteger — 요청 수. 비용 규칙이 생기면 micro-USD 정수), `window_end`(창이 끝나는 순간, UTC). 행은 처음 쓸 때 만든다.
+`(tenant, rule_key, scope_key, window_key)` 유일(`kit_usage_counter_key`). `scope_key` 는 범위의 값(아래 「범위」), `window_key` 는 창 키(아래 「창」), `used`(BigInteger — 요청 수. 비용 규칙이 생기면 micro-USD 정수), `window_end`(창이 끝나는 순간, UTC. 누적 창은 `NULL`). 행은 처음 쓸 때 만든다.
 
 **카운터가 한도의 정본이고 버킷은 보고용이다** — 한도 판정은 카운터만 보고 버킷에서 카운터를 다시 만들지 않는다.
 
@@ -61,7 +68,16 @@ SANDCORP_KIT = {
 
 ## 창
 
-이 판은 **일 창**만 받는다. 날짜는 `USAGE["TZ"]`(기본 `Asia/Seoul`) 달력이고, 창 키는 `YYYY-MM-DD`, 창 끝은 그 시간대의 다음 날 0시. 시각은 코어 `Clock` 만 쓴다. `Retry-After` = 창 끝까지 올림 초(최소 1). 벡터: `spec/vectors/usage/window.json`.
+`window` 는 `minute`·`day`·`month`·`total`. 모두 고정 창이고 시각은 코어 `Clock` 만 쓴다. `Retry-After` = 창 끝까지 올림 초(최소 1), **누적 창은 끝이 없어 `Retry-After` 를 내지 않는다**.
+
+| 창 | 키 | 끝 | 쓰는 측정값 |
+|---|---|---|---|
+| `minute` | `m<에포크 분>` | 다음 분 0초 | 요청 수만(토큰·비용은 호출이 끝나야 안다) |
+| `day` | `YYYY-MM-DD` | `USAGE["TZ"]` 의 다음 날 0시 | 전부 |
+| `month` | `YYYY-MM` | `USAGE["TZ"]` 의 다음 달 1일 0시 | 전부 |
+| `total` | `-` | 없음(`window_end` NULL) | 전부 |
+
+날짜·달은 `USAGE["TZ"]`(기본 `Asia/Seoul`) 달력이다 — 서울 2/28 23:59:59 는 2월, 3/1 00:00:00 은 3월. 벡터: `spec/vectors/usage/window.json`(분·일·월·누적 경계, 서울 자정·달 경계·윤일 포함).
 
 ## 한도 규칙
 
@@ -69,22 +85,48 @@ SANDCORP_KIT = {
 
 | 칸 | 이 판이 받는 값 |
 |---|---|
-| `scope` | `tenant` |
+| `scope` | `tenant`·`subject`·`call_type`·`model`·`key:<이름>`(아래 「범위」) |
 | `measure` | `requests` |
-| `window` | `day` |
-| `mode` | `hard`(넘으면 막음) |
+| `window` | `minute`·`day`·`month`·`total` |
+| `mode` | `hard`(넘으면 막음)·`soft`(막지 않고 센다 — 아래 「soft」) |
 | `entry` | `http` 또는 `call`(요청 수 규칙만, 생략하면 `call`) |
 | `call_types`·`models` | 글롭(`fnmatch`, 생략하면 전부). `models` 는 `provider:model` 이름과 맞춘다 |
 
 선언은 코드와 설정에서 온다. 코드는 앱의 `usage.py` 에서 `sandcorp_kit.usage.rules.declare(...)` 로 Registry `usage.rules` 에 등록(앱 적재 때 자동으로 읽는다. 같은 `key` 를 다른 값으로 또 선언하면 `RegistryConflict`), 설정은 `USAGE["RULES"]`. 겹친 `key` 는 **설정이 필드 단위로 이긴다**. 효과 규칙은 `key` 순서다. 한도 값은 호출마다 읽는다 — 읽기 순서의 자리는 `limit_of(rule)` 하나다(뒤 티켓이 테넌트 값을 앞에 더한다).
 
-**한 규칙은 한 입구에서만 센다.** `entry=http` 규칙은 `@usage_limited` 만 올리고, `entry=call` 규칙은 `record`(올림)·`check`(읽기)만 건드린다.
+**한 규칙은 한 입구에서만 센다.** `entry=http` 규칙은 `UsageGuardMiddleware`·`@usage_limited` 만 올리고, `entry=call` 규칙은 `record`(올림)·`check`(읽기)만 건드린다.
+
+### 범위
+
+한 규칙이 범위 값마다 따로 센다 — 카운터 행의 `scope_key` 가 그 값이다.
+
+| `scope` | `scope_key` | 값의 출처 | 입구 |
+|---|---|---|---|
+| `tenant` | `-` | 현재 테넌트 | 모두 |
+| `subject` | `kind:id`, 주체가 없으면 `-` | 호출의 주체(`Principal`) | 모두 |
+| `call_type` | 호출의 `call_type` | `call_type` | 모두 |
+| `model` | `provider:model` | `record`·`check` 의 모델 | `entry=call` 만 |
+| `key:<이름>` | 그 키의 값(120자를 넘으면 `h:<해시>`) | 경로 표 `keys`·`@usage_limited(keys=)` | `entry=http` 만 |
+
+`key:<이름>` 규칙의 키 값이 호출에 없으면(헤더 없음·빈 값) hard 규칙은 **닫힌 쪽**으로 — `LimitKeyMissing`(400 `limit_key_missing`, `extra.rule`)이고 **아무 카운터도 올리지 않는다**(키를 빠뜨려 한도를 피하지 못한다). soft 규칙은 건너뛰고 운영 로그만 남긴다. 키 값의 출처: `ip`(감사 모듈의 신뢰 프록시 규칙 `AUDIT["TRUSTED_PROXIES"]` 으로만 얻은 주소 — 날 `X-Forwarded-For` 를 읽지 않는다. 행에는 원문이 아니라 `ip:<해시>` 를 쓴다)·`user`(`kind:sub`)·`header:<이름>`. `call_types`·`models` 글롭은 이 범위와 별개로 **어떤 호출을 세는지** 를 좁힌다(`call_type` 범위에 `call_types` 가 없으면 모든 용도를 용도별로 센다).
+
+### soft
+
+`mode="soft"` 는 막지 않고 센다 — 카운터를 올릴 뿐 429 도 `check` 거절도 없다. 한도를 넘으면 경보를 **창마다 한 번** 낸다(Django 신호 `usage.signals.limit_warned` + 운영 로그; 받는 쪽 오류는 호출을 막지 않는다). DB 길의 soft 경보 기록·이벤트 이름은 U03. 한 호출에서 hard 가 막으면 같은 호출의 soft 카운터도 함께 롤백된다.
 
 ## 카운터와 넘침 없음
 
-`@usage_limited` 의 소비는 조건부 UPDATE 한 문장이다: `UPDATE counter SET used = used + 1 WHERE <키> AND used < :limit`. 영향 0행이면 행이 없거나 한도에 닿은 것이다 — 행이 있으면 초과, 없으면 세이브포인트 안 `INSERT`(유일 위반이면 있는 것으로 보고 넘어감) 뒤 한 번 더 한다. 행 잠금이 같은 카운터의 동시 소비를 한 줄로 세우므로 **동시 호출의 합이 한도를 넘을 수 없다**(PostgreSQL·MySQL 에서 경합 시험). 한 호출에 맞는 카운터가 여럿이면 한 `atomic` 안에서 규칙 `key` 순서로 올리고 하나라도 막히면 통째로 롤백한다(거절된 시도는 한도를 쓰지 않는다).
+`@usage_limited` 의 소비는 조건부 UPDATE 한 문장이다: `UPDATE counter SET used = used + 1 WHERE <키> AND used < :limit`. 영향 0행이면 행이 없거나 한도에 닿은 것이다 — 행이 있으면 초과, 없으면 세이브포인트 안 `INSERT`(유일 위반이면 있는 것으로 보고 넘어감) 뒤 한 번 더 한다. 행 잠금이 같은 카운터의 동시 소비를 한 줄로 세우므로 **동시 호출의 합이 한도를 넘을 수 없다**(PostgreSQL·MySQL 에서 경합 시험). 한 호출에 맞는 카운터가 여럿이면 한 `atomic` 안에서 `(규칙 key, scope_key)` 순서로 올리고(같은 순서라 교착이 줄어든다) 하나라도 막히면 통째로 롤백한다(거절된 시도는 한도를 쓰지 않는다). 동시 호출 시험(PostgreSQL·MySQL): 한도 7·5 두 카운터를 20 이 동시에 올리면 통과 정확히 5 건, 두 카운터 모두 5.
 
 `record` 는 이미 일어난 호출이라 조건 없이 더한다(막지 못한다). `check` 는 읽기만 한다.
+
+## 고빈도 요청 제한 길 (`REQUESTS_BACKEND="cache"`)
+
+분 창 요청 수 규칙(훅 `BACKEND_CACHE` 가 켜졌을 때 `window=minute` 인 것)은 DB 가 아니라 `KitCache.incr` 로 센다. 키 `usage:<테넌트>:<규칙 key>:<scope_key>:<창 키>`, TTL = 60초 + 여유 60초. 고정 창이라 **거절된 시도도 센다**(DB 길은 롤백으로 세지 않는다). 일·월·누적 창은 늘 DB 다. 한 호출에 둘이 섞이면 DB 카운터를 먼저, 캐시를 같은 `atomic` 의 마지막에 올린다.
+
+- **캐시 오류**: hard 규칙은 닫힌 쪽 — `UsageUnavailable`(503 `usage_unavailable`, `Retry-After: 1`)이고 같은 호출의 DB 쪽은 롤백된다. **DB 로 대신 세지 않는다**(정본이 둘이 되는 것을 막는다). soft 규칙은 통과(경보만 건너뜀). 어느 쪽이든 운영 로그. `record` 는 오류를 삼킨다(이미 일어난 호출).
+- **soft** 는 이 길에서 429 를 내지 않고, 넘으면 경보를 창마다 한 번 낸다(`KitCache.add("usage:warned:<키>")` 가 참인 호출 한 번).
+- 시작 점검 `kit_usage.E002` 가 공유 캐시가 아닌 설정을 막는다.
 
 ## 기록 `record`
 
@@ -107,24 +149,32 @@ record(principal, *, call_type, model, provider=None, usage=Usage(input=0, outpu
 
 | 입구 | 걸리는 규칙 | 방식 | 초과 시 | 상태 |
 |---|---|---|---|---|
-| 뷰 데코레이터 `@usage_limited(call_type)` | `entry=http` 요청 수 | 위 조건부 UPDATE. 권한 검사(`require_scope`)보다 **안쪽**에 둔다(권한 없는 호출이 한도를 쓰지 않게). 동기 함수만 | `UsageLimitExceeded` — 감싼 함수는 부르지 않음 | 구현 |
+| HTTP 미들웨어 `UsageGuardMiddleware` | `entry=http`, 경로 표 `call_type` | 경로 접두(가장 긴 것)에 맞으면 한 번 올린다. 인증·테넌트 미들웨어 **뒤**. 권한 검사보다 앞이라 권한 없는 요청도 센다 | 429 + `Retry-After`(뷰 안 부름), 키 없음 400, 캐시 오류 503 | 구현 |
+| 뷰 데코레이터 `@usage_limited(call_type, subject=, keys=)` | `entry=http` 요청 수 | 위 조건부 UPDATE. 권한 검사(`require_scope`)보다 **안쪽**에 둔다(권한 없는 호출이 한도를 쓰지 않게). 동기 함수만. `subject`·`keys` 는 인자에서 값을 꺼내는 함수(생략하면 요청·`ToolContext` 에서) | `UsageLimitExceeded` — 감싼 함수는 부르지 않음 | 구현 |
+| MCP 도구 | `entry=http` 요청 수 | 도구 핸들러에 `@usage_limited`(`ToolContext.principal` 이 주체) | `isError` 결과 `usage_limit_exceeded` | 구현 |
 | `usage.check` 직접 | `entry=call` 요청 수 | 읽기만(소비 없음) | `UsageLimitExceeded` | 구현 |
 | `usage.record` 직접 | `entry=call` 요청 수 | 버킷 + 카운터 조건 없이 더함 | 막지 않음(관측 전용) | 구현 |
-| HTTP 미들웨어 `UsageGuardMiddleware` | `entry=http` | — | — | 해당 없음 — U02 |
-| 뷰 데코레이터의 `subject=`·`keys=`·MCP 도구 | `entry=http` | — | — | 해당 없음 — U02 |
 | `usage.reserve` 직접 | 전부 | — | — | 해당 없음 — U04 |
 | ai 호출 `ai.service.run` | 전부 | — | — | 해당 없음 — U05 |
 | 값 쓰기 `set_limit` | — | — | — | 해당 없음 — U03 |
 | 관리 명령·주기 작업 | — | — | — | 해당 없음 — U04·U07 |
 
+같은 경로를 미들웨어와 `@usage_limited` 가 같은 규칙으로 두 번 세지 않게 한다 — 규칙의 `call_types` 로 가르거나 한쪽만 쓴다.
+
 ## 오류
 
-`UsageLimitExceeded(Rejected)` — `code="usage_limit_exceeded"`, HTTP 429, `headers()` 가 `Retry-After`(창이 끝날 때까지 올림 초, 최소 1). 같은 입력을 지금 다시 보내면 같은 결과(창이 끝나야 달라진다)라 `Rejected` 이고 워커는 재시도로 바꾸지 않는다. `extra` 는 `rule`·`window` 뿐이다 — 한도 값·사용량은 응답에 내지 않는다. 계약표 행·벡터: `core.md` 「오류」, `spec/vectors/core/compat/errors/http.json#usage_errors_UsageLimitExceeded`.
+`UsageLimitExceeded(Rejected)` — `code="usage_limit_exceeded"`, HTTP 429, `headers()` 가 `Retry-After`(창이 끝날 때까지 올림 초, 최소 1). 같은 입력을 지금 다시 보내면 같은 결과(창이 끝나야 달라진다)라 `Rejected` 이고 워커는 재시도로 바꾸지 않는다. `extra` 는 `rule`·`window` 뿐이다 — 한도 값·사용량은 응답에 내지 않는다. 누적 창은 `Retry-After` 가 없다. 계약표 행·벡터: `core.md` 「오류」, `spec/vectors/core/compat/errors/http.json#usage_errors_UsageLimitExceeded`.
+
+`LimitKeyMissing(Rejected)` — `code="limit_key_missing"`, 400, `extra.rule`. 같은 입력은 같은 결과라 `Rejected`.
+
+`UsageUnavailable(Transient)` — `code="usage_unavailable"`, 503, `Retry-After: 1`(고정). 캐시 길 hard 규칙의 캐시 오류. 일시 오류라 호출자가 다시 시도할 수 있다. 벡터: `http.json#usage_errors_LimitKeyMissing`·`#usage_errors_UsageUnavailable`.
 
 ## 데모(예제 앱)
 
-`POST /api/chat`(`@usage_limited("chat")`, 스코프 `booking.read`) — 규칙 `chat.tenant.day`(테넌트당 하루 20번, `entry=http`)가 센다. 답한 뒤 앱이 `usage.record`(fake 모델 `demo-small`)로 호출 하나를 일 버킷에 쌓는다. 규칙 선언은 예제 앱 `booking/usage.py`.
+`POST /api/chat`(`@usage_limited("chat")`, 스코프 `booking.read`) — 규칙 `chat.tenant.day`(테넌트당 하루 20번, `entry=http`)가 센다. 답한 뒤 앱이 `usage.record`(fake 모델 `demo-small`)로 호출 하나를 일 버킷에 쌓는다.
+
+채팅 경로 앞문: 경로 표 `/api/chat`(`call_type="chat.edge"`, 키 `visitor`=`X-Visitor-Id` 헤더, `ip`)에 규칙 `chat.visitor.minute`(방문자당 분당 3)·`chat.tenant.minute`(테넌트당 분당 10)·`chat.ip.minute`(IP 당 분당 60)가 걸린다 — 방문자는 4번째 호출부터, 테넌트는 11번째부터 429. `X-Visitor-Id` 가 없으면 400 `limit_key_missing`. 신뢰 프록시 설정이 없으면 날 `X-Forwarded-For` 는 무시된다. 규칙 선언은 예제 앱 `booking/usage.py`, 경로 표는 `config/settings.py`.
 
 ## 시험 기준
 
-위치 `django/tests/usage/`. 벡터(`usage/cost`·`usage/window`), 기록·단가 없는 모델·막지 않음·입력 검사, 규칙 합치기·`kit_usage.E001`, 입구마다 성공·거부, 테넌트 격리, 마이그레이션 되돌림, 경합(PostgreSQL·MySQL 에서 `record` 20 동시 → 합 20, 한도 N 에 동시 M 호출 → 정확히 N 통과; SQLite 는 순차 시험만).
+위치 `django/tests/usage/`. 벡터(`usage/cost`·`usage/window`), 기록·단가 없는 모델·막지 않음·입력 검사, 규칙 합치기·`kit_usage.E001`·`E002`·`E003`, 범위·창·soft(`test_usage_scopes`), 입구마다 성공·거부(`test_entrances`·`test_usage_http`·`test_usage_mcp`), 캐시 길(`test_usage_cache` — 캐시 오류 닫힘·soft 한 번 경보·거절도 셈), 여러 카운터의 순서·롤백(`test_usage_atomic`), 테넌트 격리, 마이그레이션 되돌림, 경합(PostgreSQL·MySQL 에서 `record` 20 동시 → 합 20, 한도 N 에 동시 M 호출 → 정확히 N 통과, 두 카운터 동시 → 둘 다 정확히; SQLite 는 순차 시험만).

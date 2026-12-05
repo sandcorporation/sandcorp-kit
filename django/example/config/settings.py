@@ -45,6 +45,8 @@ MIDDLEWARE = [
     "sandcorp_kit.auth.resource.BearerMiddleware",
     "sandcorp_kit.core.middleware.TenantMiddleware",
     "sandcorp_kit.perm.effective.ScopeMiddleware",
+    # 경로 표(`USAGE["HTTP"]["ROUTES"]`)의 요청 수 한도 — 테넌트·인증 미들웨어 뒤.
+    "sandcorp_kit.usage.middleware.UsageGuardMiddleware",
 ]
 ROOT_URLCONF = "config.urls"
 TEMPLATES = [
@@ -218,6 +220,17 @@ SANDCORP_KIT = {
         "PRICES": {
             "fake:demo-small": {"input": 3, "output": 15, "cached": 0.3},
             "fake:demo-backup": {"input": 1, "output": 5},
+        },
+        # 채팅 앞문 — 방문자·IP 키는 `key:<이름>` 범위 규칙(`booking/usage.py`)이 읽는다. IP 는 감사
+        # 신뢰 프록시 규칙(`AUDIT["TRUSTED_PROXIES"]`)으로만 얻는다(날 `X-Forwarded-For` 무시).
+        "HTTP": {
+            "ROUTES": [
+                {
+                    "prefix": "/api/chat",
+                    "call_type": "chat.edge",
+                    "keys": {"visitor": "header:X-Visitor-Id", "ip": "ip"},
+                }
+            ]
         },
     },
     # 바깥 구현 자리(M0.1). 공개 데모는 `DEMO_MODE=1` — 모든 알림 채널이 fake 이고 fake 아닌

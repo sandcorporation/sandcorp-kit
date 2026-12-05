@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from typing import NoReturn
 
 from django.conf import settings
 from django.test import override_settings
@@ -36,3 +37,35 @@ def usage_rules(
         override_settings(SANDCORP_KIT=kit),
     ):
         yield
+
+
+class BrokenCache:
+    """모든 호출이 실패하는 `KitCache`(Redis 가 끊긴 상황)."""
+
+    def _down(self, *args: object, **kwargs: object) -> NoReturn:
+        raise ConnectionError("cache down")
+
+    get = set = add = delete = incr = _down
+
+
+@contextmanager
+def shared_cache(*, broken: bool = False) -> Iterator[None]:
+    """분 창 요청 수 규칙을 `KitCache`(프로세스 안 `memory`)로 센다 — `broken` 이면 캐시가 끊겼다.
+    설정 `USAGE["REQUESTS_BACKEND"]="cache"` 는 `usage_rules(config=...)` 가 넣는다."""
+    from unittest.mock import patch
+
+    from sandcorp_kit.core import state
+
+    with override_settings(KIT_STATE_BACKEND="memory"):
+        state.reset()
+        try:
+            if broken:
+                with patch("sandcorp_kit.usage.cachepath.kit_cache", lambda: BrokenCache()):
+                    yield
+            else:
+                yield
+        finally:
+            state.reset()
+
+
+CACHE = {"REQUESTS_BACKEND": "cache"}

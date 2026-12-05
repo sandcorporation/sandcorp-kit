@@ -1,8 +1,9 @@
 """입구 표(spec/modules/usage.md 「입구」) — 입구마다 성공·거부 시험.
 
-이 판(U01)에 있는 입구: 뷰 데코레이터 `@usage_limited`, `usage.check`, `usage.record`.
-나머지 입구는 아래 `LATER` 가 어느 티켓에서 생기는지 적는다 — 그 티켓이 시험을 더하며 표에서 뺀다.
-새 입구를 더하려면 표(`spec/modules/usage.md`)와 이 파일에 먼저 더한다.
+`ENTRANCES` 가 입구 → (성공 시험, 거부 시험) 이다. 표(`spec/modules/usage.md`)에 구현으로 적힌
+입구는 모두 여기 있어야 하고, 가리키는 시험이 실제로 있어야 한다. 아직 없는 입구는 `LATER` 가
+어느 티켓에서 생기는지 적는다 — 그 티켓이 시험을 더하며 표에서 뺀다.
+새 입구는 표와 이 파일에 먼저 더한다.
 """
 
 from __future__ import annotations
@@ -25,11 +26,34 @@ from tests.usage_helpers import NOON, principal, usage_rules
 pytestmark = pytest.mark.django_db
 
 SPEC = Path(__file__).resolve().parents[3] / "spec" / "modules" / "usage.md"
+HERE = Path(__file__).resolve().parent
+
+# 입구 → (성공 시험, 거부 시험) — `파일::시험 이름`
+ENTRANCES = {
+    "HTTP 미들웨어 `UsageGuardMiddleware`": (
+        "test_usage_http.py::test_middleware_passes_then_answers_429_with_retry_after_and_skips_the_view",
+        "test_usage_http.py::test_middleware_reads_the_visitor_header_and_closes_without_it",
+    ),
+    "뷰 데코레이터 `@usage_limited(call_type, subject=, keys=)`": (
+        "test_entrances.py::test_decorator_passes_until_the_limit_then_429",
+        "test_usage_http.py::test_decorator_reads_subject_and_keys_from_the_request",
+    ),
+    "MCP 도구": (
+        "test_usage_mcp.py::test_mcp_tool_passes_then_returns_a_usage_limit_error_result",
+        "test_usage_mcp.py::test_mcp_tool_passes_then_returns_a_usage_limit_error_result",
+    ),
+    "`usage.check` 직접": (
+        "test_entrances.py::test_check_passes_below_and_rejects_at_the_limit",
+        "test_entrances.py::test_check_passes_below_and_rejects_at_the_limit",
+    ),
+    "`usage.record` 직접": (
+        "test_entrances.py::test_record_succeeds_and_is_never_rejected",
+        "test_entrances.py::test_record_succeeds_and_is_never_rejected",
+    ),
+}
 
 # 입구 → 해당 없음인 이유(이 티켓에는 없는 입구)
 LATER = {
-    "HTTP 미들웨어 `UsageGuardMiddleware`": "해당 없음 — U02",
-    "뷰 데코레이터의 `subject=`·`keys=`·MCP 도구": "해당 없음 — U02",
     "ai 호출 `ai.service.run`": "해당 없음 — U05",
     "`usage.reserve` 직접": "해당 없음 — U04",
     "관리 명령·주기 작업": "해당 없음 — U04·U07",
@@ -133,3 +157,16 @@ def test_not_applicable_entrances_are_named_in_the_spec() -> None:
     for entrance, reason in LATER.items():
         assert entrance in text, entrance
         assert reason in text, reason
+
+
+def test_every_implemented_entrance_points_at_existing_tests() -> None:
+    for entrance, tests in ENTRANCES.items():
+        for ref in tests:
+            name, test = ref.split("::")
+            assert f"def {test}(" in (HERE / name).read_text(encoding="utf-8"), (entrance, ref)
+
+
+def test_implemented_entrances_are_marked_in_the_spec_table() -> None:
+    rows = [line for line in SPEC.read_text(encoding="utf-8").splitlines() if line.startswith("|")]
+    implemented = {row.split("|")[1].strip() for row in rows if row.rstrip().endswith("| 구현 |")}
+    assert implemented == set(ENTRANCES)

@@ -1,4 +1,4 @@
-"""벡터 `usage/cost.json`·`usage/window.json` — 비용·단가 조회·일 창."""
+"""벡터 `usage/cost.json`·`usage/window.json` — 비용·단가 조회·창(분·일·월·누적)."""
 
 from __future__ import annotations
 
@@ -50,14 +50,14 @@ def test_cost_vector(case: Case) -> None:
     assert got == case["expect"]
 
 
-@pytest.mark.parametrize("case", cases(WINDOW, {"at"}))
+@pytest.mark.parametrize("case", cases(WINDOW, {"at", "window"}))
 def test_window_vector(case: Case) -> None:
     at = datetime.fromisoformat(case["at"])
     with override_settings(SANDCORP_KIT=_kit(WINDOW)):
-        window = windows.window_of("day", at)
+        window = windows.window_of(case.get("window", "day"), at)
         got = {
             "key": window.key,
-            "end": window.end.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "end": None if window.end is None else window.end.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "retry_after": windows.retry_after(window, at),
         }
     assert got == case["expect"]

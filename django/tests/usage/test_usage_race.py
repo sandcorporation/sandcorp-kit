@@ -147,3 +147,29 @@ def test_concurrent_consumes_never_exceed_the_limit(hanbit: Tenant) -> None:
     assert [r for r in results if r is not None] == []
     assert (outcomes.count("pass"), outcomes.count("block")) == (limit, THREADS - limit)
     assert used == limit
+
+
+def test_concurrent_multi_counter_consumes_roll_back_as_a_whole(hanbit: Tenant) -> None:
+    """두 카운터(한도 7·5)를 한 호출에서 올린다 — 5 번째 뒤의 시도는 앞 카운터를 올렸다가 되돌린다.
+    통과 5 건이면 두 카운터 모두 정확히 5 다(한쪽만 오른 시도가 남지 않는다)."""
+    wide = Rule("a.tenant.day", limit=7, entry="http")
+    narrow = Rule("b.tenant.month", limit=5, window="month", entry="http")
+    outcomes: list[str] = []
+    lock = threading.Lock()
+
+    def consume() -> None:
+        try:
+            counters.consume(ENTRY_HTTP, "chat")
+            verdict = "pass"
+        except UsageLimitExceeded:
+            verdict = "block"
+        with lock:
+            outcomes.append(verdict)
+
+    with usage_rules(wide, narrow):
+        results = _parallel(hanbit, consume)
+        with with_tenant(hanbit):
+            used = {c.rule_key: c.used for c in UsageCounter.objects.all()}
+    assert [r for r in results if r is not None] == []
+    assert (outcomes.count("pass"), outcomes.count("block")) == (5, THREADS - 5)
+    assert used == {"a.tenant.day": 5, "b.tenant.month": 5}

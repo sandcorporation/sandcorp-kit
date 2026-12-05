@@ -1908,6 +1908,49 @@
         "security": false,
         "signal": 1
       }
+    },
+    {
+      "name": "usage_errors_LimitKeyMissing",
+      "class": "sandcorp_kit.usage.errors.LimitKeyMissing",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "rule": "chat.visitor.minute"
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "limit_key_missing",
+          "message": "시험 메시지",
+          "fields": {},
+          "rule": "chat.visitor.minute"
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
+      "name": "usage_errors_UsageUnavailable",
+      "class": "sandcorp_kit.usage.errors.UsageUnavailable",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {},
+      "expect": {
+        "status": 503,
+        "body": {
+          "error": "usage_unavailable",
+          "message": "시험 메시지",
+          "fields": {}
+        },
+        "headers": {
+          "Retry-After": "1"
+        },
+        "security": false,
+        "signal": 1
+      }
     }
   ]
 }

@@ -1,10 +1,11 @@
-"""오류 — `UsageLimitExceeded`(spec/modules/usage.md 「오류」, 계약표 `core.md`)."""
+"""오류 — `UsageLimitExceeded`·`LimitKeyMissing`·`UsageUnavailable`(spec/modules/usage.md 「오류」,
+계약표 `core.md`)."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 
-from sandcorp_kit.core.errors import FieldErrors, Rejected
+from sandcorp_kit.core.errors import FieldErrors, Rejected, Transient
 
 
 class UsageLimitExceeded(Rejected):
@@ -12,7 +13,7 @@ class UsageLimitExceeded(Rejected):
 
     같은 입력을 지금 다시 보내면 같은 결과(창이 끝나야 달라진다)라 `Rejected` 이고 워커는
     재시도로 바꾸지 않는다. `extra` 는 `rule`·`window` 뿐이다 — 한도 값·사용량은 응답에 내지
-    않는다.
+    않는다. 누적 창은 끝이 없어 `Retry-After` 가 없다(`retry_after=None`).
     """
 
     code = "usage_limit_exceeded"
@@ -36,3 +37,48 @@ class UsageLimitExceeded(Rejected):
 
     def headers(self) -> dict[str, str]:
         return {} if self.retry_after is None else {"Retry-After": str(self.retry_after)}
+
+
+class LimitKeyMissing(Rejected):
+    """맞는 `key:<이름>` 규칙의 키 값이 호출에 없다 — 400 `limit_key_missing`.
+
+    빠뜨려서 한도를 우회하지 못하게 hard 규칙은 닫힌 쪽(거절)으로 간다. 같은 입력을 다시 보내도
+    같은 결과라 `Rejected`. `extra` 는 `rule` 뿐이다.
+    """
+
+    code = "limit_key_missing"
+    status = 400
+
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        rule: str = "",
+        code: str | None = None,
+        fields: FieldErrors | None = None,
+        extra: Mapping[str, str] | None = None,
+    ) -> None:
+        merged = {"rule": rule} if rule else {}
+        merged.update(extra or {})
+        super().__init__(message, code=code, fields=fields, extra=merged)
+
+
+class UsageUnavailable(Transient):
+    """캐시 길 hard 규칙의 캐시 오류 — 503 `usage_unavailable` + `Retry-After: 1`(고정).
+
+    DB 로 대신 세지 않고(정본이 둘이 되는 것을 막는다) 닫힌 쪽으로 거절한다.
+    일시 오류라 `Transient`.
+    """
+
+    code = "usage_unavailable"
+    status = 503
+
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        code: str | None = None,
+        fields: FieldErrors | None = None,
+        extra: Mapping[str, str] | None = None,
+    ) -> None:
+        super().__init__(message, code=code, fields=fields, extra=extra, retry_after=1)

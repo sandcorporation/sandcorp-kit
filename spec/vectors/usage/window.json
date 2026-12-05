@@ -1,14 +1,23 @@
 {
   "vector": "usage/window",
   "spec": "spec/modules/usage.md#창",
-  "description": "일 창 — 날짜는 USAGE[\"TZ\"](기본 Asia/Seoul) 달력, 창 키는 YYYY-MM-DD, 끝은 그 시간대의 다음 날 0시(UTC 로 적음). Retry-After 는 창 끝까지 올림 초(최소 1)",
+  "description": "창 — 분(에포크 분)·일·월(USAGE[\"TZ\"](기본 Asia/Seoul) 달력)·누적. 키: m<에포크 분>·YYYY-MM-DD·YYYY-MM·-. 끝은 UTC 로 적고(누적은 null), Retry-After 는 창 끝까지 올림 초(최소 1, 누적은 null — 헤더 없음). `window` 를 생략하면 day",
   "fixtures": {"tz": "Asia/Seoul"},
   "cases": [
-    {"name": "noon", "at": "2026-03-10T03:00:00Z", "expect": {"key": "2026-03-10", "end": "2026-03-10T15:00:00Z", "retry_after": 43200}},
-    {"name": "utc_date_differs_from_local_date", "at": "2026-03-09T16:00:00Z", "expect": {"key": "2026-03-10", "end": "2026-03-10T15:00:00Z", "retry_after": 82800}},
-    {"name": "last_second_of_day", "at": "2026-03-10T14:59:59Z", "expect": {"key": "2026-03-10", "end": "2026-03-10T15:00:00Z", "retry_after": 1}},
-    {"name": "fraction_rounds_up", "at": "2026-03-10T14:59:58.500Z", "expect": {"key": "2026-03-10", "end": "2026-03-10T15:00:00Z", "retry_after": 2}},
-    {"name": "midnight_starts_next_day", "at": "2026-03-10T15:00:00Z", "expect": {"key": "2026-03-11", "end": "2026-03-11T15:00:00Z", "retry_after": 86400}},
-    {"name": "month_boundary", "at": "2026-03-31T15:00:00Z", "expect": {"key": "2026-04-01", "end": "2026-04-01T15:00:00Z", "retry_after": 86400}}
+    {"name": "noon", "window": "day", "at": "2026-03-10T03:00:00Z", "expect": {"key": "2026-03-10", "end": "2026-03-10T15:00:00Z", "retry_after": 43200}},
+    {"name": "utc_date_differs_from_local_date", "window": "day", "at": "2026-03-09T16:00:00Z", "expect": {"key": "2026-03-10", "end": "2026-03-10T15:00:00Z", "retry_after": 82800}},
+    {"name": "last_second_of_day", "window": "day", "at": "2026-03-10T14:59:59Z", "expect": {"key": "2026-03-10", "end": "2026-03-10T15:00:00Z", "retry_after": 1}},
+    {"name": "fraction_rounds_up", "window": "day", "at": "2026-03-10T14:59:58.500Z", "expect": {"key": "2026-03-10", "end": "2026-03-10T15:00:00Z", "retry_after": 2}},
+    {"name": "midnight_starts_next_day", "window": "day", "at": "2026-03-10T15:00:00Z", "expect": {"key": "2026-03-11", "end": "2026-03-11T15:00:00Z", "retry_after": 86400}},
+    {"name": "month_boundary", "window": "day", "at": "2026-03-31T15:00:00Z", "expect": {"key": "2026-04-01", "end": "2026-04-01T15:00:00Z", "retry_after": 86400}},
+    {"name": "minute_mid", "window": "minute", "at": "2026-03-10T03:00:30Z", "expect": {"key": "m29551860", "end": "2026-03-10T03:01:00Z", "retry_after": 30}},
+    {"name": "minute_boundary_starts_next", "window": "minute", "at": "2026-03-10T03:01:00Z", "expect": {"key": "m29551861", "end": "2026-03-10T03:02:00Z", "retry_after": 60}},
+    {"name": "minute_fraction_rounds_up", "window": "minute", "at": "2026-03-10T03:00:59.500Z", "expect": {"key": "m29551860", "end": "2026-03-10T03:01:00Z", "retry_after": 1}},
+    {"name": "month_mid", "window": "month", "at": "2026-03-10T03:00:00Z", "expect": {"key": "2026-03", "end": "2026-03-31T15:00:00Z", "retry_after": 1857600}},
+    {"name": "month_utc_month_differs_from_local_month", "window": "month", "at": "2026-02-28T15:00:00Z", "expect": {"key": "2026-03", "end": "2026-03-31T15:00:00Z", "retry_after": 2678400}},
+    {"name": "month_last_second_in_kst", "window": "month", "at": "2026-02-28T14:59:59Z", "expect": {"key": "2026-02", "end": "2026-02-28T15:00:00Z", "retry_after": 1}},
+    {"name": "month_year_rollover", "window": "month", "at": "2026-12-15T00:00:00Z", "expect": {"key": "2026-12", "end": "2026-12-31T15:00:00Z", "retry_after": 1436400}},
+    {"name": "month_year_rollover_boundary", "window": "month", "at": "2026-12-31T15:00:00Z", "expect": {"key": "2027-01", "end": "2027-01-31T15:00:00Z", "retry_after": 2678400}},
+    {"name": "total_has_no_end", "window": "total", "at": "2026-03-10T03:00:00Z", "expect": {"key": "-", "end": null, "retry_after": null}}
   ]
 }

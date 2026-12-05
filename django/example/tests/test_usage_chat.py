@@ -26,8 +26,8 @@ from sandcorp_kit.usage.models import UsageBucket, UsageCounter
 from tests.people import login, member
 from tests.shared_rows import shared_fixture
 
-HANBIT = {"X-Tenant": "hanbit"}
-DAON = {"X-Tenant": "daon"}
+HANBIT = {"X-Tenant": "hanbit", "X-Visitor-Id": "visitor-1"}  # 채팅 앞문이 방문자 키를 읽는다
+DAON = {"X-Tenant": "daon", "X-Visitor-Id": "visitor-1"}
 NOON = datetime(2026, 3, 10, 3, 0, tzinfo=UTC)  # 서울 12:00
 
 
@@ -75,6 +75,10 @@ def _enter_world(rows: Rows) -> Iterator[World]:
 
 
 world = shared_fixture(_build_world, _enter_world, name="world")
+
+
+def _visitor(name: str) -> dict[str, str]:
+    return {**HANBIT, "X-Visitor-Id": name}
 
 
 def _system(tenant: Tenant) -> Principal:
@@ -190,8 +194,8 @@ def test_no_price_table_entry_still_serves_the_chat(world: World) -> None:
 
 def test_denied_and_anonymous_calls_do_not_use_the_limit(world: World) -> None:
     with use_clock(FixedClock(NOON)), _limit(1):
-        assert world.outsider.post("/api/chat", headers=HANBIT).status_code == 403
-        assert Client().post("/api/chat", headers=HANBIT).status_code in (401, 403)
+        assert world.outsider.post("/api/chat", headers=_visitor("v-out")).status_code == 403
+        assert Client().post("/api/chat", headers=_visitor("v-anon")).status_code in (401, 403)
         assert (
             world.teacher.post("/api/chat", headers=HANBIT).status_code == 200
         )  # 한도는 안 닳았다
@@ -203,4 +207,100 @@ def test_only_post(world: World) -> None:
     with use_clock(FixedClock(NOON)):
         assert world.teacher.get("/api/chat", headers=HANBIT).status_code == 405
     with with_tenant(world.hanbit):
-        assert UsageCounter.objects.count() == 0
+        # 앞문(경로 표)은 메서드를 가리지 않고 센다. 막힌 메서드가 뷰의 일 한도를 쓰지는 않는다.
+        assert not UsageCounter.objects.filter(rule_key="chat.tenant.day").exists()
+
+
+# --- 채팅 앞문(경로 표 `/api/chat`): 방문자 분당 3·테넌트 분당 10·IP ---------------------
+
+
+def _chat(client: Client, visitor: str = "visitor-1", **extra: str) -> int:
+    headers = {**HANBIT, "X-Visitor-Id": visitor, **extra}
+    return client.post("/api/chat", headers=headers).status_code
+
+
+def test_fourth_call_of_one_visitor_within_a_minute_is_429(world: World) -> None:
+    with use_clock(FixedClock(NOON)):
+        codes = [_chat(world.teacher) for _ in range(3)]
+        blocked = world.teacher.post("/api/chat", headers=HANBIT)
+    assert codes == [200, 200, 200]
+    assert blocked.status_code == 429
+    assert blocked["Retry-After"] == "60"  # NOON 은 분 경계 — 다음 분까지 60초
+    body = blocked.json()
+    assert (body["error"], body["rule"], body["window"]) == (
+        "usage_limit_exceeded",
+        "chat.visitor.minute",
+        "minute",
+    )
+    with with_tenant(world.hanbit):
+        assert UsageBucket.objects.get().requests == 3  # 막힌 요청은 뷰까지 가지 않았다
+
+
+def test_another_visitor_is_not_blocked_but_the_tenant_minute_limit_counts_all(
+    world: World,
+) -> None:
+    with use_clock(FixedClock(NOON)):
+        passed = [_chat(world.teacher, f"v{n}") for n in range(10)]
+        eleventh = world.teacher.post("/api/chat", headers=_visitor("v10"))
+    assert passed == [200] * 10
+    assert eleventh.status_code == 429
+    assert eleventh.json()["rule"] == "chat.tenant.minute"
+
+
+def test_the_minute_window_resets_and_other_tenants_are_separate(world: World) -> None:
+    with use_clock(FixedClock(NOON)):
+        assert [_chat(world.teacher) for _ in range(4)] == [200, 200, 200, 429]
+        assert world.daon_teacher.post("/api/chat", headers=DAON).status_code == 200
+    with use_clock(FixedClock(datetime(2026, 3, 10, 3, 1, tzinfo=UTC))):
+        assert _chat(world.teacher) == 200
+
+
+def test_missing_visitor_header_is_closed_with_limit_key_missing(world: World) -> None:
+    with use_clock(FixedClock(NOON)):
+        reply = world.teacher.post("/api/chat", headers={"X-Tenant": "hanbit"})
+    assert reply.status_code == 400
+    assert reply.json()["error"] == "limit_key_missing"
+    with with_tenant(world.hanbit):
+        assert UsageCounter.objects.count() == 0  # 아무 카운터도 올리기 전에 닫혔다
+
+
+def _ip_limit(limit: int, trusted: list[str] | None = None) -> override_settings:
+    kit = dict(settings.SANDCORP_KIT)
+    kit["USAGE"] = {
+        **cast(dict[str, object], kit["USAGE"]),
+        "RULES": [{"key": "chat.ip.minute", "limit": limit}],
+    }
+    audit = {**cast(dict[str, object], kit["AUDIT"])}
+    if trusted is None:
+        audit.pop("TRUSTED_PROXIES", None)
+    else:
+        audit["TRUSTED_PROXIES"] = trusted
+    kit["AUDIT"] = audit
+    return override_settings(SANDCORP_KIT=kit)
+
+
+def test_raw_x_forwarded_for_does_not_change_the_ip_key(world: World) -> None:
+    """프록시를 믿지 않으면 헤더로 주소를 바꿔 한도를 피할 수 없다."""
+    with use_clock(FixedClock(NOON)), _ip_limit(2):
+        codes = [
+            _chat(world.teacher, f"v{n}", **{"X-Forwarded-For": f"203.0.113.{n}"}) for n in range(3)
+        ]
+    assert codes == [200, 200, 429]
+
+
+def test_x_forwarded_for_counts_only_behind_a_trusted_proxy(world: World) -> None:
+    with use_clock(FixedClock(NOON)), _ip_limit(2, trusted=["127.0.0.0/8"]):
+        codes = [
+            _chat(world.teacher, f"v{n}", **{"X-Forwarded-For": f"203.0.113.{n}"}) for n in range(3)
+        ]
+        again = _chat(world.teacher, "v9", **{"X-Forwarded-For": "203.0.113.0"})
+        same = _chat(world.teacher, "v8", **{"X-Forwarded-For": "203.0.113.0"})
+    assert codes == [200, 200, 200]  # 신뢰 프록시 뒤라 주소마다 따로 센다
+    assert (again, same) == (200, 429)  # 같은 주소가 셋째
+    with with_tenant(world.hanbit):
+        keys = list(
+            UsageCounter.objects.filter(rule_key="chat.ip.minute").values_list(
+                "scope_key", flat=True
+            )
+        )
+    assert all(key.startswith("ip:") and "203.0.113" not in key for key in keys)  # 주소 원문 없음

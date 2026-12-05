@@ -4,8 +4,9 @@
 `USAGE_RULES` 에 등록)와 설정(`USAGE["RULES"]` — 새 규칙 또는 같은 `key` 의 값 덮어쓰기)에서
 오고, 겹친 `key` 는 설정이 이긴다(필드 단위로 덮는다).
 
-이 판이 받는 값은 `SUPPORTED` 가 정한다 — 범위 `tenant`, 측정값 `requests`, 창 `day`, 모드
-`hard`. 선언 검사 `kit_usage.E001` 이 그 밖의 값을 거절하고, 뒤 티켓이 이 표를 넓힌다.
+이 판이 받는 값은 `SUPPORTED` 가 정한다 — 범위 `tenant`·`subject`·`call_type`·`model`·`key:<이름>`,
+측정값 `requests`, 창 `minute`·`day`·`month`·`total`, 모드 `hard`·`soft`. 선언 검사
+`kit_usage.E001` 이 그 밖의 값을 거절하고, 뒤 티켓이 이 표를 넓힌다.
 """
 
 from __future__ import annotations
@@ -22,20 +23,26 @@ from sandcorp_kit.usage.conf import usage_settings
 from sandcorp_kit.usage.windows import WINDOWS
 
 TENANT = "tenant"
+SUBJECT = "subject"
+CALL_TYPE = "call_type"
+MODEL = "model"
+KEY_PREFIX = "key:"
 REQUESTS = "requests"
 HARD = "hard"
+SOFT = "soft"
 ENTRY_HTTP = "http"
 ENTRY_CALL = "call"
 
 SUPPORTED: Mapping[str, frozenset[str]] = {
-    "scope": frozenset({TENANT}),
+    "scope": frozenset({TENANT, SUBJECT, CALL_TYPE, MODEL}),  # + `key:<이름>`(`KEY_SCOPE`)
     "measure": frozenset({REQUESTS}),
     "window": WINDOWS,
-    "mode": frozenset({HARD}),
+    "mode": frozenset({HARD, SOFT}),
     "entry": frozenset({ENTRY_HTTP, ENTRY_CALL}),
 }
 _DEFAULTS = {"scope": TENANT, "measure": REQUESTS, "window": "day", "mode": HARD}
 _KEY = re.compile(r"[a-z][a-z0-9_]*(\.[a-z0-9_]+)+")
+KEY_NAME = re.compile(r"[a-z][a-z0-9_]*")
 _GLOB = re.compile(r"[\w.:\-*?\[\]/]+")
 
 
@@ -58,6 +65,11 @@ class Rule:
     def __post_init__(self) -> None:
         if self.entry is None and self.measure == REQUESTS:
             object.__setattr__(self, "entry", ENTRY_CALL)
+
+    @property
+    def key_name(self) -> str | None:
+        """`key:<이름>` 범위의 이름(다른 범위는 `None`)."""
+        return self.scope[len(KEY_PREFIX) :] if self.scope.startswith(KEY_PREFIX) else None
 
     def counts(self, call_type: str, model: str) -> bool:
         """이 규칙이 세는 호출인가 — `call_types`·`models` 글롭(생략하면 전부)."""
@@ -83,20 +95,48 @@ def problems(raw: Mapping[str, object]) -> list[str]:
     limit = raw.get("limit")
     if not isinstance(limit, int) or isinstance(limit, bool) or limit < 0:
         found.append(f"규칙 {name}: limit 은 0 이상의 정수여야 한다({limit!r})")
-    for field_name in ("scope", "measure", "window", "mode"):
+    found += _scope_problems(name, raw)
+    for field_name in ("measure", "window", "mode"):
         value = raw.get(field_name, _DEFAULTS[field_name])
         if value not in SUPPORTED[field_name]:
             found.append(
                 f"규칙 {name}: {field_name} {value!r} — 받는 값 {sorted(SUPPORTED[field_name])}"
             )
+    measure = raw.get("measure", REQUESTS)
+    if raw.get("window", "day") == "minute" and measure != REQUESTS:
+        found.append(f"규칙 {name}: 분 창은 요청 수 규칙만 쓴다(토큰·비용은 호출이 끝나야 안다)")
     entry = raw.get("entry")
     if entry is not None and entry not in SUPPORTED["entry"]:
         found.append(f"규칙 {name}: entry {entry!r} — 받는 값 {sorted(SUPPORTED['entry'])}")
-    elif entry is not None and raw.get("measure", REQUESTS) != REQUESTS:
+    elif entry is not None and measure != REQUESTS:
         found.append(f"규칙 {name}: entry 는 요청 수 규칙에만 쓴다")
     for field_name in ("call_types", "models"):
         found += _glob_problems(name, field_name, raw.get(field_name))
     return found
+
+
+def _scope_problems(name: str, raw: Mapping[str, object]) -> list[str]:
+    scope = raw.get("scope", _DEFAULTS["scope"])
+    entry = raw.get("entry") or ENTRY_CALL
+    if isinstance(scope, str) and scope in SUPPORTED["scope"]:
+        if scope == MODEL and entry == ENTRY_HTTP:
+            return [
+                f"규칙 {name}: model 범위는 entry=call 규칙에만 쓴다(HTTP 입구는 모델을 모른다)"
+            ]
+        return []
+    if isinstance(scope, str) and scope.startswith(KEY_PREFIX):
+        found: list[str] = []
+        if not KEY_NAME.fullmatch(scope[len(KEY_PREFIX) :]):
+            found.append(f"규칙 {name}: 키 이름이 틀렸다 {scope!r} — key:<소문자 이름>")
+        if raw.get("measure", REQUESTS) != REQUESTS:
+            found.append(f"규칙 {name}: key: 범위는 요청 수 규칙에만 쓴다")
+        if entry != ENTRY_HTTP:
+            found.append(
+                f"규칙 {name}: key: 범위는 entry=http 규칙에만 쓴다(호출 입구는 키를 받지 않는다)"
+            )
+        return found
+    allowed = [*sorted(SUPPORTED["scope"]), f"{KEY_PREFIX}<이름>"]
+    return [f"규칙 {name}: scope {scope!r} — 받는 값 {allowed}"]
 
 
 def _glob_problems(name: str, field_name: str, value: object) -> list[str]:
