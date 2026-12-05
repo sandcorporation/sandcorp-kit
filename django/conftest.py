@@ -91,34 +91,46 @@ def pytest_runtest_makereport(
 _security_writes_seen = 0
 
 
-@pytest.hookimpl(trylast=True)
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    """무작위 순서(`--random-order`)를 켜도 pytest-django 의 순서(Django 와 같다: 롤백 시험 →
-    transactional 시험 → DB 안 쓰는 시험)는 지킨다 — transactional 시험의 flush 가 마이그레이션 자료
-    (`kit_core_opssettings` 전역 행 등)를 지우므로 그 뒤에 도는 롤백 시험이 이 행에 기대면 안 된다.
-    섞는 것은 그 묶음 안에서만이다(안정 정렬이라 섞이지 않은 실행에서는 아무것도 바꾸지 않는다)."""
+def _db_rank(item: pytest.Item) -> int:
+    """0 롤백 시험 · 1 transactional 시험 · 2 DB 안 쓰는 시험."""
     from django.test import TestCase, TransactionTestCase
 
-    def rank(item: pytest.Item) -> int:
-        cls = getattr(item, "cls", None)
-        if cls is not None and issubclass(cls, TransactionTestCase):
-            return 0 if issubclass(cls, TestCase) else 1
-        marker = item.get_closest_marker("django_db")
-        names = getattr(item, "fixturenames", [])
-        transactional = "transactional_db" in names or "live_server" in names
-        uses_db = "db" in names
-        if marker is not None:
-            uses_db = True
-            args = {**dict(zip(("transaction", "reset_sequences"), marker.args, strict=False))}
-            args.update(marker.kwargs)
-            transactional = transactional or bool(
-                args.get("transaction") or args.get("reset_sequences")
-            )
-        if transactional:
-            return 1
-        return 0 if uses_db else 2
+    cls = getattr(item, "cls", None)
+    if cls is not None and issubclass(cls, TransactionTestCase):
+        return 0 if issubclass(cls, TestCase) else 1
+    marker = item.get_closest_marker("django_db")
+    names = getattr(item, "fixturenames", [])
+    transactional = "transactional_db" in names or "live_server" in names
+    uses_db = "db" in names
+    if marker is not None:
+        uses_db = True
+        args = {**dict(zip(("transaction", "reset_sequences"), marker.args, strict=False))}
+        args.update(marker.kwargs)
+        transactional = transactional or bool(
+            args.get("transaction") or args.get("reset_sequences")
+        )
+    if transactional:
+        return 1
+    return 0 if uses_db else 2
 
-    items.sort(key=rank)
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """DB 를 안 쓰는 시험을 맨 앞에 둔다 — CI 는 DB 기동·덤프 싣기가 끝나길 기다려야 하는데
+    (MySQL 8.0 은 시험 시작이 PostgreSQL 보다 10초 늦다) 그 동안 DB 없는 시험을 먼저 돌린다.
+    무작위 순서(`--random-order`)를 켜도 pytest-django 의 순서(Django 와 같다: 롤백 시험 →
+    transactional 시험)는 지킨다 — transactional 시험의 flush 가 마이그레이션 자료
+    (`kit_core_opssettings` 전역 행 등)를 지우므로 그 뒤에 도는 롤백 시험이 이 행에 기대면 안 된다.
+    섞는 것은 그 묶음 안에서만이다(안정 정렬이라 섞이지 않은 실행에서는 아무것도 바꾸지 않는다)."""
+    # 문서를 렌더링하는 시험은 apt 설치(`_await_documents_runtime`)를 기다리니 맨 뒤에 둔다.
+    items.sort(
+        key=lambda item: (
+            2 if _renders_documents(item) else -1 if (rank := _db_rank(item)) == 2 else rank
+        )
+    )
+
+
+_db_awaited = False
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -368,6 +380,13 @@ def pytest_runtest_protocol(
     `pytest-timeout`(시험 하나 10초)의 시계가 돌기 전에 기다려, 무작위 순서로 문서 시험이 일찍 와도
     기다림이 시험 시간에 들지 않는다(#192). 설치가 실패했으면 여기서는 넘기고, 렌더러 자식을 띄우는
     자리의 문이 그 시험을 실패시킨다."""
+    global _db_awaited
+    if not _db_awaited and _db_rank(item) != 2:
+        # DB 를 쓰는 첫 시험 앞에서 DB 기동·덤프 싣기를 기다린다 — DB 없는 시험이 그 동안 먼저 돈다
+        # (`pytest_collection_modifyitems`). MySQL 8.0 은 기동이 PostgreSQL 보다 10초 늦다(#161).
+        _db_awaited = True
+        _wait_db_port()
+        _await_file(os.environ.get("KIT_TEST_DB_TEMPLATE_STATUS"), _DB_BUILD_SECONDS)
     if _renders_documents(item):
         with contextlib.suppress(RuntimeError):
             _await_documents_runtime()
@@ -699,12 +718,8 @@ def _wait_db_port() -> float:
 
 
 def pytest_collection_finish(session: pytest.Session) -> None:
-    """DB 기동을 수집이 끝난 뒤 시험 밖에서 기다린다. 시험 DB 를 만드는 첫 시험의 준비에서 기다리면
-    시험 하나의 시간 한도(10초)에 걸린다 — 느린 러너의 MySQL 8.0 은 기동에 30초가 든다(#161)."""
-    _wait_db_port()
+    """DB 기동 기다리기는 DB 를 쓰는 첫 시험 앞으로 미뤘다(`pytest_runtest_protocol`)."""
     if not session.config.option.collectonly:
-        # 되살리기·미리 만들기(migrate)를 기다리는 것도 시험 밖에서 — 위와 같은 까닭이다.
-        _await_file(os.environ.get("KIT_TEST_DB_TEMPLATE_STATUS"), _DB_BUILD_SECONDS)
         _load_urlconf()
     _quiet_gc()
     if not session.config.option.collectonly:

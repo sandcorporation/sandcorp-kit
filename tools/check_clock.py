@@ -66,9 +66,8 @@ def python_files(paths: Iterable[Path]) -> Iterator[Path]:
             if root.is_file()
             else sorted(p for p in root.rglob("*.py") if "node_modules" not in p.parts)
         ):
-            if path.parts[-2:] in _ALLOWED_FILES:
-                continue
-            yield path
+            if path.parts[-2:] not in _ALLOWED_FILES:
+                yield path
 
 
 def _call_name(func: ast.expr) -> str | None:
@@ -108,15 +107,26 @@ def check_tree(tree: ast.Module, path: str) -> list[Violation]:
     return found
 
 
-def check_paths(paths: Iterable[Path]) -> list[Violation]:
+def parse_paths(paths: Iterable[Path]) -> dict[Path, tuple[str, ast.Module]]:
+    """파일 원문·구문 트리 — 시험이 세션에 한 번 읽어 검사끼리 나눠 쓴다(`check_parsed`)."""
+    sources = {path: path.read_text(encoding="utf-8") for path in python_files(paths)}
+    return {path: (text, ast.parse(text, filename=str(path))) for path, text in sources.items()}
+
+
+def check_parsed(parsed: dict[Path, tuple[str, ast.Module]]) -> list[Violation]:
     violations: list[Violation] = []
-    for path in python_files(paths):
-        text = path.read_text(encoding="utf-8")
+    for path, (text, tree) in parsed.items():
+        if path.parts[-2:] in _ALLOWED_FILES:
+            continue
         lines = text.splitlines()
-        for violation in check_tree(ast.parse(text, filename=str(path)), str(path)):
+        for violation in check_tree(tree, str(path)):
             if not _ALLOW_REASON.search(lines[violation.line - 1]):
                 violations.append(violation)
     return sorted(violations)
+
+
+def check_paths(paths: Iterable[Path]) -> list[Violation]:
+    return check_parsed(parse_paths(paths))
 
 
 def main(argv: Sequence[str]) -> int:
