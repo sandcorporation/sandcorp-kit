@@ -1,10 +1,14 @@
 # 공개 데모를 운영 서버에 올리는 겹침 파일: 미리 구운 이미지를 받아 쓴다(운영 서버에서는 빌드하지 않는다).
 #   docker compose -f ops/django/compose.yml -f ops/django/compose.public.yml -f ops/django/compose.demo.yml up -d --no-build --wait
 # 보통은 ops/django/deploy-demo.sh 가 부른다. TLS·도메인은 서버 앞단 프록시의 일이라 caddy 는 올리지 않는다
-# (프로필 proxy 에 두었다). 앱은 서버 안(127.0.0.1)에서만 열린다. 이미지는 KIT_IMAGE 로 준다.
+# (프로필 proxy 에 두었다). 앱 포트는 KIT_DEMO_BIND(기본 127.0.0.1)에만 열린다 — 모든 인터페이스(0.0.0.0)로 열지 않는다.
+# 이미지는 KIT_IMAGE, 서비스가 읽는 환경 파일은 KIT_ENV_FILE(.env 의 절대 경로, deploy-demo.sh 가 준다)로 준다.
 x-demo-image: &demo-image
   build: !reset null
   pull_policy: missing
+  # 체크아웃이 아니라 배포 폴더(KIT_DEMO_DIR)의 .env 를 쓴다.
+  env_file: !override
+    - ${KIT_ENV_FILE:?KIT_ENV_FILE 이 필요하다(서비스가 읽을 .env 경로)}
 
 services:
   migrate:
@@ -14,7 +18,7 @@ services:
     <<: *demo-image
     image: ${KIT_IMAGE:?KIT_IMAGE 가 필요하다(받을 데모 이미지)}
     ports:
-      - "127.0.0.1:${KIT_DEMO_PORT:-18700}:8000"
+      - "${KIT_DEMO_BIND:-127.0.0.1}:${KIT_DEMO_PORT:-18700}:8000"
   worker:
     <<: *demo-image
     image: ${KIT_IMAGE:?KIT_IMAGE 가 필요하다(받을 데모 이미지)}
