@@ -2,13 +2,14 @@
 # 공개 데모 이미지를 받아 교체한다: 받기 → 데이터베이스 → 마이그레이션·시드·데모 점검 → 교체 → 헬스 확인.
 # 헬스가 실패하면 앞에 떠 있던 이미지로 되돌린다. 운영 서버에서는 빌드하지 않는다.
 # Jenkinsfile(sandcorpDeploy)이 배포 에이전트에서 부른다. compose 파일은 체크아웃(이 스크립트 옆)의 것이고,
-# 설정(비밀값)은 DEPLOY_DIR(Jenkins 설정, 없으면 이 스크립트 폴더)의 .env 를 compose 에 --env-file 로 넘긴다.
+# 설정(비밀값)은 KIT_DEMO_DIR(Jenkins 전역 변수, 필수 — 기본값 없음)의 .env 를 compose 에 --env-file 로 넘긴다.
+# 다른 앱이 쓰는 전역 변수와 섞이지 않게 이 앱 전용 이름만 읽는다.
 #
 #   APP_IMAGE=<이미지 참조> ops/django/deploy-demo.sh      (Jenkins 가 준다. KIT_IMAGE 도 된다)
 #   ops/django/deploy-demo.sh <이미지 참조>                 예) <레지스트리>/<이름>:<커밋 sha>
 #
 # 환경 변수(모두 선택, .env 에 있어도 된다):
-#   DEPLOY_DIR       .env 가 있는 폴더(기본 이 스크립트 폴더)
+#   KIT_DEMO_DIR     (필수) .env 가 있는 폴더 — 비면 교체 전에 1 로 멈춘다
 #   KIT_PROJECT      compose 프로젝트 이름(기본 kit-demo). 바꾸면 떠 있는 묶음과 다른 묶음이 생긴다.
 #   KIT_DEMO_BIND    앱 포트를 여는 호스트 주소(기본 127.0.0.1). 모든 인터페이스(0.0.0.0)는 거부한다.
 #   KIT_DEMO_PORT    앱 포트(기본 18700)
@@ -25,9 +26,10 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 image="${1:-${APP_IMAGE:-${KIT_IMAGE:-}}}"
 [ -n "$image" ] || { echo "이미지 참조가 없다(APP_IMAGE 또는 첫 인자)" >&2; exit 1; }
 case "$image" in *[[:space:]]*) echo "이미지 참조에 공백이 있다" >&2; exit 1 ;; esac
-envdir="$(cd "${DEPLOY_DIR:-$here}" 2>/dev/null && pwd)" || { echo "DEPLOY_DIR 에 들어갈 수 없다" >&2; exit 1; }
+[ -n "${KIT_DEMO_DIR:-}" ] || { echo "KIT_DEMO_DIR 이 비었다" >&2; exit 1; }
+envdir="$(cd "$KIT_DEMO_DIR" 2>/dev/null && pwd)" || { echo "KIT_DEMO_DIR 에 들어갈 수 없다" >&2; exit 1; }
 envfile="$envdir/.env"
-[ -f "$envfile" ] || { echo "DEPLOY_DIR 에 .env 가 없다" >&2; exit 1; }
+[ -f "$envfile" ] || { echo "KIT_DEMO_DIR 에 .env 가 없다" >&2; exit 1; }
 
 export KIT_PROJECT="${KIT_PROJECT:-kit-demo}"
 # compose 의 서비스 env_file 도 같은 파일을 쓴다(compose.demo.yml).

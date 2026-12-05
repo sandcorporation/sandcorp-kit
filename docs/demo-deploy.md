@@ -22,12 +22,12 @@ main push ─┬─ PR 검사(pr-check.yml)  ─┐
 배포는 `Jenkinsfile`(공용 라이브러리 `sandcorpDeploy`, 이름 `Kit Demo`)이 production push 로 돈다. 이미지 확인은 라이브러리가 하고(`APP_IMAGE` = 올릴 이미지:커밋 sha), 올리는 순서는 `ops/django/deploy-demo.sh` 에 있다. 손으로 돌릴 때도 같다:
 
 ```sh
-APP_IMAGE=ghcr.io/<소유자>/sandcorp-kit-demo:<커밋 sha> DEPLOY_DIR=<.env 가 있는 폴더> ops/django/deploy-demo.sh   # 이미지 참조는 첫 인자로도 줄 수 있다
+APP_IMAGE=ghcr.io/<소유자>/sandcorp-kit-demo:<커밋 sha> KIT_DEMO_DIR=<.env 가 있는 폴더> ops/django/deploy-demo.sh   # 이미지 참조는 첫 인자로도 줄 수 있다
 ```
 
 받기 → 데이터베이스 → `migrate`(시드·`kit_check --deploy`·`kit_check --demo`) → `app`·`worker`·`watchdog` 교체 → `/healthz` 확인. 앱이 프로세스 하나(가짜 저장소가 프로세스 메모리)라 겹쳐 띄울 수 없어 교체 중 몇 초는 응답이 없다. 교체 뒤 헬스가 실패하면 앞에 떠 있던 이미지로 되돌린다(`autoRollback` 은 쓰지 않는다 — 되돌림은 스크립트가 한다). 마이그레이션은 되돌리지 않는다.
 
-**설정 위치.** compose 파일은 Jenkins 체크아웃(워크스페이스)의 것이고, 비밀값 `.env` 는 `DEPLOY_DIR`(없으면 스크립트 폴더)의 `.env` 다. Jenkins 의 `DEPLOY_DIR` 은 다른 앱이 쓰는 전역 변수라 `Jenkinsfile` 이 읽지 않고, Jenkins 전역 변수 `KIT_DEMO_DIR` 을 읽어 `withEnv` 로 스크립트에 `DEPLOY_DIR=$KIT_DEMO_DIR` 로 넘긴다(`KIT_DEMO_DIR` 이 비면 `Jenkinsfile` 이 멈춘다). 스크립트가 그 파일을 `docker compose --env-file` 로 넘기고 서비스의 `env_file` 도 같은 파일을 가리키게 한다(`KIT_ENV_FILE`, `compose.demo.yml`). `.env` 가 없으면 아무것도 바꾸기 전에 종료 코드 1 로 멈춘다. Jenkins 전역 변수 `DEPLOY_AGENT`(배포 에이전트 라벨)·`KIT_DEMO_DIR` 의 값은 파일에 적지 않는다.
+**설정 위치.** compose 파일은 Jenkins 체크아웃(워크스페이스)의 것이고, 비밀값 `.env` 는 Jenkins 전역 변수 `KIT_DEMO_DIR` 폴더의 `.env` 다(기본값 없음). Jenkins 의 `DEPLOY_DIR` 은 다른 앱이 쓰는 전역 변수라 읽지 않는다. 전역 변수는 모든 `sh` 단계에 그대로 보이므로 스크립트가 `KIT_DEMO_DIR` 을 직접 읽는다(`Jenkinsfile` 은 `KIT_DEMO_DIR`·`DEPLOY_AGENT` 가 비면 멈추고, 스크립트는 `KIT_DEMO_DIR` 이 비면 교체 전 1 로 멈춘다). 스크립트가 그 파일을 `docker compose --env-file` 로 넘기고 서비스의 `env_file` 도 같은 파일을 가리키게 한다(`KIT_ENV_FILE`, `compose.demo.yml`). `.env` 가 없으면 아무것도 바꾸기 전에 종료 코드 1 로 멈춘다. Jenkins 전역 변수 `DEPLOY_AGENT`(배포 에이전트 라벨)·`KIT_DEMO_DIR` 의 값은 파일에 적지 않는다.
 
 | 종료 코드 | 뜻 |
 |---|---|

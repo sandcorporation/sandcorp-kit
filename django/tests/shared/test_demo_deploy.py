@@ -170,7 +170,10 @@ def _script() -> str:
 def test_deploy_script_reads_env_from_deploy_dir_and_passes_it_to_compose() -> None:
     text = _script()
 
-    assert 'envfile="$envdir/.env"' in text and 'envdir="$(cd "${DEPLOY_DIR:-$here}"' in text
+    assert 'envfile="$envdir/.env"' in text and 'envdir="$(cd "$KIT_DEMO_DIR"' in text
+    assert (
+        "DEPLOY_DIR" not in text
+    )  # 다른 앱이 쓰는 전역 변수 — 읽지 않고 스크립트 폴더로도 떨어지지 않는다
     assert 'docker compose --env-file "$envfile"' in text
     assert '-f "$here/compose.yml"' in text  # compose 파일은 체크아웃의 것
     assert 'export KIT_ENV_FILE="$envfile"' in text
@@ -195,7 +198,7 @@ def test_deploy_script_failure_output_leaks_no_path_address_or_logs() -> None:
 
     assert messages
     assert [
-        m for m in messages if re.search(r"\$(here|envdir|envfile|health|0|\{?DEPLOY_DIR)", m)
+        m for m in messages if re.search(r"\$(here|envdir|envfile|health|0|\{?KIT_DEMO_DIR)", m)
     ] == []
     assert [m for m in messages if re.search(r"\$\{?(KIT_DEMO_BIND|bind)\b", m)] == []
     assert " logs " not in code and "set -x" not in code
@@ -213,15 +216,18 @@ def _run_deploy(tmp_path: Path, **env: str) -> subprocess.CompletedProcess[str]:
 
 
 def test_deploy_script_stops_with_one_before_anything_changes(tmp_path: Path) -> None:
-    missing = _run_deploy(tmp_path, DEPLOY_DIR=str(tmp_path))
-    nowhere = _run_deploy(tmp_path, DEPLOY_DIR=str(tmp_path / "없는 폴더"))
+    unset = _run_deploy(tmp_path)  # KIT_DEMO_DIR 없음
+    other_app = _run_deploy(tmp_path, DEPLOY_DIR=str(tmp_path))  # 전역 DEPLOY_DIR 은 무시한다
+    missing = _run_deploy(tmp_path, KIT_DEMO_DIR=str(tmp_path))
+    nowhere = _run_deploy(tmp_path, KIT_DEMO_DIR=str(tmp_path / "없는 폴더"))
     (tmp_path / ".env").write_text("KIT_DEMO_BIND=0.0.0.0\n", encoding="utf-8")
-    everywhere = _run_deploy(tmp_path, DEPLOY_DIR=str(tmp_path))
+    everywhere = _run_deploy(tmp_path, KIT_DEMO_DIR=str(tmp_path))
 
-    for done in (missing, nowhere, everywhere):
+    for done in (unset, other_app, missing, nowhere, everywhere):
         assert done.returncode == 1
         assert str(tmp_path) not in done.stdout + done.stderr  # 경로를 찍지 않는다
         assert "0.0.0.0" not in done.stdout + done.stderr  # 환경 값을 찍지 않는다
+    assert "KIT_DEMO_DIR 이 비었다" in unset.stderr and "KIT_DEMO_DIR 이 비었다" in other_app.stderr
     assert ".env" in missing.stderr and "모든 인터페이스" in everywhere.stderr
 
 
@@ -248,9 +254,10 @@ def test_jenkinsfile_deploys_the_demo_from_production_with_its_own_dir_variable(
     assert re.search(
         r"imageWaitHint: 'https://[\w.]+/[\w-]+/sandcorp-kit/actions/workflows/demo\.yml'", code
     )
-    # 다른 앱이 쓰는 전역 DEPLOY_DIR 은 읽지 않고, KIT_DEMO_DIR 이 비면 멈춘다.
-    assert "env.DEPLOY_DIR" not in code and "deployDir" not in code
-    assert "error('KIT_DEMO_DIR 이 비었다')" in code
-    assert 'withEnv(["DEPLOY_DIR=${env.KIT_DEMO_DIR}"])' in code
+    # 다른 앱이 쓰는 전역 DEPLOY_DIR 은 쓰지 않고, KIT_DEMO_DIR 이 비면 멈춘다. withEnv 로 감싸지 않는다
+    # (라이브러리가 pipeline 을 여므로 바깥 환경이 sh 단계에 이어진다는 보장이 없다 — 전역 변수를 스크립트가 직접 읽는다).
+    assert "DEPLOY_DIR" not in code and "deployDir" not in code and "withEnv" not in code
+    assert "if (!env.KIT_DEMO_DIR?.trim())" in code and "error('KIT_DEMO_DIR 이 비었다')" in code
+    assert "if (!env.DEPLOY_AGENT?.trim())" in code
     # 파일에는 값이 없다(경로).
     assert not re.search(r"['\"]/\w", code)

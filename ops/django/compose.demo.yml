@@ -6,7 +6,7 @@
 x-demo-image: &demo-image
   build: !reset null
   pull_policy: missing
-  # 체크아웃이 아니라 배포 폴더(DEPLOY_DIR)의 .env 를 쓴다.
+  # 체크아웃이 아니라 배포 폴더(KIT_DEMO_DIR)의 .env 를 쓴다.
   env_file: !override
     - ${KIT_ENV_FILE:?KIT_ENV_FILE 이 필요하다(서비스가 읽을 .env 경로)}
 
