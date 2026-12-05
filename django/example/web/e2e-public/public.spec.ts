@@ -87,6 +87,29 @@ test("수강생 목록·상세 — 이름 마스킹, 검색, 상세로 이동", 
   await expect(page.getByRole("heading", { name: "가*****정" })).toBeVisible();
 });
 
+test("예약 내보내기 — 사유 칸이 처음부터 있고 비면 눌리지 않으며 첫 요청이 200", async ({
+  page,
+}) => {
+  await enter(page, "director", "/bookings");
+  const statuses: number[] = [];
+  page.on("response", (r) => {
+    if (r.url().includes("/api/bookings/export")) statuses.push(r.status());
+  });
+  const button = page.getByRole("button", { name: "엑셀 내보내기" });
+  await expect(button).toBeDisabled();
+  await page.getByRole("textbox", { name: "내보내기 사유" }).fill("월말 정산");
+  const download = page.waitForEvent("download");
+  await button.click();
+  expect((await download).suggestedFilename()).toMatch(/\.xlsx$/);
+  expect(statuses).toEqual([200]);
+});
+
+test("수강생 권한 문구 — 강사·열람자는 목록 읽기 권한이 없다고 알린다", async ({ page }) => {
+  await enter(page, "teacher", "/students");
+  await expect(page.getByText("수강생 목록을 볼 권한이 없습니다")).toBeVisible();
+  await expect(page.getByText("일괄 등록 권한이 없습니다")).toHaveCount(0);
+});
+
 test("AI 검색 「이번 주 취소된 예약」 — 이름 검색 칸은 비고 조건으로 걸린다", async ({ page }) => {
   await enter(page, "director", "/bookings");
   await page.getByRole("textbox", { name: "AI 검색" }).fill("이번 주 취소된 예약");

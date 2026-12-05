@@ -110,7 +110,7 @@ export default function StudentsPage() {
         />
       ) : (
         <p className="rounded-kit bg-kit-surface p-6 text-kit-muted shadow-kit">
-          일괄 등록 권한이 없습니다
+          {canRead ? "일괄 등록 권한이 없습니다" : "수강생 목록을 볼 권한이 없습니다"}
         </p>
       )}
     </section>

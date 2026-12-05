@@ -88,7 +88,7 @@ def test_dashboard_summary_round_trip(seeded: None, demo_ai: None) -> None:
     lines = made.json()["text"].split("\n")
     assert lines[0] == "2026-11-28 수업 예약 현황"
     assert lines[1].startswith("- 이 날 수업 0건")
-    assert lines[2] == "- 전체 확정 대기 3건, 수강생 7명"
+    assert lines[2] == "- 날짜 상관없이 확정 대기 3건, 수강생 7명"
     again = teacher.get("/api/dashboard", headers=HANBIT).json()
     assert again["summary"]["ai_run"] == made.json()["ai_run"]
 

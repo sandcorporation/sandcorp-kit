@@ -4,7 +4,6 @@ import {
   BulkBar,
   chipFilter,
   DataTable,
-  ExportButton,
   FilterBar,
   type FilterValue,
   hasScope,
@@ -21,6 +20,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { COLUMNS, STATUS } from "@/lib/booking";
 import { kit, useMe } from "@/lib/kit";
+import { ReasonExport } from "./ReasonExport";
 
 function Link({ href, children, ...rest }: LinkProps) {
   return (
@@ -149,7 +149,7 @@ function BookingsList() {
     <section className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-lg font-semibold">예약</h1>
-        <ExportButton client={kit} path="/api/bookings/export" query={query} />
+        <ReasonExport query={query} />
       </div>
       <FilterBar
         value={filter}
