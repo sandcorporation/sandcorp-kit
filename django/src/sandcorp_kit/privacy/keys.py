@@ -23,7 +23,7 @@ from django.db.models.functions import Cast
 
 from sandcorp_kit.core import crypto
 from sandcorp_kit.core.clock import now
-from sandcorp_kit.core.encfields import BlindIndexField, EncryptedField, blind_field
+from sandcorp_kit.core.encfields import BlindIndexField, EncryptedField, Unreadable, blind_field
 from sandcorp_kit.core.errors import Conflict
 from sandcorp_kit.privacy import access, retention
 from sandcorp_kit.privacy.models import KeyRecord, RotationRun
@@ -216,6 +216,8 @@ def _reindex_field(model: type[models.Model], item: BlindIndexField) -> int:
         if not batch:
             return changed
         for pk, plain, current in batch:
+            if isinstance(plain, Unreadable):
+                continue  # 원본을 모른다 — 저장된 인덱스를 둔다(복구 키를 적재한 뒤 다시)
             want = item.index_for(plain)
             if want != current:
                 target = model._base_manager.filter(pk=pk)  # check_tenancy: allow — 모든 테넌트

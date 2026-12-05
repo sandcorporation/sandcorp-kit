@@ -117,10 +117,29 @@
 | 명령 | 하는 일 |
 |---|---|
 | `kit_privacy keys` | 쓰기 키·묶음·키별 봉인 건수·봉인 안 된 평문 건수·인덱스가 빈 열 |
-| `kit_privacy rotate` | 새 키를 묶음 맨 앞에 둔 뒤 옛 키·평문 값을 쓰기 키로 다시 봉인(배치 200, 이어하기). `RotationRun` 에 진행률. 풀 수 없는 값이 있으면 그 행은 건너뛰고 `failed` — 복구 키를 적재해 다시 돌린다 |
+| `kit_privacy rotate` | 새 키를 묶음 맨 앞에 둔 뒤 옛 키·평문 값을 쓰기 키로 다시 봉인(배치 200, 이어하기). `RotationRun` 에 진행률. 풀 수 없는 값이 있으면 그 행은 건너뛰고(`on_failure` 와 무관) `failed` — 명령은 「건너뜀 N건」을 출력한다. 복구 키를 적재해 다시 돌린다 |
 | `kit_privacy retire <kid>` | 그 키로 봉인된 값이 남아 있으면 거부(`409`). 없으면 `retired_at` 을 적는다 — 이제 운영 묶음에서 뺀다 |
 | `kit_privacy destroy <kid>` | `retired_at` + `PRIVACY.BACKUP_RETENTION`(기본 `6m`) 전에는 거부 — 그 키로 된 마지막 백업이 사라진 뒤에만 |
 | `kit_privacy reindex` | 블라인드 인덱스를 지금의 인덱스 키로 다시 계산(`update()` 로 바꾼 행도 이 길로 맞춘다) |
+
+### 복호 실패 견딤 — `EncryptedField(on_failure="unreadable")`
+
+기본은 `on_failure="raise"`(풀 수 없으면 `DecryptionFailed` — 웹훅 비밀처럼 닫혀야 하는 열, 동작 그대로). `"unreadable"` 이면 풀 수 없는 값(키 없음·태그·AAD 불일치)을 읽을 때 오류 대신 `Unreadable` 값 객체를 돌려준다. 키 운영 제거·백업 복원·키 분실로 한 줄을 못 풀어도 목록 전체가 무너지지 않게 하는 옵션이다.
+
+| 자리 | 동작 |
+|---|---|
+| 값 객체 | 거짓 값. 원본 암호문(`raw`)을 들고 있다. `repr` 에는 키 id 만, `str()`·`format`·감사 `jsonable` 은 표지 `[unreadable]`, JSON(알림 `vars`)에는 못 들어간다 |
+| 읽기(`from_db_value`) | `Unreadable`. 새 값을 대입하면 정상 봉인 |
+| 저장(`get_prep_value`) | `Unreadable` 이면 원본 암호문을 그대로 쓴다 — 같은 행을 `save()` 해도 바이트가 그대로 |
+| 직렬화(`value_to_string`) | 원본 암호문을 싣는다. 표지는 싣지 않는다 |
+| 역직렬화(`to_python`: `loaddata`·폼·`full_clean`) | 풀 수 없는 `enc1:` 봉투를 오류 없이 원본 암호문을 든 `Unreadable` 로 받는다 — 키 없는 상태의 `dumpdata`→`loaddata` 가 암호문을 잃지 않고, 키를 복구하면 다시 읽힌다 |
+| 짝 `BlindIndexField` | 원본이 `Unreadable` 이면 다시 계산하지 않고 저장값을 둔다(`reindex` 도 건너뜀) |
+| 출력(목록 `present`·MCP `run_keyset`·엑셀·집계 키) | 값 자리에 표지 `[unreadable]` 만 — 마스킹 규칙을 타지 않고 원문·암호문이 없다. `looks_masked(표지)` 는 참이라 가져오기가 표지를 값으로 받지 않는다 |
+| `reveal` | `NeedsHuman`(500 `needs_human`, 접속기록 없음) — 표지를 원문처럼 내주지 않는다. 키를 복구한 뒤 다시 연다 |
+| 폼(admin) | 입력칸은 비어 보이고, 빈 칸 제출은 암호문을 지우지 않는다(`save_form_data`) |
+| 운영 로그 | 요청(`TenantMiddleware`)·작업 하나에 한 번 — 열·키 id·행 id 만(20행까지). 요청 밖에서는 보는 즉시 |
+
+열을 `on_failure` 로 바꾸는 마이그레이션은 `AlterField` 이고 DB 모양은 같다.
 
 백업은 재암호화하지 않는다. 복원할 때 복구 키를 일시 적재하고 `rotate` 로 현재 키로 바꾼다. `/readyz` 의 `privacy` 항목은 운영 묶음에 `retire` 한 키가 남았거나(`retired_key_in_use:<kid>`) 복구 묶음에 폐기한 키가 남았으면(`destroyed_key_present:<kid>`) 503.
 

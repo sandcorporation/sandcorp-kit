@@ -11,7 +11,7 @@
 | 필드 | 내용 |
 |---|---|
 | `submitter_sub` | 회원이면 주체 `sub`, 익명이면 빈 문자열(회원 모델 FK 없음) |
-| `name`·`email`·`phone`·`body` | `EncryptedField` — 처음부터 봉인(`enc1:…`), 풀 수 없으면 `DecryptionFailed`. 빈 값은 봉인하지 않는다 |
+| `name`·`email`·`phone`·`body` | `EncryptedField(on_failure="unreadable")` — 처음부터 봉인(`enc1:…`). 풀 수 없으면(키를 운영 묶음에서 뺐다) 오류 대신 `Unreadable`: 목록은 그 칸만 표지 `[unreadable]`, 다시 저장해도 암호문 그대로, `reveal` 은 `NeedsHuman`([privacy.md 「복호 실패 견딤」](privacy.md)). 빈 값은 봉인하지 않는다 |
 | `kind` | 설정 `INQUIRY["KINDS"]` 의 값 |
 | `status` | `open`·`answered`·`closed` |
 | `received_at` | 접수 시각(UTC) |

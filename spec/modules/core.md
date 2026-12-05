@@ -1174,3 +1174,4 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 
 | code | 경계 | 자리 |
 |---|---|---|
+| `csrf_failed` | `http` | 문의 접수 `session_csrf` — 세션 쿠키가 실린 요청이 CSRF 검사를 못 지났다(`NotPermitted`, 403) — `test_inquiry_entrances.py` |

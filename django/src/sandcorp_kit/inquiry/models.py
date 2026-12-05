@@ -1,6 +1,7 @@
 """`Inquiry`(spec/modules/inquiry.md 「모델」).
 
 이름·이메일·전화·본문은 처음부터 봉인한 열(`EncryptedField`)이다 — 평문이 어느 열에도 없다.
+키를 잃어도 목록은 무너지지 않는다(`on_failure="unreadable"` — 그 칸만 표지, 재저장해도 그대로).
 `status` 는 `states.INQUIRIES` 전이표로만 쓴다. 회원 모델 FK 를 두지 않는다(`submitter_sub`).
 """
 
@@ -28,10 +29,10 @@ class Inquiry(TenantScoped):
     id = models.CharField(primary_key=True, max_length=26, default=new_ulid, editable=False)
     # 회원이면 주체 `sub`, 익명이면 빈 글자.
     submitter_sub = models.CharField(max_length=191, blank=True, default="")
-    name = EncryptedField(blank=True, default="")
-    email = EncryptedField(blank=True, default="")
-    phone = EncryptedField(blank=True, default="")
-    body = EncryptedField(blank=True, default="")
+    name = EncryptedField(blank=True, default="", on_failure="unreadable")
+    email = EncryptedField(blank=True, default="", on_failure="unreadable")
+    phone = EncryptedField(blank=True, default="", on_failure="unreadable")
+    body = EncryptedField(blank=True, default="", on_failure="unreadable")
     kind = models.CharField(max_length=32)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.OPEN)
     received_at = models.DateTimeField()

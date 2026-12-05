@@ -21,6 +21,7 @@ from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE, Cell
 from openpyxl.worksheet._write_only import WriteOnlyWorksheet
 from openpyxl.worksheet.datavalidation import DataValidation
 
+from sandcorp_kit.core.encfields import shown
 from sandcorp_kit.core.errors import FeatureUnavailable, InvalidFilter
 from sandcorp_kit.core.fields import PiiPolicy, pii_policy
 from sandcorp_kit.core.listing import INVALID_QUERY_MESSAGE, query_params
@@ -52,7 +53,9 @@ def _cell(sheet: WriteOnlyWorksheet, column: Column | None, stored: object) -> C
 def _rows(
     queryset: QuerySet[models.Model], columns: Sequence[Column]
 ) -> Iterator[tuple[object, ...]]:
-    return queryset.values_list(*[c.field for c in columns]).iterator(chunk_size=CHUNK)
+    rows = queryset.values_list(*[c.field for c in columns]).iterator(chunk_size=CHUNK)
+    # 풀 수 없는 봉인 값은 원문 열람(`reveal`)이어도 표지로 — 파일에 암호문·빈칸이 나가지 않는다.
+    return (tuple(shown(v) for v in row) for row in rows)
 
 
 def _masked(

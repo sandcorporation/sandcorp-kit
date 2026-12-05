@@ -12,6 +12,7 @@ from collections.abc import Callable, Mapping
 from typing import cast
 
 from sandcorp_kit.core import phone
+from sandcorp_kit.core.encfields import UNREADABLE_MARKER, Unreadable
 from sandcorp_kit.core.fields import PII_KINDS
 
 Rule = Callable[[str], str]
@@ -119,7 +120,10 @@ def set_rule(kind: str, rule: Rule) -> None:
 
 
 def mask(kind: str, value: object) -> object:
-    """`value` 를 `kind` 규칙으로. 비어 있으면 그대로, 글자가 아니면 글자로 바꿔 마스킹."""
+    """`value` 를 `kind` 규칙으로. 비어 있으면 그대로, 글자가 아니면 글자로 바꿔 마스킹.
+    풀 수 없는 봉인 값(`Unreadable`)은 마스킹하지 않고 표지 `[unreadable]` 로 낸다."""
+    if isinstance(value, Unreadable):
+        return UNREADABLE_MARKER
     if value is None or value == "":
         return value
     return RULES[kind](str(value))
@@ -127,7 +131,7 @@ def mask(kind: str, value: object) -> object:
 
 def looks_masked(value: object) -> bool:
     """마스킹한 값을 되올린 것으로 보이나(`*` 가 들었다) — 가져오기가 거른다."""
-    return isinstance(value, str) and "*" in value
+    return isinstance(value, str) and ("*" in value or value == UNREADABLE_MARKER)
 
 
 # AI 입력 걸러내기 ---------------------------------------------------------------------------

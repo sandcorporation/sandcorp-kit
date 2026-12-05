@@ -13,7 +13,8 @@ from django.db import models, transaction
 
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.audit.record import build, current_tenant_id, save
-from sandcorp_kit.core.errors import InvalidArgs, NotFound
+from sandcorp_kit.core.encfields import Unreadable, report_unreadable
+from sandcorp_kit.core.errors import InvalidArgs, NeedsHuman, NotFound
 from sandcorp_kit.core.events import declare_event, emit
 from sandcorp_kit.core.fields import can_read, pii_kind
 from sandcorp_kit.core.principal import Principal
@@ -71,6 +72,15 @@ def reveal(
     if getattr(obj, "tenant_id", None) != principal.tenant_id and principal.tenant_id is not None:
         raise NotFound("대상이 없다")  # 방어 — `require` 가 이미 거른다
     values = {name: getattr(obj, name) for name in names}
+    blocked = {n: v.key_id for n, v in values.items() if isinstance(v, Unreadable)}
+    if blocked:
+        # 풀 수 없는 값은 원문이 없다 — 표지를 원문처럼 내주지 않고 사람이 키를 복구하게 한다.
+        for name, kid in blocked.items():
+            report_unreadable(f"{model._meta.label_lower}.{name}", kid, obj.pk)
+        raise NeedsHuman(
+            "봉인된 값을 풀 수 없다 — 복구 키를 적재한 뒤 다시 연다: "
+            + ", ".join(f"{name}(키 {kid})" for name, kid in blocked.items())
+        )
     with transaction.atomic():
         log = access.record(
             AccessLog.Action.REVEAL,
