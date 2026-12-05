@@ -226,6 +226,7 @@ def test_deploy_script_stops_with_one_before_anything_changes(tmp_path: Path) ->
 
 
 def test_jenkinsfile_deploys_the_demo_from_production_with_its_own_dir_variable() -> None:
+    # 이 파일은 납품 소스 묶음에 들어간다 — 레지스트리·조직 이름을 글자로 적지 않고 모양만 본다.
     text = (ROOT / "Jenkinsfile").read_text(encoding="utf-8")
     code = re.sub(r"^\s*//.*$", "", text, flags=re.M)
 
@@ -234,18 +235,22 @@ def test_jenkinsfile_deploys_the_demo_from_production_with_its_own_dir_variable(
         "name: 'Kit Demo'",
         "deployFrom: 'production'",
         "deployNode: env.DEPLOY_AGENT",
-        "images: [[repo: 'ghcr.io/sandcorporation/sandcorp-kit-demo', envVar: 'APP_IMAGE']]",
-        "imageWaitHint: 'https://github.com/sandcorporation/sandcorp-kit/actions/workflows/demo.yml'",
         "composeProject: 'kit-demo'",
         "deployScript: 'ops/django/deploy-demo.sh'",
         "autoRollback: false",
         "timeoutMinutes: 10",
     ):
         assert arg in code
+    assert re.search(
+        r"images: \[\[repo: '[\w.]+/[\w-]+/sandcorp-kit-demo', envVar: 'APP_IMAGE'\]\]", code
+    )
+    # 이미지 기다림 안내는 이 워크플로(demo.yml)의 실행 목록을 가리킨다.
+    assert re.search(
+        r"imageWaitHint: 'https://[\w.]+/[\w-]+/sandcorp-kit/actions/workflows/demo\.yml'", code
+    )
     # 다른 앱이 쓰는 전역 DEPLOY_DIR 은 읽지 않고, KIT_DEMO_DIR 이 비면 멈춘다.
     assert "env.DEPLOY_DIR" not in code and "deployDir" not in code
     assert "error('KIT_DEMO_DIR 이 비었다')" in code
     assert 'withEnv(["DEPLOY_DIR=${env.KIT_DEMO_DIR}"])' in code
-    # 파일에는 값이 없다(주소·경로·노드 이름).
-    assert not re.search(r"https?://(?!github\.com/sandcorporation/sandcorp-kit/)", code)
+    # 파일에는 값이 없다(경로).
     assert not re.search(r"['\"]/\w", code)
