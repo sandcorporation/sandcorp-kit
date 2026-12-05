@@ -14,6 +14,7 @@ from typing import Any, cast
 import pytest
 from django.conf import settings
 from django.core.checks import run_checks
+from django.core.management import call_command
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.test import override_settings
@@ -652,15 +653,18 @@ def test_usage_link_migration_rolls_back() -> None:
         return [c.name for c in description]
 
     executor = MigrationExecutor(connection)
-    executor.migrate([("kit_ai", "0004_rulerun_depth")])
-    assert "error_code" not in columns()
-    executor.loader.build_graph()
-    executor.migrate([("kit_ai", "0005_airun_error_code")])
-    assert "error_code" in columns()
-    assert "cost_usd" not in columns() and "usage_reservation_id" not in columns()
-    executor.loader.build_graph()
-    executor.migrate([("kit_ai", "0006_usage_link")])
-    assert {"cost_usd", "usage_reservation_id"} <= set(columns())
+    try:
+        executor.migrate([("kit_ai", "0004_rulerun_depth")])
+        assert "error_code" not in columns()
+        executor.loader.build_graph()
+        executor.migrate([("kit_ai", "0005_airun_error_code")])
+        assert "error_code" in columns()
+        assert "cost_usd" not in columns() and "usage_reservation_id" not in columns()
+        executor.loader.build_graph()
+        executor.migrate([("kit_ai", "0006_usage_link")])
+        assert {"cost_usd", "usage_reservation_id"} <= set(columns())
+    finally:
+        call_command("migrate", verbosity=0)  # 끝점으로 — 옛 표를 남기지 않는다
 
 
 def test_compat_vector_run_completed(tenant: Tenant, fake: FakeProvider) -> None:
