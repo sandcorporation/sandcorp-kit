@@ -8,6 +8,7 @@
   <label>이름 <input name="name" required maxlength="100" autocomplete="name"></label>
   <label>이메일 <input name="email" type="email" autocomplete="email"></label>
   <label>전화 <input name="phone" type="tel" autocomplete="tel"></label>
+  <label>연락처 <input name="contact" maxlength="200"></label>
   <label>종류
     <select name="kind">{% for kind in kinds %}<option value="{{ kind }}">{{ kind }}</option>{% endfor %}</select>
   </label>

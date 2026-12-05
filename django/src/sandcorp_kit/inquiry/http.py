@@ -2,7 +2,7 @@
 
 | 길 | 뜻 |
 |---|---|
-| `POST submit/` | 접수(익명 허용) `{name, email?, phone?, body, kind?, <honeypot>?}` → 201 · 429 |
+| `POST submit/` | 접수(익명 허용) `{name, email?, phone?, contact?, body, kind?, …}` → 201 · 429 |
 | `GET ` | 관리 목록(`ListSpec`) — `inquiry.read`, 연락처 필드는 `inquiry.read_contact` |
 | `GET <id>/` | 상세 한 건 — 목록과 같은 필드·마스킹 → 200 · 404 |
 | `POST <id>/answer` | 처리 표시 `open → answered` — `inquiry.handle` → 200 · 404 · 409 |
@@ -37,7 +37,7 @@ from sandcorp_kit.inquiry.service import Replied, Submission, answer, close, rep
 from sandcorp_kit.perm.check import require
 
 PrincipalOf = Callable[[HttpRequest], Principal]
-_FIELDS = ("name", "email", "phone", "body", "kind")
+_FIELDS = ("name", "email", "phone", "contact", "body", "kind")
 
 
 def _plain(request: HttpRequest) -> HttpResponse:

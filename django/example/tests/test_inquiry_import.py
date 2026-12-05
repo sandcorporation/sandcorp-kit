@@ -104,6 +104,23 @@ def test_command_imports_everything_sealed_and_keeps_the_history(
         assert second.answered_at is None
 
 
+def test_an_old_row_with_only_a_free_text_contact_is_imported_sealed(
+    seeded: list[LegacyInquiry],
+) -> None:
+    only = LegacyInquiry.objects.create(
+        name="정셋",
+        contact="카톡 jung_set / +82 10-5555-0000 (내선 3)",
+        category="일반",
+        message="이메일도 전화도 없이 연락처 글만 있는 옛 문의",
+        created_at=ASKED,
+    )
+    assert "imported=3 skipped=0 rejected=0" in _run()
+    assert "jung_set" not in _raw_text()  # 원문도 봉인
+    with with_tenant(_hanbit()):
+        row = Inquiry.objects.get(external_ref=str(only.pk))
+        assert (row.email, row.phone, row.contact) == ("", "", only.contact)
+
+
 def test_second_run_keeps_the_rows_and_writes_no_events_or_mail(
     seeded: list[LegacyInquiry],
 ) -> None:

@@ -27,9 +27,10 @@ DASOM = {"X-Tenant": "dasom"}
 NAME = "홍길동"
 EMAIL = "hong@example.com"
 PHONE = "010-1234-5678"
+CONTACT = "카톡 hong_gd / +82 10-1234-5678 (내선 12)"
 BODY = "수업 시간표를 알고 싶습니다. 비밀 내용 abc123"
 INPUT = {"name": NAME, "email": EMAIL, "phone": PHONE, "body": BODY, "kind": "general"}
-PLAIN = (NAME, EMAIL, PHONE, "+821012345678", BODY, "비밀 내용")
+PLAIN = (NAME, EMAIL, PHONE, "+821012345678", BODY, "비밀 내용", CONTACT, "hong_gd")
 
 
 def principal(tenant: Tenant, *scopes: str, sub: str = "u1") -> Principal:

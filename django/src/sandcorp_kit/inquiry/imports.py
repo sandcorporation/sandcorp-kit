@@ -40,6 +40,7 @@ class ImportedInquiry:
     received_at: datetime
     email: str = ""
     phone: str = ""
+    contact: str = ""
     status: str = Inquiry.Status.OPEN
     answered_at: datetime | None = None
     closed_at: datetime | None = None
@@ -74,6 +75,7 @@ def check(record: ImportedInquiry) -> Clean:
                 body=record.body,
                 email=record.email,
                 phone=record.phone,
+                contact=record.contact,
                 kind=record.kind,
             )
         )
@@ -137,7 +139,7 @@ def _check_status(record: ImportedInquiry, problems: dict[str, list[str]]) -> No
 
 def import_record(principal: Principal, record: ImportedInquiry) -> Imported:
     """옛 문의 한 행을 가져온다 — 스코프 `inquiry.import`(없으면 403·보안 감사) → 검사(어긋나면
-    `Rejected`, 저장 0) → 한 트랜잭션에 저장(이름·이메일·전화·본문은 봉인) + 감사
+    `Rejected`, 저장 0) → 한 트랜잭션에 저장(이름·이메일·전화·연락처 원문·본문은 봉인) + 감사
     `inquiry.imported` + 접속기록 `import` 한 줄. 사건·알림·한도는 없다.
 
     같은 테넌트에 같은 `external_ref` 가 이미 있으면(앞 실행·동시 실행) 아무것도 쓰지 않고
@@ -148,6 +150,7 @@ def import_record(principal: Principal, record: ImportedInquiry) -> Imported:
         name=clean.name,
         email=clean.email,
         phone=clean.phone,
+        contact=clean.contact,
         body=clean.body,
         kind=clean.kind,
         received_at=record.received_at,

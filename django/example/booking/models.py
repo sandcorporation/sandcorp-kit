@@ -159,6 +159,7 @@ class LegacyInquiry(models.Model):
     name = models.CharField(max_length=100)
     email = models.CharField(max_length=254, blank=True, default="")
     phone = models.CharField(max_length=30, blank=True, default="")
+    contact = models.CharField(max_length=200, blank=True, default="")  # 자유 글 연락처
     category = models.CharField(max_length=30)
     message = models.TextField()
     created_at = models.DateTimeField()

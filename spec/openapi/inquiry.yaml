@@ -4,7 +4,7 @@ info:
   version: 0.1.0
   description: >-
     규약 본문은 spec/modules/inquiry.md. 접수는 익명을 받고(세션 쿠키가 실렸을 때만 CSRF 검사),
-    목록은 스코프 `inquiry.read`(연락처 필드는 `inquiry.read_contact`), 처리 표시·닫기·메일 답장은 `inquiry.handle` 이 있어야 한다. 이름·이메일·전화·본문은
+    목록은 스코프 `inquiry.read`(연락처 필드는 `inquiry.read_contact`), 처리 표시·닫기·메일 답장은 `inquiry.handle` 이 있어야 한다. 이름·이메일·전화·연락처 원문·본문은
     봉인돼 있어 목록에는 마스킹 값만 나가고, 그 열로는 검색·필터·정렬할 수 없다. 오류 형식은 core.yaml 과 같다.
 tags:
   - name: inquiry
@@ -103,7 +103,7 @@ paths:
       responses:
         "200":
           description: >-
-            마스킹한 값만. `name`·`email`·`phone` 은 `inquiry.read_contact` 가 있을 때만 들어 있다.
+            마스킹한 값만. `name`·`email`·`phone`·`contact` 는 `inquiry.read_contact` 가 있을 때만 들어 있다.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/InquiryPage"}
@@ -117,6 +117,7 @@ paths:
                     name: 김*나
                     email: ha***@example.com
                     phone: 010-****-5678
+                    contact: "***"
                     body: "***"
                     reply_status: none
                 total: 1
@@ -124,7 +125,7 @@ paths:
                 page_size: 50
         "400":
           description: >-
-            `invalid_filter` — 봉인 열(`name`·`email`·`phone`·`body`)이나 읽을 수 없는 필드로 필터·정렬,
+            `invalid_filter` — 봉인 열(`name`·`email`·`phone`·`contact`·`body`)이나 읽을 수 없는 필드로 필터·정렬,
             선언하지 않은 키, `q`
           content:
             application/json:
@@ -320,11 +321,12 @@ components:
       type: object
       required: [name, body]
       additionalProperties: false
-      description: 이메일·전화 중 하나는 있어야 한다
+      description: 이메일·전화·연락처 원문 중 하나는 있어야 한다. 원문만 오면 이메일·전화로 읽어 보고 읽히면 그 칸도 채운다(원문은 그대로 둔다)
       properties:
         name: {type: string, minLength: 1, maxLength: 100}
         email: {type: string}
         phone: {type: string}
+        contact: {type: string, maxLength: 200, description: 자유 글 연락처(메신저 아이디 등)}
         body: {type: string, minLength: 1}
         kind: {type: string}
         website:
@@ -350,6 +352,7 @@ components:
               name: {type: string, description: "마스킹 값 — `inquiry.read_contact` 일 때만"}
               email: {type: string, description: "마스킹 값 — `inquiry.read_contact` 일 때만"}
               phone: {type: string, description: "마스킹 값 — `inquiry.read_contact` 일 때만"}
+              contact: {type: string, description: "마스킹 값(`***`) — `inquiry.read_contact` 일 때만"}
               body: {type: string, description: 마스킹 값(`***`)}
               reply_status: {$ref: "#/components/schemas/ReplyStatus"}
         total: {type: integer}
