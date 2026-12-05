@@ -1,7 +1,7 @@
 {
   "vector": "core/compat/outbound/ai",
   "spec": "core.md 「안전한 외부 HTTP」 「관문의 입구」 AI 제공자",
-  "description": "AI 제공자(anthropic·openai) 호출을 관문(core.outbound)으로 옮기기 전 지금 동작. 용도 경로 anthropic → openai 로 ai 실행(service.run)과 raise_for 까지 돌리고 AiRun 행·정산·HTTP 상태를 본다. 바뀐 사례는 `expect` 에 새 결과, `was` 에 옮기기 전 결과와 까닭을 둔다.",
+  "description": "AI 제공자(anthropic·openai) 호출을 관문(core.outbound)으로 옮기기 전 지금 동작. 용도 경로 anthropic → openai 로 ai 실행(service.run)과 raise_for 까지 돌리고 AiRun 행·정산·HTTP 상태를 본다. `charged`: `usage` 받은 usage 로 정산 · `ceiling` 응답을 잃어(effect=possible) 예약액으로 확정 · `released` 요청이 나가지 않아(effect=none) 예약을 전액 돌려주고 비용 0(M17 U05 — 그 전엔 최대 비용으로 과금했다). 바뀐 사례는 `expect` 에 새 결과, `was` 에 옮기기 전 결과와 까닭을 둔다.",
   "runner": "경로 `remote.summary` = [anthropic:claude-example, openai:gpt-example], 제공자 API_KEY 만 설정. 기본 응답은 녹화 고정본(anthropic/messages.json·openai/chat-completions.json). `replies` 는 그 주소의 응답을 통째로 바꾼다 — status(기본 200)·json·text·recorded(녹화 고정본 이름)·headers·fail(`connect` 요청 전 끊김, `body` 응답 머리 뒤 끊김). `dns` 는 이름 → 주소(관문만 본다), `providers` 는 제공자 설정(BASE_URL 등)에 더할 값, `allow` 는 OUTBOUND.ALLOW. 기대: `runs` 는 만든 AiRun 차례(provider·status·charged — ceiling 이면 비용 = 예약액, usage 면 비용 = 받은 usage 로 셈한 값·error_code 가 있으면 그 값), `http` 는 raise_for 의 결과(200 또는 오류 상태), `calls` 는 제공자가 요청 바이트를 받은 횟수.",
   "cases": [
     {
@@ -47,7 +47,7 @@
       },
       "expect": {
         "runs": [
-          {"provider": "anthropic", "status": "error", "charged": "ceiling"},
+          {"provider": "anthropic", "status": "error", "charged": "released"},
           {"provider": "openai", "status": "ok", "charged": "usage"}
         ],
         "http": 200,
@@ -62,8 +62,8 @@
       },
       "expect": {
         "runs": [
-          {"provider": "anthropic", "status": "error", "charged": "ceiling"},
-          {"provider": "openai", "status": "error", "charged": "ceiling"}
+          {"provider": "anthropic", "status": "error", "charged": "released"},
+          {"provider": "openai", "status": "error", "charged": "released"}
         ],
         "http": 503,
         "calls": 0
@@ -126,7 +126,7 @@
       "dns": {"api.anthropic.com": ["10.0.0.5"]},
       "expect": {
         "runs": [
-          {"provider": "anthropic", "status": "error", "charged": "ceiling"},
+          {"provider": "anthropic", "status": "error", "charged": "released"},
           {"provider": "openai", "status": "ok", "charged": "usage"}
         ],
         "http": 200,
@@ -146,7 +146,7 @@
       "expect": {
         "runs": [
           {"provider": "anthropic", "status": "error", "charged": "usage"},
-          {"provider": "openai", "status": "error", "charged": "ceiling"}
+          {"provider": "openai", "status": "error", "charged": "released"}
         ],
         "http": 503,
         "calls": 1
@@ -165,7 +165,7 @@
       "dns": {"llm.example.test": ["93.184.215.14"]},
       "expect": {
         "runs": [
-          {"provider": "anthropic", "status": "error", "charged": "ceiling"},
+          {"provider": "anthropic", "status": "error", "charged": "released"},
           {"provider": "openai", "status": "ok", "charged": "usage"}
         ],
         "http": 200,

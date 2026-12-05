@@ -14,7 +14,6 @@ from typing import Any
 import pytest
 from django.conf import settings
 from django.contrib.auth.models import User
-from django.core.management import call_command
 from django.test import Client, override_settings
 
 from sandcorp_kit.audit.models import AuditEvent
@@ -28,6 +27,7 @@ from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.payments import fake, service
 from sandcorp_kit.payments.models import Payment
 from sandcorp_kit.payments.service import PAYMENT_PAID
+from tests.lean_seed import lean_demo_seed
 from tests.payments_helpers import principal
 
 pytestmark = pytest.mark.django_db
@@ -45,7 +45,7 @@ def hanbit() -> Iterator[Tenant]:
     fake.PG.reset()
     fake_channel.reset()
     with override_settings(SANDCORP_KIT=conf):
-        call_command("demo_seed", password=PW)
+        lean_demo_seed(PW)
         worker.run_once("w0")  # 시드가 쌓은 상품·재고 작업을 먼저 비운다
         yield Tenant.objects.get(slug="hanbit")
     fake.PG.reset()

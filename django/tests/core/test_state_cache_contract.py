@@ -83,3 +83,39 @@ def test_concurrent_incr_loses_no_update(cache: KitCache) -> None:
 def test_concurrent_add_has_exactly_one_winner(cache: KitCache) -> None:
     won = race(8, lambda i: cache.add("once", f"by-{i}", ttl=30))
     assert won.count(True) == 1
+
+
+def test_incr_by_adds_the_amount_and_a_negative_one_takes_it_back(cache: KitCache) -> None:
+    assert cache.incr("limit", ttl=30, by=5) == 5
+    assert cache.incr("limit", ttl=30, by=2) == 7
+    assert cache.incr("limit", ttl=30, by=-5) == 2
+    assert cache.get("limit") == "2"
+
+
+def test_incr_within_adds_only_while_the_result_stays_within_the_limit(cache: KitCache) -> None:
+    assert cache.incr_within("limit", ttl=30, by=2, limit=5) == 2
+    assert cache.incr_within("limit", ttl=30, by=3, limit=5) == 5  # 한도와 같으면 통과
+    assert cache.incr_within("limit", ttl=30, by=1, limit=5) is None
+    assert cache.get("limit") == "5"  # 거절은 아무것도 쓰지 않는다
+
+
+def test_incr_within_leaves_no_key_when_the_first_amount_is_over(cache: KitCache) -> None:
+    assert cache.incr_within("limit", ttl=30, by=11, limit=10) is None
+    assert cache.get("limit") is None
+    assert cache.incr_within("limit", ttl=30, by=10, limit=10) == 10
+
+
+def test_incr_within_sets_the_ttl_once_like_incr(cache: KitCache) -> None:
+    cache.incr_within("limit", ttl=0.3, by=1, limit=9)
+    for _ in range(3):
+        cache.incr_within("limit", ttl=30, by=1, limit=9)
+    assert pass_time(cache, 0.3, lambda: cache.get("limit") is None)
+
+
+def test_concurrent_incr_within_never_passes_the_limit(cache: KitCache) -> None:
+    won = race(
+        8,
+        lambda i: sum(cache.incr_within("l", ttl=30, by=1, limit=10) is not None for _ in range(5)),
+    )
+    assert sum(won) == 10
+    assert cache.get("l") == "10"

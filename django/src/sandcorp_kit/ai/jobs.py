@@ -1,13 +1,10 @@
-"""AI 주기 작업 — `kit_jobs` 가 깔려 있으면 자동 등록된다(spec/modules/ai.md 「비용」)."""
+"""AI 주기 작업 — `kit_jobs` 가 깔려 있으면 자동 등록된다(spec/modules/ai.md 「비용」).
 
-from sandcorp_kit.ai import budget
+정산 안 된 예약의 확정은 사용량 모듈의 `usage.expire`(주기 작업)가 하고 ai 는 그 신호를 받는다
+(`ai/apps.py` — `usage.reservation.expired` 구독).
+"""
+
 from sandcorp_kit.jobs.registry import JobContext, periodic
-
-
-@periodic("ai.settle_stale", cron="*/5 * * * *", scope="tenant", missed="skip")
-def settle_stale(run: JobContext) -> str:
-    """15분 넘게 정산 안 된 예약을 최대 비용으로 확정한다."""
-    return f"settled={budget.settle_stale()}"
 
 
 @periodic("ai.proposals", cron="* * * * *", scope="tenant", missed="skip")

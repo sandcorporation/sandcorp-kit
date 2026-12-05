@@ -1,37 +1,187 @@
 {
-  "description": "AiRun 예약·정산 — 전이표로 옮기기 전 지금 동작(M0.2 ②). 정산 조건은 `settled_at IS NULL` 뿐(상태 조건 없음). 한도 100원.",
-  "monthly_limit_krw": "100",
+  "description": "AiRun 예약·정산·만료 — 전이표 동작(M0.2 ②)을 사용량 예약 위로 옮긴 뒤(M17 U05). 정산 조건은 `settled_at IS NULL` 뿐(상태 조건 없음). 월 한도는 규칙 `ai.monthly.cost`(마이크로달러). 예약은 `usage.reserve`, 정산은 `budget.settle`, 시한 만료는 `usage.expire` 가 보내는 `usage.reservation.expired` 구독이 `AiRun` 을 닫는다.",
+  "monthly_limit_micro_usd": "100",
   "reserve": [
-    {"name": "within_limit", "spent": "0", "reserved": "0", "amount": "40",
-     "expect": {"status": "pending", "settled": false, "reserved_krw": "40", "budget_reserved": "40", "signals": 0}},
-    {"name": "exactly_at_limit", "spent": "60", "reserved": "0", "amount": "40",
-     "expect": {"status": "pending", "settled": false, "reserved_krw": "40", "budget_reserved": "40", "signals": 0}},
-    {"name": "over_limit", "spent": "60", "reserved": "1", "amount": "40",
-     "expect": {"status": "budget_exceeded", "settled": true, "reserved_krw": "0", "budget_reserved": "1", "signals": 1}}
+    {
+      "name": "within_limit",
+      "used": "0",
+      "reserved": "0",
+      "amount_usd": "0.000040",
+      "expect": {
+        "status": "pending",
+        "settled": false,
+        "reservation": true,
+        "counter_reserved": "40",
+        "error_code": "",
+        "signals": 0
+      }
+    },
+    {
+      "name": "exactly_at_limit",
+      "used": "60",
+      "reserved": "0",
+      "amount_usd": "0.000040",
+      "expect": {
+        "status": "pending",
+        "settled": false,
+        "reservation": true,
+        "counter_reserved": "40",
+        "error_code": "",
+        "signals": 0
+      }
+    },
+    {
+      "name": "over_limit",
+      "used": "60",
+      "reserved": "1",
+      "amount_usd": "0.000040",
+      "expect": {
+        "status": "budget_exceeded",
+        "settled": true,
+        "reservation": false,
+        "counter_reserved": "1",
+        "error_code": "usage_limit:ai.monthly.cost",
+        "signals": 1
+      }
+    }
   ],
   "settle": [
-    {"name": "pending_ok", "status": "pending", "settled": false, "to": "ok",
-     "expect": {"result": true, "status": "ok", "signals": 1}},
-    {"name": "pending_refused", "status": "pending", "settled": false, "to": "refused",
-     "expect": {"result": true, "status": "refused", "signals": 1}},
-    {"name": "pending_error", "status": "pending", "settled": false, "to": "error",
-     "expect": {"result": true, "status": "error", "signals": 1}},
-    {"name": "already_settled", "status": "ok", "settled": true, "to": "error",
-     "expect": {"result": false, "status": "ok", "signals": 0}},
-    {"name": "budget_exceeded_is_settled", "status": "budget_exceeded", "settled": true, "to": "ok",
-     "expect": {"result": false, "status": "budget_exceeded", "signals": 0}},
-    {"name": "unsettled_non_pending_has_no_state_check", "status": "refused", "settled": false, "to": "ok",
-     "expect": {"result": true, "status": "ok", "signals": 1}}
+    {
+      "name": "pending_ok",
+      "status": "pending",
+      "settled": false,
+      "to": "ok",
+      "expect": {
+        "result": true,
+        "status": "ok",
+        "signals": 1,
+        "counter_used": "3",
+        "counter_reserved": "0"
+      }
+    },
+    {
+      "name": "pending_refused",
+      "status": "pending",
+      "settled": false,
+      "to": "refused",
+      "expect": {
+        "result": true,
+        "status": "refused",
+        "signals": 1,
+        "counter_used": "3",
+        "counter_reserved": "0"
+      }
+    },
+    {
+      "name": "pending_error",
+      "status": "pending",
+      "settled": false,
+      "to": "error",
+      "expect": {
+        "result": true,
+        "status": "error",
+        "signals": 1,
+        "counter_used": "3",
+        "counter_reserved": "0"
+      }
+    },
+    {
+      "name": "already_settled",
+      "status": "ok",
+      "settled": true,
+      "to": "error",
+      "expect": {
+        "result": false,
+        "status": "ok",
+        "signals": 0,
+        "counter_used": "0",
+        "counter_reserved": "0"
+      }
+    },
+    {
+      "name": "budget_exceeded_is_settled",
+      "status": "budget_exceeded",
+      "settled": true,
+      "to": "ok",
+      "expect": {
+        "result": false,
+        "status": "budget_exceeded",
+        "signals": 0,
+        "counter_used": "0",
+        "counter_reserved": "0"
+      }
+    },
+    {
+      "name": "unsettled_non_pending_has_no_state_check",
+      "status": "refused",
+      "settled": false,
+      "to": "ok",
+      "expect": {
+        "result": true,
+        "status": "ok",
+        "signals": 1,
+        "counter_used": "3",
+        "counter_reserved": "0"
+      }
+    }
   ],
-  "stale_after_ms": 900000,
-  "stale": [
-    {"name": "older_than_15min", "status": "pending", "settled": false, "age_ms": 900001,
-     "expect": {"status": "error", "settled": true}},
-    {"name": "exactly_15min", "status": "pending", "settled": false, "age_ms": 900000,
-     "expect": {"status": "pending", "settled": false}},
-    {"name": "settled_pending_skipped", "status": "pending", "settled": true, "age_ms": 3600000,
-     "expect": {"status": "pending", "settled": true}},
-    {"name": "unsettled_refused_skipped", "status": "refused", "settled": false, "age_ms": 3600000,
-     "expect": {"status": "refused", "settled": false}}
+  "reservation_ttl_ms": 900000,
+  "expire": [
+    {
+      "name": "older_than_ttl",
+      "status": "pending",
+      "settled": false,
+      "age_ms": 900001,
+      "expect": {
+        "status": "error",
+        "settled": true,
+        "cost_usd": "0.000010",
+        "signals": 1,
+        "counter_used": "10",
+        "counter_reserved": "0"
+      }
+    },
+    {
+      "name": "exactly_ttl",
+      "status": "pending",
+      "settled": false,
+      "age_ms": 900000,
+      "expect": {
+        "status": "error",
+        "settled": true,
+        "cost_usd": "0.000010",
+        "signals": 1,
+        "counter_used": "10",
+        "counter_reserved": "0"
+      }
+    },
+    {
+      "name": "before_ttl",
+      "status": "pending",
+      "settled": false,
+      "age_ms": 899999,
+      "expect": {
+        "status": "pending",
+        "settled": false,
+        "cost_usd": "0.000000",
+        "signals": 0,
+        "counter_used": "0",
+        "counter_reserved": "10"
+      }
+    },
+    {
+      "name": "settled_run_skipped",
+      "status": "ok",
+      "settled": true,
+      "age_ms": 3600000,
+      "expect": {
+        "status": "ok",
+        "settled": true,
+        "cost_usd": "0.000000",
+        "signals": 0,
+        "counter_used": "10",
+        "counter_reserved": "0"
+      }
+    }
   ]
 }

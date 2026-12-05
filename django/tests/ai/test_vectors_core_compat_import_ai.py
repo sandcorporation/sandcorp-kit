@@ -13,7 +13,7 @@ import threading
 from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from booking.models import Student
@@ -25,7 +25,8 @@ from django.test import override_settings
 from openpyxl import Workbook
 
 from sandcorp_kit.ai import budget
-from sandcorp_kit.ai.models import AiBudget, AiRun
+from sandcorp_kit.ai.models import AiRun
+from sandcorp_kit.ai.providers import Usage
 from sandcorp_kit.ai.signals import run_completed
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
@@ -36,6 +37,10 @@ from sandcorp_kit.sheets import importing
 from sandcorp_kit.sheets.models import ImportJob
 from sandcorp_kit.sheets.signals import import_committed
 from sandcorp_kit.sheets.spec import SheetSpec
+from sandcorp_kit.usage import reservation as usage_reservation
+from sandcorp_kit.usage import service as usage_service
+from sandcorp_kit.usage.models import UsageCounter
+from sandcorp_kit.usage.values import Amounts
 from tests.vectors import load
 
 IMPORT = load("core/compat/transitions/importjob.json")
@@ -411,14 +416,19 @@ def test_import_e3_reclaimed_after_rows(
 
 # --- AiRun ---
 
-AI = {"ROUTES": {"t": ["fake:main"]}, "PRICES": {"fake:main": {"input": 1, "output": 1}}}
+AI = {"ROUTES": {"t": ["fake:main"]}}
+RULE = "ai.monthly.cost"
+MONTH = "2026-03"
 
 
 @pytest.fixture
 def ai_limit() -> Iterator[None]:
-    limit = AIRUN["monthly_limit_krw"]
-    kit = {**settings.SANDCORP_KIT, "AI": {**AI, "KRW_PER_USD": 1400, "MONTHLY_LIMIT_KRW": limit}}
-    with override_settings(SANDCORP_KIT=kit):
+    usage = {
+        **cast(dict[str, Any], settings.SANDCORP_KIT["USAGE"]),
+        "PRICES": {"fake:main": {"input": 1, "output": 1}},
+        "RULES": [{"key": RULE, "limit": int(AIRUN["monthly_limit_micro_usd"])}],
+    }
+    with override_settings(SANDCORP_KIT={**settings.SANDCORP_KIT, "AI": AI, "USAGE": usage}):
         yield
 
 
@@ -440,27 +450,41 @@ def _run(**fields: object) -> AiRun:
         provider="fake",
         model="main",
         input_digest="d",
-        month="2026-03",
+        month=MONTH,
         principal="1",
         principal_kind="user",
         **fields,
     )
 
 
+def _amounts(usd: str) -> Amounts:
+    return Amounts(requests=1, tokens=0, cost_usd=Decimal(usd))
+
+
+def _counter(**fields: int) -> UsageCounter:
+    return UsageCounter.objects.get_or_create(
+        rule_key=RULE, scope_key="-", window_key=MONTH, defaults=fields
+    )[0]
+
+
+def _micro(value: int) -> str:
+    return str(value)
+
+
 @pytest.mark.parametrize("case", _params(AIRUN["reserve"]))
 def test_airun_reserve(
     case: dict[str, Any], tenant: Tenant, clock: FixedClock, ai_limit: None, completed: list[str]
 ) -> None:
-    AiBudget.objects.create(
-        month="2026-03", spent=Decimal(case["spent"]), reserved=Decimal(case["reserved"])
-    )
-    run = budget.reserve(_run(), Decimal(case["amount"]))
+    _counter(used=int(case["used"]), reserved=int(case["reserved"]))
+    run = _run()
+    reservation = budget.reserve(WHO, run, _amounts(case["amount_usd"]))
     stored = AiRun.objects.get(pk=run.pk)
     got = {
         "status": stored.status,
         "settled": stored.settled_at is not None,
-        "reserved_krw": format(stored.reserved_krw.normalize(), "f"),
-        "budget_reserved": format(AiBudget.objects.get(month="2026-03").reserved.normalize(), "f"),
+        "reservation": reservation is not None and stored.usage_reservation_id == reservation.id,
+        "counter_reserved": _micro(_counter().reserved),
+        "error_code": stored.error_code,
         "signals": len(completed),
     }
     assert got == case["expect"]
@@ -470,32 +494,60 @@ def test_airun_reserve(
 def test_airun_settle(
     case: dict[str, Any], tenant: Tenant, clock: FixedClock, ai_limit: None, completed: list[str]
 ) -> None:
-    AiBudget.objects.create(month="2026-03", reserved=Decimal(10))
+    # 정산이 끝난 행(이미 정산·한도 거부)의 예약은 앞서 닫혔다 — 예약 없이 부른다
+    reservation = (
+        None
+        if case["settled"]
+        else usage_service.reserve(
+            WHO, call_type="ai.t", model="fake:main", amounts=_amounts("0.000010")
+        )
+    )
     run = _run(
         status=case["status"],
-        reserved_krw=Decimal(10),
+        usage_reservation_id=None if reservation is None else reservation.id,
         settled_at=START if case["settled"] else None,
     )
     run.save(force_insert=True)
-    result = budget.settle(run, Decimal(3), case["to"])
+    result = budget.settle(
+        run, Decimal("0.000003"), case["to"], reservation=reservation, usage=Usage(input=3)
+    )
     run.refresh_from_db()
-    got = {"result": result, "status": run.status, "signals": len(completed)}
+    counter = UsageCounter.objects.filter(rule_key=RULE).first()
+    got = {
+        "result": result,
+        "status": run.status,
+        "signals": len(completed),
+        "counter_used": _micro(0 if counter is None else counter.used),
+        "counter_reserved": _micro(0 if counter is None else counter.reserved),
+    }
     assert got == case["expect"]
-    spent = AiBudget.objects.get(month="2026-03").spent
-    assert spent == (Decimal(3) if result else Decimal(0))
 
 
-@pytest.mark.parametrize("case", _params(AIRUN["stale"]))
-def test_airun_settle_stale(
-    case: dict[str, Any], tenant: Tenant, clock: FixedClock, ai_limit: None
+@pytest.mark.parametrize("case", _params(AIRUN["expire"]))
+def test_airun_expire(
+    case: dict[str, Any], tenant: Tenant, clock: FixedClock, ai_limit: None, completed: list[str]
 ) -> None:
-    assert AIRUN["stale_after_ms"] == budget.STALE_AFTER / timedelta(milliseconds=1)
+    """시한(`usage.expire`)이 예약액으로 확정하면 구독이 열린 `AiRun` 을 `error` 로 닫는다."""
+    assert AIRUN["reservation_ttl_ms"] == usage_reservation.DEFAULT_TTL / timedelta(milliseconds=1)
+    reservation = usage_service.reserve(
+        WHO, call_type="ai.t", model="fake:main", amounts=_amounts("0.000010")
+    )
     run = _run(
         status=case["status"],
-        created_at=START - timedelta(milliseconds=case["age_ms"]),
+        usage_reservation_id=reservation.id,
         settled_at=START if case["settled"] else None,
     )
     run.save(force_insert=True)
-    budget.settle_stale()
+    clock.advance(case["age_ms"] / 1000)
+    usage_service.expire()
     run.refresh_from_db()
-    assert {"status": run.status, "settled": run.settled_at is not None} == case["expect"]
+    counter = _counter()
+    got = {
+        "status": run.status,
+        "settled": run.settled_at is not None,
+        "cost_usd": str(run.cost_usd),
+        "signals": len(completed),
+        "counter_used": _micro(counter.used),
+        "counter_reserved": _micro(counter.reserved),
+    }
+    assert got == case["expect"]

@@ -15,7 +15,7 @@
   {% if error %}<p role="alert" data-error="{{ error.code }}">{{ error }}</p>{% endif %}
   {% if latest and latest.status == "ok" %}
     <p data-ai-draft="true" data-run="{{ latest.pk }}">{{ latest.output.text }}</p>
-    <small>{{ latest.model }} · 판 {{ latest.prompt_version.version }} · {{ latest.cost_krw }}원</small>
+    <small>{{ latest.model }} · 판 {{ latest.prompt_version.version }} · ${{ latest.cost_usd }}</small>
   {% endif %}
   <form method="post" action="{% url 'dashboard-summary' %}">{% csrf_token %}<button type="submit">요약 만들기</button></form>
 </section>

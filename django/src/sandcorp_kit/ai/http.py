@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping
+from decimal import Decimal
 
 from django.http import HttpRequest, JsonResponse
 from django.urls import URLPattern, path
@@ -27,12 +28,18 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 from sandcorp_kit.ai import actions, budget, queue, rules
 from sandcorp_kit.ai.connections import connections as list_connections
 from sandcorp_kit.ai.labels import label
-from sandcorp_kit.ai.models import AiBudget, AiRun, Proposal, Rule, RuleRun
+from sandcorp_kit.ai.models import AiRun, Proposal, Rule, RuleRun
+from sandcorp_kit.ai.usage import MONTHLY_COST_RULE
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.errors import InvalidArgs
 from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
 from sandcorp_kit.perm.check import require
+from sandcorp_kit.usage.conf import display_krw_per_usd
+from sandcorp_kit.usage.context import NONE_KEY
+from sandcorp_kit.usage.windows import window_of
 
+MICRO = Decimal(1_000_000)
+_STEP = Decimal("0.000001")
 PrincipalOf = Callable[[HttpRequest], Principal]
 READ_SCOPE = "ai.read"
 
@@ -50,13 +57,54 @@ def run_json(run: AiRun) -> dict[str, object]:
         "input_digest": run.input_digest,
         "output": run.output,
         "usage": run.usage,
-        "cost_krw": str(run.cost_krw),
+        "cost_usd": str(run.cost_usd),
+        **_krw_of("cost_krw", run.cost_usd),
         "latency_ms": run.latency_ms,
         "status": run.status,
         "error": run.error,
         "principal_kind": run.principal_kind,
         "fallback_from": run.fallback_from_id,
         "created_at": run.created_at.isoformat(),
+    }
+
+
+def _krw_of(name: str, usd: Decimal) -> dict[str, str]:
+    """표시용 원화 칸 — `USAGE["DISPLAY_KRW_PER_USD"]` 가 있을 때만."""
+    rate = display_krw_per_usd()
+    if rate is None:
+        return {}
+    from sandcorp_kit.usage.http import krw
+
+    return {name: krw(usd, rate)}
+
+
+def _usd(micro: int) -> Decimal:
+    return (Decimal(micro) / MICRO).quantize(_STEP)
+
+
+def budget_json() -> dict[str, object]:
+    """이번 달 한도·사용·예약 — 규칙 `ai.monthly.cost` 의 카운터(USD). 규칙을 테넌트가 껐으면
+    `limit_usd` 는 null. 원화 칸은 `USAGE["DISPLAY_KRW_PER_USD"]` 가 있을 때만(표시용)."""
+    from sandcorp_kit.usage import limits
+    from sandcorp_kit.usage.models import UsageCounter
+
+    moment = now()
+    entry = limits.effective(MONTHLY_COST_RULE)
+    window = window_of(entry.rule.window, moment)
+    row = UsageCounter.objects.filter(
+        rule_key=MONTHLY_COST_RULE, scope_key=NONE_KEY, window_key=window.key
+    ).first()
+    limit = _usd(entry.rule.limit) if entry.enabled else None
+    spent = _usd(0 if row is None else row.used)
+    reserved = _usd(0 if row is None else row.reserved)
+    return {
+        "month": budget.month_of(moment),
+        "limit_usd": None if limit is None else str(limit),
+        "spent_usd": str(spent),
+        "reserved_usd": str(reserved),
+        **({} if limit is None else _krw_of("limit_krw", limit)),
+        **_krw_of("spent_krw", spent),
+        **_krw_of("reserved_krw", reserved),
     }
 
 
@@ -201,16 +249,7 @@ def ai_urls(principal_of: PrincipalOf) -> list[URLPattern]:
     @require_GET
     def month_budget(request: HttpRequest) -> JsonResponse:
         require(principal_of(request), READ_SCOPE)
-        month = budget.month_of(now())
-        row = AiBudget.objects.filter(month=month).first()
-        return _json(
-            {
-                "month": month,
-                "limit_krw": str(budget.monthly_limit()),
-                "spent_krw": "0" if row is None else str(row.spent),
-                "reserved_krw": "0" if row is None else str(row.reserved),
-            }
-        )
+        return _json(budget_json())
 
     @require_GET
     def proposals(request: HttpRequest) -> JsonResponse:

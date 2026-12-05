@@ -23,6 +23,7 @@ INSTALLED_APPS = [
     "sandcorp_kit.jobs",
     "sandcorp_kit.sheets",
     "sandcorp_kit.ai",
+    "sandcorp_kit.usage",
     "sandcorp_kit.storage",
     "sandcorp_kit.payments",
     "sandcorp_kit.commerce",
@@ -45,6 +46,8 @@ MIDDLEWARE = [
     "sandcorp_kit.auth.resource.BearerMiddleware",
     "sandcorp_kit.core.middleware.TenantMiddleware",
     "sandcorp_kit.perm.effective.ScopeMiddleware",
+    # 경로 표(`USAGE["HTTP"]["ROUTES"]`)의 요청 수 한도 — 테넌트·인증 미들웨어 뒤.
+    "sandcorp_kit.usage.middleware.UsageGuardMiddleware",
 ]
 ROOT_URLCONF = "config.urls"
 TEMPLATES = [
@@ -194,12 +197,6 @@ SANDCORP_KIT = {
             "contact.absent": ["fake:demo-small", "fake:demo-backup"],
             "search.booking": ["fake:demo-small"],
         },
-        "PRICES": {
-            "fake:demo-small": {"input": 3, "output": 15, "cached": 0.3},
-            "fake:demo-backup": {"input": 1, "output": 5},
-        },
-        "KRW_PER_USD": 1400,
-        "MONTHLY_LIMIT_KRW": 1000,
         # 자동화 화면의 사람 읽는 이름(spec/modules/ai.md 「표시 이름」).
         "LABELS": {
             "booking.created": "새 예약이 들어오면",
@@ -223,6 +220,30 @@ SANDCORP_KIT = {
             "inquiry.read": "문의 보기",
             "inquiry.reply": "문의 답장 보내기",
             "payments.refund": "결제 환불 요청(직원 승인 필요)",
+        },
+    },
+    # 사용량·한도(spec/modules/usage.md). 규칙 선언은 앱의 `usage.py`(`booking/usage.py`).
+    "USAGE": {
+        "TZ": "Asia/Seoul",
+        # 응답의 원화 칸(`*_krw`) 표시용 환율 하나 — 저장·한도·집계는 USD(실시간 환율 조회는 없다).
+        "DISPLAY_KRW_PER_USD": 1400,
+        # USD / 100만 토큰. 표에 없는 모델은 비용을 모른다(`unpriced_requests`).
+        "PRICES": {
+            "fake:demo-small": {"input": 3, "output": 15, "cached": 0.3},
+            "fake:demo-backup": {"input": 1, "output": 5},
+        },
+        # AI 월 예산(규칙 `ai.monthly.cost`, 기본 USD 36)은 데모에서 USD 1 로 낮춘다 — 마이크로달러.
+        "RULES": [{"key": "ai.monthly.cost", "limit": 1_000_000}],
+        # 채팅 앞문 — 방문자·IP 키는 `key:<이름>` 범위 규칙(`booking/usage.py`)이 읽는다. IP 는 감사
+        # 신뢰 프록시 규칙(`AUDIT["TRUSTED_PROXIES"]`)으로만 얻는다(날 `X-Forwarded-For` 무시).
+        "HTTP": {
+            "ROUTES": [
+                {
+                    "prefix": "/api/chat",
+                    "call_type": "chat.edge",
+                    "keys": {"visitor": "header:X-Visitor-Id", "ip": "ip"},
+                }
+            ]
         },
     },
     # 바깥 구현 자리(M0.1). 공개 데모는 `DEMO_MODE=1` — 모든 알림 채널이 fake 이고 fake 아닌
@@ -293,6 +314,9 @@ SANDCORP_KIT = {
                     "ai.read",
                     "ai.approve",
                     "ai.manage",
+                    "usage.read",
+                    "usage.manage",
+                    "usage.metrics",
                     "inquiry.*",
                     "payments.*",
                     "commerce.*",

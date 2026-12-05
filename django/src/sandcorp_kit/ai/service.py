@@ -2,15 +2,18 @@
 
     run = ai.run(principal, "summary.daily", variables={...}, input_ref="dashboard:2026-12-01")
 
-용도 경로의 앞 모델부터 차례로: 예약 → 호출 → 정산. 제공자 오류면 다음(대체) 모델로 넘어가 새로
-예약한다(모델마다 한 번). 한도에 걸리면 호출하지 않고 `budget_exceeded` 로 멈춘다.
-`raise_for(run)` 은 끝 상태를 HTTP 오류로 바꾼다.
+용도 경로의 앞 모델부터 차례로: 사용량 예약(`usage.reserve`) → 호출 → 정산(`settle`·`release`).
+제공자 오류면 다음(대체) 모델로 넘어가 새로 예약한다(모델마다 한 번). 한도에 걸리면 호출하지 않고
+`budget_exceeded` 로 멈춘다. `raise_for(run)` 은 끝 상태를 HTTP 오류로 바꾼다.
+
+예약은 자기 트랜잭션으로 커밋해야 하므로 `run` 은 바깥 `transaction.atomic` 안에서 부르지 않는다.
 """
 
 from __future__ import annotations
 
 import hashlib
 from collections.abc import Mapping
+from decimal import Decimal
 
 from sandcorp_kit.ai import budget, prompts
 from sandcorp_kit.ai.llm import JSON, LlmRequest, Message, ProviderError
@@ -20,11 +23,18 @@ from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.errors import Rejected, Transient
 from sandcorp_kit.core.fields import pii_policy
 from sandcorp_kit.core.principal import Principal
+from sandcorp_kit.usage.errors import UsageLimitExceeded
 
 PROVIDER_UNCERTAIN = "provider_uncertain"
 
 
-class AiBudgetExceeded(Rejected):
+class AiBudgetExceeded(UsageLimitExceeded):
+    """월 한도(규칙 `ai.monthly.cost` 등 `ai.*` 호출에 걸린 한도)를 넘어 호출하지 않았다.
+
+    `UsageLimitExceeded` 의 하위 — 같은 429·`Retry-After`(창 끝까지)이고 `extra` 는 `rule`·
+    `window`·`ai_run`(`AiRun` id)이다. 코드만 `ai_budget_exceeded` 로 따로 둔다.
+    """
+
     code = "ai_budget_exceeded"
     status = 429
 
@@ -37,6 +47,11 @@ class AiUnavailable(Transient):
 class AiRefused(Rejected):
     code = "ai_refused"
     status = 422
+
+
+def subject_of(principal: Principal) -> str:
+    """사용량 주체(`kind:id` — `scope=subject` 규칙이 읽는다)."""
+    return f"{principal.kind}:{principal.sub}"
 
 
 def _who(principal: Principal) -> str:
@@ -72,7 +87,6 @@ def run(
     schema = version.output_schema if isinstance(version.output_schema, dict) else None
     digest = hashlib.sha256(f"{version.system}\n\n{text}".encode()).hexdigest()
     store = bool(budget.ai_settings().get("STORE_INPUT", False))
-    fx = budget.krw_per_usd()
     previous: AiRun | None = None
     # 계정·정책(공통 해석 경계 ①–⑥)은 예약·기록 전에, 대체 모델 것까지 모두 — 설정 오류는
     # 행·예약액을 남기지 않는다(앞 모델이 먼저 불려 `AiRun` 이 남은 채 대체 경로에서 터지지 않는다)
@@ -87,34 +101,42 @@ def run(
             response_schema=schema,
         )
         unit = budget.price(target)
-        ceiling = budget.max_cost(unit, request, fx)
-        record = budget.reserve(
-            AiRun(
-                purpose=purpose,
-                prompt_version=version,
-                provider=target.provider,
-                model=target.model,
-                input_ref=input_ref,
-                input_digest=digest,
-                input_text=text if store else "",
-                month=budget.month_of(now()),
-                principal=_who(principal),
-                principal_kind=principal.kind,
-                fallback_from=previous,
-            ),
-            ceiling,
+        amounts = budget.max_amounts(unit, request)
+        ceiling = amounts.cost_usd
+        record = AiRun(
+            purpose=purpose,
+            prompt_version=version,
+            provider=target.provider,
+            model=target.model,
+            input_ref=input_ref,
+            input_digest=digest,
+            input_text=text if store else "",
+            month=budget.month_of(now()),
+            principal=_who(principal),
+            principal_kind=principal.kind,
+            fallback_from=previous,
         )
-        if record.status == AiRun.Status.BUDGET_EXCEEDED:
+        reservation = budget.reserve(principal, record, amounts, subject=subject_of(principal))
+        if reservation is None:  # 한도 거부 — 호출 0
             return record
         try:
             answer = model.complete(request)
         except ProviderError as error:
-            # 응답이 왔으면 과금된 usage 만큼, 응답 없이 끊겼으면 최대 비용(예약액)으로.
-            charged = budget.cost(unit, error.usage, fx) if error.answered else ceiling
+            # 응답이 왔으면 과금된 usage 만큼, 보낸 뒤 응답을 잃었으면(effect=possible) 최대 비용
+            # (예약액)으로 확정, 요청이 나가지 않았으면(effect=none) 예약을 전액 돌려준다.
+            close: budget.CloseMode
+            if error.uncertain:
+                close, charged = "reserved", ceiling
+            elif error.answered:
+                close, charged = "actual", budget.cost(unit, error.usage)
+            else:
+                close, charged = "release", Decimal(0)
             budget.settle(
                 record,
                 charged,
                 AiRun.Status.ERROR,
+                reservation=reservation,
+                close=close,
                 usage=error.usage,
                 error=str(error),
                 error_code=PROVIDER_UNCERTAIN if error.uncertain else "",
@@ -134,8 +156,9 @@ def run(
             ]
         budget.settle(
             record,
-            budget.cost(unit, answer.usage, fx),
+            budget.cost(unit, answer.usage),
             status,
+            reservation=reservation,
             usage=answer.usage,
             output=output,
             latency_ms=answer.latency_ms,
@@ -146,13 +169,45 @@ def run(
     return previous
 
 
+def _exceeded(record: AiRun) -> AiBudgetExceeded:
+    """거부 행 → `AiBudgetExceeded`. 방금 거부된 행은 사용량이 낸 오류(규칙·창·`Retry-After`)를
+    그대로 쓰고, 저장된 행을 나중에 읽었으면 `error_code` 의 규칙 key 로 창 끝을 다시 구한다."""
+    limit = record.limit_error
+    if limit is not None:
+        rule = str(limit.extra.get("rule", ""))
+        window = str(limit.extra.get("window", ""))
+        retry = limit.retry_after
+    else:
+        rule = record.error_code.removeprefix(budget.LIMIT_CODE_PREFIX)
+        window, retry = _window_of_rule(rule)
+    return AiBudgetExceeded(
+        "AI 사용 한도를 넘는다",
+        rule=rule,
+        window=window,
+        retry_after=retry,
+        extra={"ai_run": record.pk},
+    )
+
+
+def _window_of_rule(rule_key: str) -> tuple[str, int | None]:
+    from sandcorp_kit.usage import rules
+    from sandcorp_kit.usage.windows import retry_after, window_of
+
+    for rule in rules.load()[0]:
+        if rule.key == rule_key:
+            moment = now()
+            window = window_of(rule.window, moment)
+            return window.name, retry_after(window, moment)
+    return "", None
+
+
 def raise_for(record: AiRun) -> AiRun:
     """ok 가 아니면 오류.
 
     한도 429 `ai_budget_exceeded`, 거절 422 `ai_refused`, 오류 503 `ai_unavailable`.
     """
     if record.status == AiRun.Status.BUDGET_EXCEEDED:
-        raise AiBudgetExceeded("이번 달 AI 한도를 넘는다", extra={"run": record.pk})
+        raise _exceeded(record)
     if record.status == AiRun.Status.REFUSED:
         raise AiRefused("모델이 답을 거절했다", extra={"run": record.pk})
     if record.status != AiRun.Status.OK:

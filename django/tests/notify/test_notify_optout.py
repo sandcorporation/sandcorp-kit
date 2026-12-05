@@ -21,6 +21,7 @@ from sandcorp_kit.core.errors import InvalidArgs
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.notify import delivery, service
 from sandcorp_kit.notify.models import Message, OptOut, OptOutMerge, Template
+from tests.migration_helpers import Plan, restore, rollback
 
 START = datetime(2026, 3, 2, 1, 0, tzinfo=UTC)  # 10:00 KST
 KIT: dict[str, Any] = {  # Any: 설정 덩어리(JSON)
@@ -214,15 +215,15 @@ def test_merge_stays_inside_each_tenant(tenant: Tenant) -> None:
 @pytest.mark.django_db(transaction=True)
 def test_merge_migration_is_irreversible() -> None:
     executor = MigrationExecutor(connection)
+    done: Plan = []
     try:
         with pytest.raises(IrreversibleError):
-            executor.migrate([("kit_notify", "0003_message_default_alias")])
+            rollback(executor, [("kit_notify", "0003_message_default_alias")], done)
         executor.loader.build_graph()
         assert ("kit_notify", MIGRATION) in executor.loader.applied_migrations
     finally:
         # 되돌릴 수 있는 뒤 마이그레이션(0005~)은 이미 되돌아갔다 — 다음 시험을 위해 끝까지 다시
-        executor = MigrationExecutor(connection)
-        executor.migrate(executor.loader.graph.leaf_nodes("kit_notify"))
+        restore(done)
 
 
 # --- 모든 쓰기 길에서 정규화(리뷰 10) ---

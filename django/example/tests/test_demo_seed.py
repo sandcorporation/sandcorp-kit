@@ -51,3 +51,18 @@ def test_login_without_csrf_is_refused() -> None:
         content_type="application/json",
     )
     assert response.status_code == 403
+
+
+def test_seed_leaves_three_days_of_usage_and_one_unpriced_model() -> None:
+    call_command("demo_seed", password="pw-for-test")
+    owner = Client(enforce_csrf_checks=True)
+    assert _login(owner, "owner") == 200
+    got = owner.get("/kit/usage/summary?group_by=model", headers=HANBIT).json()
+    rows = {g["key"]["model"]: g for g in got["groups"]}
+    # 지난 사흘(데모 모델 29번, 단가표에 없는 모델 2번)에 시드가 돌린 AI 호출(분류·요약)이 더해진다
+    assert rows["fake:demo-small"]["requests"] >= 29 + 1
+    assert rows["fake:demo-experimental"]["requests"] == 2
+    assert got["total"]["unpriced_requests"] == 2
+    assert got["total"]["incomplete"] is False
+    dates = owner.get("/kit/usage/summary?group_by=date", headers=HANBIT).json()["groups"]
+    assert len(dates) == 4  # 지난 사흘 + 오늘(요약)

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Any
 
 from django.contrib.auth.models import User
@@ -29,6 +30,13 @@ from sandcorp_kit.core.models import Membership, Tenant
 from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
 from sandcorp_kit.perm.effective import membership_scopes
 from sandcorp_kit.perm.models import Role, RoleAssignment
+from sandcorp_kit.usage import counters as usage_counters
+from sandcorp_kit.usage import exporting as usage_exporting
+from sandcorp_kit.usage import pricing as usage_pricing
+from sandcorp_kit.usage import service as usage
+from sandcorp_kit.usage import windows as usage_windows
+from sandcorp_kit.usage.add import add as usage_add
+from sandcorp_kit.usage.models import UsageBucket
 
 TENANT_SLUG = "hanbit"
 TENANT_NAME = "한빛수학학원"
@@ -47,6 +55,16 @@ BOOKINGS = [
     ("가상 학생 정", "010-0000-0105", "수학 2반", "cancelled", "2026-11-04T18:00"),
     ("가상 학생 강", "010-0000-0106", "심화 수학", "requested", "2026-11-06T19:30"),
     ("가상 학생 조", "010-0000-0107", "심화 수학", "expired", "2026-11-01T19:30"),
+]
+# (며칠 전, 용도, 모델, 입력 토큰, 출력 토큰, 호출 수) — 지난 사흘의 가상 AI 사용량.
+# 마지막 줄은 단가표에 없는 모델이라 `unpriced_requests` 로 잡힌다(요약이 단가 없는 호출을 보인다).
+USAGE_DAYS = [
+    (3, "chat", "demo-small", 400, 220, 6),
+    (3, "summary.daily", "demo-small", 900, 160, 1),
+    (2, "chat", "demo-small", 520, 300, 9),
+    (2, "summary.daily", "demo-small", 910, 170, 1),
+    (1, "chat", "demo-small", 610, 340, 12),
+    (1, "chat", "demo-experimental", 300, 100, 2),
 ]
 # 오늘 AI 요약(이상 징후 세 줄) — 위 예약과 맞춘 가상의 글. 대시보드 기준선이 채운 카드를 담는다.
 SUMMARY = (
@@ -96,6 +114,7 @@ def seed(slug: str, name: str, password: str) -> Tenant:
             automation.fire_unpaid(now())
             rules.process_due()
             _seed_summary(tenant)
+            _seed_usage(tenant)
     return tenant
 
 
@@ -162,6 +181,65 @@ def _seed_summary(tenant: Tenant) -> None:
     AiRun.objects.filter(pk=run.pk).update(
         output={"text": SUMMARY, "model": run.model}, created_at=now() - timedelta(hours=1)
     )
+
+
+def _seed_usage(tenant: Tenant) -> None:
+    """지난 사흘의 사용량 — `usage.record` 와 같은 쓰기(일 버킷·카운터·내보내기)를 줄마다 한 번에
+    한다. `record` 를 `calls` 번 돌린 것과 합계가 같다(요청 수·토큰·비용이 모두 호출 수에 비례).
+
+    오늘은 비워 둔다(오늘 요약 한 건은 `_seed_summary` 가 이미 센다). 한도 카운터는 지난 창에만 쌓여
+    오늘 채팅 한도를 줄이지 않는다. 시드마다 `record` 31번(쓰기 수백 줄)이던 것을 6번으로 줄였다.
+    """
+    for days, call_type, model, tokens_in, tokens_out, calls in USAGE_DAYS:
+        at = now() - timedelta(days=days)
+        name = f"fake:{model}"
+        used = usage.Usage(input=tokens_in * calls, output=tokens_out * calls)
+        unit = usage_pricing.price(model, "fake")
+        per_call = (
+            None
+            if unit is None
+            else usage_pricing.cost(unit, usage.Usage(input=tokens_in, output=tokens_out))
+        )
+        spent = None if per_call is None else per_call * calls
+        deltas: dict[str, int | Decimal] = {
+            "requests": calls,
+            "input_tokens": used.input,
+            "output_tokens": used.output,
+            "cached_tokens": 0,
+        }
+        if spent is None:
+            deltas["unpriced_requests"] = calls
+        else:
+            deltas["cost_usd"] = spent
+        day = usage_windows.local_date(at)
+        with transaction.atomic():
+            fast = usage_counters.observe(
+                call_type,
+                name,
+                at=at,
+                subject="",
+                amounts=usage.Amounts(
+                    requests=calls,
+                    tokens=used.tokens,
+                    cost_usd=Decimal(0) if spent is None else spent,
+                ),
+            )
+            usage_add(
+                UsageBucket,
+                {"date": day, "subject": "", "call_type": call_type, "model": name},
+                deltas,
+            )
+            usage_exporting.emit(
+                kind="record",
+                day=day,
+                call_type=call_type,
+                model=name,
+                subject="",
+                requests=calls,
+                usage=used,
+                cost_usd=spent,
+            )
+            usage_counters.observe_cached(fast)
 
 
 def _web(tenant: Tenant, username: str) -> Principal:

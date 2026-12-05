@@ -2,6 +2,8 @@
 
 import json
 from collections.abc import Iterator, Mapping
+from decimal import Decimal
+from typing import Any, cast
 
 import pytest
 from django.conf import settings
@@ -21,6 +23,7 @@ from sandcorp_kit.core.ext.testing import accounts
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.outbound.testing import FakeNetwork
 from sandcorp_kit.core.principal import Principal
+from sandcorp_kit.usage.models import UsageReservation
 from tests.fake_http import PUBLIC_IP
 from tests.vectors import VECTORS, Case, cases, load
 
@@ -34,12 +37,10 @@ ANTHROPIC = "https://api.anthropic.com/v1/messages"
 OPENAI = "https://api.openai.com/v1/chat/completions"
 AI = {
     "ROUTES": {"remote.summary": ["anthropic:claude-example", "openai:gpt-example"]},
-    "PRICES": {
-        "anthropic:claude-example": {"input": 3, "output": 15, "cached": 0.3},
-        "openai:gpt-example": {"input": 2, "output": 8, "cached": 0.5},
-    },
-    "KRW_PER_USD": 1400,
-    "MONTHLY_LIMIT_KRW": 100,
+}
+PRICES = {
+    "anthropic:claude-example": {"input": 3, "output": 15, "cached": 0.3},
+    "openai:gpt-example": {"input": 2, "output": 8, "cached": 0.5},
 }
 
 
@@ -69,6 +70,7 @@ def settings_for(case: Case) -> dict[str, object]:
     kit: dict[str, object] = {
         **settings.SANDCORP_KIT,
         "AI": AI,
+        "USAGE": {**cast(dict[str, Any], settings.SANDCORP_KIT["USAGE"]), "PRICES": PRICES},
         "ADAPTERS": accounts("ai.provider", providers),
     }
     if "allow" in case:
@@ -134,12 +136,17 @@ def check(expect: Mapping[str, object], status: int, calls: int) -> None:
     assert isinstance(want, list)
     assert [(r.provider, r.status) for r in rows] == [(w["provider"], w["status"]) for w in want]
     for row, wanted in zip(rows, want, strict=True):
-        if wanted["charged"] == "ceiling":
-            assert row.cost_krw == row.reserved_krw
+        if wanted["charged"] == "ceiling":  # 응답을 잃어 예약액으로 확정
+            reserved = UsageReservation.objects.get(pk=str(row.usage_reservation_id))
+            assert row.cost_usd == Decimal(reserved.amounts["cost_usd"]) > 0
+        elif wanted["charged"] == "released":  # 요청이 나가지 않아 예약을 전액 돌려줬다
+            assert row.cost_usd == 0
+            held = UsageReservation.objects.get(pk=str(row.usage_reservation_id))
+            assert held.status == "released"
         else:  # 받은 usage 로 셈한 값
             used = Usage(row.usage["in"], row.usage["out"], row.usage["cached"])
             price = budget.price(budget.Target(row.provider, row.model))
-            assert row.cost_krw == budget.cost(price, used, budget.krw_per_usd())
+            assert row.cost_usd == budget.cost(price, used)
         if "error_code" in wanted:
             assert row.error_code == wanted["error_code"]
     assert (status, calls) == (expect["http"], expect["calls"])

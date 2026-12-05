@@ -24,6 +24,7 @@ from tests.inquiry_helpers import (
     raw_rows,
     raw_text,
 )
+from tests.migration_helpers import restore, rollback
 from tests.people import login, member
 
 if TYPE_CHECKING:
@@ -222,16 +223,14 @@ def test_a_non_member_cannot_read_another_tenants_list(sites: Sites) -> None:
 
 @pytest.mark.django_db(transaction=True)
 def test_migration_rolls_back_and_forward() -> None:
-    executor = MigrationExecutor(connection)
-    try:
-        executor.migrate([("kit_inquiry", "0002_sealed_unreadable")])  # 접수 시도 표만 되돌린다
+    plan = rollback(MigrationExecutor(connection), [("kit_inquiry", "0002_sealed_unreadable")])
+    try:  # 접수 시도 표만 되돌린다
         names = connection.introspection.table_names()
         assert "kit_inquiry_submitattempt" not in names and "kit_inquiry_inquiry" in names
-        executor = MigrationExecutor(connection)  # 적용 기록을 다시 읽는다
-        executor.migrate([("kit_inquiry", None)])
+        # 적용 기록을 다시 읽어 나머지도 되돌린다
+        plan += rollback(MigrationExecutor(connection), [("kit_inquiry", None)])
         assert "kit_inquiry_inquiry" not in connection.introspection.table_names()
     finally:
-        executor = MigrationExecutor(connection)
-        executor.migrate(executor.loader.graph.leaf_nodes("kit_inquiry"))
+        restore(plan)
     names = connection.introspection.table_names()
     assert "kit_inquiry_inquiry" in names and "kit_inquiry_submitattempt" in names

@@ -1,0 +1,36 @@
+{
+  "model": "kit_usage.UsageReservation",
+  "field": "status",
+  "kinds": {
+    "expired": "failed",
+    "open": "open",
+    "released": "done",
+    "settled": "done"
+  },
+  "initial": [
+    "open"
+  ],
+  "edges": {
+    "expire": {
+      "from": [
+        "open"
+      ],
+      "to": "expired",
+      "manual": false
+    },
+    "release": {
+      "from": [
+        "open"
+      ],
+      "to": "released",
+      "manual": false
+    },
+    "settle": {
+      "from": [
+        "open"
+      ],
+      "to": "settled",
+      "manual": false
+    }
+  }
+}

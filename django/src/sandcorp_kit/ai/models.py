@@ -1,14 +1,18 @@
-"""`PromptVersion`·`AiRun`·`AiBudget`·`Proposal`·`Rule`·`RuleRun`·`AiAuthored`(spec/modules/ai.md)."""
+"""`PromptVersion`·`AiRun`·`Proposal`·`Rule`·`RuleRun`·`AiAuthored`(spec/modules/ai.md)."""
 
 from __future__ import annotations
 
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 from django.db import models
 
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.ids import new_ulid
 from sandcorp_kit.core.models import TenantScoped
+
+if TYPE_CHECKING:
+    from sandcorp_kit.usage.errors import UsageLimitExceeded
 
 
 class PromptVersion(models.Model):
@@ -38,29 +42,15 @@ class PromptVersion(models.Model):
         return f"{self.key}@{self.version}"
 
 
-class AiBudget(TenantScoped):
-    """테넌트의 달(`YYYY-MM`, 설정 시간대 달력)별 비용. 예약은 이 행을 잠그고 더한다."""
-
-    month = models.CharField(max_length=7)
-    spent = models.DecimalField(max_digits=14, decimal_places=4, default=Decimal(0))
-    reserved = models.DecimalField(max_digits=14, decimal_places=4, default=Decimal(0))
-
-    class Meta:
-        constraints = [  # noqa: RUF012 — Django Meta
-            models.UniqueConstraint(fields=["tenant", "month"], name="kit_ai_budget_month")
-        ]
-
-    def __str__(self) -> str:
-        return f"{self.month}: {self.spent}+{self.reserved}"
-
-
 class AiRun(TenantScoped):
     """LLM 호출 한 번. 대체 모델로 넘어가면 새 행(`fallback_from`)이다.
 
     상태: pending(예약됨·호출 중) → ok·refused·error. 예약 전에 한도에 걸리면 budget_exceeded.
-    `settled_at` 이 채워지면 예약(`reserved_krw`)을 풀고 `cost_krw` 를
-    `month` 의 spent 에 더한 것이다.
+    `settled_at` 이 채워지면 사용량 예약(`usage_reservation`)을 정산했고 실제 비용이 `cost_usd` 다.
     """
+
+    # 한도 거부 때 부른 쪽에 넘기는 값(저장하지 않는다 — `raise_for` 가 `Retry-After` 를 만든다).
+    limit_error: UsageLimitExceeded | None = None
 
     class Status(models.TextChoices):
         PENDING = "pending"
@@ -83,14 +73,27 @@ class AiRun(TenantScoped):
     input_text = models.TextField(blank=True, default="")
     output = models.JSONField(null=True, blank=True)
     usage = models.JSONField(default=dict, blank=True)
-    cost_krw = models.DecimalField(max_digits=14, decimal_places=4, default=Decimal(0))
-    reserved_krw = models.DecimalField(max_digits=14, decimal_places=4, default=Decimal(0))
+    # 실제(또는 예약액으로 확정한) 비용 — USD, 소수 6자리. 원화는 표시 때만 곱한다.
+    # `db_default` — 롤링 배포 중 옛 코드가 이 열을 모르고 INSERT 해도 깨지지 않는다.
+    cost_usd = models.DecimalField(
+        max_digits=14, decimal_places=6, default=Decimal(0), db_default=Decimal(0)
+    )
+    # 호출 앞에 잡은 사용량 예약(M17) — 한도 거부 행은 예약이 없다.
+    usage_reservation = models.ForeignKey(
+        "kit_usage.UsageReservation",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    # 예약한 달(`YYYY-MM`, `USAGE["TZ"]`) — 보고용.
     month = models.CharField(max_length=7)
     latency_ms = models.PositiveIntegerField(default=0)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
     error = models.TextField(blank=True, default="")
     # 기계가 읽는 오류 갈래 — `provider_uncertain`(보낸 뒤 응답을 잃음, C10). 그 밖은 빈 값.
-    error_code = models.CharField(max_length=40, blank=True, default="")
+    # 한도 거부는 `usage_limit:<규칙 key>`.
+    error_code = models.CharField(max_length=120, blank=True, default="")
     # 부른 주체 — 내부 사용자 id, 없으면 `iss sub`. `principal_kind` 는 user·client·ai·system·job.
     principal = models.CharField(max_length=300)
     principal_kind = models.CharField(max_length=16)

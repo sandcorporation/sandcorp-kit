@@ -12,9 +12,7 @@ from contextlib import contextmanager
 from typing import Any
 
 import pytest
-from booking.management.commands.demo_seed import seed
 from django.contrib.auth.models import User
-from django.core.management import call_command
 from django.test import Client
 
 from sandcorp_kit.audit.models import AuditEvent
@@ -27,6 +25,7 @@ from sandcorp_kit.core.events import emit
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.payments import fake, service
 from sandcorp_kit.payments.models import Payment, Refund
+from tests.lean_seed import lean_demo_seed, lean_seed
 from tests.payments_helpers import principal
 from tests.shared_rows import shared_fixture
 
@@ -38,7 +37,7 @@ ORDERS = "/kit/commerce/orders"
 
 
 def _build() -> Tenant:
-    call_command("demo_seed", password=PW)
+    lean_demo_seed(PW)
     return Tenant.objects.get(slug="hanbit")
 
 
@@ -203,7 +202,7 @@ def test_lists_show_my_orders_to_a_buyer_and_everything_in_the_tenant_to_a_manag
 ) -> None:
     mine = order_by(hanbit, "teacher")
     theirs = order_by(hanbit, "director")
-    seoul = seed("seoul", "서울 학원", PW)
+    seoul = lean_seed("seoul", "서울 학원", PW)
     elsewhere = order_by(seoul, "teacher")
     teacher, director = login("teacher"), login("director")
 

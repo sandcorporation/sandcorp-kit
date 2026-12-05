@@ -290,11 +290,23 @@ class MemoryCache:
         with self._guard:
             self._entries.pop(key, None)
 
-    def incr(self, key: str, *, ttl: float) -> int:
+    def incr(self, key: str, *, ttl: float, by: int = 1) -> int:
         with self._guard:
             entry = self._live(key)
             if entry is None:
-                self._entries[key] = _Entry("1", time.monotonic() + ttl)
-                return 1
-            entry.value = str(int(entry.value) + 1)
+                self._entries[key] = _Entry(str(by), time.monotonic() + ttl)
+                return by
+            entry.value = str(int(entry.value) + by)
             return int(entry.value)
+
+    def incr_within(self, key: str, *, ttl: float, by: int, limit: int) -> int | None:
+        with self._guard:
+            entry = self._live(key)
+            current = 0 if entry is None else int(entry.value)
+            if current + by > limit:
+                return None
+            if entry is None:
+                self._entries[key] = _Entry(str(by), time.monotonic() + ttl)
+                return by
+            entry.value = str(current + by)
+            return current + by

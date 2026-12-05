@@ -38,7 +38,7 @@ paths:
     get:
       tags: [ai]
       operationId: getAiBudget
-      summary: 이번 달(Asia/Seoul) 한도·사용·예약(원, 10진 문자열)
+      summary: 이번 달 한도·사용·예약(USD 10진 문자열; 원 환산은 표시 환율 설정이 있을 때만)
       description: "`ai.read` 필요"
       parameters:
         - $ref: "#/components/parameters/X-Tenant"
@@ -49,12 +49,15 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [month, limit_krw, spent_krw, reserved_krw]
+                required: [month, limit_usd, spent_usd, reserved_usd]
                 properties:
                   month: {type: string, example: "2026-03"}
-                  limit_krw: {type: string, example: "50000"}
-                  spent_krw: {type: string, example: "1234.5"}
-                  reserved_krw: {type: string, example: "0"}
+                  limit_usd: {type: string, example: "36.000000"}
+                  spent_usd: {type: string, example: "1.234500"}
+                  reserved_usd: {type: string, example: "0.000000"}
+                  limit_krw: {type: string, description: 표시용 원 단위 환산(설정이 있을 때만), example: "50400"}
+                  spent_krw: {type: string, description: 표시용 원 단위 환산(설정이 있을 때만), example: "1728"}
+                  reserved_krw: {type: string, description: 표시용 원 단위 환산(설정이 있을 때만), example: "0"}
         "401": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
   /kit/ai/proposals:
@@ -293,7 +296,7 @@ components:
           additionalProperties: {type: array, items: {type: string}}
     AiRun:
       type: object
-      required: [id, purpose, provider, model, status, cost_krw, created_at]
+      required: [id, purpose, provider, model, status, cost_usd, created_at]
       properties:
         id: {type: string}
         purpose: {type: string}
@@ -310,7 +313,7 @@ components:
         input_digest: {type: string}
         output: {}
         usage: {type: object}
-        cost_krw: {type: string}
+        cost_usd: {type: string}
         latency_ms: {type: [integer, "null"]}
         status: {type: string, enum: [pending, ok, error, refused, budget_exceeded]}
         error: {type: string}

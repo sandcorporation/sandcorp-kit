@@ -1,6 +1,6 @@
 from django.urls import path
 
-from booking import dashboard, inquiry_screens, ui_api, views
+from booking import chat, dashboard, inquiry_screens, ui_api, views
 
 urlpatterns = [
     path("inquiry", inquiry_screens.inquiry_form, name="inquiry-form"),
@@ -12,6 +12,7 @@ urlpatterns = [
     ),
     path("dashboard", dashboard.dashboard, name="dashboard"),
     path("dashboard/summary", dashboard.dashboard_summary, name="dashboard-summary"),
+    path("api/chat", chat.chat, name="chat"),
     path("api/dashboard", ui_api.dashboard_json, name="dashboard-json"),
     path("api/dashboard/summary", ui_api.dashboard_summary_json, name="dashboard-summary-json"),
     path("api/bookings/search", ui_api.booking_search, name="booking-search"),

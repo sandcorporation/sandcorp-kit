@@ -31,6 +31,7 @@ from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import NotPermitted, Transient
 from sandcorp_kit.core.models import Outbox, Tenant
 from sandcorp_kit.payments import fake
+from tests.lean_seed import lean_demo_seed
 from tests.payments_helpers import principal
 from tests.shared_rows import shared_fixture
 
@@ -53,7 +54,7 @@ def _build() -> Tenant:
     fake.PG.reset()
     fake_channel.reset()
     with override_settings(SANDCORP_KIT=_conf()):
-        call_command("demo_seed", password=PW)
+        lean_demo_seed(PW)
         worker.run_once("w0")  # 시드가 쌓은 상품·재고 작업을 먼저 비운다
     _pushed["shops"] = copy.deepcopy(fake_channel.SHOPS)
     _pushed["journal"] = list(fake_channel.JOURNAL)

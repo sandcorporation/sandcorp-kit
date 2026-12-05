@@ -12,13 +12,13 @@ from contextlib import contextmanager
 from typing import Any
 
 import pytest
-from django.core.management import call_command
 from django.test import Client
 
 from sandcorp_kit.commerce.models import Order, Sku
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.payments import fake
+from tests.lean_seed import lean_demo_seed
 from tests.shared_rows import shared_fixture
 
 pytestmark = pytest.mark.django_db
@@ -29,7 +29,7 @@ CART = "/kit/commerce/cart"
 
 
 def _build() -> Tenant:
-    call_command("demo_seed", password=PW)
+    lean_demo_seed(PW)
     return Tenant.objects.get(slug="hanbit")
 
 

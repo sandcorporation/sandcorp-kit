@@ -14,7 +14,6 @@ from typing import Any
 
 import pytest
 from django.contrib.auth.models import User
-from django.core.management import call_command
 from django.test import Client
 
 from sandcorp_kit.audit.models import AuditEvent
@@ -27,6 +26,7 @@ from sandcorp_kit.core.errors import Conflict, NotPermitted, Rejected
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.payments import fake, service
 from sandcorp_kit.payments.models import Payment, Refund
+from tests.lean_seed import lean_demo_seed
 from tests.payments_helpers import principal
 from tests.shared_rows import shared_fixture
 
@@ -36,7 +36,7 @@ PW = "pw-for-test"
 
 
 def _build() -> Tenant:
-    call_command("demo_seed", password=PW)
+    lean_demo_seed(PW)
     return Tenant.objects.get(slug="hanbit")
 
 

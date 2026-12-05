@@ -30,6 +30,7 @@ from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
 from sandcorp_kit.core.signals import kit_ops_setting_changed
 from sandcorp_kit.perm.effective import membership_scopes
 from sandcorp_kit.perm.models import Role
+from tests.migration_helpers import restore, rollback
 from tests.people import login, member
 
 URL = "/kit/ops/settings"
@@ -530,13 +531,7 @@ def test_migrate_values_tenant_slug_and_global_only() -> None:
 
 @pytest.mark.django_db(transaction=True)
 def test_migration_rollback_then_forward() -> None:
-    executor = MigrationExecutor(connection)
-    # `executor.migrate` 는 프로젝트 전체 마이그레이션의 상태를 모델로 다 그려(렌더) CPU 가 1초 넘게
-    # 든다. 되돌릴 계획은 그대로 받고, 마이그레이션마다 그 조상만으로 만든 직전 상태에서 되돌린다.
-    for migration, backwards in executor.migration_plan([("kit_core", "0002_outbox")]):
-        assert backwards
-        before = executor.loader.project_state((migration.app_label, migration.name), at_end=False)
-        executor.unapply_migration(before, migration)
+    plan = rollback(MigrationExecutor(connection), [("kit_core", "0002_outbox")])
     try:
         assert "kit_core_opssettings" not in connection.introspection.table_names()
         assert Client().get("/readyz").json()["checks"]["ops"] == "not_migrated"
@@ -553,9 +548,9 @@ def test_migration_rollback_then_forward() -> None:
                 entry=ops.trusted_entry("cli"),
             )
     finally:
-        # 실제 `migrate` — 사전 점검(`databases` 와 함께 도는 W131·W132)이 막지 않아야 한다
+        # `migrate` 의 사전 점검(`databases` 와 함께 도는 W131·W132)이 막지 않아야 한다
         # kit_core 에 기대는 앱(kit_notify 0005~)도 함께 되돌렸으니 전부 원래 끝점으로 되돌린다
-        call_command("migrate", verbosity=0, skip_checks=False)
+        restore(plan)
     assert OpsSettings.objects.filter(scope_key="*").count() == 1
     assert check_ops_settings_migrated(databases=["default"]) == []
     OpsSettings.objects.filter(scope_key="*").delete()  # 다 적용했는데 전역 행이 없다

@@ -725,7 +725,7 @@ Django 설정 이름이며 `SANDCORP_KIT` 안이 아니다. Django `CACHES` 는 
 |---|---|---|
 | `RefreshTokenStore` | 발급·회전·재사용 감지·스코프 축소·패밀리 폐기·만료 정리 | `start_family`·`lookup`·`find`·`rotate`·`undo_rotation`·`narrow_family`·`revoke_family`·`revoke_matching`·`client_pks_with_families`·`purge_expired` |
 | `DistributedLock` | 이름 붙은 잠금, 소유자만 해제, 만료 | `acquire(name, ttl)`(기다리지 않는다)·`release(handle)`·`held(name, ttl, wait)` |
-| `KitCache` | 키트의 휘발 상태 — 값·TTL·원자 증가 | `get`·`set`·`add`(없을 때만)·`delete`·`incr`(고정 창 카운터) |
+| `KitCache` | 키트의 휘발 상태 — 값·TTL·원자 증가 | `get`·`set`·`add`(없을 때만)·`delete`·`incr(key, ttl, by=1)`(고정 창 카운터 — `by` 만큼 원자 증가, 음수면 되돌림)·`incr_within(key, ttl, by, limit)`(`현재값 + by <= limit` 일 때만 원자 증가, 넘으면 아무것도 쓰지 않고 `None` — Redis 는 Lua 한 번) |
 
 - 토큰은 원문이 아니라 해시(`auth.crypto.hash_secret`)로만 포트를 지난다. 어느 백엔드도 원문을 받지 않고, 로그·예외·감사 `meta` 에도 원문이 없다.
 - 시각은 부르는 쪽이 `at` 으로 넘긴다(코어 `now()`). 잠금·캐시의 TTL 은 백엔드의 실시간이다.
@@ -967,7 +967,7 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `render_failed` | 500 | PDF 를 만들지 못했다 — `reason` ∈ timeout·memory·crashed·render_error·output·font_fallback·file·unavailable. 문서는 번호를 가진 draft 로 남는다(documents) |
 | `unknown_template` | 400 | 등록하지 않은 문서 템플릿 key·판이다(documents) |
 | `document_conflict` | 409 | 문서를 이 상태·값으로 다룰 수 없다 — `reason` ∈ state·void·key·number·closed·expired·stale·locked·rate_limited·no_code·not_viewed·tampered(documents) |
-| `ai_budget_exceeded` | 429 | 이번 달 AI 한도를 넘어 호출하지 않았다. `run` 은 실행 id(ai) |
+| `ai_budget_exceeded` | 429 | AI 사용 한도(`ai.*` 호출에 걸린 규칙)를 넘어 호출하지 않았다. `UsageLimitExceeded` 의 하위 — `rule`·`window`·`ai_run`(실행 id), `Retry-After` 는 창 끝까지(ai) |
 | `ai_refused` | 422 | 모델이 답을 거절했다(ai) |
 | `ai_unavailable` | 503 | 용도 경로의 모든 모델이 실패했다(ai) |
 | `ai_not_configured` | 500 | 용도 경로나 모델 단가가 설정에 없다(ai) |
@@ -1043,7 +1043,7 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | http | `self_approval` | 403 | `ai.queue.SelfApproval` |  | `security` |  | `core/compat/errors/http.json#ai_queue_SelfApproval` |
 | http | `session_required` | 403 | `ai.queue.SessionRequired` |  | `security` |  | `core/compat/errors/http.json#ai_queue_SessionRequired` |
 | http | `rule_scope_exceeds_owner` | 403 | `ai.rules.RuleScopeExceedsOwner` |  | `security` |  | `core/compat/errors/http.json#ai_rules_RuleScopeExceedsOwner` |
-| http | `ai_budget_exceeded` | 429 | `ai.service.AiBudgetExceeded` |  |  | `run` | `core/compat/errors/http.json#ai_service_AiBudgetExceeded` |
+| http | `ai_budget_exceeded` | 429 | `ai.service.AiBudgetExceeded` | `Retry-After`(누적 창은 없음) |  | `rule`, `window`, `ai_run` | `core/compat/errors/http.json#ai_service_AiBudgetExceeded` |
 | http | `ai_refused` | 422 | `ai.service.AiRefused` |  |  |  | `core/compat/errors/http.json#ai_service_AiRefused` |
 | http | `ai_unavailable` | 503 | `ai.service.AiUnavailable` |  |  |  | `core/compat/errors/http.json#ai_service_AiUnavailable` |
 | http | `ambiguous_credentials` | 400 | `auth.errors.AmbiguousCredentials` |  | `security` |  | `core/compat/errors/http.json#auth_errors_AmbiguousCredentials` |
@@ -1103,6 +1103,11 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | http | `file_too_large` | 413 | `sheets.reader.FileTooLarge` |  |  |  | `core/compat/errors/http.json#sheets_reader_FileTooLarge` |
 | http | `invalid_file` | 400 | `sheets.reader.InvalidFile` |  |  |  | `core/compat/errors/http.json#sheets_reader_InvalidFile` |
 | http | `too_many_rows` | 413 | `sheets.reader.TooManyRows` |  |  |  | `core/compat/errors/http.json#sheets_reader_TooManyRows` |
+| http | `usage_limit_exceeded` | 429 | `usage.errors.UsageLimitExceeded` | `Retry-After`(누적 창은 없음) |  | `rule`, `window` | `core/compat/errors/http.json#usage_errors_UsageLimitExceeded` |
+| http | `limit_key_missing` | 400 | `usage.errors.LimitKeyMissing` |  |  | `rule` | `core/compat/errors/http.json#usage_errors_LimitKeyMissing` |
+| http | `usage_unavailable` | 503 | `usage.errors.UsageUnavailable` | `Retry-After: 1` |  |  | `core/compat/errors/http.json#usage_errors_UsageUnavailable` |
+| http | `unknown_rule` | 400 | `usage.errors.UnknownRule` |  |  |  | `core/compat/errors/http.json#usage_errors_UnknownRule` |
+| http | `usage_limit_conflict` | 409 | `usage.errors.LimitConflict` |  |  |  | `core/compat/errors/http.json#usage_errors_LimitConflict` |
 | http | `internal_error` | 500 | `직접: core/errors.py` |  | 운영 로그·알림 `kit_ops_alert` |  | `core/config-errors.json#http_config_error` |
 | webhook | `invalid_signature` | 401 | `직접: notify/webhooks.py` |  | 보안 기록 `notify.webhook` |  | `core/compat/errors/direct.json#webhook_bad_signature` |
 | webhook | `not_found` | 404 | `직접: notify/webhooks.py` |  |  |  | `core/compat/errors/direct.json#webhook_unknown_endpoint` |

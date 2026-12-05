@@ -1,0 +1,24 @@
+{
+  "vector": "usage/cost",
+  "spec": "spec/modules/usage.md#단가표",
+  "description": "usage × 단가(USD/100만 토큰) = 호출 하나의 비용(소수 6자리 올림). 단가 조회는 provider:model → model 순서이고 모르는 모델은 0 이 아니라 null",
+  "fixtures": {
+    "prices": {
+      "fake:demo-small": {"input": "3", "output": "15", "cached": "0.3"},
+      "demo-plain": {"input": "1", "output": "2"}
+    }
+  },
+  "cases": [
+    {"name": "cost_zero", "model": "demo-small", "provider": "fake", "usage": {"in": 0, "out": 0, "cached": 0}, "expect": {"cost_usd": "0.000000"}},
+    {"name": "cost_in_out", "model": "demo-small", "provider": "fake", "usage": {"in": 1000, "out": 500, "cached": 0}, "expect": {"cost_usd": "0.010500"}},
+    {"name": "cost_cached_cheaper", "model": "demo-small", "provider": "fake", "usage": {"in": 0, "out": 0, "cached": 1000}, "expect": {"cost_usd": "0.000300"}},
+    {"name": "cost_round_up", "model": "demo-small", "provider": "fake", "usage": {"in": 1, "out": 0, "cached": 0}, "expect": {"cost_usd": "0.000003"}},
+    {"name": "cost_round_up_fraction", "model": "demo-small", "provider": "fake", "usage": {"in": 0, "out": 1, "cached": 1}, "expect": {"cost_usd": "0.000016"}},
+    {"name": "cost_exact_millionth_stays", "model": "demo-small", "provider": "fake", "usage": {"in": 1000000, "out": 0, "cached": 0}, "expect": {"cost_usd": "3.000000"}},
+    {"name": "lookup_provider_first", "model": "demo-small", "provider": "fake", "expect": {"price": {"input": "3", "output": "15", "cached": "0.3"}}},
+    {"name": "lookup_falls_back_to_model", "model": "demo-plain", "provider": "other", "expect": {"price": {"input": "1", "output": "2", "cached": "1"}}},
+    {"name": "lookup_without_provider", "model": "demo-plain", "expect": {"price": {"input": "1", "output": "2", "cached": "1"}}},
+    {"name": "lookup_provider_row_needs_provider", "model": "demo-small", "expect": {"price": null}},
+    {"name": "lookup_unknown_model_is_null_not_zero", "model": "mystery", "provider": "fake", "expect": {"price": null}}
+  ]
+}

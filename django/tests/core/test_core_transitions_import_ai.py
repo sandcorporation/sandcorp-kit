@@ -17,21 +17,26 @@ from django.db.models import Q
 
 from sandcorp_kit.ai import budget
 from sandcorp_kit.ai.budget import AI_RUNS
-from sandcorp_kit.ai.models import AiBudget, AiRun
+from sandcorp_kit.ai.models import AiRun
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import KitConfigError
 from sandcorp_kit.core.models import Tenant
+from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.transitions import IllegalTransition
 from sandcorp_kit.sheets import importing
 from sandcorp_kit.sheets.importing import IMPORT, ImportState
 from sandcorp_kit.sheets.models import ImportJob
+from sandcorp_kit.usage import service as usage_service
+from sandcorp_kit.usage.models import UsageReservation
+from sandcorp_kit.usage.values import Amounts
 from tests.vectors import load
 
 START = datetime(2026, 3, 2, 9, 0, tzinfo=UTC)
 S = ImportJob.Status
 R = AiRun.Status
 LEASE = START + importing.COMMIT_LEASE
+WHO = Principal(iss="kit", sub="u1", kind="user", via="web", user_id="1")
 
 
 @pytest.fixture
@@ -196,7 +201,7 @@ def test_airun_created_only_pending_or_budget_exceeded() -> None:
 
 def test_airun_double_settle_second_is_zero_rows(tenant: Tenant, clock: FixedClock) -> None:
     """제공자 응답·거절·오류(`settle`) — guard `settled_at IS NULL`, 둘째 정산은 0행."""
-    run = _run(reserved_krw=Decimal(5))
+    run = _run()
     guard = Q(settled_at__isnull=True)
     first = AI_RUNS.transition(AiRun.objects, run.pk, "settle_ok", guard=guard, settled_at=START)
     second = AI_RUNS.transition(
@@ -218,14 +223,28 @@ def test_airun_settle_to_unknown_state_is_config_error(tenant: Tenant, clock: Fi
     assert (run.status, run.settled_at) == (R.PENDING, None)
 
 
-def test_airun_stale_settles_through_settle_error(tenant: Tenant, clock: FixedClock) -> None:
-    """미정산 예약 정리 — `settle_stale` 은 `settle_error` 로, 이미 정산된 행은 0행."""
-    old = START - budget.STALE_AFTER - timedelta(seconds=1)
-    run = _run(created_at=old, reserved_krw=Decimal(2))
-    assert budget.settle_stale() == 1
+def _reserved() -> int:
+    """호출 앞 예약 하나(요청 수만 — 데모 단가표에 있는 모델)."""
+    return usage_service.reserve(
+        WHO, call_type="ai.t", model="fake:demo-small", amounts=Amounts(requests=1)
+    ).id
+
+
+def test_airun_expired_reservation_settles_through_settle_error(
+    tenant: Tenant, clock: FixedClock
+) -> None:
+    """미정산 예약 정리 — 만료 구독(`expire_run`)은 `settle_error` 로, 이미 정산된 행은 0행."""
+    reservation = _reserved()
+    run = _run(usage_reservation_id=reservation)
+    amounts = {"requests": 1, "tokens": 0, "cost_usd": "0.000002"}
+    budget.expire_run(tenant_id=str(tenant.pk), reservation=reservation, amounts=amounts)
     run.refresh_from_db()
-    assert (run.status, run.cost_krw) == (R.ERROR, Decimal(2))
-    assert budget.settle_stale() == 0
+    assert (run.status, run.cost_usd) == (R.ERROR, Decimal("0.000002"))
+    assert run.settled_at is not None
+    seen = run.settled_at
+    budget.expire_run(tenant_id=str(tenant.pk), reservation=reservation, amounts=amounts)
+    run.refresh_from_db()
+    assert run.settled_at == seen  # 두 번째는 0행
 
 
 @pytest.fixture
@@ -238,9 +257,11 @@ def live_tenant(transactional_db: None) -> Iterator[Tenant]:
 
 
 def test_airun_two_connections_settle_once(live_tenant: Tenant) -> None:
-    """두 연결이 같은 실행을 동시에 정산 → 하나만 참(예산 행 잠금 + guard)."""
-    AiBudget.objects.create(month="2026-03", reserved=Decimal(5))
-    run = _run(reserved_krw=Decimal(5))
+    """두 연결이 같은 실행을 동시에 정산 → 하나만 참(예약 행 먼저 잠금 + guard)."""
+    reservation = usage_service.reserve(
+        WHO, call_type="ai.t", model="fake:demo-small", amounts=Amounts(requests=1)
+    )
+    run = _run(usage_reservation_id=reservation.id)
     barrier = threading.Barrier(2)
     results: list[bool] = []
     errors: list[BaseException] = []
@@ -249,7 +270,11 @@ def test_airun_two_connections_settle_once(live_tenant: Tenant) -> None:
         try:
             with with_tenant(live_tenant):
                 barrier.wait(5)
-                results.append(budget.settle(AiRun.objects.get(pk=run.pk), Decimal(1), status))
+                results.append(
+                    budget.settle(
+                        AiRun.objects.get(pk=run.pk), Decimal(1), status, reservation=reservation
+                    )
+                )
         except BaseException as error:  # 스레드 오류를 본 스레드로 넘긴다
             errors.append(error)
         finally:
@@ -262,5 +287,4 @@ def test_airun_two_connections_settle_once(live_tenant: Tenant) -> None:
         thread.join(10)
     assert not errors, errors
     assert sorted(results) == [False, True]
-    row = AiBudget.objects.get(month="2026-03")
-    assert (row.reserved, row.spent) == (Decimal(0), Decimal(1))
+    assert UsageReservation.objects.get(pk=reservation.id).status == "settled"

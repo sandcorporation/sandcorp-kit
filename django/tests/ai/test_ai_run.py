@@ -19,7 +19,7 @@ from django.db.migrations.executor import MigrationExecutor
 from django.test import override_settings
 
 from sandcorp_kit.ai import budget, prompts, service
-from sandcorp_kit.ai.models import AiBudget, AiRun, PromptVersion
+from sandcorp_kit.ai.models import AiRun, PromptVersion
 from sandcorp_kit.ai.providers import (
     JSON,
     AnthropicProvider,
@@ -36,13 +36,18 @@ from sandcorp_kit.ai.slots import llm_provider
 from sandcorp_kit.core import events
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
+from sandcorp_kit.core.errors import Transient
 from sandcorp_kit.core.ext import AccountRef, SlotMisconfigured
 from sandcorp_kit.core.ext.testing import accounts
 from sandcorp_kit.core.models import Outbox, Tenant
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.jobs.registry import get as registered
+from sandcorp_kit.usage import service as usage_service
+from sandcorp_kit.usage.errors import UsageLimitExceeded
+from sandcorp_kit.usage.models import UsageCounter, UsageReservation
 from tests import event_compat
 from tests.fake_http import Answer, FakeHttp, Step
+from tests.migration_helpers import restore, rollback
 
 RECORDED = Path(__file__).resolve().parents[3] / "spec" / "vectors" / "ai" / "recorded"
 START = datetime(2026, 3, 10, 1, 0, tzinfo=UTC)
@@ -53,15 +58,16 @@ AI = {
         "test": ["fake:main"],
         "remote.summary": ["anthropic:claude-example", "openai:gpt-example"],
     },
-    "PRICES": {
-        "fake:main": {"input": 3, "output": 15, "cached": 0.3},
-        "fake:backup": {"input": 1, "output": 5},
-        "anthropic:claude-example": {"input": 3, "output": 15, "cached": 0.3},
-        "openai:gpt-example": {"input": 2, "output": 8, "cached": 0.5},
-    },
-    "KRW_PER_USD": 1400,
-    "MONTHLY_LIMIT_KRW": 100,
 }
+# 단가표(USD / 100만 토큰)와 월 한도(규칙 `ai.monthly.cost`, 마이크로달러)는 사용량 모듈 설정.
+PRICES = {
+    "fake:main": {"input": 3, "output": 15, "cached": 0.3},
+    "fake:backup": {"input": 1, "output": 5},
+    "anthropic:claude-example": {"input": 3, "output": 15, "cached": 0.3},
+    "openai:gpt-example": {"input": 2, "output": 8, "cached": 0.5},
+}
+LIMIT = 100_000  # USD 0.1 — 한 호출의 예약액(약 USD 0.003)이 여러 번 들어간다
+RULE = "ai.monthly.cost"
 
 prompts.default_prompt(
     "test.summary",
@@ -71,10 +77,16 @@ prompts.default_prompt(
 )
 
 
-def ai(**changes: object) -> dict[str, object]:
-    """AI 설정을 바꾼 `SANDCORP_KIT` — `PROVIDERS={이름: 옵션}` 은 Slot 계정(`ADAPTERS`)으로."""
+def ai(limit: int = LIMIT, **changes: object) -> dict[str, object]:
+    """AI 설정을 바꾼 `SANDCORP_KIT` — `limit` 은 월 한도(마이크로달러), `PROVIDERS={이름: 옵션}` 은
+    Slot 계정(`ADAPTERS`)으로."""
     providers = changes.pop("PROVIDERS", None)
-    kit: dict[str, object] = {**settings.SANDCORP_KIT, "AI": {**AI, **changes}}
+    usage = {
+        **cast(dict[str, object], settings.SANDCORP_KIT["USAGE"]),
+        "PRICES": PRICES,
+        "RULES": [{"key": RULE, "limit": limit}],
+    }
+    kit: dict[str, object] = {**settings.SANDCORP_KIT, "AI": {**AI, **changes}, "USAGE": usage}
     if isinstance(providers, dict):
         kit["ADAPTERS"] = accounts("ai.provider", providers)
     return kit
@@ -116,8 +128,13 @@ def _run(**variables: object) -> AiRun:
     )
 
 
-def _budget() -> AiBudget:
-    return AiBudget.objects.get(month="2026-03")
+def _counter(month: str = "2026-03") -> UsageCounter:
+    """테넌트 월 비용 카운터(`used`·`reserved` 는 마이크로달러)."""
+    return UsageCounter.objects.get(rule_key=RULE, scope_key="-", window_key=month)
+
+
+def _micro(amount: Decimal) -> int:
+    return int(amount * 1_000_000)
 
 
 def test_run_records_version_usage_cost(
@@ -137,12 +154,11 @@ def test_run_records_version_usage_cost(
     assert run.output is not None and run.output["text"] != ""
     usage = Usage(input=len("세 줄 요약2026-03-10 예약 3건"), output=len(run.output["text"]))
     assert run.usage == usage.as_json()
-    assert run.cost_krw == budget.cost(
-        budget.price(budget.Target("fake", "main")), usage, Decimal(1400)
-    )
+    assert run.cost_usd == budget.cost(budget.price(budget.Target("fake", "main")), usage) > 0
     assert run.input_text == "" and len(run.input_digest) == 64  # 기본은 해시만
     assert run.principal == "1" and run.principal_kind == "user"
-    assert _budget().reserved == 0 and _budget().spent == run.cost_krw
+    assert (_counter().reserved, _counter().used) == (0, _micro(run.cost_usd))
+    assert run.usage_reservation_id is not None
     assert [r.pk for r in seen] == [run.pk]
 
 
@@ -180,21 +196,25 @@ def test_new_version_only_for_new_runs(
 
 
 def test_over_limit_calls_nothing(tenant: Tenant, clock: FixedClock, fake: FakeProvider) -> None:
-    with override_settings(
-        SANDCORP_KIT=ai(MONTHLY_LIMIT_KRW=1)
-    ):  # 예약액(약 4.2원)이 한도를 넘는다
+    with override_settings(SANDCORP_KIT=ai(1000)):  # 예약액(약 USD 0.003)이 한도를 넘는다
         run = _run()
     assert run.status == "budget_exceeded"
+    assert run.error_code == f"usage_limit:{RULE}" and run.usage_reservation_id is None
     assert fake.requests == []
-    assert _budget().reserved == 0 and _budget().spent == 0
-    with pytest.raises(service.AiBudgetExceeded):
+    assert not UsageCounter.objects.filter(rule_key=RULE, reserved__gt=0).exists()
+    with pytest.raises(service.AiBudgetExceeded) as caught:  # UsageLimitExceeded 의 하위 — 429
         service.raise_for(run)
+    assert isinstance(caught.value, UsageLimitExceeded) and caught.value.status == 429
+    assert caught.value.extra["ai_run"] == run.pk and caught.value.extra["rule"] == RULE
+    assert caught.value.retry_after is not None and caught.value.retry_after > 0
 
 
 def test_spent_counts_toward_limit(tenant: Tenant, clock: FixedClock, fake: FakeProvider) -> None:
-    AiBudget.objects.create(month="2026-03", spent=Decimal("99"))
-    assert _run().status == "budget_exceeded"
-    assert fake.requests == []
+    first = _run()  # 한 번 쓴 비용이 한도에 든다 — 한도를 그 위로 한 호출분만 남긴다
+    spent = _micro(first.cost_usd)
+    with override_settings(SANDCORP_KIT=ai(spent + 1)):
+        assert _run().status == "budget_exceeded"
+    assert len(fake.requests) == 1  # 두 번째는 호출 0
 
 
 def test_fallback_once_on_provider_error(
@@ -204,9 +224,15 @@ def test_fallback_once_on_provider_error(
     run = _run()
     assert run.status == "ok" and run.model == "backup"
     first = AiRun.objects.get(pk=run.fallback_from_id)
-    assert (first.status, first.model, first.cost_krw) == ("error", "main", Decimal(0))
+    assert (first.status, first.model, first.cost_usd) == ("error", "main", Decimal(0))
     assert len(fake.requests) == 2
-    assert _budget().reserved == 0 and _budget().spent == run.cost_krw
+    assert (_counter().reserved, _counter().used) == (0, _micro(run.cost_usd))
+    # 대체 모델은 새 예약을 잡는다 — 모델마다 한 번, 서로 다른 예약
+    assert first.usage_reservation_id and run.usage_reservation_id
+    assert first.usage_reservation_id != run.usage_reservation_id
+    models = dict(UsageReservation.objects.values_list("id", "model"))
+    assert models[first.usage_reservation_id] == "fake:main"
+    assert models[run.usage_reservation_id] == "fake:backup"
 
 
 def test_misconfigured_fallback_leaves_no_run(
@@ -219,7 +245,7 @@ def test_misconfigured_fallback_leaves_no_run(
         with pytest.raises(SlotMisconfigured):
             _run()
     assert (AiRun.objects.count(), len(fake.requests)) == (0, 0)
-    assert not AiBudget.objects.exists()
+    assert not UsageReservation.objects.exists()
 
 
 def test_all_fail_charges_usage_or_ceiling(
@@ -231,12 +257,12 @@ def test_all_fail_charges_usage_or_ceiling(
     )
     last = _run()
     first = AiRun.objects.get(pk=last.fallback_from_id)
-    assert first.cost_krw == budget.cost(
-        budget.price(budget.Target("fake", "main")), Usage(input=10, output=5), Decimal(1400)
+    assert first.cost_usd == budget.cost(
+        budget.price(budget.Target("fake", "main")), Usage(input=10, output=5)
     )
-    assert (
-        last.status == "error" and last.cost_krw == last.reserved_krw > 0
-    )  # 응답 없으면 최대 비용
+    # 요청이 나가지 않았으면(effect=none) 예약을 전액 돌려주고 비용 0
+    assert last.status == "error" and last.cost_usd == 0
+    assert (_counter().reserved, _counter().used) == (0, _micro(first.cost_usd))
     assert len(fake.requests) == 2
     with pytest.raises(service.AiUnavailable):
         service.raise_for(last)
@@ -261,13 +287,16 @@ def test_settles_into_reserved_month(tenant: Tenant, fake: FakeProvider) -> None
     with use_clock(clock):
         run = _run()
     assert run.month == "2026-03"
-    assert _budget().spent == run.cost_krw
-    assert not AiBudget.objects.filter(month="2026-04").exists()
+    assert _counter().used == _micro(run.cost_usd) > 0
+    assert not UsageCounter.objects.filter(rule_key=RULE, window_key="2026-04").exists()
 
 
-def test_worker_settles_stale_reservation(
+def test_expired_reservation_settles_run_at_reserved_amount(
     tenant: Tenant, clock: FixedClock, fake: FakeProvider
 ) -> None:
+    """호출 중 프로세스가 죽어 정산이 안 오면 `usage.expire` 가 예약액으로 확정하고 구독자가 `AiRun`
+    을 닫는다(옛 `ai.settle_stale` 자리)."""
+
     def dies(request: LlmRequest) -> LlmResponse:
         raise SystemExit  # 호출 중 프로세스가 죽는다
 
@@ -275,18 +304,60 @@ def test_worker_settles_stale_reservation(
     with pytest.raises(SystemExit):
         _run()
     pending = AiRun.objects.get()
-    assert pending.status == "pending" and _budget().reserved == pending.reserved_krw > 0
+    reserved = _counter().reserved
+    assert pending.status == "pending" and reserved > 0
+    assert pending.usage_reservation_id is not None
+    assert registered("ai.settle_stale") is None  # 주기 작업은 없다
     clock.advance(14 * 60)
-    assert budget.settle_stale() == 0
-    clock.advance(61)
-    job = registered("ai.settle_stale")
-    assert job is not None and job.scope == "tenant"
-    assert job.func(None) == "settled=1"  # type: ignore[arg-type]
+    assert usage_service.expire().expired == 0
+    clock.advance(16 * 60)
+    assert usage_service.expire().expired == 1
     pending.refresh_from_db()
-    assert pending.status == "error" and pending.cost_krw == pending.reserved_krw
-    assert _budget().reserved == 0 and _budget().spent == pending.reserved_krw
-    assert budget.settle(pending, Decimal(1), "ok") is False  # 두 번 정산하지 않는다
-    assert _budget().spent == pending.reserved_krw
+    assert pending.status == "error" and pending.cost_usd * 1_000_000 == reserved
+    assert pending.error.startswith("unsettled")
+    assert (_counter().reserved, _counter().used) == (0, reserved)
+    # 늦게 온 정산은 한 번 더 세지 않는다
+    assert budget.settle(pending, Decimal(1), "ok") is False
+    assert _counter().used == reserved
+
+
+def test_reply_lost_charges_reserved_amount(tenant: Tenant, clock: FixedClock) -> None:
+    """응답을 잃은(effect=possible) 호출은 예약액으로 확정 — 카운터 `used` 가 예약액만큼 오른다."""
+    fake = FakeProvider()
+    fake.script(ProviderError("끊김", answered=False, uncertain=True))
+    with llm_provider.override({"fake": fake}):
+        run = _run()
+    assert (run.status, run.error_code) == ("error", "provider_uncertain")
+    reservation = UsageReservation.objects.get(pk=str(run.usage_reservation_id))
+    assert run.cost_usd == Decimal(reservation.amounts["cost_usd"]) > 0
+    assert reservation.status == "settled"
+    assert (_counter().reserved, _counter().used) == (0, _micro(run.cost_usd))
+    assert len(fake.requests) == 1  # 대체 없이 멈춘다
+
+
+def test_reserve_commits_before_call_and_is_refused_inside_atomic(
+    tenant: Tenant, clock: FixedClock
+) -> None:
+    """호출이 나갈 때 예약은 이미 커밋돼 있다(`usage.reserve` 는 자기 트랜잭션) — 호출 안에서 바깥
+    `atomic` 이 없고 `pending` 행·열린 예약이 보인다."""
+    seen: list[tuple[int, int, int]] = []
+
+    def probe(request: LlmRequest) -> LlmResponse:
+        seen.append(
+            (
+                len(connection.atomic_blocks) - base,
+                UsageReservation.objects.filter(status="open").count(),
+                AiRun.objects.filter(status="pending").count(),
+            )
+        )
+        return LlmResponse("ok", Usage(input=1, output=1), request.model)
+
+    base = len(connection.atomic_blocks)
+    fake = FakeProvider()
+    fake.script(probe)
+    with llm_provider.override({"fake": fake}):
+        _run()
+    assert seen == [(0, 1, 1)]
 
 
 def test_system_check_missing_price() -> None:
@@ -307,13 +378,16 @@ def test_route_missing_is_error(tenant: Tenant) -> None:
 @pytest.mark.skipif(connection.vendor == "sqlite", reason="행 잠금은 PostgreSQL·MySQL")
 @pytest.mark.django_db(transaction=True)
 def test_concurrent_reservations_never_exceed_limit() -> None:
+    """열 호출이 한도 바로 아래(세 건분 + 1마이크로달러)에서 동시에 예약을 다툰다 —
+    정확히 세 건만 들어가고 예약액 합이 한도를 넘지 않는다(초과 0)."""
     tenant = Tenant.objects.create(slug="race", name="경합")
     gate = threading.Barrier(10)
     lock = threading.Lock()
     holding: list[int] = []
     settled = threading.Event()  # 예약 3·거부 7 이 모두 정해졌다
     release = threading.Event()
-    reserved: list[Decimal] = []
+    reserved: list[int] = []
+    results: list[str] = []
 
     def held(request: LlmRequest) -> LlmResponse:
         with lock:
@@ -328,16 +402,23 @@ def test_concurrent_reservations_never_exceed_limit() -> None:
     ceiling = budget.max_cost(
         budget.price(budget.Target("fake", "main")),
         LlmRequest("main", "세 줄 요약", [Message("user", "2026-03-10 예약 3건")], 200),
-        Decimal(1400),
     )
-    limit = ceiling * 3 + Decimal("0.0001")  # 정확히 세 건만 들어간다
-    results: list[str] = []
+    limit = _micro(ceiling) * 3 + 1  # 정확히 세 건만 들어간다
+
+    def _retrying() -> str:
+        """맨 위 호출자의 몫 — MySQL 교착·잠금 시간 초과(`Transient`)면 처음부터 다시 한다."""
+        for _ in range(20):
+            try:
+                return _run().status
+            except Transient:
+                continue
+        raise AssertionError("계속 Transient")
 
     def call() -> None:
         try:
             with with_tenant(tenant), use_clock(FixedClock(START)):
                 gate.wait(5)
-                status = _run().status
+                status = _retrying()
                 with lock:
                     results.append(status)
                     if len(holding) == 3 and len(results) == 7:
@@ -346,9 +427,7 @@ def test_concurrent_reservations_never_exceed_limit() -> None:
             connection.close()
 
     with (
-        override_settings(
-            SANDCORP_KIT=ai(MONTHLY_LIMIT_KRW=str(limit), ROUTES={"test.summary": ["fake:main"]})
-        ),
+        override_settings(SANDCORP_KIT=ai(limit, ROUTES={"test.summary": ["fake:main"]})),
         llm_provider.override({"fake": fake}),
     ):
         threads = [threading.Thread(target=call) for _ in range(10)]
@@ -356,16 +435,16 @@ def test_concurrent_reservations_never_exceed_limit() -> None:
             thread.start()
         assert settled.wait(5)  # 앞 호출이 정산하기 전에 모두 예약을 다퉜다
         with with_tenant(tenant):
-            reserved.append(AiBudget.objects.get(month="2026-03").reserved)
+            reserved.append(_counter().reserved)
         release.set()
         for thread in threads:
             thread.join(10)
     assert sorted(results) == ["budget_exceeded"] * 7 + ["ok"] * 3
     assert len(fake.requests) == 3
-    assert reserved[0] == ceiling * 3 <= limit
+    assert reserved[0] == _micro(ceiling) * 3 <= limit
     with with_tenant(tenant):
-        row = AiBudget.objects.get(month="2026-03")
-        assert row.reserved == 0 and row.spent <= limit
+        row = _counter()
+        assert row.reserved == 0 and row.used <= limit
 
 
 # ── 제공자 고정본(문서 예시 모양) 재생 ──────────────────────────────
@@ -507,7 +586,9 @@ def test_reply_lost_is_uncertain_and_not_retried_elsewhere(
         "error",
         "provider_uncertain",
     )
-    assert run.cost_krw == run.reserved_krw > 0
+    reservation = UsageReservation.objects.get(pk=str(run.usage_reservation_id))
+    assert run.cost_usd == Decimal(reservation.amounts["cost_usd"]) > 0  # 예약액으로 확정
+    assert (reservation.status, _counter().reserved) == ("settled", 0)
     assert (len(lost.requests), openai.requests) == (1, [])
 
 
@@ -563,21 +644,23 @@ def test_api_key_goes_only_to_its_endpoint(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_error_code_migration_rolls_back() -> None:
-    executor = MigrationExecutor(connection)
-    executor.migrate([("kit_ai", "0004_rulerun_depth")])
-    with connection.cursor() as cursor:
-        columns = [
-            c.name for c in connection.introspection.get_table_description(cursor, "kit_ai_airun")
-        ]
-    assert "error_code" not in columns
-    executor.loader.build_graph()
-    executor.migrate([("kit_ai", "0005_airun_error_code")])
-    with connection.cursor() as cursor:
-        columns = [
-            c.name for c in connection.introspection.get_table_description(cursor, "kit_ai_airun")
-        ]
-    assert "error_code" in columns
+def test_usage_link_migration_rolls_back() -> None:
+    """0006(`cost_usd`·`usage_reservation`)을 되돌렸다 다시 적용한다 — 끝 상태로 돌아와야 한다."""
+
+    def columns() -> list[str]:
+        with connection.cursor() as cursor:
+            description = connection.introspection.get_table_description(cursor, "kit_ai_airun")
+        return [c.name for c in description]
+
+    plan = rollback(MigrationExecutor(connection), [("kit_ai", "0005_airun_error_code")])
+    try:
+        assert "error_code" in columns()
+        assert "cost_usd" not in columns() and "usage_reservation_id" not in columns()
+        plan += rollback(MigrationExecutor(connection), [("kit_ai", "0004_rulerun_depth")])
+        assert "error_code" not in columns()
+    finally:
+        restore(plan)  # 끝점으로 — 옛 표를 남기지 않는다
+    assert {"cost_usd", "usage_reservation_id", "error_code"} <= set(columns())
 
 
 def test_compat_vector_run_completed(tenant: Tenant, fake: FakeProvider) -> None:
@@ -585,7 +668,7 @@ def test_compat_vector_run_completed(tenant: Tenant, fake: FakeProvider) -> None
     with event_compat.recording("ai.run.completed") as seen:
         _run()
     event_compat.check("settled", seen, "ai.run.completed")
-    limited = override_settings(SANDCORP_KIT=ai(MONTHLY_LIMIT_KRW=1))
+    limited = override_settings(SANDCORP_KIT=ai(1))
     with event_compat.recording("ai.run.completed") as seen, limited:
         _run()
     event_compat.check("budget_exceeded", seen, "ai.run.completed")
@@ -608,9 +691,7 @@ def test_run_completed_signal_inside_settle_then_subscriber_row(
         inside.append((len(connection.atomic_blocks) > base, _event_rows()))
 
     run_completed.connect(receive, weak=False, dispatch_uid="t:inside")
-    limited = (
-        override_settings(SANDCORP_KIT=ai(MONTHLY_LIMIT_KRW=limit)) if limit else nullcontext()
-    )
+    limited = override_settings(SANDCORP_KIT=ai(limit)) if limit else nullcontext()
     try:
         with event_compat.recording("ai.run.completed"), limited:
             run = _run()
