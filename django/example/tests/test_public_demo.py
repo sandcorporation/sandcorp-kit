@@ -673,3 +673,36 @@ def test_reclaim_runs_on_the_first_request_even_right_after_boot(
 
     assert _browser().get("/healthz").status_code == 200
     assert FakeStorage().read("gone/tenant/orphan") is None
+
+
+def test_seed_version_is_stable_and_follows_the_seed_code_and_the_day_basis(
+    public: dict[str, object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from public import seedstamp
+
+    today = seedstamp.current()
+    assert today == seedstamp.current() and today.endswith("-today")
+    monkeypatch.setenv("DEMO_NOW", "2026-11-28T18:00:00+09:00")
+    fixed = seedstamp.current()
+    assert fixed.endswith("-fixed") and fixed.split("-")[0] == today.split("-")[0]
+
+
+def test_stale_seed_version_resets_exactly_once(public: dict[str, object], bare_seed: None) -> None:
+    from io import StringIO
+
+    from public import seedstamp
+    from public.models import SeedStamp
+
+    def run() -> str:
+        out = StringIO()
+        call_command("demo_reset", "--if-stale", stdout=out)
+        return out.getvalue().strip()
+
+    assert seedstamp.recorded() is None
+    assert run() == "seed_version=reset"  # 판이 없던 DB(옛 배포) → 한 번 초기화
+    assert seedstamp.recorded() == seedstamp.current()
+    assert run() == "seed_version=current"  # 같은 판 → 지우지 않는다
+    SeedStamp.objects.update(version="old-fixed")  # 새 이미지가 올라온 것처럼
+    assert run() == "seed_version=reset"
+    assert run() == "seed_version=current"
+    assert SeedStamp.objects.count() == 1

@@ -38,6 +38,24 @@ const CHIPS = [
   },
 ];
 
+interface AiQuery {
+  readonly q: string;
+  readonly filter: Readonly<Record<string, string>>;
+}
+const NO_AI: AiQuery = { q: "", filter: {} };
+
+/** AI 가 정한 조건을 사람이 읽는 한 줄로 — 상태·기간·검색어. */
+function describeAi(ai: AiQuery): string {
+  const parts: string[] = [];
+  const status = ai.filter.status;
+  if (status) parts.push(`상태 ${STATUS[status as keyof typeof STATUS]?.label ?? status}`);
+  const from = ai.filter.starts_at__gte?.slice(0, 10);
+  const to = ai.filter.starts_at__lte?.slice(0, 10);
+  if (from || to) parts.push(from === to ? `날짜 ${from}` : `기간 ${from ?? ""} ~ ${to ?? ""}`);
+  if (ai.q) parts.push(`검색어 ${ai.q}`);
+  return parts.join(" · ") || "조건 없음";
+}
+
 function BookingsList() {
   const me = useMe();
   const params = useSearchParams();
@@ -46,8 +64,8 @@ function BookingsList() {
     q: "",
     chips: initialStatus ? { status: [initialStatus] } : {},
   });
-  // AI 검색이 돌려준 목록 인자(서버 목록 정의가 다시 검사한다).
-  const [aiFilter, setAiFilter] = useState<Readonly<Record<string, string>>>({});
+  // AI 검색이 돌려준 목록 인자(서버 목록 정의가 다시 검사한다). 이름 검색 칸(`filter.q`)과 따로 둔다.
+  const [ai, setAi] = useState<AiQuery>(NO_AI);
   const [aiBusy, setAiBusy] = useState(false);
   const [sort, setSort] = useState("-starts_at");
   const [pageNo, setPageNo] = useState(1);
@@ -59,13 +77,13 @@ function BookingsList() {
 
   const query: ListQuery = useMemo(
     () => ({
-      q: filter.q,
-      filter: { ...chipFilter(filter.chips), ...periodFilter(filter, "starts_at"), ...aiFilter },
+      q: filter.q || ai.q,
+      filter: { ...chipFilter(filter.chips), ...periodFilter(filter, "starts_at"), ...ai.filter },
       sort,
       page: pageNo,
       page_size: 20,
     }),
-    [filter, aiFilter, sort, pageNo],
+    [filter, ai, sort, pageNo],
   );
 
   // 조건이 빨리 바뀌면 응답 순서가 뒤집힐 수 있다 — 마지막 요청의 응답만 쓴다.
@@ -113,8 +131,9 @@ function BookingsList() {
       );
       // 그 사이 다른 AI 검색이나 손으로 바꾼 조건이 있으면 늦은 답은 버린다.
       if (!current()) return;
-      setFilter({ q: found.query.q ?? "", chips: {} });
-      setAiFilter(found.query.filter ?? {});
+      // 이름 검색 칸은 그대로 두고, 같은 조건 칸(상태·기간)만 AI 조건으로 바꾼다.
+      setFilter({ q: filter.q, chips: {} });
+      setAi({ q: found.query.q ?? "", filter: found.query.filter ?? {} });
       setPageNo(1);
       setError("");
     } catch (e) {
@@ -142,10 +161,26 @@ function BookingsList() {
           aiGate();
           setAiBusy(false);
           setFilter(next);
-          setAiFilter({});
+          setAi(NO_AI);
           setPageNo(1);
         }}
       />
+      {ai !== NO_AI ? (
+        <output data-testid="ai-condition" className="flex flex-wrap items-center gap-2">
+          <span className="text-kit-muted">AI 검색 조건</span>
+          <span>{describeAi(ai)}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setAi(NO_AI);
+              setPageNo(1);
+            }}
+            className="rounded-kit border border-kit-line px-2 py-0.5 text-sm"
+          >
+            해제
+          </button>
+        </output>
+      ) : null}
       {canUpdate ? (
         <BulkBar count={selected.size}>
           <button

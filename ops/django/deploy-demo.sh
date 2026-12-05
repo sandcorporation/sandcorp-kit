@@ -20,6 +20,7 @@
 # 종료 코드: 0 교체 완료, 1 교체 전에 실패(떠 있던 서비스는 그대로),
 #           2 교체 중·뒤에 실패(앞 이미지로 되돌리는 데 성공했든 못 했든 — 어느 쪽인지는 출력의 마지막 줄을 본다).
 # 실패 출력은 공개 PR 댓글에 실릴 수 있다 — 경로·주소·환경 값을 찍지 않는다(앱 로그도 덤프하지 않는다).
+# 시드 판 맞춤(교체 뒤)이 실패하면 2 — 이미지는 새 판 그대로다(데이터 문제라 되돌려도 고쳐지지 않는다).
 # 마이그레이션은 되돌리지 않는다 — 앞 이미지로 돌아가도 데이터베이스는 새 판 그대로다(데모는 매일 초기화된다).
 set -euo pipefail
 
@@ -106,7 +107,24 @@ swap() {
     && "${compose[@]}" up -d --no-build --no-deps --wait --wait-timeout "$wait_seconds" web \
     && healthy
 }
+# 시드 판: 이미지의 시드 코드 판이 DB 에 남은 판과 다르면(옛 시드가 남은 채 새 이미지가 올라온 경우) 초기화를 한 번 돌린다.
+# 같으면 아무것도 지우지 않는다. 출력은 명령이 찍는 한 줄(seed_version=…)뿐이다 — 실패하면 그 출력은 버린다.
+seed_version() {
+  local out
+  out="$("${compose[@]}" exec -T worker python manage.py demo_reset --if-stale 2>/dev/null)" || return 1
+  case "$out" in
+    *seed_version=reset*) echo "시드 판이 달라 초기화했다" ;;
+    *seed_version=current*) echo "시드 판이 같다" ;;
+    *) return 1 ;;
+  esac
+}
+
 if swap; then
+  step "시드 판"
+  if ! seed_version; then
+    echo "시드 판 맞춤에 실패했다 — 교체한 이미지는 그대로다(앞 이미지로 되돌리지 않는다)" >&2
+    exit 2
+  fi
   echo "== 완료: $image $web_image"
   exit 0
 fi

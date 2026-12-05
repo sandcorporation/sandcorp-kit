@@ -30,6 +30,7 @@ from sandcorp_kit.commerce import catalog
 from sandcorp_kit.commerce.models import Product
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import with_tenant
+from sandcorp_kit.core.fields import masked_value
 from sandcorp_kit.core.models import Membership, Tenant
 from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
 from sandcorp_kit.perm.effective import membership_scopes
@@ -88,8 +89,8 @@ USAGE_DAYS = [
 # 첫 줄의 건수는 시드한 확정 대기 예약 수에서 센다(예약을 바꿔도 숫자가 어긋나지 않는다).
 SUMMARY = (
     "확정 대기 {requested}건이 모두 사흘 넘게 처리되지 않았습니다.\n"
-    "수학 2반에서 이번 달 첫 취소(가상 학생 정)가 나왔습니다.\n"
-    "심화 수학 가상 학생 조 예약이 만료된 뒤 다시 신청이 없습니다."
+    "수학 2반에서 이번 달 첫 취소({cancelled})가 나왔습니다.\n"
+    "심화 수학 {expired} 예약이 만료된 뒤 다시 신청이 없습니다."
 )
 
 
@@ -100,9 +101,12 @@ class Command(BaseCommand):
         parser.add_argument("--password", default=os.environ.get("DEMO_PASSWORD", "demo-pass-1234"))
 
     def handle(self, *args: Any, **options: Any) -> None:
-        from public import conf  # 앱 사이 순환을 피해 늦게 부른다
+        from public import conf, seedstamp  # 앱 사이 순환을 피해 늦게 부른다
 
+        first = not Tenant.objects.filter(slug=TENANT_SLUG).exists()
         seed(TENANT_SLUG, TENANT_NAME, options["password"], today=conf.seed_day())
+        if first and conf.enabled():  # 빈 DB 에 깐 시드는 이 코드의 판 — 있던 DB 는 그대로
+            seedstamp.record()
         self.stdout.write(f"demo_seed: {TENANT_SLUG} 직원 {len(STAFF)}명, 예약 {len(BOOKINGS)}건")
 
 
@@ -202,6 +206,13 @@ def _seed_catalog(tenant: Tenant) -> None:
     catalog.create_product(who, name="볼펜", cost=300, price=1000, stock=100)
 
 
+def _masked_student(status: str) -> str:
+    """그 상태 예약의 수강생 이름 — 목록 머리와 같은 마스킹(`masked_value`)을 거친다."""
+    booking = Booking.objects.select_related("student").filter(status=status).first()
+    assert booking is not None
+    return str(masked_value(Student, "name", booking.student.name))
+
+
 def _seed_summary(tenant: Tenant) -> None:
     """오늘 요약 한 건 — 대시보드와 같은 길(`service.run`, Slot `ai.provider`)로 만들고 본문만
     정한 요약으로 바꾼다(시험 밖이라 `override` 를 쓰지 않는다)."""
@@ -214,7 +225,11 @@ def _seed_summary(tenant: Tenant) -> None:
     )
     # 아침에 만든 요약으로 앞당긴다 — 얼린 시계에서도 뒤에 만든 요약이 최신이다
     # (같은 시각 ULID 는 순서가 없다).
-    text = SUMMARY.format(requested=Booking.objects.filter(status="requested").count())
+    text = SUMMARY.format(
+        requested=Booking.objects.filter(status="requested").count(),
+        cancelled=_masked_student("cancelled"),
+        expired=_masked_student("expired"),
+    )
     AiRun.objects.filter(pk=run.pk).update(
         output={"text": text, "model": run.model}, created_at=now() - timedelta(hours=1)
     )

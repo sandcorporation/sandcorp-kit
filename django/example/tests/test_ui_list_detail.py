@@ -151,3 +151,38 @@ def test_writes_need_csrf_and_scope(seeded: None) -> None:
     assert no_csrf.status_code == 403
     assert write(viewer, "patch", url, {"memo": "x"}).status_code == 403
     assert viewer.get(f"/kit/audit/booking/{own['id']}/", headers=HANBIT).status_code == 403
+
+
+def test_history_masks_the_student_name_like_the_list_head(seeded: None) -> None:
+    teacher = browser("teacher")
+    own = _own_booking(teacher)
+    head = teacher.get(f"/api/bookings/{own['id']}", headers=HANBIT).json()["student__name"]
+    timeline = teacher.get(f"/kit/audit/booking/{own['id']}/", headers=HANBIT).json()["items"]
+    created = next(i for i in timeline if "student" in i["shown"])
+    assert head.startswith("가") and "*" in head
+    assert created["shown"]["student"] == [None, head]  # 이력의 학생 칸도 같은 글자
+
+
+def test_students_list_searches_and_masks_and_needs_the_read_scope(seeded: None) -> None:
+    director = browser("director")
+    page = director.get("/api/students", {"sort": "name"}, headers=HANBIT).json()
+    assert page["total"] == 7
+    first = page["items"][0]
+    assert first["name"] == "가*****강" and first["phone"] == "010-****-0106"
+    assert first["course__name"] == "심화 수학"
+    found = director.get("/api/students", {"q": "0105"}, headers=HANBIT).json()
+    assert [i["name"] for i in found["items"]] == ["가*****정"]
+    detail = director.get(f"/api/students/{first['id']}", headers=HANBIT)
+    assert detail.status_code == 200 and detail.json()["name"] == "가*****강"
+    # 읽는 스코프가 없는 역할(강사·열람자)은 목록을 받지 못한다.
+    assert browser("teacher").get("/api/students", headers=HANBIT).status_code == 403
+    assert browser("viewer").get("/api/students", headers=HANBIT).status_code == 403
+
+
+def test_seeded_summary_masks_student_names_like_the_list_head(seeded: None) -> None:
+    director = browser("director")
+    head = director.get("/api/students", {"q": "0105"}, headers=HANBIT).json()["items"][0]["name"]
+    runs = director.get("/kit/ai/runs?purpose=summary.daily", headers=HANBIT).json()["data"]
+    text = runs[0]["output"]["text"]
+    assert f"첫 취소({head})" in text  # 요약 글의 이름도 목록 머리와 같은 글자
+    assert "가상 학생" not in text

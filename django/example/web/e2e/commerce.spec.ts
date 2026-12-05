@@ -23,10 +23,8 @@ test("원장: 상품 → 장바구니 → 주문 → 내 주문", async ({ page 
   await expectNoSeriousA11y(page);
   await shot(page, info.project.name, "shop");
 
-  await page
-    .getByRole("navigation", { name: "주 메뉴" })
-    .getByRole("link", { name: "장바구니" })
-    .click();
+  // 모바일 아래 탭줄은 다섯 칸까지만 보인다 — 장바구니는 상품 화면의 링크로 간다.
+  await page.getByRole("link", { name: "장바구니 보기" }).click();
   await expect(page).toHaveURL(/\/cart$/);
   await expect(page.getByText(/합계/)).toBeVisible();
   await expectNoSeriousA11y(page);

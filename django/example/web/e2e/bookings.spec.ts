@@ -177,9 +177,14 @@ test("원장: 기간 칸과 AI 검색은 서버 조건으로 바뀐다", async (
   await page.getByLabel("시작일").fill("");
   await page.getByLabel("종료일").fill("");
 
-  // fake AI 는 조건을 못 읽으니 서버가 글자 검색(`q`)으로 돌린다.
+  // 조건으로 읽히지 않는 문장은 서버가 글자 검색(`q`)으로 돌린다 — 이름 검색 칸은 비워 둔다.
   await page.getByRole("textbox", { name: "AI 검색" }).fill("가상 학생 정");
   await page.getByRole("button", { name: "AI 검색" }).click();
-  await expect(page.getByRole("searchbox", { name: "검색" })).toHaveValue("가상 학생 정");
+  await expect(page.getByTestId("ai-condition")).toContainText("검색어 가상 학생 정");
+  await expect(page.getByRole("searchbox", { name: "검색" })).toHaveValue("");
   await expect(table.getByRole("row")).toHaveCount(2);
+
+  // 해제하면 전체 목록으로 돌아온다. (문장→상태·기간 조건은 DEMO_MODE 의 가짜 AI — e2e-public 에서 본다.)
+  await page.getByTestId("ai-condition").getByRole("button", { name: "해제" }).click();
+  await expect(page.getByTestId("ai-condition")).toHaveCount(0);
 });

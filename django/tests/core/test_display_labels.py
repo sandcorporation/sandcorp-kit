@@ -143,7 +143,17 @@ def test_fk_display_never_leaks_protected_str(monkeypatch: pytest.MonkeyPatch) -
         # 표시 필드가 read_scope 필드 → 스코프 없으면 pk, 있으면 값
         monkeypatch.setattr(Student, "kit_display", "phone", raising=False)
         assert _related_display(Student, kim.pk, frozenset()) == str(kim.pk)
-        assert _related_display(Student, kim.pk, frozenset({READ_CONTACT})) == "010-0000-1234"
+        # 읽을 수 있어도 개인정보 표시 필드는 목록·상세와 같은 마스킹을 거친다
+        assert _related_display(Student, kim.pk, frozenset({READ_CONTACT})) == "010-****-1234"
         # secret 필드는 스코프가 있어도 pk
         monkeypatch.setattr(Student, "kit_display", "access_code_hash")
         assert _related_display(Student, kim.pk, frozenset({READ_CONTACT})) == str(kim.pk)
+
+
+@pytest.mark.django_db
+def test_fk_display_masks_pii_name_like_lists() -> None:
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
+    with with_tenant(hanbit):
+        kim = Student.objects.create(name="가상 학생 김", phone="010-0000-1234")
+        # 예약 처리 이력의 학생 칸 — 목록·상세 머리(`가*****김`)와 같은 글자
+        assert _related_display(Student, kim.pk, frozenset()) == "가*****김"

@@ -32,6 +32,8 @@ def today_counts(day: date | None = None) -> dict[str, str | int]:
         "requested": by.get(Booking.Status.REQUESTED, 0),
         "confirmed": by.get("confirmed", 0),
         "cancelled": by.get("cancelled", 0),
+        # 대시보드 「확정 대기」 타일과 같은 기준(날짜 상관없이 전체) — 요약에 같은 숫자를 둔다.
+        "pending": Booking.objects.filter(status=Booking.Status.REQUESTED).count(),
         "students": Student.objects.count(),
     }
 

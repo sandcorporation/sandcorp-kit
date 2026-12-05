@@ -11,7 +11,7 @@ from sandcorp_kit.audit.chain import format_at
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.audit.tracking import Tracked, label_of, tracked_by_label
 from sandcorp_kit.core.context import current_tenant
-from sandcorp_kit.core.fields import can_read, field_rule
+from sandcorp_kit.core.fields import can_read, field_rule, masked_value
 from sandcorp_kit.core.scopes import has_scope
 
 
@@ -57,12 +57,16 @@ def _related_display(target: type[models.Model], pk: object, held: frozenset[str
     """FK 대상의 표시값. 대상이 선언한 표시 필드를 보는 주체가 읽을 수 있을 때만 그 값, 아니면 pk.
 
     `__str__` 은 쓰지 않는다 — 대상의 `read_scope`·`secret` 필드를 돌려줄 수 있다.
+    표시 필드가 개인정보(`pii`)면 개인정보 정책의 마스킹을 거친 값이다.
     """
     name = getattr(target, KIT_DISPLAY_ATTR, None)
     if not isinstance(name, str) or not can_read(target, name, held):
         return str(pk)
     found = target._default_manager.filter(pk=pk).values_list(name, flat=True).first()
-    return str(found) if found not in (None, "") else str(pk)
+    if found in (None, ""):
+        return str(pk)
+    # 개인정보 표시 필드는 목록·상세와 같은 마스킹 함수로 — 이력에만 원문이 나오지 않게.
+    return str(masked_value(target, name, found))
 
 
 class _Shower:

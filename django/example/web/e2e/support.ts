@@ -116,6 +116,8 @@ export async function expectLaidOut(page: Page, required: readonly Locator[]): P
  * (화면 6 × 타입 3 에서 위반·통과·미확정 목록 일치 확인, #151).
  */
 export async function expectNoSeriousA11y(page: Page): Promise<void> {
+  // 화면 이동 직후엔 Next 가 머리말(제목)을 본문보다 늦게 바꾼다 — 제목이 찰 때까지 기다린 뒤 잰다.
+  await expect(page).toHaveTitle(/.+/);
   const result = await new AxeBuilder({ page }).setLegacyMode().analyze();
   const serious = result.violations
     .filter((v) => v.impact === "serious" || v.impact === "critical")

@@ -71,7 +71,41 @@ test("3: 예약 상세 고치기 → 이력, 확정은 서버가 거부", async 
   await page.getByLabel("메모").fill("공개 체험 메모");
   await page.getByRole("button", { name: "저장" }).click();
   await expect(page.getByRole("status").filter({ hasText: "저장했습니다" })).toBeVisible();
-  await expect(page.getByRole("list", { name: "처리 이력" })).toContainText("공개 체험 메모");
+  const history = page.getByRole("list", { name: "처리 이력" });
+  await expect(history).toContainText("공개 체험 메모");
+  await expect(history).not.toContainText("가상 학생"); // 이력의 학생 칸도 머리와 같게 가린다
+});
+
+test("수강생 목록·상세 — 이름 마스킹, 검색, 상세로 이동", async ({ page }) => {
+  await enter(page, "director", "/students");
+  const table = page.getByRole("table", { name: "수강생 목록" });
+  await expect(table.getByRole("row")).toHaveCount(8); // 머리 + 일곱
+  await page.getByRole("searchbox", { name: "검색" }).fill("0105");
+  await page.getByRole("button", { name: "검색", exact: true }).click();
+  await expect(table.getByRole("row")).toHaveCount(2);
+  await table.getByRole("link", { name: "가*****정" }).click();
+  await expect(page.getByRole("heading", { name: "가*****정" })).toBeVisible();
+});
+
+test("AI 검색 「이번 주 취소된 예약」 — 이름 검색 칸은 비고 조건으로 걸린다", async ({ page }) => {
+  await enter(page, "director", "/bookings");
+  await page.getByRole("textbox", { name: "AI 검색" }).fill("이번 주 취소된 예약");
+  await page.getByRole("button", { name: "AI 검색" }).click();
+  await expect(page.getByTestId("ai-condition")).toContainText("상태 취소");
+  await expect(page.getByTestId("ai-condition")).toContainText("기간");
+  await expect(page.getByRole("searchbox", { name: "검색" })).toHaveValue("");
+  // 결과 건수는 시드 날짜(실제 시계/고정 시각)에 달려 있어 여기서는 보지 않는다 — 문장→조건 표는 단위 시험이 본다.
+});
+
+test("주 메뉴에 상점이 있고, 로그아웃하면 머리띠에서 내 체험 공간이 빠진다", async ({ page }) => {
+  await enter(page, "owner");
+  const menu = page.getByRole("navigation", { name: "주 메뉴" });
+  await expect(menu.getByRole("link", { name: "상품" })).toBeVisible();
+  await expect(page.getByTestId("demo-banner")).toContainText("내 체험 공간");
+  await page.getByRole("button", { name: "로그아웃" }).click();
+  await expect(page).toHaveURL(/\/login/);
+  await expect(page.getByTestId("demo-banner")).toContainText("다음 초기화");
+  await expect(page.getByTestId("demo-banner")).not.toContainText("내 체험 공간");
 });
 
 test("5: 승인 대기 초안 — 주인이 다시 확인하고 승인한다", async ({ page }) => {

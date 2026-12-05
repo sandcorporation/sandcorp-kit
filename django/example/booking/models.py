@@ -17,6 +17,8 @@ READ_BOOKING = "booking.read"
 UPDATE_BOOKING = "booking.update"
 # 담당이 아닌 수업의 예약도 고치는 스코프(원장). 없으면 객체 규칙 `OwnCourseOnly` 가 막는다.
 UPDATE_ANY_BOOKING = "booking.update_any"
+# 수강생 목록·상세를 읽는 스코프(원장·관리자의 `student.*` 가 덮는다).
+READ_STUDENT = "student.read"
 # 수강생을 등록·고치는 스코프(엑셀 일괄 등록의 줄 권한).
 UPDATE_STUDENT = "student.update"
 # 문의를 읽고 답장하는 스코프(답장은 사람 승인 뒤 메일 — spec/modules/ai.md 「데모」).

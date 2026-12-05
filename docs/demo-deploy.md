@@ -20,8 +20,9 @@ main push ─┬─ PR 검사(pr-check.yml)  ─┐
 | 서비스 | `db`·`migrate`(한 번 돌고 끝)·`app`(프로세스 하나)·`web`·`worker`·`watchdog`. minio·caddy 는 올리지 않는다 |
 | 시드 날짜 | 공개 모드의 시드는 오늘(데모 시간대 KST) 기준 상대 날짜다 — 예약은 오늘 앞뒤, 확정 대기는 4일 전에 접수, AI 요약 문장은 시드한 확정 대기 건수를 그대로 쓴다. 그래서 대시보드 숫자와 요약이 같은 날·같은 자료를 본다. 고정 시각 모드(`DEMO_NOW`)와 시험은 옛 고정 날짜를 쓴다. 00:00~04:00 KST 에는 화면의 「오늘」이 다음 날로 넘어가 초기화(04:00)가 시드를 다시 넣을 때까지 오늘 칸이 비어 보일 수 있다 |
 | 초기화 | 매일 04:00 KST — `worker` 의 `demo.public.reset` 이 시드·방문자 테넌트의 데이터를 지우고 오늘 기준으로 시드를 다시 넣는다 |
+| 시드 판 | 시드 코드(`demo_seed.py`)의 해시가 DB 에 적힌 판과 다르면 배포 스크립트가 교체 뒤 초기화를 한 번 돌린다(`demo_reset --if-stale`). 같으면 아무것도 지우지 않는다. 실패하면 종료 코드 2(이미지는 교체된 채) |
 | 첫 화면 | 화면(Next)의 `/` → 로그인 전이면 `/login` — 체험 계정(원장·관리자·강사·열람자) 버튼. 버튼 글(`원장으로 체험`·`관리자로 체험`)은 앱의 `/public/status` 가 받침에 맞는 조사로 만들어 준다(`public/josa.py`). 누르면 로그인하고 `/`(대시보드)로 넘어간다 |
-| 로그인 뒤 화면 | 메뉴 `/`(대시보드: 기준일·AI 요약·월 예약·확정 대기·취소·수강생·날짜별 예약·할 일)·`/bookings`(예약)·`/students`(수강생)·`/automation`(AI 자동화). 쇼핑 흐름은 `/shop`·`/cart`·`/orders`. 공개 모드(`DEMO_PUBLIC`)가 아니면 체험 버튼은 없다 |
+| 로그인 뒤 화면 | 메뉴 `/`(대시보드: 기준일·AI 요약·월 예약·확정 대기·취소·수강생·날짜별 예약·할 일)·`/bookings`(예약)·`/students`(수강생 목록·상세)·`/automation`(AI 자동화)·`/shop`(상품)·`/cart`(장바구니)·`/orders`(내 주문) — 상품·주문은 주문 권한이 있는 역할에만 보인다. AI 검색의 문장(이번 주·오늘·취소·확정 대기 등)은 데모용 가짜 AI 가 목록 조건으로 바꾼다. 공개 모드(`DEMO_PUBLIC`)가 아니면 체험 버튼은 없다 |
 | 감시 | `watchdog` 은 `worker` 가 건강해진 뒤에 뜬다. 백업 점검은 끈다 — 데모는 매일 지우는 가짜 데이터라 백업이 없다(`compose.public.yml` 이 watchdog 에만 `KIT_BACKUP_STATUS_FILE` 을 비운다. `migrate` 의 `kit_check --deploy` 는 그대로 백업 설정을 요구한다) |
 
 배포는 `Jenkinsfile`(공용 라이브러리 `sandcorpDeploy`, 이름 `Kit Demo`)이 production push 로 돈다. 이미지 확인은 라이브러리가 하고(`Jenkinsfile` 의 이미지 둘 — `APP_IMAGE`·`WEB_IMAGE` = 올릴 이미지:커밋 sha), 올리는 순서는 `ops/django/deploy-demo.sh` 에 있다. 손으로 돌릴 때도 같다:
