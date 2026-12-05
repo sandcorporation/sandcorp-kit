@@ -16,7 +16,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST
 
 from booking import inquiries
-from sandcorp_kit.ai.http import proposal_json
+from sandcorp_kit.ai.serialize import proposal_json
 from sandcorp_kit.core.context import current_tenant
 from sandcorp_kit.core.errors import InvalidArgs
 from sandcorp_kit.inquiry import conf

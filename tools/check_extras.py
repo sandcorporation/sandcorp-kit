@@ -114,7 +114,7 @@ COMBOS = {
     ),
     # django-ninja 만 extra 로 들어온다 — 모듈의 HTTP 층(`<모듈>.http`)이 다른 extra 없이 적재된다.
     "ninja": Combo(
-        (*BASE_APPS, "sandcorp_kit.privacy"),
+        (*BASE_APPS, "sandcorp_kit.privacy", "sandcorp_kit.usage", "sandcorp_kit.ai"),
         (),
         (
             *BASE_MODULES,
@@ -123,6 +123,8 @@ COMBOS = {
             "sandcorp_kit.audit.http",
             "sandcorp_kit.perm.http",
             "sandcorp_kit.privacy.http",
+            "sandcorp_kit.usage.http",
+            "sandcorp_kit.ai.http",
         ),
         ("jwt", "authlib", "boto3", "weasyprint", "cryptography", "redis"),
     ),

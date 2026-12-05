@@ -314,6 +314,7 @@ def test_put_needs_the_manage_scope_and_a_login(teacher: Client, hanbit: Tenant)
     refused = _put(teacher, RULE, {"limit": 999, "reason": "올려 주세요"})
     assert (refused.status_code, refused.json()["error"]) == (403, "insufficient_scope")
     assert _put(Client(), RULE, {"limit": 1, "reason": "x"}).status_code == 401
+    assert _put(Client(), RULE, {"nope": 1}).status_code == 401  # 로그인이 본문보다 먼저(#302)
     with with_tenant(hanbit):
         assert UsageLimit.objects.count() == 0
 

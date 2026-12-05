@@ -22,16 +22,6 @@ UNSAFE = ("POST", "PUT", "PATCH", "DELETE")
 # 아직 ninja 로 옮기지 않은 연산. 모듈 티켓이 자기 것만 지운다(다 옮기면 목록째 지운다).
 PENDING = frozenset(
     {
-        # ai.yaml
-        "GET /kit/ai/runs",
-        "GET /kit/ai/budget",
-        "GET /kit/ai/proposals",
-        "POST /kit/ai/proposals/{id}/approve",
-        "POST /kit/ai/proposals/{id}/reject",
-        "GET /kit/ai/rules",
-        "PATCH /kit/ai/rules/{id}",
-        "GET /kit/ai/rules/{id}/runs",
-        "GET /kit/ai/connections",
         # auth.yaml
         "GET /kit/auth/csrf/",
         "POST /kit/auth/login/",
@@ -133,17 +123,15 @@ PENDING = frozenset(
         "GET /kit/storage/files/{id}/download",
         "GET /kit/storage/o/{key}",
         "PUT /kit/storage/o/{key}",
-        # usage.yaml
-        "GET /kit/usage/summary",
-        "GET /kit/usage/limits",
-        "GET /kit/usage/metrics",
-        "PUT /kit/usage/limits/{rule_key}",
     }
 )
 
 # 스키마 비교만 건너뛰는 칸: (「메서드 경로」, 단위) → 까닭. 단위는 요청의 "query"·"body" 또는
 # 응답의 "상태 media". 상태 코드·media type 의 있고 없음은 늘 본다.
-EXCEPTIONS: dict[tuple[str, str], str] = {}
+EXCEPTIONS: dict[tuple[str, str], str] = {
+    ("GET /kit/usage/summary", "query"): "동적 목록 규약 문법(서비스 파서)",
+    ("GET /kit/usage/metrics", "200 text/plain"): "Prometheus 텍스트",
+}
 
 # CSRF 를 걸지 않는 unsafe 연산(「메서드 경로」) → 까닭.
 CSRF_EXEMPT: dict[str, str] = {}

@@ -537,6 +537,37 @@ def test_rules_http_stats_toggle_runs_and_connections(world: World) -> None:
     assert "secret" not in str(connections).lower()
 
 
+def test_rule_patch_asks_recent_auth_only_for_auto_after_body_checks(world: World) -> None:
+    """조건부 연산(#302): 모르는 키·타입 → `mode=auto` 면 최근 인증 → `version` 타입."""
+    rule = make_rule(world, mode="auto")
+    stale, recent = login(world.director), fresh(world.director)
+
+    def patch(client: Client, body: object) -> tuple[int, str, list[str]]:
+        got = client.patch(
+            f"/kit/ai/rules/{rule.pk}", body, content_type="application/json", headers=HANBIT
+        )
+        data = got.json()
+        return got.status_code, data.get("error", ""), sorted(data.get("fields", []))
+
+    assert patch(stale, {"mode": "approve"}) == (200, "", [])
+    assert patch(stale, {"mode": "auto"}) == (401, "reauth_required", [])
+    assert patch(stale, {"mode": "auto", "enabled": "no"}) == (400, "invalid_args", ["enabled"])
+    assert patch(stale, {"mode": "auto", "nope": 1}) == (400, "invalid_args", ["nope"])
+    assert patch(stale, {"mode": 3}) == (400, "invalid_args", ["mode"])
+    assert patch(stale, {"mode": "auto", "version": "1"}) == (401, "reauth_required", [])
+    assert patch(recent, {"mode": "auto", "version": "1"}) == (400, "invalid_args", ["version"])
+    assert patch(recent, {"mode": "auto", "version": True}) == (400, "invalid_args", ["version"])
+    # 결정은 본문보다 최근 인증이 먼저다.
+    for action in ("approve", "reject"):
+        got = stale.post(
+            f"/kit/ai/proposals/x/{action}",
+            "[1]",
+            content_type="application/json",
+            headers=HANBIT,
+        )
+        assert (got.status_code, got.json()["error"]) == (401, "reauth_required")
+
+
 def test_ai_authored_touched_marks_edited(world: World) -> None:
     authored.mark(world.booking, "memo", ai_run=None)
     authored.touched(world.booking, "memo")

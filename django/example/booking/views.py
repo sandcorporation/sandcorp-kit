@@ -25,7 +25,7 @@ from booking.models import (
     StudentAttachment,
 )
 from booking.sheets import BOOKING_SHEET, STUDENT_SHEET
-from sandcorp_kit.ai.http import proposal_json
+from sandcorp_kit.ai.serialize import proposal_json
 from sandcorp_kit.core.errors import InvalidArgs, NotFound
 from sandcorp_kit.core.fields import pii_policy
 from sandcorp_kit.core.listing import list_response

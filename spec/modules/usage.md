@@ -154,7 +154,7 @@ limits.effective(rule_key) -> Applied(rule, enabled, source, version)   # source
 
 ## HTTP
 
-`path("kit/usage/", include(usage_urls(<요청 → 주체>)))`. 화면은 없다. 오류는 모두 `core.md` 「오류」 계약이다.
+`api.add_router("kit/usage/", router(<요청 → 주체>))`(`usage.http`, extra `ninja`). 모양은 `spec/openapi/usage.yaml`. 화면은 없다. 오류는 모두 `core.md` 「오류」 계약이다.
 
 | 요청 | 스코프 | 뜻 |
 |---|---|---|
