@@ -358,14 +358,20 @@ def test_workflow_db_cells_use_a_socket_and_stop_before_the_job_limit() -> None:
     """DB 칸은 유닉스 소켓으로 붙고, 시험 마감(KIT_TEST_DEADLINE)은 작업 한도보다 앞이다."""
     text = WORKFLOW.read_text(encoding="utf-8")
 
-    # 마감은 칸의 한도(분 × 60) - 20초 — 한도 10분(대표 결정 12-05), 마감 580초다.
+    # 마감은 칸의 한도(분 × 60) - 20초 — 한도 10분(대표 결정 12-05).
+    # 마감 초는 env KIT_DEADLINE_SECS 한 곳(580) — tools/check_timeouts.py 가 한도와 대조한다.
     postgres = text[text.index("\n  postgres:") : text.index("\n  mysql:")]
     assert "    timeout-minutes: 10\n" in postgres
-    assert 'echo "KIT_TEST_DEADLINE=$(( $(date +%s) + 580 ))" >> "$GITHUB_ENV"' in postgres
+    assert (
+        'echo "KIT_TEST_DEADLINE=$(( $(date +%s) + KIT_DEADLINE_SECS ))" >> "$GITHUB_ENV"'
+        in postgres
+    )
     # MySQL 칸도 같다: 한도 10분, 마감 580초.
     mysql = text[text.index("\n  mysql:") : text.index("\n  extras:")]
     assert "    timeout-minutes: 10\n" in mysql
-    assert 'echo "KIT_TEST_DEADLINE=$(( $(date +%s) + 580 ))" >> "$GITHUB_ENV"' in mysql
+    assert (
+        'echo "KIT_TEST_DEADLINE=$(( $(date +%s) + KIT_DEADLINE_SECS ))" >> "$GITHUB_ENV"' in mysql
+    )
     assert '-v "$RUNNER_TEMP/dbsock:/var/run/postgresql"' in text
     assert '-v "$RUNNER_TEMP/dbsock:/var/run/mysqld"' in text
     assert text.count('echo "DB_HOST=$RUNNER_TEMP/dbsock') == 2
