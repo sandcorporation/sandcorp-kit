@@ -36,6 +36,7 @@ from sandcorp_kit.ai.slots import llm_provider
 from sandcorp_kit.core import events
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
+from sandcorp_kit.core.errors import Transient
 from sandcorp_kit.core.ext import AccountRef, SlotMisconfigured
 from sandcorp_kit.core.ext.testing import accounts
 from sandcorp_kit.core.models import Outbox, Tenant
@@ -403,11 +404,20 @@ def test_concurrent_reservations_never_exceed_limit() -> None:
     )
     limit = _micro(ceiling) * 3 + 1  # 정확히 세 건만 들어간다
 
+    def _retrying() -> str:
+        """맨 위 호출자의 몫 — MySQL 교착·잠금 시간 초과(`Transient`)면 처음부터 다시 한다."""
+        for _ in range(20):
+            try:
+                return _run().status
+            except Transient:
+                continue
+        raise AssertionError("계속 Transient")
+
     def call() -> None:
         try:
             with with_tenant(tenant), use_clock(FixedClock(START)):
                 gate.wait(5)
-                status = _run().status
+                status = _retrying()
                 with lock:
                     results.append(status)
                     if len(holding) == 3 and len(results) == 7:
