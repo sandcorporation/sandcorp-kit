@@ -1,6 +1,6 @@
 # inquiry — 문의함 (M16, `kit_inquiry`)
 
-공개 사이트의 문의를 익명 또는 회원이 접수하면 이름·이메일·전화·본문을 봉인해 저장하고, 직원이 관리 목록에서 마스킹 값으로 본다. HTTP 규약: [`openapi/inquiry.yaml`](../openapi/inquiry.yaml). 전이표 벡터: [`vectors/inquiry/transitions.json`](../vectors/inquiry/transitions.json).
+공개 사이트의 문의를 익명 또는 회원이 접수하면 이름·이메일·전화·연락처 원문·본문을 봉인해 저장하고, 직원이 관리 목록에서 마스킹 값으로 본다. HTTP 규약: [`openapi/inquiry.yaml`](../openapi/inquiry.yaml). 전이표 벡터: [`vectors/inquiry/transitions.json`](../vectors/inquiry/transitions.json).
 
 필요한 앱: `kit_privacy`·`kit_perm`·`kit_audit`(하나라도 없으면 시스템 점검 `kit_inquiry.E001`). 메일 답장·접수 알림은 `kit_notify` 가 있어야 한다(`REPLY_TEMPLATE`·`NOTIFY` 를 설정했는데 앱이 없으면 `kit_inquiry.E004`, 없이 `reply` 를 부르면 501).
 
@@ -11,7 +11,7 @@
 | 필드 | 내용 |
 |---|---|
 | `submitter_sub` | 회원이면 주체 `sub`, 익명이면 빈 문자열(회원 모델 FK 없음) |
-| `name`·`email`·`phone`·`body` | `EncryptedField(on_failure="unreadable")` — 처음부터 봉인(`enc1:…`). 풀 수 없으면(키를 운영 묶음에서 뺐다) 오류 대신 `Unreadable`: 목록은 그 칸만 표지 `[unreadable]`, 다시 저장해도 암호문 그대로, `reveal` 은 `NeedsHuman`([privacy.md 「복호 실패 견딤」](privacy.md)). 빈 값은 봉인하지 않는다 |
+| `name`·`email`·`phone`·`contact`·`body` | `EncryptedField(on_failure="unreadable")` — 처음부터 봉인(`enc1:…`). 풀 수 없으면(키를 운영 묶음에서 뺐다) 오류 대신 `Unreadable`: 목록은 그 칸만 표지 `[unreadable]`, 다시 저장해도 암호문 그대로, `reveal` 은 `NeedsHuman`([privacy.md 「복호 실패 견딤」](privacy.md)). 빈 값은 봉인하지 않는다 |
 | `kind` | 설정 `INQUIRY["KINDS"]` 의 값 |
 | `status` | `open`·`answered`·`closed` |
 | `received_at` | 접수 시각(UTC) |
@@ -20,7 +20,7 @@
 | `reply_message_id` | 지금 이 문의의 답장 메일(notify `Message` id, 없으면 null). 외래 키가 아니라 정수 — `reply` 만 쓴다(재전송이면 새 메일로 바뀐다) |
 | `external_ref` | 앱 이전으로 들어온 행의 옛 행 번호(문자열 1–191자). 접수한 행은 null. **(테넌트, `external_ref`) 유일**(DB 제약 `kit_inquiry_external_ref` — null 은 겹치지 않는다) |
 
-`FieldRule`: `name`·`email`·`phone` 은 `read_scope="inquiry.read_contact"` + `pii=name·email·phone`, `body` 는 `pii=text`(통째 `***`, [privacy.md](privacy.md) 「표시와 훅」).
+`FieldRule`: `name`·`email`·`phone` 은 `read_scope="inquiry.read_contact"` + `pii=name·email·phone`, `contact`(연락처 원문 — 이메일·전화로 쓸 수 없는 자유 글, 0.9.1) 는 `read_scope="inquiry.read_contact"` + `pii=text` + `reveal_reason`, `body` 는 `pii=text`(통째 `***`, [privacy.md](privacy.md) 「표시와 훅」).
 
 ## 상태
 
@@ -40,7 +40,7 @@
 
 ## 답장
 
-`reply(principal, inquiry_id, body, *, idempotency_key)` — 스코프 `inquiry.handle`. 문의의 이메일로 메일 한 통(M6 notify)을 쌓고 `open → answered` 를 **한 트랜잭션**으로 쓴다. 설정 `INQUIRY["REPLY_TEMPLATE"]`(notify 템플릿 키, 변수 `body`·`id`). 반환은 `Replied(inquiry, message)`.
+`reply(principal, inquiry_id, body, *, idempotency_key)` — 스코프 `inquiry.handle`. 문의의 이메일로 메일 한 통(M6 notify)을 쌓고(**이메일이 없는 문의 — 연락처 원문만 있는 문의 — 는 `Rejected(fields={"email": ["required"]})`, 메일·상태 변화 없음**. 관리 화면은 답장 단추 대신 원문 열람(사유 필수)을 보인다) `open → answered` 를 **한 트랜잭션**으로 쓴다. 설정 `INQUIRY["REPLY_TEMPLATE"]`(notify 템플릿 키, 변수 `body`·`id`). 반환은 `Replied(inquiry, message)`.
 
 **멱등 키.** 호출자 키(1–100자, 필수)에서 notify 키 `inquiry.reply:<문의 id>:<호출자 키>` 를 만든다 — 같은 외부 키를 다른 문의에 써도 서로의 `Message` 를 돌려받지 않는다. 순서는 ① 권한·입력 ② **완료 기록을 상태 검사보다 먼저** 본다: 그 notify 키의 `Message` 가 이미 있고 테넌트·`related`(이 문의)·수신자·`vars`(`id`·`body`)가 맞으면 앞 `Message` 를 그대로 돌려준다 — 커밋 직후 응답이 사라진 뒤의 같은 재호출은 문의가 이미 `answered`(나중엔 `closed`)여도 `Conflict` 가 아니고 메일·전이·감사·사건은 늘지 않는다. 결속이 어긋나면(모듈 밖이 같은 키를 다른 `related` 로 먼저 썼거나, 같은 키에 다른 본문·바뀐 수신자) `IdempotencyConflict`(`Conflict`, 409 `idempotency_conflict`)이고 메일·전이는 0이다 ③ 없을 때만 상태를 본다.
 
@@ -80,7 +80,8 @@
 | `name` | 앞뒤 공백 제거, 1–100자 | `required` · `too_long` |
 | `email` | 소문자·공백 제거, `a@b.c` 꼴, 254자 이하 | `invalid` |
 | `phone` | `core.phone.parse(...).canonical` 로 저장 | `invalid` |
-| `email`·`phone` | 둘 중 하나는 있어야 한다 | 둘 다 `required` |
+| `contact` | 앞뒤 공백 제거, 0–200자(**봉인 전 평문 길이**). 원문 그대로 봉인해 남긴다 | `too_long` |
+| `email`·`phone`·`contact` | 셋 중 하나는 있어야 한다. 이메일·전화가 비고 `contact` 만 있으면 그 글 전체를 이메일로, 아니면 전화로 읽어 보고 **읽히면 그 칸도 채운다**(안 읽히면 `contact` 만 저장한다 — 오류가 아니다). 이메일·전화를 따로 주면 `contact` 로 덮어쓰지 않는다. 셋 다 비면 이전 그대로 | 셋 다 비면 `email`·`phone` 둘 다 `required` |
 | `body` | 앞뒤 공백 제거, 1–`BODY_MAX`자(기본 4000), **봉인 전 평문 길이** | `required` · `too_long` |
 | `kind` | 비면 선언한 첫째(선언이 없으면 `general`), 선언한 값만 | `invalid` |
 
@@ -105,7 +106,7 @@ honeypot + IP 제한. 키트는 일반 rate limit 도구를 두지 않는다 —
 
 | 길 | 뜻 |
 |---|---|
-| `POST /kit/inquiry/submit/` | 접수. 익명 허용. 본문 JSON `{name, email?, phone?, body, kind?, <honeypot>?}`(모르는 키 `not_allowed`, 문자열 아닌 값 `invalid` — 400; honeypot 이 차 있으면 입력 검사 없이 201). 201 `{"status": "received"}` — 접수 번호를 주지 않는다. 한 IP 가 창 안 한도를 넘으면 429 `rate_limited` + `Retry-After` |
+| `POST /kit/inquiry/submit/` | 접수. 익명 허용. 본문 JSON `{name, email?, phone?, contact?, body, kind?, <honeypot>?}`(모르는 키 `not_allowed`, 문자열 아닌 값 `invalid` — 400; honeypot 이 차 있으면 입력 검사 없이 201). 201 `{"status": "received"}` — 접수 번호를 주지 않는다. 한 IP 가 창 안 한도를 넘으면 429 `rate_limited` + `Retry-After` |
 | `GET /kit/inquiry/` | 관리 목록(`ListSpec`) |
 | `GET /kit/inquiry/<id>/` | 상세 한 건 — 목록과 같은 필드·마스킹에 `reply_status`. 질의 값은 400 `invalid_filter` · 401 · 403 · 404 |
 | `POST /kit/inquiry/<id>/answer` | 처리 표시(끝 빗금 있어도 된다). 200 `{id, status, answered_at, closed_at, handled_by}`(이름·연락처·본문은 없다) · 401 · 403 · 404 · 409 |
@@ -119,13 +120,13 @@ honeypot + IP 제한. 키트는 일반 rate limit 도구를 두지 않는다 —
 
 | 스코프 | 뜻 |
 |---|---|
-| `inquiry.read` | 목록. 없으면 403(로그인이 없으면 401). `name`·`email`·`phone` 필드는 없다. 본문은 마스킹 값 |
+| `inquiry.read` | 목록. 없으면 403(로그인이 없으면 401). `name`·`email`·`phone`·`contact` 필드는 없다. 본문은 마스킹 값 |
 | `inquiry.handle` | `answer`·`close`·`reply`. 없으면 403(로그인이 없으면 401) |
-| `inquiry.read_contact` | 이름·이메일·전화의 **마스킹한** 값. 없으면 그 필드가 출력·검색·필터·정렬 모두에서 빠진다 |
+| `inquiry.read_contact` | 이름·이메일·전화·연락처 원문(`contact`, 통째 `***`)의 **마스킹한** 값. 없으면 그 필드가 출력·검색·필터·정렬 모두에서 빠진다 |
 | `inquiry.import` | 앱 이전 `import_record`(HTTP 입구 없음 — 서비스·일회 명령). 없으면 403 |
 
 - 필터: `kind`(`exact`·`in`)·`status`(`exact`·`in`)·`received_at`(`gte`·`lte`)·`reply_status`(`exact`·`in`, 파생 값). 출력에는 `reply_status` 가 실린다. 정렬: `received_at`·`kind`·`status`, 기본 `-received_at`.
-- 봉인 열(이름·이메일·전화·본문)로 필터·정렬하면 400 `invalid_filter`, 본문 검색 `q` 도 400(빈 결과가 아니다).
+- 봉인 열(이름·이메일·전화·연락처 원문·본문)로 필터·정렬하면 400 `invalid_filter`, 본문 검색 `q` 도 400(빈 결과가 아니다).
 - 목록 조회는 `AccessLog` 에 `view` 한 줄(건수)을 남긴다. 다른 테넌트의 문의는 보이지 않는다. 입구마다 남는 줄은 아래 「열람 기록」.
 
 ## 오류
@@ -144,7 +145,7 @@ honeypot + IP 제한. 키트는 일반 rate limit 도구를 두지 않는다 —
 | 앱 이전 `import_record` | `import` — 가져온 행마다 한 줄, `count` 1, `target_id` = 새 문의 id, `detail` = `{"source": "import_record"}`. 건너뛴 행·거부된 행은 줄이 없다 |
 | HTTP·MCP·admin 처리 | `update` — `target_id` = 문의 id, `detail` = `{"edge": "answer"\|"close"\|"reply"}`(서비스 함수가 남긴다) |
 | admin 목록·상세 | `view` — 목록은 `count`, 상세는 `target_id`. `detail.fields` 는 그 주체가 보는 칸만 |
-| `privacy.reveal` | `reveal` — 칸 이름과 사유(원문 없음). 문의 봉인 열(이름·이메일·전화·본문)의 열람은 전역 `REQUIRE_REVEAL_REASON` 과 무관하게 사유가 필수(`FieldRule.reveal_reason`, 없으면 `invalid_args`·접속기록 0). 복호 실패는 `NeedsHuman`, 줄 없음 |
+| `privacy.reveal` | `reveal` — 칸 이름과 사유(원문 없음). 문의 봉인 열(이름·이메일·전화·연락처 원문·본문)의 열람은 전역 `REQUIRE_REVEAL_REASON` 과 무관하게 사유가 필수(`FieldRule.reveal_reason`, 없으면 `invalid_args`·접속기록 0). 복호 실패는 `NeedsHuman`, 줄 없음 |
 
 공통 상세 입구(`ListSpec.present` → `PiiPolicy.on_read(..., target_id=)`)가 한 곳이라 HTTP·MCP 가 같은 줄을 낸다.
 
@@ -152,7 +153,7 @@ honeypot + IP 제한. 키트는 일반 rate limit 도구를 두지 않는다 —
 
 Django admin `InquiryAdmin`(`ReadOnlyAdmin` 바탕, `django.contrib.admin` 이 설치된 때만 등록).
 
-- 칸: 종류·상태·접수·처리·닫은 시각·처리자·답장 메일 상태(`reply_status`), 그리고 이름·이메일·전화·본문의 **마스킹한 표시 칸**(`*_masked`) 뿐이다. 암호문·원문 칸·검색 칸은 없고, 복호 실패는 표지 `[unreadable]`.
+- 칸: 종류·상태·접수·처리·닫은 시각·처리자·답장 메일 상태(`reply_status`), 그리고 이름·이메일·전화·연락처 원문·본문의 **마스킹한 표시 칸**(`*_masked`) 뿐이다. 연락처 원문은 `contact_masked` 한 칸이고 `lookup_allowed` 에도 없다. 암호문·원문 칸·검색 칸은 없고, 복호 실패는 표지 `[unreadable]`.
 - 거르기: `status`·`kind`·`reply_status`·접수 기간. 정렬 `-received_at`. 봉인 열은 `search_fields`·`list_filter`·`ordering`·액션 어디에도 없다. 내보내기 액션은 없다.
 - 액션: `answer_selected`(처리 표시)·`close_selected`(닫기) — 서비스 함수를 불러 감사·접속기록 `update`·사건이 HTTP 와 같다. 이미 처리된 문의는 건너뛰고 건수를 알린다. 추가·수정·삭제·메일 답장은 없다.
 - 권한: Django 권한 **그리고** 키트 스코프. 목록·상세 `inquiry.read`, 연락처 칸은 칸마다 `inquiry.read_contact`(없으면 그 칸이 목록·상세에서 빠진다), 액션 `inquiry.handle`. 스코프 없는 staff 는 보안 감사와 함께 거부된다. 세션 주체와 스코프는 `inquiry.admin.admin_principal` 한 곳(`request.user` → 멤버십의 역할 → 실효 스코프)이 정하고 모든 판단이 그것을 쓴다.
@@ -169,12 +170,12 @@ Django admin `InquiryAdmin`(`ReadOnlyAdmin` 바탕, `django.contrib.admin` 이 �
 
 옛 앱의 평문 문의 표를 한 번 옮기는 길. 입구는 `inquiry.imports.import_record(principal, record)` 한 곳이고, 앱의 일회 명령이 옛 행마다 부른다. 접수·처리와 달리 **이력의 시각·상태를 주어진 대로** 한 번에 쓰므로(전이표를 우회하는 새 행 생성) 스코프와 아래 검사가 그 길을 지킨다.
 
-`ImportedInquiry`(frozen dataclass): `external_ref`·`name`·`body`·`kind`·`received_at` 필수, `email`·`phone`(기본 빈 문자열)·`status`(기본 `open`)·`answered_at`·`closed_at`(기본 None). 시각은 시간대가 있는 값이다.
+`ImportedInquiry`(frozen dataclass): `external_ref`·`name`·`body`·`kind`·`received_at` 필수, `email`·`phone`·`contact`(기본 빈 문자열)·`status`(기본 `open`)·`answered_at`·`closed_at`(기본 None). 시각은 시간대가 있는 값이다.
 
 `import_record` 는 `Imported(inquiry, created)` 를 돌려준다.
 
 - **권한**: 스코프 `inquiry.import`(`inquiry.*` 가 포함). 없으면 `NotPermitted`(403)와 보안 감사 — 값 검사보다 먼저다.
-- **쓰는 것**: 문의 한 행(이름·이메일·전화·본문은 봉인, `status`·`received_at`·`answered_at`·`closed_at` 는 주어진 대로, `handled_by` 는 빈 값), 감사 `inquiry.imported`(meta `{"kind"}` — 원문 없음), 접속기록 `import`. 같은 한 트랜잭션이다.
+- **쓰는 것**: 문의 한 행(이름·이메일·전화·연락처 원문·본문은 봉인, `status`·`received_at`·`answered_at`·`closed_at` 는 주어진 대로, `handled_by` 는 빈 값), 감사 `inquiry.imported`(meta `{"kind"}` — 원문 없음), 접속기록 `import`. 같은 한 트랜잭션이다.
 - **쓰지 않는 것**: 사건(`inquiry.received` 등)·접수 알림·답장 메일·IP 한도·`SubmitAttempt`. 옛 문의를 새 접수로 알리지 않는다.
 - **멱등**: 같은 테넌트에 같은 `external_ref` 가 이미 있으면 아무것도 쓰지 않고 그 행을 `created=False` 로 돌려준다(건너뜀 — 이미 있는 행의 값은 바뀌지 않는다). 동시에 같은 `external_ref` 를 가져와도 한 행이다(PostgreSQL·MySQL) — 첫 문장이 INSERT 이고 유일 제약이 막는다.
 - **전이표**: 새 행 생성은 `INQUIRIES.check_initial(status, 행, imported=True)` 를 거친다 — 선언 `imported={answered, closed}`([core.md 「상태 전이표」](core.md)). 가져온 뒤의 문의는 보통의 전이표를 따른다(`closed` 에서 `answer` 는 `IllegalTransition`, `open` 은 `close` 가능).
@@ -188,7 +189,7 @@ Django admin `InquiryAdmin`(`ReadOnlyAdmin` 바탕, `django.contrib.admin` 이 �
 |---|---|---|
 | `external_ref` | `required`·`too_long` | 비었음·191자 초과 |
 | `kind` | `invalid` | 비었거나 `INQUIRY["KINDS"]` 에 없음 |
-| `name`·`email`·`phone`·`body` | 접수와 같다(`required`·`too_long`·`invalid`) | 이메일 형식·전화 표기·본문 길이 |
+| `name`·`email`·`phone`·`contact`·`body` | 접수와 같다(`required`·`too_long`·`invalid`, 셋 다 비면 `email`·`phone` `required`, 원문만 있으면 읽어 채운다) | 이메일 형식·전화 표기·원문·본문 길이 |
 | `received_at`·`answered_at`·`closed_at` | `invalid` | 시간대 없는 시각 |
 | `received_at` | `future` | 지금보다 5분 넘게 뒤 |
 | `answered_at`·`closed_at` | `before_received` | 접수 시각보다 앞 |
@@ -198,7 +199,7 @@ Django admin `InquiryAdmin`(`ReadOnlyAdmin` 바탕, `django.contrib.admin` 이 �
 | `answered_at` | `required` | `answered` 인데 없음 |
 | `closed_at` | `required` | `closed` 인데 없음(`closed` 의 `answered_at` 은 없어도 된다 — 처리 없이 닫은 문의) |
 
-값 정리는 접수와 같은 공백·소문자·전화 표기뿐이고, 긴 본문을 자르지 않는다.
+값 정리는 접수와 같은 공백·소문자·전화 표기·원문 읽기뿐이고, 긴 본문을 자르지 않는다.
 
 ### 일회 명령 견본
 

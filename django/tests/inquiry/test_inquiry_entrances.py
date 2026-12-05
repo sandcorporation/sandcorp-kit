@@ -75,7 +75,7 @@ def test_anonymous_submission_is_sealed_and_listed_masked(sites: Sites) -> None:
     assert not [p for p in (*PLAIN, "enc1:") if p in text]
     with with_tenant(sites.hanbit):
         log = AccessLog.objects.get(action="view")  # 목록 조회는 접속기록 한 줄
-    assert (log.count, log.detail) == (1, {"fields": ["name", "email", "phone", "body"]})
+    assert (log.count, log.detail) == (1, {"fields": ["name", "email", "phone", "contact", "body"]})
 
 
 def test_submit_rejects_bad_input_with_fields(sites: Sites) -> None:
@@ -160,12 +160,15 @@ def test_without_read_contact_the_contact_fields_are_gone(sites: Sites) -> None:
         "filter[email]=hong@example.com",
         "filter[phone]=01012345678",
         "filter[body]=x",
+        "filter[contact]=x",
+        "filter[contact__in]=x,y",
         "filter[body__gte]=a",
         "name=홍길동",
         "sort=name",
         "sort=-email",
         "sort=phone",
         "sort=body",
+        "sort=-contact",
         "q=시간표",
         "q=홍길동",
     ],
@@ -223,8 +226,18 @@ def test_a_non_member_cannot_read_another_tenants_list(sites: Sites) -> None:
 
 @pytest.mark.django_db(transaction=True)
 def test_migration_rolls_back_and_forward() -> None:
-    plan = rollback(MigrationExecutor(connection), [("kit_inquiry", "0002_sealed_unreadable")])
-    try:  # 접수 시도 표만 되돌린다
+    plan = rollback(MigrationExecutor(connection), [("kit_inquiry", "0003_submit_attempt")])
+    try:  # 연락처 원문 칸만 되돌린다
+        with connection.cursor() as cursor:
+            columns = [
+                c.name
+                for c in connection.introspection.get_table_description(
+                    cursor, "kit_inquiry_inquiry"
+                )
+            ]
+        assert "contact" not in columns and "phone" in columns
+        plan += rollback(MigrationExecutor(connection), [("kit_inquiry", "0002_sealed_unreadable")])
+        # 접수 시도 표도 되돌린다
         names = connection.introspection.table_names()
         assert "kit_inquiry_submitattempt" not in names and "kit_inquiry_inquiry" in names
         # 적용 기록을 다시 읽어 나머지도 되돌린다

@@ -6,6 +6,11 @@ urlpatterns = [
     path("inquiry", inquiry_screens.inquiry_form, name="inquiry-form"),
     path("inquiries", inquiry_screens.inquiry_admin, name="inquiry-admin"),
     path(
+        "api/kit-inquiries/<str:inquiry_id>/contact",
+        inquiry_screens.kit_inquiry_contact,
+        name="kit-inquiry-contact",
+    ),
+    path(
         "api/kit-inquiries/<str:inquiry_id>/draft",
         inquiry_screens.kit_inquiry_draft,
         name="kit-inquiry-draft",

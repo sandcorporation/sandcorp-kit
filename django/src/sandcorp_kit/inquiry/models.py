@@ -1,6 +1,7 @@
 """`Inquiry`(spec/modules/inquiry.md 「모델」).
 
-이름·이메일·전화·본문은 처음부터 봉인한 열(`EncryptedField`)이다 — 평문이 어느 열에도 없다.
+이름·이메일·전화·연락처 원문·본문은 처음부터 봉인한 열(`EncryptedField`)이다 —
+평문이 어느 열에도 없다.
 키를 잃어도 목록은 무너지지 않는다(`on_failure="unreadable"` — 그 칸만 표지, 재저장해도 그대로).
 `status` 는 `states.INQUIRIES` 전이표로만 쓴다. 회원 모델 FK 를 두지 않는다(`submitter_sub`).
 """
@@ -34,6 +35,9 @@ class Inquiry(TenantScoped):
     name = EncryptedField(blank=True, default="", on_failure="unreadable")
     email = EncryptedField(blank=True, default="", on_failure="unreadable")
     phone = EncryptedField(blank=True, default="", on_failure="unreadable")
+    # 연락처 원문 — 앱의 연락처가 자유 글(국제번호·내선·메신저 아이디가 섞인 글)일 때 그대로 둔다.
+    # 이메일·전화로 읽히면 그 칸도 채우지만 원문은 그대로 남는다. 봉인 열이라 검색·필터·정렬이 없다.
+    contact = EncryptedField(blank=True, db_default="", default="", on_failure="unreadable")
     body = EncryptedField(blank=True, default="", on_failure="unreadable")
     kind = models.CharField(max_length=32)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.OPEN)
@@ -48,12 +52,14 @@ class Inquiry(TenantScoped):
     # 빈 글자가 아니라 null 인 까닭: 유일 제약이 접수한 행들(옛 번호 없음)끼리 부딪히면 안 된다.
     external_ref = models.CharField(max_length=191, null=True, blank=True)  # noqa: DJ001
 
-    # 연락처(이름·이메일·전화)는 `inquiry.read_contact` 가 있어야 보인다. 모두 마스킹해 내보낸다.
+    # 연락처(이름·이메일·전화·연락처 원문)는 `inquiry.read_contact` 가 있어야 보인다.
+    # 모두 마스킹해 내보낸다.
     # 봉인 열의 원문 열람은 전역 설정과 무관하게 사유가 필수다(`reveal_reason`).
     kit_fields: ClassVar[FieldRules] = {
         "name": FieldRule(read_scope=SCOPE_READ_CONTACT, pii="name", reveal_reason=True),
         "email": FieldRule(read_scope=SCOPE_READ_CONTACT, pii="email", reveal_reason=True),
         "phone": FieldRule(read_scope=SCOPE_READ_CONTACT, pii="phone", reveal_reason=True),
+        "contact": FieldRule(read_scope=SCOPE_READ_CONTACT, pii="text", reveal_reason=True),
         "body": FieldRule(pii="text", reveal_reason=True),
     }
 

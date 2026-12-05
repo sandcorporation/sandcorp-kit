@@ -49,13 +49,16 @@ from tests.inquiry_helpers import (
     received,
     store,
 )
+from tests.inquiry_helpers import (
+    CONTACT as CONTACT_TEXT,
+)
 from tests.people import member
 
 pytestmark = pytest.mark.django_db
 
 IP = "198.51.100.7"
 CONTACT = "inquiry.read_contact"
-SEALED = {"name", "email", "phone", "body"}
+SEALED = {"name", "email", "phone", "contact", "body"}
 RAW = SEALED | {"name_idx", "email_idx", "phone_idx", "body_idx"}
 User = get_user_model()
 
@@ -170,7 +173,13 @@ def test_no_sealed_column_or_ciphertext_is_on_any_screen_surface(sites: Sites) -
     used = set(columns(ma, request))
     assert used.isdisjoint(RAW)
     assert not ma.get_search_fields(request) and not (set(ma.exclude or ()) - SEALED)
-    assert {"name_masked", "email_masked", "phone_masked", "body_masked"} <= used
+    assert {
+        "name_masked",
+        "email_masked",
+        "phone_masked",
+        "contact_masked",
+        "body_masked",
+    } <= used
     assert set(ma.exclude or ()) == SEALED  # 폼에도 봉인 열이 없다
 
 
@@ -203,9 +212,21 @@ def test_list_shows_masked_values_and_logs_one_view_line(sites: Sites) -> None:
     assert ma.reply_status_display(first) == "none"
     (line,) = logs("view")
     assert (line.target_id, line.count) == ("", 2)
-    assert line.detail == {"fields": ["name", "email", "phone", "body"]}
+    assert line.detail == {"fields": ["name", "email", "phone", "contact", "body"]}
     assert line.user_id == str(boss.pk)
     no_plain(line.detail, [ma.body_masked(r) for r in rows])
+
+
+def test_a_contact_only_inquiry_shows_the_masked_contact_and_never_the_text(sites: Sites) -> None:
+    with with_tenant(sites.hanbit):
+        received(Submission(name=NAME, body=BODY, contact=CONTACT_TEXT), ip=IP)
+    boss = staff(sites, SCOPE_READ, CONTACT)
+    (row,) = listed(boss)
+    ma = model_admin()
+    assert (ma.contact_masked(row), ma.email_masked(row), ma.phone_masked(row)) == ("***", "", "")
+    assert "contact_masked" in columns(ma, get(boss))
+    assert "contact_masked" not in columns(ma, get(staff(sites, SCOPE_READ, name="plain")))
+    no_plain(ma.contact_masked(row), [log.detail for log in logs("view")])
 
 
 def test_list_log_names_only_the_columns_the_scope_shows(sites: Sites) -> None:
@@ -281,6 +302,9 @@ REFUSED = (
     "name__startswith",
     "email__exact",
     "phone__contains",
+    "contact__exact",
+    "contact__icontains",
+    "contact",
     "handled_by__exact",
     "status__startswith",
     "received_at__isnull",
@@ -312,7 +336,7 @@ def test_detail_logs_one_view_line_with_the_target_and_shows_no_form(sites: Site
     assert response.context_data["original"].pk == created.pk  # type: ignore[attr-defined]
     (line,) = logs("view")
     assert (line.target_id, line.count) == (created.pk, 1)
-    assert line.detail == {"fields": ["name", "email", "phone", "body"]}
+    assert line.detail == {"fields": ["name", "email", "phone", "contact", "body"]}
     shown = response.context_data["adminform"].form.fields  # type: ignore[attr-defined]
     assert not shown  # 읽기 전용 — 입력 칸이 하나도 없다
     no_plain(line.detail)

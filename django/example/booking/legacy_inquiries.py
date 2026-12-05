@@ -36,6 +36,7 @@ def to_record(row: LegacyInquiry) -> ImportedInquiry:
         name=row.name,
         email=row.email,
         phone=row.phone,
+        contact=row.contact,
         kind=KINDS.get(row.category, row.category),
         body=row.message,
         received_at=row.created_at,

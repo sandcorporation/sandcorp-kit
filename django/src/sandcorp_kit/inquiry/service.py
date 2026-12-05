@@ -2,7 +2,7 @@
 
 순서: ① 바깥 `atomic` 안이면 `KitConfigError` ② IP 시도 셈(자동 커밋 — 넘으면 `RateLimited`)
 ③ honeypot 이 차 있으면 저장 없이 끝 ④ 검증(본문 길이는 봉인 전 평문으로) → 저장(이름·이메일·전화·
-본문은 봉인) → 감사 `inquiry.submitted`(id 만)·사건 `received`(id 만)를 한 트랜잭션으로.
+연락처 원문·본문은 봉인) → 감사 `inquiry.submitted`(id 만)·사건 `received`(id 만)를 한 트랜잭션으로.
 
 처리(`answer`·`close`)는 스코프 `inquiry.handle` → 전이표 조건부 UPDATE → 감사·접속기록 `update`·
 사건(`answered`·`closed`)을 한 트랜잭션으로 한다.
@@ -54,6 +54,7 @@ AUDIT_REPLIED = "inquiry.replied"
 AUDIT_REPLY_RESENT = "inquiry.reply_resent"
 NAME_MAX = 100
 EMAIL_MAX = 254
+CONTACT_MAX = 200
 _EMAIL = re.compile(r"[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+")
 
 
@@ -65,6 +66,7 @@ class Submission:
     body: str
     email: str = ""
     phone: str = ""
+    contact: str = ""  # 연락처 원문(자유 글) — 이메일·전화가 없을 때 이것만 와도 접수한다
     kind: str = ""
     honeypot: str = ""  # 사람 눈에 안 보이는 칸 — 차 있으면 봇이다
 
@@ -74,8 +76,21 @@ class Clean:
     name: str
     email: str
     phone: str
+    contact: str
     body: str
     kind: str
+
+
+def _read_contact(contact: str) -> tuple[str, str]:
+    """연락처 원문이 통째로 이메일이나 전화로 읽히면 `(이메일, 전화)` 로 — 못 읽으면 둘 다 빈 값.
+    글 안에서 주소·번호를 뽑아내지 않는다(통째로 읽힐 때만)."""
+    lowered = contact.lower()
+    if len(lowered) <= EMAIL_MAX and _EMAIL.fullmatch(lowered):
+        return lowered, ""
+    try:
+        return "", parse(contact).canonical
+    except InvalidPhone:
+        return "", ""
 
 
 def validate(submission: Submission) -> Clean:
@@ -97,9 +112,17 @@ def validate(submission: Submission) -> Clean:
             canonical = parse(phone).canonical
         except InvalidPhone:
             problems["phone"] = ["invalid"]
-    if not email and not phone:
+    contact = submission.contact.strip()
+    if len(contact) > CONTACT_MAX:
+        problems["contact"] = ["too_long"]
+    if not email and not phone and not contact:
         problems.setdefault("email", ["required"])
         problems.setdefault("phone", ["required"])
+    elif contact and len(contact) <= CONTACT_MAX:
+        # 원문은 그대로 두고, 비어 있는 이메일·전화 칸만 읽힌 값으로 채운다(적은 값은 덮지 않는다).
+        read_email, read_phone = _read_contact(contact)
+        email = email or read_email
+        canonical = canonical or read_phone
 
     body = submission.body.strip()
     if not body:
@@ -114,7 +137,7 @@ def validate(submission: Submission) -> Clean:
 
     if problems:
         raise Rejected("문의 입력이 틀렸다", fields=problems)
-    return Clean(name=name, email=email, phone=canonical, body=body, kind=kind)
+    return Clean(name=name, email=email, phone=canonical, contact=contact, body=body, kind=kind)
 
 
 def submit(
@@ -143,6 +166,7 @@ def submit(
             name=clean.name,
             email=clean.email,
             phone=clean.phone,
+            contact=clean.contact,
             body=clean.body,
             kind=clean.kind,
             status=Inquiry.Status.OPEN,

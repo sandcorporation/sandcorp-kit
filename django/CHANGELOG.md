@@ -394,3 +394,20 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
   5. 봉인 키(`KIT_ENCRYPTION_KEYS`)와 막대 색인 키(`KIT_BLIND_INDEX_KEY`)를 둔다. 키를 잃어도 목록은 깨지지 않고 표지로 보이지만 원문은 되살릴 수 없다.
   6. `kit_check --deploy` 가 오류 없이 끝나는지 본다.
 - 문의함을 쓰지 않는 앱은 0.8.0 에서 올릴 때 따로 할 일이 없다(위 `PiiPolicy`·`body`·`version_of` 항목만 확인).
+
+## 0.9.1
+
+문의함(`kit_inquiry`): 이메일·전화 없이 연락처 원문만 있는 문의를 받는다(#295). 규약 정본은 `spec/modules/inquiry.md`.
+
+- **연락처 원문 `Inquiry.contact`**: 봉인 열(`EncryptedField`, `on_failure="unreadable"`) — 이름·이메일·전화와 같은 `inquiry.read_contact` 칸이고 열람(`reveal`)에는 사유가 필수다. 목록·상세·MCP·admin 은 마스킹 값(`***`)만 내고, 검색·필터·정렬은 없다(`lookup_allowed` 에도 없다).
+- **접수 규칙**: 이메일·전화·`contact` 중 하나 이상이면 받는다(셋 다 비면 이전과 같은 `email`·`phone` `required`). `contact` 만 오면 이메일·전화로 읽어 보고 읽히면 그 칸도 채우되 원문은 그대로 남긴다. 이메일·전화를 따로 준 값은 덮어쓰지 않는다. 길이 한도 200자(`too_long`, 봉인 전 평문 길이). 공개 접수 HTTP 본문에 `contact` 키가 늘어난다.
+- **앱 이전 길**: `ImportedInquiry` 에 `contact`(기본 빈 문자열)가 늘어난다. 접수와 같은 규칙으로 검증한다.
+- **메일 답장**: 이메일이 없는 문의의 `reply` 는 `Rejected`(`fields.email=["required"]`)이고 메일·상태 변화가 없다. 새 오류 코드는 없다.
+- **마이그레이션**: `kit_inquiry` 0004(`contact` 열 추가, 되돌릴 수 있다). 데모 `booking` 0018(옛 문의 표 `LegacyInquiry.contact`).
+- **데모**: 접수 폼에 연락처 칸, 직원 화면은 이메일이 없는 문의에 답장 단추 대신 「연락처 열기」(사유 필수).
+
+### 올릴 때
+
+- `manage.py migrate kit_inquiry`(0004 — 빈 열만 더한다. 기존 행은 `contact` 가 빈 문자열이다).
+- 접수 폼·어댑터에서 연락처 원문을 받으려면 접수 본문과 `Submission`·`ImportedInquiry` 에 **`contact`** 필드로 넘긴다. 넘기지 않으면 이전과 같다.
+- 연락처 원문을 직원이 보게 하려면 그 역할에 이미 있는 `inquiry.read_contact`(마스킹 값)와 `privacy.reveal`(원문, 사유 필수)을 쓴다 — 새 스코프는 없다.

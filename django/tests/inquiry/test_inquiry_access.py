@@ -52,8 +52,14 @@ pytestmark = pytest.mark.django_db
 IP = "198.51.100.7"
 LIST = "/kit/inquiry/"
 CONTACT = (SCOPE_READ, "inquiry.read_contact")
-MASKED = {"name": "홍*동", "email": "ho***@example.com", "phone": "010-****-5678", "body": "***"}
-FIELDS = ["name", "email", "phone", "body"]
+MASKED = {
+    "name": "홍*동",
+    "email": "ho***@example.com",
+    "phone": "010-****-5678",
+    "contact": "",
+    "body": "***",
+}
+FIELDS = ["name", "email", "phone", "contact", "body"]
 
 
 def made(sites: Sites) -> Inquiry:
@@ -238,7 +244,7 @@ def test_reveal_of_a_sealed_column_needs_a_reason_whatever_the_global_setting(
     created = made(sites)
     who = principal(sites.hanbit, "inquiry.read_contact", "privacy.reveal", sub="boss")
     with with_tenant(sites.hanbit):
-        for field in ("name", "email", "phone", "body"):
+        for field in ("name", "email", "phone", "contact", "body"):
             for reason in ("", "  "):
                 with pytest.raises(InvalidArgs):
                     reveal(who, created, [field], reason=reason)

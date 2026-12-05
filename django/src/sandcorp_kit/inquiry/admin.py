@@ -1,6 +1,7 @@
 """문의 관리 화면(spec/modules/inquiry.md 「관리 화면」) — 읽기 전용(`ReadOnlyAdmin`).
 
-- 보이는 것: 종류·상태·접수·처리 시각·답장 메일 상태, 이름·이메일·전화·본문은 **마스킹한 표시 칸**
+- 보이는 것: 종류·상태·접수·처리 시각·답장 메일 상태, 이름·이메일·전화·연락처 원문·본문은
+  **마스킹한 표시 칸**
   (`*_masked`)만. 암호문·원문 칸·봉인 열의 검색·필터·정렬은 없다. 복호 실패한 값은 표지로.
 - 거르기: `status`·`kind`·`reply_status`·접수 기간. 처리 완료(`answer`)·닫기(`close`) 액션뿐 —
   서비스 함수를 불러 감사·접속기록·사건이 HTTP 와 같다. 추가·수정·삭제·내보내기·메일 답장은 없다.
@@ -33,7 +34,7 @@ from sandcorp_kit.perm.effective import with_scopes
 from sandcorp_kit.privacy import access
 from sandcorp_kit.privacy.models import AccessLog
 
-CONTACT = ("name", "email", "phone")
+CONTACT = ("name", "email", "phone", "contact")
 SEALED = (*CONTACT, "body")
 PLAIN = ("id", "kind", "status", "received_at", "answered_at", "closed_at", "handled_by")
 
@@ -132,6 +133,10 @@ class InquiryAdmin(ReadOnlyAdmin):
     @admin.display(description="전화")
     def phone_masked(self, obj: Inquiry) -> str:
         return self._masked(obj, "phone")
+
+    @admin.display(description="연락처 원문")
+    def contact_masked(self, obj: Inquiry) -> str:
+        return self._masked(obj, "contact")
 
     @admin.display(description="본문")
     def body_masked(self, obj: Inquiry) -> str:

@@ -169,6 +169,17 @@ def draft_kit_reply(principal: Principal, inquiry_id: str, *, reason: str) -> Pr
     )
 
 
+def open_contact(principal: Principal, inquiry_id: str, *, reason: str) -> str:
+    """이메일이 없는 문의의 연락처 원문을 `privacy.reveal` + 사유로 연다 — 접속기록 `reveal` 한 줄.
+
+    직원이 그 글을 읽고 전화·메신저로 직접 답한다(메일 답장은 이메일이 있을 때만 켠다).
+    """
+    inquiry = _kit_target({"inquiry": inquiry_id})
+    require(principal, SCOPE_HANDLE, inquiry)
+    opened = reveal(principal, inquiry, ["contact"], reason=require_reason(reason))
+    return str(opened["contact"])
+
+
 def _kit_preview(payload: Payload) -> JSON:
     inquiry = _kit_target(payload)  # 이름·연락처 없이 번호·종류·초안만
     return {"inquiry": str(inquiry.pk), "kind": inquiry.kind, "body": payload.get("body")}

@@ -32,6 +32,7 @@ from sandcorp_kit.inquiry.models import Inquiry
 from sandcorp_kit.inquiry.retention import LINKS
 from sandcorp_kit.inquiry.service import Submission
 from sandcorp_kit.privacy import retention
+from sandcorp_kit.privacy.models import AccessLog
 from tests.inquiry_helpers import BODY, EMAIL, NAME, PHONE, lost_k1, principal, received, store
 from tests.people import login, member
 
@@ -100,6 +101,40 @@ def test_draft_sends_only_the_body_to_the_model(world: World) -> None:
         assert (proposal.target_type, proposal.target_id) == ("kit_inquiry.inquiry", row.pk)
         assert proposal.payload["inquiry"] == row.pk
         assert NAME not in str(proposal.reason) and EMAIL not in str(proposal.payload)
+
+
+def contact_only(world: World) -> Inquiry:
+    return received(Submission(name=NAME, contact="카톡 hong_gd / 내선 12", body=BODY), ip=IP)
+
+
+def test_open_contact_needs_a_reason_and_the_contact_scope_and_logs_one_reveal_line(
+    world: World,
+) -> None:
+    with with_tenant(world.hanbit):
+        row = contact_only(world)
+        reader = (*DESK, "inquiry.read_contact")
+        with pytest.raises(InvalidArgs):
+            inquiries.open_contact(desk(world, *reader), row.pk, reason=" ")
+        with pytest.raises(InvalidArgs):  # 연락처 스코프가 없으면 열 수 있는 칸이 아니다
+            inquiries.open_contact(desk(world), row.pk, reason="전화 회신")
+        assert inquiries.open_contact(desk(world, *reader), row.pk, reason="전화 회신") == (
+            "카톡 hong_gd / 내선 12"
+        )
+        (line,) = AccessLog.objects.filter(action="reveal")
+        assert line.detail == {"fields": ["contact"]} and "hong_gd" not in repr(line.detail)
+
+
+def test_the_contact_screen_endpoint_opens_the_text_with_a_reason_only(world: World) -> None:
+    with with_tenant(world.hanbit):
+        row = contact_only(world)
+    staff = login(member(world.hanbit, "alice", "inquiry_desk"))
+    url = f"/api/kit-inquiries/{row.pk}/contact"
+    refused = staff.post(url, {"reason": ""}, content_type="application/json", headers=HANBIT)
+    assert refused.status_code == 400
+    opened = staff.post(
+        url, {"reason": "전화 회신"}, content_type="application/json", headers=HANBIT
+    )
+    assert (opened.status_code, opened.json()) == (200, {"contact": "카톡 hong_gd / 내선 12"})
 
 
 # --- 승인 큐 ---
@@ -178,9 +213,11 @@ def test_the_public_form_has_a_hidden_honeypot_and_the_list_needs_a_scope(
     html = page.content.decode()
     assert page.status_code == 200 and 'name="website"' in html and 'tabindex="-1"' in html
     assert 'name="body"' in html and 'name="kind"' in html and "<option" in html
+    assert 'name="contact"' in html  # 이메일·전화 대신 연락처 글만 적어도 된다
     anonymous = form.__class__()
     assert anonymous.get("/inquiries", headers=HANBIT).status_code == 401
     assert form.get("/inquiries", headers=HANBIT).status_code == 403
     staff = login(member(world.hanbit, "alice", "inquiry_desk"))
     shown = staff.get("/inquiries", headers=HANBIT)
     assert shown.status_code == 200 and "/kit/inquiry/" in shown.content.decode()
+    assert "/contact" in shown.content.decode()  # 이메일 없는 문의는 답장 단추 대신 연락처 열기
