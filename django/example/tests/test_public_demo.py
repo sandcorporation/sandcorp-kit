@@ -457,7 +457,8 @@ def test_uploads_are_refused_when_the_fake_store_is_full(
 
 # --- 매일 초기화 ---
 def _seed_without_extras(patch: pytest.MonkeyPatch) -> None:
-    """지워질 시드(처음 시드·방문자 두 곳)는 예약·학생만 두고 사용량·상품·요약·AI 규칙 실행을 건너뛴다 —
+    """지워질 시드(처음·방문자 둘)는 예약·학생만 두고 사용량·상품·요약·AI 규칙 실행을 건너뛴다.
+
     시드 하나가 CPU 0.1초라 네 번이면 시험 본문 CPU 한도 곁이다. 초기화 뒤 시드는 통째로 돈다."""
     from booking import automation
     from booking.management.commands import demo_seed
