@@ -6,10 +6,13 @@ info:
     규약 본문은 spec/modules/core.md 「필드 공개」「목록 쿼리」「오류 형식」.
     경로 `/api/bookings` 는 데모(django/example)의 목록이며, 다른 목록도 같은 인자와 응답을 쓴다.
 tags:
+  - name: core
   - name: demo
 paths:
   /healthz:
     get:
+      tags: [core]
+      operationId: healthz
       summary: 프로세스 생존(바깥 상태를 보지 않는다)
       responses:
         "200":
@@ -19,6 +22,8 @@ paths:
               schema: {type: object, required: [status], properties: {status: {const: ok}}}
   /readyz:
     get:
+      tags: [core]
+      operationId: readyz
       summary: 준비 — DB·Outbox 적체·워커 박동(spec/modules/core.md 「/healthz·/readyz」)
       responses:
         "200":
@@ -31,6 +36,68 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Ready"}
+  /kit/ops/settings:
+    parameters:
+      - $ref: "#/components/parameters/X-Tenant"
+      - $ref: "#/components/parameters/X-Request-ID"
+    get:
+      tags: [core]
+      operationId: listOpsSettings
+      summary: 운영 설정 — 요청 테넌트의 값·출처(spec/modules/core.md 「운영 설정」)
+      responses:
+        "200":
+          description: 선언한 설정 전부(이름 순)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tenant, settings]
+                properties:
+                  tenant: {type: [string, "null"]}
+                  settings:
+                    type: array
+                    items: {$ref: "#/components/schemas/OpsSetting"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+    patch:
+      tags: [core]
+      operationId: updateOpsSettings
+      summary: 운영 설정 값 바꾸기 — 하나라도 틀리면 아무것도 안 바꾼다
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [values]
+              additionalProperties: false
+              properties:
+                values: {type: object, additionalProperties: true, description: 설정 이름 → 값}
+                reason: {type: string}
+                tenant:
+                  type: [string, "null"]
+                  description: 빼면 요청의 테넌트, slug 면 그 테넌트, `null` 이면 전역
+            example: {values: {booking.limit: 30}, reason: 봄 학기}
+      responses:
+        "200":
+          description: 바뀐 뒤의 판과 보낸 이름의 값
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tenant, version, values]
+                properties:
+                  tenant: {type: [string, "null"]}
+                  version: {type: integer}
+                  values: {type: object, additionalProperties: true}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "501": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
   /api/bookings:
     get:
       tags: [demo]
@@ -265,6 +332,12 @@ components:
       required: false
       description: 다중 테넌트에서 테넌트 slug(spec/modules/core.md 「요청 해석」)
       schema: {type: string}
+    X-Request-ID:
+      name: X-Request-ID
+      in: header
+      required: false
+      description: "`[A-Za-z0-9._-]{1,64}` 이면 감사 기록의 `request_id` 로 쓴다. 아니면 서버가 ULID 를 만든다"
+      schema: {type: string, pattern: "^[A-Za-z0-9._-]{1,64}$"}
     q:
       name: q
       in: query
@@ -309,6 +382,17 @@ components:
       required: false
       schema: {type: integer, minimum: 1, maximum: 200, default: 50}
   schemas:
+    OpsSetting:
+      type: object
+      required: [name, label, scope, kind, value, source, hidden]
+      properties:
+        name: {type: string}
+        label: {type: string}
+        scope: {type: string}
+        kind: {type: object, additionalProperties: true, description: 형식과 제약}
+        value: {description: "저장 모양. 숨겼으면 `null`"}
+        source: {type: [string, "null"]}
+        hidden: {type: boolean}
     DemoSummary:
       type: object
       required: [text, ai_run, created_at]
@@ -323,10 +407,13 @@ components:
         status: {enum: [ok, unavailable]}
         checks:
           type: object
+          description: 설치한 모듈·앱이 항목을 더한다. DB 가 죽었으면 `db` 만 있다.
           properties:
             db: {enum: [ok, down]}
             outbox: {type: string, description: "ok 또는 backlog:<건수>"}
             worker: {enum: [ok, stale]}
+            ops: {enum: [ok, not_migrated]}
+          additionalProperties: {type: string}
     Error:
       type: object
       required: [error, message, fields]

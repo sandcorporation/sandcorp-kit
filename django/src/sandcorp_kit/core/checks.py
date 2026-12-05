@@ -298,8 +298,8 @@ def check_ops_settings_migrated(
     from django.db import connections
     from django.db.migrations.recorder import MigrationRecorder
 
+    from sandcorp_kit.core.health import _kit_core_leaves
     from sandcorp_kit.core.models import GLOBAL_SCOPE, OpsSettings
-    from sandcorp_kit.core.views import _kit_core_leaves
 
     errors: list[CheckMessage] = []
     for alias in sorted(cast(Iterable[str], kwargs.get("databases") or [])):

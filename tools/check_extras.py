@@ -23,6 +23,9 @@ BASE_APPS = (
 )
 BASE_MODULES = (
     "sandcorp_kit.core.listing",
+    # /readyz 판정과 watchdog 이 같이 쓴다 — HTTP 층 없이 적재된다.
+    "sandcorp_kit.core.health",
+    "sandcorp_kit.core.watchdog",
     "sandcorp_kit.core.middleware",
     # HTTP 층(`ninja` extra) 없이도 적재된다 — 서비스·URL 되짚기·점검은 ninja 를 import 하지 않는다.
     "sandcorp_kit.core.reverse",
@@ -33,7 +36,6 @@ BASE_MODULES = (
     "sandcorp_kit.perm.effective",
 )
 PRIVACY_MODULES = (
-    "sandcorp_kit.privacy.http",
     "sandcorp_kit.privacy.reveal",
     "sandcorp_kit.privacy.review",
     "sandcorp_kit.privacy.masking",
@@ -112,9 +114,16 @@ COMBOS = {
     ),
     # django-ninja 만 extra 로 들어온다 — 모듈의 HTTP 층(`<모듈>.http`)이 다른 extra 없이 적재된다.
     "ninja": Combo(
-        BASE_APPS,
+        (*BASE_APPS, "sandcorp_kit.privacy"),
         (),
-        (*BASE_MODULES, "sandcorp_kit.core.api", "sandcorp_kit.audit.http"),
+        (
+            *BASE_MODULES,
+            "sandcorp_kit.core.api",
+            "sandcorp_kit.core.http",
+            "sandcorp_kit.audit.http",
+            "sandcorp_kit.perm.http",
+            "sandcorp_kit.privacy.http",
+        ),
         ("jwt", "authlib", "boto3", "weasyprint", "cryptography", "redis"),
     ),
 }

@@ -414,11 +414,13 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 
 ## 다음 판(번호 미정)
 
-- HTTP 를 django-ninja 연산으로 옮긴다(#302). 이번에 옮긴 모듈: audit(`/kit/audit/{type}/{id}/`). 바탕: `core.api.install`, `core.reverse.kit_reverse`, 설정 `SANDCORP_KIT["URL_NAMESPACE"]`, 점검 `kit_core.E191`.
+- HTTP 를 django-ninja 연산으로 옮긴다(#302). 이번에 옮긴 모듈: audit(`/kit/audit/{type}/{id}/`), perm(`/kit/perm/`), privacy(`/kit/privacy/`), core(`/healthz`·`/readyz`·`/kit/ops/settings`). 바탕: `core.api.install`, `core.reverse.kit_reverse`, 설정 `SANDCORP_KIT["URL_NAMESPACE"]`, 점검 `kit_core.E191`.
 
 ### 깨지는 변경
 
 - `sandcorp_kit.audit.history.audit_urls` 를 지웠다. `audit.http.router` 를 `NinjaAPI` 에 붙인다.
+- `perm.http.perm_urls`·`privacy.http.privacy_urls`·`core.ops_http.ops_urls`·`core.urls` 를 지웠다. `perm.http.router`·`privacy.http.router`·`core.http.ops_router`·`core.http.health_router` 를 붙인다.
+- `sandcorp_kit.core.views` 를 없앴다. 준비 판정은 `core.health`(`readiness`·`ops_ready`·`outbox_max_lag`·`HEARTBEAT_WITHIN`)에 있다.
 - 응답 JSON 은 앱 `NinjaAPI` 의 renderer 가 쓴다(기본: `application/json; charset=utf-8`, 한글은 `\uXXXX` 로 — 값은 같다).
 - 면제로 정한 길 밖의 키트 길은 `CsrfViewMiddleware` 가 없는 앱에서도 CSRF 가 걸린다.
 - 키트 길의 Django `ValidationError`·`Http404`·`PermissionDenied` 는 core.yaml `Error` 로 나간다.
@@ -428,6 +430,7 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 1. extra 설치: `sandcorp-kit[ninja]`.
 2. `NinjaAPI` 를 만들고 `install(api)`(`sandcorp_kit.core.api`).
 3. `api.add_router("kit/audit/", router(current_principal))`.
-4. 옛 `path("kit/audit/", include(audit_urls(…)))` 를 지운다.
+   perm·privacy 는 `"kit/perm/"`·`"kit/privacy/"`, 코어는 `api.add_router("", health_router())`·`api.add_router("kit/ops/", ops_router(current_principal))`.
+4. 옛 `path(…, include(<모듈>_urls(…)))` 와 `include("sandcorp_kit.core.urls")` 를 지운다.
 5. `path("", api.urls)` — 뿌리에, 앱 URL 뒤에 마운트한다(경로가 지금과 같다).
 

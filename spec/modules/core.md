@@ -399,6 +399,8 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 
 ### `/healthz`·`/readyz`
 
+`api.add_router("", health_router())`(`sandcorp_kit.core.http`, extra `ninja`). `GET`·`HEAD`, 인증 없음. 판정 `core.health.readiness` 는 ninja 없이 적재된다(`kit_watchdog`·시스템 점검이 같이 쓴다).
+
 | 경로 | 200 | 503 |
 |---|---|---|
 | `GET /healthz` | 프로세스가 요청을 받는다(바깥 상태를 보지 않음) | — |
@@ -621,6 +623,8 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 **보기** — `GET /kit/ops/settings` → `{"tenant": slug|null, "settings": [{name, label, scope, kind, value, source, hidden}]}`(이름 순). 테넌트는 요청 문맥이고, 주체의 테넌트가 다르면 404. `read_scope` 가 있는 값은 주체가 그 스코프가 없으면(perm 미설치면 늘) `value`·`source` 가 `null`, `hidden: true` — 이름·형식은 보인다. `value` 는 저장 모양(Decimal 글·Duration 초). `kit_ops list [--tenant <slug> | --global]` 은 `<범위> <이름>=<JSON 값> (<출처>)` 줄이고(빼면 단일 모드는 기본 테넌트, 다중 모드는 전역), 운영자 셸이라 숨기지 않는다.
 
 ### 입구
+
+HTTP 는 `api.add_router("kit/ops/", ops_router(principal_of))`(`sandcorp_kit.core.http`, extra `ninja`).
 
 | 입구 | 성공 시험 | 거부 시험 |
 |---|---|---|
@@ -1178,7 +1182,7 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | mcp-transport | `insufficient_scope` | 403 | `래퍼: mcp.http._json` | `WWW-Authenticate`(`insufficient_scope`) |  |  | `mcp/2025-11-25/transport.json#call_out_of_scope_403` |
 | mcp-tool | `*` | - | `키트 오류 전부(`tool_result`)` |  | 감사 `tool_error`·`denied` |  | `core/compat/errors/mcp-tool.json#kit_not_found` |
 | mcp-tool | `internal_error` | - | `직접: mcp/protocol.py` |  | 감사 `tool_error` |  | `core/compat/errors/mcp-tool.json#bug` |
-| probe | `-` | 503 | `직접: core/views.py` |  |  |  | `core/compat/errors/direct.json#readyz_worker_stale` |
+| probe | `-` | 503 | `직접: core/http.py` |  |  |  | `core/compat/errors/direct.json#readyz_worker_stale` |
 | oauth | `invalid_request` | 400 | `authlib` |  |  |  | `auth/authorization.json#token_missing_verifier` |
 | oauth | `invalid_client` | 400 | `authlib` |  |  |  | `auth/authorization.json#authorize_unknown_client` |
 | oauth | `invalid_grant` | 400 | `authlib` |  |  |  | `auth/authorization.json#token_wrong_verifier` |
@@ -1231,7 +1235,6 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | 래퍼 | 상태 |
 |---|---|
 | `mcp.http._json` | 200·400·403 |
-| `perm.http._json` | 200·201 |
 | `auth.http._json` | 200·201·202 |
 | `sheets.http._answer` | 200·201 |
 

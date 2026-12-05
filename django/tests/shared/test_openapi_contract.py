@@ -79,9 +79,6 @@ PENDING = frozenset(
         "GET /kit/commerce/orders/{order_id}",
         "POST /kit/commerce/orders/{order_id}/cancel",
         "POST /kit/commerce/orders/{order_id}/fulfill",
-        # core.yaml
-        "GET /healthz",
-        "GET /readyz",
         # documents.yaml
         "POST /kit/documents/documents",
         "GET /kit/documents/documents",
@@ -123,17 +120,6 @@ PENDING = frozenset(
         "POST /kit/payments/settlements/{id}/close",
         "POST /kit/payments/settlements/{id}/adjustments",
         "POST /kit/payments/webhooks/{gateway}/{token}/",
-        # perm.yaml
-        "GET /kit/perm/me/",
-        "GET /kit/perm/roles/",
-        "POST /kit/perm/roles/",
-        "PATCH /kit/perm/roles/{key}/",
-        "PUT /kit/perm/members/{membership_id}/roles/{key}/",
-        "DELETE /kit/perm/members/{membership_id}/roles/{key}/",
-        "POST /kit/perm/members/{membership_id}/disable/",
-        # privacy.yaml
-        "GET /kit/privacy/access-log",
-        "GET /kit/privacy/access-review",
         # sheets.yaml
         "POST /kit/sheets/specs/{key}/imports",
         "GET /kit/sheets/imports/{id}",

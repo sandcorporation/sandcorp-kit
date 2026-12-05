@@ -23,6 +23,13 @@ api.add_router("kit/audit/", audit_router(current_principal))
 urlpatterns = [..., path("", api.urls)]  # 뿌리 마운트는 앱 URL 뒤
 ```
 
+| 모듈 | 붙이는 법 |
+|---|---|
+| `core.http` | `api.add_router("", health_router())`(`/healthz`·`/readyz`) · `api.add_router("kit/ops/", ops_router(current_principal))` |
+| `audit.http` | `api.add_router("kit/audit/", router(current_principal))` |
+| `perm.http` | `api.add_router("kit/perm/", router(current_principal))` |
+| `privacy.http` | `api.add_router("kit/privacy/", router(current_principal))` |
+
 아직 Router 로 옮기지 않은 모듈은 `include(<모듈>_urls(…))` 로 붙인다.
 
 ## 상태 백엔드
