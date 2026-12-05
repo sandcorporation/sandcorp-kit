@@ -38,6 +38,8 @@ const KST = new Intl.DateTimeFormat("ko-KR", {
   hour12: false,
 });
 
+/** 서울 시각 글자. 읽을 수 없는 값이면 빈 글자(부르는 쪽이 칸을 숨긴다). */
 export function kstText(iso: string): string {
-  return KST.format(new Date(iso));
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime()) ? "" : KST.format(at);
 }

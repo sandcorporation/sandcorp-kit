@@ -100,9 +100,12 @@ class Command(BaseCommand):
         parser.add_argument("--password", default=os.environ.get("DEMO_PASSWORD", "demo-pass-1234"))
 
     def handle(self, *args: Any, **options: Any) -> None:
-        from public import conf  # 앱 사이 순환을 피해 늦게 부른다
+        from public import conf, seedstamp  # 앱 사이 순환을 피해 늦게 부른다
 
+        first = not Tenant.objects.filter(slug=TENANT_SLUG).exists()
         seed(TENANT_SLUG, TENANT_NAME, options["password"], today=conf.seed_day())
+        if first and conf.enabled():  # 빈 DB 에 깐 시드는 이 코드의 판 — 있던 DB 는 그대로
+            seedstamp.record()
         self.stdout.write(f"demo_seed: {TENANT_SLUG} 직원 {len(STAFF)}명, 예약 {len(BOOKINGS)}건")
 
 

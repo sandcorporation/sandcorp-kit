@@ -21,3 +21,16 @@ class VisitorTenant(models.Model):
 
     def __str__(self) -> str:
         return f"visitor {self.tenant_id}"
+
+
+class SeedStamp(models.Model):
+    """시드를 마지막으로 깐 때의 시드 코드 판(한 줄) — 배포가 판이 다르면 초기화를 한 번 돌린다.
+
+    전역 표 — 테넌트가 없고, 매일 초기화가 지우지 않는다.
+    """
+
+    version = models.CharField(max_length=64)
+    seeded_at = models.DateTimeField()
+
+    def __str__(self) -> str:
+        return self.version

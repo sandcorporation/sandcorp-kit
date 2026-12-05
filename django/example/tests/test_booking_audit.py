@@ -115,7 +115,7 @@ def test_timeline_carries_human_labels_and_values(world: World) -> None:
     assert created["labels"]["course"] == "수업"
     assert created["shown"]["status"] == [None, "신청"]
     assert created["shown"]["course"] == [None, "수학 1반"]
-    assert created["shown"]["student"] == [None, "가상 학생 김"]
+    assert created["shown"]["student"] == [None, "가*****김"]  # 목록 머리와 같은 마스킹
     assert created["changes"]["course"] == [None, world.booking.course_id]
 
 

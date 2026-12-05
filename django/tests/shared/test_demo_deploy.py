@@ -262,9 +262,23 @@ def test_deploy_script_exit_codes_are_zero_one_and_two() -> None:
 
     assert sorted(set(re.findall(r"\bexit (\d)\b", code))) == ["0", "1", "2"]
     assert "exit 3" not in code
-    # 교체(swap) 뒤의 실패는 모두 2 — 되돌림 성공·실패·되돌릴 앞 이미지 없음.
+    # 교체(swap) 뒤의 실패는 모두 2 — 시드 판 맞춤 실패·되돌림 성공·실패·되돌릴 앞 이미지 없음.
     after_swap = code[code.index('step "교체"') :]
-    assert "exit 1" not in after_swap and after_swap.count("exit 2") == 3
+    assert "exit 1" not in after_swap and after_swap.count("exit 2") == 4
+
+
+def test_deploy_script_matches_the_seed_version_once_after_the_swap_and_prints_no_values() -> None:
+    code = _script().split("set -euo pipefail")[1]
+    swap_ok = code[code.index("if swap; then") : code.index("교체 뒤 헬스 확인 실패")]
+
+    # 교체가 헬스까지 통과한 뒤에만, 한 번, 시드 판이 다를 때만 초기화하는 명령으로.
+    assert code.count("demo_reset --if-stale") == 1
+    assert "demo_reset --if-stale" in code[: code.index("if swap; then")]  # 함수 안
+    assert 'step "시드 판"' in swap_ok and "exit 2" in swap_ok and "exit 0" in swap_ok
+    assert swap_ok.index("seed_version") < swap_ok.index("exit 0")
+    # 명령 출력은 변수에 받아 두 가지 고정 문구로만 되돌린다(값·경로를 그대로 찍지 않는다).
+    body = code[code.index("seed_version() {") : code.index("if swap; then")]
+    assert "2>/dev/null" in body and '$out"' in body and 'echo "$out' not in body
 
 
 def test_deploy_script_judges_health_by_container_healthchecks_not_a_host_address() -> None:

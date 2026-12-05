@@ -91,7 +91,8 @@ def test_button_makes_summary(world: World, fake: FakeProvider) -> None:
         assert done.status_code == 303 and done["Location"] == "/dashboard"
         page = world.teacher.get("/dashboard", headers=HANBIT)
     assert fake.requests[0].messages[0].content == (
-        "2026-03-10 수업 예약 현황\n- 전체 3건: 요청 1, 확정 1, 취소 1\n- 수강생 2명"
+        "2026-03-10 수업 예약 현황\n- 이 날 수업 3건: 요청 1, 확정 1, 취소 1\n"
+        "- 전체 확정 대기 1건, 수강생 2명"
     )
     with with_tenant(world.hanbit):
         run = AiRun.objects.get()

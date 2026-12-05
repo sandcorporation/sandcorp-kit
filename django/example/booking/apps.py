@@ -18,8 +18,11 @@ class BookingConfig(AppConfig):
             rules,
         )
         from booking.models import Booking, Inquiry, Student
+        from sandcorp_kit.ai.slots import llm_provider
         from sandcorp_kit.audit.tracking import track
 
+        # 데모의 fake AI — 검색 문장을 목록 조건으로 바꾼다(키트 FakeProvider 는 되돌리기만 한다).
+        llm_provider.adapters.register("fake", "booking.demo_ai.DemoFakeProvider", replace=True)
         track(
             Booking, fields=["course", "student", "status", "memo", "starts_at", "tag", "absent_at"]
         )

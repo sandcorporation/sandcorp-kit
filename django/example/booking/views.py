@@ -15,9 +15,10 @@ from django.http import (
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from booking import attachments, documents, inquiries, services
-from booking.lists import BOOKINGS
+from booking.lists import BOOKINGS, STUDENTS
 from booking.models import (
     READ_BOOKING,
+    READ_STUDENT,
     UPDATE_STUDENT,
     Booking,
     Course,
@@ -41,6 +42,13 @@ from sandcorp_kit.sheets.export import export_response, template_response
 @require_scope(READ_BOOKING)
 def booking_list(request: HttpRequest) -> JsonResponse:
     return list_response(BOOKINGS, request, current_principal(request))
+
+
+@require_GET
+@require_scope(READ_STUDENT)
+def student_list(request: HttpRequest) -> JsonResponse:
+    """수강생 목록 — 예약 목록과 같은 규약(`q`·`filter[…]`·`sort`·`page`). 이름·연락처는 마스킹."""
+    return list_response(STUDENTS, request, current_principal(request))
 
 
 @require_GET

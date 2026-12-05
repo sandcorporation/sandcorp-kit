@@ -76,7 +76,11 @@ def test_dashboard_summary_round_trip(seeded: None) -> None:
     teacher = browser("teacher")
     made = write(teacher, "post", "/api/dashboard/summary", {})
     assert made.status_code == 201
-    assert made.json()["text"] != ""
+    # 줄이 살아 있다 — 목록 기호가 한 줄에 몰려 찍히지 않는다. 요약 줄의 건수 기준을 글에 둔다.
+    lines = made.json()["text"].split("\n")
+    assert lines[0] == "2026-11-28 수업 예약 현황"
+    assert lines[1].startswith("- 이 날 수업 0건")
+    assert lines[2] == "- 전체 확정 대기 3건, 수강생 7명"
     again = teacher.get("/api/dashboard", headers=HANBIT).json()
     assert again["summary"]["ai_run"] == made.json()["ai_run"]
 
@@ -117,6 +121,23 @@ def test_natural_language_search_keeps_only_allowed_filters(seeded: None) -> Non
     assert write(director, "post", "/api/bookings/search", {"text": " "}).status_code == 400
     anon = Client()
     assert anon.post("/api/bookings/search", {}, headers=HANBIT).status_code in (401, 403)
+
+
+def test_demo_fake_ai_turns_common_sentences_into_list_filters(seeded: None) -> None:
+    director = browser("director")
+    cancelled = write(director, "post", "/api/bookings/search", {"text": "취소된 예약"})
+    assert cancelled.json()["query"] == {"filter": {"status": "cancelled"}}
+    listed = director.get("/api/bookings", {"filter[status]": "cancelled"}, headers=HANBIT)
+    assert listed.json()["total"] == 1  # 가상 학생 정
+    # 이번 주(월~일) 취소 — 이름 검색(`q`)이 아니라 조건으로 돌아온다
+    week = write(director, "post", "/api/bookings/search", {"text": "이번 주 취소된 예약"})
+    assert week.json()["query"] == {
+        "filter": {
+            "status": "cancelled",
+            "starts_at__gte": "2026-11-23",
+            "starts_at__lte": "2026-11-29T23:59:59",
+        }
+    }
 
 
 def test_next_action_only_for_remind_scope_and_makes_pending_draft(seeded: None) -> None:
