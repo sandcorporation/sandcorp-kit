@@ -333,6 +333,31 @@ def test_rotate_skips_unreadable_values_and_reports_the_count(sites: Sites) -> N
     assert all(v.startswith("enc1:k2:") for v in stored(pk).values())
 
 
+MANGLED = "enc1:old:AAAA!AAAA"  # 봉투 접두어는 있으나 형식이 손상된 값
+
+
+def test_a_mangled_envelope_is_unreadable_not_plain_text(
+    sites: Sites, caplog: pytest.LogCaptureFixture
+) -> None:
+    """형식이 손상된 `enc1:` 값은 평문이 아니다 — 읽으면 `Unreadable`(원본 보존), rotate 는 실패로
+    세고 그대로 두며, reveal 은 `NeedsHuman`. 손상된 조각은 로그·오류에 실리지 않는다."""
+    pk = store(sites.hanbit)
+    with connection.cursor() as cursor:
+        cursor.execute("UPDATE kit_inquiry_inquiry SET body = %s WHERE id = %s", [MANGLED, pk])
+    with recovered(), with_tenant(sites.hanbit):
+        row = Inquiry.objects.get(pk=pk)
+        assert row.body == Unreadable(MANGLED) and not row.body
+        boss = principal(sites.hanbit, "inquiry.read_contact", "privacy.reveal")
+        with pytest.raises(NeedsHuman) as refused:
+            reveal(boss, row, ["body"], reason="확인")
+        assert "AAAA" not in str(refused.value) and "old" not in str(refused.value)
+    with recovered():
+        run = keys.rotate()
+    assert (run.status, run.done, run.total) == ("failed", 3, 4)  # 손상 값만 실패로 세고 건너뛴다
+    assert stored(pk)["body"] == MANGLED  # 원본 그대로
+    assert "AAAA" not in caplog.text and "old" not in caplog.text
+
+
 def test_reindex_on_a_raise_column_is_unchanged(sites: Sites) -> None:
     with sealed_with_k1(), with_tenant(sites.hanbit):
         Student.objects.create(name="가", guardian_phone="010-9999-0000")

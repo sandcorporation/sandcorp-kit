@@ -154,6 +154,15 @@ class NewSignaturePolicy(OldSignaturePolicy):
         self.reads.append((model, count, target_id))
 
 
+class PositionalOnlyPolicy(OldSignaturePolicy):
+    """`target_id` 가 위치 전용 선택 인수 — 키워드로는 못 받는다."""
+
+    def on_read(
+        self, principal: Any, model: Any, fields: Any, count: int, target_id: object = "", /
+    ) -> None:
+        self.reads.append((model, count))
+
+
 def test_a_custom_policy_with_the_old_on_read_signature_still_lists_and_shows_one(
     sites: Sites,
 ) -> None:
@@ -173,6 +182,12 @@ def test_a_custom_policy_with_the_old_on_read_signature_still_lists_and_shows_on
             lists.run(who, {})
             lists.detail(who, created.pk)
         assert [r[2:] for r in new.reads] == [("",), (created.pk,)]  # 상세만 target_id 를 받는다
+        positional = PositionalOnlyPolicy(previous)
+        install_pii_policy(positional)  # type: ignore[arg-type]
+        with with_tenant(sites.hanbit):
+            lists.run(who, {})
+            assert lists.detail(who, created.pk)["id"] == created.pk
+        assert len(positional.reads) == 2
     finally:
         install_pii_policy(previous)
 

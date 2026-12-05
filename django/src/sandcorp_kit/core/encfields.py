@@ -207,7 +207,7 @@ class EncryptedField(_TextBase):
     def from_db_value(
         self, value: str | None, expression: object, connection: object
     ) -> str | Unreadable | None:
-        if value is None or not crypto.is_sealed(value):
+        if value is None or not crypto.is_envelope(value):
             return value  # 봉인 전의 옛 값 — 다음 저장·재암호화가 봉인한다
         return self._unseal(value)
 
@@ -228,7 +228,7 @@ class EncryptedField(_TextBase):
         `unreadable` 열은 풀 수 없는 봉투를 오류 없이 `Unreadable`(원본 암호문)로 받는다."""
         if isinstance(value, Unreadable):
             return value
-        if isinstance(value, str) and crypto.is_sealed(value):
+        if isinstance(value, str) and crypto.is_envelope(value):
             return self._unseal(value)
         return None if value is None else str(value)
 

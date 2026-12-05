@@ -95,7 +95,7 @@
 주민번호·보호자 연락처·웹훅 비밀처럼 DB 에서도 읽히면 안 되는 열은 `EncryptedField`(텍스트 열) 로 선언한다. 저장값은 봉인한 문자열이다.
 
 - 값 모양 `enc1:<kid>:<base64url(nonce 12바이트 ‖ 암호문 ‖ 태그 16바이트)>` — AES-256-GCM. 연관 데이터(AAD)는 소문자 `<앱 라벨>.<모델>.<필드>` 라서 암호문을 다른 열로 옮기면 열리지 않는다. 봉인마다 새 nonce. 벡터: `vectors/privacy/encrypted-field.json`(nonce 를 고정한 봉인·열기).
-- **앱이 저장하는 문자열은 접두어와 무관하게 늘 평문으로 봉인한다**(`enc1:…` 꼴의 글도 평문 — 암호문으로 오인해 풀지 않는다). 이미 봉인된 값은 `Unreadable` 표지로만 가린다. 봉인된 값의 모양(`is_sealed`)은 접두어·키 id 형식·base64url 몸통을 모두 갖춘 것이고, 복호 오류 메시지는 형식을 검증한 키 id 만 싣는다.
+- **앱이 저장하는 문자열은 접두어와 무관하게 늘 평문으로 봉인한다**(`enc1:…` 꼴의 글도 평문 — 암호문으로 오인해 풀지 않는다). 이미 봉인된 값은 `Unreadable` 표지로만 가린다. 반대로 **DB·직렬화 파일에서 읽는 값**은 `enc1:` 로 시작하면 봉투로 본다 — 형식이 손상돼도(`enc1:old:AAAA!AAAA`) 평문이 아니라 복호 실패(`Unreadable`·원본 보존, `rotate` 는 실패로 세고 그대로 둠, `reveal` 은 `NeedsHuman`)이고 `status` 는 `by_kid["(corrupt)"]` 로 센다. 복호 오류 메시지·로그는 형식을 검증한 키 id 만 싣는다(`is_sealed` = 접두어·키 id 형식·base64url 몸통을 모두 갖춘 값).
 - 봉인 전의 옛 평문(봉인된 값의 모양이 아닌 값)은 그대로 읽힌다 — `kit_privacy rotate` 가 봉인한다. 빈 문자열은 봉인하지 않는다.
 - 키 묶음은 환경 변수(또는 `SANDCORP_KIT["CRYPTO"]` 의 `KEYS`·`RECOVERY_KEYS`·`INDEX_KEY`). 키는 base64url 로 쓴 32바이트, 키 id 는 `[a-z0-9][a-z0-9_-]{0,31}`.
 

@@ -153,12 +153,14 @@ _takes_target_id = False
 
 
 def _accepts_target_id(function: object) -> bool:
-    """`on_read` 가 키워드 `target_id`(또는 `**kwargs`)를 받나 — 옛 서명의 커스텀 정책은 아니다."""
+    """`on_read` 가 키워드 `target_id`(또는 `**kwargs`)로 받나 — 옛 서명·위치 전용은 아니다."""
     try:
         parameters = inspect.signature(function).parameters  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return False
-    return "target_id" in parameters or any(
+    keyword = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+    named = parameters.get("target_id")
+    return (named is not None and named.kind in keyword) or any(
         p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters.values()
     )
 

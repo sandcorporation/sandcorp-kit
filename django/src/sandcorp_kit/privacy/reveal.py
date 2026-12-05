@@ -83,7 +83,7 @@ def reveal(
             report_unreadable(f"{model._meta.label_lower}.{name}", kid, obj.pk)
         raise NeedsHuman(
             "봉인된 값을 풀 수 없다 — 복구 키를 적재한 뒤 다시 연다: "
-            + ", ".join(f"{name}(키 {kid})" for name, kid in blocked.items())
+            + ", ".join(f"{name}(키 {kid})" if kid else name for name, kid in blocked.items())
         )
     with transaction.atomic():
         log = access.record(

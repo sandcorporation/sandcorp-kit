@@ -270,7 +270,9 @@ def reply(principal: Principal, inquiry_id: str, body: str, *, idempotency_key: 
     if problems:
         raise Rejected("답장 입력이 틀렸다", fields=problems)
     with transaction.atomic():
-        row = _load(inquiry_id)
+        # 문의 행 잠금이 먼저다 — Message·notify 기록에 닿기 전에 얻어 reply·close 가 한 줄로 서고
+        # 잠금 순서(문의 → Message)가 하나다(교착 없음). 잠금 읽기라 RR 에서도 최신 커밋을 본다.
+        row = _load(inquiry_id, lock=True)
         key = reply_key(row.pk, idempotency_key)
         email = row.email
         prior = _prior(key, row, email, body)
