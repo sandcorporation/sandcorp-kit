@@ -13,6 +13,7 @@ from django.http import HttpRequest, HttpResponse
 
 from sandcorp_kit.core.conf import tenancy
 from sandcorp_kit.core.context import with_default_tenant, with_tenant
+from sandcorp_kit.core.encfields import unreadable_scope
 from sandcorp_kit.core.errors import (
     KitError,
     TenantError,
@@ -36,7 +37,7 @@ class TenantMiddleware:
             else:
                 tenant: Tenant | None = resolve_tenant(request)
                 scope = nullcontext() if tenant is None else with_tenant(tenant)
-            with scope, ops_scope():
+            with scope, ops_scope(), unreadable_scope():
                 set_request_principal(request, session_principal(request))
                 return self.get_response(request)
         except KitError as error:

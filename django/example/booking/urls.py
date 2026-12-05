@@ -1,8 +1,15 @@
 from django.urls import path
 
-from booking import dashboard, ui_api, views
+from booking import dashboard, inquiry_screens, ui_api, views
 
 urlpatterns = [
+    path("inquiry", inquiry_screens.inquiry_form, name="inquiry-form"),
+    path("inquiries", inquiry_screens.inquiry_admin, name="inquiry-admin"),
+    path(
+        "api/kit-inquiries/<str:inquiry_id>/draft",
+        inquiry_screens.kit_inquiry_draft,
+        name="kit-inquiry-draft",
+    ),
     path("dashboard", dashboard.dashboard, name="dashboard"),
     path("dashboard/summary", dashboard.dashboard_summary, name="dashboard-summary"),
     path("api/dashboard", ui_api.dashboard_json, name="dashboard-json"),

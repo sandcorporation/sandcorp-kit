@@ -19,7 +19,18 @@ REPLY_INQUIRY = default_prompt(
         "너는 학원 상담 직원이다. 수강생 문의에 공손하게 다섯 줄 이내로 답장 초안을 쓴다. "
         "모르는 사실(일정·금액)은 지어내지 말고 확인 뒤 안내한다고 쓴다."
     ),
-    template="수강생: {{ student }}\n제목: {{ subject }}\n문의:\n{{ body }}",
+    template="제목: {{ subject }}\n문의:\n{{ message }}",
+    params={"max_tokens": 400, "temperature": 0.3},
+)
+
+# 문의함(봉인 문의) 답장 초안 — 입력은 본문뿐이다(이름·연락처는 AI 에 보내지 않는다).
+REPLY_KIT_INQUIRY = default_prompt(
+    "reply.kit_inquiry",
+    system=(
+        "너는 학원 상담 직원이다. 문의에 공손하게 다섯 줄 이내로 답장 초안을 쓴다. "
+        "모르는 사실(일정·금액)은 지어내지 말고 확인 뒤 안내한다고 쓴다."
+    ),
+    template="문의:\n{{ message }}",
     params={"max_tokens": 400, "temperature": 0.3},
 )
 

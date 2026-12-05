@@ -86,6 +86,19 @@ def approve(client: Client, pid: str, **body: object) -> dict[str, object]:
     return data
 
 
+def test_the_ai_draft_request_keeps_the_inquiry_text_and_drops_name_and_contact(
+    world: World,
+) -> None:
+    """전역 pii 이름(`body`)에 걸려 문의 내용이 `***` 로 사라지던 것 — 변수는 `message` 다."""
+    provider = FakeProvider()
+    with use_clock(FixedClock(NOON)), llm_provider.override({"fake": provider}):
+        made = fresh(world.alice).post(f"/api/inquiries/{world.inquiry.pk}/draft", headers=HANBIT)
+    assert made.status_code == 201, made.content
+    sent = provider.requests[0].messages[0].content
+    assert "보강 언제예요?" in sent and "***" not in sent
+    assert [p for p in ("김하나", "kim@x.test", "01000000001") if p in sent] == []
+
+
 def test_draft_then_other_staff_approves_and_mail_goes(world: World) -> None:
     alice, bob = fresh(world.alice), fresh(world.bob)
     with use_clock(FixedClock(NOON)):

@@ -152,6 +152,22 @@ class Inquiry(TenantScoped):
         return self.subject
 
 
+class LegacyInquiry(models.Model):
+    """옛 앱의 문의 표(평문) — 이전 길 견본(`import_legacy_inquiries`)의 원본. 이전을 끝내고 한 배포
+    뒤에 이 표를 지운다. 테넌트 열이 없다(옛 앱은 한 사이트였다)."""
+
+    name = models.CharField(max_length=100)
+    email = models.CharField(max_length=254, blank=True, default="")
+    phone = models.CharField(max_length=30, blank=True, default="")
+    category = models.CharField(max_length=30)
+    message = models.TextField()
+    created_at = models.DateTimeField()
+    handled_at = models.DateTimeField(null=True, blank=True)
+
+    def __str__(self) -> str:
+        return f"legacy#{self.pk}"
+
+
 class DailySummary(TenantScoped):
     """일일 요약(규칙 「일일 요약」, auto). 날짜마다 한 줄, 글은 AI 가 쓴다(`AiAuthored`)."""
 

@@ -91,6 +91,30 @@ def test_check_initial() -> None:
     assert caught.value.extra == {"current": "done", "edge": "create"}
 
 
+def test_check_initial_imported_states_only_for_import() -> None:
+    """`imported` — 앱 이전 가져오기만 initial 밖 상태로 새 행을 쓴다(inquiry.md 「앱 이전 길」)."""
+    machine = copy.copy(TICKET)
+    machine.imported = frozenset({"done"})
+    assert machine.problems() == []
+    machine.check_initial("pending", imported=True)
+    machine.check_initial("done", imported=True)
+    with pytest.raises(IllegalTransition) as plain:  # 보통의 새 행은 initial 만
+        machine.check_initial("done")
+    assert plain.value.extra == {"current": "done", "edge": "create"}
+    with pytest.raises(IllegalTransition):  # 선언하지 않은 상태는 가져오기에도 막힌다
+        machine.check_initial("failed", imported=True)
+    row = Ticket()
+    machine.check_initial("done", row, imported=True)
+    assert row.status == "done"
+    assert TICKET.imported == frozenset()  # 선언하지 않으면 비어 있다
+
+
+def test_unknown_imported_state_is_a_problem() -> None:
+    machine = copy.copy(TICKET)
+    machine.imported = frozenset({"ghost"})
+    assert machine.problems() == ["imported 의 모르는 상태 ghost"]
+
+
 KEY = ("kit_testapp.Ticket", "status")
 BAD = [
     "kinds 가 열거형과 다르다(빠짐 ['dead'], 남음 [])",

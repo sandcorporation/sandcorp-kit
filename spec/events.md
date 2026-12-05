@@ -46,6 +46,16 @@
 - `storage.file.ready` — `file`(`StoredFile` pk), `purpose`. `complete` 가 `pending → ready` 를 쓴 트랜잭션 안. aggregate `kit_storage.StoredFile`, actor 는 올린 주체(spec/modules/storage.md 「올리기」).
 - `storage.file.deleted` — `file`, `purpose`. `delete_file`·`kit_storage_sweep` 이 `deleted` 를 쓴 트랜잭션 안. 정리(sweep)는 actor 없음.
 
+## 문의함 사건 — `declare_event` 로 선언
+
+동기 신호가 없다(처음부터 `emit`). 구독 그룹마다 Outbox `core.event` 행 하나를 쓰고, 구독자는 커밋 뒤에만 배달받는다. **`payload` 는 `id`(`Inquiry` pk) 뿐** — 이름·연락처·본문·종류는 봉투에 넣지 않는다(원문은 앱이 `privacy.reveal` 로 받는다). aggregate 는 `kit_inquiry.Inquiry`.
+
+- `inquiry.inquiry.received` — `submit` 이 저장·감사를 쓴 트랜잭션 안(honeypot·입력 오류는 사건 없음). actor 는 접수한 회원(익명이면 없음).
+- `inquiry.inquiry.answered` — `answer` 가 `open → answered` 를 쓴 트랜잭션 안. 메일 답장 `reply` 의 **첫 답장**도 같은 전이이므로 같은 사건이 한 번 나간다(같은 키 재호출·실패한 메일의 재전송은 전이가 없어 사건도 없다). actor 는 처리한 주체.
+- `inquiry.inquiry.closed` — `close` 가 `→ closed` 를 쓴 트랜잭션 안. actor 는 닫은 주체.
+
+접수 알림은 앱이 아니라 모듈의 구독자 `inquiry.notify`(그룹) 가 `received` 를 받아 직원에게 notify 한 건씩 쌓는다(`INQUIRY["NOTIFY"]` 가 있을 때만 — spec/modules/inquiry.md 「알림」). 같은 사건을 다시 배달받아도 알림은 받는 이마다 한 건이다.
+
 ## 결제 사건 — `declare_event` 로 선언
 
 처음부터 `emit` 이다. `payload` 는 id·금액만 — PG 거래 id·영수증 주소·카드 정보는 넣지 않는다(spec/modules/payments.md).

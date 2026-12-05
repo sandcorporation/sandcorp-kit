@@ -1,0 +1,29 @@
+{
+  "model": "kit_inquiry.Inquiry",
+  "field": "status",
+  "kinds": {
+    "answered": "open",
+    "closed": "done",
+    "open": "open"
+  },
+  "initial": [
+    "open"
+  ],
+  "edges": {
+    "answer": {
+      "from": [
+        "open"
+      ],
+      "to": "answered",
+      "manual": false
+    },
+    "close": {
+      "from": [
+        "answered",
+        "open"
+      ],
+      "to": "closed",
+      "manual": false
+    }
+  }
+}

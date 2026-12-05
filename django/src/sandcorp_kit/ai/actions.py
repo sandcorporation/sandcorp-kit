@@ -20,13 +20,14 @@ import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from django.core.exceptions import FieldDoesNotExist, ImproperlyConfigured
 from django.db import models
 
 from sandcorp_kit.ai.providers import JSON
 from sandcorp_kit.core.context import current_tenant
+from sandcorp_kit.core.encfields import EncryptedField, Unreadable
 from sandcorp_kit.core.ext.registry import Registry, code_identity
 from sandcorp_kit.core.models import Tenant, TenantScoped
 from sandcorp_kit.core.principal import Principal
@@ -158,6 +159,15 @@ def fetch_target[M: models.Model](model: type[M], pk: object) -> M | None:
     return rows.filter(own).first()
 
 
+def _column(field: models.Field[Any, Any], row: models.Model) -> str:
+    """열 하나의 판 값. 봉인한 열은 풀어 쓴다 — 직렬화 값은 봉인할 때마다 달라 판이 흔들린다
+    (해시만 판에 남는다; 풀 수 없는 값은 원본 암호문)."""
+    if isinstance(field, EncryptedField):
+        plain = field.value_from_object(row)
+        return plain.raw if isinstance(plain, Unreadable) else str(plain)
+    return field.value_to_string(row)
+
+
 def version_of(obj: models.Model | None) -> str:
     """대상의 판. `version` 필드 → `updated_at` → 열 값 전체의 해시(어느 열이 바뀌어도 다르다)."""
     if obj is None:
@@ -172,6 +182,6 @@ def version_of(obj: models.Model | None) -> str:
     if isinstance(updated, datetime):
         return updated.isoformat()
     values: Mapping[str, object] = {
-        f.attname: f.value_to_string(fresh) for f in fresh._meta.concrete_fields
+        f.attname: _column(f, fresh) for f in fresh._meta.concrete_fields
     }
     return "h" + hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()[:32]

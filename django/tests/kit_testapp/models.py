@@ -5,6 +5,7 @@ from __future__ import annotations
 from django.db import models
 from django.db.models import Q
 
+from sandcorp_kit.core.models import TenantScoped
 from sandcorp_kit.core.phone import PhoneNumberField
 from sandcorp_kit.core.transitions import (
     ANY,
@@ -61,3 +62,23 @@ class Contact(models.Model):
 
     def __str__(self) -> str:
         return self.name
+
+
+class InquiryDraft(TenantScoped):
+    """문의 본문을 복사해 둔 앱 표(예: AI 초안) — 문의 파기에 연결을 더한 쪽(M16 Q06 시험)."""
+
+    inquiry_id = models.CharField(max_length=26)
+    text = models.TextField(blank=True, default="")
+
+    def __str__(self) -> str:
+        return self.inquiry_id
+
+
+class InquiryNote(TenantScoped):
+    """같은 사본 표인데 파기 연결을 **안 더한** 쪽 — 문의가 지워져도 남는다는 대조(M16 Q06 시험)."""
+
+    inquiry_id = models.CharField(max_length=26)
+    text = models.TextField(blank=True, default="")
+
+    def __str__(self) -> str:
+        return self.inquiry_id
