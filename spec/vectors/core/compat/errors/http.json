@@ -1872,6 +1872,42 @@
         "security": false,
         "signal": 1
       }
+    },
+    {
+      "name": "usage_errors_UsageLimitExceeded",
+      "class": "sandcorp_kit.usage.errors.UsageLimitExceeded",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "rule": "chat.tenant.day",
+        "window": "day",
+        "retry_after": 3600,
+        "fields": {
+          "title": [
+            "required"
+          ]
+        }
+      },
+      "expect": {
+        "status": 429,
+        "body": {
+          "error": "usage_limit_exceeded",
+          "message": "시험 메시지",
+          "fields": {
+            "title": [
+              "required"
+            ]
+          },
+          "rule": "chat.tenant.day",
+          "window": "day"
+        },
+        "headers": {
+          "Retry-After": "3600"
+        },
+        "security": false,
+        "signal": 1
+      }
     }
   ]
 }

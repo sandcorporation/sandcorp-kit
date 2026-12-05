@@ -23,6 +23,7 @@ INSTALLED_APPS = [
     "sandcorp_kit.jobs",
     "sandcorp_kit.sheets",
     "sandcorp_kit.ai",
+    "sandcorp_kit.usage",
     "sandcorp_kit.storage",
     "sandcorp_kit.payments",
     "sandcorp_kit.commerce",
@@ -208,6 +209,15 @@ SANDCORP_KIT = {
             "inquiry.read": "문의 보기",
             "inquiry.reply": "문의 답장 보내기",
             "payments.refund": "결제 환불 요청(직원 승인 필요)",
+        },
+    },
+    # 사용량·한도(spec/modules/usage.md). 규칙 선언은 앱의 `usage.py`(`booking/usage.py`).
+    "USAGE": {
+        "TZ": "Asia/Seoul",
+        # USD / 100만 토큰. 표에 없는 모델은 비용을 모른다(`unpriced_requests`).
+        "PRICES": {
+            "fake:demo-small": {"input": 3, "output": 15, "cached": 0.3},
+            "fake:demo-backup": {"input": 1, "output": 5},
         },
     },
     # 바깥 구현 자리(M0.1). 공개 데모는 `DEMO_MODE=1` — 모든 알림 채널이 fake 이고 fake 아닌
