@@ -33,12 +33,6 @@ PENDING = frozenset(
         "GET /oauth/consents",
         "POST /oauth/consents/{id}/revoke",
         "GET /.well-known/oauth-authorization-server",
-        # inquiry.yaml
-        "POST /kit/inquiry/submit/",
-        "GET /kit/inquiry/",
-        "POST /kit/inquiry/{id}/answer",
-        "POST /kit/inquiry/{id}/close",
-        "POST /kit/inquiry/{id}/reply",
         # mcp.yaml
         "POST /mcp",
         "GET /mcp",
@@ -54,6 +48,7 @@ PENDING = frozenset(
 # 응답의 "상태 media". 상태 코드·media type 의 있고 없음은 늘 본다.
 EXCEPTIONS: dict[tuple[str, str], str] = {
     ("GET /kit/usage/summary", "query"): "동적 목록 규약 문법(서비스 파서)",
+    ("GET /kit/inquiry/", "query"): "동적 목록 규약 문법(서비스 파서)",
     ("GET /kit/usage/metrics", "200 text/plain"): "Prometheus 텍스트",
     ("GET /kit/commerce/products", "query"): "동적 목록 규약 문법(서비스 파서)",
     ("GET /kit/commerce/stock-movements", "query"): "동적 목록 규약 문법(서비스 파서)",
@@ -76,10 +71,16 @@ EXCEPTIONS: dict[tuple[str, str], str] = {
 }
 
 # CSRF 를 걸지 않는 unsafe 연산(「메서드 경로」) → 까닭.
-CSRF_EXEMPT: dict[str, str] = {
-    f"POST /kit/documents/sign/{{token}}/{step}": "서명자 길 — 로그인·쿠키 없이 토큰이 입장권"
-    for step in ("code", "verify", "sign", "decline")
-} | {"PUT /kit/storage/o/{key}": "서명 주소 — 세션·토큰 없이 서명이 입장권"}
+CSRF_EXEMPT: dict[str, str] = (
+    {
+        f"POST /kit/documents/sign/{{token}}/{step}": "서명자 길 — 로그인·쿠키 없이 토큰이 입장권"
+        for step in ("code", "verify", "sign", "decline")
+    }
+    | {
+        "POST /kit/inquiry/submit/": "익명 접수 — 세션 쿠키가 있을 때만 `auth=` 가 CSRF 검사",
+    }
+    | {"PUT /kit/storage/o/{key}": "서명 주소 — 세션·토큰 없이 서명이 입장권"}
+)
 
 # 칸 모양: 잎은 None, 객체는 {칸: (required, 모양)}, 배열은 ("[]", 모양), 자유 키 객체는
 # ("{}", 모양), 서로 다른 갈래는 ("|", 갈래들).

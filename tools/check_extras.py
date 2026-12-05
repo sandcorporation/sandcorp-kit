@@ -125,6 +125,8 @@ COMBOS = {
             "sandcorp_kit.documents",
             "sandcorp_kit.sheets",
             "sandcorp_kit.auth",
+            "sandcorp_kit.jobs",
+            "sandcorp_kit.inquiry",
         ),
         ("session",),
         (
@@ -142,6 +144,7 @@ COMBOS = {
             "sandcorp_kit.storage.http",
             "sandcorp_kit.sheets.http",
             "sandcorp_kit.auth.http",
+            "sandcorp_kit.inquiry.http",
         ),
         # `auth.http` 의 소셜 로그인이 `auth` extra(pyjwt)를 쓴다.
         ("boto3", "weasyprint", "redis"),

@@ -129,6 +129,9 @@ def seal(
     for path, view in list(router.path_operations.items()):
         for operation in view.operations:
             _require_explicit(path, operation)
+            # `decorate_view` 는 함수의 마지막 연산에 건다 — 함수를 나눠 쓰면 앞 연산이 빠진다.
+            if getattr(operation.view_func, "_ninja_operation", operation) is not operation:
+                raise KitConfigError(f"{operation.methods} {path}: 연산마다 함수를 따로 둔다")
             if path not in exempt:
                 decorate_view(csrf_protect)(operation.view_func)
         router.path_operations[path] = KitPathView.of(

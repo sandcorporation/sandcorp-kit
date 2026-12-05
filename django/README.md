@@ -34,6 +34,7 @@ urlpatterns = [..., path("", api.urls)]  # 뿌리 마운트는 앱 URL 뒤
 | `usage.http` | `api.add_router("kit/usage/", router(current_principal))` |
 | `storage.http` | `api.add_router("kit/storage/", router(current_principal))` |
 | `sheets.http` | `api.add_router("kit/sheets/", router(current_principal))` |
+| `inquiry.http` | `api.add_router("kit/inquiry/", router(current_principal))` |
 
 아직 Router 로 옮기지 않은 모듈은 `include(<모듈>_urls(…))` 로 붙인다.
 

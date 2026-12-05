@@ -414,7 +414,7 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 
 ## 다음 판(번호 미정)
 
-- HTTP 를 django-ninja 연산으로 옮긴다(#302). 이번에 옮긴 모듈: audit(`/kit/audit/{type}/{id}/`), perm(`/kit/perm/`), privacy(`/kit/privacy/`), core(`/healthz`·`/readyz`·`/kit/ops/settings`), ai(`/kit/ai/`), usage(`/kit/usage/`), commerce(`/kit/commerce/`), payments(`/kit/payments/`, 웹훅 제외), documents(`/kit/documents/`, 서명 길 포함), storage(`/kit/storage/`), sheets(`/kit/sheets/`), auth 로그인·세션·소셜(`/kit/auth/`, OAuth 인가 서버·보호 자원 제외). 바탕: `core.api.install`, `core.reverse.kit_reverse`, 설정 `SANDCORP_KIT["URL_NAMESPACE"]`, 점검 `kit_core.E191`.
+- HTTP 를 django-ninja 연산으로 옮긴다(#302). 이번에 옮긴 모듈: audit(`/kit/audit/{type}/{id}/`), perm(`/kit/perm/`), privacy(`/kit/privacy/`), core(`/healthz`·`/readyz`·`/kit/ops/settings`), ai(`/kit/ai/`), usage(`/kit/usage/`), commerce(`/kit/commerce/`), payments(`/kit/payments/`, 웹훅 제외), documents(`/kit/documents/`, 서명 길 포함), storage(`/kit/storage/`), sheets(`/kit/sheets/`), auth 로그인·세션·소셜(`/kit/auth/`, OAuth 인가 서버·보호 자원 제외), inquiry(`/kit/inquiry/`). 바탕: `core.api.install`, `core.reverse.kit_reverse`, 설정 `SANDCORP_KIT["URL_NAMESPACE"]`, 점검 `kit_core.E191`.
 
 ### 깨지는 변경
 
@@ -438,6 +438,7 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 - `auth.http.auth_urls`·`social_urls` 를 지웠다. `auth.http.router`(비밀번호·세션·재설정·TOTP)와 `auth.http.social_router`(소셜·외부 신원)를 붙인다. HTTP 를 쓰면 `auth` extra 와 함께 `ninja` extra 가 있어야 한다.
 - `social_router()`(기본 `link=True`)는 옛 `social_urls()` 와 달리 `social/identities/`(목록·끊기)도 연다. `social_router(link=False)` 는 전처럼 `start/`·`callback/` 두 길뿐이다.
 - 소셜 콜백 주소(`redirect_uri` 설정이 없을 때)는 `kit_reverse` 규칙으로 정한다 — API 를 뿌리가 아닌 곳에 붙이면 제공자에 등록한 주소도 바꾼다.
+- `inquiry.http.inquiry_urls` 를 지웠다. `inquiry.http.router` 를 붙인다. HTTP 를 쓰면 `ninja` extra 가 있어야 한다.
 - 응답 JSON 은 앱 `NinjaAPI` 의 renderer 가 쓴다(기본: `application/json; charset=utf-8`, 한글은 `\uXXXX` 로 — 값은 같다).
 - 면제로 정한 길 밖의 키트 길은 `CsrfViewMiddleware` 가 없는 앱에서도 CSRF 가 걸린다.
 - 키트 길의 Django `ValidationError`·`Http404`·`PermissionDenied` 는 core.yaml `Error` 로 나간다.
@@ -447,7 +448,7 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 1. extra 설치: `sandcorp-kit[ninja]`.
 2. `NinjaAPI` 를 만들고 `install(api)`(`sandcorp_kit.core.api`).
 3. `api.add_router("kit/audit/", router(current_principal))`.
-   auth 는 `api.add_router("kit/auth/", router())` 와 `api.add_router("kit/auth/", social_router())`. perm·privacy·ai·usage·commerce·payments·documents·storage·sheets 는 `"kit/perm/"`·`"kit/privacy/"`·`"kit/ai/"`·`"kit/usage/"`·`"kit/commerce/"`·`"kit/payments/"`·`"kit/documents/"`·`"kit/storage/"`·`"kit/sheets/"`, 코어는 `api.add_router("", health_router())`·`api.add_router("kit/ops/", ops_router(current_principal))`.
+   auth 는 `api.add_router("kit/auth/", router())` 와 `api.add_router("kit/auth/", social_router())`. perm·privacy·ai·usage·commerce·payments·documents·storage·sheets 는 `"kit/perm/"`·`"kit/privacy/"`·`"kit/ai/"`·`"kit/usage/"`·`"kit/commerce/"`·`"kit/payments/"`·`"kit/documents/"`·`"kit/storage/"`·`"kit/sheets/"`, inquiry 는 `"kit/inquiry/"`, 코어는 `api.add_router("", health_router())`·`api.add_router("kit/ops/", ops_router(current_principal))`.
 4. 옛 `path(…, include(<모듈>_urls(…)))` 와 `include("sandcorp_kit.core.urls")` 를 지운다.
 5. `path("", api.urls)` — 뿌리에, 앱 URL 뒤에 마운트한다(경로가 지금과 같다).
 

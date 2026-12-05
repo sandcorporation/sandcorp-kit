@@ -104,12 +104,14 @@ honeypot + IP 제한. 키트는 일반 rate limit 도구를 두지 않는다 —
 
 ## HTTP
 
+`api.add_router("kit/inquiry/", sandcorp_kit.inquiry.http.router(<요청 → 주체>))`(`ninja` extra). `<id>` 로 시작하는 네 길은 끝 빗금이 있어도 되고, 문서(OpenAPI)에는 빗금 없는 길만 싣는다.
+
 | 길 | 뜻 |
 |---|---|
 | `POST /kit/inquiry/submit/` | 접수. 익명 허용. 본문 JSON `{name, email?, phone?, contact?, body, kind?, <honeypot>?}`(모르는 키 `not_allowed`, 문자열 아닌 값 `invalid` — 400; honeypot 이 차 있으면 입력 검사 없이 201). 201 `{"status": "received"}` — 접수 번호를 주지 않는다. 한 IP 가 창 안 한도를 넘으면 429 `rate_limited` + `Retry-After` |
 | `GET /kit/inquiry/` | 관리 목록(`ListSpec`) |
-| `GET /kit/inquiry/<id>/` | 상세 한 건 — 목록과 같은 필드·마스킹에 `reply_status`. 질의 값은 400 `invalid_filter` · 401 · 403 · 404 |
-| `POST /kit/inquiry/<id>/answer` | 처리 표시(끝 빗금 있어도 된다). 200 `{id, status, answered_at, closed_at, handled_by}`(이름·연락처·본문은 없다) · 401 · 403 · 404 · 409 |
+| `GET /kit/inquiry/<id>` | 상세 한 건 — 목록과 같은 필드·마스킹에 `reply_status`. 질의 값은 400 `invalid_filter` · 401 · 403 · 404 |
+| `POST /kit/inquiry/<id>/answer` | 처리 표시. 200 `{id, status, answered_at, closed_at, handled_by}`(이름·연락처·본문은 없다) · 401 · 403 · 404 · 409 |
 | `POST /kit/inquiry/<id>/close` | 닫기. 응답 같음 |
 | `POST /kit/inquiry/<id>/reply` | 메일 답장. 본문 JSON `{body, idempotency_key}`(모르는 키 `not_allowed`·문자열 아닌 값 `invalid` — 400, 빈 값·너무 긴 키 `rejected` 400). 200 `answer` 응답 + `{reply_message_id, reply_status}`(받는 주소·본문은 없다) · 401 · 403 · 404 · 409(`illegal_transition`·`idempotency_conflict`) · 500 `needs_human` · 501(notify 없음) |
 
