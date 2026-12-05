@@ -287,7 +287,7 @@ MCP 도구·`require_scope`·`check()` 는 `<자원>.<동작>` 스코프만 받�
 
 ### 보호 자원 메타데이터
 
-RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected-resource[/<경로>]` 를 연다. 자원은 `TRUSTED_ISSUERS[*].audience` 와 인가 서버의 `RESOURCES`, 경로는 그 주소의 경로 부분이다.
+RFC 9728. `api.add_router("", resource_router())`(`auth.http`, extra `ninja`) 가 `/.well-known/oauth-protected-resource[/<경로>]` 를 연다. 자원은 `TRUSTED_ISSUERS[*].audience` 와 인가 서버의 `RESOURCES`, 경로는 그 주소의 경로 부분이다.
 응답: `resource`, `authorization_servers`(그 자원을 audience 로 둔 issuer 들 — 키트 자신의 `ISSUER` 가 먼저), `bearer_methods_supported: ["header"]`, `scopes_supported`(아래). 없는 자원은 404. 경로 끝의 `/` 는 있든 없든 같은 응답이다.
 
 `scopes_supported` — 클라이언트가 이 자원에 청할 스코프 이름. 목록이 비면 필드를 내지 않는다.
@@ -310,7 +310,7 @@ RFC 9728. `path("", include(resource_urls()))` 가 `/.well-known/oauth-protected
 
 ## 인가 서버
 
-`MODES` 에 `authorization_server`. OAuth 2.1 인가 코드 + PKCE(S256 만) + RFC 8707 `resource`(authorize 는 필수, token 은 선택) + OIDC. authlib 위에 짓는다. `path("", include(oauth_urls()))` 로 사이트 뿌리에 둔다.
+`MODES` 에 `authorization_server`. OAuth 2.1 인가 코드 + PKCE(S256 만) + RFC 8707 `resource`(authorize 는 필수, token 은 선택) + OIDC. authlib 위에 짓는다. `api.add_router("", oauth_router())`(`auth.http`, extra `ninja`)로 사이트 뿌리에 둔다. CSRF 를 보지 않는 길은 `/oauth/token`·`/oauth/revoke`·`/oauth/userinfo` 뿐이다.
 모든 엔드포인트는 https 로만 받는다(http 는 400 `insecure_transport`). OAuth 오류 응답은 RFC 6749 모양(`{"error", "error_description"}`), 설명은 ASCII.
 
 | 엔드포인트 | 하는 일 |

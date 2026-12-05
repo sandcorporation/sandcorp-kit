@@ -20,29 +20,7 @@ METHODS = ("get", "post", "put", "patch", "delete")
 UNSAFE = ("POST", "PUT", "PATCH", "DELETE")
 
 # 아직 ninja 로 옮기지 않은 연산. 모듈 티켓이 자기 것만 지운다(다 옮기면 목록째 지운다).
-PENDING = frozenset(
-    {
-        # auth.yaml
-        "GET /.well-known/oauth-protected-resource/{path}",
-        "GET /oauth/authorize",
-        "POST /oauth/authorize",
-        "POST /oauth/token",
-        "POST /oauth/revoke",
-        "GET /oauth/userinfo",
-        "GET /oauth/jwks.json",
-        "GET /oauth/consents",
-        "POST /oauth/consents/{id}/revoke",
-        "GET /.well-known/oauth-authorization-server",
-        # mcp.yaml
-        "POST /mcp",
-        "GET /mcp",
-        "DELETE /mcp",
-        # notify.yaml
-        "POST /kit/notify/webhooks/solapi/{endpoint_id}/",
-        # payments.yaml
-        "POST /kit/payments/webhooks/{gateway}/{token}/",
-    }
-)
+PENDING: frozenset[str] = frozenset()
 
 # 스키마 비교만 건너뛰는 칸: (「메서드 경로」, 단위) → 까닭. 단위는 요청의 "query"·"body" 또는
 # 응답의 "상태 media". 상태 코드·media type 의 있고 없음은 늘 본다.
@@ -68,6 +46,28 @@ EXCEPTIONS: dict[tuple[str, str], str] = {
         "GET /kit/sheets/imports/{id}/errors.xlsx",
         "200 application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ): "xlsx 파일",
+    **{
+        (f"POST /{route}", "body"): "JSON-RPC — 크기·판·Bearer 를 본문 해석보다 먼저 본다"
+        for route in ("mcp", "mcp/async")
+    },
+    **{
+        (f"POST /{route}", "200 application/json"): "JSON-RPC 답(배치면 배열)"
+        for route in ("mcp", "mcp/async")
+    },
+    ("GET /oauth/authorize", "query"): "authlib 이 질의를 읽는다",
+    ("GET /oauth/authorize", "200 text/html"): "동의 화면",
+    ("POST /oauth/authorize", "200 text/html"): "동의 화면",
+    ("POST /oauth/authorize", "body"): "authlib 이 폼을 읽는다",
+    **{
+        (f"POST /oauth/{name}", unit): "authlib 이 폼·클라이언트 인증을 읽고 본문·머리를 만든다"
+        for name in ("token", "revoke")
+        for unit in ("body", "200 application/json", "400 application/json", "401 application/json")
+    },
+    ("POST /kit/notify/webhooks/solapi/{endpoint_id}/", "body"): "원본 바이트로 HMAC 을 검증한다",
+    (
+        "POST /kit/payments/webhooks/{gateway}/{token}/",
+        "body",
+    ): "서명 검증에 원본 바이트가 필요하다",
 }
 
 # CSRF 를 걸지 않는 unsafe 연산(「메서드 경로」) → 까닭.
@@ -80,6 +80,20 @@ CSRF_EXEMPT: dict[str, str] = (
         "POST /kit/inquiry/submit/": "익명 접수 — 세션 쿠키가 있을 때만 `auth=` 가 CSRF 검사",
     }
     | {"PUT /kit/storage/o/{key}": "서명 주소 — 세션·토큰 없이 서명이 입장권"}
+    | {
+        f"{method} /{route}": "Bearer 만 받는다(쿠키를 보지 않는다)"
+        for method in ("POST", "DELETE")
+        for route in ("mcp", "mcp/async")
+    }
+    | {
+        f"POST /oauth/{name}": "클라이언트 인증 — 쿠키를 보지 않는다"
+        for name in ("token", "revoke")
+    }
+    | {"POST /oauth/userinfo": "Bearer 만 받는다(쿠키를 보지 않는다)"}
+    | {
+        "POST /kit/notify/webhooks/solapi/{endpoint_id}/": "대행사 웹훅 — 서명이 인증",
+        "POST /kit/payments/webhooks/{gateway}/{token}/": "PG 웹훅 — 주소 토큰·서명이 인증",
+    }
 )
 
 # 칸 모양: 잎은 None, 객체는 {칸: (required, 모양)}, 배열은 ("[]", 모양), 자유 키 객체는

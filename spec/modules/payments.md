@@ -78,7 +78,7 @@
 
 `confirm_manual(principal, payment_id, payment_token)` 은 `manual_confirm` 능력 어댑터에서 승인을 키트가 따로 호출하는 입구다(같은 규칙을 지난다).
 
-HTTP 입구: `api.add_router("kit/payments/", router(principal_of))`(`payments.http`, extra `ninja`). 웹훅 주소는 아래 절의 별도 `include` 다.
+HTTP 입구: `api.add_router("kit/payments/", router(principal_of))`(`payments.http`, extra `ninja`). 웹훅 주소는 아래 절의 별도 Router 다.
 
 ## 본문 보정
 
@@ -91,6 +91,8 @@ HTTP 본문의 공통 규칙: 빈 본문은 `{}`, JSON 이 아니거나 객체�
 | 조정 `gross`·`refunded`·`fee` | 정수, 누락은 `0` | 참·거짓·`null`·문자열·소수 → `invalid_args`(`<칸>: invalid`) |
 
 ## 웹훅 `POST /kit/payments/webhooks/<gateway>/<token>/`
+
+`api.add_router("kit/payments/webhooks/", webhook_router())`(`payments.http`, extra `ninja`). CSRF 를 보지 않는다.
 
 - 인증은 ① 주소 토큰(해시 비교 — 틀리면 404) ② 어댑터 서명 확인(`verify_webhook`, 틀리면 401 과 보안 기록 `payments.webhook`·`invalid_signature`). 토스 상태 웹훅에는 서명 머리가 없다 — 주소의 비밀이 인증이고, 계정에 `WEBHOOK_SECRET` 이 있으면 `tosspayments-webhook-signature` 도 본다. fake 는 `X-Fake-Signature`(HMAC-SHA256 본문).
 - 본문은 **다시 조회하라는 신호**일 뿐이다 — 상태·금액은 PG 재조회 결과로만 정한다. 본문 최대 64 KiB.
@@ -116,7 +118,7 @@ HTTP 본문의 공통 규칙: 빈 본문은 `{}`, JSON 이 아니거나 객체�
 
 ## 재조회
 
-주기 작업 `payments.refetch`(`*/10 * * * *`, `scope=tenant`, `kit_jobs` 가 깔려 있을 때 자동 등록)와 관리 명령 `manage.py kit_payments refetch [--tenant <slug>]`. 미확정 결제(`pending`·`waiting_deposit`·`unknown`)와 확정 못 한 환불을 PG 에서 다시 조회한다. 예약에 머문 환불(`reserved`, 요청이 PG 에 닿기 전 실패했거나 호출한 쪽이 죽었다)은 2분(`RESERVED_GRACE`) 지난 뒤 같은 멱등 키로 다시 보낸다 — 계정 점검의 미확정 목록(`pending`)에도 든다. 24시간(`STUCK_AFTER`) 넘게 풀리지 않으면 `stuck` 으로 세고 운영 알림을 낸다. `unknown` 환불은 결제 상태와 무관하게(`paid` 결제여도) 24시간 넘으면 같은 알림을 낸다. `manage.py kit_payments webhook <gateway> --tenant <slug>` 는 웹훅 주소를 만든다(비밀은 한 번만 보인다).
+주기 작업 `payments.refetch`(`*/10 * * * *`, `scope=tenant`, `kit_jobs` 가 깔려 있을 때 자동 등록)와 관리 명령 `manage.py kit_payments refetch [--tenant <slug>]`. 미확정 결제(`pending`·`waiting_deposit`·`unknown`)와 확정 못 한 환불을 PG 에서 다시 조회한다. 예약에 머문 환불(`reserved`, 요청이 PG 에 닿기 전 실패했거나 호출한 쪽이 죽었다)은 2분(`RESERVED_GRACE`) 지난 뒤 같은 멱등 키로 다시 보낸다 — 계정 점검의 미확정 목록(`pending`)에도 든다. 24시간(`STUCK_AFTER`) 넘게 풀리지 않으면 `stuck` 으로 세고 운영 알림을 낸다. `unknown` 환불은 결제 상태와 무관하게(`paid` 결제여도) 24시간 넘으면 같은 알림을 낸다. `manage.py kit_payments webhook <gateway> --tenant <slug>` 는 웹훅 주소를 만든다(비밀은 한 번만 보인다). 주소는 URL 이름 `kit-payments-webhook` 을 `kit_reverse` 로 되짚는다 — 마운트가 여럿이면 `SANDCORP_KIT["URL_NAMESPACE"]` 로 고른다.
 
 ## 일할 계산 `prorate`
 

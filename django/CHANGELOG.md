@@ -414,14 +414,17 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 
 ## 다음 판(번호 미정)
 
-- HTTP 를 django-ninja 연산으로 옮긴다(#302). 이번에 옮긴 모듈: audit(`/kit/audit/{type}/{id}/`), perm(`/kit/perm/`), privacy(`/kit/privacy/`), core(`/healthz`·`/readyz`·`/kit/ops/settings`), ai(`/kit/ai/`), usage(`/kit/usage/`), commerce(`/kit/commerce/`), payments(`/kit/payments/`, 웹훅 제외), documents(`/kit/documents/`, 서명 길 포함), storage(`/kit/storage/`), sheets(`/kit/sheets/`), auth 로그인·세션·소셜(`/kit/auth/`, OAuth 인가 서버·보호 자원 제외), inquiry(`/kit/inquiry/`). 바탕: `core.api.install`, `core.reverse.kit_reverse`, 설정 `SANDCORP_KIT["URL_NAMESPACE"]`, 점검 `kit_core.E191`.
+- HTTP 를 django-ninja 연산으로 옮긴다(#302). 이번에 옮긴 모듈: audit(`/kit/audit/{type}/{id}/`), perm(`/kit/perm/`), privacy(`/kit/privacy/`), core(`/healthz`·`/readyz`·`/kit/ops/settings`), ai(`/kit/ai/`), usage(`/kit/usage/`), commerce(`/kit/commerce/`), payments(`/kit/payments/`), documents(`/kit/documents/`, 서명 길 포함), storage(`/kit/storage/`), sheets(`/kit/sheets/`), auth 로그인·세션·소셜(`/kit/auth/`), inquiry(`/kit/inquiry/`), auth OAuth 인가 서버·보호 자원(`/oauth/`·`/.well-known/`), MCP(`/mcp`·`/mcp/async`), notify·payments 웹훅. 바탕: `core.api.install`, `core.reverse.kit_reverse`, 설정 `SANDCORP_KIT["URL_NAMESPACE"]`, 점검 `kit_core.E191`.
 
 ### 깨지는 변경
 
+- `auth.server.oauth_urls`·`auth.resource.resource_urls`·`mcp.http.mcp_urls`·`notify.webhooks.webhook_urls`·`payments.webhooks.webhook_urls` 를 지웠다. `auth.http.oauth_router()`·`auth.http.resource_router()`·`mcp.http.router()`·`notify.http.webhook_router()`·`payments.http.webhook_router()` 를 `NinjaAPI` 에 붙인다. MCP·OAuth·웹훅을 HTTP 로 내려면 extra `ninja` 가 있어야 한다.
+- 뷰 함수 `mcp.http.endpoint`·`async_endpoint`, `auth.server.jwks`·`server_metadata`·`consents`·`consent_revoke`, 웹훅 뷰를 지웠다. 서비스 함수는 `payments.webhooks.receive`·`notify.webhooks.receive_solapi`·`auth.server.list_consents`·`revoke_own_consent`·`auth.resource.protected_resource_metadata` 다.
+- `kit_mcp.W003` 은 `/mcp`·`/mcp/async` 를 네임스페이스·마운트 후보마다 본다. `kit_payments webhook` 은 마운트가 여럿이면 `SANDCORP_KIT["URL_NAMESPACE"]` 를 요구한다. 동기 MCP 길에서 코루틴 처리기를 만난 설정 오류 문장은 `router(asynchronous=True)` 를 가리킨다.
 - `sandcorp_kit.audit.history.audit_urls` 를 지웠다. `audit.http.router` 를 `NinjaAPI` 에 붙인다.
 - `perm.http.perm_urls`·`privacy.http.privacy_urls`·`core.ops_http.ops_urls`·`core.urls` 를 지웠다. `perm.http.router`·`privacy.http.router`·`core.http.ops_router`·`core.http.health_router` 를 붙인다.
 - `ai.http.ai_urls`·`usage.http.usage_urls` 를 지웠다. `ai.http.router`·`usage.http.router` 를 붙인다.
-- `commerce.http.commerce_urls`·`payments.http.payments_urls` 를 지웠다. `commerce.http.router`·`payments.http.router` 를 붙인다. 웹훅 `payments.webhooks.webhook_urls` 는 그대로다.
+- `commerce.http.commerce_urls`·`payments.http.payments_urls` 를 지웠다. `commerce.http.router`·`payments.http.router` 를 붙인다. 웹훅은 아래 `payments.http.webhook_router` 로 옮겼다.
 - `documents.http.documents_urls`·`documents.sign_http.sign_urls` 를 지웠다. `documents.http.router` 하나를 붙인다(서명 길 포함). HTTP 를 쓰면 `documents` extra 와 함께 `ninja` extra 가 있어야 한다.
 - `documents.http.document_json`·`documents.sign_http.request_json` 은 `documents.serialize` 로 옮겼다.
 - `/kit/documents/documents` 와 `/kit/documents/documents/<id>/sign-requests` 에 틀린 메서드를 보내면 405 의 `Allow` 가 `GET` 이 아니라 `POST, GET` 이다.

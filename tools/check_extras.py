@@ -77,7 +77,7 @@ COMBOS = {
     "mcp": Combo(
         (*BASE_APPS, "sandcorp_kit.auth", "sandcorp_kit.mcp"),
         ("session", "resource_server"),
-        (*BASE_MODULES, *AUTH_MODULES, "sandcorp_kit.mcp.http", "sandcorp_kit.mcp.toolset"),
+        (*BASE_MODULES, *AUTH_MODULES, "sandcorp_kit.mcp.protocol", "sandcorp_kit.mcp.toolset"),
         ("authlib", "ninja"),
     ),
     # 문서 PDF 는 렌더러(weasyprint)만 extra 로 들어온다 — 부모는 그것을 import 하지 않는다.
@@ -106,7 +106,7 @@ COMBOS = {
             *BASE_MODULES,
             *AUTH_MODULES,
             "sandcorp_kit.auth.server",
-            "sandcorp_kit.mcp.http",
+            "sandcorp_kit.mcp.protocol",
             "sandcorp_kit.mcp.toolset",
         ),
         ("ninja",),
@@ -127,6 +127,8 @@ COMBOS = {
             "sandcorp_kit.auth",
             "sandcorp_kit.jobs",
             "sandcorp_kit.inquiry",
+            "sandcorp_kit.mcp",
+            "sandcorp_kit.notify",
         ),
         ("session",),
         (
@@ -145,8 +147,11 @@ COMBOS = {
             "sandcorp_kit.sheets.http",
             "sandcorp_kit.auth.http",
             "sandcorp_kit.inquiry.http",
+            "sandcorp_kit.mcp.http",
+            "sandcorp_kit.notify.http",
         ),
-        # `auth.http` 의 소셜 로그인이 `auth` extra(pyjwt)를 쓴다.
+        # `auth.http` 의 소셜 로그인이 `auth` extra(pyjwt)를 쓴다. `mcp.http` 는 pydantic(ninja 가
+        # 데려온다)·pyjwt 만 쓴다.
         ("boto3", "weasyprint", "redis"),
     ),
 }
@@ -203,7 +208,12 @@ def run(name: str) -> None:
             else []
         )
         # ninja 조합에는 렌더러·pypdf(`documents` extra)가 없다 — HTTP 층이 적재되는지만 본다.
-        + (["kit_documents.W001", "kit_documents.W005"] if name == "ninja" else []),
+        # 메일 연결의 시간 한도·TLS(`kit_notify.W001`·`W002`)도 같다.
+        + (
+            ["kit_documents.W001", "kit_documents.W005", "kit_notify.W001", "kit_notify.W002"]
+            if name == "ninja"
+            else []
+        ),
         **mail,
     )
     django.setup()

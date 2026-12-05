@@ -14,7 +14,9 @@
 | `POST settlements/<id>/adjustments` | 조정 줄 더하기 `{target, gross, refunded, fee, note}`(201) |
 
 환불은 이 길에 없다 — 사람 승인(M3 `approval="human"`)을 거치는 앱 쪽 입구가
-`service.request_refund` 를 부른다. 웹훅은 `payments.webhooks`.
+`service.request_refund` 를 부른다.
+
+웹훅은 따로 붙인다: `api.add_router("kit/payments/webhooks/", webhook_router())`.
 """
 
 from __future__ import annotations
@@ -48,7 +50,7 @@ from sandcorp_kit.core.api import (
     seal,
 )
 from sandcorp_kit.core.principal import Principal
-from sandcorp_kit.payments import service, settlement
+from sandcorp_kit.payments import service, settlement, webhooks
 from sandcorp_kit.payments.gateway import CheckoutParams
 from sandcorp_kit.payments.models import Payment, SettlementLine, SettlementPeriod
 from sandcorp_kit.perm.check import require
@@ -395,3 +397,32 @@ def router(principal_of: PrincipalOf) -> Router:
         return Status(201, line_json(line))
 
     return seal(routes)
+
+
+WEBHOOK_PATH = "{str:gateway}/{str:token}/"
+
+
+class KitPaymentWebhookResult(KitOut):
+    status: str
+
+
+def webhook_router() -> Router:
+    """PG 웹훅(CSRF 면제 — 주소 토큰과 어댑터 서명이 인증이다). 본문은 바이트 그대로 넘긴다."""
+    routes = kit_router("kit-payments")
+
+    @routes.post(
+        WEBHOOK_PATH,
+        auth=None,
+        throttle=[],
+        response={200: KitPaymentWebhookResult, **errors(400, 401, 404, 503)},
+        operation_id="receivePaymentWebhook",
+        url_name="kit-payments-webhook",
+        summary="결제 대행사 웹훅",
+        openapi_extra={
+            "requestBody": {"required": True, "content": {"application/json": {}}},
+        },
+    )
+    def receive_webhook(request: HttpRequest, gateway: str, token: str) -> dict[str, str]:
+        return {"status": webhooks.receive(gateway, token, request.headers, request.body)}
+
+    return seal(routes, exempt=(WEBHOOK_PATH,))

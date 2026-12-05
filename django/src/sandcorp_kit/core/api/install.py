@@ -39,7 +39,7 @@ def install(api: NinjaAPI) -> None:
 
     def on_exception(request: HttpRequest, exc: Any) -> HttpResponse:
         if getattr(request, KIT_REQUEST, False):
-            answered = _answer(request, exc)
+            answered = kit_answer(request, exc)
             if answered is not None:
                 return answered
         return previous(request, exc)
@@ -48,7 +48,7 @@ def install(api: NinjaAPI) -> None:
     setattr(api, KIT_INSTALLED, True)
 
 
-def _answer(request: HttpRequest, exc: Exception) -> HttpResponse | None:
+def kit_answer(request: HttpRequest, exc: Exception) -> HttpResponse | None:
     """키트 길의 오류 응답. 다룰 수 없는 예외면 None.
 
     `ATOMIC_REQUESTS` 트랜잭션 안이면 응답을 만들지 않고 올린다 — Django 가 요청 트랜잭션을

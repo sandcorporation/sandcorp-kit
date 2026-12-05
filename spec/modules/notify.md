@@ -156,7 +156,7 @@ SMS·LMS 길이는 EUC-KR 바이트로 센다(한글 2, ASCII 1). 90바이트 �
 
 ## 결과 웹훅
 
-`POST /kit/notify/webhooks/solapi/<endpoint id>/` (데모 URL. `notify.webhooks.webhook_urls()` 를 붙인다)
+`POST /kit/notify/webhooks/solapi/<endpoint id>/` (데모 URL. `api.add_router("kit/notify/webhooks/", webhook_router())` — `notify.http`, extra `ninja`. CSRF 를 보지 않는다)
 
 1. 엔드포인트가 없으면 404.
 2. 헤더 `X-Solapi-Signature: t=<유닉스 초>,v1=<hex>` 를 검사한다. `v1 = HMAC-SHA256(key = hex(SHA1(secret)), msg = "<t>.<원본 본문 바이트>")`. 서명이 없거나 옛 방식(`X-Solapi-Secret`)뿐이면 `signature_missing`, `|지금 − t| > 300초` 면 `signature_expired`, 다르면 `signature_invalid` — 모두 401 `invalid_signature` 와 보안 기록(`notify.webhook`, `meta.reason`). `t` 가 ASCII 숫자가 아니거나 `v1` 에 비 ASCII 글자가 있으면 400 `invalid_args`(보안 기록 `signature_malformed`).

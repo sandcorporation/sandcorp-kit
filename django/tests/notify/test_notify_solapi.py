@@ -555,3 +555,10 @@ def test_compat_vector_message_delivered(
         clock.advance(1800)
         worker.run_once("w")
     event_compat.check("polled", seen, "notify.message.delivered")
+
+
+def test_solapi_webhook_does_not_ask_for_a_csrf_token(db: None) -> None:
+    response = Client(enforce_csrf_checks=True).post(
+        "/kit/notify/webhooks/solapi/none/", b"[]", content_type="application/json"
+    )
+    assert (response.status_code, response.json()["error"]) == (404, "not_found")

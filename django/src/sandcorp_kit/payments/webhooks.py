@@ -1,4 +1,5 @@
-"""결제 웹훅 `POST /kit/payments/webhooks/<gateway>/<token>/`(payments.md 「웹훅」).
+"""결제 웹훅 `POST /kit/payments/webhooks/<gateway>/<token>/`(payments.md 「웹훅」). HTTP 길은
+`payments.http.webhook_router()`.
 
 웹훅 본문은 「다시 조회하라」는 신호일 뿐이다 — 상태·금액은 PG 재조회(`fetch`)로만 정한다.
 인증은 ① 주소 토큰(`<엔드포인트 id>.<비밀>`, 해시 비교 — 틀리면 404) ② 어댑터의 서명 확인
@@ -10,11 +11,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from django.core.exceptions import ImproperlyConfigured
-from django.http import HttpRequest, JsonResponse
-from django.urls import URLPattern, path
-from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_POST
 
 from sandcorp_kit.core.conf import tenancy
 from sandcorp_kit.core.context import with_tenant
@@ -38,13 +37,13 @@ def _security(reason: str, endpoint: WebhookEndpoint, **meta: str) -> None:
     )
 
 
-@csrf_exempt
-@require_POST
-def receive(request: HttpRequest, gateway: str, token: str) -> JsonResponse:
+def receive(gateway: str, token: str, headers: Mapping[str, str], body: bytes) -> str:
+    """웹훅 한 건을 처리하고 응답의 `status` 를 준다. `body` 는 받은 바이트 그대로(서명 검증),
+    `headers` 의 이름은 어댑터에 소문자로 넘긴다."""
     endpoint = service.find_endpoint(gateway, token)
     if endpoint is None:
         raise NotFound("없는 웹훅 주소")
-    if len(request.body) > MAX_BODY:
+    if len(body) > MAX_BODY:
         raise InvalidArgs("본문이 너무 크다")
     with with_tenant(endpoint.tenant):
         try:
@@ -57,24 +56,20 @@ def receive(request: HttpRequest, gateway: str, token: str) -> JsonResponse:
         except ImproperlyConfigured as error:
             _security("account_missing", endpoint)
             raise Transient("웹훅 계정을 지금 쓸 수 없다") from error
-        headers = {name.lower(): value for name, value in request.headers.items()}
+        lowered = {name.lower(): value for name, value in headers.items()}
         try:
-            event = adapter.verify_webhook(WebhookRequest(headers, request.body))
+            event = adapter.verify_webhook(WebhookRequest(lowered, body))
         except WebhookRejected as rejected:
             _security(rejected.reason, endpoint)
             raise
         if not event.payment_id:
-            return JsonResponse({"status": "ignored"})
+            return "ignored"
         try:
             outcome = service.receive_webhook(endpoint, event.payment_id, event.event_id)
         except PaymentMismatch:
-            return JsonResponse({"status": "mismatch"})
+            return "mismatch"
         except Uncertain as error:
             raise Transient("결제 조회를 지금 못 했다 — 다시 보낸다") from error
         if outcome.status == "unknown_payment":
             _security("unknown_payment", endpoint)
-    return JsonResponse({"status": outcome.status})
-
-
-def webhook_urls() -> list[URLPattern]:
-    return [path("<str:gateway>/<str:token>/", receive, name="kit-payments-webhook")]
+    return outcome.status

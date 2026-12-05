@@ -35,8 +35,12 @@ urlpatterns = [..., path("", api.urls)]  # 뿌리 마운트는 앱 URL 뒤
 | `storage.http` | `api.add_router("kit/storage/", router(current_principal))` |
 | `sheets.http` | `api.add_router("kit/sheets/", router(current_principal))` |
 | `inquiry.http` | `api.add_router("kit/inquiry/", router(current_principal))` |
-
-아직 Router 로 옮기지 않은 모듈은 `include(<모듈>_urls(…))` 로 붙인다.
+| `commerce.http` | `api.add_router("kit/commerce/", router(current_principal))` |
+| `documents.http` | `api.add_router("kit/documents/", router(current_principal))` |
+| `payments.http` | `api.add_router("kit/payments/", router(current_principal))` · `api.add_router("kit/payments/webhooks/", webhook_router())` |
+| `notify.http` | `api.add_router("kit/notify/webhooks/", webhook_router())` |
+| `auth.http`(OAuth) | `api.add_router("", oauth_router())`(인가 서버, extra `auth` 도) · `api.add_router("", resource_router())`(보호 자원 메타데이터) |
+| `mcp.http` | `api.add_router("", router())`(`/mcp`) · `api.add_router("", router("mcp/async", asynchronous=True))` |
 
 ## 상태 백엔드
 

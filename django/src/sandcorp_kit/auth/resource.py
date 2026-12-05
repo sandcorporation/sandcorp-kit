@@ -21,10 +21,8 @@ from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Literal, cast, get_args
 
 from django.db import IntegrityError, transaction
-from django.http import HttpRequest, HttpResponse, JsonResponse
-from django.urls import URLPattern, path
+from django.http import HttpRequest, HttpResponse
 from django.utils.module_loading import import_string
-from django.views.decorators.http import require_GET
 
 from sandcorp_kit.audit.security import refuse
 from sandcorp_kit.auth import session
@@ -407,9 +405,9 @@ class BearerMiddleware:
         return self.get_response(request)
 
 
-@require_GET
-def protected_resource_metadata(request: HttpRequest, rest: str = "") -> JsonResponse:
-    """RFC 9728 보호 자원 메타데이터. 자원은 `TRUSTED_ISSUERS[*].audience` 와 자기 `RESOURCES`."""
+def protected_resource_metadata(rest: str = "") -> dict[str, object]:
+    """RFC 9728 보호 자원 메타데이터(`rest` 는 well-known 뒤 경로). 자원은
+    `TRUSTED_ISSUERS[*].audience` 와 자기 `RESOURCES`. HTTP 연결은 `auth.http.resource_router()`."""
     found = _protected("/" + rest if rest else "")
     if not found:
         raise NotFound("보호 자원이 없다")
@@ -421,21 +419,4 @@ def protected_resource_metadata(request: HttpRequest, rest: str = "") -> JsonRes
     scopes = _advertised(found)
     if scopes:  # RFC 9728: 빈 목록은 싣지 않는다
         body["scopes_supported"] = scopes
-    return JsonResponse(body)
-
-
-def resource_urls() -> list[URLPattern]:
-    """`path("", include(resource_urls()))` — 사이트 뿌리에 둔다."""
-    return [
-        path(WELL_KNOWN.lstrip("/"), protected_resource_metadata, name="kit-protected-resource"),
-        path(
-            WELL_KNOWN.lstrip("/") + "/",
-            protected_resource_metadata,
-            name="kit-protected-resource-slash",
-        ),
-        path(
-            WELL_KNOWN.lstrip("/") + "/<path:rest>",
-            protected_resource_metadata,
-            name="kit-protected-resource-path",
-        ),
-    ]
+    return body

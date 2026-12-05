@@ -1,4 +1,4 @@
-"""세션·소셜 로그인 HTTP(spec/openapi/auth.yaml, `ninja` extra).
+"""세션·소셜 로그인·OAuth HTTP(spec/openapi/auth.yaml, `ninja` extra).
 
 `api.add_router("kit/auth/", router())` — 비밀번호 로그인·세션·재설정·TOTP.
 `api.add_router("kit/auth/", social_router())` — 소셜 로그인과 외부 신원.
@@ -23,7 +23,19 @@
 | `GET social/identities/` · `DELETE social/identities/<id>/` | 외부 신원·끊기(`link=True` 만) |
 
 `link=False` 면 로그인만 받는다 — `start/`·`callback/` 두 길만 열고 `intent=link` 는 400 이다.
-`MODES` 에 `session` 이 없으면 모든 길이 404 다. 모든 길(익명 포함)은 CSRF 보호다.
+`MODES` 에 `session` 이 없으면 위 두 Router 의 모든 길이 404 다. 위 길(익명 포함)은 모두 CSRF
+보호다.
+
+OAuth 길은 사이트 뿌리에 붙인다.
+
+| Router | 동작 |
+|---|---|
+| `api.add_router("", oauth_router())` | `oauth/*` 와 인가 서버 메타데이터. |
+| `api.add_router("", resource_router())` | `.well-known/oauth-protected-resource[/<경로>]` |
+
+`oauth_router()` 는 `MODES` 에 `authorization_server` 가 없으면 모든 길이 404 이고 `auth` extra
+(authlib)가 필요하다. `oauth/token`·`revoke`·`userinfo` 만 CSRF 면제다(클라이언트 인증·Bearer) —
+`authorize` 와 동의 철회는 보호다. `resource_router()` 는 authlib 없이 돈다.
 """
 
 from __future__ import annotations
@@ -38,11 +50,13 @@ from ninja.responses import Status
 from pydantic import AfterValidator, ConfigDict, Field, WithJsonSchema, field_validator
 
 from sandcorp_kit.audit.security import refuse
-from sandcorp_kit.auth import session, social
+from sandcorp_kit.auth import issuer, keys, session, social
 from sandcorp_kit.auth.conf import SESSION, modes
 from sandcorp_kit.auth.models import ExternalIdentity, TotpDevice
+from sandcorp_kit.auth.resource import protected_resource_metadata
 from sandcorp_kit.core.api import (
     JsonBody,
+    KitErrorBody,
     KitIn,
     KitOut,
     errors,
@@ -471,3 +485,268 @@ def _identity_routes(routes: Router) -> None:
     def social_unlink(request: HttpRequest, identity_id: int) -> Status[None]:
         social.unlink(request, identity_id)
         return Status(204, None)
+
+
+# ── OAuth 인가 서버·보호 자원 ──────────────────────────────────────────────
+
+AUTHORIZE_PATH = "oauth/authorize"
+TOKEN_PATH = "oauth/token"
+REVOKE_PATH = "oauth/revoke"
+USERINFO_PATH = "oauth/userinfo"
+# authlib 이 폼을 직접 읽는다 — 문서에만 싣는다.
+_FORM: dict[str, Any] = {"required": True, "content": {"application/x-www-form-urlencoded": {}}}
+_JSON_CONTENT: dict[str, Any] = {"content": {"application/json": {}}}
+_CONSENT_PAGE: dict[str, Any] = {"content": {"text/html": {"schema": {"type": "string"}}}}
+
+
+class KitOauthError(KitOut):
+    """RFC 6749 오류 — 응답은 authlib 이 만들고 이 Schema 는 문서에만 쓴다."""
+
+    error: str
+    error_description: str | None = None
+
+
+class KitOauthUserinfo(KitOut):
+    sub: str
+
+
+class KitOauthJwks(KitOut):
+    keys: list[dict[str, Any]]
+
+
+class KitOauthMetadata(KitOut):
+    issuer: str
+    authorization_endpoint: str
+    token_endpoint: str
+    revocation_endpoint: str | None = None
+    userinfo_endpoint: str | None = None
+    jwks_uri: str
+    scopes_supported: list[str] | None = None
+    response_types_supported: list[str] | None = None
+    grant_types_supported: list[str] | None = None
+    code_challenge_methods_supported: list[str]
+    token_endpoint_auth_methods_supported: list[str] | None = None
+    revocation_endpoint_auth_methods_supported: list[str] | None = None
+    subject_types_supported: list[str] | None = None
+    id_token_signing_alg_values_supported: list[str] | None = None
+    client_id_metadata_document_supported: bool | None = None
+
+
+class KitOauthConsent(KitOut):
+    id: int
+    client_id: str
+    client_name: str
+    tenant: str
+    scopes: list[str]
+    granted_at: str
+
+
+class KitOauthConsentList(KitOut):
+    items: list[KitOauthConsent]
+
+
+class KitProtectedResource(KitOut):
+    resource: str
+    authorization_servers: list[str]
+    bearer_methods_supported: list[str]
+    scopes_supported: list[str] | None = None
+
+
+def _server_on() -> None:
+    """`MODES` 에 `authorization_server` 가 없으면 인가 서버 끝점은 없는 것과 같다(404)."""
+    if not issuer.enabled():
+        raise NotFound("인가 서버가 꺼져 있다")
+
+
+def oauth_router() -> Router:
+    """인가 서버 길 — `api.add_router("", oauth_router())`(사이트 뿌리)."""
+    from sandcorp_kit.auth import server  # authlib — 자원 서버만 쓰는 설치에는 없다
+
+    routes = kit_router("kit-auth-server")
+
+    def authorize(request: HttpRequest) -> HttpResponse:
+        return server.authorize(request)
+
+    def consent(request: HttpRequest) -> HttpResponse:
+        return server.authorize(request)
+
+    for method, view, operation_id, summary, responses, extra in (
+        (
+            "GET",
+            authorize,
+            "oauthAuthorize",
+            "인가 요청(로그인한 세션)",
+            {200: None, 302: None, 400: KitOauthError | KitErrorBody},
+            {"responses": {200: _CONSENT_PAGE}},
+        ),
+        (
+            "POST",
+            consent,
+            "oauthConsent",
+            "동의 화면의 결정",
+            {200: None, 302: None, 400: KitOauthError | KitErrorBody},
+            {"requestBody": _FORM, "responses": {200: _CONSENT_PAGE}},
+        ),
+    ):
+        routes.api_operation(
+            [method],
+            AUTHORIZE_PATH,
+            auth=None,  # 비로그인은 로그인 화면으로 302(본체)
+            throttle=[],
+            response=responses,
+            operation_id=operation_id,
+            url_name="kit-oauth-authorize",
+            summary=summary,
+            openapi_extra=extra,
+        )(view)
+
+    @routes.post(
+        TOKEN_PATH,
+        auth=None,
+        throttle=[],
+        response={200: None, 400: None, 401: None},
+        operation_id="oauthToken",
+        url_name="kit-oauth-token",
+        summary="코드·리프레시 교환",
+        openapi_extra={
+            "requestBody": _FORM,
+            "responses": {200: _JSON_CONTENT, 400: _JSON_CONTENT, 401: _JSON_CONTENT},
+        },
+    )
+    def token(request: HttpRequest) -> HttpResponse:
+        return server.token(request)
+
+    @routes.post(
+        REVOKE_PATH,
+        auth=None,
+        throttle=[],
+        response={200: None, 400: None, 401: None},
+        operation_id="oauthRevoke",
+        url_name="kit-oauth-revoke",
+        summary="RFC 7009 폐기",
+        openapi_extra={
+            "requestBody": _FORM,
+            "responses": {200: _JSON_CONTENT, 400: _JSON_CONTENT, 401: _JSON_CONTENT},
+        },
+    )
+    def revoke(request: HttpRequest) -> HttpResponse:
+        return server.revoke(request)
+
+    def userinfo_get(request: HttpRequest) -> dict[str, str]:
+        return {"sub": server.userinfo_subject(request)}
+
+    def userinfo_post(request: HttpRequest) -> dict[str, str]:
+        return {"sub": server.userinfo_subject(request)}
+
+    for method, userinfo, operation_id in (
+        ("GET", userinfo_get, "oauthUserinfo"),
+        ("POST", userinfo_post, "oauthUserinfoPost"),
+    ):
+        routes.api_operation(
+            [method],
+            USERINFO_PATH,
+            auth=None,  # Bearer 는 본체가 검증한다(`BearerMiddleware` 는 `/oauth/` 를 건너뛴다)
+            throttle=[],
+            response={200: KitOauthUserinfo, **errors(401)},
+            operation_id=operation_id,
+            url_name="kit-oauth-userinfo",
+            summary="`openid` 토큰의 주체",
+        )(userinfo)
+
+    @routes.get(
+        "oauth/jwks.json",
+        auth=None,
+        throttle=[],
+        response={200: KitOauthJwks},
+        operation_id="oauthJwks",
+        url_name="kit-oauth-jwks",
+        summary="서명 공개키",
+    )
+    def jwks(request: HttpRequest) -> dict[str, list[dict[str, str]]]:
+        return keys.jwks()
+
+    @routes.get(
+        "oauth/consents",
+        auth=_signed_in,
+        throttle=[],
+        response={200: KitOauthConsentList, **errors(401)},
+        operation_id="oauthConsents",
+        url_name="kit-oauth-consents",
+        summary="내 유효한 동의",
+    )
+    def consents(request: HttpRequest) -> dict[str, object]:
+        return {"items": server.list_consents(session.signed_in_user(request).pk)}
+
+    @routes.post(
+        "oauth/consents/{int:consent_id}/revoke",
+        auth=_signed_in,
+        throttle=[],
+        response={204: None, **errors(401, 404)},
+        operation_id="oauthConsentRevoke",
+        url_name="kit-oauth-revoke-consent",
+        summary="동의 철회",
+    )
+    def consent_revoke(request: HttpRequest, consent_id: int) -> Status[None]:
+        server.revoke_own_consent(session.signed_in_user(request).pk, consent_id)
+        return Status(204, None)
+
+    # 같은 본문 두 주소 — OIDC 와 RFC 8414.
+    for path, operation_id, url_name in (
+        (".well-known/openid-configuration", "oauthOpenidConfiguration", "kit-oidc-configuration"),
+        (".well-known/oauth-authorization-server", "oauthServerMetadata", "kit-oauth-metadata"),
+    ):
+
+        def server_metadata(request: HttpRequest) -> dict[str, object]:
+            return server.metadata()
+
+        routes.get(
+            path,
+            auth=None,
+            throttle=[],
+            response={200: KitOauthMetadata, **errors(404)},
+            operation_id=operation_id,
+            url_name=url_name,
+            summary="인가 서버 메타데이터",
+        )(server_metadata)
+
+    return seal(routes, exempt=(TOKEN_PATH, REVOKE_PATH, USERINFO_PATH), gate=_server_on)
+
+
+def resource_router() -> Router:
+    """보호 자원 메타데이터 — `api.add_router("", resource_router())`(사이트 뿌리)."""
+    routes = kit_router("kit-auth-resource")
+    base = ".well-known/oauth-protected-resource"
+
+    # 끝 슬래시 주소는 같은 문서라 OpenAPI 에 싣지 않는다.
+    for path, operation_id, url_name, documented in (
+        (base, "protectedResource", "kit-protected-resource", True),
+        (base + "/", "protectedResourceSlash", "kit-protected-resource-slash", False),
+    ):
+
+        def root(request: HttpRequest) -> dict[str, object]:
+            return protected_resource_metadata()
+
+        routes.get(
+            path,
+            auth=None,
+            throttle=[],
+            response={200: KitProtectedResource, **errors(404)},
+            operation_id=operation_id,
+            url_name=url_name,
+            summary="보호 자원 메타데이터(경로 없는 자원)",
+            include_in_schema=documented,
+        )(root)
+
+    @routes.get(
+        base + "/{path:rest}",
+        auth=None,
+        throttle=[],
+        response={200: KitProtectedResource, **errors(404)},
+        operation_id="protectedResourcePath",
+        url_name="kit-protected-resource-path",
+        summary="보호 자원 메타데이터(RFC 9728)",
+    )
+    def of_path(request: HttpRequest, rest: str) -> dict[str, object]:
+        return protected_resource_metadata(rest)
+
+    return seal(routes)

@@ -294,6 +294,8 @@ urlpatterns = [..., path("", api.urls)]          # 뿌리 마운트 — 앱 URL 
 
 `ATOMIC_REQUESTS` 이면 요청 트랜잭션을 되돌린 뒤 `TenantMiddleware` 가 답한다.
 
+async 연산의 키트 오류는 이벤트 루프 밖(DB 스레드)에서 답한다 — 보안 기록이 DB 를 쓴다.
+
 ### 요청과 응답
 
 - `auth` 는 본문 파싱·검증보다 먼저 돈다 — 권한이 없으면 본문이 틀려도 401·403.
@@ -305,7 +307,7 @@ urlpatterns = [..., path("", api.urls)]          # 뿌리 마운트 — 앱 URL 
 ### CSRF·405·모드 꺼짐
 
 - 면제로 정한 길 밖의 unsafe 요청은 토큰이 없으면 403(Django `CSRF_FAILURE_VIEW`) — `CsrfViewMiddleware` 가 없어도. 405·404 보다 먼저다. Bearer 요청의 면제는 지금처럼 `CredentialBoundary` 가 한다.
-- 선언하지 않은 메서드는 본문 없는 405 + `Allow`.
+- 선언하지 않은 메서드는 본문 없는 405 + `Allow`. 405 를 답하는 연산을 둔 길은 `seal(allow=)` 로 `Allow` 를 정한다(MCP 는 `POST`).
 - 로그인 모드가 꺼진 길은 메서드와 상관없이 404.
 
 ### URL 되짚기
@@ -1170,9 +1172,9 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | http | `unknown_rule` | 400 | `usage.errors.UnknownRule` |  |  |  | `core/compat/errors/http.json#usage_errors_UnknownRule` |
 | http | `usage_limit_conflict` | 409 | `usage.errors.LimitConflict` |  |  |  | `core/compat/errors/http.json#usage_errors_LimitConflict` |
 | http | `internal_error` | 500 | `직접: core/errors.py` |  | 운영 로그·알림 `kit_ops_alert` |  | `core/config-errors.json#http_config_error` |
-| webhook | `invalid_signature` | 401 | `직접: notify/webhooks.py` |  | 보안 기록 `notify.webhook` |  | `core/compat/errors/direct.json#webhook_bad_signature` |
-| webhook | `not_found` | 404 | `직접: notify/webhooks.py` |  |  |  | `core/compat/errors/direct.json#webhook_unknown_endpoint` |
-| webhook | `invalid_args` | 400 | `직접: notify/webhooks.py` |  |  |  | `core/compat/errors/direct.json#webhook_body_not_array` |
+| webhook | `invalid_signature` | 401 | `core.errors.Unauthenticated` |  | 보안 기록 `notify.webhook` |  | `core/compat/errors/direct.json#webhook_bad_signature` |
+| webhook | `not_found` | 404 | `core.errors.NotFound` |  |  |  | `core/compat/errors/direct.json#webhook_unknown_endpoint` |
+| webhook | `invalid_args` | 400 | `core.errors.InvalidArgs` |  |  |  | `core/compat/errors/direct.json#webhook_body_not_array` |
 | mcp-transport | `unauthenticated` | 401 | `직접: mcp/http.py` | `WWW-Authenticate`(`resource_metadata`) |  |  | `mcp/2025-11-25/transport.json#no_token_401` |
 | mcp-transport | `invalid_token` | 401 | `직접: mcp/http.py` | `WWW-Authenticate`(`invalid_token`) | 보안 기록 `auth.token.rejected` |  | `mcp/2025-11-25/transport.json#token_for_other_resource_401` |
 | mcp-transport | `origin_forbidden` | 403 | `직접: mcp/http.py` |  |  |  | `mcp/2025-11-25/transport.json#origin_not_allowed_403` |
@@ -1243,3 +1245,4 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | code | 경계 | 자리 |
 |---|---|---|
 | `csrf_failed` | `http` | 문의 접수 `session_csrf` — 세션 쿠키가 실린 요청이 CSRF 검사를 못 지났다(`NotPermitted`, 403) — `test_inquiry_entrances.py` |
+| `invalid_signature` | `webhook` | notify 결과 웹훅 `receive_solapi` — 서명이 없거나 틀리거나 낡았다(`Unauthenticated`, 401) — `test_notify_solapi.py` |

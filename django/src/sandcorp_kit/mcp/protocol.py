@@ -264,9 +264,9 @@ def _call(message_id: object, params: Mapping[str, object], session: Session) ->
 def _settle(value: object) -> object:
     """코루틴 처리기·미리보기의 결과를 기다린다(동기 처리기는 값 그대로).
 
-    동기 코드가 `async_to_sync` 로 코루틴을 돌린다 — `async_endpoint` 는 이 동기 경로를 작업
+    동기 코드가 `async_to_sync` 로 코루틴을 돌린다 — async 길은 이 동기 경로를 작업
     스레드에서 부르므로 코루틴은 그 요청의 이벤트 루프에서 돈다. 이벤트 루프가 이미 도는 스레드에서
-    동기 엔드포인트를 불렀으면(루프를 막으면 데드락) 기다리지 않고 설정 오류로 거절한다."""
+    동기 길을 불렀으면(루프를 막으면 데드락) 기다리지 않고 설정 오류로 거절한다."""
     if not inspect.isawaitable(value):
         return value
     try:
@@ -277,7 +277,7 @@ def _settle(value: object) -> object:
         if inspect.iscoroutine(value):
             value.close()  # 안 기다린 코루틴 경고를 남기지 않는다
         raise ImproperlyConfigured(
-            "코루틴 처리기는 이벤트 루프 안의 동기 엔드포인트로 못 부른다 — async_endpoint 를 쓴다"
+            "코루틴 처리기는 이벤트 루프의 동기 길로 못 부른다 — router(asynchronous=True) 를 쓴다"
         )
 
     async def wait() -> object:

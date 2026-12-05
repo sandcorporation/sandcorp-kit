@@ -1,4 +1,5 @@
-"""결과 웹훅 `POST /kit/notify/webhooks/solapi/<endpoint_id>/`(notify.md 「결과 웹훅」).
+"""결과 웹훅 `POST /kit/notify/webhooks/solapi/<endpoint_id>/`(notify.md 「결과 웹훅」). HTTP 길은
+`notify.http.webhook_router()`.
 
 웹훅 본문은 「다시 조회하라」는 신호일 뿐이다. 상태·대체 발송은 대행사 조회(`status`)로만 정한다.
 ① 서명(`X-Solapi-Signature`, 원본 바이트) ② 시각(±300초) ③ 결속(URL 의 엔드포인트가 테넌트를
@@ -12,15 +13,10 @@ import hashlib
 import hmac
 import json
 
-from django.http import HttpRequest, JsonResponse
-from django.urls import URLPattern, path
-from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_POST
-
 from sandcorp_kit.core import ids, outbox
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import current_tenant, with_tenant
-from sandcorp_kit.core.errors import Rejected, error_response
+from sandcorp_kit.core.errors import InvalidArgs, NotFound, Rejected, Unauthenticated
 from sandcorp_kit.core.ext import boundary
 from sandcorp_kit.core.ext.errors import BindingNotAllowed
 from sandcorp_kit.notify.delivery import STATUS_TOPIC, WEBHOOK_STEP
@@ -78,39 +74,39 @@ def _security(reason: str, endpoint: WebhookEndpoint, **meta: str) -> None:
     )
 
 
-def _reject(reason: str, endpoint: WebhookEndpoint) -> JsonResponse:
+def _reject(reason: str, endpoint: WebhookEndpoint) -> Unauthenticated:
     _security(reason, endpoint)
-    return error_response("invalid_signature", "웹훅 서명을 받지 않았다", 401)
+    return Unauthenticated("웹훅 서명을 받지 않았다", code="invalid_signature")
 
 
-@csrf_exempt
-@require_POST
-def solapi(request: HttpRequest, endpoint_id: str) -> JsonResponse:
+def receive_solapi(endpoint_id: str, signature: str, body: bytes) -> None:
+    """Solapi 웹훅 한 건. `signature` 는 `X-Solapi-Signature`(없으면 빈 문자열), `body` 는 받은
+    바이트 그대로(HMAC)."""
     endpoint = (
         WebhookEndpoint.objects.filter(pk=endpoint_id, provider="solapi")
         .select_related("tenant")
         .first()
     )
     if endpoint is None:
-        return error_response("not_found", "없는 웹훅 주소", 404)
-    parsed = parse_signature(request.headers.get("X-Solapi-Signature", ""))
+        raise NotFound("없는 웹훅 주소")
+    parsed = parse_signature(signature)
     if parsed is None:
         # 서명이 없거나, 옛 `X-Solapi-Secret` 만 왔다(위변조·재전송을 못 막는다).
-        return _reject("signature_missing", endpoint)
+        raise _reject("signature_missing", endpoint)
     t, v1 = parsed
     if not well_formed(t, v1):
         _security("signature_malformed", endpoint)
-        return error_response("invalid_args", "서명 머리 모양이 틀렸다", 400)
+        raise InvalidArgs("서명 머리 모양이 틀렸다")
     if abs(now().timestamp() - int(t)) > SIGNATURE_WINDOW:
-        return _reject("signature_expired", endpoint)
-    if not hmac.compare_digest(webhook_signature(endpoint.secret, t, request.body), v1):
-        return _reject("signature_invalid", endpoint)
+        raise _reject("signature_expired", endpoint)
+    if not hmac.compare_digest(webhook_signature(endpoint.secret, t, body), v1):
+        raise _reject("signature_invalid", endpoint)
     try:
-        events = json.loads(request.body)
+        events = json.loads(body)
     except ValueError:
         events = None
     if not isinstance(events, list):
-        return error_response("invalid_args", "본문은 이벤트 배열이다", 400)
+        raise InvalidArgs("본문은 이벤트 배열이다")
     with with_tenant(endpoint.tenant):
         for item in events:
             message_id = str(item.get("messageId", "")) if isinstance(item, dict) else ""
@@ -133,13 +129,8 @@ def solapi(request: HttpRequest, endpoint_id: str) -> JsonResponse:
                 # 서명된 본문 항목만으로 — 서명 밖 머리(Event-Name)로 중복을 못 뚫게
                 idempotency_key=f"webhook:{endpoint.pk}:{message_id}:{_digest(item)}",
             )
-    return JsonResponse({"status": "ok"})
 
 
 def _digest(item: object) -> str:
     canonical = json.dumps(item, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()[:32]
-
-
-def webhook_urls() -> list[URLPattern]:
-    return [path("solapi/<str:endpoint_id>/", solapi, name="kit-notify-webhook-solapi")]
