@@ -27,6 +27,7 @@ from sandcorp_kit.notify.models import Message
 from sandcorp_kit.privacy import access
 from sandcorp_kit.privacy.models import AccessLog
 from tests.people import login
+from tests.shared_rows import shared_fixture
 
 pytestmark = pytest.mark.django_db
 
@@ -59,10 +60,12 @@ def _legacy() -> list[LegacyInquiry]:
     ]
 
 
-@pytest.fixture
-def seeded() -> list[LegacyInquiry]:
+def _build_seeded() -> list[LegacyInquiry]:
     call_command("demo_seed", password="pw-for-test")
     return _legacy()
+
+
+seeded = shared_fixture(_build_seeded, name="seeded")  # 시드는 모듈에서 한 번 — 시험마다 되돌린다
 
 
 def _run(actor: str = "owner") -> str:
