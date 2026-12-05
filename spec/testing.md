@@ -8,7 +8,7 @@
 |---|---|
 | 시험 본문 CPU | 1.0초(`TEST_CPU_LIMIT`, CI 1.5, 0 이면 끔) — `django/conftest.py` |
 | 시험 하나의 벽시계 | 10초(`pytest-timeout`) |
-| PR 검사 작업 | 3분 (예외 없음 — 임시 4분 예외는 모두 없앴다, #161) |
+| PR 검사 작업 | 3분. 예외는 DB 시험 칸(PostgreSQL·MySQL 칸 다섯)의 4분뿐(대표 결정 12-05) |
 
 한도·시험 수·건너뜀 수는 줄임을 이유로 바꾸지 않는다. 시험을 옮기거나 건너뛰거나 칸(조합)을 줄이지 않는다.
 
@@ -18,7 +18,7 @@
 - `tools/pytest_probe.py`(로컬·수동, CI 기본 경로에 넣지 않는다): 연결 계측(질의 종류·단계·모양별 건수·시간), fixture 별 자기 몫과 질의 수, 함수 범위 `autouse` fixture 의 시험당 고정 비용, 시험 앞 시간. `PYTHONPATH=../tools pytest -p pytest_probe` 로 켜면 터미널 요약과 `probe.json` 이 나온다.
 - 데모 웹 칸은 Playwright JSON 보고서(`playwright-report.json`)를 `tools/playwright_report.py` 로 프로젝트·spec 별 합으로 요약해 PR 요약에 싣는다.
 - 납품 묶음 칸은 묶음 만들기 명령별 시간(`KIT_VENDOR_TIMING_LOG`)과 컨테이너 두 개의 단계 시각(`demo-check.sh` 의 `[단계]` 줄, `KIT_VENDOR_LOG`)을 PR 요약에 싣는다.
-- 시험 마감(`KIT_TEST_DEADLINE` = 작업 시작 + 160초) 앞 여유의 마지막 20%(시작 뒤 128초)에 시험이 끝나면 `junit_report.py --deadline` 이 `::warning::` 한 줄을 낸다 — 마감에 잘리기 전에 느려진 것을 먼저 보게 하는 경고일 뿐 실패시키지 않는다(마감·잡 한도는 올리지 않는다).
+- 시험 마감(`KIT_TEST_DEADLINE` = 작업 시작 + 한도 − 20초: 3분 작업 160초, DB 칸 220초) 앞 여유의 마지막 20%(160초면 시작 뒤 128초, DB 칸 176초)에 시험이 끝나면 `junit_report.py --deadline` 이 `::warning::` 한 줄을 낸다 — 마감에 잘리기 전에 느려진 것을 먼저 보게 하는 경고일 뿐 실패시키지 않는다(마감·잡 한도는 올리지 않는다).
 - 한 칸의 시간은 한 run 으로 판정하지 않는다. 같은 tip 의 전체 행렬을 세 번(자동 1 + 재실행 2) 돌려 칸별 최악 값을 쓴다.
 
 ## 시험 앞 시간

@@ -9,9 +9,9 @@
   러너 속도를 지우고 준비·대기의 효율만 본다; `--step-seconds` 로 pytest 단계 시간을 주면
   그것도 나눈다, #192).
 - `--watch` 로 이름을 준 시험은 상위가 아니어도 값을 적는다(이름의 부분 일치).
-- `--deadline` 은 작업 시작에 정한 시험 마감(`KIT_TEST_DEADLINE`, 시작 + 160초). 시험이 끝난 지금이
-  마감 앞 여유의 마지막 20%(시작 뒤 128초)에 들어왔으면 `::warning::` 한 줄을 낸다 — 시험이 마감에
-  잘리기 전에 느려지는 것을 먼저 보게 한다.
+- `--deadline` 은 작업 시작에 정한 시험 마감(`KIT_TEST_DEADLINE`, 시작 + `--deadline-total`초,
+  기본 160 — DB 칸은 220). 시험이 끝난 지금이 마감 앞 여유의 마지막 20%(160초면 시작 뒤 128초)에
+  들어왔으면 `::warning::` 한 줄을 낸다 — 시험이 마감에 잘리기 전에 느려지는 것을 먼저 보게 한다.
 출력만 한다 — 기준을 넘겨도 실패시키지 않는다(한도는 conftest.py 의 TEST_CPU_LIMIT).
 """
 
@@ -204,11 +204,12 @@ def main(argv: Sequence[str]) -> int:
     parser.add_argument("--top", type=int, default=10)
     parser.add_argument("--step-seconds", type=float, default=None)
     parser.add_argument("--deadline", type=float, default=None)
+    parser.add_argument("--deadline-total", type=float, default=DEADLINE_SECONDS)
     parser.add_argument("--watch", nargs="*", default=[])
     args = parser.parse_args(argv)
     print(render(read(args.junit), args.top, args.watch, args.step_seconds))
     if args.deadline is not None:
-        warning = deadline_warning(args.deadline, time.time())
+        warning = deadline_warning(args.deadline, time.time(), args.deadline_total)
         if warning:
             print(warning)
     return 0
