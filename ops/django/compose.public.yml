@@ -26,4 +26,8 @@ services:
   worker:
     environment: *public
   watchdog:
-    environment: *public
+    # 데모는 매일 지우는 가짜 데이터라 백업이 없다 — 감시가 백업 결과 파일을 찾지 않게 비운다(`backup_missing`).
+    # 설정 점검(`kit_check --deploy`, migrate)은 BACKUP 설정을 그대로 요구하므로 다른 서비스는 건드리지 않는다.
+    environment:
+      <<: *public
+      KIT_BACKUP_STATUS_FILE: ""

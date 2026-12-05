@@ -1,4 +1,7 @@
-from django.http import HttpRequest, HttpResponse, JsonResponse
+from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
+from django.shortcuts import render
+from django.views.decorators.csrf import ensure_csrf_cookie
+from django.views.decorators.http import require_GET
 
 from public import conf, reset, resolver, visitors
 from sandcorp_kit.core.clock import now
@@ -26,3 +29,18 @@ def status(request: HttpRequest) -> JsonResponse:
 
 def robots(request: HttpRequest) -> HttpResponse:
     return HttpResponse(ROBOTS, content_type="text/plain; charset=utf-8")
+
+
+@require_GET
+@ensure_csrf_cookie
+def home(request: HttpRequest) -> HttpResponse:
+    """공개 데모의 첫 화면 — 체험 계정으로 들어가 대시보드로 넘어간다(프런트 `/login` 과 같다).
+
+    이미지에는 Next 프런트가 없어 `/` 가 비어 있었다. 공개 모드가 아니면 없는 주소다.
+    """
+    if not conf.enabled():
+        raise Http404
+    accounts = [{"username": k, "label": v} for k, v in conf.ACCOUNTS.items()]
+    return render(
+        request, "public/home.html", {"accounts": accounts, "password": conf.limits().password}
+    )
