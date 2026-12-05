@@ -18,7 +18,7 @@ p[role=alert]{margin:0;color:#b42318}
 <main data-password="{{ password }}">
   <h1>한빛수학학원 관리</h1>
   {% for account in accounts %}
-  <button type="button" data-demo-login="{{ account.username }}">{{ account.label }}으로 체험</button>
+  <button type="button" data-demo-login="{{ account.username }}">{{ account.button }}</button>
   {% endfor %}
   <p role="alert" hidden></p>
 </main>

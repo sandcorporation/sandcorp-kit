@@ -17,7 +17,7 @@ import pytest
 from booking.models import Booking, Student
 from django.core.management import call_command
 from django.test import Client
-from public import conf, memory, reset
+from public import conf, josa, memory, reset
 from public.models import Counter, VisitorTenant
 
 from sandcorp_kit.core.clock import FixedClock, now, use_clock
@@ -119,6 +119,16 @@ def test_home_is_the_first_screen_with_one_login_button_per_demo_account(
     assert re.findall(r'data-demo-login="(\w+)"', html) == list(conf.ACCOUNTS)
     assert f'data-password="{PASSWORD}"' in html
     assert "/kit/auth/login/" in html and "/dashboard" in html
+    buttons = re.findall(r"data-demo-login=[^>]*>([^<]*)</button>", html)
+    assert buttons == ["원장으로 체험", "관리자로 체험", "강사로 체험", "열람자로 체험"]
+
+
+def test_josa_euro_picks_ro_or_euro_by_final_consonant() -> None:
+    assert josa.euro("관리자") == "관리자로"  # 받침 없음
+    assert josa.euro("서울") == "서울로"  # ㄹ 받침
+    assert josa.euro("원장") == "원장으로"  # 그 밖의 받침
+    assert josa.euro("회원") == "회원으로"
+    assert josa.euro("admin") == "admin로" and josa.euro("") == "로"  # 한글이 아님
 
 
 def test_home_does_not_exist_outside_the_public_demo() -> None:
