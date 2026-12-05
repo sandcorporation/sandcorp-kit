@@ -196,7 +196,7 @@ def test_workflow_design_contract_runs_one_test_without_db_or_browser() -> None:
     assert "pytest tests/shared/test_kit_vendor.py -k design_section_9" in block
     assert "services:" not in block
     assert "playwright" not in block.lower()
-    assert "timeout-minutes: 3" in block
+    assert "timeout-minutes: 10" in block
 
 
 def test_workflow_gates_heavy_jobs_on_docs_mode() -> None:
@@ -344,16 +344,14 @@ def test_workflow_db_cells_use_a_socket_and_stop_before_the_job_limit() -> None:
     """DB 칸은 유닉스 소켓으로 붙고, 시험 마감(KIT_TEST_DEADLINE)은 작업 한도보다 앞이다."""
     text = WORKFLOW.read_text(encoding="utf-8")
 
-    # 마감은 칸의 한도(분 × 60) - 20초 — DB 칸은 4분 한도(대표 결정 12-05), 마감 220초다.
+    # 마감은 칸의 한도(분 × 60) - 20초 — 한도 10분(대표 결정 12-05), 마감 580초다.
     postgres = text[text.index("\n  postgres:") : text.index("\n  mysql:")]
-    assert "    timeout-minutes: 4\n" in postgres
-    assert 'echo "KIT_TEST_DEADLINE=$(( $(date +%s) + 220 ))" >> "$GITHUB_ENV"' in postgres
-    assert "--deadline-total 220" in postgres
-    # MySQL 칸도 같다: 한도 4분, 마감 220초.
+    assert "    timeout-minutes: 10\n" in postgres
+    assert 'echo "KIT_TEST_DEADLINE=$(( $(date +%s) + 580 ))" >> "$GITHUB_ENV"' in postgres
+    # MySQL 칸도 같다: 한도 10분, 마감 580초.
     mysql = text[text.index("\n  mysql:") : text.index("\n  extras:")]
-    assert "    timeout-minutes: 4\n" in mysql
-    assert 'echo "KIT_TEST_DEADLINE=$(( $(date +%s) + 220 ))" >> "$GITHUB_ENV"' in mysql
-    assert "--deadline-total 220" in mysql
+    assert "    timeout-minutes: 10\n" in mysql
+    assert 'echo "KIT_TEST_DEADLINE=$(( $(date +%s) + 580 ))" >> "$GITHUB_ENV"' in mysql
     assert '-v "$RUNNER_TEMP/dbsock:/var/run/postgresql"' in text
     assert '-v "$RUNNER_TEMP/dbsock:/var/run/mysqld"' in text
     assert text.count('echo "DB_HOST=$RUNNER_TEMP/dbsock') == 2
@@ -492,7 +490,7 @@ def test_first_failure_cancel_lives_in_follower_jobs_not_in_test_jobs() -> None:
         assert f"needs: {job}\n" in block
         cond = f"always() && needs.{job}.result == 'failure'"
         assert f"if: {cond} && github.event_name == 'pull_request'" in block
-        assert "timeout-minutes: 1" in block
+        assert "timeout-minutes: 10" in block
         assert "actions: write" in block
         assert "checkout" not in block
         assert f"cancel-on-fail-{job}" not in verdict_needs

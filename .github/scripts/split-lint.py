@@ -19,7 +19,7 @@ import re
 import sys
 from pathlib import Path
 
-RULE = "시험 쪼개기 금지(잡 3분 한도는 시험을 줄여 맞춘다)"
+RULE = "시험 쪼개기 금지(잡 10분 한도는 시험을 줄여 맞춘다)"
 
 AXIS = re.compile(r"^(?:.*shard.*|(?:split|chunk|group|part)(?:s|[-_]?(?:index|total|id|num|number|count))?)$", re.I)
 SHARD_FLAG = re.compile(r"(?<![\w-])--shard(?![\w-])")

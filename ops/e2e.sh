@@ -2,7 +2,7 @@
 # 빈 VM 에서 데모를 올려 워커 정지 알림까지 확인한다(M14 시험 기준).
 #   ops/e2e.sh            전체(알림 대기 10분 + 조용함 30분)
 #   E2E_ALERT_WAIT=90 E2E_QUIET_WAIT=120 ops/e2e.sh   짧게(점검용)
-#   E2E_FAST=1 ops/e2e.sh   CI 용(3분 안): 워커 박동 기록을 옛 시각으로 돌려 90초 임계를 기다리지 않고,
+#   E2E_FAST=1 ops/e2e.sh   CI 용(10분 안): 워커 박동 기록을 옛 시각으로 돌려 90초 임계를 기다리지 않고,
 #                           조용함은 감시 바퀴 수(E2E_QUIET_CYCLES, 기본 5)로 센다. 감시 주기는
 #                           KIT_WATCHDOG_INTERVAL(compose.e2e.yml 기본 60초)로 줄인다.
 # 필요: docker compose, curl, python3. `.env` 는 .env.example 에서 만들어 둔다.

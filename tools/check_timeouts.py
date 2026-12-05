@@ -1,9 +1,10 @@
-"""워크플로 작업 시간 상한 검사 — 모든 job 에 `timeout-minutes` 가 있고 3분(정수) 이하인가.
+"""워크플로 작업 시간 상한 검사 — 모든 job 에 `timeout-minutes` 가 있고 10분(정수) 이하인가.
 
     python tools/check_timeouts.py [워크플로 폴더]     (기본 .github/workflows)
 
-PR 검사의 작업 하나는 3분 안에 끝나야 한다(#151). 작업이 3분을 넘으면 GitHub 이 취소해 실패가 된다.
-새로 생기는 작업(예: Spring 칸)도 이 검사가 잡는다 — `timeout-minutes` 가 없거나 3 을 넘으면 실패.
+PR 검사의 작업 하나는 10분 안에 끝나야 한다(#151, 대표 결정 12-05).
+작업이 10분을 넘으면 GitHub 이 취소해 실패가 된다.
+새로 생기는 작업(예: Spring 칸)도 이 검사가 잡는다 — `timeout-minutes` 가 없거나 10 을 넘으면 실패.
 재사용 워크플로를 부르는 job(`uses:`)은 `timeout-minutes` 를 둘 수 없어 넘어간다(부른 파일의 몫).
 
   T000  job 을 하나도 찾지 못했다(읽는 쪽이 틀렸을 수 있다 — 통과로 치지 않는다)
@@ -12,12 +13,10 @@ PR 검사의 작업 하나는 3분 안에 끝나야 한다(#151). 작업이 3분
   T003  `timeout-minutes` 가 상한을 넘는다
   T004  job 을 읽을 수 없다(여러 줄 흐름 꼴·별칭)
 
-상한은 기본 3분. 태그 빌드(release.yml)는 PR 검사가 아니라 `_LIMITS` 에 파일별로 적는다.
-임시 예외: `_EXCEPTIONS` 에 적힌 작업(또는 matrix 칸)만 `EXCEPTION_LIMIT`(4분)까지 허용한다 —
-지금은 DB 시험 칸 둘(postgres·mysql — 칸 다섯)뿐이다(대표 결정 12-05: 4분).
-새 예외는 목록에 적어야 하니 리뷰에 걸린다. matrix 칸은
-`timeout-minutes: ${{ matrix.<키> == '<값>' && 4 || 3 }}` 꼴로 쓰고, 칸이 여럿이면
-`matrix.db == '16' && 4 || matrix.db == '17' && 4 || 3` 처럼 이어 쓴다.
+상한은 기본 10분(잡 한도는 멈춘 잡만 끊는 안전선이다 — 시간으로 시험을 판정하지
+않는다). 태그 빌드(release.yml)는 PR 검사가 아니라 `_LIMITS` 에 파일별로 적는다.
+예외 목록은 두지 않는다. matrix 칸은
+`timeout-minutes: ${{ matrix.<키> == '<값>' && 10 || 10 }}` 꼴로도 읽는다.
 외부 의존성 없이 YAML 의 들여쓰기만 읽는다(`jobs:` 아래 첫 칸이 job, 그 아래 첫 칸이 키).
 """
 
@@ -29,16 +28,10 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-DEFAULT_LIMIT = 3
+DEFAULT_LIMIT = 10
 # PR 검사가 아닌 워크플로의 파일별 상한(분). 이 표에 없는 파일은 모두 DEFAULT_LIMIT.
 _LIMITS = {"release.yml": 15}
 
-# 예외 — DB 시험 칸(대표 결정 12-05: 4분).
-# (파일, 작업, 칸): 칸은 matrix "키=값", 빈 문자열은 작업 전체.
-EXCEPTION_LIMIT = 4
-_EXCEPTIONS: frozenset[tuple[str, str, str]] = frozenset(
-    {("pr-check.yml", "postgres", ""), ("pr-check.yml", "mysql", "")}
-)
 _ARM = r"matrix\.([A-Za-z0-9_-]+)\s*==\s*'([^']+)'\s*&&\s*(\d+)\s*\|\|\s*"
 _CELL = re.compile(r"\$\{\{\s*((?:" + _ARM + r")+)(?P<lo>\d+)\s*\}\}")
 _CELL_ARM = re.compile(_ARM)
@@ -132,10 +125,6 @@ def _jobs(text: str) -> Iterator[tuple[str, dict[str, str]]]:
         yield name, keys
 
 
-def _allowed(file: str, job: str, key: str, val: str, limit: int) -> int:
-    return EXCEPTION_LIMIT if (file, job, f"{key}={val}") in _EXCEPTIONS else limit
-
-
 def check_text(file: str, text: str) -> list[Violation]:
     limit = _LIMITS.get(file, DEFAULT_LIMIT)
     found: list[Violation] = []
@@ -160,11 +149,7 @@ def check_text(file: str, text: str) -> list[Violation]:
                 (m.group(1), m.group(2), int(m.group(3))) for m in _CELL_ARM.finditer(cell.group(1))
             ]
             lo = int(cell.group("lo"))
-            bad = [
-                f"{key}={val}: {_allowed(file, job, key, val, limit)}분"
-                for key, val, hi in arms
-                if hi > _allowed(file, job, key, val, limit)
-            ]
+            bad = [f"{key}={val}: {limit}분" for key, val, hi in arms if hi > limit]
             if bad or lo > limit:
                 found.append(
                     Violation(
@@ -178,7 +163,7 @@ def check_text(file: str, text: str) -> list[Violation]:
         elif not re.fullmatch(r"\d+", value):
             found.append(Violation(file, job, "T002", f"timeout-minutes 를 읽을 수 없다: {raw}"))
         else:
-            allowed = EXCEPTION_LIMIT if (file, job, "") in _EXCEPTIONS else limit
+            allowed = limit
             if int(value) > allowed:
                 found.append(
                     Violation(

@@ -12,6 +12,7 @@ uv run mypy                              # strict (../tools 포함)
 uv run python ../tools/check_tenancy.py src example   # 테넌트 격리 AST 검사
 ```
 
+- 새 시험은 test-speed-budget 스킬 「시험 짜는 법」을 따른다: 단위는 DB·네트워크·sleep 없이, DB 는 꼭 필요한 시험만, 공용 데이터는 한 번만 만든다, e2e 는 핵심 흐름만.
 - 시험 전체와 지원 행렬은 로컬에서 돌리지 않고 PR 검사(`.github/workflows/pr-check.yml`)에 맡긴다.
 - 모듈 폴더(`src/sandcorp_kit/<모듈>/`·`tests/<모듈>/`)만 바뀐 PR 은 DB 칸이 그 모듈과 그것을 쓰는 모듈(import 에서 뽑은 그래프, `tools/ci_gate.py`)·`tests/shared` 만 돈다. 코어·마이그레이션·공용(conftest·설정·`tests/shared`·`kit_testapp`·워크플로)이 걸리면 전체이고, main push 도 전체다. 데모 시나리오(`example/tests`)는 시험 파일이 import(example 앱 코드·시험 도우미·`demo_seed` 를 거쳐)로 닿는 키트 모듈이 그 걸린 모듈에 들 때만 그 파일이 돌고, example 앱 코드·설정(`django/example/`, 프런트 `web/` 제외)이 바뀌면 `example/tests` 전체와 example 앱을 import 하는 `tests/<모듈>/test_*.py` 파일이 돈다(`tests_graph`).
 - 병합 조건: ready 뒤 마지막 tip 에서 전체 행렬 초록(필수 검사 `pr-check`). 초안 PR 은 가벼운 칸(PG16·MySQL 8.4·`extras none`·`ui`)과 경로에 걸린 Playwright·납품 묶음만 돈다 — 계획·판정은 `tools/ci_gate.py`.

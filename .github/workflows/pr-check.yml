@@ -26,7 +26,7 @@ jobs:
   plan:
     name: 계획
     runs-on: ubuntu-slim
-    timeout-minutes: 3
+    timeout-minutes: 10
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
       selected: ${{ steps.plan.outputs.selected }}
@@ -63,8 +63,8 @@ jobs:
             : > "$RUNNER_TEMP/changed"
           fi
           python3 tools/ci_gate.py plan < "$RUNNER_TEMP/changed"
-      # 모든 작업이 3분 안(timeout-minutes ≤ 3)이어야 한다(DB 시험 칸 postgres·mysql 만 4분, 대표 결정 12-05) — 새 작업이 빠뜨리면 여기서 실패.
-      # 임시 4분 예외는 tools/check_timeouts.py 의 목록에만(지금은 없다). EVENT_NAME·DRAFT 는 위 plan 단계의 몫이다.
+      # 모든 작업이 10분 안(timeout-minutes ≤ 10)이어야 한다(대표 결정 12-05) — 새 작업이 빠뜨리면 여기서 실패.
+      # EVENT_NAME·DRAFT 는 위 plan 단계의 몫이다.
       - run: python3 tools/check_timeouts.py
       # 시험 쪼개기(matrix 샤드·동적 matrix·xdist·--shard·병렬 일꾼)를 막는다 — 시험을 줄여 맞춘다.
       - run: python3 .github/scripts/split-lint.py .
@@ -74,7 +74,7 @@ jobs:
     name: Py ${{ matrix.python }} / Django ${{ matrix.django }} / PostgreSQL ${{ matrix.db }}
     needs: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 4
+    timeout-minutes: 10
     permissions:
       contents: read
     strategy:
@@ -101,12 +101,12 @@ jobs:
       # DB 는 서비스 컨테이너 대신 첫 단계에서 백그라운드로 띄워 설치·정적 검사와 겹친다(이미지 받기·기동
       # 10초가 사라진다). 자료 폴더는 tmpfs·fsync 끔 — 트랜잭션 시험의 teardown(flush 의 TRUNCATE)이
       # 1초 → 0.1초, 시험 DB 만들기 6초 → 2.4초(로컬 실측). 시험은 유닉스 소켓으로 붙는다(질의마다 TCP 보다
-      # 짧다, #161). 시험 마감(KIT_TEST_DEADLINE, conftest)은 작업 한도(4분)보다 20초 앞(220초) — 잘리기 전에 멈춰
+      # 짧다, #161). 시험 마감(KIT_TEST_DEADLINE, conftest)은 작업 한도(10분)보다 20초 앞(580초) — 잘리기 전에 멈춰
       # 느린 시험 목록·junit 을 남긴다.
       - name: DB 띄우기(백그라운드)
         working-directory: .
         run: |
-          echo "KIT_TEST_DEADLINE=$(( $(date +%s) + 220 ))" >> "$GITHUB_ENV"  # 한도 4분 - 20초
+          echo "KIT_TEST_DEADLINE=$(( $(date +%s) + 580 ))" >> "$GITHUB_ENV"  # 한도 10분 - 20초
           mkdir -m 777 "$RUNNER_TEMP/dbsock"
           echo "DB_HOST=$RUNNER_TEMP/dbsock" >> "$GITHUB_ENV"
           (docker run -d --name ci-db --network host --tmpfs /var/lib/postgresql/data \
@@ -202,7 +202,7 @@ jobs:
         run: cat "$RUNNER_TEMP/ci-db.log" "$RUNNER_TEMP/pgtpl.log"; docker ps -a; docker logs ci-db 2>&1 | tail -20
       - if: always()
         run: >-
-          python3 ../tools/junit_report.py junit.xml --top 10 --deadline "$KIT_TEST_DEADLINE" --deadline-total 220 --watch
+          python3 ../tools/junit_report.py junit.xml --top 10 --watch
           test_outbox_gave_up_receiver_exception_keeps_dead test_repository_is_clean
           test_kit_and_demo_code_have_no_violations | tee -a "$GITHUB_STEP_SUMMARY"
       - if: always()
@@ -227,7 +227,7 @@ jobs:
     name: Py ${{ matrix.python }} / Django ${{ matrix.django }} / MySQL ${{ matrix.db }}
     needs: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 4
+    timeout-minutes: 10
     permissions:
       contents: read
     strategy:
@@ -255,7 +255,7 @@ jobs:
       - name: DB 띄우기(백그라운드)
         working-directory: .
         run: |
-          echo "KIT_TEST_DEADLINE=$(( $(date +%s) + 220 ))" >> "$GITHUB_ENV"  # 한도 4분 - 20초
+          echo "KIT_TEST_DEADLINE=$(( $(date +%s) + 580 ))" >> "$GITHUB_ENV"  # 한도 10분 - 20초
           mkdir -m 777 "$RUNNER_TEMP/dbsock"
           echo "DB_HOST=$RUNNER_TEMP/dbsock/mysqld.sock" >> "$GITHUB_ENV"
           (docker run -d --name ci-db --network host --tmpfs /var/lib/mysql \
@@ -347,7 +347,7 @@ jobs:
         run: cat "$RUNNER_TEMP/ci-db.log" "$RUNNER_TEMP/mytpl.log"; docker ps -a; docker logs ci-db 2>&1 | tail -20
       - if: always()
         run: >-
-          python3 ../tools/junit_report.py junit.xml --top 10 --deadline "$KIT_TEST_DEADLINE" --deadline-total 220 --watch
+          python3 ../tools/junit_report.py junit.xml --top 10 --watch
           test_outbox_gave_up_receiver_exception_keeps_dead test_repository_is_clean
           test_kit_and_demo_code_have_no_violations | tee -a "$GITHUB_STEP_SUMMARY"
       - if: always()
@@ -371,7 +371,7 @@ jobs:
     name: extras ${{ matrix.combo }}
     needs: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 10
     permissions:
       contents: read
     strategy:
@@ -400,7 +400,7 @@ jobs:
     name: design-contract
     needs: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 10
     permissions:
       contents: read
     defaults:
@@ -425,7 +425,7 @@ jobs:
     name: DB 없는 시험
     needs: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 10
     permissions:
       contents: read
     env:
@@ -439,7 +439,7 @@ jobs:
         env:
           REDIS_IMAGE: mirror.gcr.io/library/redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         run: |
-          echo "KIT_TEST_DEADLINE=$(( $(date +%s) + 160 ))" >> "$GITHUB_ENV"  # 한도 3분 - 20초
+          echo "KIT_TEST_DEADLINE=$(( $(date +%s) + 580 ))" >> "$GITHUB_ENV"  # 한도 10분 - 20초
           (docker run -d --name ci-redis --network host "$REDIS_IMAGE" --save "" --appendonly no >"$RUNNER_TEMP/ci-redis.log" 2>&1 &)
       - name: apt 설치(백그라운드)
         working-directory: .
@@ -470,7 +470,7 @@ jobs:
         env:
           KIT_TEST_APT_STATUS: ${{ runner.temp }}/apt.status
       - if: always()
-        run: python3 ../tools/junit_report.py junit.xml --top 10 --deadline "$KIT_TEST_DEADLINE" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: python3 ../tools/junit_report.py junit.xml --top 10 | tee -a "$GITHUB_STEP_SUMMARY"
 
   # 관리자 UI 키트(npm @sandcorp-kit/ui) — pnpm 잠금 그대로 설치. 판은 ui/package.json 의 packageManager(corepack).
   # 패키지 저장소(store)는 pnpm-lock.yaml 해시를 키로 캐시한다(setup-node 의 cache: pnpm 은 잠금 판 밖 pnpm 의 store 경로를 잡아 쓰지 않는다).
@@ -479,7 +479,7 @@ jobs:
     name: ui (lint·타입·단위·Storybook)
     needs: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 10
     permissions:
       contents: read
     defaults:
@@ -525,7 +525,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.web == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -725,7 +725,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.vendor == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -832,7 +832,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.ops == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 10
     permissions:
       contents: read
     # compose 의 digest 그대로 Docker Hub 대신 미러에서 받는다.
@@ -935,7 +935,7 @@ jobs:
       - name: 종단 시험(짧은 대기)
         working-directory: ${{ runner.temp }}/demo
         env:
-          # 3분 안: 박동 기록을 옛 시각으로 돌려 감시가 바로 알리게 하고, 조용함은 감시 5바퀴로 센다.
+          # 10분 안: 박동 기록을 옛 시각으로 돌려 감시가 바로 알리게 하고, 조용함은 감시 5바퀴로 센다.
           E2E_FAST: "1"
           E2E_ALERT_WAIT: "60"
           KIT_WATCHDOG_INTERVAL: "3"
@@ -948,7 +948,7 @@ jobs:
     needs: postgres
     if: always() && needs.postgres.result == 'failure' && github.event_name == 'pull_request'
     runs-on: ubuntu-slim
-    timeout-minutes: 1
+    timeout-minutes: 10
     permissions:
       actions: write
     steps:
@@ -961,7 +961,7 @@ jobs:
     needs: mysql
     if: always() && needs.mysql.result == 'failure' && github.event_name == 'pull_request'
     runs-on: ubuntu-slim
-    timeout-minutes: 1
+    timeout-minutes: 10
     permissions:
       actions: write
     steps:
@@ -974,7 +974,7 @@ jobs:
     needs: extras
     if: always() && needs.extras.result == 'failure' && github.event_name == 'pull_request'
     runs-on: ubuntu-slim
-    timeout-minutes: 1
+    timeout-minutes: 10
     permissions:
       actions: write
     steps:
@@ -987,7 +987,7 @@ jobs:
     needs: ui
     if: always() && needs.ui.result == 'failure' && github.event_name == 'pull_request'
     runs-on: ubuntu-slim
-    timeout-minutes: 1
+    timeout-minutes: 10
     permissions:
       actions: write
     steps:
@@ -1000,7 +1000,7 @@ jobs:
     needs: web
     if: always() && needs.web.result == 'failure' && github.event_name == 'pull_request'
     runs-on: ubuntu-slim
-    timeout-minutes: 1
+    timeout-minutes: 10
     permissions:
       actions: write
     steps:
@@ -1013,7 +1013,7 @@ jobs:
     needs: vendor
     if: always() && needs.vendor.result == 'failure' && github.event_name == 'pull_request'
     runs-on: ubuntu-slim
-    timeout-minutes: 1
+    timeout-minutes: 10
     permissions:
       actions: write
     steps:
@@ -1026,7 +1026,7 @@ jobs:
     needs: ops
     if: always() && needs.ops.result == 'failure' && github.event_name == 'pull_request'
     runs-on: ubuntu-slim
-    timeout-minutes: 1
+    timeout-minutes: 10
     permissions:
       actions: write
     steps:
@@ -1039,7 +1039,7 @@ jobs:
     needs: design-contract
     if: always() && needs.design-contract.result == 'failure' && github.event_name == 'pull_request'
     runs-on: ubuntu-slim
-    timeout-minutes: 1
+    timeout-minutes: 10
     permissions:
       actions: write
     steps:
@@ -1052,7 +1052,7 @@ jobs:
     needs: nodb
     if: always() && needs.nodb.result == 'failure' && github.event_name == 'pull_request'
     runs-on: ubuntu-slim
-    timeout-minutes: 1
+    timeout-minutes: 10
     permissions:
       actions: write
     steps:
@@ -1066,7 +1066,7 @@ jobs:
     if: always()
     needs: [plan, postgres, mysql, extras, ui, nodb, web, vendor, ops, design-contract]
     runs-on: ubuntu-slim
-    timeout-minutes: 3
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: always()

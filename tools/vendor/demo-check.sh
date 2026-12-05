@@ -30,7 +30,7 @@ if [ "$mode" = online ]; then rm -rf vendor/wheelhouse vendor/npm-cache; fi
 # npm 설치는 파이썬 설치·백엔드 시험과 겹친다 — 시험은 코어 하나라 코어 넷을 나눠도 남는다(#241). 로그는
 # 따로 받아 끝난 뒤에 찍는다.
 (cd web && if [ "$mode" = online ]; then
-  # 공개 레지스트리 요청이 멈추면 작업 한도(3분)까지 먹는다(#229) — 요청 하나는 20초에서 끊고 한 번만 다시 한다.
+  # 공개 레지스트리 요청이 멈추면 작업 한도(10분)까지 먹는다(#229) — 요청 하나는 20초에서 끊고 한 번만 다시 한다.
   # 최악은 20 + 1(대기) + 20 = 41초라 한도 안에 실패로 끝나 로그가 남는다(재시도 3회면 91초).
   # 어느 요청에서 기다렸는지 남기도록 http 수준으로 적는다.
   npm ci --no-audit --no-fund --fetch-timeout=20000 --fetch-retries=1 --fetch-retry-mintimeout=1000 \
