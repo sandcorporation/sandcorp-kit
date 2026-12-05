@@ -456,23 +456,41 @@ def test_uploads_are_refused_when_the_fake_store_is_full(
 
 
 # --- 매일 초기화 ---
-def test_daily_reset_leaves_the_seed_and_no_visitor_data(public: dict[str, object]) -> None:
-    call_command("demo_seed", password=PASSWORD)
+def _seed_without_extras(patch: pytest.MonkeyPatch) -> None:
+    """지워질 시드(처음 시드·방문자 두 곳)는 예약·학생만 두고 사용량·상품·요약·AI 규칙 실행을 건너뛴다 —
+    시드 하나가 CPU 0.1초라 네 번이면 시험 본문 CPU 한도 곁이다. 초기화 뒤 시드는 통째로 돈다."""
+    from booking import automation
+    from booking.management.commands import demo_seed
+
+    from sandcorp_kit.ai import rules
+
+    for name in ("_seed_catalog", "_seed_summary", "_seed_usage"):
+        patch.setattr(demo_seed, name, lambda *a, **k: None)
+    patch.setattr(automation, "fire_unpaid", lambda *a, **k: None)
+    patch.setattr(rules, "process_due", lambda *a, **k: None)
+
+
+def test_daily_reset_leaves_the_seed_and_no_visitor_data(
+    public: dict[str, object], monkeypatch: pytest.MonkeyPatch
+) -> None:
     alice, bob = _browser("10.0.0.1"), _browser("10.0.0.2")
-    _login(alice)
-    _login(bob, "owner")
-    for client in (alice, bob):
-        first = _bookings(client)[0]
-        assert (
-            client.patch(
-                f"/api/bookings/{first['id']}", {"memo": "방문자 입력"}, content_type=JSON
-            ).status_code
-            == 200
-        )
-    hanbit = Tenant.objects.get(slug="hanbit")
-    with with_tenant(hanbit):
-        Student.objects.create(name="방문자가 만든 학생", phone="010-0000-9999")
-    assert Student._base_manager.count() == 7 * 3 + 1  # check_tenancy: allow
+    with monkeypatch.context() as light:
+        _seed_without_extras(light)
+        call_command("demo_seed", password=PASSWORD)
+        _login(alice)
+        _login(bob, "owner")
+        for client in (alice, bob):
+            first = _bookings(client)[0]
+            assert (
+                client.patch(
+                    f"/api/bookings/{first['id']}", {"memo": "방문자 입력"}, content_type=JSON
+                ).status_code
+                == 200
+            )
+        hanbit = Tenant.objects.get(slug="hanbit")
+        with with_tenant(hanbit):
+            Student.objects.create(name="방문자가 만든 학생", phone="010-0000-9999")
+        assert Student._base_manager.count() == 7 * 3 + 1  # check_tenancy: allow
 
     reset.reset_all()
 
