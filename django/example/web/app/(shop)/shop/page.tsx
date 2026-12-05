@@ -1,6 +1,7 @@
 "use client";
 
 import { KitApiError } from "@sandcorp-kit/ui";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { type Product, won } from "@/lib/commerce";
 import { kit } from "@/lib/kit";
@@ -48,7 +49,14 @@ export default function ShopPage() {
           {error}
         </p>
       ) : null}
-      {note ? <output className="block text-kit-muted">{note}</output> : null}
+      {note ? (
+        <output className="flex flex-wrap items-center gap-3 text-kit-muted">
+          {note}
+          <Link href="/cart" className="text-kit-accent underline">
+            장바구니 보기
+          </Link>
+        </output>
+      ) : null}
       {products === null ? null : products.length === 0 ? (
         <div className="rounded-kit bg-kit-surface p-6 text-kit-muted shadow-kit">
           판매 중인 상품이 없습니다
