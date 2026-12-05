@@ -134,7 +134,14 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     items.sort(key=key)
 
 
-_CHECK_RUNNERS = ("run_checks", "readyz", 'call_command("check"', "import_module(", "django.setup")
+_CHECK_RUNNERS = (
+    "run_checks",
+    "readyz",
+    "manage.py",
+    'call_command("check"',
+    "import_module(",
+    "django.setup",
+)
 _runs_checks_cache: dict[str, bool] = {}
 
 
