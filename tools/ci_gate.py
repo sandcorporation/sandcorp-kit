@@ -9,12 +9,12 @@
          들어 있으면 그 문서의 가벼운 잡(design-contract)도 돈다.
   full   그 밖의 초안 아닌 PR(opened·reopened·ready_for_review·synchronize), `main` push,
          workflow_dispatch. 지원 행렬 전체와 web·vendor 를 돌린다.
-  light  초안 PR. PostgreSQL 16 칸·MySQL 8.4 칸·`extras none`·`ui` 만, 그리고 바뀐 경로가 걸린
+  light  초안 PR. PostgreSQL 16·MySQL 8.4 칸·`extras none`·`ui`·`nodb` 만, 그리고 바뀐 경로가 걸린
          web(데모 웹 Playwright)·vendor(납품 묶음).
 
 DB 칸(`scope`): PostgreSQL·MySQL 칸은 DB 에 닿는 시험만 돈다(`pytest --kit-scope db`, 표시로 수집
-  때 가른다). DB 에 닿지 않는 시험은 `scope: all` 인 칸(MySQL 8.4 — 초안에서도 도는 칸) 하나에서만
-  전체와 함께 돈다.
+  때 가른다). DB 에 닿지 않는 시험은 DB 칸이 아니라 `nodb` 잡(SQLite 메모리, 서비스 없음)에서 한 번
+  돈다(`--kit-scope nodb`). 초안에서도 돈다.
 
 바뀐 모듈만(`select_tests`, PR 의 모든 모드에서 Django 시험 칸에 걸린다):
   바뀐 파일이 `django/src/sandcorp_kit/<모듈>/**`·`django/tests/<모듈>/**`·문서뿐이면 그 모듈과
@@ -118,7 +118,7 @@ MYSQL = (
         "group": "django61",
         "db": "8.4",
         "image": _image("mysql:8.4"),
-        "scope": "all",
+        "scope": "db",
         "light": True,
     },
 )
@@ -131,7 +131,7 @@ EXTRAS = (
     {"combo": "privacy", "extras": "--extra privacy", "light": False},
 )
 
-ALWAYS = ("plan", "postgres", "mysql", "extras", "ui")
+ALWAYS = ("plan", "postgres", "mysql", "extras", "ui", "nodb")
 PATH_JOBS: Mapping[str, tuple[str, ...]] = {
     # 시각 기준선은 ui/visual/baseline 에 있다(django/example/web/playwright.config.ts).
     "web": ("ui/**", "django/example/web/**"),
