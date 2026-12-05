@@ -148,7 +148,7 @@ def reserve(
     if ttl <= timedelta(0):
         raise validation.invalid("ttl", "invalid", "ttl 은 0 보다 길어야 한다")
     _require_priced(call_type, model)
-    helds = counters.call_hits(call_type, model, moment, amounts, subject=who)
+    helds = counters.call_hits(call_type, model, moment, amounts, subject=who, keep_zero=True)
     stored = [held for held in helds if held.stored]
     row = UsageReservation(
         call_type=call_type,

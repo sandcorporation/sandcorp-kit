@@ -13,9 +13,10 @@ from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.state import kit_cache
 from sandcorp_kit.usage import counters, service
 from sandcorp_kit.usage.errors import UsageLimitExceeded, UsageUnavailable
-from sandcorp_kit.usage.models import UsageCounter
+from sandcorp_kit.usage.models import UsageCounter, UsageReservation
 from sandcorp_kit.usage.rules import ENTRY_HTTP, Rule
 from sandcorp_kit.usage.signals import limit_warned
+from sandcorp_kit.usage.values import Amounts
 from tests.usage_helpers import CACHE, NOON, principal, shared_cache, usage_rules
 
 pytestmark = pytest.mark.django_db
@@ -209,3 +210,49 @@ def test_hard_and_day_rules_in_one_call_roll_the_db_back_when_the_cache_rejects(
                 counters.consume(ENTRY_HTTP, "chat")
         assert _db_used() == {"chat.tenant.day": 2}  # 거절된 시도의 day 는 롤백
         assert int(kit_cache().get(_key(hanbit, HARD)) or 0) == 3  # 캐시는 거절도 센다
+
+
+CALL_MINUTE = Rule("llm.req.minute", limit=2, window="minute", entry="call")
+
+
+def _call_key(tenant: Tenant) -> str:
+    return f"usage:{tenant.pk}:{CALL_MINUTE.key}:-:{MINUTE}"
+
+
+def _reserve(tenant: Tenant, requests: int) -> Any:
+    return service.reserve(
+        principal(tenant),
+        call_type="chat",
+        model="fake:demo-small",
+        amounts=Amounts(requests=requests),
+    )
+
+
+def test_cache_path_reserve_holds_the_requested_amount_not_one(hanbit: Tenant) -> None:
+    """한도 2 에 requests=10 예약은 통과하지 못한다 — 캐시 길도 `check` 처럼 amount 만큼 센다."""
+    with usage_rules(CALL_MINUTE, config=CACHE), shared_cache(), with_tenant(hanbit):
+        with use_clock(FixedClock(NOON)):
+            with pytest.raises(UsageLimitExceeded):
+                service.check(
+                    principal(hanbit),
+                    call_type="chat",
+                    model="fake:demo-small",
+                    amounts=Amounts(requests=10),
+                )
+            with pytest.raises(UsageLimitExceeded):
+                _reserve(hanbit, 10)
+        assert UsageReservation.objects.count() == 0
+        assert int(kit_cache().get(_call_key(hanbit)) or 0) == 0  # 거절된 예약은 되돌린다
+
+
+def test_cache_path_reserved_sum_never_passes_the_limit(hanbit: Tenant) -> None:
+    with usage_rules(CALL_MINUTE, config=CACHE), shared_cache(), with_tenant(hanbit):
+        with use_clock(FixedClock(NOON)):
+            _reserve(hanbit, 1)
+            with pytest.raises(UsageLimitExceeded):
+                _reserve(hanbit, 2)  # 1 + 2 > 2
+            assert int(kit_cache().get(_call_key(hanbit)) or 0) == 1
+            _reserve(hanbit, 1)
+            with pytest.raises(UsageLimitExceeded):
+                _reserve(hanbit, 1)
+        assert int(kit_cache().get(_call_key(hanbit)) or 0) == 2

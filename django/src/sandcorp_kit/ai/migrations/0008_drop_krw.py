@@ -13,10 +13,7 @@ from sandcorp_kit.usage import from_ai
 class Migration(migrations.Migration):
     atomic = False
 
-    dependencies = [
-        ("kit_ai", "0006_usage_link"),
-        ("kit_usage", "0002_from_ai"),
-    ]
+    dependencies = [("kit_ai", "0007_usage_from_ai")]
 
     operations = [
         migrations.RunPython(from_ai.drop_guard, migrations.RunPython.noop),

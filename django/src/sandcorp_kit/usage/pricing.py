@@ -56,13 +56,30 @@ def micro(amount: Decimal) -> int:
 def _price_of(name: str, row: Mapping[str, object]) -> Price:
     try:
         given = Decimal(str(row["input"]))
-        return Price(
+        unit = Price(
             given,
             Decimal(str(row["output"])),
             Decimal(str(row.get("cached", given))),
         )
     except (KeyError, InvalidOperation) as error:
         raise KitConfigError(f"USAGE['PRICES'][{name!r}]: input·output 가 숫자여야 한다") from error
+    if not all(n.is_finite() and n >= 0 for n in (unit.input, unit.output, unit.cached)):
+        raise KitConfigError(
+            f"USAGE['PRICES'][{name!r}]: input·output·cached 는 유한한 0 이상의 수여야 한다"
+        )
+    return unit
+
+
+def table_problems() -> list[str]:
+    """`USAGE["PRICES"]` 의 틀린 항목 — 시작 점검(`kit_usage.E005`)과 조회가 같은 검사를 쓴다."""
+    table = cast(Mapping[str, Mapping[str, object]], usage_settings().get("PRICES", {}))
+    found: list[str] = []
+    for name, row in table.items():
+        try:
+            _price_of(str(name), row)
+        except KitConfigError as error:
+            found.append(str(error))
+    return found
 
 
 def cost(unit: Price, usage: Usage) -> Decimal:

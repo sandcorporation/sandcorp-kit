@@ -1,5 +1,5 @@
 """시스템 점검 — `kit_usage.E001`(규칙 선언)·`E002`(캐시 길)·`E003`(HTTP 경로 표)·`E004`(표시 환율)
-(spec/modules/usage.md)."""
+·`E005`(단가표)(spec/modules/usage.md)."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from django.core.checks import CheckMessage, Error, register
 from django.core.exceptions import ImproperlyConfigured
 
 from sandcorp_kit.core.state import conf as state_conf
-from sandcorp_kit.usage import routes
+from sandcorp_kit.usage import pricing, routes
 from sandcorp_kit.usage.conf import (
     BACKEND_CACHE,
     REQUESTS_BACKENDS,
@@ -74,3 +74,10 @@ def check_display_rate(
         return []
     value = usage_settings()["DISPLAY_KRW_PER_USD"]
     return [Error(f"USAGE['DISPLAY_KRW_PER_USD'] 는 0 보다 큰 수: {value!r}", id="kit_usage.E004")]
+
+
+@register()
+def check_prices(app_configs: Sequence[AppConfig] | None, **kwargs: object) -> list[CheckMessage]:
+    """`PRICES` 항목은 `input`·`output`(·`cached`) 모두 유한한 0 이상의 수 — 음수·NaN·무한대는
+    정산 뒤 `used` 를 거꾸로 돌린다."""
+    return [Error(message, id="kit_usage.E005") for message in pricing.table_problems()]

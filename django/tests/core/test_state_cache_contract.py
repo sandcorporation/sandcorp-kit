@@ -83,3 +83,10 @@ def test_concurrent_incr_loses_no_update(cache: KitCache) -> None:
 def test_concurrent_add_has_exactly_one_winner(cache: KitCache) -> None:
     won = race(8, lambda i: cache.add("once", f"by-{i}", ttl=30))
     assert won.count(True) == 1
+
+
+def test_incr_by_adds_the_amount_and_a_negative_one_takes_it_back(cache: KitCache) -> None:
+    assert cache.incr("limit", ttl=30, by=5) == 5
+    assert cache.incr("limit", ttl=30, by=2) == 7
+    assert cache.incr("limit", ttl=30, by=-5) == 2
+    assert cache.get("limit") == "2"

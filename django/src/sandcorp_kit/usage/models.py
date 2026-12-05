@@ -156,9 +156,9 @@ class UsageReservation(TenantScoped):
 class UsageMigration(TenantScoped):
     """데이터 이전의 진행 상태 — 테넌트마다 한 행(`name` 은 이전 이름, 지금은 `from_ai`).
 
-    ai 의 원화 데이터를 USD 로 옮기는 이전(`kit_usage.0002_from_ai`)이 쓴다. `ratio`(원/달러)는
+    ai 의 원화 데이터를 USD 로 옮기는 이전(`kit_ai.0007_usage_from_ai`)이 쓴다. `ratio`(원/달러)는
     이전을 시작할 때 정한 값 하나이고 재개·되돌림은 설정을 다시 읽지 않고 이 값만 쓴다.
-    `fingerprint` 는 시작 때 잰 옛 쓰기 지문 — `kit_ai.0007` 이 지우기 직전에 다시 재서 견준다.
+    `fingerprint` 는 시작 때 잰 옛 쓰기 지문 — `kit_ai.0008` 이 지우기 직전에 다시 재서 견준다.
     `aborted` 는 자동 복구 없는 멈춤이다(`reason` 에 까닭).
     """
 

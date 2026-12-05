@@ -180,6 +180,31 @@ def test_settle_may_go_over_the_limit_because_the_call_already_happened(hanbit: 
         assert _used() == {"llm.tokens.day": (1800, 0)}
 
 
+def test_a_zero_amount_reservation_still_holds_the_rule_so_settle_lands_in_used(
+    hanbit: Tenant,
+) -> None:
+    """상한을 모르고(0) 잡은 예약도 맞는 규칙을 holds 에 남긴다 — 정산 실제 값이 카운터에 든다."""
+    rule = Rule("llm.tokens.day", limit=100, measure="tokens")
+    with _world(hanbit, rule):
+        held = _reserve(hanbit, Amounts(requests=1, tokens=0))
+        assert [
+            (h["rule"], h["amount"]) for h in UsageReservation.objects.get(pk=held.id).holds
+        ] == [("llm.tokens.day", 0)]
+        assert service.settle(held, Usage(input=150)) is True
+        assert _used() == {"llm.tokens.day": (150, 0)}
+
+
+def test_a_zero_amount_reservation_is_not_blocked_by_an_already_full_counter(
+    hanbit: Tenant,
+) -> None:
+    rule = Rule("llm.tokens.day", limit=100, measure="tokens")
+    with _world(hanbit, rule):
+        service.settle(_reserve(hanbit, Amounts(tokens=0)), Usage(input=150))  # used 150 > 100
+        held = _reserve(hanbit, Amounts(tokens=0))  # 0 을 더하는 것은 넘침이 아니다
+        assert service.release(held) is True
+        assert _used() == {"llm.tokens.day": (150, 0)}
+
+
 def test_settling_twice_is_a_noop_the_second_time(hanbit: Tenant) -> None:
     with _world(hanbit, REQ, TOK):
         held = _reserve(hanbit)

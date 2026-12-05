@@ -344,11 +344,11 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 
 판 번호는 조율자가 정한다(`pyproject.toml` 의 `version` 은 이 항목에서 올리지 않았다). 규약 정본은 `spec/modules/usage.md`·`spec/modules/ai.md` 「M17 합침」·`spec/events.md` 「사용량 신호」.
 
-- **새 모듈 `kit_usage`**: LLM·API 호출을 KST 일 버킷(`UsageBucket`, 보고용)에 쌓고(`usage.record` — 관측만, 한도를 막지 않는다) 한도 규칙의 카운터(`UsageCounter`, 한도 정본)로 막는다. 규칙은 (범위, 측정값, 창) — 범위 `tenant`·`user`·`subject`·`model`·`key:<이름>`, 측정값 `requests`·`tokens`·`cost_usd`, 창 분·일·월·누적 — 에 모드(`hard`·`soft`)와 입구(`http`·`call`)를 붙여 코드(`declare`)와 `USAGE["RULES"]` 로 선언한다. 비용은 USD 로 저장하고(마이크로달러 정수 카운터) 원화는 `USAGE["DISPLAY_KRW_PER_USD"]` 로 표시할 때만 곱한다. 마이그레이션 `kit_usage.0001_initial`·`0002_from_ai`.
+- **새 모듈 `kit_usage`**: LLM·API 호출을 KST 일 버킷(`UsageBucket`, 보고용)에 쌓고(`usage.record` — 관측만, 한도를 막지 않는다) 한도 규칙의 카운터(`UsageCounter`, 한도 정본)로 막는다. 규칙은 (범위, 측정값, 창) — 범위 `tenant`·`user`·`subject`·`model`·`key:<이름>`, 측정값 `requests`·`tokens`·`cost_usd`, 창 분·일·월·누적 — 에 모드(`hard`·`soft`)와 입구(`http`·`call`)를 붙여 코드(`declare`)와 `USAGE["RULES"]` 로 선언한다. 비용은 USD 로 저장하고(마이크로달러 정수 카운터) 원화는 `USAGE["DISPLAY_KRW_PER_USD"]` 로 표시할 때만 곱한다. 마이그레이션 `kit_usage.0001_initial`(ai 데이터 이전은 `kit_ai` 쪽 `0007_usage_from_ai` 다 — `kit_usage` 는 `kit_ai` 에 기대지 않는다).
 - **입구**: HTTP `UsageGuardMiddleware`(경로 표 `USAGE["HTTP"]["ROUTES"]`)·`@usage_limited(call_type)`·MCP 도구·`usage.check`·`usage.record`·`usage.reserve`/`settle`/`release`·ai 호출(`ai.service.run`). 초과는 429 `usage_limit_exceeded` + `Retry-After`. 캐시 길(`REQUESTS_BACKEND="cache"`)에서 캐시가 죽으면 hard 규칙은 닫히고(503 `usage_unavailable`, DB 로 대신하지 않는다) soft 는 통과한다.
 - **비용 한도는 예약으로만**: `usage.reserve`(상한을 잡음)→`settle`(실제로 확정)/`release`(돌려줌). 정산이 오지 않으면 시한(기본 15분) 뒤 `kit_usage expire`(주기 작업 `usage.expire`)가 예약액으로 확정한다. 지난 카운터 행은 `usage.prune` 이 지운다. `kit_jobs` 를 쓰면 `jobs.py` 가 자동 등록되고, 쓰지 않는 앱은 cron 으로 `manage.py kit_usage expire`·`prune` 을 돌린다.
 - **테넌트별 값**: `UsageLimit` 과 `PUT /kit/usage/limits/<규칙>`·`kit_usage limit set` — 사람(스코프 `usage.manage`)과 관리 명령만 쓰고 AI 주체는 거부, 감사가 한 행 남는다. 조회 `GET /kit/usage/summary`·`GET /kit/usage/limits`(스코프 `usage.read`), soft 경보는 신호 `usage.limit.warned`·`usage.limit.changed`·`usage.reservation.expired`.
-- **ai 합침**: 월 예산이 `AiBudget`(원화)에서 규칙 `ai.monthly.cost`(USD 마이크로달러)로 옮겨 갔다. `ai.service.run` 이 제공자 호출 앞에 `reserve`, 뒤에 `settle`(응답을 잃으면 예약액, 요청이 나가지 않았으면 `release`)를 한다. `AiRun.cost_krw`·`reserved_krw`·`AiBudget` 은 모델에서 빠지고 `AiRun.cost_usd`·`usage_reservation` 이 생긴다. 주기 작업 `ai.settle_stale` 은 없어지고 `usage.expire` 와 신호 구독(`budget.expire_run`)이 갈음한다. `AiRun`·`GET /kit/ai/budget` 응답은 `*_usd` 가 정본이고 `*_krw` 는 `DISPLAY_KRW_PER_USD` 가 있을 때만 표시용으로 나온다. 마이그레이션 `kit_ai.0006_usage_link`·`0007_drop_krw`.
+- **ai 합침**: 월 예산이 `AiBudget`(원화)에서 규칙 `ai.monthly.cost`(USD 마이크로달러)로 옮겨 갔다. `ai.service.run` 이 제공자 호출 앞에 `reserve`, 뒤에 `settle`(응답을 잃으면 예약액, 요청이 나가지 않았으면 `release`)를 한다. `AiRun.cost_krw`·`reserved_krw`·`AiBudget` 은 모델에서 빠지고 `AiRun.cost_usd`·`usage_reservation` 이 생긴다. 주기 작업 `ai.settle_stale` 은 없어지고 `usage.expire` 와 신호 구독(`budget.expire_run`)이 갈음한다. `AiRun`·`GET /kit/ai/budget` 응답은 `*_usd` 가 정본이고 `*_krw` 는 `DISPLAY_KRW_PER_USD` 가 있을 때만 표시용으로 나온다. 마이그레이션 `kit_ai.0006_usage_link`·`0007_usage_from_ai`·`0008_drop_krw`.
 - **선택 어댑터와 운영 도구**(extras `[usage]` — 추가 의존 없음, 키트 전송기만 쓴다): Slot `usage.price_source`(`litellm`·`fake`)·`usage.exporter`(`langfuse` Outbox·`prometheus` pull `GET /kit/usage/metrics`·`fake`), 스코프 `usage.metrics`, 명령 `kit_usage prices-diff`(원천과 단가표 대조 — 표는 고치지 않는다)·`kit_usage recompute`(버킷 비용 다시 계산 — 기본 dry-run, `--apply` 만 쓴다), 앱의 옛 일 집계를 옮기는 `usage.import_buckets`. 어댑터를 깔지 않아도 모듈이 뜬다.
 - **점검**: `kit_usage.E001`(규칙 선언)·`E002`(캐시 길)·`E003`(HTTP 경로 표)·`E004`(표시 환율), `kit_ai.E301`(옛 ai 월 예산 설정 키가 남음 — `migrate` 를 막는다)·`E302`(ai 를 쓰는데 `sandcorp_kit.usage` 없음). `kit_check` 가 `usage.*` 바인딩과 `ALLOW_FAKE` 를 본다.
 - **데모**: `demo_seed` 가 지난 사흘의 사용량을 채운다. 시나리오 13(`example/tests/test_usage_scenario.py`)이 한 바퀴를 지난다.
@@ -364,8 +364,8 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
   1. 옛 코드의 쓰기를 멈춘다(ai 호출·옛 `ai.settle_stale` 워커 포함).
   2. 옛 pending `AiRun` 을 정산·만료로 배출한다.
   3. 쓰기 정지를 유지한 채 DB 덤프를 뜬다.
-  4. `SANDCORP_KIT["USAGE"]["MIGRATE_KRW_PER_USD"]` 를 정해(소수 6자리까지) 넣고 `migrate`(`kit_usage.0002_from_ai` → `kit_ai.0007_drop_krw`).
+  4. `SANDCORP_KIT["USAGE"]["MIGRATE_KRW_PER_USD"]` 를 정해(소수 6자리까지) 넣고 `migrate`(`kit_ai.0007_usage_from_ai` → `kit_ai.0008_drop_krw`).
   5. 새 코드를 띄운다.
-- **롤링 배포는 지원하지 않는다**: 옛 코드가 도는 채로 `migrate` 하면 옛 writer 의 쓰기가 이전 뒤에 섞여 이전을 믿을 수 없다 — `kit_ai.0007` 가드가 지문으로 잡는다. 가드가 걸려 이전이 `aborted` 로 멈추면 자동 복구는 없다: 쓰기를 멈춘 채 3 번의 덤프로 되돌려 처음부터 다시 한다.
-- 마이그레이션 되돌림은 저장된 비율로 원화 값을 근사 복원한다(큰 쪽으로 올림). 열린 `ai.*` 예약이 있으면 `kit_usage expire` 로 비운 뒤 한다.
+- **롤링 배포는 지원하지 않는다**: 옛 코드가 도는 채로 `migrate` 하면 옛 writer 의 쓰기가 이전 뒤에 섞여 이전을 믿을 수 없다 — `kit_ai.0008` 가드가 지문으로 잡는다. 가드가 걸려 이전이 `aborted` 로 멈추면 자동 복구는 없다: 쓰기를 멈춘 채 3 번의 덤프로 되돌려 처음부터 다시 한다.
+- 마이그레이션 되돌림은 비상 길이고 정본 복구는 DB 덤프다. 저장된 비율로 원화 값을 근사 복원한다(큰 쪽으로 올림) — 되돌렸다 다시 앞으로 돌리면 **왕복마다 행당 최대 1 마이크로달러** 올림 오차가 난다. 열린 `ai.*` 예약이 있으면 `kit_usage expire` 로 비운 뒤 한다.
 - **판 올림은 조율자 지시**: 위 항목을 어느 판 번호로 낼지는 조율자가 정한다 — 작업자는 `django/pyproject.toml` 의 `version` 을 올리지 않는다.

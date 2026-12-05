@@ -143,7 +143,7 @@ def set_limit(
     via = _authorize(principal, entry)
     before = _values(effective(rule_key))
     why = _checked(limit, mode, enabled, reason)
-    after = Values(limit, mode or before.mode, enabled)
+    first = Values(limit, mode or before.mode, enabled)  # 행이 아직 없을 때(첫 값)만 이 기본 모드
     outer = current_audit_context()  # 감사 행의 행위자는 쓰는 주체다(요청 문맥은 이어받는다)
     with (
         audit_context(principal, inherit=outer, meta=None if outer is None else outer.meta),
@@ -154,15 +154,22 @@ def set_limit(
         if row is None:
             if version not in (None, 0):
                 raise LimitConflict("한도 값이 그새 바뀌었다")
-            row = _create(rule_key, after)
+            row = _create(rule_key, first)
             if row is None:  # 동시에 다른 호출이 먼저 만들었다 — 그 행을 잠그고 같은 길로
                 row = _lock(rule_key)
                 if row is None:
                     raise LimitConflict("한도 값이 그새 바뀌었다")
-                return _update(principal, row, before, after, why, via, version)
-            _announce(principal, row, before, after, why, via)
+                return _update(
+                    principal, row, before, _after(row, limit, mode, enabled), why, via, version
+                )
+            _announce(principal, row, before, first, why, via)
             return row
-        return _update(principal, row, before, after, why, via, version)
+        # 모드를 생략하면 잠근 이 행의 지금 모드다 — 잠금 전에 읽은 값으로 남의 변경을 덮지 않는다
+        return _update(principal, row, before, _after(row, limit, mode, enabled), why, via, version)
+
+
+def _after(row: UsageLimit, limit: int, mode: str | None, enabled: bool) -> Values:
+    return Values(limit, mode or row.mode, enabled)
 
 
 def _update(

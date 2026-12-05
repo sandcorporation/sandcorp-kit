@@ -387,8 +387,8 @@ class RedisLock:
 
 
 _INCR = """
-local value = redis.call('INCR', KEYS[1])
-if value == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
+local value = redis.call('INCRBY', KEYS[1], ARGV[2])
+if redis.call('PTTL', KEYS[1]) == -1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
 return value
 """
 
@@ -417,8 +417,8 @@ class RedisCache:
     def delete(self, key: str) -> None:
         self._r.delete(self._p + key)
 
-    def incr(self, key: str, *, ttl: float) -> int:
-        return int(self._incr(keys=[self._p + key], args=[self._px(ttl)]))
+    def incr(self, key: str, *, ttl: float, by: int = 1) -> int:
+        return int(self._incr(keys=[self._p + key], args=[self._px(ttl), by]))
 
     def flush(self) -> None:
         """이 이름공간의 캐시 키를 모두 지운다(시험 정리용)."""

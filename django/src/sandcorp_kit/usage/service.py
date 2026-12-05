@@ -84,8 +84,8 @@ def record(
     day = local_date(moment)
     key = {"date": day, "subject": who, "call_type": call_type, "model": name}
     with lock_to_transient(), transaction.atomic():
-        add(UsageBucket, key, deltas)
-        counters.observe(
+        # 잠금 순서는 `settle`·`expire` 와 같다 — 카운터 먼저, 버킷은 그 뒤
+        fast = counters.observe(
             call_type,
             name,
             at=moment,
@@ -94,6 +94,7 @@ def record(
                 requests=1, tokens=usage.tokens, cost_usd=Decimal(0) if spent is None else spent
             ),
         )
+        add(UsageBucket, key, deltas)
         exporting.emit(
             kind="record",
             day=day,
@@ -104,6 +105,7 @@ def record(
             usage=usage,
             cost_usd=spent,
         )
+        counters.observe_cached(fast)  # 캐시는 모든 DB 쓰기 뒤
     return Recorded(cost_usd=spent, unpriced=spent is None)
 
 

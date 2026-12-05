@@ -1,14 +1,22 @@
-"""시작 점검 `kit_usage.E002`(캐시 길)·`E003`(HTTP 경로 표)."""
+"""시작 점검 `kit_usage.E002`(캐시 길)·`E003`(HTTP 경로 표)·`E005`(단가표)."""
 
 from __future__ import annotations
 
 import pytest
 from django.test import override_settings
 
+from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import KitConfigError
-from sandcorp_kit.usage import routes
-from sandcorp_kit.usage.checks import check_requests_backend, check_routes
-from tests.usage_helpers import usage_rules
+from sandcorp_kit.core.models import Tenant
+from sandcorp_kit.usage import routes, service
+from sandcorp_kit.usage.checks import check_prices, check_requests_backend, check_routes
+from sandcorp_kit.usage.values import Usage
+from tests.usage_helpers import principal, usage_rules
+
+
+@pytest.fixture
+def hanbit() -> Tenant:
+    return Tenant.objects.create(slug="hanbit", name="한빛")
 
 
 def _e002(**settings: object) -> list[str]:
@@ -77,3 +85,36 @@ def test_bad_route_entry_is_e003_and_routes_refuse_to_load(entry: object) -> Non
 def test_bad_route_section_is_e003(http: object) -> None:
     with usage_rules(config={"HTTP": http}):
         assert {str(m.id) for m in check_routes(None)} == {"kit_usage.E003"}
+
+
+BAD_PRICES = [
+    {"input": "-1", "output": "15"},
+    {"input": "3", "output": "-0.5"},
+    {"input": "3", "output": "15", "cached": "-3"},
+    {"input": "NaN", "output": "15"},
+    {"input": "3", "output": "Infinity"},
+    {"input": "3", "output": "15", "cached": "-Infinity"},
+    {"input": "abc", "output": "15"},
+    {"output": "15"},
+]
+
+
+@pytest.mark.parametrize("row", BAD_PRICES)
+@pytest.mark.django_db
+def test_a_bad_price_is_e005_and_a_config_error_when_used(
+    row: dict[str, str], hanbit: Tenant
+) -> None:
+    """단가는 세 칸 모두 유한한 0 이상 — 음수·NaN·무한대는 `used` 를 거꾸로 돌리므로 막는다."""
+    with usage_rules(prices={"fake:bad": row}):
+        assert [str(m.id) for m in check_prices(None)] == ["kit_usage.E005"]
+        with with_tenant(hanbit), pytest.raises(KitConfigError):
+            service.record(
+                principal(hanbit), call_type="chat", model="fake:bad", usage=Usage(input=1000)
+            )
+
+
+def test_good_prices_pass_e005() -> None:
+    with usage_rules(
+        prices={"a": {"input": "0", "output": "0"}, "b": {"input": 3, "output": 15.5}}
+    ):
+        assert check_prices(None) == []

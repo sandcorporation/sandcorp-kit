@@ -171,10 +171,19 @@ def _amount(rule: Rule, amounts: Amounts) -> int:
 
 
 def call_hits(
-    call_type: str, model: str, moment: datetime, amounts: Amounts, *, subject: str = ""
+    call_type: str,
+    model: str,
+    moment: datetime,
+    amounts: Amounts,
+    *,
+    subject: str = "",
+    keep_zero: bool = False,
 ) -> list[Held]:
     """`reserve`·`record`·`check` 가 닿는 카운터 — `entry=call` 요청 수 규칙과 토큰·비용 규칙 중 이
-    호출에 맞고 올릴 양이 0 이 아닌 것. `(규칙 key, scope_key)` 순서(잠금 순서)."""
+    호출에 맞고 올릴 양이 0 이 아닌 것. `(규칙 key, scope_key)` 순서(잠금 순서).
+
+    `keep_zero`(`reserve`)는 양이 0 인 맞는 규칙도 남긴다 — 상한을 몰라 0 으로 잡아도 규칙·창
+    귀속이 `holds` 에 있어야 정산의 실제 값이 그 카운터 `used` 에 든다."""
     cached = requests_backend() == BACKEND_CACHE
     call = Call(call_type, model, subject)
     found: list[Held] = []
@@ -185,7 +194,7 @@ def call_hits(
             continue
         amount = _amount(rule, amounts)
         key = scope_key(rule, call)
-        if amount <= 0 or key is None:
+        if key is None or amount < 0 or (amount == 0 and not keep_zero):
             continue
         window = window_of(rule.window, moment)
         fast = cached and rule.window == MINUTE and rule.measure == REQUESTS
@@ -206,6 +215,9 @@ def _hold_one(held: Held) -> bool:
     hit, amount = held.hit, held.amount
     key = _key(hit)
     defaults = {"window_end": hit.window.end}
+    if amount == 0:  # 더하는 것이 없다 — 넘침이 아니다. 정산이 쓸 행만 보장한다
+        add(UsageCounter, key, {"reserved": 0}, defaults=defaults)
+        return True
     if hit.rule.mode == SOFT:  # 막지 않고 센다
         add(UsageCounter, key, {"reserved": amount}, defaults=defaults)
         return True
@@ -222,7 +234,11 @@ def _hold_one(held: Held) -> bool:
 def hold_cached(helds: Sequence[Held], moment: datetime) -> None:
     """캐시 길 카운터(분 창 요청 수) — DB 쪽을 다 올린 **뒤** 같은 `atomic` 의 끝에서 센다."""
     for held in helds:
-        if not held.stored and not cachepath.count(held.hit):
+        if (
+            not held.stored
+            and held.amount > 0
+            and not cachepath.count(held.hit, held.amount, undo=True)
+        ):
             raise _exceeded(held.hit, moment)
 
 
@@ -250,22 +266,31 @@ def observe(
     at: datetime,
     subject: str = "",
     amounts: Amounts = Amounts(),  # noqa: B008 — 불변 값
-) -> None:
-    """`record` 쪽 — `entry=call` 요청 수·토큰·비용 규칙의 카운터 `used` 에 조건 없이 더한다
-    (이미 일어난 호출이라 못 막는다 — 관측 전용)."""
+) -> list[Held]:
+    """`record` 쪽 — `entry=call` 요청 수·토큰·비용 규칙의 DB 카운터 `used` 에 조건 없이 더한다
+    (이미 일어난 호출이라 못 막는다 — 관측 전용). `(규칙 key, scope_key)` 순서라 `settle`·`expire`
+    와 같은 카운터 → 버킷 잠금 순서의 앞 절반이다. 캐시 길 카운터는 건드리지 않고 돌려준다 —
+    부르는 쪽이 DB 쓰기를 다 마친 뒤 `observe_cached` 로 센다."""
+    fast: list[Held] = []
     for held in call_hits(call_type, model, at, amounts, subject=subject):
         if held.hit.cached:
-            cachepath.observed(held.hit)
-        else:
-            key = _key(held.hit)
-            add(
-                UsageCounter,
-                key,
-                {"used": held.amount},
-                defaults={"window_end": held.hit.window.end},
-            )
-            if held.hit.soft:
-                _warn_once(held.hit)
+            fast.append(held)
+            continue
+        add(
+            UsageCounter,
+            _key(held.hit),
+            {"used": held.amount},
+            defaults={"window_end": held.hit.window.end},
+        )
+        if held.hit.soft:
+            _warn_once(held.hit)
+    return fast
+
+
+def observe_cached(helds: Sequence[Held]) -> None:
+    """캐시 길 관측 — 모든 DB 쓰기 뒤(바깥이 롤백돼도 캐시는 못 되돌리므로 마지막에)."""
+    for held in helds:
+        cachepath.observed(held.hit, held.amount)
 
 
 def check(

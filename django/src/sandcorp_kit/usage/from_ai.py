@@ -1,5 +1,5 @@
-"""ai 의 원화(KRW) 데이터를 USD 로 옮기는 이전 — `kit_usage.0002_from_ai`(앞·되돌림)와
-`kit_ai.0007_drop_krw` 의 가드가 쓴다(design.md M5 「M17 합침」).
+"""ai 의 원화(KRW) 데이터를 USD 로 옮기는 이전 — `kit_ai.0007_usage_from_ai`(앞·되돌림)와
+`kit_ai.0008_drop_krw` 의 가드가 쓴다(design.md M5 「M17 합침」).
 
 **멈춘 배포 전용**이다. 옛 코드가 쓰기를 멈추고 pending 이 배출된 뒤 `migrate` 가 돈다.
 마이그레이션이 넘기는 이력 모델(`apps`)로만 읽고 쓴다(현재 모델·`TenantScoped` 검사를
@@ -8,7 +8,7 @@
 - 환산 비율은 이전을 시작할 때 한 번 정해 테넌트마다 `UsageMigration` 행에 저장하고, 재개·되돌림은
   저장된 값만 쓴다(설정을 다시 읽어 바꾸지 않는다).
 - 가드는 쓰기 전에 전부 확인하고 걸리면 `RuntimeError` — 아무 표도 바뀌지 않는다.
-- 옛 쓰기 지문(`fingerprint`)을 시작 때 저장하고 `kit_ai.0007` 이 지우기 직전에 다시 잰다. 어긋나면
+- 옛 쓰기 지문(`fingerprint`)을 시작 때 저장하고 `kit_ai.0008` 이 지우기 직전에 다시 잰다. 어긋나면
   상태를 `aborted` 로 적고 멈춘다 — 자동 복구는 없다(쓰기를 멈춘 뒤 뜬 덤프로 되돌려 처음부터).
 """
 
@@ -356,7 +356,7 @@ def _runs_to_krw(m: _Models, ratio: Decimal) -> None:
         last = batch[-1][0]
 
 
-# ── `kit_ai.0007_drop_krw` 의 가드 ──────────────────────────────────────────
+# ── `kit_ai.0008_drop_krw` 의 가드 ──────────────────────────────────────────
 
 
 def drop_guard(apps: Apps, schema_editor: Any) -> None:  # Any: 마이그레이션 SchemaEditor

@@ -185,8 +185,10 @@ class KitCache(Protocol):
 
     def delete(self, key: str) -> None: ...
 
-    def incr(self, key: str, *, ttl: float) -> int:
-        """원자 증가 → 증가한 값. 키가 새로 생길 때만 `ttl` 을 건다(고정 창 한도 카운터)."""
+    def incr(self, key: str, *, ttl: float, by: int = 1) -> int:
+        """원자 증가(`by` 만큼, 음수면 되돌림) → 증가한 값. 키가 새로 생길 때만 `ttl` 을 건다(고정
+        창
+        한도 카운터)."""
         ...
 
 

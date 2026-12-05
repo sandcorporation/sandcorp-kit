@@ -85,7 +85,7 @@ SANDCORP_KIT["ADAPTERS"] = {"ai.provider": {
 - 실패: 응답 온 오류는 받은 usage 만큼(없으면 0). 보낸 뒤 응답을 잃으면(`effect=possible`) `charge_reserved=True` 로 예약액 전부 확정. 요청이 나가지 않았으면(`effect=none` — 연결 실패·사설 주소·http 주소 등) `usage.release` 로 전액 돌려주고 비용 0. 대체 모델로 넘어가면 새로 예약한다.
 - 만료: 시한(예약 TTL, 기본 15분)이 지나도 정산이 안 온 예약은 `usage.expire` 가 예약액으로 확정하고, `usage.reservation.expired` 구독(`budget.expire_run`)이 그 예약의 열린 `AiRun` 을 `error`(`unsettled`, 비용 = 예약액)로 닫는다. 잠금 순서는 예약 행 → `AiRun`. 옛 주기 작업 `ai.settle_stale` 은 없다.
 - 표시 환산 `*_krw` 는 설정 `USAGE["DISPLAY_KRW_PER_USD"]` 가 있을 때만 응답에 더한다.
-- 옛 원화 데이터(`AiRun.cost_krw`·`reserved_krw`·`AiBudget`)는 `kit_usage.0002_from_ai`(KRW → USD, `USAGE["MIGRATE_KRW_PER_USD"]`, **멈춘 배포 전용**)가 `AiRun.cost_usd` 와 카운터 `ai.monthly.cost` 로 옮기고 `kit_ai.0007_drop_krw` 가 직전 가드(옛 쓰기 흔적이 있으면 `aborted` 로 멈춤) 뒤 칸·표를 지운다. 배포 순서·비율·되돌림·복구는 spec/modules/usage.md 「ai 데이터 이전」.
+- 옛 원화 데이터(`AiRun.cost_krw`·`reserved_krw`·`AiBudget`)는 `kit_ai.0007_usage_from_ai`(KRW → USD, `USAGE["MIGRATE_KRW_PER_USD"]`, **멈춘 배포 전용**)가 `AiRun.cost_usd` 와 카운터 `ai.monthly.cost` 로 옮기고 `kit_ai.0008_drop_krw` 가 직전 가드(옛 쓰기 흔적이 있으면 `aborted` 로 멈춤) 뒤 칸·표를 지운다. 배포 순서·비율·되돌림·복구는 spec/modules/usage.md 「ai 데이터 이전」.
 - 벡터: `spec/vectors/ai/cost.json`.
 - 전이표 `ai.budget.AI_RUNS`(spec/modules/core.md 「상태 전이표」, 벡터 [`vectors/ai/transitions.json`](../vectors/ai/transitions.json)): 생성 `pending`·`budget_exceeded`(`reserve` — `check_initial`), `settle_ok`·`settle_refused`·`settle_error` 는 출발 상태 조건 없이 guard `settled_at IS NULL` 만(두 번째 정산은 0행 → `settle` 이 거짓). 만료 구독(`expire_run`)은 `settle_error` 를 부른다. 다른 도착 상태로 `settle` 하면 `KitConfigError`.
 

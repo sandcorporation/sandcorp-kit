@@ -451,3 +451,25 @@ def test_lowering_a_soft_limit_alerts_when_the_count_is_already_over(hanbit: Ten
         with with_tenant(hanbit), received(limit_warned) as seen:
             counters.consume(ENTRY_HTTP, "chat")
     assert len(seen) == 1
+
+
+def test_an_omitted_mode_is_read_from_the_locked_row_not_from_before_the_lock(
+    hanbit: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """다른 관리자가 잠금 전에 hard 로 바꾸면(결정적 겹침) 모드를 생략한 변경이 hard 를 지킨다."""
+    other = human(hanbit, "usage.manage")
+    real = limits.effective
+    flipped: list[bool] = []
+
+    def effective_then_other_admin_flips_to_hard(rule_key: str) -> Any:
+        found = real(rule_key)  # 이 호출이 읽은 모드는 soft(코드 값)다
+        if not flipped:
+            flipped.append(True)
+            limits.set_limit(other, rule_key, limit=3, mode="hard", reason="다른 관리자")
+        return found
+
+    with usage_rules(CALL), with_tenant(hanbit):
+        monkeypatch.setattr(limits, "effective", effective_then_other_admin_flips_to_hard)
+        row = limits.set_limit(other, "llm.tenant.day", limit=7, reason="한도만")
+        assert (row.limit, row.mode) == (7, "hard")
+        assert UsageLimit.objects.get(rule_key="llm.tenant.day").mode == "hard"

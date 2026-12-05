@@ -205,3 +205,44 @@ def test_opposite_lock_orders_deadlock_into_a_transient_and_the_winner_commits(
         assert sorted(type(r).__name__ for r in results) == ["NoneType", "Transient"]
         assert _counters() == {"a.tenant.day": (0, 1), "b.tenant.day": (0, 1)}
         assert UsageReservation.objects.filter(status="open").count() == 1
+
+
+def test_record_and_settle_overlap_without_deadlock(hanbit: Tenant) -> None:
+    """`record` 와 `settle` 이 같은 카운터·같은 버킷 행(이미 있는 행)을 두고 결정적으로 겹친다 —
+    둘 다 카운터 → 버킷 순서라 교착이 없다. 장벽: `settle` 이 카운터를 쥔 채 버킷으로 가기 직전,
+    `record` 가 카운터(옛 순서라면 이미 쥔 버킷 뒤)로 가기 직전에 만난다."""
+    from unittest.mock import patch
+
+    from sandcorp_kit.usage import counters, reservation
+
+    rule = Rule("llm.tokens.day", limit=1000, measure="tokens")
+    meet = threading.Barrier(2)
+    real_bucket, real_observe = reservation._settle_bucket, counters.observe
+
+    def settle_bucket(*args: Any, **kwargs: Any) -> Any:
+        meet.wait(WAIT)
+        return real_bucket(*args, **kwargs)
+
+    def observe(*args: Any, **kwargs: Any) -> Any:
+        meet.wait(WAIT)
+        return real_observe(*args, **kwargs)
+
+    def record() -> None:
+        service.record(principal(hanbit), call_type="chat", model=MODEL, usage=Usage(input=5))
+
+    with usage_rules(rule), use_clock(FixedClock(NOON)), with_tenant(hanbit):
+        service.record(principal(hanbit), call_type="chat", model=MODEL, usage=Usage(input=1))
+        held = _reserve(hanbit, Amounts(tokens=100))
+        with (
+            patch.object(reservation, "_settle_bucket", settle_bucket),
+            patch.object(counters, "observe", observe),
+        ):
+            results = _run(
+                hanbit,
+                [lambda: service.settle(held, Usage(input=40)), record],
+                retry=False,
+            )
+        assert results == [None, None]
+        assert _counters() == {"llm.tokens.day": (46, 0)}
+        bucket = UsageBucket.objects.get()
+        assert (bucket.requests, bucket.input_tokens) == (3, 46)

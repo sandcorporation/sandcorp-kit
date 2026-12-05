@@ -1,5 +1,5 @@
-"""ai 원화 데이터의 USD 이전 — `kit_usage.0002_from_ai`(앞·되돌림)와
-`kit_ai.0007_drop_krw`(design.md M5 「M17 합침」 시험 ⓐ–ⓖ). 실제 DB 에서 `MigrationExecutor` 로
+"""ai 원화 데이터의 USD 이전 — `kit_ai.0007_usage_from_ai`(앞·되돌림)와
+`kit_ai.0008_drop_krw`(design.md M5 「M17 합침」 시험 ⓐ–ⓖ). 실제 DB 에서 `MigrationExecutor` 로
 옛 원화 모양(0006 상태)에 행을 심고 앞뒤로 돈다.
 마이그레이션마다 그것의 조상만으로 만든 상태에서 돌려 CPU 를 아낀다
 (전체 상태를 그리면 1초를 넘는다)."""
@@ -25,8 +25,8 @@ from sandcorp_kit.usage import from_ai
 pytestmark = pytest.mark.django_db(transaction=True)
 
 LINK = ("kit_ai", "0006_usage_link")
-FROM_AI = ("kit_usage", "0002_from_ai")
-DROP = ("kit_ai", "0007_drop_krw")
+FROM_AI = ("kit_ai", "0007_usage_from_ai")
+DROP = ("kit_ai", "0008_drop_krw")
 RULE = "ai.monthly.cost"
 RATIO = Decimal("1400")
 D = Decimal
@@ -65,7 +65,7 @@ def _wipe() -> None:
 
 @pytest.fixture
 def old_shape() -> Iterator[Any]:  # Any: 이력 모델 apps
-    """옛 원화 모양(0006 상태·0002·0007 안 돌림)의 이력 모델 apps. 끝나면 끝점으로 되돌린다."""
+    """옛 원화 모양(0006 상태·0007·0008 안 돌림)의 이력 모델 apps. 끝나면 끝점으로 되돌린다."""
     _unapply(DROP, FROM_AI)
     apps = MigrationExecutor(connection).loader.project_state(FROM_AI, at_end=False).apps
     try:
@@ -340,7 +340,7 @@ def test_backward_uses_the_stored_ratio_and_stops_when_the_setting_differs(
     with ratio_setting(1500), pytest.raises(RuntimeError, match=r"저장된 1400"):
         _unapply(FROM_AI)
     assert m.counter.objects.filter(rule_key=RULE).count() == 3  # 아무것도 안 바뀌었다
-    m.budget.objects.all().delete()  # 0007 을 돌린 뒤의 모양
+    m.budget.objects.all().delete()  # 0008 을 돌린 뒤의 모양
     with ratio_setting():
         _unapply(FROM_AI)
     assert m.counter.objects.count() == 0
@@ -384,7 +384,7 @@ def test_aborted_state_stops_the_forward_run(
     assert m.counter.objects.count() == 0
 
 
-# ⓕ 0007 직전 검사 ─────────────────────────────────────────────────────────
+# ⓕ 0008 직전 검사 ─────────────────────────────────────────────────────────
 
 
 def test_drop_removes_the_old_columns_and_table_after_a_clean_copy(
@@ -519,7 +519,7 @@ def test_backward_restores_krw_within_the_tolerance_and_removes_only_what_moved(
         expires_at=datetime(2026, 3, 5, tzinfo=UTC),
     )
     m.run.objects.filter(cost_krw=D("1000")).update(usage_reservation_id=moved.pk)
-    m.budget.objects.all().delete()  # 0007 을 돌린 뒤의 모양 — 되돌림이 칸·표를 다시 만든 상태
+    m.budget.objects.all().delete()  # 0008 을 돌린 뒤의 모양 — 되돌림이 칸·표를 다시 만든 상태
     with ratio_setting(RATIO):
         _unapply(FROM_AI)
     for run in m.run.objects.all():
@@ -557,7 +557,7 @@ def test_backward_stops_while_an_ai_reservation_is_open(
         _unapply(FROM_AI)
     assert m.counter.objects.filter(rule_key=RULE).count() == 3
     assert m.state.objects.count() == 2
-    assert m.budget.objects.count() == 3  # 0007 을 안 돌렸으니 옛 표 그대로
+    assert m.budget.objects.count() == 3  # 0008 을 안 돌렸으니 옛 표 그대로
 
 
 def test_backward_stops_when_the_budget_month_already_exists(
@@ -569,27 +569,58 @@ def test_backward_stops_when_the_budget_month_already_exists(
     with ratio_setting(RATIO):
         _apply(FROM_AI)
     with pytest.raises(RuntimeError, match=r"AiBudget 행 3개가 이미 있다"):
-        _unapply(FROM_AI)  # 0007 을 안 돌려 옛 표가 남아 있다 — 덮지 않고 멈춘다
+        _unapply(FROM_AI)  # 0008 을 안 돌려 옛 표가 남아 있다 — 덮지 않고 멈춘다
     assert m.counter.objects.filter(rule_key=RULE).count() == 3
 
 
-def test_forward_again_gives_the_same_result(
+ODD_RATIO = Decimal("1399.99")  # 나누어 떨어지지 않는 비율 — 왕복의 올림이 드러난다
+
+
+def test_a_real_round_trip_rounds_up_by_at_most_one_micro_dollar_per_row(
     old_shape: Any, tenants: tuple[Tenant, Tenant]
 ) -> None:
+    """실제 그래프로 왕복한다 — 앞(0007) → 칸 삭제(0008) → 칸 재생성(0008 되돌림) → 되돌림(0007) →
+    다시 앞. 되돌림은 비상 길이고 정본 복구는 덤프이므로 계약은 「왕복마다 행당 최대 1 마이크로달러
+    올림」이다."""
     a, b = tenants
     m = _models(old_shape)
     _seed(m, a, b)
-    with ratio_setting(RATIO):
-        _apply(FROM_AI)
+    with ratio_setting(ODD_RATIO):
+        _apply(FROM_AI, DROP)
         first_usd = dict(m.run.objects.values_list("pk", "cost_usd"))
-        first_counters = sorted(m.counter.objects.values_list("tenant_id", "window_key", "used"))
-        m.budget.objects.all().delete()  # 0007 을 돌린 뒤의 모양 — 되돌림이 새로 만든다
-        _unapply(FROM_AI)
-        m.run.objects.update(cost_usd=0)  # 0006 도 되돌렸다 다시 올린 모양
+        first_used = {
+            (c.tenant_id, c.window_key): c.used for c in m.counter.objects.filter(rule_key=RULE)
+        }
+        _unapply(DROP)  # 0008 되돌림이 칸을 0 으로 다시 만든다 — 원래 cost_krw 는 남지 않는다
+        assert not m.run.objects.exclude(cost_krw=0).exists()
+        _unapply(FROM_AI)  # 0007 되돌림이 USD 에서 원화를 다시 낸다(올림)
         _apply(FROM_AI)
-    assert dict(m.run.objects.values_list("pk", "cost_usd")) == first_usd
-    counters = sorted(m.counter.objects.values_list("tenant_id", "window_key", "used"))
-    assert counters == first_counters
+    micro = D("0.000001")
+    again_usd = dict(m.run.objects.values_list("pk", "cost_usd"))
+    assert again_usd.keys() == first_usd.keys()
+    for pk, first in first_usd.items():
+        assert first <= again_usd[pk] <= first + micro
+    again_used = {
+        (c.tenant_id, c.window_key): c.used for c in m.counter.objects.filter(rule_key=RULE)
+    }
+    assert again_used.keys() == first_used.keys()
+    for key, first_value in first_used.items():
+        assert first_value <= again_used[key] <= first_value + 1
+    # 올림이 실제로 일어난다(이 비율에서 한 칸 이상) — 열을 건너뛰면 보이지 않는 값이다
+    assert again_usd != first_usd or again_used != first_used
+
+
+def test_kit_usage_migrations_do_not_depend_on_kit_ai() -> None:
+    """`kit_usage` 만 깐 DB 에 나중에 `kit_ai` 를 더해도 이력이 어긋나지 않으려면 `kit_usage` 의
+    의존이 `INSTALLED_APPS` 에 따라 바뀌면 안 된다 — 이전은 `kit_ai` 쪽 마이그레이션이다."""
+    loader = MigrationExecutor(connection).loader
+    usage = {key: mig for key, mig in loader.disk_migrations.items() if key[0] == "kit_usage"}
+    assert usage and ("kit_usage", "0002_from_ai") not in usage
+    for mig in usage.values():
+        assert all(app != "kit_ai" for app, _ in mig.dependencies)
+    ai = loader.disk_migrations[FROM_AI]
+    assert set(ai.dependencies) == {LINK, ("kit_usage", "0001_initial")}
+    loader.check_consistent_history(connection)
 
 
 def test_backward_without_a_state_row_needs_the_setting(

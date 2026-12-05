@@ -1,6 +1,7 @@
 """데모 시나리오 — 옛 원화 모양으로 쌓인 한 달치 ai 데이터를 USD 로 옮긴 뒤 같은 달 합이 맞는다.
 
-멈춘 배포에서 `migrate` 가 `kit_usage.0002_from_ai`(KRW → USD)와 `kit_ai.0007_drop_krw` 를 돌린다.
+멈춘 배포에서 `migrate` 가 `kit_ai.0007_usage_from_ai`(KRW → USD)와
+`kit_ai.0008_drop_krw` 를 돌린다.
 원장이 보는 이번 달 예산(`/kit/ai/budget`)의 `spent_usd` 는 같은 달 실행 기록(`/kit/ai/runs`)의
 `cost_usd` 합과 같고, 원화 칸(`spent_krw`)은 표시 환율로 곱한 값이다.
 """
@@ -24,8 +25,8 @@ from tests.people import login, member
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-FROM_AI = ("kit_usage", "0002_from_ai")
-DROP = ("kit_ai", "0007_drop_krw")
+FROM_AI = ("kit_ai", "0007_usage_from_ai")
+DROP = ("kit_ai", "0008_drop_krw")
 HANBIT = {"X-Tenant": "hanbit"}
 NOON = datetime(2026, 3, 10, 3, 0, tzinfo=UTC)  # 서울 12:00
 D = Decimal
