@@ -10,7 +10,6 @@ from __future__ import annotations
 from typing import Any, cast
 
 import pytest
-from django.core.management import call_command
 from django.test import Client
 
 from sandcorp_kit.commerce import catalog
@@ -19,6 +18,7 @@ from sandcorp_kit.commerce.service import create_order
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import Rejected
 from sandcorp_kit.core.models import Tenant
+from tests.lean_seed import lean_demo_seed
 from tests.payments_helpers import principal
 from tests.shared_rows import shared_fixture
 
@@ -28,7 +28,7 @@ HANBIT = {"X-Tenant": "hanbit"}
 
 
 def _build() -> Tenant:
-    call_command("demo_seed", password="pw-for-test")
+    lean_demo_seed("pw-for-test")
     return Tenant.objects.get(slug="hanbit")
 
 
@@ -50,7 +50,7 @@ def _login(username: str) -> Client:
 
 
 def test_seed_makes_book_with_two_axes_and_pen_without_options(hanbit: Tenant) -> None:
-    call_command("demo_seed", password="pw-for-test")  # 다시 돌려도 같다
+    lean_demo_seed("pw-for-test")  # 다시 돌려도 같다
     with with_tenant(hanbit):
         book = Product.objects.get(name="수학 교재")
         pen = Product.objects.get(name="볼펜")
@@ -70,8 +70,8 @@ def test_seed_adds_products_to_a_demo_database_that_already_has_courses(hanbit: 
         for model in (SkuValue, Sku, OptionValue, OptionAxis, Product):
             model.objects.all().delete()  # 수업은 있고 상품만 없는 기존 데모 DB
         assert Product.objects.count() == 0
-    call_command("demo_seed", password="pw-for-test")
-    call_command("demo_seed", password="pw-for-test")
+    lean_demo_seed("pw-for-test")
+    lean_demo_seed("pw-for-test")
     with with_tenant(hanbit):
         assert sorted(Product.objects.values_list("name", flat=True)) == ["볼펜", "수학 교재"]
         assert Sku.objects.count() == 5

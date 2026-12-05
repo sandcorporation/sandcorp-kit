@@ -10,8 +10,11 @@ from django.db.migrations.migration import Migration
 Plan = list[tuple[Migration, bool]]
 
 
-def rollback(executor: MigrationExecutor, targets: list[tuple[str, str]]) -> Plan:
+def rollback(
+    executor: MigrationExecutor, targets: list[tuple[str, str | None]], done: Plan | None = None
+) -> Plan:
     """`targets` 까지 되돌린다 — 마이그레이션마다 그 조상만으로 만든 직전 상태에서 되돌린다.
+    `done` 을 주면 되돌린 것을 거기에 바로 쌓는다(중간에 못 되돌려 멈춰도 `restore` 할 수 있다).
 
     `executor.migrate` 는 프로젝트 전체 마이그레이션의 상태를 모델로 다 그려(렌더) CPU 가 1초 넘게
     든다(`sqlmigrate --backwards` 와 같은 방식으로 줄인다)."""
@@ -20,6 +23,8 @@ def rollback(executor: MigrationExecutor, targets: list[tuple[str, str]]) -> Pla
         assert backwards
         before = executor.loader.project_state((migration.app_label, migration.name), at_end=False)
         executor.unapply_migration(before, migration)
+        if done is not None:
+            done.append((migration, backwards))
     return plan
 
 

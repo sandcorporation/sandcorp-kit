@@ -6,6 +6,8 @@ import pytest
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 
+from tests.migration_helpers import restore, rollback
+
 pytestmark = pytest.mark.django_db(transaction=True)
 
 TABLES = {
@@ -23,14 +25,11 @@ def _tables() -> set[str]:
 
 
 def test_initial_migration_rolls_back_and_forward() -> None:
-    executor = MigrationExecutor(connection)
     assert _tables() == TABLES
-    executor.migrate([("kit_usage", None)])  # kit_usage 에 기대는 kit_ai 0006~ 도 함께 되돌아간다
+    # kit_usage 에 기대는 kit_ai 0006~ 도 함께 되돌아간다
+    plan = rollback(MigrationExecutor(connection), [("kit_usage", None)])
     try:
         assert _tables() == set()
-        executor.loader.build_graph()
-        executor.migrate([("kit_usage", "0001_initial")])
-        assert _tables() == TABLES
     finally:
-        executor.loader.build_graph()  # 되돌린 앱 전부 끝점으로(post_migrate 신호 없이 — CPU)
-        executor.migrate(list(executor.loader.graph.leaf_nodes()))
+        restore(plan)  # 되돌린 앱 전부 끝점으로(post_migrate 신호 없이 — CPU)
+    assert _tables() == TABLES

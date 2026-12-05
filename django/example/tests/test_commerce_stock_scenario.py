@@ -28,6 +28,7 @@ from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import NotPermitted
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.payments import fake
+from tests.lean_seed import lean_demo_seed
 from tests.payments_helpers import principal
 from tests.shared_rows import shared_fixture
 
@@ -38,7 +39,7 @@ PW = "pw-for-test"
 
 
 def _build() -> Tenant:
-    call_command("demo_seed", password=PW)
+    lean_demo_seed(PW)
     return Tenant.objects.get(slug="hanbit")
 
 

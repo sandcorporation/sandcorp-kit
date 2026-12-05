@@ -26,6 +26,7 @@ from sandcorp_kit.inquiry.models import Inquiry
 from sandcorp_kit.notify.models import Message
 from sandcorp_kit.privacy import access
 from sandcorp_kit.privacy.models import AccessLog
+from tests.lean_seed import lean_demo_seed
 from tests.people import login
 from tests.shared_rows import shared_fixture
 
@@ -61,7 +62,7 @@ def _legacy() -> list[LegacyInquiry]:
 
 
 def _build_seeded() -> list[LegacyInquiry]:
-    call_command("demo_seed", password="pw-for-test")
+    lean_demo_seed("pw-for-test")
     return _legacy()
 
 

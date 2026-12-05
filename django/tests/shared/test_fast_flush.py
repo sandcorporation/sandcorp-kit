@@ -79,8 +79,6 @@ def test_fast_flush_leaves_the_state_a_full_flush_leaves() -> None:
 @pytest.mark.parametrize(
     "statement",
     [
-        'CREATE TABLE "scratch" (id int)',
-        'ALTER TABLE "kit_core_tenant" ADD COLUMN scratch int',
         'TRUNCATE "kit_core_tenant"',
         'COPY "kit_core_tenant" FROM STDIN',
         'WITH moved AS (DELETE FROM "kit_core_tenant" RETURNING *) SELECT 1',
@@ -159,3 +157,65 @@ def test_writes_from_another_thread_connection_are_tracked() -> None:
     assert tracker.tables == {"kit_core_tenant"}
     assert kit.fast_flush(connection, tracker) is True
     assert not Tenant.objects.filter(slug="from-thread").exists()
+
+
+def _run(sql: str) -> None:
+    with connection.cursor() as cursor:
+        cursor.execute(sql)
+
+
+@pytest.mark.skipif(
+    connection.vendor not in ("postgresql", "mysql"), reason="빠른 비우기는 PG·MySQL"
+)
+def test_ddl_that_leaves_the_shape_as_found_still_gets_the_fast_flush() -> None:
+    kit = _conftest()
+    tracker = _tracked(kit)
+    _run('CREATE TABLE "kit_scratch" (id int)')
+    _run('ALTER TABLE "kit_core_tenant" ADD COLUMN scratch int')
+    _run('ALTER TABLE "kit_core_tenant" DROP COLUMN scratch')
+    _run('DROP TABLE "kit_scratch"')
+    Tenant.objects.create(slug="ddl-a", name="돌려놓은 DDL")
+    connection.execute_wrappers.remove(tracker)
+
+    assert tracker.exact and tracker.ddl
+    assert kit.fast_flush(connection, tracker) is True
+    assert not Tenant.objects.filter(slug="ddl-a").exists()
+
+
+@pytest.mark.skipif(
+    connection.vendor not in ("postgresql", "mysql"), reason="빠른 비우기는 PG·MySQL"
+)
+@pytest.mark.parametrize(
+    "change, undo",
+    [
+        ('CREATE TABLE "kit_scratch" (id int)', 'DROP TABLE "kit_scratch"'),
+        (
+            'ALTER TABLE "kit_core_tenant" ADD COLUMN scratch int',
+            'ALTER TABLE "kit_core_tenant" DROP COLUMN scratch',
+        ),
+    ],
+)
+def test_ddl_that_changes_the_shape_goes_to_a_full_flush(change: str, undo: str) -> None:
+    kit = _conftest()
+    tracker = _tracked(kit)
+    _run(change)
+    connection.execute_wrappers.remove(tracker)
+    try:
+        assert kit.fast_flush(connection, tracker) is False
+    finally:
+        _run(undo)
+
+
+@pytest.mark.skipif(
+    connection.vendor not in ("postgresql", "mysql"), reason="빠른 비우기는 PG·MySQL"
+)
+def test_a_migration_record_left_changed_goes_to_a_full_flush() -> None:
+    kit = _conftest()
+    tracker = _tracked(kit)
+    tracker(lambda *args: None, "DELETE FROM django_migrations WHERE false", (), False, {})
+    assert tracker.migrations and tracker.tables == set()
+    connection.execute_wrappers.remove(tracker)
+    assert kit.fast_flush(connection, tracker) is True  # 행 수 그대로 — 쓴 것으로 치지 않는다
+
+    kit._flush.applied = (kit._flush.applied or 0) + 1  # 시작보다 적게 남은 것처럼
+    assert kit.fast_flush(connection, tracker) is False

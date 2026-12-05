@@ -452,9 +452,11 @@ def _cached_django_model_check(django_test_environment: None) -> Generator[None]
 # `transaction=True` 시험은 끝에 전 테이블 TRUNCATE 와 post_migrate(ContentType·권한 다시 만들기)를
 # 돈다 — 시험당 약 70ms. 시험 중 모든 연결의 `execute_wrapper` 로 쓴 표(INSERT·UPDATE·DELETE)를 모아
 # 끝에서 그 표만 DELETE 하고, 아래 어느 하나면 지금까지 하던 전체 flush 로 돌아간다(상태는 늘 같다):
-#  - 해석 못 한 문장·DDL·COPY·여러 DB·`reset_sequences`·`serialized_rollback`·`available_apps`
+#  - 해석 못 한 문장·COPY·여러 DB·`reset_sequences`·`serialized_rollback`·`available_apps`
 #    ·PostgreSQL/MySQL 밖
-#  - 시작 때 이미 행이 있던 표(ContentType·권한·전역 역할·마이그레이션 자료)를 시험이 썼다
+#  - DDL(CREATE·ALTER·DROP)을 돌렸는데 끝난 뒤 표·칸 모양이 시작 때와 다르다(마이그레이션 되돌림
+#    시험이 제 자리로 돌려놓았으면 쓴 표만 비운다. `django_migrations` 에 쓴 것은 행 수를 대조한다)
+#  - 시작 때 이미 행이 있던 표(ContentType·권한·전역 역할)를 시험이 썼다
 #  - 비운 뒤 확인(표마다 EXISTS·시작 때 행 수 대조 질의 하나)이 어긋났다 — 추적이 놓친 쓰기
 # 전체 flush 를 돈 뒤에는 시작 상태를 다음 시험에서 다시 잰다.
 _FLUSH_READ = re.compile(
@@ -465,6 +467,7 @@ _FLUSH_WRITE = re.compile(
     r"^\s*(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+(?:ONLY\s+)?[`\"]?(\w+)[`\"]?(?=[\s(]|$)",
     re.I,
 )
+_FLUSH_DDL = re.compile(r"^\s*(?:CREATE|ALTER|DROP)\b", re.I)
 flush_stats = {"fast": 0, "full": 0, "fallback": 0}
 
 
@@ -474,6 +477,8 @@ class _WriteTracker:
     def __init__(self) -> None:
         self.tables: set[str] = set()
         self.exact = True
+        self.migrations = False  # 마이그레이션 적용 기록(`django_migrations`)을 썼다
+        self.ddl = False  # DDL 을 돌렸다 — 끝난 뒤 표·칸 모양이 시작과 같아야 쓴 표만 비운다
         self.active = True
 
     def __call__(self, execute: Any, sql: Any, params: Any, many: bool, context: Any) -> Any:
@@ -481,7 +486,12 @@ class _WriteTracker:
             text = sql if isinstance(sql, str) else str(sql)
             found = _FLUSH_WRITE.match(text)
             if found:
-                self.tables.add(found.group(1))
+                if found.group(1) == "django_migrations":
+                    self.migrations = True  # 모델 표가 아니다 — 끝에서 행 수만 대조
+                else:
+                    self.tables.add(found.group(1))
+            elif _FLUSH_DDL.match(text):
+                self.ddl = True
             elif not _FLUSH_READ.match(text):
                 self.exact = False
         return execute(sql, params, many, context)
@@ -490,6 +500,8 @@ class _WriteTracker:
 class _FlushState:
     tables: list[str] | None = None  # 모델 표 이름(DDL 을 보면 다시 잰다)
     baseline: dict[str, int] | None = None  # 시험 시작 때 행이 있던 표 → 행 수
+    schema: frozenset[tuple[Any, ...]] | None = None  # 시작 때 (표, 칸, 형, NULL 허용) 모음
+    applied: int | None = None  # 시작 때 적용된 마이그레이션 수
 
 
 _flush = _FlushState()
@@ -520,6 +532,23 @@ def _mismatches(connection: Any, names: list[str], baseline: dict[str, int]) -> 
         return [row[0] for row in cursor.fetchall()]
 
 
+def _schema(connection: Any) -> frozenset[tuple[Any, ...]]:
+    """지금 DB 의 표·칸 모양 — DDL 시험이 제 자리로 돌려놓았는지 대조한다."""
+    where = "DATABASE()" if connection.vendor == "mysql" else "current_schema()"
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT table_name, column_name, data_type, is_nullable "
+            f"FROM information_schema.columns WHERE table_schema = {where}"
+        )
+        return frozenset(tuple(row) for row in cursor.fetchall())
+
+
+def _applied_count(connection: Any) -> int:
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT COUNT(*) FROM django_migrations")
+        return int(cursor.fetchone()[0])
+
+
 def _flush_start(connection: Any) -> None:
     """시험 시작: 표 목록·시작 상태(행이 있던 표와 행 수)를 알아 둔다."""
     if _flush.tables is None:
@@ -529,6 +558,8 @@ def _flush_start(connection: Any) -> None:
         _flush.baseline = None
     if _flush.baseline is None:
         _flush.baseline = _counts(connection, _flush.tables)
+        _flush.schema = _schema(connection)
+        _flush.applied = _applied_count(connection)
 
 
 def fast_flush(connection: Any, tracker: _WriteTracker) -> bool:
@@ -539,14 +570,17 @@ def fast_flush(connection: Any, tracker: _WriteTracker) -> bool:
         or baseline is None
         or not tracker.exact
         or connection.vendor not in ("postgresql", "mysql")
-        or not tracker.tables <= set(names)
+        or not (tracker.tables <= set(names) or tracker.ddl)
         or tracker.tables & set(baseline)
+        or (tracker.ddl and _schema(connection) != _flush.schema)
+        or (tracker.migrations and _applied_count(connection) != _flush.applied)
     ):
         return False
     from django.db import transaction
 
     quote = connection.ops.quote_name
-    targets = sorted(tracker.tables)
+    # DDL 을 돌렸고 모양이 시작과 같으면 시작에 없던 표는 지금도 없다 — 시작에 있던 표만 비운다
+    targets = sorted(tracker.tables & set(names))
     if targets:
         with connection.cursor() as cursor:
             if connection.vendor == "mysql":
@@ -587,7 +621,7 @@ def _teardown_with_fast_flush(original: Any) -> Any:
             flush_stats["fallback"] += 1
         else:
             flush_stats["full"] += 1
-        _flush.tables = _flush.baseline = None
+        _flush.tables = _flush.baseline = _flush.schema = _flush.applied = None
         original(self)
 
     return _fixture_teardown
