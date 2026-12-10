@@ -41,7 +41,13 @@ def api(http: FakeHttp, **options: object) -> SlackHttpApi:
     )
 
 
-PATHS = ("/api/oauth.v2.access", "/api/chat.postMessage", "/api/chat.update", "/api/users.info")
+PATHS = (
+    "/api/oauth.v2.access",
+    "/api/chat.postMessage",
+    "/api/chat.update",
+    "/api/chat.postEphemeral",
+    "/api/users.info",
+)
 
 
 def serve(http: FakeHttp, root: str) -> FakeHttp:
@@ -111,6 +117,28 @@ def test_changed_root_is_used_by_screen_oauth_post_and_users_info() -> None:
     assert header(post, "authorization") == f"Bearer {TOKEN}"
     assert header(info, "authorization") == f"Bearer {TOKEN}"
     assert TOKEN not in str(oauth.headers) + oauth.body.decode()
+
+
+def test_post_ephemeral_goes_to_the_root_with_the_bot_token_and_maps_errors() -> None:
+    root = "https://slack-fake.example:8443"
+    http = FakeHttp([ok(message_ts="1.1"), failed("user_not_in_channel"), failed("invalid_auth")])
+    serve(http, root)
+    adapter = api(http, API_BASE=root)
+    adapter.post_ephemeral(TOKEN, "C0001", "U1", "연결된 계정이 없습니다.")
+    [seen] = http.requests
+    assert seen.url == f"{root}/api/chat.postEphemeral"
+    assert header(seen, "authorization") == f"Bearer {TOKEN}"
+    assert json.loads(seen.body) == {
+        "channel": "C0001",
+        "user": "U1",
+        "text": "연결된 계정이 없습니다.",
+    }
+    with pytest.raises(Rejected) as rejected:
+        adapter.post_ephemeral(TOKEN, "C0001", "U2", "x")
+    assert rejected.value.code == "slack_error"
+    with pytest.raises(NotPermitted) as denied:
+        adapter.post_ephemeral(TOKEN, "C0001", "U1", "x")
+    assert denied.value.code == "slack_auth_invalid" and TOKEN not in str(denied.value)
 
 
 def test_local_http_root_needs_the_outbound_allow_list_too() -> None:

@@ -82,6 +82,7 @@
 | `slack/signature.json` | Slack v0 서명 — 맞음·틀림·±300초 창 경계·머리 없음/모양 틀림(키·시각·본문·`valid_now` 서명은 Slack 공식 문서 예시 그대로, 나머지 서명은 거기서 파생) | `django/tests/slack/test_vectors_slack.py` |
 | `slack/transitions.json` | SlackInstallation 전이표 `as_table()` | `django/tests/slack/test_slack_oauth.py` |
 | `slack/block-actions.json` | interactivity `block_actions` → 테넌트(`team.id` 로만)·Outbox 한 줄·무시·거부 | `django/tests/slack/test_vectors_slack.py` |
+| `slack/link-denied.json` | 사람 잇기 — 이어짐 또는 거부 이유·본인에게만 보이는 글(계정 유무를 가르지 않음) | `django/tests/slack/test_slack_denials.py` |
 
 ### `core/tenant-isolation.json`
 
@@ -232,6 +233,10 @@ MCP 벡터는 규격 판 폴더(`mcp/<판>/`) 아래에 둔다 — `vector` 값�
 ### `slack/block-actions.json`
 
 `fixtures`: `tenants`(slug 목록)·`installations`(`tenant`·`team_id`). 사례: `payload`(객체 — 실행기가 `payload=<JSON>` 폼 본문으로 서명해 보낸다) 또는 `raw_payload`(문자열 그대로). `expect`: `outbox`(`null` 또는 `{topic, tenant, idempotency_key, payload}` 한 줄)·`absent`(Outbox 행 어디에도 없어야 할 글자)·`security`(남아야 할 보안 기록 action)·`error`+`status`(거부). 응답은 늘 빈 본문 200 이고 오류일 때만 위 `error`.
+
+### `slack/link-denied.json`
+
+`fixtures`: `tenants`·`installation`(`tenant`·`team_id`·`channel`·`slack_user_id`). 사례: `slack_user`(`users.info` 가 줄 사용자: `email`(없으면 null)·`restricted`·`ultra_restricted`·`deleted`·`bot`)·`user_team`(눌린 본문의 `user.team_id`, 기본 설치 team)·`members`(앱 쪽 멤버: `email`·`tenant`(기본 `hanbit`)·`membership`(기본 `active`)·`user_active`(기본 참)). `expect`: `{"linked": true}`(처리기 한 번) 또는 `{"reason", "ephemeral"}`(처리기 0회·`slack.link_denied` 의 `meta.reason`·누른 사람에게만 보이는 글 하나).
 
 ### `commerce/request-bodies.json`·`payments/request-bodies.json`
 

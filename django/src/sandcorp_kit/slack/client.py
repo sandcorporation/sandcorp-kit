@@ -33,5 +33,8 @@ class SlackClient:
     def update_message(self, channel: str, ts: str, text: str, blocks: Blocks = ()) -> None:
         slots.api.resolve().update_message(self.installation.secret, channel, ts, text, blocks)
 
+    def post_ephemeral(self, channel: str, user: str, text: str) -> None:
+        slots.api.resolve().post_ephemeral(self.installation.secret, channel, user, text)
+
     def users_info(self, user: str) -> SlackUser:
         return slots.api.resolve().users_info(self.installation.secret, user)

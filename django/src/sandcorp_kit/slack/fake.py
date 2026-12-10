@@ -25,6 +25,15 @@ class FakeMessage:
     updates: int = 0
 
 
+@dataclass(frozen=True, slots=True)
+class Ephemeral:
+    """`chat.postEphemeral` 로 받은 글 하나 — `user` 에게만 보인다."""
+
+    channel: str
+    user: str
+    text: str
+
+
 @dataclass(slots=True)
 class Workspace:
     team_id: str
@@ -33,6 +42,7 @@ class Workspace:
     channels: dict[str, bool] = field(default_factory=dict)
     users: dict[str, SlackUser] = field(default_factory=dict)
     messages: dict[tuple[str, str], FakeMessage] = field(default_factory=dict)
+    ephemerals: list[Ephemeral] = field(default_factory=list)
     fail: list[Exception] = field(default_factory=list)
     seq: int = 0
 
@@ -168,6 +178,14 @@ class FakeSlackApi(Adapter):
         message.text, message.blocks = text, list(blocks)
         message.updates += 1
         CALLS.append(("chat.update", channel, ts))
+
+    def post_ephemeral(self, token: str, channel: str, user: str, text: str) -> None:
+        found = self._open(token)
+        self._channel(found, channel)
+        if user not in found.users:  # Slack: 이 작업 공간 사용자가 아니면 user_not_in_channel
+            raise Rejected("user_not_in_channel", code="slack_error")
+        found.ephemerals.append(Ephemeral(channel, user, text))
+        CALLS.append(("chat.postEphemeral", channel, user))
 
     def users_info(self, token: str, user: str) -> SlackUser:
         found = self._open(token)

@@ -53,6 +53,8 @@ SANDCORP_KIT = {
 
 처리기(Outbox `slack.interaction`, 테넌트 문맥 안 — 먼저 행의 `team_id` 의 연결된 설치가 그 테넌트의 것인지 다시 찾고 아니면 `NotFound` 로 `dead`): ① **사람 잇기** ② `(설치, channel.id, ts)` 로 `SlackCard` 를 찾는다(없으면 거부, 단추 `value` 불신) ③ `posted_at` 이 `STALE_AFTER` 보다 오래되면 「웹에서 여세요」 ephemeral ④ `action_id`(`<접두사>:<동작>`)의 접두사로 처리기를 찾아 부른다 ⑤ 돌려준 상태로 감사 `slack.action`(행위자는 이어 준 멤버 — 처리기가 남기는 감사도 같다)을 쓰고 카드를 다시 그린다. 앱 처리기가 `NotPermitted`·`Rejected`·`Conflict` 를 올리면 그 글을 ephemeral 로, `Transient` 는 Outbox 재시도(8번째 `dead`).
 
+**본인에게만 보이는 답**(`chat.postEphemeral`, 눌린 채널·누른 사람 — 채널 글은 건드리지 않는다): 사람 잇기 거부(아래 「사람 잇기」)·오래된 카드(③, 「오래된 카드입니다. 웹에서 여세요.」)·앱 처리기의 거부 글(비었으면 「처리하지 못했습니다.」, 300자까지). 거부마다 처리기는 0회다. 앱 처리기가 거부로 끝나면 그 처리기가 쓰다 만 것은 되돌린다(처리기 호출만 savepoint) — 감사 `slack.action` 도 카드 다시 그리기도 없다. **글을 못 올려도**(채널·사용자 오류·일시 오류) 행은 `done` 으로 끝난다 — 재시도하면 앱 처리기를 한 번 더 부르게 되므로 삼키고 운영 로그에만 오류 갈래 이름을 남긴다. `STALE_AFTER` 는 `<정수><s|m|h|d>`(기본 `2h`), 틀리면 `KitConfigError`. 사람 잇기가 ③ 보다 먼저라 안 이어진 사람은 카드 나이로 계정 유무를 가를 수 없다.
+
 ## 사람 잇기
 
 모두 맞을 때만 잇는다. 아니면 거부 + ephemeral + 보안 기록 `slack.link_denied`(`meta.reason`).
@@ -63,7 +65,7 @@ SANDCORP_KIT = {
 | `users.info`(봇 토큰)의 `is_restricted`·`is_ultra_restricted` 둘 다 거짓, `deleted`·`is_bot` 아님 | `guest` |
 | 그 메일(대소문자 무시)이 그 테넌트 활성 `Membership` 의 사용자(`get_user_model()`, `get_email_field_name()` 칸·`is_active`) **딱 한 명**과 같다 | `no_member`(없음·메일 비공개)·`ambiguous`(둘 이상) |
 
-보이는 글은 `guest` 만 따로, 나머지는 「연결된 계정이 없습니다」 하나다. 메일은 저장·기록하지 않는다. 이어지면 `Principal(kind="user", via="api")` 에 `membership_scopes(membership.id)` 로 스코프를 채우고 `user_id`·`tenant_id`·`membership_id` 를 넣어 처리기에 준다(스코프 검사는 앱 몫).
+보이는 글은 `guest`(「게스트 계정으로는 이 단추를 쓸 수 없습니다.」)만 따로, 나머지(`wrong_team`·`no_member`·`ambiguous`)는 「연결된 계정이 없습니다.」 하나다 — 메일이 이 테넌트에 있는지·몇 명인지 새지 않는다(`guest` 는 메일을 찾기 전에 정해진다). 벡터 `slack/link-denied.json`. 메일은 저장·기록하지 않는다. 이어지면 `Principal(kind="user", via="api")` 에 `membership_scopes(membership.id)` 로 스코프를 채우고 `user_id`·`tenant_id`·`membership_id` 를 넣어 처리기에 준다(스코프 검사는 앱 몫).
 
 ## 처리기 등록·카드
 
@@ -86,7 +88,7 @@ slack.redraw(kind, target_id)                          # 상태가 바뀌면 앱
 
 ## 어댑터
 
-Slot `slack.api`(어댑터 `http`·`fake`): `authorize_url(state, redirect_uri, scopes)`·`oauth_access(code, redirect_uri) → OAuthGrant(team_id, bot_token, bot_user_id, installed_by)`·`post_message`·`update_message`·`post_ephemeral`·`users_info`·`bot_channels`. `ok:false` 매핑: 인증 무효는 위 / `channel_not_found`·`not_in_channel`·`is_archived` → `Rejected`(`slack_channel`) / `ratelimited`·5xx·시간 초과 → `Transient` / 그 밖 `Rejected`. Slack 쪽 뿌리는 http 계정 `OPTIONS.API_BASE`(기본 `https://slack.com`) 하나다 — Web API 호출(`/api/…`)과 승인 화면(`/oauth/v2/authorize`)이 모두 이 뿌리를 쓴다. `https://` 만, 호스트가 `localhost`·`127.0.0.1`·`::1` 일 때만 `http://`(그 출처는 `OUTBOUND.ALLOW` 에도 있어야 관문이 통과시킨다). 경로·질의·끝 `/` 는 받지 않는다 — 어기면 `kit_slack.E003`(어댑터도 `KitConfigError`). 봇 토큰은 이 뿌리의 `chat.postMessage`·`chat.update`·`users.info` 요청에만 실리고 리다이렉트는 따라가지 않는다(`core.outbound` `configured`).
+Slot `slack.api`(어댑터 `http`·`fake`): `authorize_url(state, redirect_uri, scopes)`·`oauth_access(code, redirect_uri) → OAuthGrant(team_id, bot_token, bot_user_id, installed_by)`·`post_message`·`update_message`·`post_ephemeral`·`users_info`·`bot_channels`. `ok:false` 매핑: 인증 무효는 위 / `channel_not_found`·`not_in_channel`·`is_archived` → `Rejected`(`slack_channel`) / `ratelimited`·5xx·시간 초과 → `Transient` / 그 밖 `Rejected`. Slack 쪽 뿌리는 http 계정 `OPTIONS.API_BASE`(기본 `https://slack.com`) 하나다 — Web API 호출(`/api/…`)과 승인 화면(`/oauth/v2/authorize`)이 모두 이 뿌리를 쓴다. `https://` 만, 호스트가 `localhost`·`127.0.0.1`·`::1` 일 때만 `http://`(그 출처는 `OUTBOUND.ALLOW` 에도 있어야 관문이 통과시킨다). 경로·질의·끝 `/` 는 받지 않는다 — 어기면 `kit_slack.E003`(어댑터도 `KitConfigError`). 봇 토큰은 이 뿌리의 `chat.postMessage`·`chat.update`·`chat.postEphemeral`·`users.info` 요청에만 실리고 리다이렉트는 따라가지 않는다(`core.outbound` `configured`).
 
 ## 입구 표
 
@@ -107,7 +109,7 @@ Slot `slack.api`(어댑터 `http`·`fake`): `authorize_url(state, redirect_uri, 
 
 - 서명(interactivity·Events): 맞음 / 틀림 / 시각 밖(299초 통과·301초 거부) / 헤더 없음.
 - 같은 요청 두 번 → 처리기 한 번. 다른 team·해제·재연결 필요는 0회. `X-Tenant` 위조 무시.
-- 사람 잇기: 맞는 한 명 / 게스트 / 둘 이상 / 없음 / `user.team_id` 다름.
+- 사람 잇기(`test_slack_denials.py`, 벡터 `link-denied.json`): 맞는 한 명 / 게스트(제한·초제한·탈퇴·봇) / 둘 이상 / 없음(메일 비공개·멤버 아님·정지·비활성·다른 테넌트만) / `user.team_id` 다름 — 거부마다 처리기 0회·보이는 글 하나·`slack.link_denied`. 2시간 지난 카드(2시간 딱은 통과)·앱 처리기 거부 셋(`NotPermitted`·`Rejected`·`Conflict`)·글 못 올림 삼킴·`Transient` 는 재시도.
 - Outbox: `Transient` 8번째 `dead`, `Rejected` 곧바로 `dead`. `invalid_auth` 한 번이면 `needs_reconnect`·이후 보내기 `dead`, `app_uninstalled` 재전송 한 번.
 - 설치(`test_slack_oauth.py`): state 1회·기한·다른 사람(남이 써도 줄이 타지 않음)·권한 잃음·위조·취소·`slack_error`·`team_taken`·`already_connected`·재설치·끊은 뒤 새 줄·`X-Tenant` 무시·비밀이 기록에 없음. 연결 끊기: 성공·권한 없음·로그인 없음·CSRF·다른 테넌트·두 번째. 카드: 옛 `seq`·2시간 지난 카드·`channel_not_found`·`not_in_channel`. 로그·감사·오류에 토큰·서명 없음.
 - http 어댑터(`test_slack_http_api.py`, 가짜 전송): 기본 뿌리 `https://slack.com` / 바꾼 뿌리가 승인 화면·`oauth.v2.access`·`chat.postMessage`·`users.info` 에 쓰임 / 로컬 http 는 `OUTBOUND.ALLOW` 가 있어야 / 리다이렉트 안 따라감·토큰은 교환 요청에 없음 / `ok:false`·429·5xx 갈래 / 틀린 `API_BASE` → `kit_slack.E003`·`KitConfigError`.

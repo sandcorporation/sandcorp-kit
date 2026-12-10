@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
+from datetime import timedelta
 from typing import cast
 from urllib.parse import urlsplit
 
@@ -52,6 +54,24 @@ def scopes() -> tuple[str, ...]:
     if isinstance(value, (list, tuple)) and value:
         return tuple(str(item) for item in value)
     return DEFAULT_SCOPES
+
+
+DEFAULT_STALE_AFTER = timedelta(hours=2)
+_DURATION = re.compile(r"(\d+)([smhd])")
+_UNIT = {"s": "seconds", "m": "minutes", "h": "hours", "d": "days"}
+
+
+def stale_after() -> timedelta:
+    """카드가 이만큼 오래되면 단추 대신 「웹에서 여세요」 로 안내한다(`STALE_AFTER`, 기본 2h).
+
+    `<정수><s|m|h|d>` 꼴. 틀린 값은 설정 오류 — 조용히 기본값으로 가지 않는다."""
+    value = slack_settings().get("STALE_AFTER")
+    if value is None:
+        return DEFAULT_STALE_AFTER
+    found = _DURATION.fullmatch(value) if isinstance(value, str) else None
+    if found is None or int(found[1]) == 0:
+        raise KitConfigError("SANDCORP_KIT['SLACK']['STALE_AFTER'] 는 '2h'·'30m' 같은 글이다")
+    return timedelta(**{_UNIT[found[2]]: int(found[1])})
 
 
 DEFAULT_API_BASE = "https://slack.com"

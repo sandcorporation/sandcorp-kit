@@ -479,3 +479,4 @@ H06 이 판 번호와 본문을 채운다. 이 항목은 H02 가 둔 조각이�
 ### 올릴 때
 
 - **새 설정 `SANDCORP_KIT["ADAPTERS"]["slack.api"]["http"][<계정>]["OPTIONS"]["API_BASE"]`(선택, 기본 `https://slack.com`)**: Web API 호출(`/api/…`)과 승인 화면(`/oauth/v2/authorize`)이 모두 이 뿌리를 쓴다. 가짜 Slack 서버를 쓰는 검토 환경이 바꾼다. 받는 값은 `https://호스트[:포트]` 뿌리만이고, `http://` 는 호스트가 `localhost`·`127.0.0.1`·`::1` 일 때만이다(그 출처를 `OUTBOUND.ALLOW` 에도 넣어야 관문이 통과시킨다). 경로·질의·끝 `/` 가 붙은 값은 기동 검사 `kit_slack.E003`(Error)이고 어댑터도 `KitConfigError` 로 거부한다. 봇 토큰은 이 뿌리의 메시지·사용자 조회 요청에만 실리고 리다이렉트는 따라가지 않는다.
+- **Slack 단추 거부는 누른 사람에게만 보인다**: 연결된 계정이 없는 사람·게스트·2시간(`SANDCORP_KIT["SLACK"]["STALE_AFTER"]`, 기본 `2h`) 지난 카드·앱 처리기가 올린 거부(`NotPermitted`·`Rejected`·`Conflict`)는 처리기를 부르지 않거나 거기서 멈추고 `chat.postEphemeral` 로 그 사람에게만 알린다. 앱이 직접 대신 처리할 것은 없다. 앱 처리기가 거부를 올리면 그 글이 그대로 보이니 사용자에게 보여도 되는 문장으로 쓴다. `slack.api` 어댑터 Protocol 에 `post_ephemeral` 이 더해졌다 — 직접 쓴 어댑터가 있으면 같은 메서드를 더한다(Slack 앱에 `chat:write` 스코프면 충분하다).

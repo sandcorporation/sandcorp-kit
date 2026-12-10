@@ -37,6 +37,7 @@ AUTHORIZE_PATH = "/oauth/v2/authorize"
 OAUTH_PATH = "/api/oauth.v2.access"
 POST_PATH = "/api/chat.postMessage"
 UPDATE_PATH = "/api/chat.update"
+EPHEMERAL_PATH = "/api/chat.postEphemeral"
 USERS_PATH = "/api/users.info"
 
 AUTH_INVALID = frozenset({"invalid_auth", "token_revoked", "account_inactive", "not_authed"})
@@ -79,6 +80,7 @@ class SlackHttpApi(Adapter):
             bearer_to=[
                 Target(origin, "POST", POST_PATH),
                 Target(origin, "POST", UPDATE_PATH),
+                Target(origin, "POST", EPHEMERAL_PATH),
                 Target(origin, "GET", USERS_PATH),
             ],
             network=network,
@@ -174,6 +176,10 @@ class SlackHttpApi(Adapter):
         if blocks:
             body["blocks"] = list(blocks)
         self._raise(self._call("POST", UPDATE_PATH, token=token, json=body))
+
+    def post_ephemeral(self, token: str, channel: str, user: str, text: str) -> None:
+        body: JSONObject = {"channel": channel, "user": user, "text": text}
+        self._raise(self._call("POST", EPHEMERAL_PATH, token=token, json=body))
 
     def users_info(self, token: str, user: str) -> SlackUser:
         data = self._call("GET", USERS_PATH, token=token, query={"user": user})

@@ -1,8 +1,9 @@
 """`slack.interaction` 처리(spec/modules/slack.md 「받기」 처리기) — 테넌트 문맥 안에서 불린다.
 
 ① 사람 잇기 ② `(설치, channel.id, ts)` 로 `SlackCard` 찾기(단추 `value` 는 믿지 않는다)
-③ `action_id` 접두사로 처리기 찾기 ④ 처리기 호출 ⑤ 감사 `slack.action` 과 카드 다시 그리기.
-거부(사람·카드·동작을 못 찾음)는 보안 기록만 남기고 처리기를 부르지 않는다.
+③ 오래된 카드 안내 ④ `action_id` 접두사로 처리기 찾기 ⑤ 처리기 호출 ⑥ 감사 `slack.action` 과
+카드 다시 그리기. 거부는 처리기를 부르지 않고, 사람 잇기·오래된 카드는 누른 사람에게만 보이는 글
+(`replies`)을 남긴다 — 사람 잇기 거부는 보안 기록 `slack.link_denied` 도 쓴다.
 """
 
 from __future__ import annotations
@@ -16,10 +17,11 @@ from sandcorp_kit.audit.context import audit_context
 from sandcorp_kit.audit.record import record_change
 from sandcorp_kit.audit.security import record_security
 from sandcorp_kit.core import outbox
+from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import current_tenant
-from sandcorp_kit.core.errors import NotFound
+from sandcorp_kit.core.errors import Conflict, NotFound, NotPermitted, Rejected
 from sandcorp_kit.core.scoped import get_scoped
-from sandcorp_kit.slack import cards, linking, service
+from sandcorp_kit.slack import cards, conf, linking, replies, service
 from sandcorp_kit.slack.cards import CardAction
 from sandcorp_kit.slack.models import SlackCard
 from sandcorp_kit.slack.payload import field
@@ -44,6 +46,7 @@ def process(payload: Mapping[str, object]) -> None:
         )
     except linking.LinkDenied as denied:
         record_security(ACTION_LINK_DENIED, denied.reason, tenant_id=tenant.pk)
+        replies.tell(installation, payload, replies.denial_text(denied.reason))
         return
 
     card = SlackCard.objects.filter(
@@ -55,6 +58,10 @@ def process(payload: Mapping[str, object]) -> None:
         record_security(ACTION_UNKNOWN_CARD, "no_card", tenant_id=tenant.pk)
         return
 
+    if card.posted_at is not None and now() - card.posted_at > conf.stale_after():
+        replies.tell(installation, payload, replies.STALE)
+        return
+
     prefix, _, action = field(payload, "action_id").partition(":")
     kind = cards.kind_for_prefix(prefix)
     if kind is None or kind.name != card.target_kind or not action:
@@ -62,16 +69,22 @@ def process(payload: Mapping[str, object]) -> None:
         return
 
     with audit_context(linked.principal):  # 처리기가 남기는 감사도 이어 준 사람의 것이다
-        state = kind.handle(
-            CardAction(
-                tenant=tenant,
-                membership=linked.membership,
-                principal=linked.principal,
-                target_kind=card.target_kind,
-                target_id=card.target_id,
-                action=action,
-            )
-        )
+        try:
+            with transaction.atomic():  # 거부로 끝나면 처리기가 쓰다 만 것을 되돌린다
+                state = kind.handle(
+                    CardAction(
+                        tenant=tenant,
+                        membership=linked.membership,
+                        principal=linked.principal,
+                        target_kind=card.target_kind,
+                        target_id=card.target_id,
+                        action=action,
+                    )
+                )
+        except (NotPermitted, Rejected, Conflict) as refused:
+            # 앱이 거부했다 — 그 글은 누른 사람에게만 보인다. `Transient` 만 재시도한다.
+            replies.tell(installation, payload, replies.refusal_text(refused))
+            return
         record_change(
             AUDIT_ACTION,
             target_type="slack_card",
