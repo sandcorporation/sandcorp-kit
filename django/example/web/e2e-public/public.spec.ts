@@ -8,7 +8,10 @@ test.describe.configure({ mode: "serial" });
 // 버튼 클릭·화면 전환)을 거치지 않는다. 버튼 자체는 시험 1 이 본다.
 async function enter(page: Page, role: string, next = "/"): Promise<void> {
   const status = await (await page.request.get("/api/demo/status")).json();
-  expect((status.accounts ?? []).some((a: { username: string }) => a.username === role), role).toBe(true);
+  expect(
+    (status.accounts ?? []).some((a: { username: string }) => a.username === role),
+    role,
+  ).toBe(true);
   expect((await page.request.get("/kit/auth/csrf/")).status()).toBe(204);
   const csrf = (await page.context().cookies()).find((c) => c.name === "csrftoken")?.value ?? "";
   const response = await page.request.post("/kit/auth/login/", {
