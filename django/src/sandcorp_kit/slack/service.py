@@ -178,7 +178,8 @@ def disconnect(principal: Principal) -> SlackInstallation:
     토큰을 지우고 `live_*` 를 비워 같은 team·테넌트가 새 줄로 다시 연결할 수 있게 한다. 줄과 카드는
     남는다(옛 카드용). 연결된 설치가 없으면(이미 끊었거나 처음부터 없음) `NotFound`.
     """
-    require(principal, SCOPE_MANAGE)
+    if principal.kind != "system":  # 관리 명령(`cli`)의 시스템 주체는 스코프를 보지 않는다
+        require(principal, SCOPE_MANAGE)
     tenant = current_tenant()
     same_tenant(principal)
     with transaction.atomic():

@@ -5,12 +5,12 @@
 
 from sandcorp_kit.core.ext import Slot, Slots
 from sandcorp_kit.slack.api import SlackApi
-from sandcorp_kit.slack.conf import slack_settings
 
 
-def _used() -> bool:
-    """Slack 앱을 쓰는 설치(`SLACK.CLIENT_ID` 를 둔 곳)만 운영 점검이 이 자리를 본다."""
-    return bool(slack_settings().get("CLIENT_ID"))
+def _never_implicit() -> bool:
+    """`SLOTS["slack.api"]` 에 적은 설치만 운영 점검이 이 자리를 본다 — 계정의 `CLIENT_ID`·
+    `CLIENT_SECRET` 은 어댑터 계정 옵션 한 자리(`kit_slack.E002` 가 본다)."""
+    return False
 
 
 api: Slot[SlackApi] = Slot(
@@ -21,7 +21,7 @@ api: Slot[SlackApi] = Slot(
         "http": "sandcorp_kit.slack.web_api.SlackHttpApi",
         "fake": "sandcorp_kit.slack.fake.FakeSlackApi",
     },
-    active=_used,
+    active=_never_implicit,
 )
 
 SLOTS = Slots("slack", [api])

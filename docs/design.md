@@ -1354,7 +1354,7 @@ core ──┬── perm ── slack ←─ audit(감사·보안 기록), priv
 | payments | core, audit, perm, jobs(재조회) | 정산서 → documents / 환불 승인 → ai | — |
 | commerce | core(Outbox·전이표·이벤트·Slot), audit, perm, payments | — | privacy(구매자 정보 마스킹) |
 | inquiry | core(테넌트·Outbox·이벤트·전이표·오류 체계·`EncryptedField`), audit(`client_ip`·`TRUSTED_PROXIES`·감사), perm(스코프), privacy(봉인 키·`AccessLog`·`RetentionPolicy`·`reveal`), jobs(보관 정책 등록·시도 표 정리 — 정책 등록 때 없으면 오류) | 접수 알림·메일 답장 → notify(없으면 `reply`는 501 `feature_unavailable`, 알림 설정이 있으면 `kit_check`·시스템 점검 오류) | — |
-| slack | core(테넌트·Outbox·전이표·오류 체계·`EncryptedField`·Slot), audit(감사·보안 기록), perm(스코프·멤버십 실효 스코프), privacy(봉인 키) | 설치 연결 주소·서명 검사 키 → 설정(`SLACK`·Slot `slack.api`, 없으면 `kit_slack.E001`·`E002`) | — |
+| slack | core(테넌트·Outbox·전이표·오류 체계·`EncryptedField`·Slot), audit(감사·보안 기록), perm(스코프·멤버십 실효 스코프), privacy(봉인 키) | 설치 연결 주소·서명 검사 키 → 설정(`SLACK`·Slot `slack.api`, 없으면 `kit_slack.E001`·`E002`, 어댑터 `API_BASE` 가 뿌리 주소가 아니면 `E003`) | — |
 | documents | storage, audit | 서명 요청 → notify | — |
 | privacy | core, audit, jobs(파기·재암호화) | 첨부 파기 → storage | — |
 | ops | core | 감시 알림 → notify(채널 설정만, 워커 비의존) | jobs, storage |

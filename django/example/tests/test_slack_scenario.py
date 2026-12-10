@@ -232,3 +232,23 @@ def test_an_uninstalled_app_stops_the_cards_and_a_reinstall_resumes_them(
     assert worker.run_once("w").done == 1
     with with_tenant(hanbit):
         assert SlackCard.objects.get(pk=again.pk).ts
+
+
+def test_the_demo_seed_connects_the_demo_tenant_and_an_operator_reads_and_ends_it() -> None:
+    from io import StringIO
+
+    from django.core.management import call_command
+
+    call_command("demo_seed", password="pw-for-test")
+    call_command("demo_seed", password="pw-for-test")  # 다시 돌려도 설치 줄은 하나
+    assert SlackInstallation.objects.filter(tenant__slug="hanbit").count() == 1
+
+    def run(*args: str) -> str:
+        out = StringIO()
+        call_command("kit_slack", *args, stdout=out)
+        return out.getvalue()
+
+    assert run("status") == "hanbit T0HANBIT01 connected\n"
+    assert "xoxb" not in run("status")
+    run("disconnect", "--tenant", "hanbit")
+    assert run("status") == "hanbit T0HANBIT01 disconnected\n"

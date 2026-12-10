@@ -22,7 +22,7 @@ SANDCORP_KIT = {
 }
 ```
 
-`kit_slack.E001` 필수 설정 빠짐, `E002` http 계정에 `CLIENT_ID`·`CLIENT_SECRET` 없음, `E003` http 계정 `OPTIONS.API_BASE` 가 뿌리 주소가 아님. 비밀(봇 토큰·signing secret·client secret)은 설정·봉인 필드로만 두고 로그·오류·감사 줄·Outbox payload·admin 에 쓰지 않는다.
+`kit_slack.E001` `SLACK` 필수 설정(`SIGNING_SECRET`·`REDIRECT_URI`) 빠짐, `E002` http 계정 `OPTIONS` 에 `CLIENT_ID`·`CLIENT_SECRET` 없음(이 둘은 계정 옵션 **한 자리**에만 둔다 — `SLACK` 쪽에는 두지 않는다. 슬롯 점검은 `SLOTS["slack.api"]` 에 적은 설치만 본다), `E003` http 계정 `OPTIONS.API_BASE` 가 뿌리 주소가 아님. 비밀(봇 토큰·signing secret·client secret)은 설정·봉인 필드로만 두고 로그·오류·감사 줄·Outbox payload·admin 에 쓰지 않는다.
 
 ## 데이터 모델
 
@@ -105,6 +105,8 @@ Slot `slack.api`(어댑터 `http`·`fake`): `authorize_url(state, redirect_uri, 
 
 `SlackClient` 밖의 어댑터 호출은 AST 시험이 막는다.
 
+관리 입구: admin(`SlackInstallation`·`SlackCard` 읽기 전용, 문맥 테넌트의 줄만, 봇 토큰 칸 없음, 액션 `disconnect` 하나는 `slack.manage`)과 `manage.py kit_slack status [--tenant <slug>]`(읽기만)·`kit_slack disconnect --tenant <slug>`(시스템 주체는 스코프를 보지 않고 테넌트는 인자). 둘 다 `service.disconnect` 를 부른다. `demo_seed` 가 한빛에 가짜 team 의 설치를 하나 둔다.
+
 ## 시험
 
 위치 `django/tests/slack/`. fake 로 돈다. 벡터 `spec/vectors/slack/`: `signature.json`(Slack 공식 서명 예시)·`block-actions.json`(공식 `block_actions` 꼴).
@@ -116,6 +118,7 @@ Slot `slack.api`(어댑터 `http`·`fake`): `authorize_url(state, redirect_uri, 
 - Outbox: `Transient` 8번째 `dead`, `Rejected` 곧바로 `dead`.
 - 토큰 무효·다시 연결(`test_slack_invalid.py`, 벡터 `events.json`·`transitions.json`): `SlackClient` 메서드 다섯이 모두 `invalid_auth` 에 표시(한 번)·다른 오류는 표시 없음 / `post`·`draw` Outbox·사람 잇기·앱 처리기 안 호출·HTTP 채널 목록에서의 표시 / 표시 뒤 보내기 `dead`·새 `post_card`·`redraw`·채널 목록 404·서명된 단추 무시·채널 설정 그대로 / Events: `url_verification`(서명 틀림 401·머리 없음 400)·`app_uninstalled`·봇 `tokens_revoked`·사용자 토큰만이면 무시·재전송 한 번·모르는 team·해제된 team·`X-Tenant` 위조 무시·설치 전 옛 사건 무시 / 같은 테넌트 재설치는 같은 줄 `reconnect`(카드 이어짐·보내기 재개)·다른 team `already_connected`·다른 테넌트 `team_taken`·무효 줄도 `disconnect` 가능 / 마이그레이션 `0003` 되돌림.
 - 설치(`test_slack_oauth.py`): state 1회·기한·다른 사람(남이 써도 줄이 타지 않음)·권한 잃음·위조·취소·`slack_error`·`team_taken`·`already_connected`·재설치·끊은 뒤 새 줄·`X-Tenant` 무시·비밀이 기록에 없음. 연결 끊기: 성공·권한 없음·로그인 없음·CSRF·다른 테넌트·두 번째. 카드: 옛 `seq`·2시간 지난 카드·`channel_not_found`·`not_in_channel`. 로그·감사·오류에 토큰·서명 없음.
+- 입구 표(`test_slack_entrances.py`): `SlackClient` 밖 어댑터 호출·`slots` 직접 사용 AST 검사 / 서명 입구(interactivity·Events) 서명 틀림·헤더 없음·301초 → 거부·아무 일 없음, 맞는 서명은 위조 `X-Tenant` 를 무시하고 본문 team 의 테넌트 / admin: 문맥 테넌트의 줄만·토큰 칸 없음·읽기 전용·`slack.read`∧Django 권한·`disconnect` 는 `slack.manage`(없으면 403, 두 번째는 경고)·다른 테넌트 관리자 무효 / `kit_slack status` 읽기만·토큰 미출력, `disconnect` 인자 테넌트·없는 테넌트·설치 없음·두 번째 / `E001`·`E002`. 데모 한 바퀴(`example/tests/test_slack_scenario.py`): `demo_seed` → `kit_slack status` → `disconnect`.
 - http 어댑터(`test_slack_http_api.py`, 가짜 전송): 기본 뿌리 `https://slack.com` / 바꾼 뿌리가 승인 화면·`oauth.v2.access`·`chat.postMessage`·`users.info` 에 쓰임 / 로컬 http 는 `OUTBOUND.ALLOW` 가 있어야 / 리다이렉트 안 따라감·토큰은 교환 요청에 없음 / `ok:false`·429·5xx 갈래 / 틀린 `API_BASE` → `kit_slack.E003`·`KitConfigError`.
 
 fake 는 Slack 처럼 조건부로 답한다. 실계정 시험 없음.
