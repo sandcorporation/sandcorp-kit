@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import datetime
 
 import pytest
 from django.test import Client
@@ -11,10 +12,11 @@ from django.test import Client
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
+from sandcorp_kit.mailbox.models import MailConnection
 from sandcorp_kit.mailbox.outbound import use_network
 from sandcorp_kit.mailbox.testing import FakeProviders
 from sandcorp_kit.perm.models import Role
-from tests.mailbox.flow import ADELE, BOB, GINA, HANA, RECORDED
+from tests.mailbox.flow import ADELE, BOB, GINA, HANA, RECORDED, callback, connect, extend_start
 from tests.people import login, member
 
 
@@ -57,3 +59,47 @@ def fakes(clock: FixedClock) -> Iterator[FakeProviders]:
     providers = FakeProviders(RECORDED, {"adele": ADELE, "bob": BOB, "gina": GINA, "hana": HANA})
     with use_network(providers.network):
         yield providers
+
+
+INBOX = "AAMkAGI2TG93AAA="
+SENT = "AAMkAGI2TG93BBB="
+
+
+@dataclass
+class Mailbox:
+    sites: Sites
+    fakes: FakeProviders
+    clock: FixedClock
+    line_id: str
+
+    def line(self) -> MailConnection:
+        return MailConnection.objects.get(pk=self.line_id)
+
+    def mail(self, name: str, at: datetime, folder: str = INBOX, **extra: object) -> str:
+        return self.fakes.put_mail(
+            "adele",
+            folder,
+            message_id=f"<{name}@example.com>",
+            received_at=at,
+            **extra,  # type: ignore[arg-type]
+        )
+
+    def cursors(self) -> dict[str, dict[str, str]]:
+        cursors: dict[str, dict[str, str]] = MailConnection._base_manager.get().cursors
+        return cursors
+
+
+@pytest.fixture
+def box(sites: Sites, fakes: FakeProviders, clock: FixedClock) -> Iterator[Mailbox]:
+    """`Mail.Read` 까지 받은 Microsoft 줄 — 폴더 둘, 테넌트 문맥 안."""
+    manager = sites.staff("mailbox.manage")
+    connect(manager, fakes)
+    line = MailConnection._base_manager.get()
+    url = extend_start(manager, line.pk).json()["authorize_url"]
+    assert callback(manager, fakes.authorize(url, account="adele"))["Location"].endswith(
+        "connected"
+    )
+    fakes.put_folder("adele", INBOX, "Inbox")
+    fakes.put_folder("adele", SENT, "Sent Items")
+    with with_tenant(sites.hanbit):
+        yield Mailbox(sites, fakes, clock, line.pk)

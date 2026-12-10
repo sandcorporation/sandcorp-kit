@@ -1,0 +1,102 @@
+{
+  "cases": [
+    {
+      "name": "headers-only original",
+      "mime": [
+        "From: postmaster@example.com",
+        "To: adele.vance@example.com",
+        "Subject: Undeliverable: 상담 일정",
+        "MIME-Version: 1.0",
+        "Content-Type: multipart/report; report-type=delivery-status; boundary=\"BOUND\"",
+        "",
+        "--BOUND",
+        "Content-Type: text/plain; charset=utf-8",
+        "",
+        "Delivery has failed.",
+        "--BOUND",
+        "Content-Type: message/delivery-status",
+        "",
+        "Reporting-MTA: dns; mx.example.com",
+        "",
+        "Final-Recipient: rfc822; nobody@example.net",
+        "Action: failed",
+        "Status: 5.1.1",
+        "",
+        "--BOUND",
+        "Content-Type: text/rfc822-headers",
+        "",
+        "To: nobody@example.net",
+        "Message-ID: <orig1@example.com>",
+        "In-Reply-To: <a1@example.com>",
+        "Subject: 상담 일정",
+        "--BOUND--",
+        ""
+      ],
+      "expect": {
+        "original_message_id": "<orig1@example.com>",
+        "original_in_reply_to": "<a1@example.com>",
+        "original_to": [
+          "nobody@example.net"
+        ],
+        "failed": [
+          "nobody@example.net"
+        ]
+      }
+    },
+    {
+      "name": "full original (message/rfc822)",
+      "mime": [
+        "From: postmaster@example.com",
+        "To: adele.vance@example.com",
+        "Subject: Undeliverable: 상담 일정",
+        "MIME-Version: 1.0",
+        "Content-Type: multipart/report; report-type=delivery-status; boundary=\"BOUND\"",
+        "",
+        "--BOUND",
+        "Content-Type: text/plain; charset=utf-8",
+        "",
+        "Delivery has failed.",
+        "--BOUND",
+        "Content-Type: message/delivery-status",
+        "",
+        "Reporting-MTA: dns; mx.example.com",
+        "",
+        "Final-Recipient: rfc822; nobody@example.net",
+        "Action: failed",
+        "Status: 5.1.1",
+        "",
+        "--BOUND",
+        "Content-Type: message/rfc822",
+        "",
+        "To: nobody@example.net",
+        "Message-ID: <orig1@example.com>",
+        "In-Reply-To: <a1@example.com>",
+        "Subject: 상담 일정",
+        "--BOUND--",
+        ""
+      ],
+      "expect": {
+        "original_message_id": "<orig1@example.com>",
+        "original_in_reply_to": "<a1@example.com>",
+        "original_to": [
+          "nobody@example.net"
+        ],
+        "failed": [
+          "nobody@example.net"
+        ]
+      }
+    },
+    {
+      "name": "not a delivery report",
+      "mime": [
+        "From: kim@example.com",
+        "To: adele.vance@example.com",
+        "Subject: hi",
+        "",
+        "hello",
+        ""
+      ],
+      "expect": null
+    }
+  ]
+}

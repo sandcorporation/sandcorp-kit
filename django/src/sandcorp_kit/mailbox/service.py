@@ -54,6 +54,7 @@ from sandcorp_kit.mailbox.models import (
     Provider,
 )
 from sandcorp_kit.mailbox.provider import (
+    DsnReport,
     Folder,
     Message,
     MessageHead,
@@ -601,22 +602,25 @@ def ensure_access(connection: MailConnection, *, force: bool = False) -> str:
     return line.access_token
 
 
-def _send(connection: MailConnection, token: str, mime: bytes) -> str | None:
+def _send(connection: MailConnection, token: str, mime: bytes, reply_to: str | None) -> str | None:
     try:
-        return client.send_mime(connection.provider, access_token=token, mime=mime)
+        return client.send_mime(
+            connection.provider, access_token=token, mime=mime, reply_to=reply_to
+        )
     except OutboundFailed as failed:
         if failed.effect == "possible":  # 요청을 보낸 뒤 — 보냈는지 모른다
             raise NeedsHuman("보내기 결과를 알 수 없다", code="mailbox_send_unknown") from None
         raise _unavailable() from None
 
 
-def send_mime(connection: MailConnection, mime: bytes) -> str | None:
+def send_mime(connection: MailConnection, mime: bytes, reply_to: str | None = None) -> str | None:
     """MIME 한 통을 보낸다(Graph `sendMail`·Gmail `messages.send`). Graph 는 보낸 메일 id 를 주지
-    않아 `None`.
+    않아 `None`. `reply_to`(받은 메시지의 Graph id)가 있으면 Graph 는 그 메시지에 답장
+    (`messages/{id}/reply`, MIME) — Gmail 은 MIME 의 `In-Reply-To` 로 이어져 `reply_to` 를 안 쓴다.
 
     401 이면 갱신을 한 번 강제하고 같은 호출을 다시 한다 — 그래도 401 이면 `needs_reconnect`.
     요청을 보낸 뒤 시간 초과·끊김이면 효과를 모른다 — `NeedsHuman`(`mailbox_send_unknown`)."""
-    return _authorized(connection, lambda token: _send(connection, token, mime))
+    return _authorized(connection, lambda token: _send(connection, token, mime, reply_to))
 
 
 def _authorized[T](connection: MailConnection, call: Callable[[str], T]) -> T:
@@ -709,6 +713,56 @@ def get_message(connection: MailConnection, message_id: str) -> Message:
     )
 
 
+def _aware(moment: datetime, name: str) -> datetime:
+    if moment.tzinfo is None:
+        raise Rejected(f"{name} 은(는) 시간대가 있는 시각이어야 한다", code="invalid_args")
+    return moment
+
+
+def find_dsn(connection: MailConnection, since: datetime) -> list[DsnReport]:
+    """받은편지함에서 `since` 뒤에 온 배달 실패 보고(DSN)와 거기 든 원 메일 머리(`Message-ID`·
+    `In-Reply-To`·받는 이). 없으면 빈 목록, 여럿이면 모두(오래된 것부터 아님 — 공급자 순서 그대로가
+    아니라 받은 시각 오름차순)."""
+    moment = _aware(since, "since")
+    line = _readable(connection)
+    found = _read(
+        line, lambda token: client.find_dsn(line.provider, access_token=token, since=moment)
+    )
+    return sorted(found, key=lambda report: report.received_at or moment)
+
+
+def find_sent(
+    connection: MailConnection,
+    *,
+    to: str,
+    in_reply_to: str | None = None,
+    conversation_id: str | None = None,
+    window: tuple[datetime, datetime],
+) -> list[MessageHead]:
+    """보낸편지함의 시각 창(`window` = 시작·끝) 안 메일 중 받는 이에 `to` 가 있고(주소 대소문자
+    무시), 준 것이면 `In-Reply-To`·`conversationId` 도 같은 것을 모두 돌려준다(보낸 시각 오름차순).
+    0·1·여럿 모두 정상 — 몇 통이면 보낸 것인지의 판정은 앱이 한다(보내기가 효과 미상일 때)."""
+    since, until = (_aware(window[0], "window"), _aware(window[1], "window"))
+    if until < since:
+        raise Rejected("window 의 끝이 시작보다 앞선다", code="invalid_args")
+    wanted = to.strip().lower()
+    if not wanted:
+        raise Rejected("to 가 비었다", code="invalid_args")
+    line = _readable(connection)
+    heads = _read(
+        line,
+        lambda token: client.find_sent(line.provider, access_token=token, since=since, until=until),
+    )
+    matched = [
+        head
+        for head in heads
+        if wanted in {address.lower() for address in head.to}
+        and (in_reply_to is None or head.in_reply_to == in_reply_to)
+        and (conversation_id is None or head.conversation_id == conversation_id)
+    ]
+    return sorted(matched, key=lambda head: head.received_at or since)
+
+
 def _stamp(moment: datetime) -> str:
     return moment.astimezone(UTC).isoformat()
 
@@ -774,7 +828,11 @@ def delta(connection: MailConnection, folder: str, since: datetime | None = None
         stored = entry.get("since")
         start = datetime.fromisoformat(stored) if stored else _remember_start(line, folder, fetched)
     # 못 끝낸 묶음의 시작점에 붙이는 시각 — 아직 못 받은 메일의 아래 경계(410 뒤 메움의 기준).
-    floor = (start or fetched) if link is None else datetime.fromisoformat(entry.get("ok_at") or _stamp(fetched))
+    floor = (
+        (start or fetched)
+        if link is None
+        else datetime.fromisoformat(entry.get("ok_at") or _stamp(fetched))
+    )
     truncated = False
     try:
         items, new_link, done = _read(

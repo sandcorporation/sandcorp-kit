@@ -61,6 +61,20 @@ class Message:
 
 
 @dataclass(frozen=True, slots=True)
+class DsnReport:
+    """받은편지함의 배달 실패 보고(`report-type=delivery-status`) 하나 — 보고 메일의 공급자
+    id·시각과 거기 든 원 메일의 머리(`Message-ID`·`In-Reply-To`·받는 이)·배달 못 한 주소
+    (`Final-Recipient`)."""
+
+    id: str
+    received_at: datetime | None
+    original_message_id: str
+    original_in_reply_to: str
+    original_to: tuple[str, ...]
+    failed: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class DeltaChunk:
     """delta 한 쪽 — `next_link`(더 있음) 또는 `delta_link`(끝, 다음 조회의 시작점) 중 하나."""
 
@@ -95,7 +109,9 @@ class Provider(Protocol):
 
     def profile(self, provider: str, tokens: Tokens) -> Profile: ...
 
-    def send_mime(self, provider: str, *, access_token: str, mime: bytes) -> str | None: ...
+    def send_mime(
+        self, provider: str, *, access_token: str, mime: bytes, reply_to: str | None = None
+    ) -> str | None: ...
 
     def revoke(self, provider: str, *, token: str) -> None: ...
 
@@ -112,3 +128,9 @@ class Provider(Protocol):
     ) -> DeltaChunk: ...
 
     def get_message(self, provider: str, *, access_token: str, message_id: str) -> Message: ...
+
+    def find_dsn(self, provider: str, *, access_token: str, since: datetime) -> list[DsnReport]: ...
+
+    def find_sent(
+        self, provider: str, *, access_token: str, since: datetime, until: datetime
+    ) -> list[MessageHead]: ...

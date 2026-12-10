@@ -27,6 +27,9 @@ tamper: `read_status`(상태 하나 또는 차례로 쓸 목록 — 401·403·42
 from __future__ import annotations
 
 import base64
+import email
+import email.policy
+import email.utils
 import json
 import re
 import urllib.parse
@@ -78,6 +81,7 @@ class SentMail:
     content_type: str
     account: Account
     provider: str = "microsoft"
+    reply_to: str | None = None  # 답장이면 원 메시지의 공급자 id
 
 
 @dataclass(slots=True)
@@ -89,6 +93,8 @@ class _Folder:
 
 
 _GRAPH_MAIL_READ = "https://graph.microsoft.com/mail.read"
+_LIST_PATH = re.compile(r"^/v1\.0/me/mailFolders/(inbox|sentitems)/messages$")
+_WINDOW = re.compile(r"(\w+) ge (\S+)(?: and \w+ le (\S+))?")
 _DELTA_PATH = re.compile(r"^/v1\.0/me/mailFolders(?:/([^/()']+)|\('([^/()']+)'\))/messages/delta$")
 
 
@@ -141,6 +147,8 @@ class FakeProviders:
         self.token_calls = 0
         self.granted: dict[str, str] = {}  # 접근 토큰 → 허락 범위(Mail.Read 확인용)
         self.folders: dict[Account, dict[str, _Folder]] = {}
+        self.sentbox: dict[Account, list[dict[str, object]]] = {}  # 보낸편지함(sentitems)
+        self.raw: dict[str, bytes] = {}  # 공급자 id → MIME 원문(`$value`)
         self.page_size = 100
         self.delta_log: list[tuple[str, dict[str, str]]] = []
         self._mail_seq = 0
@@ -153,6 +161,10 @@ class FakeProviders:
         _serve(self.net, f"{graph}/v1.0/me", self._me_handler)
         _serve(self.net, f"{graph}/v1.0/me/sendMail", self._send_handler)
         _serve(self.net, f"{graph}/v1.0/me/mailFolders", self._folders_handler)
+        for well_known in ("inbox", "sentitems"):
+            _serve(
+                self.net, f"{graph}/v1.0/me/mailFolders/{well_known}/messages", self._list_handler
+            )
         _serve(self.net, f"{endpoints['google_oauth']}/token", self._google_token_handler)
         _serve(self.net, f"{endpoints['google_oauth']}/revoke", self._revoke_handler)
         _serve(
@@ -247,6 +259,8 @@ class FakeProviders:
         in_reply_to: str | None = "<a1@example.com>",
         subject: str = "RE: 상담 일정",
         body: str = "안녕하세요",
+        content_type: str | None = None,
+        raw: bytes | None = None,
     ) -> str:
         """폴더에 메일 한 통 — 공급자 id 를 돌려준다. `message_id` 는 `Message-ID`."""
         self._mail_seq += 1
@@ -264,13 +278,122 @@ class FakeProviders:
         headers = [{"name": "Message-ID", "value": message_id}]
         if in_reply_to is not None:
             headers.append({"name": "In-Reply-To", "value": in_reply_to})
+        if content_type is not None:
+            headers.append({"name": "Content-Type", "value": content_type})
         row["internetMessageHeaders"] = headers
         row["body"]["content"] = body
         self.folders[self.accounts[account]][folder_id].mails.append(row)
         graph = FakeProvider.endpoints["graph"]
         quoted = urllib.parse.quote(provider_id, safe="")
         _serve(self.net, f"{graph}/v1.0/me/messages/{quoted}", self._message_handler)
+        _serve(self.net, f"{graph}/v1.0/me/messages/{quoted}/$value", self._value_handler)
+        _serve(self.net, f"{graph}/v1.0/me/messages/{quoted}/reply", self._reply_handler)
+        if raw is not None:
+            self.raw[provider_id] = raw
         return provider_id
+
+    def open_reply_route(self, provider_id: str) -> None:
+        """없는 메시지의 답장 주소를 열어 둔다 — 공급자가 404 로 답하는 것을 시험한다."""
+        graph = FakeProvider.endpoints["graph"]
+        quoted = urllib.parse.quote(provider_id, safe="")
+        _serve(self.net, f"{graph}/v1.0/me/messages/{quoted}/reply", self._reply_handler)
+
+    def put_dsn(
+        self,
+        account: str,
+        folder_id: str,
+        *,
+        received_at: datetime,
+        original_to: tuple[str, ...] = ("nobody@example.net",),
+        original_message_id: str = "<orig1@example.com>",
+        original_in_reply_to: str | None = "<a1@example.com>",
+        failed: tuple[str, ...] = ("nobody@example.net",),
+        original: str = "headers",
+    ) -> str:
+        """받은편지함에 배달 실패 보고 한 통. `original` 은 원 메일을 `headers`(머리만)·`full`
+        (전체)·`none`(없음) 중 어떻게 싣는지."""
+        raw = dsn_mime(
+            to=original_to,
+            message_id=original_message_id,
+            in_reply_to=original_in_reply_to,
+            failed=failed,
+            original=original,
+        )
+        header = raw.split(b"\r\n\r\n", 1)[0].decode()
+        content_type = re.search(r"Content-Type: ([^\r]*(?:\r\n [^\r]*)*)", header)
+        assert content_type is not None
+        return self.put_mail(
+            account,
+            folder_id,
+            message_id=f"<dsn-{self._mail_seq + 1}@mx.example.com>",
+            received_at=received_at,
+            sender="postmaster@example.com",
+            to=("adele.vance@example.com",),
+            in_reply_to=None,
+            subject="Undeliverable: 상담 일정",
+            content_type=content_type.group(1).replace("\r\n ", " "),
+            raw=raw,
+        )
+
+    def put_sent(
+        self,
+        account: str,
+        *,
+        message_id: str,
+        sent_at: datetime,
+        to: tuple[str, ...] = ("kim@example.com",),
+        in_reply_to: str | None = None,
+        conversation_id: str = "AAQkAGI2TG93AAA=",
+        subject: str = "상담 일정",
+    ) -> str:
+        """보낸편지함(`sentitems`)에 메일 한 통을 바로 둔다 — 공급자 id 를 돌려준다."""
+        self._mail_seq += 1
+        provider_id = f"AAMkAGSENT{self._mail_seq:04d}="
+        who = self.accounts[account]
+        stamp = sent_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        headers = [{"name": "Message-ID", "value": message_id}]
+        if in_reply_to is not None:
+            headers.append({"name": "In-Reply-To", "value": in_reply_to})
+        self.sentbox.setdefault(who, []).append(
+            {
+                "id": provider_id,
+                "internetMessageId": message_id,
+                "conversationId": conversation_id,
+                "subject": subject,
+                "from": {"emailAddress": {"address": who.mail or who.upn}},
+                "toRecipients": [{"emailAddress": {"address": item}} for item in to],
+                "receivedDateTime": stamp,
+                "sentDateTime": stamp,
+                "internetMessageHeaders": headers,
+            }
+        )
+        return provider_id
+
+    def _record_sent(
+        self, who: Account, mime: bytes, content_type: str, reply_to: str | None = None
+    ) -> None:
+        """보내기를 받았다 — 보낸 메일 목록과 보낸편지함에 남긴다."""
+        self.sent.append(SentMail(mime, content_type, who, reply_to=reply_to))
+        parsed = email.message_from_bytes(mime, policy=email.policy.default)
+        conversation = f"AAQkConv{len(self.sent):04d}="
+        if reply_to is not None:
+            for folder in self.folders.get(who, {}).values():
+                for row in folder.mails:
+                    if row["id"] == reply_to:
+                        conversation = str(row["conversationId"])
+        recipients = tuple(
+            address
+            for _, address in email.utils.getaddresses([str(v) for v in parsed.get_all("To", [])])
+        )
+        self.put_sent(
+            next(key for key, value in self.accounts.items() if value == who),
+            message_id=str(parsed.get("Message-ID") or f"<sent-{len(self.sent)}@example.com>"),
+            sent_at=now(),
+            to=recipients,
+            in_reply_to=str(parsed["In-Reply-To"]) if parsed["In-Reply-To"] else None,
+            conversation_id=conversation,
+            subject=str(parsed.get("Subject", "")),
+        )
 
     def remove_mail(self, account: str, folder_id: str, provider_id: str) -> None:
         """메일을 지운다 — 다음 delta 에 `@removed` 로 나온다."""
@@ -503,7 +626,34 @@ class FakeProviders:
         content_type = headers.get("content-type", "")
         if content_type.split(";")[0].strip() != "text/plain":
             return _reply(400, self.recorded["send-error"])
-        self.sent.append(SentMail(base64.b64decode(request.body), content_type, who))
+        self._record_sent(who, base64.b64decode(request.body), content_type)
+        if self.tamper.pop("send_reply_lost", False):
+            return FakeReply(fail="body")  # 보냈지만 응답을 못 받았다(효과 미상)
+        return FakeReply(202)
+
+    def _reply_handler(self, request: Request) -> FakeReply:
+        """`POST messages/{id}/reply`(MIME) — 보내기와 같은 바꿔 둔 상태를 따른다."""
+        if self._down():
+            return FakeReply(fail="connect")
+        if self.tamper.pop("send_fail", False):
+            return FakeReply(fail="body")
+        who = self._account_of(request)
+        status = self._pop("send_status")
+        if isinstance(status, int):
+            return _reply(status, self.recorded["send-error"], self.tamper.pop("retry_after", None))
+        if who is None:
+            return _reply(401, self.recorded["send-error"])
+        headers = {name.lower(): value for name, value in request.headers}
+        content_type = headers.get("content-type", "")
+        if content_type.split(";")[0].strip() != "text/plain":
+            return _reply(400, self.recorded["send-error"])
+        original = urllib.parse.unquote(request.target.partition("?")[0].rsplit("/", 2)[1])
+        known = {row["id"] for found in self.folders.get(who, {}).values() for row in found.mails}
+        if original not in known:
+            return _reply(404, {"error": {"code": "ErrorItemNotFound", "message": "not found"}})
+        self._record_sent(who, base64.b64decode(request.body), content_type, reply_to=original)
+        if self.tamper.pop("send_reply_lost", False):
+            return FakeReply(fail="body")
         return FakeReply(202)
 
     # ── 읽기(Graph) ──
@@ -587,6 +737,59 @@ class FakeProviders:
             body["@odata.deltaLink"] = f"{link}?$deltatoken={epoch}.{index}.{since}"
         return _reply(200, body)
 
+    def _list_handler(self, request: Request) -> FakeReply:
+        """`mailFolders/inbox|sentitems/messages` — `$filter` 시각 창·`$orderby desc`·쪽 나누기."""
+        gate = self._read_gate(request)
+        if isinstance(gate, FakeReply):
+            return gate
+        path, _, raw = request.target.partition("?")
+        found = _LIST_PATH.match(path)
+        assert found is not None
+        query = dict(urllib.parse.parse_qsl(raw))
+        window = _WINDOW.fullmatch(query.get("$filter", ""))
+        assert window is not None, "찾기는 시각 창($filter)이 있어야 한다"
+        field_name, low, high = window.groups()
+        floor = int(datetime.fromisoformat(low).timestamp())
+        ceiling = int(datetime.fromisoformat(high).timestamp()) if high else None
+        if found.group(1) == "sentitems":
+            rows = list(self.sentbox.get(gate, []))
+        else:
+            rows = [
+                row
+                for folder_id, folder in self.folders.get(gate, {}).items()
+                if folder_id == "inbox" or folder.name.lower() == "inbox"
+                for row in folder.mails
+                if "@removed" not in row
+            ]
+        rows = [
+            row
+            for row in rows
+            if floor <= _stamp_of(row, field_name)
+            and (ceiling is None or _stamp_of(row, field_name) <= ceiling)
+        ]
+        rows.sort(key=lambda row: _stamp_of(row, field_name), reverse=True)
+        start = int(query.get("$skip", "0"))
+        size = self.page_size
+        body: dict[str, object] = {
+            "value": [self._select(row, query.get("$select")) for row in rows[start : start + size]]
+        }
+        if start + size < len(rows):
+            graph = FakeProvider.endpoints["graph"]
+            more = {**query, "$skip": str(start + size)}
+            body["@odata.nextLink"] = f"{graph}{path}?{urllib.parse.urlencode(more, safe='$,')}"
+        return _reply(200, body)
+
+    def _value_handler(self, request: Request) -> FakeReply:
+        """`messages/{id}/$value` — MIME 원문."""
+        gate = self._read_gate(request)
+        if isinstance(gate, FakeReply):
+            return gate
+        wanted = urllib.parse.unquote(request.target.partition("?")[0].rsplit("/", 2)[1])
+        mine = {row["id"] for folder in self.folders.get(gate, {}).values() for row in folder.mails}
+        if wanted not in mine or wanted not in self.raw:
+            return _reply(404, {"error": {"code": "ErrorItemNotFound", "message": "not found"}})
+        return FakeReply(200, {"Content-Type": "message/rfc822"}, self.raw[wanted])
+
     def _message_handler(self, request: Request) -> FakeReply:
         gate = self._read_gate(request)
         if isinstance(gate, FakeReply):
@@ -608,6 +811,46 @@ class FakeProviders:
             return dict(row)
         keep = {*select.split(","), "id"}
         return {key: value for key, value in row.items() if key in keep}
+
+
+def _stamp_of(row: dict[str, object], name: str) -> int:
+    return int(datetime.fromisoformat(str(row[name])).timestamp())
+
+
+def dsn_mime(
+    *,
+    to: tuple[str, ...],
+    message_id: str,
+    in_reply_to: str | None,
+    failed: tuple[str, ...],
+    original: str = "headers",
+) -> bytes:
+    """RFC 3464 꼴의 배달 실패 보고 — `original` 은 `headers`·`full`·`none`."""
+    head = f"To: {', '.join(to)}\r\nMessage-ID: {message_id}\r\n"
+    if in_reply_to is not None:
+        head += f"In-Reply-To: {in_reply_to}\r\n"
+    head += "Subject: 상담 일정\r\n"
+    status = "".join(
+        f"Final-Recipient: rfc822; {item}\r\nAction: failed\r\nStatus: 5.1.1\r\n\r\n"
+        for item in failed
+    )
+    parts = [
+        "Content-Type: text/plain; charset=utf-8\r\n\r\nDelivery has failed.\r\n",
+        "Content-Type: message/delivery-status\r\n\r\n"
+        f"Reporting-MTA: dns; mx.example.com\r\n\r\n{status}",
+    ]
+    if original == "headers":
+        parts.append(f"Content-Type: text/rfc822-headers\r\n\r\n{head}")
+    elif original == "full":
+        parts.append(f"Content-Type: message/rfc822\r\n\r\n{head}\r\n안녕하세요\r\n")
+    text = (
+        "From: postmaster@example.com\r\nTo: adele.vance@example.com\r\n"
+        "Subject: Undeliverable: 상담 일정\r\nMIME-Version: 1.0\r\n"
+        'Content-Type: multipart/report; report-type=delivery-status; boundary="BOUND"\r\n\r\n'
+        + "".join(f"--BOUND\r\n{part}" for part in parts)
+        + "--BOUND--\r\n"
+    )
+    return text.encode()
 
 
 def _received(row: dict[str, object]) -> int:
@@ -644,4 +887,5 @@ __all__ = [
     "Account",
     "FakeProviders",
     "SentMail",
+    "dsn_mime",
 ]

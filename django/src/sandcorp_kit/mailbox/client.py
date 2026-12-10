@@ -8,7 +8,15 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import datetime
 
-from sandcorp_kit.mailbox.provider import DeltaChunk, Folder, Message, Profile, Tokens
+from sandcorp_kit.mailbox.provider import (
+    DeltaChunk,
+    DsnReport,
+    Folder,
+    Message,
+    MessageHead,
+    Profile,
+    Tokens,
+)
 from sandcorp_kit.mailbox.slots import provider as provider_slot
 
 
@@ -35,8 +43,12 @@ class MailboxClient:
     def profile(self, provider: str, tokens: Tokens) -> Profile:
         return provider_slot.resolve().profile(provider, tokens)
 
-    def send_mime(self, provider: str, *, access_token: str, mime: bytes) -> str | None:
-        return provider_slot.resolve().send_mime(provider, access_token=access_token, mime=mime)
+    def send_mime(
+        self, provider: str, *, access_token: str, mime: bytes, reply_to: str | None = None
+    ) -> str | None:
+        return provider_slot.resolve().send_mime(
+            provider, access_token=access_token, mime=mime, reply_to=reply_to
+        )
 
     def list_folders(self, provider: str, *, access_token: str) -> list[Folder]:
         return provider_slot.resolve().list_folders(provider, access_token=access_token)
@@ -57,6 +69,16 @@ class MailboxClient:
     def get_message(self, provider: str, *, access_token: str, message_id: str) -> Message:
         return provider_slot.resolve().get_message(
             provider, access_token=access_token, message_id=message_id
+        )
+
+    def find_dsn(self, provider: str, *, access_token: str, since: datetime) -> list[DsnReport]:
+        return provider_slot.resolve().find_dsn(provider, access_token=access_token, since=since)
+
+    def find_sent(
+        self, provider: str, *, access_token: str, since: datetime, until: datetime
+    ) -> list[MessageHead]:
+        return provider_slot.resolve().find_sent(
+            provider, access_token=access_token, since=since, until=until
         )
 
 

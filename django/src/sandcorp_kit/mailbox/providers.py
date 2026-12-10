@@ -10,6 +10,10 @@ from __future__ import annotations
 
 import base64
 import binascii
+import email
+import email.message
+import email.policy
+import email.utils
 import json
 import re
 import urllib.parse
@@ -34,6 +38,7 @@ from sandcorp_kit.core.outbound import (
 from sandcorp_kit.mailbox import outbound
 from sandcorp_kit.mailbox.provider import (
     DeltaChunk,
+    DsnReport,
     Folder,
     Message,
     MessageHead,
@@ -85,6 +90,12 @@ _MESSAGES_PATH = "/v1.0/me/messages"
 # (`mailFolders('<id>')/messages/delta?$skiptoken=…`)의 경로 — 이 꼴만 받는다.
 _DELTA_PATH = re.compile(r"^/v1\.0/me/mailFolders(?:/[^/()']+|\('[^/()']+'\))/messages/delta$")
 _FOLDERS_LINK = re.compile(r"^/v1\.0/me/mailFolders$")
+# 받은편지함·보낸편지함 찾기 — 폴더 이름표(well-known name)와 그 목록의 이어받기 주소.
+_INBOX_MESSAGES = f"{_FOLDERS_PATH}/inbox/messages"
+_SENT_MESSAGES = f"{_FOLDERS_PATH}/sentitems/messages"
+_SEARCH_LINK = re.compile(r"^/v1\.0/me/mailFolders/(?:inbox|sentitems)/messages$")
+# 찾기 한 번이 따라가는 쪽 수의 상한(시각 창 안의 메일은 이만큼이면 충분하다).
+_SEARCH_PAGES = 20
 _PAGE_SIZE = 100
 _PREFER = f"odata.maxpagesize={_PAGE_SIZE}"
 _HEAD_FIELDS = (
@@ -305,12 +316,22 @@ class HttpProvider(Adapter):
             raise ProviderError(200, "invalid_id_token")
         return Profile(account_id=account_id, address=address)
 
-    def send_mime(self, provider: str, *, access_token: str, mime: bytes) -> str | None:
-        """Graph `sendMail`(MIME Base64, 202) / Gmail `messages.send`(`raw` base64url, 200 `id`)."""
+    def send_mime(
+        self, provider: str, *, access_token: str, mime: bytes, reply_to: str | None = None
+    ) -> str | None:
+        """Graph `sendMail`(MIME Base64, 202) / Gmail `messages.send`(`raw` base64url, 200 `id`).
+
+        `reply_to`(받은 메시지의 Graph id)가 있으면 Graph `messages/{id}/reply`(MIME, 202) —
+        Gmail 은 답장 끝점이 없고 MIME 의 `In-Reply-To` 로 이어지므로 `reply_to` 를 쓰지 않는다."""
         self._require(provider)
         if provider == GOOGLE:
             return self._gmail_send(access_token, mime)
-        sender, url = self._sender("graph", "POST", _SEND_PATH, bearer=True)
+        path = (
+            _SEND_PATH
+            if not reply_to
+            else f"{_MESSAGES_PATH}/{urllib.parse.quote(reply_to, safe='')}/reply"
+        )
+        sender, url = self._sender("graph", "POST", path, bearer=True)
         reply = self._fetch(
             sender,
             url,
@@ -426,6 +447,74 @@ class HttpProvider(Adapter):
             delta_link if isinstance(delta_link, str) else "",
         )
 
+    def _search(
+        self,
+        access_token: str,
+        path: str,
+        field: str,
+        since: datetime,
+        until: datetime | None,
+    ) -> list[Mapping[str, object]]:
+        """폴더 메일 목록을 시각 창(`field ge since [and le until]`) 안에서 끝까지 — 머리 칸만."""
+        window = f"{field} ge {_iso(since)}"
+        if until is not None:
+            window += f" and {field} le {_iso(until)}"
+        payload = self._graph_get(
+            access_token,
+            path,
+            _query(
+                {
+                    "$select": _HEAD_FIELDS,
+                    "$filter": window,
+                    "$orderby": f"{field} desc",
+                    "$top": str(_PAGE_SIZE),
+                }
+            ),
+        )
+        rows: list[Mapping[str, object]] = []
+        for _ in range(_SEARCH_PAGES):
+            rows.extend(_rows(payload))
+            link = payload.get("@odata.nextLink")
+            if not isinstance(link, str) or not link:
+                return rows
+            payload = self._follow(access_token, link, _SEARCH_LINK)
+        raise ProviderError(200, "too_many_pages")
+
+    def find_dsn(self, provider: str, *, access_token: str, since: datetime) -> list[DsnReport]:
+        """받은편지함에서 `since` 뒤에 온 배달 실패 보고(`Content-Type: multipart/report;
+        report-type=delivery-status`)를 골라 그 원문(`$value`)에서 원 메일 머리를 뽑는다."""
+        self._require_read(provider)
+        reports: list[DsnReport] = []
+        for row in self._search(access_token, _INBOX_MESSAGES, "receivedDateTime", since, None):
+            if not _is_dsn(_header(row, "content-type")):
+                continue
+            head = _head(row)
+            if head is None:
+                continue
+            raw = self._graph_raw(
+                access_token, f"{_MESSAGES_PATH}/{urllib.parse.quote(head.id, safe='')}/$value"
+            )
+            report = _read_dsn(head, raw)
+            if report is not None:
+                reports.append(report)
+        return reports
+
+    def find_sent(
+        self, provider: str, *, access_token: str, since: datetime, until: datetime
+    ) -> list[MessageHead]:
+        """보낸편지함에서 `sentDateTime` 이 `since`~`until` 인 메일의 머리 — 거르기는 부르는 쪽."""
+        self._require_read(provider)
+        rows = self._search(access_token, _SENT_MESSAGES, "sentDateTime", since, until)
+        return [head for row in rows if (head := _head(row)) is not None]
+
+    def _graph_raw(self, access_token: str, path: str) -> bytes:
+        """Graph GET 의 원본 바이트(`$value` — MIME 원문)."""
+        sender, url = self._sender("graph", "GET", path, bearer=True)
+        reply = self._fetch(sender, url, bearer=access_token)
+        if reply.status != 200:
+            raise self._failure(reply)
+        return reply.body
+
     def get_message(self, provider: str, *, access_token: str, message_id: str) -> Message:
         self._require_read(provider)
         path = f"{_MESSAGES_PATH}/{urllib.parse.quote(message_id, safe='')}"
@@ -485,17 +574,73 @@ def _address(found: object) -> str:
     return address if isinstance(address, str) else ""
 
 
+def _header(row: Mapping[str, object], name: str) -> str:
+    """`internetMessageHeaders` 에서 그 이름(소문자 비교)의 값 — 없으면 빈 문자열."""
+    headers = row.get("internetMessageHeaders")
+    found = ""
+    for header in headers if isinstance(headers, list) else []:
+        if isinstance(header, dict) and str(header.get("name", "")).lower() == name:
+            found = str(header.get("value") or "")
+    return found
+
+
+def _is_dsn(content_type: str) -> bool:
+    params = [
+        part.strip().lower().replace(" ", "").replace('"', "") for part in content_type.split(";")
+    ]
+    return params[0] == "multipart/report" and "report-type=delivery-status" in params[1:]
+
+
+def _addresses(values: list[str]) -> tuple[str, ...]:
+    return tuple(address for _, address in email.utils.getaddresses(values) if address)
+
+
+def _read_dsn(head: MessageHead, raw: bytes) -> DsnReport | None:
+    """배달 실패 보고의 MIME 원문 → 원 메일 머리. 원 메일은 `message/rfc822`(전체) 또는
+    `text/rfc822-headers`(머리만) 부분에 있다. 원 머리를 못 찾으면 `None`."""
+    message = email.message_from_bytes(raw, policy=email.policy.default)
+    if not _is_dsn(message.get("Content-Type", "")):
+        return None
+    original: email.message.Message | None = None
+    failed: list[str] = []
+    for part in message.walk():
+        kind = part.get_content_type()
+        if kind == "message/delivery-status":
+            for block in part.get_payload():
+                if isinstance(block, email.message.Message):
+                    failed.extend(
+                        value.partition(";")[2].strip() or value.strip()
+                        for value in block.get_all("Final-Recipient", [])
+                    )
+        elif kind == "message/rfc822" and original is None:
+            inner = part.get_payload()
+            if isinstance(inner, list) and inner and isinstance(inner[0], email.message.Message):
+                original = inner[0]
+        elif kind == "text/rfc822-headers" and original is None:
+            text = part.get_payload(decode=True)
+            if isinstance(text, bytes):
+                original = email.message_from_bytes(text, policy=email.policy.default)
+    if original is None:
+        return None
+    return DsnReport(
+        id=head.id,
+        received_at=head.received_at,
+        original_message_id=str(original.get("Message-ID", "")).strip(),
+        original_in_reply_to=str(original.get("In-Reply-To", "")).strip(),
+        original_to=_addresses(
+            [str(v) for v in [*original.get_all("To", []), *original.get_all("Cc", [])]]
+        ),
+        failed=tuple(address for address in failed if address),
+    )
+
+
 def _head(row: Mapping[str, object]) -> MessageHead | None:
     """Graph 메시지 → 머리. `id` 가 없으면 버린다."""
     message_id = row.get("id")
     if not isinstance(message_id, str) or not message_id:
         return None
     recipients = row.get("toRecipients")
-    headers = row.get("internetMessageHeaders")
-    in_reply_to = ""
-    for header in headers if isinstance(headers, list) else []:
-        if isinstance(header, dict) and str(header.get("name", "")).lower() == "in-reply-to":
-            in_reply_to = str(header.get("value") or "")
+    in_reply_to = _header(row, "in-reply-to")
     received = row.get("receivedDateTime")
     internet, conversation = row.get("internetMessageId"), row.get("conversationId")
     return MessageHead(

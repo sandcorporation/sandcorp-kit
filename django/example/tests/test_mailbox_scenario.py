@@ -290,3 +290,65 @@ def test_director_adds_the_read_scope_then_polls_the_inbox_without_losing_mail()
             with pytest.raises(FeatureUnavailable) as google:
                 delta(gmail, "INBOX")
             assert google.value.code == "mailbox_no_read"
+
+
+def test_director_replies_loses_the_answer_then_finds_the_sent_mail_and_a_bounce() -> None:
+    """원장이 받은 문의에 Graph 로 답장한다. 보낸 뒤 응답이 끊기면 효과 미상 — 보낸편지함을 찾아
+    보냈는지 판정하고, 배달 실패 보고(DSN)에서 원 메일 머리를 뽑는다."""
+    from sandcorp_kit.core.errors import NeedsHuman
+    from sandcorp_kit.mailbox.service import find_dsn, find_sent
+
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
+    fakes = FakeProviders(VECTORS / "mailbox" / "recorded", {"adele": ADELE})
+    director = login(member(hanbit, "director", "admin"))
+    clock = FixedClock()
+    inbox = "AAMkAGI2TG93AAA="
+    reply = MIME.replace(b"Message-ID: <a1@", b"In-Reply-To: <q1@example.com>\r\nMessage-ID: <a1@")
+    with use_clock(clock), use_network(fakes.network):
+        started = director.post(
+            "/kit/mailbox/connect/",
+            {"provider": "microsoft"},
+            content_type="application/json",
+            headers={"X-Tenant": "hanbit"},
+        )
+        director.get(
+            "/kit/mailbox/oauth/callback/",
+            fakes.authorize(started.json()["authorize_url"], account="adele"),
+        )
+        with with_tenant(hanbit):
+            line = MailConnection.objects.get()
+            extended = director.post(
+                f"/kit/mailbox/{line.pk}/extend/",
+                content_type="application/json",
+                headers={"X-Tenant": "hanbit"},
+            )
+        director.get(
+            "/kit/mailbox/oauth/callback/",
+            fakes.authorize(extended.json()["authorize_url"], account="adele"),
+        )
+        fakes.put_folder("adele", inbox, "Inbox")
+        question = fakes.put_mail(
+            "adele", inbox, message_id="<q1@example.com>", received_at=clock.at, in_reply_to=None
+        )
+        window = (clock.at - timedelta(hours=1), clock.at + timedelta(hours=1))
+        with with_tenant(hanbit):
+            line = MailConnection.objects.get()
+            assert find_sent(line, to="kim@example.com", window=window) == []
+            fakes.tamper["send_reply_lost"] = True
+            with pytest.raises(NeedsHuman) as unknown:
+                send_mime(line, reply, reply_to=question)
+            assert unknown.value.code == "mailbox_send_unknown"
+            (found,) = find_sent(
+                line, to="kim@example.com", in_reply_to="<q1@example.com>", window=window
+            )
+            assert found.message_id == "<a1@example.com>"
+
+            fakes.put_dsn(
+                "adele", inbox, received_at=clock.at, original_message_id="<a1@example.com>"
+            )
+            (bounce,) = find_dsn(line, clock.at - timedelta(hours=1))
+            assert (bounce.original_message_id, bounce.original_in_reply_to) == (
+                "<a1@example.com>",
+                "<a1@example.com>",
+            )
+    assert len(fakes.sent) == 1
