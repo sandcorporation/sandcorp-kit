@@ -104,6 +104,12 @@ GOOD: dict[str, dict[str, Any]] = {  # Any: 설정
         },
     },
 }
+# kit_slack.E001 — 데모 앱 목록에 slack 이 있어 필수 설정이 있어야 점검이 통과한다(문서 예시 값)
+SLACK_SETTINGS = {
+    "SIGNING_SECRET": "8f742231b10e8888abcd99yyyzzz85a5",
+    "REDIRECT_URI": "https://app.example.test/cb",
+}
+GOOD = {name: {**kit, "SLACK": SLACK_SETTINGS} for name, kit in GOOD.items()}
 
 
 @pytest.fixture

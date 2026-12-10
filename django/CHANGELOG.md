@@ -471,3 +471,26 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 ### 올릴 때
 
 - 바꿀 것 없다. 앱이 직접 `Membership.status` 를 되돌리고 감사 행을 손으로 남기던 곳은 `enable_membership` 으로 바꾼다.
+
+## 0.12.0
+
+새 모듈 `kit_slack`(M18, `spec/modules/slack.md`) — 깨지는 변경 없음. 테넌트가 Slack 워크스페이스를 OAuth v2 로 연결하면 앱이 채널에 카드를 올리고 단추 눌림을 받아 처리한다.
+
+- 설치·연결: `POST /kit/slack/install/`·`GET /kit/slack/oauth/callback/`·`POST /kit/slack/disconnect/`, 설치 줄 `SlackInstallation`(봇 토큰은 `EncryptedField`, 전이표 `connected`·`needs_reconnect`·`disconnected`, 테넌트당 살아 있는 설치 하나).
+- 받기: `POST /kit/slack/interactivity/`·`POST /kit/slack/events/` — v0 서명(5분 창)이 인증이고 테넌트는 서명된 본문의 team 으로만 정한다. 3초 안에 답하고 일은 Outbox 로 넘긴다. 사람 잇기(`wrong_team`·`guest`·`no_member`·`ambiguous`)는 보안 기록과 누른 사람에게만 보이는 글.
+- 보내기: `slack.post_card`·`slack.redraw`·`slack.refresh_channels`·`GET /kit/slack/channels/`, 카드 종류 등록 `register_card_kind`. 어댑터 Slot `slack.api`(`http`·`fake`).
+- 토큰 무효: `invalid_auth` 또는 `app_uninstalled`·`tokens_revoked` 사건이 설치를 `needs_reconnect` 로 멈춘다. 설치 시각보다 앞선 사건은 `slack.stale_event` 로 무시한다.
+- 운영: admin(읽기 전용 + `disconnect` 액션), `manage.py kit_slack status|disconnect`, 점검 `kit_slack.E001`·`E002`·`E003`.
+
+### 올릴 때
+
+- **쓰려면**(안 쓰면 바꿀 것 없다): `INSTALLED_APPS` 에 `"sandcorp_kit.slack"`(의존: core·audit·perm·privacy), extras `slack`(`sandcorp-kit[slack]`, httpx), `python manage.py migrate kit_slack`(0001–0003), 앱 URL 에서 `api.add_router("kit/slack/", slack_router(principal_of))`.
+- **설정** `SANDCORP_KIT["SLACK"]`: `SIGNING_SECRET`·`REDIRECT_URI`(필수, 없으면 `kit_slack.E001`)·`RETURN_URL`·`SCOPES`·`STALE_AFTER`. `SLOTS["slack.api"] = "http"` 와 `ADAPTERS["slack.api"]["http"][<계정>]["OPTIONS"]` 의 `CLIENT_ID`·`CLIENT_SECRET`(없으면 `kit_slack.E002`) — 이 둘은 어댑터 계정 옵션 **한 자리**에만 둔다(`SLACK` 쪽에는 두지 않는다). 시험·데모는 `"fake"`.
+- **Slack 앱 쪽 주소 셋**: Interactivity Request URL `https://<호스트>/kit/slack/interactivity/`, OAuth Redirect URL = `SLACK.REDIRECT_URI`(`https://<호스트>/kit/slack/oauth/callback/`), Event Subscriptions Request URL `https://<호스트>/kit/slack/events/` 에 봇 이벤트 `app_uninstalled`·`tokens_revoked` 를 구독한다. 봇 스코프는 `chat:write`·`users:read`·`users:read.email`·`channels:read`.
+- 로컬 http 뿌리(검토용 가짜 Slack)를 쓰면 `API_BASE` 와 같은 출처를 `OUTBOUND.ALLOW` 에도 넣어야 관문이 통과시킨다.
+- **카드 종류의 `handle` 은 DB 만 쓴다**: 처리기·감사·다시 그리기 줄 쌓기가 한 트랜잭션이라 뒤 단계 실패는 DB 효과와 Outbox 줄을 함께 되돌린다. 외부 효과(Slack·다른 HTTP)는 롤백되지 않으니 같은 트랜잭션에서 Outbox 줄로 쌓거나 멱등으로 만든다. `handle` 이 직접 외부를 부르면 재시도에서 두 번 나갈 수 있다.
+- 앱이 직접 쓰는 것: 카드 종류(`register_card_kind`)와 보내기(`slack.post_card`)의 스코프 검사는 앱 몫이다(`post_card` 는 테넌트만 본다). `post_card` 호출 전에 `slack.read` 등 앱의 규칙으로 막는다.
+- **새 설정 `SANDCORP_KIT["ADAPTERS"]["slack.api"]["http"][<계정>]["OPTIONS"]["API_BASE"]`(선택, 기본 `https://slack.com`)**: Web API 호출(`/api/…`)과 승인 화면(`/oauth/v2/authorize`)이 모두 이 뿌리를 쓴다. 가짜 Slack 서버를 쓰는 검토 환경이 바꾼다. 받는 값은 `https://호스트[:포트]` 뿌리만이고, `http://` 는 호스트가 `localhost`·`127.0.0.1`·`::1` 일 때만이다(그 출처를 `OUTBOUND.ALLOW` 에도 넣어야 관문이 통과시킨다). 경로·질의·끝 `/` 가 붙은 값은 기동 검사 `kit_slack.E003`(Error)이고 어댑터도 `KitConfigError` 로 거부한다. 봇 토큰은 이 뿌리의 메시지·사용자 조회 요청에만 실리고 리다이렉트는 따라가지 않는다.
+- **Slack 단추 거부는 누른 사람에게만 보인다**: 연결된 계정이 없는 사람·게스트·2시간(`SANDCORP_KIT["SLACK"]["STALE_AFTER"]`, 기본 `2h`) 지난 카드·앱 처리기가 올린 거부(`NotPermitted`·`Rejected`·`Conflict`)는 처리기를 부르지 않거나 거기서 멈추고 `chat.postEphemeral` 로 그 사람에게만 알린다. 앱이 직접 대신 처리할 것은 없다. 앱 처리기가 거부를 올리면 그 글이 그대로 보이니 사용자에게 보여도 되는 문장으로 쓴다. `slack.api` 어댑터 Protocol 에 `post_ephemeral` 이 더해졌다 — 직접 쓴 어댑터가 있으면 같은 메서드를 더한다(Slack 앱에 `chat:write` 스코프면 충분하다).
+- **Slack 카드를 앱이 올리고 다시 그린다**: `slack.post_card(principal, kind, target_id, channel)`(호출자 트랜잭션에 `SlackCard` 와 Outbox `slack.card.post`)·`slack.redraw(kind, target_id)`(그 대상의 카드마다 `slack.card.draw`)·`slack.refresh_channels(principal)`(스코프 `slack.read`, 봇이 든 공개 채널)·`GET /kit/slack/channels/`. 일시 오류는 Outbox 간격표로 8번째까지, `channel_not_found`·`not_in_channel` 은 곧바로 `dead`(카드 줄은 `ts` 없이 남는다). `slack.api` 어댑터 Protocol 에 `bot_channels` 가 더해졌다 — 직접 쓴 어댑터가 있으면 같은 메서드를 더한다(Slack 앱에 `channels:read` 스코프, 이미 기본 `SCOPES` 에 있다). 봇 토큰은 `users.conversations` 요청에도 실린다.
+- **Slack 토큰 무효는 설치를 멈춘다**: Slack 이 `invalid_auth` 계열을 답하거나 `POST /kit/slack/events/` 로 `app_uninstalled`·봇 `tokens_revoked` 가 오면 설치가 `needs_reconnect` 가 되어 보내기·다시 그리기·새 단추가 멈춘다(채널 설정은 그대로). 같은 테넌트의 재설치(OAuth)가 같은 줄을 `connected` 로 되돌린다. 마이그레이션 `kit_slack.0003`(`reconnect_reason`·`reconnect_needed_at`·`status` 선택지). Slack 앱 쪽에서 Event Subscriptions 의 Request URL 을 `https://<호스트>/kit/slack/events/` 로 두고 `app_uninstalled`·`tokens_revoked` 를 구독해야 한다.

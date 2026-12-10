@@ -1,0 +1,122 @@
+{
+  "vector": "slack/card-delivery",
+  "spec": "spec/modules/slack.md#처리기-등록·카드",
+  "description": "카드 게시(Outbox slack.card.post)의 재시도 표 — 일시 오류(ratelimited)는 8번째 시도에 dead, 채널 오류(channel_not_found·not_in_channel)는 곧바로 dead — 와 다시 그리기(slack.card.draw)의 순번 규칙(seq 가 drawn_seq 보다 작으면 건너뜀)",
+  "fixtures": {
+    "tenant": "hanbit",
+    "team_id": "T0001",
+    "channel": "C0001",
+    "channels_without_the_bot": [
+      "C0002"
+    ],
+    "target_id": "order-2"
+  },
+  "post": [
+    {
+      "name": "succeeds_first_time",
+      "channel": "C0001",
+      "runs": 1,
+      "transient_failures": 0,
+      "expect": {
+        "status": "done",
+        "attempts": 1,
+        "posted": true
+      }
+    },
+    {
+      "name": "two_transient_failures_then_success",
+      "channel": "C0001",
+      "runs": 3,
+      "transient_failures": 2,
+      "expect": {
+        "status": "done",
+        "attempts": 3,
+        "posted": true
+      }
+    },
+    {
+      "name": "seven_transient_failures_are_still_retried",
+      "channel": "C0001",
+      "runs": 7,
+      "transient_failures": 7,
+      "expect": {
+        "status": "pending",
+        "attempts": 7,
+        "posted": false
+      }
+    },
+    {
+      "name": "eighth_transient_failure_is_dead",
+      "channel": "C0001",
+      "runs": 8,
+      "transient_failures": 8,
+      "expect": {
+        "status": "dead",
+        "attempts": 8,
+        "posted": false
+      }
+    },
+    {
+      "name": "channel_not_found_is_dead_at_once",
+      "channel": "C9999",
+      "runs": 1,
+      "transient_failures": 0,
+      "expect": {
+        "status": "dead",
+        "attempts": 1,
+        "posted": false,
+        "error": "channel_not_found"
+      }
+    },
+    {
+      "name": "not_in_channel_is_dead_at_once",
+      "channel": "C0002",
+      "runs": 1,
+      "transient_failures": 0,
+      "expect": {
+        "status": "dead",
+        "attempts": 1,
+        "posted": false,
+        "error": "not_in_channel"
+      }
+    }
+  ],
+  "draw": [
+    {
+      "name": "first_draw",
+      "drawn_seq": 0,
+      "seq": 1,
+      "expect": {
+        "updated": true,
+        "drawn_seq": 1
+      }
+    },
+    {
+      "name": "newer_than_drawn",
+      "drawn_seq": 2,
+      "seq": 3,
+      "expect": {
+        "updated": true,
+        "drawn_seq": 3
+      }
+    },
+    {
+      "name": "same_seq_again_is_drawn_without_going_back",
+      "drawn_seq": 2,
+      "seq": 2,
+      "expect": {
+        "updated": true,
+        "drawn_seq": 2
+      }
+    },
+    {
+      "name": "older_than_drawn_is_skipped",
+      "drawn_seq": 2,
+      "seq": 1,
+      "expect": {
+        "updated": false,
+        "drawn_seq": 2
+      }
+    }
+  ]
+}

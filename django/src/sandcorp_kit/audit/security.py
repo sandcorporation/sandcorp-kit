@@ -56,8 +56,12 @@ def record_security(
     target: models.Model | None = None,
     meta: Mapping[str, object] | None = None,
     tenant_id: str | None = None,
+    global_row: bool = False,
 ) -> AuditEvent | None:
-    """보안 기록 한 건(`result=denied`). 같은 문맥에서 이미 남긴 `(action, reason)` 이면 None."""
+    """보안 기록 한 건(`result=denied`). 같은 문맥에서 이미 남긴 `(action, reason)` 이면 None.
+
+    `global_row=True` 면 문맥 테넌트를 쓰지 않고 테넌트 없이(null) 남긴다 — 테넌트를 아직 믿을 수
+    없는 입구(서명 검사 전·모르는 team)가 위조된 `X-Tenant` 의 테넌트에 기록을 쌓지 않게 한다."""
     ctx = current_audit_context()
     if ctx is not None:
         if (action, reason) in ctx.security_seen:
@@ -70,7 +74,11 @@ def record_security(
         target_type="" if target is None else label_of(type(target)),
         target_id="" if target is None else target.pk,
         meta={**(meta or {}), "reason": reason},
-        tenant_id=tenant_id if tenant_id is not None else current_tenant_id(),
+        tenant_id=None
+        if global_row
+        else tenant_id
+        if tenant_id is not None
+        else current_tenant_id(),
     )
     with security_connection() as alias:
         return save(event, alias)
