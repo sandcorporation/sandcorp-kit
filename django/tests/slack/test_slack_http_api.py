@@ -19,6 +19,7 @@ from sandcorp_kit.slack.checks import check_api_base
 from sandcorp_kit.slack.conf import DEFAULT_API_BASE
 from sandcorp_kit.slack.web_api import SlackHttpApi
 from tests.fake_http import Answer, FakeHttp, Seen
+from tests.slack_helpers import RESPONSE_URL
 
 TOKEN = "xoxb-fake-token-1"
 SECRET = "fake-client-secret"
@@ -46,6 +47,7 @@ PATHS = (
     "/api/chat.postMessage",
     "/api/chat.update",
     "/api/chat.postEphemeral",
+    "/api/auth.revoke",
     "/api/users.info",
     "/api/users.conversations",
 )
@@ -306,3 +308,72 @@ def test_e003_names_the_account_and_never_the_secret() -> None:
     assert "default" in message.msg
     assert SECRET not in message.msg + str(message.hint)
     assert "['OPTIONS']['API_BASE']" in str(message.hint)
+
+
+# --- #351: auth.revoke · response_url · team.name ---
+
+
+def test_oauth_access_reads_the_team_name() -> None:
+    http = serve(
+        FakeHttp([ok(access_token=TOKEN, team={"id": "T0001", "name": "한빛 학교"})]),
+        "https://slack.com",
+    )
+    assert api(http).oauth_access("c", "https://app.example/cb").team_name == "한빛 학교"
+    bare = serve(FakeHttp([ok(access_token=TOKEN, team={"id": "T0001"})]), "https://slack.com")
+    assert api(bare).oauth_access("c", "https://app.example/cb").team_name == ""
+
+
+def test_auth_revoke_posts_the_bot_token_to_the_root_and_maps_errors() -> None:
+    http = serve(
+        FakeHttp([ok(revoked=True), failed("invalid_auth"), failed("ratelimited")]),
+        "https://slack.com",
+    )
+    adapter = api(http)
+    adapter.auth_revoke(TOKEN)
+    [seen] = http.requests
+    assert (seen.method, seen.url) == ("POST", "https://slack.com/api/auth.revoke")
+    assert header(seen, "authorization") == f"Bearer {TOKEN}"
+    with pytest.raises(NotPermitted):
+        adapter.auth_revoke(TOKEN)
+    with pytest.raises(Transient):
+        adapter.auth_revoke(TOKEN)
+
+
+def test_respond_posts_an_ephemeral_text_to_the_hooks_address_without_the_bot_token() -> None:
+    http = FakeHttp([Answer(200, b"ok")]).serve(RESPONSE_URL)
+    api(http).respond(RESPONSE_URL, "연결이 끊겼습니다.")
+    [seen] = http.requests
+    assert (seen.method, seen.url) == ("POST", RESPONSE_URL)
+    assert json.loads(seen.body) == {
+        "response_type": "ephemeral",
+        "replace_original": False,
+        "text": "연결이 끊겼습니다.",
+    }
+    assert header(seen, "authorization") is None  # 봇 토큰·client 비밀은 이 주소에 가지 않는다
+    assert TOKEN not in str(seen.headers) + seen.body.decode()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://evil.example/actions/T1/1/x",
+        "https://hooks.slack.com.evil.example/actions/T1/1/x",
+        "http://hooks.slack.com/actions/T1/1/x",
+        "https://hooks.slack.com@evil.example/actions/T1/1/x",
+        "https://169.254.169.254/latest/meta-data",
+    ],
+)
+def test_respond_refuses_a_non_slack_address_before_any_request(url: str) -> None:
+    http = FakeHttp([Answer(200, b"ok")])
+    with pytest.raises(Rejected):
+        api(http).respond(url, "x")
+    assert http.requests == []
+
+
+def test_respond_maps_a_dead_address_and_a_server_error() -> None:
+    http = FakeHttp([Answer(404, b"used_url"), Answer(503, b"")]).serve(RESPONSE_URL)
+    adapter = api(http)
+    with pytest.raises(Rejected):
+        adapter.respond(RESPONSE_URL, "x")  # 만료·이미 쓴 주소는 다시 보내도 같다
+    with pytest.raises(Transient):
+        adapter.respond(RESPONSE_URL, "x")

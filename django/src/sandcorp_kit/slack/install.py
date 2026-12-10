@@ -163,6 +163,7 @@ def finish(*, state: str, code: str, error: str, who: Principal | None) -> Slack
                 bot_token=grant.bot_token,
                 bot_user_id=grant.bot_user_id,
                 installed_by=grant.installed_by,
+                team_name=grant.team_name,
             )
         except Conflict as conflict:
             reason = TEAM_TAKEN if conflict.code == "team_taken" else ALREADY_CONNECTED

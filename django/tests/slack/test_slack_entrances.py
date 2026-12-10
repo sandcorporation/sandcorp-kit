@@ -51,6 +51,8 @@ ADAPTER_CALLS = {
     "users_info",
     "bot_channels",
     "oauth_access",
+    "auth_revoke",
+    "respond",
     "authorize_url",
 }
 # 어댑터를 직접 아는 파일 — 어댑터 본체·Protocol·이름표·`SlackClient` 한 곳

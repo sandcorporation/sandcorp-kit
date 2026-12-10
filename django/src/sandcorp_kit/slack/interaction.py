@@ -60,7 +60,7 @@ def process(payload: Mapping[str, object]) -> None:
         return
 
     if card.posted_at is not None and now() - card.posted_at > conf.stale_after():
-        replies.tell(installation, payload, replies.STALE)
+        replies.tell(installation, payload, replies.text("STALE"))
         return
 
     prefix, _, action = field(payload, "action_id").partition(":")
@@ -76,14 +76,16 @@ def process(payload: Mapping[str, object]) -> None:
             # 두 번 내지 않는다. 외부 호출(Slack·HTTP)은 되돌리지 못한다 — `handle` 은 DB 만 쓰고
             # 외부 효과는 Outbox 줄로 쌓는다(그리기는 `slack.card.draw` 줄이 커밋 뒤 한다).
             with transaction.atomic():
-                state = kind.handle(
-                    CardAction(
-                        tenant=tenant,
-                        membership=linked.membership,
-                        principal=linked.principal,
-                        target_kind=card.target_kind,
-                        target_id=card.target_id,
-                        action=action,
+                result = cards.as_result(
+                    kind.handle(
+                        CardAction(
+                            tenant=tenant,
+                            membership=linked.membership,
+                            principal=linked.principal,
+                            target_kind=card.target_kind,
+                            target_id=card.target_id,
+                            action=action,
+                        )
                     )
                 )
                 record_change(
@@ -91,9 +93,19 @@ def process(payload: Mapping[str, object]) -> None:
                     target_type="slack_card",
                     target_id=card.pk,
                     changes={},
-                    meta={"kind": card.target_kind, "action": action, "state": state},
+                    meta={
+                        "kind": card.target_kind,
+                        "action": action,
+                        # 바뀐 것 없음이면 카드의 지금 상태
+                        "state": card.last_state if result.state is None else result.state,
+                    },
                 )
-                redraw(card)
+                if result.state is not None:  # None = 바뀐 것 없음 — `chat.update` 를 내지 않는다
+                    redraw(card)
+                if result.reply:  # 본인 답은 처리기와 한 트랜잭션의 Outbox 줄(`handle` 계약)
+                    replies.queue(
+                        installation, payload, result.reply, trigger=field(payload, "trigger_id")
+                    )
         except (NotPermitted, Rejected, Conflict) as refused:
             # 앱이 거부했다 — 그 글은 누른 사람에게만 보인다. `Transient` 만 재시도한다.
             if refused.code == AUTH_INVALID_CODE:

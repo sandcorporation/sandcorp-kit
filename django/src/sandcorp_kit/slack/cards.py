@@ -2,7 +2,7 @@
 
 ```python
 slack.register_card_kind("order", prefix="order", handle=fn, render=fn)   # 앱 ready
-# handle(ctx) -> str    ctx = CardAction(tenant, membership, principal, target_kind, ...)
+# handle(ctx) -> str | CardResult    ctx = CardAction(tenant, membership, principal, ...)
 # render(tenant, target_id) -> CardView(state, text, blocks)    # 지금 상태를 읽는다
 ```
 `action_id` 는 `<접두사>:<동작>` 꼴이다. 접두사는 카드 종류마다 하나고 종류끼리 겹치지 않는다.
@@ -45,10 +45,35 @@ class CardAction:
 
 
 @dataclass(frozen=True, slots=True)
+class CardResult:
+    """`handle` 가 문자열 대신 돌려줄 수 있는 결과 — 본인 답·다시 그리지 않음.
+
+    - `state` — 바뀐 상태(감사 `slack.action` 의 `state`). `None` 이면 **바뀐 것 없음**이라 카드를
+      다시 그리지 않는다(`chat.update` 0회) — url 단추([웹에서 열기] 등)도 Slack 이 눌림으로 알린다.
+    - `reply` — 누른 사람에게만 보일 글(비면 없음). 처리기·감사·다시 그리기와 **같은 트랜잭션**에서
+      Outbox `slack.reply` 줄로 쌓여 커밋된 뒤 한 번 나간다 — `Rejected` 를 올릴 때와 달리
+      처리기 효과는 되돌아가지 않는다.
+
+    문자열 `state` 만 돌려주면 지금처럼 감사 + 다시 그리기이고 본인 답은 없다."""
+
+    state: str | None = None
+    reply: str = ""
+
+
+# 「바뀐 것 없음」 — 다시 그리지 않고 본인 답도 없다.
+UNCHANGED = CardResult()
+
+
+def as_result(value: str | CardResult) -> CardResult:
+    """`handle` 의 반환값을 결과로 — 문자열은 `CardResult(state=<문자열>)`."""
+    return value if isinstance(value, CardResult) else CardResult(state=value)
+
+
+@dataclass(frozen=True, slots=True)
 class CardKind:
     name: str
     prefix: str
-    handle: Callable[[CardAction], str]
+    handle: Callable[[CardAction], str | CardResult]
     render: Callable[[Tenant, str], CardView]
 
 
@@ -80,7 +105,7 @@ def register_card_kind(
     name: str,
     *,
     prefix: str,
-    handle: Callable[[CardAction], str],
+    handle: Callable[[CardAction], str | CardResult],
     render: Callable[[Tenant, str], CardView],
 ) -> CardKind:
     """카드 종류를 등록한다. `handle` 은 DB 만 쓴다 — 처리기·감사·다시 그리기 줄 쌓기가 한

@@ -6,7 +6,14 @@ from collections.abc import Mapping, Sequence
 from django.apps import AppConfig
 from django.core import checks
 
-from sandcorp_kit.slack.conf import api_base_problem, slack_settings
+from sandcorp_kit.core.errors import KitConfigError
+from sandcorp_kit.slack.conf import (
+    TEXT_KEYS,
+    api_base_problem,
+    card_expires_after,
+    slack_settings,
+    texts_problems,
+)
 
 
 @checks.register(checks.Tags.compatibility)
@@ -37,6 +44,39 @@ def check_api_base(
                 )
             )
     return found
+
+
+@checks.register(checks.Tags.compatibility)
+def check_texts(
+    app_configs: Sequence[AppConfig] | None = None, **kwargs: object
+) -> list[checks.CheckMessage]:
+    """`SLACK["TEXTS"]` 는 알려진 열쇠(`conf.TEXT_KEYS`)만, 값은 비지 않은 글이다."""
+    return [
+        checks.Error(
+            f"SANDCORP_KIT['SLACK']['TEXTS'] 가 틀렸다: {problem}",
+            hint=f"쓸 수 있는 열쇠: {', '.join(TEXT_KEYS)} (spec/modules/slack.md 「설정」)",
+            id="kit_slack.E004",
+        )
+        for problem in texts_problems()
+    ]
+
+
+@checks.register(checks.Tags.compatibility)
+def check_card_expiry(
+    app_configs: Sequence[AppConfig] | None = None, **kwargs: object
+) -> list[checks.CheckMessage]:
+    """`SLACK["CARD_EXPIRES_AFTER"]` 는 `'2h'`·`'30m'` 같은 글(없으면 만료 없음)."""
+    try:
+        card_expires_after()
+    except KitConfigError as error:
+        return [
+            checks.Error(
+                str(error),
+                hint="<정수><s|m|h|d> 꼴(0 은 안 된다), 없으면 만료 없음",
+                id="kit_slack.E005",
+            )
+        ]
+    return []
 
 
 REQUIRED = ("SIGNING_SECRET", "REDIRECT_URI")

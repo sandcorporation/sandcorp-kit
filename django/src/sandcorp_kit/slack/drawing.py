@@ -37,6 +37,8 @@ def draw(payload: Mapping[str, object]) -> None:
     kind = CARD_KINDS.get(card.target_kind)
     if kind is None:
         raise ImproperlyConfigured(f"등록하지 않은 카드 종류: {card.target_kind}")
+    if card.ts is None and card.expired_at is not None:
+        return  # 만료로 버린 알림 — 그릴 카드가 없다
     if card.ts is None:
         # 아직 올리는 중이다 — 올린 뒤에 그린다(게시 줄이 dead 면 이 줄도 끝내 dead)
         raise Transient("게시 전 카드다")

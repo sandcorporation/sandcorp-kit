@@ -58,8 +58,8 @@ paths:
       operationId: disconnectSlack
       summary: Slack 연결 끊기
       description: >-
-        스코프 `slack.manage`(세션 CSRF). 이 테넌트의 연결된 설치를 `disconnected` 로 — 토큰을 지우고
-        같은 team 의 새 연결은 새 줄이 된다. 연결이 없으면 404 `slack_not_connected`.
+        스코프 `slack.manage`(세션 CSRF). 이 테넌트의 연결된 설치를 `disconnected` 로 — 토큰을 Slack 에서
+        폐기한 뒤(실패해도 끊기는 진행) 지우고 같은 team 의 새 연결은 새 줄이 된다. 연결이 없으면 404 `slack_not_connected`.
       parameters:
         - $ref: "#/components/parameters/X-Tenant"
       responses:

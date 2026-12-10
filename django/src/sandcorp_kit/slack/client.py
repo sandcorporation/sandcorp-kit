@@ -33,6 +33,12 @@ def oauth_access(code: str, redirect_uri: str) -> OAuthGrant:
     return slots.api.resolve().oauth_access(code, redirect_uri)
 
 
+def respond(url: str, text: str) -> None:
+    """`response_url`(Slack 의 `hooks.slack.com` 만)로 누른 사람에게만 보이는 글 하나 — 토큰 없는
+    호출이라(끊긴 설치의 단추에도 쓴다) 설치 줄 밖 함수다."""
+    slots.api.resolve().respond(url, text)
+
+
 AUTH_INVALID_CODE = "slack_auth_invalid"
 
 
@@ -40,12 +46,13 @@ class SlackClient:
     def __init__(self, installation: SlackInstallation) -> None:
         self.installation = installation
 
-    def _call[T](self, call: Callable[[SlackApi, str], T]) -> T:
-        """어댑터를 부르되 인증 무효면 먼저 표시한다 — 모든 메서드가 이 길 하나로 나간다."""
+    def _call[T](self, call: Callable[[SlackApi, str], T], *, mark: bool = True) -> T:
+        """어댑터를 부르되 인증 무효면 먼저 표시한다 — 모든 메서드가 이 길 하나로 나간다.
+        `mark=False` 는 토큰 폐기(`auth_revoke`) 하나 — 끊는 중이라 무효 표시를 남기지 않는다."""
         try:
             return call(slots.api.resolve(), self.installation.secret)
         except NotPermitted as error:
-            if error.code == AUTH_INVALID_CODE:
+            if mark and error.code == AUTH_INVALID_CODE:
                 service.mark_invalid(self.installation, service.REASON_INVALID_AUTH)
             raise
 
@@ -57,6 +64,10 @@ class SlackClient:
 
     def post_ephemeral(self, channel: str, user: str, text: str) -> None:
         self._call(lambda api, token: api.post_ephemeral(token, channel, user, text))
+
+    def auth_revoke(self) -> None:
+        """Slack 쪽에서 이 봇 토큰을 폐기한다(`auth.revoke`) — 끊기가 토큰을 지우기 전에 부른다."""
+        self._call(lambda api, token: api.auth_revoke(token), mark=False)
 
     def users_info(self, user: str) -> SlackUser:
         return self._call(lambda api, token: api.users_info(token, user))

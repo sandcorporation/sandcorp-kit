@@ -15,6 +15,7 @@ from urllib.parse import urlencode
 
 from sandcorp_kit.core.errors import NotPermitted, Rejected
 from sandcorp_kit.core.ext.adapter import Adapter
+from sandcorp_kit.slack import response_url
 from sandcorp_kit.slack.api import Blocks, OAuthGrant, PostedMessage, SlackChannel, SlackUser
 
 
@@ -31,6 +32,14 @@ class Ephemeral:
 
     channel: str
     user: str
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class Response:
+    """`response_url` 로 보낸 글 하나 — 눌린 사람에게만 보인다(주소는 Slack 것이어야 받는다)."""
+
+    url: str
     text: str
 
 
@@ -58,6 +67,7 @@ class Grant:
     bot_user_id: str
     installed_by: str
     redirect_uri: str | None
+    team_name: str = ""
 
 
 # 승인 코드 → 승인. `grant` 가 열고 `oauth_access` 가 한 번 쓴다.
@@ -65,12 +75,17 @@ GRANTS: dict[str, Grant] = {}
 # 봇 토큰 → 작업 공간. 호출 기록은 토큰 없이 (메서드, 채널, ts) 만.
 WORKSPACES: dict[str, Workspace] = {}
 CALLS: list[tuple[str, str, str]] = []
+# `response_url` 로 간 글. `RESPOND_FAIL` 에 넣은 오류는 다음 `respond` 가 차례로 던진다.
+RESPONSES: list[Response] = []
+RESPOND_FAIL: list[Exception] = []
 
 
 def reset() -> None:
     WORKSPACES.clear()
     GRANTS.clear()
     CALLS.clear()
+    RESPONSES.clear()
+    RESPOND_FAIL.clear()
 
 
 def workspace(
@@ -100,12 +115,13 @@ def grant(
     installed_by: str = "U0001",
     redirect_uri: str | None = None,
     channels: Sequence[str] = ("C0001",),
+    team_name: str = "",
 ) -> Workspace:
     """승인 코드 `code` 하나를 연다 — 교환하면 그 team 의 작업 공간이 열려 있다.
 
     `redirect_uri` 를 주면 교환 때 같은 값이어야 한다(Slack 은 `bad_redirect_uri`).
     """
-    GRANTS[code] = Grant(team_id, bot_token, bot_user_id, installed_by, redirect_uri)
+    GRANTS[code] = Grant(team_id, bot_token, bot_user_id, installed_by, redirect_uri, team_name)
     return workspace(bot_token, team_id, bot_user_id=bot_user_id, channels=channels)
 
 
@@ -165,7 +181,13 @@ class FakeSlackApi(Adapter):
         workspace_ = WORKSPACES[found.bot_token]
         if workspace_.fail:
             raise workspace_.fail.pop(0)
-        return OAuthGrant(found.team_id, found.bot_token, found.bot_user_id, found.installed_by)
+        return OAuthGrant(
+            found.team_id,
+            found.bot_token,
+            found.bot_user_id,
+            found.installed_by,
+            found.team_name,
+        )
 
     def post_message(self, token: str, channel: str, text: str, blocks: Blocks) -> PostedMessage:
         found = self._open(token)
@@ -193,6 +215,19 @@ class FakeSlackApi(Adapter):
             raise Rejected("user_not_in_channel", code="slack_error")
         found.ephemerals.append(Ephemeral(channel, user, text))
         CALLS.append(("chat.postEphemeral", channel, user))
+
+    def auth_revoke(self, token: str) -> None:
+        self._open(token)  # 모르는 토큰은 Slack 처럼 invalid_auth
+        del WORKSPACES[token]  # 폐기한 토큰은 그다음부터 통하지 않는다
+        CALLS.append(("auth.revoke", "", ""))
+
+    def respond(self, url: str, text: str) -> None:
+        found = response_url.problem(url)
+        if found:
+            raise Rejected(f"response_url 이 틀렸다: {found}", code="slack_error")
+        if RESPOND_FAIL:
+            raise RESPOND_FAIL.pop(0)
+        RESPONSES.append(Response(url, text))
 
     def users_info(self, token: str, user: str) -> SlackUser:
         found = self._open(token)

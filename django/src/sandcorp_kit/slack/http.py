@@ -41,6 +41,7 @@ INTERACTIVITY_PATH = "interactivity/"
 EVENTS_PATH = "events/"
 CHANNELS_PATH = "channels/"
 CALLBACK_PATH = "oauth/callback/"
+DISCONNECT_PATH = "disconnect/"
 # 서명 머리는 서비스가 본문과 함께 순서대로 본다(원본 바이트 HMAC) — 문서에는 머리 칸을 적는다.
 _EXTRA: dict[str, Any] = {
     "parameters": [
@@ -123,7 +124,7 @@ def router(principal_of: PrincipalOf) -> Router:
         return _return_to(slack="connected")
 
     @routes.post(
-        "disconnect/",
+        DISCONNECT_PATH,
         auth=principal_of,
         throttle=[],
         response={200: KitSlackDisconnected, **errors(401, 403, 404)},
@@ -187,5 +188,6 @@ def router(principal_of: PrincipalOf) -> Router:
     return seal(
         routes,
         exempt=(INTERACTIVITY_PATH, EVENTS_PATH, CALLBACK_PATH),
-        non_atomic=(CALLBACK_PATH, CHANNELS_PATH),  # Slack 호출을 DB 트랜잭션 안에 두지 않는다
+        # Slack 호출(콜백 교환·채널 목록·끊기의 토큰 폐기)을 DB 트랜잭션 안에 두지 않는다
+        non_atomic=(CALLBACK_PATH, CHANNELS_PATH, DISCONNECT_PATH),
     )

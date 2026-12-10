@@ -61,17 +61,54 @@ _DURATION = re.compile(r"(\d+)([smhd])")
 _UNIT = {"s": "seconds", "m": "minutes", "h": "hours", "d": "days"}
 
 
+def _duration(name: str, value: object) -> timedelta:
+    found = _DURATION.fullmatch(value) if isinstance(value, str) else None
+    if found is None or int(found[1]) == 0:
+        raise KitConfigError(f"SANDCORP_KIT['SLACK']['{name}'] 는 '2h'·'30m' 같은 글이다")
+    return timedelta(**{_UNIT[found[2]]: int(found[1])})
+
+
 def stale_after() -> timedelta:
     """카드가 이만큼 오래되면 단추 대신 「웹에서 여세요」 로 안내한다(`STALE_AFTER`, 기본 2h).
 
     `<정수><s|m|h|d>` 꼴. 틀린 값은 설정 오류 — 조용히 기본값으로 가지 않는다."""
     value = slack_settings().get("STALE_AFTER")
+    return DEFAULT_STALE_AFTER if value is None else _duration("STALE_AFTER", value)
+
+
+def card_expires_after() -> timedelta | None:
+    """카드 알림이 이만큼 지나도록 못 올랐으면 버린다(`CARD_EXPIRES_AFTER`, 기본 없음 = 만료 없음).
+
+    `STALE_AFTER` 와 같은 `<정수><s|m|h|d>` 꼴, 틀린 값은 설정 오류. `post_card(expires_after=)` 의
+    건별 값이 이 기본값보다 앞선다."""
+    value = slack_settings().get("CARD_EXPIRES_AFTER")
+    return None if value is None else _duration("CARD_EXPIRES_AFTER", value)
+
+
+# 사람용 글 열쇠(`SLACK["TEXTS"]`) — 이 밖의 열쇠는 시작 검사(`kit_slack.E004`)가 잡는다.
+TEXT_KEYS = ("NO_ACCOUNT", "GUEST", "STALE", "FAILED", "DISCONNECTED")
+
+
+def texts() -> Mapping[str, object]:
+    """앱이 정한 사람용 글(`TEXTS`) — 없으면 빈 매핑(기본 글)."""
+    value = slack_settings().get("TEXTS")
+    return cast(Mapping[str, object], value) if isinstance(value, Mapping) else {}
+
+
+def texts_problems() -> list[str]:
+    """`TEXTS` 가 틀린 곳들(맞으면 빈 목록) — 매핑이 아님·모르는 열쇠·글이 아니거나 빈 값."""
+    value = slack_settings().get("TEXTS")
     if value is None:
-        return DEFAULT_STALE_AFTER
-    found = _DURATION.fullmatch(value) if isinstance(value, str) else None
-    if found is None or int(found[1]) == 0:
-        raise KitConfigError("SANDCORP_KIT['SLACK']['STALE_AFTER'] 는 '2h'·'30m' 같은 글이다")
-    return timedelta(**{_UNIT[found[2]]: int(found[1])})
+        return []
+    if not isinstance(value, Mapping):
+        return ["TEXTS 는 {열쇠: 글} 매핑이다"]
+    found = [f"모르는 열쇠 {key!r}" for key in value if key not in TEXT_KEYS]
+    found += [
+        f"{key} 는 비지 않은 글이다"
+        for key in TEXT_KEYS
+        if key in value and (not isinstance(value[key], str) or not value[key])
+    ]
+    return found
 
 
 DEFAULT_API_BASE = "https://slack.com"

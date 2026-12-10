@@ -26,6 +26,8 @@ class SlackInstallation(models.Model):
     id = models.CharField(primary_key=True, max_length=26, default=new_ulid, editable=False)
     tenant = models.ForeignKey(Tenant, on_delete=models.PROTECT, related_name="+")
     team_id = models.CharField(max_length=32)
+    # 워크스페이스 이름(`oauth.v2.access` 의 `team.name`) — 다시 설치하면 갱신, 모르면 빈 글.
+    team_name = models.CharField(max_length=191, blank=True, default="", db_default="")
     bot_token = EncryptedField()
     bot_user_id = models.CharField(max_length=32, blank=True, default="")
     # 설치한 Slack 사용자 id(이메일이 아니다).
@@ -82,6 +84,8 @@ class SlackCard(TenantScoped):
     # 게시 전 null. (설치, 채널, ts) 가 유일 — 단추 눌림이 카드를 찾는 열쇠다.
     ts = models.CharField(max_length=32, null=True, blank=True)  # noqa: DJ001
     posted_at = models.DateTimeField(null=True, blank=True)
+    # 만료로 올리지 않고 버린 때(`ts` 없는 채로). 보내기 실패 끝(dead)과 다르다.
+    expired_at = models.DateTimeField(null=True, blank=True)
     last_state = models.CharField(max_length=64, blank=True, default="")
     draw_seq = models.PositiveIntegerField(default=0)
     drawn_seq = models.PositiveIntegerField(default=0)
