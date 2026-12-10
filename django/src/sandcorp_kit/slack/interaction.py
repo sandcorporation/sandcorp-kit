@@ -76,18 +76,18 @@ def process(payload: Mapping[str, object]) -> None:
             # 두 번 내지 않는다. 외부 호출(Slack·HTTP)은 되돌리지 못한다 — `handle` 은 DB 만 쓰고
             # 외부 효과는 Outbox 줄로 쌓는다(그리기는 `slack.card.draw` 줄이 커밋 뒤 한다).
             with transaction.atomic():
-                result = cards.as_result(
-                    kind.handle(
-                        CardAction(
-                            tenant=tenant,
-                            membership=linked.membership,
-                            principal=linked.principal,
-                            target_kind=card.target_kind,
-                            target_id=card.target_id,
-                            action=action,
-                        )
+                returned = kind.handle(
+                    CardAction(
+                        tenant=tenant,
+                        membership=linked.membership,
+                        principal=linked.principal,
+                        target_kind=card.target_kind,
+                        target_id=card.target_id,
+                        action=action,
                     )
                 )
+                result = cards.as_result(returned)
+                unchanged = cards.is_unchanged(returned)  # 명시한 것만 — 옛 `None` 은 다시 그린다
                 record_change(
                     AUDIT_ACTION,
                     target_type="slack_card",
@@ -97,10 +97,10 @@ def process(payload: Mapping[str, object]) -> None:
                         "kind": card.target_kind,
                         "action": action,
                         # 바뀐 것 없음이면 카드의 지금 상태
-                        "state": card.last_state if result.state is None else result.state,
+                        "state": card.last_state if unchanged else result.state,
                     },
                 )
-                if result.state is not None:  # None = 바뀐 것 없음 — `chat.update` 를 내지 않는다
+                if not unchanged:  # `UNCHANGED` 를 명시했을 때만 `chat.update` 를 내지 않는다
                     redraw(card)
                 if result.reply:  # 본인 답은 처리기와 한 트랜잭션의 Outbox 줄(`handle` 계약)
                     replies.queue(

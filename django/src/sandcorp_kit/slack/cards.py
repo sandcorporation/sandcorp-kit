@@ -64,9 +64,16 @@ class CardResult:
 UNCHANGED = CardResult()
 
 
-def as_result(value: str | CardResult) -> CardResult:
+def as_result(value: str | CardResult | None) -> CardResult:
     """`handle` 의 반환값을 결과로 — 문자열은 `CardResult(state=<문자열>)`."""
     return value if isinstance(value, CardResult) else CardResult(state=value)
+
+
+def is_unchanged(value: object) -> bool:
+    """「바뀐 것 없음」을 **명시했나** — `CardResult` 이고 `state` 가 `None` 일 때만.
+
+    옛 처리기가 흘리는 `None` 반환은 여기 들지 않는다(늘 그랬듯 다시 그린다)."""
+    return isinstance(value, CardResult) and value.state is None
 
 
 @dataclass(frozen=True, slots=True)

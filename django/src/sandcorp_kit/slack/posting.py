@@ -171,6 +171,10 @@ def posted(card_id: str) -> bool:
     return SlackCard.objects.filter(pk=card_id, ts__isnull=False).exists()
 
 
+def expired(card_id: str) -> bool:
+    return SlackCard.objects.filter(pk=card_id, ts__isnull=True, expired_at__isnull=False).exists()
+
+
 def settled(card_id: str) -> bool:
     """올랐거나 만료로 버렸다 — 어느 쪽이든 이 줄이 할 일은 끝났다."""
     return SlackCard.objects.filter(

@@ -6,10 +6,12 @@ fake 어댑터와 `FixedClock` 만 쓴다(고정 대기 없음). 실계정 동�
 from __future__ import annotations
 
 from datetime import timedelta
+from io import StringIO
 from typing import Any
 
 import pytest
-from django.db import connection
+from django.core.management import call_command
+from django.db import connection, transaction
 
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.core import worker
@@ -84,20 +86,29 @@ def _settings(settings: Any, **slack: object) -> None:
     }
 
 
-# --- #351-1 끊기 전에 토큰 폐기 ---
+# --- #351-1 끊기가 커밋된 뒤 토큰 폐기 ---
 
 
-def test_disconnect_revokes_the_token_at_slack_before_it_is_cleared(
-    hanbit: Tenant, recorder: Recorder
+def _revoked() -> list[AuditEvent]:
+    return _audit("slack.token_revoked")
+
+
+def test_disconnect_revokes_the_token_at_slack_after_the_commit(
+    hanbit: Tenant, recorder: Recorder, django_capture_on_commit_callbacks: Any
 ) -> None:
     space = connect(hanbit)
-    answer = manager(hanbit).post(DISCONNECT, headers=tenant_header(hanbit))
-    assert answer.status_code == 200
+    with django_capture_on_commit_callbacks(execute=True) as callbacks:
+        answer = manager(hanbit).post(DISCONNECT, headers=tenant_header(hanbit))
+    assert answer.status_code == 200 and len(callbacks) == 1
     assert ("auth.revoke", "", "") in fake.CALLS
     assert TOKEN not in fake.WORKSPACES  # Slack 쪽에서도 더는 통하지 않는다
-    assert _installation(space.installation.pk).status == "disconnected"
+    row = _installation(space.installation.pk)
+    assert (row.status, row.secret) == ("disconnected", "")  # 줄의 토큰은 이미 비었다
     (event,) = _audit("slack.disconnected")
-    assert event.meta["revoke"] == "ok" and "revoke_error" not in event.meta
+    assert event.meta["revoke"] == "scheduled"
+    (done,) = _revoked()
+    assert done.meta["revoke"] == "ok" and "revoke_error" not in done.meta
+    assert done.tenant_id == hanbit.pk and done.target_id == space.installation.pk
 
 
 @pytest.mark.parametrize(
@@ -106,29 +117,109 @@ def test_disconnect_revokes_the_token_at_slack_before_it_is_cleared(
     ids=["transient", "already_invalid"],
 )
 def test_a_failed_revoke_does_not_stop_the_disconnect_and_is_recorded(
-    hanbit: Tenant, recorder: Recorder, error: Exception, code: str
+    hanbit: Tenant,
+    recorder: Recorder,
+    error: Exception,
+    code: str,
+    django_capture_on_commit_callbacks: Any,
 ) -> None:
     space = connect(hanbit)
     space.fake.fail.append(error)
-    answer = manager(hanbit).post(DISCONNECT, headers=tenant_header(hanbit))
+    with django_capture_on_commit_callbacks(execute=True):
+        answer = manager(hanbit).post(DISCONNECT, headers=tenant_header(hanbit))
     assert answer.status_code == 200
     row = _installation(space.installation.pk)
     assert (row.status, row.secret) == ("disconnected", "")
-    (event,) = _audit("slack.disconnected")
-    assert event.meta["revoke"] == "failed" and event.meta["revoke_error"] == getattr(
-        error, "code", code
-    )
+    (done,) = _revoked()
+    assert done.meta["revoke"] == "failed"
+    assert done.meta["revoke_error"] == getattr(error, "code", code)
 
 
 def test_a_connection_that_needs_reconnect_is_not_revoked_again(
-    hanbit: Tenant, recorder: Recorder
+    hanbit: Tenant, recorder: Recorder, django_capture_on_commit_callbacks: Any
 ) -> None:
     space = connect(hanbit)
     SlackInstallation.objects.filter(pk=space.installation.pk).update(status="needs_reconnect")
-    assert manager(hanbit).post(DISCONNECT, headers=tenant_header(hanbit)).status_code == 200
-    assert not [c for c in fake.CALLS if c[0] == "auth.revoke"]
+    with django_capture_on_commit_callbacks(execute=True) as callbacks:
+        assert manager(hanbit).post(DISCONNECT, headers=tenant_header(hanbit)).status_code == 200
+    assert callbacks == [] and not [c for c in fake.CALLS if c[0] == "auth.revoke"]
     (event,) = _audit("slack.disconnected")
-    assert event.meta["revoke"] == "skipped"
+    assert event.meta["revoke"] == "skipped" and _revoked() == []
+
+
+def test_a_rolled_back_disconnect_never_revokes_the_token(
+    space: Workspace, django_capture_on_commit_callbacks: Any
+) -> None:
+    """앱이 `atomic`(또는 `ATOMIC_REQUESTS`) 안에서 부르고 바깥이 롤백되면 토큰도 줄도 그대로다."""
+    from sandcorp_kit.slack import service
+
+    with (
+        django_capture_on_commit_callbacks(execute=True) as callbacks,
+        pytest.raises(RuntimeError),
+        transaction.atomic(),
+    ):
+        with with_tenant(space.tenant):
+            service.disconnect(_principal(space.tenant, "slack.manage"))
+        raise RuntimeError("바깥 트랜잭션이 실패했다")
+    assert callbacks == []  # 롤백이면 콜백은 버려진다
+    assert TOKEN in fake.WORKSPACES and not [c for c in fake.CALLS if c[0] == "auth.revoke"]
+    row = _installation(space.installation.pk)
+    assert row.status == "connected" and row.secret == TOKEN and _revoked() == []
+
+
+def test_the_service_revokes_only_after_the_outer_transaction_commits(
+    space: Workspace, django_capture_on_commit_callbacks: Any
+) -> None:
+    from sandcorp_kit.slack import service
+
+    with (
+        django_capture_on_commit_callbacks(execute=False) as callbacks,
+        transaction.atomic(),
+        with_tenant(space.tenant),
+    ):
+        service.disconnect(_principal(space.tenant, "slack.manage"))
+        assert TOKEN in fake.WORKSPACES  # 아직 바깥이 커밋되지 않았다
+    assert len(callbacks) == 1 and TOKEN in fake.WORKSPACES
+    callbacks[0]()  # 커밋된 뒤에야 부른다
+    assert TOKEN not in fake.WORKSPACES and _revoked()[0].meta["revoke"] == "ok"
+
+
+def test_the_revoked_token_is_the_one_locked_at_disconnect_not_a_swapped_one(
+    hanbit: Tenant, recorder: Recorder, django_capture_on_commit_callbacks: Any
+) -> None:
+    space = connect(hanbit)
+    client = manager(hanbit)
+    fake.grant("c9", TEAM, bot_token="xoxb-fake-new-9")  # 재설치로 토큰이 바뀐다
+    callback(client, code="c9", state=start_install(client, hanbit))
+    with django_capture_on_commit_callbacks(execute=True):
+        client.post(DISCONNECT, headers=tenant_header(hanbit))
+    assert "xoxb-fake-new-9" not in fake.WORKSPACES and TOKEN in fake.WORKSPACES
+    assert _installation(space.installation.pk).status == "disconnected"
+
+
+def test_the_admin_action_revokes_after_commit_too(
+    space: Workspace, django_capture_on_commit_callbacks: Any
+) -> None:
+    from sandcorp_kit.slack.admin import InstallationAdmin
+    from tests.slack.test_slack_entrances import _request, _site, _staff
+
+    boss = _staff(space.tenant, "boss", "slack.read", "slack.manage")
+    rows = SlackInstallation.objects.filter(pk=space.installation.pk)
+    with django_capture_on_commit_callbacks(execute=True) as callbacks, with_tenant(space.tenant):
+        InstallationAdmin(SlackInstallation, _site()).disconnect_selected(
+            _request(boss, method="post"), rows
+        )
+    assert len(callbacks) == 1 and TOKEN not in fake.WORKSPACES
+    assert [e.meta["revoke"] for e in _revoked()] == ["ok"]
+
+
+def test_the_management_command_revokes_after_commit_too(
+    space: Workspace, django_capture_on_commit_callbacks: Any
+) -> None:
+    with django_capture_on_commit_callbacks(execute=True) as callbacks:
+        call_command("kit_slack", "disconnect", "--tenant", space.tenant.slug, stdout=StringIO())
+    assert len(callbacks) == 1 and TOKEN not in fake.WORKSPACES
+    assert [e.meta["revoke"] for e in _revoked()] == ["ok"]
 
 
 # --- #351-3 team.name ---
@@ -294,6 +385,89 @@ def test_a_string_result_keeps_the_old_behaviour(space: Workspace, recorder: Rec
     assert not Outbox.objects.filter(topic=REPLY).exists()
 
 
+def test_a_handler_returning_none_still_redraws_the_card(
+    space: Workspace, recorder: Recorder
+) -> None:
+    """옛 계약 — `None` 은 「바뀐 것 없음」이 아니다. 명시한 `UNCHANGED` 만 그리기를 건너뛴다."""
+    with CARD_KINDS.override({"demo": _kind(recorder, None)}):
+        _click()
+        assert worker.run_once("w").done == 1
+    assert Outbox.objects.filter(topic=DRAW).count() == 1
+    (event,) = _audit("slack.action")
+    assert event.meta["state"] is None
+    assert not Outbox.objects.filter(topic=REPLY).exists()
+
+
+def test_only_an_explicit_card_result_without_state_means_unchanged() -> None:
+    from sandcorp_kit.slack.cards import is_unchanged
+
+    assert is_unchanged(UNCHANGED) and is_unchanged(CardResult())
+    assert not is_unchanged(None) and not is_unchanged("approved")
+    assert not is_unchanged(CardResult("approved"))
+    assert is_unchanged(CardResult(None, "답"))  # 답만 하는 결과도 상태는 그대로다
+
+
+# --- #351 리뷰 3 — 본인 답을 쌓은 뒤의 실패·거부는 답도 그리기도 남기지 않는다 ---
+
+
+def _effect_kind(recorder: Recorder) -> CardKind:
+    from sandcorp_kit.audit.record import record_change
+
+    def handle(ctx: CardAction) -> CardResult:
+        record_change("demo.effect", target_type="demo", target_id=ctx.target_id, changes={})
+        return CardResult("approved", "처리했어요")
+
+    return CardKind("demo", "demo", handle, recorder.render)
+
+
+@pytest.mark.parametrize("failing", ["redraw", "record_change"])
+def test_a_failure_after_the_handler_leaves_no_reply_no_draw_and_no_effect(
+    space: Workspace, recorder: Recorder, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    from sandcorp_kit.slack import interaction
+
+    def boom(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("db hiccup")
+
+    monkeypatch.setattr(interaction, failing, boom)
+    with CARD_KINDS.override({"demo": _effect_kind(recorder)}):
+        _click(response_url=RESPONSE_URL)
+        assert worker.run_once("w").retried == 1
+    assert not Outbox.objects.filter(topic__in=[REPLY, DRAW]).exists()
+    assert not _audit("demo.effect") and not _audit("slack.action")
+    assert Outbox.objects.get(topic="slack.interaction").status == "pending"
+
+
+@pytest.mark.parametrize("where", ["after_queue", "redraw"])
+def test_a_refusal_after_a_reply_was_queued_shows_only_the_refusal_text(
+    space: Workspace, recorder: Recorder, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    from sandcorp_kit.core.errors import Rejected
+    from sandcorp_kit.slack import interaction
+
+    if where == "redraw":
+
+        def refuse(*args: Any, **kwargs: Any) -> Any:
+            raise Rejected("주문이 이미 닫혔어요")
+
+        monkeypatch.setattr(interaction, "redraw", refuse)
+    else:
+        real = replies.queue
+
+        def queue_then_refuse(*args: Any, **kwargs: Any) -> None:
+            real(*args, **kwargs)  # 줄은 이미 쌓였다 — 거부가 그 줄도 되돌려야 한다
+            raise Rejected("주문이 이미 닫혔어요")
+
+        monkeypatch.setattr(replies, "queue", queue_then_refuse)
+    with CARD_KINDS.override({"demo": _effect_kind(recorder)}):
+        _click(response_url=RESPONSE_URL)
+        assert worker.run_once("w").done == 1
+    assert not Outbox.objects.filter(topic__in=[REPLY, DRAW]).exists()
+    assert not _audit("demo.effect") and not _audit("slack.action")
+    assert [e.text for e in space.fake.ephemerals] == ["주문이 이미 닫혔어요"]
+    assert fake.RESPONSES == []
+
+
 # --- #352-3 TEXTS ---
 
 
@@ -333,6 +507,17 @@ def test_the_startup_check_catches_an_unknown_texts_key(settings: Any) -> None:
     assert [str(m.id) for m in check_texts(None)] == ["kit_slack.E004"]
     _settings(settings, TEXTS=["NO_ACCOUNT"])
     assert [str(m.id) for m in check_texts(None)] == ["kit_slack.E004"]
+
+
+@pytest.mark.parametrize("blank", ["   ", "\t", "\n ", "\u3000"])
+def test_a_whitespace_only_text_is_an_error_and_falls_back_to_the_default(
+    settings: Any, blank: str
+) -> None:
+    _settings(settings, TEXTS={"GUEST": blank})
+    assert [str(m.id) for m in check_texts(None)] == ["kit_slack.E004"]
+    assert replies.text("GUEST") == replies.GUEST
+    _settings(settings, TEXTS={"GUEST": " 앱 A 문구 "})
+    assert check_texts(None) == [] and replies.text("GUEST") == " 앱 A 문구 "
 
 
 # --- #364 알림 만료 ---
@@ -418,6 +603,29 @@ def test_an_expired_card_is_skipped_by_redraw_and_draw(space: Workspace) -> None
     assert not Outbox.objects.filter(topic=DRAW).exists()
     with with_tenant(space.tenant):
         assert posting.settled(card.pk) and not posting.posted(card.pk)
+
+
+def test_lookup_fills_card_expired_when_the_card_was_already_marked_expired(
+    space: Workspace,
+) -> None:
+    """만료를 쓴 뒤 워커가 죽어 줄이 안 끝난 경우 — 정본 `expired_at` 에서 까닭을 채운다."""
+    from sandcorp_kit.core.outbox import Seen
+    from sandcorp_kit.slack.handlers import PostHandler
+
+    card = _notify(space, expires_after=timedelta(hours=2))
+    row = Outbox.objects.get(topic=POST)
+    assert (row.last_error or "") == ""
+    handler = PostHandler()
+    with with_tenant(space.tenant):
+        assert (
+            handler.lookup(row) is Seen.NOT_FOUND and (row.last_error or "") == ""
+        )  # 아직 안 올랐다
+        SlackCard.objects.filter(pk=card.pk).update(expired_at=NOW)  # 만료를 썼다
+        assert handler.lookup(row) is Seen.DONE
+        assert row.last_error == "card_expired"
+        SlackCard.objects.filter(pk=card.pk).update(expired_at=None, ts="1.1")  # 올랐다면 오류 없음
+        row.last_error = ""
+        assert handler.lookup(row) is Seen.DONE and row.last_error == ""
 
 
 @pytest.mark.parametrize("value", ["", "2", "0h", "-1h", "1.5h", 7200, "2w"])

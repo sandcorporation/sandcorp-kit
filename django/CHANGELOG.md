@@ -546,12 +546,12 @@ mailbox 첫 사용에서 나온 빈 곳(#356·#357) — 깨지는 변경 없음.
 
 slack 빈 곳 셋(#351·#352·#364) — 깨지는 변경 없음. 기본값은 지금 동작 그대로다.
 
-- 끊을 때 토큰 폐기(#351): `disconnect` 가 토큰을 지우기 전에 Slack `auth.revoke` 를 부른다. 실패해도(일시 오류·이미 무효) 끊기는 진행하고, 감사 `slack.disconnected` 의 `meta.revoke`(`ok`·`failed`·`skipped`)·`meta.revoke_error` 에 남는다. `needs_reconnect` 줄은 부르지 않는다. 어댑터 Protocol 에 `auth_revoke(token)` 이 늘었다(fake 도).
+- 끊을 때 토큰 폐기(#351): `disconnect` 가 끊기가 **커밋된 뒤**(`transaction.on_commit`) Slack `auth.revoke` 를 부른다 — HTTP·admin·앱 호출·관리 명령이 모두 한 길이고, `ATOMIC_REQUESTS`·앱 `atomic` 이 롤백되면 폐기도 없어 줄은 `connected` 로 토큰과 함께 남는다. 폐기하는 토큰은 행을 잠근 채 읽은 그 줄의 것이다. 실패해도(일시 오류·이미 무효) 끊기는 그대로이고, 결과는 새 감사 `slack.token_revoked`(`meta.revoke` `ok`·`failed`·`meta.revoke_error`)에 남는다. 감사 `slack.disconnected` 의 `meta.revoke` 는 `scheduled`·`skipped` 다(0.16.0 은 아직 안 나갔으므로 호환 문제 없음). `needs_reconnect` 줄은 부르지 않는다. 어댑터 Protocol 에 `auth_revoke(token)` 이 늘었다(fake 도).
 - `response_url`(#351): 받기가 `response_url` 을 `hooks.slack.com` 주소일 때만 payload 에 싣는다. 끊긴 team 의 단추는 눌린 사람에게만 보이는 「연결이 끊겼습니다」 글을 Outbox `slack.reply` 로 받는다(보안 기록 `slack.unknown_team` 의 `reason` 은 이 경우 `disconnected`). 어댑터 Protocol 에 `respond(url, text)` 가 늘었다.
 - `SlackInstallation.team_name`(#351): `oauth.v2.access` 의 `team.name`. 재설치 때 새로 쓰고, 안 오면 있던 이름을 지우지 않는다.
-- 처리기 반환 갈래(#352): `handle` 이 문자열 대신 `CardResult(state, reply)` 를 돌려줄 수 있다 — 거부 없이 본인 답을 남기고도 처리기 효과·감사·다시 그리기가 커밋된다. `UNCHANGED`(= `CardResult()`)는 「바뀐 것 없음」이라 `chat.update` 를 내지 않는다. 문자열 반환은 그대로다.
-- `SLACK["TEXTS"]`(#352): `NO_ACCOUNT`·`GUEST`·`STALE`·`FAILED`·`DISCONNECTED`. 기본 글은 지금과 같고 모르는 열쇠는 `kit_slack.E004`.
-- 카드 알림 만료(#364): 설정 `SLACK["CARD_EXPIRES_AFTER"]`(기본 없음)와 건별 `post_card(..., expires_after=timedelta)`. Slack 을 부르기 직전마다(재시도 포함) 지났는지 보고 버린다. 버린 줄은 Outbox `done` + `last_error=card_expired`(`dead` 가 아니다), `SlackCard.expired_at`, 감사 `slack.card_expired`. 틀린 설정은 `kit_slack.E005`.
+- 처리기 반환 갈래(#352): `handle` 이 문자열 대신 `CardResult(state, reply)` 를 돌려줄 수 있다 — 거부 없이 본인 답을 남기고도 처리기 효과·감사·다시 그리기가 커밋된다. `UNCHANGED`(= `CardResult()`)는 「바뀐 것 없음」이라 `chat.update` 를 내지 않는다. 문자열 반환과 값을 안 돌려준 `None` 은 그대로(다시 그린다) — 명시한 `CardResult` 만 건너뛴다. 본인 답을 쌓은 뒤 실패·거부가 오면 답·그리기 줄·처리기 효과가 함께 없어진다.
+- `SLACK["TEXTS"]`(#352): `NO_ACCOUNT`·`GUEST`·`STALE`·`FAILED`·`DISCONNECTED`. 기본 글은 지금과 같고 모르는 열쇠·비었거나 공백뿐인 값은 `kit_slack.E004`.
+- 카드 알림 만료(#364): 설정 `SLACK["CARD_EXPIRES_AFTER"]`(기본 없음)와 건별 `post_card(..., expires_after=timedelta)`. Slack 을 부르기 직전마다(재시도 포함) 지났는지 보고 버린다. 버린 줄은 Outbox `done` + `last_error=card_expired`(`dead` 가 아니다), `SlackCard.expired_at`(정본 — 만료를 쓴 뒤 워커가 죽어도 `lookup` 이 이 칸에서 `card_expired` 를 채운다), 감사 `slack.card_expired`. 틀린 설정은 `kit_slack.E005`.
 - 마이그레이션 `kit_slack.0004`: `SlackInstallation.team_name`(기존 줄은 빈 글)·`SlackCard.expired_at`.
 
 ### 올릴 때

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from datetime import timedelta
+from typing import Any
 
 import pytest
 
@@ -259,7 +260,9 @@ def test_the_demo_seed_connects_the_demo_tenant_and_an_operator_reads_and_ends_i
     assert run("status") == "hanbit T0HANBIT01 disconnected\n"
 
 
-def test_the_three_gaps_close_in_one_workspace_story(recorder: Recorder) -> None:
+def test_the_three_gaps_close_in_one_workspace_story(
+    recorder: Recorder, django_capture_on_commit_callbacks: Any
+) -> None:
     """연결(팀 이름) → 본인 답·바뀐 것 없음 → 알림 만료 → 끊기(폐기) → 끊긴 단추."""
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
     teacher(hanbit)
@@ -317,7 +320,8 @@ def test_the_three_gaps_close_in_one_workspace_story(recorder: Recorder) -> None
     with with_tenant(hanbit):
         assert SlackCard.objects.get(pk=late.pk).expired_at is not None
 
-    assert owner.post(DISCONNECT, headers=tenant_header(hanbit)).status_code == 200
+    with django_capture_on_commit_callbacks(execute=True):  # 폐기는 끊기가 커밋된 뒤에 나간다
+        assert owner.post(DISCONNECT, headers=tenant_header(hanbit)).status_code == 200
     assert ("auth.revoke", "", "") in fake.CALLS  # 토큰은 Slack 쪽에서도 폐기됐다
     body = form_body(block_actions(trigger="t-3", response_url=RESPONSE_URL))
     assert post(body, signed(body, ts=str(int(now.now().timestamp())))).status_code == 200

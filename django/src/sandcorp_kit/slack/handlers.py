@@ -47,8 +47,13 @@ class PostHandler:
 
     def lookup(self, row: Outbox) -> Seen:
         # Slack 에 멱등 키가 없다 — 우리 쪽 줄에 `ts` 가 있으면 올랐고(만료로 버렸어도 끝난 일),
-        # 없으면 다시 올린다.
-        return Seen.DONE if posting.settled(str(row.payload.get("card_id", ""))) else Seen.NOT_FOUND
+        # 없으면 다시 올린다. 만료를 쓴 뒤 워커가 죽었다면 정본은 `SlackCard.expired_at` 이라 여기서
+        # `last_error` 를 채운다.
+        card_id = str(row.payload.get("card_id", ""))
+        if posting.expired(card_id):
+            row.last_error = posting.EXPIRED_REASON
+            return Seen.DONE
+        return Seen.DONE if posting.settled(card_id) else Seen.NOT_FOUND
 
     def failed(self, row: Outbox, error: str) -> None:
         # 오류 글은 Slack 이 정한 짧은 낱말(`channel_not_found` 등)이라 비밀이 없다.

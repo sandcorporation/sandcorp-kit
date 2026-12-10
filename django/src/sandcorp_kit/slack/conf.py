@@ -104,9 +104,9 @@ def texts_problems() -> list[str]:
         return ["TEXTS 는 {열쇠: 글} 매핑이다"]
     found = [f"모르는 열쇠 {key!r}" for key in value if key not in TEXT_KEYS]
     found += [
-        f"{key} 는 비지 않은 글이다"
+        f"{key} 는 공백이 아닌 글이다"
         for key in TEXT_KEYS
-        if key in value and (not isinstance(value[key], str) or not value[key])
+        if key in value and (not isinstance(value[key], str) or not value[key].strip())
     ]
     return found
 

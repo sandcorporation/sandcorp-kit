@@ -41,7 +41,7 @@ def text(key: str) -> str:
         "DISCONNECTED": DISCONNECTED,
     }
     chosen = conf.texts().get(key)
-    return chosen if isinstance(chosen, str) and chosen else defaults[key]
+    return chosen if isinstance(chosen, str) and chosen.strip() else defaults[key]
 
 
 def denial_text(reason: str) -> str:

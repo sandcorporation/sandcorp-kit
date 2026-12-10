@@ -8,6 +8,7 @@ from typing import Any
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 
+from sandcorp_kit.audit.context import audit_context, current_audit_context
 from sandcorp_kit.audit.record import record_change
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import current_tenant
@@ -49,6 +50,7 @@ def find_disconnected(team_id: str) -> SlackInstallation | None:
 SCOPE_MANAGE = "slack.manage"
 SCOPE_READ = "slack.read"
 AUDIT_DISCONNECTED = "slack.disconnected"
+AUDIT_TOKEN_REVOKED = "slack.token_revoked"
 AUDIT_INVALIDATED = "slack.invalidated"
 AUDIT_RECONNECTED = "slack.reconnected"
 # `reconnect_reason` — 토큰이 무효가 된 까닭
@@ -223,16 +225,18 @@ def disconnect(principal: Principal) -> SlackInstallation:
     토큰을 지우고 `live_*` 를 비워 같은 team·테넌트가 새 줄로 다시 연결할 수 있게 한다. 줄과 카드는
     남는다(옛 카드용). 연결된 설치가 없으면(이미 끊었거나 처음부터 없음) `NotFound`.
 
-    토큰을 지우기 **전에** Slack `auth.revoke` 로 폐기한다(DB 트랜잭션 밖에서). 폐기가 실패해도
-    (오류·일시 오류·이미 무효) 끊기는 진행하고, 결과를 감사 `slack.disconnected` 의 `meta.revoke`
-    (`ok`·`failed`·`skipped`)와 실패 갈래 `meta.revoke_error` 에 남긴다 — `needs_reconnect` 줄은
-    토큰이 이미 무효라 부르지 않는다(`skipped`).
+    Slack 쪽 토큰 폐기(`auth.revoke`)는 **끊기가 커밋된 뒤** 한다(`transaction.on_commit`) — 입구가
+    HTTP 든 admin 이든 앱 직접 호출이든(`ATOMIC_REQUESTS`·앱의 `atomic` 안이어도) 바깥 롤백이
+    토큰만 죽이고 줄은 `connected` 로 남기지 않는다. 폐기할 토큰은 줄을 잠근 채 읽은 것이라(재설치가
+    토큰을 바꾸는 사이와 겹쳐도) 지금 끊는 그 토큰이다. 폐기가 실패해도(오류·일시 오류·이미 무효)
+    끊기는 이미 끝났고, 결과는 감사 `slack.token_revoked`(`meta.revoke` 는 `ok`·`failed`, 실패
+    갈래는 `meta.revoke_error`)에 남는다. `slack.disconnected` 의 `meta.revoke` 는 `scheduled`(커밋
+    뒤 부른다)·`skipped`(`needs_reconnect` 줄 — 토큰이 이미 무효라 부르지 않는다)다.
     """
     if principal.kind != "system":  # 관리 명령(`cli`)의 시스템 주체는 스코프를 보지 않는다
         require(principal, SCOPE_MANAGE)
     tenant = current_tenant()
     same_tenant(principal)
-    revoked = _revoke_token(tenant.pk)
     with transaction.atomic():
         row = (
             SlackInstallation.objects.select_for_update()
@@ -247,6 +251,8 @@ def disconnect(principal: Principal) -> SlackInstallation:
         )
         if row is None:
             raise NotFound("연결된 Slack 설치가 없다", code="slack_not_connected")
+        # 잠근 줄의 토큰 — 끊고 나면 줄에는 없다
+        token = row.secret if row.status == SlackInstallation.Status.CONNECTED else ""
         gone: dict[str, Any] = {
             "disconnected_at": now(),
             "bot_token": "",
@@ -261,29 +267,39 @@ def disconnect(principal: Principal) -> SlackInstallation:
             target_type="slack_installation",
             target_id=row.pk,
             changes={},
-            meta={"team_id": row.team_id, **revoked},
+            meta={"team_id": row.team_id, "revoke": "scheduled" if token else "skipped"},
             tenant_id=tenant.pk,
         )
+        if token:
+            _revoke_after_commit(token, row.pk, row.team_id, tenant.pk, principal)
     INSTALLATIONS.mirror(row, "disconnect", **gone)
     return row
 
 
-def _revoke_token(tenant_id: str) -> dict[str, str]:
-    """끊을 설치의 봇 토큰을 Slack 에서 폐기한다 — 어떤 오류도 끊기를 막지 않는다."""
-    from sandcorp_kit.slack.client import SlackClient  # client 가 이 모듈을 쓴다(순환)
+def _revoke_after_commit(
+    token: str, installation_id: str, team_id: str, tenant_id: str, principal: Principal
+) -> None:
+    """바깥 트랜잭션까지 커밋된 뒤 토큰을 폐기하고 결과를 감사에 남긴다(실패해도 끊기는 그대로)."""
+    inherit = current_audit_context()
 
-    row = SlackInstallation.objects.filter(
-        live_tenant_id=tenant_id,
-        status__in=[SlackInstallation.Status.CONNECTED, SlackInstallation.Status.NEEDS_RECONNECT],
-    ).first()
-    if row is None:
-        return {}
-    if row.status == SlackInstallation.Status.NEEDS_RECONNECT:
-        return {"revoke": "skipped"}
-    try:
-        SlackClient(row).auth_revoke()
-    except (KitError, KitConfigError) as error:
-        code = error.code if isinstance(error, KitError) else "config"
-        ops_log.warning("Slack 토큰 폐기에 실패했다 — 끊기는 진행한다 reason=%s", code)
-        return {"revoke": "failed", "revoke_error": code}
-    return {"revoke": "ok"}
+    def run() -> None:
+        from sandcorp_kit.slack import client  # client 가 이 모듈을 쓴다(순환)
+
+        meta: dict[str, object] = {"team_id": team_id, "revoke": "ok"}
+        try:
+            client.auth_revoke(token)
+        except (KitError, KitConfigError) as error:
+            code = error.code if isinstance(error, KitError) else "config"
+            ops_log.warning("Slack 토큰 폐기에 실패했다 — 끊기는 끝났다 reason=%s", code)
+            meta.update(revoke="failed", revoke_error=code)
+        with audit_context(principal, inherit=inherit):
+            record_change(
+                AUDIT_TOKEN_REVOKED,
+                target_type="slack_installation",
+                target_id=installation_id,
+                changes={},
+                meta=meta,
+                tenant_id=tenant_id,
+            )
+
+    transaction.on_commit(run, robust=True)
