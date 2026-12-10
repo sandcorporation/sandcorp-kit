@@ -1,0 +1,141 @@
+"""Slack 시험 도우미 — 서명한 `block_actions` 요청·연결된 설치 줄·기록하는 카드 종류.
+
+비밀은 Slack 공식 문서의 예시 값만 쓴다(서명 키). 봇 토큰은 fake 작업 공간을 여는 이름표일 뿐이다.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
+from urllib.parse import urlencode
+
+from django.contrib.auth.models import User
+from django.test import Client
+
+from sandcorp_kit.core.context import with_tenant
+from sandcorp_kit.core.models import Membership, Tenant
+from sandcorp_kit.slack import fake, service, signing
+from sandcorp_kit.slack.cards import CardAction, CardKind, CardView
+from sandcorp_kit.slack.client import SlackClient
+from sandcorp_kit.slack.models import SlackCard, SlackInstallation
+
+SECRET = "8f742231b10e8888abcd99yyyzzz85a5"  # Slack 공식 문서 예시 서명 키
+TOKEN = "xoxb-fake-token-1"  # fake 작업 공간 이름표
+PATH = "/kit/slack/interactivity/"
+NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
+TS = str(int(NOW.timestamp()))
+TEAM = "T0001"
+CHANNEL = "C0001"
+EMAIL = "teacher@school.test"
+
+
+def form_body(payload: dict[str, object]) -> bytes:
+    return urlencode({"payload": json.dumps(payload)}).encode()
+
+
+def block_actions(
+    *,
+    team: str = TEAM,
+    user: str = "U0001",
+    user_team: str | None = None,
+    channel: str = CHANNEL,
+    ts: str = "1700000000.000001",
+    action_id: str = "demo:approve",
+    trigger: str = "trigger-1",
+) -> dict[str, object]:
+    """Slack 이 보내는 `block_actions` 의 우리가 읽는 칸(나머지 칸은 모양만 맞춘다)."""
+    return {
+        "type": "block_actions",
+        "team": {"id": team, "domain": "school"},
+        "user": {"id": user, "team_id": user_team or team, "username": "teacher"},
+        "api_app_id": "A0APP",
+        "container": {"type": "message", "message_ts": ts, "channel_id": channel},
+        "trigger_id": trigger,
+        "channel": {"id": channel, "name": "general"},
+        "message": {"type": "message", "ts": ts},
+        "actions": [
+            {
+                "action_id": action_id,
+                "block_id": "b1",
+                "type": "button",
+                "value": "ignored",
+                "action_ts": "1700000001.000100",
+            }
+        ],
+    }
+
+
+def signed(
+    body: bytes, *, secret: str = SECRET, ts: str = TS, signature: str | None = None
+) -> dict[str, str]:
+    return {
+        signing.TIMESTAMP_HEADER: ts,
+        signing.SIGNATURE_HEADER: signature or signing.sign(secret, ts, body),
+    }
+
+
+def post(
+    body: bytes, headers: dict[str, str], *, client: Client | None = None, **extra: str
+) -> Any:  # Any: 시험 클라이언트 응답(`json()` 을 쓴다)
+    return (client or Client()).post(
+        PATH,
+        data=body,
+        content_type="application/x-www-form-urlencoded",
+        headers={**headers, **extra},
+    )
+
+
+@dataclass(slots=True)
+class Recorder:
+    """카드 종류 `demo` — 처리기가 받은 눌림을 쌓고, 그릴 때마다 글을 센다."""
+
+    actions: list[CardAction] = field(default_factory=list)
+    drawn: int = 0
+
+    def handle(self, ctx: CardAction) -> str:
+        self.actions.append(ctx)
+        return "approved"
+
+    def render(self, tenant: Tenant, target_id: str) -> CardView:
+        self.drawn += 1
+        return CardView("approved", f"주문 {target_id}: 승인됨")
+
+    def kind(self) -> CardKind:
+        return CardKind("demo", "demo", self.handle, self.render)
+
+
+@dataclass(slots=True)
+class Workspace:
+    tenant: Tenant
+    installation: SlackInstallation
+    fake: fake.Workspace
+    card: SlackCard
+
+
+def connect(tenant: Tenant, *, team: str = TEAM, token: str = TOKEN) -> Workspace:
+    """테넌트에 설치 줄·fake 작업 공간(`U0001` 은 `EMAIL`)·게시된 카드 하나를 둔다."""
+    space = fake.workspace(token, team, channels=(CHANNEL,))
+    fake.add_user(space, "U0001", email=EMAIL)
+    with with_tenant(tenant):
+        installation = service.store_installation(
+            tenant, team_id=team, bot_token=token, bot_user_id="U0BOT"
+        )
+        posted = SlackClient(installation).post_message(CHANNEL, "주문")
+        card = SlackCard.objects.create(
+            tenant=tenant,
+            installation=installation,
+            target_kind="demo",
+            target_id="order-1",
+            channel=CHANNEL,
+            ts=posted.ts,
+            posted_at=NOW,
+            last_state="pending",
+        )
+    return Workspace(tenant, installation, space, card)
+
+
+def teacher(tenant: Tenant, email: str = EMAIL) -> Membership:
+    user = User.objects.create(username=f"{email.split('@')[0]}-{tenant.slug}", email=email)
+    return Membership.objects.create(tenant=tenant, user=user, status="active")

@@ -30,6 +30,7 @@ INSTALLED_APPS = [
     "sandcorp_kit.documents",
     "sandcorp_kit.privacy",
     "sandcorp_kit.inquiry",
+    "sandcorp_kit.slack",
     "booking",
     "public",
 ]
@@ -129,6 +130,12 @@ SANDCORP_KIT = {
             "TO": ["desk@example.com"],
             "ADMIN_URL": "https://demo.example.com/inquiries?open={id}",
         },
+    },
+    # Slack 연결·카드(spec/modules/slack.md). 서명 키는 문서 예시 값 — 실제 키는 배포가 정한다.
+    "SLACK": {
+        "SIGNING_SECRET": os.environ.get(
+            "KIT_SLACK_SIGNING_SECRET", "8f742231b10e8888abcd99yyyzzz85a5"
+        )
     },
     "EMAIL_BACKEND": "django.core.mail.backends.console.EmailBackend",
     # 관리자 로그인(spec/modules/auth.md). 재설정 메일은 콘솔로 나간다.

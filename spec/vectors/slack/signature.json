@@ -1,0 +1,170 @@
+{
+  "vector": "slack/signature",
+  "spec": "spec/modules/slack.md#받기",
+  "description": "Slack v0 서명 — HMAC-SHA256(키, \"v0:<ts>:<원본 본문>\") 상수 시간 비교, 요청 시각 ±300초 창, 머리 모양. 키·시각은 Slack 공식 문서의 예시 값이고 서명 값은 이 저장소가 계산한 것이다",
+  "fixtures": {
+    "signing_secret": "8f742231b10e8888abcd99yyyzzz85a5"
+  },
+  "cases": [
+    {
+      "name": "valid_now",
+      "now": 1531420618,
+      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D",
+      "timestamp": "1531420618",
+      "signature": "v0=45982fb6fb19fc19addb9ade865aa74525fd765087afbc68a59ee2f8db4a69af",
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "valid_299_seconds_old",
+      "now": 1531420917,
+      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D",
+      "timestamp": "1531420618",
+      "signature": "v0=45982fb6fb19fc19addb9ade865aa74525fd765087afbc68a59ee2f8db4a69af",
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "valid_300_seconds_old",
+      "now": 1531420918,
+      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D",
+      "timestamp": "1531420618",
+      "signature": "v0=45982fb6fb19fc19addb9ade865aa74525fd765087afbc68a59ee2f8db4a69af",
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "expired_301_seconds_old",
+      "now": 1531420919,
+      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D",
+      "timestamp": "1531420618",
+      "signature": "v0=45982fb6fb19fc19addb9ade865aa74525fd765087afbc68a59ee2f8db4a69af",
+      "expect": {
+        "error": "signature_expired",
+        "status": 401
+      }
+    },
+    {
+      "name": "future_301_seconds_ahead",
+      "now": 1531420317,
+      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D",
+      "timestamp": "1531420618",
+      "signature": "v0=45982fb6fb19fc19addb9ade865aa74525fd765087afbc68a59ee2f8db4a69af",
+      "expect": {
+        "error": "signature_expired",
+        "status": 401
+      }
+    },
+    {
+      "name": "expired_with_valid_signature_is_still_expired",
+      "now": 1531424218,
+      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D",
+      "timestamp": "1531420618",
+      "signature": "v0=45982fb6fb19fc19addb9ade865aa74525fd765087afbc68a59ee2f8db4a69af",
+      "expect": {
+        "error": "signature_expired",
+        "status": 401
+      }
+    },
+    {
+      "name": "wrong_secret",
+      "now": 1531420618,
+      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D",
+      "timestamp": "1531420618",
+      "signature": "v0=a9d1ceda8f137328716232dbaee6b72da36dd060a288324118294e0478bd4b59",
+      "expect": {
+        "error": "invalid_signature",
+        "status": 401
+      }
+    },
+    {
+      "name": "body_changed_one_byte",
+      "now": 1531420618,
+      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D0",
+      "timestamp": "1531420618",
+      "signature": "v0=45982fb6fb19fc19addb9ade865aa74525fd765087afbc68a59ee2f8db4a69af",
+      "expect": {
+        "error": "invalid_signature",
+        "status": 401
+      }
+    },
+    {
+      "name": "timestamp_changed_inside_window",
+      "now": 1531420619,
+      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D",
+      "timestamp": "1531420619",
+      "signature": "v0=45982fb6fb19fc19addb9ade865aa74525fd765087afbc68a59ee2f8db4a69af",
+      "expect": {
+        "error": "invalid_signature",
+        "status": 401
+      }
+    },
+    {
+      "name": "missing_signature_header",
+      "now": 1531420618,
+      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D",
+      "timestamp": "1531420618",
+      "expect": {
+        "error": "invalid_args",
+        "status": 400
+      }
+    },
+    {
+      "name": "missing_timestamp_header",
+      "now": 1531420618,
+      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D",
+      "signature": "v0=45982fb6fb19fc19addb9ade865aa74525fd765087afbc68a59ee2f8db4a69af",
+      "expect": {
+        "error": "invalid_args",
+        "status": 400
+      }
+    },
+    {
+      "name": "signature_uppercase_hex",
+      "now": 1531420618,
+      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D",
+      "timestamp": "1531420618",
+      "signature": "v0=45982FB6FB19FC19ADDB9ADE865AA74525FD765087AFBC68A59EE2F8DB4A69AF",
+      "expect": {
+        "error": "invalid_args",
+        "status": 400
+      }
+    },
+    {
+      "name": "signature_other_version",
+      "now": 1531420618,
+      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D",
+      "timestamp": "1531420618",
+      "signature": "v1=45982fb6fb19fc19addb9ade865aa74525fd765087afbc68a59ee2f8db4a69af",
+      "expect": {
+        "error": "invalid_args",
+        "status": 400
+      }
+    },
+    {
+      "name": "signature_too_short",
+      "now": 1531420618,
+      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D",
+      "timestamp": "1531420618",
+      "signature": "v0=45982fb6fb19fc19addb9ade865aa74525fd765087afbc68a59ee2f8db4a69",
+      "expect": {
+        "error": "invalid_args",
+        "status": 400
+      }
+    },
+    {
+      "name": "timestamp_not_a_number",
+      "now": 1531420618,
+      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D",
+      "timestamp": "15314x0618",
+      "signature": "v0=45982fb6fb19fc19addb9ade865aa74525fd765087afbc68a59ee2f8db4a69af",
+      "expect": {
+        "error": "invalid_args",
+        "status": 400
+      }
+    }
+  ]
+}

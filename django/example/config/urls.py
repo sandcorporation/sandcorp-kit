@@ -19,6 +19,7 @@ from sandcorp_kit.perm.check import current_principal
 from sandcorp_kit.perm.http import router as perm_router
 from sandcorp_kit.privacy.http import router as privacy_router
 from sandcorp_kit.sheets.http import router as sheets_router
+from sandcorp_kit.slack.http import router as slack_router
 from sandcorp_kit.storage.http import router as storage_router
 from sandcorp_kit.usage.http import router as usage_router
 
@@ -44,6 +45,7 @@ api.add_router("kit/payments/webhooks/", payments_webhook_router())
 api.add_router("kit/perm/", perm_router(current_principal))
 api.add_router("kit/privacy/", privacy_router(current_principal))
 api.add_router("kit/sheets/", sheets_router(current_principal))
+api.add_router("kit/slack/", slack_router(current_principal))
 api.add_router("kit/storage/", storage_router(current_principal))
 api.add_router("kit/usage/", usage_router(current_principal))
 

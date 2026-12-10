@@ -48,7 +48,7 @@ SANDCORP_KIT = {
 2. 테넌트는 **서명된 본문의 `team.id` 가 가리키는 연결된 설치 줄**로만 정한다(호스트·쿼리·`X-Tenant` 는 보지 않는다). 그런 줄이 없으면 200 + 보안 기록 `slack.unknown_team`, 일은 없다.
 3. Outbox `slack.interaction` 을 쌓고 200 을 빈 본문으로 준다(호출 없이 3초 안). 멱등 키 `slack:<team_id>:<trigger_id>` — 같은 요청이 다시 와도 행 하나. payload 에는 `team_id`·`user`·`channel.id`·`message.ts`·`action_id`·`trigger_id` 만 옮긴다(`token`·`response_url` 은 버린다).
 
-처리기(Outbox `slack.interaction`, 테넌트 문맥 안): ① **사람 잇기** ② `(설치, channel.id, ts)` 로 `SlackCard` 를 찾는다(없으면 거부, 단추 `value` 불신) ③ `posted_at` 이 `STALE_AFTER` 보다 오래되면 「웹에서 여세요」 ephemeral ④ `action_id`(`<접두사>:<동작>`)의 접두사로 처리기를 찾아 부른다 ⑤ 돌려준 상태로 감사 `slack.action` 을 쓰고 카드를 다시 그린다. 앱 처리기가 `NotPermitted`·`Rejected`·`Conflict` 를 올리면 그 글을 ephemeral 로, `Transient` 는 Outbox 재시도(8번째 `dead`).
+처리기(Outbox `slack.interaction`, 테넌트 문맥 안 — 먼저 행의 `team_id` 의 연결된 설치가 그 테넌트의 것인지 다시 찾고 아니면 `NotFound` 로 `dead`): ① **사람 잇기** ② `(설치, channel.id, ts)` 로 `SlackCard` 를 찾는다(없으면 거부, 단추 `value` 불신) ③ `posted_at` 이 `STALE_AFTER` 보다 오래되면 「웹에서 여세요」 ephemeral ④ `action_id`(`<접두사>:<동작>`)의 접두사로 처리기를 찾아 부른다 ⑤ 돌려준 상태로 감사 `slack.action`(행위자는 이어 준 멤버 — 처리기가 남기는 감사도 같다)을 쓰고 카드를 다시 그린다. 앱 처리기가 `NotPermitted`·`Rejected`·`Conflict` 를 올리면 그 글을 ephemeral 로, `Transient` 는 Outbox 재시도(8번째 `dead`).
 
 ## 사람 잇기
 
@@ -117,6 +117,5 @@ Slack 앱 자체, 앱 화면·단추 뜻, slash command, 메시지 이벤트·�
 ## 다음 판 후보
 
 - `slack.interaction` 의 앱 처리기·감사·redraw 쌓기를 한 트랜잭션에 두고 `lookup` 이 그 흔적으로 끝남을 판정(재시도 때 이중 호출 막기).
-- 처리 때 설치를 (행의 테넌트, `team_id`, `connected`)로 다시 찾고 없으면 `dead`.
 - `already_connected` 판정이 토큰 교환 뒤라 거절돼도 Slack 쪽에 설치가 남는다 — `POST /install/` 에서 미리 거른다.
 - 해제 뒤 같은 team 재연결 때 옛 카드(해제 줄에 묶임)의 단추·redraw.

@@ -79,6 +79,8 @@
 | `auth/cimd-fetch.json` | CIMD 문서 받기 — SSRF 방어와 문서 검사 사유 | `django/tests/auth/test_vectors_auth_cimd.py` |
 | `mcp/2025-11-25/transport.json` | MCP 전송 — 판 협상·202·405·배치·판 헤더·Origin·`aud`·413, 도구 목록 거르기·호출, 403 의 바깥 스코프 이름 | `django/tests/mcp/test_vectors_mcp.py` |
 | `mcp/2025-11-25/model-tools.json` | 모델 도구 — keyset cursor(NULL 끝·위조·다른 쿼리)·쓰기 허용 목록·테넌트 격리·`confirm_token`(인자·사용자 결속, 300초, 1회) | `django/tests/mcp/test_vectors_mcp_model_tools.py` |
+| `slack/signature.json` | Slack v0 서명 — 맞음·틀림·±300초 창 경계·머리 없음/모양 틀림(키·시각은 공식 문서 예시 값, 서명은 이 저장소가 계산) | `django/tests/slack/test_vectors_slack.py` |
+| `slack/block-actions.json` | interactivity `block_actions` → 테넌트(`team.id` 로만)·Outbox 한 줄·무시·거부 | `django/tests/slack/test_vectors_slack.py` |
 
 ### `core/tenant-isolation.json`
 
@@ -221,6 +223,14 @@ MCP 벡터는 규격 판 폴더(`mcp/<판>/`) 아래에 둔다 — `vector` 값�
 
 걸음의 `expect`: `error_code`·`fields`(JSON-RPC 오류와 `data.fields`), `tool_error`(`isError: true` 의 `error`),
 `ids`·`next`(목록 항목의 예약 이름 순서, `next_cursor` 가 있는지), `structured`(`structuredContent` 에 들어 있어야 할 부분). `null` 인 키는 보지 않는다.
+
+### `slack/signature.json`
+
+`fixtures.signing_secret`. 사례: `body`(원본 본문 문자열)·`timestamp`·`signature`(머리 값, 없으면 그 머리가 없는 요청)·`now`(시계, epoch 초). `expect`: `{"ok": true}` 또는 `{"error": <code>, "status": <HTTP>}`. 키·시각은 Slack 공식 문서의 예시 값이고 서명 값은 이 저장소가 계산했다.
+
+### `slack/block-actions.json`
+
+`fixtures`: `tenants`(slug 목록)·`installations`(`tenant`·`team_id`). 사례: `payload`(객체 — 실행기가 `payload=<JSON>` 폼 본문으로 서명해 보낸다) 또는 `raw_payload`(문자열 그대로). `expect`: `outbox`(`null` 또는 `{topic, tenant, idempotency_key, payload}` 한 줄)·`absent`(Outbox 행 어디에도 없어야 할 글자)·`security`(남아야 할 보안 기록 action)·`error`+`status`(거부). 응답은 늘 빈 본문 200 이고 오류일 때만 위 `error`.
 
 ### `commerce/request-bodies.json`·`payments/request-bodies.json`
 

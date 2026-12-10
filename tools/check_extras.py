@@ -129,6 +129,7 @@ COMBOS = {
             "sandcorp_kit.inquiry",
             "sandcorp_kit.mcp",
             "sandcorp_kit.notify",
+            "sandcorp_kit.slack",
         ),
         ("session",),
         (
@@ -149,6 +150,7 @@ COMBOS = {
             "sandcorp_kit.inquiry.http",
             "sandcorp_kit.mcp.http",
             "sandcorp_kit.notify.http",
+            "sandcorp_kit.slack.http",
         ),
         # `auth.http` 의 소셜 로그인이 `auth` extra(pyjwt)를 쓴다. `mcp.http` 는 pydantic(ninja 가
         # 데려온다)·pyjwt 만 쓴다.

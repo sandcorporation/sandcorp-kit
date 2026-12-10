@@ -1,0 +1,69 @@
+openapi: 3.1.0
+info:
+  title: sandcorp-kit slack — 단추 받기
+  version: 0.1.0
+  description: >-
+    규약 본문은 spec/modules/slack.md 「받기」. 데모(django/example)는 `/kit/slack/` 아래에 둔다.
+    인증은 세션·토큰이 아니라 Slack 이 서명한 요청(v0 서명, 5분 창)이다. 테넌트는 서명된 본문의
+    `team.id` 가 가리키는 연결된 설치 줄로만 정한다(`X-Tenant`·호스트·쿼리는 보지 않는다).
+    오류 형식은 core.yaml 과 같다.
+tags:
+  - name: slack
+paths:
+  /kit/slack/interactivity/:
+    post:
+      tags: [slack]
+      operationId: receiveSlackInteractivity
+      summary: Slack 단추 눌림 받기
+      description: >-
+        ① 서명 `X-Slack-Signature: v0=<hex HMAC-SHA256(SIGNING_SECRET, "v0:<ts>:" + 원본 바이트)>`
+        와 `X-Slack-Request-Timestamp` — 머리가 없거나 모양이 틀리면 400, 다르면 401 `invalid_signature`
+        (보안 기록 `slack.signature`). ② 시각 ±300초 — 밖이면 401 `signature_expired`.
+        ③ 결속: 본문 `team.id` 의 연결된 설치 줄이 테넌트를 정한다 — 없으면 200 으로 받고 일을 만들지
+        않는다(보안 기록 `slack.unknown_team`). ④ 중복: `slack:<team.id>:<trigger_id>` 키의 Outbox 한 줄.
+        3초 안에 빈 본문 200 으로 답하고 처리는 워커가 한다. CSRF 면제.
+      parameters:
+        - name: X-Slack-Request-Timestamp
+          in: header
+          required: true
+          schema: {type: string, pattern: "^[0-9]{1,12}$"}
+          example: "1773144000"
+        - name: X-Slack-Signature
+          in: header
+          required: true
+          schema: {type: string, pattern: "^v0=[0-9a-f]{64}$"}
+          example: "v0=45982fb6fb19fc19addb9ade865aa74525fd765087afbc68a59ee2f8db4a69af"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [payload]
+              properties:
+                payload:
+                  type: string
+                  description: '`block_actions` 같은 상호작용 JSON(문자열). 1MB 이하.'
+      responses:
+        "200":
+          description: 받음 — 본문 없음(처리는 Outbox 워커가 한다)
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+components:
+  responses:
+    Error:
+      description: >-
+        오류 형식(core.yaml). 400 `invalid_args`(서명 머리 없음·틀린 모양, payload 가 JSON 이 아님·칸
+        모자람·1MB 초과), 401 `invalid_signature`·`signature_expired`.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error, message, fields]
+            properties:
+              error: {type: string}
+              message: {type: string}
+              fields:
+                type: object
+                additionalProperties: {type: array, items: {type: string}}
+          example: {error: invalid_signature, message: 서명이 맞지 않는다, fields: {}}
