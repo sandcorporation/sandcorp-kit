@@ -9,11 +9,14 @@
 from __future__ import annotations
 
 import base64
+import binascii
+import json
 import re
 import urllib.parse
 from collections.abc import Mapping, Sequence
 from typing import ClassVar, cast
 
+from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.effects import guard_effect
 from sandcorp_kit.core.errors import FeatureUnavailable, KitConfigError
 from sandcorp_kit.core.ext import AccountRef, Adapter
@@ -31,41 +34,61 @@ from sandcorp_kit.mailbox import outbound
 from sandcorp_kit.mailbox.provider import Profile, ProviderError, Tokens
 
 MICROSOFT = "microsoft"
+GOOGLE = "google"
+_GOOGLE_ISSUERS = frozenset({"https://accounts.google.com", "accounts.google.com"})
 _ERROR_CODE = re.compile(r"^[A-Za-z_]{1,64}$")
 _DEFAULT_EXPIRES = 3600
 
 _ENDPOINTS: Mapping[str, str] = {
     "ms_login": "https://login.microsoftonline.com",
     "graph": "https://graph.microsoft.com",
+    "google_authorize": "https://accounts.google.com",
+    "google_oauth": "https://oauth2.googleapis.com",
+    "gmail": "https://gmail.googleapis.com",
 }
 # 가짜 주소 — 실제 공급자로 나가지 않는다(시험은 `FakeProviders` 가 받는다).
 _FAKE_ENDPOINTS: Mapping[str, str] = {
     "ms_login": "https://login.fake-microsoft.example",
     "graph": "https://graph.fake-microsoft.example",
+    "google_authorize": "https://accounts.fake-google.example",
+    "google_oauth": "https://oauth2.fake-google.example",
+    "gmail": "https://gmail.fake-google.example",
 }
 _FAKE_OPTIONS: Mapping[str, object] = {
     "MICROSOFT_CLIENT_ID": "00000000-0000-0000-0000-000000000001",
     "MICROSOFT_CLIENT_SECRET": "fake-client-secret",
+    "GOOGLE_CLIENT_ID": "000000000001-fake.apps.googleusercontent.example",
+    "GOOGLE_CLIENT_SECRET": "fake-google-client-secret",
 }
 _TOKEN_PATH = "/organizations/oauth2/v2.0/token"
 _AUTHORIZE_PATH = "/organizations/oauth2/v2.0/authorize"
 _ME_PATH = "/v1.0/me"
 _SEND_PATH = "/v1.0/me/sendMail"
+_CONSENT_PATH = "/organizations/v2.0/adminconsent"
+_GRAPH_DEFAULT_SCOPE = "https://graph.microsoft.com/.default"
+_GOOGLE_AUTHORIZE_PATH = "/o/oauth2/v2/auth"
+_GOOGLE_TOKEN_PATH = "/token"
+_GMAIL_SEND_PATH = "/gmail/v1/users/me/messages/send"
 
 
 class HttpProvider(Adapter):
     name: ClassVar[str] = "http"
     fake: ClassVar[bool] = False
-    required_options: ClassVar[frozenset[str]] = frozenset(
-        {"MICROSOFT_CLIENT_ID", "MICROSOFT_CLIENT_SECRET"}
-    )
+    # 공급자마다 키가 달라(Google 만 쓰는 곳은 Microsoft 키가 없다) 쓰는 순간 `_key` 가 본다.
+    required_options: ClassVar[frozenset[str]] = frozenset()
     endpoints: ClassVar[Mapping[str, str]] = _ENDPOINTS
 
     # --- 공통 ---
 
     def _require(self, provider: str) -> None:
-        if provider != MICROSOFT:
+        if provider not in (MICROSOFT, GOOGLE):
             raise FeatureUnavailable(f"공급자 {provider!r} 는 아직 지원하지 않는다")
+
+    def _key(self, name: str) -> str:
+        value = self.option(name)
+        if not value:
+            raise KitConfigError(f"메일함 공급자 키 {name} 가 없다")
+        return value
 
     def _base(self, name: str) -> str:
         return self.endpoints[name].rstrip("/")
@@ -116,16 +139,16 @@ class HttpProvider(Adapter):
 
     @staticmethod
     def _failure(reply: Reply) -> ProviderError:
-        """오류 응답 → 상태와 짧은 오류 코드만(본문은 버린다)."""
+        """오류 응답 → 상태와 짧은 오류 코드만(본문은 버린다).
+
+        코드는 토큰 끝점의 `error`(문자열) 또는 Google API 의 `error.errors[0].reason`."""
         code = ""
         try:
             payload = reply.json()
         except Exception:  # JSON 이 아닌 오류 본문은 코드 없이 상태만
             payload = None
         if isinstance(payload, dict):
-            found = payload.get("error")
-            if isinstance(found, str) and _ERROR_CODE.match(found):
-                code = found
+            code = _short_code(payload.get("error"))
         retry = reply.headers.get("retry-after", "")
         return ProviderError(reply.status, code, int(retry) if retry.isdigit() else None)
 
@@ -145,16 +168,22 @@ class HttpProvider(Adapter):
             id_token=str(payload.get("id_token") or ""),
         )
 
-    def _token_call(self, form: Mapping[str, str]) -> Tokens:
-        secret = self.option("MICROSOFT_CLIENT_SECRET")
+    def _token_call(self, provider: str, form: Mapping[str, str]) -> Tokens:
+        if provider == GOOGLE:
+            endpoint, path, prefix = "google_oauth", _GOOGLE_TOKEN_PATH, "GOOGLE"
+        else:
+            endpoint, path, prefix = "ms_login", _TOKEN_PATH, "MICROSOFT"
         sender, url = self._sender(
-            "ms_login", "POST", _TOKEN_PATH, form_secret=("client_secret", secret)
+            endpoint,
+            "POST",
+            path,
+            form_secret=("client_secret", self._key(f"{prefix}_CLIENT_SECRET")),
         )
         reply = self._fetch(
             sender,
             url,
             method="POST",
-            form={"client_id": self.option("MICROSOFT_CLIENT_ID"), **form},
+            form={"client_id": self._key(f"{prefix}_CLIENT_ID"), **form},
         )
         return self._tokens(reply)
 
@@ -164,36 +193,54 @@ class HttpProvider(Adapter):
         self, provider: str, *, redirect_uri: str, state: str, scopes: Sequence[str]
     ) -> str:
         self._require(provider)
+        google = provider == GOOGLE
         query = urllib.parse.urlencode(
             {
-                "client_id": self.option("MICROSOFT_CLIENT_ID"),
+                "client_id": self._key("GOOGLE_CLIENT_ID" if google else "MICROSOFT_CLIENT_ID"),
                 "response_type": "code",
                 "redirect_uri": redirect_uri,
-                "response_mode": "query",
                 "scope": " ".join(scopes),
                 "state": state,
+                # Google 은 갱신 토큰을 받으려면 offline + 매번 동의 화면이 필요하다.
+                **({"access_type": "offline", "prompt": "consent"} if google else {}),
+                **({} if google else {"response_mode": "query"}),
             }
         )
+        if google:
+            return f"{self._base('google_authorize')}{_GOOGLE_AUTHORIZE_PATH}?{query}"
         return f"{self._base('ms_login')}{_AUTHORIZE_PATH}?{query}"
+
+    def admin_consent_url(self, provider: str, *, redirect_uri: str) -> str:
+        """Microsoft 관리자 동의 주소 — 끝나면 `redirect_uri`(앱 화면)로 돌아온다."""
+        if provider != MICROSOFT:
+            raise FeatureUnavailable(f"공급자 {provider!r} 에는 관리자 동의 주소가 없다")
+        query = urllib.parse.urlencode(
+            {
+                "client_id": self._key("MICROSOFT_CLIENT_ID"),
+                "scope": _GRAPH_DEFAULT_SCOPE,
+                "redirect_uri": redirect_uri,
+            }
+        )
+        return f"{self._base('ms_login')}{_CONSENT_PATH}?{query}"
 
     def exchange_code(self, provider: str, *, code: str, redirect_uri: str) -> Tokens:
         self._require(provider)
         return self._token_call(
-            {"grant_type": "authorization_code", "code": code, "redirect_uri": redirect_uri}
+            provider,
+            {"grant_type": "authorization_code", "code": code, "redirect_uri": redirect_uri},
         )
 
     def refresh(self, provider: str, *, refresh_token: str, scopes: Sequence[str]) -> Tokens:
         self._require(provider)
-        return self._token_call(
-            {
-                "grant_type": "refresh_token",
-                "refresh_token": refresh_token,
-                "scope": " ".join(scopes),
-            }
-        )
+        form = {"grant_type": "refresh_token", "refresh_token": refresh_token}
+        if provider == MICROSOFT:  # Google 은 범위를 다시 받지 않는다
+            form["scope"] = " ".join(scopes)
+        return self._token_call(provider, form)
 
     def profile(self, provider: str, tokens: Tokens) -> Profile:
         self._require(provider)
+        if provider == GOOGLE:
+            return self._google_profile(tokens)
         sender, url = self._sender("graph", "GET", _ME_PATH, bearer=True)
         reply = self._fetch(
             sender, url + "?$select=id,mail,userPrincipalName", bearer=tokens.access_token
@@ -209,9 +256,33 @@ class HttpProvider(Adapter):
             raise ProviderError(reply.status, "invalid_response")
         return Profile(account_id=account_id, address=address)
 
+    def _google_profile(self, tokens: Tokens) -> Profile:
+        """ID 토큰 `sub`·`email`. 토큰 끝점에서 직접 받은 것만 쓰므로(OpenID Connect Core 3.1.3.7
+        — TLS 서버 검증으로 갈음) 서명은 보지 않고 `iss`·`aud`(우리 client id)·`exp` 는 본다."""
+        claims = _id_token_claims(tokens.id_token)
+        issuer, audience, expires = claims.get("iss"), claims.get("aud"), claims.get("exp")
+        client_id = self._key("GOOGLE_CLIENT_ID")
+        audiences = audience if isinstance(audience, list) else [audience]
+        if (
+            issuer not in _GOOGLE_ISSUERS
+            or client_id not in audiences
+            or isinstance(expires, bool)
+            or not isinstance(expires, int | float)
+            or expires <= now().timestamp()
+        ):
+            raise ProviderError(200, "invalid_id_token")
+        account_id, address = claims.get("sub"), claims.get("email")
+        if not isinstance(account_id, str) or not isinstance(address, str):
+            raise ProviderError(200, "invalid_id_token")
+        if not account_id or not address:
+            raise ProviderError(200, "invalid_id_token")
+        return Profile(account_id=account_id, address=address)
+
     def send_mime(self, provider: str, *, access_token: str, mime: bytes) -> str | None:
-        """Graph `sendMail` — MIME 을 Base64 로 싣는다(`Content-Type: text/plain`). 응답은 202."""
+        """Graph `sendMail`(MIME Base64, 202) / Gmail `messages.send`(`raw` base64url, 200 `id`)."""
         self._require(provider)
+        if provider == GOOGLE:
+            return self._gmail_send(access_token, mime)
         sender, url = self._sender("graph", "POST", _SEND_PATH, bearer=True)
         reply = self._fetch(
             sender,
@@ -224,6 +295,48 @@ class HttpProvider(Adapter):
         if reply.status != 202:
             raise self._failure(reply)
         return None  # Graph 는 보낸 메일의 id 를 주지 않는다
+
+    def _gmail_send(self, access_token: str, mime: bytes) -> str | None:
+        sender, url = self._sender("gmail", "POST", _GMAIL_SEND_PATH, bearer=True)
+        raw = base64.urlsafe_b64encode(mime).decode().rstrip("=")
+        reply = self._fetch(
+            sender,
+            url,
+            method="POST",
+            headers={"Content-Type": "application/json"},
+            body=json.dumps({"raw": raw}).encode(),
+            bearer=access_token,
+        )
+        if reply.status != 200:
+            raise self._failure(reply)
+        payload = reply.json()
+        found = payload.get("id") if isinstance(payload, dict) else None
+        return found if isinstance(found, str) and found else None
+
+
+def _short_code(found: object) -> str:
+    """오류 코드 후보 → 짧은 코드(`invalid_grant`·`rateLimitExceeded`…), 아니면 빈 문자열.
+
+    문자열(토큰 끝점) 또는 Google API 의 `{"errors": [{"reason"}]}` 꼴. 메시지는 안 읽는다."""
+    if isinstance(found, dict):
+        errors = found.get("errors")
+        reason = errors[0].get("reason") if isinstance(errors, list) and errors else None
+        found = reason if isinstance(reason, str) else found.get("status")
+    return found if isinstance(found, str) and _ERROR_CODE.match(found) else ""
+
+
+def _id_token_claims(id_token: str) -> dict[str, object]:
+    """JWT 가운데 조각(주장들) — 서명은 보지 않는다. 틀에 안 맞으면 `invalid_id_token`."""
+    parts = id_token.split(".")
+    if len(parts) != 3:
+        raise ProviderError(200, "invalid_id_token")
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
+    except (binascii.Error, ValueError):
+        raise ProviderError(200, "invalid_id_token") from None
+    if not isinstance(payload, dict):
+        raise ProviderError(200, "invalid_id_token")
+    return cast(dict[str, object], payload)
 
 
 class FakeProvider(HttpProvider):

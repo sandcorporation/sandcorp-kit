@@ -25,6 +25,9 @@ ADELE = Account(
 # `mail` 이 비어 있는 계정 — 주소는 `userPrincipalName` 이다.
 BOB = Account("5e1c0a52-0000-4000-8000-000000000002", "", "bob@example.onmicrosoft.com")
 
+# Google 계정 — `sub` 가 account_id, `email` 이 주소.
+GINA = Account("110169484474386276334", "gina.lee@example.com")
+
 if TYPE_CHECKING:
     from django.test.client import _MonkeyPatchedWSGIResponse as Response
 
@@ -47,6 +50,7 @@ def connect(
     fakes: FakeProviders,
     account: str = "adele",
     headers: Mapping[str, str] = HANBIT,
+    provider: str = "microsoft",
 ) -> Response:
     """한 번에 끝까지 — 시작 → 계정 고르기 → 콜백."""
-    return callback(client, fakes.authorize(start(client, headers), account=account))
+    return callback(client, fakes.authorize(start(client, headers, provider), account=account))

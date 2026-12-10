@@ -118,14 +118,6 @@ def test_start_rejects_bad_body(
     assert not MailConnectState.objects.exists()
 
 
-def test_start_rejects_provider_not_built_yet(sites: Sites, fakes: FakeProviders) -> None:
-    answer = sites.staff(MANAGE).post(
-        CONNECT, {"provider": "google"}, content_type="application/json", headers=HANBIT
-    )
-    assert answer.status_code == 400
-    assert answer.json()["error"] == "mailbox_not_allowed"
-
-
 # --- 콜백 성공 ---
 
 

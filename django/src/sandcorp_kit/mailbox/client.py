@@ -19,6 +19,9 @@ class MailboxClient:
             provider, redirect_uri=redirect_uri, state=state, scopes=scopes
         )
 
+    def admin_consent_url(self, provider: str, *, redirect_uri: str) -> str:
+        return provider_slot.resolve().admin_consent_url(provider, redirect_uri=redirect_uri)
+
     def exchange_code(self, provider: str, *, code: str, redirect_uri: str) -> Tokens:
         return provider_slot.resolve().exchange_code(provider, code=code, redirect_uri=redirect_uri)
 

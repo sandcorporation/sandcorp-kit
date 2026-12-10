@@ -61,6 +61,18 @@ MICROSOFT_CONNECT_SCOPES = ("openid", "offline_access", "User.Read", "Mail.Send"
 _MICROSOFT_REQUIRED = frozenset({"user.read", "mail.send"})
 _GRAPH_PREFIX = "https://graph.microsoft.com/"
 
+# Google 은 계정 식별에 ID 토큰(`openid email`)만 쓰고 보내기에 `gmail.send` 하나만 받는다.
+GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
+GOOGLE_CONNECT_SCOPES = ("openid", "email", GMAIL_SEND_SCOPE)
+_GOOGLE_REQUIRED = frozenset({GMAIL_SEND_SCOPE})
+_CONNECT_SCOPES = {
+    Provider.MICROSOFT: MICROSOFT_CONNECT_SCOPES,
+    Provider.GOOGLE: GOOGLE_CONNECT_SCOPES,
+}
+
+# 관리자 동의가 필요하다는 Microsoft 오류 코드(`error_description` 앞머리).
+_ADMIN_CONSENT_CODES = ("AADSTS65001", "AADSTS90094")
+
 _SIGNING_SALT = "sandcorp_kit.mailbox.state"
 
 # 콜백이 브라우저에 돌려주는 실패 이유.
@@ -70,14 +82,16 @@ PROVIDER_ERROR = "provider_error"
 SCOPE_MISSING = "scope_missing"
 ACCOUNT_TAKEN = "account_taken"
 ALREADY_CONNECTED = "already_connected"
+ADMIN_CONSENT_REQUIRED = "admin_consent_required"
 
 
 class _Failed(Exception):
     """콜백 진행 중 이유 하나로 끝낸다 — 이유 코드만 든다."""
 
-    def __init__(self, reason: str) -> None:
+    def __init__(self, reason: str, extra: Mapping[str, str] | None = None) -> None:
         super().__init__(reason)
         self.reason = reason
+        self.extra = dict(extra or {})
 
 
 # --- state ---
@@ -104,7 +118,7 @@ def _nonce_of(state: str) -> str | None:
 def start_connect(principal: Principal, *, session_key: str | None, provider: str) -> str:
     """연결을 시작한다 — `mailbox.manage`. 공급자 authorize 주소(`state` 가 실린)를 돌려준다."""
     require(principal, SCOPE_MANAGE)
-    if provider != Provider.MICROSOFT:
+    if provider not in _CONNECT_SCOPES:
         raise Rejected(f"공급자 {provider!r} 는 아직 지원하지 않는다", code="mailbox_not_allowed")
     if principal.user_id is None:
         raise NotPermitted("사람 계정만 연결을 시작한다", code="mailbox_not_allowed")
@@ -122,7 +136,7 @@ def start_connect(principal: Principal, *, session_key: str | None, provider: st
         provider,
         redirect_uri=conf.redirect_uri(),
         state=f"{nonce}.{_sign(nonce)}",
-        scopes=MICROSOFT_CONNECT_SCOPES,
+        scopes=_CONNECT_SCOPES[Provider(provider)],
     )
 
 
@@ -162,10 +176,18 @@ def _check_actor(
         raise _Failed(STATE_MISMATCH)
 
 
-def _provider_outcome(params: Mapping[str, str]) -> None:
-    """공급자가 오류로 돌려보냈으면 이유로 끝낸다 — `error_description` 은 어디에도 싣지 않는다."""
+def _provider_outcome(row: MailConnectState, params: Mapping[str, str]) -> None:
+    """공급자가 오류로 돌려보냈으면 이유로 끝낸다 — `error_description` 은 어디에도 싣지 않는다.
+
+    Microsoft 의 관리자 동의 오류(`AADSTS65001`·`90094`)는 `access_denied` 로도 오므로 그보다 먼저
+    가른다."""
     error = params.get("error")
     if error:
+        description = params.get("error_description", "").strip()
+        if row.provider == Provider.MICROSOFT and description.startswith(_ADMIN_CONSENT_CODES):
+            # 동의 뒤에는 앱 화면(`RETURN_URL`)으로 온다 — 성공엔 `code` 가 없어 콜백이 못 받는다.
+            consent = client.admin_consent_url(row.provider, redirect_uri=conf.return_url())
+            raise _Failed(ADMIN_CONSENT_REQUIRED, {"consent_url": consent})
         raise _Failed(CANCELLED if error == "access_denied" else PROVIDER_ERROR)
     if not params.get("code"):
         raise _Failed(PROVIDER_ERROR)
@@ -185,9 +207,24 @@ def _exchange(row: MailConnectState, code: str) -> Tokens:
         raise _Failed(PROVIDER_ERROR) from None
     if not tokens.refresh_token:
         raise _Failed(PROVIDER_ERROR)
-    if not {name.lower() for name in _graph_scopes(tokens.scopes)} >= _MICROSOFT_REQUIRED:
+    if not _granted(row.provider, tokens) >= _required(row.provider):
         raise _Failed(SCOPE_MISSING)  # 토큰은 버린다(저장하지 않는다)
     return tokens
+
+
+def _required(provider: str) -> frozenset[str]:
+    return _GOOGLE_REQUIRED if provider == Provider.GOOGLE else _MICROSOFT_REQUIRED
+
+
+def _granted(provider: str, tokens: Tokens) -> set[str]:
+    """허락받은 범위(Microsoft 는 `Mail.Send` 꼴로 줄여 소문자, Google 은 주소 그대로)."""
+    if provider == Provider.GOOGLE:
+        return set(tokens.scopes)
+    return {name.lower() for name in _graph_scopes(tokens.scopes)}
+
+
+def _stored_scopes(provider: str, tokens: Tokens) -> list[str]:
+    return list(tokens.scopes) if provider == Provider.GOOGLE else _graph_scopes(tokens.scopes)
 
 
 def _connect(row: MailConnectState, tokens: Tokens) -> MailConnection:
@@ -214,7 +251,7 @@ def _connect(row: MailConnectState, tokens: Tokens) -> MailConnection:
         refresh_token=tokens.refresh_token,
         access_token=tokens.access_token,
         access_expires_at=moment + timedelta(seconds=tokens.expires_in),
-        scopes=_graph_scopes(tokens.scopes),
+        scopes=_stored_scopes(row.provider, tokens),
         connected_by=row.started_by,
         connected_at=moment,
     )
@@ -260,11 +297,11 @@ def finish_callback(
         row = _consume(params.get("state", ""))
         with with_tenant(row.tenant):
             _check_actor(row, session_key, principal_of)
-            _provider_outcome(params)
+            _provider_outcome(row, params)
             tokens = _exchange(row, params["code"])
             connection = _connect(row, tokens)
     except _Failed as failed:
-        return _redirect({"mailbox": "error", "reason": failed.reason})
+        return _redirect({"mailbox": "error", "reason": failed.reason, **failed.extra})
     logger.info("mailbox connected id=%s", connection.pk)
     return _redirect({"mailbox": "connected"})
 
