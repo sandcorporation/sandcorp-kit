@@ -23,12 +23,13 @@ from sandcorp_kit.core.outbound import (
     Network,
     OutboundFailed,
     OutboundRefused,
+    Reply,
     Target,
     Transmitter,
     configured,
     parse,
 )
-from sandcorp_kit.slack import conf
+from sandcorp_kit.slack import conf, response_url
 from sandcorp_kit.slack.api import Blocks, OAuthGrant, PostedMessage, SlackChannel, SlackUser
 
 JSONObject = dict[str, object]
@@ -38,6 +39,7 @@ OAUTH_PATH = "/api/oauth.v2.access"
 POST_PATH = "/api/chat.postMessage"
 UPDATE_PATH = "/api/chat.update"
 EPHEMERAL_PATH = "/api/chat.postEphemeral"
+REVOKE_PATH = "/api/auth.revoke"
 USERS_PATH = "/api/users.info"
 CONVERSATIONS_PATH = "/api/users.conversations"
 # 쪽 수 상한 — 다음 쪽 표지가 끝없이 돌아도 멈춘다(쪽당 200개, 곧 1만 채널).
@@ -78,13 +80,15 @@ class SlackHttpApi(Adapter):
         origin = oauth.origin
         return configured(
             "slack.http",
-            origins=[origin],
+            # `response_url` 답은 Slack 의 hooks 출처로만(비밀 없음 — 토큰은 이 출처에 안 간다)
+            origins=[origin, response_url.ORIGIN],
             limits=Limits.API,
             credentials=[Header("Authorization", f"Basic {basic}", to=oauth)],
             bearer_to=[
                 Target(origin, "POST", POST_PATH),
                 Target(origin, "POST", UPDATE_PATH),
                 Target(origin, "POST", EPHEMERAL_PATH),
+                Target(origin, "POST", REVOKE_PATH),
                 Target(origin, "GET", USERS_PATH),
                 Target(origin, "GET", CONVERSATIONS_PATH),
             ],
@@ -93,19 +97,17 @@ class SlackHttpApi(Adapter):
 
     # --- 호출 ---
 
-    def _call(
+    def _fetch(
         self,
         method: str,
-        path: str,
+        url: str,
         *,
         token: str | None = None,
         json: JSONObject | None = None,
         form: Mapping[str, str] | None = None,
-        query: Mapping[str, str] | None = None,
-    ) -> JSONObject:
-        """한 호출 — 관문 거부는 설정 오류, 연결·응답 실패·429·5xx 는 `Transient`, 그 밖 비 200 은
-        `Rejected`. 본문은 JSON 객체여야 하고 `ok:false` 는 호출한 쪽이 갈래로 푼다."""
-        url = self.base + path + (f"?{urlencode(query)}" if query else "")
+    ) -> Reply:
+        """요청 하나 — 관문 거부는 설정 오류, 연결·응답 실패·429·5xx 는 `Transient`, 그 밖 비 200 은
+        `Rejected`. 200 이면 응답을 돌려준다."""
         try:
             if self.transport is None:
                 self.transport = self.transmitter(self.options)
@@ -118,6 +120,21 @@ class SlackHttpApi(Adapter):
             raise Transient(f"HTTP {reply.status}")
         if reply.status != 200:
             raise Rejected(f"HTTP {reply.status}", code="slack_error")
+        return reply
+
+    def _call(
+        self,
+        method: str,
+        path: str,
+        *,
+        token: str | None = None,
+        json: JSONObject | None = None,
+        form: Mapping[str, str] | None = None,
+        query: Mapping[str, str] | None = None,
+    ) -> JSONObject:
+        """한 호출(`_fetch` 규칙). 본문은 JSON 객체, `ok:false` 는 호출한 쪽이 갈래로 푼다."""
+        url = self.base + path + (f"?{urlencode(query)}" if query else "")
+        reply = self._fetch(method, url, token=token, json=json, form=form)
         try:
             data = reply.json()
         except OutboundFailed as error:
@@ -158,6 +175,7 @@ class SlackHttpApi(Adapter):
         self._raise(data, token=False)
         team = cast(Mapping[str, object], data.get("team") or {})
         user = cast(Mapping[str, object], data.get("authed_user") or {})
+        name = team.get("name")
         token, team_id = data.get("access_token"), team.get("id")
         if not isinstance(token, str) or not token or not isinstance(team_id, str) or not team_id:
             raise Rejected("Slack 응답에 봇 토큰·team 이 없다", code="slack_error")
@@ -166,6 +184,7 @@ class SlackHttpApi(Adapter):
             bot_token=token,
             bot_user_id=str(data.get("bot_user_id") or ""),
             installed_by=str(user.get("id") or ""),
+            team_name=name if isinstance(name, str) else "",
         )
 
     def post_message(self, token: str, channel: str, text: str, blocks: Blocks) -> PostedMessage:
@@ -185,6 +204,21 @@ class SlackHttpApi(Adapter):
     def post_ephemeral(self, token: str, channel: str, user: str, text: str) -> None:
         body: JSONObject = {"channel": channel, "user": user, "text": text}
         self._raise(self._call("POST", EPHEMERAL_PATH, token=token, json=body))
+
+    def auth_revoke(self, token: str) -> None:
+        self._raise(self._call("POST", REVOKE_PATH, token=token))
+
+    def respond(self, url: str, text: str) -> None:
+        """`response_url` 로 본인에게만 보이는 글. 주소가 Slack 것이 아니면 보내지 않는다."""
+        found = response_url.problem(url)
+        if found:
+            raise Rejected(f"response_url 이 틀렸다: {found}", code="slack_error")
+        body: JSONObject = {
+            "response_type": "ephemeral",
+            "replace_original": False,
+            "text": text,
+        }
+        self._fetch("POST", url, json=body)  # 답은 JSON 이 아니라 글 `ok`
 
     def users_info(self, token: str, user: str) -> SlackUser:
         data = self._call("GET", USERS_PATH, token=token, query={"user": user})

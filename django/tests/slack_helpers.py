@@ -31,6 +31,8 @@ TS = str(int(NOW.timestamp()))
 TEAM = "T0001"
 CHANNEL = "C0001"
 EMAIL = "teacher@school.test"
+# Slack 문서 예시 모양의 `response_url`(가짜 값)
+RESPONSE_URL = "https://hooks.slack.com/actions/T0001/1234567890/abcdefghijklmnop"
 
 
 def form_body(payload: dict[str, object]) -> bytes:
@@ -46,9 +48,10 @@ def block_actions(
     ts: str = "1700000000.000001",
     action_id: str = "demo:approve",
     trigger: str = "trigger-1",
+    response_url: str | None = None,
 ) -> dict[str, object]:
     """Slack 이 보내는 `block_actions` 의 우리가 읽는 칸(나머지 칸은 모양만 맞춘다)."""
-    return {
+    found: dict[str, object] = {
         "type": "block_actions",
         "team": {"id": team, "domain": "school"},
         "user": {"id": user, "team_id": user_team or team, "username": "teacher"},
@@ -67,6 +70,9 @@ def block_actions(
             }
         ],
     }
+    if response_url is not None:
+        found["response_url"] = response_url
+    return found
 
 
 def signed(

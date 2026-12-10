@@ -45,6 +45,7 @@ def _allowed(request: HttpRequest, scope: str) -> bool:
 class InstallationAdmin(ReadOnlyAdmin):
     list_display = (
         "team_id",
+        "team_name",
         "tenant",
         "status",
         "reconnect_reason",

@@ -5,7 +5,8 @@
 
 테넌트는 **서명된 본문의 `team.id` 가 가리키는 연결된 설치 줄**로만 정한다(호스트·쿼리·`X-Tenant`
 는 보지 않는다). 호출 없이 3초 안에 답하려고 일은 Outbox 로 넘긴다. 같은 요청의 재전송은
-`slack:<team_id>:<trigger_id>` 키라 행이 하나다. 비밀(`token`·`response_url`)은 옮기지 않는다.
+`slack:<team_id>:<trigger_id>` 키라 행이 하나다. `token` 은 옮기지 않는다. `response_url` 은
+Slack 주소일 때만 옮긴다(본인 답에 쓴다).
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from urllib.parse import parse_qs
 from sandcorp_kit.audit.security import record_security
 from sandcorp_kit.core import outbox
 from sandcorp_kit.core.errors import InvalidArgs
-from sandcorp_kit.slack import service, signing
+from sandcorp_kit.slack import replies, response_url, service, signing
 from sandcorp_kit.slack.payload import field
 
 TOPIC_INTERACTION = "slack.interaction"
@@ -58,20 +59,32 @@ def interactivity(headers: Mapping[str, str], body: bytes) -> None:
     message_ts = field(payload, "message", "ts")
     if not (channel_id and message_ts):  # 모달 등 — 카드가 아니다
         return
+    reply_to = field(payload, "response_url")
+    if response_url.problem(reply_to):  # Slack 주소가 아니면 버린다(열린 요청 막기)
+        reply_to = ""
+    row: dict[str, object] = {
+        "team_id": team_id,
+        "user": {"id": user_id, "team_id": field(payload, "user", "team_id")},
+        "channel": {"id": channel_id},
+        "message": {"ts": message_ts},
+        "action_id": action_id,
+        "trigger_id": trigger_id,
+    }
+    if reply_to:
+        row["response_url"] = reply_to
     installation = service.find_connected(team_id)
     if installation is None:
-        record_security(ACTION_UNKNOWN_TEAM, "no_installation", global_row=True)
+        gone = service.find_disconnected(team_id)
+        record_security(
+            ACTION_UNKNOWN_TEAM, "disconnected" if gone else "no_installation", global_row=True
+        )
+        if gone is not None and reply_to:
+            # 해제한 team 의 단추 — 토큰이 없으니 `response_url` 로 본인에게만 알린다(Outbox).
+            replies.queue(gone, row, replies.text("DISCONNECTED"), trigger=trigger_id)
         return
     outbox.enqueue(
         TOPIC_INTERACTION,
-        {
-            "team_id": team_id,
-            "user": {"id": user_id, "team_id": field(payload, "user", "team_id")},
-            "channel": {"id": channel_id},
-            "message": {"ts": message_ts},
-            "action_id": action_id,
-            "trigger_id": trigger_id,
-        },
+        row,
         idempotency_key=f"slack:{team_id}:{trigger_id}",
         tenant=installation.tenant,
     )

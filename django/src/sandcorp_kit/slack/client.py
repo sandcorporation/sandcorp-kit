@@ -33,6 +33,18 @@ def oauth_access(code: str, redirect_uri: str) -> OAuthGrant:
     return slots.api.resolve().oauth_access(code, redirect_uri)
 
 
+def respond(url: str, text: str) -> None:
+    """`response_url`(Slack 의 `hooks.slack.com` 만)로 누른 사람에게만 보이는 글 하나 — 토큰 없는
+    호출이라(끊긴 설치의 단추에도 쓴다) 설치 줄 밖 함수다."""
+    slots.api.resolve().respond(url, text)
+
+
+def auth_revoke(token: str) -> None:
+    """Slack 쪽에서 이 봇 토큰을 폐기한다(`auth.revoke`) — 끊기가 커밋된 뒤 부른다. 줄에서 이미 지운
+    토큰이라 설치 줄 밖 함수고, 무효 표시를 하지 않는다(끊는 중이다)."""
+    slots.api.resolve().auth_revoke(token)
+
+
 AUTH_INVALID_CODE = "slack_auth_invalid"
 
 

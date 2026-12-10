@@ -51,6 +51,8 @@ class OAuthGrant:
     bot_user_id: str
     # 설치를 승인한 Slack 사용자 id(이메일이 아니다).
     installed_by: str
+    # 워크스페이스 이름(`team.name`) — 없으면 빈 글. 설정 화면이 team id 대신 보인다.
+    team_name: str = ""
 
 
 class SlackApi(Protocol):
@@ -71,6 +73,16 @@ class SlackApi(Protocol):
         ...
 
     def users_info(self, token: str, user: str) -> SlackUser: ...
+
+    def auth_revoke(self, token: str) -> None:
+        """`auth.revoke` — 이 봇 토큰을 Slack 쪽에서 폐기한다(끊기가 토큰을 지우기 전에 부른다)."""
+        ...
+
+    def respond(self, url: str, text: str) -> None:
+        """`response_url` 로 눌린 사람에게만 보이는(ephemeral) 글 하나 — 토큰이 없어도 된다.
+
+        주소는 Slack 의 `hooks.slack.com` 만(`response_url.problem`) — 아니면 `Rejected`."""
+        ...
 
     def bot_channels(self, token: str) -> Sequence[SlackChannel]:
         """`users.conversations`(공개 채널, 봇이 든 곳) — 다음 쪽 표지가 없을 때까지 읽는다."""

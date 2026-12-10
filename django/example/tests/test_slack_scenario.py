@@ -9,27 +9,33 @@
 두 줄 쌓였을 때 늦게 도는 옛 줄은 건너뛰며, 관리자는 봇이 든 채널 목록을 읽는다.
 토큰이 무효가 되면(앱 제거 사건 또는 `invalid_auth`) 설치는 `needs_reconnect` 로 멈추고 카드
 보내기는 `dead` 가 되며, 같은 테넌트가 다시 설치하면 같은 줄이 연결로 돌아와 카드가 다시 올라간다.
+빈 곳 셋(#351·#352·#364) — 처리기가 본인 답을 남기거나 「바뀐 것 없음」을 알리고, 못 올린 알림은
+만료로 버려지며, 끊을 때 토큰이 폐기되고 끊긴 team 의 단추는 본인 답을 받는다.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator
 from datetime import timedelta
+from typing import Any
 
 import pytest
 
 from sandcorp_kit.core import worker
-from sandcorp_kit.core.clock import FixedClock, use_clock
+from sandcorp_kit.core.clock import FixedClock, clock, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import NotFound, Transient
 from sandcorp_kit.core.models import Outbox, Tenant
 from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
 from sandcorp_kit.slack import fake, posting, replies
-from sandcorp_kit.slack.cards import CARD_KINDS
+from sandcorp_kit.slack.cards import CARD_KINDS, UNCHANGED, CardKind, CardResult
+from sandcorp_kit.slack.client import SlackClient
 from sandcorp_kit.slack.models import SlackCard, SlackInstallation
 from tests.slack_helpers import (
     DISCONNECT,
+    EMAIL,
     NOW,
+    RESPONSE_URL,
     TEAM,
     TOKEN,
     Recorder,
@@ -252,3 +258,72 @@ def test_the_demo_seed_connects_the_demo_tenant_and_an_operator_reads_and_ends_i
     assert "xoxb" not in run("status")
     run("disconnect", "--tenant", "hanbit")
     assert run("status") == "hanbit T0HANBIT01 disconnected\n"
+
+
+def test_the_three_gaps_close_in_one_workspace_story(
+    recorder: Recorder, django_capture_on_commit_callbacks: Any
+) -> None:
+    """연결(팀 이름) → 본인 답·바뀐 것 없음 → 알림 만료 → 끊기(폐기) → 끊긴 단추."""
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
+    teacher(hanbit)
+    owner = manager(hanbit)
+    found = fake.grant("code-1", TEAM, bot_token=TOKEN, team_name="한빛 학교")
+    fake.add_user(found, "U0001", email=EMAIL)
+    assert callback(owner, code="code-1", state=start_install(owner, hanbit))[1] == {
+        "slack": "connected"
+    }
+    installation = SlackInstallation.objects.get()
+    assert installation.team_name == "한빛 학교"
+    asker = Principal(
+        iss=SESSION_ISSUER, sub="9", kind="user", via="web", user_id="9", tenant_id=hanbit.pk
+    )
+    with with_tenant(hanbit):
+        card = SlackCard.objects.create(
+            tenant=hanbit,
+            installation=installation,
+            target_kind="demo",
+            target_id="order-1",
+            channel="C0001",
+            ts=SlackClient(installation).post_message("C0001", "주문").ts,
+            posted_at=NOW,
+            last_state="pending",
+        )
+    outcomes: list[CardResult] = [CardResult("approved", "이미 처리한 주문이에요"), UNCHANGED]
+
+    def handle(ctx: object) -> CardResult:
+        return outcomes.pop(0)
+
+    with CARD_KINDS.override({"demo": CardKind("demo", "demo", handle, recorder.render)}):
+        for trigger in ("t-1", "t-2"):
+            body = form_body(block_actions(trigger=trigger, response_url=RESPONSE_URL))
+            assert post(body, signed(body)).status_code == 200
+            worker.run_once("w")  # 눌림 → 답·그리기 줄까지
+    assert Outbox.objects.filter(topic="slack.card.draw").count() == 1  # 둘째(바뀐 것 없음)는 0
+    assert [r.text for r in fake.RESPONSES] == ["이미 처리한 주문이에요"]
+    assert [c for c in fake.CALLS if c[0] == "chat.update"] == [("chat.update", "C0001", card.ts)]
+
+    with with_tenant(hanbit):  # 못 올린 알림: 2시간 안에 못 오르면 버린다
+        late = posting.post_card(
+            asker, "demo", "order-2", "C0001", expires_after=timedelta(hours=2)
+        )
+    fake.WORKSPACES[TOKEN].fail.append(Transient("ratelimited"))
+    worker.run_once("w")
+    posts = len([c for c in fake.CALLS if c[0] == "chat.postMessage"])
+    now = clock()
+    assert isinstance(now, FixedClock)
+    now.advance(2 * 3600)  # 기다리지 않고 시각만 당긴다
+    Outbox.objects.filter(topic="slack.card.post").update(due_at=NOW)
+    worker.run_once("w")
+    assert len([c for c in fake.CALLS if c[0] == "chat.postMessage"]) == posts
+    row = Outbox.objects.filter(topic="slack.card.post").latest("created_at")
+    assert (row.status, row.last_error) == ("done", "card_expired")
+    with with_tenant(hanbit):
+        assert SlackCard.objects.get(pk=late.pk).expired_at is not None
+
+    with django_capture_on_commit_callbacks(execute=True):  # 폐기는 끊기가 커밋된 뒤에 나간다
+        assert owner.post(DISCONNECT, headers=tenant_header(hanbit)).status_code == 200
+    assert ("auth.revoke", "", "") in fake.CALLS  # 토큰은 Slack 쪽에서도 폐기됐다
+    body = form_body(block_actions(trigger="t-3", response_url=RESPONSE_URL))
+    assert post(body, signed(body, ts=str(int(now.now().timestamp())))).status_code == 200
+    worker.run_once("w")
+    assert [r.text for r in fake.RESPONSES][-1] == replies.DISCONNECTED
