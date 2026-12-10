@@ -473,10 +473,11 @@ def pytest_runtest_protocol(
         _wait_db_port()
         _await_file(os.environ.get("KIT_TEST_DB_TEMPLATE_STATUS"), _DB_BUILD_SECONDS)
         _prestart()
-        # 시험 DB 만들기(전체 마이그레이션)도 시험 시계 밖에서 치른다. 안 그러면 DB 를 쓰는 첫 시험의 setup 에
-        # 붙어 pytest-timeout 10초를 쓰고, 붐비는 러너(납품 묶음 두 칸이 한 러너)에서 넘어 뒤따르는 시험 전부가
-        # 오류가 된다(#361). 이 시험의 setup 을 여기서 먼저 치른다 — 이어지는 진짜 setup 은 이미 쌓인 상태를
-        # 건너뛰고, 실패했으면 그 실패를 그대로 다시 던져 시험의 오류로 남는다.
+        # 시험 DB 만들기(전체 마이그레이션)도 시험 시계 밖에서 치른다. 안 그러면 DB 를 쓰는 첫
+        # 시험의 setup 에 붙어 pytest-timeout 10초를 쓰고, 붐비는 러너(납품 묶음 두 칸이 한
+        # 러너)에서 넘어 뒤따르는 시험 전부가 오류가 된다(#361). 이 시험의 setup 을 여기서 먼저
+        # 치른다 — 이어지는 진짜 setup 은 쌓인 상태를 건너뛰고, 실패했으면 그 실패를 다시 던져
+        # 시험의 오류로 남는다.
         with contextlib.suppress(Exception):
             item.session._setupstate.setup(item)  # type: ignore[attr-defined]
     if _renders_documents(item):
