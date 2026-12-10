@@ -12,17 +12,10 @@ from pathlib import Path
 
 import pytest
 
-from tests.shared.test_ci_gate import ROOT, WORKFLOW, ci_gate
+from tests.shared.test_ci_gate import ROOT, WORKFLOW, ci_gate, repo_graphs_once  # noqa: F401
 
 SRC = "django/src/sandcorp_kit"
 TESTS = "django/tests"
-
-
-@pytest.fixture(scope="module", autouse=True)
-def _warm_parse_cache() -> None:
-    """실제 저장소 소스를 처음 읽는 비용(파싱 캐시)은 시험 본문 밖에서 치른다."""
-    ci_gate.select_tests([f"{SRC}/commerce/x.py"], ROOT)
-    ci_gate.select_tests(["django/example/booking/models.py"], ROOT)
 
 
 def _kit(root: Path, **modules: str) -> Path:
