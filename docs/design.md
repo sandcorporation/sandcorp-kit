@@ -105,6 +105,7 @@ tools/                납품 묶음 스크립트(kit-vendor)
 | M15 | 상품·옵션·주문 | `sandcorp_kit.commerce` (`kit_commerce`, 앱 이름은 조율자 추정) | 2차 | — |
 | M16 | 문의함 | `sandcorp_kit.inquiry` (`kit_inquiry`, 앱 이름은 대장 추정 — 다른 앱 `kit_<모듈>` 꼴) | 2차 | `[privacy]` cryptography(봉인), 접수 알림·답장은 `[notify]` |
 | M17 | 사용량·한도 | `sandcorp_kit.usage` (`kit_usage`, 앱 이름은 작업자 추정) | 2차 | `[usage]` httpx(어댑터만) |
+| M18 | Slack 연결·카드 | `sandcorp_kit.slack` (`kit_slack`, 앱 이름은 작업자 추정 — 다른 앱 `kit_<모듈>` 꼴) | 2차 | `[slack]` httpx(어댑터만) |
 
 공통 Django 하한: Python ≥ 3.12. 지원 행렬(Django 공식 DB 지원표 기준, 단 PostgreSQL 은 키트가 **15 부터**만 지원한다 — 14 는 커뮤니티 지원이 끝났고 CI 에서도 뺐다, 0.7.8)과 CI 조합:
 
@@ -1307,6 +1308,13 @@ emit("sheets.import.committed", aggregate=job, payload={"job": job.pk}, signal_k
 
 **앱 이전 길(앱 A — 첫 적용 앱)**: 앱 A 는 지금 일 버킷 표(테넌트·용도·모델·날짜별 비용 USD·단가 없는 호출 수)를 직접 두고, langchain 콜백으로 호출을 귀속하고, 단가 toml 을 LiteLLM 과 대조하는 명령과 Langfuse 를 쓰고, 채팅은 Redis 60초 창(방문자 20·테넌트 300·IP 60)·체험은 턴 수와 하루 $5 로 막는다. M17 로 옮기는 꼴: ① 단가 toml 을 읽어 `USAGE["PRICES"]` 로 넘기고(앱이 읽는다 — 키트는 toml 을 읽지 않는다) 대조 명령은 `kit_usage prices-diff` 로 바꾼다 ② 일 버킷 표는 앱 소유 데이터 마이그레이션이 `usage.import_buckets(rows)` 로 옮긴다 — 열 대응은 테넌트·용도(`call_type`)·모델·날짜 → 같은 이름, `cost_usd` → `cost_usd`, 단가 없는 호출 수 → `unpriced_requests`(토큰·요청 수 열이 없으면 0). 이 함수는 **넣기만** 하고(이미 있는 키가 하나라도 있으면 `Conflict` 로 통째로 취소) 컷오버 날짜 이전 행만 받는다(컷오버 날부터는 `record` 가 쓴다) ③ 막는 규칙이 없는 호출은 langchain 콜백 안에서 `usage.record(...)`(응답 뒤라 사실 기록)만 부른다. 비용·토큰을 막아야 하는 호출(체험)은 호출 앞 `reserve` → 응답 뒤 `settle`/`release` 로 한다 — `record` 만 쓰면 비용 한도 보장 밖이다. 요청 수는 호출 앞 미들웨어·`check` 가 막는다 ④ Redis 60초 창은 규칙 셋(`key:visitor` 20·`tenant` 300·`key:ip` 60, 분 창·요청 수, `entry=http`)과 `REQUESTS_BACKEND="cache"`(상태 백엔드 redis)로 옮기고, 체험은 `requests`·누적 규칙과 `cost_usd`·일 규칙($5)으로 옮기고 하루 $5 는 위 ③ 의 `reserve`/`settle` 로만 지킨다 — 앱의 지금 창이 고정 창이면 같고 슬라이딩이면 경계에서 달라진다 ⑤ Langfuse 는 `usage.exporter` 어댑터 설정으로 옮긴다. 순서: 규칙·단가 설정 → import → 같은 배포에서 앱의 옛 쓰기를 끄고 `record` 로 바꿈(이중 기록 금지) → 옛 표는 한 판 읽기 전용으로 두었다가 앱이 지운다(키트는 앱의 표를 지우지 않는다). 같은 판에서 앱 C 는 세기만 하므로(막는 규칙 없음) `record` 와 soft 규칙만 쓰고, 앱 D 는 월 USD 18 예산이라 `USAGE["RULES"]` 로 `ai.monthly.cost` 값을 18 로 덮는다.
 
+### M18 Slack 연결·카드
+
+**목적**: 테넌트가 자기 Slack 워크스페이스를 OAuth v2 로 연결하면, 앱이 채널에 카드를 올리고 단추 눌림을 받아 처리하고 카드를 다시 그린다. 모듈이 하는 일은 설치·서명 검사·테넌트 결정·사람 잇기·카드 게시와 다시 그리기·토큰 무효 표시이고, 카드 모양과 단추 뜻은 앱이 처리기·그리기 함수로 등록한다. 세부 규약은 [`spec/modules/slack.md`](../spec/modules/slack.md). 첫 적용 앱은 앱 A 다. 표기: **요구**는 대장 지시서의 확정 요구이고 **대표 결정**은 HTTP 를 django-ninja 라우터로 내보내 쓰는 앱이 메인 `NinjaAPI` 에 붙이는 꼴(2026-12-06, 0.10.0 의 다른 모듈과 같다)이며, `*(작업자 추정)*` 은 이 설계가 가장 작은 안으로 정한 세부다(PR 「열린 질문」과 같은 목록).
+
+- **요구**: 설치(state 서명·1회·테넌트와 시작한 사람 결속, 실패 이유 넷, 봇 토큰 `EncryptedField` 봉인) / 받기(v0 서명·5분 창, 테넌트는 서명된 본문의 `team.id` 로만, 3초 안 ack 뒤 Outbox, 재전송 한 번만) / 사람 잇기(`user.team_id` 일치·게스트 아님·메일이 그 테넌트 활성 멤버 한 명, 아니면 ephemeral 거부) / 보내기(카드 줄, `chat.update` 는 늘 현재 상태, 2시간 지난 카드는 「웹에서 여세요」) / 토큰 무효·앱 제거는 「다시 연결 필요」 표시와 보내기 멈춤(채널 설정은 앱 몫) / 앱이 들어간 공개 채널 읽기 / action_id 접두사별 처리기 등록.
+- *(작업자 추정)*: 설치 줄 상태를 전이표(`connected`·`needs_reconnect`·`disconnected`)로 두고 `live_team_id` 로 「연결 중인 team 은 하나」를 DB 유일로 건다 / 게스트·메일은 서명된 본문에 없어 봇 토큰 `users.info` 로 읽는다 / 거부 응답은 `chat.postEphemeral` / 재전송 키는 `team_id:trigger_id` / 다시 그리기는 순번(`seq`)으로 옛 재시도를 건너뛴다 / 사건 입구 `POST /kit/slack/events/` 한 개 / 스코프 `slack.read`·`slack.manage` / Slot `slack.api`(어댑터 `http`·`fake`). Spring·slash command·대화 봇·Enterprise Grid·사용자 토큰·모달은 없다(slack.md 「범위 밖」).
+
 ---
 
 ## 5. 의존 그래프
@@ -1324,6 +1332,7 @@ core ──┬── audit ── perm ──┬── auth ── mcp
        └── ops ←─ jobs, notify, storage
 ui ←─ spec/openapi (core 목록·audit·ai·sheets·storage)
 privacy ── inquiry ←─ jobs(보관·시도 표 정리), notify(접수 알림·답장 메일), audit(요청 IP·`TRUSTED_PROXIES`·`AccessLog` 문맥)
+core ──┬── perm ── slack ←─ audit(감사·보안 기록), privacy(봇 토큰 봉인 키), 코어 Outbox·전이표
 ```
 
 모듈 의존은 「반드시」(없으면 설치 시 시스템 점검 오류)와 「기능별 필수」(그 기능만 없음 — 호출 시 501 `feature_unavailable`, 해당 설정·선언이 있으면 `kit_check`·시스템 점검 오류)로 나눈다. jobs는 core 위에 얹힌 얇은 앱이라, 기능별 필수로 요구될 때 함께 켜는 것을 기본 설치 안내로 한다.
@@ -1345,6 +1354,7 @@ privacy ── inquiry ←─ jobs(보관·시도 표 정리), notify(접수 알
 | payments | core, audit, perm, jobs(재조회) | 정산서 → documents / 환불 승인 → ai | — |
 | commerce | core(Outbox·전이표·이벤트·Slot), audit, perm, payments | — | privacy(구매자 정보 마스킹) |
 | inquiry | core(테넌트·Outbox·이벤트·전이표·오류 체계·`EncryptedField`), audit(`client_ip`·`TRUSTED_PROXIES`·감사), perm(스코프), privacy(봉인 키·`AccessLog`·`RetentionPolicy`·`reveal`), jobs(보관 정책 등록·시도 표 정리 — 정책 등록 때 없으면 오류) | 접수 알림·메일 답장 → notify(없으면 `reply`는 501 `feature_unavailable`, 알림 설정이 있으면 `kit_check`·시스템 점검 오류) | — |
+| slack | core(테넌트·Outbox·전이표·오류 체계·`EncryptedField`·Slot), audit(감사·보안 기록), perm(스코프·멤버십 실효 스코프), privacy(봉인 키) | 설치 연결 주소·서명 검사 키 → 설정(`SLACK`·Slot `slack.api`, 없으면 `kit_slack.E001`·`E002`) | — |
 | documents | storage, audit | 서명 요청 → notify | — |
 | privacy | core, audit, jobs(파기·재암호화) | 첨부 파기 → storage | — |
 | ops | core | 감시 알림 → notify(채널 설정만, 워커 비의존) | jobs, storage |
@@ -1528,6 +1538,26 @@ K13(알림)·K15(예약 작업)·K30(접속기록)·K31(봉인·보관)이 끝�
 | U07 | 단가 대조·다시 계산·어댑터·이식: `kit_usage prices-diff`(Slot `usage.price_source` — litellm·fake, 표를 고치지 않음, `--check`)·`kit_usage recompute`(기본 dry-run, `--apply` — 카운터는 건드리지 않고 수입 행은 건너뜀)·Slot `usage.exporter`(langfuse = Outbox 로 push, prometheus = `GET /kit/usage/metrics` pull, fake)·`usage.import_buckets`(들어온 행은 `source="import"`·`complete` 표시, `recompute` 는 건너뜀)·extras `[usage]`. 완료: 어댑터 없이 모듈이 뜸, fake 원천으로 없음·다름·우리만 있음을 찍고 표는 그대로, `recompute` dry-run 은 쓰기 0·`--apply` 뒤에도 `estimated_cost_usd`·토큰·요청 수 불변·읽은 뒤 `record` 가 더한 버킷은 덮지 않고 보고, 카운터는 불변이고 수입 행(`cost_usd=10`·토큰 0)은 `recompute` 뒤에도 그대로, langfuse fake 가 Outbox 로 받고 바깥 실패가 기록을 막지 않음, `import_buckets` 는 이미 있는 키가 하나라도 있으면 `Conflict` 로 통째 취소 | U04, U03, Y17 |
 | U08 | 데모·마무리: 7절 13번 E2E 시험 하나가 한 바퀴 통과, `demo_seed` 사용량 데이터, `kit_check` 가 `usage.*` 바인딩·`ALLOW_FAKE`·점검 `E001`–`E003` 확인, 입구 표 AST 시험(kit 안 `complete` 호출은 `ai/service.py` 한 곳), `spec/modules/usage.md` 최종 정리, `django/CHANGELOG.md` 새 항목 — 「올릴 때」에 앱이 해야 할 것(`INSTALLED_APPS` 에 `sandcorp_kit.usage`·`SANDCORP_KIT["USAGE"]` 설정·옛 ai 설정 키 이전·`USAGE["MIGRATE_KRW_PER_USD"]` 를 정한 뒤 `migrate`·원화 표시가 필요하면 `DISPLAY_KRW_PER_USD`·분 창 캐시 길을 쓰면 상태 백엔드 redis·주기 작업 등록)과 배포 순서(옛 쓰기 중지(ai 호출·`ai.settle_stale` 워커 포함) → 옛 pending `AiRun` 배출 → 쓰기 정지 유지 → DB 덤프 → `migrate` → 새 코드 기동; 옛 코드가 도는 채로 `migrate` 하는 롤링 배포는 지원하지 않음)와 한 줄 「판 올림은 조율자 지시」(`django/pyproject.toml` 의 `version` 은 이 티켓에서 바꾸지 않는다) | U02, U06, U07 |
 
+### 6.3d Django — M18 slack
+
+새 사슬이다(M16·M17 과 의존이 없어 어느 쪽이 먼저여도 된다). 한 줄로 돈다(「앞 티켓」은 실제 의존, 실행은 번호 순). 접두어는 **H**(기존 B·C·D·F·K·L·M·Q·S·U·X·Y 와 겹치지 않는다). 설치·서명·테넌트 결정·사람 잇기·카드·토큰 무효 표시뿐이고 slash command·대화 봇·모달·Enterprise Grid·사용자 토큰·Spring 은 없다(M18 「범위 밖」).
+
+공통 완료 조건(모든 H 티켓):
+
+- 단위 시험(`django/tests/slack/`) + 데모 시나리오 시험(7절 14번의 그 티켓 몫, `django/example/tests/`) + `spec/modules/slack.md`·벡터(`spec/vectors/slack/`) 갱신. 기반만 있는 코드를 두지 않는다.
+- **입구마다 시험** — 건드린 규칙(서명·테넌트 결정·재전송 막기·사람 잇기·토큰 무효 표시)을 slack.md 「입구 표」의 입구마다 성공·거부로 시험한다(그 티켓에 없는 입구는 「해당 없음 — <티켓>」).
+- 상태는 전이표로만 바꾼다(M0.2 ②). 테넌트 격리(`tools/check_tenancy.py`)·오류 갈래(M0.2 ①)를 따르고, 마이그레이션이 있는 티켓은 되돌림(`migrate kit_slack <이전>`) 시험이 있다.
+- 시험은 외부 계정 없이 fake 어댑터(`slack.api`)로 돈다 — 실제 Slack 처럼 조건부로 답한다. 시험 하나 CPU 1.0초 안, 시각은 `FixedClock`, `sleep` 없음.
+
+| 티켓 | 조각 · 완료 조건 | 앞 티켓 |
+|---|---|---|
+| H01 | **끝에서 끝 한 줄**: `kit_slack` 앱·`SlackInstallation`(`connected` 만·봇 토큰 `EncryptedField`·`live_team_id`)·서비스 `store_installation`·Slot `slack.api`+`fake`(`post_message`·`update_message`·`users_info`)·`SlackClient`·v0 서명·5분 창 검사·`POST /kit/slack/interactivity/`·`SlackCard`·`register_card_kind`·Outbox `slack.interaction`(키 `team_id:trigger_id`)·맞는 한 명 길의 사람 잇기·`slack.card.draw`(순번). 완료: 데모에서 서명된 `block_actions` 하나 → team.id 로 테넌트 결정 → 200 빈 본문 → Outbox 한 줄 → 워커가 등록한 처리기 호출 → fake `chat.update` 한 번·`last_state`. 서명 맞음·틀림·시각 밖과 같은 요청 두 번(처리기 한 번)·다른 team 거부 시험 | — |
+| H02 | 설치(OAuth v2): `SlackInstallState`·`POST /kit/slack/install/`·콜백(`cancelled`·`state_mismatch`·`team_taken`·`slack_error`)·state 서명·1회·시작한 사람 결속·`status` 전이표(`disconnect`)·`POST /kit/slack/disconnect/`·스코프 `slack.manage`·감사. 완료: fake OAuth 로 연결 → 설치 줄(토큰은 암호문)·다른 테넌트에 연결된 team 은 `team_taken`·state 재사용·다른 사람·기한 지남은 거부 | H01 |
+| H03 | 사람 잇기 거부와 응답: `wrong_team`·`guest`(`is_restricted`·`is_ultra_restricted`)·`no_member`·`ambiguous`·`post_ephemeral`·보안 기록 `slack.link_denied`·2시간 지난 카드 「웹에서 여세요」·앱 처리기 오류를 본인에게만. 완료: 거부마다 처리기 0회·ephemeral 만·보이는 글이 계정 유무를 드러내지 않음 | H01 |
+| H04 | 보내기·채널: `post_card`(Outbox `slack.card.post`, 게시 멱등)·`redraw`·옛 `seq` 건너뜀·재시도 표(`Transient` → 8번째 `dead`, `Rejected` 곧바로 `dead`)·`channel_not_found`·`not_in_channel` 처리·`refresh_channels`·`GET /kit/slack/channels/`·스코프 `slack.read`. 완료: 카드 게시 → 일시 오류 두 번 뒤 성공 → 상태 바뀜 → 현재 상태로 다시 그림, 늦게 도는 옛 그리기는 건너뜀 | H01 |
+| H05 | 토큰 무효·앱 제거: 전이 `mark_invalid`·`reconnect`·`SlackClient` 의 `invalid_auth` 처리·보내기 멈춤·`POST /kit/slack/events/`(서명 같음·`url_verification`·`app_uninstalled`·`tokens_revoked`)·같은 테넌트 재설치 → 연결됨. 완료: `invalid_auth` 한 번에 `needs_reconnect`·이후 보내기 `dead`·채널 설정 그대로·사건 재전송은 한 번만 | H02·H04 |
+| H06 | 입구·데모·마무리·**판 올림**: 입구 표 시험(규칙 × 입구 성공·거부 한 표, `SlackClient` 밖 어댑터 호출 AST 시험)·admin(읽기 전용 + `disconnect`)·`kit_slack status·disconnect`·`kit_check` `E001`·`E002`·`demo_seed`·7절 14번 E2E 한 바퀴·`spec/modules/slack.md` 최종·`django/CHANGELOG.md` 새 항목(「올릴 때」: `INSTALLED_APPS`·`SLACK` 설정·extras `slack`·`migrate`·Slack 앱 쪽 주소 셋). **판 올림은 조율자 지시** | H03·H05 |
+
 ### 6.4 Spring(Kotlin)
 
 착수 조건(하나): Django 1차 묶음(K24)으로 실제 납품 1건이 나간 뒤. 각 티켓은 `spec/vectors/` 적합성 시험 통과 + `spring/example/`(같은 데모 백엔드, 같은 UI) 시나리오.
@@ -1572,7 +1602,7 @@ K13(알림)·K15(예약 작업)·K30(접속기록)·K31(봉인·보관)이 끝�
 | 공개 | `demo.example.com`(D5, K33): 가짜 데이터만·매일 04:00 KST 초기화·방문자별 임시 테넌트·쓰기 한도·가입/클라이언트 등록 끔 |
 | 타입 | 환경 변수 `KIT_THEME=t1-classic…t5-mobile` |
 
-**통합 시나리오** (pytest E2E 4 — 1–9번 한 시험, 11번 한 시험, 12번 한 시험, 13번 한 시험 — + Playwright 1, CI에서 fake로)
+**통합 시나리오** (pytest E2E 5 — 1–9번 한 시험, 11번 한 시험, 12번 한 시험, 13번 한 시험, 14번 한 시험 — + Playwright 1, CI에서 fake로)
 
 1. 카카오(가짜) 첫 로그인 → 관리자 역할 배정 (공개 데모 `DEMO_MODE=1`에서는 공용 관리자 체험 계정 로그인으로 치환 — K33)
 2. 엑셀로 수강생 20명 가져오기(오류 2줄 미리보기 → 고쳐서 다시) → 확정
@@ -1587,6 +1617,7 @@ K13(알림)·K15(예약 작업)·K30(접속기록)·K31(봉인·보관)이 끝�
 11. 교재 판매 한 바퀴(M15, pytest E2E 하나 — `example/tests/`, fake 결제): 상품 목록(옵션 있는 교재·옵션 없는 문구) → 장바구니 담기(SKU 둘, 한 줄 수량 변경) → 주문 생성(라인에 상품명·옵션명·단가 스냅숏, 서버가 금액 계산) → fake 결제 완료 → 주문 `paid`·재고 차감·재고 기록 한 줄씩 → **같은 결제 완료 사건 한 번 더 → 재고 그대로** → 재고 1개짜리 SKU를 두 주문이 결제 → 뒤 주문 `refund_required` → 운영자가 M9 도구로 전액 환불(fake) → 완료 → `refunded`(환불 사건을 다시 전달해도 재고 그대로) → 취소된 주문에 늦은 결제 성공 → `refund_required`(운영자 알림) → 운영자 전액 환불 → `refunded`(재고 차감 없음). 판매 채널 fake에 상품·재고 동기화 기록이 남는다
 12. 문의함 한 바퀴(M16, pytest E2E 하나 — `example/tests/`, fake 알림·메일): 익명 방문자가 문의 접수(honeypot 칸은 비움) → DB 열에는 이름·이메일·본문이 암호문 → 직원용 접수 알림 fake 채널에 1건(제목·본문에 이름·연락처·본문 조각 없음) → 같은 IP 가 한도(기본 15분 5회)를 넘기면 429 → honeypot 을 채운 접수는 응답은 같고 저장 0 → 접수 알림 어댑터를 실패시켜도 접수는 성공 → `inquiry.read`·`inquiry.read_contact` 가 있는 직원이 목록에서 마스킹 값(본문 포함)을 봄(접속기록 `view` 한 줄), 스코프 없는 직원은 403, 이름으로 검색하면 400 → 원문은 `privacy.reveal` + 사유로만(접속기록 `reveal`) → **예제 앱의 AI 답장 흐름이 새 모듈 위에 얹힌다**: 직원 A 가 본문 원문을 `privacy.reveal` + 사유로 열어(접속기록 `reveal`) `booking/inquiries.py` 의 초안 제안(AI 입력에는 본문만, 이름·연락처 없음) → 다른 직원 B 가 웹 세션에서 승인(A 본인은 거부) → 실행 때 얇은 어댑터가 모듈 `reply` 를 불러 fake 메일 1통·문의 `answered`(같은 승인 재실행도 1통, 어댑터가 호출자 키를 승인 id 로 둠) → `close` 로 닫기 → 운영 키 묶음에서 키 하나를 빼도 목록이 깨지지 않고 해당 필드는 표지, 그 행을 처리해도 암호문이 그대로 → 접수 1년 지난 문의 파기 작업 → 딸린 알림 메시지까지 파기, **예제의 `AiRun` 입력·출력과 `Proposal.payload`·`draft_text` 사본까지 파기(앱 어댑터가 더한 `subject_links`)**, 접속기록·감사에 개인정보 없음. 예제 앱의 회원 문의(`booking.Inquiry` — 수강생 FK·AI 초안·승인 답장, 위 5번)는 그대로 두고 건드리지 않는다.
 13. 사용량·한도 한 바퀴(M17, pytest E2E 하나 — `example/tests/`, fake): 데모 AI 요약 한 번과 앱이 부른 kit 밖 호출 하나(`usage.record`, 단가표에 없는 모델) → `GET /kit/usage/summary` 가 용도·모델·날짜별 합과 `unpriced_requests` 1 을 낸다 → 채팅 경로 규칙(방문자 분당 3)의 네 번째 호출 → 429 + `Retry-After`, 다른 방문자·다른 테넌트는 통과 → 관리자가 `PUT /kit/usage/limits/<규칙>` 으로 한 테넌트 값을 올림 → 그 테넌트만 통과(다른 테넌트는 그대로 429)·감사 한 행, AI 주체의 값 쓰기는 거부 → 월 비용 한도 직전에서 AI 요약 → `budget_exceeded` `AiRun` + 429(제공자 호출 0) → 예약만 하고 정산하지 않은 호출을 만료 작업이 예약액으로 확정(`estimated_cost_usd`, `AiRun` `error`) → 가격 대조(fake 원천)가 차이를 찍되 표는 그대로, 다시 계산 dry-run 은 쓰기 0이고 `--apply` 는 비용만 바꿈 → 옛 원화 모양 시드를 이전한 뒤 같은 달 합이 USD 로 맞음(이 마지막 걸음만 마이그레이션을 되돌렸다 올려야 해서 같은 시나리오의 시험 파일 `test_usage_migration_demo.py` 가 맡는다 — 시험 한 개의 시간 한도 안에 같이 못 든다)
+14. Slack 카드 한 바퀴(M18, pytest E2E 하나 — `example/tests/`, fake Slack): 관리자가 fake OAuth 로 연결(설치 줄의 토큰은 암호문) → 예약 카드를 채널에 게시 → 서명된 단추(확정) → 200 빈 본문·테넌트는 `team.id` 로만 → 워커가 처리기 한 번 → 예약 `confirmed`·카드가 현재 상태로 다시 그려짐 → 같은 요청 다시 → 처리기 그대로 한 번 → 게스트·다른 team·메일이 둘인 사용자는 ephemeral 거부 → 서명 틀림·6분 전 서명은 401 → `invalid_auth` 를 주입하면 `needs_reconnect`·이후 보내기 `dead`·채널 설정 그대로 → 다시 설치하면 연결됨
 
 ## 8. 버전·배포
 
@@ -1615,7 +1646,7 @@ K13(알림)·K15(예약 작업)·K30(접속기록)·K31(봉인·보관)이 끝�
 
 ## 10. 결정
 
-D1–D5 결정됨(대표, 2026-12-01, 항목 77). D6 결정됨(대표, 2026-12-01). D9 판 나누기·원장 정본·1판 범위는 대표 결정(2026-12-04), 차감 시점 등 세부는 조율자 추정(M15 절에 표시). D10 M16 문의함은 답장 방식이 대표 결정이고 나머지는 대장·작업자 추정(M16 절에 표시). D11 비용 USD 저장·`AiBudget` 합침은 대표 결정, 나머지는 대장 추정과 작업자 추정(M17 절에 표시).
+D1–D5 결정됨(대표, 2026-12-01, 항목 77). D6 결정됨(대표, 2026-12-01). D9 판 나누기·원장 정본·1판 범위는 대표 결정(2026-12-04), 차감 시점 등 세부는 조율자 추정(M15 절에 표시). D10 M16 문의함은 답장 방식이 대표 결정이고 나머지는 대장·작업자 추정(M16 절에 표시). D11 비용 USD 저장·`AiBudget` 합침은 대표 결정, 나머지는 대장 추정과 작업자 추정(M17 절에 표시). D12 M18 Slack 의 HTTP 꼴은 대표 결정, 요구는 대장 지시서, 세부는 작업자 추정(M18 절에 표시).
 
 | # | 결정 | 결과 | 반영 위치 |
 |---|---|---|---|
@@ -1630,6 +1661,7 @@ D1–D5 결정됨(대표, 2026-12-01, 항목 77). D6 결정됨(대표, 2026-12-0
 | D9 | M15 커머스 판 나누기·원장 정본·차감 시점(대표 2026-12-04 + 조율자 추정) | **대표 결정**: 1판은 상품·옵션(조합 = SKU)·재고·장바구니·주문이고 M9와는 `resolve_order`·Slot `payments.gateway`로 잇는다. 상품·재고·주문의 정본(원장)은 키트가 갖고, 외부 판매 채널은 Slot/Adapter(M0.1)로 동기화한다. 첫 적용 앱은 키트 데모(`django/example`)만. 2판 = 쿠폰·배송비, 3판 = 정기구독. **조율자 추정**: 재고 차감은 결제 확정(`payments.payment.paid`) 때 한 번 — 장바구니·주문 생성은 예약하지 않고 주문 생성은 재고 확인만. 확정 때 모자라면 `refund_required`로 보내 M9 환불로 잇는다(초과 판매 처리 한 곳). 리뷰 1판 조율자 결정: 취소 뒤 늦은 결제는 초과 판매처럼 `refund_required`(추가 결제는 주문 그대로)로 두고 운영자 알림, 환불 때 재고 자동 복원 없음(운영자 조정), `paid` 뒤 되돌림은 환불뿐이고 환불 완료와 주문 전이는 한 묶음, 주문당 결제는 하나로 결속. **조율자 결정 — 2판 리뷰로 범위 줄임**: 키트가 스스로 시작하는 환불(시스템 환불)과 `refunding` 상태는 1판에서 뺀다 — 환불은 운영자가 M9 도구로 하고, 자동 환불은 2판 후보로만 둔다. 금액은 최소 단위 정수·KRW 하나. Django만(Spring은 다음). | M15, 6.3b C01–C08, 7절 11번 |
 | D10 | M16 문의함 범위·봉인·스팸 제한(대표 결정 + 대장 추정 + 작업자 추정) | **대표 결정**: 답장은 처리 표시 + 메일 답장(선택, M6 notify) — AI 초안·승인 답장은 모듈에 넣지 않고 예제 앱에 남긴다. **대장 결정(2026-12-05)**: 본문도 봉인한다(`EncryptedField`, 이름·연락처와 같은 `on_failure` 규칙, 본문 검색 없음) — 까닭: 문의는 하루 몇 건이라 본문 검색이 필요 없고, 본문에 연락처·민감 정보가 흔해 평문 1년 보관 위험을 받지 않는다. **대장 추정**: 한 모델에 익명·회원 둘 다(`submitter_sub` 선택)·이름·연락처는 처음부터 `EncryptedField`·`TenantScoped`(단일 사이트는 기본 테넌트) / 상태 `open`·`answered`·`closed` + 시각 필드, 전이는 M0.2 ② 전이표와 순수 함수 / 스팸은 honeypot + IP 제한(DB 시도 표·IP 해시 키·창·횟수 설정), IP 해석은 audit `TRUSTED_PROXIES` 규칙, 예제 `public/limits.py` 를 본체로 올림 / 접수 때 사건 발행(채널은 앱이 고름)·알림 제목·본문에 개인정보 금지·알림이 실패해도 접수 성공 / 보관 1년 + 모든 조회 입구에 `AccessLog`를 모듈이 등록 / 관리 화면은 목록·필터·처리 완료만 / 다른 사이트로 넘기는 전달 대기열·서버 간 공유 비밀 입구는 모듈 밖(앱 어댑터), 모듈은 접수 사건·`reveal` 경계만. **판단 — 복호 실패를 견디는 봉인 필드는 M13 `EncryptedField` 의 옵션으로 올린다**(문의함 전용 필드로 두지 않는다 — 근거 M16 절). **작업자 추정**: 연락처를 `email`·`phone` 으로 나눔·메일 답장만(SMS 없음)·`import_record` 한 함수로 앱 이전 길·일반 rate limit 도구를 만들지 않고 시도 표를 문의 전용으로 둠(M0.2 「넣지 않는 것」 유지). Django만(Spring은 다음). | M16, 6.3c Q01–Q08, 7절 12번, M13 「복호 실패 표지」 |
 | D11 | M17 사용량·한도(대표 결정 + 대장 추정 + 작업자 추정) | **대표 결정**: 비용은 USD 로 저장하고 원화는 표시 때만 환산한다. kit ai 의 `AiBudget` 은 M17 로 합친다(ai 가 `reserve`/`settle` 을 부른다) — 기존 ai 데이터는 이전 마이그레이션으로 KRW → USD 로 옮긴다. **대장 추정**(M17 절 표에 표시): 테넌트 1급·주체·용도·모델 차원과 일(KST) 버킷의 원자 더하기(PG·MySQL·SQLite)·규칙 = (범위, 측정값, 창) + hard·soft, 값은 테넌트별·기본 DB 저장 + 고빈도 요청 제한용 캐시 자리·429 + `Retry-After`·비용 한도는 ai 의 예약 → 정산 일반화(넘침 없음)·단가표 하나(모르는 모델은 `None`)·LiteLLM 대조 명령(표를 고치지 않음)·다시 계산 명령(기본 dry-run)·`record` 공개 진입점·Langfuse·Prometheus 선택 어댑터. **작업자 추정**: 앱 이름 `kit_usage`, 분 창은 요청 수만·고정 창만, 카운터가 한도의 정본이고 일 버킷은 보고용, 캐시 길은 DB 로 되돌아가지 않음(hard 는 닫힘 503·soft 는 통과), 비용 hard 한도는 `reserve`→`settle` 로만 보장(`record` 는 관찰), 예약 만료 15분, 이전은 멈춘 배포에서만·비율은 명시한 설정에서만(코드 기본값 없음)이고 정한 비율은 이전 상태 표 `UsageMigration` 에 저장해 재개·되돌림이 그것만 씀, ai 월 기본 한도 USD 36, 로그인 제한과 합치지 않음, Spring 은 다음. D7 의 「코어에 rate limit 을 두지 않는다」는 그대로(M17 은 코어 밖 모듈). | M17, M5 「M17 합침」, 6.3c U01–U08, 7절 13번 |
+| D12 | M18 Slack 연결·카드(요구 = 대장 지시서, HTTP 꼴 = 대표 결정, 세부 = 작업자 추정) | **대표 결정(2026-12-06)**: HTTP 는 django-ninja 라우터로 내보내고 쓰는 앱이 메인 `NinjaAPI` 에 붙인다. **요구(대장 지시서)**: OAuth v2 설치·v0 서명 + 5분 창·테넌트는 서명된 본문 `team.id` 로만·3초 ack 뒤 Outbox·재전송 한 번만·사람 잇기 세 조건·카드 줄·늘 현재 상태로 다시 그림·토큰 무효 시 멈춤·채널 읽기·접두사별 처리기 등록. **작업자 추정**(M18 절·slack.md 에 표시): 설치 줄 전이표와 `live_team_id`·`users.info` 로 게스트·메일 판정·`chat.postEphemeral`·재전송 키 `team_id:trigger_id`·다시 그리기 순번·사건 입구 하나·스코프 둘. 넣지 않는 것: Repository 계층, slash command·대화 봇·모달·Enterprise Grid·사용자 토큰. | M18, 6.3d H01–H06, 7절 14번 |
 
 D6 세부 결정(2026-12-01) — 대장: ① 대체 발송 사슬은 keyed Slot의 `fallback` 선언으로 두고, `Slots`는 「앱 하나의 자리 묶음」 한 뜻만 가진다. 최종 실패·문구·1회 정책은 M6. ② 운영 fake는 실행 중에도 막는다. 판정은 `DEBUG`가 아니라 명시 설정(`DEMO_MODE`·`ALLOW_FAKE`·`TESTING`)이고, 배포 점검(`check --deploy`·`kit_check`)도 그대로 둔다. ③ 테넌트별 DB 비밀은 미룬다 — `SlotBinding`은 계정 이름만, 셀프 온보딩은 K31 뒤 후속 X05. 조율자: ④ 차례는 사슬 C → 「코어 도메인 도구」 사슬 → Slot 사슬 → 사슬 D, Slot 오류는 도메인 도구 오류 체계 위. ⑤ 어댑터 직접 생성 AST 검사는 `tools/check_adapters.py` 별도 파일·같은 CI 단계, 실행 중 검증은 공통 해석 경계. ⑥ 티켓 번호는 X 접두어.
 
