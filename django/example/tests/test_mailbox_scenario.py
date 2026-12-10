@@ -18,16 +18,25 @@ from django.test import Client
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
+from sandcorp_kit.mailbox import testing
 from sandcorp_kit.mailbox.models import MailConnection
 from sandcorp_kit.mailbox.outbound import use_network
 from sandcorp_kit.mailbox.service import ack_delta, delta, list_folders, send_mime
 from sandcorp_kit.mailbox.testing import Account, FakeProviders
 from tests.people import login, member
-from tests.vectors import VECTORS
 
 pytestmark = pytest.mark.django_db
 
 RETURN_URL = "https://demo.example.com/settings/mailbox"
+
+
+def landed(location: str) -> dict[str, str]:
+    """돌아온 `RETURN_URL` 의 질의(`mailbox`·`reason`·`intent`·`connection`…)."""
+    parts = urllib.parse.urlsplit(location)
+    assert f"{parts.scheme}://{parts.netloc}{parts.path}" == RETURN_URL
+    return dict(urllib.parse.parse_qsl(parts.query))
+
+
 ADELE = Account(
     "87d349ed-44d7-43e1-9a83-5f2406dee5bd",
     "adele.vance@example.com",
@@ -44,7 +53,7 @@ MIME = (
 def test_director_connects_a_fake_microsoft_mailbox_and_sends_one_mail() -> None:
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
     director = login(member(hanbit, "director", "admin"))
-    fakes = FakeProviders(VECTORS / "mailbox" / "recorded", {"adele": ADELE})
+    fakes = FakeProviders(testing.RECORDED, {"adele": ADELE})
     with use_clock(FixedClock()), use_network(fakes.network):
         started = director.post(
             "/kit/mailbox/connect/",
@@ -57,13 +66,12 @@ def test_director_connects_a_fake_microsoft_mailbox_and_sends_one_mail() -> None
 
         wrong = director.get("/kit/mailbox/oauth/callback/", {**query, "state": "x.y"})
         assert wrong.status_code == 302
-        assert (
-            urllib.parse.urlsplit(wrong["Location"]).query == "mailbox=error&reason=state_mismatch"
-        )
+        assert landed(wrong["Location"]) == {"mailbox": "error", "reason": "state_mismatch"}
         assert not MailConnection.unscoped(reason="시험 확인").exists()
 
         done = director.get("/kit/mailbox/oauth/callback/", query)
-        assert (done.status_code, done["Location"]) == (302, RETURN_URL + "?mailbox=connected")
+        assert done.status_code == 302
+        assert landed(done["Location"])["mailbox"] == "connected"
 
         with with_tenant(hanbit):
             row = MailConnection.objects.get()
@@ -88,7 +96,7 @@ def test_director_connects_a_fake_google_mailbox_and_the_account_stays_unique() 
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
     dasom = Tenant.objects.create(slug="dasom", name="다솜 영어학원")
     gina = Account("110169484474386276334", "gina.lee@example.com")
-    fakes = FakeProviders(VECTORS / "mailbox" / "recorded", {"gina": gina, "adele": ADELE})
+    fakes = FakeProviders(testing.RECORDED, {"gina": gina, "adele": ADELE})
     director, rival = login(member(hanbit, "director", "admin")), login(member(dasom, "d", "admin"))
 
     def run(
@@ -106,11 +114,17 @@ def test_director_connects_a_fake_google_mailbox_and_the_account_stays_unique() 
 
     with use_clock(FixedClock()), use_network(fakes.network):
         joined = run(director, "hanbit", "google", "gina")
-        assert joined == RETURN_URL + "?mailbox=connected"
+        assert landed(joined)["mailbox"] == "connected"
         taken = run(rival, "dasom", "google", "gina")
-        assert taken == RETURN_URL + "?mailbox=error&reason=account_taken"
+        assert landed(taken) == {
+            "mailbox": "error",
+            "reason": "account_taken",
+            "intent": "connect",
+        }  # 다른 학원이 잇고 있는 줄의 id 는 싣지 않는다
+        assert landed(joined)["connection"] not in taken
         consent = run(rival, "dasom", "microsoft", "adele", "65001")
-        assert "reason=admin_consent_required&consent_url=https%3A%2F%2Flogin" in consent
+        assert landed(consent)["reason"] == "admin_consent_required"
+        assert landed(consent)["consent_url"].startswith("https://login")
 
         with with_tenant(hanbit):
             row = MailConnection.objects.get()
@@ -130,7 +144,7 @@ def test_consent_is_revoked_then_the_director_reconnects_and_finally_disconnects
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
     dasom = Tenant.objects.create(slug="dasom", name="다솜 영어학원")
     bob = Account("a1b2c3d4-0000-4000-8000-000000000002", "bob.kim@example.com")
-    fakes = FakeProviders(VECTORS / "mailbox" / "recorded", {"adele": ADELE, "bob": bob})
+    fakes = FakeProviders(testing.RECORDED, {"adele": ADELE, "bob": bob})
     director, rival = login(member(hanbit, "director", "admin")), login(member(dasom, "d", "admin"))
     here = {"X-Tenant": "hanbit"}
     clock = FixedClock()
@@ -154,9 +168,11 @@ def test_consent_is_revoked_then_the_director_reconnects_and_finally_disconnects
             headers=here,
         )
         query = fakes.authorize(started.json()["authorize_url"], account="adele")
-        assert director.get("/kit/mailbox/oauth/callback/", query)["Location"].endswith(
-            "mailbox=connected"
-        )
+        assert landed(director.get("/kit/mailbox/oauth/callback/", query)["Location"]) == {
+            "mailbox": "connected",
+            "intent": "connect",
+            "connection": str(MailConnection.unscoped(reason="시험 확인").get().pk),
+        }
         with with_tenant(hanbit):
             line = MailConnection.objects.get()
 
@@ -175,10 +191,10 @@ def test_consent_is_revoked_then_the_director_reconnects_and_finally_disconnects
         assert len(fakes.calls) == calls
 
         # 다른 계정으로는 이을 수 없고, 같은 계정이면 줄이 되살아난다
-        assert reconnect("bob").endswith("mailbox=error&reason=account_mismatch")
+        assert landed(reconnect("bob"))["reason"] == "account_mismatch"
         with with_tenant(hanbit):
             assert MailConnection.objects.get().status == "needs_reconnect"
-        assert reconnect("adele").endswith("mailbox=connected")
+        assert landed(reconnect("adele"))["mailbox"] == "connected"
         with with_tenant(hanbit):
             row = MailConnection.objects.get()
             assert (row.pk, row.status, row.reason) == (line.pk, "connected", "")
@@ -211,7 +227,7 @@ def test_director_adds_the_read_scope_then_polls_the_inbox_without_losing_mail()
 
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
     gina = Account("110169484474386276334", "gina.lee@example.com")
-    fakes = FakeProviders(VECTORS / "mailbox" / "recorded", {"adele": ADELE, "gina": gina})
+    fakes = FakeProviders(testing.RECORDED, {"adele": ADELE, "gina": gina})
     director = login(member(hanbit, "director", "admin"))
     clock = FixedClock()
     inbox = "AAMkAGI2TG93AAA="
@@ -246,13 +262,14 @@ def test_director_adds_the_read_scope_then_polls_the_inbox_without_losing_mail()
         # 늘리기 — 다른 계정은 거절, 같은 계정이면 상태 그대로 Mail.Read 가 붙는다
         extend = post(f"/kit/mailbox/{line_id}/extend/")
         wrong = fakes.authorize(extend.json()["authorize_url"], account="gina")
-        assert (
-            "reason=account_mismatch"
-            in director.get("/kit/mailbox/oauth/callback/", wrong)["Location"]
-        )
+        mismatch = landed(director.get("/kit/mailbox/oauth/callback/", wrong)["Location"])
+        assert (mismatch["reason"], mismatch["intent"]) == ("account_mismatch", "extend")
         extend = post(f"/kit/mailbox/{line_id}/extend/")
         right = fakes.authorize(extend.json()["authorize_url"], account="adele")
-        assert director.get("/kit/mailbox/oauth/callback/", right)["Location"].endswith("connected")
+        assert (
+            landed(director.get("/kit/mailbox/oauth/callback/", right)["Location"])["mailbox"]
+            == "connected"
+        )
         assert (
             post(f"/kit/mailbox/{gmail_id}/extend/").status_code == 400
         )  # Gmail 줄은 늘릴 수 없다
@@ -299,7 +316,7 @@ def test_director_replies_loses_the_answer_then_finds_the_sent_mail_and_a_bounce
     from sandcorp_kit.mailbox.service import find_dsn, find_sent
 
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
-    fakes = FakeProviders(VECTORS / "mailbox" / "recorded", {"adele": ADELE})
+    fakes = FakeProviders(testing.RECORDED, {"adele": ADELE})
     director = login(member(hanbit, "director", "admin"))
     clock = FixedClock()
     inbox = "AAMkAGI2TG93AAA="

@@ -132,6 +132,18 @@ ENTRANCES: dict[str, dict[str, list[str]]] = {
         "끊기": ["reconnect::test_google_revoke_failure_does_not_stop_the_disconnect"],
         "관리 명령·admin": ["read::test_poll_is_for_the_named_tenants_readable_lines_only"],
     },
+    "돌아오는 질의": {
+        "OAuth 콜백(connect)": [
+            "return::test_a_successful_connect_names_the_intent_and_the_new_line",
+            "return::test_an_account_held_by_another_tenant_never_shows_that_tenants_line",
+            "return::test_a_same_tenant_duplicate_shows_no_line_either",
+        ],
+        "콜백(reconnect·extend)": [
+            "return::test_reconnect_and_extend_name_their_line_on_success",
+            "return::test_failures_after_the_check_still_carry_what_the_state_is_bound_to",
+            "return::test_before_the_check_passes_nothing_of_the_state_is_shown",
+        ],
+    },
 }
 
 
@@ -161,7 +173,7 @@ def test_every_cell_of_the_entrance_table_names_a_test_that_exists(
     assert name in _tests_of(stem), f"{rule} × {entrance}: {ref} 가 없다"
 
 
-def test_the_table_has_the_six_rules_and_every_entrance_is_covered_somewhere() -> None:
+def test_the_table_has_the_seven_rules_and_every_entrance_is_covered_somewhere() -> None:
     assert list(ENTRANCES) == [
         "테넌트 일치",
         "state 결속",
@@ -169,6 +181,7 @@ def test_the_table_has_the_six_rules_and_every_entrance_is_covered_somewhere() -
         "토큰 봉인",
         "갱신 잠금",
         "오류 가름",
+        "돌아오는 질의",
     ]
     covered = {entrance for row in ENTRANCES.values() for entrance in row}
     assert covered == {

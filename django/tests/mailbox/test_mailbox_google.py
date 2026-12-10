@@ -39,6 +39,7 @@ from tests.mailbox.flow import (
     RETURN_URL,
     callback,
     connect,
+    landing,
     start,
 )
 
@@ -156,7 +157,7 @@ def test_google_connect_saves_the_row_from_the_id_token(sites: Sites, fakes: Fak
     assert url.startswith("https://accounts.fake-google.example/o/oauth2/v2/auth?")
     assert query["scope"] == f"openid email {GMAIL_SEND}"
     assert (query["access_type"], query["prompt"]) == ("offline", "consent")
-    assert callback(manager, fakes.authorize(url, account="gina"))["Location"] == CONNECTED
+    assert landing(callback(manager, fakes.authorize(url, account="gina"))["Location"]) == CONNECTED
     (row,) = live()
     assert (row.provider, row.address, row.account_id) == ("google", GINA.mail, GINA.account_id)
     assert row.live_account_key == f"google:{GINA.account_id}"
@@ -217,7 +218,7 @@ def test_google_cancel_is_cancelled(sites: Sites, fakes: FakeProviders) -> None:
     manager = sites.staff(MANAGE)
     url = start(manager, provider="google")
     answer = callback(manager, fakes.authorize(url, account="gina", deny=True))
-    assert answer["Location"] == failed("cancelled")
+    assert landing(answer["Location"]) == failed("cancelled")
     assert live() == []
 
 
@@ -226,7 +227,7 @@ def test_google_scope_unchecked_is_scope_missing(sites: Sites, fakes: FakeProvid
     manager = sites.staff(MANAGE)
     query = fakes.authorize(start(manager, provider="google"), account="gina")
     fakes.tamper["token_scope"] = "openid https://www.googleapis.com/auth/userinfo.email"
-    assert callback(manager, query)["Location"] == failed("scope_missing")
+    assert landing(callback(manager, query)["Location"]) == failed("scope_missing")
     assert live() == []
 
 
@@ -248,7 +249,7 @@ def test_google_exchange_or_id_token_failure_is_provider_error(
     manager = sites.staff(MANAGE)
     query = fakes.authorize(start(manager, provider="google"), account="gina")
     fakes.tamper.update(tamper)
-    assert callback(manager, query)["Location"] == failed("provider_error")
+    assert landing(callback(manager, query)["Location"]) == failed("provider_error")
     assert live() == []
 
 
@@ -256,7 +257,7 @@ def test_google_exchange_or_id_token_failure_is_provider_error(
 def test_google_state_is_bound_like_microsoft(sites: Sites, fakes: FakeProviders) -> None:
     query = fakes.authorize(start(sites.staff(MANAGE), provider="google"), account="gina")
     other = sites.staff(MANAGE, name="lee")
-    assert callback(other, query)["Location"] == failed("state_mismatch")
+    assert landing(callback(other, query)["Location"]) == failed("state_mismatch")
     assert live() == []
 
 
@@ -271,7 +272,7 @@ def test_admin_consent_is_told_apart_before_access_denied(
 ) -> None:
     manager = sites.staff(MANAGE)
     query = fakes.authorize(start(manager), account="adele", admin_consent=code, error=error)
-    answer = callback(manager, query)["Location"]
+    answer = landing(callback(manager, query)["Location"])
     base, _, rest = answer.partition("?")
     outcome = dict(urllib.parse.parse_qsl(rest))
     assert base == RETURN_URL
@@ -295,14 +296,14 @@ def test_admin_consent_text_on_google_is_not_admin_consent(
     manager = sites.staff(MANAGE)
     query = fakes.authorize(start(manager, provider="google"), account="gina", deny=True)
     query["error_description"] = "AADSTS65001: not a google message"
-    assert callback(manager, query)["Location"] == failed("cancelled")
+    assert landing(callback(manager, query)["Location"]) == failed("cancelled")
 
 
 @pytest.mark.django_db
 def test_admin_consent_answer_still_needs_a_valid_state(sites: Sites, fakes: FakeProviders) -> None:
     manager = sites.staff(MANAGE)
     query = fakes.authorize(start(manager), account="adele", admin_consent="65001")
-    answer = callback(manager, {**query, "state": "x.y"})["Location"]
+    answer = landing(callback(manager, {**query, "state": "x.y"})["Location"])
     assert answer == failed("state_mismatch")
     assert "consent_url" not in answer
 
@@ -316,10 +317,10 @@ def test_account_of_another_tenant_is_taken_with_a_security_record(
     sites: Sites, fakes: FakeProviders, provider: str, account: str
 ) -> None:
     other = sites.staff(MANAGE, tenant=sites.dasom)
-    assert connect(other, fakes, account, DASOM, provider)["Location"] == CONNECTED
-    assert connect(sites.staff(MANAGE), fakes, account, provider=provider)["Location"] == failed(
-        "account_taken"
-    )
+    assert landing(connect(other, fakes, account, DASOM, provider)["Location"]) == CONNECTED
+    assert landing(
+        connect(sites.staff(MANAGE), fakes, account, provider=provider)["Location"]
+    ) == failed("account_taken")
     assert [row.tenant_id for row in live()] == [sites.dasom.pk]
     (event,) = AuditEvent.objects.filter(action="mailbox.account_taken")
     assert (event.kind, event.result, event.tenant_id) == ("security", "denied", sites.hanbit.pk)
@@ -331,9 +332,9 @@ def test_same_account_in_the_same_tenant_is_already_connected(
     sites: Sites, fakes: FakeProviders
 ) -> None:
     manager = sites.staff(MANAGE)
-    assert connect(manager, fakes, "gina", provider="google")["Location"] == CONNECTED
+    assert landing(connect(manager, fakes, "gina", provider="google")["Location"]) == CONNECTED
     answer = connect(manager, fakes, "gina", provider="google")
-    assert answer["Location"] == failed("already_connected")
+    assert landing(answer["Location"]) == failed("already_connected")
     assert len(live()) == 1
 
 
@@ -342,8 +343,8 @@ def test_same_id_under_two_providers_is_two_accounts(sites: Sites, fakes: FakePr
     """키가 `<공급자>:<account_id>` 라 공급자가 다르면 같은 문자열도 따로다."""
     manager = sites.staff(MANAGE)
     fakes.accounts["clash"] = Account(ADELE.account_id, "clash@example.com")
-    assert connect(manager, fakes, "adele")["Location"] == CONNECTED
-    assert connect(manager, fakes, "clash", provider="google")["Location"] == CONNECTED
+    assert landing(connect(manager, fakes, "adele")["Location"]) == CONNECTED
+    assert landing(connect(manager, fakes, "clash", provider="google")["Location"]) == CONNECTED
     assert sorted(row.live_account_key or "" for row in live()) == [
         f"google:{ADELE.account_id}",
         f"microsoft:{ADELE.account_id}",
@@ -357,17 +358,17 @@ def test_disconnected_row_does_not_block_the_account(
     sites: Sites, fakes: FakeProviders, provider: str, account: str, same_tenant: bool
 ) -> None:
     first = sites.staff(MANAGE, tenant=sites.dasom)
-    assert connect(first, fakes, account, DASOM, provider)["Location"] == CONNECTED
+    assert landing(connect(first, fakes, account, DASOM, provider)["Location"]) == CONNECTED
     # 끊기(G03)가 하는 일 — 줄은 남고 키만 비운다.
     MailConnection._base_manager.update(status="disconnected", live_account_key=None)
     again = first if same_tenant else sites.staff(MANAGE)
     headers = DASOM if same_tenant else HANBIT
-    assert connect(again, fakes, account, headers, provider)["Location"] == CONNECTED
+    assert landing(connect(again, fakes, account, headers, provider)["Location"]) == CONNECTED
     assert sorted(row.status for row in live()) == ["connected", "disconnected"]
     # 이제 살아 있는 줄이 계정을 잡는다.
     third = sites.staff(MANAGE, name="lee")
     expected = failed("account_taken" if same_tenant else "already_connected")
-    assert connect(third, fakes, account, provider=provider)["Location"] == expected
+    assert landing(connect(third, fakes, account, provider=provider)["Location"]) == expected
 
 
 # --- 비밀 ---

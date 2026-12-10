@@ -34,6 +34,7 @@ from tests.mailbox.flow import (
     RETURN_URL,
     callback,
     connect,
+    landing,
     start,
 )
 from tests.people import login, member
@@ -124,7 +125,7 @@ def test_start_rejects_bad_body(
 def test_callback_saves_connection_with_sealed_tokens(sites: Sites, fakes: FakeProviders) -> None:
     manager = sites.staff(MANAGE)
     answer = connect(manager, fakes)
-    assert (answer.status_code, answer["Location"]) == (302, CONNECTED)
+    assert (answer.status_code, landing(answer["Location"])) == (302, CONNECTED)
     (row,) = live()
     assert row.tenant_id == sites.hanbit.pk
     assert (row.provider, row.address, row.account_id) == (
@@ -158,7 +159,7 @@ def test_address_falls_back_to_user_principal_name(sites: Sites, fakes: FakeProv
 
 
 def mismatch(answer: object) -> None:
-    assert answer["Location"] == failed("state_mismatch")  # type: ignore[index]
+    assert landing(answer["Location"]) == failed("state_mismatch")  # type: ignore[index]
     assert live() == []
 
 
@@ -204,15 +205,15 @@ def test_callback_takes_the_tenant_from_the_state_only(sites: Sites, fakes: Fake
     RoleAssignment.objects.create(membership=both, role=role)
     client = login(manager)
     answer = client.get(CALLBACK, fakes.authorize(start(client), account="adele"), headers=DASOM)
-    assert answer["Location"] == CONNECTED
+    assert landing(answer["Location"]) == CONNECTED
     assert [row.tenant_id for row in live()] == [sites.hanbit.pk]
 
 
 def test_callback_rejects_reuse(sites: Sites, fakes: FakeProviders) -> None:
     manager = sites.staff(MANAGE)
     query = fakes.authorize(start(manager), account="adele")
-    assert callback(manager, query)["Location"] == CONNECTED
-    assert callback(manager, query)["Location"] == failed("state_mismatch")
+    assert landing(callback(manager, query)["Location"]) == CONNECTED
+    assert landing(callback(manager, query)["Location"]) == failed("state_mismatch")
     assert len(live()) == 1
 
 
@@ -258,14 +259,14 @@ def test_service_rejects_session_principal_of_someone_else(
 def test_user_cancel_is_cancelled(sites: Sites, fakes: FakeProviders) -> None:
     manager = sites.staff(MANAGE)
     answer = callback(manager, fakes.authorize(start(manager), account="adele", deny=True))
-    assert answer["Location"] == failed("cancelled")
+    assert landing(answer["Location"]) == failed("cancelled")
     assert live() == []
 
 
 def test_other_provider_error_is_provider_error(sites: Sites, fakes: FakeProviders) -> None:
     manager = sites.staff(MANAGE)
     query = {"error": "server_error", "state": state_query(start(manager))["state"]}
-    assert callback(manager, query)["Location"] == failed("provider_error")
+    assert landing(callback(manager, query)["Location"]) == failed("provider_error")
 
 
 @pytest.mark.parametrize(
@@ -278,7 +279,7 @@ def test_exchange_or_profile_failure_is_provider_error(
     manager = sites.staff(MANAGE)
     query = fakes.authorize(start(manager), account="adele")
     fakes.tamper.update(tamper)
-    assert callback(manager, query)["Location"] == failed("provider_error")
+    assert landing(callback(manager, query)["Location"]) == failed("provider_error")
     assert live() == []
 
 
@@ -288,7 +289,7 @@ def test_missing_scope_is_scope_missing_and_token_is_dropped(
     manager = sites.staff(MANAGE)
     query = fakes.authorize(start(manager), account="adele")
     fakes.tamper["token_scope"] = "https://graph.microsoft.com/User.Read openid"
-    assert callback(manager, query)["Location"] == failed("scope_missing")
+    assert landing(callback(manager, query)["Location"]) == failed("scope_missing")
     assert live() == []
 
 
@@ -299,8 +300,8 @@ def test_account_connected_by_another_tenant_is_account_taken(
     sites: Sites, fakes: FakeProviders
 ) -> None:
     other = sites.staff(MANAGE, tenant=sites.dasom)
-    assert connect(other, fakes, headers=DASOM)["Location"] == CONNECTED
-    assert connect(sites.staff(MANAGE), fakes)["Location"] == failed("account_taken")
+    assert landing(connect(other, fakes, headers=DASOM)["Location"]) == CONNECTED
+    assert landing(connect(sites.staff(MANAGE), fakes)["Location"]) == failed("account_taken")
     assert [row.tenant_id for row in live()] == [sites.dasom.pk]
     denied = AuditEvent.objects.filter(action="mailbox.account_taken")
     assert [(e.kind, e.result, e.tenant_id, e.meta["reason"]) for e in denied] == [
@@ -310,8 +311,8 @@ def test_account_connected_by_another_tenant_is_account_taken(
 
 def test_account_already_connected_in_the_same_tenant(sites: Sites, fakes: FakeProviders) -> None:
     manager = sites.staff(MANAGE)
-    assert connect(manager, fakes)["Location"] == CONNECTED
-    assert connect(manager, fakes)["Location"] == failed("already_connected")
+    assert landing(connect(manager, fakes)["Location"]) == CONNECTED
+    assert landing(connect(manager, fakes)["Location"]) == failed("already_connected")
     assert len(live()) == 1
 
 
@@ -383,7 +384,7 @@ def test_a_row_slipped_in_after_the_lookup_ends_the_callback_as_account_taken(
             _line(owner.pk, f"microsoft:{ADELE.account_id}", "rival").save(force_insert=True)
 
     monkeypatch.setattr(CONNECTIONS, "check_initial", slip_in)
-    assert callback(manager, query)["Location"] == failed("account_taken")
+    assert landing(callback(manager, query)["Location"]) == failed("account_taken")
     (only,) = live()
     assert (only.address, only.tenant_id) == ("rival@example.com", owner.pk)
     assert AuditEvent.objects.filter(action="mailbox.connected").count() == 0
@@ -396,12 +397,14 @@ def test_resending_the_state_after_a_cancel_or_provider_error_is_a_state_mismatc
     manager = sites.staff(MANAGE)
     state = state_query(start(manager))["state"]
     first = {"error": "access_denied" if how == "cancel" else "server_error", "state": state}
-    assert callback(manager, first)["Location"] == failed(
+    assert landing(callback(manager, first)["Location"]) == failed(
         "cancelled" if how == "cancel" else "provider_error"
     )
-    assert callback(manager, first)["Location"] == failed("state_mismatch")  # 같은 state 는 한 번
+    assert landing(callback(manager, first)["Location"]) == failed(
+        "state_mismatch"
+    )  # 같은 state 는 한 번
     again = fakes.authorize(start(manager), account="adele")  # 새 시작은 그대로 된다
-    assert callback(manager, again)["Location"] == CONNECTED
+    assert landing(callback(manager, again)["Location"]) == CONNECTED
 
 
 def test_starting_clears_expired_and_used_states_and_keeps_the_live_ones(
@@ -415,6 +418,6 @@ def test_starting_clears_expired_and_used_states_and_keeps_the_live_ones(
     clock.advance(10 * 60)
     live_one = state_query(start(manager))["state"].partition(".")[0]  # 이때 만료·쓴 줄을 치운다
     assert list(MailConnectState.objects.values_list("nonce", flat=True)) == [live_one]
-    assert callback(manager, {"error": "access_denied", "state": used})["Location"] == failed(
-        "state_mismatch"
-    )
+    assert landing(
+        callback(manager, {"error": "access_denied", "state": used})["Location"]
+    ) == failed("state_mismatch")

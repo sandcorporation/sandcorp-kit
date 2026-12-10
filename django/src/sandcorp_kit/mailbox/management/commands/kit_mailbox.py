@@ -26,25 +26,26 @@ from sandcorp_kit.core.ops import system_principal
 from sandcorp_kit.mailbox import conf, service
 from sandcorp_kit.mailbox.fake_server import CONTROL, Control
 from sandcorp_kit.mailbox.models import MailConnection
+from sandcorp_kit.mailbox.testing import RECORDED
 
 FAKE_ACTIONS = ("fake-server", "fake-put", "fake-show", "fake-revoke", "fake-gap", "fake-timeout")
 DEFAULT_PORT = 8811
 
 
-def _recorded_dir(given: str) -> Path:
-    """공급자 응답 고정본(`spec/vectors/mailbox/recorded`) 자리 — 저장소 안이거나 데모 묶음 안."""
-    from django.conf import settings
+def _header_pairs(given: list[str]) -> list[list[str]]:
+    """`--header 이름:값` 들 → `[이름, 값]` 목록(순서 유지, 값 앞 공백 하나는 뗀다)."""
+    pairs: list[list[str]] = []
+    for text in given:
+        name, colon, value = text.partition(":")
+        if not colon or not name.strip():
+            raise CommandError(f"--header 는 이름:값 꼴이어야 한다: {text}")
+        pairs.append([name.strip(), value[1:] if value.startswith(" ") else value])
+    return pairs
 
-    if given:
-        return Path(given)
-    base = Path(getattr(settings, "BASE_DIR", Path.cwd()))
-    for candidate in (
-        base / "tests" / "spec_vectors" / "mailbox" / "recorded",
-        base.parent.parent / "spec" / "vectors" / "mailbox" / "recorded",
-    ):
-        if (candidate / "microsoft").is_dir():
-            return candidate
-    raise CommandError("응답 고정본을 못 찾았다 — --recorded <폴더>")
+
+def _recorded_dir(given: str) -> Path:
+    """공급자 응답 고정본 자리 — 주지 않으면 패키지에 실린 것(`testing.RECORDED`)."""
+    return Path(given) if given else RECORDED
 
 
 class Command(KitCommand):
@@ -69,11 +70,16 @@ class Command(KitCommand):
         server = sub.add_parser("fake-server", help="가짜 공급자 서버를 띄운다(검토 환경)")
         server.add_argument("--host", default="127.0.0.1")
         server.add_argument("--port", type=int, default=DEFAULT_PORT)
-        server.add_argument("--recorded", default="", help="응답 고정본 폴더")
+        server.add_argument(
+            "--recorded", default="", help="응답 고정본 폴더(기본: 패키지에 실린 것)"
+        )
         put = sub.add_parser("fake-put", help="가짜 서버의 계정에 메일 한 통을 넣는다")
         put.add_argument("account", help="계정 키 또는 주소")
         put.add_argument("--kind", choices=("mail", "dsn", "sent"), default="mail")
         put.add_argument("--folder", default="", help="폴더 id(기본 받은편지함)")
+        put.add_argument("--folder-name", default="", help="폴더를 처음 만들 때의 표시 이름")
+        put.add_argument("--parent", default="", help="폴더를 처음 만들 때의 상위 폴더 id")
+        put.add_argument("--folder-kind", default="", help="폴더를 처음 만들 때의 종류(예: inbox)")
         put.add_argument("--message-id", default="")
         put.add_argument("--at", default="", help="받은·보낸 시각(ISO, 시간대 포함 — 기본 지금)")
         put.add_argument("--from", dest="sender", default="")
@@ -81,6 +87,10 @@ class Command(KitCommand):
         put.add_argument("--subject", default="")
         put.add_argument("--in-reply-to", default="")
         put.add_argument("--conversation", default="")
+        put.add_argument("--sender-name", default="", help="보낸 이의 표시 이름")
+        put.add_argument(
+            "--header", action="append", default=[], help="더할 머리 이름:값(여러 번, 순서 유지)"
+        )
         show = sub.add_parser("fake-show", help="가짜 서버의 폴더·스레드·메일 머리")
         revoke = sub.add_parser("fake-revoke", help="그 계정에 내준 갱신 토큰을 거둔다")
         revoke.add_argument("account", help="계정 키 또는 주소")
@@ -176,6 +186,9 @@ class Command(KitCommand):
                     "account": options["account"],
                     "kind": options["kind"],
                     "folder": options["folder"],
+                    "folder_name": options["folder_name"],
+                    "parent": options["parent"],
+                    "folder_kind": options["folder_kind"],
                     "message_id": options["message_id"],
                     "at": options["at"],
                     "sender": options["sender"],
@@ -183,6 +196,8 @@ class Command(KitCommand):
                     "subject": options["subject"],
                     "in_reply_to": options["in_reply_to"],
                     "conversation_id": options["conversation"],
+                    "sender_name": options["sender_name"],
+                    "headers": _header_pairs(cast(list[str], options["header"])),
                 }
                 found = control.call("POST", "/put", payload)
                 self.stdout.write(f"put {found['id']}")

@@ -28,13 +28,37 @@ class Profile:
     address: str
 
 
+# 폴더 종류 — Graph v1.0 의 잘 알려진 폴더 이름(well-known name) 그대로다. 공급자 id 가 이 이름으로
+# 조회한 폴더와 같을 때만 붙고(표시 이름은 보지 않는다), 어느 것도 아니면 `Folder.kind` 는 `None`.
+KIND_INBOX = "inbox"
+KIND_SENT = "sentitems"
+KIND_DRAFTS = "drafts"
+KIND_JUNK = "junkemail"
+KIND_DELETED = "deleteditems"
+KIND_ARCHIVE = "archive"
+FOLDER_KINDS = (KIND_INBOX, KIND_SENT, KIND_DRAFTS, KIND_JUNK, KIND_DELETED, KIND_ARCHIVE)
+# `list_folders` 가 내려가는 깊이(최상위가 1)와 돌려주는 폴더 수의 상한 — 넘으면 더 내려가지 않고
+# 그 폴더를 `truncated=True` 로 표시한다.
+# `MessageHead.headers` 의 크기 상한 — 머리마다 이름·값의 UTF-8 바이트 합. 넘으면 앞에서부터 담다가
+# 처음 안 들어가는 머리에서 멈추고(그 뒤는 버린다) `headers_truncated=True`.
+HEADERS_BYTE_LIMIT = 64 * 1024
+FOLDER_DEPTH_LIMIT = 10
+FOLDER_COUNT_LIMIT = 1000
+
+
 @dataclass(frozen=True, slots=True)
 class Folder:
-    """Graph 메일 폴더 하나 — 공급자 id(`delta` 의 `folder` 인자)와 표시 이름."""
+    """Graph 메일 폴더 하나 — 공급자 id(`delta` 의 `folder` 인자)와 표시 이름.
+
+    `path` 는 최상위 폴더부터 이 폴더까지의 표시 이름(마지막이 `name`), `kind` 는 위 종류 값 또는
+    `None`, `truncated` 는 하위 폴더가 있는데 깊이·개수 상한 때문에 내려가지 않았다는 뜻."""
 
     id: str
     name: str
     parent_id: str = ""
+    path: tuple[str, ...] = ()
+    kind: str | None = None
+    truncated: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +74,9 @@ class MessageHead:
     received_at: datetime | None
     cc: tuple[str, ...] = ()
     bcc: tuple[str, ...] = ()
+    sender_name: str = ""
+    headers: tuple[tuple[str, str], ...] = ()
+    headers_truncated: bool = False
 
 
 @dataclass(frozen=True, slots=True)

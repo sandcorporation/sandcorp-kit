@@ -28,6 +28,7 @@ from tests.mailbox.flow import (
     callback,
     connect,
     extend_start,
+    landing,
 )
 
 pytestmark = pytest.mark.django_db
@@ -110,7 +111,7 @@ def extend(
 ) -> str:
     """시작 → 계정 고르기 → 콜백 — 돌아갈 주소."""
     url = authorize_url(extend_start(manager, line.pk))
-    return str(callback(manager, fakes.authorize(url, account=account))["Location"])
+    return str(landing(callback(manager, fakes.authorize(url, account=account))["Location"]))
 
 
 def test_same_account_gets_mail_read_and_the_state_stays_as_it_was(
@@ -200,15 +201,15 @@ def test_extend_state_is_bound_once_to_session_person_and_a_live_line(
     url = authorize_url(extend_start(manager, line.pk))
     query = fakes.authorize(url, account="adele")
     other_session = sites.staff(MANAGE, name="lee")  # 다른 사람·다른 세션
-    assert callback(other_session, query)["Location"] == failed("state_mismatch")
+    assert landing(callback(other_session, query)["Location"]) == failed("state_mismatch")
     assert the_line().scopes == line.scopes  # 틀린 시도도 state 를 쓴다(1회)
-    assert callback(manager, query)["Location"] == failed("state_mismatch")
+    assert landing(callback(manager, query)["Location"]) == failed("state_mismatch")
     # 시작 뒤 콜백 전에 줄이 끊기면 토큰을 쓰지 않는다.
     url = authorize_url(extend_start(manager, line.pk))
     query = fakes.authorize(url, account="adele")
     with with_tenant(sites.hanbit):
         disconnect(system_principal("cli:test", "cli"), line.pk)
-    assert callback(manager, query)["Location"] == failed("state_mismatch")
+    assert landing(callback(manager, query)["Location"]) == failed("state_mismatch")
     done = the_line()
     assert (done.status, done.scopes, done.refresh_token) == ("disconnected", line.scopes, "")
 
