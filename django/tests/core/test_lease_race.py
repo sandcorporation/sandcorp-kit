@@ -7,9 +7,10 @@
 from __future__ import annotations
 
 import threading
+import time
 from collections import Counter
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from django.db import connection
@@ -176,3 +177,57 @@ def test_outbox_lookup_failure_then_other_worker_looks_up_first(clock: FixedCloc
 
     row.refresh_from_db()
     assert (row.status, handler.lookups, handler.sends) == ("done", 2, 0)
+
+
+def test_outbox_hasten_while_worker_holds_row_sends_once(clock: FixedClock) -> None:
+    """당기는 사이 워커가 같은 행을 집어도(임대 중) 건드리지 않고 두 번 보내지 않는다(#359)."""
+    gate = _Gate()
+    with outbox.HANDLERS.override({TOPIC: _Handler(gate)}):
+        Outbox.objects.create(
+            topic=TOPIC, idempotency_key="a", payload={}, created_at=START, due_at=START
+        )
+        first = _in_thread(lambda: worker.run_once("w1"))
+        assert gate.inside.wait(WAIT)
+        assert outbox.hasten(topic=TOPIC, key_prefix="a") == 0  # sending — 손대지 않는다
+        clock.advance(1)
+        assert worker.run_once("w2").rows == []  # 임대가 살아 있다 — 남이 집지 않는다
+        gate.go.set()
+        first.join(WAIT)
+        assert not first.is_alive()
+
+    assert gate.effects == ["a"]
+    assert Outbox.objects.get().status == "done"
+
+
+def test_outbox_hasten_races_worker_each_row_sent_once(clock: FixedClock) -> None:
+    """당기기와 워커 바퀴가 겹쳐도 행마다 한 번 — 당긴 행은 어느 한 워커만 집는다."""
+    gate = _Gate()
+    gate.go.set()
+    keys = [f"k{i:02d}:" for i in range(12)]
+    with outbox.HANDLERS.override({TOPIC: _Handler(gate)}):
+        for key in keys:
+            Outbox.objects.create(
+                topic=TOPIC,
+                idempotency_key=key,
+                payload={},
+                created_at=START,
+                due_at=START + timedelta(hours=1),
+            )
+
+        started = threading.Event()
+
+        def spin(name: str) -> None:
+            started.wait(WAIT)
+            deadline = time.monotonic() + WAIT
+            while time.monotonic() < deadline and Outbox.objects.exclude(status="done").exists():
+                worker.run_once(name)
+
+        workers = [_in_thread(lambda n=n: spin(n)) for n in ("w1", "w2")]
+        started.set()
+        pulled = sum(outbox.hasten(topic=TOPIC, key_prefix=key) for key in keys)
+        for thread in workers:
+            thread.join(WAIT)
+            assert not thread.is_alive()
+
+    assert pulled == len(keys)
+    assert sorted(gate.effects) == sorted(keys)  # 행마다 한 번

@@ -393,6 +393,25 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 - topic 별 적격 훅 `@outbox.requeue_check(topic)` — `fn(row) -> None`, topic 마다 하나(다른 함수를 겹쳐 등록하면 `KitConfigError`). 간선을 쓰기 전에 부르고, `Rejected` 를 올리면 행은 그대로다.
 - 없는 행 `NotFound`, 다른 상태 `IllegalTransition`(409). 명령은 종료 코드 1. 성공하면 운영 로그 `sandcorp_kit.ops` 에 `actor` 와 함께 남긴다.
 
+### 당기기 `outbox.hasten(*, topic, key_prefix=None, ids=None, tenant=<문맥>) -> int`
+
+대기 행의 다음 시도 시각을 지금으로 당긴다(예: 앱이 메일함을 다시 연결한 뒤 그 연결의 대기 답장을 곧바로 보낸다). 당긴 행 수를 돌려준다. 간선이 아니다 — 상태는 그대로 `pending` 이고 `due_at` 만 바뀐다. **한 번의 조건부 UPDATE** 다(읽고 나서 쓰지 않는다).
+
+| 조건 | 값 |
+|---|---|
+| `topic` | 같다. 빈 글이면 `InvalidArgs` |
+| `status` | `pending` — `sending`(임대 중)·`dead`·`unknown`·`done` 은 그대로 |
+| `locked_until` | 없음(null) |
+| `due_at` | `> now` — 이미 지금 이전인 행은 늦추지 않고 세지도 않는다 |
+| `tenant` | `enqueue` 와 같다 — 지금 문맥의 테넌트(문맥이 없으면 전역 행), `tenant=` 를 주면 그것. 다른 테넌트·전역 행은 그대로 |
+| `key_prefix` | `idempotency_key` 가 이 글로 시작한다(글 그대로 — `%`·`_` 는 무늬가 아니다). 빈 글이면 `InvalidArgs` |
+| `ids` | 행 id 가 이 안에 있다. 빈 묶음이면 0(질의 없음) |
+
+- `key_prefix` 와 `ids` 중 **하나는 있어야 한다.** 둘 다 없으면(`topic` 만이면) `InvalidArgs` 로 거부한다 — 실수로 topic 전체를 당기지 않게. 둘 다 주면 둘 다 맞는 행만.
+- 쓰는 열은 `due_at`(= 지금) 하나뿐이다. `attempts`·`max_attempts`·`lookup_first`·`last_error`·재시도 표는 그대로다.
+- 경합: 임대 중인 행은 조건에서 빠지고, 당겨진 행은 이어서 `pick` 의 조건부 갱신(`attempts` 표지)으로만 집힌다. 당기는 사이 워커가 집어도 두 번 시도되지 않는다. 시험 `test_core_outbox_hasten.py`(조건·거부·테넌트·UPDATE 한 문장), `test_lease_race.py::test_outbox_hasten_*`(PostgreSQL·MySQL).
+- 시험 안에서 시각을 당길 때도 `Outbox.due_at` 을 직접 고치지 않고 이 함수를 쓴다.
+
 ### 워커 `manage.py kit_worker`
 
 - 한 바퀴: `status=pending AND due_at <= now` 또는 `status=sending AND locked_until < now` 인 행을 `due_at, id` 순으로 최대 20개 `SELECT … FOR UPDATE SKIP LOCKED` 로 집어 `sending`·임대·`attempts+1` 로 커밋한 뒤 하나씩 처리한다. 워커 둘이 같은 행을 집지 않는다.
