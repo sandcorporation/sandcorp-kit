@@ -15,15 +15,24 @@
 `send_fail`(요청을 보낸 뒤 끊김), Google ID 토큰: `id_claims`(주장 덮어쓰기, 값 `None` 이면 뺀다)·
 `id_token`(통째로 바꿈). `revoked` 는 철회 호출을 받은 계정, `token_calls` 는 토큰 끝점 호출 수,
 `on_refresh` 는 갱신 요청을 받은 순간 부르는 갈고리.
+
+받기(Graph `Mail.Read`): 계정마다 폴더·메일을 둔다 — `put_folder(account, id, name)`·
+`put_mail(account, folder, message_id=…, received_at=…, …)`(공급자 id 를 돌려준다)·
+`remove_mail`(delta 에 `@removed` 로 나온다)·`expire_delta(account, folder)`(그 폴더의 이전 시작점이
+모두 410 `syncStateNotFound`). `page_size` 는 delta 한 쪽의 메일 수. 읽기 요청 한 번을 바꾸는
+tamper: `read_status`(상태 하나 또는 차례로 쓸 목록 — 401·403·429·503 …), `network_down`,
+`read_fail`(요청을 받은 뒤 끊김). `delta_log` 는 delta 요청마다 `(폴더, 질의)`.
 """
 
 from __future__ import annotations
 
 import base64
 import json
+import re
 import urllib.parse
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 
@@ -71,6 +80,18 @@ class SentMail:
     provider: str = "microsoft"
 
 
+@dataclass(slots=True)
+class _Folder:
+    name: str
+    parent: str = ""
+    mails: list[dict[str, object]] = field(default_factory=list)
+    epoch: int = 0
+
+
+_GRAPH_MAIL_READ = "https://graph.microsoft.com/mail.read"
+_DELTA_PATH = re.compile(r"^/v1\.0/me/mailFolders(?:/([^/()']+)|\('([^/()']+)'\))/messages/delta$")
+
+
 def _reply(status: int, body: object, retry_after: object = None) -> FakeReply:
     headers = {"Content-Type": "application/json"}
     if isinstance(retry_after, int):
@@ -102,6 +123,9 @@ class FakeProviders:
                 "token-invalid-grant",
                 "token-consent-revoked",
                 "send-error",
+                "mail-folders",
+                "message",
+                "delta-gone",
             )
         }
         google = recorded / "google"
@@ -115,6 +139,11 @@ class FakeProviders:
         self.sent: list[SentMail] = []
         self.revoked: list[Account] = []
         self.token_calls = 0
+        self.granted: dict[str, str] = {}  # 접근 토큰 → 허락 범위(Mail.Read 확인용)
+        self.folders: dict[Account, dict[str, _Folder]] = {}
+        self.page_size = 100
+        self.delta_log: list[tuple[str, dict[str, str]]] = []
+        self._mail_seq = 0
         # 갱신 요청을 받은 순간 부르는 갈고리(동시 갱신 시험이 다른 쪽의 잠금 대기를 기다린다).
         self.on_refresh: Callable[[], None] | None = None
         self.tamper: dict[str, object] = {}
@@ -123,6 +152,7 @@ class FakeProviders:
         _serve(self.net, f"{login}/organizations/oauth2/v2.0/token", self._token_handler)
         _serve(self.net, f"{graph}/v1.0/me", self._me_handler)
         _serve(self.net, f"{graph}/v1.0/me/sendMail", self._send_handler)
+        _serve(self.net, f"{graph}/v1.0/me/mailFolders", self._folders_handler)
         _serve(self.net, f"{endpoints['google_oauth']}/token", self._google_token_handler)
         _serve(self.net, f"{endpoints['google_oauth']}/revoke", self._revoke_handler)
         _serve(
@@ -188,6 +218,69 @@ class FakeProviders:
         self.codes[code] = _Grant(self.accounts[account], query.get("scope", ""), provider)
         return {"code": code, "state": state}
 
+    # ── 받은편지함 꾸미기(시험이 쓴다) ──
+
+    def put_folder(self, account: str, folder_id: str, name: str = "Inbox") -> None:
+        """그 계정에 폴더를 만든다(delta 주소 둘 — 시작과 Graph 가 돌려주는 괄호 꼴 — 도 연다)."""
+        self.folders.setdefault(self.accounts[account], {})[folder_id] = _Folder(name)
+        graph = FakeProvider.endpoints["graph"]
+        quoted = urllib.parse.quote(folder_id, safe="")
+        _serve(
+            self.net, f"{graph}/v1.0/me/mailFolders/{quoted}/messages/delta", self._delta_handler
+        )
+        _serve(
+            self.net,
+            f"{graph}/v1.0/me/mailFolders('{folder_id}')/messages/delta",
+            self._delta_handler,
+        )
+
+    def put_mail(
+        self,
+        account: str,
+        folder_id: str,
+        *,
+        message_id: str,
+        received_at: datetime,
+        conversation_id: str = "AAQkAGI2TG93AAA=",
+        sender: str = "adele.vance@example.com",
+        to: tuple[str, ...] = ("kim@example.com",),
+        in_reply_to: str | None = "<a1@example.com>",
+        subject: str = "RE: 상담 일정",
+        body: str = "안녕하세요",
+    ) -> str:
+        """폴더에 메일 한 통 — 공급자 id 를 돌려준다. `message_id` 는 `Message-ID`."""
+        self._mail_seq += 1
+        provider_id = f"AAMkAGI2TG{self._mail_seq:04d}="
+        row = json.loads(json.dumps(self.recorded["message"]))
+        row.update(
+            id=provider_id,
+            receivedDateTime=received_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            subject=subject,
+            internetMessageId=message_id,
+            conversationId=conversation_id,
+        )
+        row["from"]["emailAddress"]["address"] = sender
+        row["toRecipients"] = [{"emailAddress": {"address": item}} for item in to]
+        headers = [{"name": "Message-ID", "value": message_id}]
+        if in_reply_to is not None:
+            headers.append({"name": "In-Reply-To", "value": in_reply_to})
+        row["internetMessageHeaders"] = headers
+        row["body"]["content"] = body
+        self.folders[self.accounts[account]][folder_id].mails.append(row)
+        graph = FakeProvider.endpoints["graph"]
+        quoted = urllib.parse.quote(provider_id, safe="")
+        _serve(self.net, f"{graph}/v1.0/me/messages/{quoted}", self._message_handler)
+        return provider_id
+
+    def remove_mail(self, account: str, folder_id: str, provider_id: str) -> None:
+        """메일을 지운다 — 다음 delta 에 `@removed` 로 나온다."""
+        found = self.folders[self.accounts[account]][folder_id]
+        found.mails.append({"id": provider_id, "@removed": {"reason": "deleted"}})
+
+    def expire_delta(self, account: str, folder_id: str) -> None:
+        """이전에 내준 이 폴더의 시작점(deltaLink·이어받기)을 모두 만료시킨다(410)."""
+        self.folders[self.accounts[account]][folder_id].epoch += 1
+
     def revoke(self, account: str) -> None:
         """이 계정에 내준 갱신 토큰을 모두 거둔다(다음 갱신은 `invalid_grant`)."""
         target = self.accounts[account]
@@ -239,6 +332,7 @@ class FakeProviders:
             body["scope"] = override
         elif scope is not None:
             body["scope"] = scope
+        self.granted[access] = str(body.get("scope", "")).lower()
         return body
 
     def _token_handler(self, request: Request) -> FakeReply:
@@ -411,6 +505,113 @@ class FakeProviders:
             return _reply(400, self.recorded["send-error"])
         self.sent.append(SentMail(base64.b64decode(request.body), content_type, who))
         return FakeReply(202)
+
+    # ── 읽기(Graph) ──
+
+    def _read_gate(self, request: Request) -> FakeReply | Account:
+        """읽기 요청이 지나는 문 — 연결 실패·끊김·바꿔 둔 상태·토큰·`Mail.Read` 확인."""
+        if self._down():
+            return FakeReply(fail="connect")
+        if self.tamper.pop("read_fail", False):
+            return FakeReply(fail="body")
+        status = self._pop("read_status")
+        if isinstance(status, int):
+            return _reply(status, self.recorded["send-error"], self.tamper.pop("retry_after", None))
+        who = self._account_of(request)
+        if who is None:
+            return _reply(401, self.recorded["send-error"])
+        _, _, token = dict((n.lower(), v) for n, v in request.headers)["authorization"].partition(
+            " "
+        )
+        if _GRAPH_MAIL_READ not in self.granted.get(token, "").split():
+            return _reply(403, {"error": {"code": "ErrorAccessDenied", "message": "Access denied"}})
+        return who
+
+    def _folders_handler(self, request: Request) -> FakeReply:
+        gate = self._read_gate(request)
+        if isinstance(gate, FakeReply):
+            return gate
+        mine = self.folders.get(gate, {})
+        rows = [
+            {"id": key, "displayName": found.name, "parentFolderId": found.parent}
+            for key, found in mine.items()
+        ]
+        query = dict(urllib.parse.parse_qsl(request.target.partition("?")[2]))
+        start = int(query.get("$skip", "0"))
+        size = self.page_size
+        body: dict[str, object] = {
+            "@odata.context": self.recorded["mail-folders"]["@odata.context"],
+            "value": rows[start : start + size],
+        }
+        if start + size < len(rows):
+            graph = FakeProvider.endpoints["graph"]
+            body["@odata.nextLink"] = f"{graph}/v1.0/me/mailFolders?$skip={start + size}"
+        return _reply(200, body)
+
+    def _delta_handler(self, request: Request) -> FakeReply:
+        gate = self._read_gate(request)
+        if isinstance(gate, FakeReply):
+            return gate
+        path, _, raw = request.target.partition("?")
+        found = _DELTA_PATH.match(path)
+        assert found is not None
+        folder_id = urllib.parse.unquote(found.group(1) or found.group(2))
+        folder = self.folders.get(gate, {}).get(folder_id)
+        if folder is None:
+            return _reply(404, {"error": {"code": "ErrorItemNotFound", "message": "not found"}})
+        query = dict(urllib.parse.parse_qsl(raw))
+        self.delta_log.append((folder_id, query))
+        token = query.get("$deltatoken") or query.get("$skiptoken")
+        if token is not None:
+            epoch, start, since = (int(part) for part in token.split("."))
+            if epoch != folder.epoch:
+                return _reply(410, self.recorded["delta-gone"])
+        else:
+            wanted = re.fullmatch(r"receivedDateTime ge (\S+)", query.get("$filter", ""))
+            assert wanted is not None, "delta 는 receivedDateTime ge 로 열어야 한다"
+            since = int(datetime.fromisoformat(wanted.group(1)).timestamp())
+            epoch, start = folder.epoch, 0
+        picked: list[dict[str, object]] = []
+        index = start
+        while index < len(folder.mails) and len(picked) < self.page_size:
+            row = folder.mails[index]
+            index += 1
+            if "@removed" in row or _received(row) >= since:
+                picked.append(self._select(row, query.get("$select")))
+        graph = FakeProvider.endpoints["graph"]
+        link = f"{graph}/v1.0/me/mailFolders('{folder_id}')/messages/delta"
+        body: dict[str, object] = {"value": picked}
+        if index < len(folder.mails):
+            body["@odata.nextLink"] = f"{link}?$skiptoken={epoch}.{index}.{since}"
+        else:
+            body["@odata.deltaLink"] = f"{link}?$deltatoken={epoch}.{index}.{since}"
+        return _reply(200, body)
+
+    def _message_handler(self, request: Request) -> FakeReply:
+        gate = self._read_gate(request)
+        if isinstance(gate, FakeReply):
+            return gate
+        path, _, raw = request.target.partition("?")
+        wanted = urllib.parse.unquote(path.rsplit("/", 1)[1])
+        for folder in self.folders.get(gate, {}).values():
+            for row in folder.mails:
+                if row["id"] == wanted and "@removed" not in row:
+                    return _reply(
+                        200, self._select(row, dict(urllib.parse.parse_qsl(raw)).get("$select"))
+                    )
+        return _reply(404, {"error": {"code": "ErrorItemNotFound", "message": "not found"}})
+
+    @staticmethod
+    def _select(row: dict[str, object], select: str | None) -> dict[str, object]:
+        """`$select` 에 든 칸만(`id` 는 늘 있다) — 본문을 고르지 않으면 본문이 없다."""
+        if "@removed" in row or select is None:
+            return dict(row)
+        keep = {*select.split(","), "id"}
+        return {key: value for key, value in row.items() if key in keep}
+
+
+def _received(row: dict[str, object]) -> int:
+    return int(datetime.fromisoformat(str(row["receivedDateTime"])).timestamp())
 
 
 def _b64(raw: bytes) -> str:

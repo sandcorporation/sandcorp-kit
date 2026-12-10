@@ -14,6 +14,7 @@ import json
 import re
 import urllib.parse
 from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 from typing import ClassVar, cast
 
 from sandcorp_kit.core.clock import now
@@ -31,7 +32,15 @@ from sandcorp_kit.core.outbound import (
     parse,
 )
 from sandcorp_kit.mailbox import outbound
-from sandcorp_kit.mailbox.provider import Profile, ProviderError, Tokens
+from sandcorp_kit.mailbox.provider import (
+    DeltaChunk,
+    Folder,
+    Message,
+    MessageHead,
+    Profile,
+    ProviderError,
+    Tokens,
+)
 
 MICROSOFT = "microsoft"
 GOOGLE = "google"
@@ -70,6 +79,17 @@ _GOOGLE_AUTHORIZE_PATH = "/o/oauth2/v2/auth"
 _GOOGLE_TOKEN_PATH = "/token"
 _GMAIL_SEND_PATH = "/gmail/v1/users/me/messages/send"
 _GOOGLE_REVOKE_PATH = "/revoke"
+_FOLDERS_PATH = "/v1.0/me/mailFolders"
+_MESSAGES_PATH = "/v1.0/me/messages"
+# delta 시작(`mailFolders/<id>/messages/delta`)과 Graph 가 돌려주는 이어받기·시작점 주소
+# (`mailFolders('<id>')/messages/delta?$skiptoken=…`)의 경로 — 이 꼴만 받는다.
+_DELTA_PATH = re.compile(r"^/v1\.0/me/mailFolders(?:/[^/()']+|\('[^/()']+'\))/messages/delta$")
+_FOLDERS_LINK = re.compile(r"^/v1\.0/me/mailFolders$")
+_PAGE_SIZE = 100
+_PREFER = f"odata.maxpagesize={_PAGE_SIZE}"
+_HEAD_FIELDS = (
+    "id,internetMessageId,conversationId,from,toRecipients,receivedDateTime,internetMessageHeaders"
+)
 # Microsoft 토큰 끝점이 `error_codes` 로 알리는 동의 철회.
 _CONSENT_REVOKED = 65001
 
@@ -313,6 +333,118 @@ class HttpProvider(Adapter):
         if reply.status != 200:
             raise self._failure(reply)
 
+    # --- 읽기(Graph, `Mail.Read`) ---
+
+    def _graph_get(
+        self, access_token: str, path: str, raw_query: str, *, prefer: str = ""
+    ) -> Mapping[str, object]:
+        """Graph GET 하나 — `path` 에만 접근 토큰을 싣는다. `raw_query` 는 `?` 를 뺀 질의."""
+        sender, url = self._sender("graph", "GET", path, bearer=True)
+        reply = self._fetch(
+            sender,
+            url + (f"?{raw_query}" if raw_query else ""),
+            headers={"Prefer": prefer} if prefer else None,
+            bearer=access_token,
+        )
+        if reply.status != 200:
+            raise self._failure(reply)
+        payload = reply.json()
+        if not isinstance(payload, dict):
+            raise ProviderError(reply.status, "invalid_response")
+        return cast(Mapping[str, object], payload)
+
+    def _follow(
+        self, access_token: str, link: str, allowed: re.Pattern[str], *, prefer: str = ""
+    ) -> Mapping[str, object]:
+        """Graph 가 준 이어받기·시작점 주소를 따른다 — 같은 출처에 `allowed` 경로만(그 밖은
+        `invalid_cursor`). 접근 토큰은 그 경로 하나에만 실린다."""
+        parts = urllib.parse.urlsplit(link)
+        if not link.startswith(self._base("graph") + "/") or not allowed.match(parts.path):
+            raise ProviderError(400, "invalid_cursor")
+        return self._graph_get(access_token, parts.path, parts.query, prefer=prefer)
+
+    def _require_read(self, provider: str) -> None:
+        if provider != MICROSOFT:
+            raise FeatureUnavailable(f"공급자 {provider!r} 는 읽기를 지원하지 않는다")
+
+    def list_folders(self, provider: str, *, access_token: str) -> list[Folder]:
+        """`me/mailFolders` 를 `@odata.nextLink` 가 끝날 때까지 — 최상위 폴더만."""
+        self._require_read(provider)
+        folders: list[Folder] = []
+        payload = self._graph_get(
+            access_token,
+            _FOLDERS_PATH,
+            _query({"$top": str(_PAGE_SIZE), "$select": "id,displayName,parentFolderId"}),
+        )
+        while True:
+            for row in _rows(payload):
+                folder_id, name = row.get("id"), row.get("displayName")
+                if isinstance(folder_id, str) and isinstance(name, str):
+                    parent = row.get("parentFolderId")
+                    folders.append(
+                        Folder(folder_id, name, parent if isinstance(parent, str) else "")
+                    )
+            link = payload.get("@odata.nextLink")
+            if not isinstance(link, str) or not link:
+                return folders
+            payload = self._follow(access_token, link, _FOLDERS_LINK)
+
+    def delta_page(
+        self,
+        provider: str,
+        *,
+        access_token: str,
+        folder: str,
+        link: str | None,
+        since: datetime | None,
+    ) -> DeltaChunk:
+        """폴더 `messages/delta` 한 쪽. `link` 가 있으면 그 주소(이어받기·시작점)를, 없으면
+        `since` 부터(`receivedDateTime ge`) 새 delta 를 연다. 시작점이 만료됐으면 410
+        (`ProviderError.status`) 이다."""
+        self._require_read(provider)
+        if link:
+            payload = self._follow(access_token, link, _DELTA_PATH, prefer=_PREFER)
+        else:
+            if since is None:
+                raise ProviderError(400, "invalid_cursor")
+            path = f"{_FOLDERS_PATH}/{urllib.parse.quote(folder, safe='')}/messages/delta"
+            payload = self._graph_get(
+                access_token,
+                path,
+                _query({"$select": _HEAD_FIELDS, "$filter": f"receivedDateTime ge {_iso(since)}"}),
+                prefer=_PREFER,
+            )
+        items = tuple(
+            head
+            for row in _rows(payload)
+            if "@removed" not in row and (head := _head(row)) is not None
+        )
+        next_link, delta_link = payload.get("@odata.nextLink"), payload.get("@odata.deltaLink")
+        return DeltaChunk(
+            items,
+            next_link if isinstance(next_link, str) else "",
+            delta_link if isinstance(delta_link, str) else "",
+        )
+
+    def get_message(self, provider: str, *, access_token: str, message_id: str) -> Message:
+        self._require_read(provider)
+        path = f"{_MESSAGES_PATH}/{urllib.parse.quote(message_id, safe='')}"
+        row = self._graph_get(
+            access_token, path, _query({"$select": f"{_HEAD_FIELDS},subject,body"})
+        )
+        head = _head(row)
+        body = row.get("body")
+        if head is None or not isinstance(body, dict):
+            raise ProviderError(200, "invalid_response")
+        subject, content = row.get("subject"), body.get("content")
+        kind = body.get("contentType")
+        return Message(
+            head,
+            subject if isinstance(subject, str) else "",
+            "html" if str(kind).lower() == "html" else "text",
+            content if isinstance(content, str) else "",
+        )
+
     def _gmail_send(self, access_token: str, mime: bytes) -> str | None:
         sender, url = self._sender("gmail", "POST", _GMAIL_SEND_PATH, bearer=True)
         raw = base64.urlsafe_b64encode(mime).decode().rstrip("=")
@@ -329,6 +461,54 @@ class HttpProvider(Adapter):
         payload = reply.json()
         found = payload.get("id") if isinstance(payload, dict) else None
         return found if isinstance(found, str) and found else None
+
+
+def _query(query: Mapping[str, str]) -> str:
+    """OData 질의(`?` 없이) — `$`·`,` 는 그대로 둔다."""
+    return urllib.parse.urlencode(query, quote_via=urllib.parse.quote, safe="$,")
+
+
+def _iso(moment: datetime) -> str:
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _rows(payload: Mapping[str, object]) -> list[Mapping[str, object]]:
+    value = payload.get("value")
+    if not isinstance(value, list):
+        raise ProviderError(200, "invalid_response")
+    return [row for row in value if isinstance(row, dict)]
+
+
+def _address(found: object) -> str:
+    box = found.get("emailAddress") if isinstance(found, dict) else None
+    address = box.get("address") if isinstance(box, dict) else None
+    return address if isinstance(address, str) else ""
+
+
+def _head(row: Mapping[str, object]) -> MessageHead | None:
+    """Graph 메시지 → 머리. `id` 가 없으면 버린다."""
+    message_id = row.get("id")
+    if not isinstance(message_id, str) or not message_id:
+        return None
+    recipients = row.get("toRecipients")
+    headers = row.get("internetMessageHeaders")
+    in_reply_to = ""
+    for header in headers if isinstance(headers, list) else []:
+        if isinstance(header, dict) and str(header.get("name", "")).lower() == "in-reply-to":
+            in_reply_to = str(header.get("value") or "")
+    received = row.get("receivedDateTime")
+    internet, conversation = row.get("internetMessageId"), row.get("conversationId")
+    return MessageHead(
+        id=message_id,
+        message_id=internet if isinstance(internet, str) else "",
+        conversation_id=conversation if isinstance(conversation, str) else "",
+        sender=_address(row.get("from")),
+        to=tuple(_address(item) for item in recipients) if isinstance(recipients, list) else (),
+        in_reply_to=in_reply_to,
+        received_at=(
+            datetime.fromisoformat(received) if isinstance(received, str) and received else None
+        ),
+    )
 
 
 def _short_code(found: object) -> str:

@@ -10,6 +10,7 @@ from sandcorp_kit.core.conf import kit_settings
 from sandcorp_kit.core.errors import KitConfigError
 
 DEFAULT_STATE_TTL = 10 * 60
+DEFAULT_GAP_DAYS = 7
 _SPAN = re.compile(r"^(\d+)\s*([smhd])$")
 _UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 
@@ -49,3 +50,11 @@ def state_ttl() -> int:
     if found is None or int(found[1]) <= 0:
         raise KitConfigError(f"SANDCORP_KIT['MAILBOX']['STATE_TTL'] 는 `600`·`10m` 꼴: {raw!r}")
     return int(found[1]) * _UNIT_SECONDS[found[2]]
+
+
+def gap_days() -> int:
+    """delta 시작점이 만료됐을 때 거꾸로 메우는 날 수(기본 7)."""
+    raw = section().get("GAP_DAYS", DEFAULT_GAP_DAYS)
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw <= 0:
+        raise KitConfigError(f"SANDCORP_KIT['MAILBOX']['GAP_DAYS'] 는 양의 정수여야 한다: {raw!r}")
+    return raw

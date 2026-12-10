@@ -13,7 +13,7 @@
 | 검토 환경 설정 `ENDPOINTS` 키 | `google_authorize`·`google_oauth`·`gmail`·`ms_login`·`graph` |
 | Slot | `mailbox.provider`(`http`·`fake`) |
 | 점검 | `kit_mailbox.E001` 설정 빠짐 / `E002` 클라이언트 키 빠짐 / `E003` `ENDPOINTS` 가 기본값이 아닌데 `DEBUG`·`DEMO_MODE`·`ALLOW_FAKE` 모두 꺼짐 → 기동 거부 |
-| 관리 명령 `kit_mailbox` | `status`(줄마다 `id 공급자 주소 상태 [이유]` 한 줄, 토큰 없음)·`disconnect <연결>`(`<id> disconnected` 한 줄)·`poll <연결> <폴더> [--ack]`(조회 한 번), 셋 다 `--tenant <slug>`(다중 테넌트 모드는 필수, 단일 모드는 생략, 없는 slug 는 `CommandError`). 다른 테넌트 줄은 `not_found` 로 `CommandError` / 검토: `fake-server`·`fake-put`(메일 넣기)·`fake-show`(폴더·스레드·머리)·`fake-revoke`(토큰 철회)·`fake-gap --days N`(끊긴 기간)·`fake-timeout`(보내기 시간 초과) |
+| 관리 명령 `kit_mailbox` | `status`(줄마다 `id 공급자 주소 상태 [이유]` 한 줄, 토큰 없음)·`disconnect <연결>`(`<id> disconnected` 한 줄)·`poll <연결> <폴더> [--ack]`(조회 한 번 — 머리마다 `공급자id Message-ID 받은시각 보낸이` 한 줄, 끝줄 `<n> items truncated=<true|false>`, `--ack` 면 `acked` 를 더 찍고 시작점을 쓴다), 셋 다 `--tenant <slug>`(다중 테넌트 모드는 필수, 단일 모드는 생략, 없는 slug 는 `CommandError`). 다른 테넌트 줄은 `not_found` 로 `CommandError` / 검토: `fake-server`·`fake-put`(메일 넣기)·`fake-show`(폴더·스레드·머리)·`fake-revoke`(토큰 철회)·`fake-gap --days N`(끊긴 기간)·`fake-timeout`(보내기 시간 초과) |
 | 신호 | `mailbox.connection.invalidated`(needs_reconnect 진입). 동기 신호(`emit`), 전이 트랜잭션 안·1행일 때만, payload `connection`·`reason`. |
 | 스코프 | `mailbox.manage`(연결·재연결·늘리기·끊기)·`mailbox.read`(`GET /kit/mailbox/`·`status`) |
 | 감사 | `mailbox.connected`·`reconnected`·`scope_extended`·`disconnected`·`invalidated`. 보안 기록 `mailbox.account_taken` |
@@ -22,7 +22,7 @@
 
 | 모델 | 칸 |
 |---|---|
-| `MailConnection`(`tenant` FK, TenantScoped) | `provider`·`address`·`account_id`·`live_account_key`(`<공급자>:<account_id>`, 해제하면 null, 유일 — 해제 아닌 줄끼리)·`refresh_token`·`access_token`(`EncryptedField`, 필드 공개 `secret`)·`access_expires_at`·`scopes`·`status`·`reason`·`reason_at`·`connected_by`(user id)·`cursors`(폴더 id → delta 시작점·`ok_at` 마지막 성공, `ack_delta` 때 씀) |
+| `MailConnection`(`tenant` FK, TenantScoped) | `provider`·`address`·`account_id`·`live_account_key`(`<공급자>:<account_id>`, 해제하면 null, 유일 — 해제 아닌 줄끼리)·`refresh_token`·`access_token`(`EncryptedField`, 필드 공개 `secret`)·`access_expires_at`·`scopes`·`status`·`reason`·`reason_at`·`connected_by`(user id)·`cursors`(폴더 id → `{link, ok_at}` — delta 시작점 주소와 그 호출을 시작한 시각, `ack_delta` 가 씀. 시작점이 없는 폴더의 첫 호출은 `{since}` 하나만 적는다) |
 | `MailConnectState`(TenantScoped 아님) | `nonce`(유일)·`tenant`·`started_by`·`session_hash`·`provider`·`intent`(`connect`·`reconnect`·`extend`)·`connection`(후자 둘)·`expires_at`·`used_at` |
 
 전이표(M0.2 ②): `connected`⇄`needs_reconnect`, 둘 → `disconnected`. 간선 `mark_invalid`·`reconnect`·`disconnect`(토큰 지움). `unscoped(reason=…)` 는 계정 유일 검사·콜백 줄 조회·admin 만, 그 밖은 문맥 테넌트 줄만 본다.
@@ -30,8 +30,8 @@
 ## OAuth
 
 - Google: `openid email https://www.googleapis.com/auth/gmail.send` 만(`access_type=offline`·`prompt=consent`). 허락 범위에 `gmail.send` 가 없으면(세분 동의에서 뺌) `scope_missing`. 갱신은 범위를 다시 보내지 않고 새 갱신 토큰을 주지 않는다(저장한 것을 계속 쓴다). Microsoft: authority `organizations`, 첫 연결 `openid offline_access User.Read Mail.Send`, 늘리기 `Mail.Read` 추가.
-- 시작 `POST /kit/mailbox/connect/`·`<id>/reconnect/`·`<id>/extend/`(`mailbox.manage`·세션 CSRF) → `{"authorize_url"}`(`reconnect` 의 요청 범위는 줄의 `scopes`). 줄 tenant ≠ 요청 테넌트면 `NotFound`, `disconnected` 줄의 `reconnect`·`extend` 와 Google 줄의 `extend` 는 `Rejected`(`mailbox_not_allowed`). `state`=`<nonce>.<서명>`(slack H02 꼴)이 nonce·테넌트·시작한 사람·세션을 묶는다.
-- 콜백 `GET /kit/mailbox/oauth/callback/`(하나). 순서: ① state 서명·존재·기한·`used_at` 조건부 UPDATE(1회)·세션 해시 일치·세션 주체가 시작한 사람이고 아직 `mailbox.manage` — 틀리면 `state_mismatch`. 테넌트는 state 줄에서만 ② `error_description` 이 `AADSTS65001`·`90094` 로 시작 → `admin_consent_required`(동의 주소 `/organizations/v2.0/adminconsent`, `redirect_uri` 는 `RETURN_URL` — 성공 응답에 `code` 가 없어 콜백이면 state 오류.), 그 밖 `access_denied` → `cancelled`, 다른 오류 → `provider_error` ③ 교환. 허락 범위가 모자라면 `scope_missing`(토큰 버림) ④ 계정 식별: Google 은 ID 토큰 `sub`·`email`(토큰 끝점에서 직접 받은 것만 쓴다 — OpenID Connect 문서대로 그 경우 서명 검증은 생략하고 `iss`(`https://accounts.google.com`·`accounts.google.com`)·`aud`(우리 client id)·`exp` 만 확인, 틀리면 `provider_error`), Microsoft 는 `/me` 의 `id`·`mail`(비면 `userPrincipalName`) ⑤ 한 트랜잭션에서 줄을 쓴다(줄 tenant == `state.tenant`). `connect`: 다른 테넌트가 그 계정을 연결 중이면 `account_taken`(보안 기록), 같은 테넌트면 `already_connected`. `reconnect`·`extend`: 계정 id 가 줄과 다르면 `account_mismatch`, 같으면 토큰·만료·`scopes` 를 쓰고 `needs_reconnect` 면 `reconnect` 간선(상태 복귀·이유 비움), `connected` 줄은 상태 그대로 ⑥ 감사.
+- 시작 `POST /kit/mailbox/connect/`·`<id>/reconnect/`·`<id>/extend/`(`mailbox.manage`·세션 CSRF) → `{"authorize_url"}`(`reconnect` 의 요청 범위는 줄의 `scopes`). 줄 tenant ≠ 요청 테넌트면 `NotFound`, `disconnected` 줄의 `reconnect`·`extend` 와 Google 줄의 `extend` 는 `Rejected`(`mailbox_not_allowed`). `extend` 의 요청 범위는 줄의 `scopes`(Microsoft 는 `offline_access` 를 앞에 붙임)에 `Mail.Read` 를 더한 것. `state`=`<nonce>.<서명>`(slack H02 꼴)이 nonce·테넌트·시작한 사람·세션을 묶는다.
+- 콜백 `GET /kit/mailbox/oauth/callback/`(하나). 순서: ① state 서명·존재·기한·`used_at` 조건부 UPDATE(1회)·세션 해시 일치·세션 주체가 시작한 사람이고 아직 `mailbox.manage` — 틀리면 `state_mismatch`. 테넌트는 state 줄에서만 ② `error_description` 이 `AADSTS65001`·`90094` 로 시작 → `admin_consent_required`(동의 주소 `/organizations/v2.0/adminconsent`, `redirect_uri` 는 `RETURN_URL` — 성공 응답에 `code` 가 없어 콜백이면 state 오류.), 그 밖 `access_denied` → `cancelled`, 다른 오류 → `provider_error` ③ 교환. 허락 범위가 모자라면 `scope_missing`(토큰 버림) ④ 계정 식별: Google 은 ID 토큰 `sub`·`email`(토큰 끝점에서 직접 받은 것만 쓴다 — OpenID Connect 문서대로 그 경우 서명 검증은 생략하고 `iss`(`https://accounts.google.com`·`accounts.google.com`)·`aud`(우리 client id)·`exp` 만 확인, 틀리면 `provider_error`), Microsoft 는 `/me` 의 `id`·`mail`(비면 `userPrincipalName`) ⑤ 한 트랜잭션에서 줄을 쓴다(줄 tenant == `state.tenant`). `connect`: 다른 테넌트가 그 계정을 연결 중이면 `account_taken`(보안 기록), 같은 테넌트면 `already_connected`. `reconnect`·`extend`(같은 길): `extend` 는 돌아온 범위에 `Mail.Read` 도 있어야 한다(없으면 `scope_missing`, 토큰 버림). 계정 id 가 줄과 다르면 `account_mismatch`, 같으면 토큰·만료·`scopes` 를 쓰고 `needs_reconnect` 면 `reconnect` 간선(상태 복귀·이유 비움), `connected` 줄은 상태 그대로 ⑥ 감사(`extend` 는 `scope_extended`, 더해진 범위 이름 `added`).
 - 끝은 `RETURN_URL?mailbox=connected|error&reason=<이유>`(+`consent_url`).
 - 끊기 `POST /kit/mailbox/<id>/disconnect/`(`mailbox.manage`·세션 CSRF → `{"id","status"}`)·`disconnect(principal, id)`: 줄 tenant ≠ 요청 테넌트면 `NotFound`, 이미 `disconnected` 면 `IllegalTransition`(409). 한 트랜잭션에서 `disconnect` 간선(토큰·만료 지움, `live_account_key` null)과 감사 `mailbox.disconnected`(`revoked`). Google 은 갱신 토큰을 `POST oauth2.googleapis.com/revoke`(폼 `token`)로 철회한다 — 실패·시간 초과여도 끊기는 계속하고 감사 `revoked=false`. Microsoft 는 앱 단위 철회 API 가 없어 부르지 않는다(감사에 `revoked` 없음). 관리 명령은 시스템 주체(`cli:…`)로 `mailbox.manage` 검사 없이 부른다.
 - 다시 연결 시작은 요청 범위로 줄의 `scopes`(Microsoft 는 `offline_access` 를 앞에 붙임)를 보낸다. 시작 뒤 콜백 전에 줄이 끊기면 콜백 ⑤ 는 토큰을 쓰지 않고 `state_mismatch` 로 끝난다.
@@ -61,13 +61,13 @@
 | 함수 | 공급자 호출 |
 |---|---|
 | `send_mime(conn, mime, reply_to=None)` | Gmail `users.messages.send`(raw) / Graph `sendMail`(MIME), `reply_to`(받은 메시지 id)가 있으면 `messages/{id}/reply`(MIME). Graph 는 id 없음(`None`) |
-| `list_folders(conn)` | Graph `me/mailFolders`(끝까지) |
-| `delta(conn, folder, since=None)` → `DeltaPage(items, cursor, truncated)`, `ack_delta` | Graph 폴더 `messages/delta`. `items` 는 머리만(공급자 id·`Message-ID`·`conversationId`·보낸·받는 이·`In-Reply-To`·시각). `ack_delta` 는 앱이 처리한 뒤 시작점을 쓴다. 시작점이 없으면 `since`(앱이 폴더를 고른 시각, 기본 첫 호출 시각)부터, 만료(410)면 `max(cursors[폴더].ok_at, 지금−GAP_DAYS)` 부터 `receivedDateTime ge` 로 새 delta 를 열고, `ok_at` 이 그보다 오래면 `truncated=True` |
+| `list_folders(conn)` | Graph `me/mailFolders`(`@odata.nextLink` 끝까지, 최상위 폴더) → `Folder(id, name, parent_id)` 목록 |
+| `delta(conn, folder, since=None)` → `DeltaPage(items, cursor, truncated)`, `ack_delta(conn, folder, cursor)` | Graph 폴더 `messages/delta`. 한 번 부르면 공급자 쪽 끝(deltaLink)까지 모든 쪽을 받아 한 묶음으로 돌려준다(쪽 상한 1000, 넘으면 `mailbox_bad_request`). `items` 는 머리만(`$select` 에 본문 없음 — 공급자 id·`Message-ID`·`conversationId`·보낸·받는 이·`In-Reply-To`·시각, 삭제 알림(`@removed`)은 건너뜀). `cursor` 는 앱이 쓰지 않는 한 덩어리 글(`<호출 시작 시각>\|<다음 시작점>`)이고 **`ack_delta` 가 쓰기 전까지 `cursors` 는 그대로**라 앱이 처리하다 실패하면 같은 메일을 다시 받는다(최소 한 번). `ack_delta` 는 줄 잠금 안에서 그 폴더 키만 `{link, ok_at}` 로 바꾸고 더 낡은 ack 는 되돌리지 않는다(끊은 줄은 `mailbox_disconnected`). 시작점이 없으면 `since`(앱이 폴더를 고른 시각)부터 — 안 주면 첫 호출 시각을 `cursors[폴더]={since}` 로 적어 두고 그 시각부터(ack 전 실패 뒤 다시 불러도 그 사이 메일을 잃지 않는다), 시작점이 있으면 `since` 는 쓰지 않는다. 시작점이 만료(410 `syncStateNotFound`)면 `max(cursors[폴더].ok_at, 지금−GAP_DAYS)` 부터 `receivedDateTime ge` 로 새 delta 를 열고, `ok_at` 이 그보다 오래면 `truncated=True`. 새로 연 delta 의 410 은 `mailbox_bad_request`. 저장된 시작점 주소는 Graph 출처의 `mailFolders/…/messages/delta` 만 따른다(그 밖은 `mailbox_bad_request`, 접근 토큰은 나가지 않는다) |
 | `find_dsn(conn, since)` | 받은편지함의 `report-type=delivery-status` 메일에서 원 메일 머리(받는 이·`In-Reply-To`·`Message-ID`)를 뽑는다 |
 | `find_sent(conn, to, in_reply_to, conversation_id, window)` | 보낸편지함의 시각 창 안 메일을 받는 이·`In-Reply-To`·`conversationId` 로 걸러 모두 돌려준다(판정은 앱) |
-| `get_message(conn, id)` *(작업자 추정)* | Graph `messages/{id}` 머리·본문 |
+| `get_message(conn, id)` *(작업자 추정)* | Graph `messages/{id}` → `Message(head, subject, body_type, body)` |
 
-읽기 함수(`send_mime` 말고 전부)는 `scopes` 에 `Mail.Read` 가 있는 Microsoft 줄만, 아니면 `FeatureUnavailable`(`mailbox_no_read`).
+읽기 함수(`send_mime` 말고 전부 — `ack_delta` 는 공급자를 안 불러 제외)는 `scopes` 에 `Mail.Read` 가 있는 Microsoft 줄만, 아니면 `FeatureUnavailable`(`mailbox_no_read`, 호출 없음). 그 앞에 줄이 이 테넌트 것인지(`NotFound`)·쓸 수 있는지(`needs_reconnect`·`disconnected` 는 `NotPermitted`)를 본다. 오류는 「오류 가름」 표 그대로(401 강제 갱신·Graph 403 `forbidden`·429/5xx/시간 초과 `Transient` — 읽기는 다시 해도 되므로 요청을 보낸 뒤 끊겨도 `Transient`).
 
 ## 입구 표
 
@@ -102,6 +102,5 @@
 - OAuth state 서명·기록을 slack 과 공용화.
 - `ensure_access` 는 `atomic(durable=True)`(바깥 트랜잭션 안 호출 거부).
 - `live_account_key` 유일 위반 `IntegrityError` → `account_taken`.
-- `ack_delta` 는 줄 잠금 안에서 그 폴더 키만 바꾼다.
 - 콜백 ⑤ 에서 `disconnected` 줄은 지금 `state_mismatch` 로 끝난다(토큰을 쓰지 않는 최소 막기). 전용 이유 `mailbox_not_allowed` 로 가르는 것은 후보.
 - 강제 갱신은 401 받은 접근 토큰이 줄의 것과 같을 때만.

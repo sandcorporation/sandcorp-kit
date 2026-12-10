@@ -101,6 +101,53 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+  /kit/mailbox/{id}/extend/:
+    post:
+      tags: [mailbox]
+      operationId: extendMailbox
+      summary: 메일함 범위 늘리기 시작(Mail.Read, 같은 계정만)
+      description: >-
+        Microsoft 연결에 받기 범위(`Mail.Read`)를 더한다. 요청 범위는 연결 줄의 `scopes` 에 `Mail.Read`. 콜백에서
+        다른 계정이면 `reason=account_mismatch`, 돌아온 범위에 `Mail.Read` 가 없으면 `reason=scope_missing`,
+        같은 계정이면 토큰·만료·`scopes` 를 쓰고 상태는 그대로(`needs_reconnect` 였으면 `connected` 로 돌아온다).
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/ConnectionId"
+      responses:
+        "200":
+          description: 공급자 동의 화면 주소
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authorize_url]
+                properties:
+                  authorize_url: {type: string}
+        "400":
+          description: Google 연결이거나 끊은 연결(`mailbox_not_allowed`)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          description: 로그인 없음
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403":
+          description: 스코프 `mailbox.manage` 없음 또는 CSRF 검사를 못 지남(`csrf_failed`)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "404":
+          description: 없는 연결 또는 다른 테넌트의 연결(`not_found`)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "501":
+          description: 공급자 설정이 없다(`feature_unavailable`)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /kit/mailbox/{id}/disconnect/:
     post:
       tags: [mailbox]

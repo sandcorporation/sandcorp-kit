@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import urllib.parse
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -19,7 +20,7 @@ from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.mailbox.models import MailConnection
 from sandcorp_kit.mailbox.outbound import use_network
-from sandcorp_kit.mailbox.service import send_mime
+from sandcorp_kit.mailbox.service import ack_delta, delta, list_folders, send_mime
 from sandcorp_kit.mailbox.testing import Account, FakeProviders
 from tests.people import login, member
 from tests.vectors import VECTORS
@@ -200,3 +201,92 @@ def test_consent_is_revoked_then_the_director_reconnects_and_finally_disconnects
                 send_mime(row, MIME)
             assert closed.value.code == "mailbox_disconnected"
     assert len(fakes.sent) == 1
+
+
+def test_director_adds_the_read_scope_then_polls_the_inbox_without_losing_mail() -> None:
+    """보내기만 연결한 메일함에 읽기 범위를 늘리면 폴더 목록·새 메일 머리를 받는다. 앱이 처리하기
+    전에 죽으면 같은 메일이 다시 오고, 8일 끊긴 뒤에는 7일치만 메워 `truncated` 로 알린다. Gmail
+    줄은 못 읽는다."""
+    from sandcorp_kit.core.errors import FeatureUnavailable
+
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
+    gina = Account("110169484474386276334", "gina.lee@example.com")
+    fakes = FakeProviders(VECTORS / "mailbox" / "recorded", {"adele": ADELE, "gina": gina})
+    director = login(member(hanbit, "director", "admin"))
+    clock = FixedClock()
+    inbox = "AAMkAGI2TG93AAA="
+
+    def post(path: str) -> Any:
+        return director.post(path, content_type="application/json", headers={"X-Tenant": "hanbit"})
+
+    def connect(provider: str, account: str) -> str:
+        started = director.post(
+            "/kit/mailbox/connect/",
+            {"provider": provider},
+            content_type="application/json",
+            headers={"X-Tenant": "hanbit"},
+        )
+        director.get(
+            "/kit/mailbox/oauth/callback/",
+            fakes.authorize(started.json()["authorize_url"], account=account),
+        )
+        with with_tenant(hanbit):
+            return MailConnection.objects.get(provider=provider).pk
+
+    with use_clock(clock), use_network(fakes.network):
+        line_id = connect("microsoft", "adele")
+        gmail_id = connect("google", "gina")
+        started = clock.at
+        with with_tenant(hanbit):
+            row = MailConnection.objects.get(pk=line_id)
+            with pytest.raises(FeatureUnavailable) as no_read:  # 보내기만 연결 — 아직 못 읽는다
+                list_folders(row)
+            assert no_read.value.code == "mailbox_no_read"
+
+        # 늘리기 — 다른 계정은 거절, 같은 계정이면 상태 그대로 Mail.Read 가 붙는다
+        extend = post(f"/kit/mailbox/{line_id}/extend/")
+        wrong = fakes.authorize(extend.json()["authorize_url"], account="gina")
+        assert (
+            "reason=account_mismatch"
+            in director.get("/kit/mailbox/oauth/callback/", wrong)["Location"]
+        )
+        extend = post(f"/kit/mailbox/{line_id}/extend/")
+        right = fakes.authorize(extend.json()["authorize_url"], account="adele")
+        assert director.get("/kit/mailbox/oauth/callback/", right)["Location"].endswith("connected")
+        assert (
+            post(f"/kit/mailbox/{gmail_id}/extend/").status_code == 400
+        )  # Gmail 줄은 늘릴 수 없다
+
+        fakes.put_folder("adele", inbox, "Inbox")
+        with with_tenant(hanbit):
+            row = MailConnection.objects.get(pk=line_id)
+            assert (row.status, "Mail.Read" in row.scopes) == ("connected", True)
+            assert [folder.name for folder in list_folders(row)] == ["Inbox"]
+
+            fakes.put_mail("adele", inbox, message_id="<r1@example.com>", received_at=started)
+            first = delta(row, inbox, since=started)
+            assert [head.message_id for head in first.items] == ["<r1@example.com>"]
+            again = delta(row, inbox, since=started)  # ack 전에 죽었다 — 같은 메일이 다시 온다
+            assert [head.message_id for head in again.items] == ["<r1@example.com>"]
+            ack_delta(row, inbox, again.cursor)
+            assert delta(row, inbox).items == ()
+
+            # 8일 끊긴 뒤 시작점이 만료 — 7일치만 메우고 알린다
+            clock.advance(8 * 86400)
+            fakes.expire_delta("adele", inbox)
+            fakes.put_mail(
+                "adele",
+                inbox,
+                message_id="<r2@example.com>",
+                received_at=started + timedelta(days=2),
+            )
+            page = delta(row, inbox)
+            assert ([head.message_id for head in page.items], page.truncated) == (
+                ["<r2@example.com>"],
+                True,
+            )
+
+            gmail = MailConnection.objects.get(pk=gmail_id)
+            with pytest.raises(FeatureUnavailable) as google:
+                delta(gmail, "INBOX")
+            assert google.value.code == "mailbox_no_read"

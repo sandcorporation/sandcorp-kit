@@ -6,8 +6,9 @@ Slot `mailbox.provider` 를 해석하는 곳도 여기뿐이다. 서비스는 �
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime
 
-from sandcorp_kit.mailbox.provider import Profile, Tokens
+from sandcorp_kit.mailbox.provider import DeltaChunk, Folder, Message, Profile, Tokens
 from sandcorp_kit.mailbox.slots import provider as provider_slot
 
 
@@ -36,6 +37,27 @@ class MailboxClient:
 
     def send_mime(self, provider: str, *, access_token: str, mime: bytes) -> str | None:
         return provider_slot.resolve().send_mime(provider, access_token=access_token, mime=mime)
+
+    def list_folders(self, provider: str, *, access_token: str) -> list[Folder]:
+        return provider_slot.resolve().list_folders(provider, access_token=access_token)
+
+    def delta_page(
+        self,
+        provider: str,
+        *,
+        access_token: str,
+        folder: str,
+        link: str | None,
+        since: datetime | None,
+    ) -> DeltaChunk:
+        return provider_slot.resolve().delta_page(
+            provider, access_token=access_token, folder=folder, link=link, since=since
+        )
+
+    def get_message(self, provider: str, *, access_token: str, message_id: str) -> Message:
+        return provider_slot.resolve().get_message(
+            provider, access_token=access_token, message_id=message_id
+        )
 
 
 client = MailboxClient()

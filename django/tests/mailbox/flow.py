@@ -48,6 +48,12 @@ def reconnect_start(client: Client, line_id: str, headers: Mapping[str, str] = H
     )
 
 
+def extend_start(client: Client, line_id: str, headers: Mapping[str, str] = HANBIT) -> Response:
+    return client.post(
+        f"/kit/mailbox/{line_id}/extend/", content_type="application/json", headers=headers
+    )
+
+
 def disconnect_post(client: Client, line_id: str, headers: Mapping[str, str] = HANBIT) -> Response:
     return client.post(
         f"/kit/mailbox/{line_id}/disconnect/", content_type="application/json", headers=headers

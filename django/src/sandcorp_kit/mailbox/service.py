@@ -2,9 +2,13 @@
 
 - `start_connect` — state 를 만들고 공급자 authorize 주소를 돌려준다.
 - `finish_callback` — 콜백 한 번: state 결속 → 교환 → 계정 식별 → 줄 쓰기. 보낼 주소를 돌려준다.
-- `start_reconnect`·`disconnect` — 같은 계정으로 다시 연결(콜백 ⑤ 의 reconnect 길)·끊기.
+- `start_reconnect`·`start_extend`·`disconnect` — 같은 계정으로 다시 연결·범위 늘리기(콜백 ⑤ 의
+  reconnect·extend 길)·끊기.
 - `ensure_access`·`send_mime` — 접근 토큰을 갖추고(줄 잠금 안 다시 읽기) 공급자를 부른다. 공급자
   오류는 「오류 가름」 표대로 전이(`mark_invalid`)·`Transient`·`Rejected` 로 나눈다.
+- `list_folders`·`delta`·`ack_delta`·`get_message` — 받기 길(`Mail.Read` 가 있는 Microsoft 줄만).
+  `delta` 는 시작점(`cursors`)을 쓰지 않고 `ack_delta` 가 앱이 처리한 뒤에야 쓴다 — ack 전에
+  실패하면 같은 쪽을 다시 받는다(최소 한 번).
 
 토큰·client secret 은 어떤 오류·감사·로그에도 싣지 않는다(공급자 오류는 상태·짧은 코드만).
 """
@@ -16,7 +20,8 @@ import hmac
 import logging
 import urllib.parse
 from collections.abc import Callable, Mapping, Sequence
-from datetime import timedelta
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 
 from django.db import IntegrityError, transaction
 from django.utils.crypto import salted_hmac
@@ -26,6 +31,7 @@ from sandcorp_kit.audit.security import record_security
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import current_tenant, with_tenant
 from sandcorp_kit.core.errors import (
+    FeatureUnavailable,
     KitError,
     NeedsHuman,
     NotFound,
@@ -37,6 +43,7 @@ from sandcorp_kit.core.events import emit
 from sandcorp_kit.core.ids import token_urlsafe
 from sandcorp_kit.core.outbound import OutboundFailed
 from sandcorp_kit.core.principal import Principal
+from sandcorp_kit.core.scoped import get_scoped
 from sandcorp_kit.mailbox import conf
 from sandcorp_kit.mailbox.client import client
 from sandcorp_kit.mailbox.events import CONNECTION_INVALIDATED
@@ -46,7 +53,13 @@ from sandcorp_kit.mailbox.models import (
     MailConnectState,
     Provider,
 )
-from sandcorp_kit.mailbox.provider import ProviderError, Tokens
+from sandcorp_kit.mailbox.provider import (
+    Folder,
+    Message,
+    MessageHead,
+    ProviderError,
+    Tokens,
+)
 from sandcorp_kit.mailbox.signals import connection_invalidated
 from sandcorp_kit.mailbox.states import CONNECTIONS
 from sandcorp_kit.perm.check import Denied, check, require
@@ -56,6 +69,7 @@ logger = logging.getLogger("sandcorp_kit.mailbox")
 
 AUDIT_CONNECTED = "mailbox.connected"
 AUDIT_RECONNECTED = "mailbox.reconnected"
+AUDIT_SCOPE_EXTENDED = "mailbox.scope_extended"
 AUDIT_DISCONNECTED = "mailbox.disconnected"
 AUDIT_INVALIDATED = "mailbox.invalidated"
 AUDIT_ACCOUNT_TAKEN = "mailbox.account_taken"
@@ -67,6 +81,8 @@ ACCESS_MARGIN = 60
 # 견줄 때는 앞 주소를 떼고 소문자로 맞춘다.
 MICROSOFT_CONNECT_SCOPES = ("openid", "offline_access", "User.Read", "Mail.Send")
 _MICROSOFT_REQUIRED = frozenset({"user.read", "mail.send"})
+# 받기(폴더 목록·delta·메일 읽기)에 필요한 범위 — 범위 늘리기로 받는다.
+MAIL_READ = "Mail.Read"
 _GRAPH_PREFIX = "https://graph.microsoft.com/"
 
 # Google 은 계정 식별에 ID 토큰(`openid email`)만 쓰고 보내기에 `gmail.send` 하나만 받는다.
@@ -163,6 +179,27 @@ def start_reconnect(principal: Principal, *, session_key: str | None, connection
         line.provider,
         intent=MailConnectState.Intent.RECONNECT,
         scopes=_reconnect_scopes(line),
+        connection=line,
+    )
+
+
+def start_extend(principal: Principal, *, session_key: str | None, connection_id: str) -> str:
+    """범위를 늘린다(`Mail.Read`) — `mailbox.manage`. Microsoft 줄만, 요청 범위는 줄의 `scopes` 에
+    `Mail.Read` 를 더한 것. 줄이 이 테넌트 것이 아니면 `NotFound`, Google 줄·끊은 줄은
+    `Rejected`(`mailbox_not_allowed`)."""
+    require(principal, SCOPE_MANAGE)
+    line = _own(connection_id)
+    if line.provider != Provider.MICROSOFT or line.status == MailConnection.Status.DISCONNECTED:
+        raise Rejected("이 연결은 범위를 늘릴 수 없다", code="mailbox_not_allowed")
+    scopes = _reconnect_scopes(line)
+    if MAIL_READ.lower() not in {item.lower() for item in scopes}:
+        scopes.append(MAIL_READ)
+    return _begin(
+        principal,
+        session_key,
+        line.provider,
+        intent=MailConnectState.Intent.EXTEND,
+        scopes=scopes,
         connection=line,
     )
 
@@ -279,7 +316,10 @@ def _exchange(row: MailConnectState, code: str) -> Tokens:
         raise _Failed(PROVIDER_ERROR) from None
     if not tokens.refresh_token:
         raise _Failed(PROVIDER_ERROR)
-    if not _granted(row.provider, tokens) >= _required(row.provider):
+    required = _required(row.provider)
+    if row.intent == MailConnectState.Intent.EXTEND:  # 늘리기는 `Mail.Read` 도 받아야 한다
+        required = required | {MAIL_READ.lower()}
+    if not _granted(row.provider, tokens) >= required:
         raise _Failed(SCOPE_MISSING)  # 토큰은 버린다(저장하지 않는다)
     return tokens
 
@@ -344,8 +384,8 @@ def _connect(row: MailConnectState, tokens: Tokens) -> MailConnection:
 
 
 def _reconnect(row: MailConnectState, tokens: Tokens) -> MailConnection:
-    """같은 계정이면 줄에 토큰·만료·`scopes` 를 쓴다(줄 잠금 안 — 갱신과 같은 줄을 동시에 쓰지
-    않는다). `needs_reconnect` 면 `reconnect` 간선으로 `connected` 로 돌아온다."""
+    """(`reconnect`·`extend` 가 같은 길) 같은 계정이면 줄에 토큰·만료·`scopes` 를 쓴다(줄 잠금 안 —
+    갱신과 같은 줄을 동시에 쓰지 않는다). `needs_reconnect` 면 `reconnect` 간선으로 돌아온다."""
     try:
         profile = client.profile(row.provider, tokens)
     except (ProviderError, OutboundFailed):
@@ -359,6 +399,7 @@ def _reconnect(row: MailConnectState, tokens: Tokens) -> MailConnection:
         if line.provider != row.provider or line.account_id != profile.account_id:
             raise _Failed(ACCOUNT_MISMATCH)
         old = line.status
+        held = {item.lower() for item in line.scopes}
         line.access_token = tokens.access_token
         line.refresh_token = tokens.refresh_token
         line.access_expires_at = now() + timedelta(seconds=tokens.expires_in)
@@ -369,12 +410,16 @@ def _reconnect(row: MailConnectState, tokens: Tokens) -> MailConnection:
                 MailConnection.objects, line.pk, "reconnect", reason="", reason_at=None
             )
             line.refresh_from_db(fields=["status", "reason", "reason_at"])
+        meta: dict[str, object] = {"provider": line.provider}
+        extend = row.intent == MailConnectState.Intent.EXTEND
+        if extend:
+            meta["added"] = [item for item in line.scopes if item.lower() not in held]
         record_change(
-            AUDIT_RECONNECTED,
+            AUDIT_SCOPE_EXTENDED if extend else AUDIT_RECONNECTED,
             target_type="mailbox_connection",
             target_id=line.pk,
             changes={"status": (old, line.status)},
-            meta={"provider": line.provider},
+            meta=meta,
         )
     return line
 
@@ -409,10 +454,8 @@ def finish_callback(
             tokens = _exchange(row, params["code"])
             if row.intent == MailConnectState.Intent.CONNECT:
                 connection = _connect(row, tokens)
-            elif row.intent == MailConnectState.Intent.RECONNECT:
+            else:  # reconnect·extend — 같은 계정이면 토큰·만료·scopes 를 쓴다
                 connection = _reconnect(row, tokens)
-            else:  # extend 는 길이 없다(G04)
-                raise _Failed(STATE_MISMATCH)
     except _Failed as failed:
         return _redirect({"mailbox": "error", "reason": failed.reason, **failed.extra})
     logger.info("mailbox connected id=%s", connection.pk)
@@ -547,6 +590,7 @@ def ensure_access(connection: MailConnection, *, force: bool = False) -> str:
             "access_token",
             "refresh_token",
             "access_expires_at",
+            "scopes",
             "status",
             "reason",
             "reason_at",
@@ -572,17 +616,203 @@ def send_mime(connection: MailConnection, mime: bytes) -> str | None:
 
     401 이면 갱신을 한 번 강제하고 같은 호출을 다시 한다 — 그래도 401 이면 `needs_reconnect`.
     요청을 보낸 뒤 시간 초과·끊김이면 효과를 모른다 — `NeedsHuman`(`mailbox_send_unknown`)."""
+    return _authorized(connection, lambda token: _send(connection, token, mime))
+
+
+def _authorized[T](connection: MailConnection, call: Callable[[str], T]) -> T:
+    """접근 토큰을 갖춰 `call` 을 부른다. 401 이면 갱신을 한 번 강제하고 같은 호출을 다시 한다 —
+    그래도 401 이면 `needs_reconnect`. 그 밖 공급자 오류는 「오류 가름」 표대로."""
     token = ensure_access(connection)
     try:
-        return _send(connection, token, mime)
+        return call(token)
     except ProviderError as error:
         if error.status != 401:
             raise _api_failure(connection, error) from None
     token = ensure_access(connection, force=True)
     try:
-        return _send(connection, token, mime)
+        return call(token)
     except ProviderError as error:
         raise _api_failure(connection, error) from None
+
+
+# --- 받기(Microsoft, `Mail.Read`) ---
+
+
+@dataclass(frozen=True, slots=True)
+class DeltaPage:
+    """`delta` 한 번의 결과 — `items`(머리만), `cursor`(앱이 처리한 뒤 `ack_delta` 에 넘긴다),
+    `truncated`(끊긴 기간이 `GAP_DAYS` 보다 길어 그 앞 메일을 못 받았다)."""
+
+    items: tuple[MessageHead, ...]
+    cursor: str = field(repr=False)
+    truncated: bool = False
+
+
+class _SyncGone(Exception):
+    """시작점이 만료됐다(Graph 410 `syncStateNotFound`)."""
+
+
+# 한 번에 따라가는 쪽 수의 상한 — 끝나지 않는 이어받기에 갇히지 않게.
+_MAX_PAGES = 1000
+
+
+def _no_read() -> FeatureUnavailable:
+    error = FeatureUnavailable("mailbox", "읽으려면 Microsoft 연결에 Mail.Read 가 있어야 한다")
+    error.code = "mailbox_no_read"
+    return error
+
+
+def _readable(connection: MailConnection) -> MailConnection:
+    """읽기 전에 — 이 테넌트의 연결이고 쓸 수 있고(`needs_reconnect`·끊김은 `NotPermitted`),
+    `Mail.Read` 가 있는 Microsoft 줄이다(아니면 `mailbox_no_read`). 줄을 DB 에서 다시 읽는다."""
+    _usable(connection)
+    line = MailConnection.objects.filter(pk=connection.pk).first()
+    if line is None:
+        raise NotFound(f"연결 {connection.pk} 이(가) 없다")
+    _usable(line)
+    if line.provider != Provider.MICROSOFT or MAIL_READ.lower() not in {
+        item.lower() for item in line.scopes
+    }:
+        raise _no_read()
+    return line
+
+
+def _read[T](connection: MailConnection, call: Callable[[str], T]) -> T:
+    """읽기 호출 — 시간 초과·끊김은 읽기라 다시 해도 되는 `Transient`."""
+
+    def guarded(token: str) -> T:
+        try:
+            return call(token)
+        except OutboundFailed:
+            raise _unavailable() from None
+
+    return _authorized(connection, guarded)
+
+
+def list_folders(connection: MailConnection) -> list[Folder]:
+    """Graph `me/mailFolders` — 끝까지 이어받은 최상위 폴더."""
+    line = _readable(connection)
+    return _read(
+        line,
+        lambda token: client.list_folders(line.provider, access_token=token),
+    )
+
+
+def get_message(connection: MailConnection, message_id: str) -> Message:
+    """Graph `messages/{id}` — 머리·제목·본문."""
+    line = _readable(connection)
+    return _read(
+        line,
+        lambda token: client.get_message(line.provider, access_token=token, message_id=message_id),
+    )
+
+
+def _stamp(moment: datetime) -> str:
+    return moment.astimezone(UTC).isoformat()
+
+
+def _cursor_entry(line: MailConnection, folder: str) -> dict[str, str]:
+    """DB 에 있는 그 폴더의 시작점 칸(`link`·`ok_at` 또는 `since`) — 부른 객체는 낡았을 수 있다."""
+    stored = MailConnection.objects.filter(pk=line.pk).values_list("cursors", flat=True).first()
+    entry = stored.get(folder) if isinstance(stored, dict) else None
+    return dict(entry) if isinstance(entry, dict) else {}
+
+
+def _remember_start(line: MailConnection, folder: str, moment: datetime) -> datetime:
+    """시작점이 없고 앱이 `since` 도 주지 않은 첫 호출 — 그 시각을 적어 둔다. 다음 호출(ack 전
+    실패)도 같은 시각부터 받아야 그 사이 메일을 잃지 않는다."""
+    with transaction.atomic():
+        locked = get_scoped(MailConnection, line.pk, lock=True)
+        entry = locked.cursors.get(folder)
+        if isinstance(entry, dict) and entry.get("since"):
+            return datetime.fromisoformat(str(entry["since"]))
+        locked.cursors = {**locked.cursors, folder: {"since": _stamp(moment)}}
+        locked.save(update_fields=["cursors"])
+    return moment
+
+
+def _walk(
+    line: MailConnection, folder: str, token: str, link: str | None, since: datetime | None
+) -> tuple[tuple[MessageHead, ...], str]:
+    """`link`(없으면 `since` 부터 새 delta)에서 시작해 시작점(deltaLink)이 나올 때까지 쪽을 모두
+    받는다. 410 은 `_SyncGone`."""
+    items: list[MessageHead] = []
+    for _ in range(_MAX_PAGES):
+        try:
+            chunk = client.delta_page(
+                line.provider, access_token=token, folder=folder, link=link, since=since
+            )
+        except ProviderError as error:
+            if error.status == 410:
+                raise _SyncGone from None
+            raise
+        items.extend(chunk.items)
+        if not chunk.next_link:
+            if not chunk.delta_link:  # 끝인데 시작점이 없다 — 공급자 응답이 틀렸다
+                raise ProviderError(200, "invalid_response")
+            return tuple(items), chunk.delta_link
+        link = chunk.next_link
+    raise Rejected("받을 쪽이 너무 많다", code="mailbox_bad_request")
+
+
+def delta(connection: MailConnection, folder: str, since: datetime | None = None) -> DeltaPage:
+    """폴더의 새 메일 머리를 받는다 — 공급자 쪽 끝까지 이어받은 한 묶음.
+
+    시작점(`cursors[folder]`)이 있으면 거기서부터. 없으면 `since`(앱이 폴더를 고른 시각, 기본 첫
+    호출 시각 — 적어 둔다)부터 `receivedDateTime ge` 로 연다. 시작점이 만료(410)면
+    `max(ok_at, 지금−GAP_DAYS)` 부터 메우고, `ok_at` 이 그보다 오래면 `truncated`. 시작점은
+    `ack_delta` 가 쓸 때까지 그대로다 — 앱이 처리하다 실패하면 같은 메일을 다시 받는다."""
+    line = _readable(connection)
+    fetched = now()
+    entry = _cursor_entry(line, folder)
+    link = entry.get("link") or None
+    start = since
+    if link is None and start is None:
+        stored = entry.get("since")
+        start = datetime.fromisoformat(stored) if stored else _remember_start(line, folder, fetched)
+    try:
+        items, new_link = _read(
+            line, lambda token: _walk(line, folder, token, link, start if link is None else None)
+        )
+        truncated = False
+    except _SyncGone:
+        if link is None:  # 새로 연 delta 가 410 — 시작점 문제가 아니다
+            raise Rejected("공급자가 delta 를 거부했다", code="mailbox_bad_request") from None
+        ok_at = entry.get("ok_at")
+        horizon = fetched - timedelta(days=conf.gap_days())
+        last = datetime.fromisoformat(ok_at) if ok_at else None
+        truncated = last is None or last < horizon
+        restart = horizon if last is None or truncated else last
+        try:
+            items, new_link = _read(line, lambda token: _walk(line, folder, token, None, restart))
+        except _SyncGone:
+            raise Rejected("공급자가 delta 를 거부했다", code="mailbox_bad_request") from None
+    return DeltaPage(items, f"{_stamp(fetched)}|{new_link}", truncated)
+
+
+def ack_delta(connection: MailConnection, folder: str, cursor: str) -> None:
+    """앱이 `delta` 의 메일을 처리한 뒤 그 폴더의 시작점·`ok_at`(그 호출을 시작한 시각)을 쓴다. 줄
+    잠금 안에서 그 폴더 키만 바꾼다 — 더 낡은 ack 는 시작점을 되돌리지 않는다."""
+    _usable(connection)
+    stamp, _, link = cursor.partition("|")
+    try:
+        fetched = datetime.fromisoformat(stamp)
+    except ValueError:
+        fetched = None
+    if fetched is None or fetched.tzinfo is None or not link:
+        raise Rejected("시작점이 올바르지 않다", code="invalid_args")
+    with transaction.atomic():
+        line = MailConnection.objects.select_for_update().filter(pk=connection.pk).first()
+        if line is None:
+            raise NotFound(f"연결 {connection.pk} 이(가) 없다")
+        if line.status == MailConnection.Status.DISCONNECTED:
+            raise _gone(line)
+        held = line.cursors.get(folder)
+        newer = isinstance(held, dict) and held.get("ok_at") and held.get("link")
+        if newer and datetime.fromisoformat(str(held["ok_at"])) > fetched:
+            return
+        line.cursors = {**line.cursors, folder: {"link": link, "ok_at": _stamp(fetched)}}
+        line.save(update_fields=["cursors"])
 
 
 # --- 끊기 ---

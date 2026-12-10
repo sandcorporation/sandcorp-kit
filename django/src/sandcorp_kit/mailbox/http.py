@@ -6,6 +6,7 @@
 |---|---|
 | `POST connect/` | 연결 시작 `{provider}` — `mailbox.manage`·세션 CSRF → 200 `{authorize_url}` |
 | `POST <id>/reconnect/` | 다시 연결 시작(같은 계정만) — connect 와 같다 → 200 `{authorize_url}` |
+| `POST <id>/extend/` | 범위 늘리기 시작(`Mail.Read`, Microsoft 줄만) → 200 `{authorize_url}` |
 | `POST <id>/disconnect/` | 끊기 — `mailbox.manage`·세션 CSRF → 200 `{id, status}` |
 | `GET oauth/callback/` | 공급자가 브라우저를 돌려보내는 콜백(하나) → 302 `RETURN_URL?mailbox=…` |
 
@@ -98,6 +99,24 @@ def router(principal_of: PrincipalOf) -> Router:
     )
     def reconnect(request: HttpRequest, connection_id: str) -> dict[str, str]:
         url = service.start_reconnect(
+            principal_of(request),
+            session_key=request.session.session_key,
+            connection_id=connection_id,
+        )
+        return {"authorize_url": url}
+
+    @routes.post(
+        "{connection_id}/extend/",
+        auth=manager,
+        throttle=[],
+        response={200: KitMailboxAuthorize, **errors(400, 401, 403, 404, 501)},
+        operation_id="extendMailbox",
+        url_name="kit-mailbox-extend",
+        summary="메일함 범위 늘리기 시작(Mail.Read, 같은 계정만)",
+        openapi_extra=headers(TENANT_HEADER),
+    )
+    def extend(request: HttpRequest, connection_id: str) -> dict[str, str]:
+        url = service.start_extend(
             principal_of(request),
             session_key=request.session.session_key,
             connection_id=connection_id,
