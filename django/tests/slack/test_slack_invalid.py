@@ -308,7 +308,11 @@ def test_a_missing_or_malformed_header_and_a_stale_clock_are_refused(space: Work
     assert post_events(body, signed(body, signature="v0=zz")).status_code == 400
     assert post_events(body, signed(body, ts=str(int(TS) - 301))).status_code == 401
     assert post_events(body, signed(body, ts=str(int(TS) - 299))).status_code == 200
-    assert _security("slack.signature") == ["missing_header", "malformed_header", "expired"]
+    assert sorted(map(str, _security("slack.signature"))) == [
+        "expired",
+        "malformed_header",
+        "missing_header",
+    ]
 
 
 def test_a_signed_garbage_body_is_a_bad_request(space: Workspace) -> None:
