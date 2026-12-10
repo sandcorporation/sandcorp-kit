@@ -259,6 +259,49 @@ def test_every_page_comes_in_one_delta_and_a_failure_midway_loses_nothing(box: M
     assert delta(box.line(), INBOX).items == ()
 
 
+def test_a_gap_over_the_page_cap_arrives_over_several_calls_without_loss(
+    box: Mailbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    start = box.clock.at
+    box.fakes.page_size = 2
+    monkeypatch.setattr("sandcorp_kit.mailbox.service._MAX_PAGES", 2)
+    for number in range(9):  # 쪽 5 개 — 한 호출은 두 쪽까지
+        box.mail(f"m{number}", start + timedelta(minutes=number))
+    seen: list[str] = []
+    more: list[bool] = []
+    for _ in range(5):
+        page = delta(box.line(), INBOX, since=start)
+        seen += ids(page.items)
+        more.append(page.more)
+        ack_delta(box.line(), INBOX, page.cursor)
+        if not page.more:
+            break
+        box.clock.advance(60)
+    assert seen == [f"<m{number}@example.com>" for number in range(9)]
+    assert more == [True, True, False]
+    assert delta(box.line(), INBOX).items == ()
+
+
+def test_a_partial_ack_does_not_move_ok_at_and_a_410_midway_refills_from_it(
+    box: Mailbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    start = box.clock.at
+    box.fakes.page_size = 2
+    monkeypatch.setattr("sandcorp_kit.mailbox.service._MAX_PAGES", 1)
+    for number in range(4):
+        box.mail(f"m{number}", start + timedelta(minutes=number))
+    first = delta(box.line(), INBOX, since=start)
+    assert first.more is True
+    ack_delta(box.line(), INBOX, first.cursor)
+    held = box.cursors()[INBOX]
+    assert held["ok_at"] == start.isoformat()  # 끝나지 않은 묶음 — 아래 경계 그대로
+    box.fakes.expire_delta("adele", INBOX)
+    box.clock.advance(3600)
+    page = delta(box.line(), INBOX)
+    assert page.truncated is False
+    assert ids(page.items)[:2] == ["<m0@example.com>", "<m1@example.com>"]  # 앞쪽부터 다시 메운다
+
+
 def test_folders_keep_their_own_start_points(box: Mailbox) -> None:
     start = box.clock.at
     box.mail("in", start + timedelta(minutes=1))

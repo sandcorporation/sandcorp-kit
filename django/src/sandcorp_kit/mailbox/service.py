@@ -641,18 +641,20 @@ def _authorized[T](connection: MailConnection, call: Callable[[str], T]) -> T:
 @dataclass(frozen=True, slots=True)
 class DeltaPage:
     """`delta` 한 번의 결과 — `items`(머리만), `cursor`(앱이 처리한 뒤 `ack_delta` 에 넘긴다),
-    `truncated`(끊긴 기간이 `GAP_DAYS` 보다 길어 그 앞 메일을 못 받았다)."""
+    `truncated`(끊긴 기간이 `GAP_DAYS` 보다 길어 그 앞 메일을 못 받았다), `more`(쪽 상한에서
+    멈췄다 — 처리하고 `ack_delta` 한 뒤 다시 부르면 이어 받는다)."""
 
     items: tuple[MessageHead, ...]
     cursor: str = field(repr=False)
     truncated: bool = False
+    more: bool = False
 
 
 class _SyncGone(Exception):
     """시작점이 만료됐다(Graph 410 `syncStateNotFound`)."""
 
 
-# 한 번에 따라가는 쪽 수의 상한 — 끝나지 않는 이어받기에 갇히지 않게.
+# 한 호출이 따라가는 쪽 수의 상한 — 넘으면 거기까지만 돌려주고(`more`) 다음 호출이 이어 받는다.
 _MAX_PAGES = 1000
 
 
@@ -733,9 +735,10 @@ def _remember_start(line: MailConnection, folder: str, moment: datetime) -> date
 
 def _walk(
     line: MailConnection, folder: str, token: str, link: str | None, since: datetime | None
-) -> tuple[tuple[MessageHead, ...], str]:
-    """`link`(없으면 `since` 부터 새 delta)에서 시작해 시작점(deltaLink)이 나올 때까지 쪽을 모두
-    받는다. 410 은 `_SyncGone`."""
+) -> tuple[tuple[MessageHead, ...], str, bool]:
+    """`link`(없으면 `since` 부터 새 delta)에서 시작해 시작점(deltaLink)이 나올 때까지, 또는 쪽
+    상한까지 받는다. `(머리, 다음 주소, 끝났나)` — 못 끝냈으면 주소는 이어받기(nextLink). 410 은
+    `_SyncGone`."""
     items: list[MessageHead] = []
     for _ in range(_MAX_PAGES):
         try:
@@ -750,9 +753,9 @@ def _walk(
         if not chunk.next_link:
             if not chunk.delta_link:  # 끝인데 시작점이 없다 — 공급자 응답이 틀렸다
                 raise ProviderError(200, "invalid_response")
-            return tuple(items), chunk.delta_link
+            return tuple(items), chunk.delta_link, True
         link = chunk.next_link
-    raise Rejected("받을 쪽이 너무 많다", code="mailbox_bad_request")
+    return tuple(items), link or "", False
 
 
 def delta(connection: MailConnection, folder: str, since: datetime | None = None) -> DeltaPage:
@@ -770,11 +773,13 @@ def delta(connection: MailConnection, folder: str, since: datetime | None = None
     if link is None and start is None:
         stored = entry.get("since")
         start = datetime.fromisoformat(stored) if stored else _remember_start(line, folder, fetched)
+    # 못 끝낸 묶음의 시작점에 붙이는 시각 — 아직 못 받은 메일의 아래 경계(410 뒤 메움의 기준).
+    floor = (start or fetched) if link is None else datetime.fromisoformat(entry.get("ok_at") or _stamp(fetched))
+    truncated = False
     try:
-        items, new_link = _read(
+        items, new_link, done = _read(
             line, lambda token: _walk(line, folder, token, link, start if link is None else None)
         )
-        truncated = False
     except _SyncGone:
         if link is None:  # 새로 연 delta 가 410 — 시작점 문제가 아니다
             raise Rejected("공급자가 delta 를 거부했다", code="mailbox_bad_request") from None
@@ -783,11 +788,15 @@ def delta(connection: MailConnection, folder: str, since: datetime | None = None
         last = datetime.fromisoformat(ok_at) if ok_at else None
         truncated = last is None or last < horizon
         restart = horizon if last is None or truncated else last
+        floor = restart
         try:
-            items, new_link = _read(line, lambda token: _walk(line, folder, token, None, restart))
+            items, new_link, done = _read(
+                line, lambda token: _walk(line, folder, token, None, restart)
+            )
         except _SyncGone:
             raise Rejected("공급자가 delta 를 거부했다", code="mailbox_bad_request") from None
-    return DeltaPage(items, f"{_stamp(fetched)}|{new_link}", truncated)
+    stamp = _stamp(fetched if done else floor)
+    return DeltaPage(items, f"{stamp}|{new_link}", truncated, more=not done)
 
 
 def ack_delta(connection: MailConnection, folder: str, cursor: str) -> None:

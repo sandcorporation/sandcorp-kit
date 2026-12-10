@@ -150,10 +150,17 @@ def test_extend_of_a_needs_reconnect_line_brings_it_back(
         CONNECTIONS.transition_or_raise(
             MailConnection.objects, old.pk, "mark_invalid", reason="invalid_grant"
         )
+    # 다른 계정이면 거부 — 줄은 needs_reconnect 그대로
+    assert extend(manager, fakes, old, account="bob") == failed("account_mismatch")
+    still = the_line()
+    assert (still.status, still.reason) == ("needs_reconnect", "invalid_grant")
+    assert still.scopes == old.scopes
+    # 같은 계정이면 reconnect 간선으로 connected 로 돌아온다
     assert extend(manager, fakes, old) == CONNECTED
     line = the_line()
     assert (line.status, line.reason, line.reason_at) == ("connected", "", None)
     assert "Mail.Read" in line.scopes
+    assert line.live_account_key == old.live_account_key
 
 
 def test_another_account_is_refused_and_nothing_is_written(
