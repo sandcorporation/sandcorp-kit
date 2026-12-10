@@ -161,3 +161,26 @@ def test_owner_cannot_drop_self_nor_be_disabled_by_director(academy: Academy) ->
     response = _send(owner, "post", f"/kit/perm/members/{academy.director.pk}/disable/", "o-dis")
     assert response.json() == {"membership": academy.director.pk, "status": "disabled"}  # type: ignore[attr-defined]
     assert director.get("/api/bookings", headers=HANBIT).status_code == 403
+
+
+def test_disabled_director_is_restored_by_owner_only(academy: Academy) -> None:
+    owner, teacher, director = login(academy.owner), login(academy.teacher), login(academy.director)
+    byeol = Tenant.objects.create(slug="byeol", name="별빛 학원")
+    outsider = login(member(byeol, "byeol-owner", "owner"))
+    url = f"/kit/perm/members/{academy.director.pk}/enable/"
+    assert _send(owner, "post", f"/kit/perm/members/{academy.director.pk}/disable/", "o-dis")
+    assert director.get("/api/bookings", headers=HANBIT).status_code == 403
+
+    response = _send(teacher, "post", url, "t-enable")
+    assert _denied(response, "t-enable") == (403, "insufficient_scope", "member.manage", "scope")
+    response = outsider.post(url, headers={"X-Tenant": "byeol", "X-Request-ID": "b-enable"})
+    assert response.status_code == 404
+    assert director.get("/api/bookings", headers=HANBIT).status_code == 403
+
+    response = _send(owner, "post", url, "o-enable")
+    assert response.json() == {"membership": academy.director.pk, "status": "active"}  # type: ignore[attr-defined]
+    assert director.get("/api/bookings", headers=HANBIT).status_code == 200
+    rows = AuditEvent.objects.filter(action="perm.membership.enabled")
+    assert [(r.target_id, r.changes) for r in rows] == [
+        (str(academy.director.pk), {"status": ["disabled", "active"]})
+    ]

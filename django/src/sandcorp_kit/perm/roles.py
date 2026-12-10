@@ -1,4 +1,4 @@
-"""역할 서비스 — 복제·고치기·배정·해제·멤버십 비활성(spec/modules/perm.md 「보호 규칙」).
+"""역할 서비스 — 복제·고치기·배정·해제·멤버십 비활성·되살리기(spec/modules/perm.md 「보호 규칙」).
 
 보호 규칙은 권한 상승 경계다. 어기면 403 `role_protected` 와 보안 기록(action=동작 스코프,
 reason=규칙 이름)을 남긴다. 규칙을 보는 순서(여럿 걸리면 앞의 것):
@@ -149,13 +149,13 @@ def _is_owner(principal: Principal) -> bool:
     return _holds_owner(principal.membership_id)
 
 
-def _holds_owner(membership_id: int) -> bool:
-    return RoleAssignment.objects.filter(
-        membership_id=membership_id,
-        membership__status=Membership.Status.ACTIVE,
-        role__tenant__isnull=True,
-        role__key=OWNER,
-    ).exists()
+def _holds_owner(membership_id: int, *, active_only: bool = True) -> bool:
+    rows = RoleAssignment.objects.filter(
+        membership_id=membership_id, role__tenant__isnull=True, role__key=OWNER
+    )
+    if active_only:
+        rows = rows.filter(membership__status=Membership.Status.ACTIVE)
+    return rows.exists()
 
 
 def _holds(principal: Principal, role: Role) -> bool:
@@ -296,27 +296,48 @@ def unassign_role(principal: Principal, membership_id: int, key: str) -> list[st
 
 
 def disable_membership(principal: Principal, membership_id: int) -> Membership:
-    """멤버십을 `disabled` 로. owner 멤버십이면 ④·⑤ 가 걸린다."""
+    """멤버십을 `disabled` 로. owner 멤버십이면 ④·⑤ 가 걸린다. 이미 `disabled` 면 그대로."""
+    return _set_membership_status(principal, membership_id, Membership.Status.DISABLED)
+
+
+def enable_membership(principal: Principal, membership_id: int) -> Membership:
+    """`disabled` 멤버십을 `active` 로 되살린다. 다음 요청부터 테넌트 문지기를 지난다.
+
+    `disable_membership` 과 같은 입구 — `member.manage`, ② 자기 자신, ④ owner 멤버십은 owner 만
+    (⑤ 는 활성 owner 가 늘기만 하므로 걸리지 않는다). `disabled` 가 아니면(이미 활성이거나 초대
+    중이면) 그대로 돌려주고 감사 행을 남기지 않는다.
+    """
+    return _set_membership_status(principal, membership_id, Membership.Status.ACTIVE)
+
+
+def _set_membership_status(
+    principal: Principal, membership_id: int, target: Membership.Status
+) -> Membership:
+    """`disable_membership`·`enable_membership` 의 한 입구. 권한·보호 규칙·감사 행이 여기 한 곳."""
+    disabling = target == Membership.Status.DISABLED
     require(principal, MEMBER_MANAGE)
     with _recorded(), transaction.atomic():
         membership = find_membership(membership_id)
         owner = Role.objects.filter(tenant__isnull=True, key=OWNER).first()
         if _is_self(principal, membership):
             raise _Violation("self_role", MEMBER_MANAGE, role=owner, membership=membership)
-        if owner is not None and _holds_owner(membership.pk):
+        # 비활성 owner 도 owner 몫이다 — 되살리는 쪽은 상태와 무관하게 owner 배정을 본다.
+        if owner is not None and _holds_owner(membership.pk, active_only=disabling):
             if not _is_owner(principal):
                 raise _Violation("owner_only", MEMBER_MANAGE, role=owner, membership=membership)
-            _guard_last_owner(MEMBER_MANAGE, membership, owner)
-        if membership.status != Membership.Status.DISABLED:
-            before = membership.status
-            membership.status = Membership.Status.DISABLED
-            membership.save(update_fields=["status"])
-            record_change(
-                "perm.membership.disabled",
-                target_type="membership",
-                target_id=membership.pk,
-                changes={"status": [before, membership.status]},
-            )
+            if disabling:
+                _guard_last_owner(MEMBER_MANAGE, membership, owner)
+        before = membership.status
+        if (before == Membership.Status.DISABLED) == disabling:
+            return membership  # 끄는데 이미 꺼졌거나, 켜는데 꺼진 것이 아니다 — 그대로
+        membership.status = target
+        membership.save(update_fields=["status"])
+        record_change(
+            "perm.membership.disabled" if disabling else "perm.membership.enabled",
+            target_type="membership",
+            target_id=membership.pk,
+            changes={"status": [before, membership.status]},
+        )
         return membership
 
 

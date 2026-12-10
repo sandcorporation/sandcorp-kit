@@ -36,7 +36,7 @@ SANDCORP_KIT = {
 - **보유**: `*`, `<자원>.*`, 그 스코프 자신 중 하나를 가지면 가진 것이다. 자원 이름은 마디로 비교한다(`book.*` 는 `booking.read` 를 덮지 않는다).
 - **덮음(위임 상한)**: 패턴 `p` 를 덮는 것은 `*`, `p` 자신, 그리고 `p` 가 `<자원>.…` 일 때 `<자원>.*`. `booking.*` 는 `booking.read`+`booking.update` 로 덮이지 않는다(뒤에 생길 동작까지 주는 것이므로).
 - **교집합**: 두 집합의 패턴 짝마다 한쪽이 다른 쪽을 덮으면 좁은 쪽을 남긴다. 결과와 역할 스코프는 다른 패턴이 덮는 패턴을 뺀 꼴로 저장한다.
-- 키트 자신의 스코프: `role.read`(역할 목록), `role.manage`(복제·편집), `member.manage`(배정·해제·멤버십 비활성), `audit.read`(감사 타임라인, audit 모듈).
+- 키트 자신의 스코프: `role.read`(역할 목록), `role.manage`(복제·편집), `member.manage`(배정·해제·멤버십 비활성·되살리기), `audit.read`(감사 타임라인, audit 모듈).
 
 ## 데이터 모델
 
@@ -138,8 +138,8 @@ class OwnCourseOnly:
 | 순서 | 규칙(`reason`) | 걸리는 동작 | 내용 |
 |---|---|---|---|
 | 1 | `global_role` ③ | 고치기 | 전역(`tenant=null`)·기본(`system`) 역할은 고치지 못한다. 복제해서 쓴다 |
-| 2 | `self_role` ② | 배정·해제·비활성·고치기 | 자기 멤버십(같은 `user_id`)의 배정·해제·비활성, 자기가 가진 역할 고치기 |
-| 3 | `owner_only` ④ | 배정·해제·비활성 | owner 역할의 배정·해제, owner 멤버십의 비활성은 owner 만 |
+| 2 | `self_role` ② | 배정·해제·비활성·되살리기·고치기 | 자기 멤버십(같은 `user_id`)의 배정·해제·비활성·되살리기, 자기가 가진 역할 고치기 |
+| 3 | `owner_only` ④ | 배정·해제·비활성·되살리기 | owner 역할의 배정·해제, owner 멤버십의 비활성·되살리기는 owner 만 |
 | 4 | `delegation_ceiling` ① | 배정·복제·고치기 | 배정할 역할·복제할 원본·고친 결과의 스코프가 편집자 실효 스코프로 **덮여야** 한다 |
 | 5 | `last_owner` ⑤ | owner 해제·owner 비활성 | 테넌트의 owner 배정 행을 모두 `SELECT … FOR UPDATE`(pk 순, JOIN 없이)로 잠근 뒤, 대상을 뺀 활성 owner 가 0 이면 거부. owner 둘이 동시에 서로 강등해도 하나만 성공 |
 
@@ -160,6 +160,7 @@ class OwnCourseOnly:
 | 복제 | `perm.role.created` | `role` | `key`·`scopes`(`[null, 값]`), `meta.from` |
 | 고치기 | `perm.role.updated` | `role` | 바뀐 `scopes`·`name` |
 | 멤버십 비활성 | `perm.membership.disabled` | `membership` | `status` (신호 없음) |
+| 멤버십 되살리기 | `perm.membership.enabled` | `membership` | `status` (신호 없음) |
 
 ## 데모
 
