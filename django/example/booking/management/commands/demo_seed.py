@@ -169,13 +169,19 @@ def _seed_mailbox(tenant: Tenant) -> None:
     """한빛이 Microsoft 메일함 하나(가짜 토큰)를 연결한 상태, 그리고 다른 테넌트(다솜)가
     가짜 서버의 `taken` 계정을 이미 연결해 둔 상태 — 검토 환경의 「다른 테넌트 계정」 길이 이
     줄 때문에 `account_taken` 으로 돌아온다. 토큰은 어느 공급자에도 없다. 줄이 있으면 건너뛴다."""
+    from sandcorp_kit.mailbox import conf as mailbox_conf
     from sandcorp_kit.mailbox import fake_server
     from sandcorp_kit.mailbox.models import MailConnection
 
+    # 검토 환경(`ENDPOINTS` 가 가짜 서버를 가리킬 때)에서만 — 공개 데모는 테넌트 하나(한빛)만 둔다.
+    if not mailbox_conf.endpoint_overrides():
+        return
     with with_tenant(tenant):
         if MailConnection.objects.exists():
             return
     other, _ = Tenant.objects.get_or_create(slug="dasom", defaults={"name": "다솜 학원"})
+    with with_tenant(other):  # 점검 inquiry_template 은 모든 테넌트에 알림 템플릿을 요구한다
+        install_templates()
     moment = now()
     for owner, address, account_id in (
         (tenant, "desk@example.com", "00000000-0000-4000-8000-0000000000a1"),
