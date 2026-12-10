@@ -7,7 +7,8 @@
 
 공급자는 authorize 주소의 호스트로 가른다(Microsoft·Google 계정을 한 `accounts` 에 둔다 — Google 의
 `sub` 가 `account_id`, `email` 이 `mail`). 응답 모양은 녹화 고정본
-(`spec/vectors/mailbox/recorded/{microsoft,google}/`)이고, 값만 호출마다 채운다.
+(`RECORDED` = 패키지의 `recorded/{microsoft,google}/`, 원본 `spec/vectors/mailbox/recorded/`)이고,
+값만 호출마다 채운다.
 `tamper` 는 다음 응답 하나를 바꾼다: `token_scope`(허락 범위 문자열), `token_error`(상태),
 `token_error_code`(토큰 끝점 400 의 오류 코드 — `consent_required`·`AADSTS65001` …), `me_status`,
 `send_status`(상태 하나 또는 차례로 쓸 목록), `send_reason`(Gmail 오류의 `reason`),
@@ -16,8 +17,9 @@
 `id_token`(통째로 바꿈). `revoked` 는 철회 호출을 받은 계정, `token_calls` 는 토큰 끝점 호출 수,
 `on_refresh` 는 갱신 요청을 받은 순간 부르는 갈고리.
 
-받기(Graph `Mail.Read`): 계정마다 폴더·메일을 둔다 — `put_folder(account, id, name)`·
-`put_mail(account, folder, message_id=…, received_at=…, …)`(공급자 id 를 돌려준다)·
+받기(Graph `Mail.Read`): 계정마다 폴더·메일을 둔다 —
+`put_folder(account, id, name, parent=…, kind=…)`(`parent` 는 하위 폴더, `kind` 는 잘 알려진
+폴더 이름)·`put_mail(account, folder, message_id=…, received_at=…, …)`(공급자 id 를 돌려준다)·
 `remove_mail`(delta 에 `@removed` 로 나온다)·`expire_delta(account, folder)`(그 폴더의 이전 시작점이
 모두 410 `syncStateNotFound`). `page_size` 는 delta 한 쪽의 메일 수. 읽기 요청 한 번을 바꾸는
 tamper: `read_status`(상태 하나 또는 차례로 쓸 목록 — 401·403·429·503 …), `graph_code`(그 오류의
@@ -34,7 +36,7 @@ import email.utils
 import json
 import re
 import urllib.parse
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -45,6 +47,7 @@ from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.outbound import Network
 from sandcorp_kit.core.outbound.testing import FakeNetwork, FakeReply, Handler
 from sandcorp_kit.core.outbound.wire import Request
+from sandcorp_kit.mailbox.provider import FOLDER_KINDS
 from sandcorp_kit.mailbox.providers import FakeProvider
 
 FAKE_PUBLIC_IP = "93.184.215.14"
@@ -88,14 +91,23 @@ class SentMail:
 @dataclass(slots=True)
 class _Folder:
     name: str
-    parent: str = ""
+    parent: str = (
+        ""  # 상위 폴더 id — 비면 최상위(Graph 에서는 사서함 뿌리 `ROOT_FOLDER_ID` 가 부모)
+    )
+    kind: str | None = None  # 잘 알려진 폴더 이름(`provider.FOLDER_KINDS`) — 표시 이름과 무관하다
     mails: list[dict[str, object]] = field(default_factory=list)
     epoch: int = 0
 
 
+# 녹음 고정본(공급자 응답을 문서 예시 꼴로 적은 JSON) — 휠에 실려 가고, 원본은
+# `spec/vectors/mailbox/recorded/` 다(같은지는 `tests/mailbox/test_mailbox_recorded.py` 가 지킨다).
+RECORDED = Path(__file__).resolve().parent / "recorded"
+ROOT_FOLDER_ID = "AAMkAGI2THVSAAA="  # 녹음 고정본의 사서함 뿌리 폴더(최상위 폴더의 부모)
 _GRAPH_MAIL_READ = "https://graph.microsoft.com/mail.read"
 _SEND_SCOPES = frozenset({"Mail.Send", "https://www.googleapis.com/auth/gmail.send"})
 _LIST_PATH = re.compile(r"^/v1\.0/me/mailFolders/(inbox|sentitems)/messages$")
+_CHILDREN_PATH = re.compile(r"^/v1\.0/me/mailFolders/([^/()']+)/childFolders$")
+_WELL_KNOWN_PATH = re.compile(r"^/v1\.0/me/mailFolders/(\w+)$")
 _WINDOW = re.compile(r"(\w+) ge (\S+)(?: and \w+ le (\S+))?")
 _DELTA_PATH = re.compile(r"^/v1\.0/me/mailFolders(?:/([^/()']+)|\('([^/()']+)'\))/messages/delta$")
 
@@ -120,6 +132,7 @@ class FakeProviders:
         *,
         net: FakeNetwork | None = None,
     ) -> None:
+        """`recorded` 는 보통 `RECORDED`(패키지에 실린 녹음 고정본)."""
         self.net = net or FakeNetwork()
         self.accounts = dict(accounts)
         folder = recorded / "microsoft"
@@ -132,6 +145,8 @@ class FakeProviders:
                 "token-consent-revoked",
                 "send-error",
                 "mail-folders",
+                "child-folders",
+                "folder-not-found",
                 "message",
                 "delta-gone",
             )
@@ -163,6 +178,8 @@ class FakeProviders:
         _serve(self.net, f"{graph}/v1.0/me", self._me_handler)
         _serve(self.net, f"{graph}/v1.0/me/sendMail", self._send_handler)
         _serve(self.net, f"{graph}/v1.0/me/mailFolders", self._folders_handler)
+        for well_known in FOLDER_KINDS:
+            _serve(self.net, f"{graph}/v1.0/me/mailFolders/{well_known}", self._well_known_handler)
         for well_known in ("inbox", "sentitems"):
             _serve(
                 self.net, f"{graph}/v1.0/me/mailFolders/{well_known}/messages", self._list_handler
@@ -240,9 +257,24 @@ class FakeProviders:
 
     # ── 받은편지함 꾸미기(시험이 쓴다) ──
 
-    def put_folder(self, account: str, folder_id: str, name: str = "Inbox") -> None:
-        """그 계정에 폴더를 만든다(delta 주소 둘 — 시작과 Graph 가 돌려주는 괄호 꼴 — 도 연다)."""
-        self.folders.setdefault(self.accounts[account], {})[folder_id] = _Folder(name)
+    def put_folder(
+        self,
+        account: str,
+        folder_id: str,
+        name: str = "Inbox",
+        *,
+        parent: str = "",
+        kind: str | None = None,
+    ) -> None:
+        """그 계정에 폴더를 만든다(delta·`childFolders` 주소도 연다). `parent` 가 있으면 그 폴더의
+        하위 폴더(먼저 만들어 둔 폴더여야 한다), `kind` 는 잘 알려진 폴더 이름 — 표시 이름과
+        무관하게 `mailFolders/<이름>` 조회가 이 폴더를 가리킨다."""
+        mine = self.folders.setdefault(self.accounts[account], {})
+        if parent and parent not in mine:
+            raise ValueError(f"상위 폴더 {parent!r} 가 없다 — 먼저 만든다")
+        if kind is not None and kind not in FOLDER_KINDS:
+            raise ValueError(f"kind 는 {FOLDER_KINDS} 중 하나: {kind!r}")
+        mine[folder_id] = _Folder(name, parent, kind)
         graph = FakeProvider.endpoints["graph"]
         quoted = urllib.parse.quote(folder_id, safe="")
         _serve(
@@ -252,6 +284,9 @@ class FakeProviders:
             self.net,
             f"{graph}/v1.0/me/mailFolders('{folder_id}')/messages/delta",
             self._delta_handler,
+        )
+        _serve(
+            self.net, f"{graph}/v1.0/me/mailFolders/{quoted}/childFolders", self._children_handler
         )
 
     def put_mail(
@@ -269,8 +304,13 @@ class FakeProviders:
         body: str = "안녕하세요",
         content_type: str | None = None,
         raw: bytes | None = None,
+        headers: Sequence[tuple[str, str]] = (),
+        sender_name: str | None = None,
     ) -> str:
-        """폴더에 메일 한 통 — 공급자 id 를 돌려준다. `message_id` 는 `Message-ID`."""
+        """폴더에 메일 한 통 — 공급자 id 를 돌려준다. `message_id` 는 `Message-ID`.
+
+        `headers` 는 `Message-ID`·`In-Reply-To`·`Content-Type` 뒤에 그 순서대로 더하는 임의
+        머리(이름·값), `sender_name` 은 보낸 이의 표시 이름(안 주면 녹화본의 이름)."""
         self._mail_seq += 1
         provider_id = f"AAMkAGI2TG{self._mail_seq:04d}="
         row = json.loads(json.dumps(self.recorded["message"]))
@@ -282,13 +322,16 @@ class FakeProviders:
             conversationId=conversation_id,
         )
         row["from"]["emailAddress"]["address"] = sender
+        if sender_name is not None:
+            row["from"]["emailAddress"]["name"] = sender_name
         row["toRecipients"] = [{"emailAddress": {"address": item}} for item in to]
-        headers = [{"name": "Message-ID", "value": message_id}]
+        rows = [{"name": "Message-ID", "value": message_id}]
         if in_reply_to is not None:
-            headers.append({"name": "In-Reply-To", "value": in_reply_to})
+            rows.append({"name": "In-Reply-To", "value": in_reply_to})
         if content_type is not None:
-            headers.append({"name": "Content-Type", "value": content_type})
-        row["internetMessageHeaders"] = headers
+            rows.append({"name": "Content-Type", "value": content_type})
+        rows.extend({"name": name, "value": value} for name, value in headers)
+        row["internetMessageHeaders"] = rows
         row["body"]["content"] = body
         self.folders[self.accounts[account]][folder_id].mails.append(row)
         graph = FakeProvider.endpoints["graph"]
@@ -706,14 +749,21 @@ class FakeProviders:
             return _reply(403, {"error": {"code": "ErrorAccessDenied", "message": "Access denied"}})
         return who
 
-    def _folders_handler(self, request: Request) -> FakeReply:
-        gate = self._read_gate(request)
-        if isinstance(gate, FakeReply):
-            return gate
+    @staticmethod
+    def _folder_row(mine: Mapping[str, _Folder], key: str) -> dict[str, object]:
+        found = mine[key]
+        return {
+            "id": key,
+            "displayName": found.name,
+            "parentFolderId": found.parent or ROOT_FOLDER_ID,
+            "childFolderCount": sum(1 for other in mine.values() if other.parent == key),
+        }
+
+    def _folder_page(self, gate: Account, request: Request, parent: str, link: str) -> FakeReply:
+        """`parent` 아래 폴더들 — `page_size` 씩 `@odata.nextLink`(`$skip`)로 나눈다."""
         mine = self.folders.get(gate, {})
         rows = [
-            {"id": key, "displayName": found.name, "parentFolderId": found.parent}
-            for key, found in mine.items()
+            self._folder_row(mine, key) for key, found in mine.items() if found.parent == parent
         ]
         query = dict(urllib.parse.parse_qsl(request.target.partition("?")[2]))
         start = int(query.get("$skip", "0"))
@@ -723,9 +773,41 @@ class FakeProviders:
             "value": rows[start : start + size],
         }
         if start + size < len(rows):
-            graph = FakeProvider.endpoints["graph"]
-            body["@odata.nextLink"] = f"{graph}/v1.0/me/mailFolders?$skip={start + size}"
+            body["@odata.nextLink"] = f"{link}?$skip={start + size}"
         return _reply(200, body)
+
+    def _folders_handler(self, request: Request) -> FakeReply:
+        gate = self._read_gate(request)
+        if isinstance(gate, FakeReply):
+            return gate
+        graph = FakeProvider.endpoints["graph"]
+        return self._folder_page(gate, request, "", f"{graph}/v1.0/me/mailFolders")
+
+    def _children_handler(self, request: Request) -> FakeReply:
+        gate = self._read_gate(request)
+        if isinstance(gate, FakeReply):
+            return gate
+        found = _CHILDREN_PATH.match(request.target.partition("?")[0])
+        assert found is not None
+        quoted = found.group(1)
+        if urllib.parse.unquote(quoted) not in self.folders.get(gate, {}):
+            return _reply(404, self.recorded["folder-not-found"])
+        graph = FakeProvider.endpoints["graph"]
+        link = f"{graph}/v1.0/me/mailFolders/{quoted}/childFolders"
+        return self._folder_page(gate, request, urllib.parse.unquote(quoted), link)
+
+    def _well_known_handler(self, request: Request) -> FakeReply:
+        """`mailFolders/<잘 알려진 이름>` — 그 종류의 폴더 하나, 없으면 404 `ErrorItemNotFound`."""
+        gate = self._read_gate(request)
+        if isinstance(gate, FakeReply):
+            return gate
+        found = _WELL_KNOWN_PATH.match(request.target.partition("?")[0])
+        assert found is not None
+        mine = self.folders.get(gate, {})
+        for key, folder in mine.items():
+            if folder.kind == found.group(1):
+                return _reply(200, self._folder_row(mine, key))
+        return _reply(404, self.recorded["folder-not-found"])
 
     def _delta_handler(self, request: Request) -> FakeReply:
         gate = self._read_gate(request)
@@ -786,7 +868,11 @@ class FakeProviders:
             rows = [
                 row
                 for folder_id, folder in self.folders.get(gate, {}).items()
-                if folder_id == "inbox" or folder.name.lower() == "inbox"
+                if (
+                    folder.kind == "inbox"
+                    if folder.kind is not None
+                    else folder_id == "inbox" or folder.name.lower() == "inbox"
+                )
                 for row in folder.mails
                 if "@removed" not in row
             ]

@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import timedelta
 from io import StringIO
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from django.conf import settings
@@ -304,6 +304,33 @@ def test_fake_put_and_fake_show_print_one_line_per_mail() -> None:
     assert (
         f"  {fake_server.INBOX_ID} CONV9 {mail_id} <c1@example.com> 2026-01-02T03:04:05Z"
     ) in "\n".join(shown)
+
+
+def test_fake_put_header_adds_the_headers_in_order_and_the_sender_name() -> None:
+    server = _server()
+    with review(server):
+        put = run(
+            "fake-put", "adele", "--server", BASE, "--message-id", "<c2@example.com>",
+            "--sender-name", "김고객", "--header", "Auto-Submitted: auto-replied",
+            "--header", "Delivered-To:inquiry@example.com", "--header", "X-Loop-Reply: 1",
+        )  # fmt: skip
+    (row,) = [
+        cast(dict[str, Any], mail)
+        for folder in server.fakes.folders[server.fakes.accounts["adele"]].values()
+        for mail in folder.mails
+        if mail["id"] == put.split()[1]
+    ]
+    assert [(h["name"], h["value"]) for h in row["internetMessageHeaders"]][1:] == [
+        ("Auto-Submitted", "auto-replied"),
+        ("Delivered-To", "inquiry@example.com"),
+        ("X-Loop-Reply", "1"),
+    ]
+    assert row["from"]["emailAddress"]["name"] == "김고객"
+
+
+def test_a_header_option_without_a_colon_is_a_command_error() -> None:
+    with review(_server()), pytest.raises(CommandError, match="이름:값"):
+        run("fake-put", "adele", "--server", BASE, "--header", "Auto-Submitted")
 
 
 def test_fake_revoke_and_fake_timeout_reach_the_server() -> None:

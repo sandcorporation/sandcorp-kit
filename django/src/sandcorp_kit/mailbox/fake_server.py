@@ -32,7 +32,7 @@ from sandcorp_kit.core.outbound import Limits, OutboundFailed, configured, parse
 from sandcorp_kit.mailbox import conf, outbound
 from sandcorp_kit.mailbox.conf import ENDPOINT_NAMES
 from sandcorp_kit.mailbox.providers import FakeProvider
-from sandcorp_kit.mailbox.testing import FAKE_PUBLIC_IP, Account, FakeProviders
+from sandcorp_kit.mailbox.testing import FAKE_PUBLIC_IP, RECORDED, Account, FakeProviders
 
 CONTROL = "_fake"
 INBOX_ID = "AAMkAGI2TG93AAA="
@@ -98,7 +98,7 @@ class FakeServer:
 
     def __init__(
         self,
-        recorded: Path,
+        recorded: Path = RECORDED,
         accounts: Mapping[str, tuple[Account, str, str]] | None = None,
     ) -> None:
         chosen = dict(DEFAULT_ACCOUNTS if accounts is None else accounts)
@@ -298,7 +298,14 @@ class FakeServer:
                 subject=str(data.get("subject") or "상담 일정"),
             )
         if folder not in self.fakes.folders.get(who, {}):
-            self.fakes.put_folder(account, folder, "Inbox" if folder == INBOX_ID else folder)
+            self.fakes.put_folder(
+                account,
+                folder,
+                str(data.get("folder_name") or ("Inbox" if folder == INBOX_ID else folder)),
+                parent=str(data.get("parent") or ""),
+                kind=str(data.get("folder_kind") or ("inbox" if folder == INBOX_ID else ""))
+                or None,
+            )
         if kind == "dsn":
             return self.fakes.put_dsn(
                 account,
@@ -312,6 +319,11 @@ class FakeServer:
         if kind != "mail":
             raise ValueError(f"kind 는 mail·dsn·sent 중 하나: {kind}")
         extra: dict[str, object] = {}
+        pairs = cast(list[list[object]], data.get("headers") or [])
+        if pairs:
+            extra["headers"] = tuple((str(name), str(value)) for name, value in pairs)
+        if data.get("sender_name"):
+            extra["sender_name"] = str(data["sender_name"])
         if data.get("conversation_id"):
             extra["conversation_id"] = str(data["conversation_id"])
         return self.fakes.put_mail(
@@ -346,7 +358,12 @@ class FakeServer:
                     if "@removed" in row:
                         continue
                     threads.setdefault(str(row["conversationId"]), []).append(_head(row))
-                folders[folder_id] = {"name": folder.name, "threads": threads}
+                folders[folder_id] = {
+                    "name": folder.name,
+                    "parent": folder.parent,
+                    "kind": folder.kind,
+                    "threads": threads,
+                }
             out[key] = {
                 "address": who.mail or who.upn,
                 "provider": self.kinds[key][0],

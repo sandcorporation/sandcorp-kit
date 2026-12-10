@@ -1,0 +1,13 @@
+{
+  "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#users('87d349ed-44d7-43e1-9a83-5f2406dee5bd')/mailFolders('AAMkAGI2TG93AAA%3D')/childFolders",
+  "value": [
+    {
+      "id": "AAMkAGI2TG93CCC=",
+      "displayName": "Inquiries",
+      "parentFolderId": "AAMkAGI2TG93AAA=",
+      "childFolderCount": 0,
+      "unreadItemCount": 0,
+      "totalItemCount": 0
+    }
+  ]
+}

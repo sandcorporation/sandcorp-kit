@@ -32,7 +32,6 @@ from sandcorp_kit.mailbox.models import MailConnection
 from sandcorp_kit.mailbox.outbound import use_network
 from sandcorp_kit.mailbox.service import send_mime
 from tests.people import login, member
-from tests.vectors import VECTORS
 
 pytestmark = pytest.mark.django_db
 
@@ -113,7 +112,7 @@ def test_review_environment_round_from_connect_to_disconnect() -> None:
     dasom = Tenant.objects.create(slug="dasom", name="다솜 영어학원")
     director = login(member(hanbit, "director", "admin"))
     rival = login(member(dasom, "rival", "admin"))
-    server = FakeServer(VECTORS / "mailbox" / "recorded")
+    server = FakeServer(testing.RECORDED)
     clock = FixedClock()
 
     def post(client: Client, path: str, tenant: str = "hanbit") -> Any:
@@ -128,12 +127,17 @@ def test_review_environment_round_from_connect_to_disconnect() -> None:
         callback = consent(server, started.json()["authorize_url"], account)
         return str(client.get(callback)["Location"])
 
+    def landed(location: str) -> dict[str, str]:
+        return dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(location).query))
+
     with use_clock(clock), review_environment(server):
         # 1. 연결 — 토큰은 암호문, 주소는 /me 에서
-        assert link(director, "adele").endswith("mailbox=connected")
+        joined = landed(link(director, "adele"))
+        assert (joined["mailbox"], joined["intent"]) == ("connected", "connect")
         with with_tenant(hanbit):
             line = MailConnection.objects.get()
             assert (line.provider, line.address) == ("microsoft", "adele.vance@example.com")
+            assert joined["connection"] == str(line.pk)
             access, refresh = line.access_token, line.refresh_token
         with connection.cursor() as cursor:
             cursor.execute("SELECT access_token, refresh_token FROM kit_mailbox_mailconnection")
@@ -147,7 +151,12 @@ def test_review_environment_round_from_connect_to_disconnect() -> None:
         assert sent.mime == MIME
 
         # 3. 같은 계정을 다른 학원이 잇지 못한다 · 취소·범위 일부·관리자 동의 길
-        assert link(rival, "adele", "dasom").endswith("reason=account_taken")
+        where = link(rival, "adele", "dasom")
+        refused = landed(where)
+        assert (refused["reason"], refused["intent"]) == ("account_taken", "connect")
+        assert (
+            "connection" not in refused and str(line.pk) not in where
+        )  # 남의 연결 id 는 안 나간다
         denied = consent(
             server, post(rival, "/kit/mailbox/connect/", "dasom").json()["authorize_url"],
             "taken", "deny",
@@ -181,16 +190,27 @@ def test_review_environment_round_from_connect_to_disconnect() -> None:
         assert server.fakes.token_calls == refreshes  # 이후 공급자 호출 없음
 
         # 5. 다른 계정으로 다시 연결은 거부, 같은 계정이면 복귀
-        assert link(director, "taken", path=f"{line.pk}/reconnect/").endswith(
-            "reason=account_mismatch"
-        )
-        assert link(director, "adele", path=f"{line.pk}/reconnect/").endswith("mailbox=connected")
+        assert landed(link(director, "taken", path=f"{line.pk}/reconnect/")) == {
+            "mailbox": "error",
+            "reason": "account_mismatch",
+            "intent": "reconnect",
+            "connection": str(line.pk),
+        }
+        assert landed(link(director, "adele", path=f"{line.pk}/reconnect/")) == {
+            "mailbox": "connected",
+            "intent": "reconnect",
+            "connection": str(line.pk),
+        }
         with with_tenant(hanbit):
             row = MailConnection.objects.get()
             assert (row.pk, row.status, row.reason) == (line.pk, "connected", "")
 
         # 6. 범위 늘리기 → 메일을 넣고(`fake-put`) 받기(`poll`) → 끊긴 기간 메움(`fake-gap`)
-        assert link(director, "adele", path=f"{line.pk}/extend/").endswith("mailbox=connected")
+        assert landed(link(director, "adele", path=f"{line.pk}/extend/")) == {
+            "mailbox": "connected",
+            "intent": "extend",
+            "connection": str(line.pk),
+        }
         run(  # 폴더가 서버에 생기고, 시작 전의 메일은 받지 않는다
             "fake-put", "adele", "--server", BASE, "--message-id", "<base@example.com>",
             "--at", (clock.at - timedelta(minutes=1)).isoformat(),

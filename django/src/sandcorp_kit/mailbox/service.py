@@ -461,21 +461,31 @@ def finish_callback(
 ) -> str:
     """콜백 한 번 — 브라우저를 보낼 주소(`RETURN_URL?mailbox=…`). 이유 코드만 싣는다.
 
+    state 가 서명·기한·1회를 통과하고 세션 주체가 시작한 사람으로 확인된 뒤의 끝(성공·실패 모두)에는
+    `intent` 와 — 있으면 — `connection` 을 더한다. 둘 다 state 줄에 묶인 값(새 연결의 성공이면
+    방금 쓴 줄)이고 다른 테넌트의 줄은 어떤 경우에도 싣지 않는다. 확인 전의 실패
+    (`state_mismatch`)에는 싣지 않는다 — state 만 쥔 다른 사람에게 시작한 쪽의 줄을 알리지 않는다.
+
     `principal_of` 는 세션 주체를 **테넌트 문맥 안에서** 만든다(요청 객체는 넘기지 않는다)."""
+    bound: dict[str, str] = {}
     try:
         row = _consume(params.get("state", ""))
         with with_tenant(row.tenant):
             _check_actor(row, session_key, principal_of)
+            bound["intent"] = row.intent
+            if row.connection_id is not None:  # reconnect·extend — 시작할 때 이 테넌트 줄로 묶었다
+                bound["connection"] = str(row.connection_id)
             _provider_outcome(row, params)
             tokens = _exchange(row, params["code"])
             if row.intent == MailConnectState.Intent.CONNECT:
                 connection = _connect(row, tokens)
+                bound["connection"] = str(connection.pk)
             else:  # reconnect·extend — 같은 계정이면 토큰·만료·scopes 를 쓴다
                 connection = _reconnect(row, tokens)
     except _Failed as failed:
-        return _redirect({"mailbox": "error", "reason": failed.reason, **failed.extra})
+        return _redirect({"mailbox": "error", "reason": failed.reason, **bound, **failed.extra})
     logger.info("mailbox connected id=%s", connection.pk)
-    return _redirect({"mailbox": "connected"})
+    return _redirect({"mailbox": "connected", **bound})
 
 
 # --- 접근 토큰·보내기 ---

@@ -8,8 +8,15 @@
   "from": {"emailAddress": {"name": "Adele Vance", "address": "adele.vance@example.com"}},
   "toRecipients": [{"emailAddress": {"name": "Kim", "address": "kim@example.com"}}],
   "internetMessageHeaders": [
+    {"name": "Received", "value": "from mx.example.net by mail.example.com; Fri, 2 Jan 2026 09:00:00 +0000"},
     {"name": "Message-ID", "value": "<m1@example.com>"},
-    {"name": "In-Reply-To", "value": "<a1@example.com>"}
+    {"name": "In-Reply-To", "value": "<a1@example.com>"},
+    {"name": "References", "value": "<z0@example.com> <a1@example.com>"},
+    {"name": "Delivered-To", "value": "inquiry@example.com"},
+    {"name": "Auto-Submitted", "value": "auto-replied"},
+    {"name": "Precedence", "value": "bulk"},
+    {"name": "List-Id", "value": "<news.example.com>"},
+    {"name": "Received", "value": "from client.example.net by mx.example.net; Fri, 2 Jan 2026 08:59:58 +0000"}
   ],
   "body": {"contentType": "text", "content": "안녕하세요"}
 }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import urllib.parse
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
@@ -31,6 +32,22 @@ HANA = Account("110169484474386276999", "hana.park@example.com")
 
 if TYPE_CHECKING:
     from django.test.client import _MonkeyPatchedWSGIResponse as Response
+
+
+def outcome(location: str) -> dict[str, str]:
+    """콜백이 돌려보낸 `RETURN_URL` 의 질의."""
+    return dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(location).query))
+
+
+def landing(location: str) -> str:
+    """`intent`·`connection` 을 뺀 돌아오는 주소 — 이유·끝 모양만 견주는 시험이 쓴다."""
+    parts = urllib.parse.urlsplit(location)
+    kept = [
+        (key, value)
+        for key, value in urllib.parse.parse_qsl(parts.query)
+        if key not in ("intent", "connection")
+    ]
+    return urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(kept)))
 
 
 def start(client: Client, headers: Mapping[str, str] = HANBIT, provider: str = "microsoft") -> str:

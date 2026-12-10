@@ -38,6 +38,10 @@ from sandcorp_kit.core.outbound import (
 )
 from sandcorp_kit.mailbox import conf, outbound
 from sandcorp_kit.mailbox.provider import (
+    FOLDER_COUNT_LIMIT,
+    FOLDER_DEPTH_LIMIT,
+    FOLDER_KINDS,
+    HEADERS_BYTE_LIMIT,
     DeltaChunk,
     DsnReport,
     Folder,
@@ -90,7 +94,7 @@ _MESSAGES_PATH = "/v1.0/me/messages"
 # delta 시작(`mailFolders/<id>/messages/delta`)과 Graph 가 돌려주는 이어받기·시작점 주소
 # (`mailFolders('<id>')/messages/delta?$skiptoken=…`)의 경로 — 이 꼴만 받는다.
 _DELTA_PATH = re.compile(r"^/v1\.0/me/mailFolders(?:/[^/()']+|\('[^/()']+'\))/messages/delta$")
-_FOLDERS_LINK = re.compile(r"^/v1\.0/me/mailFolders$")
+_FOLDERS_LINK = re.compile(r"^/v1\.0/me/mailFolders(?:(?:/[^/()']+|\('[^/()']+'\))/childFolders)?$")
 # 받은편지함·보낸편지함 찾기 — 폴더 이름표(well-known name)와 그 목록의 이어받기 주소.
 _INBOX_MESSAGES = f"{_FOLDERS_PATH}/inbox/messages"
 _SENT_MESSAGES = f"{_FOLDERS_PATH}/sentitems/messages"
@@ -402,25 +406,79 @@ class HttpProvider(Adapter):
             raise FeatureUnavailable(f"공급자 {provider!r} 는 읽기를 지원하지 않는다")
 
     def list_folders(self, provider: str, *, access_token: str) -> list[Folder]:
-        """`me/mailFolders` 를 `@odata.nextLink` 가 끝날 때까지 — 최상위 폴더만."""
+        """폴더 트리 전체 — 종류 여섯을 잘 알려진 이름으로 한 번씩 조회(`mailFolders/<이름>`, 404
+        `ErrorItemNotFound` 면 그 종류의 폴더가 없다)해 id 를 얻고, `me/mailFolders` 의 최상위를
+        `@odata.nextLink` 끝까지 읽은 뒤 `childFolderCount` 가 있는 폴더마다 `<id>/childFolders` 를
+        끝까지 읽는다(앞서 순서대로). 깊이 `FOLDER_DEPTH_LIMIT`·개수 `FOLDER_COUNT_LIMIT` 를
+        넘으면 그 폴더 아래는 읽지 않고 `truncated=True`."""
         self._require_read(provider)
+        kinds: dict[str, str] = {}
+        for kind in FOLDER_KINDS:
+            try:
+                payload = self._graph_get(
+                    access_token, f"{_FOLDERS_PATH}/{kind}", _query({"$select": "id"})
+                )
+            except ProviderError as error:
+                if error.status == 404 and error.error == "ErrorItemNotFound":
+                    continue
+                raise
+            known = payload.get("id")
+            if isinstance(known, str):
+                kinds.setdefault(known, kind)
         folders: list[Folder] = []
+        self._walk_folders(access_token, _FOLDERS_PATH, (), 1, kinds, folders)
+        return folders
+
+    def _walk_folders(
+        self,
+        access_token: str,
+        path: str,
+        above: tuple[str, ...],
+        depth: int,
+        kinds: Mapping[str, str],
+        out: list[Folder],
+    ) -> None:
         payload = self._graph_get(
             access_token,
-            _FOLDERS_PATH,
-            _query({"$top": str(_PAGE_SIZE), "$select": "id,displayName,parentFolderId"}),
+            path,
+            _query(
+                {
+                    "$top": str(_PAGE_SIZE),
+                    "$select": "id,displayName,parentFolderId,childFolderCount",
+                }
+            ),
         )
         while True:
             for row in _rows(payload):
                 folder_id, name = row.get("id"), row.get("displayName")
-                if isinstance(folder_id, str) and isinstance(name, str):
-                    parent = row.get("parentFolderId")
-                    folders.append(
-                        Folder(folder_id, name, parent if isinstance(parent, str) else "")
+                if not isinstance(folder_id, str) or not isinstance(name, str):
+                    continue
+                parent = row.get("parentFolderId")
+                count = row.get("childFolderCount")
+                has_children = isinstance(count, int) and count > 0
+                descend = (
+                    has_children and depth < FOLDER_DEPTH_LIMIT and len(out) < FOLDER_COUNT_LIMIT
+                )
+                here = (*above, name)
+                out.append(
+                    Folder(
+                        folder_id,
+                        name,
+                        parent if isinstance(parent, str) else "",
+                        here,
+                        kinds.get(folder_id),
+                        truncated=has_children and not descend,
                     )
+                )
+                if descend:
+                    quoted = urllib.parse.quote(folder_id, safe="")
+                    self._walk_folders(
+                        access_token, f"{_FOLDERS_PATH}/{quoted}/childFolders", here, depth + 1,
+                        kinds, out,
+                    )  # fmt: skip
             link = payload.get("@odata.nextLink")
             if not isinstance(link, str) or not link:
-                return folders
+                return
             payload = self._follow(access_token, link, _FOLDERS_LINK)
 
     def delta_page(
@@ -669,12 +727,37 @@ def _recipients(found: object) -> tuple[str, ...]:
     return tuple(_address(item) for item in found) if isinstance(found, list) else ()
 
 
+def _sender_name(found: object) -> str:
+    box = found.get("emailAddress") if isinstance(found, dict) else None
+    name = box.get("name") if isinstance(box, dict) else None
+    return name if isinstance(name, str) else ""
+
+
+def _all_headers(row: Mapping[str, object]) -> tuple[tuple[tuple[str, str], ...], bool]:
+    """`internetMessageHeaders` 원문(이름·값, 순서·중복 유지) — 상한을 넘기면 앞쪽만 +`True`."""
+    found = row.get("internetMessageHeaders")
+    kept: list[tuple[str, str]] = []
+    used = 0
+    for header in found if isinstance(found, list) else []:
+        if not isinstance(header, dict):
+            continue
+        name, value = str(header.get("name") or ""), str(header.get("value") or "")
+        if not name:
+            continue
+        used += len(name.encode()) + len(value.encode())
+        if used > HEADERS_BYTE_LIMIT:
+            return tuple(kept), True
+        kept.append((name, value))
+    return tuple(kept), False
+
+
 def _head(row: Mapping[str, object]) -> MessageHead | None:
     """Graph 메시지 → 머리. `id` 가 없으면 버린다."""
     message_id = row.get("id")
     if not isinstance(message_id, str) or not message_id:
         return None
     in_reply_to = _header(row, "in-reply-to")
+    headers, cut = _all_headers(row)
     received = row.get("receivedDateTime")
     internet, conversation = row.get("internetMessageId"), row.get("conversationId")
     return MessageHead(
@@ -689,6 +772,9 @@ def _head(row: Mapping[str, object]) -> MessageHead | None:
         received_at=(
             datetime.fromisoformat(received) if isinstance(received, str) and received else None
         ),
+        sender_name=_sender_name(row.get("from")),
+        headers=headers,
+        headers_truncated=cut,
     )
 
 

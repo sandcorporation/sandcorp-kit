@@ -38,6 +38,7 @@ from tests.mailbox.flow import (
     callback,
     connect,
     disconnect_post,
+    landing,
     reconnect_start,
     start,
 )
@@ -147,7 +148,7 @@ def test_same_account_writes_tokens_expiry_and_scopes_and_keeps_a_connected_line
         " https://graph.microsoft.com/Mail.Read" if provider == "microsoft" else ""
     )
     answer = callback(manager, fakes.authorize(url, account=account))
-    assert answer["Location"] == CONNECTED
+    assert landing(answer["Location"]) == CONNECTED
     line = the_line()
     assert line.pk == old.pk
     assert secrets_of(line) != secrets_of(old)
@@ -174,7 +175,9 @@ def test_reconnect_brings_a_needs_reconnect_line_back_and_clears_the_reason(
     invalidate(sites, old)
     assert the_line().status == "needs_reconnect"
     url = authorize_url(reconnect_start(manager, old.pk))
-    assert callback(manager, fakes.authorize(url, account=account))["Location"] == CONNECTED
+    assert (
+        landing(callback(manager, fakes.authorize(url, account=account))["Location"]) == CONNECTED
+    )
     line = the_line()
     assert (line.status, line.reason, line.reason_at) == ("connected", "", None)
     clock.advance(3600)
@@ -195,7 +198,7 @@ def test_another_account_is_refused_and_nothing_is_written(
     before = the_line()
     url = authorize_url(reconnect_start(manager, old.pk))
     answer = callback(manager, fakes.authorize(url, account=other))
-    assert answer["Location"] == failed("account_mismatch")
+    assert landing(answer["Location"]) == failed("account_mismatch")
     line = the_line()
     assert (line.status, line.reason) == ("needs_reconnect", "invalid_grant")
     assert secrets_of(line) == secrets_of(before)
@@ -229,7 +232,7 @@ def test_reconnect_failures_leave_the_line_alone(
             fakes.tamper["token_error"] = 500
         else:
             fakes.tamper["token_scope"] = "openid https://graph.microsoft.com/User.Read"
-    assert callback(manager, query)["Location"] == failed(failure)
+    assert landing(callback(manager, query)["Location"]) == failed(failure)
     assert secrets_of(the_line()) == secrets_of(before)
     assert not AuditEvent.objects.filter(action="mailbox.reconnected").exists()
 
@@ -242,15 +245,17 @@ def test_reconnect_state_is_bound_like_connect(sites: Sites, fakes: FakeProvider
     url = authorize_url(reconnect_start(manager, line.pk))
     query = fakes.authorize(url, account="adele")
     # 다른 사람·다른 테넌트 사람이 받으면 거부, 처음 사람은 한 번만.
-    assert callback(sites.staff(MANAGE, name="lee"), query)["Location"] == failed("state_mismatch")
+    assert landing(callback(sites.staff(MANAGE, name="lee"), query)["Location"]) == failed(
+        "state_mismatch"
+    )
     again = fakes.authorize(authorize_url(reconnect_start(manager, line.pk)), account="adele")
-    assert callback(sites.staff(MANAGE, tenant=sites.dasom), again)["Location"] == failed(
+    assert landing(callback(sites.staff(MANAGE, tenant=sites.dasom), again)["Location"]) == failed(
         "state_mismatch"
     )
     assert secrets_of(the_line()) == before
     third = fakes.authorize(authorize_url(reconnect_start(manager, line.pk)), account="adele")
-    assert callback(manager, third)["Location"] == CONNECTED
-    assert callback(manager, third)["Location"] == failed("state_mismatch")  # 재사용
+    assert landing(callback(manager, third)["Location"]) == CONNECTED
+    assert landing(callback(manager, third)["Location"]) == failed("state_mismatch")  # 재사용
 
 
 def test_expired_reconnect_state_is_refused(
@@ -262,7 +267,7 @@ def test_expired_reconnect_state_is_refused(
     url = authorize_url(reconnect_start(manager, the_line().pk))
     clock.advance(601)
     answer = callback(manager, fakes.authorize(url, account="adele"))
-    assert answer["Location"] == failed("state_mismatch")
+    assert landing(answer["Location"]) == failed("state_mismatch")
     assert secrets_of(the_line()) == before
 
 
@@ -288,7 +293,7 @@ def test_state_of_one_tenant_cannot_write_a_line_of_another(
     )
     query = fakes.authorize(start(forger, DASOM).replace("state=", "x="), account="adele")
     query["state"] = f"{nonce}.{service._sign(nonce)}"
-    assert callback(forger, query)["Location"] == failed("state_mismatch")
+    assert landing(callback(forger, query)["Location"]) == failed("state_mismatch")
     assert secrets_of(the_line()) == before
     assert the_line().tenant_id == sites.hanbit.pk
 
@@ -302,7 +307,7 @@ def test_line_disconnected_after_the_start_is_not_written(
     query = fakes.authorize(url, account="adele")
     with with_tenant(sites.hanbit):
         disconnect(_admin(), the_line().pk)
-    assert callback(manager, query)["Location"] == failed("state_mismatch")
+    assert landing(callback(manager, query)["Location"]) == failed("state_mismatch")
     line = the_line()
     assert (line.status, line.refresh_token, line.access_token) == ("disconnected", "", "")
 
@@ -343,7 +348,7 @@ def test_disconnect_clears_tokens_and_frees_the_account(
                 call(MailConnection.objects.get())
             assert caught.value.code == "mailbox_disconnected"
     assert len(fakes.calls) == before
-    assert connect(manager, fakes, account, provider=provider)["Location"] == CONNECTED
+    assert landing(connect(manager, fakes, account, provider=provider)["Location"]) == CONNECTED
 
 
 @pytest.mark.parametrize("breakage", [{"revoke_status": 400}, {"network_down": True}])

@@ -16,7 +16,17 @@ from sandcorp_kit.mailbox.models import MailConnection
 from sandcorp_kit.mailbox.outbound import use_network
 from sandcorp_kit.mailbox.testing import FakeProviders
 from sandcorp_kit.perm.models import Role
-from tests.mailbox.flow import ADELE, BOB, GINA, HANA, RECORDED, callback, connect, extend_start
+from tests.mailbox.flow import (
+    ADELE,
+    BOB,
+    GINA,
+    HANA,
+    RECORDED,
+    callback,
+    connect,
+    extend_start,
+    outcome,
+)
 from tests.people import login, member
 
 
@@ -96,10 +106,12 @@ def box(sites: Sites, fakes: FakeProviders, clock: FixedClock) -> Iterator[Mailb
     connect(manager, fakes)
     line = MailConnection._base_manager.get()
     url = extend_start(manager, line.pk).json()["authorize_url"]
-    assert callback(manager, fakes.authorize(url, account="adele"))["Location"].endswith(
-        "connected"
-    )
-    fakes.put_folder("adele", INBOX, "Inbox")
-    fakes.put_folder("adele", SENT, "Sent Items")
+    assert outcome(callback(manager, fakes.authorize(url, account="adele"))["Location"]) == {
+        "mailbox": "connected",
+        "intent": "extend",
+        "connection": str(line.pk),
+    }
+    fakes.put_folder("adele", INBOX, "Inbox", kind="inbox")
+    fakes.put_folder("adele", SENT, "Sent Items", kind="sentitems")
     with with_tenant(sites.hanbit):
         yield Mailbox(sites, fakes, clock, line.pk)

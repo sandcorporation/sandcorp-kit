@@ -514,3 +514,20 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 - 스코프 `mailbox.manage`(연결·재연결·늘리기·끊기)·`mailbox.read`(목록·상태)를 역할에 준다.
 - 운영에서는 `MAILBOX["ENDPOINTS"]` 를 두지 않는다(두면 `kit_mailbox.E003` 으로 기동 거부). 검토 서버의 주소는 `OUTBOUND["ALLOW"]` 에도 넣어야 관문이 통과시킨다.
 - 앱이 직접 정하는 것: 조회 주기·건 연결·답장의 뜻, 효과 미상(`mailbox_send_unknown`) 뒤 `find_sent` 로 판정하는 일.
+
+## 0.14.0
+
+mailbox 첫 사용에서 나온 빈 곳(#356·#357) — 깨지는 변경 없음. 아래 `Folder`·`MessageHead`·돌아오는 질의는 모두 덧붙이기다.
+
+- 녹음 고정본이 휠에 실린다(#356): `sandcorp_kit/mailbox/recorded/`(`mailbox.testing.RECORDED`). `kit_mailbox fake-server` 의 `--recorded` 와 `FakeProviders` 기본값이 이것이라 휠만 깐 환경에서도 `--recorded` 없이 뜬다. 원본은 `spec/vectors/mailbox/recorded/` 이고 두 폴더가 같은지 시험이 본다. 납품 묶음(`tools/kit-vendor`)은 따로 복사하지 않고 휠의 것을 쓴다.
+- `list_folders` 가 하위 폴더와 종류를 준다(#356): `childFolders` 를 끝까지 따라 내려가고(깊이 10·1000 개 — 넘으면 멈추고 그 폴더에 `truncated=True`), `Folder` 에 `parent_id`·`path`·`kind`·`truncated` 를 덧붙였다(앞 `id`·`name` 자리는 그대로). `kind` 는 Graph v1.0 잘 알려진 폴더 이름(`inbox`·`sentitems`·`drafts`·`junkemail`·`deleteditems`·`archive`)을 하나씩 조회해 id 로 맞추며 표시 이름으로는 가르지 않는다(없으면 `None`). 호출은 종류 6 + 목록 쪽들 + 하위가 있는 폴더마다. Gmail 줄은 그대로 `FeatureUnavailable`. 가짜 서버·`put_folder(parent=, kind=)`·`fake-put --folder-name --parent --folder-kind` 가 이를 받는다.
+- 돌아오는 주소에 `intent`·`connection` 이 실린다(#356): `RETURN_URL?mailbox=…&reason=…` 뒤에 `intent`(`connect`·`reconnect`·`extend`)와 연결 줄 id `connection`. 실패에도 실린다. 값은 state 에 묶인 것만이고 시작한 사람·세션 확인 뒤에야 실린다 — 새 연결이 `account_taken`·`already_connected`·`cancelled` 등으로 끝나면 `connection` 은 없고 다른 테넌트의 줄 id 는 어디서도 보이지 않는다. 기존 키(`mailbox`·`reason`·`consent_url`)와 순서는 그대로다.
+- 받은 메일 머리에 `internetMessageHeaders` 와 보낸 이 이름이 실린다(#357): `MessageHead` 에 `sender_name`·`headers`(원문 순서·중복 유지)·`headers_truncated` 를 덧붙였다. 머리는 64KB(`HEADERS_BYTE_LIMIT`)까지 앞에서부터 담고 넘으면 거기서 멈춰 `headers_truncated=True`. `delta`·`get_message` 가 같은 칸을 준다. `put_mail(headers=, sender_name=)`·`kit_mailbox fake-put --header 이름:값 --sender-name`.
+- 0.13.0 에서 빠졌던 것을 적는다: `GET /kit/mailbox/`(연결 목록, 스코프 `mailbox.read`)가 0.13.0 부터 있었고, 운영(`DEBUG`·`DEMO_MODE`·`ALLOW_FAKE`·`TESTING` 모두 꺼짐)에서도 `MAILBOX["ENDPOINTS"]` 가 기본값과 같은 값이면(끝 `/` 를 뗀 비교) `kit_mailbox.E003` 이 막지 않는다.
+
+### 올릴 때
+
+- 바꿀 것 없다. 새 설정·마이그레이션 없음(`makemigrations --check` 변화 없음).
+- `list_folders` 의 `Folder` 를 위치 인자로 풀던 코드는 그대로 돈다(뒤에 칸이 늘었을 뿐 — 튜플 풀기로 세 칸만 받았다면 이름으로 읽도록 바꾼다). 호출 수가 늘어(종류 6 + 하위가 있는 폴더마다) 폴더가 많은 사서함에서 한 번 부르는 시간이 길어진다.
+- 돌아오는 주소의 질의를 정확히 비교하던 앱(`?mailbox=connected` 와 같은지 등)은 `intent`·`connection` 이 더 붙으니 `mailbox`·`reason` 키만 읽도록 바꾼다.
+- 납품 묶음을 쓰는 곳: `spec_vectors/mailbox/recorded` 가 더는 복사되지 않는다(휠 안의 `sandcorp_kit/mailbox/recorded/` 를 쓴다).
