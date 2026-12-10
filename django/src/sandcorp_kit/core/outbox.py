@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
@@ -23,9 +23,10 @@ from django.db.models import Q
 
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import current_tenant_or_none
-from sandcorp_kit.core.errors import KitConfigError, NotFound
+from sandcorp_kit.core.errors import InvalidArgs, KitConfigError, NotFound
 from sandcorp_kit.core.ext.registry import Registry, code_identity
 from sandcorp_kit.core.models import Outbox, Tenant
+from sandcorp_kit.core.scoped import update_rows
 from sandcorp_kit.core.transitions import (
     DONE,
     FAILED,
@@ -193,6 +194,54 @@ def enqueue(
     except IntegrityError:
         return Outbox.objects.get(topic=topic, idempotency_key=idempotency_key)
     return row
+
+
+def hasten(
+    *,
+    topic: str,
+    key_prefix: str | None = None,
+    ids: Iterable[str] | None = None,
+    tenant: Tenant | object | None = _CONTEXT,
+) -> int:
+    """조건에 맞는 대기(`pending`) 행의 다음 시도 시각을 지금으로 당긴다. 당긴 행 수를 돌려준다.
+
+    한 번의 조건부 UPDATE — 읽고 나서 쓰지 않는다. 조건은 `status=pending AND locked_until IS NULL
+    AND due_at > now AND tenant=<문맥> AND topic=… AND (key_prefix | ids)`.
+    그래서 임대 중(`sending`)·`dead`·`unknown`·끝난 행·이미 지금 이전인 행(늦추지 않는다)·
+    다른 테넌트 행은 그대로이고,
+    `attempts`·`max_attempts`·`lookup_first`·`last_error` 는 건드리지 않는다(시각만).
+
+    `key_prefix`(`idempotency_key` 의 접두)·`ids`(행 id) 중 하나는 있어야 한다 — 둘 다 없으면
+    `topic` 만으로 전부를 당기게 되므로 `InvalidArgs`. 둘 다 주면 둘 다 맞아야 한다. `ids` 가
+    비어 있으면 맞는 행이 없으니 0(질의 없음). 테넌트는 `enqueue` 와 같다(지금 문맥, 없으면 전역 행;
+    `tenant` 를 주면 그것).
+    """
+    if not isinstance(topic, str) or not topic:
+        raise InvalidArgs("topic 이 비었다", fields={"topic": ["required"]})
+    if key_prefix is None and ids is None:
+        raise InvalidArgs(
+            "key_prefix 나 ids 가 있어야 한다 — topic 만으로 전부를 당기지 않는다",
+            fields={"key_prefix": ["required"], "ids": ["required"]},
+        )
+    if key_prefix is not None and not key_prefix:
+        raise InvalidArgs("key_prefix 가 비었다", fields={"key_prefix": ["blank"]})
+    target = current_tenant_or_none() if tenant is _CONTEXT else cast("Tenant | None", tenant)
+    at = now()
+    condition = Q(
+        topic=topic,
+        status=_S.PENDING,
+        locked_until__isnull=True,
+        due_at__gt=at,
+        tenant=target,
+    )
+    if key_prefix is not None:
+        condition &= Q(idempotency_key__startswith=key_prefix)
+    if ids is not None:
+        wanted = list(ids)
+        if not wanted:
+            return 0
+        condition &= Q(pk__in=wanted)
+    return update_rows(Outbox.objects.filter(condition), due_at=at)
 
 
 # topic → 재큐 적격 훅. 훅이 `Rejected` 를 올리면 재큐하지 않는다.

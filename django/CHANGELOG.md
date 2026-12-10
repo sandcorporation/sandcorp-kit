@@ -531,3 +531,13 @@ mailbox 첫 사용에서 나온 빈 곳(#356·#357) — 깨지는 변경 없음.
 - `list_folders` 의 `Folder` 를 위치 인자로 풀던 코드는 그대로 돈다(뒤에 칸이 늘었을 뿐 — 튜플 풀기로 세 칸만 받았다면 이름으로 읽도록 바꾼다). 호출 수가 늘어(종류 6 + 하위가 있는 폴더마다) 폴더가 많은 사서함에서 한 번 부르는 시간이 길어진다.
 - 돌아오는 주소의 질의를 정확히 비교하던 앱(`?mailbox=connected` 와 같은지 등)은 `intent`·`connection` 이 더 붙으니 `mailbox`·`reason` 키만 읽도록 바꾼다.
 - 납품 묶음을 쓰는 곳: `spec_vectors/mailbox/recorded` 가 더는 복사되지 않는다(휠 안의 `sandcorp_kit/mailbox/recorded/` 를 쓴다).
+
+## 0.15.0
+
+- `core.outbox.hasten`(#359): 조건에 맞는 대기(`pending`) 행의 `due_at` 을 지금으로 당긴다 — 다음 worker 바퀴가 곧바로 시도한다. 한 번의 조건부 UPDATE 이고 당긴 행 수를 돌려준다. 앱이 `Outbox.due_at` 을 직접 고치던 자리를 대신한다. 깨지는 변경 없음.
+
+### 올릴 때
+
+- 바꿀 것 없다. 새 설정·마이그레이션 없음(`makemigrations --check` 변화 없음).
+- 앱이 `Outbox.objects.filter(...).update(due_at=...)` 로 당기던 곳은 `outbox.hasten(topic=..., key_prefix=... | ids=...)` 로 바꾼다. 직접 고치던 식은 임대 중·dead 행까지 건드리고 이미 지난 행을 늦출 수 있었다 — `hasten` 은 `pending` 이고 임대가 없고 `due_at > now` 인 행만 당긴다.
+- `topic` 만 주면 `InvalidArgs` 다(전부를 실수로 당기지 않는다). `key_prefix` 나 `ids` 를 함께 준다.
