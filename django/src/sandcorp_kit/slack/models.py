@@ -20,6 +20,7 @@ from sandcorp_kit.core.models import Tenant, TenantScoped
 class SlackInstallation(models.Model):
     class Status(models.TextChoices):
         CONNECTED = "connected"
+        NEEDS_RECONNECT = "needs_reconnect"
         DISCONNECTED = "disconnected"
 
     id = models.CharField(primary_key=True, max_length=26, default=new_ulid, editable=False)
@@ -31,6 +32,10 @@ class SlackInstallation(models.Model):
     installed_by = models.CharField(max_length=32, blank=True, default="")
     installed_at = models.DateTimeField()
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.CONNECTED)
+    # `needs_reconnect` 인 동안만 값이 있다 — 토큰이 무효가 된 까닭과 때. 까닭은 `invalid_auth`·
+    # `app_uninstalled`·`tokens_revoked` 중 하나. 다시 연결하면 비운다.
+    reconnect_reason = models.CharField(max_length=32, blank=True, default="", db_default="")
+    reconnect_needed_at = models.DateTimeField(null=True, blank=True)
     disconnected_at = models.DateTimeField(null=True, blank=True)
     # 살아 있는(해제 전) 줄에만 값이 있다 — 각각 유일. 해제 줄은 null 이라 부딪히지 않는다.
     live_team_id = models.CharField(max_length=32, null=True, blank=True, unique=True)

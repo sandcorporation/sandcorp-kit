@@ -83,6 +83,7 @@
 | `slack/transitions.json` | SlackInstallation 전이표 `as_table()` | `django/tests/slack/test_slack_oauth.py` |
 | `slack/block-actions.json` | interactivity `block_actions` → 테넌트(`team.id` 로만)·Outbox 한 줄·무시·거부 | `django/tests/slack/test_vectors_slack.py` |
 | `slack/link-denied.json` | 사람 잇기 — 이어짐 또는 거부 이유·본인에게만 보이는 글(계정 유무를 가르지 않음) | `django/tests/slack/test_slack_denials.py` |
+| `slack/events.json` | Events 입구 — 앱 제거·봇 토큰 폐기는 `needs_reconnect`(재전송은 한 번), 사용자 토큰 폐기·그 밖 사건·설치 전 사건·모르는 team 은 변화 없음 | `django/tests/slack/test_slack_invalid.py` |
 | `slack/card-delivery.json` | 카드 게시 재시도 표(일시 오류 8번째 `dead`·채널 오류 곧바로 `dead`)와 다시 그리기 순번(옛 `seq` 건너뜀) | `django/tests/slack/test_slack_cards.py` |
 
 ### `core/tenant-isolation.json`

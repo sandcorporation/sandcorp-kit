@@ -7,6 +7,8 @@
 보이는 글 하나로 끝난다. 관리자가 OAuth 로 연결하고 끊는 한 바퀴도 있다.
 카드를 보내는 쪽 — 앱이 올린 카드는 일시 오류 두 번 뒤에 올라가고, 상태가 두 번 바뀌어 다시 그리기가
 두 줄 쌓였을 때 늦게 도는 옛 줄은 건너뛰며, 관리자는 봇이 든 채널 목록을 읽는다.
+토큰이 무효가 되면(앱 제거 사건 또는 `invalid_auth`) 설치는 `needs_reconnect` 로 멈추고 카드
+보내기는 `dead` 가 되며, 같은 테넌트가 다시 설치하면 같은 줄이 연결로 돌아와 카드가 다시 올라간다.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ import pytest
 from sandcorp_kit.core import worker
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
-from sandcorp_kit.core.errors import Transient
+from sandcorp_kit.core.errors import NotFound, Transient
 from sandcorp_kit.core.models import Outbox, Tenant
 from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
 from sandcorp_kit.slack import fake, posting, replies
@@ -34,9 +36,11 @@ from tests.slack_helpers import (
     block_actions,
     callback,
     connect,
+    event_body,
     form_body,
     manager,
     post,
+    post_events,
     signed,
     start_install,
     teacher,
@@ -187,3 +191,44 @@ def test_a_reader_lists_the_channels_the_bot_is_in(recorder: Recorder) -> None:
     )
     assert reply.status_code == 200
     assert [c["name"] for c in reply.json()["channels"]] == ["general", "orders"]
+
+
+def test_an_uninstalled_app_stops_the_cards_and_a_reinstall_resumes_them(
+    recorder: Recorder,
+) -> None:
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
+    space = connect(hanbit)
+    asker = Principal(
+        iss=SESSION_ISSUER, sub="9", kind="user", via="web", user_id="9", tenant_id=hanbit.pk
+    )
+    with with_tenant(hanbit):
+        queued = posting.post_card(asker, "demo", "order-2", "C0001")
+
+    gone = event_body({"type": "app_uninstalled"})  # Slack 가 앱 제거를 알린다
+    assert post_events(gone, signed(gone)).status_code == 200
+    assert post_events(gone, signed(gone)).status_code == 200  # 재전송은 한 번만 듣는다
+    row = SlackInstallation.objects.get(pk=space.installation.pk)
+    assert (row.status, row.reconnect_reason) == ("needs_reconnect", "app_uninstalled")
+
+    assert worker.run_once("w").dead == 1  # 기다리던 카드는 Slack 을 부르지 않고 dead
+    with with_tenant(hanbit):
+        assert SlackCard.objects.get(pk=queued.pk).ts is None
+        with pytest.raises(NotFound):
+            posting.post_card(asker, "demo", "order-3", "C0001")
+
+    fake.grant("code-2", TEAM, bot_token="xoxb-new-granted-token")
+    fake.WORKSPACES["xoxb-new-granted-token"] = space.fake  # 같은 작업 공간, 새 토큰
+    owner = manager(hanbit)
+    state = start_install(owner, hanbit)
+    assert callback(owner, code="code-2", state=state) == (302, {"slack": "connected"})
+    row = SlackInstallation.objects.get(pk=space.installation.pk)  # 새 줄이 아니라 같은 줄
+    assert (row.status, row.reconnect_reason, SlackInstallation.objects.count()) == (
+        "connected",
+        "",
+        1,
+    )
+    with with_tenant(hanbit):
+        again = posting.post_card(asker, "demo", "order-3", "C0001")
+    assert worker.run_once("w").done == 1
+    with with_tenant(hanbit):
+        assert SlackCard.objects.get(pk=again.pk).ts

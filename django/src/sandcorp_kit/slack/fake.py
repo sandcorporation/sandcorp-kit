@@ -86,6 +86,11 @@ def workspace(
     return found
 
 
+def revoke(token: str) -> None:
+    """봇 토큰을 무효로 만든다 — 이후 그 토큰의 호출은 Slack 처럼 `invalid_auth` 다."""
+    WORKSPACES.pop(token, None)
+
+
 def grant(
     code: str,
     team_id: str,

@@ -1,4 +1,7 @@
-"""interactivity 받기(spec/modules/slack.md 「받기」) — 서명 → 테넌트 결정 → Outbox → 빈 200.
+"""Slack 이 보내는 두 입구(spec/modules/slack.md 「받기」·「토큰 무효·앱 제거」).
+
+`interactivity` — 서명 → 테넌트 결정 → Outbox → 빈 200. `events` — 같은 서명 → `team_id` 로 설치 줄
+→ 조건부 전이(`mark_invalid`) → 200. 둘 다 아래 규칙을 따른다.
 
 테넌트는 **서명된 본문의 `team.id` 가 가리키는 연결된 설치 줄**로만 정한다(호스트·쿼리·`X-Tenant`
 는 보지 않는다). 호출 없이 3초 안에 답하려고 일은 Outbox 로 넘긴다. 같은 요청의 재전송은
@@ -72,3 +75,70 @@ def interactivity(headers: Mapping[str, str], body: bytes) -> None:
         idempotency_key=f"slack:{team_id}:{trigger_id}",
         tenant=installation.tenant,
     )
+
+
+ACTION_STALE_EVENT = "slack.stale_event"
+
+
+def _json(body: bytes) -> dict[str, Any]:
+    try:
+        found = json.loads(body)
+    except ValueError as error:
+        raise InvalidArgs("본문이 JSON 이 아니다") from error
+    if not isinstance(found, dict):
+        raise InvalidArgs("본문이 객체가 아니다")
+    return found
+
+
+def _invalidation(event: Any) -> str:
+    """이 사건이 설치를 무효로 만드나 — 까닭을 주고, 아니면 빈 글.
+
+    `app_uninstalled` 는 늘, `tokens_revoked` 는 **봇** 토큰(`tokens.bot`)이 비지 않을 때만(사용자
+    토큰 폐기는 이 모듈이 쓰지 않는다)."""
+    kind = field(event, "type")
+    if kind == "app_uninstalled":
+        return service.REASON_APP_UNINSTALLED
+    if kind == "tokens_revoked":
+        tokens = event.get("tokens") if isinstance(event, dict) else None
+        bots = tokens.get("bot") if isinstance(tokens, dict) else None
+        if isinstance(bots, list) and bots:
+            return service.REASON_TOKENS_REVOKED
+    return ""
+
+
+def events(headers: Mapping[str, str], body: bytes) -> str | None:
+    """Events API 한 건. `url_verification` 이면 `challenge` 를 주고, 아니면 None(= 빈 200).
+
+    서명은 interactivity 와 같다. 테넌트는 서명된 본문의 `team_id` 가 가리키는 해제 전 설치 줄로만
+    정한다(그런 줄이 없으면 200 + 보안 기록 `slack.unknown_team`). 재전송·이미 무효인 줄은
+    `mark_invalid` 가 조건부 전이라 0행이고, **설치 시각보다 앞선 사건**(`event_time`)은 재설치 뒤에
+    늦게 온 옛 사건이라 무시한다(보안 기록 `slack.stale_event`) — 새 연결을 무효로 만들지 않는다.
+    """
+    if len(body) > MAX_BODY:
+        raise InvalidArgs("본문이 너무 크다")
+    signing.verify(headers, body)
+    envelope = _json(body)
+    kind = envelope.get("type")
+    if kind == "url_verification":
+        challenge = field(envelope, "challenge")
+        if not challenge:
+            raise InvalidArgs("challenge 가 없다")
+        return challenge
+    if kind != "event_callback":
+        return None
+    reason = _invalidation(envelope.get("event"))
+    if not reason:
+        return None
+    team_id = field(envelope, "team_id")
+    if not team_id:
+        raise InvalidArgs("team_id 가 없다")
+    installation = service.find_live(team_id)
+    if installation is None:
+        record_security(ACTION_UNKNOWN_TEAM, "no_installation")
+        return None
+    when = envelope.get("event_time")
+    if isinstance(when, int) and when < installation.installed_at.timestamp():
+        record_security(ACTION_STALE_EVENT, "before_install", tenant_id=installation.tenant_id)
+        return None
+    service.mark_invalid(installation, reason)
+    return None

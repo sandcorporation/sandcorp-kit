@@ -19,4 +19,4 @@
 | [`commerce.yaml`](commerce.yaml) | 상품·옵션·SKU 만들기·보관·켜고 끄기, 상품 목록 `/kit/commerce/…` |
 | [`usage.yaml`](usage.yaml) | 사용량 집계 `GET /kit/usage/summary`, 한도 값 목록·쓰기 `/kit/usage/limits…` |
 | [`inquiry.yaml`](inquiry.yaml) | 문의 접수 `POST /kit/inquiry/submit/`(익명·세션 CSRF)·관리 목록 `GET /kit/inquiry/`(마스킹) |
-| [`slack.yaml`](slack.yaml) | Slack 설치·연결 끊기·채널 목록·단추 받기 `POST /kit/slack/interactivity/`(서명이 인증, 빈 200) |
+| [`slack.yaml`](slack.yaml) | Slack 설치·연결 끊기·채널 목록·단추 받기 `POST /kit/slack/interactivity/`·이벤트 받기 `POST /kit/slack/events/`(서명이 인증) |

@@ -146,6 +146,49 @@ paths:
           description: 받음 — 본문 없음(처리는 Outbox 워커가 한다)
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
+  /kit/slack/events/:
+    post:
+      tags: [slack]
+      operationId: receiveSlackEvents
+      summary: Slack 이벤트 받기
+      description: >-
+        ① 서명·시각 창은 `interactivity` 와 같다. ② `type: url_verification` 이면 `challenge` 글을
+        `text/plain` 200 으로 돌려준다. ③ `event_callback` 의 `app_uninstalled`·`tokens_revoked`(봇 토큰
+        `tokens.bot` 이 비지 않을 때만)는 본문 `team_id` 의 해제 전 설치 줄을 `needs_reconnect` 로
+        바꾼다(조건부 전이 — 재전송·이미 무효인 줄은 0행, 설치 시각보다 앞선 `event_time` 은 무시).
+        그런 줄이 없으면 200 으로 받고 일을 만들지 않는다(보안 기록 `slack.unknown_team`). 그 밖의 사건은
+        빈 200. CSRF 면제.
+      parameters:
+        - name: X-Slack-Request-Timestamp
+          in: header
+          required: true
+          schema: {type: string, pattern: "^[0-9]{1,12}$"}
+          example: "1531420618"
+        - name: X-Slack-Signature
+          in: header
+          required: true
+          schema: {type: string, pattern: "^v0=[0-9a-f]{64}$"}
+          example: "v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                type: {type: string, enum: [url_verification, event_callback]}
+                challenge: {type: string}
+                team_id: {type: string}
+                event_time: {type: integer}
+                event:
+                  type: object
+                  properties:
+                    type: {type: string}
+      responses:
+        "200":
+          description: 받음 — `url_verification` 은 `challenge` 글(`text/plain`), 그 밖은 본문 없음
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
 components:
   parameters:
     X-Tenant:

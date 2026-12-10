@@ -1,15 +1,25 @@
 """`SlackClient` — Slack API 를 부르는 **한 곳**(spec/modules/slack.md 「토큰 무효·앱 제거」).
 
 설치 줄 하나의 봇 토큰으로 `slack.api` 어댑터를 부른다. 토큰은 인자로만 어댑터에 넘기고 어디에도
-남기지 않는다. 어댑터가 올린 오류는 그대로 올린다(토큰 무효 표시는 뒤 티켓).
+남기지 않는다. 어댑터가 인증 무효(`NotPermitted`, `code=slack_auth_invalid`)를 올리면 **오류를
+올리기 전에** 설치 줄을 `mark_invalid` 하고(한 번만 이기는 조건부 전이) 그 오류를 그대로 올린다 —
+이후 보내기는 `require_connected` 가 막는다. 그 밖의 오류는 그대로 올린다.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
-from sandcorp_kit.slack import slots
-from sandcorp_kit.slack.api import Blocks, OAuthGrant, PostedMessage, SlackChannel, SlackUser
+from sandcorp_kit.core.errors import NotPermitted
+from sandcorp_kit.slack import service, slots
+from sandcorp_kit.slack.api import (
+    Blocks,
+    OAuthGrant,
+    PostedMessage,
+    SlackApi,
+    SlackChannel,
+    SlackUser,
+)
 from sandcorp_kit.slack.models import SlackInstallation
 
 
@@ -23,21 +33,33 @@ def oauth_access(code: str, redirect_uri: str) -> OAuthGrant:
     return slots.api.resolve().oauth_access(code, redirect_uri)
 
 
+AUTH_INVALID_CODE = "slack_auth_invalid"
+
+
 class SlackClient:
     def __init__(self, installation: SlackInstallation) -> None:
         self.installation = installation
 
+    def _call[T](self, call: Callable[[SlackApi, str], T]) -> T:
+        """어댑터를 부르되 인증 무효면 먼저 표시한다 — 모든 메서드가 이 길 하나로 나간다."""
+        try:
+            return call(slots.api.resolve(), self.installation.secret)
+        except NotPermitted as error:
+            if error.code == AUTH_INVALID_CODE:
+                service.mark_invalid(self.installation, service.REASON_INVALID_AUTH)
+            raise
+
     def post_message(self, channel: str, text: str, blocks: Blocks = ()) -> PostedMessage:
-        return slots.api.resolve().post_message(self.installation.secret, channel, text, blocks)
+        return self._call(lambda api, token: api.post_message(token, channel, text, blocks))
 
     def update_message(self, channel: str, ts: str, text: str, blocks: Blocks = ()) -> None:
-        slots.api.resolve().update_message(self.installation.secret, channel, ts, text, blocks)
+        self._call(lambda api, token: api.update_message(token, channel, ts, text, blocks))
 
     def post_ephemeral(self, channel: str, user: str, text: str) -> None:
-        slots.api.resolve().post_ephemeral(self.installation.secret, channel, user, text)
+        self._call(lambda api, token: api.post_ephemeral(token, channel, user, text))
 
     def users_info(self, user: str) -> SlackUser:
-        return slots.api.resolve().users_info(self.installation.secret, user)
+        return self._call(lambda api, token: api.users_info(token, user))
 
     def bot_channels(self) -> Sequence[SlackChannel]:
-        return slots.api.resolve().bot_channels(self.installation.secret)
+        return self._call(lambda api, token: api.bot_channels(token))

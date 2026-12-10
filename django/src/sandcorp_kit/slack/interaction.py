@@ -23,6 +23,7 @@ from sandcorp_kit.core.errors import Conflict, NotFound, NotPermitted, Rejected
 from sandcorp_kit.core.scoped import get_scoped
 from sandcorp_kit.slack import cards, conf, linking, replies, service
 from sandcorp_kit.slack.cards import CardAction
+from sandcorp_kit.slack.client import AUTH_INVALID_CODE
 from sandcorp_kit.slack.models import SlackCard
 from sandcorp_kit.slack.payload import field
 
@@ -83,6 +84,11 @@ def process(payload: Mapping[str, object]) -> None:
                 )
         except (NotPermitted, Rejected, Conflict) as refused:
             # 앱이 거부했다 — 그 글은 누른 사람에게만 보인다. `Transient` 만 재시도한다.
+            if refused.code == AUTH_INVALID_CODE:
+                # 처리기 안의 Slack 호출이 토큰 무효를 만났다 — 위 savepoint 가 그 표시도 되돌렸으니
+                # 여기서 다시 표시한다(이미 무효면 조건부 전이가 0행). 올릴 글이 없다.
+                service.mark_invalid(installation, service.REASON_INVALID_AUTH)
+                return
             replies.tell(installation, payload, replies.refusal_text(refused))
             return
         record_change(

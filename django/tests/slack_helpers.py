@@ -25,6 +25,7 @@ from sandcorp_kit.slack.models import SlackCard, SlackInstallation
 SECRET = "8f742231b10e8888abcd99yyyzzz85a5"  # Slack 공식 문서 예시 서명 키
 TOKEN = "xoxb-fake-token-1"  # fake 작업 공간 이름표
 PATH = "/kit/slack/interactivity/"
+EVENTS = "/kit/slack/events/"
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 TS = str(int(NOW.timestamp()))
 TEAM = "T0001"
@@ -180,3 +181,31 @@ def callback(
     reply = client.get(CALLBACK, query, headers=headers or {})
     location = reply["Location"] if reply.status_code == 302 else ""
     return reply.status_code, {k: v[0] for k, v in parse_qs(urlsplit(location).query).items()}
+
+
+def event_body(
+    event: dict[str, object] | None = None,
+    *,
+    team: str = TEAM,
+    event_time: int | None = None,
+    kind: str = "event_callback",
+) -> bytes:
+    """Events API 봉투(JSON). 기본 사건은 `app_uninstalled`."""
+    envelope: dict[str, object] = {
+        "token": "ignored",
+        "team_id": team,
+        "api_app_id": "A0APP",
+        "event": event or {"type": "app_uninstalled"},
+        "type": kind,
+        "event_id": "Ev0001",
+        "event_time": int(NOW.timestamp()) if event_time is None else event_time,
+    }
+    return json.dumps(envelope).encode()
+
+
+def post_events(
+    body: bytes, headers: dict[str, str], *, client: Client | None = None, **extra: str
+) -> Any:
+    return (client or Client()).post(
+        EVENTS, data=body, content_type="application/json", headers={**headers, **extra}
+    )

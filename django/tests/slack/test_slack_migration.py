@@ -46,3 +46,14 @@ def test_install_state_migration_rolls_back_to_the_first_one() -> None:
     finally:
         restore(plan)
     assert _tables() == TABLES and "disconnected_at" in _columns()
+
+
+def test_token_invalid_migration_rolls_back_to_the_install_state_one() -> None:
+    assert {"reconnect_reason", "reconnect_needed_at"} <= _columns()
+    plan = rollback(MigrationExecutor(connection), [("kit_slack", "0002_install_state_disconnect")])
+    try:
+        assert not {"reconnect_reason", "reconnect_needed_at"} & _columns()
+        assert "disconnected_at" in _columns()
+    finally:
+        restore(plan)
+    assert {"reconnect_reason", "reconnect_needed_at"} <= _columns()

@@ -9,6 +9,7 @@
 | `POST disconnect/` | 연결 끊기 — `slack.manage` → 200 · 401 · 403 · 404 |
 | `GET channels/` | 봇이 든 공개 채널 — `slack.read` → 200 `{channels}` · 401 · 403 · 404 |
 | `POST interactivity/` | 단추 눌림 — 서명(v0·5분 창)이 인증. CSRF 없음. 200 빈 본문 · 400 · 401 |
+| `POST events/` | Events API — 같은 서명. `challenge` 글 또는 빈 200 · 400 · 401 |
 
 본문은 `application/x-www-form-urlencoded` 의 `payload=<JSON>` 이다. 서명 검사에 원본
 바이트가 필요해
@@ -37,6 +38,7 @@ from sandcorp_kit.core.tenancy import request_principal
 from sandcorp_kit.slack import conf, install, posting, receive, service
 
 INTERACTIVITY_PATH = "interactivity/"
+EVENTS_PATH = "events/"
 CHANNELS_PATH = "channels/"
 CALLBACK_PATH = "oauth/callback/"
 # 서명 머리는 서비스가 본문과 함께 순서대로 본다(원본 바이트 HMAC) — 문서에는 머리 칸을 적는다.
@@ -163,8 +165,27 @@ def router(principal_of: PrincipalOf) -> Router:
         receive.interactivity(request.headers, request.body)
         return HttpResponse(status=200)
 
+    @routes.post(
+        EVENTS_PATH,
+        auth=None,
+        throttle=[],
+        response={200: None, **errors(400, 401)},
+        operation_id="receiveSlackEvents",
+        url_name="kit-slack-events",
+        summary="Slack 이벤트 받기",
+        openapi_extra={
+            **_EXTRA,
+            "requestBody": {"required": True, "content": {"application/json": {}}},
+        },
+    )
+    def receive_events(request: HttpRequest) -> HttpResponse:
+        challenge = receive.events(request.headers, request.body)
+        if challenge is None:
+            return HttpResponse(status=200)
+        return HttpResponse(challenge, content_type="text/plain")
+
     return seal(
         routes,
-        exempt=(INTERACTIVITY_PATH, CALLBACK_PATH),
+        exempt=(INTERACTIVITY_PATH, EVENTS_PATH, CALLBACK_PATH),
         non_atomic=(CALLBACK_PATH, CHANNELS_PATH),  # Slack 호출을 DB 트랜잭션 안에 두지 않는다
     )

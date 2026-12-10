@@ -26,9 +26,21 @@ def find_connected(team_id: str) -> SlackInstallation | None:
     )
 
 
+def find_live(team_id: str) -> SlackInstallation | None:
+    """team 의 해제 전 설치 줄 — `connected` 와 `needs_reconnect`. Events 가 쓴다(이미 무효인 줄에
+    같은 사건이 다시 와도 줄을 찾아 조건부 전이가 0행으로 끝나게)."""
+    return SlackInstallation.objects.select_related("tenant").filter(live_team_id=team_id).first()
+
+
 SCOPE_MANAGE = "slack.manage"
 SCOPE_READ = "slack.read"
 AUDIT_DISCONNECTED = "slack.disconnected"
+AUDIT_INVALIDATED = "slack.invalidated"
+AUDIT_RECONNECTED = "slack.reconnected"
+# `reconnect_reason` — 토큰이 무효가 된 까닭
+REASON_INVALID_AUTH = "invalid_auth"
+REASON_APP_UNINSTALLED = "app_uninstalled"
+REASON_TOKENS_REVOKED = "tokens_revoked"
 
 
 def connected_installation() -> SlackInstallation:
@@ -65,8 +77,9 @@ def store_installation(
     """설치 줄을 쓴다. 이 테넌트에 같은 team 의 연결된 줄이 이미 있으면 토큰만 바꾼다(재설치).
 
     다른 테넌트가 그 team 을 연결 중이면 `team_taken`, 이 테넌트에 다른 team 이 연결돼 있으면
-    `already_connected`(테넌트당 살아 있는 설치 하나) — 둘 다 `Conflict`. 해제한 줄은 이 모듈이 아직
-    만들지 않는다.
+    `already_connected`(테넌트당 살아 있는 설치 하나) — 둘 다 `Conflict`. 같은 team 이
+    `needs_reconnect` 이면 같은 줄을 `reconnect` 한다(카드·채널 설정이 이어진다). 해제한 줄은
+    되살리지 않는다.
     """
     with transaction.atomic():
         same_team = (
@@ -75,6 +88,8 @@ def store_installation(
         if same_team is not None:
             if same_team.tenant_id != tenant.pk:
                 raise Conflict("그 team 은 다른 테넌트에 연결돼 있다", code="team_taken")
+            if same_team.status == SlackInstallation.Status.NEEDS_RECONNECT:
+                return _reconnect(same_team, bot_token, bot_user_id, installed_by)
             same_team.bot_token = bot_token
             same_team.bot_user_id = bot_user_id
             same_team.installed_by = installed_by
@@ -106,8 +121,59 @@ def store_installation(
         return row
 
 
+def _reconnect(
+    row: SlackInstallation, bot_token: str, bot_user_id: str, installed_by: str
+) -> SlackInstallation:
+    """`needs_reconnect → connected` — 새 토큰을 받고 무효 표시를 비운다. 잠금 안에서 부른다."""
+    fresh: dict[str, Any] = {
+        "bot_token": bot_token,
+        "bot_user_id": bot_user_id,
+        "installed_by": installed_by,
+        "installed_at": now(),
+        "reconnect_reason": "",
+        "reconnect_needed_at": None,
+    }
+    INSTALLATIONS.transition_or_raise(SlackInstallation.objects, row.pk, "reconnect", **fresh)
+    INSTALLATIONS.mirror(row, "reconnect", **fresh)
+    record_change(
+        AUDIT_RECONNECTED,
+        target_type="slack_installation",
+        target_id=row.pk,
+        changes={},
+        meta={"team_id": row.team_id},
+        tenant_id=row.tenant_id,
+    )
+    return row
+
+
+def mark_invalid(installation: SlackInstallation, reason: str) -> bool:
+    """`connected → needs_reconnect`(`mark_invalid`) — 조건부 전이라 한 번만 이긴다.
+
+    이긴 쪽만 감사 `slack.invalidated` 를 쓰고 참을 준다. 이미 무효이거나 끊긴 줄·같은 사건의
+    재전송은 0행이라 거짓이다. 토큰은 그대로 둔다(끊는 것은 `disconnect`) — 보내기만 멈춘다. 호출자
+    트랜잭션이 롤백되면 같이 사라지니, 요청 트랜잭션 밖에서(`non_atomic`) 부른다.
+    """
+    gone: dict[str, Any] = {"reconnect_reason": reason, "reconnect_needed_at": now()}
+    with transaction.atomic():
+        changed = INSTALLATIONS.transition(
+            SlackInstallation.objects, installation.pk, "mark_invalid", **gone
+        )
+        if not changed:
+            return False
+        record_change(
+            AUDIT_INVALIDATED,
+            target_type="slack_installation",
+            target_id=installation.pk,
+            changes={},
+            meta={"team_id": installation.team_id, "reason": reason},
+            tenant_id=installation.tenant_id,
+        )
+    INSTALLATIONS.mirror(installation, "mark_invalid", **gone)
+    return True
+
+
 def disconnect(principal: Principal) -> SlackInstallation:
-    """이 테넌트의 연결된 설치를 끊는다(`connected → disconnected`) — 스코프 `slack.manage`.
+    """이 테넌트의 설치를 끊는다(`connected`·`needs_reconnect` → `disconnected`, `slack.manage`).
 
     토큰을 지우고 `live_*` 를 비워 같은 team·테넌트가 새 줄로 다시 연결할 수 있게 한다. 줄과 카드는
     남는다(옛 카드용). 연결된 설치가 없으면(이미 끊었거나 처음부터 없음) `NotFound`.
@@ -118,7 +184,13 @@ def disconnect(principal: Principal) -> SlackInstallation:
     with transaction.atomic():
         row = (
             SlackInstallation.objects.select_for_update()
-            .filter(live_tenant_id=tenant.pk, status=SlackInstallation.Status.CONNECTED)
+            .filter(
+                live_tenant_id=tenant.pk,
+                status__in=[
+                    SlackInstallation.Status.CONNECTED,
+                    SlackInstallation.Status.NEEDS_RECONNECT,
+                ],
+            )
             .first()
         )
         if row is None:

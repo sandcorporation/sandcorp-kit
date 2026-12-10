@@ -1,0 +1,20 @@
+{
+  "description": "Events API 입구 — 서명된 사건 하나가 설치 줄(connected)에 미치는 일. `event_time_offset` 은 설치 시각(`installed_at`)에서 잰 초. 같은 사건을 `repeat` 번 보내도 결과는 한 번 듣은 것과 같다.",
+  "fixtures": {"team": "T0001", "bot_user": "U0BOT"},
+  "cases": [
+    {"name": "app_uninstalled", "team": "T0001", "event": {"type": "app_uninstalled"}, "event_time_offset": 0, "repeat": 3,
+     "expect": {"status": "needs_reconnect", "reason": "app_uninstalled", "invalidated": 1, "security": []}},
+    {"name": "tokens_revoked_bot", "team": "T0001", "event": {"type": "tokens_revoked", "tokens": {"bot": ["U0BOT"], "oauth": []}}, "event_time_offset": 0, "repeat": 2,
+     "expect": {"status": "needs_reconnect", "reason": "tokens_revoked", "invalidated": 1, "security": []}},
+    {"name": "tokens_revoked_oauth_only", "team": "T0001", "event": {"type": "tokens_revoked", "tokens": {"oauth": ["U0001"], "bot": []}}, "event_time_offset": 0, "repeat": 1,
+     "expect": {"status": "connected", "reason": "", "invalidated": 0, "security": []}},
+    {"name": "tokens_revoked_without_tokens", "team": "T0001", "event": {"type": "tokens_revoked"}, "event_time_offset": 0, "repeat": 1,
+     "expect": {"status": "connected", "reason": "", "invalidated": 0, "security": []}},
+    {"name": "other_event", "team": "T0001", "event": {"type": "message", "text": "hi"}, "event_time_offset": 0, "repeat": 1,
+     "expect": {"status": "connected", "reason": "", "invalidated": 0, "security": []}},
+    {"name": "event_before_install", "team": "T0001", "event": {"type": "app_uninstalled"}, "event_time_offset": -60, "repeat": 1,
+     "expect": {"status": "connected", "reason": "", "invalidated": 0, "security": [["slack.stale_event", "before_install"]]}},
+    {"name": "unknown_team", "team": "T9999", "event": {"type": "app_uninstalled"}, "event_time_offset": 0, "repeat": 1,
+     "expect": {"status": "connected", "reason": "", "invalidated": 0, "security": [["slack.unknown_team", "no_installation"]]}}
+  ]
+}

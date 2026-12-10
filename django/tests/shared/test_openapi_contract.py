@@ -69,6 +69,7 @@ EXCEPTIONS: dict[tuple[str, str], str] = {
     },
     ("POST /kit/notify/webhooks/solapi/{endpoint_id}/", "body"): "원본 바이트로 HMAC 을 검증한다",
     ("POST /kit/slack/interactivity/", "body"): "원본 바이트로 HMAC 을 검증한다",
+    ("POST /kit/slack/events/", "body"): "원본 바이트로 HMAC 을 검증한다",
     (
         "POST /kit/payments/webhooks/{gateway}/{token}/",
         "body",
@@ -99,6 +100,7 @@ CSRF_EXEMPT: dict[str, str] = (
         "POST /kit/notify/webhooks/solapi/{endpoint_id}/": "대행사 웹훅 — 서명이 인증",
         "POST /kit/payments/webhooks/{gateway}/{token}/": "PG 웹훅 — 주소 토큰·서명이 인증",
         "POST /kit/slack/interactivity/": "Slack 단추 — 서명이 인증",
+        "POST /kit/slack/events/": "Slack 이벤트 — 서명이 인증",
     }
 )
 

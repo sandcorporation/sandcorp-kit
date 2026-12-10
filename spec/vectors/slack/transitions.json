@@ -3,7 +3,8 @@
   "field": "status",
   "kinds": {
     "connected": "open",
-    "disconnected": "done"
+    "disconnected": "done",
+    "needs_reconnect": "open"
   },
   "initial": [
     "connected"
@@ -11,9 +12,24 @@
   "edges": {
     "disconnect": {
       "from": [
-        "connected"
+        "connected",
+        "needs_reconnect"
       ],
       "to": "disconnected",
+      "manual": false
+    },
+    "mark_invalid": {
+      "from": [
+        "connected"
+      ],
+      "to": "needs_reconnect",
+      "manual": false
+    },
+    "reconnect": {
+      "from": [
+        "needs_reconnect"
+      ],
+      "to": "connected",
       "manual": false
     }
   }
