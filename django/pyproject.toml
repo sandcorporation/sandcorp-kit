@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "sandcorp-kit"
-version = "0.12.0"
+version = "0.13.0"
 description = "외주 업무 시스템 공통 키트 (Django)"
 requires-python = ">=3.12"
 dependencies = ["django>=5.2,<6.2"]
@@ -25,6 +25,8 @@ privacy = ["cryptography>=44"]
 redis = ["redis>=5.0"]
 # 사용량 어댑터(LiteLLM 단가·Langfuse·Prometheus)는 키트 전송기(core.outbound)만 쓴다 — 추가 의존이 없는 자리.
 usage = []
+# 메일함 연결(Microsoft) — 공급자 호출은 키트 전송기(core.outbound)만 쓴다 — 추가 의존이 없는 자리.
+mailbox = []
 # HTTP 층(django-ninja Router) — ninja 는 http 모듈에서만 import 한다. 내부에 기대는 shim(core/api/pathview.py)
 # 때문에 큰 판은 막는다. django-ninja·pydantic 은 MIT.
 ninja = ["django-ninja>=1.7,<2"]

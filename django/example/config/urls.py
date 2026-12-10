@@ -11,6 +11,7 @@ from sandcorp_kit.core.api import install
 from sandcorp_kit.core.http import health_router, ops_router
 from sandcorp_kit.documents.http import router as documents_router
 from sandcorp_kit.inquiry.http import router as inquiry_router
+from sandcorp_kit.mailbox.http import router as mailbox_router
 from sandcorp_kit.mcp.http import router as mcp_router
 from sandcorp_kit.notify.http import webhook_router as notify_webhook_router
 from sandcorp_kit.payments.http import router as payments_router
@@ -38,6 +39,7 @@ api.add_router("kit/auth/", auth_social_router())
 api.add_router("kit/commerce/", commerce_router(current_principal))
 api.add_router("kit/documents/", documents_router(current_principal))
 api.add_router("kit/inquiry/", inquiry_router(current_principal))
+api.add_router("kit/mailbox/", mailbox_router(current_principal))
 api.add_router("kit/notify/webhooks/", notify_webhook_router())
 api.add_router("kit/ops/", ops_router(current_principal))
 api.add_router("kit/payments/", payments_router(current_principal))

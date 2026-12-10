@@ -1374,7 +1374,7 @@ wheels = [
 
 [[package]]
 name = "sandcorp-kit"
-version = "0.12.0"
+version = "0.13.0"
 source = { editable = "." }
 dependencies = [
     { name = "django", version = "5.2.19", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-12-sandcorp-kit-django52' or (extra == 'group-12-sandcorp-kit-django60' and extra == 'group-12-sandcorp-kit-django61')" },
@@ -1458,7 +1458,7 @@ requires-dist = [
     { name = "redis", marker = "extra == 'redis'", specifier = ">=5.0" },
     { name = "weasyprint", marker = "extra == 'documents'", specifier = ">=70,<71" },
 ]
-provides-extras = ["auth", "mcp", "sheets", "s3", "documents", "privacy", "redis", "usage", "ninja"]
+provides-extras = ["auth", "mcp", "sheets", "s3", "documents", "privacy", "redis", "usage", "mailbox", "ninja"]
 
 [package.metadata.requires-dev]
 dev = [

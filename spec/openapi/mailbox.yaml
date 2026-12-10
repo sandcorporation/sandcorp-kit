@@ -1,0 +1,287 @@
+openapi: 3.1.0
+info:
+  title: sandcorp-kit mailbox — 메일함 연결
+  version: 0.1.0
+  description: >-
+    규약 본문은 spec/modules/mailbox.md. 연결 시작은 스코프 `mailbox.manage` 와 세션 CSRF 가 있어야 하고,
+    공급자가 브라우저를 돌려보내는 콜백은 세션 쿠키로 오는 GET 이라 `auth` 없이 받되 테넌트는 state 줄에서만
+    읽는다. 콜백의 끝은 `RETURN_URL?mailbox=connected|error&reason=…` 302 하나뿐이고 공급자 오류 본문·토큰은
+    어디에도 나가지 않는다. 오류 형식은 core.yaml 과 같다.
+tags:
+  - name: mailbox
+paths:
+  /kit/mailbox/:
+    get:
+      tags: [mailbox]
+      operationId: listMailboxConnections
+      summary: 메일함 연결 목록
+      description: >-
+        요청 테넌트의 연결 줄(끊은 줄 포함, 연결 순). 토큰·`cursors`·`live_account_key` 는 나가지 않는다.
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+      responses:
+        "200":
+          description: 연결 줄
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [connections]
+                properties:
+                  connections:
+                    type: array
+                    items: {$ref: "#/components/schemas/Connection"}
+        "401":
+          description: 로그인 없음
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403":
+          description: 스코프 `mailbox.read` 없음
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /kit/mailbox/connect/:
+    post:
+      tags: [mailbox]
+      operationId: connectMailbox
+      summary: 메일함 연결 시작
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ConnectIn"}
+            example: {provider: microsoft}
+      responses:
+        "200":
+          description: 공급자 동의 화면 주소(state 는 한 번만 쓰이고 10분 안에 쓴다)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authorize_url]
+                properties:
+                  authorize_url: {type: string}
+        "400":
+          description: >-
+            `invalid_args`(JSON 이 아님·모르는 키·모르는 공급자) 또는 `mailbox_not_allowed`(아직 연결을
+            지원하지 않는 공급자)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          description: 로그인 없음
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403":
+          description: 스코프 `mailbox.manage` 없음 또는 CSRF 검사를 못 지남(`csrf_failed`)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "501":
+          description: 공급자 설정이 없다(`feature_unavailable`)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /kit/mailbox/{id}/reconnect/:
+    post:
+      tags: [mailbox]
+      operationId: reconnectMailbox
+      summary: 메일함 다시 연결 시작(같은 계정만)
+      description: >-
+        요청 범위는 연결 줄의 `scopes`. 콜백에서 다른 계정이면 `reason=account_mismatch`, 같은 계정이면 토큰·만료·
+        `scopes` 를 쓰고 `needs_reconnect` 였으면 `connected` 로 돌아온다.
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/ConnectionId"
+      responses:
+        "200":
+          description: 공급자 동의 화면 주소
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authorize_url]
+                properties:
+                  authorize_url: {type: string}
+        "400":
+          description: 끊은 연결(`mailbox_not_allowed`)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          description: 로그인 없음
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403":
+          description: 스코프 `mailbox.manage` 없음 또는 CSRF 검사를 못 지남(`csrf_failed`)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "404":
+          description: 없는 연결 또는 다른 테넌트의 연결(`not_found`)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "501":
+          description: 공급자 설정이 없다(`feature_unavailable`)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /kit/mailbox/{id}/extend/:
+    post:
+      tags: [mailbox]
+      operationId: extendMailbox
+      summary: 메일함 범위 늘리기 시작(Mail.Read, 같은 계정만)
+      description: >-
+        Microsoft 연결에 받기 범위(`Mail.Read`)를 더한다. 요청 범위는 연결 줄의 `scopes` 에 `Mail.Read`. 콜백에서
+        다른 계정이면 `reason=account_mismatch`, 돌아온 범위에 `Mail.Read` 가 없으면 `reason=scope_missing`,
+        같은 계정이면 토큰·만료·`scopes` 를 쓰고 상태는 그대로(`needs_reconnect` 였으면 `connected` 로 돌아온다).
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/ConnectionId"
+      responses:
+        "200":
+          description: 공급자 동의 화면 주소
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authorize_url]
+                properties:
+                  authorize_url: {type: string}
+        "400":
+          description: Google 연결이거나 끊은 연결(`mailbox_not_allowed`)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          description: 로그인 없음
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403":
+          description: 스코프 `mailbox.manage` 없음 또는 CSRF 검사를 못 지남(`csrf_failed`)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "404":
+          description: 없는 연결 또는 다른 테넌트의 연결(`not_found`)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "501":
+          description: 공급자 설정이 없다(`feature_unavailable`)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /kit/mailbox/{id}/disconnect/:
+    post:
+      tags: [mailbox]
+      operationId: disconnectMailbox
+      summary: 메일함 끊기(토큰 지움 — Google 은 철회도)
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/ConnectionId"
+      responses:
+        "200":
+          description: 끊음 — 토큰이 지워지고 `live_account_key` 가 비었다
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, status]
+                properties:
+                  id: {type: string}
+                  status: {type: string, enum: [disconnected]}
+        "401":
+          description: 로그인 없음
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403":
+          description: 스코프 `mailbox.manage` 없음 또는 CSRF 검사를 못 지남(`csrf_failed`)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "404":
+          description: 없는 연결 또는 다른 테넌트의 연결(`not_found`)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409":
+          description: 이미 끊은 연결(`illegal_transition`)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /kit/mailbox/oauth/callback/:
+    get:
+      tags: [mailbox]
+      operationId: mailboxOAuthCallback
+      summary: 공급자 콜백 — 끝은 `RETURN_URL?mailbox=connected|error&reason=…`
+      description: >-
+        ① state(서명·한 번만·만료·시작한 세션·시작한 사람) 확인 ② 공급자 오류(`error`) 가름 — Microsoft 의
+        `error_description` 이 `AADSTS65001`·`AADSTS90094` 로 시작하면 `access_denied` 여도
+        `admin_consent_required` ③ 코드 교환 → 요청 범위 확인 → 계정 ID(Microsoft `/me`, Google ID 토큰
+        `sub`·`email`) → 연결 줄 저장. 테넌트는 state 줄에서만 읽는다. 실패 이유는 `reason` 질의에
+        코드로만 실린다(`state_mismatch`·`cancelled`·`provider_error`·`scope_missing`·`account_taken`·
+        `already_connected`·`admin_consent_required`·`account_mismatch`). `admin_consent_required` 에는 관리자 동의 주소
+        `consent_url`(동의 뒤 `RETURN_URL` 로 돌아온다)이 함께 실린다.
+      parameters:
+        - {name: state, in: query, schema: {type: string}}
+        - {name: code, in: query, schema: {type: string}}
+        - {name: error, in: query, schema: {type: string}}
+        - {name: error_description, in: query, schema: {type: string}}
+      responses:
+        "302":
+          description: >-
+            `RETURN_URL?mailbox=connected` 또는 `?mailbox=error&reason=<이유>`
+            (`admin_consent_required` 면 `&consent_url=<주소>` 가 더 붙는다)
+        "400":
+          description: 형식이 틀린 요청
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+components:
+  parameters:
+    ConnectionId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string}
+    X-Tenant:
+      name: X-Tenant
+      in: header
+      required: false
+      description: 다중 테넌트에서 테넌트 slug(spec/modules/core.md 「요청 해석」)
+      schema: {type: string}
+  schemas:
+    Connection:
+      type: object
+      required: [id, provider, address, status, reason, scopes]
+      properties:
+        id: {type: string}
+        provider: {type: string, enum: [microsoft, google]}
+        address: {type: string}
+        status: {type: string, enum: [connected, needs_reconnect, disconnected]}
+        reason: {type: string}
+        scopes: {type: array, items: {type: string}}
+    ConnectIn:
+      type: object
+      required: [provider]
+      additionalProperties: false
+      properties:
+        provider: {type: string, enum: [microsoft, google]}
+    Error:
+      type: object
+      required: [error, message, fields]
+      properties:
+        error: {type: string}
+        message: {type: string}
+        fields:
+          type: object
+          additionalProperties: {type: array, items: {type: string}}

@@ -644,7 +644,7 @@ def demo(out: Path, *, with_deps: bool, python: str) -> Projects:
     tests = out / "tests"
     for helper in DEMO_TEST_HELPERS:
         shutil.copy2(ROOT / "django" / "tests" / helper, tests / helper)
-    for vectors in ("auth", "core/events"):
+    for vectors in ("auth", "core/events", "mailbox/recorded"):
         shutil.copytree(ROOT / "spec" / "vectors" / vectors, tests / "spec_vectors" / vectors)
     shutil.copy2(TEMPLATES / "demo" / "vectors.py", tests / "vectors.py")
     shutil.copy2(ROOT / "django" / "conftest.py", out / "conftest.py")

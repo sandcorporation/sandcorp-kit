@@ -55,6 +55,7 @@
 | `payments/transitions-payment.json`·`payments/transitions-refund.json` | Payment·Refund 전이표 `as_table()` | `django/tests/payments/test_payments_transitions.py` |
 | `documents/transitions.json` | Document 전이표 `as_table()` | `django/tests/documents/test_documents_transitions.py` |
 | `inquiry/transitions.json` | Inquiry 전이표 `as_table()` | `django/tests/inquiry/test_inquiry_transitions.py` |
+| `mailbox/transitions.json` | MailConnection 전이표 `as_table()`(`connected`⇄`needs_reconnect`, 둘 → `disconnected`) | `django/tests/mailbox/test_mailbox_states.py` |
 | `documents/render.json`·`documents/boundary.json` | 내장 견적서·정산서의 글자·쪽 수·글꼴(`pypdf` 추출), 바깥 자원 정책 사례(`file:`·`http:`·`data:`·경로 탈출·남의 파일) | `django/tests/documents/test_documents_render.py` |
 | `core/transitions/kit-testapp-ticket.json` | 전이표 `as_table()` 모양 — 시험 모델 Ticket(임대 만료 회수·ANY·manual) | `django/tests/core/test_core_transitions.py` |
 | `notify/sms-length.json` | SMS·LMS 길이(EUC-KR 바이트)·인코딩 불가 글자 위치 | `django/tests/notify/test_vectors_notify_length.py` |
@@ -253,3 +254,5 @@ MCP 벡터는 규격 판 폴더(`mcp/<판>/`) 아래에 둔다 — `vector` 값�
 `payments/recorded/portone/` 는 포트원 V2 응답 고정본이다(문서 예시를 옮긴 것, 실계정 녹화는 L01). 결제 조회(준비·결제됨·부분 취소·취소됨·실패·가상계좌 발급·취소 진행), 취소 응답, 오류(`PAYMENT_NOT_FOUND`·`PAYMENT_ALREADY_CANCELLED`·`CANCEL_AMOUNT_EXCEEDS_CANCELLABLE_AMOUNT`·인증 실패), 웹훅 본문을 담고 `django/tests/payments/test_payments_portone.py` 가 `FakeNetwork` 로 재생한다.
 
 `payments/recorded/toss/` 는 토스페이먼츠 응답 고정본이다(문서 예시를 옮긴 것, 실계정·샌드박스 녹화는 L01). 승인·재조회·취소 응답, 오류 코드(`ALREADY_PROCESSED_PAYMENT`·`NOT_FOUND_PAYMENT`·`EXCEED_CANCEL_AMOUNT`·인증 실패), 상태 웹훅 본문을 담고 `django/tests/payments/test_payments_toss.py` 가 `FakeNetwork` 로 재생한다.
+
+`mailbox/recorded/microsoft/` 는 Microsoft 로그인·Graph 응답 고정본이다(문서 예시를 옮긴 것, 실계정 녹화는 후속). 토큰 교환(`token`)·`invalid_grant` 오류·`/me`·Graph 오류 본문을 담고 `django/src/sandcorp_kit/mailbox/testing.py` 의 `FakeProviders` 가 `FakeNetwork` 위에서 값만 채워 내준다.

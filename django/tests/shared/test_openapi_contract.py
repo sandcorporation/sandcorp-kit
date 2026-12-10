@@ -39,6 +39,7 @@ EXCEPTIONS: dict[tuple[str, str], str] = {
         "GET /kit/auth/social/{provider}/callback/",
         "query",
     ): "제공자가 보낸 값 전체를 어댑터에 넘긴다",
+    ("GET /kit/mailbox/oauth/callback/", "query"): "공급자가 보낸 값 전체를 서비스에 넘긴다",
     ("GET /kit/documents/sign/{token}/document", "200 application/pdf"): "PDF 바이트",
     ("GET /kit/documents/completed/{token}", "200 application/pdf"): "PDF 바이트",
     ("GET /kit/documents/sign/{token}/page", "200 text/html"): "HTML + CSP",
