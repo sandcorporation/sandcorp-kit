@@ -479,7 +479,7 @@ def pytest_runtest_protocol(
         # 치른다 — 이어지는 진짜 setup 은 쌓인 상태를 건너뛰고, 실패했으면 그 실패를 다시 던져
         # 시험의 오류로 남는다.
         with contextlib.suppress(Exception):
-            item.session._setupstate.setup(item)  # type: ignore[attr-defined]
+            item.session._setupstate.setup(item)
     if _renders_documents(item):
         with contextlib.suppress(RuntimeError):
             _await_documents_runtime()
