@@ -28,6 +28,9 @@ class MailboxClient:
     def refresh(self, provider: str, *, refresh_token: str, scopes: Sequence[str]) -> Tokens:
         return provider_slot.resolve().refresh(provider, refresh_token=refresh_token, scopes=scopes)
 
+    def revoke(self, provider: str, *, token: str) -> None:
+        provider_slot.resolve().revoke(provider, token=token)
+
     def profile(self, provider: str, tokens: Tokens) -> Profile:
         return provider_slot.resolve().profile(provider, tokens)
 

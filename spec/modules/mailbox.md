@@ -13,7 +13,7 @@
 | 검토 환경 설정 `ENDPOINTS` 키 | `google_authorize`·`google_oauth`·`gmail`·`ms_login`·`graph` |
 | Slot | `mailbox.provider`(`http`·`fake`) |
 | 점검 | `kit_mailbox.E001` 설정 빠짐 / `E002` 클라이언트 키 빠짐 / `E003` `ENDPOINTS` 가 기본값이 아닌데 `DEBUG`·`DEMO_MODE`·`ALLOW_FAKE` 모두 꺼짐 → 기동 거부 |
-| 관리 명령 `kit_mailbox` | `status`·`disconnect`·`poll <연결> <폴더> [--ack]`(조회 한 번), 셋 다 `--tenant <slug>`(단일 모드는 생략) / 검토: `fake-server`·`fake-put`(메일 넣기)·`fake-show`(폴더·스레드·머리)·`fake-revoke`(토큰 철회)·`fake-gap --days N`(끊긴 기간)·`fake-timeout`(보내기 시간 초과) |
+| 관리 명령 `kit_mailbox` | `status`(줄마다 `id 공급자 주소 상태 [이유]` 한 줄, 토큰 없음)·`disconnect <연결>`(`<id> disconnected` 한 줄)·`poll <연결> <폴더> [--ack]`(조회 한 번), 셋 다 `--tenant <slug>`(다중 테넌트 모드는 필수, 단일 모드는 생략, 없는 slug 는 `CommandError`). 다른 테넌트 줄은 `not_found` 로 `CommandError` / 검토: `fake-server`·`fake-put`(메일 넣기)·`fake-show`(폴더·스레드·머리)·`fake-revoke`(토큰 철회)·`fake-gap --days N`(끊긴 기간)·`fake-timeout`(보내기 시간 초과) |
 | 신호 | `mailbox.connection.invalidated`(needs_reconnect 진입). 동기 신호(`emit`), 전이 트랜잭션 안·1행일 때만, payload `connection`·`reason`. |
 | 스코프 | `mailbox.manage`(연결·재연결·늘리기·끊기)·`mailbox.read`(`GET /kit/mailbox/`·`status`) |
 | 감사 | `mailbox.connected`·`reconnected`·`scope_extended`·`disconnected`·`invalidated`. 보안 기록 `mailbox.account_taken` |
@@ -33,7 +33,8 @@
 - 시작 `POST /kit/mailbox/connect/`·`<id>/reconnect/`·`<id>/extend/`(`mailbox.manage`·세션 CSRF) → `{"authorize_url"}`(`reconnect` 의 요청 범위는 줄의 `scopes`). 줄 tenant ≠ 요청 테넌트면 `NotFound`, `disconnected` 줄의 `reconnect`·`extend` 와 Google 줄의 `extend` 는 `Rejected`(`mailbox_not_allowed`). `state`=`<nonce>.<서명>`(slack H02 꼴)이 nonce·테넌트·시작한 사람·세션을 묶는다.
 - 콜백 `GET /kit/mailbox/oauth/callback/`(하나). 순서: ① state 서명·존재·기한·`used_at` 조건부 UPDATE(1회)·세션 해시 일치·세션 주체가 시작한 사람이고 아직 `mailbox.manage` — 틀리면 `state_mismatch`. 테넌트는 state 줄에서만 ② `error_description` 이 `AADSTS65001`·`90094` 로 시작 → `admin_consent_required`(동의 주소 `/organizations/v2.0/adminconsent`, `redirect_uri` 는 `RETURN_URL` — 성공 응답에 `code` 가 없어 콜백이면 state 오류.), 그 밖 `access_denied` → `cancelled`, 다른 오류 → `provider_error` ③ 교환. 허락 범위가 모자라면 `scope_missing`(토큰 버림) ④ 계정 식별: Google 은 ID 토큰 `sub`·`email`(토큰 끝점에서 직접 받은 것만 쓴다 — OpenID Connect 문서대로 그 경우 서명 검증은 생략하고 `iss`(`https://accounts.google.com`·`accounts.google.com`)·`aud`(우리 client id)·`exp` 만 확인, 틀리면 `provider_error`), Microsoft 는 `/me` 의 `id`·`mail`(비면 `userPrincipalName`) ⑤ 한 트랜잭션에서 줄을 쓴다(줄 tenant == `state.tenant`). `connect`: 다른 테넌트가 그 계정을 연결 중이면 `account_taken`(보안 기록), 같은 테넌트면 `already_connected`. `reconnect`·`extend`: 계정 id 가 줄과 다르면 `account_mismatch`, 같으면 토큰·만료·`scopes` 를 쓰고 `needs_reconnect` 면 `reconnect` 간선(상태 복귀·이유 비움), `connected` 줄은 상태 그대로 ⑥ 감사.
 - 끝은 `RETURN_URL?mailbox=connected|error&reason=<이유>`(+`consent_url`).
-- 끊기 `POST /kit/mailbox/<id>/disconnect/`·`disconnect()`: Google 은 `revoke` 호출(실패해도 계속, 감사 `revoked=false`). Microsoft 는 앱 단위 철회 API 가 없어 부르지 않는다. 토큰 지움, `live_account_key` null.
+- 끊기 `POST /kit/mailbox/<id>/disconnect/`(`mailbox.manage`·세션 CSRF → `{"id","status"}`)·`disconnect(principal, id)`: 줄 tenant ≠ 요청 테넌트면 `NotFound`, 이미 `disconnected` 면 `IllegalTransition`(409). 한 트랜잭션에서 `disconnect` 간선(토큰·만료 지움, `live_account_key` null)과 감사 `mailbox.disconnected`(`revoked`). Google 은 갱신 토큰을 `POST oauth2.googleapis.com/revoke`(폼 `token`)로 철회한다 — 실패·시간 초과여도 끊기는 계속하고 감사 `revoked=false`. Microsoft 는 앱 단위 철회 API 가 없어 부르지 않는다(감사에 `revoked` 없음). 관리 명령은 시스템 주체(`cli:…`)로 `mailbox.manage` 검사 없이 부른다.
+- 다시 연결 시작은 요청 범위로 줄의 `scopes`(Microsoft 는 `offline_access` 를 앞에 붙임)를 보낸다. 시작 뒤 콜백 전에 줄이 끊기면 콜백 ⑤ 는 토큰을 쓰지 않고 `state_mismatch` 로 끝난다.
 
 ## 토큰 갱신
 
@@ -48,6 +49,8 @@
 | 401(Gmail 은 범위 모자람도 401) | 갱신을 한 번 강제하고 같은 호출 다시. 강제 갱신이 성공한 뒤에도 401 이면 `mark_invalid`(이유 `unauthorized`) |
 | 403 `rateLimitExceeded`·`userRateLimitExceeded`, 429, 5xx, 시간 초과 | `Transient`(`Retry-After` 실음), 상태 그대로. 보내기는 요청 전 실패만 |
 | 그 밖 4xx | `Rejected`(`mailbox_bad_request`), 상태 그대로 |
+
+`needs_reconnect` 의 `reason`(`reason_at` 과 함께 줄에 남는다): `invalid_grant`·`consent_required`·`AADSTS65001`(토큰 끝점 오류 코드 그대로, Microsoft `error_codes` 에 65001 이 있으면 `AADSTS65001`)·`scope_missing`·`forbidden`(Graph 403)·`domain_policy`(Gmail 403 `domainPolicy`)·`unauthorized`(강제 갱신 뒤에도 401). Google 오류 코드는 `error.errors[0].reason`(없으면 `status`)이다. 전이는 `mark_invalid` 한 번이고 감사 `mailbox.invalidated` 와 신호 `mailbox.connection.invalidated`(spec/events.md)가 따른다 — 잠금 뒤 이미 무효인 줄을 본 쪽은 전이도 신호도 내지 않는다.
 
 `needs_reconnect`·`disconnected` 줄의 공급자 호출은 나가지 않고 `NotPermitted`(`mailbox_reconnect_needed`·`mailbox_disconnected`).
 
@@ -100,5 +103,5 @@
 - `ensure_access` 는 `atomic(durable=True)`(바깥 트랜잭션 안 호출 거부).
 - `live_account_key` 유일 위반 `IntegrityError` → `account_taken`.
 - `ack_delta` 는 줄 잠금 안에서 그 폴더 키만 바꾼다.
-- 콜백 ⑤ 에서 `disconnected` 줄은 `mailbox_not_allowed`(시작 뒤 콜백 전에 끊긴 경우).
+- 콜백 ⑤ 에서 `disconnected` 줄은 지금 `state_mismatch` 로 끝난다(토큰을 쓰지 않는 최소 막기). 전용 이유 `mailbox_not_allowed` 로 가르는 것은 후보.
 - 강제 갱신은 401 받은 접근 토큰이 줄의 것과 같을 때만.

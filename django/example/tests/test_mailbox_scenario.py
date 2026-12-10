@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import urllib.parse
+from typing import Any
 
 import pytest
 from django.db import connection
@@ -118,3 +119,84 @@ def test_director_connects_a_fake_google_mailbox_and_the_account_stays_unique() 
 
     (sent,) = fakes.sent
     assert (sent.mime, sent.provider, sent.account) == (MIME, "google", gina)
+
+
+def test_consent_is_revoked_then_the_director_reconnects_and_finally_disconnects() -> None:
+    """관리자가 공급자에서 동의를 거두면 다음 갱신이 `needs_reconnect` 로 막고, 같은 계정으로만
+    다시 이어 붙는다. 끊은 줄은 일하지 않고, 다른 학원은 이 줄을 건드릴 수 없다."""
+    from sandcorp_kit.core.errors import NotPermitted
+
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛 수학학원")
+    dasom = Tenant.objects.create(slug="dasom", name="다솜 영어학원")
+    bob = Account("a1b2c3d4-0000-4000-8000-000000000002", "bob.kim@example.com")
+    fakes = FakeProviders(VECTORS / "mailbox" / "recorded", {"adele": ADELE, "bob": bob})
+    director, rival = login(member(hanbit, "director", "admin")), login(member(dasom, "d", "admin"))
+    here = {"X-Tenant": "hanbit"}
+    clock = FixedClock()
+
+    def post(client: Client, path: str, tenant: str = "hanbit") -> Any:
+        return client.post(path, content_type="application/json", headers={"X-Tenant": tenant})
+
+    def reconnect(account: str) -> str:
+        with with_tenant(hanbit):
+            line_id = MailConnection.objects.get().pk
+        started = post(director, f"/kit/mailbox/{line_id}/reconnect/")
+        assert started.status_code == 200
+        query = fakes.authorize(started.json()["authorize_url"], account=account)
+        return str(director.get("/kit/mailbox/oauth/callback/", query)["Location"])
+
+    with use_clock(clock), use_network(fakes.network):
+        started = director.post(
+            "/kit/mailbox/connect/",
+            {"provider": "microsoft"},
+            content_type="application/json",
+            headers=here,
+        )
+        query = fakes.authorize(started.json()["authorize_url"], account="adele")
+        assert director.get("/kit/mailbox/oauth/callback/", query)["Location"].endswith(
+            "mailbox=connected"
+        )
+        with with_tenant(hanbit):
+            line = MailConnection.objects.get()
+
+        # 동의를 거두면 다음 갱신이 거절 → needs_reconnect, 이후 공급자 호출 없음
+        fakes.revoke("adele")
+        clock.advance(3600)
+        with with_tenant(hanbit):
+            with pytest.raises(NotPermitted) as stopped:
+                send_mime(MailConnection.objects.get(), MIME)
+            assert stopped.value.code == "mailbox_reconnect_needed"
+            row = MailConnection.objects.get()
+            assert (row.status, row.reason) == ("needs_reconnect", "invalid_grant")
+        calls = len(fakes.calls)
+        with with_tenant(hanbit), pytest.raises(NotPermitted):
+            send_mime(MailConnection.objects.get(), MIME)
+        assert len(fakes.calls) == calls
+
+        # 다른 계정으로는 이을 수 없고, 같은 계정이면 줄이 되살아난다
+        assert reconnect("bob").endswith("mailbox=error&reason=account_mismatch")
+        with with_tenant(hanbit):
+            assert MailConnection.objects.get().status == "needs_reconnect"
+        assert reconnect("adele").endswith("mailbox=connected")
+        with with_tenant(hanbit):
+            row = MailConnection.objects.get()
+            assert (row.pk, row.status, row.reason) == (line.pk, "connected", "")
+            assert send_mime(row, MIME) is None
+
+        # 다른 학원은 이 줄을 이어 붙이지도 끊지도 못한다
+        assert post(rival, f"/kit/mailbox/{line.pk}/reconnect/", "dasom").status_code == 404
+        assert post(rival, f"/kit/mailbox/{line.pk}/disconnect/", "dasom").status_code == 404
+
+        gone = post(director, f"/kit/mailbox/{line.pk}/disconnect/")
+        assert gone.json() == {"id": line.pk, "status": "disconnected"}
+        with with_tenant(hanbit):
+            row = MailConnection.objects.get()
+            assert (row.status, row.refresh_token, row.live_account_key) == (
+                "disconnected",
+                "",
+                None,
+            )
+            with pytest.raises(NotPermitted) as closed:
+                send_mime(row, MIME)
+            assert closed.value.code == "mailbox_disconnected"
+    assert len(fakes.sent) == 1

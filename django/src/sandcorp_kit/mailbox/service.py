@@ -2,7 +2,9 @@
 
 - `start_connect` — state 를 만들고 공급자 authorize 주소를 돌려준다.
 - `finish_callback` — 콜백 한 번: state 결속 → 교환 → 계정 식별 → 줄 쓰기. 보낼 주소를 돌려준다.
-- `ensure_access`·`send_mime` — 접근 토큰을 갖추고 공급자를 부른다.
+- `start_reconnect`·`disconnect` — 같은 계정으로 다시 연결(콜백 ⑤ 의 reconnect 길)·끊기.
+- `ensure_access`·`send_mime` — 접근 토큰을 갖추고(줄 잠금 안 다시 읽기) 공급자를 부른다. 공급자
+  오류는 「오류 가름」 표대로 전이(`mark_invalid`)·`Transient`·`Rejected` 로 나눈다.
 
 토큰·client secret 은 어떤 오류·감사·로그에도 싣지 않는다(공급자 오류는 상태·짧은 코드만).
 """
@@ -13,7 +15,7 @@ import hashlib
 import hmac
 import logging
 import urllib.parse
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import timedelta
 
 from django.db import IntegrityError, transaction
@@ -31,11 +33,13 @@ from sandcorp_kit.core.errors import (
     Rejected,
     Transient,
 )
+from sandcorp_kit.core.events import emit
 from sandcorp_kit.core.ids import token_urlsafe
 from sandcorp_kit.core.outbound import OutboundFailed
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.mailbox import conf
 from sandcorp_kit.mailbox.client import client
+from sandcorp_kit.mailbox.events import CONNECTION_INVALIDATED
 from sandcorp_kit.mailbox.models import (
     SCOPE_MANAGE,
     MailConnection,
@@ -43,6 +47,7 @@ from sandcorp_kit.mailbox.models import (
     Provider,
 )
 from sandcorp_kit.mailbox.provider import ProviderError, Tokens
+from sandcorp_kit.mailbox.signals import connection_invalidated
 from sandcorp_kit.mailbox.states import CONNECTIONS
 from sandcorp_kit.perm.check import Denied, check, require
 from sandcorp_kit.perm.effective import with_scopes
@@ -50,6 +55,9 @@ from sandcorp_kit.perm.effective import with_scopes
 logger = logging.getLogger("sandcorp_kit.mailbox")
 
 AUDIT_CONNECTED = "mailbox.connected"
+AUDIT_RECONNECTED = "mailbox.reconnected"
+AUDIT_DISCONNECTED = "mailbox.disconnected"
+AUDIT_INVALIDATED = "mailbox.invalidated"
 AUDIT_ACCOUNT_TAKEN = "mailbox.account_taken"
 
 # 만료 직전 갱신 여유(초) — 이 안으로 남았으면 새로 받는다.
@@ -83,6 +91,18 @@ SCOPE_MISSING = "scope_missing"
 ACCOUNT_TAKEN = "account_taken"
 ALREADY_CONNECTED = "already_connected"
 ADMIN_CONSENT_REQUIRED = "admin_consent_required"
+ACCOUNT_MISMATCH = "account_mismatch"
+
+# `mark_invalid` 의 이유(짧은 코드). 토큰 끝점이 준 코드(`invalid_grant`·`consent_required`·
+# `AADSTS65001`)는 그대로 쓴다.
+REASON_SCOPE_MISSING = "scope_missing"
+REASON_FORBIDDEN = "forbidden"
+REASON_DOMAIN_POLICY = "domain_policy"
+REASON_UNAUTHORIZED = "unauthorized"
+# 토큰 끝점이 「사용자가 다시 동의해야 한다」고 답하는 코드.
+_REVOKED_GRANT_CODES = frozenset({"invalid_grant", "consent_required", "AADSTS65001"})
+# Google 이 호출 한도 때문에 403 으로 주는 이유 — 기다렸다 다시 하면 된다.
+_RATE_LIMIT_REASONS = frozenset({"rateLimitExceeded", "userRateLimitExceeded"})
 
 
 class _Failed(Exception):
@@ -120,6 +140,57 @@ def start_connect(principal: Principal, *, session_key: str | None, provider: st
     require(principal, SCOPE_MANAGE)
     if provider not in _CONNECT_SCOPES:
         raise Rejected(f"공급자 {provider!r} 는 아직 지원하지 않는다", code="mailbox_not_allowed")
+    return _begin(
+        principal,
+        session_key,
+        provider,
+        intent=MailConnectState.Intent.CONNECT,
+        scopes=_CONNECT_SCOPES[Provider(provider)],
+    )
+
+
+def start_reconnect(principal: Principal, *, session_key: str | None, connection_id: str) -> str:
+    """같은 계정으로 다시 연결을 시작한다 — `mailbox.manage`. 요청 범위는 줄의 `scopes`.
+
+    줄이 이 테넌트 것이 아니면 `NotFound`, 끊은 줄은 `Rejected`(`mailbox_not_allowed`)."""
+    require(principal, SCOPE_MANAGE)
+    line = _own(connection_id)
+    if line.status == MailConnection.Status.DISCONNECTED:
+        raise Rejected("끊은 연결은 다시 연결할 수 없다", code="mailbox_not_allowed")
+    return _begin(
+        principal,
+        session_key,
+        line.provider,
+        intent=MailConnectState.Intent.RECONNECT,
+        scopes=_reconnect_scopes(line),
+        connection=line,
+    )
+
+
+def _own(connection_id: str) -> MailConnection:
+    """문맥 테넌트의 줄 — 없거나 다른 테넌트 것이면 `NotFound`(있는지도 알리지 않는다)."""
+    line = MailConnection.objects.filter(pk=connection_id).first()
+    if line is None:
+        raise NotFound(f"연결 {connection_id} 이(가) 없다")
+    return line
+
+
+def _reconnect_scopes(line: MailConnection) -> list[str]:
+    """줄이 이미 가진 범위에, 갱신 토큰·ID 토큰에 필요한 기본 범위를 더한다."""
+    base = ("openid", "offline_access") if line.provider == Provider.MICROSOFT else ("openid",)
+    held = {item.lower() for item in line.scopes}
+    return [item for item in base if item not in held] + list(line.scopes)
+
+
+def _begin(
+    principal: Principal,
+    session_key: str | None,
+    provider: str,
+    *,
+    intent: str,
+    scopes: Sequence[str],
+    connection: MailConnection | None = None,
+) -> str:
     if principal.user_id is None:
         raise NotPermitted("사람 계정만 연결을 시작한다", code="mailbox_not_allowed")
     nonce = token_urlsafe(24)
@@ -129,14 +200,15 @@ def start_connect(principal: Principal, *, session_key: str | None, provider: st
         started_by=principal.user_id,
         session_hash=session_hash(session_key),
         provider=provider,
-        intent=MailConnectState.Intent.CONNECT,
+        intent=intent,
+        connection=connection,
         expires_at=now() + timedelta(seconds=conf.state_ttl()),
     )
     return client.authorize_url(
         provider,
         redirect_uri=conf.redirect_uri(),
         state=f"{nonce}.{_sign(nonce)}",
-        scopes=_CONNECT_SCOPES[Provider(provider)],
+        scopes=scopes,
     )
 
 
@@ -271,6 +343,42 @@ def _connect(row: MailConnectState, tokens: Tokens) -> MailConnection:
     return created
 
 
+def _reconnect(row: MailConnectState, tokens: Tokens) -> MailConnection:
+    """같은 계정이면 줄에 토큰·만료·`scopes` 를 쓴다(줄 잠금 안 — 갱신과 같은 줄을 동시에 쓰지
+    않는다). `needs_reconnect` 면 `reconnect` 간선으로 `connected` 로 돌아온다."""
+    try:
+        profile = client.profile(row.provider, tokens)
+    except (ProviderError, OutboundFailed):
+        raise _Failed(PROVIDER_ERROR) from None
+    with transaction.atomic():
+        # 테넌트 문맥 안의 기본 관리자라 다른 테넌트 줄은 보이지 않는다(줄 tenant == state.tenant).
+        line = MailConnection.objects.select_for_update().filter(pk=row.connection_id).first()
+        # 시작한 뒤 끊긴 줄에는 쓰지 않는다(전용 이유는 후속 후보).
+        if line is None or line.status == MailConnection.Status.DISCONNECTED:
+            raise _Failed(STATE_MISMATCH)
+        if line.provider != row.provider or line.account_id != profile.account_id:
+            raise _Failed(ACCOUNT_MISMATCH)
+        old = line.status
+        line.access_token = tokens.access_token
+        line.refresh_token = tokens.refresh_token
+        line.access_expires_at = now() + timedelta(seconds=tokens.expires_in)
+        line.scopes = _stored_scopes(row.provider, tokens)
+        line.save(update_fields=["access_token", "refresh_token", "access_expires_at", "scopes"])
+        if old == MailConnection.Status.NEEDS_RECONNECT:
+            CONNECTIONS.transition_or_raise(
+                MailConnection.objects, line.pk, "reconnect", reason="", reason_at=None
+            )
+            line.refresh_from_db(fields=["status", "reason", "reason_at"])
+        record_change(
+            AUDIT_RECONNECTED,
+            target_type="mailbox_connection",
+            target_id=line.pk,
+            changes={"status": (old, line.status)},
+            meta={"provider": line.provider},
+        )
+    return line
+
+
 def _taken(row: MailConnectState, holder_tenant_id: str) -> None:
     if holder_tenant_id == row.tenant_id:
         raise _Failed(ALREADY_CONNECTED)
@@ -299,7 +407,12 @@ def finish_callback(
             _check_actor(row, session_key, principal_of)
             _provider_outcome(row, params)
             tokens = _exchange(row, params["code"])
-            connection = _connect(row, tokens)
+            if row.intent == MailConnectState.Intent.CONNECT:
+                connection = _connect(row, tokens)
+            elif row.intent == MailConnectState.Intent.RECONNECT:
+                connection = _reconnect(row, tokens)
+            else:  # extend 는 길이 없다(G04)
+                raise _Failed(STATE_MISMATCH)
     except _Failed as failed:
         return _redirect({"mailbox": "error", "reason": failed.reason, **failed.extra})
     logger.info("mailbox connected id=%s", connection.pk)
@@ -309,57 +422,215 @@ def finish_callback(
 # --- 접근 토큰·보내기 ---
 
 
-def _provider_failure(error: ProviderError) -> KitError:
-    """공급자 오류 → 키트 오류(응답 본문은 싣지 않는다). 갈래 전이 가름은 G03."""
-    if error.status == 429 or error.status >= 500:
-        return Transient(
-            "공급자가 지금 응답하지 못한다",
-            code="mailbox_unavailable",
-            retry_after=error.retry_after,
-        )
-    return Rejected(f"공급자가 요청을 거부했다(HTTP {error.status})", code="mailbox_bad_request")
+def _unavailable(retry_after: int | None = None) -> Transient:
+    return Transient(
+        "공급자가 지금 응답하지 못한다", code="mailbox_unavailable", retry_after=retry_after
+    )
+
+
+def _gone(line: MailConnection) -> NotPermitted:
+    """공급자를 부를 수 없는 줄 — 다시 연결해야 하거나 끊었다."""
+    if line.status == MailConnection.Status.DISCONNECTED:
+        return NotPermitted("끊은 연결이다", code="mailbox_disconnected")
+    return NotPermitted("다시 연결해야 한다", code="mailbox_reconnect_needed")
 
 
 def _usable(connection: MailConnection) -> None:
     if connection.tenant_id != current_tenant().pk:
         raise NotFound(f"연결 {connection.pk} 이(가) 없다")
-    if connection.status == MailConnection.Status.NEEDS_RECONNECT:
-        raise NotPermitted("다시 연결해야 한다", code="mailbox_reconnect_needed")
-    if connection.status == MailConnection.Status.DISCONNECTED:
-        raise NotPermitted("끊은 연결이다", code="mailbox_disconnected")
+    if connection.status != MailConnection.Status.CONNECTED:
+        raise _gone(connection)
 
 
-def ensure_access(connection: MailConnection) -> str:
-    """접근 토큰을 돌려준다 — 만료 60초 전까지는 저장한 것, 아니면 갱신해 쓴다(잠금은 G03)."""
-    _usable(connection)
-    held = connection.access_token
-    expires = connection.access_expires_at
-    if held and expires is not None and expires - timedelta(seconds=ACCESS_MARGIN) > now():
-        return held
-    try:
-        tokens = client.refresh(
-            connection.provider, refresh_token=connection.refresh_token, scopes=connection.scopes
+def _invalidate(line: MailConnection, reason: str) -> NotPermitted:
+    """`mark_invalid` — 전이·감사·신호는 한 트랜잭션, 1행이 바뀔 때만(이미 넘어간 줄은 조용히).
+
+    갱신 줄 잠금 안에서 불러도 되고(같은 트랜잭션) 밖에서 불러도 된다. 올릴 오류를 돌려준다."""
+    with transaction.atomic():
+        old = line.status
+        moment = now()
+        changed = CONNECTIONS.transition(
+            MailConnection.objects, line.pk, "mark_invalid", reason=reason, reason_at=moment
         )
+        line.refresh_from_db(fields=["status", "reason", "reason_at"])
+        if changed == 1:
+            record_change(
+                AUDIT_INVALIDATED,
+                target_type="mailbox_connection",
+                target_id=line.pk,
+                changes={"status": (old, line.status)},
+                meta={"provider": line.provider, "reason": reason},
+            )
+            emit(
+                CONNECTION_INVALIDATED,
+                payload={"connection": str(line.pk), "reason": reason},
+                aggregate=line,
+                signal=connection_invalidated,
+                sender=MailConnection,
+                signal_kwargs={"connection": line, "reason": reason},
+            )
+    logger.info("mailbox invalidated id=%s reason=%s", line.pk, reason)
+    return _gone(line)
+
+
+def _token_failure(line: MailConnection, error: ProviderError) -> KitError:
+    """토큰 끝점 오류(갱신) → 동의 철회면 `mark_invalid`, 아니면 갈래별 오류(전이 없음)."""
+    if error.error in _REVOKED_GRANT_CODES:
+        return _invalidate(line, error.error)
+    return _plain_failure(error)
+
+
+def _plain_failure(error: ProviderError) -> KitError:
+    """상태를 바꾸지 않는 갈래 — 429·5xx 는 `Transient`(`Retry-After` 실음), 그 밖 4xx 는
+    `Rejected`. 응답 본문은 싣지 않는다."""
+    if error.status == 429 or error.status >= 500:
+        return _unavailable(error.retry_after)
+    return Rejected(f"공급자가 요청을 거부했다(HTTP {error.status})", code="mailbox_bad_request")
+
+
+def _api_failure(line: MailConnection, error: ProviderError) -> KitError:
+    """공급자 API(보내기·조회) 오류 → 「오류 가름」 표. 401 은 강제 갱신 뒤에도 401 일 때만 온다."""
+    if error.status == 401:
+        return _invalidate(line, REASON_UNAUTHORIZED)
+    if error.status == 403:
+        if line.provider == Provider.MICROSOFT:  # Graph 403 — 동의·범위가 빠졌다
+            return _invalidate(line, REASON_FORBIDDEN)
+        if error.error in _RATE_LIMIT_REASONS:
+            return _unavailable(error.retry_after)
+        if error.error == "domainPolicy":  # Workspace 관리자가 이 앱을 막았다
+            return _invalidate(line, REASON_DOMAIN_POLICY)
+    return _plain_failure(error)
+
+
+def _fresh(line: MailConnection) -> bool:
+    expires = line.access_expires_at
+    return bool(line.access_token) and (
+        expires is not None and expires - timedelta(seconds=ACCESS_MARGIN) > now()
+    )
+
+
+def _renew(line: MailConnection) -> KitError | None:
+    """공급자에서 새 접근 토큰을 받아 줄에 쓴다(줄 잠금 안). 실패하면 올릴 오류를 돌려준다."""
+    try:
+        tokens = client.refresh(line.provider, refresh_token=line.refresh_token, scopes=line.scopes)
     except ProviderError as error:
-        raise _provider_failure(error) from None
-    connection.access_token = tokens.access_token
-    connection.access_expires_at = now() + timedelta(seconds=tokens.expires_in)
-    if tokens.refresh_token:  # Microsoft 는 새 갱신 토큰을 줄 수 있다
-        connection.refresh_token = tokens.refresh_token
-    connection.save(update_fields=["access_token", "access_expires_at", "refresh_token"])
-    return connection.access_token
+        return _token_failure(line, error)
+    except OutboundFailed:  # 시간 초과·끊김 — 갱신은 효과가 없다
+        return _unavailable()
+    if tokens.scopes and not _granted(line.provider, tokens) >= _required(line.provider):
+        return _invalidate(line, REASON_SCOPE_MISSING)
+    line.access_token = tokens.access_token
+    line.access_expires_at = now() + timedelta(seconds=tokens.expires_in)
+    if tokens.refresh_token:  # Microsoft 는 새 갱신 토큰을 줄 수 있다 — 같은 트랜잭션에 쓴다
+        line.refresh_token = tokens.refresh_token
+    line.save(update_fields=["access_token", "access_expires_at", "refresh_token"])
+    return None
+
+
+def ensure_access(connection: MailConnection, *, force: bool = False) -> str:
+    """접근 토큰을 돌려준다 — 줄을 잠그고 다시 읽어 아직 유효하면(만료 60초 전까지) 그대로,
+    아니면 갱신해 쓴다. 동시에 둘이 와도 공급자 호출은 한 번이다. `force` 는 401 뒤의 강제 갱신.
+
+    실패는 잠금 트랜잭션을 커밋한 뒤 올린다(전이가 남는다)."""
+    _usable(connection)
+    failure: KitError | None = None
+    with transaction.atomic():
+        line = MailConnection.objects.select_for_update().filter(pk=connection.pk).first()
+        if line is None:
+            raise NotFound(f"연결 {connection.pk} 이(가) 없다")
+        _usable(line)  # 잠금을 기다리는 사이 끊겼거나 무효가 됐을 수 있다
+        if force or not _fresh(line):
+            failure = _renew(line)
+    # 부른 쪽이 든 줄 객체도 새 값으로(상태 칸은 DB 에서 다시 읽는다 — 전이표만 쓴다).
+    connection.refresh_from_db(
+        fields=[
+            "access_token",
+            "refresh_token",
+            "access_expires_at",
+            "status",
+            "reason",
+            "reason_at",
+        ]
+    )
+    if failure is not None:
+        raise failure
+    return line.access_token
+
+
+def _send(connection: MailConnection, token: str, mime: bytes) -> str | None:
+    try:
+        return client.send_mime(connection.provider, access_token=token, mime=mime)
+    except OutboundFailed as failed:
+        if failed.effect == "possible":  # 요청을 보낸 뒤 — 보냈는지 모른다
+            raise NeedsHuman("보내기 결과를 알 수 없다", code="mailbox_send_unknown") from None
+        raise _unavailable() from None
 
 
 def send_mime(connection: MailConnection, mime: bytes) -> str | None:
-    """MIME 한 통을 보낸다(Graph `sendMail`). 보낸 메일 id 는 Graph 가 주지 않아 `None`.
+    """MIME 한 통을 보낸다(Graph `sendMail`·Gmail `messages.send`). Graph 는 보낸 메일 id 를 주지
+    않아 `None`.
 
+    401 이면 갱신을 한 번 강제하고 같은 호출을 다시 한다 — 그래도 401 이면 `needs_reconnect`.
     요청을 보낸 뒤 시간 초과·끊김이면 효과를 모른다 — `NeedsHuman`(`mailbox_send_unknown`)."""
     token = ensure_access(connection)
     try:
-        return client.send_mime(connection.provider, access_token=token, mime=mime)
+        return _send(connection, token, mime)
     except ProviderError as error:
-        raise _provider_failure(error) from None
-    except OutboundFailed as failed:
-        if failed.effect == "possible":
-            raise NeedsHuman("보내기 결과를 알 수 없다", code="mailbox_send_unknown") from None
-        raise
+        if error.status != 401:
+            raise _api_failure(connection, error) from None
+    token = ensure_access(connection, force=True)
+    try:
+        return _send(connection, token, mime)
+    except ProviderError as error:
+        raise _api_failure(connection, error) from None
+
+
+# --- 끊기 ---
+
+
+def disconnect(principal: Principal, connection_id: str) -> MailConnection:
+    """연결을 끊는다 — `mailbox.manage`(관리 명령의 `system` 주체는 스코프 없이).
+
+    줄이 이 테넌트 것이 아니면 `NotFound`, 이미 끊었으면 `IllegalTransition`. Google 은 철회를
+    부르고(실패해도 계속, 감사 `revoked=false`), Microsoft 는 앱 단위 철회 API 가 없어 부르지
+    않는다. 토큰을 지우고 `live_account_key` 를 비운다."""
+    if principal.kind != "system":
+        require(principal, SCOPE_MANAGE)
+    with transaction.atomic():
+        line = MailConnection.objects.select_for_update().filter(pk=connection_id).first()
+        if line is None:
+            raise NotFound(f"연결 {connection_id} 이(가) 없다")
+        CONNECTIONS.check(line.status, "disconnect")
+        meta: dict[str, object] = {"provider": line.provider}
+        if line.provider == Provider.GOOGLE and line.refresh_token:
+            meta["revoked"] = _revoke(line)
+        old = line.status
+        CONNECTIONS.transition_or_raise(
+            MailConnection.objects,
+            line.pk,
+            "disconnect",
+            live_account_key=None,
+            refresh_token="",
+            access_token="",
+            access_expires_at=None,
+            reason="",
+            reason_at=None,
+        )
+        line.refresh_from_db()
+        record_change(
+            AUDIT_DISCONNECTED,
+            target_type="mailbox_connection",
+            target_id=line.pk,
+            changes={"status": (old, line.status)},
+            meta=meta,
+        )
+    return line
+
+
+def _revoke(line: MailConnection) -> bool:
+    """Google 철회 — 실패해도(공급자 오류·끊김) 끊기는 계속한다."""
+    try:
+        client.revoke(line.provider, token=line.refresh_token)
+    except (ProviderError, OutboundFailed):
+        return False
+    return True

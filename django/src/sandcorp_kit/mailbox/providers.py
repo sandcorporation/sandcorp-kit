@@ -36,7 +36,7 @@ from sandcorp_kit.mailbox.provider import Profile, ProviderError, Tokens
 MICROSOFT = "microsoft"
 GOOGLE = "google"
 _GOOGLE_ISSUERS = frozenset({"https://accounts.google.com", "accounts.google.com"})
-_ERROR_CODE = re.compile(r"^[A-Za-z_]{1,64}$")
+_ERROR_CODE = re.compile(r"^[A-Za-z0-9_]{1,64}$")
 _DEFAULT_EXPIRES = 3600
 
 _ENDPOINTS: Mapping[str, str] = {
@@ -69,6 +69,9 @@ _GRAPH_DEFAULT_SCOPE = "https://graph.microsoft.com/.default"
 _GOOGLE_AUTHORIZE_PATH = "/o/oauth2/v2/auth"
 _GOOGLE_TOKEN_PATH = "/token"
 _GMAIL_SEND_PATH = "/gmail/v1/users/me/messages/send"
+_GOOGLE_REVOKE_PATH = "/revoke"
+# Microsoft 토큰 끝점이 `error_codes` 로 알리는 동의 철회.
+_CONSENT_REVOKED = 65001
 
 
 class HttpProvider(Adapter):
@@ -141,7 +144,8 @@ class HttpProvider(Adapter):
     def _failure(reply: Reply) -> ProviderError:
         """오류 응답 → 상태와 짧은 오류 코드만(본문은 버린다).
 
-        코드는 토큰 끝점의 `error`(문자열) 또는 Google API 의 `error.errors[0].reason`."""
+        코드는 토큰 끝점의 `error`(문자열, Microsoft 동의 철회는 `error_codes` 의 65001 →
+        `AADSTS65001`), Google API 의 `error.errors[0].reason`, Graph 의 `error.code`."""
         code = ""
         try:
             payload = reply.json()
@@ -149,6 +153,9 @@ class HttpProvider(Adapter):
             payload = None
         if isinstance(payload, dict):
             code = _short_code(payload.get("error"))
+            codes = payload.get("error_codes")
+            if isinstance(codes, list) and _CONSENT_REVOKED in codes:
+                code = "AADSTS65001"
         retry = reply.headers.get("retry-after", "")
         return ProviderError(reply.status, code, int(retry) if retry.isdigit() else None)
 
@@ -296,6 +303,16 @@ class HttpProvider(Adapter):
             raise self._failure(reply)
         return None  # Graph 는 보낸 메일의 id 를 주지 않는다
 
+    def revoke(self, provider: str, *, token: str) -> None:
+        """Google 철회(`oauth2/revoke`) — 갱신 토큰을 철회하면 딸린 접근 토큰도 무효다.
+        Microsoft 는 앱 단위 철회 API 가 없어 부르지 않는다."""
+        if provider != GOOGLE:
+            raise FeatureUnavailable(f"공급자 {provider!r} 에는 철회 호출이 없다")
+        sender, url = self._sender("google_oauth", "POST", _GOOGLE_REVOKE_PATH)
+        reply = self._fetch(sender, url, method="POST", form={"token": token})
+        if reply.status != 200:
+            raise self._failure(reply)
+
     def _gmail_send(self, access_token: str, mime: bytes) -> str | None:
         sender, url = self._sender("gmail", "POST", _GMAIL_SEND_PATH, bearer=True)
         raw = base64.urlsafe_b64encode(mime).decode().rstrip("=")
@@ -321,7 +338,7 @@ def _short_code(found: object) -> str:
     if isinstance(found, dict):
         errors = found.get("errors")
         reason = errors[0].get("reason") if isinstance(errors, list) and errors else None
-        found = reason if isinstance(reason, str) else found.get("status")
+        found = reason if isinstance(reason, str) else (found.get("status") or found.get("code"))
     return found if isinstance(found, str) and _ERROR_CODE.match(found) else ""
 
 

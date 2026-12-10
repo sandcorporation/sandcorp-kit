@@ -5,6 +5,8 @@
 | 길 | 뜻 |
 |---|---|
 | `POST connect/` | 연결 시작 `{provider}` — `mailbox.manage`·세션 CSRF → 200 `{authorize_url}` |
+| `POST <id>/reconnect/` | 다시 연결 시작(같은 계정만) — connect 와 같다 → 200 `{authorize_url}` |
+| `POST <id>/disconnect/` | 끊기 — `mailbox.manage`·세션 CSRF → 200 `{id, status}` |
 | `GET oauth/callback/` | 공급자가 브라우저를 돌려보내는 콜백(하나) → 302 `RETURN_URL?mailbox=…` |
 
 콜백은 세션 쿠키로 오는 브라우저 요청이라 `auth=None` 이고 테넌트는 state 줄에서만 읽는다.
@@ -50,6 +52,11 @@ class KitMailboxAuthorize(KitOut):
     authorize_url: str
 
 
+class KitMailboxDisconnected(KitOut):
+    id: str
+    status: str
+
+
 def router(principal_of: PrincipalOf) -> Router:
     routes = kit_router("kit-mailbox")
 
@@ -78,6 +85,38 @@ def router(principal_of: PrincipalOf) -> Router:
             provider=payload.provider,
         )
         return {"authorize_url": url}
+
+    @routes.post(
+        "{connection_id}/reconnect/",
+        auth=manager,
+        throttle=[],
+        response={200: KitMailboxAuthorize, **errors(400, 401, 403, 404, 501)},
+        operation_id="reconnectMailbox",
+        url_name="kit-mailbox-reconnect",
+        summary="메일함 다시 연결 시작(같은 계정만)",
+        openapi_extra=headers(TENANT_HEADER),
+    )
+    def reconnect(request: HttpRequest, connection_id: str) -> dict[str, str]:
+        url = service.start_reconnect(
+            principal_of(request),
+            session_key=request.session.session_key,
+            connection_id=connection_id,
+        )
+        return {"authorize_url": url}
+
+    @routes.post(
+        "{connection_id}/disconnect/",
+        auth=manager,
+        throttle=[],
+        response={200: KitMailboxDisconnected, **errors(401, 403, 404, 409)},
+        operation_id="disconnectMailbox",
+        url_name="kit-mailbox-disconnect",
+        summary="메일함 끊기(토큰 지움 — Google 은 철회도)",
+        openapi_extra=headers(TENANT_HEADER),
+    )
+    def disconnect(request: HttpRequest, connection_id: str) -> dict[str, str]:
+        line = service.disconnect(principal_of(request), connection_id)
+        return {"id": str(line.pk), "status": line.status}
 
     @routes.get(
         CALLBACK_PATH,

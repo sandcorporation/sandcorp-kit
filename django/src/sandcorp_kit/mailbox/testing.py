@@ -9,8 +9,12 @@
 `sub` 가 `account_id`, `email` 이 `mail`). 응답 모양은 녹화 고정본
 (`spec/vectors/mailbox/recorded/{microsoft,google}/`)이고, 값만 호출마다 채운다.
 `tamper` 는 다음 응답 하나를 바꾼다: `token_scope`(허락 범위 문자열), `token_error`(상태),
-`me_status`, `send_status`, `network_down`(연결 실패), `send_fail`(요청을 보낸 뒤 끊김),
-Google ID 토큰: `id_claims`(주장 덮어쓰기, 값 `None` 이면 뺀다)·`id_token`(통째로 바꿈).
+`token_error_code`(토큰 끝점 400 의 오류 코드 — `consent_required`·`AADSTS65001` …), `me_status`,
+`send_status`(상태 하나 또는 차례로 쓸 목록), `send_reason`(Gmail 오류의 `reason`),
+`retry_after`(오류 응답의 `Retry-After` 초), `revoke_status`, `network_down`(연결 실패),
+`send_fail`(요청을 보낸 뒤 끊김), Google ID 토큰: `id_claims`(주장 덮어쓰기, 값 `None` 이면 뺀다)·
+`id_token`(통째로 바꿈). `revoked` 는 철회 호출을 받은 계정, `token_calls` 는 토큰 끝점 호출 수,
+`on_refresh` 는 갱신 요청을 받은 순간 부르는 갈고리.
 """
 
 from __future__ import annotations
@@ -18,7 +22,7 @@ from __future__ import annotations
 import base64
 import json
 import urllib.parse
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -67,8 +71,11 @@ class SentMail:
     provider: str = "microsoft"
 
 
-def _reply(status: int, body: object) -> FakeReply:
-    return FakeReply(status, {"Content-Type": "application/json"}, json.dumps(body).encode())
+def _reply(status: int, body: object, retry_after: object = None) -> FakeReply:
+    headers = {"Content-Type": "application/json"}
+    if isinstance(retry_after, int):
+        headers["Retry-After"] = str(retry_after)
+    return FakeReply(status, headers, json.dumps(body).encode())
 
 
 def _serve(net: FakeNetwork, url: str, handler: Handler) -> None:
@@ -89,7 +96,13 @@ class FakeProviders:
         folder = recorded / "microsoft"
         self.recorded: dict[str, dict[str, object]] = {
             name: cast(dict[str, object], json.loads((folder / f"{name}.json").read_text()))
-            for name in ("token", "me", "token-invalid-grant", "send-error")
+            for name in (
+                "token",
+                "me",
+                "token-invalid-grant",
+                "token-consent-revoked",
+                "send-error",
+            )
         }
         google = recorded / "google"
         self.google: dict[str, dict[str, object]] = {
@@ -100,6 +113,10 @@ class FakeProviders:
         self.access: dict[str, Account] = {}
         self.refresh: dict[str, Account] = {}
         self.sent: list[SentMail] = []
+        self.revoked: list[Account] = []
+        self.token_calls = 0
+        # 갱신 요청을 받은 순간 부르는 갈고리(동시 갱신 시험이 다른 쪽의 잠금 대기를 기다린다).
+        self.on_refresh: Callable[[], None] | None = None
         self.tamper: dict[str, object] = {}
         endpoints = FakeProvider.endpoints
         login, graph = endpoints["ms_login"], endpoints["graph"]
@@ -107,6 +124,7 @@ class FakeProviders:
         _serve(self.net, f"{graph}/v1.0/me", self._me_handler)
         _serve(self.net, f"{graph}/v1.0/me/sendMail", self._send_handler)
         _serve(self.net, f"{endpoints['google_oauth']}/token", self._google_token_handler)
+        _serve(self.net, f"{endpoints['google_oauth']}/revoke", self._revoke_handler)
         _serve(
             self.net,
             f"{endpoints['gmail']}/gmail/v1/users/me/messages/send",
@@ -180,6 +198,34 @@ class FakeProviders:
     def _down(self) -> bool:
         return bool(self.tamper.pop("network_down", False))
 
+    def _pop(self, name: str) -> object:
+        """`tamper[name]` 한 번 쓰기 — 목록이면 앞에서 하나씩."""
+        found = self.tamper.get(name)
+        if isinstance(found, list):
+            head = found.pop(0) if found else None
+            if not found:
+                self.tamper.pop(name, None)
+            return head
+        return self.tamper.pop(name, None)
+
+    def _token_failure(self, invalid: object) -> FakeReply | None:
+        """토큰 끝점이 오류로 답하게 한 것(`token_error`·`token_error_code`)이 있으면 그 응답."""
+        status = self.tamper.pop("token_error", None)
+        code = self.tamper.pop("token_error_code", None)
+        retry = self.tamper.pop("retry_after", None)
+        if isinstance(code, str):
+            body = (
+                self.recorded[
+                    "token-consent-revoked"
+                ]  # Microsoft 는 동의 철회를 `error_codes` 로 알린다
+                if code == "AADSTS65001"
+                else {"error": code}
+            )
+            return _reply(400, body, retry)
+        if isinstance(status, int):
+            return _reply(status, invalid if status == 400 else {"error": "server_error"}, retry)
+        return None
+
     def _mint(self, account: Account, scope: str | None) -> dict[str, object]:
         body = dict(self.recorded["token"])
         access, refresh = ids.token_urlsafe(18), ids.token_urlsafe(18)
@@ -201,10 +247,9 @@ class FakeProviders:
         if request.method != "POST":
             return _reply(405, {"error": "method_not_allowed"})
         form = dict(urllib.parse.parse_qsl(request.body.decode()))
-        failed = self.tamper.pop("token_error", None)
-        if isinstance(failed, int):
-            invalid = self.recorded["token-invalid-grant"]
-            return _reply(failed, invalid if failed == 400 else {"error": "server_error"})
+        self.token_calls += 1
+        if (failure := self._token_failure(self.recorded["token-invalid-grant"])) is not None:
+            return failure
         if form.get("client_id") != CLIENT_ID or form.get("client_secret") != CLIENT_SECRET:
             return _reply(401, {"error": "invalid_client"})
         if form.get("grant_type") == "authorization_code":
@@ -212,6 +257,8 @@ class FakeProviders:
             if grant is None or grant.provider != "microsoft":
                 return _reply(400, self.recorded["token-invalid-grant"])
             return _reply(200, self._mint(grant.account, _expand(grant.scope) or None))
+        if form.get("grant_type") == "refresh_token" and self.on_refresh is not None:
+            self.on_refresh()
         who = self.refresh.pop(form.get("refresh_token", ""), None)
         if form.get("grant_type") != "refresh_token" or who is None:
             return _reply(400, self.recorded["token-invalid-grant"])
@@ -223,10 +270,9 @@ class FakeProviders:
         if request.method != "POST":
             return _reply(405, {"error": "method_not_allowed"})
         form = dict(urllib.parse.parse_qsl(request.body.decode()))
-        failed = self.tamper.pop("token_error", None)
-        if isinstance(failed, int):
-            invalid = self.google["token-invalid-grant"]
-            return _reply(failed, invalid if failed == 400 else {"error": "server_error"})
+        self.token_calls += 1
+        if (failure := self._token_failure(self.google["token-invalid-grant"])) is not None:
+            return failure
         if (
             form.get("client_id") != GOOGLE_CLIENT_ID
             or form.get("client_secret") != GOOGLE_CLIENT_SECRET
@@ -237,6 +283,8 @@ class FakeProviders:
             if grant is None or grant.provider != "google":
                 return _reply(400, self.google["token-invalid-grant"])
             return _reply(200, self._google_mint(grant.account, _expand_google(grant.scope)))
+        if form.get("grant_type") == "refresh_token" and self.on_refresh is not None:
+            self.on_refresh()
         # Google 은 갱신 토큰을 돌리지 않는다(같은 것을 계속 쓴다).
         who = self.refresh.get(form.get("refresh_token", ""))
         if form.get("grant_type") != "refresh_token" or who is None:
@@ -290,9 +338,9 @@ class FakeProviders:
         if self.tamper.pop("send_fail", False):
             return FakeReply(fail="body")
         who = self._account_of(request)
-        status = self.tamper.pop("send_status", None)
+        status = self._pop("send_status")
         if isinstance(status, int):
-            return _reply(status, self.google["send-error"])
+            return _reply(status, self._gmail_error(), self.tamper.pop("retry_after", None))
         if who is None:
             return _reply(401, {"error": {"code": 401, "message": "Invalid Credentials"}})
         headers = {name.lower(): value for name, value in request.headers}
@@ -302,6 +350,29 @@ class FakeProviders:
         mime = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
         self.sent.append(SentMail(mime, headers["content-type"], who, "google"))
         return _reply(200, self.google["send"])
+
+    def _gmail_error(self) -> object:
+        """녹화한 Gmail 오류 응답 — `send_reason` 이 있으면 `errors[0].reason` 만 바꾼다."""
+        body = json.loads(json.dumps(self.google["send-error"]))
+        reason = self.tamper.pop("send_reason", None)
+        if isinstance(reason, str):
+            body["error"]["errors"][0]["reason"] = reason
+        return body
+
+    def _revoke_handler(self, request: Request) -> FakeReply:
+        if self._down():
+            return FakeReply(fail="connect")
+        status = self.tamper.pop("revoke_status", None)
+        if isinstance(status, int):
+            return _reply(status, {"error": "invalid_token"})
+        form = dict(urllib.parse.parse_qsl(request.body.decode()))
+        who = self.refresh.get(form.get("token", ""))
+        if who is None:
+            return _reply(400, {"error": "invalid_token"})
+        self.revoked.append(who)
+        self.revoke(next(name for name, found in self.accounts.items() if found == who))
+        self.access = {token: found for token, found in self.access.items() if found != who}
+        return _reply(200, {})
 
     def _account_of(self, request: Request) -> Account | None:
         headers = {name.lower(): value for name, value in request.headers}
@@ -329,9 +400,9 @@ class FakeProviders:
         if self.tamper.pop("send_fail", False):
             return FakeReply(fail="body")  # 요청을 받은 뒤 응답이 끊겼다
         who = self._account_of(request)
-        status = self.tamper.pop("send_status", None)
+        status = self._pop("send_status")
         if isinstance(status, int):
-            return _reply(status, self.recorded["send-error"])
+            return _reply(status, self.recorded["send-error"], self.tamper.pop("retry_after", None))
         if who is None:
             return _reply(401, self.recorded["send-error"])
         headers = {name.lower(): value for name, value in request.headers}

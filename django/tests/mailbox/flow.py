@@ -27,6 +27,7 @@ BOB = Account("5e1c0a52-0000-4000-8000-000000000002", "", "bob@example.onmicroso
 
 # Google 계정 — `sub` 가 account_id, `email` 이 주소.
 GINA = Account("110169484474386276334", "gina.lee@example.com")
+HANA = Account("110169484474386276999", "hana.park@example.com")
 
 if TYPE_CHECKING:
     from django.test.client import _MonkeyPatchedWSGIResponse as Response
@@ -39,6 +40,18 @@ def start(client: Client, headers: Mapping[str, str] = HANBIT, provider: str = "
     assert answer.status_code == 200, answer.content
     url: str = answer.json()["authorize_url"]
     return url
+
+
+def reconnect_start(client: Client, line_id: str, headers: Mapping[str, str] = HANBIT) -> Response:
+    return client.post(
+        f"/kit/mailbox/{line_id}/reconnect/", content_type="application/json", headers=headers
+    )
+
+
+def disconnect_post(client: Client, line_id: str, headers: Mapping[str, str] = HANBIT) -> Response:
+    return client.post(
+        f"/kit/mailbox/{line_id}/disconnect/", content_type="application/json", headers=headers
+    )
 
 
 def callback(client: Client, query: Mapping[str, str]) -> Response:

@@ -14,7 +14,7 @@ from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.mailbox.outbound import use_network
 from sandcorp_kit.mailbox.testing import FakeProviders
 from sandcorp_kit.perm.models import Role
-from tests.mailbox.flow import ADELE, BOB, GINA, RECORDED
+from tests.mailbox.flow import ADELE, BOB, GINA, HANA, RECORDED
 from tests.people import login, member
 
 
@@ -54,6 +54,6 @@ def clock() -> Iterator[FixedClock]:
 
 @pytest.fixture
 def fakes(clock: FixedClock) -> Iterator[FakeProviders]:
-    providers = FakeProviders(RECORDED, {"adele": ADELE, "bob": BOB, "gina": GINA})
+    providers = FakeProviders(RECORDED, {"adele": ADELE, "bob": BOB, "gina": GINA, "hana": HANA})
     with use_network(providers.network):
         yield providers
