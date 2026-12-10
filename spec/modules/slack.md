@@ -10,7 +10,8 @@ Django 앱 `sandcorp_kit.slack`(extras `[slack]` httpx). 의존: core·audit·pe
 SANDCORP_KIT = {
     "SLOTS": {"slack.api": "http"},   # 시험·데모 "fake"
     "ADAPTERS": {"slack.api": {"http": {"default": {"ID": "<Slack 앱 id>",
-        "OPTIONS": {"CLIENT_ID": "…", "CLIENT_SECRET": "…"}}}}},
+        "OPTIONS": {"CLIENT_ID": "…", "CLIENT_SECRET": "…",
+                    "API_BASE": "https://slack.com"}}}}},   # API_BASE 는 선택 — 기본 이 값
     "SLACK": {
         "SIGNING_SECRET": "…",
         "REDIRECT_URI": "https://<호스트>/kit/slack/oauth/callback/",
@@ -21,7 +22,7 @@ SANDCORP_KIT = {
 }
 ```
 
-`kit_slack.E001` 필수 설정 빠짐, `E002` http 계정에 `CLIENT_ID`·`CLIENT_SECRET` 없음. 비밀(봇 토큰·signing secret·client secret)은 설정·봉인 필드로만 두고 로그·오류·감사 줄·Outbox payload·admin 에 쓰지 않는다.
+`kit_slack.E001` 필수 설정 빠짐, `E002` http 계정에 `CLIENT_ID`·`CLIENT_SECRET` 없음, `E003` http 계정 `OPTIONS.API_BASE` 가 뿌리 주소가 아님. 비밀(봇 토큰·signing secret·client secret)은 설정·봉인 필드로만 두고 로그·오류·감사 줄·Outbox payload·admin 에 쓰지 않는다.
 
 ## 데이터 모델
 
@@ -31,14 +32,16 @@ SANDCORP_KIT = {
 | `SlackInstallState`(TenantScoped 아님) | `nonce`(유일)·`tenant`·`started_by`·`expires_at`(10분)·`used_at` |
 | `SlackCard`(TenantScoped) | `installation`·`target_kind`·`target_id`·`channel`·`ts`(게시 전 null, (설치, 채널, ts) 유일)·`posted_at`·`last_state`·`draw_seq`·`drawn_seq` |
 
-`status` 전이표(M0.2 ②): `connected`·`needs_reconnect`·`disconnected`. 간선 `mark_invalid`(connected → needs_reconnect, 이유·시각)·`reconnect`(→ connected)·`disconnect`({둘} → disconnected, 토큰을 지운다). 끝 상태에서 나가는 간선은 없다 — 해제한 team 의 새 연결은 새 줄(해제 줄은 옛 카드용으로 남고 안 되살린다), connected 의 재설치는 토큰만 바꾼다. **테넌트당 `disconnected` 아닌 설치는 하나**다 — 다른 team 은 먼저 `disconnect`.
+`status` 전이표(M0.2 ②, 벡터 `spec/vectors/slack/transitions.json`): `connected`·`needs_reconnect`·`disconnected`. 간선 `mark_invalid`(connected → needs_reconnect, 이유·시각)·`reconnect`(→ connected)·`disconnect`({둘} → disconnected, 토큰을 지운다). `needs_reconnect`·`mark_invalid`·`reconnect` 는 토큰 무효 티켓(H05)이 더한다 — 그 전에는 `connected`·`disconnected` 와 `disconnect`(connected 에서만) 뿐이다. 끝 상태에서 나가는 간선은 없다 — 해제한 team 의 새 연결은 새 줄(해제 줄은 옛 카드용으로 남고 안 되살린다), connected 의 재설치는 토큰만 바꾼다. **테넌트당 `disconnected` 아닌 설치는 하나**다 — 다른 team 은 먼저 `disconnect`.
 
 ## 설치(OAuth v2)
 
-1. `POST /kit/slack/install/`(스코프 `slack.manage`, 세션 CSRF) — `SlackInstallState` 를 쓰고 `{"authorize_url"}` 을 준다. `state` = `<nonce>.<서명>`(nonce·테넌트·시작한 사람 결속).
-2. `GET /kit/slack/oauth/callback/?code&state` — 테넌트는 state 줄에서만. 순서: ① `error=access_denied` → `cancelled` ② state 서명·존재·기한·`used_at` 조건부 UPDATE(1회)·세션 주체가 시작한 사람이고 아직 `slack.manage` — 하나라도 틀리면 `state_mismatch` ③ `oauth.v2.access` 교환(어댑터) → Slack `ok:false`·일시 오류는 `slack_error` ④ team 이 다른 테넌트에 `disconnected` 아닌 줄로 있으면 `team_taken`(보안 기록), 이 테넌트에 다른 team 의 그런 줄이 있으면 `already_connected` ⑤ 설치 줄을 쓴다(감사 `slack.installed`).
-3. 끝은 `RETURN_URL?slack=connected|error&reason=<실패 이유>`.
-4. `POST /kit/slack/disconnect/`·서비스 `disconnect`(스코프 `slack.manage`) — 감사 `slack.disconnected`.
+1. `POST /kit/slack/install/`(스코프 `slack.manage`, 세션 CSRF, 사람 사용자만) — `SlackInstallState`(10분)를 쓰고 `{"authorize_url"}` 을 준다. `state` = `<nonce>.<서명>` — 서명은 `HMAC(nonce:테넌트:시작한 사람)` 이라 줄을 바꿔 쓰면 맞지 않는다.
+2. `GET /kit/slack/oauth/callback/?code&state&error`(CSRF 없음) — 테넌트는 state 줄에서만(요청 헤더·호스트는 보지 않는다). 순서: ① `error=access_denied` → `cancelled`(state 는 쓰지 않은 채 둔다) ② state 서명·존재·기한·`used_at`·세션 주체가 시작한 사람(`kind=user`, `via=web`)이고 그 테넌트의 활성 멤버로서 아직 `slack.manage` → 모두 맞은 뒤 `used_at` 조건부 UPDATE(1회, 이긴 쪽만 계속). 하나라도 틀리면 `state_mismatch`, 이때 줄은 쓰지 않는다 — 남이 state 를 훔쳐 와도 시작한 사람의 설치가 막히지 않는다. 그 밖의 `error` 값·`code` 없음 → `slack_error`(state 는 쓴 것) ③ `oauth.v2.access` 교환(어댑터) → Slack `ok:false`·일시 오류는 `slack_error` ④ team 이 다른 테넌트에 `disconnected` 아닌 줄로 있으면 `team_taken`, 이 테넌트에 다른 team 의 그런 줄이 있으면 `already_connected`(둘 다 보안 기록 `slack.install`) ⑤ 설치 줄을 쓴다(감사 `slack.installed`). 같은 team 을 이 테넌트가 이미 연결 중이면 토큰만 바꾼다.
+3. 끝은 늘 302 `RETURN_URL?slack=connected|error&reason=<cancelled|state_mismatch|slack_error|team_taken|already_connected>`(`RETURN_URL` 은 `safe_next` 를 거친 같은 사이트 경로, 틀리면 `/`). state 거부의 까닭은 보안 기록 `slack.install_state` 의 `meta.reason`(`unknown`·`bad_signature`·`used`·`expired`·`wrong_user`·`not_a_member`·`scope_lost`)에만 있고 화면에는 `state_mismatch` 하나다.
+4. `POST /kit/slack/disconnect/`·서비스 `disconnect`(스코프 `slack.manage`, 문맥 테넌트의 연결된 설치) — `connected → disconnected`: 토큰을 지우고 `live_team_id`·`live_tenant_id` 를 비우고 `disconnected_at` 을 쓴다. 줄과 카드는 남는다. 연결된 설치가 없으면 404 `slack_not_connected`. 감사 `slack.disconnected`. (Slack 쪽 토큰 폐기 호출은 하지 않는다 — 앱 제거는 사용자가 Slack 에서 한다.)
+
+비밀(봇 토큰·승인 코드·state·서명 키)은 감사·보안 기록·오류 글에 싣지 않는다. 콜백은 비원자 요청이다(Slack 호출을 DB 트랜잭션 안에 두지 않는다) — 교환이 실패해도 쓴 state 는 남는다.
 
 ## 받기
 
@@ -83,7 +86,7 @@ slack.redraw(kind, target_id)                          # 상태가 바뀌면 앱
 
 ## 어댑터
 
-Slot `slack.api`(어댑터 `http`·`fake`): `authorize_url`·`oauth_access`·`post_message`·`update_message`·`post_ephemeral`·`users_info`·`bot_channels`. `ok:false` 매핑: 인증 무효는 위 / `channel_not_found`·`not_in_channel`·`is_archived` → `Rejected`(`slack_channel`) / `ratelimited`·5xx·시간 초과 → `Transient` / 그 밖 `Rejected`. 연결은 `slack.com` 고정.
+Slot `slack.api`(어댑터 `http`·`fake`): `authorize_url(state, redirect_uri, scopes)`·`oauth_access(code, redirect_uri) → OAuthGrant(team_id, bot_token, bot_user_id, installed_by)`·`post_message`·`update_message`·`post_ephemeral`·`users_info`·`bot_channels`. `ok:false` 매핑: 인증 무효는 위 / `channel_not_found`·`not_in_channel`·`is_archived` → `Rejected`(`slack_channel`) / `ratelimited`·5xx·시간 초과 → `Transient` / 그 밖 `Rejected`. Slack 쪽 뿌리는 http 계정 `OPTIONS.API_BASE`(기본 `https://slack.com`) 하나다 — Web API 호출(`/api/…`)과 승인 화면(`/oauth/v2/authorize`)이 모두 이 뿌리를 쓴다. `https://` 만, 호스트가 `localhost`·`127.0.0.1`·`::1` 일 때만 `http://`(그 출처는 `OUTBOUND.ALLOW` 에도 있어야 관문이 통과시킨다). 경로·질의·끝 `/` 는 받지 않는다 — 어기면 `kit_slack.E003`(어댑터도 `KitConfigError`). 봇 토큰은 이 뿌리의 `chat.postMessage`·`chat.update`·`users.info` 요청에만 실리고 리다이렉트는 따라가지 않는다(`core.outbound` `configured`).
 
 ## 입구 표
 
@@ -106,7 +109,8 @@ Slot `slack.api`(어댑터 `http`·`fake`): `authorize_url`·`oauth_access`·`po
 - 같은 요청 두 번 → 처리기 한 번. 다른 team·해제·재연결 필요는 0회. `X-Tenant` 위조 무시.
 - 사람 잇기: 맞는 한 명 / 게스트 / 둘 이상 / 없음 / `user.team_id` 다름.
 - Outbox: `Transient` 8번째 `dead`, `Rejected` 곧바로 `dead`. `invalid_auth` 한 번이면 `needs_reconnect`·이후 보내기 `dead`, `app_uninstalled` 재전송 한 번.
-- 설치: state 1회·기한·다른 사람·취소·`team_taken`·`already_connected`·재연결. 카드: 옛 `seq`·2시간 지난 카드·`channel_not_found`·`not_in_channel`. 로그·감사·오류에 토큰·서명 없음.
+- 설치(`test_slack_oauth.py`): state 1회·기한·다른 사람(남이 써도 줄이 타지 않음)·권한 잃음·위조·취소·`slack_error`·`team_taken`·`already_connected`·재설치·끊은 뒤 새 줄·`X-Tenant` 무시·비밀이 기록에 없음. 연결 끊기: 성공·권한 없음·로그인 없음·CSRF·다른 테넌트·두 번째. 카드: 옛 `seq`·2시간 지난 카드·`channel_not_found`·`not_in_channel`. 로그·감사·오류에 토큰·서명 없음.
+- http 어댑터(`test_slack_http_api.py`, 가짜 전송): 기본 뿌리 `https://slack.com` / 바꾼 뿌리가 승인 화면·`oauth.v2.access`·`chat.postMessage`·`users.info` 에 쓰임 / 로컬 http 는 `OUTBOUND.ALLOW` 가 있어야 / 리다이렉트 안 따라감·토큰은 교환 요청에 없음 / `ok:false`·429·5xx 갈래 / 틀린 `API_BASE` → `kit_slack.E003`·`KitConfigError`.
 
 fake 는 Slack 처럼 조건부로 답한다. 실계정 시험 없음.
 

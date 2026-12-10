@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import cast
+from urllib.parse import urlsplit
 
 from sandcorp_kit.core.conf import kit_settings
 from sandcorp_kit.core.errors import KitConfigError
@@ -22,3 +23,71 @@ def signing_secret() -> str:
     if not isinstance(value, str) or not value:
         raise KitConfigError("SANDCORP_KIT['SLACK']['SIGNING_SECRET'] 이 없다")
     return value
+
+
+DEFAULT_SCOPES = ("chat:write", "users:read", "users:read.email", "channels:read")
+STATE_LIFETIME_SECONDS = 600
+
+
+def _text(name: str) -> str:
+    value = slack_settings().get(name)
+    if not isinstance(value, str) or not value:
+        raise KitConfigError(f"SANDCORP_KIT['SLACK']['{name}'] 이 없다")
+    return value
+
+
+def redirect_uri() -> str:
+    """Slack 앱에 등록한 콜백 주소(`oauth.v2.access` 에도 같은 값을 보낸다)."""
+    return _text("REDIRECT_URI")
+
+
+def return_url() -> str:
+    """설치가 끝나면 브라우저를 보낼 같은 사이트 경로."""
+    value = slack_settings().get("RETURN_URL")
+    return value if isinstance(value, str) and value else "/"
+
+
+def scopes() -> tuple[str, ...]:
+    value = slack_settings().get("SCOPES")
+    if isinstance(value, (list, tuple)) and value:
+        return tuple(str(item) for item in value)
+    return DEFAULT_SCOPES
+
+
+DEFAULT_API_BASE = "https://slack.com"
+LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def api_base_problem(value: object) -> str | None:
+    """계정 옵션 `API_BASE` 가 뿌리 주소가 아니면 이유 한 줄(맞으면 None).
+
+    `https://` 만, 또는 호스트가 `localhost`·`127.0.0.1`·`::1` 일 때만 `http://`. 경로·질의·조각·
+    사용자 정보·끝 `/` 는 받지 않는다 — 뿌리만."""
+    if not isinstance(value, str) or not value:
+        return "문자열 주소여야 한다"
+    try:
+        parts = urlsplit(value)
+        host = parts.hostname
+        parts.port  # noqa: B018 — 잘못된 포트는 여기서 ValueError
+    except ValueError:
+        return "주소를 읽을 수 없다"
+    if parts.scheme not in ("https", "http") or not host:
+        return "https://호스트 꼴이어야 한다"
+    if parts.scheme == "http" and host not in LOCAL_HOSTS:
+        return "http:// 는 localhost·127.0.0.1·::1 에서만 쓴다"
+    if parts.path or parts.query or parts.fragment or parts.username or parts.password:
+        return "뿌리(스킴·호스트·포트)만 쓴다 — 경로·질의·끝 / 는 받지 않는다"
+    if value.endswith(("/", "?", "#")):
+        return "뿌리(스킴·호스트·포트)만 쓴다 — 경로·질의·끝 / 는 받지 않는다"
+    return None
+
+
+def api_base(options: Mapping[str, object]) -> str:
+    """http 어댑터 계정의 Slack API 뿌리 — 없으면 `https://slack.com`, 틀리면 설정 오류."""
+    value = options.get("API_BASE")
+    if value is None:
+        return DEFAULT_API_BASE
+    problem = api_base_problem(value)
+    if problem:
+        raise KitConfigError(f"slack.api 계정 OPTIONS['API_BASE'] 가 틀렸다: {problem}")
+    return str(value)

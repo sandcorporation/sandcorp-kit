@@ -8,7 +8,7 @@ class SlackConfig(AppConfig):
 
     def ready(self) -> None:
         from sandcorp_kit.core import outbox
-        from sandcorp_kit.slack import handlers, states  # noqa: F401 — 전이표 선언
+        from sandcorp_kit.slack import checks, handlers, states  # noqa: F401 — 전이표 선언·점검 등록
 
         outbox.register(handlers.TOPIC_INTERACTION, handlers.InteractionHandler())
         outbox.register(handlers.TOPIC_DRAW, handlers.DrawHandler())

@@ -1,7 +1,7 @@
 {
   "vector": "slack/signature",
   "spec": "spec/modules/slack.md#받기",
-  "description": "Slack v0 서명 — HMAC-SHA256(키, \"v0:<ts>:<원본 본문>\") 상수 시간 비교, 요청 시각 ±300초 창, 머리 모양. 키·시각은 Slack 공식 문서의 예시 값이고 서명 값은 이 저장소가 계산한 것이다",
+  "description": "Slack v0 서명 — HMAC-SHA256(키, \"v0:<ts>:<원본 본문>\") 상수 시간 비교, 요청 시각 ±300초 창, 머리 모양. 키·시각·본문·기대 서명(valid_now)은 Slack 공식 문서 「Verifying requests from Slack」 예시 그대로이고, 나머지 줄은 그 본문에서 파생했다",
   "fixtures": {
     "signing_secret": "8f742231b10e8888abcd99yyyzzz85a5"
   },
@@ -9,9 +9,9 @@
     {
       "name": "valid_now",
       "now": 1531420618,
-      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D",
+      "body": "token=xyzz0WbapA4vBCDEFasx0q6G&team_id=T1DC2JH3J&team_domain=testteamnow&channel_id=G8PSS9T3V&channel_name=foobar&user_id=U2CERLKJA&user_name=roadrunner&command=%2Fwebhook-collect&text=&response_url=https%3A%2F%2Fhooks.slack.com%2Fcommands%2FT1DC2JH3J%2F397700885554%2F96rGlfmibIGlgcZRskXaIFfN&trigger_id=398738663015.47445629121.803a0bc887a14d10d2c447fce8b6703c",
       "timestamp": "1531420618",
-      "signature": "v0=45982fb6fb19fc19addb9ade865aa74525fd765087afbc68a59ee2f8db4a69af",
+      "signature": "v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503",
       "expect": {
         "ok": true
       }
@@ -19,9 +19,9 @@
     {
       "name": "valid_299_seconds_old",
       "now": 1531420917,
-      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D",
+      "body": "token=xyzz0WbapA4vBCDEFasx0q6G&team_id=T1DC2JH3J&team_domain=testteamnow&channel_id=G8PSS9T3V&channel_name=foobar&user_id=U2CERLKJA&user_name=roadrunner&command=%2Fwebhook-collect&text=&response_url=https%3A%2F%2Fhooks.slack.com%2Fcommands%2FT1DC2JH3J%2F397700885554%2F96rGlfmibIGlgcZRskXaIFfN&trigger_id=398738663015.47445629121.803a0bc887a14d10d2c447fce8b6703c",
       "timestamp": "1531420618",
-      "signature": "v0=45982fb6fb19fc19addb9ade865aa74525fd765087afbc68a59ee2f8db4a69af",
+      "signature": "v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503",
       "expect": {
         "ok": true
       }
@@ -29,9 +29,9 @@
     {
       "name": "valid_300_seconds_old",
       "now": 1531420918,
-      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D",
+      "body": "token=xyzz0WbapA4vBCDEFasx0q6G&team_id=T1DC2JH3J&team_domain=testteamnow&channel_id=G8PSS9T3V&channel_name=foobar&user_id=U2CERLKJA&user_name=roadrunner&command=%2Fwebhook-collect&text=&response_url=https%3A%2F%2Fhooks.slack.com%2Fcommands%2FT1DC2JH3J%2F397700885554%2F96rGlfmibIGlgcZRskXaIFfN&trigger_id=398738663015.47445629121.803a0bc887a14d10d2c447fce8b6703c",
       "timestamp": "1531420618",
-      "signature": "v0=45982fb6fb19fc19addb9ade865aa74525fd765087afbc68a59ee2f8db4a69af",
+      "signature": "v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503",
       "expect": {
         "ok": true
       }
@@ -39,9 +39,9 @@
     {
       "name": "expired_301_seconds_old",
       "now": 1531420919,
-      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D",
+      "body": "token=xyzz0WbapA4vBCDEFasx0q6G&team_id=T1DC2JH3J&team_domain=testteamnow&channel_id=G8PSS9T3V&channel_name=foobar&user_id=U2CERLKJA&user_name=roadrunner&command=%2Fwebhook-collect&text=&response_url=https%3A%2F%2Fhooks.slack.com%2Fcommands%2FT1DC2JH3J%2F397700885554%2F96rGlfmibIGlgcZRskXaIFfN&trigger_id=398738663015.47445629121.803a0bc887a14d10d2c447fce8b6703c",
       "timestamp": "1531420618",
-      "signature": "v0=45982fb6fb19fc19addb9ade865aa74525fd765087afbc68a59ee2f8db4a69af",
+      "signature": "v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503",
       "expect": {
         "error": "signature_expired",
         "status": 401
@@ -50,9 +50,9 @@
     {
       "name": "future_301_seconds_ahead",
       "now": 1531420317,
-      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D",
+      "body": "token=xyzz0WbapA4vBCDEFasx0q6G&team_id=T1DC2JH3J&team_domain=testteamnow&channel_id=G8PSS9T3V&channel_name=foobar&user_id=U2CERLKJA&user_name=roadrunner&command=%2Fwebhook-collect&text=&response_url=https%3A%2F%2Fhooks.slack.com%2Fcommands%2FT1DC2JH3J%2F397700885554%2F96rGlfmibIGlgcZRskXaIFfN&trigger_id=398738663015.47445629121.803a0bc887a14d10d2c447fce8b6703c",
       "timestamp": "1531420618",
-      "signature": "v0=45982fb6fb19fc19addb9ade865aa74525fd765087afbc68a59ee2f8db4a69af",
+      "signature": "v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503",
       "expect": {
         "error": "signature_expired",
         "status": 401
@@ -61,9 +61,9 @@
     {
       "name": "expired_with_valid_signature_is_still_expired",
       "now": 1531424218,
-      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D",
+      "body": "token=xyzz0WbapA4vBCDEFasx0q6G&team_id=T1DC2JH3J&team_domain=testteamnow&channel_id=G8PSS9T3V&channel_name=foobar&user_id=U2CERLKJA&user_name=roadrunner&command=%2Fwebhook-collect&text=&response_url=https%3A%2F%2Fhooks.slack.com%2Fcommands%2FT1DC2JH3J%2F397700885554%2F96rGlfmibIGlgcZRskXaIFfN&trigger_id=398738663015.47445629121.803a0bc887a14d10d2c447fce8b6703c",
       "timestamp": "1531420618",
-      "signature": "v0=45982fb6fb19fc19addb9ade865aa74525fd765087afbc68a59ee2f8db4a69af",
+      "signature": "v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503",
       "expect": {
         "error": "signature_expired",
         "status": 401
@@ -72,9 +72,9 @@
     {
       "name": "wrong_secret",
       "now": 1531420618,
-      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D",
+      "body": "token=xyzz0WbapA4vBCDEFasx0q6G&team_id=T1DC2JH3J&team_domain=testteamnow&channel_id=G8PSS9T3V&channel_name=foobar&user_id=U2CERLKJA&user_name=roadrunner&command=%2Fwebhook-collect&text=&response_url=https%3A%2F%2Fhooks.slack.com%2Fcommands%2FT1DC2JH3J%2F397700885554%2F96rGlfmibIGlgcZRskXaIFfN&trigger_id=398738663015.47445629121.803a0bc887a14d10d2c447fce8b6703c",
       "timestamp": "1531420618",
-      "signature": "v0=a9d1ceda8f137328716232dbaee6b72da36dd060a288324118294e0478bd4b59",
+      "signature": "v0=c00a80b88de880ed158e7349b3dfb6f615fdd02bfbaf6da52505dd2e55e44c33",
       "expect": {
         "error": "invalid_signature",
         "status": 401
@@ -83,9 +83,9 @@
     {
       "name": "body_changed_one_byte",
       "now": 1531420618,
-      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D0",
+      "body": "token=xyzz0WbapA4vBCDEFasx0q6G&team_id=T1DC2JH3J&team_domain=testteamnow&channel_id=G8PSS9T3V&channel_name=foobar&user_id=U2CERLKJA&user_name=roadrunner&command=%2Fwebhook-collect&text=&response_url=https%3A%2F%2Fhooks.slack.com%2Fcommands%2FT1DC2JH3J%2F397700885554%2F96rGlfmibIGlgcZRskXaIFfN&trigger_id=398738663015.47445629121.803a0bc887a14d10d2c447fce8b6703c0",
       "timestamp": "1531420618",
-      "signature": "v0=45982fb6fb19fc19addb9ade865aa74525fd765087afbc68a59ee2f8db4a69af",
+      "signature": "v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503",
       "expect": {
         "error": "invalid_signature",
         "status": 401
@@ -94,9 +94,9 @@
     {
       "name": "timestamp_changed_inside_window",
       "now": 1531420619,
-      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D",
+      "body": "token=xyzz0WbapA4vBCDEFasx0q6G&team_id=T1DC2JH3J&team_domain=testteamnow&channel_id=G8PSS9T3V&channel_name=foobar&user_id=U2CERLKJA&user_name=roadrunner&command=%2Fwebhook-collect&text=&response_url=https%3A%2F%2Fhooks.slack.com%2Fcommands%2FT1DC2JH3J%2F397700885554%2F96rGlfmibIGlgcZRskXaIFfN&trigger_id=398738663015.47445629121.803a0bc887a14d10d2c447fce8b6703c",
       "timestamp": "1531420619",
-      "signature": "v0=45982fb6fb19fc19addb9ade865aa74525fd765087afbc68a59ee2f8db4a69af",
+      "signature": "v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503",
       "expect": {
         "error": "invalid_signature",
         "status": 401
@@ -105,7 +105,7 @@
     {
       "name": "missing_signature_header",
       "now": 1531420618,
-      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D",
+      "body": "token=xyzz0WbapA4vBCDEFasx0q6G&team_id=T1DC2JH3J&team_domain=testteamnow&channel_id=G8PSS9T3V&channel_name=foobar&user_id=U2CERLKJA&user_name=roadrunner&command=%2Fwebhook-collect&text=&response_url=https%3A%2F%2Fhooks.slack.com%2Fcommands%2FT1DC2JH3J%2F397700885554%2F96rGlfmibIGlgcZRskXaIFfN&trigger_id=398738663015.47445629121.803a0bc887a14d10d2c447fce8b6703c",
       "timestamp": "1531420618",
       "expect": {
         "error": "invalid_args",
@@ -115,8 +115,8 @@
     {
       "name": "missing_timestamp_header",
       "now": 1531420618,
-      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D",
-      "signature": "v0=45982fb6fb19fc19addb9ade865aa74525fd765087afbc68a59ee2f8db4a69af",
+      "body": "token=xyzz0WbapA4vBCDEFasx0q6G&team_id=T1DC2JH3J&team_domain=testteamnow&channel_id=G8PSS9T3V&channel_name=foobar&user_id=U2CERLKJA&user_name=roadrunner&command=%2Fwebhook-collect&text=&response_url=https%3A%2F%2Fhooks.slack.com%2Fcommands%2FT1DC2JH3J%2F397700885554%2F96rGlfmibIGlgcZRskXaIFfN&trigger_id=398738663015.47445629121.803a0bc887a14d10d2c447fce8b6703c",
+      "signature": "v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503",
       "expect": {
         "error": "invalid_args",
         "status": 400
@@ -125,9 +125,9 @@
     {
       "name": "signature_uppercase_hex",
       "now": 1531420618,
-      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D",
+      "body": "token=xyzz0WbapA4vBCDEFasx0q6G&team_id=T1DC2JH3J&team_domain=testteamnow&channel_id=G8PSS9T3V&channel_name=foobar&user_id=U2CERLKJA&user_name=roadrunner&command=%2Fwebhook-collect&text=&response_url=https%3A%2F%2Fhooks.slack.com%2Fcommands%2FT1DC2JH3J%2F397700885554%2F96rGlfmibIGlgcZRskXaIFfN&trigger_id=398738663015.47445629121.803a0bc887a14d10d2c447fce8b6703c",
       "timestamp": "1531420618",
-      "signature": "v0=45982FB6FB19FC19ADDB9ADE865AA74525FD765087AFBC68A59EE2F8DB4A69AF",
+      "signature": "v0=A2114D57B48EAC39B9AD189DD8316235A7B4A8D21A10BD27519666489C69B503",
       "expect": {
         "error": "invalid_args",
         "status": 400
@@ -136,9 +136,9 @@
     {
       "name": "signature_other_version",
       "now": 1531420618,
-      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D",
+      "body": "token=xyzz0WbapA4vBCDEFasx0q6G&team_id=T1DC2JH3J&team_domain=testteamnow&channel_id=G8PSS9T3V&channel_name=foobar&user_id=U2CERLKJA&user_name=roadrunner&command=%2Fwebhook-collect&text=&response_url=https%3A%2F%2Fhooks.slack.com%2Fcommands%2FT1DC2JH3J%2F397700885554%2F96rGlfmibIGlgcZRskXaIFfN&trigger_id=398738663015.47445629121.803a0bc887a14d10d2c447fce8b6703c",
       "timestamp": "1531420618",
-      "signature": "v1=45982fb6fb19fc19addb9ade865aa74525fd765087afbc68a59ee2f8db4a69af",
+      "signature": "v1=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503",
       "expect": {
         "error": "invalid_args",
         "status": 400
@@ -147,9 +147,9 @@
     {
       "name": "signature_too_short",
       "now": 1531420618,
-      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D",
+      "body": "token=xyzz0WbapA4vBCDEFasx0q6G&team_id=T1DC2JH3J&team_domain=testteamnow&channel_id=G8PSS9T3V&channel_name=foobar&user_id=U2CERLKJA&user_name=roadrunner&command=%2Fwebhook-collect&text=&response_url=https%3A%2F%2Fhooks.slack.com%2Fcommands%2FT1DC2JH3J%2F397700885554%2F96rGlfmibIGlgcZRskXaIFfN&trigger_id=398738663015.47445629121.803a0bc887a14d10d2c447fce8b6703c",
       "timestamp": "1531420618",
-      "signature": "v0=45982fb6fb19fc19addb9ade865aa74525fd765087afbc68a59ee2f8db4a69",
+      "signature": "v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b5",
       "expect": {
         "error": "invalid_args",
         "status": 400
@@ -158,9 +158,9 @@
     {
       "name": "timestamp_not_a_number",
       "now": 1531420618,
-      "body": "payload=%7B%22type%22%3A%22block_actions%22%2C%22team%22%3A%7B%22id%22%3A%22T0001%22%7D%7D",
+      "body": "token=xyzz0WbapA4vBCDEFasx0q6G&team_id=T1DC2JH3J&team_domain=testteamnow&channel_id=G8PSS9T3V&channel_name=foobar&user_id=U2CERLKJA&user_name=roadrunner&command=%2Fwebhook-collect&text=&response_url=https%3A%2F%2Fhooks.slack.com%2Fcommands%2FT1DC2JH3J%2F397700885554%2F96rGlfmibIGlgcZRskXaIFfN&trigger_id=398738663015.47445629121.803a0bc887a14d10d2c447fce8b6703c",
       "timestamp": "15314x0618",
-      "signature": "v0=45982fb6fb19fc19addb9ade865aa74525fd765087afbc68a59ee2f8db4a69af",
+      "signature": "v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503",
       "expect": {
         "error": "invalid_args",
         "status": 400

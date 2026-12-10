@@ -1,7 +1,6 @@
 """slack 의 Slot(M0.1) — 어댑터 모듈은 import 하지 않는다(이름표는 점 경로 문자열).
 
-단수 자리(테넌트 바인딩 없음 — Slack 앱은 설치하는 쪽이 하나다). 실제 `http` 어댑터는 이 키트의
-실연동 티켓(§6.5)이 더한다.
+단수 자리(테넌트 바인딩 없음 — Slack 앱은 설치하는 쪽이 하나다).
 """
 
 from sandcorp_kit.core.ext import Slot, Slots
@@ -18,7 +17,10 @@ api: Slot[SlackApi] = Slot(
     "slack.api",
     SlackApi,
     fake="fake",
-    adapters={"fake": "sandcorp_kit.slack.fake.FakeSlackApi"},
+    adapters={
+        "http": "sandcorp_kit.slack.web_api.SlackHttpApi",
+        "fake": "sandcorp_kit.slack.fake.FakeSlackApi",
+    },
     active=_used,
 )
 

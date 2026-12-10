@@ -1,0 +1,20 @@
+{
+  "model": "kit_slack.SlackInstallation",
+  "field": "status",
+  "kinds": {
+    "connected": "open",
+    "disconnected": "done"
+  },
+  "initial": [
+    "connected"
+  ],
+  "edges": {
+    "disconnect": {
+      "from": [
+        "connected"
+      ],
+      "to": "disconnected",
+      "manual": false
+    }
+  }
+}

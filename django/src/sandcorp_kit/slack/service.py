@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from django.db import IntegrityError, transaction
 
+from sandcorp_kit.audit.record import record_change
 from sandcorp_kit.core.clock import now
-from sandcorp_kit.core.errors import Conflict
+from sandcorp_kit.core.context import current_tenant
+from sandcorp_kit.core.errors import Conflict, NotFound, NotPermitted
 from sandcorp_kit.core.models import Tenant
+from sandcorp_kit.core.principal import Principal
+from sandcorp_kit.perm.check import require
 from sandcorp_kit.slack.models import SlackInstallation
 from sandcorp_kit.slack.states import INSTALLATIONS
 
@@ -18,6 +24,10 @@ def find_connected(team_id: str) -> SlackInstallation | None:
         .filter(live_team_id=team_id, status=SlackInstallation.Status.CONNECTED)
         .first()
     )
+
+
+SCOPE_MANAGE = "slack.manage"
+AUDIT_DISCONNECTED = "slack.disconnected"
 
 
 def store_installation(
@@ -70,3 +80,42 @@ def store_installation(
                 "이 테넌트에는 이미 다른 team 이 연결돼 있다", code="already_connected"
             ) from error
         return row
+
+
+def disconnect(principal: Principal) -> SlackInstallation:
+    """이 테넌트의 연결된 설치를 끊는다(`connected → disconnected`) — 스코프 `slack.manage`.
+
+    토큰을 지우고 `live_*` 를 비워 같은 team·테넌트가 새 줄로 다시 연결할 수 있게 한다. 줄과 카드는
+    남는다(옛 카드용). 연결된 설치가 없으면(이미 끊었거나 처음부터 없음) `NotFound`.
+    """
+    require(principal, SCOPE_MANAGE)
+    tenant = current_tenant()
+    if principal.tenant_id not in (None, tenant.pk):
+        raise NotPermitted("다른 테넌트의 설치다", code="slack_tenant")
+    with transaction.atomic():
+        row = (
+            SlackInstallation.objects.select_for_update()
+            .filter(live_tenant_id=tenant.pk, status=SlackInstallation.Status.CONNECTED)
+            .first()
+        )
+        if row is None:
+            raise NotFound("연결된 Slack 설치가 없다", code="slack_not_connected")
+        gone: dict[str, Any] = {
+            "disconnected_at": now(),
+            "bot_token": "",
+            "live_team_id": None,
+            "live_tenant_id": None,
+        }
+        changed = INSTALLATIONS.transition(SlackInstallation.objects, row.pk, "disconnect", **gone)
+        if not changed:  # 경합에 진 쪽
+            raise NotFound("연결된 Slack 설치가 없다", code="slack_not_connected")
+        record_change(
+            AUDIT_DISCONNECTED,
+            target_type="slack_installation",
+            target_id=row.pk,
+            changes={},
+            meta={"team_id": row.team_id},
+            tenant_id=tenant.pk,
+        )
+    INSTALLATIONS.mirror(row, "disconnect", **gone)
+    return row

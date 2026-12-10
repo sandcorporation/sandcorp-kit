@@ -471,3 +471,11 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 ### 올릴 때
 
 - 바꿀 것 없다. 앱이 직접 `Membership.status` 를 되돌리고 감사 행을 손으로 남기던 곳은 `enable_membership` 으로 바꾼다.
+
+## 다음 판 — Slack 연결·카드(M18, `kit_slack`)
+
+H06 이 판 번호와 본문을 채운다. 이 항목은 H02 가 둔 조각이다.
+
+### 올릴 때
+
+- **새 설정 `SANDCORP_KIT["ADAPTERS"]["slack.api"]["http"][<계정>]["OPTIONS"]["API_BASE"]`(선택, 기본 `https://slack.com`)**: Web API 호출(`/api/…`)과 승인 화면(`/oauth/v2/authorize`)이 모두 이 뿌리를 쓴다. 가짜 Slack 서버를 쓰는 검토 환경이 바꾼다. 받는 값은 `https://호스트[:포트]` 뿌리만이고, `http://` 는 호스트가 `localhost`·`127.0.0.1`·`::1` 일 때만이다(그 출처를 `OUTBOUND.ALLOW` 에도 넣어야 관문이 통과시킨다). 경로·질의·끝 `/` 가 붙은 값은 기동 검사 `kit_slack.E003`(Error)이고 어댑터도 `KitConfigError` 로 거부한다. 봇 토큰은 이 뿌리의 메시지·사용자 조회 요청에만 실리고 리다이렉트는 따라가지 않는다.

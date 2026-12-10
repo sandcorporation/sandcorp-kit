@@ -20,6 +20,7 @@ from sandcorp_kit.core.models import Tenant, TenantScoped
 class SlackInstallation(models.Model):
     class Status(models.TextChoices):
         CONNECTED = "connected"
+        DISCONNECTED = "disconnected"
 
     id = models.CharField(primary_key=True, max_length=26, default=new_ulid, editable=False)
     tenant = models.ForeignKey(Tenant, on_delete=models.PROTECT, related_name="+")
@@ -30,6 +31,7 @@ class SlackInstallation(models.Model):
     installed_by = models.CharField(max_length=32, blank=True, default="")
     installed_at = models.DateTimeField()
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.CONNECTED)
+    disconnected_at = models.DateTimeField(null=True, blank=True)
     # 살아 있는(해제 전) 줄에만 값이 있다 — 각각 유일. 해제 줄은 null 이라 부딪히지 않는다.
     live_team_id = models.CharField(max_length=32, null=True, blank=True, unique=True)
     live_tenant_id = models.CharField(max_length=26, null=True, blank=True, unique=True)
@@ -43,6 +45,25 @@ class SlackInstallation(models.Model):
     def secret(self) -> str:
         """봇 토큰 — `SlackClient` 만 읽는다. `repr`·로그·감사에 쓰지 않는다."""
         return str(self.bot_token)
+
+
+class SlackInstallState(models.Model):
+    """OAuth 설치를 시작할 때 쓰는 1회용 state 줄 — TenantScoped 가 아니다.
+
+    콜백은 테넌트 헤더가 없는 브라우저 이동이라 테넌트를 이 줄에서만 읽는다. `used_at` 은 조건부
+    UPDATE 로 한 번만 채워진다.
+    """
+
+    id = models.CharField(primary_key=True, max_length=26, default=new_ulid, editable=False)
+    nonce = models.CharField(max_length=64, unique=True)
+    tenant = models.ForeignKey(Tenant, on_delete=models.PROTECT, related_name="+")
+    # 시작한 사람의 사용자 id(`Principal.user_id`).
+    started_by = models.CharField(max_length=191)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True, blank=True)
+
+    def __str__(self) -> str:
+        return self.pk
 
 
 class SlackCard(TenantScoped):

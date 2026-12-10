@@ -1,15 +1,81 @@
 openapi: 3.1.0
 info:
-  title: sandcorp-kit slack — 단추 받기
+  title: sandcorp-kit slack — 설치·단추 받기
   version: 0.1.0
   description: >-
-    규약 본문은 spec/modules/slack.md 「받기」. 데모(django/example)는 `/kit/slack/` 아래에 둔다.
+    규약 본문은 spec/modules/slack.md 「설치」·「받기」. 데모(django/example)는 `/kit/slack/` 아래에 둔다.
     인증은 세션·토큰이 아니라 Slack 이 서명한 요청(v0 서명, 5분 창)이다. 테넌트는 서명된 본문의
     `team.id` 가 가리키는 연결된 설치 줄로만 정한다(`X-Tenant`·호스트·쿼리는 보지 않는다).
     오류 형식은 core.yaml 과 같다.
 tags:
   - name: slack
 paths:
+  /kit/slack/install/:
+    post:
+      tags: [slack]
+      operationId: startSlackInstall
+      summary: Slack 설치 시작
+      description: >-
+        스코프 `slack.manage`(세션 CSRF). 1회용 state 줄(10분)을 쓰고 Slack 승인 주소를 준다.
+        `state` 는 `<nonce>.<서명>` — nonce·테넌트·시작한 사람에 묶인다.
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+      responses:
+        "200":
+          description: 승인 주소
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authorize_url]
+                properties:
+                  authorize_url: {type: string}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /kit/slack/oauth/callback/:
+    get:
+      tags: [slack]
+      operationId: finishSlackInstall
+      summary: Slack 설치 승인 돌아오기
+      description: >-
+        Slack 이 사용자를 돌려보내는 주소. 테넌트는 `state` 줄에서만 읽는다(헤더·호스트는 보지 않는다).
+        ① `error=access_denied` → `cancelled` ② state 서명·존재·기한·세션 주체가 시작한 사람이고
+        아직 `slack.manage` 를 가짐·`used_at` 조건부 UPDATE(1회) — 하나라도 틀리면 `state_mismatch`
+        ③ 코드 교환 실패·`error` 가 그 밖의 값 → `slack_error` ④ 다른 테넌트가 그 team 을 연결 중이면
+        `team_taken`, 이 테넌트에 다른 team 이 연결돼 있으면 `already_connected`. 끝은 항상 302.
+      parameters:
+        - {name: code, in: query, required: false, schema: {type: string}}
+        - {name: state, in: query, required: false, schema: {type: string}}
+        - {name: error, in: query, required: false, schema: {type: string}}
+      responses:
+        "302":
+          description: >-
+            `RETURN_URL?slack=connected` 또는 `RETURN_URL?slack=error&reason=<cancelled|state_mismatch|
+            slack_error|team_taken|already_connected>`
+  /kit/slack/disconnect/:
+    post:
+      tags: [slack]
+      operationId: disconnectSlack
+      summary: Slack 연결 끊기
+      description: >-
+        스코프 `slack.manage`(세션 CSRF). 이 테넌트의 연결된 설치를 `disconnected` 로 — 토큰을 지우고
+        같은 team 의 새 연결은 새 줄이 된다. 연결이 없으면 404 `slack_not_connected`.
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+      responses:
+        "200":
+          description: 끊었다
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, disconnected_at]
+                properties:
+                  status: {type: string}
+                  disconnected_at: {type: string}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
   /kit/slack/interactivity/:
     post:
       tags: [slack]
@@ -27,12 +93,12 @@ paths:
           in: header
           required: true
           schema: {type: string, pattern: "^[0-9]{1,12}$"}
-          example: "1773144000"
+          example: "1531420618"
         - name: X-Slack-Signature
           in: header
           required: true
           schema: {type: string, pattern: "^v0=[0-9a-f]{64}$"}
-          example: "v0=45982fb6fb19fc19addb9ade865aa74525fd765087afbc68a59ee2f8db4a69af"
+          example: "v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503"
       requestBody:
         required: true
         content:
@@ -50,11 +116,19 @@ paths:
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
 components:
+  parameters:
+    X-Tenant:
+      name: X-Tenant
+      in: header
+      required: false
+      description: 다중 테넌트에서 테넌트 slug(spec/modules/core.md 「요청 해석」)
+      schema: {type: string}
   responses:
     Error:
       description: >-
         오류 형식(core.yaml). 400 `invalid_args`(서명 머리 없음·틀린 모양, payload 가 JSON 이 아님·칸
-        모자람·1MB 초과), 401 `invalid_signature`·`signature_expired`.
+        모자람·1MB 초과), 401 `invalid_signature`·`signature_expired`·`unauthenticated`, 403 `insufficient_scope`,
+        404 `slack_not_connected`.
       content:
         application/json:
           schema:

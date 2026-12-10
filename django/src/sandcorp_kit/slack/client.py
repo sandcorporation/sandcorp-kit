@@ -6,9 +6,21 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from sandcorp_kit.slack import slots
-from sandcorp_kit.slack.api import Blocks, PostedMessage, SlackUser
+from sandcorp_kit.slack.api import Blocks, OAuthGrant, PostedMessage, SlackUser
 from sandcorp_kit.slack.models import SlackInstallation
+
+
+def authorize_url(state: str, redirect_uri: str, scopes: Sequence[str]) -> str:
+    """사용자를 보낼 Slack 승인 주소 — 설치 줄이 아직 없는 호출이라 클래스 밖 함수다."""
+    return slots.api.resolve().authorize_url(state, redirect_uri, scopes)
+
+
+def oauth_access(code: str, redirect_uri: str) -> OAuthGrant:
+    """승인 코드를 봇 토큰으로 바꾼다(`oauth.v2.access`) — 설치 줄이 아직 없는 호출."""
+    return slots.api.resolve().oauth_access(code, redirect_uri)
 
 
 class SlackClient:

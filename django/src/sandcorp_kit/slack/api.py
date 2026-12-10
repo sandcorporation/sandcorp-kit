@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 Blocks = Sequence[Mapping[str, object]]
@@ -34,7 +34,22 @@ class SlackUser:
     email: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class OAuthGrant:
+    """`oauth.v2.access` 의 답에서 쓰는 칸. `bot_token` 은 비밀 — 로그·오류에 쓰지 않는다."""
+
+    team_id: str
+    bot_token: str = field(repr=False)
+    bot_user_id: str
+    # 설치를 승인한 Slack 사용자 id(이메일이 아니다).
+    installed_by: str
+
+
 class SlackApi(Protocol):
+    def authorize_url(self, state: str, redirect_uri: str, scopes: Sequence[str]) -> str: ...
+
+    def oauth_access(self, code: str, redirect_uri: str) -> OAuthGrant: ...
+
     def post_message(
         self, token: str, channel: str, text: str, blocks: Blocks
     ) -> PostedMessage: ...

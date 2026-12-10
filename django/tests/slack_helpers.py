@@ -9,13 +9,14 @@ import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from django.contrib.auth.models import User
 from django.test import Client
 
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Membership, Tenant
+from sandcorp_kit.perm.models import Role
 from sandcorp_kit.slack import fake, service, signing
 from sandcorp_kit.slack.cards import CardAction, CardKind, CardView
 from sandcorp_kit.slack.client import SlackClient
@@ -139,3 +140,40 @@ def connect(tenant: Tenant, *, team: str = TEAM, token: str = TOKEN) -> Workspac
 def teacher(tenant: Tenant, email: str = EMAIL) -> Membership:
     user = User.objects.create(username=f"{email.split('@')[0]}-{tenant.slug}", email=email)
     return Membership.objects.create(tenant=tenant, user=user, status="active")
+
+
+CALLBACK = "/kit/slack/oauth/callback/"
+INSTALL = "/kit/slack/install/"
+DISCONNECT = "/kit/slack/disconnect/"
+RETURN = "/settings/slack"
+
+
+def manager(tenant: Tenant, name: str = "park", *scopes: str) -> Client:
+    """`slack.manage`(또는 준 스코프)만 가진 그 테넌트 멤버의 세션."""
+    from tests.people import login, member
+
+    key = f"slack_{name}_{tenant.slug}"
+    Role.objects.create(
+        tenant=tenant, key=key, name=key, scopes=sorted(scopes or ("slack.manage",))
+    )
+    return login(member(tenant, f"{name}_{tenant.slug}", key))
+
+
+def tenant_header(tenant: Tenant) -> dict[str, str]:
+    return {"X-Tenant": tenant.slug}
+
+
+def start_install(client: Client, tenant: Tenant) -> str:
+    """`POST install/` 로 받은 승인 주소에서 state 를 꺼낸다."""
+    reply = client.post(INSTALL, headers=tenant_header(tenant))
+    assert reply.status_code == 200, reply.content
+    return str(parse_qs(urlsplit(reply.json()["authorize_url"]).query)["state"][0])
+
+
+def callback(
+    client: Client, *, headers: dict[str, str] | None = None, **query: str
+) -> tuple[int, dict[str, str]]:
+    """콜백을 부르고 (상태 코드, 돌려보낸 주소의 쿼리)를 준다."""
+    reply = client.get(CALLBACK, query, headers=headers or {})
+    location = reply["Location"] if reply.status_code == 302 else ""
+    return reply.status_code, {k: v[0] for k, v in parse_qs(urlsplit(location).query).items()}
