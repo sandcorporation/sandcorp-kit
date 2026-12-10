@@ -30,6 +30,7 @@ INSTALLED_APPS = [
     "sandcorp_kit.documents",
     "sandcorp_kit.privacy",
     "sandcorp_kit.inquiry",
+    "sandcorp_kit.mailbox",
     "booking",
     "public",
 ]
@@ -129,6 +130,12 @@ SANDCORP_KIT = {
             "TO": ["desk@example.com"],
             "ADMIN_URL": "https://demo.example.com/inquiries?open={id}",
         },
+    },
+    # 메일함 연결(spec/modules/mailbox.md). 클라이언트 키는 계정 `OPTIONS`, 데모는 fake 공급자.
+    "MAILBOX": {
+        "REDIRECT_URI": "https://demo.example.com/kit/mailbox/oauth/callback/",
+        "RETURN_URL": "https://demo.example.com/settings/mailbox",
+        "STATE_TTL": "10m",
     },
     "EMAIL_BACKEND": "django.core.mail.backends.console.EmailBackend",
     # 관리자 로그인(spec/modules/auth.md). 재설정 메일은 콘솔로 나간다.
@@ -318,6 +325,7 @@ SANDCORP_KIT = {
                     "usage.manage",
                     "usage.metrics",
                     "inquiry.*",
+                    "mailbox.*",
                     "payments.*",
                     "commerce.*",
                     "documents.*",

@@ -2,7 +2,7 @@
 
 테넌트가 Google(Gmail)·Microsoft(회사 계정) 메일 계정을 OAuth 로 연결하면 앱이 그 계정으로 메일을 보내고 폴더를 읽는다. 모듈은 연결·토큰 봉인·갱신·오류 가름·공급자 API 감쌈만 한다. 건·답장의 뜻·조회 주기는 앱 몫.
 
-`sandcorp_kit.mailbox`(extras `[mailbox]` httpx), 의존 core·audit·perm·privacy.
+`sandcorp_kit.mailbox`(extras `[mailbox]` — 추가 의존 없음, 공급자 호출은 core.outbound 전송기), 의존 core·audit·perm·privacy.
 
 ## 이름 모음
 

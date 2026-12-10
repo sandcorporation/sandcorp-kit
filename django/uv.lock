@@ -1458,7 +1458,7 @@ requires-dist = [
     { name = "redis", marker = "extra == 'redis'", specifier = ">=5.0" },
     { name = "weasyprint", marker = "extra == 'documents'", specifier = ">=70,<71" },
 ]
-provides-extras = ["auth", "mcp", "sheets", "s3", "documents", "privacy", "redis", "usage", "ninja"]
+provides-extras = ["auth", "mcp", "sheets", "s3", "documents", "privacy", "redis", "usage", "mailbox", "ninja"]
 
 [package.metadata.requires-dev]
 dev = [

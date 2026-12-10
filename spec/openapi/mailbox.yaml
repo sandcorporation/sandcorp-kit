@@ -1,0 +1,102 @@
+openapi: 3.1.0
+info:
+  title: sandcorp-kit mailbox — 메일함 연결
+  version: 0.1.0
+  description: >-
+    규약 본문은 spec/modules/mailbox.md. 연결 시작은 스코프 `mailbox.manage` 와 세션 CSRF 가 있어야 하고,
+    공급자가 브라우저를 돌려보내는 콜백은 세션 쿠키로 오는 GET 이라 `auth` 없이 받되 테넌트는 state 줄에서만
+    읽는다. 콜백의 끝은 `RETURN_URL?mailbox=connected|error&reason=…` 302 하나뿐이고 공급자 오류 본문·토큰은
+    어디에도 나가지 않는다. 오류 형식은 core.yaml 과 같다.
+tags:
+  - name: mailbox
+paths:
+  /kit/mailbox/connect/:
+    post:
+      tags: [mailbox]
+      operationId: connectMailbox
+      summary: 메일함 연결 시작
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ConnectIn"}
+            example: {provider: microsoft}
+      responses:
+        "200":
+          description: 공급자 동의 화면 주소(state 는 한 번만 쓰이고 10분 안에 쓴다)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authorize_url]
+                properties:
+                  authorize_url: {type: string}
+        "400":
+          description: >-
+            `invalid_args`(JSON 이 아님·모르는 키·모르는 공급자) 또는 `mailbox_not_allowed`(아직 연결을
+            지원하지 않는 공급자)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          description: 로그인 없음
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403":
+          description: 스코프 `mailbox.manage` 없음 또는 CSRF 검사를 못 지남(`csrf_failed`)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "501":
+          description: 공급자 설정이 없다(`feature_unavailable`)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /kit/mailbox/oauth/callback/:
+    get:
+      tags: [mailbox]
+      operationId: mailboxOAuthCallback
+      summary: 공급자 콜백 — 끝은 `RETURN_URL?mailbox=connected|error&reason=…`
+      description: >-
+        ① state(서명·한 번만·만료·시작한 세션·시작한 사람) 확인 ② 공급자 오류(`error`) 가름 ③ 코드 교환 →
+        요청 범위 확인 → `/me` 로 계정 ID → 연결 줄 저장. 테넌트는 state 줄에서만 읽는다. 실패 이유는
+        `reason` 질의에 코드로만 실린다(`state_mismatch`·`cancelled`·`provider_error`·`scope_missing`·
+        `account_taken`·`already_connected`).
+      parameters:
+        - {name: state, in: query, schema: {type: string}}
+        - {name: code, in: query, schema: {type: string}}
+        - {name: error, in: query, schema: {type: string}}
+      responses:
+        "302": {description: "`RETURN_URL` 로(성공이든 실패든)"}
+        "400":
+          description: 형식이 틀린 요청
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+components:
+  parameters:
+    X-Tenant:
+      name: X-Tenant
+      in: header
+      required: false
+      description: 다중 테넌트에서 테넌트 slug(spec/modules/core.md 「요청 해석」)
+      schema: {type: string}
+  schemas:
+    ConnectIn:
+      type: object
+      required: [provider]
+      additionalProperties: false
+      properties:
+        provider: {type: string, enum: [microsoft, google]}
+    Error:
+      type: object
+      required: [error, message, fields]
+      properties:
+        error: {type: string}
+        message: {type: string}
+        fields:
+          type: object
+          additionalProperties: {type: array, items: {type: string}}

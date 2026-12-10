@@ -19,3 +19,4 @@
 | [`commerce.yaml`](commerce.yaml) | 상품·옵션·SKU 만들기·보관·켜고 끄기, 상품 목록 `/kit/commerce/…` |
 | [`usage.yaml`](usage.yaml) | 사용량 집계 `GET /kit/usage/summary`, 한도 값 목록·쓰기 `/kit/usage/limits…` |
 | [`inquiry.yaml`](inquiry.yaml) | 문의 접수 `POST /kit/inquiry/submit/`(익명·세션 CSRF)·관리 목록 `GET /kit/inquiry/`(마스킹) |
+| [`mailbox.yaml`](mailbox.yaml) | 메일함 연결 시작 `POST /kit/mailbox/connect/`(`mailbox.manage`·세션 CSRF)·공급자 콜백 `GET /kit/mailbox/oauth/callback/`(302) |

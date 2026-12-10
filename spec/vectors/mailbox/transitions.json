@@ -1,0 +1,36 @@
+{
+  "edges": {
+    "disconnect": {
+      "from": [
+        "connected",
+        "needs_reconnect"
+      ],
+      "manual": false,
+      "to": "disconnected"
+    },
+    "mark_invalid": {
+      "from": [
+        "connected"
+      ],
+      "manual": false,
+      "to": "needs_reconnect"
+    },
+    "reconnect": {
+      "from": [
+        "needs_reconnect"
+      ],
+      "manual": false,
+      "to": "connected"
+    }
+  },
+  "field": "status",
+  "initial": [
+    "connected"
+  ],
+  "kinds": {
+    "connected": "open",
+    "disconnected": "done",
+    "needs_reconnect": "open"
+  },
+  "model": "kit_mailbox.MailConnection"
+}

@@ -1,0 +1,52 @@
+"""연결 흐름 도우미 — 시작 → 가짜 공급자 → 콜백."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import TYPE_CHECKING
+
+from django.test import Client
+
+from sandcorp_kit.mailbox.testing import Account, FakeProviders
+from tests.vectors import VECTORS
+
+RECORDED = VECTORS / "mailbox" / "recorded"
+HANBIT = {"X-Tenant": "hanbit"}
+DASOM = {"X-Tenant": "dasom"}
+CONNECT = "/kit/mailbox/connect/"
+CALLBACK = "/kit/mailbox/oauth/callback/"
+RETURN_URL = "https://demo.example.com/settings/mailbox"
+
+ADELE = Account(
+    "87d349ed-44d7-43e1-9a83-5f2406dee5bd",
+    "adele.vance@example.com",
+    "adele.vance@example.onmicrosoft.com",
+)
+# `mail` 이 비어 있는 계정 — 주소는 `userPrincipalName` 이다.
+BOB = Account("5e1c0a52-0000-4000-8000-000000000002", "", "bob@example.onmicrosoft.com")
+
+if TYPE_CHECKING:
+    from django.test.client import _MonkeyPatchedWSGIResponse as Response
+
+
+def start(client: Client, headers: Mapping[str, str] = HANBIT, provider: str = "microsoft") -> str:
+    answer = client.post(
+        CONNECT, {"provider": provider}, content_type="application/json", headers=headers
+    )
+    assert answer.status_code == 200, answer.content
+    url: str = answer.json()["authorize_url"]
+    return url
+
+
+def callback(client: Client, query: Mapping[str, str]) -> Response:
+    return client.get(CALLBACK, dict(query))
+
+
+def connect(
+    client: Client,
+    fakes: FakeProviders,
+    account: str = "adele",
+    headers: Mapping[str, str] = HANBIT,
+) -> Response:
+    """한 번에 끝까지 — 시작 → 계정 고르기 → 콜백."""
+    return callback(client, fakes.authorize(start(client, headers), account=account))
