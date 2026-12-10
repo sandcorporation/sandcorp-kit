@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: sandcorp-kit slack — 설치·단추 받기
+  title: sandcorp-kit slack — 설치·단추 받기·채널 목록
   version: 0.1.0
   description: >-
     규약 본문은 spec/modules/slack.md 「설치」·「받기」. 데모(django/example)는 `/kit/slack/` 아래에 둔다.
@@ -73,6 +73,37 @@ paths:
                 properties:
                   status: {type: string}
                   disconnected_at: {type: string}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /kit/slack/channels/:
+    get:
+      tags: [slack]
+      operationId: listSlackChannels
+      summary: Slack 채널 목록
+      description: >-
+        스코프 `slack.read`. 이 테넌트의 연결된 설치의 봇이 든 공개 채널을 Slack(`users.conversations`)
+        에서 끝까지 읽어 준다 — 저장하지 않는다. 연결이 없으면 404 `slack_not_connected`, Slack 일시
+        오류는 503.
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+      responses:
+        "200":
+          description: 채널 목록
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [channels]
+                properties:
+                  channels:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name]
+                      properties:
+                        id: {type: string}
+                        name: {type: string}
         "401": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}

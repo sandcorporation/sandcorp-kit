@@ -15,7 +15,7 @@ from urllib.parse import urlencode
 
 from sandcorp_kit.core.errors import NotPermitted, Rejected
 from sandcorp_kit.core.ext.adapter import Adapter
-from sandcorp_kit.slack.api import Blocks, OAuthGrant, PostedMessage, SlackUser
+from sandcorp_kit.slack.api import Blocks, OAuthGrant, PostedMessage, SlackChannel, SlackUser
 
 
 @dataclass(slots=True)
@@ -40,6 +40,8 @@ class Workspace:
     bot_user_id: str
     # 채널 id → 봇이 들어 있나.
     channels: dict[str, bool] = field(default_factory=dict)
+    # 채널 id → 이름(없으면 id 소문자).
+    names: dict[str, str] = field(default_factory=dict)
     users: dict[str, SlackUser] = field(default_factory=dict)
     messages: dict[tuple[str, str], FakeMessage] = field(default_factory=dict)
     ephemerals: list[Ephemeral] = field(default_factory=list)
@@ -193,3 +195,12 @@ class FakeSlackApi(Adapter):
         if known is None:
             raise Rejected("user_not_found", code="slack_error")
         return known
+
+    def bot_channels(self, token: str) -> Sequence[SlackChannel]:
+        found = self._open(token)
+        CALLS.append(("users.conversations", "", ""))
+        return [
+            SlackChannel(channel, found.names.get(channel, channel.lower()))
+            for channel, member in found.channels.items()
+            if member
+        ]

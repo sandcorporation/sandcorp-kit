@@ -73,14 +73,14 @@ SANDCORP_KIT = {
 slack.register_card_kind("order", prefix="order", handle=fn, render=fn)   # 앱 ready, Registry `slack.card_kinds`
 # handle(ctx) -> str   ctx = (tenant, membership, principal, target_kind, target_id, action)
 # render(tenant, target_id) -> CardView(state, text, blocks)   # 지금 상태를 읽는다
-slack.post_card(principal, kind, target_id, channel)   # 호출자 트랜잭션에 SlackCard + Outbox
-slack.redraw(kind, target_id)                          # 상태가 바뀌면 앱이 부른다
+slack.post_card(principal, kind, target_id, channel)   # 호출자 트랜잭션에 SlackCard + Outbox → SlackCard
+slack.redraw(kind, target_id)                          # 상태가 바뀌면 앱이 부른다 → 다시 그리기를 쌓은 카드 수
 ```
 
-- `post_card`·`redraw`·`refresh_channels` 는 그 테넌트의 `connected` 설치 하나로 한다(없으면 `slack_not_connected`).
-- 게시: `chat.postMessage` 뒤 `ts`·`posted_at` 저장. 키 `slack.post:<card id>`. Slack 에 멱등 키가 없어 게시 뒤 저장 전에 죽으면 한 번 더 오를 수 있다.
-- 다시 그리기: `draw_seq` 를 올리고 Outbox `slack.card.draw`(키 `<card id>:<seq>`). 처리 때 `seq < drawn_seq` 면 건너뛰고, 아니면 **그때의** `render` 로 `chat.update` 하고 `drawn_seq`·`last_state` 를 쓴다 — 옛 재시도가 새 그림을 덮지 않는다.
-- 채널 목록: `slack.refresh_channels(principal)`(스코프 `slack.read`) = `users.conversations`(공개, 봇이 든 채널)를 끝까지 읽는다. 저장 없음. `GET /kit/slack/channels/`. 스코프 둘은 perm 에 등록.
+- `post_card`·`redraw`·`refresh_channels` 는 그 테넌트의 `connected` 설치 하나로 한다(없으면 404 `slack_not_connected`). 주체가 다른 테넌트에서 온 것이면 `slack_tenant`(403). `post_card` 의 스코프 검사는 앱 몫이다(`principal` 은 테넌트 확인에만 쓴다). 등록하지 않은 카드 종류는 설정 오류, 빈 채널은 `Rejected`(`slack_channel`).
+- 게시: `post_card` 가 `SlackCard`(`ts` 없음)와 Outbox `slack.card.post`(키 `slack.post:<card id>`, payload `{card_id}`)를 한 트랜잭션에 쓴다. 워커는 **그때의** `render` 로 `chat.postMessage` 한 뒤 `ts`·`posted_at`·`last_state` 와 Slack 이 답한 `channel` 을 쓴다. 이미 `ts` 가 있으면 다시 올리지 않고 끝낸다. `lookup` 은 `ts` 가 있으면 `DONE`, 없으면 `NOT_FOUND` — Slack 에 멱등 키가 없어 게시 뒤 저장 전에 죽으면 한 번 더 오를 수 있다. 재시도 표: `Transient`(`ratelimited`·5xx·시간 초과)는 Outbox 간격표로 다시, **8번째 실패에 `dead`**. `Rejected`(`channel_not_found`·`not_in_channel`·`is_archived` = `slack_channel`)는 **곧바로 `dead`** 이고 카드 줄은 `ts` 없이 남는다. 설치가 연결 상태가 아니면 Slack 을 부르지 않고 `NotFound`(`slack_not_connected`)로 `dead`.
+- 다시 그리기: `redraw(kind, target_id)` 는 연결된 설치의 그 대상 카드마다 `draw_seq` 를 올리고 Outbox `slack.card.draw`(키 `<card id>:<seq>`)를 쌓는다. 처리 때 `seq < drawn_seq` 면 건너뛰고(같으면 다시 그리되 되돌리지 않는다), 아니면 **그때의** `render` 로 `chat.update` 하고 `drawn_seq`·`last_state` 를 쓴다 — 옛 재시도가 새 그림을 덮지 않는다. 아직 `ts` 가 없는 카드(게시 중)는 `Transient` 로 기다리고, 설치가 연결 상태가 아니면 `slack_not_connected` 로 `dead`. 벡터 `slack/card-delivery.json`.
+- 채널 목록: `slack.refresh_channels(principal)`(스코프 `slack.read`) = `users.conversations`(`types=public_channel`, 보관 제외, 봇이 든 채널)를 `next_cursor` 가 빌 때까지 읽는다(쪽 50개 상한 — 넘으면 `Rejected`). 저장 없음. `GET /kit/slack/channels/` → `{"channels": [{"id", "name"}]}`(401·403·404 `slack_not_connected`). 스코프 `slack.manage`·`slack.read` 는 역할이 문자열로 갖는다(등록부 없음).
 
 ## 토큰 무효·앱 제거
 
@@ -88,7 +88,7 @@ slack.redraw(kind, target_id)                          # 상태가 바뀌면 앱
 
 ## 어댑터
 
-Slot `slack.api`(어댑터 `http`·`fake`): `authorize_url(state, redirect_uri, scopes)`·`oauth_access(code, redirect_uri) → OAuthGrant(team_id, bot_token, bot_user_id, installed_by)`·`post_message`·`update_message`·`post_ephemeral`·`users_info`·`bot_channels`. `ok:false` 매핑: 인증 무효는 위 / `channel_not_found`·`not_in_channel`·`is_archived` → `Rejected`(`slack_channel`) / `ratelimited`·5xx·시간 초과 → `Transient` / 그 밖 `Rejected`. Slack 쪽 뿌리는 http 계정 `OPTIONS.API_BASE`(기본 `https://slack.com`) 하나다 — Web API 호출(`/api/…`)과 승인 화면(`/oauth/v2/authorize`)이 모두 이 뿌리를 쓴다. `https://` 만, 호스트가 `localhost`·`127.0.0.1`·`::1` 일 때만 `http://`(그 출처는 `OUTBOUND.ALLOW` 에도 있어야 관문이 통과시킨다). 경로·질의·끝 `/` 는 받지 않는다 — 어기면 `kit_slack.E003`(어댑터도 `KitConfigError`). 봇 토큰은 이 뿌리의 `chat.postMessage`·`chat.update`·`chat.postEphemeral`·`users.info` 요청에만 실리고 리다이렉트는 따라가지 않는다(`core.outbound` `configured`).
+Slot `slack.api`(어댑터 `http`·`fake`): `authorize_url(state, redirect_uri, scopes)`·`oauth_access(code, redirect_uri) → OAuthGrant(team_id, bot_token, bot_user_id, installed_by)`·`post_message`·`update_message`·`post_ephemeral`·`users_info`·`bot_channels`. `ok:false` 매핑: 인증 무효는 위 / `channel_not_found`·`not_in_channel`·`is_archived` → `Rejected`(`slack_channel`) / `ratelimited`·5xx·시간 초과 → `Transient` / 그 밖 `Rejected`. Slack 쪽 뿌리는 http 계정 `OPTIONS.API_BASE`(기본 `https://slack.com`) 하나다 — Web API 호출(`/api/…`)과 승인 화면(`/oauth/v2/authorize`)이 모두 이 뿌리를 쓴다. `https://` 만, 호스트가 `localhost`·`127.0.0.1`·`::1` 일 때만 `http://`(그 출처는 `OUTBOUND.ALLOW` 에도 있어야 관문이 통과시킨다). 경로·질의·끝 `/` 는 받지 않는다 — 어기면 `kit_slack.E003`(어댑터도 `KitConfigError`). 봇 토큰은 이 뿌리의 `chat.postMessage`·`chat.update`·`chat.postEphemeral`·`users.info`·`users.conversations` 요청에만 실리고 리다이렉트는 따라가지 않는다(`core.outbound` `configured`).
 
 ## 입구 표
 
@@ -110,6 +110,7 @@ Slot `slack.api`(어댑터 `http`·`fake`): `authorize_url(state, redirect_uri, 
 - 서명(interactivity·Events): 맞음 / 틀림 / 시각 밖(299초 통과·301초 거부) / 헤더 없음.
 - 같은 요청 두 번 → 처리기 한 번. 다른 team·해제·재연결 필요는 0회. `X-Tenant` 위조 무시.
 - 사람 잇기(`test_slack_denials.py`, 벡터 `link-denied.json`): 맞는 한 명 / 게스트(제한·초제한·탈퇴·봇) / 둘 이상 / 없음(메일 비공개·멤버 아님·정지·비활성·다른 테넌트만) / `user.team_id` 다름 — 거부마다 처리기 0회·보이는 글 하나·`slack.link_denied`. 2시간 지난 카드(2시간 딱은 통과)·앱 처리기 거부 셋(`NotPermitted`·`Rejected`·`Conflict`)·글 못 올림 삼킴·`Transient` 는 재시도.
+- 카드(`test_slack_cards.py`, 벡터 `card-delivery.json`): 게시 줄 하나·같은 키 중복 0 / 일시 오류 두 번 뒤 성공 / `Transient` 7번째까지 재시도·8번째 `dead` / `channel_not_found`·`not_in_channel` 곧바로 `dead` / 이미 오른 카드는 다시 안 올림 / 끊긴 설치는 Slack 호출 0 / 옛 `seq` 건너뜀 / `redraw` 는 그 테넌트·그 대상만 / 채널 목록: `slack.read`만·다른 테넌트 주체·연결 없음·HTTP 401·403·404·일시 오류 503.
 - Outbox: `Transient` 8번째 `dead`, `Rejected` 곧바로 `dead`. `invalid_auth` 한 번이면 `needs_reconnect`·이후 보내기 `dead`, `app_uninstalled` 재전송 한 번.
 - 설치(`test_slack_oauth.py`): state 1회·기한·다른 사람(남이 써도 줄이 타지 않음)·권한 잃음·위조·취소·`slack_error`·`team_taken`·`already_connected`·재설치·끊은 뒤 새 줄·`X-Tenant` 무시·비밀이 기록에 없음. 연결 끊기: 성공·권한 없음·로그인 없음·CSRF·다른 테넌트·두 번째. 카드: 옛 `seq`·2시간 지난 카드·`channel_not_found`·`not_in_channel`. 로그·감사·오류에 토큰·서명 없음.
 - http 어댑터(`test_slack_http_api.py`, 가짜 전송): 기본 뿌리 `https://slack.com` / 바꾼 뿌리가 승인 화면·`oauth.v2.access`·`chat.postMessage`·`users.info` 에 쓰임 / 로컬 http 는 `OUTBOUND.ALLOW` 가 있어야 / 리다이렉트 안 따라감·토큰은 교환 요청에 없음 / `ok:false`·429·5xx 갈래 / 틀린 `API_BASE` → `kit_slack.E003`·`KitConfigError`.

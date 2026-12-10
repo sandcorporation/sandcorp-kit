@@ -12,3 +12,4 @@ class SlackConfig(AppConfig):
 
         outbox.register(handlers.TOPIC_INTERACTION, handlers.InteractionHandler())
         outbox.register(handlers.TOPIC_DRAW, handlers.DrawHandler())
+        outbox.register(handlers.TOPIC_POST, handlers.PostHandler())

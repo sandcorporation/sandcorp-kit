@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from sandcorp_kit.slack import slots
-from sandcorp_kit.slack.api import Blocks, OAuthGrant, PostedMessage, SlackUser
+from sandcorp_kit.slack.api import Blocks, OAuthGrant, PostedMessage, SlackChannel, SlackUser
 from sandcorp_kit.slack.models import SlackInstallation
 
 
@@ -38,3 +38,6 @@ class SlackClient:
 
     def users_info(self, user: str) -> SlackUser:
         return slots.api.resolve().users_info(self.installation.secret, user)
+
+    def bot_channels(self) -> Sequence[SlackChannel]:
+        return slots.api.resolve().bot_channels(self.installation.secret)

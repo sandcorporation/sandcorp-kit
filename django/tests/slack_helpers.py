@@ -94,6 +94,8 @@ class Recorder:
 
     actions: list[CardAction] = field(default_factory=list)
     drawn: int = 0
+    # 대상 id → 지금 상태(없으면 `approved`). 시험이 바꾸면 다음 그리기에 반영된다.
+    states: dict[str, str] = field(default_factory=dict)
 
     def handle(self, ctx: CardAction) -> str:
         self.actions.append(ctx)
@@ -101,7 +103,8 @@ class Recorder:
 
     def render(self, tenant: Tenant, target_id: str) -> CardView:
         self.drawn += 1
-        return CardView("approved", f"주문 {target_id}: 승인됨")
+        state = self.states.get(target_id, "approved")
+        return CardView(state, f"주문 {target_id}: {'승인됨' if state == 'approved' else state}")
 
     def kind(self) -> CardKind:
         return CardKind("demo", "demo", self.handle, self.render)

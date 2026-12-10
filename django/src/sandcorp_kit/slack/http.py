@@ -7,6 +7,7 @@
 | `POST install/` | 설치 시작 — `slack.manage`. `{authorize_url}` → 200 · 401 · 403 |
 | `GET oauth/callback/` | 승인 뒤 브라우저 — state 줄이 테넌트. 302 `RETURN_URL?slack=…` |
 | `POST disconnect/` | 연결 끊기 — `slack.manage` → 200 · 401 · 403 · 404 |
+| `GET channels/` | 봇이 든 공개 채널 — `slack.read` → 200 `{channels}` · 401 · 403 · 404 |
 | `POST interactivity/` | 단추 눌림 — 서명(v0·5분 창)이 인증. CSRF 없음. 200 빈 본문 · 400 · 401 |
 
 본문은 `application/x-www-form-urlencoded` 의 `payload=<JSON>` 이다. 서명 검사에 원본
@@ -33,9 +34,10 @@ from sandcorp_kit.core.api import (
 )
 from sandcorp_kit.core.redirect import safe_next
 from sandcorp_kit.core.tenancy import request_principal
-from sandcorp_kit.slack import conf, install, receive, service
+from sandcorp_kit.slack import conf, install, posting, receive, service
 
 INTERACTIVITY_PATH = "interactivity/"
+CHANNELS_PATH = "channels/"
 CALLBACK_PATH = "oauth/callback/"
 # 서명 머리는 서비스가 본문과 함께 순서대로 본다(원본 바이트 HMAC) — 문서에는 머리 칸을 적는다.
 _EXTRA: dict[str, Any] = {
@@ -54,6 +56,15 @@ class KitSlackAuthorize(KitOut):
 class KitSlackDisconnected(KitOut):
     status: str
     disconnected_at: str
+
+
+class KitSlackChannel(KitOut):
+    id: str
+    name: str
+
+
+class KitSlackChannels(KitOut):
+    channels: list[KitSlackChannel]
 
 
 def _return_to(**query: str) -> HttpResponseRedirect:
@@ -124,6 +135,20 @@ def router(principal_of: PrincipalOf) -> Router:
         assert row.disconnected_at is not None
         return {"status": row.status, "disconnected_at": row.disconnected_at.isoformat()}
 
+    @routes.get(
+        CHANNELS_PATH,
+        auth=principal_of,
+        throttle=[],
+        response={200: KitSlackChannels, **errors(401, 403, 404)},
+        operation_id="listSlackChannels",
+        url_name="kit-slack-channels",
+        summary="Slack 채널 목록",
+        openapi_extra=headers(TENANT_HEADER),
+    )
+    def channels(request: HttpRequest) -> dict[str, object]:
+        found = posting.refresh_channels(request.auth)  # type: ignore[attr-defined]
+        return {"channels": [{"id": item.id, "name": item.name} for item in found]}
+
     @routes.post(
         INTERACTIVITY_PATH,
         auth=None,
@@ -138,4 +163,8 @@ def router(principal_of: PrincipalOf) -> Router:
         receive.interactivity(request.headers, request.body)
         return HttpResponse(status=200)
 
-    return seal(routes, exempt=(INTERACTIVITY_PATH, CALLBACK_PATH), non_atomic=(CALLBACK_PATH,))
+    return seal(
+        routes,
+        exempt=(INTERACTIVITY_PATH, CALLBACK_PATH),
+        non_atomic=(CALLBACK_PATH, CHANNELS_PATH),  # Slack 호출을 DB 트랜잭션 안에 두지 않는다
+    )

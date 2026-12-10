@@ -83,6 +83,7 @@
 | `slack/transitions.json` | SlackInstallation 전이표 `as_table()` | `django/tests/slack/test_slack_oauth.py` |
 | `slack/block-actions.json` | interactivity `block_actions` → 테넌트(`team.id` 로만)·Outbox 한 줄·무시·거부 | `django/tests/slack/test_vectors_slack.py` |
 | `slack/link-denied.json` | 사람 잇기 — 이어짐 또는 거부 이유·본인에게만 보이는 글(계정 유무를 가르지 않음) | `django/tests/slack/test_slack_denials.py` |
+| `slack/card-delivery.json` | 카드 게시 재시도 표(일시 오류 8번째 `dead`·채널 오류 곧바로 `dead`)와 다시 그리기 순번(옛 `seq` 건너뜀) | `django/tests/slack/test_slack_cards.py` |
 
 ### `core/tenant-isolation.json`
 
@@ -237,6 +238,10 @@ MCP 벡터는 규격 판 폴더(`mcp/<판>/`) 아래에 둔다 — `vector` 값�
 ### `slack/link-denied.json`
 
 `fixtures`: `tenants`·`installation`(`tenant`·`team_id`·`channel`·`slack_user_id`). 사례: `slack_user`(`users.info` 가 줄 사용자: `email`(없으면 null)·`restricted`·`ultra_restricted`·`deleted`·`bot`)·`user_team`(눌린 본문의 `user.team_id`, 기본 설치 team)·`members`(앱 쪽 멤버: `email`·`tenant`(기본 `hanbit`)·`membership`(기본 `active`)·`user_active`(기본 참)). `expect`: `{"linked": true}`(처리기 한 번) 또는 `{"reason", "ephemeral"}`(처리기 0회·`slack.link_denied` 의 `meta.reason`·누른 사람에게만 보이는 글 하나).
+
+### `slack/card-delivery.json`
+
+`fixtures`: `tenant`·`team_id`·`channel`·`channels_without_the_bot`(fake 에서 봇이 들지 않은 채널)·`target_id`. `post` 사례: `channel`(카드를 올릴 채널)·`runs`(워커를 돌리는 횟수, 매번 Outbox 의 `due_at` 을 당긴다)·`transient_failures`(앞 몇 번의 Slack 호출이 `ratelimited` 로 실패하나). `expect`: Outbox 줄의 `status`·`attempts`, 카드에 `ts` 가 생겼나 `posted`, 있으면 `error`(줄의 `last_error` 에 든 Slack 오류 이름). `draw` 사례: `drawn_seq`(이미 그린 순번)·`seq`(처리하는 줄의 순번). `expect`: `updated`(`chat.update` 를 불렀나)·`drawn_seq`(처리 뒤 값).
 
 ### `commerce/request-bodies.json`·`payments/request-bodies.json`
 

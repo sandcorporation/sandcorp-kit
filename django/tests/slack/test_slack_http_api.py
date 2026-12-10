@@ -47,6 +47,7 @@ PATHS = (
     "/api/chat.update",
     "/api/chat.postEphemeral",
     "/api/users.info",
+    "/api/users.conversations",
 )
 
 
@@ -139,6 +140,55 @@ def test_post_ephemeral_goes_to_the_root_with_the_bot_token_and_maps_errors() ->
     with pytest.raises(NotPermitted) as denied:
         adapter.post_ephemeral(TOKEN, "C0001", "U1", "x")
     assert denied.value.code == "slack_auth_invalid" and TOKEN not in str(denied.value)
+
+
+def test_bot_channels_reads_every_page_with_the_bot_token_only_on_that_call() -> None:
+    root = "https://slack-fake.example:8443"
+    http = FakeHttp(
+        [
+            ok(
+                channels=[{"id": "C1", "name": "general"}, {"id": "C2", "name": "orders"}],
+                response_metadata={"next_cursor": "dXNlcjpV"},
+            ),
+            ok(channels=[{"id": "C3", "name": "ops"}], response_metadata={"next_cursor": ""}),
+        ]
+    )
+    serve(http, root)
+    found = api(http, API_BASE=root).bot_channels(TOKEN)
+    assert [(c.id, c.name) for c in found] == [("C1", "general"), ("C2", "orders"), ("C3", "ops")]
+    first, second = http.requests
+    assert parse_qs(urlsplit(first.url).query) == {
+        "types": ["public_channel"],
+        "exclude_archived": ["true"],
+        "limit": ["200"],
+    }
+    assert parse_qs(urlsplit(second.url).query)["cursor"] == ["dXNlcjpV"]
+    assert urlsplit(first.url).path == "/api/users.conversations"
+    assert header(first, "authorization") == header(second, "authorization") == f"Bearer {TOKEN}"
+
+
+def test_bot_channels_maps_errors_and_stops_a_cursor_that_never_ends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    http = FakeHttp([failed("missing_scope"), failed("invalid_auth"), failed("ratelimited")])
+    http.serve("https://slack.com/api/users.conversations")
+    adapter = api(http)
+    with pytest.raises(Rejected) as scope:
+        adapter.bot_channels(TOKEN)
+    assert scope.value.code == "slack_error"
+    with pytest.raises(NotPermitted) as denied:
+        adapter.bot_channels(TOKEN)
+    assert denied.value.code == "slack_auth_invalid" and TOKEN not in str(denied.value)
+    with pytest.raises(Transient):
+        adapter.bot_channels(TOKEN)
+
+    monkeypatch.setattr("sandcorp_kit.slack.web_api.MAX_PAGES", 2)
+    endless = ok(channels=[], response_metadata={"next_cursor": "again"})
+    loop = FakeHttp([endless, endless, endless])
+    loop.serve("https://slack.com/api/users.conversations")
+    with pytest.raises(Rejected):
+        api(loop).bot_channels(TOKEN)
+    assert len(loop.requests) == 2
 
 
 def test_local_http_root_needs_the_outbound_allow_list_too() -> None:

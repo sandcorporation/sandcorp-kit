@@ -35,6 +35,14 @@ class SlackUser:
 
 
 @dataclass(frozen=True, slots=True)
+class SlackChannel:
+    """`users.conversations` 한 줄 — 봇이 들어 있는 공개 채널. 카드를 올릴 곳을 고르는 데 쓴다."""
+
+    id: str
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
 class OAuthGrant:
     """`oauth.v2.access` 의 답에서 쓰는 칸. `bot_token` 은 비밀 — 로그·오류에 쓰지 않는다."""
 
@@ -63,3 +71,7 @@ class SlackApi(Protocol):
         ...
 
     def users_info(self, token: str, user: str) -> SlackUser: ...
+
+    def bot_channels(self, token: str) -> Sequence[SlackChannel]:
+        """`users.conversations`(공개 채널, 봇이 든 곳) — 다음 쪽 표지가 없을 때까지 읽는다."""
+        ...

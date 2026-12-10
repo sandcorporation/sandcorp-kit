@@ -6,10 +6,11 @@ import logging
 
 from sandcorp_kit.core.models import Outbox
 from sandcorp_kit.core.outbox import Seen
-from sandcorp_kit.slack import drawing, interaction
+from sandcorp_kit.slack import drawing, interaction, posting
 
 TOPIC_INTERACTION = "slack.interaction"
 TOPIC_DRAW = interaction.TOPIC_DRAW
+TOPIC_POST = posting.TOPIC_POST
 
 ops_log = logging.getLogger("sandcorp_kit.ops")
 
@@ -35,3 +36,16 @@ class DrawHandler:
 
     def failed(self, row: Outbox, error: str) -> None:
         ops_log.warning("Slack 카드 다시 그리기를 포기했다 key=%s", row.idempotency_key)
+
+
+class PostHandler:
+    def send(self, row: Outbox) -> None:
+        posting.post(row.payload)
+
+    def lookup(self, row: Outbox) -> Seen:
+        # Slack 에 멱등 키가 없다 — 우리 쪽 줄에 `ts` 가 있으면 올랐고, 없으면 다시 올린다.
+        return Seen.DONE if posting.posted(str(row.payload.get("card_id", ""))) else Seen.NOT_FOUND
+
+    def failed(self, row: Outbox, error: str) -> None:
+        # 오류 글은 Slack 이 정한 짧은 낱말(`channel_not_found` 등)이라 비밀이 없다.
+        ops_log.warning("Slack 카드 게시를 포기했다 key=%s error=%s", row.idempotency_key, error)

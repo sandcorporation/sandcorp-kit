@@ -5,19 +5,24 @@
 카드를 한 번 `chat.update` 한다. 같은 요청이 다시 와도 처리기는 한 번이다. 다른 team 의 요청은
 아무 일도 만들지 않는다. 연결된 계정이 없는 사람의 단추는 처리기를 부르지 않고 그 사람에게만
 보이는 글 하나로 끝난다. 관리자가 OAuth 로 연결하고 끊는 한 바퀴도 있다.
+카드를 보내는 쪽 — 앱이 올린 카드는 일시 오류 두 번 뒤에 올라가고, 상태가 두 번 바뀌어 다시 그리기가
+두 줄 쌓였을 때 늦게 도는 옛 줄은 건너뛰며, 관리자는 봇이 든 채널 목록을 읽는다.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import timedelta
 
 import pytest
 
 from sandcorp_kit.core import worker
 from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
+from sandcorp_kit.core.errors import Transient
 from sandcorp_kit.core.models import Outbox, Tenant
-from sandcorp_kit.slack import fake, replies
+from sandcorp_kit.core.principal import SESSION_ISSUER, Principal
+from sandcorp_kit.slack import fake, posting, replies
 from sandcorp_kit.slack.cards import CARD_KINDS
 from sandcorp_kit.slack.models import SlackCard, SlackInstallation
 from tests.slack_helpers import (
@@ -124,3 +129,61 @@ def test_a_manager_installs_slack_through_oauth_and_later_disconnects(recorder: 
     assert post(again, signed(again)).status_code == 200
     assert Outbox.objects.filter(topic="slack.interaction").count() == 1
     assert SlackInstallation.objects.get().status == "disconnected"
+
+
+def test_the_app_posts_a_card_through_two_failures_then_redraws_it_and_skips_the_old_draw(
+    recorder: Recorder,
+) -> None:
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
+    space = connect(hanbit)
+    recorder.states["order-2"] = "open"
+    asker = Principal(
+        iss=SESSION_ISSUER, sub="9", kind="user", via="web", user_id="9", tenant_id=hanbit.pk
+    )
+    with with_tenant(hanbit):
+        card = posting.post_card(asker, "demo", "order-2", "C0001")
+
+    def due(topic: str) -> None:
+        Outbox.objects.filter(topic=topic).update(due_at=NOW)
+
+    for _ in range(2):  # 일시 오류 두 번 — 그때마다 다시 시도 줄에 선다
+        space.fake.fail.append(Transient("ratelimited"))
+        due("slack.card.post")
+        assert worker.run_once("w").retried == 1
+    due("slack.card.post")
+    assert worker.run_once("w").done == 1
+    with with_tenant(hanbit):
+        posted = SlackCard.objects.get(pk=card.pk)
+    assert (posted.last_state, posted.posted_at) == ("open", NOW) and posted.ts
+    assert space.fake.messages[("C0001", posted.ts)].text == "주문 order-2: open"
+
+    with with_tenant(hanbit):  # 상태가 두 번 바뀐다 — 앱이 그때마다 다시 그리라고 한다
+        recorder.states["order-2"] = "paid"
+        assert posting.redraw("demo", "order-2") == 1
+        recorder.states["order-2"] = "shipped"
+        assert posting.redraw("demo", "order-2") == 1
+    keys = sorted(
+        Outbox.objects.filter(topic="slack.card.draw").values_list("idempotency_key", flat=True)
+    )
+    assert keys == [f"{card.pk}:1", f"{card.pk}:2"]
+    Outbox.objects.filter(idempotency_key=f"{card.pk}:1").update(due_at=NOW + timedelta(hours=1))
+    assert worker.run_once("w").done == 1  # 순번 2 가 먼저 돈다 — 현재 상태 `shipped` 로 그린다
+    due("slack.card.draw")
+    assert worker.run_once("w").done == 1  # 늦게 도는 순번 1 은 건너뛴다
+    message = space.fake.messages[("C0001", posted.ts)]
+    assert (message.text, message.updates) == ("주문 order-2: shipped", 1)
+    with with_tenant(hanbit):
+        final = SlackCard.objects.get(pk=card.pk)
+    assert (final.last_state, final.draw_seq, final.drawn_seq) == ("shipped", 2, 2)
+
+
+def test_a_reader_lists_the_channels_the_bot_is_in(recorder: Recorder) -> None:
+    hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
+    space = connect(hanbit)
+    space.fake.channels["C0002"] = True
+    space.fake.names.update({"C0001": "general", "C0002": "orders"})
+    reply = manager(hanbit, "kim", "slack.read").get(
+        "/kit/slack/channels/", headers=tenant_header(hanbit)
+    )
+    assert reply.status_code == 200
+    assert [c["name"] for c in reply.json()["channels"]] == ["general", "orders"]

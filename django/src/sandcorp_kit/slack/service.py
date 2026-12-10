@@ -27,7 +27,31 @@ def find_connected(team_id: str) -> SlackInstallation | None:
 
 
 SCOPE_MANAGE = "slack.manage"
+SCOPE_READ = "slack.read"
 AUDIT_DISCONNECTED = "slack.disconnected"
+
+
+def connected_installation() -> SlackInstallation:
+    """문맥 테넌트의 연결된 설치 하나(`post_card`·`redraw`·`refresh_channels`). 없으면 404."""
+    row = SlackInstallation.objects.filter(
+        live_tenant_id=current_tenant().pk, status=SlackInstallation.Status.CONNECTED
+    ).first()
+    if row is None:
+        raise NotFound("연결된 Slack 설치가 없다", code="slack_not_connected")
+    return row
+
+
+def require_connected(installation: SlackInstallation) -> None:
+    """Outbox 처리 때 설치가 아직 연결돼 있나 — 끊겼으면 Slack 을 부르지 않고 `NotFound`(dead)."""
+    current = SlackInstallation.objects.filter(pk=installation.pk).values_list("status", flat=True)
+    if current.first() != SlackInstallation.Status.CONNECTED:
+        raise NotFound("Slack 연결이 끊겼다", code="slack_not_connected")
+
+
+def same_tenant(principal: Principal) -> None:
+    """다른 테넌트에서 받은 주체는 이 테넌트의 설치를 건드리지 못한다."""
+    if principal.tenant_id not in (None, current_tenant().pk):
+        raise NotPermitted("다른 테넌트의 설치다", code="slack_tenant")
 
 
 def store_installation(
@@ -90,8 +114,7 @@ def disconnect(principal: Principal) -> SlackInstallation:
     """
     require(principal, SCOPE_MANAGE)
     tenant = current_tenant()
-    if principal.tenant_id not in (None, tenant.pk):
-        raise NotPermitted("다른 테넌트의 설치다", code="slack_tenant")
+    same_tenant(principal)
     with transaction.atomic():
         row = (
             SlackInstallation.objects.select_for_update()

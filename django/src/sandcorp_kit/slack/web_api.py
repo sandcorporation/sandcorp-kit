@@ -29,7 +29,7 @@ from sandcorp_kit.core.outbound import (
     parse,
 )
 from sandcorp_kit.slack import conf
-from sandcorp_kit.slack.api import Blocks, OAuthGrant, PostedMessage, SlackUser
+from sandcorp_kit.slack.api import Blocks, OAuthGrant, PostedMessage, SlackChannel, SlackUser
 
 JSONObject = dict[str, object]
 
@@ -39,6 +39,10 @@ POST_PATH = "/api/chat.postMessage"
 UPDATE_PATH = "/api/chat.update"
 EPHEMERAL_PATH = "/api/chat.postEphemeral"
 USERS_PATH = "/api/users.info"
+CONVERSATIONS_PATH = "/api/users.conversations"
+# 쪽 수 상한 — 다음 쪽 표지가 끝없이 돌아도 멈춘다(쪽당 200개, 곧 1만 채널).
+MAX_PAGES = 50
+PAGE_SIZE = 200
 
 AUTH_INVALID = frozenset({"invalid_auth", "token_revoked", "account_inactive", "not_authed"})
 CHANNEL_ERRORS = frozenset({"channel_not_found", "not_in_channel", "is_archived"})
@@ -82,6 +86,7 @@ class SlackHttpApi(Adapter):
                 Target(origin, "POST", UPDATE_PATH),
                 Target(origin, "POST", EPHEMERAL_PATH),
                 Target(origin, "GET", USERS_PATH),
+                Target(origin, "GET", CONVERSATIONS_PATH),
             ],
             network=network,
         )
@@ -196,3 +201,21 @@ class SlackHttpApi(Adapter):
             is_ultra_restricted=bool(found.get("is_ultra_restricted")),
             email=email if isinstance(email, str) and email else None,
         )
+
+    def bot_channels(self, token: str) -> Sequence[SlackChannel]:
+        found: list[SlackChannel] = []
+        cursor = ""
+        for _ in range(MAX_PAGES):
+            query = {"types": "public_channel", "exclude_archived": "true", "limit": str(PAGE_SIZE)}
+            if cursor:
+                query["cursor"] = cursor
+            data = self._call("GET", CONVERSATIONS_PATH, token=token, query=query)
+            self._raise(data)
+            for item in cast(Sequence[object], data.get("channels") or []):
+                if isinstance(item, dict) and isinstance(item.get("id"), str):
+                    found.append(SlackChannel(id=item["id"], name=str(item.get("name") or "")))
+            meta = cast(Mapping[str, object], data.get("response_metadata") or {})
+            cursor = str(meta.get("next_cursor") or "")
+            if not cursor:
+                return found
+        raise Rejected("채널 목록이 너무 길다", code="slack_error")

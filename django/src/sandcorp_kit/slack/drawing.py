@@ -11,7 +11,8 @@ from collections.abc import Mapping
 from django.core.exceptions import ImproperlyConfigured
 
 from sandcorp_kit.core.context import current_tenant
-from sandcorp_kit.core.errors import NotFound, Rejected
+from sandcorp_kit.core.errors import NotFound, Rejected, Transient
+from sandcorp_kit.slack import service
 from sandcorp_kit.slack.cards import CARD_KINDS
 from sandcorp_kit.slack.client import SlackClient
 from sandcorp_kit.slack.models import SlackCard
@@ -34,7 +35,9 @@ def draw(payload: Mapping[str, object]) -> None:
     if kind is None:
         raise ImproperlyConfigured(f"등록하지 않은 카드 종류: {card.target_kind}")
     if card.ts is None:
-        raise Rejected("게시 전 카드는 다시 그리지 않는다")
+        # 아직 올리는 중이다 — 올린 뒤에 그린다(게시 줄이 dead 면 이 줄도 끝내 dead)
+        raise Transient("게시 전 카드다")
+    service.require_connected(card.installation)
     view = kind.render(current_tenant(), card.target_id)
     SlackClient(card.installation).update_message(card.channel, card.ts, view.text, view.blocks)
     SlackCard.objects.filter(pk=card.pk, drawn_seq__lt=seq).update(
