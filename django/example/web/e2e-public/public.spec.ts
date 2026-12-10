@@ -4,9 +4,19 @@ import { expectNoHorizontalOverflow } from "../e2e/support";
 // 공개 주소 시험(K33 ④). 시나리오 1(치환)·2·3·5·7 과 쓰기 한도. 순서가 있다 — 쓰기 한도는 맨 끝.
 test.describe.configure({ mode: "serial" });
 
+// 체험 계정 로그인을 API 로 한다(체험 상태 → CSRF 쿠키 → 로그인 POST → 이동). 로그인 화면(적재·체험 상태 받기·
+// 버튼 클릭·화면 전환)을 거치지 않는다. 버튼 자체는 시험 1 이 본다.
 async function enter(page: Page, role: string, next = "/"): Promise<void> {
-  await page.goto(`/login?next=${encodeURIComponent(next)}`);
-  await page.getByTestId(`demo-login-${role}`).click();
+  const status = await (await page.request.get("/api/demo/status")).json();
+  expect((status.accounts ?? []).some((a: { username: string }) => a.username === role), role).toBe(true);
+  expect((await page.request.get("/kit/auth/csrf/")).status()).toBe(204);
+  const csrf = (await page.context().cookies()).find((c) => c.name === "csrftoken")?.value ?? "";
+  const response = await page.request.post("/kit/auth/login/", {
+    headers: { "X-CSRFToken": csrf },
+    data: { username: role, password: status.password },
+  });
+  expect(response.status(), `로그인 POST (${role})`).toBe(200);
+  await page.goto(next);
   await expect(page.getByRole("navigation", { name: "주 메뉴" })).toBeVisible();
 }
 
