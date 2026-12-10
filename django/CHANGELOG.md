@@ -494,3 +494,23 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 - **Slack 단추 거부는 누른 사람에게만 보인다**: 연결된 계정이 없는 사람·게스트·2시간(`SANDCORP_KIT["SLACK"]["STALE_AFTER"]`, 기본 `2h`) 지난 카드·앱 처리기가 올린 거부(`NotPermitted`·`Rejected`·`Conflict`)는 처리기를 부르지 않거나 거기서 멈추고 `chat.postEphemeral` 로 그 사람에게만 알린다. 앱이 직접 대신 처리할 것은 없다. 앱 처리기가 거부를 올리면 그 글이 그대로 보이니 사용자에게 보여도 되는 문장으로 쓴다. `slack.api` 어댑터 Protocol 에 `post_ephemeral` 이 더해졌다 — 직접 쓴 어댑터가 있으면 같은 메서드를 더한다(Slack 앱에 `chat:write` 스코프면 충분하다).
 - **Slack 카드를 앱이 올리고 다시 그린다**: `slack.post_card(principal, kind, target_id, channel)`(호출자 트랜잭션에 `SlackCard` 와 Outbox `slack.card.post`)·`slack.redraw(kind, target_id)`(그 대상의 카드마다 `slack.card.draw`)·`slack.refresh_channels(principal)`(스코프 `slack.read`, 봇이 든 공개 채널)·`GET /kit/slack/channels/`. 일시 오류는 Outbox 간격표로 8번째까지, `channel_not_found`·`not_in_channel` 은 곧바로 `dead`(카드 줄은 `ts` 없이 남는다). `slack.api` 어댑터 Protocol 에 `bot_channels` 가 더해졌다 — 직접 쓴 어댑터가 있으면 같은 메서드를 더한다(Slack 앱에 `channels:read` 스코프, 이미 기본 `SCOPES` 에 있다). 봇 토큰은 `users.conversations` 요청에도 실린다.
 - **Slack 토큰 무효는 설치를 멈춘다**: Slack 이 `invalid_auth` 계열을 답하거나 `POST /kit/slack/events/` 로 `app_uninstalled`·봇 `tokens_revoked` 가 오면 설치가 `needs_reconnect` 가 되어 보내기·다시 그리기·새 단추가 멈춘다(채널 설정은 그대로). 같은 테넌트의 재설치(OAuth)가 같은 줄을 `connected` 로 되돌린다. 마이그레이션 `kit_slack.0003`(`reconnect_reason`·`reconnect_needed_at`·`status` 선택지). Slack 앱 쪽에서 Event Subscriptions 의 Request URL 을 `https://<호스트>/kit/slack/events/` 로 두고 `app_uninstalled`·`tokens_revoked` 를 구독해야 한다.
+
+## 0.13.0
+
+새 모듈 `kit_mailbox`(M19, `spec/modules/mailbox.md`) — 깨지는 변경 없음. 테넌트가 Google(Gmail)·Microsoft(회사 계정) 메일 계정을 OAuth 로 연결하면 앱이 그 계정으로 메일을 보내고 Outlook 폴더를 읽는다.
+
+- 연결: `POST /kit/mailbox/connect/`·`<id>/reconnect/`·`<id>/extend/`·`<id>/disconnect/`·`GET /kit/mailbox/oauth/callback/`, 연결 줄 `MailConnection`(토큰은 `EncryptedField`, 전이표 `connected`⇄`needs_reconnect`·둘 → `disconnected`, 같은 계정은 테넌트 하나만 — 다른 테넌트가 잇으면 `account_taken`). state 는 서명·1회·세션·시작한 사람에 묶인다.
+- 갱신·오류 가름: `ensure_access` 가 줄을 잠그고 한 번만 갱신한다. `invalid_grant`·범위 빠짐·동의 철회·`domainPolicy` 는 `needs_reconnect`(감사 `mailbox.invalidated`, 신호 `mailbox.connection.invalidated`), 429·5xx·시간 초과는 `Transient`.
+- 보내기·읽기(`MailboxClient` 한 곳): `send_mime`(Gmail raw·Graph `sendMail`, Graph 답장), `list_folders`, `delta`·`ack_delta`(끊긴 기간은 `GAP_DAYS` 만큼 메우고 `truncated` 로 알림), `find_dsn`, `find_sent`, `get_message`. 읽기는 Microsoft 줄에 `Mail.Read` 가 있을 때만(`extend` 로 범위를 늘린다).
+- 운영: admin(읽기 전용 + `disconnect` 액션, 비밀·시작점 칸 제외, 문맥 테넌트 줄만), `manage.py kit_mailbox status|disconnect|poll`, 점검 `kit_mailbox.E001`·`E002`·`E003`.
+- 검토 환경: `SANDCORP_KIT["MAILBOX"]["ENDPOINTS"]`(`google_authorize`·`google_oauth`·`gmail`·`ms_login`·`graph`)로 공급자 주소를 가짜 서버로 돌린다. `kit_mailbox fake-server`·`fake-put`·`fake-show`·`fake-revoke`·`fake-gap --days N`·`fake-timeout`. 가짜 동의 화면에서 연결·거부·범위 일부·다른 테넌트의 계정·관리자 동의(`AADSTS65001`) 다섯 길을 고른다. 운영(`DEBUG`·`DEMO_MODE`·`ALLOW_FAKE`·`TESTING` 모두 꺼짐)에서 `ENDPOINTS` 를 바꾸면 기동을 거부한다(`E003`).
+- 데모: `demo_seed` 가 한빛의 Microsoft 줄과 둘째 테넌트 `dasom` 의 줄(가짜 서버의 같은 계정)을 만든다.
+
+### 올릴 때
+
+- **쓰려면**(안 쓰면 바꿀 것 없다): `INSTALLED_APPS` 에 `"sandcorp_kit.mailbox"`(의존: core·audit·perm·privacy), extras `mailbox`(`sandcorp-kit[mailbox]`, 추가 의존 없음 — 토큰 봉인은 `privacy`), `python manage.py migrate kit_mailbox`(0001), 앱 URL 에서 `api.add_router("kit/mailbox/", mailbox_router(principal_of))`.
+- **설정** `SANDCORP_KIT["MAILBOX"]`: `REDIRECT_URI`(`https://<호스트>/kit/mailbox/oauth/callback/`)·`RETURN_URL`(필수, 없으면 `kit_mailbox.E001`)·`STATE_TTL`·`GAP_DAYS`. `SLOTS["mailbox.provider"] = "http"` 와 `ADAPTERS["mailbox.provider"]["http"][<계정>]["OPTIONS"]` 의 클라이언트 키 넷: `GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`·`MICROSOFT_CLIENT_ID`·`MICROSOFT_CLIENT_SECRET`(쓰는 공급자의 한 쌍은 완전해야 하고, 아니면 `kit_mailbox.E002`).
+- **공급자 앱에 주소 둘을 모두 등록한다**: 콜백 주소(`MAILBOX.REDIRECT_URI`)와 `MAILBOX.RETURN_URL`. 관리자 동의 길이 `RETURN_URL` 로 돌아오므로 빠뜨리면 Microsoft 가 `AADSTS50011`(회신 주소 불일치)로 막는다.
+- 스코프 `mailbox.manage`(연결·재연결·늘리기·끊기)·`mailbox.read`(목록·상태)를 역할에 준다.
+- 운영에서는 `MAILBOX["ENDPOINTS"]` 를 두지 않는다(두면 `kit_mailbox.E003` 으로 기동 거부). 검토 서버의 주소는 `OUTBOUND["ALLOW"]` 에도 넣어야 관문이 통과시킨다.
+- 앱이 직접 정하는 것: 조회 주기·건 연결·답장의 뜻, 효과 미상(`mailbox_send_unknown`) 뒤 `find_sent` 로 판정하는 일.

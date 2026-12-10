@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from typing import cast
+from urllib.parse import urlsplit
 
 from sandcorp_kit.core.conf import kit_settings
 from sandcorp_kit.core.errors import KitConfigError
@@ -58,3 +59,67 @@ def gap_days() -> int:
     if isinstance(raw, bool) or not isinstance(raw, int) or raw <= 0:
         raise KitConfigError(f"SANDCORP_KIT['MAILBOX']['GAP_DAYS'] 는 양의 정수여야 한다: {raw!r}")
     return raw
+
+
+# 공급자 주소 이름 다섯 — `ENDPOINTS` 의 키이고 값의 기본은 실제 공급자 주소다(providers.py).
+ENDPOINT_NAMES = ("google_authorize", "google_oauth", "gmail", "ms_login", "graph")
+
+
+def endpoint_overrides() -> dict[str, str]:
+    """`MAILBOX["ENDPOINTS"]` — 검토 환경이 공급자 주소를 가짜 서버로 돌리는 설정(없으면 빈 dict).
+
+    키는 `ENDPOINT_NAMES` 만, 값은 `http(s)://호스트[:포트][/경로]`(질의·조각 없음)."""
+    raw = section().get("ENDPOINTS")
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        raise KitConfigError("SANDCORP_KIT['MAILBOX']['ENDPOINTS'] 는 dict 여야 한다")
+    found: dict[str, str] = {}
+    for name, value in raw.items():
+        if name not in ENDPOINT_NAMES:
+            raise KitConfigError(
+                f"SANDCORP_KIT['MAILBOX']['ENDPOINTS'] 의 키 {name!r} 를 모른다 — "
+                f"{', '.join(ENDPOINT_NAMES)} 만"
+            )
+        parts = urlsplit(value) if isinstance(value, str) else None
+        if (
+            parts is None
+            or parts.scheme not in ("http", "https")
+            or not parts.hostname
+            or parts.query
+            or parts.fragment
+        ):
+            raise KitConfigError(
+                f"SANDCORP_KIT['MAILBOX']['ENDPOINTS']['{name}'] 는 "
+                "http(s)://호스트[:포트][/경로] 꼴이어야 한다"
+            )
+        found[str(name)] = cast(str, value).rstrip("/")
+    return found
+
+
+def fake_allowed() -> bool:
+    """검토 환경 도구(가짜 서버·`ENDPOINTS`)를 써도 되는 프로세스인가 — `DEBUG`·`DEMO_MODE`·
+    `ALLOW_FAKE`(시험은 `TESTING`)중 하나가 켜져 있다."""
+    from django.conf import settings
+
+    kit = kit_settings()
+    return bool(
+        getattr(settings, "DEBUG", False)
+        or kit.get("DEMO_MODE")
+        or kit.get("ALLOW_FAKE")
+        or kit.get("TESTING")
+    )
+
+
+def endpoint(name: str, default: str) -> str:
+    """공급자 주소 하나 — `ENDPOINTS` 가 바꿨으면 그것(운영에서는 거부 — `E003` 과 같은 규칙),
+    아니면 `default`."""
+    changed = endpoint_overrides().get(name)
+    if changed is None:
+        return default
+    if not fake_allowed():
+        raise KitConfigError(
+            "SANDCORP_KIT['MAILBOX']['ENDPOINTS'] 는 DEBUG·DEMO_MODE·ALLOW_FAKE 가 켜진 "
+            "검토 환경에서만 쓴다"
+        )
+    return changed

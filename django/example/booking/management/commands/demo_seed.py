@@ -106,6 +106,7 @@ class Command(BaseCommand):
         first = not Tenant.objects.filter(slug=TENANT_SLUG).exists()
         tenant = seed(TENANT_SLUG, TENANT_NAME, options["password"], today=conf.seed_day())
         _seed_slack(tenant)
+        _seed_mailbox(tenant)
         if first and conf.enabled():  # 빈 DB 에 깐 시드는 이 코드의 판 — 있던 DB 는 그대로
             seedstamp.record()
         self.stdout.write(f"demo_seed: {TENANT_SLUG} 직원 {len(STAFF)}명, 예약 {len(BOOKINGS)}건")
@@ -162,6 +163,37 @@ def _seed_slack(tenant: Tenant) -> None:
             bot_token="xoxb-demo-not-a-real-token",
             bot_user_id="U0HANBITBOT",
         )
+
+
+def _seed_mailbox(tenant: Tenant) -> None:
+    """한빛이 Microsoft 메일함 하나(가짜 토큰)를 연결한 상태, 그리고 다른 테넌트(다솜)가
+    가짜 서버의 `taken` 계정을 이미 연결해 둔 상태 — 검토 환경의 「다른 테넌트 계정」 길이 이
+    줄 때문에 `account_taken` 으로 돌아온다. 토큰은 어느 공급자에도 없다. 줄이 있으면 건너뛴다."""
+    from sandcorp_kit.mailbox import fake_server
+    from sandcorp_kit.mailbox.models import MailConnection
+
+    with with_tenant(tenant):
+        if MailConnection.objects.exists():
+            return
+    other, _ = Tenant.objects.get_or_create(slug="dasom", defaults={"name": "다솜 학원"})
+    moment = now()
+    for owner, address, account_id in (
+        (tenant, "desk@example.com", "00000000-0000-4000-8000-0000000000a1"),
+        (other, fake_server.TAKEN.mail, fake_server.TAKEN.account_id),
+    ):
+        with with_tenant(owner):
+            MailConnection.objects.create(
+                provider="microsoft",
+                address=address,
+                account_id=account_id,
+                live_account_key=f"microsoft:{account_id}",
+                refresh_token="demo-refresh-not-a-real-token",
+                access_token="demo-access-not-a-real-token",
+                access_expires_at=moment + timedelta(hours=1),
+                scopes=["Mail.Send", "offline_access"],
+                connected_by="demo",
+                connected_at=moment,
+            )
 
 
 def _seed_bookings(tenant: Tenant, today: date | None = None) -> None:

@@ -93,6 +93,7 @@ class _Folder:
 
 
 _GRAPH_MAIL_READ = "https://graph.microsoft.com/mail.read"
+_SEND_SCOPES = frozenset({"Mail.Send", "https://www.googleapis.com/auth/gmail.send"})
 _LIST_PATH = re.compile(r"^/v1\.0/me/mailFolders/(inbox|sentitems)/messages$")
 _WINDOW = re.compile(r"(\w+) ge (\S+)(?: and \w+ le (\S+))?")
 _DELTA_PATH = re.compile(r"^/v1\.0/me/mailFolders(?:/([^/()']+)|\('([^/()']+)'\))/messages/delta$")
@@ -192,10 +193,13 @@ class FakeProviders:
         deny: bool = False,
         admin_consent: str | None = None,
         error: str = "access_denied",
+        partial: bool = False,
     ) -> dict[str, str]:
         """authorize 주소를 받아 콜백 질의(`code`·`state` 또는 `error`)를 돌려준다.
 
-        `admin_consent` 는 Microsoft 관리자 동의 요구의 오류 코드 숫자(`"65001"`·`"90094"`)."""
+        `admin_consent` 는 Microsoft 관리자 동의 요구의 오류 코드 숫자(`"65001"`·`"90094"`).
+        `partial` 은 동의 화면에서 보내기 범위(`Mail.Send`·`gmail.send`)를 뺀 경우 — 코드는 나오되
+        교환하면 허락 범위가 모자란다."""
         parts = urllib.parse.urlsplit(url)
         query = dict(urllib.parse.parse_qsl(parts.query))
         state = query.get("state", "")
@@ -227,7 +231,10 @@ class FakeProviders:
             }
         code = ids.token_urlsafe(16)
         provider = "google" if google else "microsoft"
-        self.codes[code] = _Grant(self.accounts[account], query.get("scope", ""), provider)
+        scope = query.get("scope", "")
+        if partial:
+            scope = " ".join(item for item in scope.split() if item not in _SEND_SCOPES)
+        self.codes[code] = _Grant(self.accounts[account], scope, provider)
         return {"code": code, "state": state}
 
     # ── 받은편지함 꾸미기(시험이 쓴다) ──

@@ -10,10 +10,10 @@
 |---|---|
 | 설정 | `SANDCORP_KIT["MAILBOX"]` = `REDIRECT_URI`·`RETURN_URL`·`STATE_TTL`(10m)·`GAP_DAYS`(7)·`ENDPOINTS` |
 | 운영 키(계정 `OPTIONS`, 값은 운영 쪽) | `GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`·`MICROSOFT_CLIENT_ID`·`MICROSOFT_CLIENT_SECRET` |
-| 검토 환경 설정 `ENDPOINTS` 키 | `google_authorize`·`google_oauth`·`gmail`·`ms_login`·`graph` |
+| 검토 환경 설정 `ENDPOINTS` 키 | `google_authorize`·`google_oauth`·`gmail`·`ms_login`·`graph` — 값은 그 끝점의 기준 주소(경로 접두 허용, 질의·조각 없음). 가짜 서버는 `<서버>/<키>/…` 로 받는다 |
 | Slot | `mailbox.provider`(`http`·`fake`) |
-| 점검 | `kit_mailbox.E001` 설정 빠짐 / `E002` 클라이언트 키 빠짐 / `E003` `ENDPOINTS` 가 기본값이 아닌데 `DEBUG`·`DEMO_MODE`·`ALLOW_FAKE` 모두 꺼짐 → 기동 거부 |
-| 관리 명령 `kit_mailbox` | `status`(줄마다 `id 공급자 주소 상태 [이유]` 한 줄, 토큰 없음)·`disconnect <연결>`(`<id> disconnected` 한 줄)·`poll <연결> <폴더> [--ack]`(조회 한 번 — 머리마다 `공급자id Message-ID 받은시각 보낸이` 한 줄, 끝줄 `<n> items truncated=<true|false>`, `--ack` 면 `acked` 를 더 찍고 시작점을 쓴다), 셋 다 `--tenant <slug>`(다중 테넌트 모드는 필수, 단일 모드는 생략, 없는 slug 는 `CommandError`). 다른 테넌트 줄은 `not_found` 로 `CommandError` / 검토: `fake-server`·`fake-put`(메일 넣기)·`fake-show`(폴더·스레드·머리)·`fake-revoke`(토큰 철회)·`fake-gap --days N`(끊긴 기간)·`fake-timeout`(보내기 시간 초과) |
+| 점검 | `kit_mailbox.E001` 설정 빠짐 / `E002` 클라이언트 키 빠짐 / `E003` `ENDPOINTS` 가 기본값이 아닌데(또는 모양이 틀린데) `DEBUG`·`DEMO_MODE`·`ALLOW_FAKE`·`TESTING` 모두 꺼짐 → 기동 거부. 실행 중에도 `conf.endpoint()` 가 같은 조건으로 `KitConfigError` |
+| 관리 명령 `kit_mailbox` | `status`(줄마다 `id 공급자 주소 상태 [이유]` 한 줄, 토큰 없음)·`disconnect <연결>`(`<id> disconnected` 한 줄)·`poll <연결> <폴더> [--ack]`(조회 한 번 — 머리마다 `공급자id Message-ID 받은시각 보낸이` 한 줄, 끝줄 `<n> items truncated=<true|false>`, `--ack` 면 `acked` 를 더 찍고 시작점을 쓴다), 셋 다 `--tenant <slug>`(다중 테넌트 모드는 필수, 단일 모드는 생략, 없는 slug 는 `CommandError`). 다른 테넌트 줄은 `not_found` 로 `CommandError` / 검토(`DEBUG`·`DEMO_MODE`·`ALLOW_FAKE`·`TESTING` 중 하나가 켜진 곳만, 아니면 `CommandError`): `fake-server [--host --port --recorded]`(첫 줄 `fake-server http://<host>:<port>`)·`fake-put <계정> [--kind mail\|dsn\|sent --folder --message-id --at --from --to --subject --in-reply-to --conversation]`(`put <id>`)·`fake-show`(계정마다 `<키> <공급자> <주소> refreshable\|no-refresh-token`, 아래 `  <폴더> <스레드> <id> <Message-ID> <시각> <보낸이>`·`  sent <id> <Message-ID> <시각> <받는이>`)·`fake-revoke <계정>`(`revoked <계정>`)·`fake-gap --days N [--tenant]`(`gap N days: <n> connections` — 시작점 `ok_at` 을 당기고 서버가 그 계정의 옛 시작점을 410 으로 만료)·`fake-timeout`(`timeout armed` — 다음 보내기를 요청 뒤 응답 없이 끊음). 서버를 부르는 명령은 `--server <주소>`(없으면 `ENDPOINTS` 의 기준 주소)로 제어 끝점 `<서버>/_fake/show\|put\|revoke\|expire\|timeout` 을 부른다(core.outbound 문 경유, `OUTBOUND["ALLOW"]` 필요) |
 | 신호 | `mailbox.connection.invalidated`(needs_reconnect 진입). 동기 신호(`emit`), 전이 트랜잭션 안·1행일 때만, payload `connection`·`reason`. |
 | 스코프 | `mailbox.manage`(연결·재연결·늘리기·끊기)·`mailbox.read`(`GET /kit/mailbox/`·`status`) |
 | 감사 | `mailbox.connected`·`reconnected`·`scope_extended`·`disconnected`·`invalidated`. 보안 기록 `mailbox.account_taken` |
@@ -73,17 +73,20 @@
 
 | 규칙 | OAuth 콜백(`connect`) | 콜백(`reconnect`·`extend`) | `ensure_access` | 보내기·조회 | 끊기 | 관리 명령·admin |
 |---|---|---|---|---|---|---|
-| 테넌트 일치 | `state.tenant` 로만 | 시작 줄 == 요청 테넌트, ⑤ == `state.tenant` | 문맥 줄 | 문맥 줄 | 줄 == 요청 테넌트 | 명령 `--tenant`→`with_tenant`, admin `unscoped` |
+| 테넌트 일치 | `state.tenant` 로만 | 시작 줄 == 요청 테넌트, ⑤ == `state.tenant` | 문맥 줄 | 문맥 줄 | 줄 == 요청 테넌트 | 명령 `--tenant`→`with_tenant`, admin 은 문맥 테넌트 줄만(문맥이 없으면 빈 목록, `unscoped(.none())`) |
 | state 결속 | 서명·1회·세션·사람·권한 | 같음 | — | — | `mailbox.manage` | — |
-| 계정 유일·같은 계정 | 키 유일(`account_taken`)·`already_connected` | `account_mismatch` | — | — | 키 null | 쓰기 없음 |
-| 토큰 봉인 | `EncryptedField` | 같음 | 갱신 토큰도 | 로그·오류·감사·Outbox payload 에 토큰·secret·공급자 오류 본문 없음 | 지움 | admin `secret` 칸 제외, 명령은 안 찍음 |
+| 계정 유일·같은 계정 | 키 유일(`account_taken`)·`already_connected` | `account_mismatch` | — | — | 키 null | 쓰기 없음(admin 은 보기 전용 + `disconnect` 액션) |
+| 토큰 봉인 | `EncryptedField` | 같음 | 갱신 토큰도 | 로그·오류·감사·Outbox payload 에 토큰·secret·공급자 오류 본문 없음 | 지움 | admin `secret` 칸·`cursors`·`live_account_key` 제외, 명령은 안 찍음 |
 | 갱신 잠금 | —(새 줄) | 줄 잠금 | 잠금 안 다시 읽기 | `ensure_access` 경유 | — | `poll` 도 경유 |
 | 오류 가름 | 교환 실패 → 이유 | 같음 | `invalid_grant` 등 → 전이 | 위 표 | 철회 실패는 무시 | `poll` 도 위 표 |
 
 ## 시험 이음매·검토 환경
 
 - 시험: core `FakeNetwork` 위의 `mailbox.testing.FakeProviders`(가짜 Google·Gmail·Microsoft·Graph)를 `mailbox.outbound.use_network(net)` 으로 꽂는다(`auth` 것은 안 씀). 벡터 `spec/vectors/mailbox/recorded/`(§6.5 꼴), 위치 `django/tests/mailbox/`, 실계정 시험 없음.
-- 실행 중: `ENDPOINTS` 로 공급자 주소를 가짜 서버(`fake-server`)로 돌린다. `fake-*` 는 서버의 제어 끝점을 부른다. 앱의 `OUTBOUND["ALLOW"]` 에도 더한다. 가짜 authorize 에서 고르는 것: 계정·거부·범위 일부·다른 테넌트에 연결된 계정·`AADSTS65001`.
+- 실행 중: `ENDPOINTS` 로 공급자 주소를 가짜 서버(`fake-server`)로 돌린다. `fake-*` 는 서버의 제어 끝점을 부른다. 앱의 `OUTBOUND["ALLOW"]` 에도 더한다. 가짜 authorize(동의 화면)에서 고르는 길 다섯: 연결(허용)·거부(`cancelled`)·범위 일부(`scope_missing`)·다른 테넌트에 이미 연결된 계정(`account_taken`)·관리자 동의 필요(`AADSTS65001` → `admin_consent_required`).
+- `FakeServer.handle(method, target, headers, body)` 는 소켓 없이 답을 만든다(시험은 이것을 `FakeNetwork` 에 꽂고, `serve()` 가 `ThreadingHTTPServer` 로 감싼다). 공급자 응답은 `spec/vectors/mailbox/recorded/` 고정본을 그대로 돌려주고, Graph 의 `@odata.nextLink`·`@odata.deltaLink` 는 서버 자신의 `<서버>/graph/…` 주소로 고쳐 쓴다(저장된 시작점 주소가 `ENDPOINTS` 기준과 맞아야 따라간다).
+- 데모(`demo_seed`): 한빛 줄(Microsoft)과 둘째 테넌트 `dasom` 의 줄(가짜 서버의 `TAKEN` 계정) — 그 계정을 한빛이 연결하려 하면 `account_taken` 을 볼 수 있다. 예제 설정은 `KIT_MAILBOX_FAKE_SERVER`(비어 있으면 `fake` 어댑터, `DEMO_MODE` 묶음은 항상 `fake`)가 있으면 `http` 어댑터와 `ENDPOINTS`·`OUTBOUND` 를 그 서버로 맞춘다.
+- 운영 줄: `kit_mailbox.E003` 이 `ENDPOINTS` 변경을 기동에서 막는다. 검토 키(`*_CLIENT_ID`·`*_CLIENT_SECRET`)는 시험·데모 값(가짜)만.
 
 ## 시험
 
@@ -91,7 +94,7 @@
 - 계정 유일(다른 테넌트 거부·해제 줄 허용), 다시 연결·늘리기(같은 계정 토큰 갱신·다른 계정 거부·범위 모자람).
 - 갱신 경합(동시 둘 → 공급자 호출 한 번, 새 갱신 토큰 같은 트랜잭션), 오류 가름 표 줄마다(전이·신호 한 번).
 - delta 시작 없음·만료(7일 메움·`truncated`), DSN·보낸편지함 찾기(0·1·둘 이상), `mailbox_no_read`.
-- `ENDPOINTS` 를 바꾸고 `DEBUG`·`DEMO_MODE`·`ALLOW_FAKE` 모두 끄면 `E003`. 토큰이 로그·감사·오류·`repr` 에 없음. 입구 표.
+- `ENDPOINTS` 를 바꾸고 `DEBUG`·`DEMO_MODE`·`ALLOW_FAKE`·`TESTING` 모두 끄면 `E003`(`tests/mailbox/test_mailbox_endpoints.py`), `E001`·`E002`. 토큰이 로그·감사·오류·`repr` 에 없음. 입구 표 칸마다 시험(`test_mailbox_entrances.py` 의 `ENTRANCES`가 칸 → 시험 이름, 그 시험이 있는지도 검사). 공급자 호출은 `MailboxClient` 만(AST). 가짜 서버 다섯 길·제어 끝점·`fake-*` 명령(`test_mailbox_fake_server.py`), 검토 환경 한 바퀴(`example/tests/test_mailbox_review_round.py`: 연결→보내기→다른 학원의 같은 계정 거부→철회→다시 연결→늘리기→`fake-put`·`poll`→`fake-gap`→끊기).
 
 ## 범위 밖
 

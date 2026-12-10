@@ -96,6 +96,9 @@ LANGUAGE_CODE = "ko-kr"
 # `DEMO_MODE` 도 함께 켜진다(fake 만).
 DEMO_PUBLIC = os.environ.get("DEMO_PUBLIC") == "1"
 DEMO_MODE = DEMO_PUBLIC or os.environ.get("DEMO_MODE") == "1"
+# 검토 환경: `kit_mailbox fake-server` 가 뜬 주소(예 http://127.0.0.1:8811)를 주면 메일함 공급자
+# 주소를 거기로 돌린다(공개 데모는 제외 — fake 아닌 바인딩을 거부한다).
+MAILBOX_FAKE_SERVER = "" if DEMO_MODE else os.environ.get("KIT_MAILBOX_FAKE_SERVER", "").rstrip("/")
 CLAUDE_CLIENT = "https://claude.ai/oauth/mcp-oauth-client-metadata"
 STORAGE_ROOT = os.environ.get("KIT_STORAGE_ROOT", "")
 # 파기 원장 폴더 — 백업 경로·운영 DB 와 따로 둔다. 없으면 암묵 fake(데모·시험).
@@ -137,7 +140,24 @@ SANDCORP_KIT = {
         "REDIRECT_URI": "https://demo.example.com/kit/mailbox/oauth/callback/",
         "RETURN_URL": "https://demo.example.com/settings/mailbox",
         "STATE_TTL": "10m",
+        **(
+            {
+                "ENDPOINTS": {
+                    name: f"{MAILBOX_FAKE_SERVER}/{name}"
+                    for name in (
+                        "google_authorize",
+                        "google_oauth",
+                        "gmail",
+                        "ms_login",
+                        "graph",
+                    )
+                }
+            }
+            if MAILBOX_FAKE_SERVER
+            else {}
+        ),
     },
+    **({"OUTBOUND": {"ALLOW": [MAILBOX_FAKE_SERVER]}} if MAILBOX_FAKE_SERVER else {}),
     # Slack 연결·카드(spec/modules/slack.md). 서명 키는 문서 예시 값 — 실제 키는 배포가 정한다.
     "SLACK": {
         "SIGNING_SECRET": os.environ.get(
@@ -290,6 +310,7 @@ SANDCORP_KIT = {
         # 파일 저장소(M11): `KIT_STORAGE_ROOT` 가 있으면 그 폴더(local), 없으면 암묵 fake.
         **({"storage.backend": "local"} if STORAGE_ROOT and not DEMO_MODE else {}),
         **({"privacy.ledger": "local"} if PURGE_LEDGER_ROOT and not DEMO_MODE else {}),
+        **({"mailbox.provider": "http"} if MAILBOX_FAKE_SERVER else {}),
     },
     # 공개 데모(DEMO_MODE)는 저장소·원장 폴더 환경 변수가 와도 local 계정을 만들지 않는다 —
     # `kit_check --demo` 가 fake 아닌 어댑터를 거부한다(SLOTS 와 같은 조건).
@@ -312,6 +333,26 @@ SANDCORP_KIT = {
                 }
             }
             if PURGE_LEDGER_ROOT and not DEMO_MODE
+            else {}
+        ),
+        # 검토 환경의 메일함 공급자 — 클라이언트 키는 가짜 값(가짜 서버만 받는다).
+        **(
+            {
+                "mailbox.provider": {
+                    "http": {
+                        "default": {
+                            "ID": "mailbox-review",
+                            "OPTIONS": {
+                                "MICROSOFT_CLIENT_ID": "00000000-0000-0000-0000-000000000001",
+                                "MICROSOFT_CLIENT_SECRET": "review-client-secret",
+                                "GOOGLE_CLIENT_ID": "000000000001-review.apps.example",
+                                "GOOGLE_CLIENT_SECRET": "review-google-secret",
+                            },
+                        }
+                    }
+                }
+            }
+            if MAILBOX_FAKE_SERVER
             else {}
         ),
     },

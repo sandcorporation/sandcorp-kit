@@ -35,7 +35,7 @@ from sandcorp_kit.core.outbound import (
     configured,
     parse,
 )
-from sandcorp_kit.mailbox import outbound
+from sandcorp_kit.mailbox import conf, outbound
 from sandcorp_kit.mailbox.provider import (
     DeltaChunk,
     DsnReport,
@@ -125,7 +125,8 @@ class HttpProvider(Adapter):
         return value
 
     def _base(self, name: str) -> str:
-        return self.endpoints[name].rstrip("/")
+        """공급자 주소 — 검토 환경이 `ENDPOINTS` 로 바꿨으면 그것(`conf.endpoint`)."""
+        return conf.endpoint(name, self.endpoints[name]).rstrip("/")
 
     def _sender(
         self,
@@ -138,8 +139,10 @@ class HttpProvider(Adapter):
     ) -> tuple[Transmitter, str]:
         """이 요청 하나(정확한 메서드·경로)에만 비밀을 싣는 전송기와 URL."""
         base = self._base(name)
-        origin = parse(base).origin
-        target = Target(origin, method, path)
+        parsed = parse(base)
+        origin = parsed.origin
+        # `ENDPOINTS` 주소가 경로를 가지면(가짜 서버 `<기본>/graph`) 비밀 경로도 거기서 시작한다
+        target = Target(origin, method, parsed.path.rstrip("/") + path)
         sender = configured(
             f"mailbox.{name}",
             origins=[origin],
@@ -380,9 +383,12 @@ class HttpProvider(Adapter):
         """Graph 가 준 이어받기·시작점 주소를 따른다 — 같은 출처에 `allowed` 경로만(그 밖은
         `invalid_cursor`). 접근 토큰은 그 경로 하나에만 실린다."""
         parts = urllib.parse.urlsplit(link)
-        if not link.startswith(self._base("graph") + "/") or not allowed.match(parts.path):
+        base = self._base("graph")
+        # `ENDPOINTS` 가 경로를 가질 수 있어(가짜 서버 `<기본>/graph`) 경로는 기본 주소 뒤부터 본다
+        path = parts.path[len(urllib.parse.urlsplit(base).path) :]
+        if not link.startswith(base + "/") or not allowed.match(path):
             raise ProviderError(400, "invalid_cursor")
-        return self._graph_get(access_token, parts.path, parts.query, prefer=prefer)
+        return self._graph_get(access_token, path, parts.query, prefer=prefer)
 
     def _require_read(self, provider: str) -> None:
         if provider != MICROSOFT:
