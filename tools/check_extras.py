@@ -187,6 +187,11 @@ def run(name: str) -> None:
             "SIGNING_SECRET": "8f742231b10e8888abcd99yyyzzz85a5",
             "REDIRECT_URI": "https://app.example.test/kit/slack/oauth/callback/",
         }
+    if "sandcorp_kit.mailbox" in combo.apps:  # kit_mailbox.E001 — 필수 설정(문서 예시 값)
+        kit["MAILBOX"] = {
+            "REDIRECT_URI": "https://app.example.test/kit/mailbox/oauth/callback/",
+            "RETURN_URL": "https://app.example.test/settings/mailbox",
+        }
     # 기본 메일 연결은 구독자 메일 가드(kit_core.E141). 6.1 은 MAILERS, 그 전은 EMAIL_BACKEND.
     guarded = "sandcorp_kit.core.mail.GuardedBackend"
     mail: dict[str, object] = (
