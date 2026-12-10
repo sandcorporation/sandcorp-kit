@@ -230,4 +230,18 @@ def router(principal_of: PrincipalOf) -> Router:
         membership = roles.disable_membership(who(request), membership_id)
         return {"membership": membership.pk, "status": membership.status}
 
+    @routes.post(
+        "members/{int:membership_id}/enable/",
+        auth=principal_of,
+        throttle=[],
+        response={200: KitPermMembership, **errors(401, 403, 404)},
+        operation_id="enableMembership",
+        url_name="kit-perm-member-enable",
+        summary="멤버십 되살리기",
+        openapi_extra=both,
+    )
+    def enable_member(request: HttpRequest, membership_id: int) -> dict[str, object]:
+        membership = roles.enable_membership(who(request), membership_id)
+        return {"membership": membership.pk, "status": membership.status}
+
     return seal(routes)

@@ -848,7 +848,7 @@ emit("sheets.import.committed", aggregate=job, payload={"job": job.pk}, signal_k
 | 객체 규칙 | `rule(scope, model)` 함수 `(principal, obj) -> bool` 과 같은 뜻의 쿼리 필터 `(principal, qs) -> qs`를 짝으로 등록(예: 담당자만 수정). 짝이 없으면 등록 오류. |
 | 판단 | `check(principal, scope, obj=None)` → 허가 / `Denied(reason: tenant·scope·rule)`. `filter(principal, scope, qs)`. |
 | 이벤트 | `perm.denied`(보안 기록, M4), `perm.role.changed` |
-| 보호 규칙 | ① 위임 상한: 역할을 배정하거나 역할의 스코프를 고칠 때, 결과 스코프가 편집자 자신의 실효 스코프의 부분집합이어야 한다. ② 자기가 가진 역할의 스코프 편집 금지(자기 역할 배정·해제도 금지). ③ `tenant=null` 전역 역할·`system` 역할은 화면에서 수정 금지(복제만). ④ owner 역할은 owner만 배정·해제. ⑤ 마지막 owner 강등·삭제 금지 — 강등·삭제·멤버십 비활성은 같은 테넌트의 owner 배정 행 전체를 `SELECT … FOR UPDATE`로 잠근 뒤 남은 활성 owner 수를 세서 1 미만이면 거부(두 owner가 동시에 서로를 강등해도 하나는 실패). |
+| 보호 규칙 | ① 위임 상한: 역할을 배정하거나 역할의 스코프를 고칠 때, 결과 스코프가 편집자 자신의 실효 스코프의 부분집합이어야 한다. ② 자기가 가진 역할의 스코프 편집 금지(자기 역할 배정·해제도 금지). ③ `tenant=null` 전역 역할·`system` 역할은 화면에서 수정 금지(복제만). ④ owner 역할은 owner만 배정·해제. ⑤ 마지막 owner 강등·삭제 금지 — 강등·삭제·멤버십 비활성은(되살리기 `enable_membership` 은 비활성과 같은 ②·④ 입구를 공유하고 활성 owner 가 늘기만 하므로 ⑤ 는 걸리지 않는다) 같은 테넌트의 owner 배정 행 전체를 `SELECT … FOR UPDATE`로 잠근 뒤 남은 활성 owner 수를 세서 1 미만이면 거부(두 owner가 동시에 서로를 강등해도 하나는 실패). |
 
 **Django**: `kit_perm`. `@require_scope("booking.update")` 뷰 데코레이터, ninja `auth=` 어댑터(DRF `KitPermission`은 DRF 고객이 생길 때), Django admin `has_*_permission` 믹스인. 확장 지점 — `@rule`, 역할 선언 `SANDCORP_KIT["PERM"]["ROLES"]`.
 **Spring**: `kit-perm` — `@RequireScope`, Spring Security `PermissionEvaluator` 구현, JPA `Specification` 필터.

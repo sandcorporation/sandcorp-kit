@@ -263,6 +263,18 @@ def test_role_changes_are_audited_and_signalled(hanbit: Tenant) -> None:
     ]
 
 
+def test_enable_membership_audits_once_and_is_idempotent(hanbit: Tenant) -> None:
+    boss = _user(member(hanbit, "boss", "owner"))
+    kim = member(hanbit, "kim", "viewer", status="disabled")
+    with with_tenant(hanbit), audit_context(boss, request_id="req-enable"):
+        assert roles.enable_membership(boss, kim.pk).status == "active"
+        assert roles.enable_membership(boss, kim.pk).status == "active"
+    rows = AuditEvent.objects.filter(request_id="req-enable")
+    assert [(r.action, r.target_id, r.changes) for r in rows] == [
+        ("perm.membership.enabled", str(kim.pk), {"status": ["disabled", "active"]})
+    ]
+
+
 # owner 동시 강등 -------------------------------------------------------------
 
 

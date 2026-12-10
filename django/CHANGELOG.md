@@ -461,3 +461,13 @@ MCP 앱 적용 선행 물결 3(#128–#132) — 새 설정은 모두 없으면 �
 6. `reverse("kit-…")` 를 `core.reverse.kit_reverse("kit-…")` 로 바꾼다. 같은 Router 를 두 곳에 마운트하면 `SANDCORP_KIT["URL_NAMESPACE"]`.
 7. 지우거나 옮긴 이름(위)을 import 하던 곳을 고친다.
 8. 앱 `NinjaAPI` 의 전역 `auth`·`throttle` 은 키트 길에 상속되지 않는다. 전역 renderer·parser 는 걸리므로, 바꿔 쓰는 앱은 키트용 `NinjaAPI` 를 따로 만든다.
+
+## 0.11.0
+
+- 막은 멤버십을 되살리는 `perm.roles.enable_membership(principal, membership_id)`(#333). `disable_membership` 의 짝이고 같은 입구(`member.manage`, ② 자기 자신, ④ owner 멤버십은 owner 만)를 공유한다. 이름은 `auth.clients` 의 `disable_client`·`enable_client` 짝을 따랐다.
+- `disabled` 를 `active` 로 되돌리고 감사 행 `perm.membership.enabled`(`changes.status`) 하나를 남긴다. `disabled` 가 아니면(이미 활성·초대 중) `disable_membership` 이 이미 꺼진 멤버십을 다루듯 그대로 돌려주고 감사 행이 없다. 되살린 다음 요청부터 테넌트 문지기를 지난다.
+- HTTP: `POST /kit/perm/members/{id}/enable/`(`enableMembership`, `kit-perm-member-enable`). `spec/openapi/perm.yaml`·`spec/vectors/perm/roles.json`(`enable` 동작)에 더했다.
+
+### 올릴 때
+
+- 바꿀 것 없다. 앱이 직접 `Membership.status` 를 되돌리고 감사 행을 손으로 남기던 곳은 `enable_membership` 으로 바꾼다.

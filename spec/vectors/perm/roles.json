@@ -1,7 +1,7 @@
 {
   "vector": "perm/roles",
   "spec": "spec/modules/perm.md#보호-규칙",
-  "description": "역할 배정·해제·편집·복제·멤버십 비활성의 보호 규칙(위임 상한·자기 역할·전역 역할·owner 만·마지막 owner)과 보안 기록",
+  "description": "역할 배정·해제·편집·복제·멤버십 비활성·되살리기의 보호 규칙(위임 상한·자기 역할·전역 역할·owner 만·마지막 owner)과 보안 기록",
   "fixtures": {
     "global_roles": {
       "owner": [
@@ -120,6 +120,20 @@
         "status": "active",
         "roles": [
           "staff"
+        ]
+      },
+      "gone": {
+        "tenant": "hanbit",
+        "status": "disabled",
+        "roles": [
+          "staff"
+        ]
+      },
+      "gone_own": {
+        "tenant": "hanbit",
+        "status": "disabled",
+        "roles": [
+          "owner"
         ]
       }
     }
@@ -512,6 +526,96 @@
           "action": "member.manage",
           "reason": "last_owner"
         }
+      }
+    },
+    {
+      "name": "owner_enables_disabled_staff",
+      "context": "hanbit",
+      "actor": "own",
+      "op": "enable",
+      "member": "gone",
+      "expect": {
+        "status": 200,
+        "membership_status": "active",
+        "security": null
+      }
+    },
+    {
+      "name": "admin_enables_disabled_staff",
+      "context": "hanbit",
+      "actor": "adm",
+      "op": "enable",
+      "member": "gone",
+      "expect": {
+        "status": 200,
+        "membership_status": "active",
+        "security": null
+      }
+    },
+    {
+      "name": "enable_active_is_noop",
+      "context": "hanbit",
+      "actor": "adm",
+      "op": "enable",
+      "member": "stf",
+      "expect": {
+        "status": 200,
+        "membership_status": "active",
+        "security": null
+      }
+    },
+    {
+      "name": "staff_cannot_enable",
+      "context": "hanbit",
+      "actor": "stf",
+      "op": "enable",
+      "member": "gone",
+      "expect": {
+        "status": 403,
+        "error": "insufficient_scope",
+        "security": {
+          "action": "member.manage",
+          "reason": "scope"
+        }
+      }
+    },
+    {
+      "name": "admin_enables_disabled_owner",
+      "context": "hanbit",
+      "actor": "adm",
+      "op": "enable",
+      "member": "gone_own",
+      "expect": {
+        "status": 403,
+        "error": "role_protected",
+        "security": {
+          "action": "member.manage",
+          "reason": "owner_only"
+        }
+      }
+    },
+    {
+      "name": "owner_enables_disabled_owner",
+      "context": "hanbit",
+      "actor": "own",
+      "op": "enable",
+      "member": "gone_own",
+      "expect": {
+        "status": 200,
+        "membership_status": "active",
+        "security": null
+      }
+    },
+    {
+      "name": "other_tenant_member_cannot_be_enabled",
+      "context": "byeol",
+      "actor": "bown",
+      "op": "enable",
+      "member": "gone",
+      "expect": {
+        "status": 404,
+        "error": "not_found",
+        "security": null
       }
     },
     {

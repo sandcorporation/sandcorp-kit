@@ -167,6 +167,30 @@ paths:
         "401": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
+  /kit/perm/members/{membership_id}/enable/:
+    post:
+      tags: [perm]
+      operationId: enableMembership
+      summary: 멤버십 되살리기
+      description: "`member.manage` 필요. 보호 규칙: self_role·owner_only. `disabled` 가 아니면 그대로 성공"
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/X-Request-ID"
+        - {name: membership_id, in: path, required: true, schema: {type: integer}}
+      responses:
+        "200":
+          description: 되살린 멤버십(이미 활성·초대 중이면 그 상태 그대로)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [membership, status]
+                properties:
+                  membership: {type: integer}
+                  status: {type: string, enum: [active, invited]}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
 components:
   parameters:
     X-Tenant:

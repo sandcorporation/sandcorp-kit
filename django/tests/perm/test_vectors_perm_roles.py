@@ -122,6 +122,8 @@ def _run(w: World, case: Case, principal: Principal) -> tuple[int, dict[str, obj
             return 200, {"roles": roles.unassign_role(principal, member, case["role"])}
         case "disable":
             return 200, {"membership_status": roles.disable_membership(principal, member).status}
+        case "enable":
+            return 200, {"membership_status": roles.enable_membership(principal, member).status}
         case "update":
             role = roles.update_role(principal, case["role"], scopes=case["scopes"])
             return 200, {"role": {"key": role.key, "scopes": sorted(role.scopes)}}

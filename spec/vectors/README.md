@@ -160,9 +160,9 @@
 
 `fixtures`: `global_roles`(선언 → `PERM.ROLES`), `tenants`, `tenant_roles`(테넌트 이름·키·스코프), `members`(이름 → 테넌트·역할·`status`).
 사례: `context`(테넌트 이름), `actor`(멤버 이름 또는 `system`), `op` 와 인자 — `list`, `assign`·`unassign`(`member`·`role`),
-`disable`(`member`), `update`(`role`·`scopes`), `clone`(`from`·`key`).
+`disable`·`enable`(`member`), `update`(`role`·`scopes`), `clone`(`from`·`key`).
 
-`expect`: `status`, 성공이면 동작에 맞는 결과 — `list` 는 `keys`, 배정·해제는 `roles`, `disable` 은 `membership_status`, `update`·`clone` 은 `role` — 실패면 `error`,
+`expect`: `status`, 성공이면 동작에 맞는 결과 — `list` 는 `keys`, 배정·해제는 `roles`, `disable`·`enable` 은 `membership_status`, `update`·`clone` 은 `role` — 실패면 `error`,
 그리고 `security` — 그 요청의 보안 기록 `{action, reason}` 또는 `null`. 실패한 사례 뒤 역할·배정·멤버십 상태는 사례 전과 같아야 한다.
 
 ### `auth/social.json`
