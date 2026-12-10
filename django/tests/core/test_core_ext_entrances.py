@@ -109,7 +109,39 @@ SLACK_SETTINGS = {
     "SIGNING_SECRET": "8f742231b10e8888abcd99yyyzzz85a5",
     "REDIRECT_URI": "https://app.example.test/cb",
 }
-GOOD = {name: {**kit, "SLACK": SLACK_SETTINGS} for name, kit in GOOD.items()}
+# kit_mailbox.E001 — 데모 앱 목록에 mailbox 가 있어 필수 설정이 있어야 점검이 통과한다(문서 예시 값)
+MAILBOX_LIVE_ADAPTER = {
+    "http": {
+        "default": {
+            "ID": "mail-live",
+            "OPTIONS": {
+                "MICROSOFT_CLIENT_ID": "00000000-0000-0000-0000-000000000000",
+                "MICROSOFT_CLIENT_SECRET": "client-secret-example",
+            },
+        }
+    }
+}
+MAILBOX_SETTINGS = {
+    "REDIRECT_URI": "https://app.example.test/kit/mailbox/oauth/callback/",
+    "RETURN_URL": "https://app.example.test/settings/mailbox",
+}
+GOOD = {
+    name: {
+        **kit,
+        "SLACK": SLACK_SETTINGS,
+        "MAILBOX": MAILBOX_SETTINGS,
+        # 운영(fake 가 꺼진 곳)은 메일함 공급자를 묶어야 한다(바인딩이 없으면 암묵 fake 라 E152)
+        **(
+            {
+                "SLOTS": {**kit["SLOTS"], "mailbox.provider": "http"},
+                "ADAPTERS": {**kit["ADAPTERS"], "mailbox.provider": MAILBOX_LIVE_ADAPTER},
+            }
+            if not kit.get("DEMO_MODE")
+            else {}
+        ),
+    }
+    for name, kit in GOOD.items()
+}
 
 
 @pytest.fixture
@@ -235,7 +267,11 @@ def test_kit_slots_list_passes(good: str, made: list[str]) -> None:
     out = io.StringIO()
     with override_settings(SANDCORP_KIT=GOOD[good]):
         call_command("kit_slots", "list", stdout=out)
-    rows = {line.split("\t")[1]: line.split("\t") for line in out.getvalue().splitlines()[1:5]}
+    rows = {
+        line.split("\t")[1]: line.split("\t")
+        for line in out.getvalue().splitlines()
+        if line.startswith("notify.channel\t")
+    }
     email = rows["email"]
     assert email[2:6] == (
         ["fake", "default", "settings", "true"]
