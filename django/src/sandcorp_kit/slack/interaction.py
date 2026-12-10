@@ -72,8 +72,9 @@ def process(payload: Mapping[str, object]) -> None:
     with audit_context(linked.principal):  # 처리기가 남기는 감사도 이어 준 사람의 것이다
         try:
             # 처리기·감사·다시 그리기 줄 쌓기는 한 트랜잭션이다 — 거부로 끝나면 쓰다 만 것을
-            # 되돌리고, 뒤 단계가 예상 밖 예외로 실패하면 처리기 효과도 함께 되돌아가 재시도가 앱의
-            # 효과를 두 번 내지 않는다. Slack 호출은 여기 없다(`slack.card.draw` 줄이 커밋 뒤 한다).
+            # 되돌리고, 뒤 단계가 예상 밖 예외로 실패하면 DB 효과·Outbox 줄이 함께 되돌아가 재시도가
+            # 두 번 내지 않는다. 외부 호출(Slack·HTTP)은 되돌리지 못한다 — `handle` 은 DB 만 쓰고
+            # 외부 효과는 Outbox 줄로 쌓는다(그리기는 `slack.card.draw` 줄이 커밋 뒤 한다).
             with transaction.atomic():
                 state = kind.handle(
                     CardAction(

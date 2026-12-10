@@ -83,6 +83,9 @@ def register_card_kind(
     handle: Callable[[CardAction], str],
     render: Callable[[Tenant, str], CardView],
 ) -> CardKind:
+    """카드 종류를 등록한다. `handle` 은 DB 만 쓴다 — 처리기·감사·다시 그리기 줄 쌓기가 한 트랜잭션이라
+    재시도가 DB 효과·Outbox 줄을 두 번 내지 않는다. 외부 효과(Slack·HTTP)는 같은 트랜잭션에서 Outbox 줄로
+    쌓거나 멱등이어야 한다(롤백이 되돌리지 못한다)."""
     kind = CardKind(name, prefix, handle, render)
     CARD_KINDS.register(name, kind)
     return kind
