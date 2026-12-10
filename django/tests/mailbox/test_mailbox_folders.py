@@ -142,7 +142,7 @@ def test_depth_beyond_the_limit_is_cut_and_marked_truncated(box: Mailbox) -> Non
     assert not any(f"/d{FOLDER_DEPTH_LIMIT}/" in target for target in paths)  # 더 내려가지 않았다
 
 
-def test_count_beyond_the_limit_stops_descending_and_marks_the_rest_truncated(
+def test_count_at_the_limit_inside_one_parent_stops_the_page_and_marks_the_parent(
     box: Mailbox,
 ) -> None:
     box.fakes.folders.clear()
@@ -151,11 +151,55 @@ def test_count_beyond_the_limit_stops_descending_and_marks_the_rest_truncated(
     for index in range(FOLDER_COUNT_LIMIT):
         box.fakes.put_folder("adele", f"a{index}", f"가-{index}", parent="root-a")
     box.fakes.put_folder("adele", "b0", "나-0", parent="root-b")
+    box.fakes.page_size = 300
+    found = list_folders(box.line())
+    assert len(found) == FOLDER_COUNT_LIMIT  # 한 개도 넘기지 않는다
+    by_id = {folder.id: folder for folder in found}
+    assert by_id["root-a"].truncated is True  # 하위를 다 담지 못했다
+    assert "root-b" not in by_id and "b0" not in by_id
+    assert not any(folder.truncated for folder in found if folder.id != "root-a")
+    assert (
+        sum("/childFolders" in call.target for call in box.fakes.calls) == 4
+    )  # 300씩 넷째 쪽에서 멈춤
+
+
+def test_a_top_level_longer_than_the_limit_stops_paging_and_marks_the_last_folder(
+    box: Mailbox,
+) -> None:
+    box.fakes.folders.clear()
+    for index in range(FOLDER_COUNT_LIMIT + 5):
+        box.fakes.put_folder("adele", f"t{index:04d}", f"폴더-{index}")
+    box.fakes.page_size = 400
+    before = len(box.fakes.calls)
+    found = list_folders(box.line())
+    assert len(found) == FOLDER_COUNT_LIMIT
+    assert [folder.truncated for folder in found].count(True) == 1
+    assert found[-1].truncated is True
+    top_pages = [
+        c for c in box.fakes.calls[before:] if c.target.startswith("/v1.0/me/mailFolders?")
+    ]
+    assert len(top_pages) == 3  # 400·400·400 — 1000 개째 다음 쪽(넷째)은 읽지 않는다
+
+
+def test_exactly_the_limit_is_complete_and_not_marked(box: Mailbox) -> None:
+    box.fakes.folders.clear()
+    for index in range(FOLDER_COUNT_LIMIT):
+        box.fakes.put_folder("adele", f"t{index:04d}", f"폴더-{index}")
     box.fakes.page_size = 500
-    found = {folder.id: folder for folder in list_folders(box.line())}
-    assert len(found) == 2 + FOLDER_COUNT_LIMIT  # root-b 의 하위는 읽지 않았다
-    assert (found["root-a"].truncated, found["root-b"].truncated) == (False, True)
-    assert "b0" not in found
+    found = list_folders(box.line())
+    assert len(found) == FOLDER_COUNT_LIMIT
+    assert not any(folder.truncated for folder in found)
+
+
+def test_a_repeated_next_link_stops_the_listing_and_marks_the_last_folder(box: Mailbox) -> None:
+    box.fakes.folders.clear()
+    for index in range(6):
+        box.fakes.put_folder("adele", f"t{index}", f"폴더-{index}")
+    box.fakes.page_size = 2
+    box.fakes.tamper["folder_loop"] = True  # 어느 쪽에서나 같은 다음 주소
+    found = list_folders(box.line())
+    assert [folder.id for folder in found] == ["t0", "t1", "t0", "t1"]  # 두 쪽에서 멈춘다
+    assert [folder.truncated for folder in found] == [False, False, False, True]
 
 
 def test_a_failed_lookup_other_than_not_found_stops_the_listing(box: Mailbox) -> None:

@@ -21,10 +21,11 @@
 `put_folder(account, id, name, parent=…, kind=…)`(`parent` 는 하위 폴더, `kind` 는 잘 알려진
 폴더 이름)·`put_mail(account, folder, message_id=…, received_at=…, …)`(공급자 id 를 돌려준다)·
 `remove_mail`(delta 에 `@removed` 로 나온다)·`expire_delta(account, folder)`(그 폴더의 이전 시작점이
-모두 410 `syncStateNotFound`). `page_size` 는 delta 한 쪽의 메일 수. 읽기 요청 한 번을 바꾸는
-tamper: `read_status`(상태 하나 또는 차례로 쓸 목록 — 401·403·429·503 …), `graph_code`(그 오류의
-`error.code`), `network_down`,
-`read_fail`(요청을 받은 뒤 끊김). `delta_log` 는 delta 요청마다 `(폴더, 질의)`.
+모두 410 `syncStateNotFound`). `page_size` 는 delta·폴더 목록 한 쪽의 항목 수. 읽기 요청 한 번을
+바꾸는 tamper: `read_status`(상태 하나 또는 차례로 쓸 목록 — 401·403·429·503 …),
+`graph_code`(그 오류의 `error.code`), `network_down`,
+`read_fail`(요청을 받은 뒤 끊김), `folder_loop`(참이면 폴더 목록이 늘 같은 `@odata.nextLink` 를
+되돌린다 — 거두지 않는 상태 값). `delta_log` 는 delta 요청마다 `(폴더, 질의)`.
 """
 
 from __future__ import annotations
@@ -772,7 +773,9 @@ class FakeProviders:
             "@odata.context": self.recorded["mail-folders"]["@odata.context"],
             "value": rows[start : start + size],
         }
-        if start + size < len(rows):
+        if self.tamper.get("folder_loop"):
+            body["@odata.nextLink"] = f"{link}?$skip=0"
+        elif start + size < len(rows):
             body["@odata.nextLink"] = f"{link}?$skip={start + size}"
         return _reply(200, body)
 

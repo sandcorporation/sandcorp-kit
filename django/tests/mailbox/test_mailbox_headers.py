@@ -82,19 +82,41 @@ def test_the_recorded_message_is_read_header_for_header() -> None:
     assert dict(head.headers)["Auto-Submitted"] == "auto-replied"
 
 
-def test_headers_over_the_limit_stop_at_the_first_one_that_does_not_fit(box: Mailbox) -> None:
+def test_the_limit_counts_utf8_bytes_not_characters(box: Mailbox) -> None:
+    """한글은 글자 하나가 3바이트 — 글자 수로 세면 100개가 모두 들어가지만 바이트로 세면 72개."""
     start = box.clock.at
-    block = "x" * 1000
+    block = "가" * 300  # 300자 = 900바이트
     many = tuple((f"X-Pad-{i:03d}", block) for i in range(100))
     box.mail("h4", start + timedelta(seconds=30), headers=many)
     (head,) = delta(box.line(), INBOX, since=start).items
     assert head.headers_truncated is True
     names = [name for name, _ in head.headers]
     assert names[:2] == ["Message-ID", "In-Reply-To"]
-    assert names[2:] == [f"X-Pad-{i:03d}" for i in range(len(names) - 2)]  # 앞쪽만, 순서대로
+    assert names[2:] == [f"X-Pad-{i:03d}" for i in range(72)]  # 앞쪽만, 순서대로
     used = sum(len(name.encode()) + len(value.encode()) for name, value in head.headers)
-    assert used <= HEADERS_BYTE_LIMIT
-    assert 60 < len(names) < 100  # 약 64 개
+    chars = sum(len(name) + len(value) for name, value in head.headers)
+    assert used <= HEADERS_BYTE_LIMIT < used + 9 + 900  # 73째는 바이트로 넘는다
+    assert chars < used // 2  # 글자 수 기준이었다면 한참 남는다
+
+
+STANDARD = (
+    len("Message-ID") + len("<h5@example.com>") + len("In-Reply-To") + len("<a1@example.com>")
+)
+
+
+def test_headers_exactly_at_the_byte_limit_are_kept_and_one_byte_more_is_cut(
+    box: Mailbox,
+) -> None:
+    start = box.clock.at
+    room = HEADERS_BYTE_LIMIT - STANDARD - len("X-Big")
+    value = "가" * (room // 3) + "a" * (room % 3)  # 바이트 합이 정확히 상한
+    assert len(value.encode()) == room
+    box.mail("h5", start + timedelta(seconds=30), headers=(("X-Big", value),))
+    box.mail("h6", start + timedelta(seconds=31), headers=(("X-Big", value + "a"),))
+    exact, over = delta(box.line(), INBOX, since=start).items
+    assert exact.headers_truncated is False and exact.headers[-1] == ("X-Big", value)
+    assert over.headers_truncated is True
+    assert [name for name, _ in over.headers] == ["Message-ID", "In-Reply-To"]  # 큰 머리만 빠진다
 
 
 def test_a_page_of_fifty_mails_with_big_headers_stays_inside_the_read_limit(box: Mailbox) -> None:

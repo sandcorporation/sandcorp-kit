@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import pytest
 
+from sandcorp_kit.core.clock import FixedClock
 from sandcorp_kit.mailbox.models import MailConnection
 from sandcorp_kit.mailbox.testing import FakeProviders
 from tests.mailbox.conftest import Sites
@@ -153,3 +154,20 @@ def test_before_the_check_passes_nothing_of_the_state_is_shown(
     assert forged == {"mailbox": "error", "reason": "state_mismatch"}
     # 처음 사람이 이어서 쓰면 정상
     assert outcome(str(callback(manager, query)["Location"]))["connection"] == str(line.pk)
+
+
+def test_an_expired_or_already_used_state_shows_nothing_of_the_state(
+    sites: Sites, fakes: FakeProviders, clock: FixedClock
+) -> None:
+    manager = sites.staff(MANAGE)
+    connect(manager, fakes)
+    line = the_line()
+    query = fakes.authorize(authorize_url(reconnect_start(manager, line.pk)), account="adele")
+    first = outcome(str(callback(manager, query)["Location"]))
+    assert first == {"mailbox": "connected", "intent": "reconnect", "connection": str(line.pk)}
+    reused = outcome(str(callback(manager, query)["Location"]))  # 이미 쓴 state
+    assert reused == {"mailbox": "error", "reason": "state_mismatch"}
+    late = fakes.authorize(authorize_url(reconnect_start(manager, line.pk)), account="adele")
+    clock.advance(11 * 60)  # STATE_TTL(10분) 지남
+    expired = outcome(str(callback(manager, late)["Location"]))
+    assert expired == {"mailbox": "error", "reason": "state_mismatch"}
