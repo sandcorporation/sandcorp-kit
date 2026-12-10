@@ -34,7 +34,8 @@ def sign(secret: str, timestamp: str, body: bytes) -> str:
 
 
 def _refuse(reason: str) -> None:
-    record_security(ACTION, reason)
+    # 서명이 맞기 전에는 테넌트를 믿지 않는다 — 위조된 `X-Tenant` 의 테넌트에 기록을 쌓지 않는다.
+    record_security(ACTION, reason, global_row=True)
 
 
 def verify(headers: Mapping[str, str], body: bytes) -> None:

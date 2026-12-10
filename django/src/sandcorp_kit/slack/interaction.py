@@ -71,7 +71,10 @@ def process(payload: Mapping[str, object]) -> None:
 
     with audit_context(linked.principal):  # 처리기가 남기는 감사도 이어 준 사람의 것이다
         try:
-            with transaction.atomic():  # 거부로 끝나면 처리기가 쓰다 만 것을 되돌린다
+            # 처리기·감사·다시 그리기 줄 쌓기는 한 트랜잭션이다 — 거부로 끝나면 쓰다 만 것을
+            # 되돌리고, 뒤 단계가 예상 밖 예외로 실패하면 처리기 효과도 함께 되돌아가 재시도가 앱의
+            # 효과를 두 번 내지 않는다. Slack 호출은 여기 없다(`slack.card.draw` 줄이 커밋 뒤 한다).
+            with transaction.atomic():
                 state = kind.handle(
                     CardAction(
                         tenant=tenant,
@@ -82,6 +85,14 @@ def process(payload: Mapping[str, object]) -> None:
                         action=action,
                     )
                 )
+                record_change(
+                    AUDIT_ACTION,
+                    target_type="slack_card",
+                    target_id=card.pk,
+                    changes={},
+                    meta={"kind": card.target_kind, "action": action, "state": state},
+                )
+                redraw(card)
         except (NotPermitted, Rejected, Conflict) as refused:
             # 앱이 거부했다 — 그 글은 누른 사람에게만 보인다. `Transient` 만 재시도한다.
             if refused.code == AUTH_INVALID_CODE:
@@ -91,14 +102,6 @@ def process(payload: Mapping[str, object]) -> None:
                 return
             replies.tell(installation, payload, replies.refusal_text(refused))
             return
-        record_change(
-            AUDIT_ACTION,
-            target_type="slack_card",
-            target_id=card.pk,
-            changes={},
-            meta={"kind": card.target_kind, "action": action, "state": state},
-        )
-    redraw(card)
 
 
 def redraw(card: SlackCard) -> None:

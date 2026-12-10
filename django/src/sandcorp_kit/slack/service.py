@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 
 from sandcorp_kit.audit.record import record_change
 from sandcorp_kit.core.clock import now
@@ -82,22 +83,9 @@ def store_installation(
     되살리지 않는다.
     """
     with transaction.atomic():
-        same_team = (
-            SlackInstallation.objects.select_for_update().filter(live_team_id=team_id).first()
-        )
+        same_team = _lock_live(team_id)
         if same_team is not None:
-            if same_team.tenant_id != tenant.pk:
-                raise Conflict("그 team 은 다른 테넌트에 연결돼 있다", code="team_taken")
-            if same_team.status == SlackInstallation.Status.NEEDS_RECONNECT:
-                return _reconnect(same_team, bot_token, bot_user_id, installed_by)
-            same_team.bot_token = bot_token
-            same_team.bot_user_id = bot_user_id
-            same_team.installed_by = installed_by
-            same_team.installed_at = now()
-            same_team.save(
-                update_fields=["bot_token", "bot_user_id", "installed_by", "installed_at"]
-            )
-            return same_team
+            return _replace(same_team, tenant, bot_token, bot_user_id, installed_by)
         row = SlackInstallation(
             tenant=tenant,
             team_id=team_id,
@@ -113,12 +101,40 @@ def store_installation(
             with transaction.atomic():
                 row.save(force_insert=True)
         except IntegrityError as error:  # 같은 테넌트의 다른 team, 또는 경합에 진 같은 team
-            if SlackInstallation.objects.filter(live_team_id=team_id).exists():
-                raise Conflict("그 team 은 이미 연결돼 있다", code="team_taken") from error
+            winner = _lock_live(team_id)
+            if winner is not None:
+                # 같은 team 콜백 둘이 겹쳤다 — 이긴 줄을 읽어 같은 테넌트면 재설치(토큰 교체) 길로,
+                # 다른 테넌트면 `team_taken`.
+                return _replace(winner, tenant, bot_token, bot_user_id, installed_by)
             raise Conflict(
                 "이 테넌트에는 이미 다른 team 이 연결돼 있다", code="already_connected"
             ) from error
         return row
+
+
+def _lock_live(team_id: str) -> SlackInstallation | None:
+    """그 team 의 살아 있는 설치 줄(없으면 None)을 잠그고 읽는다."""
+    return SlackInstallation.objects.select_for_update().filter(live_team_id=team_id).first()
+
+
+def _replace(
+    same_team: SlackInstallation,
+    tenant: Tenant,
+    bot_token: str,
+    bot_user_id: str,
+    installed_by: str,
+) -> SlackInstallation:
+    """살아 있는 같은 team 줄에 새 토큰을 건다 — 같은 테넌트만(아니면 `team_taken`)."""
+    if same_team.tenant_id != tenant.pk:
+        raise Conflict("그 team 은 다른 테넌트에 연결돼 있다", code="team_taken")
+    if same_team.status == SlackInstallation.Status.NEEDS_RECONNECT:
+        return _reconnect(same_team, bot_token, bot_user_id, installed_by)
+    same_team.bot_token = bot_token
+    same_team.bot_user_id = bot_user_id
+    same_team.installed_by = installed_by
+    same_team.installed_at = now()
+    same_team.save(update_fields=["bot_token", "bot_user_id", "installed_by", "installed_at"])
+    return same_team
 
 
 def _reconnect(
@@ -149,6 +165,7 @@ def _reconnect(
 def mark_invalid(installation: SlackInstallation, reason: str) -> bool:
     """`connected → needs_reconnect`(`mark_invalid`) — 조건부 전이라 한 번만 이긴다.
 
+    `installation.installed_at`(그 호출이 본 판)이 줄의 현재 판과 같을 때만 전이한다.
     이긴 쪽만 감사 `slack.invalidated` 를 쓰고 참을 준다. 이미 무효이거나 끊긴 줄·같은 사건의
     재전송은 0행이라 거짓이다. 토큰은 그대로 둔다(끊는 것은 `disconnect`) — 보내기만 멈춘다. 호출자
     트랜잭션이 롤백되면 같이 사라지니, 요청 트랜잭션 밖에서(`non_atomic`) 부른다.
@@ -156,7 +173,13 @@ def mark_invalid(installation: SlackInstallation, reason: str) -> bool:
     gone: dict[str, Any] = {"reconnect_reason": reason, "reconnect_needed_at": now()}
     with transaction.atomic():
         changed = INSTALLATIONS.transition(
-            SlackInstallation.objects, installation.pk, "mark_invalid", **gone
+            SlackInstallation.objects,
+            installation.pk,
+            "mark_invalid",
+            # 그 호출이 쓴 토큰의 판이 아직 현재 판일 때만 — 재연결 직후 늦게 끝난 옛 토큰 호출이
+            # 새 연결을 되돌리지 못한다.
+            guard=Q(installed_at=installation.installed_at),
+            **gone,
         )
         if not changed:
             return False

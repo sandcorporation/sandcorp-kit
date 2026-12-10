@@ -21,6 +21,7 @@ from django.test import RequestFactory
 from django.test import override_settings as django_override
 
 import sandcorp_kit.slack as slack_package
+from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import NotPermitted
 from sandcorp_kit.core.models import Outbox, Tenant
@@ -148,6 +149,39 @@ def test_a_bad_signature_is_refused_and_nothing_is_decided(
     assert Outbox.objects.filter(topic="slack.interaction").count() == 0
     space.installation.refresh_from_db()
     assert space.installation.status == SlackInstallation.Status.CONNECTED
+
+
+def _forged_header(dasom: Tenant) -> dict[str, str]:
+    return {"X-Tenant": dasom.slug}  # 존재하는 다른 테넌트로 위조
+
+
+@pytest.mark.parametrize("entrance", sorted(ENTRANCES))
+@pytest.mark.parametrize("bad", ["wrong_signature", "no_headers", "stale_timestamp"])
+def test_a_security_record_before_the_signature_is_known_belongs_to_no_tenant(
+    space: Workspace, dasom: Tenant, entrance: str, bad: str
+) -> None:
+    unsigned, _ = ENTRANCES[entrance]
+    headers = {**BAD_HEADERS[bad](_body_of(entrance)), **_forged_header(dasom)}
+    assert unsigned(headers).status_code in (400, 401)
+    events = list(AuditEvent.objects.filter(action="slack.signature"))
+    assert len(events) == 1 and events[0].tenant_id is None
+    assert not AuditEvent.objects.filter(tenant=dasom).exists()
+
+
+@pytest.mark.parametrize("entrance", sorted(ENTRANCES))
+def test_an_unknown_team_record_belongs_to_no_tenant_even_with_a_forged_header(
+    space: Workspace, dasom: Tenant, entrance: str
+) -> None:
+    if entrance == "interactivity":
+        body = form_body(block_actions(team="T9999"))
+        reply = post(body, {**signed(body), **_forged_header(dasom)})
+    else:
+        body = event_body(team="T9999")
+        reply = post_events(body, {**signed(body), **_forged_header(dasom)})
+    assert reply.status_code == 200
+    events = list(AuditEvent.objects.filter(action="slack.unknown_team"))
+    assert len(events) == 1 and events[0].tenant_id is None
+    assert not AuditEvent.objects.filter(tenant=dasom).exists()
 
 
 @pytest.mark.parametrize("entrance", sorted(ENTRANCES))

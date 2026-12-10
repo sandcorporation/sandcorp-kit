@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -108,6 +109,22 @@ def test_mark_invalid_and_reconnect_follow_the_table(space: Workspace) -> None:
     assert _status(space) == ("connected", "")
     assert _row(space).reconnect_needed_at is None
     assert service.mark_invalid(row, "invalid_auth") is True  # 다시 연결한 뒤 새 무효는 새 이긴 쪽
+
+
+def test_a_late_call_with_the_old_token_does_not_invalidate_the_new_connection(
+    space: Workspace,
+) -> None:
+    """재연결 직후 늦게 끝난 옛 토큰 호출의 invalid_auth 는 새 판의 연결을 건드리지 않는다."""
+    old = SlackInstallation.objects.get(pk=space.installation.pk)  # 옛 판(installed_at=NOW)
+    service.mark_invalid(space.installation, "app_uninstalled")
+    with use_clock(FixedClock(NOW.replace(hour=13))):
+        service.store_installation(space.tenant, team_id=TEAM, bot_token=NEW_TOKEN)
+        assert _status(space) == ("connected", "")
+        _revoke()  # 옛 토큰은 이제 Slack 이 무효라 한다
+        with pytest.raises(NotPermitted):
+            SlackClient(old).users_info("U0001")
+    assert _status(space) == ("connected", "")
+    assert len(_audit("slack.invalidated")) == 1  # 처음 한 번뿐
 
 
 # --- SlackClient: 모든 메서드가 같은 길 ---
@@ -407,6 +424,18 @@ def test_a_late_old_event_does_not_invalidate_a_fresh_connection(space: Workspac
     assert _security("slack.stale_event") == ["before_install"]
     assert _event(space, event_body(event_time=int(NOW.timestamp()))).status_code == 200
     assert _status(space) == ("needs_reconnect", "app_uninstalled")
+
+
+def test_an_event_in_the_same_second_as_a_fractional_install_time_is_not_stale(
+    space: Workspace,
+) -> None:
+    """`event_time` 은 정수 초라 설치 직후(소수 초)의 같은 초 사건을 옛것으로 버리면 안 된다."""
+    SlackInstallation.objects.filter(pk=space.installation.pk).update(
+        installed_at=NOW + timedelta(milliseconds=700)
+    )
+    assert _event(space, event_body(event_time=int(NOW.timestamp()))).status_code == 200
+    assert _status(space) == ("needs_reconnect", "app_uninstalled")
+    assert _security("slack.stale_event") == []
 
 
 # --- 다시 연결 ---

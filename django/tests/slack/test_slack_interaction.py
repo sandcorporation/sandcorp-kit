@@ -232,3 +232,61 @@ def test_two_tenants_do_not_see_each_others_cards(
     with with_tenant(dasom):
         assert not SlackCard.objects.filter(pk=space.card.pk).exists()
         assert SlackCard.objects.filter(pk=other.card.pk).exists()
+
+
+def test_a_failure_after_the_handler_never_runs_the_app_effect_twice(
+    space: Workspace, recorder: Recorder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """처리기 뒤(감사·그리기 줄 쌓기)에서 예상 밖 예외가 나도 재시도가 효과를 두 번 내지 않는다."""
+    from sandcorp_kit.audit.record import record_change
+    from sandcorp_kit.slack.cards import CARD_KINDS, CardAction, CardKind
+
+    def handle(ctx: CardAction) -> str:
+        record_change("demo.effect", target_type="demo", target_id=ctx.target_id, changes={})
+        return "approved"
+
+    real = interaction.redraw
+    boom = {"left": 1}
+
+    def flaky(card: SlackCard) -> None:
+        if boom["left"]:
+            boom["left"] -= 1
+            raise RuntimeError("db hiccup")
+        real(card)
+
+    monkeypatch.setattr(interaction, "redraw", flaky)
+    with CARD_KINDS.override({"demo": CardKind("demo", "demo", handle, recorder.render)}):
+        _click()
+        assert worker.run_once("w").retried == 1
+        Outbox.objects.filter(topic="slack.interaction").update(due_at=space.card.posted_at)
+        assert worker.run_once("w").done == 1
+        assert worker.run_once("w").done == 1  # slack.card.draw
+    assert AuditEvent.objects.filter(action="demo.effect").count() == 1
+    assert AuditEvent.objects.filter(action="slack.action").count() == 1
+    assert _card(space).last_state == "approved"
+
+
+def test_a_slow_older_draw_does_not_overwrite_a_newer_picture(
+    space: Workspace, recorder: Recorder
+) -> None:
+    """seq1 이 그리는 도중 seq2 가 끝나도(두 워커 경합) 늦은 옛 그림이 새 그림을 덮지 않는다."""
+    from sandcorp_kit.slack.cards import CARD_KINDS, CardKind, CardView
+
+    nested = {"on": True}
+
+    def render(tenant: Tenant, target_id: str) -> CardView:
+        if nested["on"]:  # seq1 의 그리기 준비 도중, 다른 워커가 seq2 를 끝낸다
+            nested["on"] = False
+            recorder.states[target_id] = "newer"
+            drawing.draw({"card_id": space.card.pk, "seq": 2})
+            return CardView("older", "옛 그림")
+        return recorder.render(tenant, target_id)
+
+    kind = CardKind("demo", "demo", recorder.handle, render)
+    with CARD_KINDS.override({"demo": kind}), with_tenant(space.tenant):
+        SlackCard.objects.filter(pk=space.card.pk).update(draw_seq=2)
+        drawing.draw({"card_id": space.card.pk, "seq": 1})
+    message = space.fake.messages[("C0001", space.card.ts or "")]
+    assert message.text == "주문 order-1: newer" and message.updates == 1
+    card = _card(space)
+    assert (card.drawn_seq, card.last_state) == (2, "newer")

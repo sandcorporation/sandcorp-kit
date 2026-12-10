@@ -45,6 +45,31 @@ def test_reinstalling_the_same_team_only_replaces_the_token(hanbit: Tenant) -> N
     assert found.tenant == hanbit and service.find_connected("T9999") is None
 
 
+@pytest.mark.parametrize("other_tenant", [False, True])
+def test_losing_the_insert_race_for_the_same_team_reads_the_winner(
+    hanbit: Tenant, dasom: Tenant, monkeypatch: pytest.MonkeyPatch, other_tenant: bool
+) -> None:
+    """같은 team 콜백 둘이 겹쳐 진 쪽: 같은 테넌트면 재설치로 성공, 다른 테넌트면 team_taken."""
+    winner = service.store_installation(hanbit, team_id="T0001", bot_token="xoxb-a")
+    real = service._lock_live
+    calls: list[str] = []
+
+    def blind_first(team_id: str) -> SlackInstallation | None:
+        calls.append(team_id)
+        return None if len(calls) == 1 else real(team_id)  # 첫 조회 땐 아직 승자가 안 보였다
+
+    monkeypatch.setattr(service, "_lock_live", blind_first)
+    if other_tenant:
+        with pytest.raises(Conflict) as taken:
+            service.store_installation(dasom, team_id="T0001", bot_token="xoxb-b")
+        assert taken.value.code == "team_taken"
+        return
+    again = service.store_installation(hanbit, team_id="T0001", bot_token="xoxb-b")
+    assert again.pk == winner.pk and SlackInstallation.objects.count() == 1
+    found = service.find_connected("T0001")
+    assert found is not None and found.secret == "xoxb-b" and found.status == "connected"
+
+
 def test_the_conflict_message_never_names_the_token(hanbit: Tenant, dasom: Tenant) -> None:
     service.store_installation(hanbit, team_id="T0001", bot_token="xoxb-secret-a")
     with pytest.raises(Conflict) as error:

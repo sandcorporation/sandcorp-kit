@@ -60,7 +60,7 @@ def interactivity(headers: Mapping[str, str], body: bytes) -> None:
         return
     installation = service.find_connected(team_id)
     if installation is None:
-        record_security(ACTION_UNKNOWN_TEAM, "no_installation")
+        record_security(ACTION_UNKNOWN_TEAM, "no_installation", global_row=True)
         return
     outbox.enqueue(
         TOPIC_INTERACTION,
@@ -134,10 +134,11 @@ def events(headers: Mapping[str, str], body: bytes) -> str | None:
         raise InvalidArgs("team_id 가 없다")
     installation = service.find_live(team_id)
     if installation is None:
-        record_security(ACTION_UNKNOWN_TEAM, "no_installation")
+        record_security(ACTION_UNKNOWN_TEAM, "no_installation", global_row=True)
         return None
     when = envelope.get("event_time")
-    if isinstance(when, int) and when < installation.installed_at.timestamp():
+    # `event_time` 은 정수 초라 설치 시각도 초로 내려 비교한다 — 같은 초의 사건은 새 것이다.
+    if isinstance(when, int) and when < int(installation.installed_at.timestamp()):
         record_security(ACTION_STALE_EVENT, "before_install", tenant_id=installation.tenant_id)
         return None
     service.mark_invalid(installation, reason)
