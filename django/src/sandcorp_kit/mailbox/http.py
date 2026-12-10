@@ -4,6 +4,7 @@
 
 | 길 | 뜻 |
 |---|---|
+| `GET ""`(`kit/mailbox/`) | 연결 목록 — `mailbox.read`·문맥 테넌트 줄만 → 200 `{connections}` |
 | `POST connect/` | 연결 시작 `{provider}` — `mailbox.manage`·세션 CSRF → 200 `{authorize_url}` |
 | `POST <id>/reconnect/` | 다시 연결 시작(같은 계정만) — connect 와 같다 → 200 `{authorize_url}` |
 | `POST <id>/extend/` | 범위 늘리기 시작(`Mail.Read`, Microsoft 줄만) → 200 `{authorize_url}` |
@@ -37,7 +38,7 @@ from sandcorp_kit.core.api import (
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.core.tenancy import session_principal
 from sandcorp_kit.mailbox import service
-from sandcorp_kit.mailbox.models import SCOPE_MANAGE
+from sandcorp_kit.mailbox.models import SCOPE_MANAGE, SCOPE_READ
 from sandcorp_kit.perm.check import require
 
 CALLBACK_PATH = "oauth/callback/"
@@ -47,6 +48,19 @@ class KitMailboxConnectIn(KitIn):
     model_config = ConfigDict(extra="forbid")
 
     provider: Literal["microsoft", "google"]
+
+
+class KitMailboxConnection(KitOut):
+    id: str
+    provider: str
+    address: str
+    status: str
+    reason: str
+    scopes: list[str]
+
+
+class KitMailboxConnections(KitOut):
+    connections: list[KitMailboxConnection]
 
 
 class KitMailboxAuthorize(KitOut):
@@ -66,6 +80,37 @@ def router(principal_of: PrincipalOf) -> Router:
         principal = principal_of(request)
         require(principal, SCOPE_MANAGE)
         return principal
+
+    def reader(request: HttpRequest) -> Principal:
+        principal = principal_of(request)
+        require(principal, SCOPE_READ)
+        return principal
+
+    @routes.get(
+        "",
+        auth=reader,
+        throttle=[],
+        response={200: KitMailboxConnections, **errors(401, 403)},
+        operation_id="listMailboxConnections",
+        url_name="kit-mailbox-list",
+        summary="메일함 연결 목록",
+        openapi_extra=headers(TENANT_HEADER),
+    )
+    def list_connections(request: HttpRequest) -> dict[str, object]:
+        lines = service.list_connections(principal_of(request))
+        return {
+            "connections": [
+                {
+                    "id": str(line.pk),
+                    "provider": line.provider,
+                    "address": line.address,
+                    "status": line.status,
+                    "reason": line.reason,
+                    "scopes": list(line.scopes),
+                }
+                for line in lines
+            ]
+        }
 
     @routes.post(
         "connect/",

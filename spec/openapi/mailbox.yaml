@@ -10,6 +10,37 @@ info:
 tags:
   - name: mailbox
 paths:
+  /kit/mailbox/:
+    get:
+      tags: [mailbox]
+      operationId: listMailboxConnections
+      summary: 메일함 연결 목록
+      description: >-
+        요청 테넌트의 연결 줄(끊은 줄 포함, 연결 순). 토큰·`cursors`·`live_account_key` 는 나가지 않는다.
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+      responses:
+        "200":
+          description: 연결 줄
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [connections]
+                properties:
+                  connections:
+                    type: array
+                    items: {$ref: "#/components/schemas/Connection"}
+        "401":
+          description: 로그인 없음
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403":
+          description: 스코프 `mailbox.read` 없음
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /kit/mailbox/connect/:
     post:
       tags: [mailbox]
@@ -229,6 +260,16 @@ components:
       description: 다중 테넌트에서 테넌트 slug(spec/modules/core.md 「요청 해석」)
       schema: {type: string}
   schemas:
+    Connection:
+      type: object
+      required: [id, provider, address, status, reason, scopes]
+      properties:
+        id: {type: string}
+        provider: {type: string, enum: [microsoft, google]}
+        address: {type: string}
+        status: {type: string, enum: [connected, needs_reconnect, disconnected]}
+        reason: {type: string}
+        scopes: {type: array, items: {type: string}}
     ConnectIn:
       type: object
       required: [provider]

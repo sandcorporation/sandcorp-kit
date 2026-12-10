@@ -10,6 +10,7 @@ import base64
 import json
 import logging
 from datetime import datetime, timedelta
+from typing import cast
 
 import pytest
 
@@ -24,10 +25,11 @@ from sandcorp_kit.core.errors import (
     Transient,
 )
 from sandcorp_kit.core.ops import system_principal
+from sandcorp_kit.core.outbound import Limits
 from sandcorp_kit.mailbox.models import MailConnection
 from sandcorp_kit.mailbox.provider import MessageHead
 from sandcorp_kit.mailbox.providers import _read_dsn
-from sandcorp_kit.mailbox.service import disconnect, find_dsn, find_sent, send_mime
+from sandcorp_kit.mailbox.service import delta, disconnect, find_dsn, find_sent, send_mime
 from sandcorp_kit.mailbox.testing import FakeProviders, dsn_mime
 from tests.mailbox.conftest import INBOX, Mailbox, Sites
 from tests.mailbox.flow import connect
@@ -194,6 +196,92 @@ def test_sent_follows_every_page(box: Mailbox) -> None:
         )
     found = find_sent(box.line(), to="kim@example.com", window=window(box))
     assert sent_ids(found) == [f"<s{number}@example.com>" for number in range(5)]
+
+
+def test_sent_matches_the_recipient_in_to_cc_or_bcc(box: Mailbox) -> None:
+    at = box.clock.at
+    box.fakes.put_sent("adele", message_id="<in-to@example.com>", sent_at=at)
+    box.fakes.put_sent(
+        "adele",
+        message_id="<in-cc@example.com>",
+        sent_at=at,
+        to=("lee@example.com",),
+        cc=("Kim@Example.com",),
+    )
+    box.fakes.put_sent(
+        "adele",
+        message_id="<in-bcc@example.com>",
+        sent_at=at,
+        to=("lee@example.com",),
+        bcc=("kim@example.com",),
+    )
+    box.fakes.put_sent(
+        "adele",
+        message_id="<elsewhere@example.com>",
+        sent_at=at,
+        to=("lee@example.com",),
+        cc=("park@example.com",),
+    )
+    found = find_sent(box.line(), to="kim@example.com", window=window(box))
+    assert sorted(sent_ids(found)) == [
+        "<in-bcc@example.com>",
+        "<in-cc@example.com>",
+        "<in-to@example.com>",
+    ]
+    assert find_sent(box.line(), to="nobody@example.com", window=window(box)) == []
+
+
+def test_dsn_follows_past_the_page_cap_but_sent_stops_at_it(
+    box: Mailbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """「끝까지 이어받기」는 DSN 찾기 — 쪽 상한은 보낸편지함 찾기만 갖는다."""
+    monkeypatch.setattr("sandcorp_kit.mailbox.providers._SEARCH_PAGES", 2)
+    box.fakes.page_size = 1
+    for number in range(4):
+        box.fakes.put_dsn(
+            "adele",
+            INBOX,
+            received_at=box.clock.at + timedelta(minutes=number),
+            original_message_id=f"<o{number}@example.com>",
+        )
+        box.fakes.put_sent("adele", message_id=f"<s{number}@example.com>", sent_at=box.clock.at)
+    assert len(find_dsn(box.line(), box.clock.at - HOUR)) == 4  # 넉 쪽 — 상한(2)을 넘어도 받는다
+    with pytest.raises(Rejected):  # `too_many_pages`
+        find_sent(box.line(), to="kim@example.com", window=window(box))
+
+
+def test_big_graph_replies_beyond_the_api_limit_are_read(box: Mailbox) -> None:
+    """한 쪽·`$value` 가 1MB(`Limits.API`)를 넘어도 읽는다 — 넘으면 같은 쪽에서 영원히 막힌다."""
+    heavy = "x" * 1_200_000
+    folder = box.fakes.folders[box.fakes.accounts["adele"]][INBOX]
+    box.mail("big", box.clock.at)
+    headers = cast(list[dict[str, str]], folder.mails[-1]["internetMessageHeaders"])
+    headers.append({"name": "X-Heavy", "value": heavy})
+    page = delta(box.line(), INBOX, since=box.clock.at - HOUR)
+    assert [head.message_id for head in page.items] == ["<big@example.com>"]
+    provider_id = box.fakes.put_dsn("adele", INBOX, received_at=box.clock.at)
+    box.fakes.raw[provider_id] += b"\r\n" + heavy.encode()  # 맺음 뒤 덧붙은 부분 — 파서는 무시한다
+    assert len(find_dsn(box.line(), box.clock.at - HOUR)) == 1
+
+
+def test_a_report_too_big_to_read_is_skipped_and_the_others_still_come(
+    box: Mailbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "sandcorp_kit.mailbox.providers._READ_LIMITS", Limits(3.0, 30.0, 64 * 1024, 0)
+    )
+    huge = box.fakes.put_dsn(
+        "adele", INBOX, received_at=box.clock.at, original_message_id="<huge@example.com>"
+    )
+    box.fakes.raw[huge] += b"\r\n" + b"x" * (128 * 1024)
+    box.fakes.put_dsn(
+        "adele",
+        INBOX,
+        received_at=box.clock.at + timedelta(minutes=1),
+        original_message_id="<small@example.com>",
+    )
+    found = find_dsn(box.line(), box.clock.at - HOUR)
+    assert [report.original_message_id for report in found] == ["<small@example.com>"]
 
 
 def test_a_send_that_timed_out_is_found_in_the_sent_folder(box: Mailbox) -> None:

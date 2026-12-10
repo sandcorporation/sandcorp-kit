@@ -328,3 +328,93 @@ def test_connection_rows_are_invisible_to_the_other_tenant(
 def _role(sites: Sites) -> str:
     Role.objects.create(tenant=sites.hanbit, key="mbx_manager", name="m", scopes=[MANAGE])
     return "mbx_manager"
+
+
+# --- 유일 제약 경합(`kit_mailbox_live_account`) ---
+
+
+def _line(tenant_id: str, key: str | None, account: str = "x") -> MailConnection:
+    return MailConnection(
+        tenant_id=tenant_id,
+        provider="microsoft",
+        address=f"{account}@example.com",
+        account_id=account,
+        live_account_key=key,
+        connected_by="1",
+        connected_at=FixedClock().at,
+    )
+
+
+def test_the_unique_constraint_refuses_a_second_live_row_and_lets_nulls_through(
+    sites: Sites,
+) -> None:
+    from django.db import IntegrityError, transaction
+
+    with with_tenant(sites.hanbit):
+        _line(sites.hanbit.pk, "microsoft:one", "a").save(force_insert=True)
+        _line(sites.hanbit.pk, None, "c").save(force_insert=True)
+    with with_tenant(sites.dasom):
+        with pytest.raises(IntegrityError), transaction.atomic():
+            _line(sites.dasom.pk, "microsoft:one", "b").save(force_insert=True)  # 전체 유일
+        _line(sites.dasom.pk, None, "d").save(force_insert=True)  # null 은 여럿(해제한 줄)
+    assert MailConnection._base_manager.count() == 3
+
+
+@pytest.mark.parametrize("rival_tenant", ["dasom", "hanbit"])
+def test_a_row_slipped_in_after_the_lookup_ends_the_callback_as_account_taken(
+    sites: Sites,
+    fakes: FakeProviders,
+    monkeypatch: pytest.MonkeyPatch,
+    rival_tenant: str,
+) -> None:
+    """사전 조회(`live_account_key` 있나)를 지난 뒤 같은 계정 줄이 먼저 들어간다 — 유일 제약이
+    막고 콜백은 `account_taken` 으로 끝나며 줄은 먼저 들어간 하나뿐이다."""
+    from sandcorp_kit.mailbox.states import CONNECTIONS
+
+    manager = sites.staff(MANAGE)
+    query = fakes.authorize(start(manager), account="adele")
+    owner = getattr(sites, rival_tenant)
+    real = CONNECTIONS.check_initial
+
+    def slip_in(*args: object, **kwargs: object) -> None:
+        real(*args, **kwargs)  # type: ignore[arg-type]
+        monkeypatch.setattr(CONNECTIONS, "check_initial", real)
+        with with_tenant(owner):  # 조회 뒤·저장 앞 — 다른 요청이 같은 계정을 저장했다
+            _line(owner.pk, f"microsoft:{ADELE.account_id}", "rival").save(force_insert=True)
+
+    monkeypatch.setattr(CONNECTIONS, "check_initial", slip_in)
+    assert callback(manager, query)["Location"] == failed("account_taken")
+    (only,) = live()
+    assert (only.address, only.tenant_id) == ("rival@example.com", owner.pk)
+    assert AuditEvent.objects.filter(action="mailbox.connected").count() == 0
+
+
+@pytest.mark.parametrize("how", ["cancel", "provider_error"])
+def test_resending_the_state_after_a_cancel_or_provider_error_is_a_state_mismatch(
+    sites: Sites, fakes: FakeProviders, how: str
+) -> None:
+    manager = sites.staff(MANAGE)
+    state = state_query(start(manager))["state"]
+    first = {"error": "access_denied" if how == "cancel" else "server_error", "state": state}
+    assert callback(manager, first)["Location"] == failed(
+        "cancelled" if how == "cancel" else "provider_error"
+    )
+    assert callback(manager, first)["Location"] == failed("state_mismatch")  # 같은 state 는 한 번
+    again = fakes.authorize(start(manager), account="adele")  # 새 시작은 그대로 된다
+    assert callback(manager, again)["Location"] == CONNECTED
+
+
+def test_starting_clears_expired_and_used_states_and_keeps_the_live_ones(
+    sites: Sites, fakes: FakeProviders, clock: FixedClock
+) -> None:
+    manager = sites.staff(MANAGE)
+    start(manager)  # 만료될 것
+    used = state_query(start(manager))["state"]
+    callback(manager, {"error": "access_denied", "state": used})  # 쓴 것
+    assert MailConnectState.objects.count() == 2
+    clock.advance(10 * 60)
+    live_one = state_query(start(manager))["state"].partition(".")[0]  # 이때 만료·쓴 줄을 치운다
+    assert list(MailConnectState.objects.values_list("nonce", flat=True)) == [live_one]
+    assert callback(manager, {"error": "access_denied", "state": used})["Location"] == failed(
+        "state_mismatch"
+    )

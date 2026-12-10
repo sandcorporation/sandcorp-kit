@@ -141,6 +141,33 @@ def test_graph_403_marks_invalid_and_the_mail_is_not_sent(
     assert len(signals) == 1
 
 
+@pytest.mark.parametrize(
+    "code", ["ErrorAccessDenied", "Authorization_RequestDenied", "ErrorInsufficientPermissions"]
+)
+def test_graph_403_of_a_consent_code_marks_invalid_on_send(
+    sites: Sites, fakes: FakeProviders, signals: list[dict[str, Any]], code: str
+) -> None:
+    line = open_line(sites, fakes, "microsoft", "adele")
+    fakes.tamper.update(send_status=403, graph_code=code)
+    with with_tenant(sites.hanbit), pytest.raises(NotPermitted):
+        send_mime(line, MIME)
+    assert state_of() == ("needs_reconnect", "forbidden")
+    assert len(signals) == 1
+
+
+@pytest.mark.parametrize("code", ["ErrorSendAsDenied", "ErrorQuotaExceeded", "SomethingElse"])
+def test_graph_403_of_another_code_is_rejected_and_keeps_the_state(
+    sites: Sites, fakes: FakeProviders, signals: list[dict[str, Any]], code: str
+) -> None:
+    line = open_line(sites, fakes, "microsoft", "adele")
+    fakes.tamper.update(send_status=403, graph_code=code)
+    with with_tenant(sites.hanbit), pytest.raises(Rejected) as caught:
+        send_mime(line, MIME)
+    assert caught.value.code == "mailbox_bad_request"
+    assert state_of() == ("connected", "")  # 이 요청만의 거부라 줄은 그대로
+    assert signals == [] and fakes.sent == []
+
+
 def test_gmail_403_domain_policy_marks_invalid(
     sites: Sites, fakes: FakeProviders, signals: list[dict[str, Any]]
 ) -> None:

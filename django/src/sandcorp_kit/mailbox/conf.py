@@ -111,11 +111,17 @@ def fake_allowed() -> bool:
     )
 
 
+def differs_from_default(name: str, url: str, default: str) -> bool:
+    """`ENDPOINTS` 의 값이 기본 주소와 다른가(끝 `/` 는 무시) — `endpoint()` 와 `E003` 이 같이 쓰는
+    규칙 하나. 기본값과 같으면 바꾼 것이 아니다."""
+    return url.rstrip("/") != default.rstrip("/")
+
+
 def endpoint(name: str, default: str) -> str:
-    """공급자 주소 하나 — `ENDPOINTS` 가 바꿨으면 그것(운영에서는 거부 — `E003` 과 같은 규칙),
-    아니면 `default`."""
+    """공급자 주소 하나 — `ENDPOINTS` 가 기본값과 다르게 바꿨으면 그것(운영에서는 거부 — `E003` 과
+    같은 규칙), 아니면 `default`."""
     changed = endpoint_overrides().get(name)
-    if changed is None:
+    if changed is None or not differs_from_default(name, changed, default):
         return default
     if not fake_allowed():
         raise KitConfigError(

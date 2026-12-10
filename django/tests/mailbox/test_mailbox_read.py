@@ -256,6 +256,62 @@ def test_a_partial_ack_does_not_move_ok_at_and_a_410_midway_refills_from_it(
     assert ids(page.items)[:2] == ["<m0@example.com>", "<m1@example.com>"]  # 앞쪽부터 다시 메운다
 
 
+def test_a_bundle_over_several_calls_stamps_ok_at_with_its_first_call_not_the_last(
+    box: Mailbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """more → … → done 뒤 410 이면 묶음을 연 첫 호출 시각부터 메운다 — 그 사이 메일이 다시 온다."""
+    start = box.clock.at
+    box.fakes.page_size = 2
+    monkeypatch.setattr("sandcorp_kit.mailbox.service._MAX_PAGES", 1)
+    for number in range(4):
+        box.mail(f"m{number}", start + timedelta(minutes=number))
+    calls = 0
+    while True:
+        page = delta(box.line(), INBOX, since=start)
+        ack_delta(box.line(), INBOX, page.cursor)
+        calls += 1
+        if not page.more:
+            break
+        box.clock.advance(600)
+        if calls == 1:  # 첫 호출과 마지막 호출 사이에 온 메일 — 이어받기가 이미 받았다고 칠 수 있다
+            box.mail("between", start + timedelta(minutes=5))
+    assert calls == 3
+    held = box.cursors()[INBOX]
+    assert held["ok_at"] == start.isoformat()  # 마지막 호출 시각(start+1200)이 아니다
+    assert "open_at" not in held  # 끝난 묶음은 열린 시각을 따로 두지 않는다
+    box.fakes.expire_delta("adele", INBOX)
+    box.clock.advance(60)
+    refill: list[str] = []
+    again = delta(box.line(), INBOX)
+    assert delta_filters(box.fakes)[-1] == "receivedDateTime ge 2026-01-01T00:00:00Z"
+    while True:  # 메우기도 쪽 상한 때문에 여러 호출이다
+        refill += ids(again.items)
+        if not again.more:
+            break
+        ack_delta(box.line(), INBOX, again.cursor)
+        again = delta(box.line(), INBOX)
+    assert "<between@example.com>" in refill
+
+
+def test_a_single_call_bundle_after_a_long_one_moves_ok_at_to_its_own_call(
+    box: Mailbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    start = box.clock.at
+    box.fakes.page_size = 2
+    monkeypatch.setattr("sandcorp_kit.mailbox.service._MAX_PAGES", 1)
+    for number in range(3):
+        box.mail(f"m{number}", start + timedelta(minutes=number))
+    while True:
+        page = delta(box.line(), INBOX, since=start)
+        ack_delta(box.line(), INBOX, page.cursor)
+        box.clock.advance(60)
+        if not page.more:
+            break
+    later = box.clock.at
+    ack_delta(box.line(), INBOX, delta(box.line(), INBOX).cursor)  # 새 묶음 — 한 호출로 끝난다
+    assert box.cursors()[INBOX]["ok_at"] == later.isoformat()
+
+
 def test_folders_keep_their_own_start_points(box: Mailbox) -> None:
     start = box.clock.at
     box.mail("in", start + timedelta(minutes=1))
@@ -392,6 +448,16 @@ def test_graph_403_is_forbidden_and_a_stale_scope_list_is_caught(box: Mailbox) -
     with pytest.raises(NotPermitted):
         list_folders(box.line())
     assert (box.line().status, box.line().reason) == ("needs_reconnect", "forbidden")
+
+
+def test_a_graph_403_of_another_code_on_a_read_is_rejected_and_keeps_the_state(
+    box: Mailbox,
+) -> None:
+    box.fakes.tamper.update(read_status=403, graph_code="ErrorSendAsDenied")
+    with pytest.raises(Rejected) as caught:
+        list_folders(box.line())
+    assert caught.value.code == "mailbox_bad_request"
+    assert (box.line().status, box.line().reason) == ("connected", "")
 
 
 def test_the_providers_own_scope_check_maps_to_forbidden_too(

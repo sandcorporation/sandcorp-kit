@@ -28,6 +28,7 @@ from sandcorp_kit.core.ext import AccountRef, Adapter
 from sandcorp_kit.core.outbound import (
     FormField,
     Limits,
+    OutboundFailed,
     OutboundRefused,
     Reply,
     Target,
@@ -96,11 +97,16 @@ _SENT_MESSAGES = f"{_FOLDERS_PATH}/sentitems/messages"
 _SEARCH_LINK = re.compile(r"^/v1\.0/me/mailFolders/(?:inbox|sentitems)/messages$")
 # 찾기 한 번이 따라가는 쪽 수의 상한(시각 창 안의 메일은 이만큼이면 충분하다).
 _SEARCH_PAGES = 20
-_PAGE_SIZE = 100
+# 쪽 하나가 `internetMessageHeaders` 까지 실어 오므로 한 쪽을 작게 둔다(머리가 수십 KB 일 수 있다).
+_PAGE_SIZE = 50
 _PREFER = f"odata.maxpagesize={_PAGE_SIZE}"
 _HEAD_FIELDS = (
-    "id,internetMessageId,conversationId,from,toRecipients,receivedDateTime,internetMessageHeaders"
+    "id,internetMessageId,conversationId,from,toRecipients,ccRecipients,bccRecipients,"
+    "receivedDateTime,internetMessageHeaders"
 )
+# 읽기 응답(쪽·`$value` 원문)의 본문 상한 — `Limits.API`(1MB)는 머리가 큰 쪽 하나로 넘기 쉽고,
+# 넘으면 `too_large` 가 `Transient` 로 바뀌어 같은 쪽에서 영원히 막힌다.
+_READ_LIMITS = Limits(3.0, 30.0, 16 * 1024 * 1024, 0)
 # Microsoft 토큰 끝점이 `error_codes` 로 알리는 동의 철회.
 _CONSENT_REVOKED = 65001
 
@@ -136,6 +142,7 @@ class HttpProvider(Adapter):
         *,
         form_secret: tuple[str, str] | None = None,
         bearer: bool = False,
+        limits: Limits = Limits.API,
     ) -> tuple[Transmitter, str]:
         """이 요청 하나(정확한 메서드·경로)에만 비밀을 싣는 전송기와 URL."""
         base = self._base(name)
@@ -146,7 +153,7 @@ class HttpProvider(Adapter):
         sender = configured(
             f"mailbox.{name}",
             origins=[origin],
-            limits=Limits.API,
+            limits=limits,
             credentials=[FormField(form_secret[0], form_secret[1], to=target)]
             if form_secret
             else [],
@@ -363,7 +370,7 @@ class HttpProvider(Adapter):
         self, access_token: str, path: str, raw_query: str, *, prefer: str = ""
     ) -> Mapping[str, object]:
         """Graph GET 하나 — `path` 에만 접근 토큰을 싣는다. `raw_query` 는 `?` 를 뺀 질의."""
-        sender, url = self._sender("graph", "GET", path, bearer=True)
+        sender, url = self._sender("graph", "GET", path, bearer=True, limits=_READ_LIMITS)
         reply = self._fetch(
             sender,
             url + (f"?{raw_query}" if raw_query else ""),
@@ -460,8 +467,11 @@ class HttpProvider(Adapter):
         field: str,
         since: datetime,
         until: datetime | None,
+        *,
+        max_pages: int | None = None,
     ) -> list[Mapping[str, object]]:
-        """폴더 메일 목록을 시각 창(`field ge since [and le until]`) 안에서 끝까지 — 머리 칸만."""
+        """폴더 메일 목록을 시각 창(`field ge since [and le until]`) 안에서 끝까지 — 머리 칸만.
+        `max_pages` 를 주면 그 쪽 수를 넘길 때 `too_many_pages`(없으면 끝까지)."""
         window = f"{field} ge {_iso(since)}"
         if until is not None:
             window += f" and {field} le {_iso(until)}"
@@ -478,28 +488,38 @@ class HttpProvider(Adapter):
             ),
         )
         rows: list[Mapping[str, object]] = []
-        for _ in range(_SEARCH_PAGES):
+        pages = 0
+        while True:
             rows.extend(_rows(payload))
             link = payload.get("@odata.nextLink")
             if not isinstance(link, str) or not link:
                 return rows
+            pages += 1
+            if max_pages is not None and pages >= max_pages:
+                raise ProviderError(200, "too_many_pages")
             payload = self._follow(access_token, link, _SEARCH_LINK)
-        raise ProviderError(200, "too_many_pages")
 
     def find_dsn(self, provider: str, *, access_token: str, since: datetime) -> list[DsnReport]:
         """받은편지함에서 `since` 뒤에 온 배달 실패 보고(`Content-Type: multipart/report;
         report-type=delivery-status`)를 골라 그 원문(`$value`)에서 원 메일 머리를 뽑는다."""
         self._require_read(provider)
         reports: list[DsnReport] = []
+        # 끝까지 이어받는다(쪽 상한은 `find_sent` 만)
         for row in self._search(access_token, _INBOX_MESSAGES, "receivedDateTime", since, None):
             if not _is_dsn(_header(row, "content-type")):
                 continue
             head = _head(row)
             if head is None:
                 continue
-            raw = self._graph_raw(
-                access_token, f"{_MESSAGES_PATH}/{urllib.parse.quote(head.id, safe='')}/$value"
-            )
+            try:
+                raw = self._graph_raw(
+                    access_token,
+                    f"{_MESSAGES_PATH}/{urllib.parse.quote(head.id, safe='')}/$value",
+                )
+            except OutboundFailed as failed:
+                if failed.reason == "too_large":  # 원문이 너무 크다 — 그 보고만 건너뛴다
+                    continue
+                raise
             report = _read_dsn(head, raw)
             if report is not None:
                 reports.append(report)
@@ -510,12 +530,14 @@ class HttpProvider(Adapter):
     ) -> list[MessageHead]:
         """보낸편지함에서 `sentDateTime` 이 `since`~`until` 인 메일의 머리 — 거르기는 부르는 쪽."""
         self._require_read(provider)
-        rows = self._search(access_token, _SENT_MESSAGES, "sentDateTime", since, until)
+        rows = self._search(
+            access_token, _SENT_MESSAGES, "sentDateTime", since, until, max_pages=_SEARCH_PAGES
+        )
         return [head for row in rows if (head := _head(row)) is not None]
 
     def _graph_raw(self, access_token: str, path: str) -> bytes:
         """Graph GET 의 원본 바이트(`$value` — MIME 원문)."""
-        sender, url = self._sender("graph", "GET", path, bearer=True)
+        sender, url = self._sender("graph", "GET", path, bearer=True, limits=_READ_LIMITS)
         reply = self._fetch(sender, url, bearer=access_token)
         if reply.status != 200:
             raise self._failure(reply)
@@ -553,7 +575,10 @@ class HttpProvider(Adapter):
         )
         if reply.status != 200:
             raise self._failure(reply)
-        payload = reply.json()
+        try:  # 보내진 뒤다 — 응답을 못 읽었다고 예외를 올리면 다시 보내게 된다
+            payload = reply.json()
+        except OutboundFailed:  # 200 을 받았으니 보내졌다 — id 만 모른다
+            return None
         found = payload.get("id") if isinstance(payload, dict) else None
         return found if isinstance(found, str) and found else None
 
@@ -640,12 +665,15 @@ def _read_dsn(head: MessageHead, raw: bytes) -> DsnReport | None:
     )
 
 
+def _recipients(found: object) -> tuple[str, ...]:
+    return tuple(_address(item) for item in found) if isinstance(found, list) else ()
+
+
 def _head(row: Mapping[str, object]) -> MessageHead | None:
     """Graph 메시지 → 머리. `id` 가 없으면 버린다."""
     message_id = row.get("id")
     if not isinstance(message_id, str) or not message_id:
         return None
-    recipients = row.get("toRecipients")
     in_reply_to = _header(row, "in-reply-to")
     received = row.get("receivedDateTime")
     internet, conversation = row.get("internetMessageId"), row.get("conversationId")
@@ -654,7 +682,9 @@ def _head(row: Mapping[str, object]) -> MessageHead | None:
         message_id=internet if isinstance(internet, str) else "",
         conversation_id=conversation if isinstance(conversation, str) else "",
         sender=_address(row.get("from")),
-        to=tuple(_address(item) for item in recipients) if isinstance(recipients, list) else (),
+        to=_recipients(row.get("toRecipients")),
+        cc=_recipients(row.get("ccRecipients")),
+        bcc=_recipients(row.get("bccRecipients")),
         in_reply_to=in_reply_to,
         received_at=(
             datetime.fromisoformat(received) if isinstance(received, str) and received else None

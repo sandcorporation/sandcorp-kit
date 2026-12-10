@@ -197,6 +197,18 @@ def test_gmail_send_posts_raw_base64url_and_returns_the_message_id(
     assert fakes.net.headers_of(-1)["authorization"] == f"Bearer {row.access_token}"
 
 
+@pytest.mark.django_db
+def test_gmail_send_whose_200_reply_cannot_be_read_is_still_a_sent_mail(
+    sites: Sites, fakes: FakeProviders
+) -> None:
+    """보내진 뒤 응답을 못 읽었다고 오류를 올리면 Outbox 가 다시 보낸다 — id 만 모른다."""
+    connect(sites.staff(MANAGE), fakes, "gina", provider="google")
+    fakes.tamper["send_unreadable_reply"] = True
+    with with_tenant(sites.hanbit):
+        assert send_mime(MailConnection.objects.get(), MIME) is None
+    assert len(fakes.sent) == 1
+
+
 # --- 실패 이유 ---
 
 

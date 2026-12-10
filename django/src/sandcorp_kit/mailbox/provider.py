@@ -48,6 +48,8 @@ class MessageHead:
     to: tuple[str, ...]
     in_reply_to: str
     received_at: datetime | None
+    cc: tuple[str, ...] = ()
+    bcc: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

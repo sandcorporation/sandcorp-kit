@@ -12,7 +12,7 @@
 | 운영 키(계정 `OPTIONS`, 값은 운영 쪽) | `GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`·`MICROSOFT_CLIENT_ID`·`MICROSOFT_CLIENT_SECRET` |
 | 검토 환경 설정 `ENDPOINTS` 키 | `google_authorize`·`google_oauth`·`gmail`·`ms_login`·`graph` — 값은 그 끝점의 기준 주소(경로 접두 허용, 질의·조각 없음). 가짜 서버는 `<서버>/<키>/…` 로 받는다 |
 | Slot | `mailbox.provider`(`http`·`fake`) |
-| 점검 | `kit_mailbox.E001` 설정 빠짐 / `E002` 클라이언트 키 빠짐 / `E003` `ENDPOINTS` 가 기본값이 아닌데(또는 모양이 틀린데) `DEBUG`·`DEMO_MODE`·`ALLOW_FAKE`·`TESTING` 모두 꺼짐 → 기동 거부. 실행 중에도 `conf.endpoint()` 가 같은 조건으로 `KitConfigError` |
+| 점검 | `kit_mailbox.E001` 설정 빠짐 / `E002` 클라이언트 키 빠짐 / `E003` `ENDPOINTS` 가 기본값과 다른데(또는 모양이 틀린데) `DEBUG`·`DEMO_MODE`·`ALLOW_FAKE`·`TESTING` 모두 꺼짐 → 기동 거부. 실행 중에도 `conf.endpoint()` 가 같은 규칙(`conf.differs_from_default` — 끝 `/` 를 뗀 값 비교)으로 `KitConfigError`. 기본값과 같은 값은 운영에서도 그대로 쓴다 |
 | 관리 명령 `kit_mailbox` | `status`(줄마다 `id 공급자 주소 상태 [이유]` 한 줄, 토큰 없음)·`disconnect <연결>`(`<id> disconnected` 한 줄)·`poll <연결> <폴더> [--ack]`(조회 한 번 — 머리마다 `공급자id Message-ID 받은시각 보낸이` 한 줄, 끝줄 `<n> items truncated=<true|false>`, `--ack` 면 `acked` 를 더 찍고 시작점을 쓴다), 셋 다 `--tenant <slug>`(다중 테넌트 모드는 필수, 단일 모드는 생략, 없는 slug 는 `CommandError`). 다른 테넌트 줄은 `not_found` 로 `CommandError` / 검토(`DEBUG`·`DEMO_MODE`·`ALLOW_FAKE`·`TESTING` 중 하나가 켜진 곳만, 아니면 `CommandError`): `fake-server [--host --port --recorded]`(첫 줄 `fake-server http://<host>:<port>`)·`fake-put <계정> [--kind mail\|dsn\|sent --folder --message-id --at --from --to --subject --in-reply-to --conversation]`(`put <id>`)·`fake-show`(계정마다 `<키> <공급자> <주소> refreshable\|no-refresh-token`, 아래 `  <폴더> <스레드> <id> <Message-ID> <시각> <보낸이>`·`  sent <id> <Message-ID> <시각> <받는이>`)·`fake-revoke <계정>`(`revoked <계정>`)·`fake-gap --days N [--tenant]`(`gap N days: <n> connections` — 시작점 `ok_at` 을 당기고 서버가 그 계정의 옛 시작점을 410 으로 만료)·`fake-timeout`(`timeout armed` — 다음 보내기를 요청 뒤 응답 없이 끊음). 서버를 부르는 명령은 `--server <주소>`(없으면 `ENDPOINTS` 의 기준 주소)로 제어 끝점 `<서버>/_fake/show\|put\|revoke\|expire\|timeout` 을 부른다(core.outbound 문 경유, `OUTBOUND["ALLOW"]` 필요) |
 | 신호 | `mailbox.connection.invalidated`(needs_reconnect 진입). 동기 신호(`emit`), 전이 트랜잭션 안·1행일 때만, payload `connection`·`reason`. |
 | 스코프 | `mailbox.manage`(연결·재연결·늘리기·끊기)·`mailbox.read`(`GET /kit/mailbox/`·`status`) |
@@ -22,8 +22,8 @@
 
 | 모델 | 칸 |
 |---|---|
-| `MailConnection`(`tenant` FK, TenantScoped) | `provider`·`address`·`account_id`·`live_account_key`(`<공급자>:<account_id>`, 해제하면 null, 유일 — 해제 아닌 줄끼리)·`refresh_token`·`access_token`(`EncryptedField`, 필드 공개 `secret`)·`access_expires_at`·`scopes`·`status`·`reason`·`reason_at`·`connected_by`(user id)·`cursors`(폴더 id → `{link, ok_at}` — delta 시작점 주소와 그 호출을 시작한 시각, `ack_delta` 가 씀. 시작점이 없는 폴더의 첫 호출은 `{since}` 하나만 적는다) |
-| `MailConnectState`(TenantScoped 아님) | `nonce`(유일)·`tenant`·`started_by`·`session_hash`·`provider`·`intent`(`connect`·`reconnect`·`extend`)·`connection`(후자 둘)·`expires_at`·`used_at` |
+| `MailConnection`(`tenant` FK, TenantScoped) | `provider`·`address`·`account_id`·`live_account_key`(`<공급자>:<account_id>`, 해제하면 null, 유일 — 해제 아닌 줄끼리)·`refresh_token`·`access_token`(`EncryptedField`, 필드 공개 `secret`)·`access_expires_at`·`scopes`·`status`·`reason`·`reason_at`·`connected_by`(user id)·`cursors`(폴더 id → `{link, ok_at}`(못 끝낸 묶음이면 `open_at` 이 더 붙는다) — delta 시작점 주소와 그 묶음을 연 첫 호출의 시각, `ack_delta` 가 씀. 시작점이 없는 폴더의 첫 호출은 `{since}` 하나만 적는다) |
+| `MailConnectState`(TenantScoped 아님) | `nonce`(유일)·`tenant`·`started_by`·`session_hash`·`provider`·`intent`(`connect`·`reconnect`·`extend`)·`connection`(후자 둘)·`expires_at`·`used_at`. 새 연결을 시작할 때 기한이 지났거나 쓴 줄을 지운다 |
 
 전이표(M0.2 ②): `connected`⇄`needs_reconnect`, 둘 → `disconnected`. 간선 `mark_invalid`·`reconnect`·`disconnect`(토큰 지움). `unscoped(reason=…)` 는 계정 유일 검사·콜백 줄 조회·admin 만, 그 밖은 문맥 테넌트 줄만 본다.
 
@@ -44,13 +44,13 @@
 
 | 신호 | 처리 |
 |---|---|
-| 토큰 끝점 `invalid_grant`·`AADSTS65001`·`consent_required`(Graph 동의 철회), 범위 빠짐(토큰 범위 < 요구, Graph 403), Gmail 403 `domainPolicy` | `mark_invalid` → `NotPermitted`(`mailbox_reconnect_needed`) |
+| 토큰 끝점 `invalid_grant`·`AADSTS65001`·`consent_required`(Graph 동의 철회), 범위 빠짐(토큰 범위 < 요구), Graph 403 중 동의·범위 코드(`ErrorAccessDenied`·`Authorization_RequestDenied`·`ErrorInsufficientPermissions`), Gmail 403 `domainPolicy` | `mark_invalid` → `NotPermitted`(`mailbox_reconnect_needed`) |
 | 보내기에서 요청을 보낸 뒤 시간 초과·연결 끊김 | 효과 미상 `unknown`(Outbox 는 다시 보내지 않음, core 「외부 효과」) — 앱이 `find_sent` 로 판정 |
 | 401(Gmail 은 범위 모자람도 401) | 갱신을 한 번 강제하고 같은 호출 다시. 강제 갱신이 성공한 뒤에도 401 이면 `mark_invalid`(이유 `unauthorized`) |
 | 403 `rateLimitExceeded`·`userRateLimitExceeded`, 429, 5xx, 시간 초과 | `Transient`(`Retry-After` 실음), 상태 그대로. 보내기는 요청 전 실패만 |
-| 그 밖 4xx | `Rejected`(`mailbox_bad_request`), 상태 그대로 |
+| 그 밖 4xx(Graph 403 의 그 밖 코드 — 예: `ErrorSendAsDenied` — 포함) | `Rejected`(`mailbox_bad_request`), 상태 그대로 |
 
-`needs_reconnect` 의 `reason`(`reason_at` 과 함께 줄에 남는다): `invalid_grant`·`consent_required`·`AADSTS65001`(토큰 끝점 오류 코드 그대로, Microsoft `error_codes` 에 65001 이 있으면 `AADSTS65001`)·`scope_missing`·`forbidden`(Graph 403)·`domain_policy`(Gmail 403 `domainPolicy`)·`unauthorized`(강제 갱신 뒤에도 401). Google 오류 코드는 `error.errors[0].reason`(없으면 `status`)이다. 전이는 `mark_invalid` 한 번이고 감사 `mailbox.invalidated` 와 신호 `mailbox.connection.invalidated`(spec/events.md)가 따른다 — 잠금 뒤 이미 무효인 줄을 본 쪽은 전이도 신호도 내지 않는다.
+`needs_reconnect` 의 `reason`(`reason_at` 과 함께 줄에 남는다): `invalid_grant`·`consent_required`·`AADSTS65001`(토큰 끝점 오류 코드 그대로, Microsoft `error_codes` 에 65001 이 있으면 `AADSTS65001`)·`scope_missing`·`forbidden`(Graph 403 의 동의·범위 코드)·`domain_policy`(Gmail 403 `domainPolicy`)·`unauthorized`(강제 갱신 뒤에도 401). Google 오류 코드는 `error.errors[0].reason`(없으면 `status`)이다. 전이는 `mark_invalid` 한 번이고 감사 `mailbox.invalidated` 와 신호 `mailbox.connection.invalidated`(spec/events.md)가 따른다 — 잠금 뒤 이미 무효인 줄을 본 쪽은 전이도 신호도 내지 않는다.
 
 `needs_reconnect`·`disconnected` 줄의 공급자 호출은 나가지 않고 `NotPermitted`(`mailbox_reconnect_needed`·`mailbox_disconnected`).
 
@@ -62,23 +62,23 @@
 |---|---|
 | `send_mime(conn, mime, reply_to=None)` | Gmail `users.messages.send`(raw) / Graph `sendMail`(MIME Base64, `text/plain`, 202), `reply_to`(받은 메시지의 Graph id)가 있으면 Graph `messages/{id}/reply`(MIME, 202 — `Mail.Send` 만 있으면 되고 `Mail.Read` 는 필요 없다). Gmail 은 답장 끝점이 없고 MIME 의 `In-Reply-To` 로 이어지므로 `reply_to` 를 쓰지 않는다. Graph 는 보낸 메일 id 를 주지 않아 `None`. 없는 `reply_to` 는 공급자 404 → `Rejected`(`mailbox_bad_request`). 응답을 잃으면 `NeedsHuman`(`mailbox_send_unknown`) |
 | `list_folders(conn)` | Graph `me/mailFolders`(`@odata.nextLink` 끝까지, 최상위 폴더) → `Folder(id, name, parent_id)` 목록 |
-| `delta(conn, folder, since=None)` → `DeltaPage(items, cursor, truncated, more)`, `ack_delta(conn, folder, cursor)` | Graph 폴더 `messages/delta`. 한 번 부르면 공급자 쪽 끝(deltaLink)까지 모든 쪽을 받아 한 묶음으로 돌려준다(쪽 상한 1000 — 넘으면 거기서 멈추고 `more=True`, `cursor` 에 이어받기 주소를 실어 `ack_delta` 뒤 다음 호출이 이어 받는다. 못 끝낸 묶음의 `ok_at` 은 묶음의 아래 경계로 두어 410 이 나도 앞쪽부터 메운다). `items` 는 머리만(`$select` 에 본문 없음 — 공급자 id·`Message-ID`·`conversationId`·보낸·받는 이·`In-Reply-To`·시각, 삭제 알림(`@removed`)은 건너뜀). `cursor` 는 앱이 쓰지 않는 한 덩어리 글(`<호출 시작 시각>\|<다음 시작점>`)이고 **`ack_delta` 가 쓰기 전까지 `cursors` 는 그대로**라 앱이 처리하다 실패하면 같은 메일을 다시 받는다(최소 한 번). `ack_delta` 는 줄 잠금 안에서 그 폴더 키만 `{link, ok_at}` 로 바꾸고 더 낡은 ack 는 되돌리지 않는다(끊은 줄은 `mailbox_disconnected`). 시작점이 없으면 `since`(앱이 폴더를 고른 시각)부터 — 안 주면 첫 호출 시각을 `cursors[폴더]={since}` 로 적어 두고 그 시각부터(ack 전 실패 뒤 다시 불러도 그 사이 메일을 잃지 않는다), 시작점이 있으면 `since` 는 쓰지 않는다. 시작점이 만료(410 `syncStateNotFound`)면 `max(cursors[폴더].ok_at, 지금−GAP_DAYS)` 부터 `receivedDateTime ge` 로 새 delta 를 열고, `ok_at` 이 그보다 오래면 `truncated=True`. 새로 연 delta 의 410 은 `mailbox_bad_request`. 저장된 시작점 주소는 Graph 출처의 `mailFolders/…/messages/delta` 만 따른다(그 밖은 `mailbox_bad_request`, 접근 토큰은 나가지 않는다) |
-| `find_dsn(conn, since)` → `list[DsnReport]` | 받은편지함(`mailFolders/inbox/messages`, `receivedDateTime ge since`, 끝까지 이어받기)에서 `Content-Type: multipart/report; report-type=delivery-status` 인 메일(목록의 `internetMessageHeaders` 로 가른다)을 골라 원문(`messages/{id}/$value`)을 읽어 원 메일 머리를 뽑는다: `DsnReport(id, received_at, original_message_id, original_in_reply_to, original_to(To+Cc), failed(Final-Recipient))`. 원 메일은 `message/rfc822`(전체) 또는 `text/rfc822-headers`(머리만) 부분에서 읽고, 없는 보고는 건너뛴다. 0·1·여럿 모두 받은 시각 오름차순으로 돌려준다. 벡터 `spec/vectors/mailbox/dsn-report.json` |
-| `find_sent(conn, *, to, in_reply_to=None, conversation_id=None, window)` → `list[MessageHead]` | 보낸편지함(`mailFolders/sentitems/messages`, `sentDateTime` 이 `window`=(시작, 끝) 안)의 메일 머리를 끝까지 이어받아, 받는 이에 `to`(대소문자 무시)가 있고 준 것이면 `In-Reply-To`·`conversationId` 도 같은 것을 모두 돌려준다(AND, 보낸 시각 오름차순). 0·1·둘 이상 모두 정상이며 몇 통이면 보낸 것인지는 앱이 판정한다 — 효과 미상 뒤 쓴다. `window` 는 시간대가 있는 시각이고 끝 ≥ 시작, `to` 는 비면 안 된다(`invalid_args`). 쪽은 최대 20 개(2000통) |
+| `delta(conn, folder, since=None)` → `DeltaPage(items, cursor, truncated, more)`, `ack_delta(conn, folder, cursor)` | Graph 폴더 `messages/delta`. 한 번 부르면 공급자 쪽 끝(deltaLink)까지 모든 쪽을 받아 한 묶음으로 돌려준다(쪽 상한 1000 — 넘으면 거기서 멈추고 `more=True`, `cursor` 에 이어받기 주소를 실어 `ack_delta` 뒤 다음 호출이 이어 받는다. 못 끝낸 묶음의 `ok_at` 은 묶음의 아래 경계로 두어 410 이 나도 앞쪽부터 메운다. 여러 호출로 이어진 묶음이 끝나면 `ok_at` 은 마지막 호출이 아니라 묶음을 연 첫 호출의 시각이다 — 이어받는 `cursor` 는 `<아래 경계>\|~<연 시각>\|<주소>` 꼴로 그 시각을 실어 나르고 `ack_delta` 가 `open_at` 에 적는다. 쪽 크기는 50통, 읽기 응답 한도는 16MB). `items` 는 머리만(`$select` 에 본문 없음 — 공급자 id·`Message-ID`·`conversationId`·보낸·받는 이·`In-Reply-To`·시각, 삭제 알림(`@removed`)은 건너뜀). `cursor` 는 앱이 쓰지 않는 한 덩어리 글(묶음이 끝나면 `<묶음을 연 첫 호출 시각>\|<다음 시작점>`)이고 **`ack_delta` 가 쓰기 전까지 `cursors` 는 그대로**라 앱이 처리하다 실패하면 같은 메일을 다시 받는다(최소 한 번). `ack_delta` 는 줄 잠금 안에서 그 폴더 키만 `{link, ok_at}` 로 바꾸고 더 낡은 ack 는 되돌리지 않는다(끊은 줄은 `mailbox_disconnected`). 시작점이 없으면 `since`(앱이 폴더를 고른 시각)부터 — 안 주면 첫 호출 시각을 `cursors[폴더]={since}` 로 적어 두고 그 시각부터(ack 전 실패 뒤 다시 불러도 그 사이 메일을 잃지 않는다), 시작점이 있으면 `since` 는 쓰지 않는다. 시작점이 만료(410 `syncStateNotFound`)면 `max(cursors[폴더].ok_at, 지금−GAP_DAYS)` 부터 `receivedDateTime ge` 로 새 delta 를 열고, `ok_at` 이 그보다 오래면 `truncated=True`. 새로 연 delta 의 410 은 `mailbox_bad_request`. 저장된 시작점 주소는 Graph 출처의 `mailFolders/…/messages/delta` 만 따른다(그 밖은 `mailbox_bad_request`, 접근 토큰은 나가지 않는다) |
+| `find_dsn(conn, since)` → `list[DsnReport]` | 받은편지함(`mailFolders/inbox/messages`, `receivedDateTime ge since`, 쪽 상한 없이 끝까지 이어받기)에서 `Content-Type: multipart/report; report-type=delivery-status` 인 메일(목록의 `internetMessageHeaders` 로 가른다)을 골라 원문(`messages/{id}/$value`)을 읽어 원 메일 머리를 뽑는다: `DsnReport(id, received_at, original_message_id, original_in_reply_to, original_to(To+Cc), failed(Final-Recipient))`. 원 메일은 `message/rfc822`(전체) 또는 `text/rfc822-headers`(머리만) 부분에서 읽고, 없거나 너무 커서(`too_large`) 못 읽은 보고는 건너뛴다. 0·1·여럿 모두 받은 시각 오름차순으로 돌려준다. 벡터 `spec/vectors/mailbox/dsn-report.json` |
+| `find_sent(conn, *, to, in_reply_to=None, conversation_id=None, window)` → `list[MessageHead]` | 보낸편지함(`mailFolders/sentitems/messages`, `sentDateTime` 이 `window`=(시작, 끝) 안)의 메일 머리를 끝까지 이어받아, 받는 이(To·Cc·Bcc)에 `to`(대소문자 무시)가 있고 준 것이면 `In-Reply-To`·`conversationId` 도 같은 것을 모두 돌려준다(AND, 보낸 시각 오름차순). 0·1·둘 이상 모두 정상이며 몇 통이면 보낸 것인지는 앱이 판정한다 — 효과 미상 뒤 쓴다. `window` 는 시간대가 있는 시각이고 끝 ≥ 시작, `to` 는 비면 안 된다(`invalid_args`). 쪽은 최대 20 개(2000통) |
 | `get_message(conn, id)` *(작업자 추정)* | Graph `messages/{id}` → `Message(head, subject, body_type, body)` |
 
-읽기 함수(`send_mime` 말고 전부 — `ack_delta` 는 공급자를 안 불러 제외)는 `scopes` 에 `Mail.Read` 가 있는 Microsoft 줄만, 아니면 `FeatureUnavailable`(`mailbox_no_read`, 호출 없음). 그 앞에 줄이 이 테넌트 것인지(`NotFound`)·쓸 수 있는지(`needs_reconnect`·`disconnected` 는 `NotPermitted`)를 본다. 오류는 「오류 가름」 표 그대로(401 강제 갱신·Graph 403 `forbidden`·429/5xx/시간 초과 `Transient` — 읽기는 다시 해도 되므로 요청을 보낸 뒤 끊겨도 `Transient`).
+읽기 함수(`send_mime` 말고 전부 — `ack_delta` 는 공급자를 안 불러 제외)는 `scopes` 에 `Mail.Read` 가 있는 Microsoft 줄만, 아니면 `FeatureUnavailable`(`mailbox_no_read`, 호출 없음). 그 앞에 줄이 이 테넌트 것인지(`NotFound`)·쓸 수 있는지(`needs_reconnect`·`disconnected` 는 `NotPermitted`)를 본다. 오류는 「오류 가름」 표 그대로(401 강제 갱신·Graph 403(동의·범위 코드는 `forbidden`, 그 밖 코드는 `Rejected`)·429/5xx/시간 초과 `Transient` — 읽기는 다시 해도 되므로 요청을 보낸 뒤 끊겨도 `Transient`).
 
 ## 입구 표
 
-| 규칙 | OAuth 콜백(`connect`) | 콜백(`reconnect`·`extend`) | `ensure_access` | 보내기·조회 | 끊기 | 관리 명령·admin |
-|---|---|---|---|---|---|---|
-| 테넌트 일치 | `state.tenant` 로만 | 시작 줄 == 요청 테넌트, ⑤ == `state.tenant` | 문맥 줄 | 문맥 줄 | 줄 == 요청 테넌트 | 명령 `--tenant`→`with_tenant`, admin 은 문맥 테넌트 줄만(문맥이 없으면 빈 목록, `unscoped(.none())`) |
-| state 결속 | 서명·1회·세션·사람·권한 | 같음 | — | — | `mailbox.manage` | — |
-| 계정 유일·같은 계정 | 키 유일(`account_taken`)·`already_connected` | `account_mismatch` | — | — | 키 null | 쓰기 없음(admin 은 보기 전용 + `disconnect` 액션) |
-| 토큰 봉인 | `EncryptedField` | 같음 | 갱신 토큰도 | 로그·오류·감사·Outbox payload 에 토큰·secret·공급자 오류 본문 없음 | 지움 | admin `secret` 칸·`cursors`·`live_account_key` 제외, 명령은 안 찍음 |
-| 갱신 잠금 | —(새 줄) | 줄 잠금 | 잠금 안 다시 읽기 | `ensure_access` 경유 | — | `poll` 도 경유 |
-| 오류 가름 | 교환 실패 → 이유 | 같음 | `invalid_grant` 등 → 전이 | 위 표 | 철회 실패는 무시 | `poll` 도 위 표 |
+| 규칙 | OAuth 콜백(`connect`) | 콜백(`reconnect`·`extend`) | `ensure_access` | 보내기·조회 | 끊기 | 연결 목록 | 관리 명령·admin |
+|---|---|---|---|---|---|---|---|
+| 테넌트 일치 | `state.tenant` 로만 | 시작 줄 == 요청 테넌트, ⑤ == `state.tenant` | 문맥 줄 | 문맥 줄 | 줄 == 요청 테넌트 | 문맥 테넌트 줄만 | 명령 `--tenant`→`with_tenant`, admin 은 문맥 테넌트 줄만(문맥이 없으면 빈 목록, `unscoped(.none())`) |
+| state 결속 | 서명·1회·세션·사람·권한 | 같음 | — | — | `mailbox.manage` | `mailbox.read` | — |
+| 계정 유일·같은 계정 | 키 유일(`account_taken`)·`already_connected` | `account_mismatch` | — | — | 키 null | 쓰기 없음(읽기만) | 쓰기 없음(admin 은 보기 전용 + `disconnect` 액션) |
+| 토큰 봉인 | `EncryptedField` | 같음 | 갱신 토큰도 | 로그·오류·감사·Outbox payload 에 토큰·secret·공급자 오류 본문 없음 | 지움 | 토큰·`cursors`·`live_account_key` 안 나감 | admin `secret` 칸·`cursors`·`live_account_key` 제외, 명령은 안 찍음 |
+| 갱신 잠금 | —(새 줄) | 줄 잠금 | 잠금 안 다시 읽기 | `ensure_access` 경유 | — | — | `poll` 도 경유 |
+| 오류 가름 | 교환 실패 → 이유 | 같음 | `invalid_grant` 등 → 전이 | 위 표 | 철회 실패는 무시 | — | `poll` 도 위 표 |
 
 ## 시험 이음매·검토 환경
 

@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils.crypto import salted_hmac
 
 from sandcorp_kit.audit.record import record_change
@@ -49,6 +50,7 @@ from sandcorp_kit.mailbox.client import client
 from sandcorp_kit.mailbox.events import CONNECTION_INVALIDATED
 from sandcorp_kit.mailbox.models import (
     SCOPE_MANAGE,
+    SCOPE_READ,
     MailConnection,
     MailConnectState,
     Provider,
@@ -118,6 +120,10 @@ REASON_DOMAIN_POLICY = "domain_policy"
 REASON_UNAUTHORIZED = "unauthorized"
 # 토큰 끝점이 「사용자가 다시 동의해야 한다」고 답하는 코드.
 _REVOKED_GRANT_CODES = frozenset({"invalid_grant", "consent_required", "AADSTS65001"})
+# Graph 가 동의·범위 문제로 403 에 싣는 오류 코드(`error.code`) — 다시 연결해야 풀린다.
+_CONSENT_DENIED_CODES = frozenset(
+    {"ErrorAccessDenied", "Authorization_RequestDenied", "ErrorInsufficientPermissions"}
+)
 # Google 이 호출 한도 때문에 403 으로 주는 이유 — 기다렸다 다시 하면 된다.
 _RATE_LIMIT_REASONS = frozenset({"rateLimitExceeded", "userRateLimitExceeded"})
 
@@ -232,6 +238,8 @@ def _begin(
     if principal.user_id is None:
         raise NotPermitted("사람 계정만 연결을 시작한다", code="mailbox_not_allowed")
     nonce = token_urlsafe(24)
+    # 만료됐거나 이미 쓴 state 줄은 다시 쓰이지 않는다 — 시작할 때 치운다
+    MailConnectState.objects.filter(Q(expires_at__lte=now()) | Q(used_at__isnull=False)).delete()
     MailConnectState.objects.create(
         nonce=nonce,
         tenant=current_tenant(),
@@ -248,6 +256,13 @@ def _begin(
         state=f"{nonce}.{_sign(nonce)}",
         scopes=scopes,
     )
+
+
+def list_connections(principal: Principal) -> list[MailConnection]:
+    """문맥 테넌트의 연결 줄(끊은 줄 포함, 연결 순) — `mailbox.read`. 토큰·`cursors`·
+    `live_account_key` 는 부르는 쪽이 싣지 않는다."""
+    require(principal, SCOPE_READ)
+    return list(MailConnection.objects.order_by("connected_at", "pk"))
 
 
 # --- 콜백 ---
@@ -537,8 +552,12 @@ def _api_failure(line: MailConnection, error: ProviderError) -> KitError:
     if error.status == 401:
         return _invalidate(line, REASON_UNAUTHORIZED)
     if error.status == 403:
-        if line.provider == Provider.MICROSOFT:  # Graph 403 — 동의·범위가 빠졌다
-            return _invalidate(line, REASON_FORBIDDEN)
+        if line.provider == Provider.MICROSOFT:
+            # Graph 403 중 동의·범위가 빠진 코드만 다시 연결이 답이다 — `ErrorSendAsDenied` 같은
+            # 그 밖의 403 은 이 요청만의 거부라 줄을 그대로 둔다(`Rejected`).
+            if error.error in _CONSENT_DENIED_CODES:
+                return _invalidate(line, REASON_FORBIDDEN)
+            return _plain_failure(error)
         if error.error in _RATE_LIMIT_REASONS:
             return _unavailable(error.retry_after)
         if error.error == "domainPolicy":  # Workspace 관리자가 이 앱을 막았다
@@ -658,6 +677,9 @@ class _SyncGone(Exception):
     """시작점이 만료됐다(Graph 410 `syncStateNotFound`)."""
 
 
+# 못 끝낸 묶음의 `cursor` 는 `<ok_at>|~<연 시각>|<이어받기 주소>`, 끝난 묶음은 `<연 시각>|<시작점>`.
+_OPEN = "~"
+
 # 한 호출이 따라가는 쪽 수의 상한 — 넘으면 거기까지만 돌려주고(`more`) 다음 호출이 이어 받는다.
 _MAX_PAGES = 1000
 
@@ -739,9 +761,10 @@ def find_sent(
     conversation_id: str | None = None,
     window: tuple[datetime, datetime],
 ) -> list[MessageHead]:
-    """보낸편지함의 시각 창(`window` = 시작·끝) 안 메일 중 받는 이에 `to` 가 있고(주소 대소문자
-    무시), 준 것이면 `In-Reply-To`·`conversationId` 도 같은 것을 모두 돌려준다(보낸 시각 오름차순).
-    0·1·여럿 모두 정상 — 몇 통이면 보낸 것인지의 판정은 앱이 한다(보내기가 효과 미상일 때)."""
+    """보낸편지함의 시각 창(`window` = 시작·끝) 안 메일 중 받는 이(To·Cc·Bcc)에 `to` 가
+    있고(주소 대소문자 무시), 준 것이면 `In-Reply-To`·`conversationId` 도 같은 것을 모두
+    돌려준다(보낸 시각 오름차순). 0·1·여럿 모두 정상 — 몇 통이면 보낸 것인지의 판정은 앱이 한다
+    (보내기가 효과 미상일 때)."""
     since, until = (_aware(window[0], "window"), _aware(window[1], "window"))
     if until < since:
         raise Rejected("window 의 끝이 시작보다 앞선다", code="invalid_args")
@@ -756,7 +779,7 @@ def find_sent(
     matched = [
         head
         for head in heads
-        if wanted in {address.lower() for address in head.to}
+        if wanted in {address.lower() for address in (*head.to, *head.cc, *head.bcc)}
         and (in_reply_to is None or head.in_reply_to == in_reply_to)
         and (conversation_id is None or head.conversation_id == conversation_id)
     ]
@@ -833,6 +856,13 @@ def delta(connection: MailConnection, folder: str, since: datetime | None = None
         if link is None
         else datetime.fromisoformat(entry.get("ok_at") or _stamp(fetched))
     )
+    # 묶음을 연 첫 호출의 시각 — 여러 호출에 걸친 묶음이 끝나면 `ok_at` 은 이것이다(마지막 호출
+    # 시각을 쓰면 그 사이에 온 메일이 410 뒤 메움에서 빠진다). 이어받는 중이면 저장된 값.
+    opened = (
+        datetime.fromisoformat(entry["open_at"])
+        if link is not None and entry.get("open_at")
+        else fetched
+    )
     truncated = False
     try:
         items, new_link, done = _read(
@@ -847,14 +877,19 @@ def delta(connection: MailConnection, folder: str, since: datetime | None = None
         truncated = last is None or last < horizon
         restart = horizon if last is None or truncated else last
         floor = restart
+        opened = fetched  # 메우기는 새 묶음이다
         try:
             items, new_link, done = _read(
                 line, lambda token: _walk(line, folder, token, None, restart)
             )
         except _SyncGone:
             raise Rejected("공급자가 delta 를 거부했다", code="mailbox_bad_request") from None
-    stamp = _stamp(fetched if done else floor)
-    return DeltaPage(items, f"{stamp}|{new_link}", truncated, more=not done)
+    if done:
+        return DeltaPage(items, f"{_stamp(opened)}|{new_link}", truncated)
+    # 못 끝났다 — `ok_at` 은 아래 경계 그대로, 묶음을 연 시각을 같이 실어 이어받을 때 쓴다
+    return DeltaPage(
+        items, f"{_stamp(floor)}|{_OPEN}{_stamp(opened)}|{new_link}", truncated, more=True
+    )
 
 
 def ack_delta(connection: MailConnection, folder: str, cursor: str) -> None:
@@ -862,8 +897,13 @@ def ack_delta(connection: MailConnection, folder: str, cursor: str) -> None:
     잠금 안에서 그 폴더 키만 바꾼다 — 더 낡은 ack 는 시작점을 되돌리지 않는다."""
     _usable(connection)
     stamp, _, link = cursor.partition("|")
+    opened = ""
+    if link.startswith(_OPEN):  # 못 끝낸 묶음 — 연 시각을 이어받기 주소 앞에서 뗀다
+        opened, _, link = link[len(_OPEN) :].partition("|")
     try:
         fetched = datetime.fromisoformat(stamp)
+        if opened:
+            datetime.fromisoformat(opened)
     except ValueError:
         fetched = None
     if fetched is None or fetched.tzinfo is None or not link:
@@ -878,7 +918,10 @@ def ack_delta(connection: MailConnection, folder: str, cursor: str) -> None:
         newer = isinstance(held, dict) and held.get("ok_at") and held.get("link")
         if newer and datetime.fromisoformat(str(held["ok_at"])) > fetched:
             return
-        line.cursors = {**line.cursors, folder: {"link": link, "ok_at": _stamp(fetched)}}
+        written = {"link": link, "ok_at": _stamp(fetched)}
+        if opened:
+            written["open_at"] = opened
+        line.cursors = {**line.cursors, folder: written}
         line.save(update_fields=["cursors"])
 
 

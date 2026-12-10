@@ -16,7 +16,7 @@ import pytest
 from django.contrib import admin
 from django.contrib.messages.storage.cookie import CookieStorage
 from django.core.management import call_command
-from django.test import RequestFactory
+from django.test import Client, RequestFactory
 
 import sandcorp_kit.mailbox as mailbox_package
 from sandcorp_kit.audit.models import AuditEvent
@@ -27,7 +27,7 @@ from sandcorp_kit.mailbox.admin import ConnectionAdmin
 from sandcorp_kit.mailbox.models import MailConnection
 from sandcorp_kit.mailbox.testing import FakeProviders
 from tests.mailbox.conftest import Sites
-from tests.mailbox.flow import connect
+from tests.mailbox.flow import DASOM, HANBIT, connect
 from tests.people import member
 
 HERE = Path(__file__).parent
@@ -36,6 +36,9 @@ MAILBOX_DIR = Path(mailbox_package.__file__).parent
 # 규칙(행) → 입구(열) → 그 칸을 지키는 시험(`파일::이름`, 여럿이면 목록). 「—」 칸은 적지 않는다.
 ENTRANCES: dict[str, dict[str, list[str]]] = {
     "테넌트 일치": {
+        "연결 목록": [
+            "entrances::test_the_list_shows_only_the_context_tenants_lines_without_secrets"
+        ],
         "OAuth 콜백(connect)": ["connect::test_callback_takes_the_tenant_from_the_state_only"],
         "콜백(reconnect·extend)": [
             "reconnect::test_state_of_one_tenant_cannot_write_a_line_of_another",
@@ -54,6 +57,7 @@ ENTRANCES: dict[str, dict[str, list[str]]] = {
         ],
     },
     "state 결속": {
+        "연결 목록": ["entrances::test_the_list_needs_mailbox_read"],
         "OAuth 콜백(connect)": [
             "connect::test_callback_rejects_wrong_signature",
             "connect::test_callback_rejects_reuse",
@@ -79,6 +83,9 @@ ENTRANCES: dict[str, dict[str, list[str]]] = {
         "관리 명령·admin": ["entrances::test_the_admin_has_no_way_to_write_a_connection"],
     },
     "토큰 봉인": {
+        "연결 목록": [
+            "entrances::test_the_list_shows_only_the_context_tenants_lines_without_secrets"
+        ],
         "OAuth 콜백(connect)": ["connect::test_callback_saves_connection_with_sealed_tokens"],
         "콜백(reconnect·extend)": [
             "reconnect::test_no_secret_reaches_audit_logs_or_outbox_on_reconnect_and_disconnect"
@@ -171,6 +178,7 @@ def test_the_table_has_the_six_rules_and_every_entrance_is_covered_somewhere() -
         "보내기·조회",
         "끊기",
         "관리 명령·admin",
+        "연결 목록",
     }
 
 
@@ -390,3 +398,38 @@ def test_status_prints_no_token_and_nothing_is_written(two_lines: Sites) -> None
     call_command("kit_mailbox", "status", "--tenant", "hanbit", stdout=out)
     assert token not in out.getvalue()
     assert before == list(MailConnection.unscoped(reason="시험 확인").values_list("pk", "status"))
+
+
+# --- 연결 목록 입구(GET /kit/mailbox/) ---
+
+LIST = "/kit/mailbox/"
+
+
+def test_the_list_shows_only_the_context_tenants_lines_without_secrets(two_lines: Sites) -> None:
+    reader = two_lines.staff("mailbox.read", name="reader")
+    answer = reader.get(LIST, headers=HANBIT)
+    assert answer.status_code == 200
+    (line,) = answer.json()["connections"]
+    assert set(line) == {"id", "provider", "address", "status", "reason", "scopes"}
+    assert (line["provider"], line["address"], line["status"]) == (
+        "microsoft",
+        "adele.vance@example.com",
+        "connected",
+    )
+    assert "Mail.Send" in line["scopes"]
+    with with_tenant(two_lines.hanbit):
+        row = MailConnection.objects.get()
+        assert line["id"] == row.pk
+        secrets = [row.refresh_token, row.access_token, row.live_account_key]
+    assert all(secret and secret not in answer.text for secret in secrets)
+    assert "cursors" not in answer.text and "live_account_key" not in answer.text
+    assert "bob@example" not in answer.text  # 다솜의 줄은 한빛 요청에 없다
+    other = two_lines.staff("mailbox.read", tenant=two_lines.dasom, name="reader")
+    (bob,) = other.get(LIST, headers=DASOM).json()["connections"]
+    assert bob["address"] == "bob@example.onmicrosoft.com"
+
+
+def test_the_list_needs_mailbox_read(two_lines: Sites) -> None:
+    manager_only = two_lines.staff("mailbox.manage", name="manager_only")
+    assert manager_only.get(LIST, headers=HANBIT).status_code == 403
+    assert Client().get(LIST, headers=HANBIT).status_code == 401

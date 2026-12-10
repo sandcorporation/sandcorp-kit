@@ -118,7 +118,9 @@ def check_endpoints(
     except KitConfigError as error:
         return [checks.Error(str(error), id="kit_mailbox.E003")]
     different = sorted(
-        name for name, url in changed.items() if url != HttpProvider.endpoints[name].rstrip("/")
+        name
+        for name, url in changed.items()
+        if conf.differs_from_default(name, url, HttpProvider.endpoints[name])
     )
     if not different or conf.fake_allowed():
         return []

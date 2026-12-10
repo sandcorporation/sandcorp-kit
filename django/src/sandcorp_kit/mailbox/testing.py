@@ -20,7 +20,8 @@
 `put_mail(account, folder, message_id=…, received_at=…, …)`(공급자 id 를 돌려준다)·
 `remove_mail`(delta 에 `@removed` 로 나온다)·`expire_delta(account, folder)`(그 폴더의 이전 시작점이
 모두 410 `syncStateNotFound`). `page_size` 는 delta 한 쪽의 메일 수. 읽기 요청 한 번을 바꾸는
-tamper: `read_status`(상태 하나 또는 차례로 쓸 목록 — 401·403·429·503 …), `network_down`,
+tamper: `read_status`(상태 하나 또는 차례로 쓸 목록 — 401·403·429·503 …), `graph_code`(그 오류의
+`error.code`), `network_down`,
 `read_fail`(요청을 받은 뒤 끊김). `delta_log` 는 delta 요청마다 `(폴더, 질의)`.
 """
 
@@ -352,6 +353,8 @@ class FakeProviders:
         in_reply_to: str | None = None,
         conversation_id: str = "AAQkAGI2TG93AAA=",
         subject: str = "상담 일정",
+        cc: tuple[str, ...] = (),
+        bcc: tuple[str, ...] = (),
     ) -> str:
         """보낸편지함(`sentitems`)에 메일 한 통을 바로 둔다 — 공급자 id 를 돌려준다."""
         self._mail_seq += 1
@@ -369,6 +372,8 @@ class FakeProviders:
                 "subject": subject,
                 "from": {"emailAddress": {"address": who.mail or who.upn}},
                 "toRecipients": [{"emailAddress": {"address": item}} for item in to],
+                "ccRecipients": [{"emailAddress": {"address": item}} for item in cc],
+                "bccRecipients": [{"emailAddress": {"address": item}} for item in bcc],
                 "receivedDateTime": stamp,
                 "sentDateTime": stamp,
                 "internetMessageHeaders": headers,
@@ -397,6 +402,12 @@ class FakeProviders:
             message_id=str(parsed.get("Message-ID") or f"<sent-{len(self.sent)}@example.com>"),
             sent_at=now(),
             to=recipients,
+            cc=tuple(
+                address
+                for _, address in email.utils.getaddresses(
+                    [str(v) for v in parsed.get_all("Cc", [])]
+                )
+            ),
             in_reply_to=str(parsed["In-Reply-To"]) if parsed["In-Reply-To"] else None,
             conversation_id=conversation,
             subject=str(parsed.get("Subject", "")),
@@ -420,6 +431,15 @@ class FakeProviders:
 
     def _down(self) -> bool:
         return bool(self.tamper.pop("network_down", False))
+
+    def _graph_error(self) -> dict[str, object]:
+        """Graph 오류 본문 — `tamper["graph_code"]` 가 있으면 그 `error.code`(없으면 기록본의
+        `ErrorAccessDenied`)."""
+        body = json.loads(json.dumps(self.recorded["send-error"]))
+        code = self.tamper.get("graph_code")
+        if isinstance(code, str):
+            body["error"]["code"] = code
+        return cast(dict[str, object], body)
 
     def _pop(self, name: str) -> object:
         """`tamper[name]` 한 번 쓰기 — 목록이면 앞에서 하나씩."""
@@ -573,6 +593,8 @@ class FakeProviders:
         raw = json.loads(request.body).get("raw", "")
         mime = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
         self.sent.append(SentMail(mime, headers["content-type"], who, "google"))
+        if self.tamper.pop("send_unreadable_reply", False):  # 보내졌는데 응답 본문을 못 읽는다
+            return FakeReply(200, {"Content-Type": "text/html"}, b"<html>ok</html>")
         return _reply(200, self.google["send"])
 
     def _gmail_error(self) -> object:
@@ -626,7 +648,7 @@ class FakeProviders:
         who = self._account_of(request)
         status = self._pop("send_status")
         if isinstance(status, int):
-            return _reply(status, self.recorded["send-error"], self.tamper.pop("retry_after", None))
+            return _reply(status, self._graph_error(), self.tamper.pop("retry_after", None))
         if who is None:
             return _reply(401, self.recorded["send-error"])
         headers = {name.lower(): value for name, value in request.headers}
@@ -647,7 +669,7 @@ class FakeProviders:
         who = self._account_of(request)
         status = self._pop("send_status")
         if isinstance(status, int):
-            return _reply(status, self.recorded["send-error"], self.tamper.pop("retry_after", None))
+            return _reply(status, self._graph_error(), self.tamper.pop("retry_after", None))
         if who is None:
             return _reply(401, self.recorded["send-error"])
         headers = {name.lower(): value for name, value in request.headers}
@@ -673,7 +695,7 @@ class FakeProviders:
             return FakeReply(fail="body")
         status = self._pop("read_status")
         if isinstance(status, int):
-            return _reply(status, self.recorded["send-error"], self.tamper.pop("retry_after", None))
+            return _reply(status, self._graph_error(), self.tamper.pop("retry_after", None))
         who = self._account_of(request)
         if who is None:
             return _reply(401, self.recorded["send-error"])

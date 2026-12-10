@@ -5,14 +5,28 @@
 from __future__ import annotations
 
 import urllib.parse
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import timedelta
+from typing import Any
 
 import pytest
+from django.conf import settings
+from django.test import override_settings
 
 from sandcorp_kit.core.clock import FixedClock
 from sandcorp_kit.core.context import with_tenant
-from sandcorp_kit.core.errors import NeedsHuman, NotFound, NotPermitted, Rejected, Transient
+from sandcorp_kit.core.errors import (
+    KitConfigError,
+    NeedsHuman,
+    NotFound,
+    NotPermitted,
+    Rejected,
+    Transient,
+)
+from sandcorp_kit.mailbox import conf
 from sandcorp_kit.mailbox.models import MailConnection
+from sandcorp_kit.mailbox.providers import FakeProvider
 from sandcorp_kit.mailbox.service import ensure_access, send_mime
 from sandcorp_kit.mailbox.states import CONNECTIONS
 from sandcorp_kit.mailbox.testing import FakeProviders
@@ -134,3 +148,59 @@ def test_other_tenants_connection_is_not_found(
     with with_tenant(sites.dasom), pytest.raises(NotFound):
         send_mime(mailbox, MIME)
     assert len(fakes.calls) == before
+
+
+@contextmanager
+def production(monkeypatch: pytest.MonkeyPatch, **mailbox: object) -> Iterator[None]:
+    """`DEBUG`·`DEMO_MODE`·`ALLOW_FAKE` 가 모두 꺼진 운영처럼 — 암호화 키 등은 시험 값 그대로 두고
+    「검토 환경 허용」만 끈다(`ENDPOINTS` 규칙이 보는 것은 그것뿐이다)."""
+    base: dict[str, Any] = dict(settings.SANDCORP_KIT)
+    base["MAILBOX"] = {**base.get("MAILBOX", {}), **mailbox}
+    monkeypatch.setattr(conf, "fake_allowed", lambda: False)
+    with override_settings(SANDCORP_KIT=base):
+        yield
+
+
+def test_production_with_endpoints_equal_to_the_defaults_still_refreshes_and_sends(
+    sites: Sites,
+    fakes: FakeProviders,
+    clock: FixedClock,
+    mailbox: MailConnection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    same = {name: f"{url}/" for name, url in FakeProvider.endpoints.items()}  # 끝 `/` 도 같은 값
+    clock.advance(3600)
+    with production(monkeypatch, ENDPOINTS=same), with_tenant(sites.hanbit):
+        assert ensure_access(mailbox)  # 갱신
+        assert send_mime(mailbox, MIME) is None  # 보내기
+    assert len(fakes.sent) == 1
+
+
+def test_production_refuses_endpoints_that_differ_from_the_defaults_on_refresh_and_send(
+    sites: Sites,
+    fakes: FakeProviders,
+    clock: FixedClock,
+    mailbox: MailConnection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = len(fakes.calls)
+    moved = {**FakeProvider.endpoints, "ms_login": "https://elsewhere.example"}
+    clock.advance(3600)  # 만료 — 갱신이 로그인 주소로 나간다
+    with (
+        production(monkeypatch, ENDPOINTS=moved),
+        with_tenant(sites.hanbit),
+        pytest.raises(KitConfigError),
+    ):
+        ensure_access(mailbox)
+    other = {**FakeProvider.endpoints, "graph": "https://elsewhere.example"}
+    with production(monkeypatch, ENDPOINTS=other), with_tenant(sites.hanbit):
+        fresh = ensure_access(MailConnection.objects.get())  # 기본 로그인 주소라 갱신은 된다
+        with pytest.raises(KitConfigError):
+            send_mime(mailbox, MIME)  # 보내기는 graph 주소를 바꿨다
+    assert fresh
+    assert (
+        [call.target for call in fakes.calls[calls:]]
+        == [  # 막힌 호출은 공급자로 나가지 않았다
+            call.target for call in fakes.calls[calls:] if "/token" in call.target
+        ]
+    )
