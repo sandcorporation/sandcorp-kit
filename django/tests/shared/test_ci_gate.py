@@ -5,6 +5,7 @@ import json
 import re
 import subprocess
 import sys
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from types import ModuleType
 
@@ -25,6 +26,36 @@ def _load() -> ModuleType:
 
 ci_gate = _load()
 ALL_GREEN = dict.fromkeys(ci_gate.JOBS, "success")
+
+
+@pytest.fixture(scope="module", autouse=True)
+def repo_graphs_once() -> Iterator[None]:
+    """실제 저장소의 그래프(모듈·데모·시험 파일 import)는 모듈마다 한 번만 훑는다.
+
+    시험마다 저장소 전체를 다시 훑으면(파일 수만큼 stat·glob) 모듈이 늘수록 본문 CPU 가 자란다.
+    첫 훑기 비용도 시험 본문이 아니라 이 setup 에서 치른다.
+    임시 트리(`root != ROOT`)는 그대로 훑는다.
+    """
+    patch = pytest.MonkeyPatch()
+    for name in ("module_graph", "example_graph", "tests_graph"):
+        real = getattr(ci_gate, name)
+        memo: dict[str, Mapping[str, frozenset[str]]] = {}
+
+        def cached(
+            root: Path = ROOT,
+            _real: Callable[[Path], Mapping[str, frozenset[str]]] = real,
+            _memo: dict[str, Mapping[str, frozenset[str]]] = memo,
+        ) -> Mapping[str, frozenset[str]]:
+            if root != ROOT:
+                return _real(root)
+            if "r" not in _memo:
+                _memo["r"] = _real(root)
+            return _memo["r"]
+
+        patch.setattr(ci_gate, name, cached)
+        cached()  # 훑기 비용을 setup 에서
+    yield
+    patch.undo()
 
 
 @pytest.mark.parametrize(
