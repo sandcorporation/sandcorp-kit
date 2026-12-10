@@ -12,7 +12,7 @@ from sandcorp_kit.audit.context import audit_context, current_audit_context
 from sandcorp_kit.audit.record import record_change
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import current_tenant
-from sandcorp_kit.core.errors import Conflict, KitConfigError, KitError, NotFound, NotPermitted
+from sandcorp_kit.core.errors import Conflict, KitError, NotFound, NotPermitted
 from sandcorp_kit.core.models import Tenant
 from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.perm.check import require
@@ -288,8 +288,8 @@ def _revoke_after_commit(
         meta: dict[str, object] = {"team_id": team_id, "revoke": "ok"}
         try:
             client.auth_revoke(token)
-        except (KitError, KitConfigError) as error:
-            code = error.code if isinstance(error, KitError) else "config"
+        except Exception as error:  # 어댑터 버그(`AttributeError` 등)도 감사를 건너뛰게 하지 않는다
+            code = error.code if isinstance(error, KitError) else type(error).__name__
             ops_log.warning("Slack 토큰 폐기에 실패했다 — 끊기는 끝났다 reason=%s", code)
             meta.update(revoke="failed", revoke_error=code)
         with audit_context(principal, inherit=inherit):

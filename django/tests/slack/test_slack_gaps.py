@@ -135,6 +135,29 @@ def test_a_failed_revoke_does_not_stop_the_disconnect_and_is_recorded(
     assert done.meta["revoke_error"] == getattr(error, "code", code)
 
 
+def test_an_adapter_without_auth_revoke_still_leaves_the_audit_with_the_class_name(
+    hanbit: Tenant,
+    recorder: Recorder,
+    monkeypatch: pytest.MonkeyPatch,
+    django_capture_on_commit_callbacks: Any,
+) -> None:
+    """앱이 직접 만든 어댑터에 `auth_revoke` 가 없어 `AttributeError` 가 나도 감사는 남는다."""
+    from sandcorp_kit.slack import slots
+
+    class Old:  # `auth_revoke` 가 없는 옛 어댑터
+        pass
+
+    space = connect(hanbit)
+    monkeypatch.setattr(slots.api, "resolve", lambda *a, **k: Old())
+    with django_capture_on_commit_callbacks(execute=True):
+        assert manager(hanbit).post(DISCONNECT, headers=tenant_header(hanbit)).status_code == 200
+    assert _installation(space.installation.pk).status == "disconnected"
+    (done,) = _revoked()
+    assert done.meta["revoke"] == "failed"
+    assert done.meta["revoke_error"] == "AttributeError"
+    assert TOKEN not in str(done.meta) and "auth_revoke" not in str(done.meta)
+
+
 def test_a_connection_that_needs_reconnect_is_not_revoked_again(
     hanbit: Tenant, recorder: Recorder, django_capture_on_commit_callbacks: Any
 ) -> None:

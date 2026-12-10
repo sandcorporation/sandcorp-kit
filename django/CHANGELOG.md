@@ -565,4 +565,4 @@ slack 빈 곳 셋(#351·#352·#364) — 깨지는 변경 없음. 기본값은 �
   | 처리기를 감싸 `Rejected` 로 본인 답을 내고 처리기 효과를 되살림 | `CardResult(state, reply)` |
   | 눌려도 안 바뀌는 단추의 `chat.update` 를 막으려 처리기를 감싸 가짜 만료 | `UNCHANGED` |
   | `replies.NO_ACCOUNT` 등 모듈 상수 바꿔치기 | `SLACK["TEXTS"]` |
-- 새 설정: `TEXTS`·`CARD_EXPIRES_AFTER`. 새 상태·이름: Outbox `slack.reply`, `last_error=card_expired`, 감사 `slack.card_expired`, 보안 기록 `slack.unknown_team` 의 `reason=disconnected`, 점검 `kit_slack.E004`·`E005`.
+- 새 설정: `TEXTS`·`CARD_EXPIRES_AFTER`. 새 상태·이름: Outbox `slack.reply`, `last_error=card_expired`, 감사 `slack.card_expired`·`slack.token_revoked`(`meta.revoke` `ok`·`failed`, `meta.revoke_error`)와 `slack.disconnected` 의 `meta.revoke`(`scheduled`·`skipped`), 보안 기록 `slack.unknown_team` 의 `reason=disconnected`, 점검 `kit_slack.E004`·`E005`.
