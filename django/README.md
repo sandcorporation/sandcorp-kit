@@ -55,6 +55,7 @@ urlpatterns = [
 | `storage.http` | S3 면 `s3` | `api.add_router("kit/storage/", router(current_principal))` |
 | `sheets.http` | `sheets` | `api.add_router("kit/sheets/", router(current_principal))` |
 | `inquiry.http` | — | `api.add_router("kit/inquiry/", router(current_principal))` |
+| `slack.http` | — | `api.add_router("kit/slack/", router(current_principal))`(단추 받기 `interactivity/`·이벤트 받기 `events/` — 서명이 인증) |
 | `commerce.http` | — | `api.add_router("kit/commerce/", router(current_principal))` |
 | `documents.http` | `documents` | `api.add_router("kit/documents/", router(current_principal))`(서명 길 포함) |
 | `payments.http` | — | `api.add_router("kit/payments/", router(current_principal))` · `api.add_router("kit/payments/webhooks/", webhook_router())` |

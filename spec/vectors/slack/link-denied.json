@@ -1,0 +1,223 @@
+{
+  "vector": "slack/link-denied",
+  "spec": "spec/modules/slack.md#사람-잇기",
+  "description": "interactivity 처리기의 사람 잇기 — Slack 사용자(users.info) + 테넌트 멤버 → 이어짐, 또는 거부 이유와 그 사람에게만 보이는 글. wrong_team·no_member·ambiguous 는 같은 글이라 계정 유무·인원이 새지 않는다",
+  "fixtures": {
+    "tenants": [
+      "hanbit",
+      "dasom"
+    ],
+    "installation": {
+      "tenant": "hanbit",
+      "team_id": "T0001",
+      "channel": "C0001",
+      "slack_user_id": "U0001"
+    }
+  },
+  "cases": [
+    {
+      "name": "one_active_member_is_linked",
+      "slack_user": {
+        "email": "teacher@school.test"
+      },
+      "members": [
+        {
+          "email": "teacher@school.test"
+        }
+      ],
+      "expect": {
+        "linked": true
+      }
+    },
+    {
+      "name": "email_match_ignores_case",
+      "slack_user": {
+        "email": "teacher@school.test"
+      },
+      "members": [
+        {
+          "email": "Teacher@School.test"
+        }
+      ],
+      "expect": {
+        "linked": true
+      }
+    },
+    {
+      "name": "user_of_another_workspace",
+      "slack_user": {
+        "email": "teacher@school.test"
+      },
+      "user_team": "T7777",
+      "members": [
+        {
+          "email": "teacher@school.test"
+        }
+      ],
+      "expect": {
+        "reason": "wrong_team",
+        "ephemeral": "연결된 계정이 없습니다."
+      }
+    },
+    {
+      "name": "restricted_guest",
+      "slack_user": {
+        "email": "teacher@school.test",
+        "restricted": true
+      },
+      "members": [
+        {
+          "email": "teacher@school.test"
+        }
+      ],
+      "expect": {
+        "reason": "guest",
+        "ephemeral": "게스트 계정으로는 이 단추를 쓸 수 없습니다."
+      }
+    },
+    {
+      "name": "ultra_restricted_guest",
+      "slack_user": {
+        "email": "teacher@school.test",
+        "ultra_restricted": true
+      },
+      "members": [
+        {
+          "email": "teacher@school.test"
+        }
+      ],
+      "expect": {
+        "reason": "guest",
+        "ephemeral": "게스트 계정으로는 이 단추를 쓸 수 없습니다."
+      }
+    },
+    {
+      "name": "deactivated_slack_user",
+      "slack_user": {
+        "email": "teacher@school.test",
+        "deleted": true
+      },
+      "members": [
+        {
+          "email": "teacher@school.test"
+        }
+      ],
+      "expect": {
+        "reason": "guest",
+        "ephemeral": "게스트 계정으로는 이 단추를 쓸 수 없습니다."
+      }
+    },
+    {
+      "name": "bot_user",
+      "slack_user": {
+        "email": "teacher@school.test",
+        "bot": true
+      },
+      "members": [
+        {
+          "email": "teacher@school.test"
+        }
+      ],
+      "expect": {
+        "reason": "guest",
+        "ephemeral": "게스트 계정으로는 이 단추를 쓸 수 없습니다."
+      }
+    },
+    {
+      "name": "private_email",
+      "slack_user": {
+        "email": null
+      },
+      "members": [
+        {
+          "email": "teacher@school.test"
+        }
+      ],
+      "expect": {
+        "reason": "no_member",
+        "ephemeral": "연결된 계정이 없습니다."
+      }
+    },
+    {
+      "name": "email_not_a_member",
+      "slack_user": {
+        "email": "teacher@school.test"
+      },
+      "members": [
+        {
+          "email": "someone@school.test"
+        }
+      ],
+      "expect": {
+        "reason": "no_member",
+        "ephemeral": "연결된 계정이 없습니다."
+      }
+    },
+    {
+      "name": "suspended_membership",
+      "slack_user": {
+        "email": "teacher@school.test"
+      },
+      "members": [
+        {
+          "email": "teacher@school.test",
+          "membership": "suspended"
+        }
+      ],
+      "expect": {
+        "reason": "no_member",
+        "ephemeral": "연결된 계정이 없습니다."
+      }
+    },
+    {
+      "name": "inactive_user",
+      "slack_user": {
+        "email": "teacher@school.test"
+      },
+      "members": [
+        {
+          "email": "teacher@school.test",
+          "user_active": false
+        }
+      ],
+      "expect": {
+        "reason": "no_member",
+        "ephemeral": "연결된 계정이 없습니다."
+      }
+    },
+    {
+      "name": "member_of_another_tenant_only",
+      "slack_user": {
+        "email": "teacher@school.test"
+      },
+      "members": [
+        {
+          "email": "teacher@school.test",
+          "tenant": "dasom"
+        }
+      ],
+      "expect": {
+        "reason": "no_member",
+        "ephemeral": "연결된 계정이 없습니다."
+      }
+    },
+    {
+      "name": "two_members_same_email",
+      "slack_user": {
+        "email": "teacher@school.test"
+      },
+      "members": [
+        {
+          "email": "teacher@school.test"
+        },
+        {
+          "email": "TEACHER@school.test"
+        }
+      ],
+      "expect": {
+        "reason": "ambiguous",
+        "ephemeral": "연결된 계정이 없습니다."
+      }
+    }
+  ]
+}

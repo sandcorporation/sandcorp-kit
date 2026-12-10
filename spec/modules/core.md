@@ -1248,3 +1248,13 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 |---|---|---|
 | `csrf_failed` | `http` | 문의 접수 `session_csrf` — 세션 쿠키가 실린 요청이 CSRF 검사를 못 지났다(`NotPermitted`, 403) — `test_inquiry_entrances.py` |
 | `invalid_signature` | `webhook` | notify 결과 웹훅 `receive_solapi` — 서명이 없거나 틀리거나 낡았다(`Unauthenticated`, 401) — `test_notify_solapi.py` |
+| `invalid_signature` | `webhook` | slack interactivity `signing.verify` — 서명이 틀렸다(`Unauthenticated`, 401) — `test_vectors_slack.py` |
+| `signature_expired` | `webhook` | slack interactivity `signing.verify` — 요청 시각이 ±300초 밖이다(`Unauthenticated`, 401) — `test_vectors_slack.py` |
+| `team_taken` | `http` | slack `store_installation` — 그 team 을 다른 테넌트가 연결 중이다(`Conflict`) — `test_slack_install.py`, 콜백은 `test_slack_oauth.py` |
+| `already_connected` | `http` | slack `store_installation` — 이 테넌트에 다른 team 이 연결돼 있다(`Conflict`) — `test_slack_install.py` |
+| `slack_user_required` | `http` | slack `install.start` — 설치는 테넌트의 사용자가 시작한다(`NotPermitted`, 403) — `test_slack_oauth.py` |
+| `slack_tenant` | `http` | slack `service.disconnect` — 다른 테넌트에서 받은 주체다(`NotPermitted`, 403) — `test_slack_oauth.py` |
+| `slack_not_connected` | `http` | slack `service.disconnect` — 끊을 연결된 설치가 없다(`NotFound`, 404) — `test_slack_oauth.py` |
+| `slack_auth_invalid` | `http` | fake Slack `invalid_auth` — 봇 토큰이 무효다(`NotPermitted`) — `test_slack_install.py` |
+| `slack_channel` | `http` | fake Slack `channel_not_found`·`not_in_channel`(`Rejected`) — `test_slack_install.py` |
+| `slack_error` | `http` | fake Slack `message_not_found`·`user_not_found`(`Rejected`) — `test_slack_install.py` |

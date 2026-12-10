@@ -80,6 +80,12 @@
 | `auth/cimd-fetch.json` | CIMD 문서 받기 — SSRF 방어와 문서 검사 사유 | `django/tests/auth/test_vectors_auth_cimd.py` |
 | `mcp/2025-11-25/transport.json` | MCP 전송 — 판 협상·202·405·배치·판 헤더·Origin·`aud`·413, 도구 목록 거르기·호출, 403 의 바깥 스코프 이름 | `django/tests/mcp/test_vectors_mcp.py` |
 | `mcp/2025-11-25/model-tools.json` | 모델 도구 — keyset cursor(NULL 끝·위조·다른 쿼리)·쓰기 허용 목록·테넌트 격리·`confirm_token`(인자·사용자 결속, 300초, 1회) | `django/tests/mcp/test_vectors_mcp_model_tools.py` |
+| `slack/signature.json` | Slack v0 서명 — 맞음·틀림·±300초 창 경계·머리 없음/모양 틀림(키·시각·본문·`valid_now` 서명은 Slack 공식 문서 예시 그대로, 나머지 서명은 거기서 파생) | `django/tests/slack/test_vectors_slack.py` |
+| `slack/transitions.json` | SlackInstallation 전이표 `as_table()` | `django/tests/slack/test_slack_oauth.py` |
+| `slack/block-actions.json` | interactivity `block_actions` → 테넌트(`team.id` 로만)·Outbox 한 줄·무시·거부 | `django/tests/slack/test_vectors_slack.py` |
+| `slack/link-denied.json` | 사람 잇기 — 이어짐 또는 거부 이유·본인에게만 보이는 글(계정 유무를 가르지 않음) | `django/tests/slack/test_slack_denials.py` |
+| `slack/events.json` | Events 입구 — 앱 제거·봇 토큰 폐기는 `needs_reconnect`(재전송은 한 번), 사용자 토큰 폐기·그 밖 사건·설치 전 사건·모르는 team 은 변화 없음 | `django/tests/slack/test_slack_invalid.py` |
+| `slack/card-delivery.json` | 카드 게시 재시도 표(일시 오류 8번째 `dead`·채널 오류 곧바로 `dead`)와 다시 그리기 순번(옛 `seq` 건너뜀) | `django/tests/slack/test_slack_cards.py` |
 
 ### `core/tenant-isolation.json`
 
@@ -222,6 +228,22 @@ MCP 벡터는 규격 판 폴더(`mcp/<판>/`) 아래에 둔다 — `vector` 값�
 
 걸음의 `expect`: `error_code`·`fields`(JSON-RPC 오류와 `data.fields`), `tool_error`(`isError: true` 의 `error`),
 `ids`·`next`(목록 항목의 예약 이름 순서, `next_cursor` 가 있는지), `structured`(`structuredContent` 에 들어 있어야 할 부분). `null` 인 키는 보지 않는다.
+
+### `slack/signature.json`
+
+`fixtures.signing_secret`. 사례: `body`(원본 본문 문자열)·`timestamp`·`signature`(머리 값, 없으면 그 머리가 없는 요청)·`now`(시계, epoch 초). `expect`: `{"ok": true}` 또는 `{"error": <code>, "status": <HTTP>}`. 키·시각·본문과 `valid_now` 의 서명은 Slack 공식 문서(Verifying requests from Slack)의 예시 그대로이고, 다른 사례의 서명은 그 본문·키에서 파생했다(`wrong_secret` 은 다른 키로 계산).
+
+### `slack/block-actions.json`
+
+`fixtures`: `tenants`(slug 목록)·`installations`(`tenant`·`team_id`). 사례: `payload`(객체 — 실행기가 `payload=<JSON>` 폼 본문으로 서명해 보낸다) 또는 `raw_payload`(문자열 그대로). `expect`: `outbox`(`null` 또는 `{topic, tenant, idempotency_key, payload}` 한 줄)·`absent`(Outbox 행 어디에도 없어야 할 글자)·`security`(남아야 할 보안 기록 action)·`error`+`status`(거부). 응답은 늘 빈 본문 200 이고 오류일 때만 위 `error`.
+
+### `slack/link-denied.json`
+
+`fixtures`: `tenants`·`installation`(`tenant`·`team_id`·`channel`·`slack_user_id`). 사례: `slack_user`(`users.info` 가 줄 사용자: `email`(없으면 null)·`restricted`·`ultra_restricted`·`deleted`·`bot`)·`user_team`(눌린 본문의 `user.team_id`, 기본 설치 team)·`members`(앱 쪽 멤버: `email`·`tenant`(기본 `hanbit`)·`membership`(기본 `active`)·`user_active`(기본 참)). `expect`: `{"linked": true}`(처리기 한 번) 또는 `{"reason", "ephemeral"}`(처리기 0회·`slack.link_denied` 의 `meta.reason`·누른 사람에게만 보이는 글 하나).
+
+### `slack/card-delivery.json`
+
+`fixtures`: `tenant`·`team_id`·`channel`·`channels_without_the_bot`(fake 에서 봇이 들지 않은 채널)·`target_id`. `post` 사례: `channel`(카드를 올릴 채널)·`runs`(워커를 돌리는 횟수, 매번 Outbox 의 `due_at` 을 당긴다)·`transient_failures`(앞 몇 번의 Slack 호출이 `ratelimited` 로 실패하나). `expect`: Outbox 줄의 `status`·`attempts`, 카드에 `ts` 가 생겼나 `posted`, 있으면 `error`(줄의 `last_error` 에 든 Slack 오류 이름). `draw` 사례: `drawn_seq`(이미 그린 순번)·`seq`(처리하는 줄의 순번). `expect`: `updated`(`chat.update` 를 불렀나)·`drawn_seq`(처리 뒤 값).
 
 ### `commerce/request-bodies.json`·`payments/request-bodies.json`
 

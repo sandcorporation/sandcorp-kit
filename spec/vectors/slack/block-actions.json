@@ -1,0 +1,445 @@
+{
+  "vector": "slack/block-actions",
+  "spec": "spec/modules/slack.md#받기",
+  "description": "서명이 맞는 interactivity 본문(`payload=<JSON>`) → 테넌트(team.id 로만 결정)·Outbox 한 줄 또는 무시·거부. 응답은 늘 빈 본문 200 이다",
+  "fixtures": {
+    "tenants": [
+      "hanbit",
+      "dasom"
+    ],
+    "installations": [
+      {
+        "tenant": "hanbit",
+        "team_id": "T0001"
+      },
+      {
+        "tenant": "dasom",
+        "team_id": "T0002"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "card_button_enqueues_one_row",
+      "payload": {
+        "type": "block_actions",
+        "team": {
+          "id": "T0001",
+          "domain": "school"
+        },
+        "user": {
+          "id": "U0001",
+          "team_id": "T0001",
+          "username": "teacher"
+        },
+        "api_app_id": "A0APP",
+        "token": "verification-token-is-never-copied",
+        "container": {
+          "type": "message",
+          "message_ts": "1700000000.000001",
+          "channel_id": "C0001"
+        },
+        "trigger_id": "trigger-1",
+        "response_url": "https://hooks.example.test/actions/T0001/1/x",
+        "channel": {
+          "id": "C0001",
+          "name": "general"
+        },
+        "message": {
+          "type": "message",
+          "ts": "1700000000.000001"
+        },
+        "actions": [
+          {
+            "action_id": "demo:approve",
+            "block_id": "b1",
+            "type": "button",
+            "value": "ignored",
+            "action_ts": "1700000001.000100"
+          }
+        ]
+      },
+      "expect": {
+        "outbox": {
+          "topic": "slack.interaction",
+          "tenant": "hanbit",
+          "idempotency_key": "slack:T0001:trigger-1",
+          "payload": {
+            "team_id": "T0001",
+            "user": {
+              "id": "U0001",
+              "team_id": "T0001"
+            },
+            "channel": {
+              "id": "C0001"
+            },
+            "message": {
+              "ts": "1700000000.000001"
+            },
+            "action_id": "demo:approve",
+            "trigger_id": "trigger-1"
+          }
+        }
+      }
+    },
+    {
+      "name": "secrets_and_button_value_are_not_copied",
+      "payload": {
+        "type": "block_actions",
+        "team": {
+          "id": "T0001",
+          "domain": "school"
+        },
+        "user": {
+          "id": "U0001",
+          "team_id": "T0001",
+          "username": "teacher"
+        },
+        "api_app_id": "A0APP",
+        "token": "verification-token-is-never-copied",
+        "container": {
+          "type": "message",
+          "message_ts": "1700000000.000001",
+          "channel_id": "C0001"
+        },
+        "trigger_id": "trigger-1",
+        "response_url": "https://hooks.example.test/actions/T0001/1/x",
+        "channel": {
+          "id": "C0001",
+          "name": "general"
+        },
+        "message": {
+          "type": "message",
+          "ts": "1700000000.000001"
+        },
+        "actions": [
+          {
+            "action_id": "demo:approve",
+            "block_id": "b1",
+            "type": "button",
+            "value": "ignored",
+            "action_ts": "1700000001.000100"
+          }
+        ]
+      },
+      "expect": {
+        "outbox": {
+          "topic": "slack.interaction",
+          "tenant": "hanbit",
+          "idempotency_key": "slack:T0001:trigger-1",
+          "payload": {
+            "team_id": "T0001",
+            "user": {
+              "id": "U0001",
+              "team_id": "T0001"
+            },
+            "channel": {
+              "id": "C0001"
+            },
+            "message": {
+              "ts": "1700000000.000001"
+            },
+            "action_id": "demo:approve",
+            "trigger_id": "trigger-1"
+          }
+        },
+        "absent": [
+          "verification-token-is-never-copied",
+          "hooks.example.test",
+          "ignored"
+        ]
+      }
+    },
+    {
+      "name": "two_teams_tenant_follows_team_id",
+      "payload": {
+        "type": "block_actions",
+        "team": {
+          "id": "T0002"
+        },
+        "user": {
+          "id": "U0002",
+          "team_id": "T0002"
+        },
+        "api_app_id": "A0APP",
+        "token": "verification-token-is-never-copied",
+        "container": {
+          "type": "message",
+          "message_ts": "1700000000.000001",
+          "channel_id": "C0001"
+        },
+        "trigger_id": "trigger-1",
+        "response_url": "https://hooks.example.test/actions/T0001/1/x",
+        "channel": {
+          "id": "C0001",
+          "name": "general"
+        },
+        "message": {
+          "type": "message",
+          "ts": "1700000000.000001"
+        },
+        "actions": [
+          {
+            "action_id": "demo:approve",
+            "block_id": "b1",
+            "type": "button",
+            "value": "ignored",
+            "action_ts": "1700000001.000100"
+          }
+        ]
+      },
+      "expect": {
+        "outbox": {
+          "topic": "slack.interaction",
+          "tenant": "dasom",
+          "idempotency_key": "slack:T0002:trigger-1",
+          "payload": {
+            "team_id": "T0002",
+            "user": {
+              "id": "U0002",
+              "team_id": "T0002"
+            },
+            "channel": {
+              "id": "C0001"
+            },
+            "message": {
+              "ts": "1700000000.000001"
+            },
+            "action_id": "demo:approve",
+            "trigger_id": "trigger-1"
+          }
+        }
+      }
+    },
+    {
+      "name": "unknown_team_is_dropped_with_security_record",
+      "payload": {
+        "type": "block_actions",
+        "team": {
+          "id": "T9999"
+        },
+        "user": {
+          "id": "U0001",
+          "team_id": "T0001",
+          "username": "teacher"
+        },
+        "api_app_id": "A0APP",
+        "token": "verification-token-is-never-copied",
+        "container": {
+          "type": "message",
+          "message_ts": "1700000000.000001",
+          "channel_id": "C0001"
+        },
+        "trigger_id": "trigger-1",
+        "response_url": "https://hooks.example.test/actions/T0001/1/x",
+        "channel": {
+          "id": "C0001",
+          "name": "general"
+        },
+        "message": {
+          "type": "message",
+          "ts": "1700000000.000001"
+        },
+        "actions": [
+          {
+            "action_id": "demo:approve",
+            "block_id": "b1",
+            "type": "button",
+            "value": "ignored",
+            "action_ts": "1700000001.000100"
+          }
+        ]
+      },
+      "expect": {
+        "outbox": null,
+        "security": "slack.unknown_team"
+      }
+    },
+    {
+      "name": "view_submission_is_ignored",
+      "payload": {
+        "type": "view_submission",
+        "team": {
+          "id": "T0001"
+        }
+      },
+      "expect": {
+        "outbox": null
+      }
+    },
+    {
+      "name": "modal_button_without_message_is_ignored",
+      "payload": {
+        "type": "block_actions",
+        "team": {
+          "id": "T0001",
+          "domain": "school"
+        },
+        "user": {
+          "id": "U0001",
+          "team_id": "T0001",
+          "username": "teacher"
+        },
+        "api_app_id": "A0APP",
+        "token": "verification-token-is-never-copied",
+        "container": {
+          "type": "message",
+          "message_ts": "1700000000.000001",
+          "channel_id": "C0001"
+        },
+        "trigger_id": "trigger-1",
+        "response_url": "https://hooks.example.test/actions/T0001/1/x",
+        "actions": [
+          {
+            "action_id": "demo:approve",
+            "block_id": "b1",
+            "type": "button",
+            "value": "ignored",
+            "action_ts": "1700000001.000100"
+          }
+        ]
+      },
+      "expect": {
+        "outbox": null
+      }
+    },
+    {
+      "name": "missing_trigger_id",
+      "payload": {
+        "type": "block_actions",
+        "team": {
+          "id": "T0001",
+          "domain": "school"
+        },
+        "user": {
+          "id": "U0001",
+          "team_id": "T0001",
+          "username": "teacher"
+        },
+        "api_app_id": "A0APP",
+        "token": "verification-token-is-never-copied",
+        "container": {
+          "type": "message",
+          "message_ts": "1700000000.000001",
+          "channel_id": "C0001"
+        },
+        "response_url": "https://hooks.example.test/actions/T0001/1/x",
+        "channel": {
+          "id": "C0001",
+          "name": "general"
+        },
+        "message": {
+          "type": "message",
+          "ts": "1700000000.000001"
+        },
+        "actions": [
+          {
+            "action_id": "demo:approve",
+            "block_id": "b1",
+            "type": "button",
+            "value": "ignored",
+            "action_ts": "1700000001.000100"
+          }
+        ]
+      },
+      "expect": {
+        "error": "invalid_args",
+        "status": 400
+      }
+    },
+    {
+      "name": "missing_team",
+      "payload": {
+        "type": "block_actions",
+        "user": {
+          "id": "U0001",
+          "team_id": "T0001",
+          "username": "teacher"
+        },
+        "api_app_id": "A0APP",
+        "token": "verification-token-is-never-copied",
+        "container": {
+          "type": "message",
+          "message_ts": "1700000000.000001",
+          "channel_id": "C0001"
+        },
+        "trigger_id": "trigger-1",
+        "response_url": "https://hooks.example.test/actions/T0001/1/x",
+        "channel": {
+          "id": "C0001",
+          "name": "general"
+        },
+        "message": {
+          "type": "message",
+          "ts": "1700000000.000001"
+        },
+        "actions": [
+          {
+            "action_id": "demo:approve",
+            "block_id": "b1",
+            "type": "button",
+            "value": "ignored",
+            "action_ts": "1700000001.000100"
+          }
+        ]
+      },
+      "expect": {
+        "error": "invalid_args",
+        "status": 400
+      }
+    },
+    {
+      "name": "missing_actions",
+      "payload": {
+        "type": "block_actions",
+        "team": {
+          "id": "T0001",
+          "domain": "school"
+        },
+        "user": {
+          "id": "U0001",
+          "team_id": "T0001",
+          "username": "teacher"
+        },
+        "api_app_id": "A0APP",
+        "token": "verification-token-is-never-copied",
+        "container": {
+          "type": "message",
+          "message_ts": "1700000000.000001",
+          "channel_id": "C0001"
+        },
+        "trigger_id": "trigger-1",
+        "response_url": "https://hooks.example.test/actions/T0001/1/x",
+        "channel": {
+          "id": "C0001",
+          "name": "general"
+        },
+        "message": {
+          "type": "message",
+          "ts": "1700000000.000001"
+        },
+        "actions": []
+      },
+      "expect": {
+        "error": "invalid_args",
+        "status": 400
+      }
+    },
+    {
+      "name": "payload_is_not_json",
+      "raw_payload": "{not json",
+      "expect": {
+        "error": "invalid_args",
+        "status": 400
+      }
+    },
+    {
+      "name": "payload_is_not_an_object",
+      "raw_payload": "[1,2]",
+      "expect": {
+        "error": "invalid_args",
+        "status": 400
+      }
+    }
+  ]
+}

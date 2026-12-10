@@ -104,7 +104,8 @@ class Command(BaseCommand):
         from public import conf, seedstamp  # 앱 사이 순환을 피해 늦게 부른다
 
         first = not Tenant.objects.filter(slug=TENANT_SLUG).exists()
-        seed(TENANT_SLUG, TENANT_NAME, options["password"], today=conf.seed_day())
+        tenant = seed(TENANT_SLUG, TENANT_NAME, options["password"], today=conf.seed_day())
+        _seed_slack(tenant)
         if first and conf.enabled():  # 빈 DB 에 깐 시드는 이 코드의 판 — 있던 DB 는 그대로
             seedstamp.record()
         self.stdout.write(f"demo_seed: {TENANT_SLUG} 직원 {len(STAFF)}명, 예약 {len(BOOKINGS)}건")
@@ -144,6 +145,23 @@ def seed(slug: str, name: str, password: str, *, today: date | None = None) -> T
             _seed_summary(tenant)
             _seed_usage(tenant)
     return tenant
+
+
+def _seed_slack(tenant: Tenant) -> None:
+    """한빛이 Slack 작업 공간 하나(가짜 team·토큰)를 연결한 상태 — 관리 화면·`kit_slack status` 가
+    빈 표가 아니게. 이 토큰은 어느 Slack 에도 없다. 설치 줄이 하나라도 있으면 건너뛴다."""
+    from sandcorp_kit.slack import service as slack
+    from sandcorp_kit.slack.models import SlackInstallation
+
+    if SlackInstallation.objects.filter(tenant=tenant).exists():
+        return
+    with with_tenant(tenant):
+        slack.store_installation(
+            tenant,
+            team_id="T0HANBIT01",
+            bot_token="xoxb-demo-not-a-real-token",
+            bot_user_id="U0HANBITBOT",
+        )
 
 
 def _seed_bookings(tenant: Tenant, today: date | None = None) -> None:

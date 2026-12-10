@@ -130,6 +130,7 @@ COMBOS = {
             "sandcorp_kit.mailbox",
             "sandcorp_kit.mcp",
             "sandcorp_kit.notify",
+            "sandcorp_kit.slack",
         ),
         ("session",),
         (
@@ -151,6 +152,7 @@ COMBOS = {
             "sandcorp_kit.mailbox.http",
             "sandcorp_kit.mcp.http",
             "sandcorp_kit.notify.http",
+            "sandcorp_kit.slack.http",
         ),
         # `auth.http` 의 소셜 로그인이 `auth` extra(pyjwt)를 쓴다. `mcp.http` 는 pydantic(ninja 가
         # 데려온다)·pyjwt 만 쓴다.
@@ -180,6 +182,11 @@ def run(name: str) -> None:
     if {"sandcorp_kit.storage", "sandcorp_kit.payments"} & set(combo.apps) or name == "privacy":
         # 파일 저장소·결제의 기본 어댑터는 fake 다(실제 어댑터는 앱이 고른다)
         kit["ALLOW_FAKE"] = True
+    if "sandcorp_kit.slack" in combo.apps:  # kit_slack.E001 — 필수 설정(문서 예시 값)
+        kit["SLACK"] = {
+            "SIGNING_SECRET": "8f742231b10e8888abcd99yyyzzz85a5",
+            "REDIRECT_URI": "https://app.example.test/kit/slack/oauth/callback/",
+        }
     # 기본 메일 연결은 구독자 메일 가드(kit_core.E141). 6.1 은 MAILERS, 그 전은 EMAIL_BACKEND.
     guarded = "sandcorp_kit.core.mail.GuardedBackend"
     mail: dict[str, object] = (

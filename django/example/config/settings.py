@@ -31,6 +31,7 @@ INSTALLED_APPS = [
     "sandcorp_kit.privacy",
     "sandcorp_kit.inquiry",
     "sandcorp_kit.mailbox",
+    "sandcorp_kit.slack",
     "booking",
     "public",
 ]
@@ -136,6 +137,15 @@ SANDCORP_KIT = {
         "REDIRECT_URI": "https://demo.example.com/kit/mailbox/oauth/callback/",
         "RETURN_URL": "https://demo.example.com/settings/mailbox",
         "STATE_TTL": "10m",
+    },
+    # Slack 연결·카드(spec/modules/slack.md). 서명 키는 문서 예시 값 — 실제 키는 배포가 정한다.
+    "SLACK": {
+        "SIGNING_SECRET": os.environ.get(
+            "KIT_SLACK_SIGNING_SECRET", "8f742231b10e8888abcd99yyyzzz85a5"
+        ),
+        # Slack 앱에 등록하는 콜백 주소 — 데모 도메인은 자리 값이다.
+        "REDIRECT_URI": "https://demo.example.com/kit/slack/oauth/callback/",
+        "RETURN_URL": "/settings/slack",
     },
     "EMAIL_BACKEND": "django.core.mail.backends.console.EmailBackend",
     # 관리자 로그인(spec/modules/auth.md). 재설정 메일은 콘솔로 나간다.
