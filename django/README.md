@@ -78,6 +78,17 @@ urlpatterns = [
 
 규약은 `spec/modules/core.md` 「HTTP(django-ninja)」, 0.9 에서 올리는 법은 `CHANGELOG.md` 0.10.0.
 
+## AI — Anthropic 을 API 키 없이
+
+`ai.provider` 의 `anthropic` 계정은 `API_KEY` 대신 `FEDERATION`(workload identity federation)으로 부를 수 있다. 설정 칸·교환·캐시·401 재시도는 [`spec/modules/ai.md` 「FEDERATION」](../spec/modules/ai.md#federation).
+
+### Anthropic 쪽 준비
+
+1. issuer 등록 — 발급자의 OIDC discovery 주소를 Console 에 등록한다.
+2. 서비스 계정(`svac_…`)을 만든다.
+3. `workspace:developer` 규칙을 만든다 — subject·audience 매처를 건다(`fdrl_…`).
+4. `RULE_ID`·`ORGANIZATION_ID`·발급자 `CLIENT_ID`/`CLIENT_SECRET` 을 env 로 받아 `OPTIONS.FEDERATION` 에 넣고 `API_KEY` 는 지운다.
+
 ## 상태 백엔드
 
 리프레시 토큰·이름 붙은 잠금·휘발 캐시를 어디에 둘지 고른다. Django 설정 이름이고 Django `CACHES` 는 따르지 않는다.

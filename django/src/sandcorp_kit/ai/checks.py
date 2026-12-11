@@ -13,10 +13,11 @@ from typing import cast
 from django.apps import AppConfig
 from django.core.checks import CheckMessage, Error, register
 
+from sandcorp_kit.ai import federation
 from sandcorp_kit.ai.budget import ai_settings
 from sandcorp_kit.ai.slots import llm_provider
 from sandcorp_kit.core.ext import SlotMisconfigured, UnknownKey
-from sandcorp_kit.core.ext.boundary import choose
+from sandcorp_kit.core.ext.boundary import accounts_of, choose
 from sandcorp_kit.usage import pricing
 
 # 월 예산이 사용량 모듈로 옮겨 가며 없어진 `AI` 설정 키와 새 자리.
@@ -57,6 +58,33 @@ def check_routes(app_configs: Sequence[AppConfig] | None, **kwargs: object) -> l
                         id="kit_ai.E002",
                     )
                 )
+    return errors
+
+
+@register()
+def check_anthropic_credentials(
+    app_configs: Sequence[AppConfig] | None, **kwargs: object
+) -> list[CheckMessage]:
+    """anthropic 계정마다 자격 설정 — `API_KEY` 와 `FEDERATION` 은 하나만, `FEDERATION` 은
+    `RULE_ID`·`ORGANIZATION_ID`·`IDENTITY`(알려진 `KIND` 와 그 필수 칸)가 있어야 한다.
+    값은 메시지에 싣지 않는다."""
+    try:
+        accounts = accounts_of(llm_provider, "anthropic")
+    except SlotMisconfigured:
+        return []  # 구조 오류는 kit_core.E151 이 알린다
+    errors: list[CheckMessage] = []
+    for alias, entry in accounts.items():
+        options = entry.get("OPTIONS", {}) if isinstance(entry, Mapping) else {}
+        if not isinstance(options, Mapping):
+            continue
+        for problem in federation.problems(options):
+            errors.append(
+                Error(
+                    f"AI 제공자 anthropic/{alias}: {problem}",
+                    hint="spec/modules/ai.md 「FEDERATION」",
+                    id="kit_ai.E004",
+                )
+            )
     return errors
 
 

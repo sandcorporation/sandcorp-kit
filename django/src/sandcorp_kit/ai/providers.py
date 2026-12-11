@@ -5,7 +5,9 @@
 `llm_provider.override({이름: 인스턴스})`. 생성자 `(options, *, account, transport=None)` —
 설정을 스스로 읽지 않고, `transport` 가 없으면 계정 옵션으로 만든다.
 
-- `anthropic` — Messages API(`POST /v1/messages`, 헤더 `x-api-key`·`anthropic-version`).
+- `anthropic` — Messages API(`POST /v1/messages`, 헤더 `x-api-key`·`anthropic-version`). 계정 옵션
+  `FEDERATION` 이면 키 대신 workload identity federation 액세스 토큰(`ai/federation.py`)을
+  `authorization: Bearer` 로 싣고, 401 이면 캐시를 버려 한 번만 다시 교환·재전송한다.
 - `openai` — Chat Completions(`POST /v1/chat/completions`, `Authorization: Bearer`).
 - `fake` — 외부 없이 결정적으로 답한다. 시험은 `FakeProvider.script(...)` 로 답을 정한다.
 
@@ -23,6 +25,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import ClassVar, cast
 
+from sandcorp_kit.ai.federation import FederationSession, parse_config
 from sandcorp_kit.ai.llm import (
     JSON,
     LlmProvider,
@@ -36,6 +39,7 @@ from sandcorp_kit.ai.llm import (
     Usage,
 )
 from sandcorp_kit.core.effects import guard_effect
+from sandcorp_kit.core.errors import KitConfigError
 from sandcorp_kit.core.ext import AccountRef, Adapter, Health, HealthStatus, status_health
 from sandcorp_kit.core.outbound import (
     Header,
@@ -43,6 +47,8 @@ from sandcorp_kit.core.outbound import (
     Network,
     OutboundFailed,
     OutboundRefused,
+    Reply,
+    Signer,
     Target,
     Transmitter,
     configured,
@@ -78,18 +84,39 @@ def _endpoint(options: Mapping[str, object], default_base: str, path: str) -> Ur
     return parse(_base(options, default_base) + path)
 
 
+def _authorized(
+    session: FederationSession | None, limits: Limits, call: Callable[[], Reply]
+) -> Reply:
+    """`call` 하나. federation 이면 먼저 토큰을 얻고(교환은 캐시 밖일 때만), 401 이면 캐시를 버려
+    한 번만 다시 교환해 한 번만 다시 부른다 — 401 은 처리 전 거부라 재전송이 안전하다(그 밖
+    상태는 다시 보내지 않는다). 교환 실패는 `ProviderError(answered=False)`."""
+    if session is None:
+        return call()
+    session.token(limits=limits)
+    reply = call()
+    if reply.status == 401:
+        session.invalidate()
+        session.token(limits=limits)
+        reply = call()
+    return reply
+
+
 def _post(
     transmitter: Callable[[], Transmitter],
     url: str,
     headers: Mapping[str, str],
     payload: dict[str, JSON],
+    session: FederationSession | None = None,
 ) -> tuple[dict[str, JSON], int]:
     """관문으로 POST 하나. 거부·요청 전 실패(`effect=none`) → `ProviderError(answered=False)`,
     요청 바이트를 쓴 뒤 응답을 잃음(`effect=possible`) → 거기에 `uncertain=True`(C10)."""
     started = time.monotonic()  # check_clock: allow — 지연 측정(벽시계 아님)
+    body = json.dumps(payload).encode()
     try:
-        answer = transmitter().fetch(
-            url, method="POST", headers=headers, body=json.dumps(payload).encode()
+        answer = _authorized(
+            session,
+            Limits.API,
+            lambda: transmitter().fetch(url, method="POST", headers=headers, body=body),
         )
     except OutboundRefused as error:
         raise ProviderError(f"관문 거부: {error.reason}", answered=False) from error
@@ -135,14 +162,29 @@ class _HttpProvider(Adapter):
         super().__init__(options, account=account)
         self.transport = transport
         self.health_transport: Transmitter | None = None  # 시험이 가짜 네트워크 전송기를 건다
+        self.network: Network | None = None  # 시험이 가짜 네트워크를 건다(전송기·교환·신원 발급)
+        self._federation: FederationSession | None = None
 
     @classmethod
     def credential(cls, key: str, target: Target) -> Header:
         raise NotImplementedError
 
     @classmethod
+    def _credential(
+        cls, options: Mapping[str, object], target: Target, session: FederationSession | None
+    ) -> Signer | Header:
+        """끝점에만 싣는 자격 — federation 이면 보낼 때마다 캐시의 토큰으로 `authorization`."""
+        if session is not None:
+            return session.signer(target)
+        return cls.credential(str(options.get("API_KEY") or ""), target)
+
+    @classmethod
     def transmitter(
-        cls, options: Mapping[str, object], *, network: Network | None = None
+        cls,
+        options: Mapping[str, object],
+        *,
+        network: Network | None = None,
+        session: FederationSession | None = None,
     ) -> Transmitter:
         """계정 옵션으로 만든 전송기. 출처는 `BASE_URL` 의 출처 하나, 비밀은 끝점 POST 에만."""
         url = _endpoint(options, cls.DEFAULT_BASE, cls.PATH)
@@ -151,13 +193,17 @@ class _HttpProvider(Adapter):
             f"ai.provider/{cls.NAME}",
             origins=[url.origin],
             limits=Limits.LLM,
-            credentials=[cls.credential(str(options.get("API_KEY") or ""), target)],
+            credentials=[cls._credential(options, target, session)],
             network=network,
         )
 
     @classmethod
     def health_transmitter(
-        cls, options: Mapping[str, object], *, network: Network | None = None
+        cls,
+        options: Mapping[str, object],
+        *,
+        network: Network | None = None,
+        session: FederationSession | None = None,
     ) -> Transmitter:
         """health 전용 — `HEALTH` 한도(3초), 키는 모델 목록 GET 에만."""
         url = _endpoint(options, cls.DEFAULT_BASE, cls.HEALTH_PATH)
@@ -166,9 +212,13 @@ class _HttpProvider(Adapter):
             f"ai.provider/{cls.NAME}/health",
             origins=[url.origin],
             limits=Limits.HEALTH,
-            credentials=[cls.credential(str(options.get("API_KEY") or ""), target)],
+            credentials=[cls._credential(options, target, session)],
             network=network,
         )
+
+    def _session(self) -> FederationSession | None:
+        """federation 계정이면 그 세션(캐시는 계정별). 이 어댑터는 키만 쓴다."""
+        return None
 
     def health_headers(self) -> dict[str, str]:
         return {}
@@ -177,8 +227,19 @@ class _HttpProvider(Adapter):
         """모델 목록 GET 하나 — 2xx `ok`, 429 `degraded`, 그 밖·실패 `down`. 본문은 읽지 않는다."""
         url = _base(self.options, self.DEFAULT_BASE) + self.HEALTH_PATH
         try:
-            sender = self.health_transport or self.health_transmitter(self.options)
-            answer = sender.fetch(url, headers=self.health_headers())
+            session = self._session()
+            sender = self.health_transport or self.health_transmitter(
+                self.options, network=self.network, session=session
+            )
+            answer = _authorized(
+                session,
+                Limits.HEALTH,
+                lambda: sender.fetch(url, headers=self.health_headers()),
+            )
+        except KitConfigError as error:
+            return Health(HealthStatus.DOWN, str(error))
+        except ProviderError as error:
+            return Health(HealthStatus.DOWN, str(error))
         except OutboundRefused as error:
             return Health(HealthStatus.DOWN, f"관문 거부: {error.reason}")
         except OutboundFailed as error:
@@ -187,7 +248,9 @@ class _HttpProvider(Adapter):
 
     def _transmitter(self) -> Transmitter:
         if self.transport is None:
-            self.transport = self.transmitter(self.options)
+            self.transport = self.transmitter(
+                self.options, network=self.network, session=self._session()
+            )
         return self.transport
 
     def _url(self) -> str:
@@ -232,6 +295,19 @@ class AnthropicProvider(_HttpProvider):
     def credential(cls, key: str, target: Target) -> Header:
         return Header("x-api-key", key, to=target)
 
+    def _session(self) -> FederationSession | None:
+        if self._federation is None:
+            config = parse_config(self.options)  # 틀리면 KitConfigError(시작 검사 kit_ai.E004)
+            if config is None:
+                return None
+            self._federation = FederationSession(
+                config,
+                base_url=_base(self.options, self.DEFAULT_BASE),
+                account=self.account,
+                network=self.network,
+            )
+        return self._federation
+
     def health_headers(self) -> dict[str, str]:
         return {"anthropic-version": self.VERSION}
 
@@ -251,7 +327,7 @@ class AnthropicProvider(_HttpProvider):
                 for t in request.tools
             ]
         headers = {"anthropic-version": self.VERSION, "content-type": "application/json"}
-        data, latency = _post(self._transmitter, self._url(), headers, payload)
+        data, latency = _post(self._transmitter, self._url(), headers, payload, self._session())
         raw_usage = data.get("usage")
         usage_obj = raw_usage if isinstance(raw_usage, dict) else {}
         usage = Usage(

@@ -20,12 +20,13 @@ SANDCORP_KIT["USAGE"] = {
 SANDCORP_KIT["SLOTS"] = {"ai.provider": {"mine": {"adapter": "openai", "account": "main"}}}  # 별칭(선택)
 SANDCORP_KIT["ADAPTERS"] = {"ai.provider": {
     "anthropic": {"default": {"ID": "<계정 id>", "OPTIONS": {"API_KEY": "…", "BASE_URL": "…"}}},
+    # API 키 대신 workload identity federation: OPTIONS 에 API_KEY 없이 FEDERATION (아래 「FEDERATION」)
     "openai": {"main": {"ID": "<계정 id>", "OPTIONS": {"API_KEY": "…"}}},
 }}
 ```
 
 - 용도 `a.b` 의 경로가 없으면 `a` 를 찾는다. 둘 다 없으면 `ai_not_configured`.
-- 시스템 점검: 모르는 제공자 `kit_ai.E001`, 경로 모델의 단가 없음(`USAGE["PRICES"]`) `kit_ai.E002`, 옛 월 예산 키(`AI` 의 `PRICES`·`MONTHLY_LIMIT_KRW`·`KRW_PER_USD`·`BUDGET_TZ`) `kit_ai.E301`, 사용량 앱(`sandcorp_kit.usage`)이 `INSTALLED_APPS` 에 없음 `kit_ai.E302`. 경로가 부르는 제공자 바인딩은 `ai.provider` 의 `used_keys` 로 코어 점검(`kit_core.E151` 구조·`E152` 정책 — `DEMO_MODE` 에서 원격 제공자, 「fake 허용」 없이 `fake`)이 본다.
+- 시스템 점검: 모르는 제공자 `kit_ai.E001`, 경로 모델의 단가 없음(`USAGE["PRICES"]`) `kit_ai.E002`, 옛 월 예산 키(`AI` 의 `PRICES`·`MONTHLY_LIMIT_KRW`·`KRW_PER_USD`·`BUDGET_TZ`) `kit_ai.E301`, 사용량 앱(`sandcorp_kit.usage`)이 `INSTALLED_APPS` 에 없음 `kit_ai.E302`, anthropic 계정의 자격 설정 틀림(`API_KEY` 와 `FEDERATION` 을 함께 줌·`FEDERATION` 필수 칸 빠짐·모르는 `IDENTITY.KIND`) `kit_ai.E004`. 경로가 부르는 제공자 바인딩은 `ai.provider` 의 `used_keys` 로 코어 점검(`kit_core.E151` 구조·`E152` 정책 — `DEMO_MODE` 에서 원격 제공자, 「fake 허용」 없이 `fake`)이 본다.
 - 제공자는 `llm_provider.resolve(이름)` 으로만 얻는다(해석마다 새 인스턴스). `service.run` 은 예약·`AiRun` 기록 전에 용도 경로의 모든 모델(대체 포함)의 제공자를 해석한다 — 설정 오류(`KitConfigError`)면 행·예약액 0, HTTP 500 `internal_error`, 워커 `ai.rules` 는 걸림 `failed`·`misconfigured`(운영 알림). 시험은 `llm_provider.override({"fake": FakeProvider()})`.
 
 ## LlmProvider
@@ -49,6 +50,63 @@ SANDCORP_KIT["ADAPTERS"] = {"ai.provider": {
 | `fake` | 외부 없음. 답은 마지막 메시지 앞 120자(줄 안의 공백은 하나로, 줄 사이는 「 · 」로 잇는다), usage 는 글자 수. 시험은 정한 답·오류를 차례로 줄 수 있다 |
 
 응답 고정본(문서 예시 모양): `spec/vectors/ai/recorded/{anthropic,openai}/`. 시험은 가짜 HTTP 로 재생만 한다(실호출은 L04).
+
+## FEDERATION
+
+`anthropic` 계정이 API 키 없이 Anthropic workload identity federation(WIF)으로 부른다 — 외부 OIDC 발급자의 짧은 JWT 를 Anthropic 액세스 토큰으로 바꿔 `authorization: Bearer` 로 보낸다. `API_KEY` 만 쓰는 설정은 그대로다(`x-api-key`).
+
+```python
+SANDCORP_KIT["ADAPTERS"]["ai.provider"]["anthropic"]["default"] = {"ID": "<계정 id>", "OPTIONS": {
+    "FEDERATION": {
+        "RULE_ID": "fdrl_…", "ORGANIZATION_ID": "<조직 uuid>",
+        "SERVICE_ACCOUNT_ID": "svac_…",   # 선택
+        "WORKSPACE_ID": "wrkspc_…",       # 선택 — 규칙이 작업 공간에 걸리면 필요
+        "TOKEN_URL": "…",                 # 선택 — 기본 {BASE_URL}/v1/oauth/token
+        "IDENTITY": {"KIND": "oidc_client_credentials", "TOKEN_URL": "…", "CLIENT_ID": "…",
+                     "CLIENT_SECRET": "…", "RESOURCE": "…", "SCOPE": "…"},   # RESOURCE·SCOPE 선택
+        # 또는 {"KIND": "file", "PATH": "/run/secrets/idp-jwt"}
+    },
+}}
+```
+
+| 설정 | 뜻 |
+|---|---|
+| `FEDERATION.RULE_ID`·`ORGANIZATION_ID` | 필수. 교환 본문의 `federation_rule_id`·`organization_id` |
+| `FEDERATION.SERVICE_ACCOUNT_ID`·`WORKSPACE_ID` | 선택. 있으면 본문의 `service_account_id`·`workspace_id` |
+| `FEDERATION.TOKEN_URL` | 선택. 기본 `{BASE_URL}/v1/oauth/token` |
+| `FEDERATION.IDENTITY.KIND` | 필수. 신원 토큰 공급자 이름(아래) 또는 점 경로(`pkg.mod.Class`) |
+| `API_KEY` | `FEDERATION` 과 함께 줄 수 없다 |
+
+시작 검사 `kit_ai.E004`(값은 메시지에 싣지 않는다): `API_KEY` 와 `FEDERATION` 둘 다, `FEDERATION` 이 사전이 아님, `RULE_ID`·`ORGANIZATION_ID`·`IDENTITY`·`IDENTITY.KIND` 빠짐, 모르는 `KIND`(이름 표에도 없고 import 도 안 됨), 그 공급자의 필수 칸 빠짐, `TOKEN_URL` 이 주소가 아님. 검사를 거치지 않고 부르면 같은 틀림이 `KitConfigError`.
+
+### 교환·캐시
+
+- 교환: `POST {TOKEN_URL}` · `content-type: application/json` · 다른 머리 없음. 본문 `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`·`assertion`(신원 공급자의 JWT)·`federation_rule_id`·`organization_id`, 있으면 `service_account_id`·`workspace_id`. 응답 `access_token`(`sk-ant-oat01-…`)·`token_type=Bearer`·`expires_in`·`scope`. `token_type` 이 있는데 Bearer 가 아니거나 `access_token` 이 없으면 실패. `expires_in` 이 없으면 60초로 본다.
+- 호출: `/v1/messages`(POST)·`/v1/models`(GET) 에 `authorization: Bearer <액세스 토큰>` + `anthropic-version`(`x-api-key` 는 없다). 토큰은 관문 `Signer` 로 보낼 때마다 캐시에서 꺼내 그 끝점 요청에만 싣는다(교환 요청에는 없다).
+- 캐시: 계정(별칭)·설정(규칙·조직·서비스 계정·작업 공간·token URL)별 프로세스 사전 + 스레드 잠금 — 같은 계정의 동시 호출은 교환 하나를 기다린다. 만료 120초 전에 다시 교환하고, 수명이 240초 미만이면 절반 지점에서 한다. 시각은 코어 clock(`core.clock.now`)이다.
+- 401(messages·models): 캐시를 버려 한 번만 다시 교환하고 한 번만 다시 보낸다 — 401 은 처리 전 거부라 재전송이 안전하다. 두 번째 401 은 지금처럼 응답 온 오류(`HTTP 401`). 그 밖 상태는 다시 보내지 않는다. 다시 교환이 실패하면 응답 없는 오류.
+- 교환 실패(Anthropic 은 거부를 모두 `401 authentication_error` 하나로 준다)·신원 발급 실패·관문 거부·응답 모양 틀림은 `ProviderError(answered=False, uncertain=False)` — 요청이 나가지 않았다. 메시지는 단계·상태·오류 종류(`type`)만 싣고 비밀·JWT·액세스 토큰·응답 본문의 글은 싣지 않는다(예외·로그·`repr` 모두). health 는 교환 실패를 `down`.
+- 관문: 교환 전송기 `configured("ai.provider/anthropic/federation")` 의 출처는 token URL 출처 하나, 신원 전송기 `configured("ai.provider/anthropic/identity")` 의 출처는 발급자 token endpoint 출처 하나. 둘 다 `OUTBOUND.ALLOW` 를 따른다 — 사설 주소·http 발급자는 그 출처를 허용 목록에 넣어야 하고, 아니면 `관문 거부`.
+
+### 신원 토큰 공급자(`IDENTITY.KIND`)
+
+교환마다 새 JWT 를 받는다 — Anthropic 은 `jti` 를 발급자당 한 번만 교환하게 한다. 이름 표는 `ai.federation.IDENTITY_KINDS`(점 경로도 받는다). 공급자는 `build(options, network=)`·`problems(options)`·`fetch(limits=)`·`required` 를 가진 클래스다.
+
+| `KIND` | 칸 | 동작 |
+|---|---|---|
+| `oidc_client_credentials` | `TOKEN_URL`·`CLIENT_ID`·`CLIENT_SECRET` 필수, `RESOURCE`(RFC 8707)·`SCOPE` 선택 | `POST TOKEN_URL` 폼 `grant_type=client_credentials`·`client_id`·`client_secret`(관문 `FormField` — 그 endpoint 의 POST 에만)·있으면 `resource`·`scope`. 응답 `access_token` 이 JWT(점 둘)여야 한다 |
+| `file` | `PATH` | 교환할 때마다 `PATH` 의 JWT 를 읽는다(시험·투영 토큰 같은 다른 환경용) |
+
+JWT 쪽 조건(Anthropic 문서): 서명 RS/ES/PS(EdDSA 불가), 머리 `kid`, `sub`·`iat`·`exp` 필수. 발급자가 이를 만족해야 한다 — 키트는 JWT 를 만들거나 검증하지 않는다.
+
+### Anthropic 쪽 준비
+
+1. **issuer 등록** — Anthropic Console 에서 발급자의 OIDC discovery 주소(`<issuer>/.well-known/openid-configuration`)를 등록한다(서명 키는 그 `jwks_uri` 에서).
+2. **서비스 계정** — 호출에 쓸 서비스 계정(`svac_…`)을 만든다. 규칙이 서비스 계정에 걸리면 `SERVICE_ACCOUNT_ID` 로 준다.
+3. **규칙(federation rule)** — 범위 `workspace:developer` 로 만들고 매처를 건다: subject(JWT `sub` — client_credentials 면 보통 client id)와 audience(JWT `aud` — `RESOURCE` 로 정한 값). 만들면 `fdrl_…` 가 나온다. 규칙이 작업 공간에 걸리면 `WORKSPACE_ID`(`wrkspc_…`)도 준다.
+4. **env 와 설정** — `RULE_ID`·`ORGANIZATION_ID`·(`SERVICE_ACCOUNT_ID`·`WORKSPACE_ID`)·발급자 `CLIENT_ID`/`CLIENT_SECRET` 을 환경 변수로 받아 위 `FEDERATION` 설정에 넣는다. `API_KEY` 는 지운다. 발급자가 사설 주소·http 면 `OUTBOUND.ALLOW` 에 출처를 넣는다. 배포 뒤 `kit_check --health` 가 교환→`GET /v1/models` 까지 확인한다.
+
+**실계정 미확인**: 시험은 가짜 Anthropic·가짜 발급자(`FakeNetwork`)만 쓴다. 위 교환 규약은 Anthropic 공식 문서(workload identity federation 참조)를 따랐고 실계정으로 확인하지 않았다 — 처음 붙일 때 확인할 곳: 교환 본문 칸 이름, 거부 응답 모양(모두 `401`), 규칙 매처(subject·audience) 값.
 
 ## PromptVersion
 
