@@ -128,12 +128,13 @@ def set_limits(memory_mb: int, cpu_seconds: int) -> None:
         import resource
     except ImportError:  # Windows — 부모의 시간 한도만 남는다
         return
+    # core 를 먼저 — 메모리·CPU 한도가 보이면(시험의 /proc 감시) core 한도도 이미 걸려 있다.
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     if memory_mb > 0:
         limit = memory_mb * 1024 * 1024
         resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
     if cpu_seconds > 0:
         resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds + 1))
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
 def _answer(header: Mapping[str, object], pdf: bytes = b"") -> None:

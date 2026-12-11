@@ -566,3 +566,29 @@ slack 빈 곳 셋(#351·#352·#364) — 깨지는 변경 없음. 기본값은 �
   | 눌려도 안 바뀌는 단추의 `chat.update` 를 막으려 처리기를 감싸 가짜 만료 | `UNCHANGED` |
   | `replies.NO_ACCOUNT` 등 모듈 상수 바꿔치기 | `SLACK["TEXTS"]` |
 - 새 설정: `TEXTS`·`CARD_EXPIRES_AFTER`. 새 상태·이름: Outbox `slack.reply`, `last_error=card_expired`, 감사 `slack.card_expired`·`slack.token_revoked`(`meta.revoke` `ok`·`failed`, `meta.revoke_error`)와 `slack.disconnected` 의 `meta.revoke`(`scheduled`·`skipped`), 보안 기록 `slack.unknown_team` 의 `reason=disconnected`, 점검 `kit_slack.E004`·`E005`.
+
+## 0.17.0
+
+Anthropic 을 API 키 없이 workload identity federation 으로 부르기(#368) — 깨지는 변경 없음. `API_KEY` 만 쓰는 설정은 지금 그대로 `x-api-key` 로 나간다.
+
+- `anthropic` 계정 `OPTIONS.FEDERATION`: 외부 OIDC 발급자의 짧은 JWT 를 Anthropic 액세스 토큰으로 바꿔(`POST /v1/oauth/token`) `/v1/messages`·`/v1/models`(health 포함)에 `authorization: Bearer` 로 보낸다. 교환도 관문(`core.outbound` `configured`)이고, 교환·신원 요청은 `OUTBOUND.ALLOW` 를 따른다. 액세스 토큰은 계정별 프로세스 캐시(스레드 안전)에 두고 만료 120초 전(수명 240초 미만이면 절반 지점)에 다시 교환한다 — 시각은 코어 clock.
+- 401 이면 캐시를 버려 한 번만 다시 교환·재전송한다(처리 전 거부라 안전). 두 번째 401 과 그 밖 상태는 지금처럼 오류, 교환 실패는 `ProviderError(answered=False)`. 비밀·JWT·액세스 토큰은 예외 메시지·로그·`repr` 에 나오지 않는다.
+- 신원 토큰 공급자 `IDENTITY.KIND`(이름 표 `ai.federation.IDENTITY_KINDS`, 점 경로도 받는다): `oidc_client_credentials`(발급자 token endpoint 에서 client_credentials 로 JWT 를 받는다 — `client_secret` 은 그 endpoint 폼에만, 교환마다 새 JWT), `file`(교환마다 `PATH` 를 읽는다).
+- 새 점검 `kit_ai.E004`: `API_KEY` 와 `FEDERATION` 을 함께 줌·`FEDERATION` 필수 칸 빠짐·모르는 `KIND`.
+- 실계정으로는 확인하지 않았다(시험은 가짜 Anthropic·가짜 발급자만) — `spec/modules/ai.md` 「FEDERATION」.
+
+### 올릴 때
+
+- 바꿀 것 없다. 새 설정은 선택이고 마이그레이션 없음(`makemigrations --check` 변화 없음).
+- API 키를 걷어내려면 anthropic 계정 `OPTIONS` 에서 `API_KEY` 를 지우고 `FEDERATION` 을 넣는다(둘 다 두면 `kit_ai.E004`). Anthropic 쪽 준비(issuer 등록 → 서비스 계정 → `workspace:developer` 규칙 → env)는 `django/README.md` 「AI — Anthropic 을 API 키 없이」.
+- 새 설정:
+
+  | 칸 | 필수 | 뜻 |
+  |---|---|---|
+  | `FEDERATION.RULE_ID`·`ORGANIZATION_ID` | 예 | 교환 본문 `federation_rule_id`·`organization_id` |
+  | `FEDERATION.SERVICE_ACCOUNT_ID`·`WORKSPACE_ID` | 아니오 | 있으면 교환 본문에 |
+  | `FEDERATION.TOKEN_URL` | 아니오 | 기본 `{BASE_URL}/v1/oauth/token` |
+  | `FEDERATION.IDENTITY.KIND` | 예 | `oidc_client_credentials`·`file`·점 경로 |
+  | `IDENTITY.TOKEN_URL`·`CLIENT_ID`·`CLIENT_SECRET` | `oidc_client_credentials` 는 예 | 발급자 token endpoint·자격 |
+  | `IDENTITY.RESOURCE`·`SCOPE` | 아니오 | RFC 8707 resource·scope |
+  | `IDENTITY.PATH` | `file` 은 예 | 교환마다 읽는 JWT 파일 |
