@@ -319,6 +319,10 @@ class AnthropicProvider(_HttpProvider):
             "system": request.system + _schema_instruction(request.response_schema),
             "messages": [{"role": m.role, "content": m.content} for m in request.messages],
         }
+        # 생각을 늘 명시한다 — 켜진 모델은 생각 토큰이 `max_tokens` 를 먹는다(호출 쪽이 끌 수 있다)
+        payload["thinking"] = {"type": "disabled" if request.thinking == "off" else "adaptive"}
+        if request.effort is not None:
+            payload["output_config"] = {"effort": request.effort}
         if request.temperature is not None:
             payload["temperature"] = request.temperature
         if request.tools:
@@ -360,6 +364,7 @@ class AnthropicProvider(_HttpProvider):
             latency,
             tuple(calls),
             refused=data.get("stop_reason") == "refusal",
+            stop_reason=str(data.get("stop_reason") or ""),
         )
 
 
@@ -456,14 +461,19 @@ def _finish(
     calls: tuple[ToolCall, ...],
     *,
     refused: bool,
+    stop_reason: str = "",
 ) -> LlmResponse:
     parsed: JSON = None
     if request.response_schema is not None and not refused and not calls:
+        if stop_reason == "max_tokens":  # 잘린 JSON 은 읽지 않는다 — 「못 읽음」과 구분한다
+            raise ProviderError(
+                "답이 출력 한도(max_tokens)에서 잘렸다", answered=True, usage=usage, truncated=True
+            )
         try:
             parsed = parse_json_output(text)
         except ProviderError as error:
             raise ProviderError(str(error), answered=True, usage=usage) from error
-    return LlmResponse(text, usage, model, latency, parsed, calls, refused)
+    return LlmResponse(text, usage, model, latency, parsed, calls, refused, stop_reason)
 
 
 # ── fake ─────────────────────────────────────────────────────────────

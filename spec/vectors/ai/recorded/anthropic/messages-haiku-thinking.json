@@ -1,0 +1,26 @@
+{
+  "source": "Haiku 5.5 실제 응답 꼴(생각 블록 + 글, end_turn) — 내용은 무해한 짧은 글로 바꿈",
+  "status": 200,
+  "body": {
+    "id": "msg_recorded_thinking",
+    "type": "message",
+    "role": "assistant",
+    "model": "claude-haiku-5-5",
+    "content": [
+      {"type": "thinking", "thinking": "", "signature": "c2lnbmF0dXJl"},
+      {"type": "text", "text": "{\"items\":[{\"name\":\"a\",\"qty\":2}]}"}
+    ],
+    "container": null,
+    "stop_reason": "end_turn",
+    "stop_sequence": null,
+    "stop_details": null,
+    "usage": {
+      "input_tokens": 525,
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "output_tokens": 485,
+      "output_tokens_details": {"thinking_tokens": 327},
+      "service_tier": "standard"
+    }
+  }
+}

@@ -605,3 +605,15 @@ Anthropic 을 API 키 없이 workload identity federation 으로 부르기(#368)
 
 - 키 쌍 없는 설정은 이제 시스템 검사 에러가 아니라 경고로 뜬다(마이그레이션 없음). 반쪽 쌍은 여전히 에러.
 - 화면은 `service.configured_providers()` 로 연결 단추를 숨길 수 있다. `GET /kit/mailbox/` 응답은 그대로다.
+
+## 0.19.0
+
+anthropic 어댑터가 생각을 늘 명시하고, 출력 한도에서 잘린 답을 따로 드러낸다(#373) — 마이그레이션 없음, 깨지는 변경 없음.
+
+- `service.run(..., thinking="adaptive"|"off", effort="low"…"max")` 와 프롬프트 판 `params` 의 같은 이름. anthropic 요청에 `thinking` 이 늘 실리고(`adaptive`/`disabled`) `effort` 는 `output_config.effort` 로 간다.
+- 생각을 켠 anthropic 호출의 `max_tokens` = 답 길이 + `AI.THINKING_RESERVE`(기본 2048, `llm.output_ceiling`). 예약액도 그 값을 쓴다.
+- `LlmResponse.stop_reason`·`.truncated`, `AiRun.output` 의 `stop_reason`·`truncated`, `service.truncated(run)`. JSON 을 기대한 호출이 잘리면 `AiRun.error_code="output_truncated"`(`raise_for` 는 `ai_unavailable`, `extra.reason="truncated"`). 새 HTTP 오류 code 없음.
+
+### 올릴 때
+
+- anthropic 호출의 요청 본문에 `thinking` 이 새로 실리고 `max_tokens` 가 2048 커진다(생각을 끄면 그대로). 짧은 JSON 추출 용도는 `params` 에 `"thinking": "off"` 를 두면 이전 동작에 가깝다.
