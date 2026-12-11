@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime
+from typing import cast
 
 from sandcorp_kit.mailbox.provider import (
     DeltaChunk,
@@ -21,6 +22,14 @@ from sandcorp_kit.mailbox.slots import provider as provider_slot
 
 
 class MailboxClient:
+    def configured_providers(self) -> frozenset[str]:
+        """키 쌍이 완전한 공급자. 어댑터가 이 메서드를 안 내면 둘 다 설정된 것으로 본다."""
+        adapter = provider_slot.resolve()
+        found = getattr(adapter, "configured_providers", None)
+        if found is None:
+            return frozenset({"google", "microsoft"})
+        return cast(frozenset[str], found())
+
     def authorize_url(
         self, provider: str, *, redirect_uri: str, state: str, scopes: Sequence[str]
     ) -> str:

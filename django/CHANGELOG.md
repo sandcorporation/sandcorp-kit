@@ -592,3 +592,16 @@ Anthropic 을 API 키 없이 workload identity federation 으로 부르기(#368)
   | `IDENTITY.TOKEN_URL`·`CLIENT_ID`·`CLIENT_SECRET` | `oidc_client_credentials` 는 예 | 발급자 token endpoint·자격 |
   | `IDENTITY.RESOURCE`·`SCOPE` | 아니오 | RFC 8707 resource·scope |
   | `IDENTITY.PATH` | `file` 은 예 | 교환마다 읽는 JWT 파일 |
+
+## 0.18.0
+
+메일함 클라이언트 키 쌍이 없으면 앱은 뜨고 메일함 연결만 꺼진다(#371) — 깨지는 변경 없음.
+
+- `kit_mailbox.E002` 의 「키 쌍이 하나도 없음」 갈래가 경고 `kit_mailbox.W001` 로 내려갔다(hint 「메일함 연결이 꺼진다」). 반쪽 쌍(ID 만·secret 만)은 그대로 `E002` 에러, `E001`·`E003` 도 그대로.
+- 키 쌍이 없는 공급자로 연결을 시작하면(`start_connect`·`start_reconnect`·`start_extend`, HTTP `connect/`·`reconnect/`·`extend/`) 500 대신 `Rejected`(400, 코드 `mailbox_not_configured`). 콜백은 `reason=mailbox_not_configured`.
+- 새 `service.configured_providers() -> list[str]` — 키 쌍이 완전한 공급자만.
+
+### 올릴 때
+
+- 키 쌍 없는 설정은 이제 시스템 검사 에러가 아니라 경고로 뜬다(마이그레이션 없음). 반쪽 쌍은 여전히 에러.
+- 화면은 `service.configured_providers()` 로 연결 단추를 숨길 수 있다. `GET /kit/mailbox/` 응답은 그대로다.

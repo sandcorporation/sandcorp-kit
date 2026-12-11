@@ -1,5 +1,5 @@
 """설정 점검 — `MAILBOX` 필수 설정(`kit_mailbox.E001`)·`mailbox.provider` http 계정의 클라이언트 키
-(`E002`)·운영에서 바꾼 `ENDPOINTS`(`E003` — 기동 거부)."""
+(반쪽 쌍 `E002`·쌍 없음 `W001`)·운영에서 바꾼 `ENDPOINTS`(`E003` — 기동 거부)."""
 
 from __future__ import annotations
 
@@ -95,11 +95,12 @@ def check_account(
         found.extend(half)
         if not complete and not half:
             found.append(
-                checks.Error(
+                checks.Warning(
                     f"mailbox.provider http 계정 {alias!r} 의 OPTIONS 에 클라이언트 키가 없다",
-                    hint="GOOGLE_CLIENT_ID·GOOGLE_CLIENT_SECRET 또는 MICROSOFT_CLIENT_ID·"
+                    hint="메일함 연결이 꺼진다(연결 시작은 mailbox_not_configured). 켜려면 "
+                    "GOOGLE_CLIENT_ID·GOOGLE_CLIENT_SECRET 또는 MICROSOFT_CLIENT_ID·"
                     "MICROSOFT_CLIENT_SECRET 한 쌍 이상",
-                    id="kit_mailbox.E002",
+                    id="kit_mailbox.W001",
                 )
             )
     return found

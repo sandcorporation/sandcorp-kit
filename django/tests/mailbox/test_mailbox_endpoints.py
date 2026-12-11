@@ -7,6 +7,7 @@ from typing import Any, cast
 
 import pytest
 from django.conf import settings
+from django.core.checks import Warning
 from django.test import override_settings
 
 from sandcorp_kit.core.errors import KitConfigError
@@ -119,6 +120,7 @@ def _http(options: Mapping[str, str]) -> Any:
     base["ADAPTERS"] = {
         "mailbox.provider": {"http": {"default": {"ID": "mb", "OPTIONS": dict(options)}}}
     }
+    base["SLOTS"] = {"mailbox.provider": "http"}
     base["TESTING"] = True
     return override_settings(SANDCORP_KIT=base)
 
@@ -127,9 +129,14 @@ def test_e002_is_quiet_without_an_http_account() -> None:
     assert checks.check_account() == []
 
 
-def test_e002_wants_one_complete_client_key_pair() -> None:
+def test_no_client_key_pair_is_a_warning_not_an_error() -> None:
     with _http({}):
-        assert _ids(checks.check_account()) == ["kit_mailbox.E002"]
+        found = checks.check_account()
+    assert _ids(found) == ["kit_mailbox.W001"]
+    assert isinstance(found[0], Warning) and "메일함 연결이 꺼진다" in str(found[0].hint)
+
+
+def test_e002_wants_one_complete_client_key_pair() -> None:
     with _http(_HTTP_KEYS):
         assert checks.check_account() == []
     with _http({"GOOGLE_CLIENT_ID": "g", "GOOGLE_CLIENT_SECRET": "gs"}):
@@ -142,3 +149,43 @@ def test_e002_refuses_a_half_pair_and_names_only_the_missing_key() -> None:
     assert _ids(found) == ["kit_mailbox.E002"]
     assert "MICROSOFT_CLIENT_SECRET" in found[0].msg
     assert "id-ms" not in found[0].msg  # 값은 찍지 않는다
+
+
+# --- 설정된 공급자·미설정 연결 시작 ---
+
+
+def _provider(options: Mapping[str, str]) -> HttpProvider:
+    from sandcorp_kit.core.ext import AccountRef
+
+    return HttpProvider(
+        dict(options), account=AccountRef("mailbox.provider", "http", "default", "mb")
+    )
+
+
+def test_configured_providers_lists_only_complete_pairs() -> None:
+    both = {
+        "GOOGLE_CLIENT_ID": "g",
+        "GOOGLE_CLIENT_SECRET": "gs",
+        "MICROSOFT_CLIENT_ID": "m",
+        "MICROSOFT_CLIENT_SECRET": "ms",
+    }
+    assert _provider(both).configured_providers() == {"google", "microsoft"}
+    assert _provider(
+        {"GOOGLE_CLIENT_ID": "g", "GOOGLE_CLIENT_SECRET": "gs"}
+    ).configured_providers() == {"google"}
+    assert _provider({"MICROSOFT_CLIENT_ID": "m"}).configured_providers() == frozenset()
+    assert _provider({}).configured_providers() == frozenset()
+
+
+def test_starting_with_an_unconfigured_provider_is_rejected_not_a_500() -> None:
+    from sandcorp_kit.core.errors import Rejected
+    from sandcorp_kit.core.principal import Principal
+    from sandcorp_kit.mailbox import service
+
+    person = Principal(iss="kit:session", sub="1", kind="user", via="web", user_id="1")
+    with _http({"GOOGLE_CLIENT_ID": "g", "GOOGLE_CLIENT_SECRET": "gs"}):
+        assert service.configured_providers() == ["google"]  # Provider 는 문자열 enum
+        with pytest.raises(Rejected) as caught:
+            service._begin(person, None, "microsoft", intent="connect", scopes=())
+    assert caught.value.code == "mailbox_not_configured"
+    assert caught.value.status == 400
