@@ -36,6 +36,23 @@ class LlmRequest:
     tools: Sequence[ToolSpec] = ()
     # JSON 출력 — 어댑터는 스키마를 시스템 지시에 덧붙이고 답을 JSON 으로 읽는다.
     response_schema: dict[str, JSON] | None = None
+    # 생각(anthropic 만 읽는다) — `adaptive`(켬)·`off`(끔). `None` 은 `adaptive`(어댑터는 늘 명시).
+    thinking: str | None = None
+    # 생각 깊이 `low`~`max`(anthropic `output_config.effort`). `None` 이면 모델 기본.
+    effort: str | None = None
+
+
+THINKING_MODES = ("adaptive", "off")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+# 생각을 켠 호출의 출력 한도 = 답 길이 + 이 몫. 생각 토큰이 `max_tokens` 를 함께 쓰기 때문이다.
+THINKING_RESERVE = 2048
+
+
+def output_ceiling(
+    answer_tokens: int, thinking: str | None, reserve: int = THINKING_RESERVE
+) -> int:
+    """요청에 실을 `max_tokens` — 답 길이에 생각 몫을 더한다(끄면 답 길이 그대로)."""
+    return answer_tokens if thinking == "off" else answer_tokens + reserve
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +83,12 @@ class LlmResponse:
     json: JSON = None
     tool_calls: tuple[ToolCall, ...] = ()
     refused: bool = False
+    # 제공자가 말한 멈춘 까닭(anthropic `stop_reason`). 출력 한도에 닿아 잘렸으면 `max_tokens`.
+    stop_reason: str = ""
+
+    @property
+    def truncated(self) -> bool:
+        return self.stop_reason == "max_tokens"
 
 
 class ProviderError(Exception):
@@ -80,10 +103,12 @@ class ProviderError(Exception):
         status: int = 0,
         usage: Usage | None = None,
         uncertain: bool = False,
+        truncated: bool = False,
     ) -> None:
         super().__init__(message)
         self.answered = answered
         self.uncertain = uncertain
+        self.truncated = truncated  # 답이 출력 한도에서 잘려 JSON 으로 읽을 수 없다
         self.status = status
         self.usage = usage or Usage()
 

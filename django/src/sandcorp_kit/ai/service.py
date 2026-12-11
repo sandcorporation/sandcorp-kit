@@ -16,7 +16,16 @@ from collections.abc import Mapping
 from decimal import Decimal
 
 from sandcorp_kit.ai import budget, prompts
-from sandcorp_kit.ai.llm import JSON, LlmRequest, Message, ProviderError
+from sandcorp_kit.ai.llm import (
+    EFFORTS,
+    JSON,
+    THINKING_MODES,
+    THINKING_RESERVE,
+    LlmRequest,
+    Message,
+    ProviderError,
+    output_ceiling,
+)
 from sandcorp_kit.ai.models import AiRun
 from sandcorp_kit.ai.slots import llm_provider
 from sandcorp_kit.core.clock import now
@@ -26,6 +35,7 @@ from sandcorp_kit.core.principal import Principal
 from sandcorp_kit.usage.errors import UsageLimitExceeded
 
 PROVIDER_UNCERTAIN = "provider_uncertain"
+OUTPUT_TRUNCATED = "output_truncated"  # 답이 출력 한도(max_tokens)에서 잘림
 
 
 class AiBudgetExceeded(UsageLimitExceeded):
@@ -58,6 +68,20 @@ def _who(principal: Principal) -> str:
     return principal.user_id or f"{principal.iss} {principal.sub}"
 
 
+def _choice(name: str, value: object, allowed: tuple[str, ...]) -> str | None:
+    if value is None or value == "":
+        return None
+    if value not in allowed:
+        raise ValueError(f"{name} 는 {'·'.join(allowed)} 중 하나여야 한다: {value!r}")
+    return str(value)
+
+
+def truncated(record: AiRun) -> bool:
+    """답이 출력 한도(`max_tokens`)에서 잘렸는가 — 「JSON 못 읽음」과 구분하는 길."""
+    output = record.output if isinstance(record.output, dict) else {}
+    return record.error_code == OUTPUT_TRUNCATED or output.get("truncated") is True
+
+
 def _int(value: JSON, fallback: int) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else fallback
 
@@ -69,10 +93,16 @@ def run(
     variables: Mapping[str, object],
     input_ref: str = "",
     prompt_key: str | None = None,
+    thinking: str | None = None,
+    effort: str | None = None,
 ) -> AiRun:
     """호출하고 끝난 `AiRun`(ok·refused·error·budget_exceeded)을 돌려준다.
 
-    프롬프트 키는 기본이 용도 이름이다.
+    프롬프트 키는 기본이 용도 이름이다. `thinking`(`adaptive`·`off`)·`effort`(`low`~`max`)는
+    anthropic 이 읽는다 — 안 주면 프롬프트 판 `params` 의 같은 이름, 그것도 없으면 `adaptive`·모델
+    기본. `max_tokens` 는 답 길이이고, 생각을 켠 호출은 요청에 `AI.THINKING_RESERVE`(기본 2048)가
+    더해져 나간다(`llm.output_ceiling`). 답이 출력 한도에서 잘리면 `AiRun.error_code ==
+    "output_truncated"`(JSON 을 기대한 호출) 또는 `output["truncated"]`(글) — `truncated(run)`.
     """
     version = prompts.active(prompt_key or purpose)
     policy = pii_policy()  # privacy 앱이 있으면 개인정보를 마스킹한 사본만 모델·기록에 나간다
@@ -84,6 +114,9 @@ def run(
     default_max = _int(budget.ai_settings().get("MAX_TOKENS", 1024), 1024)  # type: ignore[arg-type]
     max_tokens = _int(params.get("max_tokens"), default_max)
     temperature = params.get("temperature")
+    think = _choice("thinking", thinking or params.get("thinking"), THINKING_MODES)
+    depth = _choice("effort", effort or params.get("effort"), EFFORTS)
+    reserve = _int(budget.ai_settings().get("THINKING_RESERVE", THINKING_RESERVE), THINKING_RESERVE)  # type: ignore[arg-type]
     schema = version.output_schema if isinstance(version.output_schema, dict) else None
     digest = hashlib.sha256(f"{version.system}\n\n{text}".encode()).hexdigest()
     store = bool(budget.ai_settings().get("STORE_INPUT", False))
@@ -96,9 +129,15 @@ def run(
             model=target.model,
             system=version.system,
             messages=[Message("user", text)],
-            max_tokens=max_tokens,
+            max_tokens=(
+                output_ceiling(max_tokens, think, reserve)
+                if target.provider == "anthropic"
+                else max_tokens
+            ),
             temperature=float(temperature) if isinstance(temperature, int | float) else None,
             response_schema=schema,
+            thinking=think,
+            effort=depth,
         )
         unit = budget.price(target)
         amounts = budget.max_amounts(unit, request)
@@ -139,7 +178,13 @@ def run(
                 close=close,
                 usage=error.usage,
                 error=str(error),
-                error_code=PROVIDER_UNCERTAIN if error.uncertain else "",
+                error_code=(
+                    PROVIDER_UNCERTAIN
+                    if error.uncertain
+                    else OUTPUT_TRUNCATED
+                    if error.truncated
+                    else ""
+                ),
             )
             record.refresh_from_db()
             if error.uncertain:  # 보낸 뒤 응답을 잃음 — 과금됐을 수 있어 대체하지 않는다(C10)
@@ -148,6 +193,10 @@ def run(
             continue
         status = AiRun.Status.REFUSED if answer.refused else AiRun.Status.OK
         output: dict[str, JSON] = {"text": answer.text, "model": answer.model}
+        if answer.stop_reason:
+            output["stop_reason"] = answer.stop_reason
+        if answer.truncated:
+            output["truncated"] = True
         if answer.json is not None:
             output["json"] = answer.json
         if answer.tool_calls:
@@ -211,5 +260,9 @@ def raise_for(record: AiRun) -> AiRun:
     if record.status == AiRun.Status.REFUSED:
         raise AiRefused("모델이 답을 거절했다", extra={"run": record.pk})
     if record.status != AiRun.Status.OK:
+        if truncated(record):
+            raise AiUnavailable(
+                "답이 출력 한도에서 잘렸다", extra={"run": record.pk, "reason": "truncated"}
+            )
         raise AiUnavailable("AI 제공자가 답하지 않았다", extra={"run": record.pk})
     return record

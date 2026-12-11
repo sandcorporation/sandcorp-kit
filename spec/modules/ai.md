@@ -9,6 +9,7 @@ SANDCORP_KIT["AI"] = {
     "ROUTES": {"summary.daily": ["anthropic:claude-…", "openai:gpt-…"]},  # 앞이 기본, 뒤는 대체
     "MAX_TOKENS": 1024,          # 프롬프트 판 params 에 없을 때
     "STORE_INPUT": False,        # 입력 원문 저장. 기본은 해시(input_digest)만
+    "THINKING_RESERVE": 2048,    # anthropic 생각을 켠 호출의 max_tokens 에 더하는 생각 몫
     "RULE_MAX_DEPTH": 3,         # 규칙 연쇄 깊이 상한(넘는 걸림은 skipped: chain_too_deep)
 }
 # 단가표(USD / 100만 토큰)와 월 한도는 사용량 모듈의 것이다(아래 「비용」)
@@ -121,9 +122,15 @@ JWT 쪽 조건(Anthropic 문서): 서명 RS/ES/PS(EdDSA 불가), 머리 `kid`, `
 
 코드는 기본 판을 등록한다(앱의 `prompts.py` 에서 `default_prompt(key, template=…, system=…, params=…)`). 키의 판이 DB 에 없으면 첫 실행 때 기본으로 1판을 만든다. 실행은 그때의 활성 판을 기록한다 — 판을 바꾼 뒤에는 새 실행만 새 판.
 
+## 생각 끄기·잘림 알아보기
+
+anthropic 은 요청에 `thinking` 을 늘 명시한다(`adaptive` 또는 `{"type": "disabled"}`) — 생각이 기본으로 켜진 모델(예: Haiku 5.5)에서 생각 토큰이 `max_tokens` 를 먹기 때문이다. 앱은 용도별로 `service.run(..., thinking="off"|"adaptive", effort="low"|"medium"|"high"|"xhigh"|"max")` 로 고르거나, 프롬프트 판 `params` 의 같은 이름(`thinking`·`effort`)에 둔다. 안 주면 `adaptive`·모델 기본 effort. `max_tokens`(params)는 **답 길이**이고, anthropic 은 생각을 켠 호출에 `AI.THINKING_RESERVE`(기본 2048)를 더해 보낸다(`llm.output_ceiling` — 예약액도 그 값). 끈 호출은 그대로. 모델이 허용하지 않는 조합(예: Haiku 5.5 의 `off` + `xhigh`·`max`)은 제공자가 400 으로 돌려준다. 다른 제공자는 두 값을 읽지 않는다.
+
+잘림: 제공자 `stop_reason` 이 `max_tokens` 면 `output.stop_reason`·`output.truncated=true` 로 남는다(글 답은 `ok`). JSON 을 기대한(`output_schema`) 호출은 잘린 글을 읽지 않고 `error`·`error_code=output_truncated` 로 끝나(과금은 usage 만큼) `raise_for` 가 `ai_unavailable`(503, `extra.reason="truncated"`)을 낸다 — 「JSON 못 읽음」과 구분하려면 `service.truncated(run)`. 새 HTTP 오류 code 는 없다.
+
 ## AiRun
 
-`id`(ULID), `tenant`, `purpose`, `prompt_version`, `provider`, `model`, `input_ref`(대상), `input_digest`(sha256(system + 빈 줄 두 개 + 렌더한 입력)), `input_text`(STORE_INPUT 일 때만), `output{text, model, json?, tool_calls?}`, `usage{in, out, cached}`, `cost_usd`(실제 비용, 정산 전 0 — 소수 6자리), `usage_reservation`(FK, 널 — 잡은 사용량 예약), `month`, `latency_ms`, `status`, `error`, `error_code`(`provider_uncertain`·`usage_limit:<규칙 key>` 또는 빈 값), `principal`(내부 사용자 id, 없으면 `iss sub`), `principal_kind`, `fallback_from`, `created_at`, `settled_at`.
+`id`(ULID), `tenant`, `purpose`, `prompt_version`, `provider`, `model`, `input_ref`(대상), `input_digest`(sha256(system + 빈 줄 두 개 + 렌더한 입력)), `input_text`(STORE_INPUT 일 때만), `output{text, model, stop_reason?, truncated?, json?, tool_calls?}`, `usage{in, out, cached}`, `cost_usd`(실제 비용, 정산 전 0 — 소수 6자리), `usage_reservation`(FK, 널 — 잡은 사용량 예약), `month`, `latency_ms`, `status`, `error`, `error_code`(`provider_uncertain`·`output_truncated`·`usage_limit:<규칙 key>` 또는 빈 값), `principal`(내부 사용자 id, 없으면 `iss sub`), `principal_kind`, `fallback_from`, `created_at`, `settled_at`.
 
 | 상태 | 뜻 |
 |---|---|

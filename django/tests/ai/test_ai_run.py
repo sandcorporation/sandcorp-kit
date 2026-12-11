@@ -497,6 +497,7 @@ def test_anthropic_recorded_ok() -> None:
         "system": "sys",
         "messages": [{"role": "user", "content": "hi"}],
         "temperature": 0.2,
+        "thinking": {"type": "adaptive"},  # 늘 명시한다
     }
     assert answer.text == "Today: 3 bookings, 1 cancelled."
     assert answer.usage == Usage(input=2095, output=503, cached=100)
@@ -513,6 +514,82 @@ def test_anthropic_recorded_refusal_and_overloaded() -> None:
         provider.complete(REQUEST)
     assert caught.value.answered and caught.value.status == 529
     assert "Overloaded" in str(caught.value)
+
+
+SCHEMA: dict[str, JSON] = {"type": "object"}
+
+
+def test_anthropic_thinking_off_and_effort_are_sent() -> None:
+    steps: list[Step] = [recorded("anthropic/messages.json")] * 2
+    http = fake_anthropic(steps)
+    provider = serving(AnthropicProvider, http)
+    provider.complete(LlmRequest("m", "s", [Message("user", "x")], 50, thinking="off"))
+    provider.complete(LlmRequest("m", "s", [Message("user", "x")], 50, effort="low"))
+    assert sent(http, 0)[3]["thinking"] == {"type": "disabled"}
+    assert "output_config" not in sent(http, 0)[3]
+    assert sent(http, 1)[3]["thinking"] == {"type": "adaptive"}
+    assert sent(http, 1)[3]["output_config"] == {"effort": "low"}
+
+
+def test_anthropic_haiku_end_turn_is_normal_and_max_tokens_is_truncated() -> None:
+    steps: list[Step] = [recorded("anthropic/messages-haiku-thinking.json")]
+    steps += [recorded("anthropic/messages-truncated.json")] * 2
+    http = fake_anthropic(steps)
+    provider = serving(AnthropicProvider, http)
+    ask = LlmRequest("m", "s", [Message("user", "x")], 50, response_schema=SCHEMA)
+    ok = provider.complete(ask)
+    assert (ok.stop_reason, ok.truncated, ok.json) == (
+        "end_turn",
+        False,
+        {"items": [{"name": "a", "qty": 2}]},
+    )
+    assert ok.usage.output == 485
+    with pytest.raises(ProviderError) as caught:  # JSON 을 기대하면 잘림은 「못 읽음」이 아니다
+        provider.complete(ask)
+    assert caught.value.truncated and caught.value.answered
+    text = provider.complete(LlmRequest("m", "s", [Message("user", "x")], 50))
+    assert (text.stop_reason, text.truncated) == ("max_tokens", True)
+
+
+def test_run_reserves_thinking_room_and_marks_truncation(tenant: Tenant, clock: FixedClock) -> None:
+    prompts.default_prompt("remote.summary", template="{{ x }}", params={"max_tokens": 50})
+    steps: list[Step] = [recorded("anthropic/messages-truncated.json")] * 2
+    http = fake_anthropic(steps)
+    with llm_provider.override({"anthropic": serving(AnthropicProvider, http)}):
+        on = service.run(WHO, "remote.summary", variables={"x": "hi"})
+        off = service.run(
+            WHO, "remote.summary", variables={"x": "hi"}, thinking="off", effort="low"
+        )
+    assert sent(http, 0)[3]["max_tokens"] == 50 + 2048  # 생각 몫 포함
+    assert (sent(http, 1)[3]["max_tokens"], sent(http, 1)[3]["thinking"]) == (
+        50,
+        {"type": "disabled"},
+    )
+    assert (on.status, service.truncated(on), on.output["truncated"]) == ("ok", True, True)  # type: ignore[index]
+    assert off.output["stop_reason"] == "max_tokens"  # type: ignore[index]
+    with pytest.raises(ValueError, match="thinking"):
+        service.run(WHO, "remote.summary", variables={"x": "hi"}, thinking="maybe")
+
+
+def test_run_with_schema_truncated_is_error_output_truncated(
+    tenant: Tenant, clock: FixedClock
+) -> None:
+    prompts.default_prompt(
+        "remote.fill", template="{{ x }}", params={"max_tokens": 50}, output_schema=SCHEMA
+    )
+    with override_settings(SANDCORP_KIT=ai(ROUTES={"remote.fill": ["anthropic:claude-example"]})):
+        http = fake_anthropic([recorded("anthropic/messages-truncated.json")])
+        with llm_provider.override({"anthropic": serving(AnthropicProvider, http)}):
+            run = service.run(WHO, "remote.fill", variables={"x": "hi"})
+        assert (run.status, run.error_code, service.truncated(run)) == (
+            "error",
+            "output_truncated",
+            True,
+        )
+        with pytest.raises(service.AiUnavailable) as caught:
+            service.raise_for(run)
+        assert caught.value.extra["reason"] == "truncated"
+        assert run.usage["out"] == 512  # 호출은 과금됐다
 
 
 def test_openai_recorded_ok_and_rate_limit() -> None:
