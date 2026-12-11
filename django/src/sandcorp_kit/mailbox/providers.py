@@ -129,6 +129,14 @@ class HttpProvider(Adapter):
         if provider not in (MICROSOFT, GOOGLE):
             raise FeatureUnavailable(f"공급자 {provider!r} 는 아직 지원하지 않는다")
 
+    def configured_providers(self) -> frozenset[str]:
+        """키 쌍(ID·secret)이 둘 다 있는 공급자만 — 반쪽·없음은 빠진다."""
+        return frozenset(
+            name
+            for name, prefix in ((GOOGLE, "GOOGLE"), (MICROSOFT, "MICROSOFT"))
+            if self.option(f"{prefix}_CLIENT_ID") and self.option(f"{prefix}_CLIENT_SECRET")
+        )
+
     def _key(self, name: str) -> str:
         value = self.option(name)
         if not value:

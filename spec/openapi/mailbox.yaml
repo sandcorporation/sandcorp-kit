@@ -67,7 +67,7 @@ paths:
         "400":
           description: >-
             `invalid_args`(JSON 이 아님·모르는 키·모르는 공급자) 또는 `mailbox_not_allowed`(아직 연결을
-            지원하지 않는 공급자)
+            지원하지 않는 공급자) 또는 `mailbox_not_configured`(공급자 클라이언트 키 쌍이 없음)
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}

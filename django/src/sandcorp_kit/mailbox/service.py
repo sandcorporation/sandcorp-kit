@@ -111,6 +111,8 @@ ACCOUNT_TAKEN = "account_taken"
 ALREADY_CONNECTED = "already_connected"
 ADMIN_CONSENT_REQUIRED = "admin_consent_required"
 ACCOUNT_MISMATCH = "account_mismatch"
+# 공급자 클라이언트 키 쌍이 없다 — 시작은 `Rejected(code=NOT_CONFIGURED)`, 콜백은 이 이유 코드.
+NOT_CONFIGURED = "mailbox_not_configured"
 
 # `mark_invalid` 의 이유(짧은 코드). 토큰 끝점이 준 코드(`invalid_grant`·`consent_required`·
 # `AADSTS65001`)는 그대로 쓴다.
@@ -156,6 +158,22 @@ def _nonce_of(state: str) -> str | None:
     if not dot or not nonce or not signature:
         return None
     return nonce if hmac.compare_digest(signature, _sign(nonce)) else None
+
+
+def configured_providers() -> list[str]:
+    """연결을 시작할 수 있는(클라이언트 키 쌍이 완전한) 공급자 — 화면이 단추를 숨길 때 쓴다.
+
+    `microsoft`·`google` 순서. 키가 없는 공급자로 시작하면 `Rejected`(`mailbox_not_configured`)."""
+    have = client.configured_providers()
+    return [item for item in (Provider.MICROSOFT, Provider.GOOGLE) if item.value in have]
+
+
+def _require_configured(provider: str) -> None:
+    if provider not in client.configured_providers():
+        raise Rejected(
+            f"공급자 {provider!r} 의 클라이언트 키가 설정되지 않아 연결할 수 없다",
+            code="mailbox_not_configured",
+        )
 
 
 def start_connect(principal: Principal, *, session_key: str | None, provider: str) -> str:
@@ -237,6 +255,7 @@ def _begin(
 ) -> str:
     if principal.user_id is None:
         raise NotPermitted("사람 계정만 연결을 시작한다", code="mailbox_not_allowed")
+    _require_configured(provider)
     nonce = token_urlsafe(24)
     # 만료됐거나 이미 쓴 state 줄은 다시 쓰이지 않는다 — 시작할 때 치운다
     MailConnectState.objects.filter(Q(expires_at__lte=now()) | Q(used_at__isnull=False)).delete()
@@ -475,6 +494,8 @@ def finish_callback(
             bound["intent"] = row.intent
             if row.connection_id is not None:  # reconnect·extend — 시작할 때 이 테넌트 줄로 묶었다
                 bound["connection"] = str(row.connection_id)
+            if row.provider not in client.configured_providers():
+                raise _Failed(NOT_CONFIGURED)
             _provider_outcome(row, params)
             tokens = _exchange(row, params["code"])
             if row.intent == MailConnectState.Intent.CONNECT:
