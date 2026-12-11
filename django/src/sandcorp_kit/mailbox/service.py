@@ -172,7 +172,7 @@ def _require_configured(provider: str) -> None:
     if provider not in client.configured_providers():
         raise Rejected(
             f"공급자 {provider!r} 의 클라이언트 키가 설정되지 않아 연결할 수 없다",
-            code=NOT_CONFIGURED,
+            code="mailbox_not_configured",
         )
 
 

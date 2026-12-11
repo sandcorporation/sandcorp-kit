@@ -1279,6 +1279,7 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `slack_error` | `http` | fake Slack `message_not_found`·`user_not_found`(`Rejected`) — `test_slack_install.py` |
 | `session_required` | `http` | mailbox `start_connect` — 세션 없이는 연결을 시작할 수 없다(`NotPermitted`, 403) — `test_mailbox_connect.py` |
 | `mailbox_not_allowed` | `http` | mailbox `start_connect`·`start_reconnect`·`start_extend` — 지원하지 않는 공급자·허용하지 않는 요청(`Rejected`) — `test_mailbox_connect.py` |
+| `mailbox_not_configured` | `http` | mailbox `start_connect`·`start_reconnect`·`start_extend` — 공급자 클라이언트 키 쌍이 없음(`Rejected`) — `test_mailbox_endpoints.py` |
 | `mailbox_unavailable` | `http` | mailbox 공급자 호출 — 429·5xx·네트워크 끊김(`Transient`, `retry_after`) — `test_mailbox_errors.py` |
 | `mailbox_bad_request` | `http` | mailbox 공급자 호출 — 429·5xx 가 아닌 거부, 새로 연 delta 의 410(`Rejected`) — `test_mailbox_errors.py` |
 | `mailbox_disconnected` | `http` | mailbox 줄 사용 — 끊은 연결이다(`NotPermitted`, 403) — `test_mailbox_errors.py` |
