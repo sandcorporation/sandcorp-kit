@@ -21,6 +21,7 @@ from django.http import HttpRequest
 
 from sandcorp_kit.audit.record import record_change
 from sandcorp_kit.audit.security import refuse
+from sandcorp_kit.auth import end_session
 from sandcorp_kit.auth.conf import auth_settings, login_id_in_audit
 from sandcorp_kit.auth.crypto import decrypt, encrypt, hash_secret, new_secret
 from sandcorp_kit.auth.errors import (
@@ -41,6 +42,10 @@ if TYPE_CHECKING:
 
 AUTH_AT = "kit_auth_at"
 _PENDING = "kit_auth_pending"
+# 로그인한 방법(`password`·`social:<제공자>`)과, 제공자 세션을 끝낼 때 쓰는 ID 토큰(검증을 통과한
+# 것만, 돌려줄 주소를 켠 제공자의 로그인이 끝난 세션에만). 토큰은 서버 쪽 세션에만 둔다.
+METHOD = "kit_auth_method"
+ID_TOKEN = "kit_auth_id_token"
 LoginStep = Literal["ok", "totp_required"]
 
 
@@ -109,12 +114,21 @@ def complete_login(
     user: AbstractBaseUser,
     username: str | None = None,
     method: str = "password",
+    id_token: str = "",
 ) -> None:
-    """로그인을 끝낸다 — 세션 ID 재발급·최근 인증·`auth.login.succeeded`. 소셜도 이 길."""
+    """로그인을 끝낸다 — 세션 ID 재발급·최근 인증·`auth.login.succeeded`. 소셜도 이 길.
+
+    `login()` 은 같은 사람이면 세션 데이터를 이어 가므로, 로그인 방법과 ID 토큰은 로그인 뒤에 늘 이
+    로그인의 것으로 덮거나 지운다(옛 토큰이 남지 않는다)."""
     if username is not None:
         LoginFailure.objects.filter(key=_lock_key(username)).delete()
     request.session.pop(_PENDING, None)
     django_auth.login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+    request.session[METHOD] = method
+    if id_token:
+        request.session[ID_TOKEN] = id_token
+    else:
+        request.session.pop(ID_TOKEN, None)
     mark_recent_auth(request)
     record_change(
         "auth.login.succeeded",
@@ -144,18 +158,35 @@ def begin_login(
     user: AbstractBaseUser,
     username: str | None = None,
     method: str = "password",
+    id_token: str = "",
 ) -> LoginStep:
-    """첫 요소(비밀번호·소셜)를 통과한 사용자. TOTP 가 켜졌으면 세션에 대기 표시만 남긴다."""
+    """첫 요소(비밀번호·소셜)를 통과한 사용자. TOTP 가 켜졌으면 세션에 대기 표시만 남긴다 —
+    ID 토큰은 이 대기 표시 안에만 두고(로그인이 끝난 세션이 아니다), 둘째 단계가 끝나면 옮긴다."""
     if _totp_device(user) is not None:
         request.session[_PENDING] = {
             "user": str(user.pk),
             "username": username or user.get_username(),
             "method": method,
             "at": _ts(),
+            **({"id_token": id_token} if id_token else {}),
         }
         return "totp_required"
-    complete_login(request, user, username, method)
+    complete_login(request, user, username, method, id_token)
     return "ok"
+
+
+def _expired(pending: object) -> bool:
+    if not isinstance(pending, dict):
+        return True
+    at = pending.get("at")
+    return not isinstance(at, int | float) or _ts() - at > auth_settings().totp_pending_ttl
+
+
+def discard_expired_pending(request: HttpRequest) -> None:
+    """지난 TOTP 대기 표시를(ID 토큰이 들어 있을 수 있다) 새 로그인 시도가 시작될 때 버린다."""
+    pending = request.session.get(_PENDING)
+    if pending is not None and _expired(pending):
+        request.session.pop(_PENDING, None)
 
 
 def login_totp(request: HttpRequest, code: str) -> None:
@@ -163,14 +194,20 @@ def login_totp(request: HttpRequest, code: str) -> None:
     if not isinstance(pending, dict):
         raise InvalidCredentials("비밀번호 단계를 먼저 거친다")
     username = str(pending["username"])
-    if _ts() - float(pending["at"]) > auth_settings().totp_pending_ttl:
+    if _expired(pending):
         request.session.pop(_PENDING, None)
         raise InvalidCredentials("비밀번호 단계를 먼저 거친다")
     _check_lock(username)
     user = get_user_model()._default_manager.filter(pk=pending["user"], is_active=True).first()
     if user is None or not _use_totp(user, code):
         raise _failed(username, "bad_totp")
-    complete_login(request, user, username, str(pending.get("method", "password")))
+    complete_login(
+        request,
+        user,
+        username,
+        str(pending.get("method", "password")),
+        str(pending.get("id_token", "")),
+    )
 
 
 def _use_totp(user: AbstractBaseUser, code: str) -> bool:
@@ -193,8 +230,19 @@ def signed_in_user(request: HttpRequest) -> AbstractBaseUser:
     return user
 
 
-def logout(request: HttpRequest) -> None:
+def logout(request: HttpRequest) -> str | None:
+    """앱 세션을 지우고(늘 먼저 — 아래가 어떻게 되든 끝난다), 제공자 로그아웃 주소 또는 `None` 을
+    돌려준다. 주소가 있으면 앱이 사용자를 거기로 보낸다(`auth.md` 「로그아웃과 제공자 세션」).
+
+    돌려주는 주소에는 ID 토큰이 든다 — 로그·감사·오류에 적지 않는다."""
+    user = getattr(request, "user", None)
+    user_pk = user.pk if user is not None and user.is_authenticated else None
+    method = str(request.session.get(METHOD, ""))
+    token = str(request.session.get(ID_TOKEN, ""))
     django_auth.logout(request)  # 세션을 지우고 새 빈 세션
+    if user_pk is None:
+        return None
+    return end_session.provider_logout_url(user_pk, method, token)
 
 
 # 최근 인증 ----------------------------------------------------------------------

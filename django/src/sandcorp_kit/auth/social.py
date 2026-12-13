@@ -19,7 +19,7 @@ import hmac
 import logging
 import urllib.parse
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, cast
 
 import jwt
@@ -29,7 +29,7 @@ from django.utils.module_loading import import_string
 
 from sandcorp_kit.audit.record import record_change
 from sandcorp_kit.audit.security import refuse
-from sandcorp_kit.auth import session
+from sandcorp_kit.auth import end_session, session
 from sandcorp_kit.auth.conf import auth_settings
 from sandcorp_kit.auth.discovery import Discovery, DiscoveryFailed, discover
 from sandcorp_kit.auth.errors import (
@@ -112,6 +112,9 @@ class Provider:
     jwks_uri: str = ""
     # ID 토큰 헤더 `alg`·JWKS 키·검증 허용 목록이 모두 이 한 값을 따른다.
     id_token_alg: str = "RS256"
+    # 설정 OIDC 제공자만: 로그아웃 때 제공자 세션도 끝내려고 돌려줄 주소를 적었나(쓸 수 있는 값만,
+    # 글자 그대로). 비어 있으면 ID 토큰을 세션에 두지도 않는다.
+    post_logout_redirect_uri: str = ""
     # OIDC 가 아닌 제공자만.
     userinfo_url: str = ""
     parse_profile: ProfileParser | None = None
@@ -244,6 +247,7 @@ def _oidc_provider(name: str, config: Mapping[str, object]) -> Provider:
         issuers=(issuer,),
         jwks_uri=urls["jwks_uri"],
         id_token_alg=_id_token_alg(name, _str(configured), found),
+        post_logout_redirect_uri=end_session.post_logout_uri(config),
     )
 
 
@@ -352,6 +356,7 @@ def start(request: HttpRequest, name: str, intent: Intent = "login", next_url: s
     client = client_for(request, name)
     if not (client.client_id and client.client_secret):
         raise _reject("config", name)
+    session.discard_expired_pending(request)
     if intent == "link":
         session.require_recent_auth(request)
     caps = client.provider.caps
@@ -389,6 +394,8 @@ class Callback:
     profile: SocialProfile
     intent: Intent
     next_url: str
+    # 검증을 통과한 ID 토큰 — 로그인 의도이고 제공자가 돌려줄 주소를 켰을 때만. repr 에 없다.
+    id_token: str = field(default="", repr=False)
 
 
 def finish(request: HttpRequest, name: str, query: Mapping[str, str]) -> Callback:
@@ -411,12 +418,15 @@ def finish(request: HttpRequest, name: str, query: Mapping[str, str]) -> Callbac
         raise _reject("exchange", name)
     transmitter = transmitter_for(client)
     tokens = _exchange(client, transmitter, code, _str(attempt.get("verifier")), state)
+    kept = ""
     if client.provider.caps.oidc:
         profile = _verify_id_token(client, tokens, _str(attempt.get("nonce")))
+        kept = tokens["id_token"] if client.provider.post_logout_redirect_uri else ""
     else:
         profile = _fetch_profile(client, transmitter, tokens["access_token"])
     intent: Intent = "link" if attempt.get("intent") == "link" else "login"
-    return Callback(profile, intent, _str(attempt.get("next")))
+    # 연결(`link`)로 받은 토큰은 두지 않는다 — 지금 로그인한 방법의 토큰이 아니다.
+    return Callback(profile, intent, _str(attempt.get("next")), kept if intent == "login" else "")
 
 
 def _exchange(
@@ -582,7 +592,7 @@ def _gate(profile: SocialProfile, action: str = "auth.login.failed") -> None:
         )
 
 
-def sign_in(request: HttpRequest, profile: SocialProfile) -> session.LoginStep:
+def sign_in(request: HttpRequest, profile: SocialProfile, id_token: str = "") -> session.LoginStep:
     """연결된 사용자로 로그인한다(TOTP 가 켜졌으면 그 단계로). 먼저 `ALLOW_SOCIAL_LOGIN` 이 들인
     신원만 본다. 연결이 없으면 가입 정책 `ON_FIRST_SOCIAL_LOGIN(profile) -> user | None` 에 묻는다
     — 기본은 거부. 같은 이메일의 사용자가 있어도 자동으로 합치지 않는다(사유 `same_email`)."""
@@ -615,7 +625,9 @@ def sign_in(request: HttpRequest, profile: SocialProfile) -> session.LoginStep:
             "inactive",
             meta={"provider": profile.provider},
         )
-    return session.begin_login(request, user, method=f"social:{profile.provider}")
+    return session.begin_login(
+        request, user, method=f"{end_session.SOCIAL_PREFIX}{profile.provider}", id_token=id_token
+    )
 
 
 def _issuer_changed[E: KitError](

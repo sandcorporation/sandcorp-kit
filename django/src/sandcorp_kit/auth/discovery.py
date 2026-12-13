@@ -35,6 +35,9 @@ class Discovery:
     jwks_uri: str
     # `id_token_signing_alg_values_supported`. 필드가 없으면 `None`, 목록이 아니면 빈 값.
     id_token_algs: tuple[str, ...] | None = None
+    # `end_session_endpoint`(RP-Initiated Logout). 없거나 문자열이 아니거나 https 가 아니면(개발은
+    # `OUTBOUND.ALLOW` 출처만 http) 빈 값 — 이 때문에 발견이 실패하지는 않는다.
+    end_session_endpoint: str = ""
 
 
 def discovery_url(issuer: str) -> str:
@@ -95,7 +98,18 @@ def _fetch(issuer: str) -> Discovery:
         # https 만. http 는 설정(`OUTBOUND.ALLOW`)이 그 출처를 열어 둔 개발 환경에서만.
         if found.scheme != "https" and found.origin not in allowed:
             raise DiscoveryFailed("발견 문서의 끝점이 https 가 아니다")
-    return Discovery(issuer, authorize, token, jwks, _algs(body))
+    return Discovery(issuer, authorize, token, jwks, _algs(body), _end_session(body, allowed))
+
+
+def _end_session(body: Mapping[str, object], allowed: frozenset[str]) -> str:
+    value = body.get("end_session_endpoint")
+    if not isinstance(value, str) or not value:
+        return ""
+    try:
+        found = parse(value)
+    except OutboundRefused:
+        return ""
+    return value if found.scheme == "https" or found.origin in allowed else ""
 
 
 def _algs(body: Mapping[str, object]) -> tuple[str, ...] | None:

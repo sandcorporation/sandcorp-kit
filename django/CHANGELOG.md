@@ -617,3 +617,23 @@ anthropic 어댑터가 생각을 늘 명시하고, 출력 한도에서 잘린 �
 ### 올릴 때
 
 - anthropic 호출의 요청 본문에 `thinking` 이 새로 실리고 `max_tokens` 가 2048 커진다(생각을 끄면 그대로). 짧은 JSON 추출 용도는 `params` 에 `"thinking": "off"` 를 두면 이전 동작에 가깝다.
+
+## 0.20.0
+
+로그아웃할 때 로그인 제공자의 세션도 끝낸다(#377, OIDC RP-Initiated Logout) — 마이그레이션 없음. 설정 OIDC 제공자에 `post_logout_redirect_uri` 를 적지 않은 앱은 전과 완전히 같다(204, 세션에 토큰도 없다).
+
+- 설정 OIDC 제공자 `PROVIDERS[이름]["post_logout_redirect_uri"]`(선택, 절대 https 주소 — 개발은 `OUTBOUND.ALLOW` 출처만 http). 글자 그대로(끝 슬래시 포함) 보내며 요청 값으로 바꿀 수 없다. 모양이 틀리면 `kit_auth.E010`.
+- 켠 제공자로 로그인하면 검증을 통과한 ID 토큰을 서버 세션(`kit_auth_id_token`)에 두고 로그인 방법(`kit_auth_method`)을 적는다. TOTP 대기 중에는 대기 표시 안에만 있고, 계정 연결로 받은 토큰은 두지 않는다. 세션을 쿠키에 담는 엔진(`signed_cookies`)이면 시작 점검 `kit_auth.E015`.
+- `session.logout(request)` 이 앱 세션을 지우고(늘 먼저) 제공자 로그아웃 주소 또는 `None` 을 돌려준다. 발견 문서의 `end_session_endpoint`(문자열이 아니거나 https 가 아니면 없는 것) 에 `id_token_hint`·`client_id`·`post_logout_redirect_uri` 를 붙인다. 발견 실패·예외여도 로그아웃은 끝난다. `Discovery.end_session_endpoint` 가 생겼다.
+- `POST /kit/auth/logout/`: 주소가 없으면 204, 있으면 200 `{"end_session_url"}`. 두 응답 모두 `Cache-Control: no-store`.
+- 이 기능 전에 로그인한 세션(방법 표시 없음)은 이어진 제공자 가운데 켠 것이 딱 하나일 때만 `id_token_hint` 없이 주소를 받는다. 비밀번호 로그인은 늘 204.
+- `@sandcorp-kit/ui` 클라이언트 `logout()` 은 주소 또는 `null` 을 돌려준다(전에는 `void`).
+- 시험 도구 `FakeOidcIssuer.end_session_endpoint`.
+
+### 올릴 때
+
+- 켜려면 OIDC 제공자 설정에 `post_logout_redirect_uri` 를 적는다. 인증 서버(발급자)에 같은 주소를 글자 그대로(끝 슬래시 포함) 로그아웃 뒤 돌아올 주소로 등록해야 한다.
+- 앱은 `session.logout(request)` 의 반환값이나 `POST /kit/auth/logout/` 200 응답의 `end_session_url` 로 사용자를 보내야 한다(없으면 204 — 앱 로그아웃만). `@sandcorp-kit/ui` 를 쓰면 `logout()` 이 돌려준 주소로 `window.location.assign` 한다.
+- `form-action` CSP 를 쓰는 앱은 인증 서버 출처를 더한다(로그아웃 주소로 이동·폼 전송).
+- 프록시·접근 로그가 `id_token_hint` 질의를 남기지 않게 한다(주소에 ID 토큰이 든다 — 앱이 사용자를 그 주소로 보낼 때 인증 서버 쪽 로그에 남는 것은 인증 서버 몫).
+- 세션을 쿠키에 담는 `signed_cookies` 세션 엔진에서는 켤 수 없다(`kit_auth.E015`).

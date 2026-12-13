@@ -97,7 +97,8 @@ export interface KitClient {
     username: string,
     password: string,
   ) => Promise<{ status: "ok" | "totp_required" }>;
-  readonly logout: () => Promise<void>;
+  /** 제공자 로그아웃 주소(앱이 사용자를 그리로 보낸다) 또는 `null`(앱 세션만 끝남). */
+  readonly logout: () => Promise<string | null>;
 }
 
 const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -222,6 +223,8 @@ export function createKitClient(
     },
     login: (username, password) =>
       json<{ status: "ok" | "totp_required" }>("POST", "/kit/auth/login/", { username, password }),
-    logout: () => json<void>("POST", "/kit/auth/logout/"),
+    logout: async () =>
+      (await json<{ end_session_url: string } | undefined>("POST", "/kit/auth/logout/"))
+        ?.end_session_url ?? null,
   };
 }

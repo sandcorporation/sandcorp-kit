@@ -8,7 +8,7 @@
 | `GET csrf/` | CSRF 쿠키(`csrftoken`)를 받는다 — 204 |
 | `POST login/` `{"username","password"}` | `{"status": "ok" 또는 "totp_required"}` |
 | `POST login/totp/` `{"code"}` | TOTP 단계 |
-| `POST logout/` | 세션 삭제(GET 은 405) |
+| `POST logout/` | 세션 삭제(GET 은 405). 제공자 로그아웃 주소가 있으면 200, 없으면 204 |
 | `GET session/` | 지금 세션 |
 | `POST reauth/` `{"password","code"?}` | 최근 인증 갱신 |
 | `POST password/` `{"password"}` | 변경(최근 인증) |
@@ -40,6 +40,8 @@ OAuth 길은 사이트 뿌리에 붙인다.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from functools import wraps
 from typing import Annotated, Any, Literal
 
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
@@ -158,6 +160,10 @@ class KitAuthTotpDone(KitOut):
     status: Annotated[Literal["ok"], WithJsonSchema({"type": "string", "const": "ok"})]
 
 
+class KitAuthEndSession(KitOut):
+    end_session_url: str
+
+
 class KitAuthSession(KitOut):
     user: str
     display: str
@@ -198,6 +204,18 @@ _CALLBACK_QUERY = {
         for name in ("state", "code", "error")
     ]
 }
+
+
+def _no_store(view: Callable[..., HttpResponse]) -> Callable[..., HttpResponse]:
+    """응답 헤더 `Cache-Control: no-store` — 돌려주는 주소에 ID 토큰이 든다."""
+
+    @wraps(view)
+    def wrapped(*args: Any, **kwargs: Any) -> HttpResponse:
+        response = view(*args, **kwargs)
+        response["Cache-Control"] = "no-store"
+        return response
+
+    return wrapped
 
 
 def _session_on() -> None:
@@ -260,14 +278,17 @@ def router() -> Router:
         "logout/",
         auth=None,
         throttle=[],
-        response={204: None},
+        response={200: KitAuthEndSession, 204: None},
         operation_id="logout",
         url_name="kit-auth-logout",
-        summary="세션 삭제. GET 은 405",
+        summary="세션 삭제. GET 은 405. 제공자 세션도 끝낼 주소가 있으면 200",
     )
-    def logout(request: HttpRequest) -> Status[None]:
-        session.logout(request)
-        return Status(204, None)
+    @decorate_view(_no_store)
+    def logout(request: HttpRequest) -> Status[dict[str, str]] | Status[None]:
+        url = session.logout(request)
+        if url is None:
+            return Status(204, None)
+        return Status(200, {"end_session_url": url})
 
     @routes.get(
         "session/",
@@ -437,7 +458,7 @@ def social_router(*, link: bool = True) -> Router:
             social.link(request, result.profile)
             status = "linked"
         else:
-            status = social.sign_in(request, result.profile)
+            status = social.sign_in(request, result.profile, result.id_token)
         # 시작 때 이미 거른 값이지만 세션에서 꺼낸 값도 다시 거른다.
         target = safe_next(result.next_url, "")
         if target and status != "totp_required":

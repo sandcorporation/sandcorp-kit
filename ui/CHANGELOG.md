@@ -2,6 +2,7 @@
 
 ## 0.1.0 (미출시)
 
+- 로그아웃(#377): `client.logout()` 이 제공자 로그아웃 주소(200 `end_session_url`) 또는 `null`(204)을 돌려준다 — 주소가 있으면 앱이 사용자를 거기로 보낸다.
 - 타입 다섯 토큰(`themes/t1-classic…t5-mobile`), Tailwind 프리셋, `styles.css`.
 - `AppShell` 뼈대 다섯(sidebar·topnav·iconbar·tree-tabs·bottom-tabs), 스코프로 메뉴 거르기.
 - 목록·상세(K22): `createKitClient`(세션·CSRF), `DataTable`·`FilterBar`·`ExportButton`·`Form`·`Timeline`·`StatusBadge`.

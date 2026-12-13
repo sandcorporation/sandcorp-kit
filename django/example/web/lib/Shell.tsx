@@ -52,8 +52,9 @@ export default function Shell({
   if (me === null) return null;
 
   const signOut = async () => {
-    await kit.logout();
-    router.replace("/login");
+    const endSessionUrl = await kit.logout();
+    if (endSessionUrl) window.location.assign(endSessionUrl);
+    else router.replace("/login");
   };
 
   return (

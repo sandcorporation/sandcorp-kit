@@ -470,6 +470,8 @@ class FakeOidcIssuer:
             }
         self.codes: dict[str, _Grant] = {}
         self.tamper: dict[str, object] = {}
+        # 발견 문서의 `end_session_endpoint`(RP-Initiated Logout). `None` 이면 문서에 없다.
+        self.end_session_endpoint: str | None = None
         _serve(self.net, self.discovery_url, self._discovery_handler)
         _serve(self.net, self.token_url, self._token_handler)
         _serve(self.net, self.jwks_uri, self._jwks_handler)
@@ -544,6 +546,8 @@ class FakeOidcIssuer:
             "response_types_supported": ["code"],
             "id_token_signing_alg_values_supported": [self.id_token_alg],
         }
+        if self.end_session_endpoint is not None:
+            document["end_session_endpoint"] = self.end_session_endpoint
         for key, value in cast(Mapping[str, object], self.tamper.pop("discovery", {})).items():
             if value is None:
                 document.pop(key, None)
