@@ -19,7 +19,8 @@ SANDCORP_KIT["AUTH"] = {
     "PROVIDERS": {                        # 소셜 — google·kakao·naver, 또는 type "oidc"(「설정 OIDC 제공자」)
         "kakao": {"client_id": "...", "client_secret": "...", "redirect_uri": "(선택)"},
         "company": {"type": "oidc", "issuer": "https://idp.example.test",
-                    "client_id": "...", "client_secret": "..."},
+                    "client_id": "...", "client_secret": "...",
+                    "post_logout_redirect_uri": "https://<앱>/signed-out/"},  # (선택) 로그아웃 때 제공자 세션도 끝낸다
     },
     "ON_FIRST_SOCIAL_LOGIN": "app.auth.first_login",  # (선택) profile -> user | None
     "ALLOW_SOCIAL_LOGIN": "app.auth.allow_login",     # (선택) 로그인마다 profile -> bool. True 만 들인다
@@ -58,7 +59,7 @@ SANDCORP_KIT["AUTH"] = {
 `TRUSTED_ISSUERS[i].scopes_supported` 가 스코프 이름(RFC 6750 `scope-token`) 목록이 아니면 `kit_auth.E011`, `ALLOW_FEDERATED_USER` 가 불러올 수 있는 함수 경로가 아니면 `kit_auth.E012`.
 `SCOPES` 가 목록(문자열 하나는 아니다)이 아니거나 원소가 RFC 6750 `scope-token` 이 아니면 `kit_auth.E013`.
 `CIMD_SCOPES` 가 목록(문자열 하나는 아니다)이 아니거나 원소가 스코프 패턴(`<자원>.<동작>`·`<자원>.*`·`*`)도 `openid` 도 아니면 `kit_auth.E014`. `authorization_server` 모드에서 `CIMD` 를 켰는데 `SCOPES` 가 비면 경고 `kit_auth.W008`(「CIMD」 `scope` 없는 요청).
-`ALLOW_SOCIAL_LOGIN` 이 불러올 수 있는 함수 경로가 아니면 `kit_auth.E009`. `PROVIDERS[이름]` 에 `type` 이 있는데 `"oidc"` 가 아니거나 프리셋 이름이거나, `issuer` 가 https 주소가 아니거나, `id_token_alg` 가 `RS256`·`EdDSA` 가 아니거나(`null`·빈 문자열은 비움), `scope` 에 `openid` 가 없으면 `kit_auth.E010`.
+`ALLOW_SOCIAL_LOGIN` 이 불러올 수 있는 함수 경로가 아니면 `kit_auth.E009`. `PROVIDERS[이름]` 에 `type` 이 있는데 `"oidc"` 가 아니거나 프리셋 이름이거나, `issuer` 가 https 주소가 아니거나, `id_token_alg` 가 `RS256`·`EdDSA` 가 아니거나(`null`·빈 문자열은 비움), `scope` 에 `openid` 가 없거나, 적은 `post_logout_redirect_uri` 가 절대 https 주소가 아니면 `kit_auth.E010`. `post_logout_redirect_uri` 를 적은 제공자가 있는데 `SESSION_ENGINE` 이 세션을 쿠키에 담는 `signed_cookies` 면 `kit_auth.E015`(「로그아웃과 제공자 세션」).
 `LOGIN_ID_IN_AUDIT` 이 `raw`·`hash`·`omit` 이 아니면 기동 때 오류 `kit_auth.E002`
 (조회 시점이 아니다 — 검사를 건너뛰고 잘못된 값이 와도 원문은 남기지 않는다, 곧 `omit` 처럼 닫힌다).
 `AUTH` 절이 dict 가 아닌 것도 같은 `kit_auth.E002` 이고, 검사를 건너뛴 런타임에서도 아이디 칸은 `omit` 이다.
@@ -82,7 +83,7 @@ SANDCORP_KIT["AUTH"] = {
 | 감사의 아이디 | 실패·잠금(`auth.login.failed`) 감사 `meta` 의 아이디 칸은 `LOGIN_ID_IN_AUDIT` 을 따른다. `raw`(기본) = `meta.username` 에 입력 원문 앞 150자. `hash` = `meta.username_hash` 에 `HMAC-SHA256(key, "audit-login:" + 아이디(공백 제거·소문자))` 16진 — 잠금 키(`login:` 접두)와 다른 용도 접두라 감사 값으로 잠금 표를 거슬러 찾을 수 없고, 같은 아이디는 같은 값이라 반복 시도는 묶인다. `omit` = `meta` 에 아이디 칸이 없다. 입구(HTTP `login/`·`login/totp/`·`reauth/`, `login_password`)와 까닭(비밀번호 틀림·없는 아이디·비활성·잠금·TOTP 틀림) 모두 같다. 성공 감사에는 원래 아이디가 없다(`meta.method` 만). |
 | TOTP | 확인된 TOTP 가 있는 사용자는 비밀번호 단계가 `{"status": "totp_required"}` 를 내고 세션에 대기 표시만 남긴다(로그인 아님, `TOTP_PENDING_TTL` 300초). 코드 단계가 틀리면 실패로 센다. |
 | 성공 | `django.contrib.auth.login` — 세션 ID 재발급(세션 고정 방지), 최근 인증 시각 기록. |
-| 로그아웃 | POST 만(GET 405), CSRF 검사, 세션 삭제. |
+| 로그아웃 | POST 만(GET 405), CSRF 검사, 세션 삭제. 응답은 204, 로그인 제공자의 세션도 끝낼 주소가 있으면 200(「로그아웃과 제공자 세션」). 둘 다 `Cache-Control: no-store`. |
 
 ### TOTP
 
@@ -138,6 +139,7 @@ authkit `login` 이식. 제공자마다 기능을 선언한다(`ProviderCaps(oid
 | `client_id`·`client_secret`·`redirect_uri` | 프리셋과 같다(`redirect_uri` 기본은 이 키트의 콜백 주소) |
 | `authorize_url`·`token_url`·`jwks_uri` | (선택) 직접 주는 끝점. 셋을 다 주면 발견 문서를 받지 않는다. 일부만 주면 나머지를 발견 문서에서 읽는다(준 값이 이긴다) |
 | `scope` | 기본 `openid`. `openid` 가 들어 있어야 한다 |
+| `post_logout_redirect_uri` | (선택) 로그아웃한 뒤 제공자가 사용자를 돌려보낼 앱 주소 — 적은 제공자만 「로그아웃과 제공자 세션」이 켜진다. 절대 https 주소(개발은 `OUTBOUND.ALLOW` 가 연 출처만 http). 다듬지 않고 글자 그대로(끝 슬래시 포함) 보내며 요청 값으로 바꿀 수 없다. 인증 서버에 같은 주소를 글자 그대로 등록해야 한다 |
 | `id_token_alg` | (선택) `RS256` 또는 `EdDSA`. 이 밖의 값(`none`·HS 계열, 문자열 아닌 값 포함)은 설정 오류. 비우면(없음·`null`·빈 문자열) 아래 「ID 토큰 알고리즘」 |
 
 - 발견: `GET <issuer 끝 슬래시 뗀 것>/.well-known/openid-configuration`(관문 `configured` 전송기, issuer 와 같은 출처, 한도 `METADATA`). 문서의 `issuer` 는 설정의 `issuer` 와 글자 그대로 같아야 하고 `authorization_endpoint`·`token_endpoint`·`jwks_uri` 가 있어야 하며 모두 https 여야 한다(`OUTBOUND.ALLOW` 가 그 출처를 열어 둔 개발 환경만 http 가능). 받기는 전역 잠금 밖에서 하고 캐시 저장만 잠근다. 성공은 600초 캐시, 받기·모양·issuer 실패는 로그인을 닫는다(400 `social_login_failed`, 사유 `discovery`). 실패 뒤 60초는 다시 받지 않는다.
@@ -155,7 +157,29 @@ authkit `login` 이식. 제공자마다 기능을 선언한다(`ProviderCaps(oid
 - 신원 식별: 연결 행은 `(이름, sub)` 로 찾고 `ExternalIdentity.issuer`(연결할 때 검증한 `iss`)를 함께 못 박는다. 찾은 행의 `issuer` 가 지금 설정 발급자와 다르면 — 같은 이름 아래 발급자를 바꿨거나 `issuer` 가 빈 옛 행 — 로그인(401 `identity_not_linked`)·연결(409 `identity_in_use`)을 거부하고 보안 기록 `meta.reason` = `issuer_changed`(`provider`·`issuer`·`linked_issuer`·`sub`(`LOGIN_ID_IN_AUDIT`))를 남긴다. 자동으로 다시 묶지 않고 행은 그대로다(옮기려면 앱이 행을 직접 고친다). 프리셋 제공자는 `issuer` 가 늘 빈 값이라 지금 동작 그대로.
 - 이메일이 같다고 기존 계정에 묶지 않는다(위 「소셜 로그인」 — 사유 `same_email`).
 - 소셜 길만 붙이기: 로그인이 설정 OIDC 제공자뿐인 앱은 `api.add_router("kit/auth/", social_router())`(`sandcorp_kit.auth.http.social_router`)만 붙인다 — 비밀번호 로그인·재설정·TOTP 길(`router()`)은 열리지 않는다. 기본(`link=True`)은 `social/<이름>/start/`·`callback/` 과 `social/identities/`(목록·끊기)다. 세션 로그인까지 쓰는 앱은 `router()` 와 `social_router()` 를 같은 접두에 둘 다 붙인다. URL 이름 `kit-auth-*` 는 그대로고, `redirect_uri` 를 설정하지 않으면 콜백 주소는 시작 요청이 지난 마운트의 `kit-auth-social-callback`(`kit_reverse`)이다. `social_router(link=False)` 면 `start/`·`callback/` 두 길만 열고 로그인만 받는다 — `intent=link` 시작(콜백에서 `link` 로 끝나는 시도도)은 400 `invalid_args`(`fields.intent`: `["invalid"]`, 신원 없음), 보안 기록 `auth.identity.link_refused` `meta.reason` = `link_disabled`. `MODES` 에 `session` 이 없으면 이 길들도 404 다.
-- 시험: `testing.FakeOidcIssuer(issuer, client_id, client_secret, net=, id_token_alg=)` — 발견 문서·authorize·토큰 끝점·JWKS 를 낸다. `id_token_alg`(`RS256` 기본·`EdDSA`)의 시험 전용 고정 키(RSA·Ed25519)로 ID 토큰을 서명하고, JWKS 는 그 공개키를, 발견 문서의 `id_token_signing_alg_values_supported` 는 그 값을 낸다. `config(discover=)` 가 제공자 설정 dict, `tamper`(`discovery`·`id_token`·`id_token_alg`(`HS256`·`none`·`EdDSA` — `EdDSA` 는 JWKS 에 없는 일회용 키)·`bad_signature`·`id_token_exp_offset`·`network_down`)로 다음 응답 하나를 바꾼다.
+- 시험: `testing.FakeOidcIssuer(issuer, client_id, client_secret, net=, id_token_alg=)` — 발견 문서·authorize·토큰 끝점·JWKS 를 낸다. `id_token_alg`(`RS256` 기본·`EdDSA`)의 시험 전용 고정 키(RSA·Ed25519)로 ID 토큰을 서명하고, JWKS 는 그 공개키를, 발견 문서의 `id_token_signing_alg_values_supported` 는 그 값을 낸다. `end_session_endpoint`(기본 `None` — 발견 문서에 없음)를 정하면 발견 문서에 싣는다. `config(discover=)` 가 제공자 설정 dict, `tamper`(`discovery`·`id_token`·`id_token_alg`(`HS256`·`none`·`EdDSA` — `EdDSA` 는 JWKS 에 없는 일회용 키)·`bad_signature`·`id_token_exp_offset`·`network_down`)로 다음 응답 하나를 바꾼다.
+
+### 로그아웃과 제공자 세션
+
+`POST logout/` 은 앱 세션만 지우므로 제공자(인증 서버) 세션은 남는다 — 여러 사람이 쓰는 PC 에서 다음 사람이 로그인을 누르면 묻지 않고 앞사람 계정으로 들어갈 수 있다. 제공자 설정에 `post_logout_redirect_uri` 를 적으면(OIDC RP-Initiated Logout 1.0) 로그아웃이 제공자 로그아웃 주소를 돌려주고, 앱이 사용자를 거기로 보낸다. 안 적은 제공자는 전과 완전히 같다 — 세션에 토큰을 두지도 않는다.
+
+- 세션에 두는 것: 로그인이 끝난 세션에 `kit_auth_method`(`password`·`social:<제공자>`)와, 켠 제공자로 로그인했으면 `kit_auth_id_token`(검증 `_verify_id_token` 을 통과한 ID 토큰). 토큰은 로그인이 끝난 세션에만 둔다 — TOTP 대기 중에는 대기 표시 안에만 있다가 코드 단계가 끝나면 옮긴다. 대기가 지났거나(`TOTP_PENDING_TTL`) 새 로그인이 끝나면 대기 표시와 함께 사라진다. 실패한 로그인·거부된 로그인(허용 훅·연결 없음·비활성)·검증을 못 넘은 토큰은 남기지 않는다. 같은 사람이 다시 로그인해도(세션 데이터가 이어진다) 방법·토큰은 늘 새 로그인의 것으로 덮거나 지운다. 계정 연결(`intent=link`)로 받은 토큰은 두지 않고, 연결은 지금 로그인한 방법의 토큰을 건드리지 않는다.
+- `session.logout(request) -> str | None`: 앱 세션을 지우는 것이 늘 먼저다. 그 뒤 발견 문서(`discover(issuer)`, 600초 캐시·실패 60초, 관문 한도 `METADATA` — 연결 3초·전체 5초)의 `end_session_endpoint` 에 `id_token_hint`(토큰이 있을 때만)·`client_id`·`post_logout_redirect_uri` 를 덧붙인 주소를 돌려주고, 못 만들면 `None`. 끝점 주소에 이미 있는 질의는 그대로 앞에 둔다. 발견 실패·예외가 나도 로그아웃은 끝난다(`None`). `end_session_endpoint` 가 문자열이 아니거나 https 가 아니면(개발은 `OUTBOUND.ALLOW` 출처만 http) 없는 것으로 보고, 이 때문에 로그인이 막히지는 않는다.
+- 제공자 고르기: 세션의 방법 표시가 `social:<제공자>` 면 그 제공자. 표시가 없으면(이 기능 전에 로그인한 세션) 그 사람에게 이어진 제공자 가운데 켠 것이 딱 하나일 때만 그 제공자(`id_token_hint` 없이 — 제공자가 사용자에게 확인을 받는다). 이 기능 뒤의 비밀번호 로그인은 표시로 가려 늘 보내지 않는다.
+- HTTP `POST logout/`: 주소가 없으면 204, 있으면 200 과 `{"end_session_url": "…"}`. 두 응답 모두 `Cache-Control: no-store`(주소에 ID 토큰이 든다).
+
+| 갈래 | 앱 세션 | 돌려주는 것 | 사용자가 보는 것 |
+|---|---|---|---|
+| 끝점 있음 — 토큰 있음 | 지움 | 200 `end_session_url`(`id_token_hint`·`client_id`·`post_logout_redirect_uri`) | 앱이 그 주소로 보낸다 → 제공자 로그아웃 → 설정한 돌아올 주소 |
+| 끝점 있음 — 토큰 없는 옛 세션(방법 표시 없음, 켠 제공자가 하나) 또는 표시 `social:<제공자>` 인데 토큰 없음 | 지움 | 200 `end_session_url`(`id_token_hint` 없음) | 제공자가 로그아웃을 확인받는다 → 돌아올 주소 |
+| 끝점 없음(문서에 없음·문자열 아님·https 아님) | 지움 | 204 | 앱 로그아웃만 |
+| 발견 실패(받기·모양·issuer 실패) 또는 예외 | 지움 | 204 | 앱 로그아웃만 |
+| 설정 안 함(`post_logout_redirect_uri` 없음) | 지움 | 204(세션에 토큰도 없고 발견 문서도 받지 않는다) | 전과 같다 |
+| 비밀번호 로그인(이어진 제공자가 있어도) | 지움 | 204 | 앱 로그아웃만 |
+
+- 비밀: ID 토큰·돌려주는 주소는 로그·감사·오류 보고·화면에 적지 않는다(`Callback.id_token` 은 `repr` 에도 없다). 실패 로그는 예외 클래스 이름만 남긴다. 주소는 응답으로만 나간다 — 프록시가 그 질의를 접근 로그에 남기지 않게 한다.
+- 점검: `post_logout_redirect_uri` 가 절대 https 주소(개발은 `OUTBOUND.ALLOW` 출처만 http)가 아니면 `kit_auth.E010`. 켠 제공자가 있는데 `SESSION_ENGINE` 이 세션을 통째로 쿠키에 담는 `signed_cookies` 면 `kit_auth.E015` — ID 토큰이 브라우저로 나간다.
+- 앱이 할 일: `session.logout` 의 반환값 또는 응답의 `end_session_url` 로 사용자를 보낸다(화면 클라이언트 `@sandcorp-kit/ui` 의 `logout()` 은 주소 또는 `null` 을 돌려준다). 인증 서버에 `post_logout_redirect_uri` 와 같은 주소를 글자 그대로 등록한다. `form-action` CSP 를 쓰는 앱은 인증 서버 출처를 더한다.
 
 ### 외부 신원
 

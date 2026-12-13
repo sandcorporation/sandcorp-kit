@@ -22,6 +22,7 @@ from sandcorp_kit.auth.conf import (
     protected_paths,
     refresh_reuse_grace,
 )
+from sandcorp_kit.auth.end_session import enabled_providers, usable_https
 from sandcorp_kit.auth.tokens import (
     parse_check_nbf,
     parse_cimd_scopes,
@@ -247,7 +248,8 @@ def check_oidc_providers(
     app_configs: Sequence[AppConfig] | None = None, **_: object
 ) -> list[CheckMessage]:
     """`AUTH["PROVIDERS"][이름]` 의 `type: "oidc"` 설정(E010): 프리셋 이름이 아니고, `issuer` 는
-    https 주소, `id_token_alg` 는 허용 목록(RS256·EdDSA), `scope` 에 `openid`."""
+    https 주소, `id_token_alg` 는 허용 목록(RS256·EdDSA), `scope` 에 `openid`, 적었다면
+    `post_logout_redirect_uri` 는 절대 https 주소."""
     from sandcorp_kit.auth.social import OIDC_ID_TOKEN_ALGS, PRESETS
 
     providers = auth_settings().providers
@@ -269,6 +271,11 @@ def check_oidc_providers(
         scope = config.get("scope", "openid")
         if not isinstance(scope, str) or "openid" not in scope.split():
             problems.append("scope 에 openid")
+        back = config.get("post_logout_redirect_uri")
+        if back not in (None, "") and not usable_https(back):  # `None`·`""` 은 안 적음
+            problems.append(
+                "post_logout_redirect_uri 는 절대 https 주소(개발은 OUTBOUND.ALLOW 출처만 http)"
+            )
         if problems:
             msg = f"AUTH['PROVIDERS'][{name!r}]: {', '.join(problems)} 여야 한다"
             found.append(Error(msg, id="kit_auth.E010"))
@@ -357,3 +364,22 @@ def check_allow_federated_user(
         msg = f"SANDCORP_KIT['AUTH']['ALLOW_FEDERATED_USER'] 를 함수로 불러올 수 없다: {path!r}"
         return [Error(msg, id="kit_auth.E012")]
     return []
+
+
+_COOKIE_ENGINE = "django.contrib.sessions.backends.signed_cookies"
+
+
+@register()
+def check_end_session_engine(
+    app_configs: Sequence[AppConfig] | None = None, **_: object
+) -> list[CheckMessage]:
+    """제공자 로그아웃(`post_logout_redirect_uri`)을 켠 앱이 세션을 통째로 쿠키에 담는 엔진
+    (`signed_cookies`)을 쓰면 ID 토큰이 브라우저로 나간다(E015)."""
+    if settings.SESSION_ENGINE != _COOKIE_ENGINE or not enabled_providers():
+        return []
+    msg = (
+        "AUTH['PROVIDERS'] 에 post_logout_redirect_uri 를 적었는데 SESSION_ENGINE 이 세션을 쿠키에 "
+        "담는 signed_cookies 라 ID 토큰이 브라우저로 나간다 — 서버에 두는 세션 엔진을 쓰거나 "
+        "post_logout_redirect_uri 를 뺀다"
+    )
+    return [Error(msg, id="kit_auth.E015")]

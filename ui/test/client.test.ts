@@ -98,6 +98,7 @@ describe("createKitClient — 세션", () => {
 describe("createKitClient — 토큰", () => {
   it("Authorization 을 싣고 쿠키·CSRF 는 쓰지 않는다", async () => {
     // biome-ignore lint/suspicious/noDocumentCookie: 쿠키가 있어도 싣지 않는지 본다
+    // biome-ignore lint/suspicious/noDocumentCookie: 시험에서 쿠키를 둔다
     document.cookie = "csrftoken=abc";
     const { fetcher, calls } = fake([ok({ id: 1 })]);
     await createKitClient("https://kit.example", { kind: "bearer", token: "t" }, fetcher).post(
@@ -140,5 +141,17 @@ describe("이력·내려받기", () => {
     expect(calls[0]?.url).toBe("/api/bookings/export?q=%EA%B9%80&sort=status&format=csv");
     expect(got.filename).toBe("예약.csv");
     expect(got.blob.size).toBe(3);
+  });
+});
+
+describe("createKitClient — 로그아웃", () => {
+  it("제공자 로그아웃 주소(200)는 돌려주고 204 는 null", async () => {
+    const url = "https://idp.example.test/logout?client_id=a";
+    const { fetcher } = fake([ok({ end_session_url: url }), new Response(null, { status: 204 })]);
+    const client = createKitClient("", { kind: "session" }, fetcher);
+    // biome-ignore lint/suspicious/noDocumentCookie: 시험에서 쿠키를 둔다
+    document.cookie = "csrftoken=abc";
+    expect(await client.logout()).toBe(url);
+    expect(await client.logout()).toBeNull();
   });
 });
