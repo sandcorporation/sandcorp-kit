@@ -4,7 +4,7 @@ import logging
 import time
 from argparse import ArgumentParser
 
-from django.db import InterfaceError, OperationalError
+from django.db import InterfaceError, OperationalError, close_old_connections
 
 from sandcorp_kit.core import watchdog
 from sandcorp_kit.core.commands import KitCommand
@@ -26,6 +26,9 @@ class Command(KitCommand):
             0  # 연속으로 연결 오류가 난 바퀴(루프 메모리, --once 는 이어질 바퀴가 없다)
         )
         while True:
+            if not once:
+                # 끊긴 연결을 치운다. 요청 신호가 없는 루프는 스스로 해야 DB 가 돌아오면 낫는다.
+                close_old_connections()
             failed = self._pass(dry=dry, repeat=not once)
             if once:
                 if failed:

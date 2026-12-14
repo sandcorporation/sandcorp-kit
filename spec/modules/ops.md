@@ -90,6 +90,7 @@ SANDCORP_KIT = {
 - 알림은 저장하지 않은 `Message` 를 알림 채널 어댑터로 바로 보낸다(`Outbox` 를 쓰지 않는다 — 워커가 죽어도 나가야 한다). 멱등 키 `watchdog:<해시>:<구간>:<종류>:<수신자>`.
 - 보내기가 실패하면 상태에 쓰지 않아 다음 주기에 다시 시도한다. 예상 못 한 예외는 종류 이름만 출력한다(내용·비밀 없음).
 - 로그 수준: DB 연결 오류(`OperationalError`·`InterfaceError`)는 두 바퀴 연속 나야 error 다 — 첫 바퀴는 warning. 바퀴 단위로 세고(`problems` 는 상태 파일의 `conn_errors`, 명령 루프는 메모리) 연결 오류 없이 끝난 바퀴가 센 것을 지운다. 다른 예외는 첫 바퀴부터 error, `--once` 의 명령 쪽은 바로 error. 운영자 알림(`check_error:…`)은 그대로.
+- 주기 루프는 바퀴를 시작하기 전에 `close_old_connections()` 로 쓸 수 없는 DB 연결을 치운다(요청 신호가 없어 스스로 해야 한다). 안 하면 DB 가 돌아와도 죽은 연결로 계속 실패한다. `--once` 는 새 프로세스라 필요 없다.
 - `--once` 는 한 번 돌고 문제 수와 알림 수를 출력한다(`kit_watchdog: 문제 N건, 알림 M건`). 보내기 실패면 종료 1. `--dry-run` 은 보내지 않고 상태도 쓰지 않는다.
 
 ## 백업·복원 — `ops/backup.sh`·`ops/restore-check.sh`

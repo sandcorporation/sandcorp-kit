@@ -9,7 +9,7 @@ from __future__ import annotations
 import io
 import json
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
@@ -354,6 +354,9 @@ def test_a_dead_check_logs_only_the_error_kind(
 # --- 로그 수준: 연결 오류는 두 바퀴 연속부터 error ---
 
 
+_CMD = "sandcorp_kit.core.management.commands.kit_watchdog"
+
+
 def _levels(caplog: pytest.LogCaptureFixture, text: str) -> list[int]:
     return [r.levelno for r in caplog.records if text in r.getMessage()]
 
@@ -408,8 +411,13 @@ def test_non_connection_error_is_error_from_the_first_lap(
     _no_secret(caplog)
 
 
-def _run_loop(monkeypatch: pytest.MonkeyPatch, errors: list[Exception | None]) -> None:
-    """루프를 `errors` 바퀴만 돌리고 끝낸다 — 자지 않고 `sleep` 에서 끊는다."""
+def _run_loop(
+    monkeypatch: pytest.MonkeyPatch,
+    errors: list[Exception | None],
+    closer: Callable[[], None] = lambda: None,
+) -> None:
+    """루프를 `errors` 바퀴만 돌리고 끝낸다 — 자지 않고 `sleep` 에서 끊는다(DB 도 쓰지 않는다)."""
+    monkeypatch.setattr(_CMD + ".close_old_connections", closer)
     laps = iter(errors)
 
     def fake_run(**kwargs: object) -> watchdog.Report:
@@ -429,7 +437,7 @@ def _run_loop(monkeypatch: pytest.MonkeyPatch, errors: list[Exception | None]) -
             raise Stop
 
     monkeypatch.setattr(watchdog, "run_once", fake_run)
-    monkeypatch.setattr("sandcorp_kit.core.management.commands.kit_watchdog.time.sleep", fake_sleep)
+    monkeypatch.setattr(_CMD + ".time.sleep", fake_sleep)
     with pytest.raises(Stop):
         call_command("kit_watchdog", "--interval", "1", stdout=io.StringIO(), stderr=io.StringIO())
 
@@ -444,6 +452,20 @@ def test_command_loop_connection_errors_warn_first_then_error(
         )
     assert _levels(caplog, "감시 한 바퀴 실패") == [logging.WARNING, logging.ERROR, logging.WARNING]
     _no_secret(caplog)
+
+
+def test_command_loop_closes_old_connections_every_lap(monkeypatch: pytest.MonkeyPatch) -> None:
+    closed: list[int] = []
+    _run_loop(monkeypatch, [OperationalError(MARKER), None, None], lambda: closed.append(1))
+    assert len(closed) == 3  # 바퀴마다, 바퀴를 시작하기 전에
+
+
+def test_command_once_does_not_close_connections(monkeypatch: pytest.MonkeyPatch) -> None:
+    closed: list[int] = []
+    monkeypatch.setattr(_CMD + ".close_old_connections", lambda: closed.append(1))
+    monkeypatch.setattr(watchdog, "run_once", lambda **kw: watchdog.Report(problems=[]))
+    call_command("kit_watchdog", "--once", stdout=io.StringIO(), stderr=io.StringIO())
+    assert closed == []
 
 
 def test_command_loop_other_error_is_error_at_once(
