@@ -125,3 +125,45 @@ def test_sigterm_during_a_scheduled_job_past_the_deadline_cuts_and_lapses_the_ru
         {"status": "running", "attempts": 1, "locked": "past", "started_at": True}
     ]
     assert result["next"]["jobs"] == [[2, True]]
+
+
+def test_sigterm_during_a_slow_alert_receiver_exits_in_time_and_keeps_the_result(
+    tmp_path: Path,
+) -> None:
+    code, elapsed, result = _stop("alert", tmp_path)  # 수신자가 끝나지 않는다 — 상한에 끊긴다
+
+    assert code == 0 and elapsed < 3
+    rows = result["outbox"]
+    # 결과(unknown)는 이미 커밋됐다 — 끊긴 알림이 행을 놓거나 다시 돌리지 않는다
+    assert rows["a"] == {
+        "status": "unknown",
+        "attempts": 2,
+        "lookup_first": False,
+        "locked": "none",
+    }
+    # 시작하지 않은 b 는 놓였다
+    assert rows["b"] == {
+        "status": "pending",
+        "attempts": 0,
+        "lookup_first": False,
+        "locked": "none",
+    }
+    assert result["sent"] == []  # a 는 다시 보내지 않았다(재조회 불가)
+    assert result["next"]["outbox"] == {"b": False}
+    # 빠진 알림이 어느 일의 것인지 로그에 남는다 — topic·종류만(본문 없음)
+    dropped = [line for line in result["logs"] if "끝내지 못했다" in line]
+    assert len(dropped) == 1 and "(stop.work) 사람 확인 알림" in dropped[0]
+
+
+def test_sigterm_with_a_receiver_that_ignores_the_cut_abandons_and_still_exits_zero(
+    tmp_path: Path,
+) -> None:
+    code, elapsed, result = _stop("stubborn", tmp_path)  # 끊김을 삼킨다 — 포기 상한이 푼다
+
+    assert code == 0 and elapsed < 3
+    rows = result["outbox"]
+    assert rows["a"]["status"] == "unknown"  # 커밋된 결과는 그대로
+    # 놓아주기를 포기했다 — b 는 임대가 끝날 때 다음 워커가 집는다(지금은 집히지 않는다)
+    assert rows["b"]["status"] == "sending" and rows["b"]["locked"] == "future"
+    assert result["next"]["outbox"] == {}
+    assert any("놓아주기를 포기" in line for line in result["logs"])

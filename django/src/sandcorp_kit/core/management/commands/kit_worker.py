@@ -40,6 +40,8 @@ class Command(KitCommand):
                 self._loop(worker_id, float(str(options["interval"])))
             except shutdown.Interrupted:
                 shutdown.acknowledge()  # 놓아주기는 일거리가 이미 마쳤다
+            except shutdown.Abandoned:  # 놓아주기까지 상한을 넘겼다 — 남은 행은 임대 만료가 푼다
+                log.warning("워커 %s: 종료 상한을 넘겨 놓아주기를 포기하고 끝낸다", worker_id)
         log.info("워커 %s: 종료 신호를 받아 끝냈다", worker_id)
 
     def _once(self, worker_id: str) -> None:

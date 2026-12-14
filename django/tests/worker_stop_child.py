@@ -6,7 +6,9 @@
 바로 집는 것」을 `RESULT <json>` 한 줄로 쓰고 끝난다.
 
 모드: `idle`(일 없음) · `short`(끝내 주는 일 + 시작 안 한 일) ·
-`long`(끊기는 일 + 시작 안 한 일 둘) · `job`(끊기는 예약 작업).
+`long`(끊기는 일 + 시작 안 한 일 둘) · `job`(끊기는 예약 작업) ·
+`alert`(결과 모름으로 끝난 뒤 알림 수신자가 끝나지 않는다 + 시작 안 한 일) ·
+`stubborn`(알림 수신자가 끊김을 삼키고 계속 막힌다 — 포기 상한).
 """
 
 from __future__ import annotations
@@ -19,10 +21,12 @@ from datetime import timedelta
 import django
 from django.core.management import call_command
 
-from tests.worker_stop_app import SENT, _say
+from tests.worker_stop_app import LOGS, SENT, _say
 
 # 시험 쪽이 SIGTERM 뒤 도는 일을 끊기까지 기다리는 초(기본 7초를 줄인다 — 시험이 7초 걸리지 않게).
 STOP_AFTER = "0.3"
+# 알림 상한·놓아주기 상한도 같은 이유로 줄인다(기본 1초씩).
+CAP = 0.3
 
 
 def _snapshot() -> dict[str, object]:
@@ -61,7 +65,7 @@ def _snapshot() -> dict[str, object]:
         "outbox": {row.idempotency_key: reclaimed for row, reclaimed in worker.claim("next")},
         "jobs": [(run.attempts, reclaimed) for run, reclaimed in runner.claim("next")],
     }
-    return {"outbox": outbox_rows, "jobs": job_rows, "next": nxt, "sent": SENT}
+    return {"outbox": outbox_rows, "jobs": job_rows, "next": nxt, "sent": SENT, "logs": LOGS}
 
 
 def main(mode: str) -> None:
@@ -80,8 +84,18 @@ def main(mode: str) -> None:
             Outbox.objects.filter(idempotency_key="c").update(
                 status="sending", attempts=1, locked_until=at - timedelta(seconds=5)
             )
+    elif mode in ("alert", "stubborn"):
+        # a: 앞 워커가 죽어 임대가 끝난 행(재조회 불가 → unknown → 알림) · b: 시작 안 한 행
+        outbox.enqueue("stop.work", {}, idempotency_key="a", due_at=at - timedelta(seconds=30))
+        outbox.enqueue("stop.work", {}, idempotency_key="b", due_at=at - timedelta(seconds=20))
+        Outbox.objects.filter(idempotency_key="a").update(
+            status="sending", attempts=1, locked_until=at - timedelta(seconds=5)
+        )
     elif mode not in ("idle", "job"):
         raise SystemExit(f"모르는 모드: {mode}")
+    from sandcorp_kit.core import shutdown
+
+    shutdown.GRACE = shutdown.RELEASE = CAP
     call_command("kit_worker", "--stop-after", STOP_AFTER, "--interval", "30")
     _say("RESULT " + json.dumps(_snapshot()))
 

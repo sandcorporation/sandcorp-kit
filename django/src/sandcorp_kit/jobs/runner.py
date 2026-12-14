@@ -18,6 +18,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import partial
 
 from django.db import IntegrityError, transaction
 from django.db.models import F, Max, Q
@@ -115,9 +116,12 @@ def step(worker_id: str) -> int:
         with shutdown.shield():
             left = claim(worker_id)
         while left and not shutdown.requested():
-            run, reclaimed = left.pop(0)
+            with (
+                shutdown.shield()
+            ):  # 꺼낸 행은 left 에서 빠지는 순간 current 에 든다 — 그 사이엔 안 끊는다
+                run, reclaimed = left.pop(0)
+                current = _Turn(run, reclaimed)
             _keep(left)
-            current = _Turn(run, reclaimed)
             process(run, reclaimed, current)
             current = None
             count += 1
@@ -134,14 +138,16 @@ def step(worker_id: str) -> int:
 
 
 def _hand_back(left: Sequence[tuple[JobRun, bool]], current: _Turn | None) -> None:
-    """종료로 멈추며 집어 둔 행을 놓아준다. 쓰기는 끊지 않고, 실패해도 종료를 막지 않는다."""
+    """종료로 멈추며 집어 둔 행을 놓아준다. 이미 끊김을 받았으니 더는 끊기지 않고, 포기 상한
+    (`Abandoned`)만 걸린다. 실패해도 종료를 막지 않는다(임대가 끝나면 다음 워커가 집는다)."""
     shutdown.acknowledge()
+    if shutdown.abandoned():
+        return
     try:
-        with shutdown.shield():
-            if current is not None:
-                release(current.run, reclaimed=current.reclaimed, started=current.started)
-            for run, reclaimed in left:
-                release(run, reclaimed=reclaimed, started=False)
+        if current is not None:
+            release(current.run, reclaimed=current.reclaimed, started=current.started)
+        for run, reclaimed in left:
+            release(run, reclaimed=reclaimed, started=False)
     except Exception:
         log.exception("jobs: 종료 신호 때 집어 둔 행을 놓아주지 못했다 — 임대가 끝나면 다시 집힌다")
 
@@ -276,6 +282,7 @@ def process(run: JobRun, reclaimed: bool, turn: _Turn | None = None) -> None:
         log.warning("작업 %s: 차례가 왔을 때 임대가 끝나 있었다 — 건너뜀", run)
         return
     run.locked_until = until
+    shutdown.checkpoint()  # 미뤄 둔 끊김은 시작하기 전에 올린다(시작하지 않은 회차로 놓는다)
     job = registry.get(run.key)
     if job is None:
         _finish(run, Status.FAILED, error=f"등록되지 않은 작업: {run.key}")
@@ -298,12 +305,14 @@ def process(run: JobRun, reclaimed: bool, turn: _Turn | None = None) -> None:
     except Exception as error:  # 본문 오류는 무엇이든 기록한다(워커는 계속 돈다)
         outcome = worker_outcome(error, phase="run")
         log.warning("작업 %s 실패(%d/%d): %s", run, run.attempts, job.max_attempts, outcome.error)
-        with shutdown.shield():  # 결과 기록과 그 뒤 알림 — 끊김은 끝난 뒤에 받는다
-            if outcome.action == "retry" and run.attempts < job.max_attempts:
-                _again(run, outcome.error)
-            else:
-                _finish(run, Status.FAILED, error=outcome.error)
-            worker_report(error, outcome, source=f"job:{run.key}")  # 상태 확정 뒤
+        if outcome.action == "retry" and run.attempts < job.max_attempts:
+            _again(run, outcome.error)
+        else:
+            _finish(run, Status.FAILED, error=outcome.error)
+        shutdown.notify(  # 상태 확정 뒤 — 느린 수신자가 종료를 붙들지 못한다
+            f"작업 {run.pk}({run.key}) 운영 알림",
+            partial(worker_report, error, outcome, source=f"job:{run.key}"),
+        )
         return
     elapsed = now() - started
     output = "" if result is None else str(result)
@@ -366,7 +375,9 @@ def _again(run: JobRun, error: str) -> None:
 
 
 def _finish(run: JobRun, status: str, *, error: str = "", output: str = "") -> bool:
-    with shutdown.shield(), transaction.atomic():  # 상태 쓰기·커밋·사건 내기를 끊지 않는다
+    with shutdown.committing(
+        f"작업 {run.pk}({run.key}) 끝 상태 {status}"
+    ):  # 쓰기·커밋은 끊지 않는다
         changed = RUNS.transition(
             JobRun.objects,
             run.pk,
@@ -380,14 +391,18 @@ def _finish(run: JobRun, status: str, *, error: str = "", output: str = "") -> b
         if changed and status in (Status.FAILED, Status.TIMEOUT):
             run.refresh_from_db()
             ops.error("작업 %s %s: %s", run, status, error)
-            emit(  # 전역 실행(tenant 없음)은 전역 사건
-                "jobs.run.failed",
-                payload={"run": run.pk},
-                aggregate=run,
-                tenant=run.tenant,
-                signal=run_failed,
-                sender=JobRun,
-                signal_kwargs={"run": run},
+            shutdown.notify(  # 끊기면 사건만 빠진다(끝 상태는 커밋된다) — 빠진 사건은 로그에 남는다
+                f"작업 {run.pk}({run.key}) jobs.run.failed 사건",
+                lambda: emit(  # 전역 실행(tenant 없음)은 전역 사건
+                    "jobs.run.failed",
+                    payload={"run": run.pk},
+                    aggregate=run,
+                    tenant=run.tenant,
+                    signal=run_failed,
+                    sender=JobRun,
+                    signal_kwargs={"run": run},
+                ),
+                atomic=True,
             )
     return bool(changed)
 

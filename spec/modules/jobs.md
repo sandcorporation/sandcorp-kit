@@ -74,7 +74,7 @@ def expire_unpaid(run: JobContext) -> object: ...
      - 다시 집힌(임대가 끝난) 행: 앞 워커가 죽었거나 멈췄다. `attempts > retries+1` 이면 돌지 않고 `timeout`(「임대 만료」), 아니면 다시 돈다.
    - 본문 직전에 임대를 다시 확인·연장한다 — 본문 있는 등록 작업은 `now + timeout + 60초`, 부모(테넌트 전체)·미등록 작업은 여유 `now + 60초` 만(`runner._lease_length`, 집을 때와 같은 길이). 확인이 실패하면 돌지 않는다. 묶음에서 아직 차례가 오지 않은 행의 임대도 차례마다 이어 준다.
    - 결과 기록은 **조건부**(`status=running AND attempts=<집은 때 값> AND locked_until >= now`, `now` 는 쓰는 순간). 임대가 끝난 뒤 늦게 끝난 워커의 기록은 — 다시 집혔든 아니든 — 버린다(E2 #81).
-   - 종료 신호(`kit_worker` 의 SIGTERM, spec/modules/core.md 「종료 신호」): 새 회차를 집지 않고, 집어 두고 시작하지 않은 회차는 `attempts-1` 로 놓아 바로 집히게 한다. 본문에 들어간 회차는 시간(기본 7초)이 지나면 끊고 임대만 끝낸다(`lapse`) — 임대 만료와 같으니 다음 워커가 바로 집어 다시 돈다. `retries=0`(기본)인 작업이 끊기면 다음 집기에 `attempts > retries+1` 이라 돌지 않고 `timeout` 이 된다 — 배포 중에 끊길 수 있는 작업은 `retries ≥ 1` 로 두고 본문을 멱등으로 짠다.
+   - 종료 신호(`kit_worker` 의 SIGTERM, spec/modules/core.md 「종료 신호」): 새 회차를 집지 않고, 집어 두고 시작하지 않은 회차는 `attempts-1` 로 놓아 바로 집히게 한다. 본문에 들어간 회차는 시간(기본 7초)이 지나면 끊고 임대만 끝낸다(`lapse`) — 임대 만료와 같으니 다음 워커가 바로 집어 다시 돈다. `retries=0`(기본)인 작업이 끊기면 다음 집기에 `attempts > retries+1` 이라 돌지 않고 `timeout` 이 된다 — 배포 중에 끊길 수 있는 작업은 `retries ≥ 1` 로 두고 본문을 멱등으로 짠다. 끝 상태를 기록한 뒤의 운영 알림·`jobs.run.failed` 사건은 시간(7초) 뒤 1초(`GRACE`)까지만 돌고 끊긴다 — 끊겨도 끝 상태는 그대로이고 회차를 놓거나 다시 돌리지 않으며, 빠진 알림은 로그에 남는다.
 4. **집계**: 하위가 모두 끝난 부모를 닫는다 — 하위에 `failed`·`timeout` 이 있으면 `failed`(`error="하위 실패 n건"`), 아니면 `ok`. `output` 은 하위 상태별 수(`failed=1 ok=2`, 테넌트가 없으면 `tenants=0`).
 
 `failed`·`timeout` 으로 끝난 하위·global 행은 이벤트 `jobs.run.failed` 를 보내고 `sandcorp_kit.ops` 에 ERROR 를 남긴다(부모 집계는 보내지 않음).

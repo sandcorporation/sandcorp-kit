@@ -427,28 +427,39 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 
 **10초 몫.** 10초는 신호를 받은 때부터 프로세스가 사라질 때까지다(`docker stop` 기본, compose `stop_grace_period` 기본).
 
-| 구간 | 몫 | 까닭 |
+| 신호 뒤 | 몫 | 하는 일 · 까닭 |
 |---|---|---|
-| 신호 → 도는 일을 끊음 | `STOP_AFTER` = **7초**(`--stop-after`) | 일 하나는 보통 몇 초(앱 A: 평균 3.9~5.9초, 최대 12.1초, 한도 120초 — 밖으로 나가는 HTTP 를 기다린다)라 7초면 대부분 끝나고, 끊기는 것은 긴 꼬리뿐이다. 더 늘리면 아래 몫이 모자라 DB 가 느릴 때 SIGKILL 이 먼저 온다. 더 줄이면 끝낼 수 있던 일을 끊어 「결과 모름」이 는다 |
-| 끊은 뒤 | `RESERVE` = **3초** | 질의 도중에 끊긴 DB 연결을 닫고 새로 열기, 놓아주기 UPDATE(입구마다 한 문장), 인터프리터 종료 |
+| 0 → `STOP_AFTER` = **7초**(`--stop-after`) | 일이 끝나길 기다린다 | 일 하나는 보통 몇 초(앱 A: 평균 3.9~5.9초, 최대 12.1초, 한도 120초 — 밖으로 나가는 HTTP 를 기다린다)라 7초면 대부분 끝나고, 끊기는 것은 긴 꼬리뿐이다. 더 늘리면 아래 몫이 모자라 DB 가 느릴 때 SIGKILL 이 먼저 온다. 더 줄이면 끝낼 수 있던 일을 끊어 「결과 모름」이 는다 |
+| 7 → 8초 (`GRACE` = **1초**) | 알림·콜백 상한 | 이미 기록한 결과의 알림·`failed` 콜백·사건 내기·커밋 뒤 콜백은 여기까지만 돌고 8초에 강제로 끊긴다. 앱 코드(웹훅 HTTP 등)가 시간 한도 없이 도는 구간이라 따로 상한을 둔다 |
+| 8 → 9초 (`RELEASE` = **1초**) | 놓아주기 상한 | 질의 도중에 끊긴 DB 연결을 닫고 새로 열기, 놓아주기 UPDATE. 9초를 넘기면 놓아주기를 **포기**하고(`shutdown.Abandoned`) 끝낸다 — 남은 행은 임대가 끝날 때 다음 워커가 집는다 |
+| 9 → 10초 (`EXIT_ROOM` = **1초**) | 인터프리터 종료 | 연결 닫기·종료 처리. 넘으면 SIGKILL |
 
-`STOP_AFTER + RESERVE = BUDGET = 10`. 운영에서 compose `stop_grace_period` 를 **10초보다 줄이지 않는다**(기본 10초 그대로 두거나 늘린다 — 늘렸으면 `--stop-after` 도 그만큼 늘려 몫을 맞춘다).
+`STOP_AFTER + RESERVE = BUDGET = 10`, `RESERVE = GRACE + RELEASE + EXIT_ROOM = 3`. 운영에서 compose `stop_grace_period` 를 **10초보다 줄이지 않는다**(기본 10초 그대로 두거나 늘린다 — 늘렸으면 `--stop-after` 도 그만큼 늘려 몫을 맞춘다).
 
-**끊기.** 신호를 받은 때 `STOP_AFTER` 초 뒤 알람(`SIGALRM`, `ITIMER_REAL`)을 건다. 울리면 주 스레드에 `shutdown.Interrupted` 를 **한 번** 올린다 — 막힌 소켓 읽기·`sleep` 도 풀린다. `Interrupted` 는 `BaseException` 이라 처리기 코드의 `except Exception` 이 삼켜 실패로 적을 수 없다(워커 자신의 `except Exception` 도 지나간다). 알람이 없는 판(Windows)은 끊지 않는다.
+**끊기.** 신호를 받은 때 알람(`SIGALRM`, `ITIMER_REAL`)을 걸어 `STOP_AFTER`·`+GRACE`·`+RELEASE` 에 차례로 울린다. 7초에 주 스레드의 도는 일에 `shutdown.Interrupted` 를 **한 번** 올린다 — 막힌 소켓 읽기·`sleep` 도 풀린다. `Interrupted` 는 `BaseException` 이라 처리기 코드의 `except Exception` 이 삼켜 실패로 적을 수 없다(워커 자신의 `except Exception`·`send_robust` 도 지나간다). 알람이 없는 판(Windows)과 **주 스레드가 아닌 곳**(`kit_worker` 를 스레드에서 돌릴 때)은 처리기·알람을 걸지 않고 전처럼 돈다(경고 로그 한 줄, 신호로 멈추지 않는다).
 
-**결과 기록은 끊지 않는다.** 끝 쓰기·재시도 쓰기·`failed` 콜백·운영 알림(`worker._finish`·`_retry`·`_settle`, `jobs.runner._finish`·`_again`)과 집기(`claim`)·놓아주기는 `shutdown.shield()` 안에서 한다. 알람이 그 안에서 울리면 미뤄 두었다가 쓰기가 커밋된 **뒤** 바깥으로 나올 때 올린다 — 끝 상태가 반쯤 쓰이거나, 끝난 일이 도로 `sending`·`running` 이 되어 다시 돌지 않는다. 끝난 뒤의 놓아주기는 주인 표지가 맞지 않아 0 행이다.
+신호 처리기는 **잠금을 잡지 않는다** — 플래그 하나만 쓴다(`threading.Event.set()` 은 주 스레드가 그 잠금을 쥔 순간 신호가 오면 교착한다). 쉬는 중(`wait`)은 0.05초마다 플래그를 보므로 신호 뒤 0.05초 안에 깬다.
 
-**놓아주기.** 끊기거나 멈출 때 집어 둔 행은 **내가 아직 임대한 행만** 바꾸는 한 번의 조건부 UPDATE 로 놓는다 — 그 사이 남이 집었거나(`attempts` 증가) 끝난 행은 건드리지 않는다. 끊긴 뒤에는 DB 연결부터 닫고 새 연결로 쓴다(질의 도중에 끊겼을 수 있다).
+**결과 기록은 끊지 않고, 그 뒤의 앱 코드는 상한까지만 돈다.** 구간을 둘로 나눈다.
 
-| 입구 | 집는 자리 | 시작 전 놓아주기 | 도는 중 끊기 | 결과 모름 |
-|---|---|---|---|---|
-| Outbox | `worker.claim` — 한 바퀴 최대 20 | `worker.release(sent=False)`: `release` 간선, `pending`·임대 비움·`attempts-1`. 다시 집힌 행(앞 시도 결과 모름)은 `lookup_first` 를 켠다. 바로 집힌다 | `handler.send`·`lookup` 에서 끊기면 `release(sent=True)`: `pending`·`attempts` 그대로(그 시도는 셈에 든다)·`lookup_first` 켬. `send` 를 부르기 전이면 시작 전과 같다 | 다음 집기가 `lookup` 부터 — `done`(보내지 않음)·`not_found`(다시 보냄)·`unknown`. 놓아준 탓에 두 번 나가지 않는다 |
-| JobRun | `runner.claim` — 최대 20 | `runner.release(started=False)`: `pending` 출신은 `release` 간선(`pending`·임대 비움·`attempts-1`·첫 집기면 `started_at` 비움), 다시 집힌 `running` 출신은 `lapse`(집기 전 모습 그대로) | 본문(·하위 만들기)에 들어간 뒤 끊기면 `lapse`: `running` 그대로·임대만 끝남·`attempts` 그대로 | 임대 만료와 같다(spec/modules/jobs.md): 다음 워커가 바로 집어 본문을 다시 돈다(멱등 의무). `attempts > retries+1` 이면 돌지 않고 `timeout` — `retries=0` 인 작업이 끊기면 다음 집기에 `timeout` 이 된다 |
-| `add_step` 일거리 | 일거리가 정한다 | 종료가 요청되면 일거리를 더 부르지 않는다. 도는 일거리는 `shutdown.requested()` 를 보고 스스로 멈춘다 | `step` 에서 `Interrupted` 가 나오면 `release(worker_id)` 훅(`add_step(step, release=…)`)을 부른다 — 훅이 없으면 임대가 끝나는 때 다음 워커가 집는다 | 일거리의 규칙 |
+- `shutdown.shield()` — **DB 상태 쓰기만** 감싼다(집기 `claim`·끝 쓰기·재시도 쓰기·꺼낸 행을 `current` 에 넣기). 안에서 알람이 울리면 끊지 않고 미뤄 두었다가(`pending`) 나온 뒤 **앱 코드 직전의 `shutdown.checkpoint()`**(`handler.lookup`·`handler.send`·작업 본문·일거리 `step`)에서 올린다. 그래서 끝난 일이 도로 `sending`·`running` 이 되어 다시 돌지 않고, 끊김은 아직 시작하지 않은 일을 놓는 쪽으로 간다.
+- `shutdown.notify(what, fn)`·`shutdown.committing(what)` — 결과를 **기록한 뒤**의 알림·콜백(`worker_report`·`worker_gave_up`·`worker_needs_human`→`kit_ops_alert` 수신자, 처리기 `failed`, `jobs.run.failed` 사건 내기, `on_commit` 콜백). 7초가 지나도 `GRACE` 까지는 더 돌고 8초에 강제로 끊긴다. 결과 쓰기와 그 커밋은 `committing` 의 `shield` 가 지킨다 — 커밋 전의 끊김은 그대로 올라가 쓰기가 되돌아가고, 커밋 뒤의 `on_commit` 은 알림 구간으로 돈다. `failed` 콜백·사건 내기는 같은 트랜잭션 안의 세이브포인트에서 불러, 끊기면 그 콜백·사건만 되돌아가고 끝 상태는 그대로 커밋된다.
 
-앱이 이미 등록한 `add_step(step)` 함수와 처리기는 고치지 않아도 그대로 돈다 — 종료가 요청되면 더 불리지 않고, 도는 중이면 시간이 되어 끊긴다. `kit_worker --once`·`worker.run_once()` 의 출력과 동작은 그대로다(종료 요청이 없으면 아무것도 바뀌지 않는다).
+**끊긴 알림은 조용히 사라지지 않는다.** `what` 을 `sandcorp_kit.worker` 로그(WARNING)에 남긴다 — 「종료 상한에 끊겨 끝내지 못했다: Outbox <pk>(<topic>) 사람 확인 알림」처럼 어느 행의 무슨 알림인지만, 본문·비밀값은 없다. 이미 상한이 지난 뒤면 부르지도 않고 「종료 중이라 부르지 못했다: …」를 남긴다. 알림·콜백이 끊겨도 **기록된 결과는 그대로**다: 행을 놓지도, 다시 돌리지도 않는다(끝 상태가 이미 커밋돼 주인 표지가 맞지 않는다).
 
-`attempts-1` 은 시작하지 않은 행만이다 — 주인 표지를 되돌려도 안전하다: 그 행을 도는 누구도 없고(이 워커가 놓았다), 다른 워커의 늦은 쓰기는 표지(`attempts`)가 앞서 있거나 `pending` 이라 맞지 않는다. 시험 `test_core_worker_stop.py`(입구별 놓아주기·끊기·쓰기와의 겹침), `test_core_worker_stop_process.py`(실제 SIGTERM — 쉬는 중·짧은 일·끝나지 않는 일 Outbox·예약 작업, 종료 코드 0).
+**파이썬이 끊을 수 없는 것.** DB 드라이버의 C 호출 안(느린 쿼리·연결 맺기)이나 `BaseException` 을 삼키고 계속 막히는 앱 코드는 알람이 처리기를 부르지 못해 끊기지 않는다. 이때는 9초의 포기(`Abandoned`)도 그 호출이 돌아온 뒤에야 오고, 그전에 10초가 되면 SIGKILL 이다 — 놓지 못한 행은 임대 만료가 푼다(정합성은 잃지 않는다: 위 입구 표의 「결과 모름」 규칙이 받는다). 이 한계는 워치독 스레드·`os._exit` 로 메우지 않는다.
+
+**놓아주기.** 끊기거나 멈출 때 집어 둔 행은 **내가 아직 임대한 행만** 바꾸는 한 번의 조건부 UPDATE 로 놓는다 — 그 사이 남이 집었거나(`attempts` 증가) 끝난 행은 건드리지 않는다. 끊긴 뒤에는 DB 연결부터 닫고 새 연결로 쓴다(질의 도중에 끊겼을 수 있다). 새 연결과 UPDATE 도 `RELEASE` 상한 안이다 — 넘으면 놓기를 포기하고(`Abandoned`, `kit_worker` 가 잡아 종료 코드 0) 임대 만료에 맡긴다. 꺼낸 행은 `left` 에서 빠지는 순간 `current` 에 든다(그 사이는 `shield`) — 임대를 이어 주는 `lease.keep` 에서 끊겨도 행을 잃지 않는다.
+
+| 입구 | 집는 자리 | 시작 전 놓아주기 | 도는 중 끊기 | 결과 모름 | 끝난 뒤 알림 끊김 |
+|---|---|---|---|---|---|
+| Outbox | `worker.claim` — 한 바퀴 최대 20 | `worker.release(sent=False)`: `release` 간선, `pending`·임대 비움·`attempts-1`. 다시 집힌 행(앞 시도 결과 모름)은 `lookup_first` 를 켠다. 바로 집힌다 | `handler.send`·`lookup` 에서 끊기면 `release(sent=True)`: `pending`·`attempts` 그대로(그 시도는 셈에 든다)·`lookup_first` 켬. `send` 를 부르기 전이면 시작 전과 같다 | 다음 집기가 `lookup` 부터 — `done`(보내지 않음)·`not_found`(다시 보냄)·`unknown`. 놓아준 탓에 두 번 나가지 않는다 | `worker_report`·`worker_gave_up`·`worker_needs_human` 수신자와 처리기 `failed` 가 `GRACE` 에 끊겨도 끝 상태(`done`·`dead`·`unknown`·재시도)는 커밋된 그대로 — 행을 놓지도 다시 돌리지도 않고 빠진 알림을 로그에 남긴다 |
+| JobRun | `runner.claim` — 최대 20 | `runner.release(started=False)`: `pending` 출신은 `release` 간선(`pending`·임대 비움·`attempts-1`·첫 집기면 `started_at` 비움), 다시 집힌 `running` 출신은 `lapse`(집기 전 모습 그대로) | 본문(·하위 만들기)에 들어간 뒤 끊기면 `lapse`: `running` 그대로·임대만 끝남·`attempts` 그대로 | 임대 만료와 같다(spec/modules/jobs.md): 다음 워커가 바로 집어 본문을 다시 돈다(멱등 의무). `attempts > retries+1` 이면 돌지 않고 `timeout` — `retries=0` 인 작업이 끊기면 다음 집기에 `timeout` 이 된다 | `worker_report` 수신자와 `jobs.run.failed` 사건이 `GRACE` 에 끊겨도 끝 상태는 그대로 — 회차를 놓지도 다시 돌리지도 않고 빠진 알림·사건을 로그에 남긴다 |
+| `add_step` 일거리 | 일거리가 정한다 | 종료가 요청되면 일거리를 더 부르지 않는다. 도는 일거리는 `shutdown.requested()` 를 보고 스스로 멈춘다 | `step` 에서 `Interrupted` 가 나오면 `release(worker_id)` 훅(`add_step(step, release=…)`)을 부른다 — 훅이 없으면 임대가 끝나는 때 다음 워커가 집는다 | 일거리의 규칙 | 일거리의 규칙. `release` 훅은 `RELEASE` 상한 안(넘으면 포기) |
+
+`add_step` 의 `release` 훅도 같은 규칙이다 — 앱 코드이므로 `RELEASE` 상한 안에서 돈다(넘으면 포기). 앱이 이미 등록한 `add_step(step)` 함수와 처리기는 고치지 않아도 그대로 돈다 — 종료가 요청되면 더 불리지 않고, 도는 중이면 시간이 되어 끊긴다. `kit_worker --once`·`worker.run_once()` 의 출력과 동작은 그대로다(종료 요청이 없으면 아무것도 바뀌지 않는다).
+
+`attempts-1` 은 시작하지 않은 행만이다 — 주인 표지를 되돌려도 안전하다: 그 행을 도는 누구도 없고(이 워커가 놓았다), 다른 워커의 늦은 쓰기는 표지(`attempts`)가 앞서 있거나 `pending` 이라 맞지 않는다. 시험 `test_core_worker_stop.py`(입구별 놓아주기·끊기·쓰기와의 겹침·알림 구간·잠금 없는 처리기·주 스레드 밖), `test_core_worker_stop_process.py`(실제 SIGTERM — 쉬는 중·짧은 일·끝나지 않는 일 Outbox·예약 작업·끝나지 않는 알림 수신자·끊김을 삼키는 수신자, 종료 코드 0).
 
 ### `/healthz`·`/readyz`
 
