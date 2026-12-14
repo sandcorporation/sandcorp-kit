@@ -15,9 +15,9 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 
-from sandcorp_kit.core import lease, outbox
+from sandcorp_kit.core import lease, outbox, shutdown
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.errors import (
@@ -38,11 +38,18 @@ BATCH = 20
 
 # 한 바퀴의 다른 일거리(예: jobs). 워커가 Outbox 뒤에 부른다. 처리한 건수를 돌려준다.
 _extra_steps: list[Callable[[str], int]] = []
+# 일거리가 종료 신호로 끊길 때 자기가 집어 둔 행을 놓아주는 함수(선택).
+_step_release: dict[Callable[[str], int], Callable[[str], object]] = {}
 
 
-def add_step(step: Callable[[str], int]) -> None:
+def add_step(step: Callable[[str], int], *, release: Callable[[str], object] | None = None) -> None:
+    """`release(worker_id)` — 종료 신호로 `step` 이 끊겼을 때 불린다. 집어 둔 행이 있으면 그 임대를
+    놓아준다(없으면 생략: 임대가 끝나는 때 다음 워커가 집는다). 종료가 요청되면 `step` 은 더 불리지
+    않고, 도는 중이면 `shutdown.requested()` 를 보고 스스로 멈추거나 시간이 되어 끊긴다."""
     if step not in _extra_steps:
         _extra_steps.append(step)
+    if release is not None:
+        _step_release[step] = release
 
 
 def default_worker_id() -> str:
@@ -62,9 +69,11 @@ class Tally:
 @dataclass(slots=True)
 class _Try:
     """한 행의 이번 시도. `unsure` — 이 행이 지금 `sending` 을 떠나면 앞(또는 이번) 시도의 결과를
-    모른다: 다시 집힌 행이 아직 재조회로 결과를 정하지 못했거나, 이번에 `send` 를 불렀다."""
+    모른다: 다시 집힌 행이 아직 재조회로 결과를 정하지 못했거나, 이번에 `send` 를 불렀다.
+    `sent` — 이번에 `send` 를 불렀다(그 시도는 셈에 든다)."""
 
     unsure: bool
+    sent: bool = False  # `send` 를 불렀다 — 이번 시도가 밖으로 나갔을 수 있다
 
 
 def beat(worker_id: str) -> None:
@@ -96,30 +105,110 @@ def claim(worker_id: str, limit: int = BATCH) -> list[tuple[Outbox, bool]]:
 
 
 def run_once(worker_id: str | None = None) -> Tally:
-    """한 바퀴. 처리한 행 수를 센다."""
+    """한 바퀴. 처리한 행 수를 센다. 종료가 요청되면 새로 집지 않고, 집어 둔 행 가운데 시작하지 않은
+    것은 놓아준다. 시간이 되어 끊기면(`Interrupted`) 도는 행도 놓아주고 그대로 올린다."""
     worker_id = worker_id or default_worker_id()
     tally = Tally()
-    batch = claim(worker_id)
-    for (row, reclaimed), rest in lease.turns(batch):
-        tally.rows.append(row.pk)
-        # 아직 차례가 오지 않은 행의 임대를 이어 준다 — 앞 행이 오래 걸려도 남에게 넘어가지 않게.
-        lease.keep(Outbox.objects, ((r.pk, _mark(r), outbox.LEASE) for r, _ in rest))
-        attempt = _Try(unsure=reclaimed)
-        try:
-            _process(row, attempt, tally)
-        except Exception as error:  # 처리기의 예상 밖 예외 — 그 행만 재시도, 묶음은 계속
-            log.exception("Outbox %s(%s): 처리기 예외", row.pk, row.topic)
-            with _scope(row):
-                retried = _retry(
-                    row,
-                    outbox.handler_for(row.topic),
-                    f"{type(error).__name__}: {error}",
-                    lookup_first=attempt.unsure,
-                )
-                _count(tally, retried)
-    for step in list(_extra_steps):
-        tally.steps += step(worker_id)
+    left: list[tuple[Outbox, bool]] = []
+    current: tuple[Outbox, _Try] | None = None
+    stopping = False
+    try:
+        if shutdown.requested():
+            return tally
+        with shutdown.shield():
+            left = claim(worker_id)
+        while left and not shutdown.requested():
+            with (
+                shutdown.shield()
+            ):  # 꺼낸 행은 left 에서 빠지는 순간 current 에 든다 — 그 사이엔 안 끊는다
+                row, reclaimed = left.pop(0)
+                attempt = _Try(unsure=reclaimed)
+                current = (row, attempt)
+            tally.rows.append(row.pk)
+            # 아직 차례가 오지 않은 행의 임대를 이어 준다 — 앞 행이 오래 걸려도 남에게 안 넘어가게.
+            lease.keep(Outbox.objects, ((r.pk, _mark(r), outbox.LEASE) for r, _ in left))
+            try:
+                _process(row, attempt, tally)
+            except Exception as error:  # 처리기의 예상 밖 예외 — 그 행만 재시도, 묶음은 계속
+                log.exception("Outbox %s(%s): 처리기 예외", row.pk, row.topic)
+                with _scope(row):
+                    retried = _retry(
+                        row,
+                        outbox.handler_for(row.topic),
+                        f"{type(error).__name__}: {error}",
+                        lookup_first=attempt.unsure,
+                    )
+                    _count(tally, retried)
+            current = None
+        for step in list(_extra_steps):
+            if shutdown.requested():
+                break
+            try:
+                shutdown.checkpoint()
+                tally.steps += step(worker_id)
+            except shutdown.Interrupted:
+                _release_step(step, worker_id)
+                raise
+    except shutdown.Interrupted:
+        stopping = True
+        shutdown.acknowledge()
+        shutdown.reset_connections()  # 질의 도중에 끊겼을 수 있다 — 놓아주기는 새 연결로
+        raise
+    finally:
+        # 종료로 멈출 때만 놓아준다 — 그 밖의 예외는 임대 만료가 맡는다(종료 요청 없는 동작 그대로)
+        if (stopping or shutdown.requested()) and (left or current is not None):
+            _hand_back(left, current)
     return tally
+
+
+def _release_step(step: Callable[[str], int], worker_id: str) -> None:
+    hook = _step_release.get(step)
+    if hook is None:
+        return
+    shutdown.acknowledge()
+    shutdown.reset_connections()
+    try:
+        hook(worker_id)  # 앱 코드 — 이미 끊김을 받았다. 포기 상한만 걸린다
+    except Exception:
+        log.exception(
+            "일거리 %s: 종료 신호 때 임대를 놓아주지 못했다", getattr(step, "__name__", step)
+        )
+
+
+def _hand_back(left: list[tuple[Outbox, bool]], current: tuple[Outbox, _Try] | None) -> None:
+    """종료로 멈추며 집어 둔 행을 놓아준다 — 도는 중이던 행과 시작하지 않은 행. 이미 끊김을 받았으니
+    더는 끊기지 않고, 포기 상한(`Abandoned`)만 걸린다. 실패해도 종료를 막지 않는다(임대가 끝나면
+    다음 워커가 집는다)."""
+    shutdown.acknowledge()
+    if shutdown.abandoned():
+        return
+    try:
+        if current is not None:
+            row, attempt = current
+            release(row, unsure=attempt.unsure, sent=attempt.sent)
+        for row, reclaimed in left:
+            release(row, unsure=reclaimed, sent=False)
+    except Exception:
+        log.exception(
+            "Outbox: 종료 신호 때 집어 둔 행을 놓아주지 못했다 — 임대가 끝나면 다시 집힌다"
+        )
+
+
+def release(row: Outbox, *, unsure: bool, sent: bool) -> int:
+    """종료 신호로 이 행의 임대를 놓아준다 — 내가 아직 임대한 행(`status=sending AND
+    attempts=<집을 때 값>`)만 바꾸는 한 번의 조건부 UPDATE. 그 사이 남이 집었거나 끝난 행은 건드리지
+    않는다. 바뀐 행 수.
+
+    - `sent` 가 아니면 시도를 셈에서 뺀다(`attempts - 1`). `send` 를 부르지 않았다.
+    - `unsure` 면 `lookup_first` 를 켠다 — 앞(또는 이번) 시도가 밖으로 나갔을 수 있으니 다음 집기는
+      `lookup` 부터 한다(결과 모름 규칙, 「`lookup_first` 는 행이 `sending` 을 떠나는 모든 길에서…」
+      — spec/modules/core.md).
+      `unsure` 가 아니면 행의 값 그대로(꺼짐)다.
+    - `pending` 으로 돌리고 임대를 비운다. `due_at` 은 이미 지났으니 그대로 둔다 — 바로 집힌다."""
+    fields: dict[str, object] = {"locked_until": None, "lookup_first": unsure}
+    if not sent:
+        fields["attempts"] = F("attempts") - 1
+    return OUTBOX.transition(Outbox.objects, row.pk, "release", guard=_mark(row), **fields)
 
 
 @contextmanager
@@ -151,6 +240,7 @@ def _process(row: Outbox, attempt: _Try, tally: Tally) -> None:
             return
         if attempt.unsure:
             try:
+                shutdown.checkpoint()
                 seen = handler.lookup(row)
             except Exception as error:  # 일시 조회 실패 — 다음 시도도 lookup 부터(E1 #80)
                 log.warning(
@@ -169,9 +259,14 @@ def _process(row: Outbox, attempt: _Try, tally: Tally) -> None:
                 log.warning("Outbox %s: 앞 시도 결과를 알 수 없다 — unknown", row.pk)
                 if _finish(row, handler, Outbox.Status.UNKNOWN, "재조회 불가: 사람 확인 필요"):
                     tally.unknown += 1
-                    worker_needs_human("재조회 불가", source=f"outbox:{row.topic}")  # 상태 확정 뒤
+                    shutdown.notify(  # 상태 확정 뒤 — 느린 수신자가 종료를 붙들지 못한다
+                        _what(row, "사람 확인 알림"),
+                        lambda: worker_needs_human("재조회 불가", source=f"outbox:{row.topic}"),
+                    )
                 return
+        shutdown.checkpoint()  # 미뤄 둔 끊김은 보내기 전에 올린다(보내지 않은 행으로 놓는다)
         attempt.unsure = True  # 여기서부터 끝 쓰기 전까지 터지면 보냈는지 모른다
+        attempt.sent = True
         try:
             handler.send(row)
         except Exception as error:  # 갈래로 결과를 정한다(워커 결과 표)
@@ -182,7 +277,8 @@ def _process(row: Outbox, attempt: _Try, tally: Tally) -> None:
 
 
 def _settle(row: Outbox, handler: outbox.Handler, error: Exception, tally: Tally) -> None:
-    """`send` 단계 예외 → `worker_outcome`. 재시도·곧바로 dead·unknown(사람 확인)."""
+    """`send` 단계 예외 → `worker_outcome`. 재시도·곧바로 dead·unknown(사람 확인). 결과 기록
+    (`_retry`·`_finish`)은 끊지 않고, 그 뒤의 알림은 끊김 상한까지만 돈다(`shutdown.notify`)."""
     outcome = worker_outcome(error, phase="send")
     log.warning(
         "Outbox %s(%s): %s → %s", row.pk, row.topic, outcome.error, outcome.action, exc_info=error
@@ -194,7 +290,15 @@ def _settle(row: Outbox, handler: outbox.Handler, error: Exception, tally: Tally
             tally.unknown += 1
     elif _finish(row, handler, Outbox.Status.DEAD, outcome.error):
         tally.dead += 1
-    worker_report(error, outcome, source=f"outbox:{row.topic}")  # 상태 확정 뒤
+    shutdown.notify(  # 상태 확정 뒤
+        _what(row, "운영 알림"),
+        lambda: worker_report(error, outcome, source=f"outbox:{row.topic}"),
+    )
+
+
+def _what(row: Outbox, what: str) -> str:
+    """로그에 남기는 「어느 행의 무슨 알림」 — 행 번호·topic 만(본문·비밀값 없음)."""
+    return f"Outbox {row.pk}({row.topic}) {what}"
 
 
 def _mark(row: Outbox) -> Q:
@@ -229,7 +333,8 @@ def _retry(
     """다시 대기로(참) 또는 횟수를 다 써 dead(거짓). 임대를 잃었으면 아무것도 바꾸지 않는다(None) —
     새 주인의 상태를 덮지 않는다. `lookup_first` — 앞 시도의 결과를 아직 모른다(다음 집기가
     `lookup` 부터). `dead` 로 끝나도 같은 값을 쓴다 — 재큐가 표지를 지키므로 다시 돌린 행도
-    `lookup` 부터 한다. 거짓이면 표지를 지운다(재조회가 `not_found` 로 끝난 뒤의 보내기 실패 등)."""
+    `lookup` 부터 한다. 거짓이면 표지를 지운다(재조회가 `not_found` 로 끝난 뒤의 보내기 실패 등).
+    상태 쓰기는 끊지 않고, 소진 알림(`worker_gave_up`)은 끊김 상한까지만 돈다."""
     failures = row.attempts
     if len(outbox.RETRY_MINUTES) < failures < row.max_attempts:
         # 간격표보다 몫이 큰 행(운영 재큐·`enqueue(max_attempts>8)`) — 표를 처음부터 다시 돈다.
@@ -238,18 +343,22 @@ def _retry(
     if delay is None or row.attempts >= row.max_attempts:
         if not _finish(row, handler, Outbox.Status.DEAD, error, lookup_first=lookup_first):
             return None
-        worker_gave_up(error, source=f"outbox:{row.topic}")
+        shutdown.notify(
+            _what(row, "재시도 소진 알림"),
+            lambda: worker_gave_up(error, source=f"outbox:{row.topic}"),
+        )
         return False
-    written = OUTBOX.transition(
-        Outbox.objects,
-        row.pk,
-        "retry",
-        guard=_mine(row),
-        due_at=now() + delay,
-        locked_until=None,
-        lookup_first=lookup_first,
-        last_error=error[:2000],
-    )
+    with shutdown.shield():
+        written = OUTBOX.transition(
+            Outbox.objects,
+            row.pk,
+            "retry",
+            guard=_mine(row),
+            due_at=now() + delay,
+            locked_until=None,
+            lookup_first=lookup_first,
+            last_error=error[:2000],
+        )
     return True if written else None
 
 
@@ -264,7 +373,7 @@ def _finish(
     """끝 상태를 쓴다 — 지금 임대 주인일 때만. 못 썼으면 거짓(처리기 `failed` 도 부르지 않는다).
     `lookup_first` — 결과를 모른 채 `dead` 로 끝나는 행만 참(재큐 뒤 `lookup` 부터). `done` 은
     닿았고, `unknown` 은 사람이 확인한 뒤 재큐하면 보낸다 — 둘 다 표지를 끈다."""
-    with transaction.atomic():
+    with shutdown.committing(_what(row, f"끝 상태 {status}")):  # 상태 쓰기·커밋은 끊지 않는다
         written = OUTBOX.transition(
             Outbox.objects,
             row.pk,
@@ -280,7 +389,8 @@ def _finish(
             return False
         row.refresh_from_db()
         if handler is not None and status in (Outbox.Status.DEAD, Outbox.Status.UNKNOWN):
-            _call_failed(row, handler)
+            # 같은 트랜잭션 안 — 끊김 상한에 끊겨도 끝 상태는 그대로 커밋된다
+            shutdown.notify(_what(row, "failed 콜백"), lambda: _call_failed(row, handler))
     return True
 
 

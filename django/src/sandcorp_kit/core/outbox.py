@@ -70,6 +70,9 @@ OUTBOX = StateMachine(
         # 처리 결과 — guard 는 `_mine`(status=sending AND attempts=<집을 때>).
         "finish": Edge({_S.SENDING}, _S.DONE),
         "retry": Edge({_S.SENDING}, _S.PENDING),
+        # 종료 신호로 놓아줌 — guard `_mark`(status=sending AND attempts=<집을 때>), 임대는 비운다.
+        # 시작하지 않은 행은 `attempts-1`(그 시도를 셈에서 뺀다), 나갔을 수 있으면 `lookup_first`.
+        "release": Edge({_S.SENDING}, _S.PENDING),
         "give_up": Edge({_S.SENDING}, _S.DEAD),
         "uncertain": Edge({_S.SENDING}, _S.UNKNOWN),
         # 집히기 전 취소(예약 호출·메시지) — 잠금 아래 pending 확인 뒤.

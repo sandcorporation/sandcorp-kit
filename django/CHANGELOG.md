@@ -637,3 +637,20 @@ anthropic 어댑터가 생각을 늘 명시하고, 출력 한도에서 잘린 �
 - `form-action` CSP 를 쓰는 앱은 인증 서버 출처를 더한다(로그아웃 주소로 이동·폼 전송).
 - 프록시·접근 로그가 `id_token_hint` 질의를 남기지 않게 한다(주소에 ID 토큰이 든다 — 앱이 사용자를 그 주소로 보낼 때 인증 서버 쪽 로그에 남는 것은 인증 서버 몫).
 - 세션을 쿠키에 담는 `signed_cookies` 세션 엔진에서는 켤 수 없다(`kit_auth.E015`).
+
+## 0.21.0
+
+`kit_worker` 가 종료 신호(SIGTERM·SIGINT)를 받으면 새 일을 집지 않고, 도는 일은 시간 안에 끝내거나 끊어 놓아주고 10초 안에 종료 코드 0 으로 끝난다(#381) — 마이그레이션 없음, 깨지는 변경 없음. 컨테이너에서 `kit_worker` 가 PID 1 이면 처리기가 없는 SIGTERM 이 무시돼 `docker stop` 이 10초 뒤 SIGKILL(종료 코드 137)을 보냈고, 그동안 집어 둔 행(한 번에 최대 20)이 임대 만료까지 잡힌 채 남았다.
+
+- `core.shutdown`: 신호를 받으면 새 일을 집지 않고(`requested()`), 신호 뒤 `STOP_AFTER`(7초, `kit_worker --stop-after`)에 도는 일을 끊는다(`Interrupted` — `BaseException` 이라 처리기의 `except Exception` 이 삼켜 실패로 적지 못한다). 남은 3초(`RESERVE`)는 알림·콜백 상한 `GRACE` 1초 + 놓아주기 상한 `RELEASE` 1초 + 인터프리터 종료 1초다.
+- 끊지 않는 것은 DB 상태 쓰기뿐이다(`shield()`: 집기·끝 쓰기·재시도 쓰기, 미룬 끊김은 앱 코드 직전의 `checkpoint()` 가 올린다). 알림 수신자(`kit_ops_alert`)·`failed` 콜백·사건 내기·`on_commit` 콜백 같은 앱 코드는 결과를 기록한 **뒤** `GRACE` 까지만 돌고 강제로 끊긴다(`notify()`·`committing()`) — 끊겨도 기록된 결과는 그대로이고 행은 놓이지도 다시 돌지도 않으며, 빠진 알림은 어느 행의 무슨 알림인지 로그(`sandcorp_kit.worker`, WARNING)에 남는다. 놓아주기가 `RELEASE` 를 넘기면 포기하고(`Abandoned`) 종료 코드 0 으로 끝낸다 — 임대 만료가 푼다. 파이썬이 끊을 수 없는 C 호출(DB 드라이버 안)은 spec 「종료 신호」의 한계다.
+- 신호 처리기는 잠금을 잡지 않는다(플래그 하나 — `Event.set()` 교착 없음). 주 스레드가 아닌 곳에서 도는 `kit_worker` 는 처리기·알람을 걸지 않고 전처럼 돈다(예전엔 `ValueError`).
+- 놓아주기는 내가 아직 임대한 행만 바꾸는 한 번의 조건부 UPDATE 다. Outbox 새 간선 `release`(`sending`→`pending`), JobRun 새 간선 `release`·`lapse`. 집어 두고 시작하지 않은 행은 `attempts` 를 되돌려 바로 집히고, 밖으로 나갔을 수 있는 Outbox 행은 `lookup_first` 를 켜 다음 집기가 `lookup` 부터 한다(두 번 나가지 않는다). 본문에 들어간 JobRun 은 임대 만료와 같게 `running`·임대 끝으로 둔다.
+- `worker.add_step(step, *, release=None)` — `release(worker_id)` 는 선택이다. 이미 등록한 `add_step` 함수·처리기는 고치지 않아도 그대로 돈다. 종료가 요청되면 더 불리지 않고, 도는 중이면 시간이 되어 끊긴다.
+- `kit_worker --once` 는 신호 처리기를 걸지 않는다 — 출력·동작 그대로.
+
+### 올릴 때
+
+- compose `stop_grace_period` 를 **기본 10초보다 줄이지 않는다**(`ops/django/compose.yml` 의 worker 에 10초로 적었다). 늘렸다면 `kit_worker --stop-after` 도 `stop_grace_period − 3` 초로 맞춘다. 컨테이너에서 PID 1 이 `python manage.py kit_worker` 여도 init 은 필요 없다.
+- 도는 일이 7초를 넘길 수 있으면 배포 중에 끊길 수 있다. Outbox 처리기는 `lookup`(앞 시도가 닿았는지)을 구현해 두면 다시 보내지 않고 `done` 으로 잇는다 — `lookup` 이 없으면(`FunctionHandler` 기본) 끊긴 행은 `unknown`(사람 확인)이 된다. 예약 작업은 `retries ≥ 1` 로 두고 본문을 멱등으로 짠다 — `retries=0`(기본)이면 끊긴 회차는 다음 집기에 `timeout` 이 된다.
+- 종료 신호를 받은 `kit_worker` 의 로그에 「종료 신호를 받아 끝냈다」 한 줄이 남는다(`sandcorp_kit.worker`, INFO).
