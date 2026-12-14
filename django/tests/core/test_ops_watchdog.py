@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import io
 import json
-from collections.abc import Iterator
+import logging
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
@@ -16,6 +17,7 @@ from typing import cast
 import pytest
 from django.conf import settings
 from django.core.management import call_command
+from django.db import InterfaceError, OperationalError
 from django.test import Client, override_settings
 
 from sandcorp_kit.ai.providers import FakeProvider
@@ -347,6 +349,145 @@ def test_a_dead_check_logs_only_the_error_kind(
     assert any(p.key == "check_error:ValueError" for p in found)
     assert MARKER not in caplog.text
     assert all(r.exc_info is None for r in caplog.records)
+
+
+# --- 로그 수준: 연결 오류는 두 바퀴 연속부터 error ---
+
+
+_CMD = "sandcorp_kit.core.management.commands.kit_watchdog"
+
+
+def _levels(caplog: pytest.LogCaptureFixture, text: str) -> list[int]:
+    return [r.levelno for r in caplog.records if text in r.getMessage()]
+
+
+def _no_secret(caplog: pytest.LogCaptureFixture) -> None:
+    assert MARKER not in caplog.text
+    assert all(r.exc_info is None for r in caplog.records)
+
+
+@pytest.mark.parametrize("kind", [OperationalError, InterfaceError])
+def test_connection_errors_warn_first_then_error_via_state_file(
+    operator: Tenant,
+    mailbox: FakeChannel,
+    clock: FixedClock,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: type[Exception],
+) -> None:
+    broken = {"on": True}
+
+    def check() -> list[watchdog.Problem]:
+        if broken["on"]:
+            raise kind(MARKER)
+        return []
+
+    monkeypatch.setattr(watchdog, "check_outbox", check)
+    with caplog.at_level("DEBUG"):
+        watchdog.run_once(notify=True)  # 1회
+        watchdog.run_once(notify=True)  # 2회
+        broken["on"] = False
+        watchdog.run_once(notify=True)  # 정상 — 센 것을 지운다
+        broken["on"] = True
+        watchdog.run_once(notify=True)  # 다시 1회
+    assert _levels(caplog, "감시 확인 실패") == [logging.WARNING, logging.ERROR, logging.WARNING]
+    assert kind.__name__ in caplog.text
+    _no_secret(caplog)
+
+
+def test_non_connection_error_is_error_from_the_first_lap(
+    operator: Tenant,
+    clock: FixedClock,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def boom() -> list[watchdog.Problem]:
+        raise ValueError(MARKER)
+
+    monkeypatch.setattr(watchdog, "check_outbox", boom)
+    with caplog.at_level("DEBUG"):
+        watchdog.run_once(notify=False)
+    assert _levels(caplog, "감시 확인 실패") == [logging.ERROR]
+    _no_secret(caplog)
+
+
+def _run_loop(
+    monkeypatch: pytest.MonkeyPatch,
+    errors: list[Exception | None],
+    closer: Callable[[], None] = lambda: None,
+) -> None:
+    """루프를 `errors` 바퀴만 돌리고 끝낸다 — 자지 않고 `sleep` 에서 끊는다(DB 도 쓰지 않는다)."""
+    monkeypatch.setattr(_CMD + ".close_old_connections", closer)
+    laps = iter(errors)
+
+    def fake_run(**kwargs: object) -> watchdog.Report:
+        error = next(laps)
+        if error is not None:
+            raise error
+        return watchdog.Report(problems=[])
+
+    left = {"n": len(errors)}
+
+    class Stop(Exception):
+        pass
+
+    def fake_sleep(seconds: float) -> None:
+        left["n"] -= 1
+        if left["n"] == 0:
+            raise Stop
+
+    monkeypatch.setattr(watchdog, "run_once", fake_run)
+    monkeypatch.setattr(_CMD + ".time.sleep", fake_sleep)
+    with pytest.raises(Stop):
+        call_command("kit_watchdog", "--interval", "1", stdout=io.StringIO(), stderr=io.StringIO())
+
+
+def test_command_loop_connection_errors_warn_first_then_error(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with caplog.at_level("DEBUG"):
+        _run_loop(
+            monkeypatch,
+            [OperationalError(MARKER), InterfaceError(MARKER), None, OperationalError(MARKER)],
+        )
+    assert _levels(caplog, "감시 한 바퀴 실패") == [logging.WARNING, logging.ERROR, logging.WARNING]
+    _no_secret(caplog)
+
+
+def test_command_loop_closes_old_connections_every_lap(monkeypatch: pytest.MonkeyPatch) -> None:
+    closed: list[int] = []
+    _run_loop(monkeypatch, [OperationalError(MARKER), None, None], lambda: closed.append(1))
+    assert len(closed) == 3  # 바퀴마다, 바퀴를 시작하기 전에
+
+
+def test_command_once_does_not_close_connections(monkeypatch: pytest.MonkeyPatch) -> None:
+    closed: list[int] = []
+    monkeypatch.setattr(_CMD + ".close_old_connections", lambda: closed.append(1))
+    monkeypatch.setattr(watchdog, "run_once", lambda **kw: watchdog.Report(problems=[]))
+    call_command("kit_watchdog", "--once", stdout=io.StringIO(), stderr=io.StringIO())
+    assert closed == []
+
+
+def test_command_loop_other_error_is_error_at_once(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with caplog.at_level("DEBUG"):
+        _run_loop(monkeypatch, [RuntimeError(MARKER)])
+    assert _levels(caplog, "감시 한 바퀴 실패") == [logging.ERROR]
+    _no_secret(caplog)
+
+
+def test_command_once_connection_error_is_error_at_once(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(**kwargs: object) -> watchdog.Report:
+        raise OperationalError(MARKER)
+
+    monkeypatch.setattr(watchdog, "run_once", boom)
+    with caplog.at_level("DEBUG"), pytest.raises(SystemExit):
+        call_command("kit_watchdog", "--once", stdout=io.StringIO(), stderr=io.StringIO())
+    assert _levels(caplog, "감시 한 바퀴 실패") == [logging.ERROR]
+    _no_secret(caplog)
 
 
 def test_watchdog_does_not_touch_the_outbox(
