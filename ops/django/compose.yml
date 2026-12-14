@@ -67,6 +67,9 @@ services:
     <<: *kit
     command: python manage.py kit_worker
     restart: always
+    # 종료 신호를 받은 워커가 일을 끊고 놓아주는 데 10초(끊기 7 + 뒷정리 3)를 쓴다 — 10초보다 줄이지 않는다.
+    # 늘리면 `--stop-after` 도 이 값 − 3 으로 맞춘다(spec/modules/core.md 「종료 신호」).
+    stop_grace_period: 10s
     depends_on:
       migrate: {condition: service_completed_successfully}
     volumes:

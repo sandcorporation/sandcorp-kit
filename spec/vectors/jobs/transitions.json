@@ -35,11 +35,25 @@
       "to": "failed",
       "manual": false
     },
+    "lapse": {
+      "from": [
+        "running"
+      ],
+      "to": "running",
+      "manual": false
+    },
     "ok": {
       "from": [
         "running"
       ],
       "to": "ok",
+      "manual": false
+    },
+    "release": {
+      "from": [
+        "running"
+      ],
+      "to": "pending",
       "manual": false
     },
     "retry": {

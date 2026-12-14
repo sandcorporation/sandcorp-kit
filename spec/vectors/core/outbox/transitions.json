@@ -41,6 +41,13 @@
       "to": "sending",
       "manual": false
     },
+    "release": {
+      "from": [
+        "sending"
+      ],
+      "to": "pending",
+      "manual": false
+    },
     "requeue": {
       "from": [
         "dead",

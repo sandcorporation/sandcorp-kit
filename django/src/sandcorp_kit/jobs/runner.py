@@ -16,12 +16,13 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from django.db import IntegrityError, transaction
-from django.db.models import Max, Q
+from django.db.models import F, Max, Q
 
-from sandcorp_kit.core import lease
+from sandcorp_kit.core import lease, shutdown
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.conf import tenancy
 from sandcorp_kit.core.context import default_tenant, with_tenant
@@ -44,6 +45,8 @@ LEASE_MARGIN = timedelta(seconds=60)
 # 본문이 예외로 끝난 뒤 다시 돌기까지의 간격.
 RETRY_DELAY = timedelta(minutes=1)
 BATCH = 20
+# 종료 신호로 놓아준 `running` 행의 임대 끝 — 지금보다 이만큼 앞이라 다음 워커가 바로 집는다.
+RELEASED_BEFORE = timedelta(seconds=1)
 
 Status = JobRun.Status
 
@@ -73,6 +76,10 @@ RUNS = StateMachine(
         "ok": Edge({Status.RUNNING}, Status.OK),
         "fail": Edge({Status.RUNNING}, Status.FAILED),
         "timeout": Edge({Status.RUNNING}, Status.TIMEOUT),
+        # 종료 신호로 놓아줌 — guard 는 주인 표지(+임대 있음). `release` 는 시작하지 않은 `pending`
+        # 출신을 되돌리고(`attempts-1`), `lapse` 는 임대만 끝낸다(`running` 그대로 — 임대 만료).
+        "release": Edge({Status.RUNNING}, Status.PENDING),
+        "lapse": Edge({Status.RUNNING}, Status.RUNNING),
         "close_ok": Edge({Status.RUNNING}, Status.OK, where=Q(locked_until__isnull=True)),
         "close_failed": Edge({Status.RUNNING}, Status.FAILED, where=Q(locked_until__isnull=True)),
     },
@@ -84,14 +91,82 @@ _END_EDGES: dict[str, str] = {
 }
 
 
+@dataclass(slots=True)
+class _Turn:
+    """한 행의 이번 차례. `started` — 본문(또는 하위 만들기)에 들어갔다. 이 뒤에 끊기면 그 시도는
+    셈에 들고 임대가 끝난 것처럼 다시 집힌다."""
+
+    run: JobRun
+    reclaimed: bool
+    started: bool = False
+
+
 def step(worker_id: str) -> int:
-    """워커 한 바퀴의 jobs 몫. 계획·실행·집계한 행 수."""
+    """워커 한 바퀴의 jobs 몫. 계획·실행·집계한 행 수. 종료가 요청되면 새로 집지 않고 집어 둔 행
+    가운데 시작하지 않은 것을 놓아준다. 시간이 되어 끊기면(`Interrupted`) 도는 행도 놓아주고
+    그대로 올린다."""
+    if shutdown.requested():
+        return 0
     count = plan()
-    for (run, reclaimed), rest in lease.turns(claim(worker_id)):
-        _keep(rest)
-        process(run, reclaimed)
-        count += 1
-    return count + settle()
+    left: list[tuple[JobRun, bool]] = []
+    current: _Turn | None = None
+    try:
+        with shutdown.shield():
+            left = claim(worker_id)
+        while left and not shutdown.requested():
+            run, reclaimed = left.pop(0)
+            _keep(left)
+            current = _Turn(run, reclaimed)
+            process(run, reclaimed, current)
+            current = None
+            count += 1
+        return count if shutdown.requested() else count + settle()
+    except shutdown.Interrupted:
+        shutdown.acknowledge()
+        shutdown.reset_connections()  # 질의 도중에 끊겼을 수 있다 — 놓아주기는 새 연결로
+        raise
+    finally:
+        if left or current is not None:
+            _hand_back(left, current)
+
+
+def _hand_back(left: Sequence[tuple[JobRun, bool]], current: _Turn | None) -> None:
+    """종료로 멈추며 집어 둔 행을 놓아준다. 쓰기는 끊지 않고, 실패해도 종료를 막지 않는다."""
+    shutdown.acknowledge()
+    try:
+        with shutdown.shield():
+            if current is not None:
+                release(current.run, reclaimed=current.reclaimed, started=current.started)
+            for run, reclaimed in left:
+                release(run, reclaimed=reclaimed, started=False)
+    except Exception:
+        log.exception("jobs: 종료 신호 때 집어 둔 행을 놓아주지 못했다 — 임대가 끝나면 다시 집힌다")
+
+
+def release(run: JobRun, *, reclaimed: bool, started: bool) -> int:
+    """종료 신호로 이 행의 임대를 놓아준다 — 내가 아직 임대한 행(`status=running AND
+    attempts=<집을 때 값> AND locked_until IS NOT NULL`)만 바꾸는 한 번의 조건부 UPDATE. 남이
+    집었거나 끝난 행, 임대를 이미 푼 부모(집계 대기)는 건드리지 않는다. 바뀐 행 수.
+
+    - 시작하지 않은 `pending` 출신: `pending`·임대 비움·`attempts-1`(시도 셈에서 뺀다). 재시도
+      대기가 끝난 행이라 바로 집힌다.
+    - 시작하지 않은 `running`(다시 집힌) 출신: 집기 전 모습 그대로 `running`·임대 끝 — `attempts-1`.
+    - 본문에 들어간 행: `running`·임대 끝, `attempts` 는 그대로 — 임대 만료와 같다(결과 모름 규칙:
+      다시 집으면 본문을 다시 돈다. `attempts > retries+1` 이면 돌지 않고 `timeout`)."""
+    guard = _mark(run) & Q(locked_until__isnull=False)
+    ended = now() - RELEASED_BEFORE
+    if started:
+        return RUNS.transition(JobRun.objects, run.pk, "lapse", guard=guard, locked_until=ended)
+    fields: dict[str, object] = {"attempts": F("attempts") - 1}
+    if run.attempts <= 1:  # 이 집기가 처음 — 시작 시각도 되돌린다
+        fields["started_at"] = None
+    if reclaimed:
+        return RUNS.transition(
+            JobRun.objects, run.pk, "lapse", guard=guard, locked_until=ended, **fields
+        )
+    return RUNS.transition(
+        JobRun.objects, run.pk, "release", guard=guard, locked_until=None, **fields
+    )
 
 
 def _keep(rest: Sequence[tuple[JobRun, bool]]) -> None:
@@ -191,7 +266,7 @@ def _lease_length(run: JobRun) -> timedelta:
     return LEASE_MARGIN + job.timeout
 
 
-def process(run: JobRun, reclaimed: bool) -> None:
+def process(run: JobRun, reclaimed: bool, turn: _Turn | None = None) -> None:
     # 본문 직전에 임대를 다시 확인하고 늘린다. 이미 끝났으면 손대지 않는다(E2 #81).
     until = lease.renew(JobRun.objects, run.pk, _mark(run), _lease_length(run))
     if until is None:
@@ -203,11 +278,15 @@ def process(run: JobRun, reclaimed: bool) -> None:
         _finish(run, Status.FAILED, error=f"등록되지 않은 작업: {run.key}")
         return
     if job.scope == "tenant" and run.run_slot == WHOLE:
+        if turn is not None:
+            turn.started = True
         _fan_out(run)
         return
     if reclaimed and run.attempts > job.max_attempts:
         _finish(run, Status.TIMEOUT, error="임대 만료 — 본문이 끝나지 않았다")
         return
+    if turn is not None:
+        turn.started = True
     started = now()
     context = registry.JobContext(run.key, run.tenant, run.scheduled_for, run.attempts)
     try:
@@ -216,11 +295,12 @@ def process(run: JobRun, reclaimed: bool) -> None:
     except Exception as error:  # 본문 오류는 무엇이든 기록한다(워커는 계속 돈다)
         outcome = worker_outcome(error, phase="run")
         log.warning("작업 %s 실패(%d/%d): %s", run, run.attempts, job.max_attempts, outcome.error)
-        if outcome.action == "retry" and run.attempts < job.max_attempts:
-            _again(run, outcome.error)
-        else:
-            _finish(run, Status.FAILED, error=outcome.error)
-        worker_report(error, outcome, source=f"job:{run.key}")  # 상태 확정 뒤
+        with shutdown.shield():  # 결과 기록과 그 뒤 알림 — 끊김은 끝난 뒤에 받는다
+            if outcome.action == "retry" and run.attempts < job.max_attempts:
+                _again(run, outcome.error)
+            else:
+                _finish(run, Status.FAILED, error=outcome.error)
+            worker_report(error, outcome, source=f"job:{run.key}")  # 상태 확정 뒤
         return
     elapsed = now() - started
     output = "" if result is None else str(result)
@@ -254,9 +334,10 @@ def _fan_out(parent: JobRun) -> None:
             parent=parent,
         )
     # 상태는 그대로(running) — 임대만 푼다.
-    JobRun.objects.filter(Q(pk=parent.pk, status=Status.RUNNING) & _mine(parent)).update(
-        locked_until=None
-    )
+    with shutdown.shield():
+        JobRun.objects.filter(Q(pk=parent.pk, status=Status.RUNNING) & _mine(parent)).update(
+            locked_until=None
+        )
 
 
 def _mark(run: JobRun) -> Q:
@@ -270,18 +351,19 @@ def _mine(run: JobRun) -> Q:
 
 
 def _again(run: JobRun, error: str) -> None:
-    RUNS.transition(
-        JobRun.objects,
-        run.pk,
-        "retry",
-        guard=_mine(run),
-        locked_until=now() + RETRY_DELAY,
-        error=error[:2000],
-    )
+    with shutdown.shield():
+        RUNS.transition(
+            JobRun.objects,
+            run.pk,
+            "retry",
+            guard=_mine(run),
+            locked_until=now() + RETRY_DELAY,
+            error=error[:2000],
+        )
 
 
 def _finish(run: JobRun, status: str, *, error: str = "", output: str = "") -> bool:
-    with transaction.atomic():
+    with shutdown.shield(), transaction.atomic():  # 상태 쓰기·커밋·사건 내기를 끊지 않는다
         changed = RUNS.transition(
             JobRun.objects,
             run.pk,
