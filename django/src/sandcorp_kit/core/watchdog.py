@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import cast
 
 from django.apps import apps
+from django.db import InterfaceError, OperationalError
 from django.db.models import Max
 
 from sandcorp_kit.core.clock import now
@@ -46,6 +47,7 @@ DEFAULT_MIN_FREE_PERCENT = 10
 DEFAULT_BACKUP_MAX_AGE = 26 * 3600
 DEFAULT_JOB_FAILURE_WINDOW = 24 * 3600
 DOWN_TWICE = 2
+CONNECTION_ERRORS = (OperationalError, InterfaceError)  # DB 연결 오류 — 일시적일 수 있다
 
 
 @dataclass(frozen=True, slots=True)
@@ -205,8 +207,17 @@ def check_health(state: dict[str, object]) -> list[Problem]:
     return found
 
 
+def connection_log_level(count: int) -> int:
+    """연결 오류 바퀴 수에 따른 로그 수준 — 첫 바퀴는 warning, 연속 둘째부터 error."""
+    return logging.WARNING if count < DOWN_TWICE else logging.ERROR
+
+
 def problems(state: dict[str, object]) -> list[Problem]:
     at = now()
+    raw_conn = state.get("conn_errors", 0)
+    laps = raw_conn if isinstance(raw_conn, int) else 0
+    lap_conn = laps + 1  # 이번 바퀴에 연결 오류가 나면 이 값이 연속 횟수다
+    had_conn = False
     found: list[Problem] = []
     steps: list[Callable[[], list[Problem]]] = [
         lambda: check_worker(at),
@@ -222,10 +233,18 @@ def problems(state: dict[str, object]) -> list[Problem]:
             found.extend(step())
         except Exception as error:  # 확인 하나가 죽어도 나머지는 본다 — 죽은 확인도 문제다
             # 내용·traceback 은 싣지 않는다 — 예외 문구에 비밀·개인정보가 있을 수 있다(spec ops.md).
-            log.error("감시 확인 실패: %s", type(error).__name__)
+            if isinstance(error, CONNECTION_ERRORS):
+                had_conn = True
+                log.log(connection_log_level(lap_conn), "감시 확인 실패: %s", type(error).__name__)
+            else:
+                log.error("감시 확인 실패: %s", type(error).__name__)
             found.append(
                 Problem(f"check_error:{type(error).__name__}", "감시 확인이 오류로 멈췄다")
             )
+    if had_conn:
+        state["conn_errors"] = lap_conn  # 바퀴 단위로 센다(--once 도 상태 파일로 이어진다)
+    else:
+        state.pop("conn_errors", None)
     return found
 
 

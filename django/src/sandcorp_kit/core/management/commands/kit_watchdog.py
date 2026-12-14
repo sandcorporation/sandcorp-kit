@@ -1,7 +1,10 @@
 """`manage.py kit_watchdog [--once] [--dry-run]` — 워커 밖의 감시(M14 「상태 감시」)."""
 
+import logging
 import time
 from argparse import ArgumentParser
+
+from django.db import InterfaceError, OperationalError
 
 from sandcorp_kit.core import watchdog
 from sandcorp_kit.core.commands import KitCommand
@@ -19,21 +22,31 @@ class Command(KitCommand):
         once = bool(options["once"])
         dry = bool(options["dry_run"])
         pause = float(str(options["interval"])) or watchdog.interval()
+        self._conn_laps = (
+            0  # 연속으로 연결 오류가 난 바퀴(루프 메모리, --once 는 이어질 바퀴가 없다)
+        )
         while True:
-            failed = self._pass(dry=dry)
+            failed = self._pass(dry=dry, repeat=not once)
             if once:
                 if failed:
                     raise SystemExit(1)
                 return
             time.sleep(pause)
 
-    def _pass(self, *, dry: bool) -> bool:
+    def _pass(self, *, dry: bool, repeat: bool = False) -> bool:
         try:
             report = watchdog.run_once(notify=not dry)
         except Exception as error:  # 루프는 한 바퀴의 오류로 죽지 않는다(restart: always 도 있다)
             self.stderr.write(f"kit_watchdog 오류: {type(error).__name__}")
-            watchdog.log.error("감시 한 바퀴 실패: %s", type(error).__name__)  # 종류 이름만
+            if repeat and isinstance(error, (OperationalError, InterfaceError)):
+                self._conn_laps += 1
+                level = watchdog.connection_log_level(self._conn_laps)
+            else:
+                self._conn_laps = 0
+                level = logging.ERROR
+            watchdog.log.log(level, "감시 한 바퀴 실패: %s", type(error).__name__)  # 종류 이름만
             return True
+        self._conn_laps = 0
         for problem in report.problems:
             self.stdout.write(f"문제 {problem.key}: {problem.message}")
         self.stdout.write(
