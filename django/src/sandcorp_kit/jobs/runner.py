@@ -110,6 +110,7 @@ def step(worker_id: str) -> int:
     count = plan()
     left: list[tuple[JobRun, bool]] = []
     current: _Turn | None = None
+    stopping = False
     try:
         with shutdown.shield():
             left = claim(worker_id)
@@ -122,11 +123,13 @@ def step(worker_id: str) -> int:
             count += 1
         return count if shutdown.requested() else count + settle()
     except shutdown.Interrupted:
+        stopping = True
         shutdown.acknowledge()
         shutdown.reset_connections()  # 질의 도중에 끊겼을 수 있다 — 놓아주기는 새 연결로
         raise
     finally:
-        if left or current is not None:
+        # 종료로 멈출 때만 놓아준다 — 그 밖의 예외는 임대 만료가 맡는다(종료 요청 없는 동작 그대로)
+        if (stopping or shutdown.requested()) and (left or current is not None):
             _hand_back(left, current)
 
 
