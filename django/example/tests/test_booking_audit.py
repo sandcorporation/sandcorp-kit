@@ -1,19 +1,25 @@
 """데모 시나리오 — 직원이 예약을 고치면 `GET /kit/audit/booking/<id>/` 타임라인에 남는다.
 
 확정 스코프 없이 확정하려 하면 403, 같이 보낸 메모 수정도 롤백되고 거부는 보안 기록에 남는다.
+보관 기간이 지난 기록은 `kit_audit_purge` 가 지우고 타임라인에서 빠진다.
 """
 
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from io import StringIO
 from typing import cast
 
 import pytest
 from booking.models import Booking, Course, Student
+from django.conf import settings
+from django.core.management import call_command
 from django.db import connection
-from django.test import Client
+from django.test import Client, override_settings
 
 from sandcorp_kit.audit.models import AuditEvent
+from sandcorp_kit.core.clock import FixedClock, use_clock
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.core.models import Membership, Tenant
 from tests.people import login, member
@@ -177,6 +183,21 @@ def test_tenant_mismatch_is_recorded_without_tenant(world: World) -> None:
         "tenant_mismatch",
     )
     assert event.tenant_id is None and event.actor_kind == "anonymous"
+
+
+@pytest.mark.django_db
+def test_history_older_than_the_retention_period_is_purged(world: World) -> None:
+    audit = {"HASH_CHAIN": True, "RETENTION": "365d"}
+    with override_settings(SANDCORP_KIT={**settings.SANDCORP_KIT, "AUDIT": audit}):
+        with use_clock(FixedClock(datetime.now(UTC) + timedelta(days=366))):
+            call_command("kit_audit_purge", stdout=StringIO())
+        assert _timeline(world.manager, world.booking) == []
+
+        response = _patch(world.teacher, world.booking, {"memo": "창가 자리"}, "req-after")
+        assert response.status_code == 200  # type: ignore[attr-defined]
+        items = _timeline(world.manager, world.booking)
+        assert [i["action"] for i in items] == ["booking.updated"]
+        call_command("kit_audit_verify", stdout=StringIO())
 
 
 @pytest.mark.django_db

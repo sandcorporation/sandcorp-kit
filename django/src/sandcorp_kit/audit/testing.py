@@ -1,6 +1,11 @@
-"""감사 시험 도구 — 운영 코드는 import 하지 않는다(§4 M4 「추가만」: 기록을 지우는 길은 여기뿐)."""
+"""감사 시험 도구 — 운영 코드는 import 하지 않는다.
+
+§4 M4 「추가만」: 보관 기간 파기 밖에서 지우는 것은 여기의 시험 전용 길뿐이다.
+"""
 
 from __future__ import annotations
+
+from django.db.models import QuerySet
 
 from sandcorp_kit.audit.models import AuditChainHead, AuditEvent
 from sandcorp_kit.audit.security import security_connection
@@ -17,6 +22,6 @@ def forget_committed_security_log() -> None:
         heads = AuditChainHead.objects.using(alias)
         chains = list(heads.filter(chain__startswith="security:").values_list("pk", flat=True))
         if ids:
-            events.filter(pk__in=ids).delete()
+            QuerySet.delete(events.filter(pk__in=ids))
         if chains:
             heads.filter(pk__in=chains).delete()

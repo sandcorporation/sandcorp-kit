@@ -8,17 +8,29 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from django.db import IntegrityError, connections, transaction
-from django.db.models import QuerySet
+from django.db import IntegrityError, connections, models, transaction
 
-from sandcorp_kit.audit.models import AuditChainHead, AuditEvent
+from sandcorp_kit.audit.models import GENESIS, AuditChainHead, AuditEvent
 from sandcorp_kit.core.conf import kit_settings
 
-GENESIS = "0" * 64
+__all__ = [
+    "GENESIS",
+    "Break",
+    "append",
+    "canonical",
+    "chain_name",
+    "enabled",
+    "format_at",
+    "hash_input",
+    "row_fault",
+    "row_hash",
+    "trim_front",
+    "verify",
+]
 # 해시 입력에 넣는 열(`row_hash` 는 빼고 `prev_hash` 는 넣는다).
 HASHED_FIELDS = (
     "id",
@@ -123,38 +135,85 @@ class Break:
         return f"{self.chain} #{self.seq}: {self.reason}"
 
 
+def trim_front[M: models.Model](
+    rows: models.QuerySet[M],
+    *,
+    after: int,
+    seq_of: Callable[[M], int | None],
+    limit: int | None = None,
+) -> tuple[int, M | None]:
+    """한 사슬의 닻(`after`) 뒤 **앞쪽** 행을 지운다 — `(지운 수, 지운 마지막 행)`.
+
+    `seq_of(row)` 는 지워도 되는 행이면 칸 번호, 남겨야 하는 행이면 None 이다. 처음 남기는 행에서
+    멈춘다(사슬은 앞쪽부터만 잘라야 이어진다). 감사·접속기록의 보관 기간 파기만 부른다. 부르는 쪽이
+    사슬 머리를 잠근 트랜잭션 안에서 부르고, 같은 트랜잭션에서 닻을 마지막 행으로 옮긴다.
+    """
+    removed, upto = 0, after
+    last: M | None = None
+    found = rows.filter(chain_seq__gt=after).order_by("chain_seq")
+    for row in (found if limit is None else found[:limit]).iterator():
+        seq = seq_of(row)
+        if seq is None:
+            break
+        removed, last, upto = removed + 1, row, seq
+    if last is not None:
+        # 막아 둔 `delete` 를 우회하는 자리
+        models.QuerySet.delete(rows.filter(chain_seq__lte=upto))
+    return removed, last
+
+
 def verify(
     chain: str | None = None, using: str = "default"
 ) -> Iterator[tuple[str, int, Break | None]]:
     """사슬마다 `(이름, 행 수, 첫 끊김 또는 None)`."""
-    heads = {h.chain: h for h in AuditChainHead.objects.using(using).all()}
+    heads = AuditChainHead.objects.using(using)
     rows = AuditEvent.objects.using(using).exclude(chain="")
-    names = sorted(set(heads) | set(rows.values_list("chain", flat=True).distinct()))
+    names = sorted(
+        set(heads.values_list("chain", flat=True))
+        | set(rows.values_list("chain", flat=True).distinct())
+    )
     for name in names:
         if chain is not None and name != chain:
             continue
-        count, broken = _verify_one(name, heads.get(name), rows.filter(chain=name))
+        while True:
+            head = heads.filter(pk=name).first()
+            count, broken = _verify_one(name, head, rows.filter(chain=name))
+            # 검사하는 사이 보관 기간 파기가 닻을 옮겼으면 끊김이 아니다 — 새 닻부터 다시 본다.
+            if broken is None or head is None:
+                break
+            moved = heads.filter(pk=name).values_list("anchor_seq", flat=True).first()
+            if moved == head.anchor_seq:
+                break
         yield name, count, broken
 
 
+def row_fault(event: AuditEvent, seq: int, prev_hash: str) -> str | None:
+    """`event` 가 사슬의 `seq` 칸·`prev_hash` 뒤에 맞지 않는 까닭. 맞으면 None."""
+    if event.chain_seq != seq:
+        return f"칸 번호가 {event.chain_seq} — 앞 행이 빠졌다"
+    if event.prev_hash != prev_hash:
+        return "prev_hash 가 앞 행의 row_hash 와 다르다"
+    if row_hash(event) != event.row_hash:
+        return "row_hash 가 내용과 다르다 — 행이 바뀌었다"
+    return None
+
+
 def _verify_one(
-    name: str, head: AuditChainHead | None, rows: QuerySet[AuditEvent]
+    name: str, head: AuditChainHead | None, rows: models.QuerySet[AuditEvent]
 ) -> tuple[int, Break | None]:
-    expected_prev = GENESIS
-    seq = 0
+    expected_prev = GENESIS if head is None else head.anchor_hash
+    seq = 0 if head is None else head.anchor_seq
+    count = 0
     for event in rows.order_by("chain_seq").iterator():
         seq += 1
-        if event.chain_seq != seq:
-            return seq, Break(name, seq, f"칸 번호가 {event.chain_seq} — 앞 행이 빠졌다")
-        if event.prev_hash != expected_prev:
-            return seq, Break(name, seq, "prev_hash 가 앞 행의 row_hash 와 다르다")
-        if row_hash(event) != event.row_hash:
-            return seq, Break(name, seq, "row_hash 가 내용과 다르다 — 행이 바뀌었다")
+        count += 1
+        if (fault := row_fault(event, seq, expected_prev)) is not None:
+            return count, Break(name, seq, fault)
         expected_prev = event.row_hash
     if head is None:
-        return seq, Break(name, seq, "사슬 머리가 없다")
+        return count, Break(name, seq, "사슬 머리가 없다")
     if head.last_seq != seq or head.last_hash != expected_prev:
-        return seq, Break(
+        return count, Break(
             name, head.last_seq, f"머리는 #{head.last_seq} 인데 행은 #{seq} 까지 — 끝 행이 빠졌다"
         )
-    return seq, None
+    return count, None

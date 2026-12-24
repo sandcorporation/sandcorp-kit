@@ -8,11 +8,12 @@
 
 from __future__ import annotations
 
-from typing import Any, ClassVar
+from typing import ClassVar
 
 from django.db import models
 
-from sandcorp_kit.audit.chain import GENESIS
+from sandcorp_kit.audit.appendonly import AppendOnlyModel, AppendOnlyQuerySet
+from sandcorp_kit.audit.models import GENESIS
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.ids import new_ulid
 from sandcorp_kit.core.models import TenantManager, TenantScoped
@@ -22,20 +23,9 @@ class AccessLogImmutable(RuntimeError):
     """접속기록 행을 고치거나 지우려 했다(코드 오류 — HTTP 로 나가지 않는다)."""
 
 
-class AccessLogQuerySet(models.QuerySet["AccessLog"]):
-    def update(self, **kwargs: Any) -> int:  # Any: QuerySet.update 서명 그대로
-        raise AccessLogImmutable("접속기록은 고칠 수 없다")
-
-    def delete(self) -> tuple[int, dict[str, int]]:
-        raise AccessLogImmutable("접속기록은 지울 수 없다")
-
-    def bulk_update(
-        self, objs: Any, fields: Any, batch_size: int | None = None
-    ) -> int:  # Any: 서명
-        raise AccessLogImmutable("접속기록은 고칠 수 없다")
-
-    def update_or_create(self, *args: Any, **kwargs: Any) -> tuple[AccessLog, bool]:  # Any: 서명
-        raise AccessLogImmutable("접속기록은 고칠 수 없다")
+class AccessLogQuerySet(AppendOnlyQuerySet["AccessLog"]):
+    error = AccessLogImmutable
+    subject = "접속기록은"
 
 
 class AccessLogManager(TenantManager["AccessLog"]):
@@ -44,7 +34,10 @@ class AccessLogManager(TenantManager["AccessLog"]):
         return AccessLogQuerySet(model=base.model, query=base.query, using=base.db)
 
 
-class AccessLog(TenantScoped):
+class AccessLog(AppendOnlyModel, TenantScoped):
+    error = AccessLogImmutable
+    subject = "접속기록은"
+
     class Action(models.TextChoices):
         VIEW = "view", "조회"
         REVEAL = "reveal", "원문 열람"
@@ -94,15 +87,6 @@ class AccessLog(TenantScoped):
     def __repr__(self) -> str:
         # 사유·상세는 싣지 않는다 — 로그·오류 본문에 나가도 개인정보가 없다.
         return f"<AccessLog {self.pk} {self.action} {self.target_type}:{self.target_id}>"
-
-    def save(self, *args: Any, **kwargs: Any) -> None:  # Any: Model.save 서명 그대로
-        if not self._state.adding:
-            raise AccessLogImmutable("접속기록은 다시 저장할 수 없다")
-        kwargs["force_insert"] = True
-        super().save(*args, **kwargs)
-
-    def delete(self, *args: Any, **kwargs: Any) -> tuple[int, dict[str, int]]:  # Any: 서명
-        raise AccessLogImmutable("접속기록은 지울 수 없다")
 
 
 class AccessChainHead(models.Model):

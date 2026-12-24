@@ -10,16 +10,16 @@
 from __future__ import annotations
 
 import hashlib
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from django.db import IntegrityError, models, transaction
+from django.db import IntegrityError, transaction
 
-from sandcorp_kit.audit.chain import GENESIS, canonical, format_at
+from sandcorp_kit.audit.chain import GENESIS, canonical, format_at, trim_front
 from sandcorp_kit.audit.context import current_actor, current_audit_context
 from sandcorp_kit.audit.record import NUL_MARK, jsonable, without_nul
+from sandcorp_kit.audit.retention import parse_span
 from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.conf import kit_settings
 from sandcorp_kit.core.context import current_tenant
@@ -50,8 +50,6 @@ REASON_MAX = 500
 DEFAULT_RETENTION = "1y"
 # 개인정보처리시스템 접속기록 보관 하한(안전성 확보조치 기준 제8조①) — 이보다 짧게 못 둔다.
 MIN_RETENTION = timedelta(days=365)
-_RETENTION = re.compile(r"^(\d+)\s*(d|m|y)$")
-_UNIT_DAYS = {"d": 1, "m": 30, "y": 365}
 
 
 def privacy_settings() -> Mapping[str, object]:
@@ -62,10 +60,9 @@ def privacy_settings() -> Mapping[str, object]:
 def retention() -> timedelta:
     """`ACCESS_LOG_RETENTION` — `"365d"`·`"18m"`·`"2y"`. 틀리거나 1년보다 짧으면 설정 오류."""
     raw = str(privacy_settings().get("ACCESS_LOG_RETENTION", DEFAULT_RETENTION))
-    found = _RETENTION.match(raw.strip().lower())
-    if found is None:
+    span = parse_span(raw)
+    if span is None:
         raise KitConfigError(f"PRIVACY.ACCESS_LOG_RETENTION 은 `365d`·`18m`·`2y` 꼴: {raw!r}")
-    span = timedelta(days=int(found[1]) * _UNIT_DAYS[found[2]])
     if span < MIN_RETENTION:
         raise KitConfigError("PRIVACY.ACCESS_LOG_RETENTION 은 1년보다 짧을 수 없다")
     return span
@@ -207,23 +204,17 @@ def purge_expired(at: datetime | None = None) -> int:
     """
     cutoff = (at or now()) - retention()
     name = chain_name(current_tenant().pk)
-    removed = 0
     with transaction.atomic():
         if not AccessChainHead.objects.filter(pk=name).exists():
             return 0
         head = _lock_head(name)
-        expired = AccessLog.objects.filter(chain_seq__gt=head.anchor_seq).order_by("chain_seq")
-        last: AccessLog | None = None
-        for row in expired.iterator():
-            if row.at >= cutoff:
-                break
-            last = row
-            removed += 1
-        if last is None:
-            return 0
-        doomed = AccessLog.objects.filter(chain_seq__lte=last.chain_seq)
-        models.QuerySet.delete(doomed)  # 막아 둔 `delete` 를 우회하는 유일한 자리
-        head.anchor_seq = last.chain_seq
-        head.anchor_hash = last.row_hash
-        head.save(update_fields=["anchor_seq", "anchor_hash"])
+        removed, last = trim_front(
+            AccessLog.objects.all(),
+            after=head.anchor_seq,
+            seq_of=lambda row: row.chain_seq if row.at < cutoff else None,
+        )
+        if last is not None:
+            head.anchor_seq = last.chain_seq
+            head.anchor_hash = last.row_hash
+            head.save(update_fields=["anchor_seq", "anchor_hash"])
     return removed

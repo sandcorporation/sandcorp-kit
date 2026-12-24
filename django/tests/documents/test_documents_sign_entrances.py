@@ -13,9 +13,12 @@ from datetime import UTC, datetime
 from io import StringIO
 
 import pytest
+from django.conf import settings
 from django.core.management import CommandError, call_command
-from django.test import Client
+from django.db import models, transaction
+from django.test import Client, override_settings
 
+from sandcorp_kit.audit import retention
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.core.context import with_tenant
 from sandcorp_kit.documents import checks, signing
@@ -366,7 +369,7 @@ def test_verify_fails_when_the_kept_original_changed(books: Books, tmp_path: obj
 def test_verify_fails_when_the_audit_chain_is_cut(books: Books, tmp_path: object) -> None:
     _, data = finished(books)
     with with_tenant(books.hanbit):
-        AuditEvent.objects.filter(action="documents.sign.signed").delete()
+        models.QuerySet.delete(AuditEvent.objects.filter(action="documents.sign.signed"))
     out = StringIO()
     path = tmp_path / "done.pdf"  # type: ignore[operator]
     path.write_bytes(data)
@@ -374,6 +377,29 @@ def test_verify_fails_when_the_audit_chain_is_cut(books: Books, tmp_path: object
         call_command("kit_documents", "verify", str(path), stdout=out)
     assert "FAIL 감사 기록: documents.sign.signed" in out.getvalue()
     assert "FAIL 감사 해시 사슬" in out.getvalue()
+
+
+def test_verify_still_passes_after_the_audit_rows_outlived_their_retention(
+    books: Books, tmp_path: object
+) -> None:
+    _, data = finished(books)
+    audit = {"HASH_CHAIN": True, "RETENTION": "365d"}
+    with override_settings(SANDCORP_KIT={**settings.SANDCORP_KIT, "AUDIT": audit}):
+        books.clock.advance(364 * 86400)
+        # 보관 기간 안의 기록이 빠지면 여전히 실패다.
+        savepoint = transaction.savepoint()
+        models.QuerySet.delete(AuditEvent.objects.filter(action="documents.sign.signed"))
+        with pytest.raises(CommandError):
+            verify(tmp_path, data)
+        transaction.savepoint_rollback(savepoint)
+
+        books.clock.advance(2 * 86400)
+        assert retention.purge_expired().removed > 0
+        assert not AuditEvent.objects.filter(action__startswith="documents.sign.").exists()
+
+        out = verify(tmp_path, data)
+    assert "결과: 통과" in out
+    assert "감사 기록: 보관 기간이 지나 지워져 확인하지 않음" in out
 
 
 def test_verify_needs_a_readable_file() -> None:

@@ -11,6 +11,7 @@ SANDCORP_KIT = {
         "HASH_CHAIN": True,                  # 기본 False. 켜면 행마다 앞 행 해시를 잇는다
         "TRUSTED_PROXIES": ["10.0.0.0/8"],   # 기본 []. 요청 IP 를 `X-Forwarded-For` 에서 읽을 프록시(CIDR)
         "IP_STORAGE": "raw",                 # 기본 raw. raw · truncate · hash · omit (「요청 IP」)
+        "RETENTION": "2y",                   # 기본 없음(지우지 않는다). 「보관 기간」
     },
 }
 MIDDLEWARE = [
@@ -25,6 +26,9 @@ MIDDLEWARE = [
 ### AuditEvent
 
 업무 변경과 보안 기록이 **한 표**(`kit_audit_event`)를 쓰고 `kind` 로 가른다. 추가만 한다(수정·삭제 API 없음).
+저장한 행을 다시 `save`·`delete` 하거나 질의 집합의 `update`·`delete`·`bulk_update`·`update_or_create`·
+`bulk_create(update_conflicts=True)` 를 부르면 `AuditImmutable`(코드 오류, HTTP 로 나가지 않는다)이다. 지우는 길은
+「보관 기간」 하나다. 막는 것은 ORM 의 일반 길이고, SQL 로 직접 고치거나 지운 것은 「해시 사슬」의 검사가 찾는다.
 
 | 필드 | 타입 | 규칙 |
 |---|---|---|
@@ -64,6 +68,8 @@ MCP 호출 감사(`mcp.tool.called`, 대체 훅 실패로 남기는 행 포함)�
 | `chain` | 사슬 이름(기본 키) |
 | `last_seq` | 마지막 행의 `chain_seq`(빈 사슬 0) |
 | `last_hash` | 마지막 행의 `row_hash`(빈 사슬은 시작 해시) |
+| `anchor_seq` | 보관 기간 파기가 지운 마지막 칸 번호(지운 적 없으면 0) |
+| `anchor_hash` | 그 행의 `row_hash`(지운 적 없으면 시작 해시). 남은 첫 행의 `prev_hash` 다 |
 
 ## 감사 문맥
 
@@ -75,7 +81,7 @@ MCP 호출 감사(`mcp.tool.called`, 대체 훅 실패로 남기는 행 포함)�
 
 ## 요청 IP
 
-감사는 추가만 하므로(UPDATE 없음) 탈퇴·삭제 요청 때 IP 를 나중에 지울 수 없다. 그래서 **저장하는 순간**에 줄인다 — 요청 문맥을 만들 때 한 곳에서 적용해 `AuditContext.ip` 에 이미 줄어든 값이 들어가고, `record_change`·`record_security`(별도 연결)·MCP·가져오기는 그 값을 그대로 쓴다.
+감사는 추가만 하므로(UPDATE 없음) 탈퇴·삭제 요청 때 IP 를 나중에 골라 지울 수 없다. 그래서 **저장하는 순간**에 줄인다 — 요청 문맥을 만들 때 한 곳에서 적용해 `AuditContext.ip` 에 이미 줄어든 값이 들어가고, `record_change`·`record_security`(별도 연결)·MCP·가져오기는 그 값을 그대로 쓴다.
 
 **읽기 — `TRUSTED_PROXIES`** (CIDR 목록, 기본 비어 있음)
 
@@ -190,13 +196,50 @@ BROKEN change:01JC… #2: 칸 번호가 3 — 앞 행이 빠졌다
 
 | 끊김 | 판단 |
 |---|---|
-| 앞 행이 빠졌다 | `chain_seq` 가 1, 2, 3… 으로 이어지지 않는다 |
-| 이음이 틀렸다 | `prev_hash` 가 앞 행의 `row_hash`(첫 행은 시작 해시)와 다르다 |
+| 앞 행이 빠졌다 | `chain_seq` 가 `anchor_seq` 다음부터 1씩 이어지지 않는다 |
+| 이음이 틀렸다 | `prev_hash` 가 앞 행의 `row_hash`(남은 첫 행은 `anchor_hash`)와 다르다 |
 | 행이 바뀌었다 | 다시 계산한 `row_hash` 가 저장된 값과 다르다 |
 | 끝 행이 빠졌다 | 머리의 `last_seq`·`last_hash` 가 마지막 행과 다르다, 또는 머리가 없다 |
 
 끊긴 사슬이 하나라도 있으면 종료 코드 1. 사슬 전체를 처음부터 다시 계산해 바꿔 쓴 위조는 이 검사로 알 수 없다 —
-바깥에 머리 해시를 남기는 것(K29 증적)이 그 몫이다.
+바깥에 머리 해시를 남기는 것(K29 증적)이 그 몫이다. 검사하는 사이 보관 기간 파기가 닻을 옮긴 사슬은 새 닻부터 다시
+본다(끊김으로 치지 않는다).
+
+## 보관 기간
+
+`AUDIT.RETENTION` = `"365d"`(일)·`"18m"`(30일씩)·`"2y"`(365일씩). 없거나 `None` 이면 **아무것도 지우지 않는다**(질의도
+하지 않는다). 하한은 1일이고, 꼴이 틀리거나 0·1000년 초과면 설정 오류(`kit_audit.E004`, 런타임에서는 `KitConfigError`)다.
+법정 최소 기간은 앱마다 달라 키트가 정하지 않는다.
+
+`at < 지금 − 보관 기간` 인 업무 변경·보안 기록을 지운다. 테넌트 문맥 없이 모든 행을 보므로 테넌트가 없는 행과 이미
+지워진 테넌트의 행도 지운다.
+
+| 행 | 지우는 법 |
+|---|---|
+| 사슬에 든 행(`chain` 있음) | 지금 `HASH_CHAIN` 값과 무관하게 사슬마다 닻 다음부터 **앞쪽만** 지우고 `anchor_seq`·`anchor_hash` 를 옮긴다. 기간 안의 행을 만나면 거기서 멈춘다(`at` 순서가 칸 순서와 어긋난 행은 다음 날 지워진다) |
+| 사슬에 들지 않은 행(`chain` = `""`) | 시각으로 지운다 |
+
+- **끊긴 사슬**: 앞에서부터 지우다 칸 번호·`prev_hash`·`row_hash` 가 맞지 않는 행을 만나면 그 행부터는 지우지 않는다
+  (지우면 `kit_audit_verify` 가 찾을 흔적이 없어진다). 로그 `sandcorp_kit.audit` ERROR 를 남기고, 다른 사슬은 계속 지운다.
+- **트랜잭션**: 한 트랜잭션은 1000행까지다. 사슬 묶음은 사슬 머리를 잠가 붙이기와 줄을 서고, 잠금은 그 묶음의 커밋까지다.
+  중간에 멈추면 커밋한 묶음은 지워진 채로 남고 다음 실행이 이어서 지운다. 바깥 트랜잭션 안에서 부르면 `RuntimeError`.
+- **주기 작업** `audit.events.purge` — 매일 03:50, 전역(`scope="global"`), 놓친 회차는 한 번. `sandcorp_kit.jobs` 를 설치한
+  앱에서 `kit_worker` 가 돌린다. 회차 결과 `purged=<행> broken=<끊긴 사슬 수>`.
+- **관리 명령** `manage.py kit_audit_purge [--database <별칭>]` — `kit_jobs` 를 쓰지 않는 앱이 cron 에서 부른다.
+  `purged=<행>` 을 적고, 끊긴 사슬이 있으면 `BROKEN` 줄과 종료 코드 1.
+- **함수** `sandcorp_kit.audit.retention.purge_expired(at=None, *, using="default", batch=1000)` → `Purged(removed, broken)`.
+- 지워진 행은 타임라인(「조회」)에도 없다. 감사 기록을 증거로 읽는 기능(전자서명 검증, documents.md)은 그 증거를 남겨야
+  하는 기간보다 보관 기간을 길게 둔다.
+- 백업·복제본에 남은 행은 이 파기가 지우지 않는다.
+
+## 시스템 검사
+
+| code | 조건 |
+|---|---|
+| `kit_audit.E001` | `IP_STORAGE` 가 모르는 값 |
+| `kit_audit.E002` | `TRUSTED_PROXIES` 가 CIDR 목록이 아니다 |
+| `kit_audit.E003` | `AUDIT` 이 dict 가 아니다 |
+| `kit_audit.E004` | `RETENTION` 의 꼴이 틀리다 |
 
 ## 데모
 
