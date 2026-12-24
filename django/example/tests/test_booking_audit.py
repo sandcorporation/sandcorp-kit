@@ -7,7 +7,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from io import StringIO
 from typing import cast
 
@@ -189,7 +189,8 @@ def test_tenant_mismatch_is_recorded_without_tenant(world: World) -> None:
 def test_history_older_than_the_retention_period_is_purged(world: World) -> None:
     audit = {"HASH_CHAIN": True, "RETENTION": "365d"}
     with override_settings(SANDCORP_KIT={**settings.SANDCORP_KIT, "AUDIT": audit}):
-        with use_clock(FixedClock(datetime.now(UTC) + timedelta(days=366))):
+        newest = AuditEvent.objects.latest("at").at
+        with use_clock(FixedClock(newest + timedelta(days=366))):
             call_command("kit_audit_purge", stdout=StringIO())
         assert _timeline(world.manager, world.booking) == []
 
