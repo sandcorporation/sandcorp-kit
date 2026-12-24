@@ -387,11 +387,11 @@ def test_verify_still_passes_after_the_audit_rows_outlived_their_retention(
     with override_settings(SANDCORP_KIT={**settings.SANDCORP_KIT, "AUDIT": audit}):
         books.clock.advance(364 * 86400)
         # 보관 기간 안의 기록이 빠지면 여전히 실패다.
-        savepoint = transaction.savepoint()
-        models.QuerySet.delete(AuditEvent.objects.filter(action="documents.sign.signed"))
-        with pytest.raises(CommandError):
-            verify(tmp_path, data)
-        transaction.savepoint_rollback(savepoint)
+        with transaction.atomic():
+            models.QuerySet.delete(AuditEvent.objects.filter(action="documents.sign.signed"))
+            with pytest.raises(CommandError):
+                verify(tmp_path, data)
+            transaction.set_rollback(True)
 
         books.clock.advance(2 * 86400)
         assert retention.purge_expired().removed > 0
