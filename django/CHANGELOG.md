@@ -667,8 +667,19 @@ anthropic 어댑터가 생각을 늘 명시하고, 출력 한도에서 잘린 �
 - 새 오류 `invite_unusable`(409, `reason` ∈ expired·canceled·used·removed).
 - 고침(#385): 워커 감시 루프가 일시적인 DB 연결 오류를 만나면 error 가 아니라 warning 으로 남긴다.
 
+감사 기록에 보관 기간을 둔다(#388). `SANDCORP_KIT["AUDIT"]["RETENTION"]`(`"365d"`·`"18m"`·`"2y"`)을 적으면 그보다 오래된 업무 변경·보안 기록을 날마다 지운다. 적지 않으면 전과 같이 아무것도 지우지 않는다.
+
+- 주기 작업 `audit.events.purge`(매일 03:50, 전역 — `sandcorp_kit.jobs` 와 `kit_worker` 필요), 관리 명령 `kit_audit_purge`, 함수 `audit.retention.purge_expired()`. 테넌트가 없는 행·지워진 테넌트의 행도 지운다.
+- 해시 사슬에 든 행은 앞쪽만 지우고 사슬 머리의 닻(`anchor_seq`·`anchor_hash`)을 옮긴다. `kit_audit_verify` 는 닻부터 검사한다. 끊긴 곳에서는 파기를 멈춘다.
+- `AuditEvent` 를 다시 저장하거나 고치거나 지우면 `AuditImmutable` 이 난다.
+- 전자서명 `kit_documents verify` 는 보관 기간이 지난 일의 감사 행이 없어도 실패로 치지 않는다.
+- 시스템 검사 `kit_audit.E004`(보관 기간의 꼴).
+
 ### 올릴 때
 
 - `migrate` 를 돌린다. `kit_core.0007` 은 `Membership` 에 null 허용 열 하나를 더하고, `kit_perm.0003` 은 표 `kit_perm_invite` 를 만든다. 올리기 전에 끈 멤버십의 `disabled_at` 은 null 이다(그때는 초대가 없었다).
 - 내보내기는 `disable_membership` 이나 `save` 로 한다. `QuerySet.update(status=…)`·행 삭제로 내보낸 사람은 옛 초대를 막지 못한다.
 - 테넌트를 지우는 앱 코드가 있으면 그 테넌트의 `Invite` 행을 먼저 지운다(`with_tenant(t)` 안에서 `Invite.objects.all().delete()`) — `tenant` FK 가 `PROTECT` 다.
+- `migrate` — `kit_audit` 0002(사슬 머리에 닻 두 칸, DB 기본값이 있어 옛 코드와 함께 돌아도 된다).
+- 앱·시험 코드가 `AuditEvent` 를 `update`·`delete`·다시 `save` 했다면 이제 `AuditImmutable` 이 난다.
+- 켜려면 `AUDIT.RETENTION` 을 적는다. 처음 도는 날은 밀린 행이 모두 지워진다(한 트랜잭션은 1000행). 전자서명 증거를 감사 행까지 남겨야 하면 계약 보존 기간보다 길게 둔다.

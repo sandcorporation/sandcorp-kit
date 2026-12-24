@@ -10,7 +10,7 @@ from booking.models import Student
 from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import connection
+from django.db import connection, models
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 
@@ -83,7 +83,7 @@ def test_rows_link_to_previous_hash(rows: list[AuditEvent]) -> None:
 
 @pytest.mark.django_db
 def test_changed_row_is_detected(rows: list[AuditEvent]) -> None:
-    AuditEvent.objects.filter(pk=rows[1].pk).update(changes={"name": ["x", "y"]})
+    models.QuerySet.update(AuditEvent.objects.filter(pk=rows[1].pk), changes={"name": ["x", "y"]})
     with pytest.raises(CommandError) as raised:
         _verify()
     assert raised.value.returncode == 1
@@ -92,7 +92,7 @@ def test_changed_row_is_detected(rows: list[AuditEvent]) -> None:
 @pytest.mark.django_db
 @pytest.mark.parametrize(("index", "reason"), [(1, "앞 행이 빠졌다"), (3, "끝 행이 빠졌다")])
 def test_deleted_row_is_detected(rows: list[AuditEvent], index: int, reason: str) -> None:
-    AuditEvent.objects.filter(pk=rows[index].pk).delete()
+    models.QuerySet.delete(AuditEvent.objects.filter(pk=rows[index].pk))
     out = StringIO()
     with pytest.raises(CommandError):
         call_command("kit_audit_verify", stdout=out)
