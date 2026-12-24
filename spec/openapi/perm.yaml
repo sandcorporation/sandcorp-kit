@@ -191,6 +191,152 @@ paths:
         "401": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
+  /kit/perm/invites/:
+    post:
+      tags: [perm]
+      operationId: createInvite
+      summary: 초대 링크 만들기 — 토큰은 이 응답에만 있다
+      description: >-
+        `member.manage` 필요. 역할 규칙은 배정과 같다(`owner_only`·`delegation_ceiling`).
+        `Cache-Control: no-store`.
+      parameters:
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/X-Request-ID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              additionalProperties: false
+              properties:
+                role: {type: string}
+      responses:
+        "201":
+          description: 만든 초대와 토큰
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, token, role, expires_at]
+                properties:
+                  id: {type: integer}
+                  token: {type: string}
+                  role: {type: string}
+                  expires_at: {type: string, format: date-time}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /kit/perm/invites/{invite_id}/:
+    delete:
+      tags: [perm]
+      operationId: cancelInvite
+      summary: 초대 취소(이미 취소했으면 그대로 성공)
+      description: "`member.manage` 필요. owner 초대는 owner 만. 다른 테넌트의 초대는 404"
+      parameters:
+        - {name: invite_id, in: path, required: true, schema: {type: integer}}
+        - $ref: "#/components/parameters/X-Tenant"
+        - $ref: "#/components/parameters/X-Request-ID"
+      responses:
+        "200":
+          description: 취소한 초대
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, canceled_at]
+                properties:
+                  id: {type: integer}
+                  canceled_at: {type: string, format: date-time}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /kit/perm/invites/peek/:
+    post:
+      tags: [perm]
+      operationId: peekInvite
+      summary: 받기 전에 테넌트 이름과 초대한 사람 보기
+      description: >-
+        로그인만 필요. 테넌트 머리 없이 부른다. 토큰은 경로에 남지 않게 본문으로 받는다.
+      parameters:
+        - $ref: "#/components/parameters/X-Request-ID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              additionalProperties: false
+              properties:
+                token: {type: string}
+      responses:
+        "200":
+          description: 쓸 수 있는 초대
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tenant, invited_by, role, expires_at]
+                properties:
+                  tenant:
+                    type: object
+                    required: [name]
+                    properties:
+                      name: {type: string}
+                  invited_by: {type: [string, "null"]}
+                  role:
+                    type: object
+                    required: [key, name]
+                    properties:
+                      key: {type: string}
+                      name: {type: string}
+                  expires_at: {type: string, format: date-time}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /kit/perm/invites/accept/:
+    post:
+      tags: [perm]
+      operationId: acceptInvite
+      summary: 초대 받기 — 이미 active 구성원이면 joined=false
+      description: >-
+        로그인만 필요(웹 세션). 테넌트 머리 없이 부른다. 앱의 거절(`INVITE_CHECK`)은 그 오류
+        그대로 답하고 초대는 남는다.
+      parameters:
+        - $ref: "#/components/parameters/X-Request-ID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              additionalProperties: false
+              properties:
+                token: {type: string}
+      responses:
+        "200":
+          description: 받은 결과
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tenant, membership, joined]
+                properties:
+                  tenant: {type: string}
+                  membership: {type: integer}
+                  joined: {type: boolean}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
 components:
   parameters:
     X-Tenant:

@@ -51,6 +51,7 @@ SANDCORP_KIT = {
 | `tenant` | Tenant FK | |
 | `user_id` | 내부 사용자 id | (`tenant`, `user_id`) 고유 |
 | `status` | `invited` · `active` · `disabled` | 기본 `invited`. 역할은 perm 이 붙인다 |
+| `disabled_at` | 시각 또는 null | 마지막으로 `disabled` 로 저장한 때(되살려도 남는다). perm 의 초대 링크가 읽는다 |
 
 ### Principal
 
@@ -1112,6 +1113,7 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | `cross_tenant_reference` | 400 | 다른 테넌트 행을 가리키거나 덮어쓰려 했다 |
 | `tenant_forbidden` | 403 | 없는·정지된 테넌트, 또는 활성 멤버십 없음(보안 기록) |
 | `role_protected` | 403 | 역할 보호 규칙 위반(보안 기록, spec/modules/perm.md 「보호 규칙」) |
+| `invite_unusable` | 409 | 있는 초대 링크지만 쓸 수 없다 — `reason` ∈ expired·canceled·used·removed(spec/modules/perm.md 「초대 링크」) |
 | `invalid_credentials` | 401 | 아이디·비밀번호·TOTP 가 틀렸다(어느 것인지 말하지 않는다, 보안 기록) |
 | `reauth_required` | 401 | 최근 인증(10분)이 필요한 동작이다 |
 | `login_locked` | 429 | 실패가 많아 로그인이 잠겼다(보안 기록) |
@@ -1207,6 +1209,7 @@ Django: `KitError`(`code`·`status`) 를 올리면 `TenantMiddleware` 가 이 �
 | http | `unencodable_char` | 400 | `notify.length.Unencodable` |  |  | `position`·`char` | `core/compat/errors/http.json#notify_length_Unencodable` |
 | http | `message_not_queued` | 409 | `notify.service.MessageNotQueued` |  |  |  | `core/compat/errors/http.json#notify_service_MessageNotQueued` |
 | http | `role_protected` | 403 | `perm.roles.RoleProtected` |  | `security` |  | `core/compat/errors/http.json#perm_roles_RoleProtected` |
+| http | `invite_unusable` | 409 | `perm.invites.InviteUnusable` |  |  | `reason` | `core/compat/errors/http.json#perm_invites_InviteUnusable` |
 | http | `already_imported` | 409 | `sheets.importing.AlreadyImported` |  |  |  | `core/compat/errors/http.json#sheets_importing_AlreadyImported` |
 | http | `import_invalid` | 400 | `sheets.importing.ImportInvalid` |  |  |  | `core/compat/errors/http.json#sheets_importing_ImportInvalid` |
 | http | `upload_rejected` | 400 | `storage.errors.UploadRejected` |  |  |  | `core/compat/errors/http.json#storage_errors_UploadRejected` |

@@ -657,6 +657,16 @@ anthropic 어댑터가 생각을 늘 명시하고, 출력 한도에서 잘린 �
 
 ## 0.22.0
 
+메일 주소 없이 링크로 테넌트에 초대한다(#387) — **마이그레이션 있음**(`kit_core.0007`, `kit_perm.0003`), 깨지는 변경 없음.
+
+- `perm.invites`: `create_invite`·`cancel_invite`·`peek_invite`·`accept_invite`. 링크는 기한(`PERM["INVITE_DAYS"]`, 기본 7일)이 있고 한 번만 쓴다. 토큰은 만든 직후 한 번만 돌려주고 해시로만 저장한다. 링크 주소와 화면은 앱 몫이다.
+- HTTP(`perm.http.router`): `POST invites/`·`DELETE invites/<id>/`·`POST invites/peek/`·`POST invites/accept/`(spec/openapi/perm.yaml). 살펴보기·받기는 테넌트 머리 없이 부른다.
+- 역할 규칙(`owner_only`·`delegation_ceiling`)은 `assign_role` 과 같은 함수다. 만든 뒤 초대한 사람이 그 권한을 잃으면 링크는 취소된 것과 같다.
+- `PERM["INVITE_CHECK"]`: 받기 직전에 앱이 거절하는 함수 `(invite, user)`. 사용자 행을 잠근 뒤에 부른다. 같은 정책을 거는 다른 길은 `invites.lock_user` 를 먼저 부른다.
+- `Membership.disabled_at`(core): 마지막으로 `disabled` 로 저장한 때. 그보다 먼저 만든 초대로는 돌아오지 못하고, 다시 들어올 때 남아 있던 역할 배정은 지운다.
+- 새 오류 `invite_unusable`(409, `reason` ∈ expired·canceled·used·removed).
+- 고침(#385): 워커 감시 루프가 일시적인 DB 연결 오류를 만나면 error 가 아니라 warning 으로 남긴다.
+
 감사 기록에 보관 기간을 둔다(#388). `SANDCORP_KIT["AUDIT"]["RETENTION"]`(`"365d"`·`"18m"`·`"2y"`)을 적으면 그보다 오래된 업무 변경·보안 기록을 날마다 지운다. 적지 않으면 전과 같이 아무것도 지우지 않는다.
 
 - 주기 작업 `audit.events.purge`(매일 03:50, 전역 — `sandcorp_kit.jobs` 와 `kit_worker` 필요), 관리 명령 `kit_audit_purge`, 함수 `audit.retention.purge_expired()`. 테넌트가 없는 행·지워진 테넌트의 행도 지운다.
@@ -667,6 +677,9 @@ anthropic 어댑터가 생각을 늘 명시하고, 출력 한도에서 잘린 �
 
 ### 올릴 때
 
+- `migrate` 를 돌린다. `kit_core.0007` 은 `Membership` 에 null 허용 열 하나를 더하고, `kit_perm.0003` 은 표 `kit_perm_invite` 를 만든다. 올리기 전에 끈 멤버십의 `disabled_at` 은 null 이다(그때는 초대가 없었다).
+- 내보내기는 `disable_membership` 이나 `save` 로 한다. `QuerySet.update(status=…)`·행 삭제로 내보낸 사람은 옛 초대를 막지 못한다.
+- 테넌트를 지우는 앱 코드가 있으면 그 테넌트의 `Invite` 행을 먼저 지운다(`with_tenant(t)` 안에서 `Invite.objects.all().delete()`) — `tenant` FK 가 `PROTECT` 다.
 - `migrate` — `kit_audit` 0002(사슬 머리에 닻 두 칸, DB 기본값이 있어 옛 코드와 함께 돌아도 된다).
 - 앱·시험 코드가 `AuditEvent` 를 `update`·`delete`·다시 `save` 했다면 이제 `AuditImmutable` 이 난다.
 - 켜려면 `AUDIT.RETENTION` 을 적는다. 처음 도는 날은 밀린 행이 모두 지워진다(한 트랜잭션은 1000행). 전자서명 증거를 감사 행까지 남겨야 하면 계약 보존 기간보다 길게 둔다.
