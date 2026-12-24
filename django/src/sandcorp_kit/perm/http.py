@@ -10,6 +10,13 @@
 | `PATCH roles/<key>/` `{"scopes"?, "name"?}` | 고치기 | `role.manage` |
 | `PUT·DELETE members/<id>/roles/<key>/` | 배정·해제 | `member.manage` |
 | `POST members/<id>/disable/` | 멤버십 비활성 | `member.manage` |
+| `POST members/<id>/enable/` | 멤버십 되살리기 | `member.manage` |
+| `POST invites/` `{"role"}` | 초대 링크 만들기 → 201(토큰은 이때만) | `member.manage` |
+| `DELETE invites/<id>/` | 초대 취소 | `member.manage` |
+| `POST invites/peek/` `{"token"}` | 받기 전에 살펴보기 | 로그인만 |
+| `POST invites/accept/` `{"token"}` | 받기 | 로그인만 |
+
+토큰은 접근 로그에 남지 않게 경로가 아니라 본문으로 받는다.
 
 스코프는 서비스가 본다 — `auth` 는 로그인(주체)까지만이라, 모르는 키·타입 거부가 스코프 검사보다
 먼저다.
@@ -19,7 +26,8 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from django.http import HttpRequest
+from django.contrib.auth.base_user import AbstractBaseUser
+from django.http import HttpRequest, HttpResponse
 from ninja import Router
 from ninja.responses import Status
 from pydantic import ConfigDict, Field, ValidationInfo, WithJsonSchema, field_validator
@@ -39,7 +47,7 @@ from sandcorp_kit.core.api import (
     seal,
 )
 from sandcorp_kit.core.principal import Principal
-from sandcorp_kit.perm import roles
+from sandcorp_kit.perm import invites, roles
 from sandcorp_kit.perm.models import Role
 
 # 서비스가 검사하는 칸은 날 값을 넘긴다(오류 code·검사 순서가 서비스 것 그대로) — 타입은 문서용.
@@ -104,6 +112,74 @@ class KitPermMemberRoles(KitOut):
 class KitPermMembership(KitOut):
     membership: int
     status: str
+
+
+class KitPermInviteIn(KitIn):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"required": ["role"]})
+
+    role: _Text = Field(None, validate_default=True)
+
+    @field_validator("role")
+    @classmethod
+    def _role(cls, role: object) -> object:
+        if not isinstance(role, str):
+            raise field_error("required", "role 이 필요하다")
+        return role
+
+
+class KitPermInviteTokenIn(KitIn):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"required": ["token"]})
+
+    # repr=False: 오류 보고의 지역 변수에 토큰이 남지 않게.
+    token: _Text = Field(None, validate_default=True, repr=False)
+
+    @field_validator("token")
+    @classmethod
+    def _token(cls, token: object) -> object:
+        if not isinstance(token, str) or not token:
+            raise field_error("required", "token 이 필요하다")
+        return token
+
+
+class KitPermInviteCreated(KitOut):
+    id: int
+    token: str
+    role: str
+    expires_at: str = Field(json_schema_extra={"format": "date-time"})
+
+
+class KitPermInviteCanceled(KitOut):
+    id: int
+    canceled_at: str = Field(json_schema_extra={"format": "date-time"})
+
+
+class KitPermInviteTenant(KitOut):
+    name: str
+
+
+class KitPermInviteRole(KitOut):
+    key: str
+    name: str
+
+
+class KitPermInvitePreview(KitOut):
+    tenant: KitPermInviteTenant
+    invited_by: str | None
+    role: KitPermInviteRole
+    expires_at: str = Field(json_schema_extra={"format": "date-time"})
+
+
+class KitPermInviteAccepted(KitOut):
+    tenant: str
+    membership: int
+    joined: bool
+
+
+def _person(user: AbstractBaseUser | None) -> str | None:
+    if user is None:
+        return None
+    full_name = getattr(user, "get_full_name", None)
+    return (str(full_name()) if callable(full_name) else "") or user.get_username()
 
 
 def role_json(role: Role) -> dict[str, object]:
@@ -243,5 +319,88 @@ def router(principal_of: PrincipalOf) -> Router:
     def enable_member(request: HttpRequest, membership_id: int) -> dict[str, object]:
         membership = roles.enable_membership(who(request), membership_id)
         return {"membership": membership.pk, "status": membership.status}
+
+    @routes.post(
+        "invites/",
+        auth=principal_of,
+        throttle=[],
+        response={201: KitPermInviteCreated, **errors(400, 401, 403, 404)},
+        operation_id="createInvite",
+        url_name="kit-perm-invites",
+        summary="초대 링크 만들기 — 토큰은 이 응답에만 있다",
+        openapi_extra=both,
+    )
+    def create_invite(
+        request: HttpRequest,
+        response: HttpResponse,
+        payload: JsonBody[KitPermInviteIn] = object_body(),
+    ) -> Status[dict[str, object]]:
+        created = invites.create_invite(who(request), payload.role)
+        response["Cache-Control"] = "no-store"
+        return Status(
+            201,
+            {
+                "id": created.invite.pk,
+                "token": created.token,
+                "role": created.invite.role.key,
+                "expires_at": created.invite.expires_at.isoformat(),
+            },
+        )
+
+    @routes.delete(
+        "invites/{int:invite_id}/",
+        auth=principal_of,
+        throttle=[],
+        response={200: KitPermInviteCanceled, **errors(401, 403, 404, 409)},
+        operation_id="cancelInvite",
+        url_name="kit-perm-invite",
+        summary="초대 취소(이미 취소했으면 그대로 성공)",
+        openapi_extra=both,
+    )
+    def cancel_invite(request: HttpRequest, invite_id: int) -> dict[str, object]:
+        invite = invites.cancel_invite(who(request), invite_id)
+        assert invite.canceled_at is not None
+        return {"id": invite.pk, "canceled_at": invite.canceled_at.isoformat()}
+
+    @routes.post(
+        "invites/peek/",
+        auth=principal_of,
+        throttle=[],
+        response={200: KitPermInvitePreview, **errors(400, 401, 403, 404, 409)},
+        operation_id="peekInvite",
+        url_name="kit-perm-invite-peek",
+        summary="받기 전에 테넌트 이름과 초대한 사람 보기",
+        openapi_extra=headers(REQUEST_ID_HEADER),
+    )
+    def peek_invite(
+        request: HttpRequest, payload: JsonBody[KitPermInviteTokenIn] = object_body()
+    ) -> dict[str, object]:
+        preview = invites.peek_invite(payload.token)
+        return {
+            "tenant": {"name": preview.tenant.name},
+            "invited_by": _person(preview.invited_by),
+            "role": {"key": preview.role.key, "name": preview.role.name},
+            "expires_at": preview.expires_at.isoformat(),
+        }
+
+    @routes.post(
+        "invites/accept/",
+        auth=principal_of,
+        throttle=[],
+        response={200: KitPermInviteAccepted, **errors(400, 401, 403, 404, 409)},
+        operation_id="acceptInvite",
+        url_name="kit-perm-invite-accept",
+        summary="초대 받기 — 이미 active 구성원이면 joined=false",
+        openapi_extra=headers(REQUEST_ID_HEADER),
+    )
+    def accept_invite(
+        request: HttpRequest, payload: JsonBody[KitPermInviteTokenIn] = object_body()
+    ) -> dict[str, object]:
+        accepted = invites.accept_invite(who(request), payload.token)
+        return {
+            "tenant": accepted.tenant.slug,
+            "membership": accepted.membership.pk,
+            "joined": accepted.joined,
+        }
 
     return seal(routes)

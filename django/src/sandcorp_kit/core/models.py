@@ -9,6 +9,7 @@ from django.conf import settings
 from django.core.exceptions import FieldDoesNotExist
 from django.db import models
 
+from sandcorp_kit.core.clock import now
 from sandcorp_kit.core.context import current_tenant
 from sandcorp_kit.core.errors import CrossTenantReference
 from sandcorp_kit.core.ids import new_ulid
@@ -42,6 +43,9 @@ class Membership(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="kit_memberships"
     )
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.INVITED)
+    # 마지막으로 `disabled` 가 된 시각(되살려도 남는다). 이보다 먼저 만든 초대는 쓸 수 없다.
+    # `save` 가 적는다 — `QuerySet.update(status=…)` 로 끄면 남지 않는다.
+    disabled_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     class Meta:
         constraints = [  # noqa: RUF012 — Django Meta
@@ -50,6 +54,14 @@ class Membership(models.Model):
 
     def __str__(self) -> str:
         return f"{self.tenant_id}:{self.user_id}"
+
+    def save(self, *args: Any, **kwargs: Any) -> None:  # Any: Model.save 의 서명을 그대로 넘긴다
+        fields: Iterable[str] | None = kwargs.get("update_fields")
+        if self.status == self.Status.DISABLED and (fields is None or "status" in fields):
+            self.disabled_at = now()
+            if fields is not None:
+                kwargs["update_fields"] = [*fields, "disabled_at"]
+        super().save(*args, **kwargs)
 
 
 _S = TypeVar("_S", bound="TenantScoped")

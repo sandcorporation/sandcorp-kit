@@ -38,6 +38,10 @@ def _mounted() -> Iterator[None]:
         ("patch", "roles/vice/", '{"system": true}', {"system": ["not_allowed"]}),
         ("patch", "roles/vice/", "[]", {}),
         ("post", "roles/", "{", {}),
+        ("post", "invites/", "{}", {"role": ["required"]}),
+        ("post", "invites/", '{"role": "staff", "x": 1}', {"x": ["not_allowed"]}),
+        ("post", "invites/peek/", '{"token": 1}', {"token": ["required"]}),
+        ("post", "invites/accept/", "{}", {"token": ["required"]}),
     ],
 )
 def test_bad_body_keeps_field_codes(

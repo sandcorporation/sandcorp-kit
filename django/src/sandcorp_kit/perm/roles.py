@@ -168,6 +168,24 @@ def _is_owner_role(role: Role) -> bool:
     return role.tenant_id is None and role.key == OWNER
 
 
+def _check_grant(
+    principal: Principal,
+    role: Role,
+    *,
+    membership: Membership | None = None,
+    ceiling: bool = True,
+) -> None:
+    """역할을 주고 거두는 규칙 ④·① — 배정·해제·초대가 함께 쓴다(`_recorded` 안에서 부른다).
+
+    owner 역할은 owner 만(④). `ceiling` 이면 역할 스코프가 주체 스코프로 덮여야 한다(①) —
+    거두는 쪽(해제·초대 취소)에는 상한이 없다.
+    """
+    if _is_owner_role(role) and not _is_owner(principal):
+        raise _Violation("owner_only", MEMBER_MANAGE, role=role, membership=membership)
+    if ceiling and not covers_all(principal.scopes, role.scopes):
+        raise _Violation("delegation_ceiling", MEMBER_MANAGE, role=role, membership=membership)
+
+
 def _lock_owner_assignments(tenant: Tenant) -> list[RoleAssignment]:
     """테넌트의 owner 배정 행 전체를 pk 순으로 잠근다(JOIN 없이 — 잠금이 다른 표로 번지지 않게)."""
     members = Membership.objects.filter(tenant=tenant).values("pk")
@@ -226,10 +244,7 @@ def assign_role(principal: Principal, membership_id: int, key: str) -> list[str]
         membership, role = find_membership(membership_id), find_role(key)
         if _is_self(principal, membership):
             raise _Violation("self_role", MEMBER_MANAGE, role=role, membership=membership)
-        if _is_owner_role(role) and not _is_owner(principal):
-            raise _Violation("owner_only", MEMBER_MANAGE, role=role, membership=membership)
-        if not covers_all(principal.scopes, role.scopes):
-            raise _Violation("delegation_ceiling", MEMBER_MANAGE, role=role, membership=membership)
+        _check_grant(principal, role, membership=membership)
         before = role_keys(membership)
         _, created = RoleAssignment.objects.get_or_create(
             membership=membership, role=role, defaults={"granted_by_id": _user_pk(principal)}
@@ -262,10 +277,7 @@ def authorize_client_role(
         raise deny(MEMBER_MANAGE, reason="tenant")
     require(principal, MEMBER_MANAGE)
     with _recorded(), transaction.atomic():
-        if _is_owner_role(role) and not _is_owner(principal):
-            raise _Violation("owner_only", MEMBER_MANAGE, role=role)
-        if assign and not covers_all(principal.scopes, role.scopes):
-            raise _Violation("delegation_ceiling", MEMBER_MANAGE, role=role)
+        _check_grant(principal, role, ceiling=assign)
 
 
 def unassign_role(principal: Principal, membership_id: int, key: str) -> list[str]:
@@ -275,10 +287,8 @@ def unassign_role(principal: Principal, membership_id: int, key: str) -> list[st
         membership, role = find_membership(membership_id), find_role(key)
         if _is_self(principal, membership):
             raise _Violation("self_role", MEMBER_MANAGE, role=role, membership=membership)
-        owner_role = _is_owner_role(role)
-        if owner_role and not _is_owner(principal):
-            raise _Violation("owner_only", MEMBER_MANAGE, role=role, membership=membership)
-        if owner_role:
+        _check_grant(principal, role, membership=membership, ceiling=False)
+        if _is_owner_role(role):
             _guard_last_owner(MEMBER_MANAGE, membership, role)
         before = role_keys(membership)
         deleted, _ = RoleAssignment.objects.filter(membership=membership, role=role).delete()
