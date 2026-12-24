@@ -358,6 +358,8 @@ SANDCORP_KIT = {
     },
     # 학원 역할(spec/modules/perm.md 「데모」). owner 는 `*`.
     "PERM": {
+        # 초대 받기 직전의 앱 거절 — 한 사람은 학원 하나(spec/modules/perm.md 「초대 링크」).
+        "INVITE_CHECK": "booking.invites.one_academy_only",
         "ROLES": {
             "admin": {
                 "name": "원장",
@@ -419,7 +421,7 @@ SANDCORP_KIT = {
                 "name": "상담",
                 "scopes": ["booking.read", "inquiry.read", "inquiry.reply", "ai.approve"],
             },
-        }
+        },
     },
 }
 

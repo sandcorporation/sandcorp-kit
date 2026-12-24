@@ -1,4 +1,4 @@
-# perm — 권한 스코프·역할
+# perm — 권한 스코프·역할·초대 링크
 
 벡터: [`vectors/perm/`](../vectors/perm/).
 HTTP 규약: [`openapi/perm.yaml`](../openapi/perm.yaml). 이벤트: `perm.role.changed`([`events.md`](../events.md)).
@@ -19,7 +19,10 @@ SANDCORP_KIT = {
         "admin": {"name": "원장", "scopes": ["role.*", "member.manage", "audit.read", "booking.*"]},
         "staff": {"name": "강사", "scopes": ["booking.read", "booking.update"]},
         "tutor": {"name": "튜터", "scopes": ["booking.read"]},   # 기본 넷 밖 → 전역 역할
-    }},
+    },
+    "INVITE_DAYS": 7,                              # 초대 링크 기한(1 이상의 정수)
+    "INVITE_CHECK": "myapp.invites.refuse",        # 받기 직전의 앱 거절(생략하면 없음) — 「초대 링크」
+    },
 }
 ```
 
@@ -36,7 +39,7 @@ SANDCORP_KIT = {
 - **보유**: `*`, `<자원>.*`, 그 스코프 자신 중 하나를 가지면 가진 것이다. 자원 이름은 마디로 비교한다(`book.*` 는 `booking.read` 를 덮지 않는다).
 - **덮음(위임 상한)**: 패턴 `p` 를 덮는 것은 `*`, `p` 자신, 그리고 `p` 가 `<자원>.…` 일 때 `<자원>.*`. `booking.*` 는 `booking.read`+`booking.update` 로 덮이지 않는다(뒤에 생길 동작까지 주는 것이므로).
 - **교집합**: 두 집합의 패턴 짝마다 한쪽이 다른 쪽을 덮으면 좁은 쪽을 남긴다. 결과와 역할 스코프는 다른 패턴이 덮는 패턴을 뺀 꼴로 저장한다.
-- 키트 자신의 스코프: `role.read`(역할 목록), `role.manage`(복제·편집), `member.manage`(배정·해제·멤버십 비활성·되살리기), `audit.read`(감사 타임라인, audit 모듈).
+- 키트 자신의 스코프: `role.read`(역할 목록), `role.manage`(복제·편집), `member.manage`(배정·해제·멤버십 비활성·되살리기·초대 만들기와 취소), `audit.read`(감사 타임라인, audit 모듈).
 
 ## 데이터 모델
 
@@ -58,6 +61,64 @@ SANDCORP_KIT = {
 | `role` | Role FK | 전역 역할이거나 멤버십과 같은 테넌트의 역할 |
 | `granted_by` | 내부 사용자 또는 null | 배정한 사람(시스템 주체면 null) |
 | `granted_at` | 시각 | |
+
+### Invite
+
+`TenantScoped`. 토큰으로 테넌트를 찾는 한 번만 `unscoped`(감사 `core.unscoped`, 토큰·해시 없음)로 읽는다.
+
+| 필드 | 형 | 규칙 |
+|---|---|---|
+| `tenant` | Tenant FK | |
+| `token_hash` | 64자 | 토큰의 SHA-256(hex), 고유. 토큰은 저장하지 않는다 |
+| `role` | Role FK | 받을 때 붙는 역할 하나. 역할을 지우면 초대도 지워진다 |
+| `created_by` | 내부 사용자 또는 null | 초대한 사람(기계 주체면 null) |
+| `inviter` | Membership FK 또는 null | 만든 주체가 멤버십으로 움직였으면 그 멤버십 |
+| `by_owner` | 참·거짓 | 만든 때 주체가 owner 였는가 |
+| `created_at`·`expires_at` | 시각 | 기한 = 만든 때 + `INVITE_DAYS` |
+| `canceled_at`·`used_at` | 시각 또는 null | |
+| `used_by` | 내부 사용자 또는 null | 받은 사람 |
+
+## 초대 링크
+
+`sandcorp_kit.perm.invites`. 링크 주소와 화면은 앱 몫이고 키트는 토큰만 돌려준다.
+
+```python
+create_invite(principal, role_key) -> CreatedInvite(invite, token)   # member.manage, 문맥 테넌트
+cancel_invite(principal, invite_id) -> Invite                        # member.manage, 문맥 테넌트
+peek_invite(token) -> InvitePreview(tenant, invited_by, role, expires_at)   # 테넌트 문맥 밖
+accept_invite(principal, token) -> AcceptedInvite(tenant, membership, joined)  # 테넌트 문맥 밖
+lock_user(user_id)                                                   # 받기가 쓰는 사용자 행 잠금
+```
+
+- 토큰은 32바이트 난수(43자)이고 `create_invite` 의 반환값에만 있다. 감사 기록·로그·오류에 토큰과 해시를 남기지 않는다.
+- 받는 것은 로그인한 사람의 웹 세션(`iss=kit:session`)뿐이다. 토큰 위임·클라이언트·기계 주체는 403 `forbidden`.
+
+### 쓸 수 없는 링크
+
+| 답 | 뜻 |
+|---|---|
+| 404 `not_found` | 없는 토큰. 취소에서는 다른 테넌트의 초대도 이것이다 |
+| 409 `invite_unusable`, `reason="used"` | 이미 쓴 초대 |
+| 409 `invite_unusable`, `reason="canceled"` | 취소했거나, 초대한 사람이 그 역할로 초대할 권한을 잃었다 |
+| 409 `invite_unusable`, `reason="expired"` | `expires_at` 부터 |
+| 409 `invite_unusable`, `reason="removed"` | 받는 사람을 그 초대를 만든 뒤(같은 때 포함) 내보냈다. `accept_invite` 만 안다 |
+| 403 `tenant_forbidden` | 정지된 테넌트 |
+
+### 받기
+
+한 트랜잭션에서 초대 행 → 사용자 행(`FOR NO KEY UPDATE`) → 멤버십 행 차례로 잠그고 다시 읽는다. 위에서부터 판단한다.
+
+1. 이미 `active` 구성원 → 아무것도 바꾸지 않고 `joined=False`. 초대는 남는다(쓴·취소한 링크여도 같다).
+2. 쓸 수 없는 링크 → 위 표.
+3. 내보낸 뒤의 옛 초대 → `removed`.
+4. owner 배정이 남은 멤버십을 owner 아닌 사람의 초대로 받기 → 403 `role_protected`(`owner_only`).
+5. 앱의 거절(`INVITE_CHECK`).
+6. 멤버십을 만들거나 `active` 로 바꾸고, **남아 있던 배정을 모두 지운 뒤** 초대의 역할만 붙인다. `used_at`·`used_by` 를 적는다.
+
+- **앱의 거절**: `check(invite, user) -> None`. 초대의 테넌트 문맥과 받기 트랜잭션 안에서 부르며 `KitError`(예: `Conflict(..., code="other_academy")`)를 올리면 모두 롤백되고 초대는 남는다. 사용자 행을 잠근 뒤라 한 사람이 서로 다른 초대를 겹쳐 받아도 앞의 결과를 본다. 같은 정책을 거는 앱의 다른 길(테넌트 만들기)은 같은 트랜잭션에서 `lock_user` 를 먼저 부른다.
+- **초대한 사람의 권한**: 역할 규칙(④·①)은 만들 때와 받을 때(살펴보기 포함) `assign_role` 과 같은 함수로 본다. 받을 때는 초대한 멤버십이 지금도 `member.manage` 를 갖고 그 역할을 줄 수 있어야 하며, 초대를 만든 뒤 내보낸 적이 없어야 한다. 멤버십 없이 만든 초대(운영 명령·클라이언트)는 만들 때만 본다.
+- **내보낸 시각**: `Membership.disabled_at`(core)을 본다. `disable_membership` 처럼 `save` 로 끄면 남는다. `QuerySet.update(status=…)` 나 멤버십 행 삭제로 내보내면 이 보호가 없다.
+- **단일 모드·서브도메인**: 테넌트 문지기는 문맥 테넌트의 `active` 가 아닌 사람의 요청을 뷰 전에 403 으로 막는다. 살펴보기·받기 요청은 테넌트 후보(머리·서브도메인) 없이 보낸다. 단일 모드에서는 내보낸 사람이 HTTP 입구까지 오지 못한다.
 
 ## 역할 선언
 
@@ -139,8 +200,8 @@ class OwnCourseOnly:
 |---|---|---|---|
 | 1 | `global_role` ③ | 고치기 | 전역(`tenant=null`)·기본(`system`) 역할은 고치지 못한다. 복제해서 쓴다 |
 | 2 | `self_role` ② | 배정·해제·비활성·되살리기·고치기 | 자기 멤버십(같은 `user_id`)의 배정·해제·비활성·되살리기, 자기가 가진 역할 고치기 |
-| 3 | `owner_only` ④ | 배정·해제·비활성·되살리기 | owner 역할의 배정·해제, owner 멤버십의 비활성·되살리기는 owner 만 |
-| 4 | `delegation_ceiling` ① | 배정·복제·고치기 | 배정할 역할·복제할 원본·고친 결과의 스코프가 편집자 실효 스코프로 **덮여야** 한다 |
+| 3 | `owner_only` ④ | 배정·해제·비활성·되살리기·초대 만들기·취소·받기 | owner 역할의 배정·해제·초대·초대 취소, owner 멤버십의 비활성·되살리기(초대로 돌아오기 포함)는 owner 만 |
+| 4 | `delegation_ceiling` ① | 배정·복제·고치기·초대 만들기 | 배정·초대할 역할·복제할 원본·고친 결과의 스코프가 편집자 실효 스코프로 **덮여야** 한다 |
 | 5 | `last_owner` ⑤ | owner 해제·owner 비활성 | 테넌트의 owner 배정 행을 모두 `SELECT … FOR UPDATE`(pk 순, JOIN 없이)로 잠근 뒤, 대상을 뺀 활성 owner 가 0 이면 거부. owner 둘이 동시에 서로 강등해도 하나만 성공 |
 
 - 스코프 검사(`role.read`·`role.manage`·`member.manage`)가 먼저다 — 없으면 `insufficient_scope`.
@@ -161,6 +222,10 @@ class OwnCourseOnly:
 | 고치기 | `perm.role.updated` | `role` | 바뀐 `scopes`·`name` |
 | 멤버십 비활성 | `perm.membership.disabled` | `membership` | `status` (신호 없음) |
 | 멤버십 되살리기 | `perm.membership.enabled` | `membership` | `status` (신호 없음) |
+| 초대 만들기 | `perm.invite.created` | `invite` | `role`·`expires_at`(`[null, 값]`) |
+| 초대 취소 | `perm.invite.canceled` | `invite` | `canceled_at` |
+| 초대 받기 | `perm.invite.accepted` | `invite` | `used_at`, `meta.membership`·`meta.role` |
+| 초대 받기 | `perm.role.assigned` | `membership` | `status`·`roles`, `meta.role`·`meta.invite`. 신호는 `assigned`, 지운 역할마다 `unassigned` |
 
 ## 데모
 
@@ -177,3 +242,4 @@ class OwnCourseOnly:
   `booking.update_any`(원장은 `booking.*` 로 가짐)가 있어야 고치기·수업 바꾸기가 된다. 아니면 403 + 보안 기록 `reason = "rule"`.
 - 열람자는 목록만 — 고치기·감사 타임라인·역할 목록은 403. 강사는 고치되 확정하지 못한다.
 - 원장은 `/kit/perm/` 으로 역할을 나누지만 기본 역할 고치기·자기에게 배정·owner 배정·자기보다 넓은 역할 편집이 모두 거부되고 보안 기록이 남는다.
+- 초대 링크: 원장이 `/kit/perm/invites/` 로 링크를 만들고, 받은 사람은 로그인해 `peek/`·`accept/` 를 테넌트 머리 없이 부른다. 앱의 거절은 `booking.invites.one_academy_only`(한 사람은 학원 하나 — 409 `other_academy`).

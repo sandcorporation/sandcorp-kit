@@ -1299,6 +1299,30 @@
       }
     },
     {
+      "name": "perm_invites_InviteUnusable",
+      "class": "sandcorp_kit.perm.invites.InviteUnusable",
+      "args": [
+        "시험 메시지"
+      ],
+      "kwargs": {
+        "extra": {
+          "reason": "used"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "error": "invite_unusable",
+          "message": "시험 메시지",
+          "fields": {},
+          "reason": "used"
+        },
+        "headers": {},
+        "security": false,
+        "signal": 1
+      }
+    },
+    {
       "name": "sheets_importing_AlreadyImported",
       "class": "sandcorp_kit.sheets.importing.AlreadyImported",
       "args": [

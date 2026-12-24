@@ -654,3 +654,21 @@ anthropic 어댑터가 생각을 늘 명시하고, 출력 한도에서 잘린 �
 - compose `stop_grace_period` 를 **기본 10초보다 줄이지 않는다**(`ops/django/compose.yml` 의 worker 에 10초로 적었다). 늘렸다면 `kit_worker --stop-after` 도 `stop_grace_period − 3` 초로 맞춘다. 컨테이너에서 PID 1 이 `python manage.py kit_worker` 여도 init 은 필요 없다.
 - 도는 일이 7초를 넘길 수 있으면 배포 중에 끊길 수 있다. Outbox 처리기는 `lookup`(앞 시도가 닿았는지)을 구현해 두면 다시 보내지 않고 `done` 으로 잇는다 — `lookup` 이 없으면(`FunctionHandler` 기본) 끊긴 행은 `unknown`(사람 확인)이 된다. 예약 작업은 `retries ≥ 1` 로 두고 본문을 멱등으로 짠다 — `retries=0`(기본)이면 끊긴 회차는 다음 집기에 `timeout` 이 된다.
 - 종료 신호를 받은 `kit_worker` 의 로그에 「종료 신호를 받아 끝냈다」 한 줄이 남는다(`sandcorp_kit.worker`, INFO).
+
+## 0.22.0
+
+메일 주소 없이 링크로 테넌트에 초대한다(#387) — **마이그레이션 있음**(`kit_core.0007`, `kit_perm.0003`), 깨지는 변경 없음.
+
+- `perm.invites`: `create_invite`·`cancel_invite`·`peek_invite`·`accept_invite`. 링크는 기한(`PERM["INVITE_DAYS"]`, 기본 7일)이 있고 한 번만 쓴다. 토큰은 만든 직후 한 번만 돌려주고 해시로만 저장한다. 링크 주소와 화면은 앱 몫이다.
+- HTTP(`perm.http.router`): `POST invites/`·`DELETE invites/<id>/`·`POST invites/peek/`·`POST invites/accept/`(spec/openapi/perm.yaml). 살펴보기·받기는 테넌트 머리 없이 부른다.
+- 역할 규칙(`owner_only`·`delegation_ceiling`)은 `assign_role` 과 같은 함수다. 만든 뒤 초대한 사람이 그 권한을 잃으면 링크는 취소된 것과 같다.
+- `PERM["INVITE_CHECK"]`: 받기 직전에 앱이 거절하는 함수 `(invite, user)`. 사용자 행을 잠근 뒤에 부른다. 같은 정책을 거는 다른 길은 `invites.lock_user` 를 먼저 부른다.
+- `Membership.disabled_at`(core): 마지막으로 `disabled` 로 저장한 때. 그보다 먼저 만든 초대로는 돌아오지 못하고, 다시 들어올 때 남아 있던 역할 배정은 지운다.
+- 새 오류 `invite_unusable`(409, `reason` ∈ expired·canceled·used·removed).
+- 고침(#385): 워커 감시 루프가 일시적인 DB 연결 오류를 만나면 error 가 아니라 warning 으로 남긴다.
+
+### 올릴 때
+
+- `migrate` 를 돌린다. `kit_core.0007` 은 `Membership` 에 null 허용 열 하나를 더하고, `kit_perm.0003` 은 표 `kit_perm_invite` 를 만든다. 올리기 전에 끈 멤버십의 `disabled_at` 은 null 이다(그때는 초대가 없었다).
+- 내보내기는 `disable_membership` 이나 `save` 로 한다. `QuerySet.update(status=…)`·행 삭제로 내보낸 사람은 옛 초대를 막지 못한다.
+- 테넌트를 지우는 앱 코드가 있으면 그 테넌트의 `Invite` 행을 먼저 지운다(`with_tenant(t)` 안에서 `Invite.objects.all().delete()`) — `tenant` FK 가 `PROTECT` 다.
