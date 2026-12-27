@@ -102,7 +102,7 @@ def _check_jsonrpc(expected: Any, actual: Any) -> None:  # Any: JSON
         assert actual["result"] == expected["result"], actual
 
 
-def _build() -> tuple[Tenant, Any, Any]:  # Any: Membership·OAuth 클라이언트
+def _build() -> tuple[Tenant, Any, Any, Any]:  # Any: Membership·OAuth 클라이언트
     install_test_keys()
     hanbit = Tenant.objects.create(slug="hanbit", name="한빛")
     everything = Role.objects.create(
@@ -110,20 +110,26 @@ def _build() -> tuple[Tenant, Any, Any]:  # Any: Membership·OAuth 클라이언�
     )
     user = member(hanbit, "agent")
     RoleAssignment.objects.create(membership=user, role=everything)
+    narrow = Role.objects.create(
+        tenant=hanbit, key="narrow", name="narrow", scopes=FIXTURES["narrow_role_scopes"]
+    )
+    limited = member(hanbit, "limited")
+    RoleAssignment.objects.create(membership=limited, role=narrow)
     app = oauth_client("claude", scopes=("thing.read", "thing.write"))
     for spec in FIXTURES["external_issuers"].values():
-        FederatedSubject.objects.create(
-            iss=spec["iss"], sub=spec["sub"], user=user.user, created_at=now()
-        )
-    return hanbit, user, app
+        for sub, one in ((spec["sub"], user), (FIXTURES["narrow_sub"], limited)):
+            FederatedSubject.objects.create(
+                iss=spec["iss"], sub=sub, user=one.user, created_at=now()
+            )
+    return hanbit, user, limited, app
 
 
 world = shared_fixture(_build, name="world")
 
 
 @pytest.mark.parametrize("case", cases(VECTOR, KEYS))
-def test_mcp_transport(case: Case, world: tuple[Tenant, Any, Any]) -> None:
-    hanbit, user, app = world
+def test_mcp_transport(case: Case, world: tuple[Tenant, Any, Any, Any]) -> None:
+    hanbit, user, limited, app = world
     server = FIXTURES["server"]
     mcp = {
         "RESOURCE": server["resource"],
@@ -150,12 +156,20 @@ def test_mcp_transport(case: Case, world: tuple[Tenant, Any, Any]) -> None:
     ):
         tokens = {
             name: outside[spec["issuer"]].token(
-                FIXTURES["external_issuers"][spec["issuer"]]["sub"],
+                FIXTURES["narrow_sub"]
+                if spec.get("narrow")
+                else FIXTURES["external_issuers"][spec["issuer"]]["sub"],
                 aud=spec["aud"],
                 scope=spec["scope"],
             )
             if "issuer" in spec
-            else kit_token(user.user, app, hanbit, scope=spec["scope"], resource=spec["aud"])
+            else kit_token(
+                (limited if spec.get("narrow") else user).user,
+                app,
+                hanbit,
+                scope=spec["scope"],
+                resource=spec["aud"],
+            )
             for name, spec in FIXTURES["tokens"].items()
         }
         response = _send(case, tokens)
@@ -166,7 +180,9 @@ def test_mcp_transport(case: Case, world: tuple[Tenant, Any, Any]) -> None:
         assert response.content == b""
     if expect["kit_error"] is not None:
         assert response.json()["error"] == expect["kit_error"]
-    if expect["www_authenticate"] is not None:
+    if expect["www_authenticate"] is None:
+        assert "WWW-Authenticate" not in response.headers
+    else:
         assert expect["www_authenticate"] in response["WWW-Authenticate"]
     if expect["jsonrpc"] is not None:
         _check_jsonrpc(expect["jsonrpc"], response.json())

@@ -5,11 +5,11 @@
   "runner": {
     "method": "HTTP 메서드(기본 POST)",
     "headers": "요청 헤더(Content-Type: application/json 은 늘 붙는다)",
-    "token": "fixtures.tokens 의 이름 또는 null(Authorization 없음). `issuer` 가 있는 토큰은 `fixtures.external_issuers` 의 그 외부 발급자가 서명하고, 그 `sub` 는 역할을 가진 사용자에 미리 연결돼 있다. `aud` 는 `fixtures.server.resource`",
+    "token": "fixtures.tokens 의 이름 또는 null(Authorization 없음). `issuer` 가 있는 토큰은 `fixtures.external_issuers` 의 그 외부 발급자가 서명하고, 그 `sub` 는 역할을 가진 사용자에 미리 연결돼 있다. `aud` 는 `fixtures.server.resource`. `narrow: true` 인 토큰의 사용자는 역할 스코프가 `fixtures.narrow_role_scopes` 뿐인 다른 사람이다(외부 발급자면 `sub` 는 `fixtures.narrow_sub`)",
     "body": "JSON 본문(null 이면 본문 없음)",
     "raw": "JSON 이 아닌 본문 문자열(body 대신)",
     "pad_bytes": "본문 뒤에 붙일 공백 수",
-    "expect": "`jsonrpc.error_data` 가 있으면 JSON-RPC 오류의 `data` 와 정확히 같다(키가 더 있어도 실패)"
+    "expect": "`jsonrpc.error_data` 가 있으면 JSON-RPC 오류의 `data` 와 정확히 같다(키가 더 있어도 실패). `www_authenticate` 가 null 이면 그 헤더가 없어야 한다"
   },
   "fixtures": {
     "server": {
@@ -43,11 +43,26 @@
         "aud": "https://api.example/mcp",
         "scope": "design:read",
         "issuer": "uncovered"
+      },
+      "mcp_narrow": {
+        "aud": "https://api.example/mcp",
+        "scope": "thing.read thing.write",
+        "narrow": true
+      },
+      "external_mapped_narrow": {
+        "aud": "https://api.example/mcp",
+        "scope": "design:read design:write",
+        "issuer": "mapped",
+        "narrow": true
       }
     },
     "role_scopes": [
       "*"
     ],
+    "narrow_role_scopes": [
+      "thing.read"
+    ],
+    "narrow_sub": "narrow-user",
     "tools": [
       {
         "name": "read_thing",
@@ -1226,6 +1241,155 @@
       },
       "method": "POST",
       "token": "external_mapped"
+    },
+    {
+      "name": "call_role_blocked_200",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+          "name": "write_thing",
+          "arguments": {
+            "n": 1
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "empty": false,
+        "jsonrpc": {
+          "id": 1,
+          "structured": {
+            "error": "insufficient_scope",
+            "message": "이 도구를 쓸 권한이 없다. 다시 연결해도 달라지지 않는다",
+            "fields": {}
+          },
+          "is_error": true
+        },
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "token": "mcp_narrow"
+    },
+    {
+      "name": "call_role_blocked_before_args",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+          "name": "write_thing",
+          "arguments": {
+            "n": "x"
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "empty": false,
+        "jsonrpc": {
+          "id": 1,
+          "structured": {
+            "error": "insufficient_scope",
+            "message": "이 도구를 쓸 권한이 없다. 다시 연결해도 달라지지 않는다",
+            "fields": {}
+          },
+          "is_error": true
+        },
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "token": "mcp_narrow"
+    },
+    {
+      "name": "call_role_blocked_scope_map",
+      "headers": {
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+          "name": "write_thing",
+          "arguments": {
+            "n": 1
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "empty": false,
+        "jsonrpc": {
+          "id": 1,
+          "structured": {
+            "error": "insufficient_scope",
+            "message": "이 도구를 쓸 권한이 없다. 다시 연결해도 달라지지 않는다",
+            "fields": {}
+          },
+          "is_error": true
+        },
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "token": "external_mapped_narrow"
+    },
+    {
+      "name": "call_role_blocked_in_batch",
+      "headers": {
+        "MCP-Protocol-Version": "2025-03-26"
+      },
+      "body": [
+        {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "write_thing",
+            "arguments": {
+              "n": 1
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "id": 2,
+          "method": "ping"
+        }
+      ],
+      "expect": {
+        "status": 200,
+        "empty": false,
+        "jsonrpc": [
+          {
+            "id": 1,
+            "structured": {
+              "error": "insufficient_scope",
+              "message": "이 도구를 쓸 권한이 없다. 다시 연결해도 달라지지 않는다",
+              "fields": {}
+            },
+            "is_error": true
+          },
+          {
+            "id": 2,
+            "result": {}
+          }
+        ],
+        "kit_error": null,
+        "www_authenticate": null
+      },
+      "method": "POST",
+      "token": "mcp_narrow"
     }
   ]
 }

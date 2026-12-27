@@ -683,3 +683,15 @@ anthropic 어댑터가 생각을 늘 명시하고, 출력 한도에서 잘린 �
 - `migrate` — `kit_audit` 0002(사슬 머리에 닻 두 칸, DB 기본값이 있어 옛 코드와 함께 돌아도 된다).
 - 앱·시험 코드가 `AuditEvent` 를 `update`·`delete`·다시 `save` 했다면 이제 `AuditImmutable` 이 난다.
 - 켜려면 `AUDIT.RETENTION` 을 적는다. 처음 도는 날은 밀린 행이 모두 지워진다(한 트랜잭션은 1000행). 전자서명 증거를 감사 행까지 남겨야 하면 계약 보존 기간보다 길게 둔다.
+
+## 0.23.0
+
+**동작 변화** — 역할이 막은 MCP 도구 호출에 403(`insufficient_scope` 챌린지) 대신 까닭을 준다(#394). 마이그레이션·설정 변경 없음.
+
+- 검증을 마친 토큰의 스코프(`scope_map` 을 거친 값)에는 도구 스코프가 있고 역할에만 없으면 HTTP 200 의 도구 오류(`isError: true`, `structuredContent.error = "insufficient_scope"`)다. `WWW-Authenticate` 는 없다. 문장은 `이 도구를 쓸 권한이 없다. 다시 연결해도 달라지지 않는다`.
+- 토큰에 스코프가 없는 호출(역할에도 없는 경우 포함)은 전과 같은 403 이다. `PRINCIPAL_RESOLVER` 를 쓰는 앱과 테넌트 없는 주체의 답도 전과 같다. 배치 안의 호출도 같은 기준으로 갈린다.
+- 도구가 실행되지 않는 것, 보안 기록, 호출 감사(`denied`·`insufficient_scope`)는 전과 같다.
+
+### 올릴 때
+
+- 역할이 막은 호출에 HTTP 403 을 기대하는 앱 시험은 200 과 `result.isError` 로 바꾼다. 403 으로 다시 동의받기를 시작하는 클라이언트는 고칠 것이 없다.

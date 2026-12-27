@@ -47,7 +47,7 @@ paths:
               params: {name: list_bookings, arguments: {q: "학생 2"}}
       responses:
         "200":
-          description: JSON-RPC 답(배치면 배열). JSON-RPC 오류도 200.
+          description: "JSON-RPC 답(배치면 배열). JSON-RPC 오류도 200. 토큰에는 스코프가 있고 역할이 막은 도구 호출은 result.isError(structuredContent.error = insufficient_scope), WWW-Authenticate 없음."
           content:
             application/json:
               schema:
@@ -79,7 +79,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/KitError"}
         "403":
-          description: "허용 밖 Origin(origin_forbidden, KitError) 또는 단일 요청의 스코프 밖 도구(JSON-RPC -32003)"
+          description: "허용 밖 Origin(origin_forbidden, KitError) 또는 단일 요청에서 토큰에 없는 스코프의 도구(JSON-RPC -32003)"
           headers:
             WWW-Authenticate:
               schema: {type: string}
@@ -146,7 +146,7 @@ paths:
               params: {name: list_bookings, arguments: {q: "학생 2"}}
       responses:
         "200":
-          description: JSON-RPC 답(배치면 배열). JSON-RPC 오류도 200.
+          description: "JSON-RPC 답(배치면 배열). JSON-RPC 오류도 200. 토큰에는 스코프가 있고 역할이 막은 도구 호출은 result.isError(structuredContent.error = insufficient_scope), WWW-Authenticate 없음."
           content:
             application/json:
               schema:
@@ -178,7 +178,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/KitError"}
         "403":
-          description: "허용 밖 Origin(origin_forbidden, KitError) 또는 단일 요청의 스코프 밖 도구(JSON-RPC -32003)"
+          description: "허용 밖 Origin(origin_forbidden, KitError) 또는 단일 요청에서 토큰에 없는 스코프의 도구(JSON-RPC -32003)"
           headers:
             WWW-Authenticate:
               schema: {type: string}

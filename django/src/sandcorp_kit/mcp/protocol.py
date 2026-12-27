@@ -5,6 +5,7 @@
 
 - 메서드 오류(모르는 메서드·인자)는 JSON-RPC `error`, 도구 실패는 `result.isError`.
 - 스코프 밖 도구 호출은 `ScopeChallenge` — 단일 요청이면 전송이 HTTP 403 + `insufficient_scope`.
+  토큰에는 스코프가 있고 역할이 막은 것이면 챌린지 없이 `result.isError`(다시 동의받아도 같다).
 - `confirm=True` 도구: 토큰 없이 부르면 미리보기 + `confirm_token`, 토큰을 실으면 검사 뒤 실행.
   `confirm="app"` 도구: 토큰을 `ToolContext.confirm_token` 으로 넘기고 처리기를 한 번 부른다.
 - 도구 호출마다 감사 1건(출처 `mcp`). 인자의 `secret` 이름 값은 `***`, 검사에 떨어진 인자는 키만.
@@ -33,7 +34,13 @@ from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.audit.record import build, current_tenant_id, save
 from sandcorp_kit.audit.security import record_security
 from sandcorp_kit.auth.resource import outside_scope_name
-from sandcorp_kit.core.errors import KitError, config_failure, error_body, tool_result
+from sandcorp_kit.core.errors import (
+    InsufficientScope,
+    KitError,
+    config_failure,
+    error_body,
+    tool_result,
+)
 from sandcorp_kit.core.logs import MASK, redact
 from sandcorp_kit.core.scopes import has_scope
 from sandcorp_kit.mcp import conf, confirm
@@ -55,6 +62,9 @@ METHOD_NOT_FOUND = -32601
 INVALID_PARAMS = -32602
 INTERNAL_ERROR = -32603
 FORBIDDEN = -32003
+
+# 토큰에는 스코프가 있는데 역할이 막은 호출의 문장 — 스코프·역할 이름과 사람을 넣지 않는다.
+ROLE_BLOCKED = "이 도구를 쓸 권한이 없다. 다시 연결해도 달라지지 않는다"
 
 type Message = dict[str, object]
 type Kind = Literal["request", "notification", "response", "invalid"]
@@ -219,6 +229,9 @@ def _call(message_id: object, params: Mapping[str, object], session: Session) ->
         record.end(
             "denied", "insufficient_scope", kit_row=False
         )  # 거부는 보안 기록만(키트 감사 행 없음)
+        if _blocked_by_role(context, entry.scope):
+            denied = InsufficientScope(ROLE_BLOCKED)  # 처리기 안의 스코프 거부와 같은 모양
+            return _result(message_id, tool_result(denied, context.request).result)
         name = outside_scope_name(context.request, entry.scope)
         data = {"error": "insufficient_scope"} | ({} if name is None else {"scope": name})
         response = error(message_id, FORBIDDEN, "insufficient_scope", data)
@@ -259,6 +272,17 @@ def _call(message_id: object, params: Mapping[str, object], session: Session) ->
         return _result(message_id, _internal_error())
     record.end(outcome, None)
     return _result(message_id, _tool_result(value))
+
+
+def _blocked_by_role(context: ToolContext, scope: str) -> bool:
+    """실효 스코프에 없는 `scope` 가 토큰에는 있나 — 막은 것이 역할이다.
+
+    `access` 가 없거나(`PRINCIPAL_RESOLVER`) 테넌트 없는 주체(역할을 본 적이 없다)면 False —
+    다시 동의받는 403 에 남긴다."""
+    access = context.access
+    if access is None or context.principal.tenant_id is None:
+        return False
+    return has_scope(access.scopes, scope)
 
 
 def _settle(value: object) -> object:

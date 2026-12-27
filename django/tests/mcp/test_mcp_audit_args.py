@@ -346,9 +346,10 @@ def test_ratio_applies_per_call_in_a_batch(token: str) -> None:
 def test_scope_denial_security_record_is_independent(token: str) -> None:
     other = Tenant.objects.create(slug="other", name="다른")
     with _mcp(AUDIT_READ_TOOLS="off"):
-        # 이 도구의 스코프(thing.admin)를 토큰은 갖지만 역할이 없다 → 스코프 거부
+        # 이 도구의 스코프(thing.admin)를 토큰은 갖지만 역할이 없다 → 도구 오류(#394)
         response = _post(token, _call("t_admin"))
-    assert response.status_code == 403
+    assert response.status_code == 200
+    assert response.json()["result"]["isError"] is True
     assert AuditEvent.objects.filter(action="thing.admin", kind="security").exists()
     assert not _events("t_admin")  # 거부는 호출 감사가 아니다(이전과 같다)
     assert other.pk  # (다른 테넌트는 만들기만 — 테넌트 격리 시험은 아래)

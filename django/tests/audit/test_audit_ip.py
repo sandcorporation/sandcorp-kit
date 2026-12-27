@@ -304,7 +304,8 @@ def test_mcp_endpoint_records_use_the_reduced_ip(token: str, mode: str) -> None:
         denied_call = rpc("tools/call", {"name": "t_write", "arguments": {}})
         denied = post(http, denied_call, token=token, **headers, **{"X-Forwarded-For": CLIENT})
     assert ok.status_code == 200
-    assert denied.status_code == 403
+    assert denied.status_code == 200  # 토큰에는 thing.write 가 있고 역할이 막는다(#394)
+    assert denied.json()["result"]["isError"] is True
     called = AuditEvent.objects.get(action="mcp.tool.called", request_id="mcp-1")
     refused = AuditEvent.objects.get(kind="security", action="thing.write", request_id="mcp-1")
     assert called.via == refused.via == "mcp"
