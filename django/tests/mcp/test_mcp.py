@@ -154,7 +154,8 @@ def test_scope_denial_is_security_record(token: str) -> None:
     other = Tool(name="t_write", description="w", scope="thing.write", args=_Args, handler=_read)
     with TOOLS.override({other.name: other}):
         response = _post(token, rpc("tools/call", {"name": "t_write", "arguments": {}}))
-    assert response.status_code == 403
+    assert response.status_code == 200  # 토큰에는 thing.write 가 있고 역할이 막는다(#394)
+    assert response.json()["result"]["isError"] is True
     denied = AuditEvent.objects.get(kind=AuditEvent.Kind.SECURITY, action="thing.write")
     assert denied.meta["tool"] == "t_write"
     assert denied.via == "mcp"

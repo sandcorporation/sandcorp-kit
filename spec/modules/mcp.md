@@ -123,7 +123,7 @@ ASGI 로 서비스하고 `Tool.handler`·`preview` 가 코루틴인 앱을 위�
 | handler 안 그 밖 예외 | 같은 모양, `error = "internal_error"`(예외 문장은 내보내지 않는다) | `tool_error` |
 | 성공 | `content: [{"type": "text", "text": <JSON 문자열>}]`, 반환값이 객체면 `structuredContent` 도, `isError: false` | `ok` |
 
-인자 검증(`Tool.args` 모델, 앱의 검증기 포함)은 **스코프 검사보다 먼저** 돈다 — 스코프 거부 호출도 `CALL_AUDIT.begin` 에 제한을 거친 인자를 넘기려면 검증 결과(값이 맞았는지)가 필요하기 때문이다. 그래서 **스코프 없는 호출자도 앱의 인자 검증기를 돈다 — 검증기에 부작용(쓰기·바깥 호출)을 두지 않는다.** 응답은 스코프 판정이 우선이다(스코프 밖이면 인자가 틀려도 403 `insufficient_scope`).
+인자 검증(`Tool.args` 모델, 앱의 검증기 포함)은 **스코프 검사보다 먼저** 돈다 — 스코프 거부 호출도 `CALL_AUDIT.begin` 에 제한을 거친 인자를 넘기려면 검증 결과(값이 맞았는지)가 필요하기 때문이다. 그래서 **스코프 없는 호출자도 앱의 인자 검증기를 돈다 — 검증기에 부작용(쓰기·바깥 호출)을 두지 않는다.** 응답은 스코프 판정이 우선이다(스코프 밖이면 인자가 틀려도 「스코프」의 답).
 
 인자 모델 밖의 키는 조용히 버리지 않고 거부한다. 프로토콜은 handler 를 트랜잭션으로 감싸지 않는다 — 원자성은 업무 서비스 함수가 맡는다
 (SQLite 처럼 보안 기록이 같은 연결을 쓰는 DB 에서 바깥 롤백이 거부 기록까지 지우지 않게).
@@ -131,12 +131,22 @@ ASGI 로 서비스하고 `Tool.handler`·`preview` 가 코루틴인 앱을 위�
 
 ### 스코프
 
-`tools/list` 와 `tools/call` 모두 실효 스코프(토큰 스코프 ∩ 역할, perm.md)로 본다. 도구 목록이 스코프와 무관하게 고정이어야 하는 클라이언트(도구 스키마 불변·동등성 확인)는 `MCP["LIST"] = "all"` 로 `tools/list` 만 거르지 않게 한다 — 기본 `"visible"` 은 지금처럼 거른다. `tools/call` 의 스코프 검사는 **어느 쪽이든 그대로**다(스코프 없는 주체의 `initialize`·`ping` 도 불변). 알 수 없는 값은 시스템 검사 `kit_mcp.E004`, 검사를 건너뛴 런타임에서는 가장 좁게(`visible`) 닫고 운영 알림 `kit_ops_alert`(경계 `mcp-list`). 스코프 밖 도구를 부르면:
+`tools/list` 와 `tools/call` 모두 실효 스코프(토큰 스코프 ∩ 역할, perm.md)로 본다. 도구 목록이 스코프와 무관하게 고정이어야 하는 클라이언트(도구 스키마 불변·동등성 확인)는 `MCP["LIST"] = "all"` 로 `tools/list` 만 거르지 않게 한다 — 기본 `"visible"` 은 지금처럼 거른다. `tools/call` 의 스코프 검사는 **어느 쪽이든 그대로**다(스코프 없는 주체의 `initialize`·`ping` 도 불변). 알 수 없는 값은 시스템 검사 `kit_mcp.E004`, 검사를 건너뛴 런타임에서는 가장 좁게(`visible`) 닫고 운영 알림 `kit_ops_alert`(경계 `mcp-list`). 스코프 밖 도구를 부르면 **토큰에 그 스코프가 있는지**로 답이 갈린다. 어느 쪽이든 도구는 돌지 않고 보안 기록·감사는 같다.
+
+**역할이 막음** — 검증을 마친 토큰의 스코프(`scope_map` 을 거친 값, 패턴은 덮는지로 본다)에는 도구 스코프가 있고 실효 스코프에는 없다. 다시 동의받아도 달라지지 않으므로 챌린지를 보내지 않는다:
+
+- HTTP **200**, `WWW-Authenticate` 없음. handler 안의 스코프 거부와 같은 도구 오류 `result` — `isError: true`, `structuredContent = {"error": "insufficient_scope", "message": <문장>, "fields": {}}`, `content` 는 그 문장.
+- 문장은 `이 도구를 쓸 권한이 없다. 다시 연결해도 달라지지 않는다` 로 고정이다. 스코프·역할 이름과 사람을 넣지 않는다.
+- 배치 안에서도 그 자리에 같은 `result`.
+- 역할이 다시 넓어지면 같은 토큰의 다음 호출이 된다(역할은 요청마다 읽는다).
+
+**그 밖** — 토큰에 그 스코프가 없다(역할에도 없는 경우 포함). `PRINCIPAL_RESOLVER` 를 쓰는 앱(키트가 토큰을 읽지 않는다)과, 테넌트 없는 주체(역할을 본 적이 없다 — 테넌트를 골라 다시 동의받을 수 있다)도 여기다:
 
 - 단일 요청: HTTP **403**, `WWW-Authenticate: Bearer error="insufficient_scope", scope="<토큰 발급자가 아는 이름>", resource_metadata="…"`(이름은 auth.md 「보호 자원 메타데이터」 챌린지 — 요청에 붙은 검증된 토큰의 발급자 이름이고, 하나로 못 정하면 `scope=` 없음. `PRINCIPAL_RESOLVER` 를 써도 `BearerMiddleware` 가 토큰을 붙였으면 같고, 토큰이 없으면 도구 스코프다)
   (MCP 2025-11-25 「Scope Challenge」), 본문은 JSON-RPC 오류 `-32003`, `data = {"error": "insufficient_scope", "scope": …}` — `data.scope` 는 헤더의 `scope=` 와 같은 이름이고, 헤더가 싣지 않으면 키가 없다.
 - 배치 안: 그 자리에 같은 JSON-RPC 오류(배치 전체는 200).
-- 보안 기록: 동작 이름 = 도구 스코프, 사유 `scope`, `meta = {tool, via: "mcp", outcome: "denied"}`.
+
+두 갈래의 보안 기록: 동작 이름 = 도구 스코프, 사유 `scope`, `meta = {tool, via: "mcp", outcome: "denied"}`.
 
 ## 도구
 
@@ -323,6 +333,8 @@ ModelToolset(
 `/api` 용 토큰은 `/mcp` 에서 401, `/mcp` 용 토큰은 `/api` 에서 401.
 이어서 cursor 로 두 쪽 넘기기·위조 cursor·다른 학원 예약 `not_found`·허용 목록 밖 필드 거부, 메모·시간 고치기를 미리보기 → 확인 토큰 → 실행,
 인자 바꿔치기·재사용·301초 뒤 만료 거부.
+
+`example/tests/test_mcp_role_demo.py`: 대화 중에 원장이 강사의 역할을 좁히면 같은 토큰의 `update_booking` 에 권한이 없다는 도구 오류가 오고, 역할을 되돌리면 확인 뒤 실행된다.
 
 벡터: `spec/vectors/mcp/2025-11-25/transport.json`(전송), `model-tools.json`(모델 도구·cursor·재확인).
 
