@@ -33,14 +33,17 @@
 
 ## transactional 시험의 teardown
 
-`transaction=True` 시험은 끝에 전 테이블 flush(+ post_migrate)를 돌던 것을 **그 시험이 쓴 표만 비운다**(conftest `fast_flush`, PostgreSQL·MySQL).
+`transaction=True`·`live_server` 시험은 끝에 전 테이블 flush(+ post_migrate)를 돌던 것을 **그 시험이 쓴 표만 비운다**(PostgreSQL·MySQL). 코드는 설치되는 시험 도구 `sandcorp_kit.core.db_testing` 한 곳이고 키트와 앱이 같이 쓴다. 루트 `conftest.py` 의 `pytest_plugins = ["sandcorp_kit.core.db_testing"]` 한 줄이 켠다(pytest·pytest-django 필요 — 키트의 런타임 의존성이 아니고, 이 모듈을 부르지 않으면 없어도 된다).
 
-- 쓴 표는 시험 중 모든 연결(스레드 연결 포함)의 `execute_wrapper` 가 INSERT·UPDATE·DELETE 문에서 모은다. 비우기는 `DELETE FROM`(PostgreSQL 은 한 트랜잭션, MySQL 은 외래 키 확인을 잠시 끈다) — 시퀀스는 되돌리지 않는다(전체 flush 도 같다).
+- 쓴 표는 시험 중 모든 연결의 `execute_wrapper` 가 INSERT·UPDATE·DELETE 문에서 모은다. 연결에 거는 함수는 하나이고 부를 때의 시험 추적으로 넘긴다 — 앞 시험에서 열린 채 남은 스레드의 연결(`live_server` 의 keep-alive + `CONN_MAX_AGE`)도 지금 시험이 센다.
+- 비우기는 `DELETE FROM` 을 한 트랜잭션에서 한다(MySQL 은 외래 키 확인을 잠시 끈다). 시퀀스는 되돌리지 않는다(전체 flush 도 같다).
+- 아직 커밋되지 않은 쓰기(끝나지 않은 요청)는 커밋을 기다렸다가 지운다. PostgreSQL 은 DELETE 앞에 `LOCK TABLE … IN EXCLUSIVE MODE` 로 비울 표를 잡고, MySQL 은 DELETE 가 기다린다. 기다리는 동안 더 쓴 표도 같이 비운다.
 - 시작 때 이미 행이 있던 표(ContentType·권한·전역 역할·마이그레이션 자료)는 시험이 쓰면 전체 flush 로 돌아간다. 전체 flush 뒤에는 시작 상태를 다음 시험에서 다시 잰다.
-- 해석 못 한 문장(DDL·COPY·WITH 문 등)·여러 DB·`reset_sequences`·`serialized_rollback`·`available_apps` 도 전체 flush 로 돌아간다.
+- 해석 못 한 문장(COPY·TRUNCATE·WITH 문 등)·여러 DB·`reset_sequences`·`serialized_rollback`·`available_apps` 도 전체 flush 로 돌아간다. DDL 은 끝난 뒤 표·칸 모양이 시작과 다를 때, `django_migrations` 는 행 수가 다를 때 돌아간다.
 - 비운 뒤 확인 질의 하나(표마다: 시작 때 빈 표는 행 없음, 행이 있던 표는 같은 행 수)가 어긋나면 — 추적이 놓친 쓰기 — 전체 flush 로 돌아간다.
 - `KIT_TEST_FULL_FLUSH=1` 이면 이 방식을 끈다(비교·진단용). 요약 줄 「transactional teardown — 쓴 표만 N · 전체 flush M」 이 칸마다 남는다.
-- 새 방식과 전체 flush 의 뒤 상태(표별 행 수)는 `django/tests/shared/test_fast_flush.py` 가 대조한다. 한 가지 다른 점: 전체 flush 는 post_migrate 가 다시 안 만드는 마이그레이션 자료(`kit_core_opssettings` 한 행)를 지운다 — 새 방식은 쓰지 않은 그 행을 그대로 둔다.
+- 확인 도구 `assert_fast_teardown()`: 블록 안의 쓰기 뒤에 실제 teardown 의 비우기를 돌려, 빠른 길로 끝났고 모든 모델 표의 행 전체가 블록 앞과 같은지 단언한다. 아니면 표나 문장을 말한다. `transaction=True` 시험의 첫 쓰기 앞에서 연다.
+- 새 방식과 전체 flush 의 뒤 상태(표별 행 수)·잠금 대기·남은 연결·확인 도구는 `django/tests/shared/test_fast_flush.py` 가 대조한다. 한 가지 다른 점: 전체 flush 는 post_migrate 가 다시 안 만드는 마이그레이션 자료(`kit_core_opssettings` 한 행)를 지운다 — 새 방식은 쓰지 않은 그 행을 그대로 둔다.
 
 ## 시험 폴더와 바뀐 모듈만 도는 PR 검사
 

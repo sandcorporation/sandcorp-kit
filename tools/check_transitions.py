@@ -32,10 +32,10 @@ receiver(쓰는 쪽) 판정: `<Model>.objects`·`_default_manager` 사슬, 한 �
 `# transitions: not-target <Model> — <까닭>` 을 다는 것이다.
 
 허용 자리: `core/transitions.py`·`core/ops.py`·`core/scoped.py`(범용 쓰기 도구 — 호출자를 본다),
-시험(`tests` 폴더·`test_*.py`). 마이그레이션은 파일에 `# transitions: migration — <까닭>` 이
-있을 때만. 지금 코드에 남은 자리는 「옮길 자리」 목록(`--moves`, 기본
-`tools/check_transitions_moves.txt`)에 적고, 목록 밖 위반과 이미 사라진 목록 줄을 모두
-실패로 본다. `--list` 는 지금 위반을 목록 줄 꼴로 찍는다.
+`core/db_testing.py`(시험 뒤처리), 시험(`tests` 폴더·`test_*.py`). 마이그레이션은 파일에
+`# transitions: migration — <까닭>` 이 있을 때만. 지금 코드에 남은 자리는 「옮길 자리」 목록
+(`--moves`, 기본 `tools/check_transitions_moves.txt`)에 적고, 목록 밖 위반과 이미 사라진 목록 줄을
+모두 실패로 본다. `--list` 는 지금 위반을 목록 줄 꼴로 찍는다.
 """
 
 from __future__ import annotations
@@ -59,11 +59,13 @@ _TRUSTED_CALLS = {
 }
 # `core/scoped.py` 는 FK 를 검사하는 범용 쓰기 도구다 — 호출자를 `scoped_*` 규칙으로 본다.
 # 이름 붙은 DB 잠금 SQL(`SELECT pg_try_advisory_lock` 등)만 쓰는 파일 — 상태 열을 쓰지 않는다.
+# `core/db_testing.py` 는 시험 뒤처리다(세고 표를 통째로 지운다) — 운영 코드는 import 하지 않는다.
 _ALLOWED_FILES = (
     ("core", "transitions.py"),
     ("core", "ops.py"),
     ("core", "scoped.py"),
     ("state", "db_lock.py"),
+    ("core", "db_testing.py"),
 )
 _MODEL_BASES = frozenset({"Model", "TenantScoped"})
 _MARK = re.compile(r"#\s*transitions:\s*(?P<kind>[\w-]+)(?P<rest>.*)$")

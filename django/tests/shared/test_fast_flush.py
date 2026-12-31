@@ -1,31 +1,48 @@
-"""transactional 시험의 teardown: 쓴 표만 비운다(conftest `fast_flush`, #192).
+"""transactional 시험의 teardown: 쓴 표만 비운다(`sandcorp_kit.core.db_testing`, #192·#397).
 
 새 방식과 전체 flush 의 뒤 상태(표별 행 수)가 같은지, 추적이 놓치거나 해석 못 하는 경우에는 전체
-flush 로 돌아가는지 본다. conftest 를 따로 한 벌 불러 와 기다림·추적의 상태를 이 시험 몫으로 쓴다
+flush 로 돌아가는지 본다. 플러그인 모듈을 따로 한 벌 불러 와 추적의 상태를 이 시험 몫으로 쓴다
 (세션에 걸린 진짜 추적은 이 시험이 쓴 것을 끝에서 그대로 치운다).
 """
 
 import importlib.util
+import os
 import sys
 import threading
-from pathlib import Path
+from collections.abc import Callable, Generator
+from http.client import HTTPConnection
 from types import ModuleType
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
-from django.db import connection
+from django.db import connection, connections, transaction
 from django.db.backends.signals import connection_created
+from django.http import HttpRequest, HttpResponse
+from django.test import override_settings
+from django.urls import path
+from pytest_django import DjangoDbBlocker
+from pytest_django.live_server_helper import LiveServer
 
-from sandcorp_kit.core.models import Tenant
+from sandcorp_kit.core.db_testing import assert_fast_teardown
+from sandcorp_kit.core.models import Membership, Tenant
+from sandcorp_kit.perm.models import Role, RoleAssignment
+from tests.state_backends import wait_blocked
 
-ROOT = Path(__file__).resolve().parents[2]
 pytestmark = pytest.mark.django_db(transaction=True)
+needs_fast_teardown = pytest.mark.skipif(
+    connection.vendor not in ("postgresql", "mysql")
+    or os.environ.get("KIT_TEST_FULL_FLUSH") == "1",
+    reason="빠른 비우기는 PG·MySQL, KIT_TEST_FULL_FLUSH=1 이면 꺼져 있다",
+)
 
 
-def _conftest() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("conftest_flush_copy", ROOT / "conftest.py")
+def _plugin() -> ModuleType:
+    spec = importlib.util.find_spec("sandcorp_kit.core.db_testing")
+    assert spec is not None and spec.origin is not None and spec.loader is not None
+    spec = importlib.util.spec_from_file_location("db_testing_flush_copy", spec.origin)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
@@ -51,7 +68,7 @@ def _tracked(kit: ModuleType) -> Any:
 
 
 def test_fast_flush_leaves_the_state_a_full_flush_leaves() -> None:
-    kit = _conftest()
+    kit = _plugin()
     tracker = _tracked(kit)
     before = dict(kit._flush.baseline)
 
@@ -85,7 +102,7 @@ def test_fast_flush_leaves_the_state_a_full_flush_leaves() -> None:
     ],
 )
 def test_statements_the_tracker_cannot_read_send_it_to_a_full_flush(statement: str) -> None:
-    kit = _conftest()
+    kit = _plugin()
     tracker = kit._WriteTracker()
 
     tracker(lambda *args: None, statement, (), False, {})
@@ -95,7 +112,7 @@ def test_statements_the_tracker_cannot_read_send_it_to_a_full_flush(statement: s
 
 
 def test_tracker_reads_writes_and_ignores_reads() -> None:
-    kit = _conftest()
+    kit = _plugin()
     tracker = kit._WriteTracker()
     for sql in (
         'INSERT INTO "kit_core_tenant" ("id") VALUES (%s)',
@@ -114,7 +131,7 @@ def test_tracker_reads_writes_and_ignores_reads() -> None:
 
 
 def test_writing_a_table_that_had_rows_at_the_start_goes_to_a_full_flush() -> None:
-    kit = _conftest()
+    kit = _plugin()
     tracker = _tracked(kit)
     started_with = next(iter(kit._flush.baseline))  # 행이 있던 표(ContentType 등)
     tracker(lambda *args: None, f'UPDATE "{started_with}" SET x = 1', (), False, {})
@@ -125,7 +142,7 @@ def test_writing_a_table_that_had_rows_at_the_start_goes_to_a_full_flush() -> No
 
 
 def test_a_write_the_tracker_missed_is_found_by_the_check() -> None:
-    kit = _conftest()
+    kit = _plugin()
     tracker = _tracked(kit)
     connection.execute_wrappers.remove(tracker)  # 추적을 떼고 쓴다(COPY·원시 연결의 쓰기 같은 것)
     Tenant.objects.create(slug="missed", name="놓친 쓰기")
@@ -136,7 +153,7 @@ def test_a_write_the_tracker_missed_is_found_by_the_check() -> None:
 
 
 def test_writes_from_another_thread_connection_are_tracked() -> None:
-    kit = _conftest()
+    kit = _plugin()
     tracker = _tracked(kit)
     kit.__dict__["_live_tracker"] = tracker
     connection_created.connect(kit._attach_tracker, dispatch_uid="kit-fast-flush-copy")
@@ -172,7 +189,7 @@ def _q(name: str) -> str:
     connection.vendor not in ("postgresql", "mysql"), reason="빠른 비우기는 PG·MySQL"
 )
 def test_ddl_that_leaves_the_shape_as_found_still_gets_the_fast_flush() -> None:
-    kit = _conftest()
+    kit = _plugin()
     tracker = _tracked(kit)
     _run(f"CREATE TABLE {_q('kit_scratch')} (id int)")
     _run(f"ALTER TABLE {_q('kit_core_tenant')} ADD COLUMN scratch int")
@@ -191,7 +208,7 @@ def test_ddl_that_leaves_the_shape_as_found_still_gets_the_fast_flush() -> None:
 )
 @pytest.mark.parametrize("change", ["table", "column"])
 def test_ddl_that_changes_the_shape_goes_to_a_full_flush(change: str) -> None:
-    kit = _conftest()
+    kit = _plugin()
     tracker = _tracked(kit)
     if change == "table":
         do, undo = f"CREATE TABLE {_q('kit_scratch')} (id int)", f"DROP TABLE {_q('kit_scratch')}"
@@ -213,7 +230,7 @@ def test_ddl_that_changes_the_shape_goes_to_a_full_flush(change: str) -> None:
     connection.vendor not in ("postgresql", "mysql"), reason="빠른 비우기는 PG·MySQL"
 )
 def test_a_migration_record_left_changed_goes_to_a_full_flush() -> None:
-    kit = _conftest()
+    kit = _plugin()
     tracker = _tracked(kit)
     tracker(lambda *args: None, "DELETE FROM django_migrations WHERE 1 = 0", (), False, {})
     assert tracker.migrations and tracker.tables == set()
@@ -222,3 +239,167 @@ def test_a_migration_record_left_changed_goes_to_a_full_flush() -> None:
 
     kit._flush.applied = (kit._flush.applied or 0) + 1  # 시작보다 적게 남은 것처럼
     assert kit.fast_flush(connection, tracker) is False
+
+
+# ── 앱의 확인 도구 `assert_fast_teardown` ──────────────────────────────────────────────────
+
+
+def _global_role() -> Role:
+    """처음부터 있던 행(post_migrate 가 만든 전역 역할)."""
+    return Role.objects.get(tenant=None, key="admin")
+
+
+@needs_fast_teardown
+def test_assert_fast_teardown_passes_writes_around_rows_that_were_there_from_the_start() -> None:
+    role = _global_role()
+    with assert_fast_teardown():
+        # 전역 역할 표가 가리키는 표(테넌트)와 그 표를 가리키는 표(역할 부여)에 쓴다
+        tenant = Tenant.objects.create(slug="probe", name="확인")
+        user = get_user_model().objects.create(username="probe")
+        member = Membership.objects.create(tenant=tenant, user=user)
+        RoleAssignment.objects.create(membership=member, role=role)
+    assert not Tenant.objects.exists()
+    assert _global_role().pk == role.pk
+
+
+@needs_fast_teardown
+@pytest.mark.parametrize(
+    ("statement", "reason"),
+    [
+        (
+            "UPDATE kit_perm_role SET name = name",
+            "처음부터 행이 있던 표를 썼다: kit_perm_role",
+        ),
+        ("WITH one AS (SELECT 1 AS n) SELECT n FROM one", "해석하지 못한 문장: WITH one"),
+    ],
+)
+def test_assert_fast_teardown_names_the_table_or_statement_in_the_way(
+    statement: str, reason: str
+) -> None:
+    with pytest.raises(AssertionError, match=reason), assert_fast_teardown():
+        _run(statement)
+
+
+@needs_fast_teardown
+def test_assert_fast_teardown_compares_row_contents_not_just_counts() -> None:
+    role = _global_role()
+
+    def unseen_rename(name: str) -> None:  # 추적을 거치지 않는 드라이버 연결의 쓰기
+        connection.ensure_connection()
+        with connection.connection.cursor() as cursor:
+            cursor.execute("UPDATE kit_perm_role SET name = %s WHERE id = %s", [name, role.pk])
+
+    with (
+        pytest.raises(AssertionError, match="쓰기 전과 다르다 — kit_perm_role"),
+        assert_fast_teardown(),
+    ):
+        unseen_rename("몰래 바꿈")
+    # 끝의 teardown 은 전체 flush 다 — 바뀐 이름은 다음 시험에 남지 않는다
+
+
+@needs_fast_teardown
+def test_assert_fast_teardown_refuses_to_start_after_a_write() -> None:
+    Tenant.objects.create(slug="early", name="먼저 씀")
+
+    with (
+        pytest.raises(AssertionError, match=r"첫 쓰기 앞에서.*kit_core_tenant"),
+        assert_fast_teardown(),
+    ):
+        pass
+
+
+# ── `live_server` ───────────────────────────────────────────────────────────────────────
+
+
+@needs_fast_teardown
+def test_cleanup_waits_for_a_write_another_connection_has_not_committed_yet() -> None:
+    written, commit, cleaned = threading.Event(), threading.Event(), threading.Event()
+    blocked: list[bool] = []
+
+    def unfinished_request() -> None:
+        with transaction.atomic():
+            Tenant.objects.create(slug="uncommitted", name="끝나지 않은 요청")
+            written.set()
+            commit.wait(8)
+            # 정리가 기다리는 동안 더 쓴 표
+            get_user_model().objects.create(username="uncommitted")
+        connection.close()
+
+    def release() -> None:
+        blocked.append(wait_blocked(cleaned.is_set, timeout=5))
+        commit.set()
+
+    request, releaser = (
+        threading.Thread(target=unfinished_request),
+        threading.Thread(target=release),
+    )
+    try:
+        with assert_fast_teardown():
+            request.start()
+            assert written.wait(5)
+            releaser.start()
+        cleaned.set()
+    finally:
+        cleaned.set()
+        releaser.join()
+        commit.set()
+        request.join()
+
+    assert blocked == [True]
+    assert not Tenant.objects.filter(slug="uncommitted").exists()
+    assert not get_user_model().objects.filter(username="uncommitted").exists()
+
+
+def _kept_view(request: HttpRequest, act: str) -> HttpResponse:
+    if act == "rename":
+        Role.objects.filter(tenant=None, key="admin").update(name="서버가 바꿈")
+    elif act == "close":
+        connection.close()
+        return HttpResponse()
+    else:
+        Tenant.objects.exists()
+    return HttpResponse(str(id(connection.connection)))
+
+
+class _KeptUrls:
+    urlpatterns = (path("<str:act>/", _kept_view),)
+
+
+@pytest.fixture(scope="module")
+def kept_server(
+    django_db_setup: None, django_db_blocker: DjangoDbBlocker, live_server: LiveServer
+) -> Generator[Callable[[str], str]]:
+    """`live_server` 스레드의 지속 연결 하나(keep-alive + `CONN_MAX_AGE=None`). 모듈 범위라 시험의
+    추적이 시작되기 전에 연결이 열린다 — 앞 시험에서 열린 채 남은 연결과 같다."""
+    client = HTTPConnection(urlsplit(live_server.url).netloc, timeout=5)
+
+    def ask(act: str) -> str:
+        client.request("GET", f"/{act}/")
+        response = client.getresponse()
+        body = response.read().decode()
+        assert response.status == 200, body
+        return body
+
+    with pytest.MonkeyPatch.context() as patch, override_settings(ROOT_URLCONF=_KeptUrls):
+        patch.setitem(connections.settings["default"], "CONN_MAX_AGE", None)
+        try:
+            with django_db_blocker.unblock():
+                ask("read")
+            yield ask
+            with django_db_blocker.unblock():
+                ask("close")  # 시험 DB 를 지우기 전에 서버 스레드의 연결을 닫는다
+        finally:
+            client.close()
+
+
+@needs_fast_teardown
+def test_a_server_connection_left_open_from_before_the_test_is_tracked(
+    kept_server: Callable[[str], str],
+) -> None:
+    opened = kept_server("read")
+
+    with (
+        pytest.raises(AssertionError, match="처음부터 행이 있던 표를 썼다: kit_perm_role"),
+        assert_fast_teardown(),
+    ):
+        assert kept_server("rename") == opened  # 같은 DB 연결을 다시 쓴다

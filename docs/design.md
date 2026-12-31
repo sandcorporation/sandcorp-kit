@@ -479,7 +479,7 @@ SANDCORP_KIT = {
 | `TenantMiddleware` 자체 거부(`tenant_mismatch` 400 security·`tenant_forbidden` 403 security·`tenant_required` 400) | 미들웨어가 직접 응답 | `http_answer`(같은 함수) — 보안 속성·`extra`(출처 이름) 보존 벡터 |
 | auth 자원 서버 Bearer 거부 | `auth/resource.py` `InvalidToken.response()` | `http_answer` + `InvalidToken.headers()` — `WWW-Authenticate`(`resource_metadata`)·보안 기록 보존 |
 | OAuth 엔드포인트(`/oauth/*`) | authlib `OAuth2Error`(`invalid_target` 등), CIMD `CimdRejected` → `invalid_client_metadata` | 경계 `oauth` — RFC 본문·상태 그대로(키트 오류 형식으로 바꾸지 않는다). 계약표에 code만 등록 |
-| MCP 전송(`mcp/http.py`) | 401 `unauthenticated`+`WWW-Authenticate`, 403 `origin_forbidden`, 405·413 빈 본문, 202, JSON-RPC 형식 오류 | 경계 `mcp-transport` — 그대로. 스코프 부족 `ScopeChallenge`는 도구 결과가 아니라 403 `WWW-Authenticate: Bearer error="insufficient_scope"` challenge(지금 그대로) |
+| MCP 전송(`mcp/http.py`) | 401 `unauthenticated`+`WWW-Authenticate`, 403 `origin_forbidden`, 405·413 빈 본문, 202, JSON-RPC 형식 오류 | 경계 `mcp-transport` — 그대로. 토큰에 스코프가 없으면 `ScopeChallenge` — 도구 결과가 아니라 403 `WWW-Authenticate: Bearer error="insufficient_scope"` challenge. 토큰에는 있고 역할만 막으면 챌린지 없이 HTTP 200 의 도구 오류(`isError`, `insufficient_scope`) — `spec/modules/mcp.md` 「스코프」 |
 | MCP 인자 파싱(pydantic) | JSON-RPC 오류 `-32602` | 그대로(`isError`로 바꾸지 않는다) — `as_kit_error`가 pydantic을 다루지 않는 까닭 |
 | MCP 도구 실행 오류 | `ToolError`·`KitError` → `isError`, `ConfirmRejected` → 감사 `denied` | `tool_result` — `ToolError` 없앰(C3), `ConfirmRejected`의 `invalid_confirm_token`·감사 `denied`·기록 보존 |
 | 결과 웹훅 받기(`notify/webhooks.py`) | 직접 `error_response`: `invalid_signature` 401(보안 기록)·`not_found` 404·`invalid_args` 400 | 경계 `webhook` — 그대로, 계약표에 등록(직접 응답도 계약표 밖 code를 쓰면 시험 실패) |

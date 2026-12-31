@@ -606,7 +606,7 @@ topic 마다 하나(`core.outbox.handlers` — 같은 topic 에 다른 클래스
 - **receiver 판정**: `<Model>.objects`·`_default_manager`·`_base_manager` 사슬(`.iterator()` 포함), 모듈 속성 `models.<Model>`, 지역 별칭(`qs = Outbox.objects.filter(…)` — 다시 대입되면 마지막 대입, 분기마다 다르면 해석 불가), 반환 주석이 `QuerySet[<Model>]`·`<Model>` 인 함수(같은 모듈 → import 한 이름), `<Model>(…)`·`get/first/last/create/get_or_create`·`get_scoped`·`apps.get_model(…)`, `for x in <QuerySet>`, 인자·지역 타입 주석, 모델 메서드의 `self`·`super()`.
 - **통과**: 다른 모델로 해석된 쓰기(같은 앱 `Message`·`AiBudget` 포함), 모델이 아닌 타입 주석의 객체(`record: LogRecord`), 해석 못 해도 보호 열이 리터럴로 안 보이는 쓰기(`.update(reserved=…)`, 보호 열 없는 `update_fields`), 대상 모델로 해석되지 않는 receiver 의 위치 인자 `save(…)`·`update(…)`(통합 문서·사전 등 다른 객체).
 - **거부 고치기**: 동작을 바꾸지 않는 타입 주석을 더하거나 그 문장에 `# transitions: not-target <Model> — <까닭>`(검사기가 그 모델이 대상 밖인지 본다).
-- **허용 자리**: `core/transitions.py`·`core/ops.py`·`core/scoped.py`(범용 쓰기 도구 — 호출자를 `scoped_*` 규칙으로 본다), 시험. 데이터 마이그레이션은 파일에 `# transitions: migration — <까닭>` 이 있을 때만.
+- **허용 자리**: `core/transitions.py`·`core/ops.py`·`core/scoped.py`(범용 쓰기 도구 — 호출자를 `scoped_*` 규칙으로 본다), `core/db_testing.py`(시험 뒤처리 — 표를 통째로 비운다), 시험. 데이터 마이그레이션은 파일에 `# transitions: migration — <까닭>` 이 있을 때만.
 - **옮길 자리**: 지금 코드에 남은 자리는 `tools/check_transitions_moves.txt`(줄 꼴 `<파일> <함수> <규칙> <모델|?>`)에 둔다. 목록 밖 위반도, 옮겨서 사라진 목록 줄도 실패다(`--list` 로 지금 자리를 찍는다). 넷을 모두 옮겨 비었다.
 - CI(`pr-check`)가 `check_tenancy.py` 옆에서 돌린다. 시작 검사 `kit_core.E121` — 관리 화면에 등록된 대상 모델의 상태 열이 `readonly_fields` 밖이면 오류(`django.contrib.admin` 을 깔았을 때만).
 

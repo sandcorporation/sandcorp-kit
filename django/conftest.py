@@ -11,7 +11,6 @@ import ast
 import contextlib
 import importlib.util
 import os
-import re
 import resource
 import sys
 import threading
@@ -22,6 +21,9 @@ from typing import Any
 
 import pytest
 from pytest_django import DjangoDbBlocker
+
+# transactional 시험의 끝에서 쓴 표만 비운다(spec/testing.md).
+pytest_plugins = ["sandcorp_kit.core.db_testing"]
 
 _CPU_LIMIT_SECONDS = float(os.environ.get("TEST_CPU_LIMIT", "1.0"))
 _spent_key = pytest.StashKey[float]()
@@ -560,230 +562,6 @@ def _cached_django_model_check(django_test_environment: None) -> Generator[None]
         registered.add(check_all_models)
 
 
-# ── transactional 시험의 teardown: 쓴 표만 비운다(#192) ──────────────────────────────────────────
-# `transaction=True` 시험은 끝에 전 테이블 TRUNCATE 와 post_migrate(ContentType·권한 다시 만들기)를
-# 돈다 — 시험당 약 70ms. 시험 중 모든 연결의 `execute_wrapper` 로 쓴 표(INSERT·UPDATE·DELETE)를 모아
-# 끝에서 그 표만 DELETE 하고, 아래 어느 하나면 지금까지 하던 전체 flush 로 돌아간다(상태는 늘 같다):
-#  - 해석 못 한 문장·COPY·여러 DB·`reset_sequences`·`serialized_rollback`·`available_apps`
-#    ·PostgreSQL/MySQL 밖
-#  - DDL(CREATE·ALTER·DROP)을 돌렸는데 끝난 뒤 표·칸 모양이 시작 때와 다르다(마이그레이션 되돌림
-#    시험이 제 자리로 돌려놓았으면 쓴 표만 비운다. `django_migrations` 에 쓴 것은 행 수를 대조한다)
-#  - 시작 때 이미 행이 있던 표(ContentType·권한·전역 역할)를 시험이 썼다
-#  - 비운 뒤 확인(표마다 EXISTS·시작 때 행 수 대조 질의 하나)이 어긋났다 — 추적이 놓친 쓰기
-# 전체 flush 를 돈 뒤에는 시작 상태를 다음 시험에서 다시 잰다.
-_FLUSH_READ = re.compile(
-    r"^\s*\(*\s*(?:SELECT|SAVEPOINT|RELEASE|ROLLBACK|BEGIN|COMMIT|START|SET|SHOW|LOCK|EXPLAIN)\b",
-    re.I,
-)
-_FLUSH_WRITE = re.compile(
-    r"^\s*(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+(?:ONLY\s+)?[`\"]?(\w+)[`\"]?(?=[\s(]|$)",
-    re.I,
-)
-_FLUSH_DDL = re.compile(r"^\s*(?:CREATE|ALTER|DROP)\b", re.I)
-flush_stats = {"fast": 0, "full": 0, "fallback": 0}
-
-
-class _WriteTracker:
-    """연결 `execute_wrapper` — 쓴 표를 모은다. 해석 못 한 문장이 있으면 `exact` 가 거짓이다."""
-
-    def __init__(self) -> None:
-        self.tables: set[str] = set()
-        self.exact = True
-        self.migrations = False  # 마이그레이션 적용 기록(`django_migrations`)을 썼다
-        self.ddl = False  # DDL 을 돌렸다 — 끝난 뒤 표·칸 모양이 시작과 같아야 쓴 표만 비운다
-        self.active = True
-
-    def __call__(self, execute: Any, sql: Any, params: Any, many: bool, context: Any) -> Any:
-        if self.active:
-            text = sql if isinstance(sql, str) else str(sql)
-            found = _FLUSH_WRITE.match(text)
-            if found:
-                if found.group(1) == "django_migrations":
-                    self.migrations = True  # 모델 표가 아니다 — 끝에서 행 수만 대조
-                else:
-                    self.tables.add(found.group(1))
-            elif _FLUSH_DDL.match(text):
-                self.ddl = True
-            elif not _FLUSH_READ.match(text):
-                self.exact = False
-        return execute(sql, params, many, context)
-
-
-class _FlushState:
-    tables: list[str] | None = None  # 모델 표 이름(DDL 을 보면 다시 잰다)
-    baseline: dict[str, int] | None = None  # 시험 시작 때 행이 있던 표 → 행 수
-    schema: frozenset[tuple[Any, ...]] | None = None  # 시작 때 (표, 칸, 형, NULL 허용) 모음
-    applied: int | None = None  # 시작 때 적용된 마이그레이션 수
-
-
-_flush = _FlushState()
-
-
-def _counts(connection: Any, names: list[str]) -> dict[str, int]:
-    """행이 있는 표와 행 수."""
-    quote = connection.ops.quote_name
-    sql = " UNION ALL ".join(f"SELECT '{t}', COUNT(*) FROM {quote(t)}" for t in names)
-    with connection.cursor() as cursor:
-        cursor.execute(sql)
-        return {name: int(count) for name, count in cursor.fetchall() if count}
-
-
-def _mismatches(connection: Any, names: list[str], baseline: dict[str, int]) -> list[str]:
-    """시작 때와 다른 표 — 시작 때 비었던 표는 행이 있으면, 행이 있던 표는 행 수가 다르면."""
-    quote = connection.ops.quote_name
-    dual = " FROM DUAL" if connection.vendor == "mysql" else ""
-    parts = []
-    for t in names:
-        if t in baseline:
-            cond = f"(SELECT COUNT(*) FROM {quote(t)}) <> {baseline[t]}"
-        else:
-            cond = f"EXISTS (SELECT 1 FROM {quote(t)})"
-        parts.append(f"SELECT '{t}'{dual} WHERE {cond}")
-    with connection.cursor() as cursor:
-        cursor.execute(" UNION ALL ".join(parts))
-        return [row[0] for row in cursor.fetchall()]
-
-
-def _schema(connection: Any) -> frozenset[tuple[Any, ...]]:
-    """지금 DB 의 표·칸 모양 — DDL 시험이 제 자리로 돌려놓았는지 대조한다."""
-    where = "DATABASE()" if connection.vendor == "mysql" else "current_schema()"
-    with connection.cursor() as cursor:
-        cursor.execute(
-            "SELECT table_name, column_name, data_type, is_nullable "
-            f"FROM information_schema.columns WHERE table_schema = {where}"
-        )
-        return frozenset(tuple(row) for row in cursor.fetchall())
-
-
-def _applied_count(connection: Any) -> int:
-    with connection.cursor() as cursor:
-        cursor.execute("SELECT COUNT(*) FROM django_migrations")
-        return int(cursor.fetchone()[0])
-
-
-def _flush_start(connection: Any) -> None:
-    """시험 시작: 표 목록·시작 상태(행이 있던 표와 행 수)를 알아 둔다."""
-    if _flush.tables is None:
-        _flush.tables = sorted(
-            connection.introspection.django_table_names(only_existing=True, include_views=False)
-        )
-        _flush.baseline = None
-    if _flush.baseline is None:
-        _flush.baseline = _counts(connection, _flush.tables)
-        _flush.schema = _schema(connection)
-        _flush.applied = _applied_count(connection)
-
-
-def fast_flush(connection: Any, tracker: _WriteTracker) -> bool:
-    """쓴 표만 비운다. 해낸 것이 확인됐으면 True, 아니면 False(호출한 쪽이 전체 flush 를 돈다)."""
-    names, baseline = _flush.tables, _flush.baseline
-    if (
-        names is None
-        or baseline is None
-        or not tracker.exact
-        or connection.vendor not in ("postgresql", "mysql")
-        or not (tracker.tables <= set(names) or tracker.ddl)
-        or tracker.tables & set(baseline)
-        or (tracker.ddl and _schema(connection) != _flush.schema)
-        or (tracker.migrations and _applied_count(connection) != _flush.applied)
-    ):
-        return False
-    from django.db import transaction
-
-    quote = connection.ops.quote_name
-    # DDL 을 돌렸고 모양이 시작과 같으면 시작에 없던 표는 지금도 없다 — 시작에 있던 표만 비운다
-    targets = sorted(tracker.tables & set(names))
-    if targets:
-        with connection.cursor() as cursor:
-            if connection.vendor == "mysql":
-                cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
-            try:
-                # PostgreSQL 의 외래 키는 커밋에서 확인(INITIALLY DEFERRED)이라 순서가 없다.
-                with transaction.atomic(using=connection.alias):
-                    for table in targets:
-                        cursor.execute(f"DELETE FROM {quote(table)}")
-            finally:
-                if connection.vendor == "mysql":
-                    cursor.execute("SET FOREIGN_KEY_CHECKS = 1")
-    return not _mismatches(connection, names, baseline)
-
-
-def _teardown_with_fast_flush(original: Any) -> Any:
-    def _fixture_teardown(self: Any) -> None:
-        from django.db import connections
-
-        tracker: _WriteTracker | None = getattr(self, "_kit_tracker", None)
-        self._kit_tracker = None
-        if tracker is not None:
-            tracker.active = False
-            for opened in connections.all(initialized_only=True):
-                if tracker in opened.execute_wrappers:
-                    opened.execute_wrappers.remove(tracker)
-        usable = (
-            tracker is not None
-            and set(self._databases_names(include_mirrors=False)) == {"default"}
-            and not self.reset_sequences
-            and not self.serialized_rollback
-            and self.available_apps is None
-        )
-        if usable and tracker is not None:
-            if fast_flush(connections["default"], tracker):
-                flush_stats["fast"] += 1
-                return
-            flush_stats["fallback"] += 1
-        else:
-            flush_stats["full"] += 1
-        _flush.tables = _flush.baseline = _flush.schema = _flush.applied = None
-        original(self)
-
-    return _fixture_teardown
-
-
-_live_tracker: _WriteTracker | None = None
-
-
-def _attach_tracker(sender: object, connection: Any, **kwargs: object) -> None:
-    """시험 중 새로 열린 연결(스레드)도 쓴 표를 센다."""
-    if _live_tracker is not None and _live_tracker.active:
-        connection.execute_wrappers.append(_live_tracker)
-
-
-@pytest.fixture(autouse=True, scope="session")
-def _fast_transactional_teardown(django_test_environment: None) -> Generator[None]:
-    """transactional 시험의 끝에서 전 테이블을 비우는 대신 시험이 쓴 표만 비운다(위 주석).
-    `KIT_TEST_FULL_FLUSH=1` 이면 끈다(비교·진단용)."""
-    if os.environ.get("KIT_TEST_FULL_FLUSH") == "1":
-        yield
-        return
-    from django.db import connection, connections
-    from django.db.backends.signals import connection_created
-    from django.test import TransactionTestCase
-
-    original_setup = TransactionTestCase._fixture_setup.__func__  # type: ignore[attr-defined]
-    original_teardown = TransactionTestCase._fixture_teardown  # type: ignore[attr-defined]
-    connection_created.connect(_attach_tracker, dispatch_uid="kit-fast-flush")
-
-    def fixture_setup(cls: Any) -> None:
-        global _live_tracker
-        # 추적은 fixtures 적재(`loaddata`)보다 먼저 건다 — 그 쓰기도 쓴 표다.
-        if connection.vendor in ("postgresql", "mysql"):
-            _flush_start(connection)
-            tracker = _WriteTracker()
-            _live_tracker = tracker
-            for opened in connections.all(initialized_only=True):
-                opened.execute_wrappers.append(tracker)
-            cls._kit_tracker = tracker
-        original_setup(cls)
-
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(TransactionTestCase, "_fixture_setup", classmethod(fixture_setup))
-        patch.setattr(
-            TransactionTestCase, "_fixture_teardown", _teardown_with_fast_flush(original_teardown)
-        )
-        yield
-    connection_created.disconnect(dispatch_uid="kit-fast-flush")
-
-
 _DB_WAIT_SECONDS = 120
 _DB_BUILD_SECONDS = 60
 
@@ -948,12 +726,3 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
         from tests.mcp_helpers import ENTRIES
 
         metafunc.parametrize("mcp_entry", ENTRIES)
-
-
-def pytest_terminal_summary(terminalreporter: Any) -> None:
-    if any(flush_stats.values()):
-        terminalreporter.write_line(
-            f"transactional teardown — 쓴 표만 {flush_stats['fast']} · 전체 flush "
-            f"{flush_stats['full'] + flush_stats['fallback']}(그 중 쓴 표만으로 안 되어 돌아간 것 "
-            f"{flush_stats['fallback']})"
-        )

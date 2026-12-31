@@ -7,3 +7,5 @@ from config.settings import *  # noqa: F403
 from config.settings import INSTALLED_APPS as _DEMO_APPS
 
 INSTALLED_APPS = [*_DEMO_APPS, "tests.kit_testapp"]
+# `live_server` 를 쓰는 시험이 있다 — 정적 파일 처리기가 빈 값을 받으면 모든 요청이 500 이다.
+STATIC_URL = "/static/"
