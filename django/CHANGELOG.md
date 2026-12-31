@@ -695,3 +695,36 @@ anthropic 어댑터가 생각을 늘 명시하고, 출력 한도에서 잘린 �
 ### 올릴 때
 
 - 역할이 막은 호출에 HTTP 403 을 기대하는 앱 시험은 200 과 `result.isError` 로 바꾼다. 403 으로 다시 동의받기를 시작하는 클라이언트는 고칠 것이 없다.
+
+## 0.24.0
+
+**시험 도구** — transactional 시험 뒤에 쓴 표만 비우는 코드를 앱도 가져다 쓴다(#397). 마이그레이션·설정·운영 동작 변경 없음.
+
+- `sandcorp_kit.core.db_testing`: pytest 플러그인. `transaction=True`·`live_server` 시험의 끝에서 전 테이블 flush + post_migrate 대신 쓴 표만 비우고, 안 되면 전체 flush 로 돌아간다(조건은 `spec/testing.md`). 끝에 「transactional teardown — 쓴 표만 N · 전체 flush M」 한 줄을 낸다. `KIT_TEST_FULL_FLUSH=1` 이면 끈다.
+- 확인 도구 `assert_fast_teardown()`.
+- `live_server` 의 아직 끝나지 않은 요청이 쓰던 행은 커밋을 기다렸다가 지운다. 앞 시험에서 열린 채 남은 서버 스레드의 지속 연결이 쓴 것도 센다.
+
+### 올릴 때
+
+- 루트 `conftest.py` 에 한 줄을 더하고, 같은 일을 하던 앱의 fixture·`TransactionTestCase` 패치는 지운다. PostgreSQL·MySQL 에서만 동작하고 pytest-django 가 필요하다.
+
+  ```python
+  pytest_plugins = ["sandcorp_kit.core.db_testing"]
+  ```
+
+- 확인 도구는 `transaction=True` 시험에서 첫 쓰기 앞에 연다. 블록을 나갈 때 teardown 과 같은 비우기를 돌리므로 블록 안에서 쓴 행은 뒤에 남지 않는다.
+
+  ```python
+  from sandcorp_kit.core.db_testing import assert_fast_teardown
+
+
+  @pytest.mark.django_db(transaction=True)
+  def test_order_leaves_no_trace() -> None:
+      with assert_fast_teardown():
+          place_order()  # 앱의 보통 쓰기
+  ```
+
+  실패하면 「처음부터 행이 있던 표를 썼다: …」처럼 표나 문장을 말한다. `KIT_TEST_FULL_FLUSH=1` 로 도는 실행에서는 실패한다.
+- 처음부터 행이 있던 표(전역 역할·ContentType·권한·마이그레이션 자료)를 쓰는 시험은 그대로 전체 flush 다.
+- `COPY`·DB 드라이버 연결의 직접 쓰기는 추적하지 못한다. 행 수가 달라지면 전체 flush 로 돌아가지만, 처음부터 행이 있던 표를 그렇게 고치면(행 수 같음) 다음 시험에 남는다.
+

@@ -65,7 +65,11 @@ COMBOS = {
         (*BASE_APPS, "sandcorp_kit.privacy"),
         (),
         (*BASE_MODULES, *PRIVACY_MODULES),
-        ("jwt", "authlib", "pydantic", "ninja", "boto3", "weasyprint", "cryptography", "redis"),
+        # pytest: 시험 도구(`core.db_testing`·…)를 부르지 않는 앱은 pytest 없이 뜬다.
+        (
+            *("jwt", "authlib", "pydantic", "ninja", "boto3", "weasyprint", "cryptography"),
+            *("redis", "pytest"),
+        ),
     ),
     "auth": Combo(
         (*BASE_APPS, "sandcorp_kit.auth"),
