@@ -34,8 +34,8 @@ receiver(쓰는 쪽) 판정: `<Model>.objects`·`_default_manager` 사슬, 한 �
 허용 자리: `core/transitions.py`·`core/ops.py`·`core/scoped.py`(범용 쓰기 도구 — 호출자를 본다),
 `core/db_testing.py`(시험 뒤처리), 시험(`tests` 폴더·`test_*.py`). 마이그레이션은 파일에
 `# transitions: migration — <까닭>` 이 있을 때만. 지금 코드에 남은 자리는 「옮길 자리」 목록
-(`--moves`, 기본 `tools/check_transitions_moves.txt`)에 적고, 목록 밖 위반과 이미 사라진 목록 줄을 모두
-실패로 본다. `--list` 는 지금 위반을 목록 줄 꼴로 찍는다.
+(`--moves`, 기본 `tools/check_transitions_moves.txt`)에 적고, 목록 밖 위반과 이미 사라진 목록 줄을
+모두 실패로 본다. `--list` 는 지금 위반을 목록 줄 꼴로 찍는다.
 """
 
 from __future__ import annotations
